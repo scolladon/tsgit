@@ -916,3 +916,325 @@ describe.skipIf(!GIT_AVAILABLE)('Given a driver key and core.ignorecase, When me
     SETUP_TIMEOUT,
   );
 });
+
+const RENAME_LIMIT = '[diff]\n\trenamelimit = abc\n';
+const RENAME_LIMIT_KEY = 'diff.renamelimit';
+
+const gitStep = (dir: string, ...args: ReadonlyArray<string>): void => {
+  expect(runTheirs(dir, args).exitCode).toBe(0);
+};
+
+const commitEdit = (dir: string, name: string, body: string): void => {
+  writeFileSync(path.join(dir, name), body);
+  gitStep(dir, 'commit', '-q', '-am', `edit ${name}`);
+};
+
+/** `clash` and `main` both rewrite `a`: picking or rebasing one over the other stops on a conflict. */
+const plantClash = (dir: string): void => {
+  gitStep(dir, 'checkout', '-q', '-b', 'clash', 'main~1');
+  commitEdit(dir, 'a', 'clash\n');
+  gitStep(dir, 'checkout', '-q', 'main');
+  commitEdit(dir, 'a', 'main\n');
+};
+
+const stopOn = (...args: ReadonlyArray<string>) => {
+  return (dir: string): void => {
+    plantClash(dir);
+    expect(runTheirs(dir, args).exitCode).toBe(1);
+  };
+};
+
+const stopOnRevert = (dir: string): void => {
+  plantClash(dir);
+  commitEdit(dir, 'a', 'later\n');
+  expect(runTheirs(dir, ['revert', 'HEAD~1']).exitCode).toBe(1);
+};
+
+const plantAhead = (dir: string): void => {
+  gitStep(dir, 'checkout', '-q', '-b', 'ahead');
+  commitEdit(dir, 'c', 'ahead\n');
+  gitStep(dir, 'checkout', '-q', 'main');
+};
+
+interface SequencerRow {
+  readonly name: string;
+  readonly fragment: string;
+  readonly prepare?: (dir: string) => void;
+  readonly args: ReadonlyArray<string>;
+  readonly run: (repo: Repository) => Promise<unknown>;
+  readonly refusal?: { readonly code: string; readonly key: string };
+}
+
+const BAD_BOOLEAN = 'CONFIG_BAD_BOOLEAN_VALUE';
+const BAD_NUMERIC = 'CONFIG_BAD_NUMERIC_VALUE';
+const IGNORECASE_REFUSAL = { code: BAD_BOOLEAN, key: IC_KEY } as const;
+const DRV_REFUSAL = { code: BAD_BOOLEAN, key: DRV_KEY } as const;
+const REN_REFUSAL = { code: BAD_BOOLEAN, key: REN_KEY } as const;
+const LIMIT_REFUSAL = { code: BAD_NUMERIC, key: RENAME_LIMIT_KEY } as const;
+
+const CHERRY_PICK_ROWS: ReadonlyArray<SequencerRow> = [
+  {
+    name: 'cherry-pick on diff.foo.binary',
+    fragment: DRV,
+    args: ['cherry-pick', 'side'],
+    run: (r) => r.cherryPick.run({ commits: ['side'] }),
+    refusal: DRV_REFUSAL,
+  },
+  {
+    name: 'cherry-pick on diff.renames',
+    fragment: REN,
+    args: ['cherry-pick', 'side'],
+    run: (r) => r.cherryPick.run({ commits: ['side'] }),
+    refusal: REN_REFUSAL,
+  },
+  {
+    name: 'cherry-pick of a missing revision on diff.renamelimit',
+    fragment: RENAME_LIMIT,
+    args: ['cherry-pick', 'nosuchrev'],
+    run: (r) => r.cherryPick.run({ commits: ['nosuchrev'] }),
+    refusal: LIMIT_REFUSAL,
+  },
+  {
+    name: 'cherry-pick --abort on diff.foo.binary',
+    fragment: DRV,
+    prepare: stopOn('cherry-pick', 'clash'),
+    args: ['cherry-pick', '--abort'],
+    run: (r) => r.cherryPick.abort(),
+    refusal: DRV_REFUSAL,
+  },
+  {
+    name: 'cherry-pick --abort on diff.renames',
+    fragment: REN,
+    prepare: stopOn('cherry-pick', 'clash'),
+    args: ['cherry-pick', '--abort'],
+    run: (r) => r.cherryPick.abort(),
+  },
+  {
+    name: 'cherry-pick --skip on diff.foo.binary',
+    fragment: DRV,
+    prepare: stopOn('cherry-pick', 'clash'),
+    args: ['cherry-pick', '--skip'],
+    run: (r) => r.cherryPick.skip(),
+    refusal: DRV_REFUSAL,
+  },
+  {
+    name: 'cherry-pick --skip on diff.renames',
+    fragment: REN,
+    prepare: stopOn('cherry-pick', 'clash'),
+    args: ['cherry-pick', '--skip'],
+    run: (r) => r.cherryPick.skip(),
+  },
+  {
+    name: 'cherry-pick --continue on diff.foo.binary',
+    fragment: DRV,
+    prepare: stopOn('cherry-pick', 'clash'),
+    args: ['cherry-pick', '--continue'],
+    run: (r) => r.cherryPick.continue(),
+    refusal: DRV_REFUSAL,
+  },
+];
+
+const REVERT_ROWS: ReadonlyArray<SequencerRow> = [
+  {
+    name: 'revert --abort on diff.foo.binary',
+    fragment: DRV,
+    prepare: stopOnRevert,
+    args: ['revert', '--abort'],
+    run: (r) => r.revert.abort(),
+    refusal: DRV_REFUSAL,
+  },
+  {
+    name: 'revert --abort on diff.renames',
+    fragment: REN,
+    prepare: stopOnRevert,
+    args: ['revert', '--abort'],
+    run: (r) => r.revert.abort(),
+  },
+  {
+    name: 'revert --skip on diff.foo.binary',
+    fragment: DRV,
+    prepare: stopOnRevert,
+    args: ['revert', '--skip'],
+    run: (r) => r.revert.skip(),
+    refusal: DRV_REFUSAL,
+  },
+  {
+    name: 'revert --skip on diff.renames',
+    fragment: REN,
+    prepare: stopOnRevert,
+    args: ['revert', '--skip'],
+    run: (r) => r.revert.skip(),
+  },
+  {
+    name: 'revert --continue on diff.foo.binary',
+    fragment: DRV,
+    prepare: stopOnRevert,
+    args: ['revert', '--continue'],
+    run: (r) => r.revert.continue(),
+    refusal: DRV_REFUSAL,
+  },
+];
+
+const REBASE_ROWS: ReadonlyArray<SequencerRow> = [
+  {
+    name: 'rebase on diff.foo.binary',
+    fragment: DRV,
+    args: ['rebase', 'side'],
+    run: (r) => r.rebase.run({ upstream: 'side' }),
+    refusal: DRV_REFUSAL,
+  },
+  {
+    name: 'rebase on diff.renames',
+    fragment: REN,
+    args: ['rebase', 'side'],
+    run: (r) => r.rebase.run({ upstream: 'side' }),
+    refusal: REN_REFUSAL,
+  },
+  {
+    name: 'rebase that fast-forwards on diff.foo.binary',
+    fragment: DRV,
+    prepare: plantAhead,
+    args: ['rebase', 'ahead'],
+    run: (r) => r.rebase.run({ upstream: 'ahead' }),
+    refusal: DRV_REFUSAL,
+  },
+  {
+    name: 'rebase that fast-forwards on diff.renames',
+    fragment: REN,
+    prepare: plantAhead,
+    args: ['rebase', 'ahead'],
+    run: (r) => r.rebase.run({ upstream: 'ahead' }),
+  },
+  {
+    name: 'rebase that is up to date on diff.renamelimit',
+    fragment: RENAME_LIMIT,
+    args: ['rebase', 'HEAD'],
+    run: (r) => r.rebase.run({ upstream: 'HEAD' }),
+  },
+  {
+    name: 'rebase on diff.renamelimit above core.ignorecase',
+    fragment: RENAME_LIMIT + IC,
+    args: ['rebase', 'side'],
+    run: (r) => r.rebase.run({ upstream: 'side' }),
+    refusal: IGNORECASE_REFUSAL,
+  },
+  {
+    name: 'rebase --skip on diff.foo.binary',
+    fragment: DRV,
+    prepare: stopOn('rebase', 'clash'),
+    args: ['rebase', '--skip'],
+    run: (r) => r.rebase.skip(),
+    refusal: DRV_REFUSAL,
+  },
+  {
+    name: 'rebase --skip on diff.renames',
+    fragment: REN,
+    prepare: stopOn('rebase', 'clash'),
+    args: ['rebase', '--skip'],
+    run: (r) => r.rebase.skip(),
+  },
+  {
+    name: 'rebase --skip on diff.renamelimit above core.ignorecase',
+    fragment: RENAME_LIMIT + IC,
+    prepare: stopOn('rebase', 'clash'),
+    args: ['rebase', '--skip'],
+    run: (r) => r.rebase.skip(),
+    refusal: IGNORECASE_REFUSAL,
+  },
+  {
+    name: 'rebase --abort on diff.renames',
+    fragment: REN,
+    prepare: stopOn('rebase', 'clash'),
+    args: ['rebase', '--abort'],
+    run: (r) => r.rebase.abort(),
+  },
+];
+
+const SEQUENCER_ROWS = [...CHERRY_PICK_ROWS, ...REVERT_ROWS, ...REBASE_ROWS].map(
+  (row) => [row.name, row] as const,
+);
+
+describe.skipIf(!GIT_AVAILABLE)('Given a malformed key, When a sequencer verb runs', () => {
+  it.each(SEQUENCER_ROWS)(
+    'Then %s answers the same in git and in tsgit',
+    async (_name, row) => {
+      // Arrange
+      const { theirs, ours } = await twin(`seq-${slugOf(row.name)}`, row.fragment, row.prepare);
+
+      // Act
+      const expected = runTheirs(theirs, row.args);
+      const data = await refusalOf(ours, row.run);
+
+      // Assert
+      expect(expected.exitCode).toBe(row.refusal === undefined ? 0 : GIT_FATAL_EXIT);
+      if (row.refusal === undefined) return expect(data).toBeUndefined();
+      expect(expected.stderr).toContain(row.refusal.key);
+      expect(data).toMatchObject(row.refusal);
+    },
+    SETUP_TIMEOUT,
+  );
+});
+
+const BREAK_EDITOR = { GIT_SEQUENCE_EDITOR: 'echo break >' };
+
+describe.skipIf(!GIT_AVAILABLE)('Given a malformed key, When an interactive rebase starts', () => {
+  it.each([
+    ['diff.foo.binary', DRV, DRV_REFUSAL],
+    ['diff.renames', REN, undefined],
+  ] as const)(
+    'Then %s answers the same in git and in tsgit',
+    async (label, fragment, refusal) => {
+      // Arrange
+      const { theirs, ours } = await twin(`seq-interactive-${label}`, fragment);
+      const tip = git(ours, 'rev-parse', 'main').trim();
+
+      // Act
+      const expected = tryRunGitWithExit(['-C', theirs, 'rebase', '-i', 'main~1'], {
+        env: { ...datedEnv(), ...BREAK_EDITOR },
+      });
+      const data = await refusalOf(ours, (r) =>
+        r.rebase.run({ upstream: 'main~1', interactive: [{ action: 'pick', oid: tip }] }),
+      );
+
+      // Assert
+      expect(expected.exitCode).toBe(refusal === undefined ? 0 : GIT_FATAL_EXIT);
+      if (refusal === undefined) return expect(data).toBeUndefined();
+      expect(expected.stderr).toContain(refusal.key);
+      expect(data).toMatchObject(refusal);
+    },
+    SETUP_TIMEOUT,
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a bare repository with a malformed key, When cherry-pick runs',
+  () => {
+    it.each([
+      ['core.ignorecase', IC],
+      ['diff.foo.binary', DRV],
+      ['diff.renames', REN],
+    ] as const)(
+      'Then %s needs a work tree in git and in tsgit',
+      async (label, fragment) => {
+        // Arrange
+        const fixture = await buildFixture(`cp-bare-${label}`);
+        const theirs = `${fixture}-origin`;
+        const ours = `${fixture}-bare-ours`;
+        createdDirs.push(ours);
+        await cp(theirs, ours, { recursive: true });
+        await appendFile(path.join(theirs, 'config'), fragment);
+        await appendFile(path.join(ours, 'config'), fragment);
+
+        // Act
+        const expected = runTheirs(theirs, ['cherry-pick', 'main']);
+        const data = await refusalOf(ours, (r) => r.cherryPick.run({ commits: ['main'] }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(WORK_TREE_REFUSAL);
+        expect(data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: 'cherry-pick' });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);

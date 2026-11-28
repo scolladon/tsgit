@@ -3,7 +3,13 @@ import { createMemoryContext } from '../../../../src/adapters/memory/memory-adap
 import { mergeAbort } from '../../../../src/application/commands/abort-merge.js';
 import { add } from '../../../../src/application/commands/add.js';
 import { blame } from '../../../../src/application/commands/blame.js';
+import { branchCreate } from '../../../../src/application/commands/branch.js';
 import { catFile } from '../../../../src/application/commands/cat-file.js';
+import { checkout } from '../../../../src/application/commands/checkout.js';
+import {
+  cherryPickAbort,
+  cherryPickRun,
+} from '../../../../src/application/commands/cherry-pick.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { mergeContinue } from '../../../../src/application/commands/continue-merge.js';
 import { describe as describeCmd } from '../../../../src/application/commands/describe.js';
@@ -14,7 +20,9 @@ import { log } from '../../../../src/application/commands/log.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { notesRead } from '../../../../src/application/commands/notes.js';
 import { rangeDiff } from '../../../../src/application/commands/range-diff.js';
+import { rebaseContinue, rebaseRun } from '../../../../src/application/commands/rebase.js';
 import { reflog } from '../../../../src/application/commands/reflog.js';
+import { revertAbort, revertRun } from '../../../../src/application/commands/revert.js';
 import { show } from '../../../../src/application/commands/show.js';
 import { status } from '../../../../src/application/commands/status.js';
 import { tagCreate } from '../../../../src/application/commands/tag.js';
@@ -483,6 +491,163 @@ describe('Given a malformed driver key in a repository without a work tree', () 
 
       // Assert
       expect(error.data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: 'merge' });
+    });
+  });
+});
+
+const RENAME_LIMIT = '[diff]\n\trenamelimit = abc\n';
+const SEQUENCER_NO_SEQUENCE: ReadonlyArray<readonly [string, (ctx: Context) => Promise<unknown>]> =
+  [
+    [
+      'cherryPickRun with a missing revision',
+      (ctx) => cherryPickRun(ctx, { commits: ['nosuchrev'] }),
+    ],
+    ['revertRun with a missing revision', (ctx) => revertRun(ctx, { commits: ['nosuchrev'] })],
+    ['cherryPickAbort with no sequence', (ctx) => cherryPickAbort(ctx)],
+    ['revertAbort with no sequence', (ctx) => revertAbort(ctx)],
+  ];
+
+describe('Given a malformed diff.renamelimit read by the sequencer commands', () => {
+  describe('When cherry-pick or revert runs ahead of its own refusal', () => {
+    it.each(SEQUENCER_NO_SEQUENCE)('Then %s refuses on the config', async (_name, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, RENAME_LIMIT);
+
+      // Act
+      const error = await catchTsgitError(() => run(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'diff.renamelimit',
+        value: 'abc',
+        reason: 'invalid unit',
+      });
+    });
+  });
+});
+
+/** `main` sits one commit behind `side`: a rebase of main onto side replays nothing that merges. */
+const sideAheadOfMain = async (): Promise<Context> => {
+  const ctx = await seededRepo();
+  await branchCreate(ctx, { name: 'side' });
+  await checkout(ctx, { rev: 'side' });
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b`, 'b\n');
+  await add(ctx, ['b']);
+  await commit(ctx, { message: 'two', author: AUTHOR });
+  await checkout(ctx, { rev: 'main' });
+  return ctx;
+};
+
+describe('Given a malformed diff.renamelimit and a rebase that is not up to date', () => {
+  describe('When rebaseRun runs', () => {
+    it('Then a fast-forward refuses on the config', async () => {
+      // Arrange
+      const ctx = await sideAheadOfMain();
+      await appendConfig(ctx, RENAME_LIMIT);
+
+      // Act
+      const error = await catchTsgitError(() => rebaseRun(ctx, { upstream: 'side' }));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'diff.renamelimit',
+        value: 'abc',
+        reason: 'invalid unit',
+      });
+    });
+
+    it('Then an interactive run that only drops refuses on the config', async () => {
+      // Arrange
+      const ctx = await sideAheadOfMain();
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/c`, 'c\n');
+      await add(ctx, ['c']);
+      const { id } = await commit(ctx, { message: 'three', author: AUTHOR });
+      await appendConfig(ctx, RENAME_LIMIT);
+
+      // Act
+      const error = await catchTsgitError(() =>
+        rebaseRun(ctx, { upstream: 'side', interactive: [{ action: 'drop', oid: id }] }),
+      );
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'diff.renamelimit',
+        value: 'abc',
+        reason: 'invalid unit',
+      });
+    });
+  });
+});
+
+describe('Given a malformed diff.renamelimit and a rebase that is up to date', () => {
+  describe('When rebaseRun runs', () => {
+    it('Then it resolves up to date', async () => {
+      // Arrange
+      const ctx = await sideAheadOfMain();
+      await checkout(ctx, { rev: 'side' });
+      await appendConfig(ctx, RENAME_LIMIT);
+
+      // Act
+      const result = await rebaseRun(ctx, { upstream: 'main' });
+
+      // Assert
+      expect(result).toEqual({ kind: 'up-to-date' });
+    });
+  });
+});
+
+describe('Given a malformed diff.renamelimit and no rebase in progress', () => {
+  describe('When rebaseContinue runs', () => {
+    it('Then it refuses on the config', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, RENAME_LIMIT);
+
+      // Act
+      const error = await catchTsgitError(() => rebaseContinue(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'diff.renamelimit',
+      });
+    });
+  });
+
+  describe('When core.ignorecase is malformed on a later line, rebaseContinue runs', () => {
+    it('Then the eager class refuses first', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, RENAME_LIMIT + IC);
+
+      // Act
+      const error = await catchTsgitError(() => rebaseContinue(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'core.ignorecase',
+      });
+    });
+  });
+});
+
+describe('Given a malformed driver key in a bare repository, When the sequencer starts', () => {
+  describe('When cherryPickRun runs', () => {
+    it('Then it refuses on the missing work tree', async () => {
+      // Arrange
+      const ctx = withoutWorkTree(await seededRepo());
+      await appendConfig(ctx, DRV);
+
+      // Act
+      const error = await catchTsgitError(() => cherryPickRun(ctx, { commits: ['HEAD'] }));
+
+      // Assert
+      expect(error.data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: 'cherry-pick' });
     });
   });
 });

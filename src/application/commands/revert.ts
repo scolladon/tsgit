@@ -22,6 +22,7 @@ import {
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { createCommit } from '../primitives/create-commit.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { assertOperationalRepository } from '../primitives/internal/repo-state.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
@@ -271,7 +272,7 @@ const runSequence = async (
 };
 
 export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<RevertResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT });
   const { ourId, revisions } = await openReplayRun(ctx, REVERT_COMMAND, input.commits, {
     noCommit: input.noCommit === true,
   });
@@ -342,7 +343,7 @@ export interface RevertAbortResult {
  * state), then resume the remaining sequencer reverts (if any).
  */
 export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_SKIP });
   const { todoOnDisk } = await openReplayResume(ctx, REVERT_COMMAND, REVERT_SKIP);
   const branch = await requireSymbolicHead(ctx, REVERT_SKIP);
   const ourId = await resolveRef(ctx, branch);
@@ -361,6 +362,6 @@ export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
  * `reset: moving to <oid>` reflog. Refuses when nothing is in progress.
  */
 export const revertAbort = async (ctx: Context): Promise<RevertAbortResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_ABORT });
   return abortReplay(ctx, REVERT_COMMAND, REVERT_ABORT);
 };

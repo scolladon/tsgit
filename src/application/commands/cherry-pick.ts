@@ -21,6 +21,7 @@ import {
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { createCommit } from '../primitives/create-commit.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { assertOperationalRepository } from '../primitives/internal/repo-state.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
@@ -286,7 +287,7 @@ export const cherryPickRun = async (
   ctx: Context,
   input: CherryPickRunInput,
 ): Promise<CherryPickResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: CHERRY_PICK });
   const { ourId, revisions } = await openReplayRun(ctx, CHERRY_PICK_COMMAND, input.commits, {
     noCommit: input.noCommit === true,
   });
@@ -401,7 +402,10 @@ export const cherryPickSkip = async (
   ctx: Context,
   input: CherryPickContinueInput = {},
 ): Promise<CherryPickResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'basic',
+    workTree: CHERRY_PICK_SKIP,
+  });
   const { todoOnDisk } = await openReplayResume(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_SKIP);
   const branch = await requireSymbolicHead(ctx, CHERRY_PICK_SKIP);
   const ourId = await resolveRef(ctx, branch);
@@ -428,6 +432,9 @@ export const cherryPickSkip = async (
  * `reset: moving to <oid>` reflog. Refuses when nothing is in progress.
  */
 export const cherryPickAbort = async (ctx: Context): Promise<CherryPickAbortResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'basic',
+    workTree: CHERRY_PICK_ABORT,
+  });
   return abortReplay(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_ABORT);
 };
