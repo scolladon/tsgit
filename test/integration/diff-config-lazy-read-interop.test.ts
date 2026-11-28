@@ -950,6 +950,55 @@ const stopOnRevert = (dir: string): void => {
   expect(runTheirs(dir, ['revert', 'HEAD~1']).exitCode).toBe(1);
 };
 
+const resolveStop = (dir: string): void => {
+  writeFileSync(path.join(dir, 'a'), 'resolved\n');
+  gitStep(dir, 'add', 'a');
+};
+
+const commitByHand = (dir: string): void => {
+  gitStep(dir, 'commit', '-q', '-m', 'resolved by hand');
+};
+
+const stoppedAndResolved = (...args: ReadonlyArray<string>) => {
+  const stop = stopOn(...args);
+  return (dir: string): void => {
+    stop(dir);
+    resolveStop(dir);
+  };
+};
+
+const stoppedAndCommitted = (...args: ReadonlyArray<string>) => {
+  const resolved = stoppedAndResolved(...args);
+  return (dir: string): void => {
+    resolved(dir);
+    commitByHand(dir);
+  };
+};
+
+const commitNew = (dir: string, name: string): void => {
+  writeFileSync(path.join(dir, name), `${name}\n`);
+  gitStep(dir, 'add', name);
+  gitStep(dir, 'commit', '-q', '-m', `add ${name}`);
+};
+
+const stopWithMorePicks = (dir: string): void => {
+  plantClash(dir);
+  gitStep(dir, 'checkout', '-q', '-b', 'ahead');
+  commitNew(dir, 'e');
+  gitStep(dir, 'checkout', '-q', 'main');
+  expect(runTheirs(dir, ['cherry-pick', 'clash', 'ahead']).exitCode).toBe(1);
+  resolveStop(dir);
+  commitByHand(dir);
+};
+
+const stopRebaseWithMoreCommits = (dir: string): void => {
+  plantClash(dir);
+  commitNew(dir, 'e');
+  expect(runTheirs(dir, ['rebase', 'clash']).exitCode).toBe(1);
+  resolveStop(dir);
+  commitByHand(dir);
+};
+
 const plantAhead = (dir: string): void => {
   gitStep(dir, 'checkout', '-q', '-b', 'ahead');
   commitEdit(dir, 'c', 'ahead\n');
@@ -963,6 +1012,7 @@ interface SequencerRow {
   readonly args: ReadonlyArray<string>;
   readonly run: (repo: Repository) => Promise<unknown>;
   readonly refusal?: { readonly code: string; readonly key: string };
+  readonly refusedExit?: number;
 }
 
 const BAD_BOOLEAN = 'CONFIG_BAD_BOOLEAN_VALUE';
@@ -970,6 +1020,7 @@ const BAD_NUMERIC = 'CONFIG_BAD_NUMERIC_VALUE';
 const IGNORECASE_REFUSAL = { code: BAD_BOOLEAN, key: IC_KEY } as const;
 const DRV_REFUSAL = { code: BAD_BOOLEAN, key: DRV_KEY } as const;
 const REN_REFUSAL = { code: BAD_BOOLEAN, key: REN_KEY } as const;
+const STATUS_REN_REFUSAL = { code: BAD_BOOLEAN, key: 'status.renames' } as const;
 const LIMIT_REFUSAL = { code: BAD_NUMERIC, key: RENAME_LIMIT_KEY } as const;
 
 const CHERRY_PICK_ROWS: ReadonlyArray<SequencerRow> = [
@@ -1032,6 +1083,53 @@ const CHERRY_PICK_ROWS: ReadonlyArray<SequencerRow> = [
     run: (r) => r.cherryPick.continue(),
     refusal: DRV_REFUSAL,
   },
+  {
+    name: 'cherry-pick --continue on diff.renames over an unresolved conflict',
+    fragment: REN,
+    prepare: stopOn('cherry-pick', 'clash'),
+    args: ['cherry-pick', '--continue'],
+    run: (r) => r.cherryPick.continue(),
+    refusal: REN_REFUSAL,
+  },
+  {
+    name: 'cherry-pick --continue on diff.renames over a resolved conflict',
+    fragment: REN,
+    prepare: stoppedAndResolved('cherry-pick', 'clash'),
+    args: ['cherry-pick', '--continue'],
+    run: (r) => r.cherryPick.continue(),
+    refusal: REN_REFUSAL,
+  },
+  {
+    name: 'cherry-pick --continue on diff.renames over a resolution committed by hand',
+    fragment: REN,
+    prepare: stopWithMorePicks,
+    args: ['cherry-pick', '--continue'],
+    run: (r) => r.cherryPick.continue(),
+    refusal: REN_REFUSAL,
+  },
+  {
+    name: 'cherry-pick --continue on status.renames over a resolved conflict',
+    fragment: STATUS_RENAMES,
+    prepare: stoppedAndResolved('cherry-pick', 'clash'),
+    args: ['cherry-pick', '--continue'],
+    run: (r) => r.cherryPick.continue(),
+    refusal: STATUS_REN_REFUSAL,
+  },
+  {
+    name: 'cherry-pick --continue on diff.renames above status.renames',
+    fragment: REN + STATUS_RENAMES_TRUE,
+    prepare: stoppedAndResolved('cherry-pick', 'clash'),
+    args: ['cherry-pick', '--continue'],
+    run: (r) => r.cherryPick.continue(),
+    refusal: REN_REFUSAL,
+  },
+  {
+    name: 'cherry-pick --continue on diff.renames below status.renames',
+    fragment: STATUS_RENAMES_TRUE + REN + IDENTITY,
+    prepare: stoppedAndResolved('cherry-pick', 'clash'),
+    args: ['cherry-pick', '--continue'],
+    run: (r) => r.cherryPick.continue(),
+  },
 ];
 
 const REVERT_ROWS: ReadonlyArray<SequencerRow> = [
@@ -1072,6 +1170,25 @@ const REVERT_ROWS: ReadonlyArray<SequencerRow> = [
     args: ['revert', '--continue'],
     run: (r) => r.revert.continue(),
     refusal: DRV_REFUSAL,
+  },
+  {
+    name: 'revert --continue on diff.renames over an unresolved conflict',
+    fragment: REN,
+    prepare: stopOnRevert,
+    args: ['revert', '--continue'],
+    run: (r) => r.revert.continue(),
+    refusal: REN_REFUSAL,
+  },
+  {
+    name: 'revert --continue on diff.renames over a resolved conflict',
+    fragment: REN,
+    prepare: (dir) => {
+      stopOnRevert(dir);
+      resolveStop(dir);
+    },
+    args: ['revert', '--continue'],
+    run: (r) => r.revert.continue(),
+    refusal: REN_REFUSAL,
   },
 ];
 
@@ -1148,6 +1265,39 @@ const REBASE_ROWS: ReadonlyArray<SequencerRow> = [
     args: ['rebase', '--abort'],
     run: (r) => r.rebase.abort(),
   },
+  {
+    name: 'rebase --continue on diff.renames over a resolved conflict',
+    fragment: REN,
+    prepare: stoppedAndResolved('rebase', 'clash'),
+    args: ['rebase', '--continue'],
+    run: (r) => r.rebase.continue(),
+    refusal: REN_REFUSAL,
+    refusedExit: 1,
+  },
+  {
+    name: 'rebase --continue on status.renames over a resolved conflict',
+    fragment: STATUS_RENAMES,
+    prepare: stoppedAndResolved('rebase', 'clash'),
+    args: ['rebase', '--continue'],
+    run: (r) => r.rebase.continue(),
+    refusal: STATUS_REN_REFUSAL,
+    refusedExit: 1,
+  },
+  {
+    name: 'rebase --continue on diff.renames over a resolution committed by hand with commits left',
+    fragment: REN,
+    prepare: stopRebaseWithMoreCommits,
+    args: ['rebase', '--continue'],
+    run: (r) => r.rebase.continue(),
+    refusal: REN_REFUSAL,
+  },
+  {
+    name: 'rebase --continue on diff.renames over a resolution committed by hand with nothing left',
+    fragment: REN,
+    prepare: stoppedAndCommitted('rebase', 'clash'),
+    args: ['rebase', '--continue'],
+    run: (r) => r.rebase.continue(),
+  },
 ];
 
 const SEQUENCER_ROWS = [...CHERRY_PICK_ROWS, ...REVERT_ROWS, ...REBASE_ROWS].map(
@@ -1166,7 +1316,9 @@ describe.skipIf(!GIT_AVAILABLE)('Given a malformed key, When a sequencer verb ru
       const data = await refusalOf(ours, row.run);
 
       // Assert
-      expect(expected.exitCode).toBe(row.refusal === undefined ? 0 : GIT_FATAL_EXIT);
+      expect(expected.exitCode).toBe(
+        row.refusal === undefined ? 0 : (row.refusedExit ?? GIT_FATAL_EXIT),
+      );
       if (row.refusal === undefined) return expect(data).toBeUndefined();
       expect(expected.stderr).toContain(row.refusal.key);
       expect(data).toMatchObject(row.refusal);

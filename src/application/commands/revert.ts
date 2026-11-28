@@ -22,8 +22,10 @@ import {
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { createCommit } from '../primitives/create-commit.js';
-import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
-import { assertOperationalRepository } from '../primitives/internal/repo-state.js';
+import {
+  assertDiffConfigValid,
+  assertOperationalRepositoryWithDiffConfig,
+} from '../primitives/internal/diff-config-gate.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { writeTree } from '../primitives/write-tree.js';
@@ -311,8 +313,12 @@ const finaliseInProgressRevert = (ctx: Context, ourId: ObjectId): Promise<Finali
  * or the index is unmerged; a resolution that yields no change re-stops empty.
  */
 export const revertContinue = async (ctx: Context): Promise<RevertResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'basic',
+    workTree: REVERT_CONTINUE,
+  });
   const resume = await openReplayResume(ctx, REVERT_COMMAND, REVERT_CONTINUE);
+  await assertDiffConfigValid(ctx, 'status');
   const branch = await requireContinuableHead(ctx, REVERT_CONTINUE);
   const start = await finaliseStoppedReplay(resume, await resolveRef(ctx, branch), (_, ourId) =>
     finaliseInProgressRevert(ctx, ourId),

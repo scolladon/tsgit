@@ -1101,6 +1101,8 @@ const continueStop = async (ctx: Context, state: RebaseState): Promise<RebaseRes
   const rewrittenBefore = await readRewrittenList(ctx);
   const mergeHead = await readMergeHead(ctx);
   const created = await commitResolution(ctx, state, tree, { head: currentHead, mergeHead });
+  // git's commit child dies on a replayed pick too, so a hand-made resolution with picks left still refuses.
+  if (created === undefined && rc.todo.length > 0) await assertDiffConfigValid(ctx, 'status');
   const resumeAt = created ?? currentHead;
   return replayFrom(ctx, rc, resumeAt, {
     applied: created === undefined ? [] : [{ source: stopped, created }],
@@ -1156,6 +1158,7 @@ const commitStoppedResolution = async (
   tree: ObjectId,
   { head, mergeHead }: { readonly head: ObjectId; readonly mergeHead: ObjectId | undefined },
 ): Promise<ObjectId> => {
+  await assertDiffConfigValid(ctx, 'status');
   // Stryker disable next-line BooleanLiteral: equivalent — the rebase `message` file carries the replayed commit's subject, so the stripped/sanitised message is always non-empty here and the empty-message guard never fires.
   const message = sanitizeMessage(stripComments(state.message), { allowEmpty: false });
   const created = await commitAndAdvance(ctx, {

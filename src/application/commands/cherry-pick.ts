@@ -21,8 +21,10 @@ import {
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { createCommit } from '../primitives/create-commit.js';
-import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
-import { assertOperationalRepository } from '../primitives/internal/repo-state.js';
+import {
+  assertDiffConfigValid,
+  assertOperationalRepositoryWithDiffConfig,
+} from '../primitives/internal/diff-config-gate.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { skipSequencerReset } from './internal/abort-sequencer-reset.js';
@@ -361,8 +363,12 @@ export const cherryPickContinue = async (
   ctx: Context,
   input: CherryPickContinueInput = {},
 ): Promise<CherryPickResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'basic',
+    workTree: CHERRY_PICK_CONTINUE,
+  });
   const resume = await openReplayResume(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_CONTINUE);
+  await assertDiffConfigValid(ctx, 'status');
   const branch = await requireContinuableHead(ctx, CHERRY_PICK_CONTINUE);
   const opts = await resolveResumeOpts(ctx, input);
   const start = await finaliseStoppedReplay(

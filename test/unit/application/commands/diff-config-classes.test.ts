@@ -8,6 +8,7 @@ import { catFile } from '../../../../src/application/commands/cat-file.js';
 import { checkout } from '../../../../src/application/commands/checkout.js';
 import {
   cherryPickAbort,
+  cherryPickContinue,
   cherryPickRun,
 } from '../../../../src/application/commands/cherry-pick.js';
 import { commit } from '../../../../src/application/commands/commit.js';
@@ -22,7 +23,11 @@ import { notesRead } from '../../../../src/application/commands/notes.js';
 import { rangeDiff } from '../../../../src/application/commands/range-diff.js';
 import { rebaseContinue, rebaseRun } from '../../../../src/application/commands/rebase.js';
 import { reflog } from '../../../../src/application/commands/reflog.js';
-import { revertAbort, revertRun } from '../../../../src/application/commands/revert.js';
+import {
+  revertAbort,
+  revertContinue,
+  revertRun,
+} from '../../../../src/application/commands/revert.js';
 import { show } from '../../../../src/application/commands/show.js';
 import { status } from '../../../../src/application/commands/status.js';
 import { tagCreate } from '../../../../src/application/commands/tag.js';
@@ -648,6 +653,133 @@ describe('Given a malformed driver key in a bare repository, When the sequencer 
 
       // Assert
       expect(error.data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: 'cherry-pick' });
+    });
+  });
+});
+
+const IDENTITY = '[user]\n\tname = A\n\temail = a@example.com\n';
+const STATUS_REN = '[status]\n\trenames = maybe\n';
+
+const writeAndCommit = async (ctx: Context, content: string, message: string): Promise<void> => {
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a`, content);
+  await add(ctx, ['a']);
+  await commit(ctx, { message, author: AUTHOR });
+};
+
+/** `side` and `main` both rewrite `a`, HEAD on `main`: picking `side` stops on a conflict. */
+const clashingBranches = async (): Promise<Context> => {
+  const ctx = await seededRepo();
+  await appendConfig(ctx, IDENTITY);
+  await branchCreate(ctx, { name: 'side' });
+  await checkout(ctx, { rev: 'side' });
+  await writeAndCommit(ctx, 'side\n', 'side edit');
+  await checkout(ctx, { rev: 'main' });
+  await writeAndCommit(ctx, 'main\n', 'main edit');
+  return ctx;
+};
+
+const stopOnCherryPick = async (): Promise<Context> => {
+  const ctx = await clashingBranches();
+  await cherryPickRun(ctx, { commits: ['side'] });
+  return ctx;
+};
+
+const stopOnRevert = async (): Promise<Context> => {
+  const ctx = await clashingBranches();
+  await writeAndCommit(ctx, 'later\n', 'later edit');
+  await revertRun(ctx, { commits: ['HEAD~1'] });
+  return ctx;
+};
+
+const stopOnRebase = async (): Promise<Context> => {
+  const ctx = await clashingBranches();
+  await checkout(ctx, { rev: 'side' });
+  await rebaseRun(ctx, { upstream: 'main' });
+  return ctx;
+};
+
+const resolveConflict = async (ctx: Context): Promise<void> => {
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a`, 'resolved\n');
+  await add(ctx, ['a']);
+};
+
+const CONTINUES: ReadonlyArray<
+  readonly [string, () => Promise<Context>, (ctx: Context) => Promise<unknown>]
+> = [
+  ['cherryPickContinue', stopOnCherryPick, cherryPickContinue],
+  ['revertContinue', stopOnRevert, revertContinue],
+];
+
+describe('Given a sequencer stopped on a conflict and a malformed status rename key', () => {
+  describe('When a continue runs', () => {
+    it.each(CONTINUES)(
+      'Then %s refuses on diff.renames while the conflict is unresolved',
+      async (_name, stop, run) => {
+        // Arrange
+        const ctx = await stop();
+        await appendConfig(ctx, REN);
+
+        // Act
+        const error = await catchTsgitError(() => run(ctx));
+
+        // Assert
+        expect(error.data).toMatchObject({
+          code: 'CONFIG_BAD_BOOLEAN_VALUE',
+          key: 'diff.renames',
+          value: 'maybe',
+        });
+      },
+    );
+
+    it.each(CONTINUES)(
+      'Then %s refuses on status.renames once the conflict is resolved',
+      async (_name, stop, run) => {
+        // Arrange
+        const ctx = await stop();
+        await resolveConflict(ctx);
+        await appendConfig(ctx, STATUS_REN);
+
+        // Act
+        const error = await catchTsgitError(() => run(ctx));
+
+        // Assert
+        expect(error.data).toMatchObject({
+          code: 'CONFIG_BAD_BOOLEAN_VALUE',
+          key: 'status.renames',
+          value: 'maybe',
+        });
+      },
+    );
+
+    it('Then rebaseContinue refuses on diff.renames where it commits the resolution', async () => {
+      // Arrange
+      const ctx = await stopOnRebase();
+      await resolveConflict(ctx);
+      await appendConfig(ctx, REN);
+
+      // Act
+      const error = await catchTsgitError(() => rebaseContinue(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'diff.renames',
+        value: 'maybe',
+      });
+    });
+
+    it('Then rebaseContinue commits nothing and finishes when the resolution was committed by hand', async () => {
+      // Arrange
+      const ctx = await stopOnRebase();
+      await resolveConflict(ctx);
+      await commit(ctx, { message: 'by hand', author: AUTHOR });
+      await appendConfig(ctx, REN);
+
+      // Act
+      const result = await rebaseContinue(ctx);
+
+      // Assert
+      expect(result.kind).toBe('rebased');
     });
   });
 });
