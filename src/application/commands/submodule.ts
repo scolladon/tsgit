@@ -49,6 +49,7 @@ import { parseUpdateMode, type SubmoduleUpdateMode } from '../../domain/submodul
 import type { Context } from '../../ports/context.js';
 import { type ParsedConfig, readConfig } from '../primitives/config-read.js';
 import { assertValidBooleanConfigInSection } from '../primitives/internal/boolean-config-guard.js';
+import { assertDiffConfigValid } from '../primitives/internal/diff-config-gate.js';
 import { indexEntryFromStat } from '../primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
@@ -502,6 +503,21 @@ export interface SubmoduleListResult {
 const coerceRef = (ref: string, config: HashConfig): RefName | ObjectId =>
   isOid(ref, config) ? ObjectId.from(ref) : validateRefName(ref);
 
+const isPopulated = (ctx: Context, entry: SubmoduleEntry): Promise<boolean> =>
+  ctx.fs.exists(joinPath(joinPath(requireWorkTree(ctx, 'submodule status'), entry.path), '.git'));
+
+/** git runs its diff config pass once per populated submodule; the first one decides. */
+const assertDiffConfigOnFirstPopulated = async (
+  ctx: Context,
+  entries: ReadonlyArray<SubmoduleEntry>,
+): Promise<void> => {
+  for (const entry of entries) {
+    if (!(await isPopulated(ctx, entry))) continue;
+    await assertDiffConfigValid(ctx, 'basic');
+    return;
+  }
+};
+
 export const submoduleList = async (
   ctx: Context,
   opts: SubmoduleListOptions = {},
@@ -524,6 +540,7 @@ export const submoduleList = async (
   })) {
     entries.push(entry);
   }
+  await assertDiffConfigOnFirstPopulated(ctx, entries);
   return { entries };
 };
 

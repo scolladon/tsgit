@@ -29,12 +29,24 @@ import {
   revertRun,
 } from '../../../../src/application/commands/revert.js';
 import { show } from '../../../../src/application/commands/show.js';
+import {
+  stashApply,
+  stashDrop,
+  stashList,
+  stashPop,
+  stashPush,
+} from '../../../../src/application/commands/stash.js';
 import { status } from '../../../../src/application/commands/status.js';
+import { submoduleList } from '../../../../src/application/commands/submodule.js';
 import { tagCreate } from '../../../../src/application/commands/tag.js';
 import { whatchanged } from '../../../../src/application/commands/whatchanged.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
+import { writeObject } from '../../../../src/application/primitives/write-object.js';
+import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
-import type { AuthorIdentity } from '../../../../src/domain/objects/index.js';
+import type { AuthorIdentity, Blob, ObjectId } from '../../../../src/domain/objects/index.js';
+import { FILE_MODE } from '../../../../src/domain/objects/index.js';
+import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
 
 const AUTHOR: AuthorIdentity = {
@@ -780,6 +792,187 @@ describe('Given a sequencer stopped on a conflict and a malformed status rename 
 
       // Assert
       expect(result.kind).toBe('rebased');
+    });
+  });
+});
+
+const dirtyRepo = async (): Promise<Context> => {
+  const ctx = await seededRepo();
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a`, '1\n2\n3\n4\n');
+  return ctx;
+};
+
+const stashedRepo = async (): Promise<Context> => {
+  const ctx = await dirtyRepo();
+  await stashPush(ctx);
+  return ctx;
+};
+
+const STASH_BASIC_COMMANDS: ReadonlyArray<
+  readonly [string, () => Promise<Context>, (ctx: Context) => Promise<unknown>]
+> = [
+  ['stashPush', dirtyRepo, (ctx) => stashPush(ctx)],
+  ['stashList', seededRepo, (ctx) => stashList(ctx)],
+  ['stashApply', stashedRepo, (ctx) => stashApply(ctx)],
+  ['stashPop', stashedRepo, (ctx) => stashPop(ctx)],
+  ['stashDrop', stashedRepo, (ctx) => stashDrop(ctx)],
+];
+
+describe('Given a malformed diff.renamelimit read by stash', () => {
+  describe('When a stash command runs', () => {
+    it.each(STASH_BASIC_COMMANDS)('Then %s refuses on the bad numeric', async (_n, build, run) => {
+      // Arrange
+      const ctx = await build();
+      await appendConfig(ctx, RENAME_LIMIT);
+
+      // Act
+      const error = await catchTsgitError(() => run(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'diff.renamelimit',
+        value: 'abc',
+        reason: 'invalid unit',
+      });
+    });
+  });
+});
+
+describe('Given a malformed diff.renames and one stash', () => {
+  describe('When stashList runs', () => {
+    it('Then it refuses on diff.renames', async () => {
+      // Arrange
+      const ctx = await stashedRepo();
+      await appendConfig(ctx, REN);
+
+      // Act
+      const error = await catchTsgitError(() => stashList(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'diff.renames',
+        value: 'maybe',
+      });
+    });
+  });
+});
+
+describe('Given a malformed diff.renames and no stash', () => {
+  describe('When stashList runs', () => {
+    it('Then it lists nothing', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, REN);
+
+      // Act
+      const result = await stashList(ctx);
+
+      // Assert
+      expect(result.entries).toEqual([]);
+    });
+  });
+});
+
+describe('Given a malformed core.ignorecase in a repository without a work tree, read by stash', () => {
+  describe('When stashList runs', () => {
+    it('Then it refuses on the missing work tree', async () => {
+      // Arrange
+      const ctx = withoutWorkTree(await seededRepo());
+      await appendConfig(ctx, IC);
+
+      // Act
+      const error = await catchTsgitError(() => stashList(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: 'stash list' });
+    });
+  });
+});
+
+const GITLINK_ID = '1111111111111111111111111111111111111111' as ObjectId;
+const GITMODULES = '[submodule "foo"]\n\tpath = foo\n\turl = https://e/foo.git\n';
+
+const blobOf = (text: string): Blob => ({
+  type: 'blob',
+  content: new TextEncoder().encode(text),
+  id: '' as ObjectId,
+});
+
+const submoduleRepo = async (populated: boolean): Promise<Context> => {
+  const ctx = await seededRepo();
+  const blobId = await writeObject(ctx, blobOf(GITMODULES));
+  const tree = await writeTree(ctx, [
+    treeEntry(FILE_MODE.REGULAR, '.gitmodules', blobId),
+    treeEntry(FILE_MODE.GITLINK, 'foo', GITLINK_ID),
+  ]);
+  const commitId = await writeObject(ctx, {
+    type: 'commit',
+    id: '' as ObjectId,
+    data: {
+      tree,
+      parents: [],
+      author: AUTHOR,
+      committer: AUTHOR,
+      message: 'sub',
+      extraHeaders: [],
+    },
+  });
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/HEAD`, `${commitId}\n`);
+  if (populated) await ctx.fs.writeUtf8(`${ctx.layout.workDir}/foo/.git`, 'gitdir: ../.git\n');
+  return ctx;
+};
+
+describe('Given a malformed diff.renamelimit and one populated submodule', () => {
+  describe('When submoduleList runs', () => {
+    it('Then it refuses on the bad numeric', async () => {
+      // Arrange
+      const ctx = await submoduleRepo(true);
+      await appendConfig(ctx, RENAME_LIMIT);
+
+      // Act
+      const error = await catchTsgitError(() => submoduleList(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'diff.renamelimit',
+        value: 'abc',
+        reason: 'invalid unit',
+      });
+    });
+  });
+});
+
+describe('Given a malformed diff.renamelimit and a registered unpopulated submodule', () => {
+  describe('When submoduleList runs', () => {
+    it('Then it lists the submodule', async () => {
+      // Arrange
+      const ctx = await submoduleRepo(false);
+      await appendConfig(ctx, RENAME_LIMIT);
+
+      // Act
+      const result = await submoduleList(ctx);
+
+      // Assert
+      expect(result.entries.map((entry) => entry.name)).toEqual(['foo']);
+    });
+  });
+});
+
+describe('Given a malformed diff.renamelimit and no submodule', () => {
+  describe('When submoduleList runs', () => {
+    it('Then it lists nothing', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, RENAME_LIMIT);
+
+      // Act
+      const result = await submoduleList(ctx);
+
+      // Assert
+      expect(result.entries).toEqual([]);
     });
   });
 });

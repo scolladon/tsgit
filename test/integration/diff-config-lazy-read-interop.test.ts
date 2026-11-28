@@ -1390,3 +1390,219 @@ describe.skipIf(!GIT_AVAILABLE)(
     );
   },
 );
+
+const SUBMODULE_PATH = 's';
+
+const dirtyTree = (dir: string): void => {
+  writeFileSync(path.join(dir, 'a'), '1\n2\n3\n4\n');
+};
+
+const stashed = (dir: string): void => {
+  dirtyTree(dir);
+  gitStep(dir, 'stash', 'push');
+};
+
+const addSubmodule = async (dir: string): Promise<void> => {
+  const source = await mkdtemp(path.join(os.tmpdir(), 'tsgit-ddc-sub-'));
+  createdDirs.push(source);
+  git(source, 'init', '-q', '-b', 'main');
+  await commitFile(source, 'inner', 'inner\n');
+  gitStep(
+    dir,
+    '-c',
+    'protocol.file.allow=always',
+    'submodule',
+    'add',
+    '-q',
+    source,
+    SUBMODULE_PATH,
+  );
+  gitStep(dir, 'commit', '-q', '-m', 'add submodule');
+};
+
+/** `twin` prepares synchronously, so the submodule is built before the copy. */
+const twinWithSubmodule = async (
+  slug: string,
+  fragment: string,
+  populated: boolean,
+): Promise<Twin> => {
+  const theirs = await buildFixture(slug);
+  await addSubmodule(theirs);
+  if (!populated) gitStep(theirs, 'submodule', 'deinit', '-q', '-f', SUBMODULE_PATH);
+  const ours = `${theirs}-ours`;
+  createdDirs.push(ours);
+  await cp(theirs, ours, { recursive: true });
+  await appendFile(path.join(theirs, '.git', 'config'), fragment);
+  await appendFile(path.join(ours, '.git', 'config'), fragment);
+  return { theirs, ours };
+};
+
+const stashRow = (
+  name: string,
+  fragment: string,
+  prepare: ((dir: string) => void) | undefined,
+  args: ReadonlyArray<string>,
+  run: (repo: Repository) => Promise<unknown>,
+  refusal?: SequencerRow['refusal'],
+): SequencerRow => ({
+  name,
+  fragment,
+  ...(prepare === undefined ? {} : { prepare }),
+  args,
+  run,
+  ...(refusal === undefined ? {} : { refusal }),
+});
+
+/** apply and pop run a merge that reads `diff.renames`; push and drop never do. */
+const STASH_VERBS = [
+  ['stash push', dirtyTree, ['stash', 'push'], (r: Repository) => r.stash.push(), undefined],
+  ['stash apply', stashed, ['stash', 'apply'], (r: Repository) => r.stash.apply(), REN_REFUSAL],
+  ['stash pop', stashed, ['stash', 'pop'], (r: Repository) => r.stash.pop(), REN_REFUSAL],
+  ['stash drop', stashed, ['stash', 'drop'], (r: Repository) => r.stash.drop(), undefined],
+] as const;
+
+const STASH_ROWS: ReadonlyArray<SequencerRow> = [
+  ...STASH_VERBS.flatMap(([verb, prepare, args, run, renamesRefusal]) => [
+    stashRow(`${verb} on diff.foo.binary`, DRV, prepare, args, run, DRV_REFUSAL),
+    stashRow(`${verb} on diff.renames`, REN, prepare, args, run, renamesRefusal),
+  ]),
+  stashRow(
+    'stash push on diff.renamelimit',
+    RENAME_LIMIT,
+    dirtyTree,
+    ['stash', 'push'],
+    (r) => r.stash.push(),
+    LIMIT_REFUSAL,
+  ),
+  stashRow('stash list without a stash on diff.renames', REN, undefined, ['stash', 'list'], (r) =>
+    r.stash.list(),
+  ),
+  stashRow(
+    'stash list without a stash on diff.foo.binary',
+    DRV,
+    undefined,
+    ['stash', 'list'],
+    (r) => r.stash.list(),
+    DRV_REFUSAL,
+  ),
+  stashRow(
+    'stash list with a stash on diff.renames',
+    REN,
+    stashed,
+    ['stash', 'list'],
+    (r) => r.stash.list(),
+    REN_REFUSAL,
+  ),
+  stashRow(
+    'stash list with a stash on diff.renames then diff.foo.binary',
+    `${REN}${DRV}`,
+    stashed,
+    ['stash', 'list'],
+    (r) => r.stash.list(),
+    DRV_REFUSAL,
+  ),
+];
+
+describe.skipIf(!GIT_AVAILABLE)('Given a malformed key, When a stash verb runs', () => {
+  it.each(STASH_ROWS.map((row) => [row.name, row] as const))(
+    'Then %s answers the same in git and in tsgit',
+    async (_name, row) => {
+      // Arrange
+      const { theirs, ours } = await twin(`stash-${slugOf(row.name)}`, row.fragment, row.prepare);
+
+      // Act
+      const expected = runTheirs(theirs, row.args);
+      const data = await refusalOf(ours, row.run);
+
+      // Assert
+      expect(expected.exitCode).toBe(row.refusal === undefined ? 0 : GIT_FATAL_EXIT);
+      if (row.refusal === undefined) return expect(data).toBeUndefined();
+      expect(expected.stderr).toContain(row.refusal.key);
+      expect(data).toMatchObject(row.refusal);
+    },
+    SETUP_TIMEOUT,
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a bare repository with core.ignorecase malformed, When stash list runs',
+  () => {
+    it(
+      'Then it needs a work tree in git and in tsgit',
+      async () => {
+        // Arrange
+        const fixture = await buildFixture('stash-bare');
+        const theirs = `${fixture}-origin`;
+        const ours = `${fixture}-bare-ours`;
+        createdDirs.push(ours);
+        await cp(theirs, ours, { recursive: true });
+        await appendFile(path.join(theirs, 'config'), IC);
+        await appendFile(path.join(ours, 'config'), IC);
+
+        // Act
+        const expected = runTheirs(theirs, ['stash', 'list']);
+        const data = await refusalOf(ours, (r) => r.stash.list());
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(WORK_TREE_REFUSAL);
+        expect(data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: 'stash list' });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+const SUBMODULE_ROWS = [
+  ['a populated submodule on diff.foo.binary', true, DRV, DRV_REFUSAL],
+  ['a populated submodule on diff.renames', true, REN, undefined],
+  ['a populated submodule on diff.renamelimit', true, RENAME_LIMIT, LIMIT_REFUSAL],
+  ['a registered unpopulated submodule on diff.renamelimit', false, RENAME_LIMIT, undefined],
+] as const;
+
+describe.skipIf(!GIT_AVAILABLE)('Given a malformed key, When submodule status runs', () => {
+  it.each(SUBMODULE_ROWS)(
+    'Then %s answers the same in git and in tsgit',
+    async (name, populated, fragment, refusal) => {
+      // Arrange
+      const { theirs, ours } = await twinWithSubmodule(
+        `submodule-${slugOf(name)}`,
+        fragment,
+        populated,
+      );
+
+      // Act
+      const expected = runTheirs(theirs, ['submodule', 'status']);
+      const data = await refusalOf(ours, (r) => r.submodule.list());
+
+      // Assert
+      expect(expected.exitCode).toBe(refusal === undefined ? 0 : GIT_FATAL_EXIT);
+      if (refusal === undefined) return expect(data).toBeUndefined();
+      expect(expected.stderr).toContain(refusal.key);
+      expect(data).toMatchObject(refusal);
+    },
+    SETUP_TIMEOUT,
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed driver key and no submodule, When submodule status runs',
+  () => {
+    it(
+      'Then git resolves while tsgit still refuses at its eager gate',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await twin('submodule-none-drv', DRV);
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status']);
+        const data = await refusalOf(ours, (r) => r.submodule.list());
+
+        // Assert
+        expect(expected.exitCode).toBe(0);
+        expect(data).toMatchObject(DRV_REFUSAL);
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
