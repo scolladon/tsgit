@@ -51,3 +51,10 @@ design can apply without reopening the conversation. Each entry cites the ADR th
 - **Rule:** add one bench row for the new work and a floor twin in the same process, made of the command's settled cost plus only the work no implementation can avoid; measure both on the fixture before the ratio is set; put the gate between the measured ratio and the ratio of the defect it guards; never gate against main.
 - **Evidence:** ADR-1267, ADR-1255, ADR-1247
 - **Counter-cases:** none
+
+## D-8 — A config refusal is folded for the keys tsgit reads; display-only keys go to the ledger
+
+- **Trigger:** a git config pass the change folds also parses keys that only steer rendered text (ADR-249), and lesson 065 asks for the whole parse sequence.
+- **Rule:** validate every key tsgit consumes in that pass, with those keys' ordering rules; record the display-only keys as one row in `docs/known-divergences.md`; never add a validator that no reader uses.
+- **Evidence:** ADR-1288
+- **Counter-cases:** none
