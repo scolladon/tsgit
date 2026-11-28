@@ -19,7 +19,7 @@ matches here, and its status writes no object.
 ## Options considered
 
 1. Pair by blob-id equality only, and record the inexact case in the ledger.
-2. **Give `detectSimilarityRenames` an internal map of unstored blobs**, so the work-tree content
+2. **Give `detectSimilarityRenames` an internal map of blobs absent from the store**, so the work-tree content
    can be scored (recommended).
 3. Write the work-tree blobs to the object store first.
 
