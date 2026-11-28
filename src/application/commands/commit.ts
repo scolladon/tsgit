@@ -26,7 +26,7 @@ import {
   assertValidBooleanConfig,
   assertValidPromisorRemoteConfig,
 } from '../primitives/internal/boolean-config-guard.js';
-import { assertOperationalRepositorySettingsFirst } from '../primitives/internal/repo-state.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { updateCacheTree } from '../primitives/internal/update-cache-tree.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { reduceHeads } from '../primitives/merge-base.js';
@@ -55,7 +55,7 @@ import {
   readSquashMsg,
   readsNoFastForward,
 } from './internal/merge-state.js';
-import { assertNoPendingOperation, readHeadRaw, requireWorkTree } from './internal/repo-state.js';
+import { assertNoPendingOperation, readHeadRaw } from './internal/repo-state.js';
 import { readRevertHead } from './internal/revert-state.js';
 import { signCommitData } from './internal/sign-request.js';
 import { rejectUnmergedIndex } from './internal/unmerged-index.js';
@@ -101,8 +101,11 @@ export interface CommitResult {
  * blank and `allowEmptyMessage` is not set.
  */
 export const commit = async (ctx: Context, opts: CommitOptions): Promise<CommitResult> => {
-  await assertOperationalRepositorySettingsFirst(ctx);
-  requireWorkTree(ctx, 'commit');
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'status',
+    workTree: 'commit',
+    settingsFirst: true,
+  });
   // git refuses a malformed commit.gpgSign before hooks run, before the tree is
   // written, and before the nothing-to-commit check — mirror that ordering.
   await assertValidBooleanConfig(ctx, 'commit', undefined, ['gpgsign']);

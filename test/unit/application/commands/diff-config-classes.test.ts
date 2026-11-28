@@ -4,6 +4,7 @@ import { add } from '../../../../src/application/commands/add.js';
 import { blame } from '../../../../src/application/commands/blame.js';
 import { catFile } from '../../../../src/application/commands/cat-file.js';
 import { commit } from '../../../../src/application/commands/commit.js';
+import { describe as describeCmd } from '../../../../src/application/commands/describe.js';
 import { diff } from '../../../../src/application/commands/diff.js';
 import { grep } from '../../../../src/application/commands/grep.js';
 import { init } from '../../../../src/application/commands/init.js';
@@ -12,6 +13,8 @@ import { notesRead } from '../../../../src/application/commands/notes.js';
 import { rangeDiff } from '../../../../src/application/commands/range-diff.js';
 import { reflog } from '../../../../src/application/commands/reflog.js';
 import { show } from '../../../../src/application/commands/show.js';
+import { status } from '../../../../src/application/commands/status.js';
+import { tagCreate } from '../../../../src/application/commands/tag.js';
 import { whatchanged } from '../../../../src/application/commands/whatchanged.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
@@ -275,6 +278,139 @@ describe('Given a malformed diff.renames read by userdiff-class commands', () =>
       // Arrange
       const ctx = await seededRepo();
       await appendConfig(ctx, REN);
+
+      // Act
+      const outcome = run(ctx);
+
+      // Assert
+      await expect(outcome).resolves.toBeDefined();
+    });
+  });
+});
+
+const STATUS_RENAMES = '[status]\n\trenames = maybe\n';
+
+describe('Given a malformed status.renames and a tagged repository', () => {
+  describe('When describe runs with dirty', () => {
+    it('Then it resolves, the dirty check reading no diff config', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await tagCreate(ctx, { name: 'v1', target: 'HEAD' });
+      await appendConfig(ctx, STATUS_RENAMES);
+
+      // Act
+      const outcome = describeCmd(ctx, undefined, { dirty: true, tags: true });
+
+      // Assert
+      await expect(outcome).resolves.toBeDefined();
+    });
+  });
+});
+
+const STATUS_COMMANDS: ReadonlyArray<readonly [string, (ctx: Context) => Promise<unknown>]> = [
+  ['status', (ctx) => status(ctx)],
+  ['commit', (ctx) => commit(ctx, { message: 'two', author: AUTHOR, allowEmpty: true })],
+];
+
+describe('Given a malformed status.renames', () => {
+  describe('When status or commit runs', () => {
+    it.each(STATUS_COMMANDS)('Then %s refuses on status.renames', async (_name, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, STATUS_RENAMES);
+
+      // Act
+      const error = await catchTsgitError(() => run(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'status.renames',
+        value: 'maybe',
+      });
+    });
+  });
+});
+
+describe('Given a malformed diff.renames', () => {
+  describe('When status or commit runs', () => {
+    it.each(STATUS_COMMANDS)('Then %s refuses on diff.renames', async (_name, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, REN);
+
+      // Act
+      const error = await catchTsgitError(() => run(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'diff.renames',
+        value: 'maybe',
+      });
+    });
+  });
+});
+
+describe('Given a malformed diff.renames followed by status.renames set to true', () => {
+  describe('When status or commit runs', () => {
+    it.each(STATUS_COMMANDS)('Then %s still refuses on diff.renames', async (_name, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, `${REN}[status]\n\trenames = true\n`);
+
+      // Act
+      const error = await catchTsgitError(() => run(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: 'diff.renames' });
+    });
+  });
+});
+
+describe('Given a malformed diff.renames and status.renames set to false', () => {
+  describe('When status or commit runs', () => {
+    it.each(STATUS_COMMANDS)('Then %s resolves', async (_name, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, `[status]\n\trenames = false\n${REN}`);
+
+      // Act
+      const outcome = run(ctx);
+
+      // Assert
+      await expect(outcome).resolves.toBeDefined();
+    });
+  });
+});
+
+describe('Given a malformed core.ignorecase in a repository without a work tree', () => {
+  describe('When status or commit runs', () => {
+    it.each([
+      ['status', 'status', (ctx: Context) => status(ctx)],
+      ['commit', 'commit', (ctx: Context) => commit(ctx, { message: 'two', author: AUTHOR })],
+    ] as const)('Then %s refuses on the missing work tree', async (_name, operation, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, IC);
+      const { workDir: _workDir, ...layout } = ctx.layout;
+      const bare: Context = { ...ctx, layout: { ...layout, bare: true } };
+
+      // Act
+      const error = await catchTsgitError(() => run(bare));
+
+      // Assert
+      expect(error.data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation });
+    });
+  });
+});
+
+describe('Given status.renames set to true before a malformed diff.renames', () => {
+  describe('When status or commit runs', () => {
+    it.each(STATUS_COMMANDS)('Then %s resolves, the diff key left unparsed', async (_name, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, `[status]\n\trenames = true\n${REN}`);
 
       // Act
       const outcome = run(ctx);

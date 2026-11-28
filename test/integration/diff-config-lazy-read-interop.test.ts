@@ -504,3 +504,137 @@ describe.skipIf(!GIT_AVAILABLE)('Given core.ignorecase and a driver key, When gr
     SETUP_TIMEOUT,
   );
 });
+
+const STATUS_RENAMES = '[status]\n\trenames = maybe\n';
+const STATUS_RENAMES_FALSE = '[status]\n\trenames = false\n';
+const STATUS_RENAMES_TRUE = '[status]\n\trenames = true\n';
+const WORK_TREE_REFUSAL = 'this operation must be run in a work tree';
+
+const STATUS_VERBS: ReadonlyArray<Verb> = [
+  { name: 'status', args: ['status'], run: (r) => r.status() },
+  {
+    name: 'commit',
+    args: ['commit', '--allow-empty', '-m', 'x'],
+    run: (r) => r.commit({ message: 'x', allowEmpty: true }),
+  },
+];
+
+const STATUS_REFUSAL_ROWS = STATUS_VERBS.flatMap((verb) =>
+  (
+    [
+      ['diff.foo.binary', DRV, DRV_KEY],
+      ['diff.renames', REN, REN_KEY],
+      ['status.renames', STATUS_RENAMES, 'status.renames'],
+      ['diff.renames before status.renames=true', REN + STATUS_RENAMES_TRUE, REN_KEY],
+    ] as const
+  ).map(([label, fragment, key]) => [`${verb.name} on ${label}`, verb, fragment, key] as const),
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed key status reads, When status or commit runs',
+  () => {
+    it.each(STATUS_REFUSAL_ROWS)(
+      'Then %s refuses in git and in tsgit',
+      async (name, verb, fragment, key) => {
+        // Arrange
+        const { theirs, ours } = await twin(`st-${slugOf(name)}`, fragment);
+
+        // Act
+        const expected = runTheirs(theirs, verb.args);
+        const data = await refusalOf(ours, verb.run);
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(key);
+        expect(data).toMatchObject({ key });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a status.renames that masks diff.renames, When status runs',
+  () => {
+    it.each([
+      ['status.renames=false before diff.renames', STATUS_RENAMES_FALSE + REN],
+      ['status.renames=true before diff.renames', STATUS_RENAMES_TRUE + REN],
+    ] as const)(
+      'Then %s resolves in git and in tsgit',
+      async (label, fragment) => {
+        // Arrange
+        const { theirs, ours } = await twin(`st-mask-${slugOf(label)}`, fragment);
+
+        // Act
+        const expected = runTheirs(theirs, ['status']);
+        const data = await refusalOf(ours, (r) => r.status());
+
+        // Assert
+        expect(expected.exitCode).toBe(0);
+        expect(data).toBeUndefined();
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed status.renames, When describe --dirty runs',
+  () => {
+    it(
+      'Then it resolves in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await twin('st-describe-dirty', STATUS_RENAMES);
+
+        // Act
+        const expected = runTheirs(theirs, ['describe', '--dirty']);
+        const data = await refusalOf(ours, (r) => r.describe(undefined, { dirty: true }));
+
+        // Assert
+        expect(expected.exitCode).toBe(0);
+        expect(data).toBeUndefined();
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a bare repository with a malformed key, When status or commit runs',
+  () => {
+    it.each(
+      STATUS_VERBS.flatMap((verb) =>
+        (
+          [
+            ['core.ignorecase', IC],
+            ['diff.foo.binary', DRV],
+            ['diff.renames', REN],
+          ] as const
+        ).map(([label, fragment]) => [`${verb.name} on ${label}`, verb, fragment] as const),
+      ),
+    )(
+      'Then %s needs a work tree in git and in tsgit',
+      async (name, verb, fragment) => {
+        // Arrange
+        const fixture = await buildFixture(`st-bare-${slugOf(name)}`);
+        const theirs = `${fixture}-origin`;
+        const ours = `${fixture}-bare-ours`;
+        createdDirs.push(ours);
+        await cp(theirs, ours, { recursive: true });
+        await appendFile(path.join(theirs, 'config'), fragment);
+        await appendFile(path.join(ours, 'config'), fragment);
+
+        // Act
+        const expected = runTheirs(theirs, verb.args);
+        const data = await refusalOf(ours, verb.run);
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(WORK_TREE_REFUSAL);
+        expect(data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: verb.name });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);

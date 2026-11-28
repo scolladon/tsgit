@@ -34,6 +34,7 @@ import type {
 } from '../primitives/compare-working-tree-entry.js';
 import { assertValidPromisorRemoteConfig } from '../primitives/internal/boolean-config-guard.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { withFilterProcessPool } from '../primitives/internal/filter-process-pool.js';
 import { acquireOptionalIndexLock, type IndexLock } from '../primitives/internal/index-lock.js';
 import { hasRacyTimestamp } from '../primitives/internal/is-entry-stat-clean.js';
@@ -182,6 +183,8 @@ export interface DirtyCheckStatusOptions extends StatusOptions {
   readonly untrackedFiles?: UntrackedFilesMode;
   /** git's `--ignore-submodules=<mode>` on the command line: every gitlink takes it, the configured modes unread. */
   readonly submoduleIgnore?: SubmoduleIgnore;
+  /** The dirty check `describe --dirty` runs in-process: no diff config pass. */
+  readonly diffConfigGate?: false;
 }
 
 /** The status git runs inside a submodule for a dirty check. */
@@ -254,12 +257,24 @@ const headViewOf = async (ctx: Context): Promise<HeadView> => {
   }
 };
 
+const gateStatus = async (ctx: Context, opts: DirtyCheckStatusOptions): Promise<string> => {
+  if (opts.diffConfigGate === false) {
+    await assertOperationalRepositorySettingsFirst(ctx);
+  } else {
+    await assertOperationalRepositoryWithDiffConfig(ctx, {
+      diff: 'status',
+      workTree: 'status',
+      settingsFirst: true,
+    });
+  }
+  return requireWorkTree(ctx, 'status');
+};
+
 const statusInScope = async (
   ctx: Context,
   opts: DirtyCheckStatusOptions,
 ): Promise<StatusResult> => {
-  await assertOperationalRepositorySettingsFirst(ctx);
-  const workDir = requireWorkTree(ctx, 'status');
+  const workDir = await gateStatus(ctx, opts);
   // Promisor-remote guard (see assertValidPromisorRemoteConfig) — loaded up front.
   await assertValidPromisorRemoteConfig(ctx);
   const head = await headViewOf(ctx);
