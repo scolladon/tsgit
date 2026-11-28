@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
+import { mergeAbort } from '../../../../src/application/commands/abort-merge.js';
 import { add } from '../../../../src/application/commands/add.js';
 import { blame } from '../../../../src/application/commands/blame.js';
 import { catFile } from '../../../../src/application/commands/cat-file.js';
 import { commit } from '../../../../src/application/commands/commit.js';
+import { mergeContinue } from '../../../../src/application/commands/continue-merge.js';
 import { describe as describeCmd } from '../../../../src/application/commands/describe.js';
 import { diff } from '../../../../src/application/commands/diff.js';
 import { grep } from '../../../../src/application/commands/grep.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { log } from '../../../../src/application/commands/log.js';
+import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { notesRead } from '../../../../src/application/commands/notes.js';
 import { rangeDiff } from '../../../../src/application/commands/range-diff.js';
 import { reflog } from '../../../../src/application/commands/reflog.js';
@@ -417,6 +420,69 @@ describe('Given status.renames set to true before a malformed diff.renames', () 
 
       // Assert
       await expect(outcome).resolves.toBeDefined();
+    });
+  });
+});
+
+const withoutWorkTree = (ctx: Context): Context => {
+  const { workDir: _workDir, ...layout } = ctx.layout;
+  return { ...ctx, layout: { ...layout, bare: true } };
+};
+
+const MERGE_COMMANDS: ReadonlyArray<readonly [string, (ctx: Context) => Promise<unknown>]> = [
+  ['mergeRun', (ctx) => mergeRun(ctx, { rev: 'side' })],
+  ['mergeContinue', (ctx) => mergeContinue(ctx)],
+  ['mergeAbort', (ctx) => mergeAbort(ctx)],
+];
+
+describe('Given a malformed diff.renames read by merge', () => {
+  describe('When a merge command runs', () => {
+    it.each(MERGE_COMMANDS)('Then %s refuses on diff.renames', async (_name, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, REN);
+
+      // Act
+      const error = await catchTsgitError(() => run(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'diff.renames',
+        value: 'maybe',
+      });
+    });
+  });
+});
+
+describe('Given a malformed diff.renames followed by diff.renames set to true', () => {
+  describe('When mergeRun runs', () => {
+    it('Then the malformed first value refuses', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, `${REN}[diff]\n\trenames = true\n`);
+
+      // Act
+      const error = await catchTsgitError(() => mergeRun(ctx, { rev: 'side' }));
+
+      // Assert
+      expect(error.data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: 'diff.renames' });
+    });
+  });
+});
+
+describe('Given a malformed driver key in a repository without a work tree', () => {
+  describe('When mergeRun runs', () => {
+    it('Then it refuses on the missing work tree', async () => {
+      // Arrange
+      const ctx = withoutWorkTree(await seededRepo());
+      await appendConfig(ctx, DRV);
+
+      // Act
+      const error = await catchTsgitError(() => mergeRun(ctx, { rev: 'side' }));
+
+      // Assert
+      expect(error.data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: 'merge' });
     });
   });
 });

@@ -1,12 +1,9 @@
 import { noOperationInProgress } from '../../domain/commands/error.js';
 import type { AuthorIdentity } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { type CommitOptions, type CommitResult, commit } from './commit.js';
 import { readMergeHead } from './internal/merge-state.js';
-import {
-  assertOperationalRepositorySettingsFirst,
-  requireWorkTree,
-} from './internal/repo-state.js';
 
 export interface MergeContinueInput {
   /** Override `MERGE_MSG`. Empty/undefined falls back to the draft. */
@@ -34,8 +31,11 @@ export const mergeContinue = async (
   ctx: Context,
   opts: MergeContinueInput = {},
 ): Promise<MergeContinueResult> => {
-  await assertOperationalRepositorySettingsFirst(ctx);
-  requireWorkTree(ctx, 'merge --continue');
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'ui',
+    workTree: 'merge --continue',
+    settingsFirst: true,
+  });
   const mergeHead = await readMergeHead(ctx);
   if (mergeHead === undefined) throw noOperationInProgress('merge');
   return commit(ctx, buildCommitOptions(opts));

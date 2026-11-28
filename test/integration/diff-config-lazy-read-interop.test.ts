@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { appendFile, cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -638,3 +639,197 @@ describe.skipIf(!GIT_AVAILABLE)(
     );
   },
 );
+
+const plantMergeHead = (dir: string): void => {
+  const head = git(dir, 'rev-parse', 'side').trim();
+  writeFileSync(path.join(dir, '.git', 'MERGE_HEAD'), `${head}\n`);
+};
+
+const MERGE_VERBS: ReadonlyArray<Verb> = [
+  { name: 'merge', args: ['merge', 'side'], run: (r) => r.merge.run({ rev: 'side' }) },
+  { name: 'merge --abort', args: ['merge', '--abort'], run: (r) => r.merge.abort() },
+  { name: 'merge --continue', args: ['merge', '--continue'], run: (r) => r.merge.continue() },
+  {
+    name: 'pull --no-rebase',
+    args: ['pull', '--no-rebase'],
+    run: (r) => r.pull({ rebase: false }),
+  },
+];
+
+const MERGE_ROWS = MERGE_VERBS.flatMap((verb) =>
+  (
+    [
+      ['diff.foo.binary', DRV, DRV_KEY],
+      ['diff.renames', REN, REN_KEY],
+    ] as const
+  )
+    .filter(([, , key]) => !(verb.name.startsWith('pull') && key === REN_KEY))
+    .map(([label, fragment, key]) => [`${verb.name} on ${label}`, verb, fragment, key] as const),
+);
+
+describe.skipIf(!GIT_AVAILABLE)('Given a malformed diff key, When a merge verb runs', () => {
+  it.each(MERGE_ROWS)(
+    'Then %s refuses in git and in tsgit',
+    async (name, verb, fragment, key) => {
+      // Arrange
+      const { theirs, ours } = await twin(`mg-${slugOf(name)}`, fragment);
+
+      // Act
+      const expected = runTheirs(theirs, verb.args);
+      const data = await refusalOf(ours, verb.run);
+
+      // Assert
+      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(expected.stderr).toContain(key);
+      expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key });
+    },
+    SETUP_TIMEOUT,
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed key above core.ignorecase, When merge runs',
+  () => {
+    it.each([
+      ['merge side', ['merge', 'side'], (r: Repository) => r.merge.run({ rev: 'side' })],
+    ] as const)(
+      'Then %s names the driver key, the lowest line, in git and in tsgit',
+      async (name, args, run) => {
+        // Arrange
+        const { theirs, ours } = await twin(`mg-race-${slugOf(name)}`, DRV + IC);
+
+        // Act
+        const expected = runTheirs(theirs, args);
+        const data = await refusalOf(ours, run);
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(DRV_KEY);
+        expect(data).toMatchObject({ key: DRV_KEY });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given diff.renames then diff.renames=true, When merge runs',
+  () => {
+    it(
+      'Then the first value refuses in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await twin('mg-o34', `${REN}[diff]\n\trenames = true\n`);
+
+        // Act
+        const expected = runTheirs(theirs, ['merge', 'side']);
+        const data = await refusalOf(ours, (r) => r.merge.run({ rev: 'side' }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(REN_KEY);
+        expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: REN_KEY });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed diff.renames, When merge names no revision',
+  () => {
+    it(
+      'Then the config refuses before the revision in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await twin('mg-o37', REN);
+
+        // Act
+        const expected = runTheirs(theirs, ['merge', 'nosuchrev']);
+        const data = await refusalOf(ours, (r) => r.merge.run({ rev: 'nosuchrev' }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(REN_KEY);
+        expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: REN_KEY });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)('Given a merge in progress, When merge runs on a bad key', () => {
+  it.each([
+    ['diff.foo.binary', DRV, DRV_KEY],
+    ['diff.renames', REN, REN_KEY],
+  ] as const)(
+    'Then %s refuses before the pending merge in git and in tsgit',
+    async (label, fragment, key) => {
+      // Arrange
+      const { theirs, ours } = await twin(`mg-o39-${label}`, fragment, plantMergeHead);
+
+      // Act
+      const expected = runTheirs(theirs, ['merge', 'side']);
+      const data = await refusalOf(ours, (r) => r.merge.run({ rev: 'side' }));
+
+      // Assert
+      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(expected.stderr).toContain(key);
+      expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key });
+    },
+    SETUP_TIMEOUT,
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a bare repository with a malformed key, When merge runs',
+  () => {
+    it.each([
+      ['core.ignorecase', IC],
+      ['diff.foo.binary', DRV],
+      ['diff.renames', REN],
+    ] as const)(
+      'Then %s needs a work tree in git and in tsgit',
+      async (label, fragment) => {
+        // Arrange
+        const fixture = await buildFixture(`mg-bare-${label}`);
+        const theirs = `${fixture}-origin`;
+        const ours = `${fixture}-bare-ours`;
+        createdDirs.push(ours);
+        await cp(theirs, ours, { recursive: true });
+        await appendFile(path.join(theirs, 'config'), fragment);
+        await appendFile(path.join(ours, 'config'), fragment);
+
+        // Act
+        const expected = runTheirs(theirs, ['merge', 'main']);
+        const data = await refusalOf(ours, (r) => r.merge.run({ rev: 'main' }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(WORK_TREE_REFUSAL);
+        expect(data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: 'merge' });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)('Given a driver key and core.ignorecase, When merge runs', () => {
+  it(
+    'Then the driver key on the lower line refuses in git and in tsgit',
+    async () => {
+      // Arrange
+      const { theirs, ours } = await twin('mg-pin', DRV + IC);
+
+      // Act
+      const expected = runTheirs(theirs, ['merge', 'side']);
+      const data = await refusalOf(ours, (r) => r.merge.run({ rev: 'side' }));
+
+      // Assert
+      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(expected.stderr).toContain(DRV_KEY);
+      expect(data).toMatchObject({ key: DRV_KEY });
+    },
+    SETUP_TIMEOUT,
+  );
+});
