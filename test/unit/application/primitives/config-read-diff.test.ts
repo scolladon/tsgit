@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import {
   __resetConfigCacheForTests,
+  findFirstInvalidDiffAlgorithm,
+  findFirstInvalidIgnoreSubmodules,
   findFirstInvalidRenameLimit,
   findFirstInvalidRenames,
   findFirstStatusRenameRefusal,
@@ -341,6 +343,121 @@ describe('findFirstStatusRenameRefusal', () => {
       await seed(ctx, `[status]\n\trenames\n${REN}`);
       // Act
       const result = await findFirstStatusRenameRefusal(ctx);
+      // Assert
+      expect(result).toBeUndefined();
+    });
+  });
+});
+
+describe('findFirstInvalidDiffAlgorithm', () => {
+  describe('Given diff.algorithm = bogus on line 2', () => {
+    it('Then it returns the unknown refusal at that line', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(ctx, '[diff]\n\talgorithm = bogus\n');
+      // Act
+      const result = await findFirstInvalidDiffAlgorithm(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'unknown',
+        entry: { key: 'diff.algorithm', source, line: 2, value: 'bogus' },
+      });
+    });
+  });
+
+  describe('Given a valueless diff.algorithm', () => {
+    it('Then it returns the valueless refusal', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(ctx, '[diff]\n\talgorithm\n');
+      // Act
+      const result = await findFirstInvalidDiffAlgorithm(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'valueless',
+        entry: { key: 'diff.algorithm', source, line: 2 },
+      });
+    });
+  });
+
+  describe('Given diff.algorithm = Histogram', () => {
+    it('Then it returns undefined', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, '[diff]\n\tALGORITHM = Histogram\n');
+      // Act
+      const result = await findFirstInvalidDiffAlgorithm(ctx);
+      // Assert
+      expect(result).toBeUndefined();
+    });
+  });
+
+  describe('Given diff.algorithm = patience then diff.algorithm = bogus', () => {
+    it('Then it refuses the second entry', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(ctx, '[diff]\n\talgorithm = patience\n\talgorithm = bogus\n');
+      // Act
+      const result = await findFirstInvalidDiffAlgorithm(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'unknown',
+        entry: { key: 'diff.algorithm', source, line: 3, value: 'bogus' },
+      });
+    });
+  });
+
+  describe('Given a driver subsection algorithm = bogus', () => {
+    it('Then it returns undefined', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, '[diff "foo"]\n\talgorithm = bogus\n');
+      // Act
+      const result = await findFirstInvalidDiffAlgorithm(ctx);
+      // Assert
+      expect(result).toBeUndefined();
+    });
+  });
+});
+
+describe('findFirstInvalidIgnoreSubmodules', () => {
+  describe.each(['bogus', 'ALL'])('Given diff.ignoreSubmodules = %s on line 2', (value) => {
+    it('Then it returns the enum refusal at that line', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(ctx, `[diff]\n\tignoreSubmodules = ${value}\n`);
+      // Act
+      const result = await findFirstInvalidIgnoreSubmodules(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'enum',
+        entry: { key: 'diff.ignoresubmodules', source, line: 2, value },
+      });
+    });
+  });
+
+  describe('Given a valueless diff.ignoreSubmodules', () => {
+    it('Then it returns the valueless refusal', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(ctx, '[diff]\n\tignoreSubmodules\n');
+      // Act
+      const result = await findFirstInvalidIgnoreSubmodules(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'valueless',
+        entry: { key: 'diff.ignoresubmodules', source, line: 2 },
+      });
+    });
+  });
+
+  describe('Given diff.ignoreSubmodules = all', () => {
+    it('Then it returns undefined', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, '[diff]\n\tignoresubmodules = all\n');
+      // Act
+      const result = await findFirstInvalidIgnoreSubmodules(ctx);
       // Assert
       expect(result).toBeUndefined();
     });

@@ -8,6 +8,10 @@ import { FILE_MODE, type FileMode } from '../../../domain/objects/index.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import { gitfileTooLarge } from '../../../domain/repository/error.js';
 import { submodulePathIsSymlink } from '../../../domain/submodule/error.js';
+import {
+  parseSubmoduleIgnore,
+  type SubmoduleIgnore,
+} from '../../../domain/submodule/ignore-mode.js';
 import type { Context } from '../../../ports/context.js';
 import type { WorkingTreeDelta } from '../../primitives/compare-working-tree-entry.js';
 import {
@@ -107,18 +111,14 @@ export const submoduleState = async (
   return insideState(ctx, entry, state, deps);
 };
 
-export type SubmoduleIgnore = 'none' | 'untracked' | 'dirty' | 'all';
+export type { SubmoduleIgnore };
 
-const IGNORE_MODES: ReadonlyArray<SubmoduleIgnore> = ['none', 'untracked', 'dirty', 'all'];
 const GITMODULES_FILE = '.gitmodules';
-
-const ignoreModeOf = (value: string): SubmoduleIgnore | undefined =>
-  IGNORE_MODES.find((mode) => mode === value);
 
 /** A config value git refuses: valueless, or outside the four modes. */
 const configuredMode = ({ key, source, line, value }: LocatedConfigEntry): SubmoduleIgnore => {
   if (value === null) throw configMissingValue(key, source, line);
-  const mode = ignoreModeOf(value);
+  const mode = parseSubmoduleIgnore(value);
   if (mode === undefined) throw configInvalidEnumValue(key, source, value, line);
   return mode;
 };
@@ -156,7 +156,7 @@ export const configuredSubmoduleIgnore = async (
   const own = configuredOrUndefined(
     await findLastSubsectionEntry(ctx, 'submodule', row.name, 'ignore'),
   );
-  return own ?? (row.ignore === undefined ? undefined : ignoreModeOf(row.ignore));
+  return own ?? (row.ignore === undefined ? undefined : parseSubmoduleIgnore(row.ignore));
 };
 
 /** Where `.gitmodules` is read from: the working tree, else the blob the index records; the whole index tells an unmerged one. */

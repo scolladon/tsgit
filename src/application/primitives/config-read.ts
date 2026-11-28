@@ -20,9 +20,11 @@ import { parseRenameDetection } from '../../domain/config/rename-detection.js';
 import { TsgitError } from '../../domain/error.js';
 import type { FsckConfiguredSeverity } from '../../domain/fsck/index.js';
 import { CONFIGURABLE_MSG_IDS, FATAL_MSG_IDS, parseFsckSeverity } from '../../domain/fsck/index.js';
+import { diffAlgorithmValue } from '../../domain/merge/strategy-options.js';
 import { parseDisambiguationHint } from '../../domain/objects/disambiguation-hint.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
 import type { ReflogExpiryConfigEntry } from '../../domain/reflog/expire-policy.js';
+import { parseSubmoduleIgnore } from '../../domain/submodule/ignore-mode.js';
 import type { Context } from '../../ports/context.js';
 import { invalidateScopedConfigCache } from './config-scoped-read.js';
 import { layoutFailsTrustGate } from './internal/layout-verdict.js';
@@ -3048,6 +3050,53 @@ export const findFirstInvalidRenameLimit = async (
   const { tokens, source } = await readConfigEntry(ctx);
   const entry = firstRejectedIntInTokens(tokens, source, 'diff', 'renamelimit', 'diff.renamelimit');
   return entry === undefined ? undefined : { kind: 'numeric', entry };
+};
+
+const firstValuelessOrRejected = (
+  tokens: ReadonlyArray<ConfigToken>,
+  source: string,
+  key: string,
+  accepts: (value: string) => boolean,
+  kind: 'unknown' | 'enum',
+): DiffKeyRefusal | undefined => {
+  const fixedKey = `diff.${key}`;
+  for (const { token } of sectionEntries(tokens, exactSection('diff'))) {
+    if (token.key.toLowerCase() !== key) continue;
+    const line = token.startLine + 1;
+    if (token.value === null) return { kind: 'valueless', entry: { key: fixedKey, source, line } };
+    if (!accepts(token.value)) {
+      return { kind, entry: { key: fixedKey, source, line, value: token.value } };
+    }
+  }
+  return undefined;
+};
+
+/** `diff.algorithm`: git refuses a valueless entry and any value outside its four algorithms. */
+export const findFirstInvalidDiffAlgorithm = async (
+  ctx: Context,
+): Promise<DiffKeyRefusal | undefined> => {
+  const { tokens, source } = await readConfigEntry(ctx);
+  return firstValuelessOrRejected(
+    tokens,
+    source,
+    'algorithm',
+    (value) => diffAlgorithmValue(value) !== undefined,
+    'unknown',
+  );
+};
+
+/** `diff.ignoreSubmodules`: git refuses a valueless entry and any value but the four exact modes. */
+export const findFirstInvalidIgnoreSubmodules = async (
+  ctx: Context,
+): Promise<DiffKeyRefusal | undefined> => {
+  const { tokens, source } = await readConfigEntry(ctx);
+  return firstValuelessOrRejected(
+    tokens,
+    source,
+    'ignoresubmodules',
+    (value) => parseSubmoduleIgnore(value) !== undefined,
+    'enum',
+  );
 };
 
 const STATUS_WALK_SECTIONS: ReadonlySet<string> = new Set(['status', 'diff']);

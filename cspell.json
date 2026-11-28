@@ -1448,7 +1448,8 @@
     "zbcd",
     "zdiff",
     "zlibs",
-    "ZWNJ"
+    "ZWNJ",
+    "ignoresubmodules"
   ],
   "ignorePaths": [
     "node_modules",
