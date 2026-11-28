@@ -10,6 +10,7 @@ import {
   parseGitBoolean,
   parseGitInt,
 } from '../../../domain/config/config-ini.js';
+import { parseRenameDetection } from '../../../domain/config/rename-detection.js';
 import type { DiffAlgorithm } from '../../../domain/diff/line-diff.js';
 import type { DirectoryRenameMode } from '../../../domain/merge/directory-renames.js';
 import type { ConflictStyle } from '../../../domain/merge/merge-types.js';
@@ -19,8 +20,6 @@ import { findLastEntry, type LocatedConfigEntry } from '../config-read.js';
 
 /** git's ort fallback when no positive rename limit is configured. */
 const DEFAULT_MERGE_RENAME_LIMIT = 7000;
-
-const COPY_WORDS = new Set(['copies', 'copy']);
 
 export interface MergeRenameConfig {
   readonly detect: boolean;
@@ -51,10 +50,9 @@ const parseLimit = (entry: LocatedConfigEntry | undefined): number | undefined =
 const parseRenames = (entry: LocatedConfigEntry | undefined): boolean | undefined => {
   if (entry === undefined) return undefined;
   const { key, source, value } = requireValue(entry);
-  if (COPY_WORDS.has(value.toLowerCase())) return true;
-  const parsed = parseGitBoolean(value);
-  if (!parsed.ok) throw configBadBooleanValue(key, source, value);
-  return parsed.value;
+  const detection = parseRenameDetection(value);
+  if (detection === undefined) throw configBadBooleanValue(key, source, value);
+  return detection !== 'off';
 };
 
 /**
