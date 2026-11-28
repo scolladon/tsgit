@@ -25,10 +25,10 @@ import type {
 import type { Context } from '../../ports/context.js';
 import { readBlobContentInStreamOrder } from '../primitives/internal/blob-source.js';
 import { assertValidPromisorRemoteConfig } from '../primitives/internal/boolean-config-guard.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { loadShallowSet } from '../primitives/internal/shallow-set.js';
 import { readDeclaredObjectHeader, readObjectStreamed } from '../primitives/read-object.js';
 import { diffCommitAgainstParent } from './internal/commit-diff.js';
-import { assertOperationalRepository } from './internal/repo-state.js';
 import { resolveRevision } from './rev-parse.js';
 
 export type ShowInput = string | ReadonlyArray<string>;
@@ -111,7 +111,7 @@ export async function show(
   rev: ShowInput = DEFAULT_REV,
   opts: ShowOptions = {},
 ): Promise<ShowResult | ReadonlyArray<ShowResult>> {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'ui' });
   const withStat = opts.withStat === true;
   if (typeof rev === 'string') return buildForRev(ctx, rev, withStat);
   const results: ShowResult[] = [];

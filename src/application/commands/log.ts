@@ -1,6 +1,7 @@
 import { sortInTopologicalOrder } from '../../domain/commit/topological-sort.js';
 import type { AuthorIdentity, Commit, ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import {
   resolveLimitOptions,
   topoOrderSettle,
@@ -8,7 +9,6 @@ import {
 } from '../primitives/internal/limit-list.js';
 import { walkCommits } from '../primitives/walk-commits.js';
 import { walkCommitsByDate } from '../primitives/walk-commits-by-date.js';
-import { assertOperationalRepository } from './internal/repo-state.js';
 import { resolveCommit } from './internal/resolve-rev.js';
 
 /**
@@ -67,7 +67,7 @@ export const log = async (
   ctx: Context,
   opts: LogOptions = {},
 ): Promise<ReadonlyArray<LogEntry>> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'ui' });
   const startId = await resolveCommit(ctx, opts.rev ?? 'HEAD');
   const exclude = await Promise.all((opts.excluding ?? []).map((r) => resolveCommit(ctx, r)));
   const walk =

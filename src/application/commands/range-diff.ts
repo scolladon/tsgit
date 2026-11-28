@@ -26,6 +26,7 @@ import {
 import type { Context } from '../../ports/context.js';
 import { diffTrees } from '../primitives/diff-trees.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import {
   createObjectTypeTable,
   type ObjectTypeTable,
@@ -35,7 +36,6 @@ import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
 import { readObject } from '../primitives/read-object.js';
 import { walkCommitsByDate } from '../primitives/walk-commits-by-date.js';
-import { assertOperationalRepository } from './internal/repo-state.js';
 import { readCommittish } from './rev-parse.js';
 
 export type {
@@ -172,7 +172,7 @@ export const rangeDiff = async (
   ctx: Context,
   opts: RangeDiffOptions,
 ): Promise<ReadonlyArray<RangeDiffEntry>> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'ui' });
   const creationFactor = resolveCreationFactor(opts.creationFactor);
   // git validates both ranges, in one object table, before it walks either.
   const table = createObjectTypeTable();
