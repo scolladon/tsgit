@@ -16,6 +16,7 @@ import {
   parseIniSectionsFromTokens,
   tokenizeConfig,
 } from '../../domain/config/config-ini.js';
+import { parseRenameDetection } from '../../domain/config/rename-detection.js';
 import { TsgitError } from '../../domain/error.js';
 import type { FsckConfiguredSeverity } from '../../domain/fsck/index.js';
 import { CONFIGURABLE_MSG_IDS, FATAL_MSG_IDS, parseFsckSeverity } from '../../domain/fsck/index.js';
@@ -2981,3 +2982,155 @@ export const findFirstInvalidDiffBinary = async (
     keys: ['binary'],
     accepts: (value) => value.toLowerCase() === 'auto' || parseGitBoolean(value).ok,
   });
+
+/** An int-typed entry git's `git_config_int` refuses; a valueless entry is `value: ''`, `reason: 'invalid unit'`. */
+export interface InvalidIntEntry {
+  readonly key: string;
+  readonly source: string;
+  readonly line: number;
+  readonly value: string;
+  readonly reason: 'invalid unit' | 'out of range';
+}
+
+/** The first refusal a diff config callback meets, by kind; every entry carries its 1-based line. */
+export type DiffKeyRefusal =
+  | { readonly kind: 'boolean'; readonly entry: InvalidBooleanEntry }
+  | { readonly kind: 'numeric'; readonly entry: InvalidIntEntry }
+  | { readonly kind: 'valueless'; readonly entry: ValuelessEntry }
+  | { readonly kind: 'unknown'; readonly entry: InvalidBooleanEntry }
+  | { readonly kind: 'enum'; readonly entry: InvalidBooleanEntry };
+
+const acceptsRenameDetection = (value: string): boolean =>
+  parseRenameDetection(value) !== undefined;
+
+/** `diff.renames`: git parses every entry through `git_config_rename`, so the first bad one dies. */
+export const findFirstInvalidRenames = async (
+  ctx: Context,
+): Promise<DiffKeyRefusal | undefined> => {
+  const entry = await findFirstRejectedBoolean(ctx, {
+    section: 'diff',
+    keys: ['renames'],
+    accepts: acceptsRenameDetection,
+    fixedKey: 'diff.renames',
+  });
+  return entry === undefined ? undefined : { kind: 'boolean', entry };
+};
+
+const intRefusalOf = (
+  token: ConfigEntryToken,
+  source: string,
+  key: string,
+): InvalidIntEntry | undefined => {
+  const reason = cIntRefusal(token.value);
+  if (reason === undefined) return undefined;
+  return { key, source, line: token.startLine + 1, value: token.value ?? '', reason };
+};
+
+const firstRejectedIntInTokens = (
+  tokens: ReadonlyArray<ConfigToken>,
+  source: string,
+  section: string,
+  key: string,
+  fixedKey: string,
+): InvalidIntEntry | undefined => {
+  for (const { token } of sectionEntries(tokens, exactSection(section))) {
+    if (token.key.toLowerCase() !== key) continue;
+    const refusal = intRefusalOf(token, source, fixedKey);
+    if (refusal !== undefined) return refusal;
+  }
+  return undefined;
+};
+
+/** `diff.renamelimit`: `git_config_int` on every entry, so the first malformed one dies. */
+export const findFirstInvalidRenameLimit = async (
+  ctx: Context,
+): Promise<DiffKeyRefusal | undefined> => {
+  const { tokens, source } = await readConfigEntry(ctx);
+  const entry = firstRejectedIntInTokens(tokens, source, 'diff', 'renamelimit', 'diff.renamelimit');
+  return entry === undefined ? undefined : { kind: 'numeric', entry };
+};
+
+const STATUS_WALK_SECTIONS: ReadonlySet<string> = new Set(['status', 'diff']);
+/** git's "unset" sentinel for the rename limit slot: an explicit value equal to it leaves the slot open. */
+const RENAME_LIMIT_UNSET = -1;
+
+const statusWalkSection = (header: ConfigHeaderToken): string | undefined => {
+  const section = header.section.toLowerCase();
+  return header.subsection === undefined && STATUS_WALK_SECTIONS.has(section) ? section : undefined;
+};
+
+/** Which of git's two status slots an earlier entry already filled. */
+interface StatusSlots {
+  readonly renamesSet: boolean;
+  readonly limitSet: boolean;
+}
+
+type StatusStep =
+  | { readonly refusal: DiffKeyRefusal }
+  | { readonly refusal?: undefined; readonly slots: StatusSlots };
+
+const renamesStep = (
+  token: ConfigEntryToken,
+  source: string,
+  key: string,
+  slots: StatusSlots,
+): StatusStep => {
+  if (parseRenameDetection(token.value) !== undefined) {
+    return { slots: { ...slots, renamesSet: true } };
+  }
+  const entry = { key, source, line: token.startLine + 1, value: token.value ?? '' };
+  return { refusal: { kind: 'boolean', entry } };
+};
+
+const limitStep = (
+  token: ConfigEntryToken,
+  source: string,
+  key: string,
+  slots: StatusSlots,
+): StatusStep => {
+  const entry = intRefusalOf(token, source, key);
+  if (entry !== undefined) return { refusal: { kind: 'numeric', entry } };
+  const filled = parseGitInt(token.value);
+  const isUnset = filled.ok && filled.value === RENAME_LIMIT_UNSET;
+  return { slots: { ...slots, limitSet: slots.limitSet || !isUnset } };
+};
+
+const statusStep = (
+  section: string,
+  token: ConfigEntryToken,
+  source: string,
+  slots: StatusSlots,
+): StatusStep => {
+  const name = token.key.toLowerCase();
+  const key = `${section}.${name}`;
+  if (name === 'renames' && (section === 'status' || !slots.renamesSet)) {
+    return renamesStep(token, source, key, slots);
+  }
+  if (name === 'renamelimit' && (section === 'status' || !slots.limitSet)) {
+    return limitStep(token, source, key, slots);
+  }
+  return { slots };
+};
+
+/**
+ * git's status config walk: `status.*` and `diff.*` in file order, where a
+ * `diff.*` entry is only parsed while the matching slot is still unset.
+ */
+export const findFirstStatusRenameRefusal = async (
+  ctx: Context,
+): Promise<DiffKeyRefusal | undefined> => {
+  const { tokens, source } = await readConfigEntry(ctx);
+  let slots: StatusSlots = { renamesSet: false, limitSet: false };
+  let section: string | undefined;
+  for (const token of tokens) {
+    if (token.kind === 'header') {
+      section = statusWalkSection(token);
+      continue;
+    }
+    if (section === undefined || token.kind !== 'entry') continue;
+    const step = statusStep(section, token, source, slots);
+    if (step.refusal !== undefined) return step.refusal;
+    slots = step.slots;
+  }
+  return undefined;
+};
