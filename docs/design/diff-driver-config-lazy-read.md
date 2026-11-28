@@ -11,7 +11,7 @@
 >   default (`R  c -> d`). It also pairs them in the worktree column for intent-to-add entries
 >   (` R c -> d`). `diff.renames` and `status.renames` steer the pairing.
 >
-> Status: decisions ratified (ADRs 1288–1294, DOCTRINE D-7 and D-8); one open point, DC-8.
+> Status: decisions ratified (ADRs 1288–1294, DOCTRINE D-7 and D-8); and ADR-1295 for DC-8.
 
 ## Context
 
@@ -240,7 +240,7 @@ results change. "Off" saves the pairing cost on the dirty-check path.
 | G-b: `diff.renames` not validated by G3/G4 verbs | V1–V6, V9, O15–O18, O22, O31, O34 | The subject of D16. |
 | G-c: `status.renames`, `status.renamelimit` and `diff.renamelimit` not validated; G4's first-value rule | O19–O33, K4 | Folded: the same parse sequence (lesson 065). Half B reads these keys. |
 | G-d: `diff.foo.algorithm` valueless accepted | K1 | Folded: the same G1 list the gate already carries, missing one type. |
-| G-e: the rest of G2/G3 (K6–K9) | K6–K9 | Ledger row (ADR-1288, D-8): display-only keys, no reader. K11/K12 are read by tsgit: **DC-8**. |
+| G-e: the rest of G2/G3 (K6–K9) | K6–K9 | Ledger row (ADR-1288, D-8): display-only keys, no reader. K11/K12 are read by tsgit: folded (ADR-1295, D-8). |
 | G-f: an intent-to-add entry shows as a staged `A` | S14, S15, tsgit row | Needed by S14 (worktree rename pairing). Folded (ADR-1291). |
 | G-g: work-tree refusal after the eager config in bare repos (G8) | W1, W2 | The gate variants this change introduces for G2/G4 verbs put `requireWorkTree` first, as `assertOperationalRepositoryWithCommandKeys` already does. Folded by D-5 (same seam). Ratified for every G8 verb (ADR-1290). |
 | G-h: `merge.run` on `REN,T` | O34 | Folded: `merge` joins G3, which parses every entry. |
@@ -278,7 +278,7 @@ sequence is folded (G-c), and pairs are pinned (O-matrix).
 
 - **R1** A verb in the `none` class (§A4) never refuses because of a `diff.*` or `status.*` key (V-none, V14).
 - **R2** A G1 verb refuses on the first malformed driver key (K1–K3 grammar, `algorithm` included) with `CONFIG_MISSING_VALUE { key, source, line }` or `CONFIG_BAD_BOOLEAN_VALUE { key, source, value }`.
-- **R3** A G2 verb refuses on G1 plus every malformed `diff.renamelimit` entry with `CONFIG_BAD_NUMERIC_VALUE { key, source, value, reason }`. A valueless entry is `value: ''`, `reason: 'invalid unit'` (O46). No display-only key is validated (ADR-1288); K11/K12 per DC-8.
+- **R3** A G2 verb refuses on G1 plus every malformed `diff.renamelimit` entry with `CONFIG_BAD_NUMERIC_VALUE { key, source, value, reason }`. A valueless entry is `value: ''`, `reason: 'invalid unit'` (O46). No display-only key is validated (ADR-1288); K11/K12 join `ui` (ADR-1295).
 - **R4** A G3 verb refuses on G2 plus every malformed `diff.renames` entry (G5 grammar: K5 passes). Same key scope as R3 (ADR-1288).
 - **R5** `status` and `commit` follow G4: every `status.renames`/`status.renamelimit` entry is parsed, and `diff.renames`/`diff.renamelimit` are parsed only until a value is set (O19–O33).
 - **R6** Ordering: when the builtin's first config pass is the diff callback, a diff-class refusal and an eager-class refusal race by line, and the lowest line wins (O1–O18, O45). When the builtin runs a `git_default_config` pass first (`rebase`, `pull`, `notes show`, `submodule status`), the eager class refuses first whatever the lines (O40–O43). Two diff passes in sequence refuse in pass order (O44). The pass runs after setup, after the settings tier for `status`/`commit`, and after `requireWorkTree` for G8 verbs (W1–W3). It runs before every refusal of the command itself (O37–O39).
@@ -305,14 +305,14 @@ from the cached tokens:
 |---|---|
 | `userdiff` | the three moved driver finders, with `'algorithm'` added to `DIFF_STRING_KEYS` |
 | `basic` | `userdiff` + `findFirstInvalidRenameLimit(ctx)` (every `diff.renamelimit` entry, `git_config_int` grammar) |
-| `ui` | `basic` + `findFirstInvalidRenames(ctx)` (every `diff.renames` entry, G5 grammar, `fixedKey: 'diff.renames'`) |
+| `ui` | `basic` + `findFirstInvalidRenames(ctx)` (every `diff.renames` entry, G5 grammar, `fixedKey: 'diff.renames'`) + `findFirstInvalidDiffAlgorithm(ctx)` (K11, `diffAlgorithmValue`'s grammar) + `findFirstInvalidIgnoreSubmodules(ctx)` (K12, `submodule-state.ts`'s grammar; valueless refuses as missing) (ADR-1295) |
 | `status` | `ui` minus its two plain finders (G4 intercepts `diff.renames` and `diff.renamelimit` before chaining to G3), plus `findFirstStatusRenameRefusal(ctx)`: one walk in file order that refuses every bad `status.renames`/`status.renamelimit`, and a `diff.renames`/`diff.renamelimit` entry only while its slot is unset (G4) |
 
-git's `blame` also parses `diff.indentheuristic` and `diff.algorithm` (K6, K8). ADR-1288 adds no
-validator for a key without a reader, so `blame` stays plain `userdiff` and K6–K9 go to the
-ledger (part PD1). `diff.algorithm` and `diff.ignoreSubmodules` do have tsgit readers (K11,
-K12); whether they join the `ui`/`status` finders (and `blame`'s extras) is DC-8. Under DC-8
-option A the table above is final.
+git's `blame` also parses `diff.indentheuristic` and `diff.algorithm` (K6, K8). `blame` is
+`userdiff` plus `findFirstInvalidDiffAlgorithm` (K11; ADR-1295); `diff.indentheuristic` has no
+reader, so it goes to the ledger with K6–K9 (part PD1, ADR-1288). `status` inherits both K11 and
+K12 finders from `ui`. The readers (`readUiDiffAlgorithm`, `submoduleIgnores`) keep their
+read-time refusals as a backstop; the gate refuses first, in git's line race.
 
 ### A2. `diff.renames` grammar in the domain
 
@@ -506,7 +506,7 @@ Half A comes first. Each part is TDD and gets atomic commits. Commit types (ADR-
 | Part | Scope | Files / symbols | Tests |
 |---|---|---|---|
 | PA1 | G5 parser in the domain | new `src/domain/config/rename-detection.ts` (`parseRenameDetection`, `RenameDetection`); `merge-rename-config.ts` `parseRenames` delegates | `test/unit/domain/config/rename-detection.test.ts` + `.properties.test.ts`; `merge-rename-config` suite stays green |
-| PA2 | Class finders | `config-read.ts`: `findFirstInvalidRenames`, `findFirstInvalidRenameLimit`, `findFirstStatusRenameRefusal` (on `findFirstRejectedBoolean`/a new `findFirstRejectedInt` walk); `repo-state.ts`: move `diffDriverCandidates` out of `selectEagerCandidate`, add `'algorithm'` to `DIFF_STRING_KEYS` | unit rows K1–K5, O19–O33 (one test per row, per guard) |
+| PA2 | Class finders | `config-read.ts`: `findFirstInvalidRenames`, `findFirstInvalidRenameLimit`, `findFirstStatusRenameRefusal` (on `findFirstRejectedBoolean`/a new `findFirstRejectedInt` walk), `findFirstInvalidDiffAlgorithm`, `findFirstInvalidIgnoreSubmodules` (reusing the readers' grammars); `repo-state.ts`: move `diffDriverCandidates` out of `selectEagerCandidate`, add `'algorithm'` to `DIFF_STRING_KEYS` | unit rows K1–K5, K11, K12, O19–O33 (one test per row, per guard) |
 | PA3 | Gate variant | new `internal/diff-config-gate.ts` (`DiffConfigClass`, `assertOperationalRepositoryWithDiffConfig`, `assertDiffConfigValid`); `repo-state.ts` shares the skeleton with `assertOperationalRepositoryWithCommandKeys` | O1–O18 line race, W1–W3 order, hit path leaves the memo untouched |
 | PA4 | Wire every command (§A4) | the command files in the code map; conditional classes in `stash.ts` (`stashList`), `submodule.ts` (`submoduleList`), `rebase.ts` (`rebaseRun`); `describe.ts` `computeDirty` moves from `status(ctx)` to `statusForDirtyCheck(ctx, { diffConfigGate: false, pairRenames: false })` (no diff pass in its own repository; V-none) | per-command red test: `DRV` refuses or passes per §A4, `REN` likewise; O37–O39 per command |
 | PA5 | Interop | new `test/integration/diff-config-lazy-read-interop.test.ts`: matrix V (one row per tsgit command, `DRV` and `REN`, exit-0 vs refusal and key), O1–O36, W1–W3 | cross-tool, scrubbed env |
@@ -516,11 +516,10 @@ Half A comes first. Each part is TDD and gets atomic commits. Commit types (ADR-
 | PB4 | Interop + D-7 bench pair (ADR-1293) | `test/integration/status-renames-interop.test.ts`: `reconstruct`/`reconstructV2` extended with `2` lines, compared against **default** `git status --porcelain[=v2]` (existing suites keep `--no-renames`). `test/bench/status.bench.ts`: a tsgit-only sibling of `buildTierScenario` (no `baseline`), `RENAME_COUNT`, the pair row (`status.renames = true`) and the floor twin (`status.renames = false`) per §B5, both via `tieredScenario(MULTI_TIERS, …)`, config written by a disposed setup handle through `repo.config.set`. Helpers: `copyFixtureToScratch` (`support/fixture-scratch.ts`), `SETTLE_DELAY_MS`, `assertIndexUntouched`. Pattern to copy: `test/bench/status-racy-window.bench.ts` (pair in one file, ratio by hand). Clean-row check: `tooling/bench-ab.ts` over `tooling/bench-check.ts` (`compareToBaseline`, `DEFAULT_THRESHOLD_PCT`) | S1–S22 v1+v2; three measured ratios + the defect ratio recorded in §B5 before the gate is set; `bench:ab` clean rows unmoved |
 | PD1 | Ledger row (ADR-1288, D-8) | `docs/known-divergences.md`, section "Rare configuration and edge input": one row, text below | none (docs) |
 
-PD1's row, ready to copy (its id: the next free one the docs writer assigns; drop K11/K12's
-qualifiers if DC-8 folds them):
+PD1's row, ready to copy (its id: the next free one the docs writer assigns):
 
 > - **(diff config)** A malformed display-only diff key is accepted where git dies. Pinned
->   against git 2.56.1 (design `diff-driver-config-lazy-read`, matrix K, K6–K9, K11, K12):
+>   against git 2.56.1 (design `diff-driver-config-lazy-read`, matrix K, K6–K9):
 >   each key set alone, malformed, makes git's `status` exit 128 (and `log`, `diff`, `show`,
 >   `commit`, `blame` or `stash` per the matrix); tsgit runs, because it has no reader for the
 >   key and ADR-1288 adds no validator without one. Keys: `diff.indentHeuristic`,
@@ -528,8 +527,7 @@ qualifiers if DC-8 folds them):
 >   `color.diff`, `diff.context`, `diff.interHunkContext`, `diff.noprefix`, `diff.relative`,
 >   `diff.autoRefreshIndex`, `diff.trustExitCode`, `diff.colorMoved`, `diff.colorMovedWS`,
 >   `diff.statNameWidth`, `diff.orderFile`, `diff.external`, `diff.wordRegex`, `diff.submodule`,
->   `diff.srcPrefix`; `diff.algorithm` outside `merge` (K11); `diff.ignoreSubmodules` outside
->   `status` (K12). Example: `[diff] context = -1` ⇒ git `status` exit 128; tsgit `status`
+>   `diff.srcPrefix`. Example: `[diff] context = -1` ⇒ git `status` exit 128; tsgit `status`
 >   returns its result. Edge: needs a hand-edited malformed key.
 
 ## Decision candidates
@@ -550,7 +548,7 @@ qualifiers if DC-8 folds them):
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-8 | `diff.algorithm` and `diff.ignoreSubmodules`: listed as display keys in K8/K9, but tsgit reads both (K11, K12) | A: ledger them for the verbs that have no tsgit reader; `merge`'s and `status`'s existing read-time refusals stay as they are · B: fold both into the class finders with the grammars the readers already use (`diffAlgorithmValue`, `submodule-state.ts`'s `configuredMode`): `diff.algorithm` in `ui`, `status` and `blame`'s `userdiff` extras; `diff.ignoreSubmodules` in `ui` and `status` (K11/K12 columns) · C: fold `diff.ignoreSubmodules` only (it already refuses inside `status`, so only its position in the line race moves) | B | D-8 validates "every key tsgit consumes in that pass", and tsgit consumes both. B adds no new grammar, only finders over existing parsers, and moves `status`'s `diff.ignoreSubmodules` refusal into the lowest-line race git runs (today it fires after the gate, so a lower-line eager key loses to it: unproven, one interop row per order proves it). A keeps two keys git refuses on six verbs as divergences while tsgit owns their grammars. Cost of B: two more finders and a `blame` extras list; §A1's table and PD1's row change |
+| DC-8 | `diff.algorithm` and `diff.ignoreSubmodules` (read by tsgit, K11/K12) | ADR-1295 (DOCTRINE D-8) | B: fold both into the class finders with the readers' grammars: `diff.algorithm` in `ui`, `status` and `blame`'s extras; `diff.ignoreSubmodules` in `ui` and `status` | adopted, D-8 covers it |
 
 ### Settled by doctrine, not candidates
 
