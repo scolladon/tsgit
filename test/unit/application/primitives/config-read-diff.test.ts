@@ -243,6 +243,42 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
+  describe('Given status.renamelimit = 5 then -1 then diff.renamelimit = abc', () => {
+    it('Then it refuses diff.renamelimit because the status slot reopened', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(
+        ctx,
+        '[status]\n\trenamelimit = 5\n\trenamelimit = -1\n[diff]\n\trenamelimit = abc\n',
+      );
+      // Act
+      const result = await findFirstStatusRenameRefusal(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'numeric',
+        entry: { key: 'diff.renamelimit', source, line: 5, value: 'abc', reason: 'invalid unit' },
+      });
+    });
+  });
+
+  describe('Given diff.renamelimit = 1 then status.renamelimit = -1 then diff.renamelimit = abc', () => {
+    it('Then it refuses the second diff.renamelimit', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(
+        ctx,
+        '[diff]\n\trenamelimit = 1\n[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = abc\n',
+      );
+      // Act
+      const result = await findFirstStatusRenameRefusal(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'numeric',
+        entry: { key: 'diff.renamelimit', source, line: 6, value: 'abc', reason: 'invalid unit' },
+      });
+    });
+  });
+
   describe('Given status.renames = true then diff.renames = maybe', () => {
     it('Then it returns undefined', async () => {
       // Arrange

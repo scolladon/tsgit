@@ -10,7 +10,7 @@
  *   unique:         tsgit pairs staged renames as git's status does
  *   interopSurface: status
  */
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -22,7 +22,7 @@ import {
   status as statusCmd,
 } from '../../src/application/commands/status.js';
 import type { Context } from '../../src/ports/context.js';
-import { GIT_AVAILABLE, git, runGit, runGitEnv } from './interop-helpers.js';
+import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
 
 const SETUP_TIMEOUT = 60_000;
 let clock = 1_700_000_000;
@@ -139,6 +139,13 @@ const inexactRenamesUnder =
     await writeFile(path.join(dir, 'd'), tenLines('c', 1));
     await writeFile(path.join(dir, 'h'), tenLines('f', 1));
     git(dir, 'add', 'd', 'h');
+  };
+
+const inexactRenamesUnderConfig =
+  (fragment: string) =>
+  async (dir: string): Promise<void> => {
+    await appendFile(path.join(dir, '.git', 'config'), fragment);
+    await inexactRenamesUnder('core.abbrev', '7')(dir);
   };
 
 const RENAME_MATRIX: ReadonlyArray<RenameScenario> = [
@@ -316,6 +323,37 @@ const RENAME_MATRIX: ReadonlyArray<RenameScenario> = [
     slug: 'diff-limit',
     arrange: inexactRenamesUnder('diff.renamelimit', '1'),
   },
+  {
+    label: 'status.renamelimit=5, =-1, then diff.renamelimit=1',
+    slug: 'limit-reopen',
+    arrange: inexactRenamesUnderConfig(
+      '[status]\n\trenamelimit = 5\n\trenamelimit = -1\n[diff]\n\trenamelimit = 1\n',
+    ),
+  },
+  {
+    label: 'diff.renamelimit=1 then status.renamelimit=-1',
+    slug: 'limit-reopen-default',
+    arrange: inexactRenamesUnderConfig('[diff]\n\trenamelimit = 1\n[status]\n\trenamelimit = -1\n'),
+  },
+  {
+    label: 'diff.renamelimit=1, status.renamelimit=-1, then diff.renamelimit=5',
+    slug: 'limit-reopen-diff-again',
+    arrange: inexactRenamesUnderConfig(
+      '[diff]\n\trenamelimit = 1\n[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = 5\n',
+    ),
+  },
+  {
+    label: 'status.renamelimit=-1, diff.renamelimit=1, then status.renamelimit=5',
+    slug: 'limit-reopen-status-last',
+    arrange: inexactRenamesUnderConfig(
+      '[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = 1\n[status]\n\trenamelimit = 5\n',
+    ),
+  },
+  {
+    label: 'diff.renamelimit=1 then diff.renamelimit=5',
+    slug: 'limit-diff-first',
+    arrange: inexactRenamesUnderConfig('[diff]\n\trenamelimit = 1\n\trenamelimit = 5\n'),
+  },
 ];
 
 describe.skipIf(!GIT_AVAILABLE)('status interop — staged rename pairing', () => {
@@ -393,3 +431,48 @@ describe.skipIf(!GIT_AVAILABLE)('status interop — rename limit beyond the defa
     },
   );
 });
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'status interop — a reopened rename limit slot reads diff.renamelimit',
+  () => {
+    describe.each([
+      {
+        title: 'status.renamelimit=5, =-1, then diff.renamelimit=abc',
+        fragment: '[status]\n\trenamelimit = 5\n\trenamelimit = -1\n[diff]\n\trenamelimit = abc\n',
+      },
+      {
+        title: 'status.renamelimit=-1 then diff.renamelimit=abc',
+        fragment: '[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = abc\n',
+      },
+    ])('Given $title', ({ fragment }) => {
+      describe('When status runs', () => {
+        it(
+          'Then tsgit refuses the bad numeric value as git does',
+          async () => {
+            // Arrange
+            const { dir, ctx } = await baseRepo(`refuse${fragment.length}`);
+            await appendFile(path.join(dir, '.git', 'config'), fragment);
+
+            // Act
+            const gitResult = tryRunGitWithExit(['-C', dir, 'status', '--porcelain']);
+            const error = await statusCmd(ctx).catch((e: unknown) => e);
+
+            // Assert
+            expect(gitResult.exitCode).toBe(128);
+            expect(gitResult.stderr.split('\n')[0]).toContain(
+              "bad numeric config value 'abc' for 'diff.renamelimit'",
+            );
+            expect(error).toMatchObject({
+              data: {
+                code: 'CONFIG_BAD_NUMERIC_VALUE',
+                key: 'diff.renamelimit',
+                value: 'abc',
+              },
+            });
+          },
+          SETUP_TIMEOUT,
+        );
+      });
+    });
+  },
+);

@@ -3141,7 +3141,7 @@ const limitStep = (
   if (entry !== undefined) return { refusal: { kind: 'numeric', entry } };
   const filled = parseGitInt(token.value);
   const isUnset = filled.ok && filled.value === RENAME_LIMIT_UNSET;
-  return { slots: { ...slots, limitSet: slots.limitSet || !isUnset } };
+  return { slots: { ...slots, limitSet: !isUnset } };
 };
 
 const statusStep = (

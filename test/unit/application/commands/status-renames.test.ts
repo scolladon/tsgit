@@ -450,6 +450,48 @@ describe('status staged renames', () => {
     });
   });
 
+  describe.each([
+    {
+      title: 'status.renamelimit=5, status.renamelimit=-1, then diff.renamelimit=1',
+      fragment: '[status]\n\trenamelimit = 5\n\trenamelimit = -1\n[diff]\n\trenamelimit = 1\n',
+      limit: 1,
+    },
+    {
+      title: 'diff.renamelimit=1 then status.renamelimit=-1',
+      fragment: '[diff]\n\trenamelimit = 1\n[status]\n\trenamelimit = -1\n',
+      limit: undefined,
+    },
+    {
+      title: 'diff.renamelimit=1, status.renamelimit=-1, then diff.renamelimit=5',
+      fragment:
+        '[diff]\n\trenamelimit = 1\n[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = 5\n',
+      limit: 5,
+    },
+    {
+      title: 'status.renamelimit=-1, diff.renamelimit=1, then status.renamelimit=7',
+      fragment:
+        '[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = 1\n[status]\n\trenamelimit = 7\n',
+      limit: 7,
+    },
+    {
+      title: 'diff.renamelimit=1 then diff.renamelimit=5',
+      fragment: '[diff]\n\trenamelimit = 1\n\trenamelimit = 5\n',
+      limit: 1,
+    },
+  ])('Given $title', ({ fragment, limit }) => {
+    describe('When the rename config is read', () => {
+      it('Then the limit follows the last write of git slot', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, fragment);
+        // Act
+        const sut = await readStatusRenameConfig(ctx);
+        // Assert
+        expect(sut).toEqual({ mode: 'renames', limit });
+      });
+    });
+  });
+
   describe('Given diff.renames=true followed by a malformed diff.renames', () => {
     describe('When status runs', () => {
       it('Then the first value settles it and the move is renamed', async () => {
