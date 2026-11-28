@@ -229,7 +229,7 @@ describe('Given a valueless diff driver algorithm', () => {
       expect(error.data).toMatchObject({
         code: 'CONFIG_MISSING_VALUE',
         key: 'diff.foo.algorithm',
-        line: expect.any(Number),
+        line: 6,
       });
     });
   });
