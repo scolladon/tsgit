@@ -4,6 +4,7 @@ import {
   configBadZlibLevel,
   configInvalidEnumValue,
   configMissingValue,
+  configUnknownValue,
   operationInProgress,
 } from '../../../domain/commands/error.js';
 import { notARepository, workTreeConfigInvalid, workTreeRequired } from '../../../domain/index.js';
@@ -51,6 +52,7 @@ import {
   findFirstValuelessInSection,
   type InvalidBooleanEntry,
   type InvalidCompressionEntry,
+  type InvalidIntEntry,
   memoizeGateVerdict,
   openConfigEpoch,
   type ValuelessEntry,
@@ -199,13 +201,23 @@ const DIFF_STRING_KEYS: ReadonlyArray<string> = [
   'wordregex',
 ];
 
-type EagerCandidate =
+export type EagerCandidate =
+  | { readonly kind: 'numeric'; readonly line: number; readonly entry: InvalidIntEntry }
+  | { readonly kind: 'unknown'; readonly line: number; readonly entry: InvalidBooleanEntry }
   | { readonly kind: 'valueless'; readonly line: number; readonly entry: ValuelessEntry }
   | { readonly kind: 'compression'; readonly line: number; readonly entry: InvalidCompressionEntry }
   | { readonly kind: 'boolean'; readonly line: number; readonly entry: InvalidBooleanEntry }
   | { readonly kind: 'enum'; readonly line: number; readonly entry: InvalidBooleanEntry };
 
-const throwEagerCandidate = (candidate: EagerCandidate): never => {
+export const throwEagerCandidate = (candidate: EagerCandidate): never => {
+  if (candidate.kind === 'numeric') {
+    const { entry } = candidate;
+    throw configBadNumericValue(entry.key, entry.source, entry.value, entry.reason);
+  }
+  if (candidate.kind === 'unknown') {
+    const { entry } = candidate;
+    throw configUnknownValue(entry.key, entry.value, entry.source, entry.line);
+  }
   if (candidate.kind === 'valueless') {
     const { entry } = candidate;
     throw configMissingValue(entry.key, entry.source, entry.line);
@@ -273,7 +285,7 @@ const selectEagerCandidate = async (ctx: Context): Promise<EagerCandidate | unde
     ...(await coreCandidates(ctx)),
     ...(await sparseCandidates(ctx)),
     ...(await autoSetupRebaseCandidates(ctx)),
-    ...(await diffDriverCandidates(ctx)),
+    ...(await diffDriverCandidates(ctx, DIFF_STRING_KEYS)),
   ];
   return candidates.reduce<EagerCandidate | undefined>(
     (winner, candidate) => pickLowerLine(winner, candidate),
@@ -338,12 +350,13 @@ const coreCandidates = async (ctx: Context): Promise<ReadonlyArray<EagerCandidat
  * boolean key dies on a value its grammar refuses. A subsectionless `[diff]`
  * entry is not a driver key, so only subsectioned entries can refuse here.
  */
-const diffDriverCandidates = async (
+export const diffDriverCandidates = async (
   ctx: Context,
+  stringKeys: ReadonlyArray<string>,
 ): Promise<ReadonlyArray<EagerCandidate | undefined>> => {
   const subsectioned = { requireSubsection: true };
   const [valueless, boolDiff, diffBinary] = await Promise.all([
-    findFirstValuelessInSection(ctx, 'diff', DIFF_STRING_KEYS, subsectioned),
+    findFirstValuelessInSection(ctx, 'diff', stringKeys, subsectioned),
     findFirstInvalidBooleanInSection(ctx, 'diff', DIFF_BOOLEAN_KEYS, subsectioned),
     findFirstInvalidDiffBinary(ctx),
   ]);
@@ -487,23 +500,80 @@ export interface CommandBooleanKeys {
  * shared gate memo untouched; only a bad command key re-derives the eager
  * winner un-memoized, to pick the lower line.
  */
-export const assertOperationalRepositoryWithCommandKeys = async (
+export const assertOperationalRepositoryWithCommandKeys = (
   ctx: Context,
   command: CommandBooleanKeys,
+): Promise<FilePath> =>
+  assertOperationalRepositoryWithFinders(ctx, {
+    finders: [commandKeyFinder(command)],
+    workTree: command.operation,
+  });
+
+const commandKeyFinder =
+  (command: CommandBooleanKeys): RefusalFinder =>
+  async (ctx) => {
+    const invalid = await findFirstInvalidBoolean(ctx, command.section, undefined, command.keys);
+    return invalid === undefined
+      ? undefined
+      : { kind: 'boolean', line: invalid.line, entry: invalid };
+  };
+
+/** A config pass over one command's own keys; a hit races the eager config by line. */
+export type RefusalFinder = (ctx: Context) => Promise<EagerCandidate | undefined>;
+
+export interface FinderGate {
+  readonly finders: ReadonlyArray<RefusalFinder>;
+  /** `requireWorkTree` runs under this operation name before any config pass. */
+  readonly workTree?: string;
+  /** `assertRepoSettingsValid` runs after the work-tree check. */
+  readonly settingsFirst?: true;
+  /** `race` (default): a finder hit and the eager winner compete by line. `after-eager`: the eager gate runs first. */
+  readonly order?: 'race' | 'after-eager';
+}
+
+/** The lowest-line refusal among `finders`, or `undefined` when every one passes. */
+export const firstRefusal = async (
+  ctx: Context,
+  finders: ReadonlyArray<RefusalFinder>,
+): Promise<EagerCandidate | undefined> => {
+  const hits = await Promise.all(finders.map((finder) => finder(ctx)));
+  return hits.reduce<EagerCandidate | undefined>(pickLowerLine, undefined);
+};
+
+/**
+ * `assertOperationalRepository` for a builtin that reads extra config keys of
+ * its own: setup's refusals, the optional work-tree and settings tiers, then
+ * the finders. Setup runs un-memoized. A raced hit re-derives the eager winner
+ * un-memoized to pick the lower line, and a hit leaves the shared gate memo
+ * untouched.
+ */
+export const assertOperationalRepositoryWithFinders = async (
+  ctx: Context,
+  gate: FinderGate,
 ): Promise<FilePath> => {
   await assertUsableHeadAndOpenEpoch(ctx);
   assertTrustedAndFormat(ctx, await assertDiscoveryAndRoot(ctx));
-  requireWorkTree(ctx, command.operation);
-  const invalid = await findFirstInvalidBoolean(ctx, command.section, undefined, command.keys);
-  if (invalid !== undefined) await refuseCommandKey(ctx, invalid);
+  if (gate.workTree !== undefined) requireWorkTree(ctx, gate.workTree);
+  if (gate.settingsFirst === true) await assertRepoSettingsValid(ctx);
+  if (gate.order !== 'after-eager') await refuseRaced(ctx, gate.finders);
   const root = await memoizeGateVerdict(ctx, computeGateVerdict);
+  if (gate.order === 'after-eager') await refuseAfterEager(ctx, gate.finders);
   await assertWorktreeCoreBooleansValid(ctx);
   return root;
 };
 
-const refuseCommandKey = async (ctx: Context, invalid: InvalidBooleanEntry): Promise<never> => {
-  const command: EagerCandidate = { kind: 'boolean', line: invalid.line, entry: invalid };
-  return throwEagerCandidate(earlierOf(command, await selectEagerCandidate(ctx)));
+const refuseRaced = async (ctx: Context, finders: ReadonlyArray<RefusalFinder>): Promise<void> => {
+  const hit = await firstRefusal(ctx, finders);
+  if (hit === undefined) return;
+  throwEagerCandidate(earlierOf(hit, await selectEagerCandidate(ctx)));
+};
+
+const refuseAfterEager = async (
+  ctx: Context,
+  finders: ReadonlyArray<RefusalFinder>,
+): Promise<void> => {
+  const hit = await firstRefusal(ctx, finders);
+  if (hit !== undefined) throwEagerCandidate(hit);
 };
 
 const earlierOf = (command: EagerCandidate, eager: EagerCandidate | undefined): EagerCandidate =>
