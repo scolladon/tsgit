@@ -341,8 +341,9 @@ The steps run in this order:
 
 1. `assertUsableHeadAndOpenEpoch`
 2. `assertTrustedAndFormat(assertDiscoveryAndRoot)`
-3. `assertRepoSettingsValid` if `settingsFirst`
-4. `requireWorkTree` if `workTree`
+3. `requireWorkTree` if `workTree` (pinned: a bare repo with a bad `core.packedGitLimit` makes
+   `status`/`commit` refuse the work tree first; ADR-1290)
+4. `assertRepoSettingsValid` if `settingsFirst`
 5. run the class finders → `pickLowerLine`
 6. on a hit, `throwEagerCandidate(earlierOf(hit, await selectEagerCandidate(ctx)))`
 7. `memoizeGateVerdict(ctx, computeGateVerdict)`

@@ -373,7 +373,7 @@ Files:
     export interface FinderGate {
       readonly finders: ReadonlyArray<RefusalFinder>;
       readonly workTree?: string;          // requireWorkTree(ctx, workTree) before any config pass
-      readonly settingsFirst?: true;       // assertRepoSettingsValid before the work tree
+      readonly settingsFirst?: true;       // assertRepoSettingsValid, after the work-tree check
       readonly order?: 'race' | 'after-eager'; // default 'race'
     }
     export const assertOperationalRepositoryWithFinders = (ctx: Context, gate: FinderGate): Promise<FilePath>;
@@ -382,8 +382,8 @@ Files:
     Steps, in order (design §A3):
     1. `assertUsableHeadAndOpenEpoch`
     2. `assertTrustedAndFormat(ctx, await assertDiscoveryAndRoot(ctx))`
-    3. `settingsFirst` → `assertRepoSettingsValid(ctx)`
-    4. `workTree` → `requireWorkTree(ctx, workTree)`
+    3. `workTree` → `requireWorkTree(ctx, workTree)`
+    4. `settingsFirst` → `assertRepoSettingsValid(ctx)`
     5. `'race'`: hit = `firstRefusal`; a hit throws `earlierOf(hit, await selectEagerCandidate(ctx))`
        through `throwEagerCandidate`.
     6. `memoizeGateVerdict(ctx, computeGateVerdict)`
@@ -440,16 +440,12 @@ Read-only:
 
 ### TDD steps
 
-0. Pin (throwaway, not committed): a bare repo with `[core]\n\tpackedGitLimit = abc`, then
-   `git status` and `git commit --allow-empty -m x`. Design §A3 puts the settings tier (step 3)
-   BEFORE the work tree (step 4), and main does the same. git.c's `run_builtin` runs
-   `setup_work_tree` before `cmd_status` calls `prepare_repo_settings`, so git may print the
-   work-tree refusal instead.
-   - If git names `core.packedgitlimit`, keep §A3's order.
-   - If git prints `this operation must be run in a work tree`, stop and hand back a blocker
-     `{ unit: 'Part 4/settings-vs-work-tree', reason: <git output>, options: [swap steps 3
-     and 4 when workTree is set, keep §A3 and ledger the row] }`. The step order is the
-     design's, not this part's.
+0. Settled by the session's pin (git 2.56.1): a bare repo with `[core]\n\tpackedGitLimit = abc`
+   (or `core.ignorecase = maybe`) makes `git status` and `git commit --allow-empty -m x` print
+   `fatal: this operation must be run in a work tree` (exit 128): `run_builtin` runs
+   `setup_work_tree` before `prepare_repo_settings`. So the work-tree check (step 3) precedes the
+   settings tier (step 4) whenever `workTree` is set (ADR-1290). Add a RED row: a bare repo with a
+   bad `core.packedGitLimit` → `status` throws `WORK_TREE_REQUIRED` (main names the setting).
 1. RED: diff-config-gate.test.ts, `describe.each` over the classes with their RED keys (Shared
    facts table). Rows:
    - `userdiff` refuses K1, and resolves on `REN` and on `diff.renamelimit = abc`;
@@ -1231,9 +1227,9 @@ fix(status): hide intent-to-add entries from the staged column as git's status d
 ### Context
 
 ADR-1291, design §B3 (second half), rows S14, S15 (no pair). Commit type `feat(status):`.
-Requirement R10 (pairing half). **Depends on DC-P5.** The steps below follow the recommended
-option B. Under option A, skip the detector change and step 4. Pair by blob-id equality
-locally, and leave inexact intent-to-add pairs to a ledger row in Part 18.
+Requirement R10 (pairing half). DC-P5 is resolved as option B (ADR-1296). Add the inexact pin as a
+RED interop row: `seq 1 10 > c`, commit, `mv c d`, rewrite lines 8–10 of `d` to `X`/`Y`/`Z`,
+`git add -N d` ⇒ v1 ` R c -> d`, v2 score `R66`, `hH` = `hI` = the source's index blob.
 
 Files:
 - `src/application/commands/internal/status-rename-pairing.ts`: add
@@ -1392,7 +1388,7 @@ session or the user decides.
 | DC-P2 | Encoding `blame`'s extra finder and the class-less G8 gates | A: `DiffConfigClass` gains `'blame'` and `'none'`. B: an `extras` finder list on the gate, and `diff` optional. C: separate entry points per case. | A | A closed union keeps `CLASS_FINDERS` a total `Record` that the compiler checks. `'none'` serves `rebase.run`/`rebase.abort`/`reflog exists`, which need the work-tree-first order with no diff pass. |
 | DC-P3 | When driver keys leave the eager race | A: Part 12, after every diffed verb is wired (Parts 4–11 overlap with the eager race, which is harmless because a key is refused either way). B: first, with intermediate commits in which unwired verbs stop refusing `DRV`. | A | Every commit stays green and no verb regresses between parts. The overlap is two calls into one exported helper, not duplicated code (no jscpd hit). |
 | DC-P4 | Where `diff.ignoreSubmodules`'s grammar lives | A: move it to src/domain/submodule/ignore-mode.ts and re-export the type from submodule-state.ts. B: duplicate the four literals in config-read.ts. | A | The dependency rule forbids primitives importing commands. B duplicates a grammar. |
-| DC-P5 | Inexact intent-to-add work-tree pairing (S14 is exact, inexact is unpinned) | A: pair by blob-id equality only, and ledger the inexact case. B: give `detectSimilarityRenames` an internal `extraBlobs` map consulted by `hydrateOneId`, so the unstored work-tree blob can be scored. C: write the work-tree blobs to the object store first. | B | The prime directive, and D-5 (the seam is edited here). C writes objects that git's status never writes. A is cheaper but keeps a proven divergence. If A is chosen, Part 16 drops its detector change and Part 18 adds the ledger row. |
+| DC-P5 | Inexact intent-to-add work-tree pairing — **resolved B (ADR-1296)**: pinned, git 2.56.1 pairs `seq 1 10 > c; commit; mv c d; rewrite lines 8–10; add -N d` as ` R c -> d`, v2 `2 .R N... 100644 100644 100644 <c-index-oid> <c-index-oid> R66 d\tc` | A: pair by blob-id equality only, and ledger the inexact case. B: give `detectSimilarityRenames` an internal `extraBlobs` map consulted by `hydrateOneId`, so the unstored work-tree blob can be scored. C: write the work-tree blobs to the object store first. | B | The prime directive, and D-5 (the seam is edited here). C writes objects that git's status never writes. A is cheaper but keeps a proven divergence. If A is chosen, Part 16 drops its detector change and Part 18 adds the ledger row. |
 | DC-P6 | R7's "one scan of the cached token stream" | A: each class runs its finders as separate walks over the cached tokens (up to 7 for `ui`, no re-read). B: one fused walk per class. | A | It reuses Parts 2–3's finders unchanged. Each walk is a scan of a small in-memory token array, the checkout precedent. Part 17's `bench:ab` on the settled status row is the check. If it moves, B becomes the fold. |
 | DC-P7 | Where PD1 (the ledger row) lands | A: a standalone `docs:` part at the end, with status.md and the bench ratio. B: riding with Part 12, the last Half A part. | A | One docs part also records Part 14's measured ratio in the design and documents the new record shape. Part 12 is at its file ceiling. |
 | DC-P8 | Commit type of the dirty-check part | A: `perf(status):`. B: `feat(status):`. | A | It changes cost only, not output. ADR-1294 types the parts that change behaviour, and commitlint allows `perf`. |
