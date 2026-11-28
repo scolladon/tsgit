@@ -11,6 +11,7 @@ const GIT_FATAL_EXIT = 128;
 const REN = '[diff]\n\trenames = maybe\n';
 const DRV = '[diff "foo"]\n\tbinary = maybe\n';
 const IC = '[core]\n\tignorecase = maybe\n';
+const IDENTITY = '[user]\n\tname = A U Thor\n\temail = author@example.com\n';
 const REN_KEY = 'diff.renames';
 const DRV_KEY = 'diff.foo.binary';
 const IC_KEY = 'core.ignorecase';
@@ -66,8 +67,13 @@ interface Twin {
 }
 
 /** One fixture, copied so git and tsgit never see each other's writes. */
-const twin = async (slug: string, fragment: string): Promise<Twin> => {
+const twin = async (
+  slug: string,
+  fragment: string,
+  prepare?: (dir: string) => void,
+): Promise<Twin> => {
   const theirs = await buildFixture(slug);
+  prepare?.(theirs);
   const ours = `${theirs}-ours`;
   createdDirs.push(ours);
   await cp(theirs, ours, { recursive: true });
@@ -215,3 +221,155 @@ describe.skipIf(!GIT_AVAILABLE)('Given a malformed diff.renames on an unborn bra
     SETUP_TIMEOUT,
   );
 });
+
+const addNote = (dir: string): void => {
+  const env = { ...datedEnv(), GIT_DIR: path.join(dir, '.git'), GIT_WORK_TREE: dir };
+  expect(tryRunGitWithExit(['notes', 'add', '-m', 'n', 'HEAD'], { env }).exitCode).toBe(0);
+};
+
+const DIFF_READ_VERBS: ReadonlyArray<Verb> = [
+  { name: 'diff', args: ['diff'], run: (r) => r.diff() },
+  { name: 'reflog', args: ['reflog'], run: (r) => r.reflog() },
+  {
+    name: 'notes show',
+    args: ['notes', 'show', 'HEAD'],
+    run: (r) => r.notes.read({ object: 'HEAD' }),
+  },
+];
+
+const DIFF_READ_ROWS = DIFF_READ_VERBS.flatMap((verb) =>
+  (
+    [
+      ['diff.foo.binary', DRV, DRV_KEY],
+      ['diff.renames', REN, REN_KEY],
+    ] as const
+  ).map(([label, fragment, key]) => [`${verb.name} on ${label}`, verb, fragment, key] as const),
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed diff key, When diff, reflog or notes show runs',
+  () => {
+    it.each(DIFF_READ_ROWS)(
+      'Then %s refuses in git and in tsgit',
+      async (_label, verb, fragment, key) => {
+        // Arrange
+        const { theirs, ours } = await twin(
+          `read-${verb.name.replace(' ', '-')}`,
+          fragment,
+          addNote,
+        );
+
+        // Act
+        const expected = runTheirs(theirs, verb.args);
+        const data = await refusalOf(ours, verb.run);
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(key);
+        expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed diff.renames, When a reflog or notes verb that reads no diff config runs',
+  () => {
+    it.each([
+      [
+        'reflog expire --all',
+        ['reflog', 'expire', '--all'],
+        (r: Repository) => r.reflog({ action: 'expire', all: true }),
+      ],
+      [
+        'reflog delete',
+        ['reflog', 'delete', 'HEAD@{0}'],
+        (r: Repository) => r.reflog({ action: 'delete', ref: 'HEAD', index: 0 }),
+      ],
+      ['notes list', ['notes', 'list'], (r: Repository) => r.notes.list()],
+      [
+        'notes add',
+        ['notes', 'add', '-m', 'n', 'HEAD'],
+        (r: Repository) =>
+          r.notes.add({ object: 'HEAD', content: new TextEncoder().encode('n\n') }),
+      ],
+    ] as const)(
+      'Then %s succeeds in git and in tsgit',
+      async (name, args, run) => {
+        // Arrange
+        const { theirs, ours } = await twin(`none-${name.replace(/ /g, '-')}`, REN + IDENTITY);
+
+        // Act
+        const expected = runTheirs(theirs, args);
+        const data = await refusalOf(ours, run);
+
+        // Assert
+        expect(expected.exitCode).toBe(0);
+        expect(data).toBeUndefined();
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)('Given two malformed keys, When notes show or reflog runs', () => {
+  it.each([
+    [
+      'notes show',
+      ['notes', 'show', 'HEAD'],
+      (r: Repository) => r.notes.read({ object: 'HEAD' }),
+      REN + IC,
+      IC_KEY,
+    ],
+    ['reflog', ['reflog'], (r: Repository) => r.reflog(), DRV + IC, DRV_KEY],
+  ] as const)(
+    'Then %s names the key git names',
+    async (name, args, run, fragment, key) => {
+      // Arrange
+      const { theirs, ours } = await twin(`order-${name.replace(' ', '-')}`, fragment, addNote);
+
+      // Act
+      const expected = runTheirs(theirs, args);
+      const data = await refusalOf(ours, run);
+
+      // Assert
+      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(expected.stderr).toContain(key);
+      expect(data).toMatchObject({ key });
+    },
+    SETUP_TIMEOUT,
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed diff.renames in a bare repository, When log and reflog run',
+  () => {
+    it.each([
+      ['log', ['log', '-1'], (r: Repository) => r.log({ limit: 1 })],
+      ['reflog', ['reflog'], (r: Repository) => r.reflog()],
+    ] as const)(
+      'Then %s refuses in git and in tsgit',
+      async (name, args, run) => {
+        // Arrange
+        const { theirs, ours } = await twin(`bare-${name}`, '');
+        const bareTheirs = `${theirs}-origin`;
+        const bareOurs = `${ours}-bare`;
+        createdDirs.push(bareOurs);
+        await cp(bareTheirs, bareOurs, { recursive: true });
+        await appendFile(path.join(bareTheirs, 'config'), REN);
+        await appendFile(path.join(bareOurs, 'config'), REN);
+
+        // Act
+        const expected = runTheirs(bareTheirs, args);
+        const data = await refusalOf(bareOurs, run);
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(REN_KEY);
+        expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: REN_KEY });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);

@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { add } from '../../../../src/application/commands/add.js';
 import { commit } from '../../../../src/application/commands/commit.js';
+import { diff } from '../../../../src/application/commands/diff.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { log } from '../../../../src/application/commands/log.js';
+import { notesRead } from '../../../../src/application/commands/notes.js';
 import { rangeDiff } from '../../../../src/application/commands/range-diff.js';
+import { reflog } from '../../../../src/application/commands/reflog.js';
 import { show } from '../../../../src/application/commands/show.js';
 import { whatchanged } from '../../../../src/application/commands/whatchanged.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
@@ -123,5 +126,79 @@ describe('Given a malformed userdiff driver key', () => {
         });
       },
     );
+  });
+});
+
+const IC = '[core]\n\tignorecase = maybe\n';
+
+const DIFF_READERS: ReadonlyArray<readonly [string, (ctx: Context) => Promise<unknown>]> = [
+  ['diff', (ctx) => diff(ctx)],
+  ['reflog', (ctx) => reflog(ctx)],
+  ['notes.read', (ctx) => notesRead(ctx, { object: 'HEAD' })],
+];
+
+describe('Given a malformed diff.renames read by diff, reflog and notes', () => {
+  describe('When diff, reflog or notes.read runs', () => {
+    it.each(DIFF_READERS)('Then %s refuses with the bad boolean', async (_name, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, REN);
+
+      // Act
+      const error = await catchTsgitError(() => run(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'diff.renames',
+        value: 'maybe',
+      });
+    });
+  });
+});
+
+describe('Given a malformed diff.renames and a reflog action outside the list', () => {
+  describe('When reflog runs an action that reads no diff config', () => {
+    it('Then exists resolves', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, REN);
+
+      // Act
+      const result = await reflog(ctx, { action: 'exists', ref: 'HEAD' });
+
+      // Assert
+      expect(result).toEqual({ kind: 'exists', exists: true });
+    });
+  });
+});
+
+describe('Given a malformed diff.renames above a malformed core.ignorecase', () => {
+  describe('When notes.read runs', () => {
+    it('Then the eager core key wins', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, REN + IC);
+
+      // Act
+      const error = await catchTsgitError(() => notesRead(ctx, { object: 'HEAD' }));
+
+      // Assert
+      expect(error.data).toMatchObject({ key: 'core.ignorecase' });
+    });
+  });
+
+  describe('When reflog lists', () => {
+    it('Then the lower line wins', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, REN + IC);
+
+      // Act
+      const error = await catchTsgitError(() => reflog(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({ key: 'diff.renames' });
+    });
   });
 });
