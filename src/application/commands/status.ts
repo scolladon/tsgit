@@ -515,7 +515,7 @@ const reportStatus = async (
   const headId = await resolveRevisionName(ctx, HEAD_NAME);
   const headTree = headId === undefined ? undefined : await readHeadTreeEscaped(ctx);
   const { unmerged: groups } = tracked.grouped;
-  const staged = withoutUnmerged(diffIndexAgainstTreeKeyed(index, headTree), groups);
+  const staged = withoutUnmerged(diffIndexAgainstTreeKeyed(stagedView(index), headTree), groups);
   const paired = await pairStagedRenames(ctx, staged, pairing);
   const stagedKindMap = collectStagedKinds(paired);
   const changes = buildChanges(stagedKindMap, scanned, headTree, tracked.stage0Map);
@@ -559,6 +559,15 @@ const untrackedSpelling = ({
 }: Pick<WalkWorkingTreeEntry, 'path' | 'isDirectory'>): FilePath =>
   isDirectory ? (`${path}${SEPARATOR}` as FilePath) : path;
 
+const isIntentToAdd = (entry: IndexEntry | undefined): entry is IndexEntry =>
+  entry?.flags.intentToAdd === true;
+
+/** git's staged column never sees an intent-to-add placeholder: it is a work-tree addition. */
+const stagedView = (index: GitIndex): GitIndex =>
+  index.entries.some(isIntentToAdd)
+    ? { ...index, entries: index.entries.filter((entry) => !isIntentToAdd(entry)) }
+    : index;
+
 /** Conflicted paths are reported only under `unmerged`, never in the staged column. */
 const withoutUnmerged = (
   diff: TreeDiff,
@@ -601,7 +610,9 @@ const buildChanges = (
 ): ChangedPath[] => {
   const paths = new Set<FilePath>(stagedKindMap.keys());
   for (const [path, delta] of workingMap) {
-    if (unstagedKindOf(delta, submodules.get(path)) !== undefined) paths.add(path);
+    if (unstagedKindOf(delta, submodules.get(path), stage0Map.get(path)) !== undefined) {
+      paths.add(path);
+    }
   }
   const changes = [...paths].map((path) =>
     buildChangedPath(
@@ -622,7 +633,9 @@ const buildChanges = (
 const unstagedKindOf = (
   delta: WorkingTreeDelta,
   checked: SubmoduleState | undefined,
+  indexEntry: IndexEntry | undefined,
 ): ChangeKind | undefined => {
+  if (isIntentToAdd(indexEntry) && delta.status !== 'absent') return 'added';
   const kind = toUnstagedKind(delta.status);
   if (kind !== undefined || checked === undefined) return kind;
   return checked.trackedChanges || checked.untrackedChanges ? 'modified' : undefined;
@@ -656,15 +669,21 @@ const buildChangedPath = (
   indexEntry: IndexEntry | undefined,
   checked: SubmoduleState | undefined,
 ): ChangedPath => {
-  const head = staged?.source ?? headTree?.entries.get(path);
-  const unstaged = delta === undefined ? undefined : unstagedKindOf(delta, checked);
+  const placeholder = isIntentToAdd(indexEntry);
+  const present = delta !== undefined && delta.status !== 'absent';
+  const head =
+    staged?.source ??
+    headTree?.entries.get(path) ??
+    (placeholder && !present ? indexEntry : undefined);
+  const unstaged = delta === undefined ? undefined : unstagedKindOf(delta, checked, indexEntry);
   const submodule = checked ?? submoduleOf(head, indexEntry);
   return {
     path,
     ...(staged !== undefined && { staged: staged.kind }),
     ...(unstaged !== undefined && { unstaged }),
     ...(head !== undefined && { head: { id: head.id, mode: head.mode } }),
-    ...(indexEntry !== undefined && { index: { id: indexEntry.id, mode: indexEntry.mode } }),
+    ...(indexEntry !== undefined &&
+      !(placeholder && present) && { index: { id: indexEntry.id, mode: indexEntry.mode } }),
     ...(delta?.worktreeMode !== undefined && { worktree: { mode: delta.worktreeMode } }),
     ...(staged?.origin !== undefined && { origin: staged.origin }),
     ...(submodule !== undefined && { submodule }),

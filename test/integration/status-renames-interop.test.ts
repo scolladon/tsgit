@@ -354,6 +354,41 @@ const RENAME_MATRIX: ReadonlyArray<RenameScenario> = [
     slug: 'limit-diff-first',
     arrange: inexactRenamesUnderConfig('[diff]\n\trenamelimit = 1\n\trenamelimit = 5\n'),
   },
+  {
+    label: 'a deleted file and an intent-to-add copy of another',
+    slug: 'ita-unstaged-delete',
+    arrange: async (dir) => {
+      await rm(path.join(dir, 'c'));
+      await writeFile(path.join(dir, 'd'), tenLines('f'));
+      git(dir, 'add', '-N', 'd');
+    },
+  },
+  {
+    label: 'a staged deletion and an intent-to-add copy of another',
+    slug: 'ita-staged-delete',
+    arrange: async (dir) => {
+      git(dir, 'rm', '-q', 'c');
+      await writeFile(path.join(dir, 'd'), tenLines('f'));
+      git(dir, 'add', '-N', 'd');
+    },
+  },
+  {
+    label: 'a tracked path unstaged then marked intent-to-add',
+    slug: 'ita-over-head',
+    arrange: async (dir) => {
+      git(dir, 'rm', '-q', '--cached', 'c');
+      git(dir, 'add', '-N', 'c');
+    },
+  },
+  {
+    label: 'an intent-to-add file removed from the work tree',
+    slug: 'ita-removed',
+    arrange: async (dir) => {
+      await writeFile(path.join(dir, 'd'), tenLines('f'));
+      git(dir, 'add', '-N', 'd');
+      await rm(path.join(dir, 'd'));
+    },
+  },
 ];
 
 describe.skipIf(!GIT_AVAILABLE)('status interop — staged rename pairing', () => {

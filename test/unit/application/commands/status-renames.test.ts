@@ -9,6 +9,7 @@ import { mv } from '../../../../src/application/commands/mv.js';
 import { rm } from '../../../../src/application/commands/rm.js';
 import { status, statusForDirtyCheck } from '../../../../src/application/commands/status.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
+import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import type { DiffChange, TreeDiff } from '../../../../src/domain/diff/diff-change.js';
 import type {
@@ -19,6 +20,7 @@ import type {
   ObjectId,
 } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 
 const AUTHOR: AuthorIdentity = {
   name: 'A',
@@ -69,6 +71,30 @@ const blobId = (ctx: Context, content: string): Promise<ObjectId> => {
     id: '' as ObjectId,
   };
   return writeObject(ctx, blob);
+};
+
+/** `git add -N`: the entry names the empty blob, carries no stat size and holds the placeholder flag. */
+const markIntentToAdd = async (ctx: Context, path: string): Promise<void> => {
+  const empty = await blobId(ctx, '');
+  const index = await readIndex(ctx);
+  const entries = index.entries.map((entry) =>
+    entry.path === path
+      ? { ...entry, id: empty, fileSize: 0, flags: { ...entry.flags, intentToAdd: true } }
+      : entry,
+  );
+  await ctx.fs.write(
+    `${ctx.layout.gitDir}/index`,
+    await serializeIndexFixtureAsync({ ...index, entries }, ctx),
+  );
+};
+
+const writeWork = (ctx: Context, path: string, content: string): Promise<void> =>
+  ctx.fs.writeUtf8(`${ctx.layout.workDir}/${path}`, content);
+
+const intentToAddFile = async (ctx: Context, path: string, content: string): Promise<void> => {
+  await writeWork(ctx, path, content);
+  await add(ctx, [path]);
+  await markIntentToAdd(ctx, path);
 };
 
 const addOf = (path: string, id: ObjectId): DiffChange => ({
@@ -556,6 +582,91 @@ describe('status staged renames', () => {
         expect(kindsOf(sut.changes)).toEqual([
           ['c', 'deleted'],
           ['d', 'added'],
+        ]);
+      });
+    });
+  });
+});
+
+describe('status intent-to-add entries', () => {
+  describe('Given a deleted tracked file and an intent-to-add copy of other content', () => {
+    describe('When status runs', () => {
+      it('Then the new path is unstaged added with only its work-tree side', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await ctx.fs.rm(`${ctx.layout.workDir}/c`);
+        await intentToAddFile(ctx, 'd', FILE_F);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes).toEqual([
+          expect.objectContaining({ path: 'c', unstaged: 'deleted' }),
+          { path: 'd', unstaged: 'added', worktree: { mode: REGULAR } },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a staged deletion and an intent-to-add copy of other content', () => {
+    describe('When status runs', () => {
+      it('Then the deletion stays staged and the copy is unstaged added', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await rm(ctx, ['c']);
+        await intentToAddFile(ctx, 'd', FILE_F);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes).toEqual([
+          expect.objectContaining({ path: 'c', staged: 'deleted' }),
+          { path: 'd', unstaged: 'added', worktree: { mode: REGULAR } },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a tracked path removed from the index and re-added as intent-to-add', () => {
+    describe('When status runs', () => {
+      it('Then it is staged deleted and unstaged added, without an index side', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        const headId = (await readIndex(ctx)).entries[0]?.id;
+        await rm(ctx, ['c'], { cached: true });
+        await intentToAddFile(ctx, 'c', TEN_LINES);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes).toEqual([
+          {
+            path: 'c',
+            staged: 'deleted',
+            unstaged: 'added',
+            head: { id: headId, mode: REGULAR },
+            worktree: { mode: REGULAR },
+          },
+        ]);
+      });
+    });
+  });
+
+  describe('Given an intent-to-add path whose file was removed', () => {
+    describe('When status runs', () => {
+      it('Then it is unstaged deleted, with the placeholder on both the head and index sides', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await intentToAddFile(ctx, 'd', FILE_F);
+        await ctx.fs.rm(`${ctx.layout.workDir}/d`);
+        const empty = await blobId(ctx, '');
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes).toEqual([
+          {
+            path: 'd',
+            unstaged: 'deleted',
+            head: { id: empty, mode: REGULAR },
+            index: { id: empty, mode: REGULAR },
+          },
         ]);
       });
     });
