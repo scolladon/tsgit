@@ -373,3 +373,134 @@ describe.skipIf(!GIT_AVAILABLE)(
     );
   },
 );
+
+const USERDIFF_VERBS: ReadonlyArray<Verb> = [
+  { name: 'grep', args: ['grep', '1'], run: (r) => r.grep({ patterns: [/1/] }) },
+  { name: 'blame', args: ['blame', 'a'], run: (r) => r.blame('a') },
+  { name: 'cat-file -p', args: ['cat-file', '-p', 'HEAD'], run: (r) => r.catFile({ ids: [] }) },
+  {
+    name: 'cat-file blob',
+    args: ['cat-file', 'blob', 'HEAD:a'],
+    run: (r) => r.catFile({ ids: [] }),
+  },
+];
+
+const slugOf = (name: string): string => name.replaceAll(' ', '-');
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed diff driver key, When grep, blame or cat-file runs',
+  () => {
+    it.each(USERDIFF_VERBS)(
+      'Then %s refuses in git and in tsgit',
+      async (verb) => {
+        // Arrange
+        const { theirs, ours } = await twin(`drv-${slugOf(verb.name)}`, DRV);
+
+        // Act
+        const expected = runTheirs(theirs, verb.args);
+        const data = await refusalOf(ours, verb.run);
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(DRV_KEY);
+        expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: DRV_KEY });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed diff.renames, When grep, blame or cat-file runs',
+  () => {
+    it.each(USERDIFF_VERBS)(
+      'Then %s resolves in git and in tsgit',
+      async (verb) => {
+        // Arrange
+        const { theirs, ours } = await twin(`ren-${slugOf(verb.name)}`, REN);
+
+        // Act
+        const expected = runTheirs(theirs, verb.args);
+        const data = await refusalOf(ours, verb.run);
+
+        // Assert
+        expect(expected.exitCode).toBe(0);
+        expect(data).toBeUndefined();
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+const VALUELESS_ALGORITHM = '[diff "foo"]\n\talgorithm\n';
+const BOGUS_ALGORITHM = '[diff]\n\talgorithm = bogus\n';
+
+describe.skipIf(!GIT_AVAILABLE)('Given a valueless diff driver algorithm, When grep runs', () => {
+  it(
+    'Then it refuses in git and in tsgit',
+    async () => {
+      // Arrange
+      const { theirs, ours } = await twin('k1-grep', VALUELESS_ALGORITHM);
+
+      // Act
+      const expected = runTheirs(theirs, ['grep', '1']);
+      const data = await refusalOf(ours, (r) => r.grep({ patterns: [/1/] }));
+
+      // Assert
+      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(data).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'diff.foo.algorithm' });
+    },
+    SETUP_TIMEOUT,
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)('Given an unknown diff.algorithm', () => {
+  it(
+    'Then blame refuses and grep resolves, in git and in tsgit',
+    async () => {
+      // Arrange
+      const blameTwin = await twin('k11-blame', BOGUS_ALGORITHM);
+      const grepTwin = await twin('k11-grep', BOGUS_ALGORITHM);
+
+      // Act
+      const blameGit = runTheirs(blameTwin.theirs, ['blame', 'a']);
+      const blameData = await refusalOf(blameTwin.ours, (r) => r.blame('a'));
+      const grepGit = runTheirs(grepTwin.theirs, ['grep', '1']);
+      const grepData = await refusalOf(grepTwin.ours, (r) => r.grep({ patterns: [/1/] }));
+
+      // Assert
+      expect(blameGit.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(blameData).toMatchObject({
+        code: 'CONFIG_UNKNOWN_VALUE',
+        key: 'diff.algorithm',
+        value: 'bogus',
+      });
+      expect(grepGit.exitCode).toBe(0);
+      expect(grepData).toBeUndefined();
+    },
+    SETUP_TIMEOUT,
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)('Given core.ignorecase and a driver key, When grep runs', () => {
+  it.each([
+    ['ignorecase first', IC + DRV, IC_KEY],
+    ['driver first', DRV + IC, DRV_KEY],
+  ] as const)(
+    'Then %s: the lowest line wins in git and in tsgit',
+    async (_label, fragment, key) => {
+      // Arrange
+      const { theirs, ours } = await twin(`race-grep-${key}`, fragment);
+
+      // Act
+      const expected = runTheirs(theirs, ['grep', '1']);
+      const data = await refusalOf(ours, (r) => r.grep({ patterns: [/1/] }));
+
+      // Assert
+      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(expected.stderr).toContain(key);
+      expect(data).toMatchObject({ key });
+    },
+    SETUP_TIMEOUT,
+  );
+});

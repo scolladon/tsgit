@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { add } from '../../../../src/application/commands/add.js';
+import { blame } from '../../../../src/application/commands/blame.js';
+import { catFile } from '../../../../src/application/commands/cat-file.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { diff } from '../../../../src/application/commands/diff.js';
+import { grep } from '../../../../src/application/commands/grep.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { log } from '../../../../src/application/commands/log.js';
 import { notesRead } from '../../../../src/application/commands/notes.js';
@@ -199,6 +202,85 @@ describe('Given a malformed diff.renames above a malformed core.ignorecase', () 
 
       // Assert
       expect(error.data).toMatchObject({ key: 'diff.renames' });
+    });
+  });
+});
+
+const VALUELESS_ALGORITHM = '[diff "foo"]\n\talgorithm\n';
+const BOGUS_ALGORITHM = '[diff]\n\talgorithm = bogus\n';
+
+const USERDIFF_COMMANDS: ReadonlyArray<readonly [string, (ctx: Context) => Promise<unknown>]> = [
+  ['grep', (ctx) => grep(ctx, { patterns: [/1/] })],
+  ['catFile', (ctx) => catFile(ctx, { ids: [] })],
+  ['blame', (ctx) => blame(ctx, 'a')],
+];
+
+describe('Given a valueless diff driver algorithm', () => {
+  describe('When a userdiff-class or blame command runs', () => {
+    it.each(USERDIFF_COMMANDS)('Then %s refuses with the missing value', async (_name, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, VALUELESS_ALGORITHM);
+
+      // Act
+      const error = await catchTsgitError(() => run(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_MISSING_VALUE',
+        key: 'diff.foo.algorithm',
+        line: expect.any(Number),
+      });
+    });
+  });
+});
+
+describe('Given an unknown diff.algorithm', () => {
+  describe('When blame runs', () => {
+    it('Then it refuses with the unknown value', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, BOGUS_ALGORITHM);
+
+      // Act
+      const error = await catchTsgitError(() => blame(ctx, 'a'));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_UNKNOWN_VALUE',
+        key: 'diff.algorithm',
+        value: 'bogus',
+      });
+    });
+  });
+
+  describe('When grep runs', () => {
+    it('Then it resolves, userdiff reading no algorithm', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, BOGUS_ALGORITHM);
+
+      // Act
+      const outcome = grep(ctx, { patterns: [/1/] });
+
+      // Assert
+      await expect(outcome).resolves.toBeDefined();
+    });
+  });
+});
+
+describe('Given a malformed diff.renames read by userdiff-class commands', () => {
+  describe('When a userdiff-class or blame command runs', () => {
+    it.each(USERDIFF_COMMANDS)('Then %s resolves', async (_name, run) => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(ctx, REN);
+
+      // Act
+      const outcome = run(ctx);
+
+      // Assert
+      await expect(outcome).resolves.toBeDefined();
     });
   });
 });

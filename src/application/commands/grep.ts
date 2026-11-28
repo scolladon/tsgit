@@ -14,6 +14,7 @@ import { matchesPathspec } from '../../domain/pathspec/index.js';
 import type { Context } from '../../ports/context.js';
 import { readBlob, readIndex, walkTree } from '../primitives/index.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
 import { createObjectTypeTable } from '../primitives/internal/object-type-table.js';
 import { peelToTreeOrBlob, type SearchableKind } from '../primitives/internal/peel.js';
@@ -25,7 +26,7 @@ import {
   grepDefaultDriverReader,
 } from './internal/grep-binary-override.js';
 import { resolveCommandPathspec } from './internal/pathspec-intake.js';
-import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
+import { requireWorkTree } from './internal/repo-state.js';
 import { resolveReference } from './internal/resolve-rev.js';
 import type { RevisionPath } from './rev-parse.js';
 
@@ -291,7 +292,7 @@ export async function grep(ctx: Context, opts: GrepOptions): Promise<GrepResult>
   // pattern — git parses config at startup, before validating arguments. The
   // repo-settings class is included here for the same reason: a `grep` with
   // no pattern never reaches the tree walk that would otherwise touch it.
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'userdiff' });
   await assertRepoSettingsValid(ctx);
   if (opts.patterns.length === 0) {
     throw invalidOption('patterns', 'at least one pattern required');

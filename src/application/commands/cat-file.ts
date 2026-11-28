@@ -12,8 +12,8 @@
 import { ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { catFileBatch } from '../primitives/cat-file-batch.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import type { CatFileBatchEntry, CatFileBatchOptions } from '../primitives/types.js';
-import { assertOperationalRepository } from './internal/repo-state.js';
 
 export type { CatFileBatchEntry };
 
@@ -36,7 +36,7 @@ const coerceId = (id: ObjectId | string): ObjectId =>
   typeof id === 'string' ? ObjectId.from(id) : id;
 
 export const catFile = async (ctx: Context, opts: CatFileInput): Promise<CatFileResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'userdiff' });
   const ids = opts.ids.map(coerceId);
   const batchOptions: CatFileBatchOptions | undefined =
     opts.maxBytes === undefined ? undefined : { maxBytes: opts.maxBytes };
