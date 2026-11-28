@@ -649,11 +649,6 @@ const MERGE_VERBS: ReadonlyArray<Verb> = [
   { name: 'merge', args: ['merge', 'side'], run: (r) => r.merge.run({ rev: 'side' }) },
   { name: 'merge --abort', args: ['merge', '--abort'], run: (r) => r.merge.abort() },
   { name: 'merge --continue', args: ['merge', '--continue'], run: (r) => r.merge.continue() },
-  {
-    name: 'pull --no-rebase',
-    args: ['pull', '--no-rebase'],
-    run: (r) => r.pull({ rebase: false }),
-  },
 ];
 
 const MERGE_ROWS = MERGE_VERBS.flatMap((verb) =>
@@ -662,9 +657,7 @@ const MERGE_ROWS = MERGE_VERBS.flatMap((verb) =>
       ['diff.foo.binary', DRV, DRV_KEY],
       ['diff.renames', REN, REN_KEY],
     ] as const
-  )
-    .filter(([, , key]) => !(verb.name.startsWith('pull') && key === REN_KEY))
-    .map(([label, fragment, key]) => [`${verb.name} on ${label}`, verb, fragment, key] as const),
+  ).map(([label, fragment, key]) => [`${verb.name} on ${label}`, verb, fragment, key] as const),
 );
 
 describe.skipIf(!GIT_AVAILABLE)('Given a malformed diff key, When a merge verb runs', () => {
@@ -686,6 +679,96 @@ describe.skipIf(!GIT_AVAILABLE)('Given a malformed diff key, When a merge verb r
     SETUP_TIMEOUT,
   );
 });
+
+const PULL_VERBS: ReadonlyArray<Verb> = [
+  { name: 'pull', args: ['pull', '--no-rebase'], run: (r) => r.pull({ rebase: false }) },
+  { name: 'pull', args: ['pull', '--rebase'], run: (r) => r.pull({ rebase: true }) },
+  { name: 'pull', args: ['pull', '--ff-only'], run: (r) => r.pull({ fastForward: 'only' }) },
+];
+
+const PULL_ROWS = PULL_VERBS.flatMap((verb) =>
+  (
+    [
+      ['diff.foo.binary', DRV, DRV_KEY],
+      ['diff.renames', REN, REN_KEY],
+    ] as const
+  ).map(
+    ([label, fragment, key]) =>
+      [`${verb.args.join(' ')} on ${label}`, verb, fragment, key] as const,
+  ),
+);
+
+describe.skipIf(!GIT_AVAILABLE)('Given a malformed diff key, When pull runs', () => {
+  it.each(PULL_ROWS)(
+    'Then %s refuses before fetching in git and in tsgit',
+    async (name, verb, fragment, key) => {
+      // Arrange
+      const { theirs, ours } = await twin(`pl-${slugOf(name)}`, fragment);
+
+      // Act
+      const expected = runTheirs(theirs, verb.args);
+      const data = await refusalOf(ours, verb.run);
+
+      // Assert
+      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(expected.stderr).toContain(key);
+      expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key });
+    },
+    SETUP_TIMEOUT,
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed diff key above core.ignorecase, When pull runs',
+  () => {
+    it.each([['diff.renames', REN + IC]] as const)(
+      'Then pull on %s names core.ignorecase first in git and in tsgit',
+      async (label, fragment) => {
+        // Arrange
+        const { theirs, ours } = await twin(`pl-race-${slugOf(label)}`, fragment);
+
+        // Act
+        const expected = runTheirs(theirs, ['pull', '--no-rebase']);
+        const data = await refusalOf(ours, (r: Repository) => r.pull({ rebase: false }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(IC_KEY);
+        expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: IC_KEY });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a bare repository with core.ignorecase malformed, When pull runs',
+  () => {
+    it(
+      'Then pull needs a work tree in git and in tsgit',
+      async () => {
+        // Arrange
+        const fixture = await buildFixture('pl-bare');
+        const theirs = `${fixture}-origin`;
+        const ours = `${fixture}-bare-ours`;
+        createdDirs.push(ours);
+        await cp(theirs, ours, { recursive: true });
+        await appendFile(path.join(theirs, 'config'), IC);
+        await appendFile(path.join(ours, 'config'), IC);
+
+        // Act
+        const expected = runTheirs(theirs, ['pull']);
+        const data = await refusalOf(ours, (r: Repository) => r.pull());
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(WORK_TREE_REFUSAL);
+        expect(data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: 'pull' });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
 
 describe.skipIf(!GIT_AVAILABLE)(
   'Given a malformed key above core.ignorecase, When merge runs',
