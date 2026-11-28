@@ -1,4 +1,4 @@
-<!-- cspell:ignore userdiff textconv cachetextconv trustexitcode funcname xfuncname wordregex renamelimit indentheuristic configset wserrorhighlight suppressblankempty dirstat colormoved noprefix nonbool porcelain gitlink gitlinks diffcore -->
+<!-- cspell:ignore userdiff textconv cachetextconv trustexitcode funcname xfuncname wordregex renamelimit indentheuristic configset wserrorhighlight suppressblankempty dirstat colormoved noprefix nonbool porcelain gitlink gitlinks diffcore interhunkcontext autorefreshindex colormovedws statnamewidth orderfile ignoresubmodules srcprefix nosuchrev multisets -->
 # Design — diff-driver-config-lazy-read
 
 > Brief: backlog 32.1 row D16, plus a gap the user folded into this run.
@@ -11,7 +11,7 @@
 >   default (`R  c -> d`). It also pairs them in the worktree column for intent-to-add entries
 >   (` R c -> d`). `diff.renames` and `status.renames` steer the pairing.
 >
-> Status: draft (decisions pending).
+> Status: decisions ratified (ADRs 1288–1294, DOCTRINE D-7 and D-8); one open point, DC-8.
 
 ## Context
 
@@ -123,6 +123,14 @@ tsgit on main checks `status` and `add`.
 | K9 | `diff.context = -1`, `interhunkcontext = -1`, `noprefix`/`relative`/`autorefreshindex`/`trustexitcode = maybe`, `colormoved`/`colormovedws = bogus`, `statnamewidth = abc`, `orderfile`/`external`/`wordregex`/`submodule`/`ignoresubmodules`/`srcprefix` valueless, `color.diff = bogus` | 128 | 0 | 0 | 0 | 0 | not probed |
 | K10 | `color.ui = bogus` | 128 | 0 | 128 | 128 | 0 | outside this change (`git_color_default_config`, not a diff callback) |
 
+Two K8/K9 keys have a tsgit reader, so they were pinned on more verbs (git 2.56.1, same setup;
+columns `status`, `log -1`, `diff`, `show`, `commit --allow-empty`, `blame`, `stash list`):
+
+| # | Key | git | tsgit reader |
+|---|---|---|---|
+| K11 | `diff.algorithm = bogus` | 128 on all but `stash list` (0): `error: unknown value for config 'diff.algorithm': bogus` / `fatal: bad config variable 'diff.algorithm' in file '.git/config' at line N` | `readUiDiffAlgorithm` (`merge-rename-config.ts`), called by `merge.run` only; it refuses `configUnknownValue` there |
+| K12 | `diff.ignoreSubmodules = bogus` / valueless | 128 on `status`, `log`, `diff`, `show`, `commit`; 0 on `blame`, `stash list`. `fatal: bad --ignore-submodules argument: bogus` / `error: missing value for 'diff.ignoresubmodules'` + `bad config variable` | `submoduleIgnores` (`internal/submodule-state.ts`), called by `status` only, after its gate; last entry, `configInvalidEnumValue` / `configMissingValue` |
+
 ### Pinned matrix O — ordering (lesson 065: one row per pair of steps)
 
 | # | Config (top to bottom) | Verb | git names |
@@ -232,9 +240,9 @@ results change. "Off" saves the pairing cost on the dirty-check path.
 | G-b: `diff.renames` not validated by G3/G4 verbs | V1–V6, V9, O15–O18, O22, O31, O34 | The subject of D16. |
 | G-c: `status.renames`, `status.renamelimit` and `diff.renamelimit` not validated; G4's first-value rule | O19–O33, K4 | Folded: the same parse sequence (lesson 065). Half B reads these keys. |
 | G-d: `diff.foo.algorithm` valueless accepted | K1 | Folded: the same G1 list the gate already carries, missing one type. |
-| G-e: the rest of G2/G3 (K6–K9) | K6–K9 | Scope is **DC-1**. |
-| G-f: an intent-to-add entry shows as a staged `A` | S14, S15, tsgit row | Needed by S14 (worktree rename pairing). Scope is **DC-4**. |
-| G-g: work-tree refusal after the eager config in bare repos (G8) | W1, W2 | The gate variants this change introduces for G2/G4 verbs put `requireWorkTree` first, as `assertOperationalRepositoryWithCommandKeys` already does. Folded by D-5 (same seam). **DC-3** covers the verbs whose gate this change does not otherwise touch. |
+| G-e: the rest of G2/G3 (K6–K9) | K6–K9 | Ledger row (ADR-1288, D-8): display-only keys, no reader. K11/K12 are read by tsgit: **DC-8**. |
+| G-f: an intent-to-add entry shows as a staged `A` | S14, S15, tsgit row | Needed by S14 (worktree rename pairing). Folded (ADR-1291). |
+| G-g: work-tree refusal after the eager config in bare repos (G8) | W1, W2 | The gate variants this change introduces for G2/G4 verbs put `requireWorkTree` first, as `assertOperationalRepositoryWithCommandKeys` already does. Folded by D-5 (same seam). Ratified for every G8 verb (ADR-1290). |
 | G-h: `merge.run` on `REN,T` | O34 | Folded: `merge` joins G3, which parses every entry. |
 | G-i: staged rename/copy pairing absent from `status` | S1–S13, S18–S22 | Half B. |
 | G-j: `diff` reads `diff.renames` only through `ctx.config` (ADR-242 territory) | — | Out of scope. This change validates the key for `diff`; it does not change `diff`'s detection default. |
@@ -260,27 +268,30 @@ ADR-226 (the prime directive) and ADR-249 (structured fields only: a score, not 
 ADR-269 / `status-diff-correlation.md` (one `ChangedPath` per path). ADR-242 (`show` detects
 renames by default). ADR-1170 (the filing bar and the way back). ADR-1257 / D-6 (verdict-only
 fixes are not breaking). ADR-1287 (an additive optional member is `feat` without `!`). D-5 (fold
-divergences in an edited seam), D-7 (perf gates). Lesson 065: the whole of G4's parse
+divergences in an edited seam), D-7 (perf gates: a bench pair against a same-process floor twin),
+D-8 (a config refusal covers the keys tsgit reads; display-only keys go to the ledger).
+This change's rulings: ADR-1288 (key scope), 1289 (rename kind), 1290 (work tree first), 1291
+(intent-to-add), 1292 (`readFileAt`), 1293 (perf gate), 1294 (commit types). Lesson 065: the whole of G4's parse
 sequence is folded (G-c), and pairs are pinned (O-matrix).
 
 ## Requirements
 
 - **R1** A verb in the `none` class (§A4) never refuses because of a `diff.*` or `status.*` key (V-none, V14).
 - **R2** A G1 verb refuses on the first malformed driver key (K1–K3 grammar, `algorithm` included) with `CONFIG_MISSING_VALUE { key, source, line }` or `CONFIG_BAD_BOOLEAN_VALUE { key, source, value }`.
-- **R3** A G2 verb refuses on G1 plus every malformed `diff.renamelimit` entry with `CONFIG_BAD_NUMERIC_VALUE { key, source, value, reason }`. A valueless entry is `value: ''`, `reason: 'invalid unit'` (O46). Plus the DC-1 extension.
-- **R4** A G3 verb refuses on G2 plus every malformed `diff.renames` entry (G5 grammar: K5 passes), plus the DC-1 extension.
+- **R3** A G2 verb refuses on G1 plus every malformed `diff.renamelimit` entry with `CONFIG_BAD_NUMERIC_VALUE { key, source, value, reason }`. A valueless entry is `value: ''`, `reason: 'invalid unit'` (O46). No display-only key is validated (ADR-1288); K11/K12 per DC-8.
+- **R4** A G3 verb refuses on G2 plus every malformed `diff.renames` entry (G5 grammar: K5 passes). Same key scope as R3 (ADR-1288).
 - **R5** `status` and `commit` follow G4: every `status.renames`/`status.renamelimit` entry is parsed, and `diff.renames`/`diff.renamelimit` are parsed only until a value is set (O19–O33).
 - **R6** Ordering: when the builtin's first config pass is the diff callback, a diff-class refusal and an eager-class refusal race by line, and the lowest line wins (O1–O18, O45). When the builtin runs a `git_default_config` pass first (`rebase`, `pull`, `notes show`, `submodule status`), the eager class refuses first whatever the lines (O40–O43). Two diff passes in sequence refuse in pass order (O44). The pass runs after setup, after the settings tier for `status`/`commit`, and after `requireWorkTree` for G8 verbs (W1–W3). It runs before every refusal of the command itself (O37–O39).
 - **R7** The memoised eager verdict still serves every verb. A diff class pays one scan of the cached token stream on the hit path.
 - **R8** `status` pairs renames in the staged column under G4's effective mode: off, renames, or copies. The default is renames. Both sources and destinations are considered under copies (no harder search). The 50% threshold applies, and the limit is `status.renamelimit` → `diff.renamelimit` → 1000 (exact pairs are never limited, and the skip prints no warning). S1–S13, S18–S22.
-- **R9** The pairing reports structured data: the destination record carries the source path, the kind (rename or copy) and an integer score (`floor(score·100/maxScore)`). A renamed source has no record of its own. Shape: DC-2.
-- **R10** Worktree-column pairing for intent-to-add entries (S14–S17), if DC-4 folds it.
+- **R9** The pairing reports structured data: the destination record carries the source path, the kind (rename or copy) and an integer score (`floor(score·100/maxScore)`). A renamed source has no record of its own. Shape: ADR-1289.
+- **R10** Worktree-column pairing for intent-to-add entries, and the entry hidden from the staged column (S14–S17; ADR-1291).
 - **R11** Dirty-check consumers (the internal-consumers table) keep their results. Pairing is off there. `describe --dirty` runs no diff gate on its own repository.
 - **R12** No rendered text. The interop test rebuilds v1 (`R  c -> d`) and v2 (`2 R. … R100 d\tc`) from the fields.
 
 ## Design — Half A
 
-### A1. Diff config classes
+### A1. Diff config classes (ADR-1288)
 
 ```ts
 // src/application/primitives/internal/diff-config-gate.ts (new)
@@ -293,12 +304,15 @@ from the cached tokens:
 | Class | Finders |
 |---|---|
 | `userdiff` | the three moved driver finders, with `'algorithm'` added to `DIFF_STRING_KEYS` |
-| `basic` | `userdiff` + `findFirstInvalidRenameLimit(ctx)` (every `diff.renamelimit` entry, `git_config_int` grammar) + DC-1 |
-| `ui` | `basic` + `findFirstInvalidRenames(ctx)` (every `diff.renames` entry, G5 grammar, `fixedKey: 'diff.renames'`) + DC-1 |
+| `basic` | `userdiff` + `findFirstInvalidRenameLimit(ctx)` (every `diff.renamelimit` entry, `git_config_int` grammar) |
+| `ui` | `basic` + `findFirstInvalidRenames(ctx)` (every `diff.renames` entry, G5 grammar, `fixedKey: 'diff.renames'`) |
 | `status` | `ui` minus its two plain finders (G4 intercepts `diff.renames` and `diff.renamelimit` before chaining to G3), plus `findFirstStatusRenameRefusal(ctx)`: one walk in file order that refuses every bad `status.renames`/`status.renamelimit`, and a `diff.renames`/`diff.renamelimit` entry only while its slot is unset (G4) |
 
-`blame` reads `diff.indentheuristic`, and `diff.algorithm` itself, as `userdiff` plus extras
-(K6, K8). These extras are part of DC-1 and absent under DC-1 option A.
+git's `blame` also parses `diff.indentheuristic` and `diff.algorithm` (K6, K8). ADR-1288 adds no
+validator for a key without a reader, so `blame` stays plain `userdiff` and K6–K9 go to the
+ledger (part PD1). `diff.algorithm` and `diff.ignoreSubmodules` do have tsgit readers (K11,
+K12); whether they join the `ui`/`status` finders (and `blame`'s extras) is DC-8. Under DC-8
+option A the table above is final.
 
 ### A2. `diff.renames` grammar in the domain
 
@@ -343,19 +357,19 @@ skeleton, so the two variants share it. Its `refuseCommandKey`/`earlierOf` stay 
 
 The diff candidates race with the eager candidates only after a hit, so the memo still holds the
 eager-only verdict and `none` verbs are unaffected. Cost on the hit path: one scan of the cached
-tokens per command (the DC-6 precedent of checkout-remote-branch-dwim).
+tokens per command (the precedent of checkout-remote-branch-dwim's gate).
 
-### A4. Command mapping (every Tier-1 command)
+### A4. Command mapping (every Tier-1 command; ADR-1288, ADR-1292)
 
 | Class | tsgit commands (git evidence) |
 |---|---|
-| none | `add`, `addAll` (V-none), `archive` (tsgit serialises nothing, so tar only), `branch.*`, `bundle.*`, `checkout`, `clone`, `config.*`, `describe` (superproject), `fetch`, `fetchMissing`, `fsck`, `init`, `maintenance`, `mv`, `nameRev`, `notes.add`/`list`/`remove`, `packObjects`, `packRefs`, `push`, `rebase.abort` (V14), `rebase.run` when up to date, `reflog` `exists`/`expire`/`delete`, `remote.*`, `reset`, `revList`, `revParse`, `rm`, `shortlog`, `sparseCheckout.*`, `submodule.add`/`init`/`update`/`sync`/`deinit`, `tag.*`, `worktree.*`, `readFileAt` (DC-5) |
+| none | `add`, `addAll` (V-none), `archive` (tsgit serialises nothing, so tar only), `branch.*`, `bundle.*`, `checkout`, `clone`, `config.*`, `describe` (superproject), `fetch`, `fetchMissing`, `fsck`, `init`, `maintenance`, `mv`, `nameRev`, `notes.add`/`list`/`remove`, `packObjects`, `packRefs`, `push`, `rebase.abort` (V14), `rebase.run` when up to date, `reflog` `exists`/`expire`/`delete`, `remote.*`, `reset`, `revList`, `revParse`, `rm`, `shortlog`, `sparseCheckout.*`, `submodule.add`/`init`/`update`/`sync`/`deinit`, `tag.*`, `worktree.*`, `readFileAt` (ADR-1292) |
 | userdiff | `grep`, `catFile`, `blame` (V15) |
 | basic | `stash.push`/`apply`/`pop`/`drop` (V7), `stash.list` (V8, and `ui` when `refs/stash` exists, V9), `cherryPick.*`, `revert.*` (V10, V11), `rebase.run` past the up-to-date check, `rebase.continue`/`skip` (V12, V13), `submodule.list` when at least one gitlink is populated (V16) |
 | ui | `log`, `show`, `whatchanged`, `diff`, `rangeDiff`, `merge.run`/`continue`/`abort` (V2, V3), `notes.read` (V5), `reflog` list (V6), `pull` with the merge integration (V4; the rebase integration takes `rebase.run`'s class, V10) |
 | status | `status`, `commit` (V1) |
 
-G8 (`workTree` set): `status`, `commit`, `stash.*`, `merge.*`, `cherryPick.*`, `revert.*`, `rebase.*`.
+G8 (`workTree` set, ADR-1290): `status`, `commit`, `stash.*`, `merge.*`, `cherryPick.*`, `revert.*`, `rebase.*`.
 
 Three classes depend on a condition: `stash.list`, `submodule.list` and `rebase.run`. Each command
 checks its condition (a `refs/stash` read, a populated gitlink, the up-to-date verdict) before it
@@ -368,11 +382,11 @@ calls the class check. They do this through a second entry point,
 The G6 reads (`readMergeRenameConfig`) stay as they are. They still give O35/O36, because
 `basic` does not parse `diff.renames`.
 
-### A5. Ordering rules, restated against the matrices
+### A5. Ordering rules, restated against the matrices (ADR-1290 for W)
 
 - O1–O18: the single pass is the line race of steps 5–6.
 - O19–O33: `findFirstStatusRenameRefusal` uses the "first entry settles the slot" logic. It is one function over the tokens, so its order within the pass is the walk's.
-- W1–W3: step 4 comes before steps 5–7 for G8 verbs. The eager core class moves behind the work-tree check **for those verbs only**. That fixes G-g for them (DC-3).
+- W1–W3: step 4 comes before steps 5–7 for G8 verbs. The eager core class moves behind the work-tree check **for those verbs only**. That fixes G-g for them (ADR-1290).
 - O37–O39: every listed command already calls its gate first. Each part adds a red test per row to keep it that way.
 - O40–O45: the `order` field, as set per command in §A4.
 - Derived from source and not pinned yet. Part PA5 pins each one first, and a row that disagrees reopens §A4:
@@ -411,7 +425,7 @@ A renamed source's `deleted` record disappears. A copy source keeps its own reco
 gitlink rule (exact pass only) is pinned by S21/S22 in the interop test. Exact pairs are never
 limited (S19), and no warning is emitted (S18).
 
-### B3. Worktree pairing for intent-to-add (only if DC-4 folds it)
+### B3. Worktree pairing for intent-to-add (ADR-1291)
 
 git's worktree diff sees an intent-to-add entry as an add (`ita_invisible_in_index`). It pairs
 it with a worktree deletion (`absent`) of a tracked path whose index blob matches. The
@@ -420,7 +434,7 @@ then runs over the synthetic worktree diff (deleted entries vs intent-to-add ent
 blob hashed only for intent-to-add candidates). It runs only when both sets are non-empty. The
 record's `index` side is the source's index blob (S14).
 
-### B4. Record shape (DC-2 option A)
+### B4. Record shape (ADR-1289)
 
 ```ts
 export type ChangeKind = 'modified' | 'added' | 'deleted' | 'type-changed' | 'mode-changed' | 'renamed' | 'copied';
@@ -434,17 +448,60 @@ export interface ChangedPath {
 `staged: 'renamed'` maps to X = `R`, and `unstaged: 'renamed'` to Y = `R` (S14). `score` is git's
 integer percentage. For S11 (`RM`) the record holds `staged: 'renamed'`, `unstaged: 'modified'`,
 `head` = the source's HEAD blob, `index` = the destination's, and `worktree.mode`. `toStagedKind`
-gains the `rename`/`copy` arms (the "never emits renames" comment goes).
+gains the `rename`/`copy` arms (the "never emits renames" comment goes). Widening the exported
+`ChangeKind` union breaks an exhaustive `switch`, so Half B ships as `feat(status)!:` (ADR-1294).
 
-### B5. Performance
+### B5. Performance (ADR-1293, DOCTRINE D-7)
 
 - The hit path for the gate is one cached-token scan per command, as for checkout.
 - Pairing runs only on a staged delete+add (or add plus a copy source). Dirty checks pass `pairRenames: false` through `DirtyCheckStatusOptions`, which is not public.
-- Bench plan: add a `status.bench.ts` row "medium tier + 1 staged exact rename", plus a twin with no rename, through `npm run bench:ab` against main. The clean-tree rows must not move beyond noise. `status-dirty.bench.ts` must not move (pairing off). This is a D-7 gate only if `bench:ab` shows a delta on the clean rows (DC-6).
+- **Gate: a D-7 bench pair in one process**, in `test/bench/status.bench.ts`. Main skips the
+  pairing git does, so main is no yardstick; the gate is never set against main.
+  - *Pair row*: the tier fixture copied to scratch (`copyFixtureToScratch`), `RENAME_COUNT`
+    tracked files renamed with `repo.mv` (staged exact renames: each a staged delete plus a
+    staged add of the same blob), `status.renames = true` in the local config, settled
+    (`SETTLE_DELAY_MS`, then one `status`), then `repo.status()` measured.
+  - *Floor twin*: the same build, the same staged deletes and adds, `status.renames = false`.
+    It pays the command's settled cost plus the records for every delete and add, and pairs
+    nothing.
+  - Pairing off on the public path: **`status.renames = false`**, not `diff.renames = false`.
+    G4 parses every `status.*` entry and the value settles the mode (O19, S3), so it is the one
+    key that switches `status` alone. `diff.renames = false` also works (S2), but it is a G3 key
+    and only reaches `status` while no `status.*` entry exists. Both rows carry exactly one
+    `status.renames` entry, so the config walk and the gate scan cost the same on both sides.
+  - The config is written through a setup handle (`repo.config.set({ key: 'status.renames',
+    value, scope: 'local' })`), which is disposed before the measured handle opens, so the
+    measured handle's token cache holds the key from its first call.
+  - Both rows are tsgit-only (`isomorphic-git`'s `statusMatrix` does not pair): a sibling of
+    `buildTierScenario` without `baseline`, registered with `tieredScenario(MULTI_TIERS, …)`
+    like the file's other rows. A pair per tier.
+  - **Measure before the ratio is set.** PB4's first commit lands the pair. Run
+    `vitest bench --run --config vitest.bench.config.ts test/bench/status.bench.ts` three times
+    on a quiet machine (uptime, no foreign vitest or Stryker); ratio = pair mean / twin mean.
+  - **Defect ratio.** The guarded defect is exact renames falling through to the inexact pass
+    (every candidate blob loaded and fingerprinted). Measure it once with a throwaway variant
+    of the pair row whose destinations each change one line (every pair inexact); it is not
+    committed. If the measured and defect ratios sit within noise of each other, raise
+    `RENAME_COUNT` until they separate: a gate no defect can cross guards nothing (the 0.40
+    twin of whole-second-stat-match §6).
+  - The gate is a value between the measured ratio and the defect ratio. It is recorded here,
+    with the three measured ratios, the defect ratio, load, Node and git versions, and in the
+    bench file's doc comment, as ADR-1267 records its 1.5.
+  - **Enforcement.** No tooling reads a ratio between two rows: `tooling/bench-check.ts`
+    (`compareToBaseline`, `DEFAULT_THRESHOLD_PCT = 10`) and `tooling/bench-ab.ts` compare a row
+    with the same row on another ref. The pair is checked by hand from the bench output, as
+    `test/bench/status-racy-window.bench.ts` is (ADR-1267 refused an automated ratio row). Both
+    new keys end in `> tsgit`, so `gatedEntries` keeps them and CI's benchmark-compare
+    (`status` is in `docs/perf/hot-paths.json`) tracks them base against head from the next PR.
+- **Clean rows.** `npm run bench:ab -- main HEAD <rounds> status.bench.ts status-dirty.bench.ts`
+  after the commit: the settled and stat-invalid rows and `status-dirty.bench.ts` (pairing off)
+  must not move beyond `bench-check`'s threshold. The new pair shows as `new` there, which is
+  expected.
 
 ## Parts outline
 
-Half A comes first. Each part is TDD and gets atomic commits.
+Half A comes first. Each part is TDD and gets atomic commits. Commit types (ADR-1294): Half A
+(PA1–PA5) `fix(config):`, Half B (PB1–PB4) `feat(status)!:`, PD1 `docs:`.
 
 | Part | Scope | Files / symbols | Tests |
 |---|---|---|---|
@@ -455,20 +512,45 @@ Half A comes first. Each part is TDD and gets atomic commits.
 | PA5 | Interop | new `test/integration/diff-config-lazy-read-interop.test.ts`: matrix V (one row per tsgit command, `DRV` and `REN`, exit-0 vs refusal and key), O1–O36, W1–W3 | cross-tool, scrubbed env |
 | PB1 | Status rename config | `status.ts`: `readStatusRenameConfig` (or `internal/status-rename-config.ts`) | O19–O33 value side, S2–S4, S7, S18 |
 | PB2 | Staged pairing + record | `status.ts`: `ChangeKind`, `ChangedPath.origin`, `collectStagedKinds`, `buildChangedPath`, `toStagedKind`, `DirtyCheckStatusOptions.pairRenames` and `.diffConfigGate` (both internal, default on for `status`, `pairRenames` off for every dirty check); `describe.ts`, `rm.ts`, `submodule.ts`, `worktree.ts` callers | unit S1, S5–S13, S19–S22; dirty-check results unchanged |
-| PB3 | Intent-to-add column (DC-4) | `status.ts` staged pass skips intent-to-add; worktree pairing | S14–S17 |
-| PB4 | Interop + bench | `test/integration/status-renames-interop.test.ts`: `reconstruct`/`reconstructV2` extended with `2` lines, compared against **default** `git status --porcelain[=v2]` (existing suites keep `--no-renames`); `test/bench/status.bench.ts` rename row | S1–S22 v1+v2; `bench:ab` |
+| PB3 | Intent-to-add column (ADR-1291) | `status.ts` staged pass skips intent-to-add; worktree pairing | S14–S17 |
+| PB4 | Interop + D-7 bench pair (ADR-1293) | `test/integration/status-renames-interop.test.ts`: `reconstruct`/`reconstructV2` extended with `2` lines, compared against **default** `git status --porcelain[=v2]` (existing suites keep `--no-renames`). `test/bench/status.bench.ts`: a tsgit-only sibling of `buildTierScenario` (no `baseline`), `RENAME_COUNT`, the pair row (`status.renames = true`) and the floor twin (`status.renames = false`) per §B5, both via `tieredScenario(MULTI_TIERS, …)`, config written by a disposed setup handle through `repo.config.set`. Helpers: `copyFixtureToScratch` (`support/fixture-scratch.ts`), `SETTLE_DELAY_MS`, `assertIndexUntouched`. Pattern to copy: `test/bench/status-racy-window.bench.ts` (pair in one file, ratio by hand). Clean-row check: `tooling/bench-ab.ts` over `tooling/bench-check.ts` (`compareToBaseline`, `DEFAULT_THRESHOLD_PCT`) | S1–S22 v1+v2; three measured ratios + the defect ratio recorded in §B5 before the gate is set; `bench:ab` clean rows unmoved |
+| PD1 | Ledger row (ADR-1288, D-8) | `docs/known-divergences.md`, section "Rare configuration and edge input": one row, text below | none (docs) |
+
+PD1's row, ready to copy (its id: the next free one the docs writer assigns; drop K11/K12's
+qualifiers if DC-8 folds them):
+
+> - **(diff config)** A malformed display-only diff key is accepted where git dies. Pinned
+>   against git 2.56.1 (design `diff-driver-config-lazy-read`, matrix K, K6–K9, K11, K12):
+>   each key set alone, malformed, makes git's `status` exit 128 (and `log`, `diff`, `show`,
+>   `commit`, `blame` or `stash` per the matrix); tsgit runs, because it has no reader for the
+>   key and ADR-1288 adds no validator without one. Keys: `diff.indentHeuristic`,
+>   `diff.suppressBlankEmpty`, `diff.wsErrorHighlight`, `diff.dirstat`, `color.diff.<slot>`,
+>   `color.diff`, `diff.context`, `diff.interHunkContext`, `diff.noprefix`, `diff.relative`,
+>   `diff.autoRefreshIndex`, `diff.trustExitCode`, `diff.colorMoved`, `diff.colorMovedWS`,
+>   `diff.statNameWidth`, `diff.orderFile`, `diff.external`, `diff.wordRegex`, `diff.submodule`,
+>   `diff.srcPrefix`; `diff.algorithm` outside `merge` (K11); `diff.ignoreSubmodules` outside
+>   `status` (K12). Example: `[diff] context = -1` ⇒ git `status` exit 128; tsgit `status`
+>   returns its result. Edge: needs a hand-edited malformed key.
 
 ## Decision candidates
 
+### Resolved
+
+| # | Choice | ADR | Chosen option | Ruling |
+|---|---|---|---|---|
+| DC-1 | How much of G2/G3 to validate | ADR-1288 (DOCTRINE D-8) | The keys tsgit reads: driver keys (with `algorithm`), `diff.renames`, `diff.renameLimit`, `status.renames`, `status.renameLimit`, with their ordering rules; the display-only keys get one ledger row (PD1) | user, as recommended |
+| DC-2 | Rename shape on `ChangedPath` | ADR-1289 | `ChangeKind` gains `'renamed' \| 'copied'`, plus optional `origin: { path, score }` on the destination (§B4) | user, as recommended |
+| DC-3 | Work tree before config for G8 verbs | ADR-1290 | `requireWorkTree` before the config pass for all seven G8 verbs (§A3 step 4, §A5) | adopted as recommended (D-5) |
+| DC-4 | Intent-to-add column and worktree pairing | ADR-1291 | Fold both: `.A` visibility and ` R` pairing, part PB3 (§B3) | adopted as recommended (D-5) |
+| DC-5 | Class of `readFileAt` | ADR-1292 | `none` (§A4) | adopted as recommended |
+| DC-6 | Perf gate | ADR-1293 (DOCTRINE D-7) | A D-7 bench pair: staged-rename row and a `status.renames = false` floor twin in one process, ratio measured before the gate is set, never against main; `bench:ab` still checks the clean rows (§B5, PB4). **Deviates from the design's recommendation** (`bench:ab` only) | user |
+| DC-7 | Commit classification | ADR-1294 | Half A `fix(config):`; Half B `feat(status)!:` | user, as recommended (with ADR-1289) |
+
+### Open
+
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-1 | How much of G2/G3 to validate | A: driver keys (with `algorithm`), `diff.renames`, `diff.renamelimit`, `status.renames`, `status.renamelimit` (the keys tsgit reads or that Half B needs); a ledger row for K6–K9 · B: the whole G2/G3 key set (about 25 keys: colors, `wserrorhighlight`, `dirstat`, `context`, prefixes, …) · C: driver keys + `diff.renames` only (the brief's minimum) | A | Lesson 065 asks for the whole parse sequence. A folds every step whose value tsgit consumes and G4's ordering whole. The K6–K9 keys steer rendered text that ADR-249 keeps out of the library, so tsgit has no reader for them, and B adds about 25 grammars (color parsing, ws-highlight, dirstat) that nothing uses. C leaves O19–O33 red even though Half B reads those keys. Cost of A: K6–K9 stay a recorded divergence (accept where git refuses) |
-| DC-2 | Rename shape on `ChangedPath` | A: `ChangeKind` gains `'renamed' \| 'copied'` + optional `origin: { path, score }` · B: kinds unchanged (`added` at the destination) + `origin` · C: a separate `renames: ReadonlyArray<{ from, to, score, kind }>` beside `changes`, with `changes` keeping D+A | A | A is git's XY model 1:1, with one record per path (ADR-269). B lies in the kind. C keeps two records for one git line and breaks the ADR-269 correlation. Cost: widening an exported union breaks exhaustive switches, so A is `feat!` (DC-7) |
-| DC-3 | G-g (work tree before config) for G8 verbs | A: fold for every G8 verb through the new variant (status, commit, stash, merge, cherry-pick, revert, rebase) · B: keep today's order (eager first) and refuse the diff class after `requireWorkTree` · C: fold only status/commit | A | W1–W3 are pinned, and every G8 verb's gate call is rewritten by A4 anyway (D-5). B splits one git pass into two positions, which is wrong when both classes are bad in a bare repo. C leaves five rewritten gates wrong |
-| DC-4 | Intent-to-add column (G-f) and worktree pairing (S14) | A: fold both (§B3, part PB3) · B: fold `.A` visibility only, ledger the ` R` pairing · C: ledger both and ship staged pairing only | A | S14 cannot be faithful without G-f, and both live in the records this change rewrites (D-5). Cost: a second pairing site and the staged-pass change; B3 is its own part, so it can be dropped without touching B1/B2 |
-| DC-5 | Class of `readFileAt` (no git builtin) | A: none (`cat-file`-free object read) · B: userdiff (as `cat-file blob`) · C: ui (as `show rev:path`) | A | It is a library read with no textconv and no git counterpart; giving it a diff class invents a refusal git has no builtin for |
-| DC-6 | Perf gate | A: `bench:ab` on `status.bench.ts` + the new rename row, D-7 gate only on a measured delta · B: a D-7 bench pair (rename vs no-rename twin, gated) | A | The zero-cost claim is structural (a pre-check over an in-memory list), and the gate scan follows the checkout precedent |
-| DC-7 | Commit classification | A: Half A `fix(config):` (verdict-only, D-6); Half B `feat(status)!:` (the union widens) · B: Half B `feat(status):` per ADR-1287 · C: everything in `fix` | A | ADR-1287 covers additive *optional members*. A widened `ChangeKind` is an output union, and a consumer's exhaustive `switch` stops compiling. If DC-2 picks B, Half B becomes plain `feat` |
+| DC-8 | `diff.algorithm` and `diff.ignoreSubmodules`: listed as display keys in K8/K9, but tsgit reads both (K11, K12) | A: ledger them for the verbs that have no tsgit reader; `merge`'s and `status`'s existing read-time refusals stay as they are · B: fold both into the class finders with the grammars the readers already use (`diffAlgorithmValue`, `submodule-state.ts`'s `configuredMode`): `diff.algorithm` in `ui`, `status` and `blame`'s `userdiff` extras; `diff.ignoreSubmodules` in `ui` and `status` (K11/K12 columns) · C: fold `diff.ignoreSubmodules` only (it already refuses inside `status`, so only its position in the line race moves) | B | D-8 validates "every key tsgit consumes in that pass", and tsgit consumes both. B adds no new grammar, only finders over existing parsers, and moves `status`'s `diff.ignoreSubmodules` refusal into the lowest-line race git runs (today it fires after the gate, so a lower-line eager key loses to it: unproven, one interop row per order proves it). A keeps two keys git refuses on six verbs as divergences while tsgit owns their grammars. Cost of B: two more finders and a `blame` extras list; §A1's table and PD1's row change |
 
 ### Settled by doctrine, not candidates
 
@@ -487,10 +569,10 @@ Half A comes first. Each part is TDD and gets atomic commits.
 - **Property**: `rename-detection.properties.test.ts` (A1). The status-rename config walk is a fold over entries, so example rows pin it. The generator lens fails there: the input space is ordered key multisets, and O19–O33 enumerate the distinct shapes.
 - **Interop**: PA5 and PB4 suites as named in the parts. v1 and v2 are rebuilt from the structured fields; the existing `status-interop.test.ts` keeps `--no-renames`.
 - **Mutation**: scoped narrowed Stryker buckets per `.claude/workflow/mutation.md` for `diff-config-gate.ts`, `rename-detection.ts`, the `config-read.ts` finders and `status.ts`.
-- **Perf**: §B5.
+- **Perf**: §B5 (ADR-1293): the D-7 pair, gated by hand from the bench output; `bench:ab` for the clean rows.
 
 ## Out of scope
 
-K6–K9 validation (DC-1 A → ledger row); K10 (`color.ui`, not a diff callback); `diff`'s rename
+K6–K9 validation (ADR-1288 → ledger row, PD1); K10 (`color.ui`, not a diff callback); `diff`'s rename
 default (G-j); `add -p`/`-e`, `format-patch`, `apply` (no tsgit command); `switch`/`restore`
 (no tsgit command).
