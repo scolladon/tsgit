@@ -381,6 +381,7 @@ describe('status', () => {
         // Arrange
         const ctx = await seedClean();
         const view = '\uFFFD.txt' as FilePath;
+        const lossyBlob = await blobIn(ctx, 'lossy');
         const lossy: IndexEntry = {
           ctimeSeconds: 0,
           ctimeNanoseconds: 0,
@@ -392,7 +393,7 @@ describe('status', () => {
           uid: 0,
           gid: 0,
           fileSize: 0,
-          id: 'a'.repeat(40) as ObjectId,
+          id: lossyBlob,
           flags: STAGE0_FLAGS,
           path: view,
           pathBytes: Uint8Array.of(0xff, 0x2e, 0x74, 0x78, 0x74),

@@ -8,6 +8,7 @@ import {
   type DiffChange,
   type FlatTree,
   type GroupedIndex,
+  type TreeDiff,
   type UnmergedEntryGroup,
 } from '../../domain/diff/index.js';
 import {
@@ -58,13 +59,25 @@ import { pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js
 import { branchRefFromHead, readHeadRaw, requireWorkTree } from './internal/repo-state.js';
 import { resolveRevisionName } from './internal/revision-name.js';
 import {
+  DEFAULT_PAIRING,
+  pairStagedRenames,
+  similarityPercent,
+} from './internal/status-rename-pairing.js';
+import {
   type SubmoduleIgnore,
   type SubmoduleState,
   submoduleIgnores,
   submoduleState,
 } from './internal/submodule-state.js';
 
-export type ChangeKind = 'modified' | 'added' | 'deleted' | 'type-changed' | 'mode-changed';
+export type ChangeKind =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'type-changed'
+  | 'mode-changed'
+  | 'renamed'
+  | 'copied';
 
 export type { ConflictKind } from '../../domain/diff/index.js';
 
@@ -89,7 +102,8 @@ export interface WorktreeSide {
  * present. The `head` / `index` / `worktree` sides carry the blobs that form the
  * change's diffs; a side is omitted when the path does not exist there (staged add
  * → no `head`; staged delete → no `index`; deleted in the worktree → no
- * `worktree`). The hunks for any path are one read away — staged: `head` blob ↔
+ * `worktree`). The `head` side of a renamed or copied record is the source's HEAD
+ * blob, read at `origin.path`. The hunks for any path are one read away — staged: `head` blob ↔
  * `index` blob; unstaged: `index` blob ↔ the working file at `path`.
  */
 export interface ChangedPath {
@@ -99,6 +113,8 @@ export interface ChangedPath {
   readonly head?: BlobSide;
   readonly index?: BlobSide;
   readonly worktree?: WorktreeSide;
+  /** The source of a rename or copy, in either column: git's `<origPath>`, and its `<X|Y><score>` as an integer percentage. */
+  readonly origin?: { readonly path: FilePath; readonly score: number };
   /**
    * git's porcelain v2 `S<c><m><u>` submodule field, present on a row whose HEAD or index
    * side is a gitlink and absent otherwise: `commitChanged` (`C`) is the submodule's HEAD
@@ -471,7 +487,9 @@ const reportStatus = async (
   const headId = await resolveRevisionName(ctx, HEAD_NAME);
   const headTree = headId === undefined ? undefined : await readHeadTreeEscaped(ctx);
   const { unmerged: groups } = tracked.grouped;
-  const stagedKindMap = collectStagedKinds(index, headTree, groups);
+  const staged = withoutUnmerged(diffIndexAgainstTreeKeyed(index, headTree), groups);
+  const paired = await pairStagedRenames(ctx, staged, DEFAULT_PAIRING);
+  const stagedKindMap = collectStagedKinds(paired);
   const changes = buildChanges(stagedKindMap, scanned, headTree, tracked.stage0Map);
   const unmerged = await buildUnmergedEntries(ctx, groups, workDir);
   const { untracked } = scanned;
@@ -513,21 +531,33 @@ const untrackedSpelling = ({
 }: Pick<WalkWorkingTreeEntry, 'path' | 'isDirectory'>): FilePath =>
   isDirectory ? (`${path}${SEPARATOR}` as FilePath) : path;
 
-/**
- * Staged pass: project the index-vs-HEAD diff onto staged kinds, dropping
- * conflicted paths (reported only under `unmerged`).
- */
-const collectStagedKinds = (
-  index: GitIndex,
-  headTree: FlatTree | undefined,
+/** Conflicted paths are reported only under `unmerged`, never in the staged column. */
+const withoutUnmerged = (
+  diff: TreeDiff,
   unmerged: ReadonlyMap<FilePath, UnmergedEntryGroup>,
-): Map<FilePath, ChangeKind> => {
-  const map = new Map<FilePath, ChangeKind>();
-  for (const change of diffIndexAgainstTreeKeyed(index, headTree).changes) {
-    const path = primaryPath(change);
-    if (!unmerged.has(path)) map.set(path, toStagedKind(change));
-  }
+): TreeDiff => ({ changes: diff.changes.filter((change) => !unmerged.has(primaryPath(change))) });
+
+interface StagedChange {
+  readonly kind: ChangeKind;
+  readonly origin?: ChangedPath['origin'];
+  readonly source?: BlobSide;
+}
+
+/** Staged pass: project the paired index-vs-HEAD diff onto staged kinds, keyed by each change's primary path. */
+const collectStagedKinds = (staged: TreeDiff): Map<FilePath, StagedChange> => {
+  const map = new Map<FilePath, StagedChange>();
+  for (const change of staged.changes) map.set(primaryPath(change), toStagedChange(change));
   return map;
+};
+
+const toStagedChange = (change: DiffChange): StagedChange => {
+  const kind = toStagedKind(change);
+  if (change.type !== 'rename' && change.type !== 'copy') return { kind };
+  return {
+    kind,
+    origin: { path: change.oldPath, score: similarityPercent(change.similarity) },
+    source: { id: change.oldId, mode: change.oldMode },
+  };
 };
 
 /**
@@ -536,7 +566,7 @@ const collectStagedKinds = (
  * tracked files drop out. Records are byte-ordered by path.
  */
 const buildChanges = (
-  stagedKindMap: ReadonlyMap<FilePath, ChangeKind>,
+  stagedKindMap: ReadonlyMap<FilePath, StagedChange>,
   { workingMap, submodules }: Pick<ScannedTree, 'workingMap' | 'submodules'>,
   headTree: FlatTree | undefined,
   stage0Map: ReadonlyMap<FilePath, IndexEntry>,
@@ -592,22 +622,23 @@ const submoduleOf = (
  */
 const buildChangedPath = (
   path: FilePath,
-  staged: ChangeKind | undefined,
+  staged: StagedChange | undefined,
   delta: WorkingTreeDelta | undefined,
   headTree: FlatTree | undefined,
   indexEntry: IndexEntry | undefined,
   checked: SubmoduleState | undefined,
 ): ChangedPath => {
-  const head = headTree?.entries.get(path);
+  const head = staged?.source ?? headTree?.entries.get(path);
   const unstaged = delta === undefined ? undefined : unstagedKindOf(delta, checked);
   const submodule = checked ?? submoduleOf(head, indexEntry);
   return {
     path,
-    ...(staged !== undefined && { staged }),
+    ...(staged !== undefined && { staged: staged.kind }),
     ...(unstaged !== undefined && { unstaged }),
     ...(head !== undefined && { head: { id: head.id, mode: head.mode } }),
     ...(indexEntry !== undefined && { index: { id: indexEntry.id, mode: indexEntry.mode } }),
     ...(delta?.worktreeMode !== undefined && { worktree: { mode: delta.worktreeMode } }),
+    ...(staged?.origin !== undefined && { origin: staged.origin }),
     ...(submodule !== undefined && { submodule }),
   };
 };
@@ -615,12 +646,13 @@ const buildChangedPath = (
 /**
  * Project an index-vs-HEAD `DiffChange` onto a staged `ChangeKind`. A kind change
  * is `type-changed` (git `T`); a same-blob mode difference is `mode-changed`; a
- * content change is `modified`. `diffIndexAgainstTree` never emits renames, so the
- * residual `modified` arm is only reached by a content-bearing `modify`.
+ * content change is `modified`; a paired rename or copy keeps its own kind.
  */
 export const toStagedKind = (change: DiffChange): ChangeKind => {
   if (change.type === 'add') return 'added';
   if (change.type === 'delete') return 'deleted';
+  if (change.type === 'rename') return 'renamed';
+  if (change.type === 'copy') return 'copied';
   if (change.type === 'type-change') return 'type-changed';
   if (change.type === 'modify' && change.oldId === change.newId) return 'mode-changed';
   return 'modified';

@@ -55,6 +55,8 @@ const UNSTAGED_COLUMN: Readonly<Record<ChangeKind, string>> = {
   'type-changed': 'T',
   deleted: 'D',
   added: 'A',
+  renamed: 'R',
+  copied: 'C',
 };
 
 const REMOTE_NAME = 'peer.git';

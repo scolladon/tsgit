@@ -1,0 +1,242 @@
+/**
+ * Cross-tool interop — `status` rename pairing in the staged column. Builds repos with
+ * canonical git (isolated env, signing off), reconstructs git's DEFAULT
+ * `git status --porcelain` and `--porcelain=v2` from tsgit's structured records (renamed
+ * and copied kinds plus `origin`) and asserts the reconstruction equals real git.
+ *
+ * @proves
+ *   surface:        status
+ *   bucket:         cross-tool-interop
+ *   unique:         tsgit pairs staged renames as git's status does
+ *   interopSurface: status
+ */
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
+import {
+  type ChangedPath,
+  type ChangeKind,
+  type StatusResult,
+  status as statusCmd,
+} from '../../src/application/commands/status.js';
+import type { Context } from '../../src/ports/context.js';
+import { GIT_AVAILABLE, git, runGit, runGitEnv } from './interop-helpers.js';
+
+const SETUP_TIMEOUT = 60_000;
+let clock = 1_700_000_000;
+const createdDirs: string[] = [];
+
+const datedEnv = (): NodeJS.ProcessEnv => {
+  clock += 60;
+  return {
+    ...runGitEnv(),
+    GIT_AUTHOR_NAME: 'A U Thor',
+    GIT_AUTHOR_EMAIL: 'author@example.com',
+    GIT_AUTHOR_DATE: `${clock} +0000`,
+    GIT_COMMITTER_NAME: 'A U Thor',
+    GIT_COMMITTER_EMAIL: 'author@example.com',
+    GIT_COMMITTER_DATE: `${clock} +0000`,
+  };
+};
+
+const tenLines = (tag: string, changed = 0): string =>
+  `${Array.from({ length: 10 }, (_, i) => `${i < changed ? 'changed' : tag}${i + 1}`).join('\n')}\n`;
+
+/** A committed `c` and `f` (two different 10-line files) and `g` (`x\n`). */
+const baseRepo = async (slug: string): Promise<{ dir: string; ctx: Context }> => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), `tsgit-status-renames-${slug}-`));
+  createdDirs.push(dir);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'config', 'user.name', 'A U Thor');
+  git(dir, 'config', 'user.email', 'author@example.com');
+  await writeFile(path.join(dir, 'c'), tenLines('c'));
+  await writeFile(path.join(dir, 'f'), tenLines('f'));
+  await writeFile(path.join(dir, 'g'), 'x\n');
+  git(dir, 'add', '-A');
+  runGit(['-C', dir, 'commit', '-q', '-m', 'base'], { env: datedEnv() });
+  return { dir, ctx: createNodeContext({ workDir: dir }) };
+};
+
+const code = (kind: ChangeKind): string => {
+  if (kind === 'added') return 'A';
+  if (kind === 'deleted') return 'D';
+  if (kind === 'type-changed') return 'T';
+  if (kind === 'renamed') return 'R';
+  if (kind === 'copied') return 'C';
+  return 'M'; // 'modified' | 'mode-changed'
+};
+
+const ZERO_OID = '0'.repeat(40);
+
+const byPath = (a: { path: string }, b: { path: string }): number => {
+  if (a.path < b.path) return -1;
+  if (a.path > b.path) return 1;
+  return 0;
+};
+
+const v1Line = (c: ChangedPath): string => {
+  const xy = `${c.staged === undefined ? ' ' : code(c.staged)}${c.unstaged === undefined ? ' ' : code(c.unstaged)}`;
+  return c.origin === undefined ? `${xy} ${c.path}` : `${xy} ${c.origin.path} -> ${c.path}`;
+};
+
+const reconstruct = (s: StatusResult): string => {
+  const lines = [...s.changes].sort(byPath).map(v1Line);
+  return lines.length === 0 ? '' : `${lines.join('\n')}\n`;
+};
+
+const submoduleField = (c: ChangedPath): string => {
+  if (c.submodule === undefined) return 'N...';
+  const { commitChanged, trackedChanges, untrackedChanges } = c.submodule;
+  return `S${commitChanged ? 'C' : '.'}${trackedChanges ? 'M' : '.'}${untrackedChanges ? 'U' : '.'}`;
+};
+
+const renameLetter = (c: ChangedPath, origin: NonNullable<ChangedPath['origin']>): string => {
+  const column = c.staged === 'renamed' || c.staged === 'copied' ? c.staged : c.unstaged;
+  return `${column === 'copied' ? 'C' : 'R'}${origin.score}`;
+};
+
+const v2Line = (c: ChangedPath): string => {
+  const xy = `${c.staged === undefined ? '.' : code(c.staged)}${c.unstaged === undefined ? '.' : code(c.unstaged)}`;
+  const modes = `${c.head?.mode ?? '000000'} ${c.index?.mode ?? '000000'} ${c.worktree?.mode ?? '000000'}`;
+  const ids = `${c.head?.id ?? ZERO_OID} ${c.index?.id ?? ZERO_OID}`;
+  const sub = submoduleField(c);
+  if (c.origin === undefined) return `1 ${xy} ${sub} ${modes} ${ids} ${c.path}`;
+  return `2 ${xy} ${sub} ${modes} ${ids} ${renameLetter(c, c.origin)} ${c.path}\t${c.origin.path}`;
+};
+
+const reconstructV2 = (s: StatusResult): string => {
+  const lines = [...s.changes].sort(byPath).map(v2Line);
+  return lines.length === 0 ? '' : `${lines.join('\n')}\n`;
+};
+
+afterAll(async () => {
+  await Promise.all(createdDirs.map((d) => rm(d, { recursive: true, force: true })));
+});
+
+interface RenameScenario {
+  readonly label: string;
+  readonly slug: string;
+  readonly arrange: (dir: string) => Promise<void>;
+}
+
+const RENAME_MATRIX: ReadonlyArray<RenameScenario> = [
+  {
+    label: 'a staged move',
+    slug: 'mv',
+    arrange: async (dir) => {
+      git(dir, 'mv', 'c', 'd');
+    },
+  },
+  {
+    label: 'a staged move with 4 of 10 lines changed',
+    slug: 'partial',
+    arrange: async (dir) => {
+      git(dir, 'mv', 'c', 'd');
+      await writeFile(path.join(dir, 'd'), tenLines('c', 4));
+      git(dir, 'add', 'd');
+    },
+  },
+  {
+    label: 'a staged move with 6 of 10 lines changed',
+    slug: 'dissimilar',
+    arrange: async (dir) => {
+      git(dir, 'mv', 'c', 'd');
+      await writeFile(path.join(dir, 'd'), tenLines('c', 6));
+      git(dir, 'add', 'd');
+    },
+  },
+  {
+    label: 'a staged move edited in the work tree',
+    slug: 'mv-edit',
+    arrange: async (dir) => {
+      git(dir, 'mv', 'c', 'd');
+      await writeFile(path.join(dir, 'd'), `${tenLines('c')}wt\n`);
+    },
+  },
+  {
+    label: 'a staged move removed from the work tree',
+    slug: 'mv-rm',
+    arrange: async (dir) => {
+      git(dir, 'mv', 'c', 'd');
+      await rm(path.join(dir, 'd'));
+    },
+  },
+  {
+    label: 'a staged move made executable',
+    slug: 'mv-chmod',
+    arrange: async (dir) => {
+      git(dir, 'mv', 'c', 'd');
+      await chmod(path.join(dir, 'd'), 0o755);
+      git(dir, 'add', 'd');
+    },
+  },
+  {
+    label: 'two staged exact moves under status.renamelimit=1',
+    slug: 'limit-exact',
+    arrange: async (dir) => {
+      git(dir, 'config', 'status.renamelimit', '1');
+      git(dir, 'mv', 'c', 'd');
+      git(dir, 'mv', 'f', 'h');
+    },
+  },
+  {
+    label: 'one source copied to two added files',
+    slug: 'one-source',
+    arrange: async (dir) => {
+      await writeFile(path.join(dir, 'd'), tenLines('c'));
+      await writeFile(path.join(dir, 'e'), tenLines('c'));
+      git(dir, 'add', 'd', 'e');
+      git(dir, 'rm', '-q', 'c');
+    },
+  },
+  {
+    label: 'a staged gitlink move',
+    slug: 'gitlink-mv',
+    arrange: async (dir) => {
+      const head = git(dir, 'rev-parse', 'HEAD').trim();
+      git(dir, 'update-index', '--add', '--cacheinfo', `160000,${head},sm`);
+      await writeFile(
+        path.join(dir, '.gitmodules'),
+        '[submodule "sm"]\n\tpath = sm\n\turl = ./x\n',
+      );
+      git(dir, 'add', '.gitmodules');
+      runGit(['-C', dir, 'commit', '-q', '-m', 'record'], { env: datedEnv() });
+      await mkdir(path.join(dir, 'sm'));
+      git(dir, 'mv', 'sm', 'sm2');
+    },
+  },
+  {
+    label: 'a deleted file and a gitlink added with its blob id',
+    slug: 'file-gitlink',
+    arrange: async (dir) => {
+      const blob = git(dir, 'rev-parse', 'HEAD:f').trim();
+      git(dir, 'rm', '-q', 'f');
+      git(dir, 'update-index', '--add', '--cacheinfo', `160000,${blob},g2`);
+    },
+  },
+];
+
+describe.skipIf(!GIT_AVAILABLE)('status interop — staged rename pairing', () => {
+  describe('Given each staged rename scenario, When status runs', () => {
+    it.each(RENAME_MATRIX)(
+      'Then $label reconstructs git status --porcelain and --porcelain=v2',
+      async ({ slug, arrange }) => {
+        // Arrange
+        const { dir, ctx } = await baseRepo(slug);
+        await arrange(dir);
+
+        // Act
+        const result = await statusCmd(ctx);
+
+        // Assert
+        expect(reconstruct(result)).toBe(git(dir, 'status', '--porcelain', '--untracked-files=no'));
+        expect(reconstructV2(result)).toBe(
+          git(dir, 'status', '--porcelain=v2', '--untracked-files=no'),
+        );
+      },
+      SETUP_TIMEOUT,
+    );
+  });
+});
