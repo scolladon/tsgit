@@ -10,7 +10,7 @@
  *   unique:         tsgit pairs staged renames as git's status does
  *   interopSurface: status
  */
-import { appendFile, chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -378,6 +378,35 @@ const RENAME_MATRIX: ReadonlyArray<RenameScenario> = [
     arrange: async (dir) => {
       git(dir, 'rm', '-q', '--cached', 'c');
       git(dir, 'add', '-N', 'c');
+    },
+  },
+  {
+    label: 'a file moved on disk and the new path marked intent-to-add',
+    slug: 'ita-moved',
+    arrange: async (dir) => {
+      await rename(path.join(dir, 'c'), path.join(dir, 'd'));
+      git(dir, 'add', '-N', 'd');
+    },
+  },
+  {
+    label: 'a file moved on disk with its last lines rewritten and marked intent-to-add',
+    slug: 'ita-moved-inexact',
+    arrange: async (dir) => {
+      await rename(path.join(dir, 'c'), path.join(dir, 'd'));
+      await writeFile(
+        path.join(dir, 'd'),
+        `${tenLines('c').split('\n').slice(0, 7).join('\n')}\nX\nY\nZ\n`,
+      );
+      git(dir, 'add', '-N', 'd');
+    },
+  },
+  {
+    label: 'a file moved on disk and marked intent-to-add under diff.renames=false',
+    slug: 'ita-moved-renames-off',
+    arrange: async (dir) => {
+      git(dir, 'config', 'diff.renames', 'false');
+      await rename(path.join(dir, 'c'), path.join(dir, 'd'));
+      git(dir, 'add', '-N', 'd');
     },
   },
   {

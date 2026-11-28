@@ -50,6 +50,7 @@ const appendConfig = async (ctx: Context, fragment: string): Promise<void> => {
 const kindsOf = (changes: ReadonlyArray<{ path: string; staged?: string }>) =>
   changes.map(({ path, staged }) => [path, staged]);
 
+const SEQ_ONE_TO_TEN = '1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n';
 const FILE_F = 'f1\nf2\nf3\nf4\nf5\nf6\nf7\nf8\nf9\nf10\n';
 
 /** `c` -> `d` and `f` -> `h`, each with one trailing line added: similar, not identical. */
@@ -95,6 +96,15 @@ const intentToAddFile = async (ctx: Context, path: string, content: string): Pro
   await writeWork(ctx, path, content);
   await add(ctx, [path]);
   await markIntentToAdd(ctx, path);
+};
+
+/** `git add -N` of a file whose blob git never stored: the loose object `add` wrote is removed. */
+const intentToAddUnstored = async (ctx: Context, path: string, content: string): Promise<void> => {
+  await writeWork(ctx, path, content);
+  await add(ctx, [path]);
+  const stored = (await readIndex(ctx)).entries.find((entry) => entry.path === path)?.id as string;
+  await markIntentToAdd(ctx, path);
+  await ctx.fs.rm(`${ctx.layout.gitDir}/objects/${stored.slice(0, 2)}/${stored.slice(2)}`);
 };
 
 const addOf = (path: string, id: ObjectId): DiffChange => ({
@@ -589,6 +599,142 @@ describe('status staged renames', () => {
 });
 
 describe('status intent-to-add entries', () => {
+  describe('Given a tracked file moved on disk and the new path marked intent-to-add', () => {
+    describe('When status runs', () => {
+      it('Then the new path is unstaged renamed from the source, carrying the source index blob', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        const sourceId = (await readIndex(ctx)).entries[0]?.id;
+        await ctx.fs.rm(`${ctx.layout.workDir}/c`);
+        await intentToAddFile(ctx, 'd', TEN_LINES);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes).toEqual([
+          {
+            path: 'd',
+            unstaged: 'renamed',
+            origin: { path: 'c', score: 100 },
+            head: { id: sourceId, mode: REGULAR },
+            index: { id: sourceId, mode: REGULAR },
+            worktree: { mode: REGULAR },
+          },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a tracked file moved on disk with its last lines rewritten and marked intent-to-add', () => {
+    describe('When status runs', () => {
+      it('Then the new path is unstaged renamed with the similarity score, the work-tree blob never stored', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await writeWork(ctx, 'c', SEQ_ONE_TO_TEN);
+        await add(ctx, ['c']);
+        await commit(ctx, { message: 'one', author: AUTHOR });
+        const sourceId = (await readIndex(ctx)).entries[0]?.id;
+        await ctx.fs.rm(`${ctx.layout.workDir}/c`);
+        await intentToAddUnstored(ctx, 'd', '1\n2\n3\n4\n5\n6\n7\nX\nY\nZ\n');
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes).toEqual([
+          {
+            path: 'd',
+            unstaged: 'renamed',
+            origin: { path: 'c', score: 66 },
+            head: { id: sourceId, mode: REGULAR },
+            index: { id: sourceId, mode: REGULAR },
+            worktree: { mode: REGULAR },
+          },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a tracked file moved on disk under diff.renames=false', () => {
+    describe('When status runs', () => {
+      it('Then the work-tree column pairs nothing', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[diff]\n\trenames = false\n');
+        await ctx.fs.rm(`${ctx.layout.workDir}/c`);
+        await intentToAddFile(ctx, 'd', TEN_LINES);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes).toEqual([
+          expect.objectContaining({ path: 'c', unstaged: 'deleted' }),
+          { path: 'd', unstaged: 'added', worktree: { mode: REGULAR } },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a file moved to another directory under the same name with its last lines rewritten', () => {
+    describe('When status runs', () => {
+      it('Then the new path is unstaged renamed although its blob was never stored', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await writeWork(ctx, 'a/f', SEQ_ONE_TO_TEN);
+        await add(ctx, ['a/f']);
+        await commit(ctx, { message: 'one', author: AUTHOR });
+        const sourceId = (await readIndex(ctx)).entries[0]?.id;
+        await ctx.fs.rm(`${ctx.layout.workDir}/a/f`);
+        await intentToAddUnstored(ctx, 'b/f', '1\n2\n3\n4\n5\n6\n7\nX\nY\nZ\n');
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes).toEqual([
+          {
+            path: 'b/f',
+            unstaged: 'renamed',
+            origin: { path: 'a/f', score: 66 },
+            head: { id: sourceId, mode: REGULAR },
+            index: { id: sourceId, mode: REGULAR },
+            worktree: { mode: REGULAR },
+          },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a staged edit of a file then moved on disk and marked intent-to-add', () => {
+    describe('When status runs', () => {
+      it('Then the source keeps its staged row and the new path renames from its index blob', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        const headId = (await readIndex(ctx)).entries[0]?.id;
+        await writeWork(ctx, 'c', `${TEN_LINES}l11\n`);
+        await add(ctx, ['c']);
+        const stagedId = (await readIndex(ctx)).entries[0]?.id;
+        await ctx.fs.rm(`${ctx.layout.workDir}/c`);
+        await intentToAddFile(ctx, 'd', `${TEN_LINES}l11\n`);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes).toEqual([
+          {
+            path: 'c',
+            staged: 'modified',
+            head: { id: headId, mode: REGULAR },
+            index: { id: stagedId, mode: REGULAR },
+          },
+          {
+            path: 'd',
+            unstaged: 'renamed',
+            origin: { path: 'c', score: 100 },
+            head: { id: stagedId, mode: REGULAR },
+            index: { id: stagedId, mode: REGULAR },
+            worktree: { mode: REGULAR },
+          },
+        ]);
+      });
+    });
+  });
+
   describe('Given a deleted tracked file and an intent-to-add copy of other content', () => {
     describe('When status runs', () => {
       it('Then the new path is unstaged added with only its work-tree side', async () => {

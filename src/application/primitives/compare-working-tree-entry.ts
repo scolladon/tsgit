@@ -105,7 +105,7 @@ const EMPTY_PROVIDER: AttributeProvider = {
  * actually clean-converts a path, and dies where `convert_to_git` does.
  * Symlinks are never converted — callers guard this.
  */
-const convertedWorktreeBytes = async (
+export const convertedWorktreeBytes = async (
   ctx: Context,
   provider: AttributeProvider,
   entry: IndexEntry,

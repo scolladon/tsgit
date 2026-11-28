@@ -62,8 +62,10 @@ import { readStatusRenameConfig } from './internal/status-rename-config.js';
 import {
   NO_PAIRING,
   pairStagedRenames,
+  pairWorktreeRenames,
   type StagedPairing,
   similarityPercent,
+  type WorktreePair,
 } from './internal/status-rename-pairing.js';
 import {
   type SubmoduleIgnore,
@@ -518,7 +520,12 @@ const reportStatus = async (
   const staged = withoutUnmerged(diffIndexAgainstTreeKeyed(stagedView(index), headTree), groups);
   const paired = await pairStagedRenames(ctx, staged, pairing);
   const stagedKindMap = collectStagedKinds(paired);
-  const changes = buildChanges(stagedKindMap, scanned, headTree, tracked.stage0Map);
+  const worktreePairs = await pairWorktreeRenames(
+    ctx,
+    { workDir, stage0Map: tracked.stage0Map, workingMap: scanned.workingMap },
+    pairing,
+  );
+  const changes = buildChanges(stagedKindMap, scanned, headTree, tracked.stage0Map, worktreePairs);
   const unmerged = await buildUnmergedEntries(ctx, groups, workDir);
   const { untracked } = scanned;
   const clean = changes.length === 0 && untracked.length === 0 && unmerged.length === 0;
@@ -607,6 +614,7 @@ const buildChanges = (
   { workingMap, submodules }: Pick<ScannedTree, 'workingMap' | 'submodules'>,
   headTree: FlatTree | undefined,
   stage0Map: ReadonlyMap<FilePath, IndexEntry>,
+  worktreePairs: ReadonlyArray<WorktreePair>,
 ): ChangedPath[] => {
   const paths = new Set<FilePath>(stagedKindMap.keys());
   for (const [path, delta] of workingMap) {
@@ -624,10 +632,41 @@ const buildChanges = (
       submodules.get(path),
     ),
   );
-  return changes
+  return mergeWorktreePairs(changes, worktreePairs)
     .sort((a, b) => comparePaths(a.path, b.path))
     .map((change) => ({ ...change, path: viewOfEscaped(change.path) }));
 };
+
+/**
+ * Fold git's work-tree rename pairs into the records: the destination reports the pair with the
+ * source's index blob on both its head and index sides; the source loses its work-tree deletion.
+ */
+const mergeWorktreePairs = (
+  changes: ChangedPath[],
+  pairs: ReadonlyArray<WorktreePair>,
+): ChangedPath[] => {
+  if (pairs.length === 0) return changes;
+  const byDestination = new Map(pairs.map((pair) => [pair.path, pair]));
+  const sources = new Set(pairs.filter(({ kind }) => kind === 'renamed').map((p) => p.origin.path));
+  return changes.flatMap((change) => {
+    const pair = byDestination.get(change.path);
+    if (pair !== undefined) return [pairedRecord(change, pair)];
+    if (!sources.has(change.path)) return [change];
+    const { unstaged: _consumed, ...rest } = change;
+    return rest.staged === undefined ? [] : [rest];
+  });
+};
+
+const pairedRecord = (
+  change: ChangedPath,
+  { kind, origin, source }: WorktreePair,
+): ChangedPath => ({
+  ...change,
+  unstaged: kind,
+  origin,
+  head: source,
+  index: source,
+});
 
 /** A gitlink whose checkout holds changes is modified in the working tree though its commit did not move; a file in its place keeps its kind. */
 const unstagedKindOf = (
