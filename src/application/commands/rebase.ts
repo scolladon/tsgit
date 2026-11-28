@@ -2121,6 +2121,7 @@ const amendEditStop = async (
   tree: ObjectId,
   editedHead: ObjectId,
 ): Promise<ObjectId> => {
+  await assertDiffConfigValid(ctx, 'status');
   const amendCommit = await readCommitData(ctx, editedHead);
   const created = await commitAndAdvance(ctx, {
     tree,
@@ -2150,6 +2151,7 @@ const commitFixupResolution = async (
   tree: ObjectId,
   currentHead: ObjectId,
 ): Promise<ObjectId> => {
+  await assertDiffConfigValid(ctx, 'status');
   const baseData = await readCommitData(ctx, currentHead);
   // Stryker disable next-line BooleanLiteral: equivalent — `state.message` is the stopped commit's (non-empty) message persisted at the stop, so the cleaned result is never empty here and the empty-message guard never fires.
   const message = sanitizeMessage(stripComments(state.message), { allowEmpty: false });

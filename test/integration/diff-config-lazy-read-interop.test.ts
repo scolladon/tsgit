@@ -1036,6 +1036,53 @@ const plantAhead = (dir: string): void => {
   gitStep(dir, 'checkout', '-q', 'main');
 };
 
+const plantTopic = (dir: string, second: 'clean' | 'clashing'): void => {
+  plantClash(dir);
+  gitStep(dir, 'checkout', '-q', '-b', 'topic', 'main~1');
+  commitNew(dir, 'x');
+  if (second === 'clean') commitNew(dir, 'e');
+  else commitEdit(dir, 'a', 'clash\n');
+};
+
+interface InteractiveStop {
+  readonly second: 'clean' | 'clashing';
+  /** A `sed` script turning the generated todo into the one the test drives. */
+  readonly todo: string;
+  readonly exit: number;
+  readonly resolve?: (dir: string) => void;
+}
+
+const stopInteractive = (stop: InteractiveStop) => {
+  return (dir: string): void => {
+    plantTopic(dir, stop.second);
+    const env = { ...datedEnv(), GIT_SEQUENCE_EDITOR: `sed -i.bak -e '${stop.todo}'` };
+    expect(tryRunGitWithExit(['-C', dir, 'rebase', '-i', 'main'], { env }).exitCode).toBe(
+      stop.exit,
+    );
+    stop.resolve?.(dir);
+  };
+};
+
+const stageNewFile = (dir: string): void => {
+  writeFileSync(path.join(dir, 'y'), 'y\n');
+  gitStep(dir, 'add', 'y');
+};
+
+const EDIT_FIRST = '1s/^pick/edit/';
+const EDIT_STOP_WITH_PICK_LEFT = stopInteractive({ second: 'clean', todo: EDIT_FIRST, exit: 0 });
+const EDIT_STOP_AMENDED = stopInteractive({
+  second: 'clean',
+  todo: `${EDIT_FIRST};2d`,
+  exit: 0,
+  resolve: stageNewFile,
+});
+const FIXUP_STOP_RESOLVED = stopInteractive({
+  second: 'clashing',
+  todo: '2s/^pick/fixup/',
+  exit: 1,
+  resolve: resolveStop,
+});
+
 interface SequencerRow {
   readonly name: string;
   readonly fragment: string;
@@ -1348,6 +1395,55 @@ const REBASE_ROWS: ReadonlyArray<SequencerRow> = [
     prepare: stoppedAndCommitted('rebase', 'clash'),
     args: ['rebase', '--continue'],
     run: (r) => r.rebase.continue(),
+  },
+  {
+    name: 'interactive rebase --continue on diff.renames over an edit stop left as is with a pick left',
+    fragment: REN,
+    prepare: EDIT_STOP_WITH_PICK_LEFT,
+    args: ['rebase', '--continue'],
+    run: (r) => r.rebase.continue(),
+    refusal: REN_REFUSAL,
+  },
+  {
+    name: 'interactive rebase --continue on diff.renames over an edit stop left as is with nothing left',
+    fragment: REN,
+    prepare: stopInteractive({ second: 'clean', todo: `${EDIT_FIRST};2d`, exit: 0 }),
+    args: ['rebase', '--continue'],
+    run: (r) => r.rebase.continue(),
+  },
+  {
+    name: 'interactive rebase --continue on diff.renames over an edit stop amended with staged changes',
+    fragment: REN,
+    prepare: EDIT_STOP_AMENDED,
+    args: ['rebase', '--continue'],
+    run: (r) => r.rebase.continue(),
+    refusal: REN_REFUSAL,
+    refusedExit: 1,
+  },
+  {
+    name: 'interactive rebase --continue on diff.renames over a resolved fixup',
+    fragment: REN,
+    prepare: FIXUP_STOP_RESOLVED,
+    args: ['rebase', '--continue'],
+    run: (r) => r.rebase.continue(),
+    refusal: REN_REFUSAL,
+    refusedExit: 1,
+  },
+  {
+    name: 'interactive rebase --continue on diff.foo.binary over an edit stop left as is',
+    fragment: DRV,
+    prepare: EDIT_STOP_WITH_PICK_LEFT,
+    args: ['rebase', '--continue'],
+    run: (r) => r.rebase.continue(),
+    refusal: DRV_REFUSAL,
+  },
+  {
+    name: 'interactive rebase --skip on diff.renames over an edit stop with a pick left',
+    fragment: REN,
+    prepare: EDIT_STOP_WITH_PICK_LEFT,
+    args: ['rebase', '--skip'],
+    run: (r) => r.rebase.skip(),
+    refusal: REN_REFUSAL,
   },
 ];
 

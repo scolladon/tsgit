@@ -29,6 +29,7 @@ import {
   rebaseAbort,
   rebaseContinue,
   rebaseRun,
+  rebaseSkip,
 } from '../../../../src/application/commands/rebase.js';
 import { reflog } from '../../../../src/application/commands/reflog.js';
 import { reset } from '../../../../src/application/commands/reset.js';
@@ -805,6 +806,154 @@ describe('Given a sequencer stopped on a conflict and a malformed status rename 
 
       // Assert
       expect(result.kind).toBe('rebased');
+    });
+  });
+});
+
+const writeNamed = async (ctx: Context, name: string, content: string): Promise<void> => {
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${name}`, content);
+  await add(ctx, [name]);
+};
+
+const commitNamed = async (ctx: Context, name: string, content: string): Promise<string> => {
+  await writeNamed(ctx, name, content);
+  return (await commit(ctx, { message: `add ${name}`, author: AUTHOR })).id;
+};
+
+/** `topic` carries `x` then `second`; `main` has moved on in file `a`: a `clashing` second commit conflicts with it. */
+const editStop = async (second: 'clean' | 'clashing', plan: StopPlan): Promise<Context> => {
+  const ctx = await seededRepo();
+  await appendConfig(ctx, IDENTITY);
+  await branchCreate(ctx, { name: 'topic' });
+  await checkout(ctx, { rev: 'topic' });
+  const first = await commitNamed(ctx, 'x', 'x\n');
+  const next =
+    second === 'clean'
+      ? await commitNamed(ctx, 'e', 'e\n')
+      : await commitNamed(ctx, 'a', 'clash\n');
+  await checkout(ctx, { rev: 'main' });
+  await writeAndCommit(ctx, 'main\n', 'main edit');
+  await checkout(ctx, { rev: 'topic' });
+  const oids = [first, next];
+  const interactive = plan.map((action, index) => ({ action, oid: oids[index] as string }));
+  await rebaseRun(ctx, { upstream: 'main', interactive });
+  return ctx;
+};
+
+type StopPlan = ReadonlyArray<'edit' | 'pick' | 'fixup'>;
+
+describe('Given an interactive rebase stopped and a malformed status rename key', () => {
+  describe('When rebaseContinue reaches the step that commits', () => {
+    it('Then a resolved conflicted pick refuses on diff.renames', async () => {
+      // Arrange
+      const ctx = await editStop('clashing', ['pick', 'pick']);
+      await resolveConflict(ctx);
+      await appendConfig(ctx, REN);
+
+      // Act
+      const error = await catchTsgitError(() => rebaseContinue(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'diff.renames',
+        value: 'maybe',
+      });
+    });
+
+    it('Then a resolved conflicted pick refuses on status.renames', async () => {
+      // Arrange
+      const ctx = await editStop('clashing', ['pick', 'pick']);
+      await resolveConflict(ctx);
+      await appendConfig(ctx, STATUS_REN);
+
+      // Act
+      const error = await catchTsgitError(() => rebaseContinue(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'status.renames',
+        value: 'maybe',
+      });
+    });
+
+    it('Then an edit stop left as is refuses when a pick is left', async () => {
+      // Arrange
+      const ctx = await editStop('clean', ['edit', 'pick']);
+      await appendConfig(ctx, REN);
+
+      // Act
+      const error = await catchTsgitError(() => rebaseContinue(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'diff.renames',
+        value: 'maybe',
+      });
+    });
+
+    it('Then skipping an edit stop refuses when a pick is left', async () => {
+      // Arrange
+      const ctx = await editStop('clean', ['edit', 'pick']);
+      await appendConfig(ctx, REN);
+
+      // Act
+      const error = await catchTsgitError(() => rebaseSkip(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'diff.renames',
+        value: 'maybe',
+      });
+    });
+
+    it('Then an edit stop left as is finishes when no pick is left', async () => {
+      // Arrange
+      const ctx = await editStop('clean', ['edit']);
+      await appendConfig(ctx, REN);
+
+      // Act
+      const result = await rebaseContinue(ctx);
+
+      // Assert
+      expect(result.kind).toBe('rebased');
+    });
+
+    it('Then an edit stop amended with staged changes refuses', async () => {
+      // Arrange
+      const ctx = await editStop('clean', ['edit']);
+      await writeNamed(ctx, 'y', 'y\n');
+      await appendConfig(ctx, REN);
+
+      // Act
+      const error = await catchTsgitError(() => rebaseContinue(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'diff.renames',
+        value: 'maybe',
+      });
+    });
+
+    it('Then a resolved conflicted fixup refuses', async () => {
+      // Arrange
+      const ctx = await editStop('clashing', ['pick', 'fixup']);
+      await resolveConflict(ctx);
+      await appendConfig(ctx, REN);
+
+      // Act
+      const error = await catchTsgitError(() => rebaseContinue(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'diff.renames',
+        value: 'maybe',
+      });
     });
   });
 });
