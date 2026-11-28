@@ -39,17 +39,14 @@ import {
   findFirstInvalidAutoSetupRebase,
   findFirstInvalidBoolean,
   findFirstInvalidBooleanAt,
-  findFirstInvalidBooleanInSection,
   findFirstInvalidCheckStat,
   findFirstInvalidCheckStatAt,
   findFirstInvalidCompression,
-  findFirstInvalidDiffBinary,
   findFirstInvalidDisambiguate,
   findFirstInvalidLogAllRefUpdates,
   findFirstInvalidSafeCrlf,
   findFirstValuelessEntry,
   findFirstValuelessEntryAt,
-  findFirstValuelessInSection,
   type InvalidBooleanEntry,
   type InvalidCompressionEntry,
   type InvalidIntEntry,
@@ -192,14 +189,6 @@ const CORE_BOOLEAN_KEYS: ReadonlyArray<string> = [
   'filemode',
   'trustctime',
 ];
-const DIFF_BOOLEAN_KEYS: ReadonlyArray<string> = ['cachetextconv', 'trustexitcode'];
-const DIFF_STRING_KEYS: ReadonlyArray<string> = [
-  'textconv',
-  'command',
-  'funcname',
-  'xfuncname',
-  'wordregex',
-];
 
 export type EagerCandidate =
   | { readonly kind: 'numeric'; readonly line: number; readonly entry: InvalidIntEntry }
@@ -239,14 +228,11 @@ export const throwEagerCandidate = (candidate: EagerCandidate): never => {
 
 /**
  * Refuse when a `[core]` path-like (`excludesfile`/`attributesfile`) is
- * present-but-valueless, when a `[diff "<driver>"]` string key (`textconv`,
- * `command`, `funcname`, `xfuncname`, `wordregex`) is valueless, when a compression key (`loosecompression`/
+ * present-but-valueless, when a compression key (`loosecompression`/
  * `compression`) is present with any invalid value (valueless, bad integer,
  * or integer outside zlib's `-1..9`), or when a boolean key (`core.ignoreCase`,
  * `core.sparseCheckout`, `core.sparseCheckoutCone`, `core.logAllRefUpdates`,
- * or any `[diff *]` subsection's `cachetextconv`/`trustexitcode`/`binary` — `binary` is
- * userdiff's own tristate, `auto` plus git's boolean grammar, and
- * `branch.autoSetupMerge`, whose three exact literals precede that grammar) holds a value
+ * and `branch.autoSetupMerge`, whose three exact literals precede that grammar) holds a value
  * git's boolean grammar refuses, or when `branch.autoSetupRebase` is valueless or
  * outside its four literals — mirroring git's eager `git_default_config`
  * validation, which dies on the operational surface while the `config` porcelain
@@ -285,7 +271,6 @@ const selectEagerCandidate = async (ctx: Context): Promise<EagerCandidate | unde
     ...(await coreCandidates(ctx)),
     ...(await sparseCandidates(ctx)),
     ...(await autoSetupRebaseCandidates(ctx)),
-    ...(await diffDriverCandidates(ctx, DIFF_STRING_KEYS)),
   ];
   return candidates.reduce<EagerCandidate | undefined>(
     (winner, candidate) => pickLowerLine(winner, candidate),
@@ -342,32 +327,6 @@ const coreCandidates = async (ctx: Context): Promise<ReadonlyArray<EagerCandidat
       ? undefined
       : { kind: 'enum', line: disambiguate.line, entry: disambiguate },
     checkStat === undefined ? undefined : { kind: 'enum', line: checkStat.line, entry: checkStat },
-  ];
-};
-
-/**
- * git's `userdiff_config`: a `[diff "<driver>"]` string key dies valueless and a
- * boolean key dies on a value its grammar refuses. A subsectionless `[diff]`
- * entry is not a driver key, so only subsectioned entries can refuse here.
- */
-export const diffDriverCandidates = async (
-  ctx: Context,
-  stringKeys: ReadonlyArray<string>,
-): Promise<ReadonlyArray<EagerCandidate | undefined>> => {
-  const subsectioned = { requireSubsection: true };
-  const [valueless, boolDiff, diffBinary] = await Promise.all([
-    findFirstValuelessInSection(ctx, 'diff', stringKeys, subsectioned),
-    findFirstInvalidBooleanInSection(ctx, 'diff', DIFF_BOOLEAN_KEYS, subsectioned),
-    findFirstInvalidDiffBinary(ctx),
-  ]);
-  return [
-    valueless === undefined
-      ? undefined
-      : { kind: 'valueless', line: valueless.line, entry: valueless },
-    boolDiff === undefined ? undefined : { kind: 'boolean', line: boolDiff.line, entry: boolDiff },
-    diffBinary === undefined
-      ? undefined
-      : { kind: 'boolean', line: diffBinary.line, entry: diffBinary },
   ];
 };
 

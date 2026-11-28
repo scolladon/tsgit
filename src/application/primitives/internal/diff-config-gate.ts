@@ -2,15 +2,17 @@ import type { FilePath } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
 import {
   type DiffKeyRefusal,
+  findFirstInvalidBooleanInSection,
   findFirstInvalidDiffAlgorithm,
+  findFirstInvalidDiffBinary,
   findFirstInvalidIgnoreSubmodules,
   findFirstInvalidRenameLimit,
   findFirstInvalidRenames,
   findFirstStatusRenameRefusal,
+  findFirstValuelessInSection,
 } from '../config-read.js';
 import {
   assertOperationalRepositoryWithFinders,
-  diffDriverCandidates,
   type EagerCandidate,
   type FinderGate,
   firstRefusal,
@@ -37,6 +39,8 @@ const USERDIFF_STRING_KEYS: ReadonlyArray<string> = [
   'algorithm',
 ];
 
+const DRIVER_BOOLEAN_KEYS: ReadonlyArray<string> = ['cachetextconv', 'trustexitcode'];
+
 const toCandidate = (refusal: DiffKeyRefusal | undefined): EagerCandidate | undefined =>
   refusal === undefined ? undefined : { ...refusal, line: refusal.entry.line };
 
@@ -45,11 +49,30 @@ const adapt =
   async (ctx) =>
     toCandidate(await find(ctx));
 
-const userdiff: RefusalFinder = async (ctx) =>
-  (await diffDriverCandidates(ctx, USERDIFF_STRING_KEYS)).reduce<EagerCandidate | undefined>(
-    pickLowerLine,
-    undefined,
-  );
+/**
+ * git's `userdiff_config`: a `[diff "<driver>"]` string key dies valueless and a
+ * boolean key dies on a value its grammar refuses. A subsectionless `[diff]`
+ * entry is not a driver key, so only subsectioned entries can refuse here.
+ */
+const userdiff: RefusalFinder = async (ctx) => {
+  const subsectioned = { requireSubsection: true };
+  const [valueless, boolDiff, diffBinary] = await Promise.all([
+    findFirstValuelessInSection(ctx, 'diff', USERDIFF_STRING_KEYS, subsectioned),
+    findFirstInvalidBooleanInSection(ctx, 'diff', DRIVER_BOOLEAN_KEYS, subsectioned),
+    findFirstInvalidDiffBinary(ctx),
+  ]);
+  return [
+    valueless === undefined
+      ? undefined
+      : ({ kind: 'valueless', line: valueless.line, entry: valueless } as const),
+    boolDiff === undefined
+      ? undefined
+      : ({ kind: 'boolean', line: boolDiff.line, entry: boolDiff } as const),
+    diffBinary === undefined
+      ? undefined
+      : ({ kind: 'boolean', line: diffBinary.line, entry: diffBinary } as const),
+  ].reduce<EagerCandidate | undefined>(pickLowerLine, undefined);
+};
 
 const algorithm = adapt(findFirstInvalidDiffAlgorithm);
 const ignoreSubmodules = adapt(findFirstInvalidIgnoreSubmodules);

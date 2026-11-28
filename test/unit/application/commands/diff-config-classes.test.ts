@@ -15,19 +15,32 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { mergeContinue } from '../../../../src/application/commands/continue-merge.js';
 import { describe as describeCmd } from '../../../../src/application/commands/describe.js';
 import { diff } from '../../../../src/application/commands/diff.js';
+import { fsck } from '../../../../src/application/commands/fsck.js';
 import { grep } from '../../../../src/application/commands/grep.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { log } from '../../../../src/application/commands/log.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
-import { notesRead } from '../../../../src/application/commands/notes.js';
+import { mv } from '../../../../src/application/commands/mv.js';
+import { nameRev } from '../../../../src/application/commands/name-rev.js';
+import { notesAdd, notesList, notesRead } from '../../../../src/application/commands/notes.js';
 import { rangeDiff } from '../../../../src/application/commands/range-diff.js';
-import { rebaseContinue, rebaseRun } from '../../../../src/application/commands/rebase.js';
+import { readFileAt } from '../../../../src/application/commands/read-file-at.js';
+import {
+  rebaseAbort,
+  rebaseContinue,
+  rebaseRun,
+} from '../../../../src/application/commands/rebase.js';
 import { reflog } from '../../../../src/application/commands/reflog.js';
+import { reset } from '../../../../src/application/commands/reset.js';
+import { revList } from '../../../../src/application/commands/rev-list.js';
+import { revParse } from '../../../../src/application/commands/rev-parse.js';
 import {
   revertAbort,
   revertContinue,
   revertRun,
 } from '../../../../src/application/commands/revert.js';
+import { rm } from '../../../../src/application/commands/rm.js';
+import { shortlog } from '../../../../src/application/commands/shortlog.js';
 import { show } from '../../../../src/application/commands/show.js';
 import {
   stashApply,
@@ -973,6 +986,64 @@ describe('Given a malformed diff.renamelimit and no submodule', () => {
 
       // Assert
       expect(result.entries).toEqual([]);
+    });
+  });
+});
+
+const VALUELESS_WORDREGEX = '[diff "foo"]\n\twordregex\n';
+
+type NoneCommand = readonly [string, (ctx: Context) => Promise<unknown>, () => Promise<Context>];
+
+const none = (
+  name: string,
+  run: (ctx: Context) => Promise<unknown>,
+  prepare: () => Promise<Context> = seededRepo,
+): NoneCommand => [name, run, prepare];
+
+const NONE_COMMANDS: ReadonlyArray<NoneCommand> = [
+  none('add', (ctx) => add(ctx, ['a'])),
+  none('reset', (ctx) => reset(ctx, { mode: 'mixed', rev: 'HEAD' })),
+  none('checkout', (ctx) => checkout(ctx, { rev: 'HEAD', detach: true })),
+  none('branchCreate', (ctx) => branchCreate(ctx, { name: 'topic' })),
+  none('tagCreate', (ctx) => tagCreate(ctx, { name: 'v1', target: 'HEAD' })),
+  none('revParse', (ctx) => revParse(ctx, 'HEAD')),
+  none('describe with dirty', async (ctx) => {
+    await tagCreate(ctx, { name: 'v0', target: 'HEAD' });
+    return describeCmd(ctx, undefined, { dirty: true, tags: true });
+  }),
+  none('fsck', (ctx) => fsck(ctx)),
+  none('notesAdd', (ctx) =>
+    notesAdd(ctx, { object: 'HEAD', content: new TextEncoder().encode('n\n') }),
+  ),
+  none('notesList', (ctx) => notesList(ctx)),
+  none('readFileAt', (ctx) => readFileAt(ctx, 'HEAD', 'a')),
+  none('mv', (ctx) => mv(ctx, ['a'], 'z')),
+  none('rm', (ctx) => rm(ctx, ['a'])),
+  none('revList', (ctx) => revList(ctx)),
+  none('nameRev', (ctx) => nameRev(ctx, 'HEAD')),
+  none('shortlog', (ctx) => shortlog(ctx)),
+  none('reflog exists', (ctx) => reflog(ctx, { action: 'exists', ref: 'HEAD' })),
+  none('submoduleList without a gitlink', (ctx) => submoduleList(ctx)),
+  none('rebaseAbort mid-rebase', (ctx) => rebaseAbort(ctx), stopOnRebase),
+];
+
+const DRIVER_FRAGMENTS = [
+  ['diff.foo.binary', DRV],
+  ['a valueless diff.foo.wordregex', VALUELESS_WORDREGEX],
+] as const;
+
+describe.each(DRIVER_FRAGMENTS)('Given %s malformed', (_label, fragment) => {
+  describe('When a command that loads no diff config runs', () => {
+    it.each(NONE_COMMANDS)('Then %s resolves', async (_name, run, prepare) => {
+      // Arrange
+      const ctx = await prepare();
+      await appendConfig(ctx, `${fragment}${IDENTITY}`);
+
+      // Act
+      const outcome = run(ctx);
+
+      // Assert
+      await expect(outcome).resolves.not.toThrow();
     });
   });
 });

@@ -323,12 +323,23 @@ describe.skipIf(!GIT_AVAILABLE)('Given two malformed keys, When notes show or re
       REN + IC,
       IC_KEY,
     ],
+    [
+      'notes show',
+      ['notes', 'show', 'HEAD'],
+      (r: Repository) => r.notes.read({ object: 'HEAD' }),
+      DRV + IC,
+      IC_KEY,
+    ],
     ['reflog', ['reflog'], (r: Repository) => r.reflog(), DRV + IC, DRV_KEY],
   ] as const)(
     'Then %s names the key git names',
     async (name, args, run, fragment, key) => {
       // Arrange
-      const { theirs, ours } = await twin(`order-${name.replace(' ', '-')}`, fragment, addNote);
+      const { theirs, ours } = await twin(
+        `order-${name.replace(' ', '-')}-${fragment.length}`,
+        fragment,
+        addNote,
+      );
 
       // Act
       const expected = runTheirs(theirs, args);
@@ -697,6 +708,26 @@ const PULL_ROWS = PULL_VERBS.flatMap((verb) =>
       [`${verb.args.join(' ')} on ${label}`, verb, fragment, key] as const,
   ),
 );
+
+describe.skipIf(!GIT_AVAILABLE)('Given a driver key and core.ignorecase, When pull runs', () => {
+  it(
+    'Then core.ignorecase is named in git and in tsgit',
+    async () => {
+      // Arrange
+      const { theirs, ours } = await twin('pl-drv-ic', DRV + IC);
+
+      // Act
+      const expected = runTheirs(theirs, ['pull', '--no-rebase']);
+      const data = await refusalOf(ours, (r) => r.pull({ rebase: false }));
+
+      // Assert
+      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(expected.stderr).toContain(IC_KEY);
+      expect(data).toMatchObject(IGNORECASE_REFUSAL);
+    },
+    SETUP_TIMEOUT,
+  );
+});
 
 describe.skipIf(!GIT_AVAILABLE)('Given a malformed diff key, When pull runs', () => {
   it.each(PULL_ROWS)(
@@ -1259,6 +1290,26 @@ const REBASE_ROWS: ReadonlyArray<SequencerRow> = [
     refusal: IGNORECASE_REFUSAL,
   },
   {
+    name: 'rebase --abort on diff.foo.binary',
+    fragment: DRV,
+    prepare: stopOn('rebase', 'clash'),
+    args: ['rebase', '--abort'],
+    run: (r) => r.rebase.abort(),
+  },
+  {
+    name: 'rebase on diff.foo.binary above core.ignorecase',
+    fragment: DRV + IC,
+    args: ['rebase', 'side'],
+    run: (r) => r.rebase.run({ upstream: 'side' }),
+    refusal: IGNORECASE_REFUSAL,
+  },
+  {
+    name: 'rebase that is up to date on diff.foo.binary',
+    fragment: DRV,
+    args: ['rebase', 'HEAD'],
+    run: (r) => r.rebase.run({ upstream: 'HEAD' }),
+  },
+  {
     name: 'rebase --abort on diff.renames',
     fragment: REN,
     prepare: stopOn('rebase', 'clash'),
@@ -1555,6 +1606,12 @@ describe.skipIf(!GIT_AVAILABLE)(
 
 const SUBMODULE_ROWS = [
   ['a populated submodule on diff.foo.binary', true, DRV, DRV_REFUSAL],
+  [
+    'a populated submodule on diff.foo.binary above core.ignorecase',
+    true,
+    DRV + IC,
+    IGNORECASE_REFUSAL,
+  ],
   ['a populated submodule on diff.renames', true, REN, undefined],
   ['a populated submodule on diff.renamelimit', true, RENAME_LIMIT, LIMIT_REFUSAL],
   ['a registered unpopulated submodule on diff.renamelimit', false, RENAME_LIMIT, undefined],
@@ -1589,7 +1646,7 @@ describe.skipIf(!GIT_AVAILABLE)(
   'Given a malformed driver key and no submodule, When submodule status runs',
   () => {
     it(
-      'Then git resolves while tsgit still refuses at its eager gate',
+      'Then git and tsgit both resolve',
       async () => {
         // Arrange
         const { theirs, ours } = await twin('submodule-none-drv', DRV);
@@ -1600,9 +1657,39 @@ describe.skipIf(!GIT_AVAILABLE)(
 
         // Assert
         expect(expected.exitCode).toBe(0);
-        expect(data).toMatchObject(DRV_REFUSAL);
+        expect(data).toBeUndefined();
       },
       SETUP_TIMEOUT,
     );
   },
 );
+
+const NONE_ROWS = [
+  ['add', ['add', 'a'], (r: Repository) => r.add(['a'])],
+  ['reset', ['reset', 'HEAD'], (r: Repository) => r.reset({ mode: 'mixed', rev: 'HEAD' })],
+  ['checkout of a branch', ['checkout', 'side'], (r: Repository) => r.checkout({ rev: 'side' })],
+  ['branch create', ['branch', 'topic'], (r: Repository) => r.branch.create({ name: 'topic' })],
+  ['rev-parse', ['rev-parse', 'HEAD'], (r: Repository) => r.revParse('HEAD')],
+  ['rev-list', ['rev-list', 'HEAD'], (r: Repository) => r.revList({ wants: ['HEAD'] })],
+  ['rm', ['rm', 'a'], (r: Repository) => r.rm(['a'])],
+  ['mv', ['mv', 'a', 'z'], (r: Repository) => r.mv(['a'], 'z')],
+] as const;
+
+describe.skipIf(!GIT_AVAILABLE)('Given a malformed driver key, When a none-class verb runs', () => {
+  it.each(NONE_ROWS)(
+    'Then %s resolves in git and in tsgit',
+    async (name, args, run) => {
+      // Arrange
+      const { theirs, ours } = await twin(`none-drv-${slugOf(name)}`, DRV);
+
+      // Act
+      const expected = runTheirs(theirs, args);
+      const data = await refusalOf(ours, run);
+
+      // Assert
+      expect(expected.exitCode).toBe(0);
+      expect(data).toBeUndefined();
+    },
+    SETUP_TIMEOUT,
+  );
+});
