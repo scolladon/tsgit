@@ -456,6 +456,7 @@ const submoduleStatesOf = async (
       statusForDirtyCheck(child, {
         refresh,
         untrackedFiles: childUntrackedFiles(untrackedFiles, ignore),
+        pairRenames: false,
       });
     states.set(path, await submoduleState(ctx, entry, delta, { childStatus, ignore }));
   }

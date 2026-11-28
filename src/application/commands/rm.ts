@@ -409,7 +409,7 @@ const classifyEntries = async (
   const provider = await buildCheckinAttributeProvider(ctx);
   // git runs the checkout's status with `--ignore-submodules=none -uall`.
   const childStatus: ChildStatus = (child) =>
-    statusForDirtyCheck(child, { submoduleIgnore: 'none' });
+    statusForDirtyCheck(child, { submoduleIgnore: 'none', pairRenames: false });
   const executableBit = await readExecutableBitTrust(ctx);
   const statCheck = await readStatCheck(ctx);
   const deps = { scanner, provider, indexMtime, childStatus, executableBit, statCheck };

@@ -53,7 +53,7 @@ import { branchCreate } from './branch.js';
 import { interpretBranchName, previousCheckoutArg } from './internal/prior-checkout.js';
 import { assertOperationalRepository } from './internal/repo-state.js';
 import { resolveCommit } from './internal/resolve-rev.js';
-import { status } from './status.js';
+import { statusForDirtyCheck } from './status.js';
 
 export type { WorktreeEntry };
 
@@ -379,7 +379,8 @@ export const worktreeRemove = async (
   assertUnlocked(entry, opts.force === true);
   if (opts.force !== true) {
     const child = deriveWorktreeContext(ctx, entry.id, worktreePath);
-    if (!(await status(child)).clean) throw worktreeDirty(worktreePath);
+    if (!(await statusForDirtyCheck(child, { pairRenames: false })).clean)
+      throw worktreeDirty(worktreePath);
   }
   await worktreeScopedFs(ctx, worktreePath).rmRecursive(worktreePath);
   await ctx.fs.rmRecursive(`${commonGitDir(ctx)}/worktrees/${entry.id}`);

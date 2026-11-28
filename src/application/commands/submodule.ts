@@ -87,7 +87,7 @@ import {
 } from './internal/repo-state.js';
 import { mergeRun } from './merge.js';
 import { rebaseRun } from './rebase.js';
-import { status } from './status.js';
+import { statusForDirtyCheck } from './status.js';
 
 export type { SubmoduleEntry };
 
@@ -429,7 +429,7 @@ export interface SubmoduleDeinitResult {
 const assertSubmoduleClean = async (ctx: Context, name: string, path: FilePath): Promise<void> => {
   const child = await deriveSubmoduleContext(ctx, name, path);
   if (child === undefined) return;
-  const result = await status(child);
+  const result = await statusForDirtyCheck(child, { pairRenames: false });
   if (!result.clean) throw submoduleHasModifications(path);
 };
 
