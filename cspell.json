@@ -540,6 +540,7 @@
     "idents",
     "ignorecase",
     "ignoreme",
+    "ignoresubmodules",
     "ihaves",
     "impls",
     "importability",
@@ -1448,8 +1449,7 @@
     "zbcd",
     "zdiff",
     "zlibs",
-    "ZWNJ",
-    "ignoresubmodules"
+    "ZWNJ"
   ],
   "ignorePaths": [
     "node_modules",
