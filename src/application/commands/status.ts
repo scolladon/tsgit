@@ -58,9 +58,11 @@ import { createGranularityTracker } from './internal/progress-tracker.js';
 import { pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
 import { branchRefFromHead, readHeadRaw, requireWorkTree } from './internal/repo-state.js';
 import { resolveRevisionName } from './internal/revision-name.js';
+import { readStatusRenameConfig } from './internal/status-rename-config.js';
 import {
-  DEFAULT_PAIRING,
+  NO_PAIRING,
   pairStagedRenames,
+  type StagedPairing,
   similarityPercent,
 } from './internal/status-rename-pairing.js';
 import {
@@ -201,6 +203,8 @@ export interface DirtyCheckStatusOptions extends StatusOptions {
   readonly submoduleIgnore?: SubmoduleIgnore;
   /** The dirty check `describe --dirty` runs in-process: no diff config pass. */
   readonly diffConfigGate?: false;
+  /** The dirty checks pair no renames: the rename config goes unread. */
+  readonly pairRenames?: false;
 }
 
 /** The status git runs inside a submodule for a dirty check. */
@@ -237,19 +241,30 @@ interface LockedScan {
   readonly workDir: string;
   readonly lock: IndexLock | undefined;
   readonly untrackedFiles: UntrackedFilesMode;
+  readonly pairing: StagedPairing;
 }
 
 /** Scans untracked, reports, then refreshes the index when able; the lock is released whatever happens. */
 const reportUnderLock = async (
   ctx: Context,
-  { index, tracked, trackedScan, submodules, hidden, workDir, lock, untrackedFiles }: LockedScan,
+  {
+    index,
+    tracked,
+    trackedScan,
+    submodules,
+    hidden,
+    workDir,
+    lock,
+    untrackedFiles,
+    pairing,
+  }: LockedScan,
 ): Promise<StatusReport> => {
   try {
     const untracked =
       untrackedFiles === 'no' ? [] : await scanUntracked(ctx, index, tracked.trackedPaths);
     const workingMap = withoutChanges(trackedScan.workingMap, hidden);
     const scanned = { workingMap, submodules, untracked };
-    const report = await reportStatus(ctx, { index, tracked, scanned, workDir });
+    const report = await reportStatus(ctx, { index, tracked, scanned, workDir, pairing });
     if (lock) await updateIndexIfAble(lock, index, trackedScan);
     return report;
   } finally {
@@ -328,7 +343,18 @@ const scanAndReport = async (
   const dirtyChecks = { refresh, ignores, untrackedFiles };
   const submodules = await submoduleStatesOf(ctx, tracked, trackedScan, dirtyChecks);
   const lock = refresh ? await acquireOptionalIndexLock(ctx) : undefined;
-  const scan = { index, tracked, trackedScan, submodules, hidden, workDir, lock, untrackedFiles };
+  const pairing = opts.pairRenames === false ? NO_PAIRING : await readStatusRenameConfig(ctx);
+  const scan = {
+    index,
+    tracked,
+    trackedScan,
+    submodules,
+    hidden,
+    workDir,
+    lock,
+    untrackedFiles,
+    pairing,
+  };
   return reportUnderLock(ctx, scan);
 };
 
@@ -477,18 +503,20 @@ const reportStatus = async (
     tracked,
     scanned,
     workDir,
+    pairing,
   }: {
     readonly index: GitIndex;
     readonly tracked: TrackedEntries;
     readonly scanned: ScannedTree;
     readonly workDir: string;
+    readonly pairing: StagedPairing;
   },
 ): Promise<StatusReport> => {
   const headId = await resolveRevisionName(ctx, HEAD_NAME);
   const headTree = headId === undefined ? undefined : await readHeadTreeEscaped(ctx);
   const { unmerged: groups } = tracked.grouped;
   const staged = withoutUnmerged(diffIndexAgainstTreeKeyed(index, headTree), groups);
-  const paired = await pairStagedRenames(ctx, staged, DEFAULT_PAIRING);
+  const paired = await pairStagedRenames(ctx, staged, pairing);
   const stagedKindMap = collectStagedKinds(paired);
   const changes = buildChanges(stagedKindMap, scanned, headTree, tracked.stage0Map);
   const unmerged = await buildUnmergedEntries(ctx, groups, workDir);

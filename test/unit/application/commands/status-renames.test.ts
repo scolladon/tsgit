@@ -3,10 +3,12 @@ import { createMemoryContext } from '../../../../src/adapters/memory/memory-adap
 import { add } from '../../../../src/application/commands/add.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
+import { readStatusRenameConfig } from '../../../../src/application/commands/internal/status-rename-config.js';
 import { pairStagedRenames } from '../../../../src/application/commands/internal/status-rename-pairing.js';
 import { mv } from '../../../../src/application/commands/mv.js';
 import { rm } from '../../../../src/application/commands/rm.js';
-import { status } from '../../../../src/application/commands/status.js';
+import { status, statusForDirtyCheck } from '../../../../src/application/commands/status.js';
+import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import type { DiffChange, TreeDiff } from '../../../../src/domain/diff/diff-change.js';
 import type {
@@ -35,6 +37,29 @@ const seededRepo = async (): Promise<Context> => {
   await add(ctx, ['c']);
   await commit(ctx, { message: 'one', author: AUTHOR });
   return ctx;
+};
+
+const appendConfig = async (ctx: Context, fragment: string): Promise<void> => {
+  const path = `${ctx.layout.gitDir}/config`;
+  await ctx.fs.writeUtf8(path, `${await ctx.fs.readUtf8(path)}${fragment}`);
+  invalidateConfigCache(ctx);
+};
+
+const kindsOf = (changes: ReadonlyArray<{ path: string; staged?: string }>) =>
+  changes.map(({ path, staged }) => [path, staged]);
+
+const FILE_F = 'f1\nf2\nf3\nf4\nf5\nf6\nf7\nf8\nf9\nf10\n';
+
+/** `c` -> `d` and `f` -> `h`, each with one trailing line added: similar, not identical. */
+const inexactRenames = async (ctx: Context): Promise<void> => {
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f`, FILE_F);
+  await add(ctx, ['f']);
+  await commit(ctx, { message: 'two', author: AUTHOR });
+  await mv(ctx, ['c'], 'd');
+  await mv(ctx, ['f'], 'h');
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/d`, `${TEN_LINES}x\n`);
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/h`, `${FILE_F}y\n`);
+  await add(ctx, ['d', 'h']);
 };
 
 const blobId = (ctx: Context, content: string): Promise<ObjectId> => {
@@ -233,6 +258,263 @@ describe('status staged renames', () => {
         const sut = await pairStagedRenames(ctx, staged, { mode: 'renames', limit: undefined });
         // Assert
         expect(sut).toBe(staged);
+      });
+    });
+  });
+
+  describe.each([
+    {
+      title: 'diff.renames=false',
+      fragment: '[diff]\n\trenames = false\n',
+      expected: [
+        ['c', 'deleted'],
+        ['d', 'added'],
+      ],
+    },
+    {
+      title: 'diff.renames=true and status.renames=false',
+      fragment: '[diff]\n\trenames = true\n[status]\n\trenames = false\n',
+      expected: [
+        ['c', 'deleted'],
+        ['d', 'added'],
+      ],
+    },
+    {
+      title: 'diff.renames=false and status.renames=true',
+      fragment: '[diff]\n\trenames = false\n[status]\n\trenames = true\n',
+      expected: [['d', 'renamed']],
+    },
+  ])('Given a staged move under $title', ({ fragment, expected }) => {
+    describe('When status runs', () => {
+      it('Then the pairing follows the slot git keeps', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await mv(ctx, ['c'], 'd');
+        await appendConfig(ctx, fragment);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(kindsOf(sut.changes).sort()).toEqual(expected);
+      });
+    });
+  });
+
+  describe('Given a copy of an unmodified source under diff.renames=copies', () => {
+    describe('When status runs', () => {
+      it('Then the copy stays added', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[diff]\n\trenames = copies\n');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/e`, TEN_LINES);
+        await add(ctx, ['e']);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(kindsOf(sut.changes)).toEqual([['e', 'added']]);
+      });
+    });
+  });
+
+  describe.each([
+    { title: 'diff.renames=copies', fragment: '[diff]\n\trenames = copies\n' },
+    { title: 'status.renames=copies', fragment: '[status]\n\trenames = copies\n' },
+  ])('Given a modified source copied under $title', ({ fragment }) => {
+    describe('When status runs', () => {
+      it('Then the source stays modified and the copy carries its origin', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, fragment);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/e`, TEN_LINES);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/c`, `${TEN_LINES}more\n`);
+        await add(ctx, ['c', 'e']);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes.map(({ path, staged, origin }) => ({ path, staged, origin }))).toEqual([
+          { path: 'c', staged: 'modified', origin: undefined },
+          { path: 'e', staged: 'copied', origin: { path: 'c', score: 100 } },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a moved file copied again under diff.renames=copies', () => {
+    describe('When status runs', () => {
+      it('Then the first destination is copied and the second renamed', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[diff]\n\trenames = copies\n');
+        await mv(ctx, ['c'], 'd');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/e`, TEN_LINES);
+        await add(ctx, ['e']);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(sut.changes.map(({ path, staged, origin }) => [path, staged, origin?.path])).toEqual(
+          [
+            ['d', 'copied', 'c'],
+            ['e', 'renamed', 'c'],
+          ],
+        );
+      });
+    });
+  });
+
+  describe('Given two inexact renames under status.renamelimit=1', () => {
+    describe('When status runs', () => {
+      it('Then nothing pairs and the logger hears no warning', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        const warnings: string[] = [];
+        const sut = {
+          ...ctx,
+          logger: { ...ctx.logger, warn: (m: string) => void warnings.push(m) },
+        };
+        await appendConfig(ctx, '[status]\n\trenamelimit = 1\n');
+        await inexactRenames(ctx);
+        // Act
+        const result = await status(sut);
+        // Assert
+        expect(kindsOf(result.changes)).toEqual([
+          ['c', 'deleted'],
+          ['d', 'added'],
+          ['f', 'deleted'],
+          ['h', 'added'],
+        ]);
+        expect(warnings).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given two inexact renames under status.renamelimit=2', () => {
+    describe('When status runs', () => {
+      it('Then both pair', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[status]\n\trenamelimit = 2\n');
+        await inexactRenames(ctx);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(kindsOf(sut.changes)).toEqual([
+          ['d', 'renamed'],
+          ['h', 'renamed'],
+        ]);
+      });
+    });
+  });
+
+  describe.each([
+    { title: 'a zero status.renamelimit', fragment: '[status]\n\trenamelimit = 0\n', limit: 0 },
+    {
+      title: 'a negative status.renamelimit',
+      fragment: '[status]\n\trenamelimit = -5\n',
+      limit: undefined,
+    },
+    {
+      title: 'status.renamelimit=-1 above diff.renamelimit=0',
+      fragment: '[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = 0\n',
+      limit: 0,
+    },
+  ])('Given $title', ({ fragment, limit }) => {
+    describe('When the rename config is read', () => {
+      it('Then zero stays the unlimited limit and a negative one falls back to the default', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, fragment);
+        // Act
+        const sut = await readStatusRenameConfig(ctx);
+        // Assert
+        expect(sut).toEqual({ mode: 'renames', limit });
+      });
+    });
+  });
+
+  describe('Given status.renamelimit=-1 above diff.renamelimit=1', () => {
+    describe('When status runs', () => {
+      it('Then the unset status slot leaves the diff limit in force', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = 1\n');
+        await inexactRenames(ctx);
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(kindsOf(sut.changes)).toEqual([
+          ['c', 'deleted'],
+          ['d', 'added'],
+          ['f', 'deleted'],
+          ['h', 'added'],
+        ]);
+      });
+    });
+  });
+
+  describe('Given diff.renames=true followed by a malformed diff.renames', () => {
+    describe('When status runs', () => {
+      it('Then the first value settles it and the move is renamed', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[diff]\n\trenames = true\n\trenames = maybe\n');
+        await mv(ctx, ['c'], 'd');
+        // Act
+        const sut = await status(ctx);
+        // Assert
+        expect(kindsOf(sut.changes)).toEqual([['d', 'renamed']]);
+      });
+    });
+  });
+
+  describe('Given a malformed status.renames read without the gate', () => {
+    describe('When the rename config is read', () => {
+      it('Then it throws the bad boolean refusal', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[status]\n\trenames = maybe\n');
+        // Act
+        const error = await readStatusRenameConfig(ctx).catch((e: unknown) => e);
+        // Assert
+        expect(error).toMatchObject({
+          data: { code: 'CONFIG_BAD_BOOLEAN_VALUE', key: 'status.renames', value: 'maybe' },
+        });
+      });
+    });
+  });
+
+  describe('Given a malformed diff.renamelimit read without the gate', () => {
+    describe('When the rename config is read', () => {
+      it('Then it throws the bad numeric refusal', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[diff]\n\trenamelimit = abc\n');
+        // Act
+        const error = await readStatusRenameConfig(ctx).catch((e: unknown) => e);
+        // Assert
+        expect(error).toMatchObject({
+          data: {
+            code: 'CONFIG_BAD_NUMERIC_VALUE',
+            key: 'diff.renamelimit',
+            value: 'abc',
+            reason: 'invalid unit',
+          },
+        });
+      });
+    });
+  });
+
+  describe('Given a staged move', () => {
+    describe('When a dirty check runs with pairRenames off', () => {
+      it('Then it reports a deletion and an addition', async () => {
+        // Arrange
+        const ctx = await seededRepo();
+        await mv(ctx, ['c'], 'd');
+        // Act
+        const sut = await statusForDirtyCheck(ctx, { pairRenames: false });
+        // Assert
+        expect(kindsOf(sut.changes)).toEqual([
+          ['c', 'deleted'],
+          ['d', 'added'],
+        ]);
       });
     });
   });

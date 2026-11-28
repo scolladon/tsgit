@@ -7,6 +7,18 @@
  * - settled: the refresh write already happened, every entry is stat-valid.
  * - stat-invalid: `refresh: false` keeps the copied tree stat-invalid on
  *   every call — the shape of a freshly restored CI checkout.
+ *
+ * Staged renames: the `status.renames = true` row pairs every staged exact rename of shard
+ * `d0` (all of it, up to `RENAME_COUNT`); its floor twin sets `status.renames = false` on the
+ * same fixture, so the pairing pass is the only difference. Gate, checked by hand from the
+ * bench output (no tooling reads a ratio between two rows): pair mean / twin mean <= 1.6 on
+ * every tier.
+ *
+ * Measured pair/twin mean ratios, three runs (small tier; medium tier), load average 4.4-6.4,
+ * Node v22.22.3, git 2.56.1:
+ *   run 1: 0.98; 0.84    run 2: 1.17; 0.99    run 3: 1.37; 1.13
+ * Defect ratio, a one-off variant that overwrites each destination's first byte before
+ * `repo.add` so every pair goes inexact: 16.2 (small); 2.65 (medium). The gate sits between.
  */
 import * as fs from 'node:fs';
 import { statSync } from 'node:fs';
@@ -26,6 +38,11 @@ import { MULTI_TIERS, tieredScenario } from './support/tiered-bench.js';
 const SETTLE_DELAY_MS = 1_100;
 
 type StatusMatrixOptions = Pick<Parameters<typeof git.statusMatrix>[0], 'refresh'>;
+
+const RENAME_COUNT = 512;
+const RENAME_SHARD = 'd0';
+
+type RenameMode = 'true' | 'false';
 
 const indexInode = (cwd: string): number => statSync(path.join(cwd, '.git', 'index')).ino;
 
@@ -90,4 +107,44 @@ await tieredScenario(
       (repo) => repo.status({ refresh: false }),
       { refresh: false },
     ),
+);
+
+/** `RENAME_COUNT` staged exact renames inside one shard, with pairing steered by `status.renames`. */
+const buildRenameScenario = async (
+  fixture: ScaledFixture,
+  renames: RenameMode,
+): Promise<BenchComparison> => {
+  const scratch = await copyFixtureToScratch(fixture.cwd);
+  const setup = await openRepository({ cwd: scratch.cwd });
+  await setup.config.set({ key: 'status.renames', value: renames, scope: 'local' });
+  const names = fs.readdirSync(path.join(scratch.cwd, RENAME_SHARD)).sort();
+  for (const name of names.slice(0, RENAME_COUNT)) {
+    await setup.mv([`${RENAME_SHARD}/${name}`], `${RENAME_SHARD}/renamed-${name}`);
+  }
+  await sleep(SETTLE_DELAY_MS);
+  await setup.status();
+  await setup.dispose();
+  const repo = await openRepository({ cwd: scratch.cwd });
+  await assertIndexUntouched(scratch.cwd, `renames-${renames}`, () => repo.status());
+  return {
+    teardown: async (): Promise<void> => {
+      scratch.disposeSync();
+      await repo.dispose();
+    },
+    sut: async (): Promise<void> => {
+      await repo.status();
+    },
+  };
+};
+
+await tieredScenario(
+  MULTI_TIERS,
+  'When status() reports staged exact renames with status.renames = true, Then compare tsgit against its floor twin',
+  (fixture) => buildRenameScenario(fixture, 'true'),
+);
+
+await tieredScenario(
+  MULTI_TIERS,
+  'When status() reports staged exact renames with status.renames = false (the floor twin), Then compare tsgit against its floor twin',
+  (fixture) => buildRenameScenario(fixture, 'false'),
 );

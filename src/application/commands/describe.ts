@@ -195,7 +195,7 @@ const alwaysResult = (oid: ObjectId, dirty: boolean): DescribeResult => ({
 const computeDirty = async (ctx: Context, plan: ResolvedDescribePlan): Promise<boolean> => {
   if (!plan.dirty && !plan.broken) return false;
   try {
-    const state = await statusForDirtyCheck(ctx, { diffConfigGate: false });
+    const state = await statusForDirtyCheck(ctx, { diffConfigGate: false, pairRenames: false });
     return state.changes.length > 0 || state.unmerged.length > 0;
   } catch (err) {
     // `--broken` tolerates ANY failure to read the working tree — including a

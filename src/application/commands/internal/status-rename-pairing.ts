@@ -11,6 +11,9 @@ export interface StagedPairing {
 
 export const DEFAULT_PAIRING: StagedPairing = { mode: 'renames', limit: undefined };
 
+/** What a dirty check pairs with: nothing, since pairing never changes whether a tree is clean. */
+export const NO_PAIRING: StagedPairing = { mode: 'off', limit: undefined };
+
 const PERCENT = 100;
 
 /** git's `similarity_index`: the score as a whole percentage, rounded down. */

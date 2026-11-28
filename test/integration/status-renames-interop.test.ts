@@ -121,6 +121,26 @@ interface RenameScenario {
   readonly arrange: (dir: string) => Promise<void>;
 }
 
+const copyModifiedSource =
+  (key: string) =>
+  async (dir: string): Promise<void> => {
+    git(dir, 'config', key, 'copies');
+    await writeFile(path.join(dir, 'e'), tenLines('c'));
+    await writeFile(path.join(dir, 'c'), `${tenLines('c')}more\n`);
+    git(dir, 'add', 'c', 'e');
+  };
+
+const inexactRenamesUnder =
+  (key: string, value: string) =>
+  async (dir: string): Promise<void> => {
+    git(dir, 'config', key, value);
+    git(dir, 'mv', 'c', 'd');
+    git(dir, 'mv', 'f', 'h');
+    await writeFile(path.join(dir, 'd'), tenLines('c', 1));
+    await writeFile(path.join(dir, 'h'), tenLines('f', 1));
+    git(dir, 'add', 'd', 'h');
+  };
+
 const RENAME_MATRIX: ReadonlyArray<RenameScenario> = [
   {
     label: 'a staged move',
@@ -216,6 +236,86 @@ const RENAME_MATRIX: ReadonlyArray<RenameScenario> = [
       git(dir, 'update-index', '--add', '--cacheinfo', `160000,${blob},g2`);
     },
   },
+  {
+    label: 'a staged move with diff.renames=false',
+    slug: 'diff-off',
+    arrange: async (dir) => {
+      git(dir, 'config', 'diff.renames', 'false');
+      git(dir, 'mv', 'c', 'd');
+    },
+  },
+  {
+    label: 'a staged move with diff.renames=true and status.renames=false',
+    slug: 'status-off',
+    arrange: async (dir) => {
+      git(dir, 'config', 'diff.renames', 'true');
+      git(dir, 'config', 'status.renames', 'false');
+      git(dir, 'mv', 'c', 'd');
+    },
+  },
+  {
+    label: 'a staged move with diff.renames=false and status.renames=true',
+    slug: 'status-on',
+    arrange: async (dir) => {
+      git(dir, 'config', 'diff.renames', 'false');
+      git(dir, 'config', 'status.renames', 'true');
+      git(dir, 'mv', 'c', 'd');
+    },
+  },
+  {
+    label: 'an unmodified source copied under diff.renames=copies',
+    slug: 'copy-unmodified',
+    arrange: async (dir) => {
+      git(dir, 'config', 'diff.renames', 'copies');
+      await writeFile(path.join(dir, 'e'), tenLines('c'));
+      git(dir, 'add', 'e');
+    },
+  },
+  {
+    label: 'a modified source copied under diff.renames=copies',
+    slug: 'copy-diff',
+    arrange: copyModifiedSource('diff.renames'),
+  },
+  {
+    label: 'a modified source copied under status.renames=copies',
+    slug: 'copy-status',
+    arrange: copyModifiedSource('status.renames'),
+  },
+  {
+    label: 'a moved file copied again under diff.renames=copies',
+    slug: 'copy-after-move',
+    arrange: async (dir) => {
+      git(dir, 'config', 'diff.renames', 'copies');
+      git(dir, 'mv', 'c', 'd');
+      await writeFile(path.join(dir, 'e'), tenLines('c'));
+      git(dir, 'add', 'e');
+    },
+  },
+  {
+    label: 'two inexact renames under status.renamelimit=1',
+    slug: 'limit-inexact',
+    arrange: inexactRenamesUnder('status.renamelimit', '1'),
+  },
+  {
+    label: 'two inexact renames under status.renamelimit=2',
+    slug: 'limit-two',
+    arrange: inexactRenamesUnder('status.renamelimit', '2'),
+  },
+  {
+    label: 'two inexact renames under status.renamelimit=0',
+    slug: 'limit-zero',
+    arrange: inexactRenamesUnder('status.renamelimit', '0'),
+  },
+  {
+    label: 'two inexact renames under status.renamelimit=-5',
+    slug: 'limit-negative',
+    arrange: inexactRenamesUnder('status.renamelimit', '-5'),
+  },
+  {
+    label: 'two inexact renames under diff.renamelimit=1',
+    slug: 'diff-limit',
+    arrange: inexactRenamesUnder('diff.renamelimit', '1'),
+  },
 ];
 
 describe.skipIf(!GIT_AVAILABLE)('status interop — staged rename pairing', () => {
@@ -239,4 +339,57 @@ describe.skipIf(!GIT_AVAILABLE)('status interop — staged rename pairing', () =
       SETUP_TIMEOUT,
     );
   });
+});
+
+const BULK_COUNT = 1_100;
+
+/** More inexact pairs than the default limit allows, with distinct basenames so no basename shortcut pairs them. */
+const bulkRenames = async (dir: string, limit: string): Promise<void> => {
+  await mkdir(path.join(dir, 's'));
+  await mkdir(path.join(dir, 't'));
+  const body = (i: number): string =>
+    `${Array.from({ length: 10 }, (_, j) => `f${i}-${j}`).join('\n')}\n`;
+  const indexes = Array.from({ length: BULK_COUNT }, (_, i) => i);
+  await Promise.all(indexes.map((i) => writeFile(path.join(dir, 's', `f${i}`), body(i))));
+  git(dir, 'add', '-A');
+  runGit(['-C', dir, 'commit', '-q', '-m', 'bulk'], { env: datedEnv() });
+  git(dir, 'rm', '-q', '-r', 's');
+  await Promise.all(
+    indexes.map((i) => writeFile(path.join(dir, 't', `g${i}`), `${body(i)}extra\n`)),
+  );
+  git(dir, 'add', '-A');
+  git(dir, 'config', 'status.renamelimit', limit);
+};
+
+describe.skipIf(!GIT_AVAILABLE)('status interop — rename limit beyond the default', () => {
+  describe.each([
+    { limit: '0', paired: true },
+    { limit: '-5', paired: false },
+    { limit: '1100', paired: true },
+  ])(
+    'Given $limit as status.renamelimit with more pairs than the default allows',
+    ({ limit, paired }) => {
+      describe('When status runs', () => {
+        it(
+          'Then tsgit pairs exactly when git does',
+          async () => {
+            // Arrange
+            const { dir, ctx } = await baseRepo(`bulk${limit}`);
+            await bulkRenames(dir, limit);
+
+            // Act
+            const result = await statusCmd(ctx);
+
+            // Assert
+            const renamed = result.changes.filter((c) => c.staged === 'renamed').length;
+            expect(renamed).toBe(paired ? BULK_COUNT : 0);
+            expect(reconstruct(result)).toBe(
+              git(dir, 'status', '--porcelain', '--untracked-files=no'),
+            );
+          },
+          SETUP_TIMEOUT,
+        );
+      });
+    },
+  );
 });
