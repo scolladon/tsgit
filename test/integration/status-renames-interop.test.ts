@@ -410,6 +410,36 @@ const RENAME_MATRIX: ReadonlyArray<RenameScenario> = [
     },
   },
   {
+    label:
+      'status.renames=copies, a tracked file edited and an intent-to-add copy of its index blob',
+    slug: 'ita-copy-modified',
+    arrange: async (dir) => {
+      git(dir, 'config', 'status.renames', 'copies');
+      await writeFile(path.join(dir, 'c'), `${tenLines('c')}more\n`);
+      await writeFile(path.join(dir, 'd'), tenLines('c', 1));
+      git(dir, 'add', '-N', 'd');
+    },
+  },
+  {
+    label: 'status.renames=copies, a tracked file made executable and an intent-to-add copy',
+    slug: 'ita-copy-chmod',
+    arrange: async (dir) => {
+      git(dir, 'config', 'status.renames', 'copies');
+      await chmod(path.join(dir, 'c'), 0o755);
+      await writeFile(path.join(dir, 'd'), tenLines('c'));
+      git(dir, 'add', '-N', 'd');
+    },
+  },
+  {
+    label: 'status.renames=copies, a clean tracked file and an intent-to-add copy',
+    slug: 'ita-copy-clean',
+    arrange: async (dir) => {
+      git(dir, 'config', 'status.renames', 'copies');
+      await writeFile(path.join(dir, 'd'), tenLines('c'));
+      git(dir, 'add', '-N', 'd');
+    },
+  },
+  {
     label: 'an intent-to-add file removed from the work tree',
     slug: 'ita-removed',
     arrange: async (dir) => {

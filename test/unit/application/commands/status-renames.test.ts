@@ -675,6 +675,64 @@ describe('status intent-to-add entries', () => {
     });
   });
 
+  describe('Given status.renames=copies, a tracked file edited in the work tree and an intent-to-add copy of its index blob', () => {
+    describe('When status runs', () => {
+      it('Then the source stays modified and the copy carries the source index blob', async () => {
+        // Arrange
+        const sut = status;
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[status]\n\trenames = copies\n');
+        const sourceId = (await readIndex(ctx)).entries[0]?.id;
+        await writeWork(ctx, 'c', `${TEN_LINES}l11\n`);
+        await intentToAddFile(ctx, 'd', TEN_LINES);
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result.changes).toEqual([
+          {
+            path: 'c',
+            unstaged: 'modified',
+            head: { id: sourceId, mode: REGULAR },
+            index: { id: sourceId, mode: REGULAR },
+            worktree: { mode: REGULAR },
+          },
+          {
+            path: 'd',
+            unstaged: 'copied',
+            origin: { path: 'c', score: 100 },
+            head: { id: sourceId, mode: REGULAR },
+            index: { id: sourceId, mode: REGULAR },
+            worktree: { mode: REGULAR },
+          },
+        ]);
+      });
+    });
+  });
+
+  describe.each([
+    { title: 'status.renames=true and c edited', config: 'true', edit: `${TEN_LINES}l11\n` },
+    { title: 'status.renames=copies and c untouched', config: 'copies', edit: TEN_LINES },
+  ])('Given $title, d an intent-to-add copy of c index blob', ({ config, edit }) => {
+    describe('When status runs', () => {
+      it('Then d is unstaged added with no origin', async () => {
+        // Arrange
+        const sut = status;
+        const ctx = await seededRepo();
+        await appendConfig(ctx, `[status]\n\trenames = ${config}\n`);
+        await writeWork(ctx, 'c', edit);
+        await intentToAddFile(ctx, 'd', TEN_LINES);
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result.changes.find((change) => change.path === 'd')).toEqual({
+          path: 'd',
+          unstaged: 'added',
+          worktree: { mode: REGULAR },
+        });
+      });
+    });
+  });
+
   describe('Given a tracked file moved on disk under diff.renames=false', () => {
     describe('When status runs', () => {
       it('Then the work-tree column pairs nothing', async () => {
