@@ -117,7 +117,54 @@ const rebaseBoth = async (dirs: { ours: string; theirs: string }): Promise<void>
   await rebaseRun(tsgitAt(dirs.ours), { upstream: 'main', autostash: true });
 };
 
+const GIT_FATAL_EXIT = 128;
+
+/** An intent-to-add entry git cannot stash. */
+const markIntentToAdd = (dir: string): void => {
+  writeFileSync(path.join(dir, 'e'), 'e\n');
+  dated(dir, 'add', '-N', 'e');
+};
+
+const refusalOf = async (thunk: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    await thunk();
+  } catch (err) {
+    return (err as { data: unknown }).data;
+  }
+  return undefined;
+};
+
+const kept = (dir: string) => ({
+  head: git(dir, 'rev-parse', 'HEAD'),
+  stash: git(dir, 'stash', 'list'),
+  index: git(dir, 'ls-files', '-s'),
+});
+
 describe.skipIf(!GIT_AVAILABLE)('rebase --autostash interop', () => {
+  describe('Given an intent-to-add entry, When both tools rebase with autostash', () => {
+    it('Then both refuse to autostash on that path and keep HEAD, stash and index', async () => {
+      // Arrange
+      const dirs = setUp('autostash-intent-to-add', 'u1');
+      markIntentToAdd(dirs.ours);
+      markIntentToAdd(dirs.theirs);
+      const sut = rebaseRun;
+
+      // Act
+      const expected = tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--autostash', 'main'], {
+        env: DATED_ENV,
+      });
+      const data = await refusalOf(() =>
+        sut(tsgitAt(dirs.ours), { upstream: 'main', autostash: true }),
+      );
+
+      // Assert
+      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(expected.stderr).toContain('Cannot autostash');
+      expect(data).toMatchObject({ code: 'WORKING_TREE_DIRTY', localChanges: ['e'] });
+      expect(kept(dirs.ours)).toEqual(kept(dirs.theirs));
+    });
+  });
+
   describe.each([
     { label: 'a clean re-apply', upstream: 'u1' as const },
     { label: 'a conflicting re-apply', upstream: 'f' as const },
