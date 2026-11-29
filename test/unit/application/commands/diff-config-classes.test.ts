@@ -1169,7 +1169,22 @@ const blobOf = (text: string): Blob => ({
   id: '' as ObjectId,
 });
 
-const submoduleRepo = async (populated: boolean): Promise<Context> => {
+/** How `foo` stands: registered or not in the config, and what its `.git` is. */
+type SubmoduleShape = 'active' | 'unpopulated' | 'inactive' | 'deactivated' | 'not-a-repository';
+
+const REGISTERED = '[submodule "foo"]\n\turl = https://e/foo.git\n';
+
+const SHAPES: Readonly<
+  Record<SubmoduleShape, { readonly config: string; readonly dotGit?: 'gitfile' | 'directory' }>
+> = {
+  active: { config: REGISTERED, dotGit: 'gitfile' },
+  unpopulated: { config: REGISTERED },
+  inactive: { config: '', dotGit: 'gitfile' },
+  deactivated: { config: `${REGISTERED}\tactive = false\n`, dotGit: 'gitfile' },
+  'not-a-repository': { config: REGISTERED, dotGit: 'directory' },
+};
+
+const submoduleRepo = async (shape: SubmoduleShape): Promise<Context> => {
   const ctx = await seededRepo();
   const blobId = await writeObject(ctx, blobOf(GITMODULES));
   const tree = await writeTree(ctx, [
@@ -1189,15 +1204,19 @@ const submoduleRepo = async (populated: boolean): Promise<Context> => {
     },
   });
   await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/HEAD`, `${commitId}\n`);
-  if (populated) await ctx.fs.writeUtf8(`${ctx.layout.workDir}/foo/.git`, 'gitdir: ../.git\n');
+  const { config, dotGit } = SHAPES[shape];
+  await appendConfig(ctx, config);
+  const checkout = `${ctx.layout.workDir}/foo/.git`;
+  if (dotGit === 'gitfile') await ctx.fs.writeUtf8(checkout, 'gitdir: ../.git\n');
+  if (dotGit === 'directory') await ctx.fs.mkdir(checkout);
   return ctx;
 };
 
-describe('Given a malformed diff.renamelimit and one populated submodule', () => {
+describe('Given a malformed diff.renamelimit and one active populated submodule', () => {
   describe('When submoduleList runs', () => {
     it('Then it refuses on the bad numeric', async () => {
       // Arrange
-      const ctx = await submoduleRepo(true);
+      const ctx = await submoduleRepo('active');
       await appendConfig(ctx, RENAME_LIMIT);
 
       // Act
@@ -1214,11 +1233,18 @@ describe('Given a malformed diff.renamelimit and one populated submodule', () =>
   });
 });
 
-describe('Given a malformed diff.renamelimit and a registered unpopulated submodule', () => {
+const UNREAD_SHAPES: ReadonlyArray<readonly [string, SubmoduleShape]> = [
+  ['a registered unpopulated submodule', 'unpopulated'],
+  ['a populated submodule with no url', 'inactive'],
+  ['a populated submodule whose url is set and active is false', 'deactivated'],
+  ['an active submodule whose .git directory is no repository', 'not-a-repository'],
+];
+
+describe.each(UNREAD_SHAPES)('Given a malformed diff.renamelimit and %s', (_title, shape) => {
   describe('When submoduleList runs', () => {
     it('Then it lists the submodule', async () => {
       // Arrange
-      const ctx = await submoduleRepo(false);
+      const ctx = await submoduleRepo(shape);
       await appendConfig(ctx, RENAME_LIMIT);
 
       // Act
@@ -1289,9 +1315,10 @@ const pointHeadAt = async (ctx: Context, links: ReadonlyArray<readonly [string, 
   await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/HEAD`, `${await commitGitlinks(ctx, links)}\n`);
 };
 
-/** `first` is populated; `second`'s gitlink names a blob in its own store, so recursing into it fails the walk. */
+/** `first` is active and populated; `second`'s gitlink names a blob in its own store, so recursing into it fails the walk. */
 const populatedThenUnreadable = async (): Promise<Context> => {
   const ctx = await seededRepo();
+  await appendConfig(ctx, gitmodulesOf(['first']));
   await ctx.fs.writeUtf8(`${ctx.layout.workDir}/first/.git`, 'gitdir: ../.git\n');
   const blob = await absorbedSubmodule(ctx, 'second', (child) =>
     writeObject(child, blobOf('not a commit')),
@@ -1339,16 +1366,21 @@ describe('Given a populated submodule ahead of one the walk cannot recurse into'
 
 const VALUELESS_TEXTCONV = '[diff "x"]\n\ttextconv\n';
 
-/** `sub` is populated and its own config carries a valueless driver key; `sub/inner` is populated on demand. */
-const nestedSubmodule = async (inner: 'populated' | 'unpopulated'): Promise<Context> => {
+/** `sub` is active, populated, and its own config carries a valueless driver key; `sub/inner`, active in it, is populated on demand. */
+const nestedSubmodule = async (
+  inner: 'populated' | 'unpopulated',
+  activation = gitmodulesOf(['inner']),
+): Promise<Context> => {
   const ctx = await seededRepo();
+  await appendConfig(ctx, gitmodulesOf(['sub']));
   const subHead = await absorbedSubmodule(ctx, 'sub', async (child) => {
     const config = `${child.layout.gitDir}/config`;
-    await ctx.fs.writeUtf8(config, (await ctx.fs.readUtf8(config)) + VALUELESS_TEXTCONV);
+    const own = activation + VALUELESS_TEXTCONV;
+    await ctx.fs.writeUtf8(config, (await ctx.fs.readUtf8(config)) + own);
     return commitGitlinks(child, [['inner', GITLINK_ID]]);
   });
   if (inner === 'populated')
-    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/sub/inner/.git`, 'gitdir: x\n');
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/sub/inner/.git`, 'gitdir: ../../.git\n');
   await pointHeadAt(ctx, [['sub', subHead]]);
   return ctx;
 };
@@ -1358,6 +1390,19 @@ describe('Given a populated submodule whose own config is malformed', () => {
     it('Then it refuses on the submodule config', async () => {
       // Arrange
       const ctx = await nestedSubmodule('populated');
+
+      // Act
+      const error = await catchTsgitError(() => submoduleList(ctx, { recursive: true }));
+
+      // Assert
+      expect(error.data).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'diff.x.textconv' });
+    });
+  });
+
+  describe('When submoduleList recurses into a nested submodule its own submodule.active names', () => {
+    it('Then it matches the pathspec against the path inside the submodule', async () => {
+      // Arrange
+      const ctx = await nestedSubmodule('populated', '[submodule]\n\tactive = inner\n');
 
       // Act
       const error = await catchTsgitError(() => submoduleList(ctx, { recursive: true }));

@@ -50,6 +50,7 @@ import type { Context } from '../../ports/context.js';
 import { type ParsedConfig, readConfig } from '../primitives/config-read.js';
 import { assertValidBooleanConfigInSection } from '../primitives/internal/boolean-config-guard.js';
 import { assertDiffConfigValid } from '../primitives/internal/diff-config-gate.js';
+import { probeGitlinkCheckout } from '../primitives/internal/gitlink-head.js';
 import { indexEntryFromStat } from '../primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
@@ -86,6 +87,7 @@ import {
   requireWorkTree,
 } from './internal/repo-state.js';
 import { NO_PAIRING } from './internal/status-rename-pairing.js';
+import { isSubmoduleActive } from './internal/submodule-active.js';
 import { mergeRun } from './merge.js';
 import { rebaseRun } from './rebase.js';
 import { statusForDirtyCheck } from './status.js';
@@ -504,13 +506,22 @@ export interface SubmoduleListResult {
 const coerceRef = (ref: string, config: HashConfig): RefName | ObjectId =>
   isOid(ref, config) ? ObjectId.from(ref) : validateRefName(ref);
 
-const isPopulated = (ctx: Context, entry: SubmoduleEntry): Promise<boolean> =>
-  ctx.fs.exists(joinPath(joinPath(requireWorkTree(ctx, 'submodule status'), entry.path), '.git'));
+/** The entry's path within the repository whose tree records it. */
+const ownerRelativePath = ({ path, parent }: SubmoduleEntry): FilePath =>
+  parent === undefined ? path : (path.slice(parent.length + 1) as FilePath);
+
+/** git reads the diff config at a submodule only once it is active and its `.git` leads to a repository. */
+const readsDiffConfig = async (
+  ctx: Context,
+  { entry, owner }: OwnedSubmoduleEntry,
+): Promise<boolean> =>
+  (await isSubmoduleActive(owner, entry.name, ownerRelativePath(entry))) &&
+  (await probeGitlinkCheckout(ctx, entry.path)).kind === 'repository';
 
 /**
  * Drain the walk in order. git runs a repository's diff config pass at each of its
- * populated submodules, before reaching the next entry, and a recursion runs the
- * submodule's own pass in its own config: the first populated entry of each
+ * active checked-out submodules, before reaching the next entry, and a recursion
+ * runs the submodule's own pass in its own config: the first such entry of each
  * repository decides for it.
  */
 const collectCheckingDiffConfig = async (
@@ -519,12 +530,13 @@ const collectCheckingDiffConfig = async (
 ): Promise<SubmoduleEntry[]> => {
   const checked = new Set<string>();
   const entries: SubmoduleEntry[] = [];
-  for await (const { entry, owner } of walk) {
-    if (!checked.has(owner.layout.gitDir) && (await isPopulated(ctx, entry))) {
+  for await (const owned of walk) {
+    const { owner } = owned;
+    if (!checked.has(owner.layout.gitDir) && (await readsDiffConfig(ctx, owned))) {
       checked.add(owner.layout.gitDir);
       await assertDiffConfigValid(owner, 'basic');
     }
-    entries.push(entry);
+    entries.push(owned.entry);
   }
   return entries;
 };

@@ -12,7 +12,7 @@
  *   interopSurface: log, show, whatchanged, diff, reflog, notes, revList, revParse, blame, grep, catFile, describe, status, stash, submodule, merge, pull, cherryPick, revert, rebase, rangeDiff, commit, add, mv, rm, reset, checkout, branch
  */
 import { existsSync, writeFileSync } from 'node:fs';
-import { appendFile, cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -1773,15 +1773,32 @@ const addSubmodule = async (dir: string): Promise<void> => {
   gitStep(dir, 'commit', '-q', '-m', 'add submodule');
 };
 
+/** How the submodule stands once added: checked out and active, or one of the shapes git reads no diff config at. */
+type SubmoduleShape = 'populated' | 'unpopulated' | 'inactive' | 'deactivated' | 'not-a-repository';
+
+const SUBMODULE_SECTION = `submodule.${SUBMODULE_PATH}`;
+
+const SHAPE_STEPS: Readonly<Record<SubmoduleShape, (dir: string) => Promise<void>>> = {
+  populated: async () => {},
+  unpopulated: async (dir) => gitStep(dir, 'submodule', 'deinit', '-q', '-f', SUBMODULE_PATH),
+  inactive: async (dir) => gitStep(dir, 'config', '--remove-section', SUBMODULE_SECTION),
+  deactivated: async (dir) => gitStep(dir, 'config', `${SUBMODULE_SECTION}.active`, 'false'),
+  'not-a-repository': async (dir) => {
+    const dotGit = path.join(dir, SUBMODULE_PATH, '.git');
+    await rm(dotGit);
+    await mkdir(dotGit);
+  },
+};
+
 /** `twin` prepares synchronously, so the submodule is built before the copy. */
 const twinWithSubmodule = async (
   slug: string,
   fragment: string,
-  populated: boolean,
+  shape: SubmoduleShape,
 ): Promise<Twin> => {
   const theirs = await buildFixture(slug);
   await addSubmodule(theirs);
-  if (!populated) gitStep(theirs, 'submodule', 'deinit', '-q', '-f', SUBMODULE_PATH);
+  await SHAPE_STEPS[shape](theirs);
   const ours = `${theirs}-ours`;
   createdDirs.push(ours);
   await cp(theirs, ours, { recursive: true });
@@ -1907,27 +1924,45 @@ describe.skipIf(!GIT_AVAILABLE)(
 );
 
 const SUBMODULE_ROWS = [
-  ['a populated submodule on diff.foo.binary', true, DRV, DRV_REFUSAL],
+  ['a populated submodule on diff.foo.binary', 'populated', DRV, DRV_REFUSAL],
   [
     'a populated submodule on diff.foo.binary above core.ignorecase',
-    true,
+    'populated',
     DRV + IC,
     IGNORECASE_REFUSAL,
   ],
-  ['a populated submodule on diff.renames', true, REN, undefined],
-  ['a populated submodule on diff.renamelimit', true, RENAME_LIMIT, LIMIT_REFUSAL],
-  ['a registered unpopulated submodule on diff.renamelimit', false, RENAME_LIMIT, undefined],
+  ['a populated submodule on diff.renames', 'populated', REN, undefined],
+  ['a populated submodule on diff.renamelimit', 'populated', RENAME_LIMIT, LIMIT_REFUSAL],
+  [
+    'a registered unpopulated submodule on diff.renamelimit',
+    'unpopulated',
+    RENAME_LIMIT,
+    undefined,
+  ],
+  ['a populated submodule with no url on diff.foo.binary', 'inactive', DRV, undefined],
+  [
+    'a populated submodule whose url is set and active is false on diff.foo.binary',
+    'deactivated',
+    DRV,
+    undefined,
+  ],
+  [
+    'an active submodule whose .git directory is no repository on diff.foo.binary',
+    'not-a-repository',
+    DRV,
+    undefined,
+  ],
 ] as const;
 
 describe.skipIf(!GIT_AVAILABLE)('Given a malformed key, When submodule status runs', () => {
   it.each(SUBMODULE_ROWS)(
     'Then %s answers the same in git and in tsgit',
-    async (name, populated, fragment, refusal) => {
+    async (name, shape, fragment, refusal) => {
       // Arrange
       const { theirs, ours } = await twinWithSubmodule(
         `submodule-${slugOf(name)}`,
         fragment,
-        populated,
+        shape,
       );
 
       // Act
