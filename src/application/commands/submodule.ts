@@ -519,24 +519,24 @@ const readsDiffConfig = async (
   (await probeGitlinkCheckout(ctx, entry.path)).kind === 'repository';
 
 /**
- * Drain the walk in order. git runs a repository's diff config pass at each of its
- * active checked-out submodules, before reaching the next entry, and a recursion
- * runs the submodule's own pass in its own config: the first such entry of each
- * repository decides for it.
+ * Drain the walk in order. git judges each entry of a repository its status reaches,
+ * runs the repository's diff config pass at each active checked-out submodule before
+ * reaching the next entry, and recurses only into such a submodule, in its own config.
  */
 const collectCheckingDiffConfig = async (
   ctx: Context,
   walk: AsyncIterable<OwnedSubmoduleEntry>,
 ): Promise<SubmoduleEntry[]> => {
-  const checked = new Set<string>();
+  const reached = new Set<string>();
   const entries: SubmoduleEntry[] = [];
   for await (const owned of walk) {
-    const { owner } = owned;
-    if (!checked.has(owner.layout.gitDir) && (await readsDiffConfig(ctx, owned))) {
-      checked.add(owner.layout.gitDir);
+    const { entry, owner } = owned;
+    const judged = entry.parent === undefined || reached.has(entry.parent);
+    if (judged && (await readsDiffConfig(ctx, owned))) {
+      reached.add(entry.path);
       await assertDiffConfigValid(owner, 'basic');
     }
-    entries.push(owned.entry);
+    entries.push(entry);
   }
   return entries;
 };

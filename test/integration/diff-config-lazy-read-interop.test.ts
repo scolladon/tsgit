@@ -1893,14 +1893,14 @@ const SHAPE_STEPS: Readonly<Record<SubmoduleShape, (dir: string) => Promise<void
 };
 
 /** `twin` prepares synchronously, so the submodule is built before the copy. */
-const twinWithSubmodule = async (
+const twinPreparedBy = async (
   slug: string,
   fragment: string,
-  shape: SubmoduleShape,
+  step: (dir: string) => Promise<void>,
 ): Promise<Twin> => {
   const theirs = await buildFixture(slug);
   await addSubmodule(theirs);
-  await SHAPE_STEPS[shape](theirs);
+  await step(theirs);
   const ours = `${theirs}-ours`;
   createdDirs.push(ours);
   await cp(theirs, ours, { recursive: true });
@@ -1908,6 +1908,9 @@ const twinWithSubmodule = async (
   await appendFile(path.join(ours, '.git', 'config'), fragment);
   return { theirs, ours };
 };
+
+const twinWithSubmodule = (slug: string, fragment: string, shape: SubmoduleShape): Promise<Twin> =>
+  twinPreparedBy(slug, fragment, SHAPE_STEPS[shape]);
 
 const stashRow = (
   name: string,
@@ -2019,6 +2022,155 @@ describe.skipIf(!GIT_AVAILABLE)(
         expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
         expect(expected.stderr).toContain(WORK_TREE_REFUSAL);
         expect(data).toMatchObject({ code: 'WORK_TREE_REQUIRED', operation: 'stash list' });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+const addActivePatterns = (dir: string, patterns: ReadonlyArray<string>): void => {
+  for (const pattern of patterns) gitStep(dir, 'config', '--add', 'submodule.active', pattern);
+};
+
+/** Keeps the url but drops `submodule.<name>.active`, so the patterns are judged. */
+const urlUnder =
+  (...patterns: ReadonlyArray<string>) =>
+  async (dir: string): Promise<void> => {
+    gitStep(dir, 'config', '--unset', `${SUBMODULE_SECTION}.active`);
+    addActivePatterns(dir, patterns);
+  };
+
+const urlLessUnderAll =
+  (...patterns: ReadonlyArray<string>) =>
+  async (dir: string): Promise<void> => {
+    gitStep(dir, 'config', '--remove-section', SUBMODULE_SECTION);
+    addActivePatterns(dir, patterns);
+  };
+
+/** `submodule.<name>.active` stays set, so git never parses the patterns. */
+const ownActiveOver =
+  (...patterns: ReadonlyArray<string>) =>
+  async (dir: string): Promise<void> =>
+    addActivePatterns(dir, patterns);
+
+const unpopulatedUnder =
+  (...patterns: ReadonlyArray<string>) =>
+  async (dir: string): Promise<void> => {
+    gitStep(dir, 'submodule', 'deinit', '-q', '-f', SUBMODULE_PATH);
+    addActivePatterns(dir, patterns);
+  };
+
+const OUTSIDE = (pattern: string) =>
+  ({
+    stderr: `${pattern}: '${pattern}' is outside repository at`,
+    data: { code: 'PATHSPEC_OUTSIDE_REPO', path: pattern },
+  }) as const;
+const EMPTY = {
+  stderr:
+    'empty string is not a valid pathspec. please use . instead if you meant to match all paths',
+  data: { code: 'EMPTY_PATHSPEC' },
+} as const;
+const DRV_DEATH = {
+  stderr: `bad boolean config value 'maybe' for '${DRV_KEY}'`,
+  data: DRV_REFUSAL,
+} as const;
+
+interface PatternRow {
+  readonly name: string;
+  readonly step: (dir: string) => Promise<void>;
+  readonly fragment: string;
+  readonly refusal?: { readonly stderr: string; readonly data: Record<string, unknown> };
+}
+
+const patternRow = (
+  name: string,
+  step: PatternRow['step'],
+  fragment: string,
+  refusal?: PatternRow['refusal'],
+): PatternRow => ({ name, step, fragment, ...(refusal === undefined ? {} : { refusal }) });
+
+const PATTERN_ROWS: ReadonlyArray<PatternRow> = [
+  patternRow('a pattern climbing above the work tree', urlUnder('../x'), '', OUTSIDE('../x')),
+  patternRow('the parent directory as a pattern', urlUnder('..'), '', OUTSIDE('..')),
+  patternRow(
+    'a pattern climbing out through the submodule',
+    urlUnder(`${SUBMODULE_PATH}/../..`),
+    '',
+    OUTSIDE(`${SUBMODULE_PATH}/../..`),
+  ),
+  patternRow(
+    'an absolute pattern',
+    urlUnder(`/${SUBMODULE_PATH}`),
+    '',
+    OUTSIDE(`/${SUBMODULE_PATH}`),
+  ),
+  patternRow('an empty pattern', urlUnder(''), '', EMPTY),
+  patternRow('an empty pattern after an outside one', urlUnder('../x', ''), '', EMPTY),
+  patternRow(
+    'an outside pattern after one naming the submodule',
+    urlUnder(SUBMODULE_PATH, '../x'),
+    '',
+    OUTSIDE('../x'),
+  ),
+  patternRow('two outside patterns', urlUnder('../x', '../y'), '', OUTSIDE('../x')),
+  patternRow(
+    'a url-less submodule under an outside pattern',
+    urlLessUnderAll('../x'),
+    '',
+    OUTSIDE('../x'),
+  ),
+  patternRow(
+    'an unpopulated submodule under an outside pattern',
+    unpopulatedUnder('../x'),
+    '',
+    OUTSIDE('../x'),
+  ),
+  patternRow('an unpopulated submodule under an empty pattern', unpopulatedUnder(''), '', EMPTY),
+  patternRow('an outside pattern on diff.foo.binary', urlUnder('../x'), DRV, OUTSIDE('../x')),
+  patternRow('an empty pattern on diff.foo.binary', urlUnder(''), DRV, EMPTY),
+  patternRow('an outside pattern under its own active', ownActiveOver('../x'), ''),
+  patternRow('an empty pattern under its own active', ownActiveOver(''), ''),
+  patternRow(
+    'an outside pattern under its own active on diff.foo.binary',
+    ownActiveOver('../x'),
+    DRV,
+    DRV_DEATH,
+  ),
+  patternRow(
+    'a url-less submodule named beside its leading-! spelling on diff.foo.binary',
+    urlLessUnderAll(SUBMODULE_PATH, `!${SUBMODULE_PATH}`),
+    DRV,
+    DRV_DEATH,
+  ),
+  patternRow(
+    'a url-less submodule under its leading-! spelling on diff.foo.binary',
+    urlLessUnderAll(`!${SUBMODULE_PATH}`),
+    DRV,
+  ),
+];
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a submodule.active pattern, When submodule status runs',
+  () => {
+    it.each(PATTERN_ROWS.map((row) => [row.name, row] as const))(
+      'Then %s answers the same in git and in tsgit',
+      async (_name, row) => {
+        // Arrange
+        const { theirs, ours } = await twinPreparedBy(
+          `submodule-pattern-${slugOf(row.name)}`,
+          row.fragment,
+          row.step,
+        );
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status']);
+        const data = await refusalOf(ours, (r) => r.submodule.list());
+
+        // Assert
+        expect(expected.exitCode).toBe(row.refusal === undefined ? 0 : GIT_FATAL_EXIT);
+        if (row.refusal === undefined) return expect(data).toBeUndefined();
+        expect(expected.stderr).toContain(row.refusal.stderr);
+        expect(data).toMatchObject(row.refusal.data);
       },
       SETUP_TIMEOUT,
     );
@@ -2406,6 +2558,46 @@ describe.skipIf(!GIT_AVAILABLE)(
           'submodule-nested-superproject-pattern',
           `sub/${NESTED_PATH}`,
         );
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);
+        const data = await refusalOf(ours, (r) => r.submodule.list({ recursive: true }));
+
+        // Assert
+        expect(expected.exitCode).toBe(0);
+        expect(data).toBeUndefined();
+      },
+      SETUP_TIMEOUT,
+    );
+
+    it(
+      'Then a nested submodule under an outside pattern of its own config refuses on the pattern in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await nestedUnderActivePattern(
+          'submodule-nested-outside-pattern',
+          '../x',
+        );
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);
+        const data = await refusalOf(ours, (r) => r.submodule.list({ recursive: true }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(OUTSIDE('../x').stderr);
+        expect(expected.stderr).toContain("failed to recurse into submodule 'sub'");
+        expect(data).toEqual(OUTSIDE('../x').data);
+      },
+      SETUP_TIMEOUT,
+    );
+
+    it(
+      'Then a deactivated submodule is not recursed into in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await nestedSubmodule('submodule-nested-deactivated', 'populated');
+        for (const dir of [theirs, ours]) gitStep(dir, 'config', 'submodule.sub.active', 'false');
 
         // Act
         const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);

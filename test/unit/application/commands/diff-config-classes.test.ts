@@ -1325,6 +1325,56 @@ describe('Given a malformed diff.renamelimit and no submodule', () => {
   });
 });
 
+const OUTSIDE_PATTERN = '[submodule]\n\tactive = ../x\n';
+const OUTSIDE_REFUSAL = { code: 'PATHSPEC_OUTSIDE_REPO', path: '../x' } as const;
+
+const OUTSIDE_PATTERN_ROWS: ReadonlyArray<readonly [string, SubmoduleShape, string]> = [
+  ['one active populated submodule', 'active', ''],
+  ['one active populated submodule and a malformed diff.renamelimit', 'active', RENAME_LIMIT],
+  ['a registered unpopulated submodule', 'unpopulated', ''],
+];
+
+describe.each(OUTSIDE_PATTERN_ROWS)(
+  'Given a submodule.active pathspec climbing above the work tree and %s',
+  (_title, shape, fragment) => {
+    describe('When submoduleList runs', () => {
+      it('Then it refuses the pathspec', async () => {
+        // Arrange
+        const ctx = await submoduleRepo(shape);
+        await appendConfig(ctx, OUTSIDE_PATTERN + fragment);
+
+        // Act
+        const error = await catchTsgitError(() => submoduleList(ctx));
+
+        // Assert
+        expect(error.data).toEqual(OUTSIDE_REFUSAL);
+      });
+    });
+  },
+);
+
+describe('Given a submodule.active pathspec climbing above the work tree and active set on the submodule', () => {
+  describe('When submoduleList runs over a malformed diff.renamelimit', () => {
+    it('Then it refuses on the bad numeric', async () => {
+      // Arrange
+      const ctx = await submoduleRepo('active');
+      await appendConfig(
+        ctx,
+        `${OUTSIDE_PATTERN}[submodule "foo"]\n\tactive = true\n${RENAME_LIMIT}`,
+      );
+
+      // Act
+      const error = await catchTsgitError(() => submoduleList(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'diff.renamelimit',
+      });
+    });
+  });
+});
+
 const commitTree = (ctx: Context, tree: ObjectId): Promise<ObjectId> =>
   writeObject(ctx, {
     type: 'commit',
@@ -1350,7 +1400,7 @@ const commitGitlinks = async (
   return commitTree(ctx, tree);
 };
 
-/** An absorbed `.git/modules/<name>` store whose HEAD is what `build` returns, populated at `<name>/.git`. */
+/** An absorbed `.git/modules/<name>` repository whose HEAD is what `build` returns, populated at `<name>/.git`. */
 const absorbedSubmodule = async (
   ctx: Context,
   name: string,
@@ -1358,6 +1408,7 @@ const absorbedSubmodule = async (
 ): Promise<ObjectId> => {
   const child = deriveSubmoduleCloneContext(ctx, name, name as FilePath);
   await ctx.fs.writeUtf8(`${child.layout.gitDir}/config`, '[core]\n\tbare = false\n');
+  await ctx.fs.mkdir(`${child.layout.gitDir}/refs`);
   const head = await build(child);
   await ctx.fs.writeUtf8(`${child.layout.gitDir}/HEAD`, `${head}\n`);
   await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${name}/.git`, `gitdir: ../.git/modules/${name}\n`);
@@ -1491,6 +1542,69 @@ describe('Given a populated submodule whose own config is malformed', () => {
     });
   });
 });
+
+describe('Given an active populated submodule ahead of one only a submodule.active pathspec climbing above the work tree judges', () => {
+  describe('When submoduleList runs', () => {
+    it('Then it refuses the pathspec at the second submodule', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(
+        ctx,
+        `${gitmodulesOf(['first', 'second'])}[submodule "first"]\n\tactive = true\n${OUTSIDE_PATTERN}`,
+      );
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/first/.git`, 'gitdir: ../.git\n');
+      await pointHeadAt(ctx, [
+        ['first', GITLINK_ID],
+        ['second', GITLINK_ID],
+      ]);
+
+      // Act
+      const error = await catchTsgitError(() => submoduleList(ctx));
+
+      // Assert
+      expect(error.data).toEqual(OUTSIDE_REFUSAL);
+    });
+  });
+});
+
+describe('Given a populated submodule whose own submodule.active climbs above its work tree', () => {
+  describe('When submoduleList recurses into its populated nested submodule', () => {
+    it('Then it refuses the pathspec before the submodule config', async () => {
+      // Arrange
+      const ctx = await nestedSubmodule('populated', OUTSIDE_PATTERN);
+
+      // Act
+      const error = await catchTsgitError(() => submoduleList(ctx, { recursive: true }));
+
+      // Assert
+      expect(error.data).toEqual(OUTSIDE_REFUSAL);
+    });
+  });
+});
+
+const NESTED_UNDER_INACTIVE: ReadonlyArray<readonly [string, string]> = [
+  ['a malformed own config', gitmodulesOf(['inner'])],
+  ['a malformed own config and a submodule.active climbing above it', OUTSIDE_PATTERN],
+];
+
+describe.each(NESTED_UNDER_INACTIVE)(
+  'Given a deactivated populated submodule with %s',
+  (_title, activation) => {
+    describe('When submoduleList recurses', () => {
+      it('Then it lists both levels without reading the submodule config', async () => {
+        // Arrange
+        const ctx = await nestedSubmodule('populated', activation);
+        await appendConfig(ctx, '[submodule "sub"]\n\tactive = false\n');
+
+        // Act
+        const result = await submoduleList(ctx, { recursive: true });
+
+        // Assert
+        expect(result.entries.map((entry) => entry.path)).toEqual(['sub', 'sub/inner']);
+      });
+    });
+  },
+);
 
 const VALUELESS_WORDREGEX = '[diff "foo"]\n\twordregex\n';
 
