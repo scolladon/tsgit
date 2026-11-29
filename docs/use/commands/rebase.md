@@ -129,7 +129,7 @@ aborts, or turns out up to date, the stash is re-applied (`Applied autostash.`);
 conflicting or refused re-apply (any `TsgitError`, such as `MERGE_HAS_CONFLICTS` or
 `STASH_APPLY_WOULD_OVERWRITE`) stores the stash in `refs/stash` with the reflog
 message `autostash` and logs git's warning, carrying the refusal's `code` when
-there was one.
+there was one. An intent-to-add entry whose path is present in the work tree refuses the autostash with `WORKING_TREE_DIRTY`, as `stash push` does (see [`stash`](stash.md#throws)).
 
 ## Recreating merges (`--rebase-merges`)
 
@@ -224,6 +224,8 @@ await repo.rebase.run({
 - `INVALID_OPTION` — an interactive todo with an out-of-range `oid`, a leading
   `squash`/`fixup`, an empty/all-`drop` list, a `reword` without a `message`, or a
   `reword`/`squash` whose `message` cleans to empty.
+- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` — the diff config the sequencer loads, read once `run` is past the up-to-date check, git's `basic` class: a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`); or a `diff.renameLimit` that is not an integer (`CONFIG_BAD_NUMERIC_VALUE`, `value: ''` when valueless). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renames`, `diff.algorithm` and `diff.ignoreSubmodules` are not read.
+- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_UNKNOWN_VALUE` / `CONFIG_INVALID_ENUM_VALUE` — a pick that stops empty (or a `continue` that commits) runs the `status` class check where git's `commit` child would; see [`status`](status.md#behaviour).
 
 See [`../errors.md`](../errors.md) for the canonical `TsgitError.data.code` list.
 

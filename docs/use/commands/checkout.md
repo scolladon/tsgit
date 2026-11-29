@@ -87,6 +87,7 @@ interface CheckoutResult {
 - **Path restore replaces a symlinked leading directory.** `checkout -- <paths>` and `checkout <rev> -- <paths>` rewrite an entry that lies beyond a symlinked leading directory, replacing the link. A forced switch and `reset --hard` instead keep a link whose target stat matches.
 - **Path restore via globs.** `paths` accepts the same pathspec syntax as [`add`](add.md#pathspec-syntax) (git's pathspec glob; a `\` is a matching escape on POSIX and refused `PATHSPEC_OUTSIDE_REPO` under Windows path syntax). Scope is matched on raw path bytes, so a literal never restores a lossy entry through its U+FFFD view. An empty string among `paths` refuses `EMPTY_PATHSPEC` before any other pattern is read.
 - **`checkout.guess` is validated on every checkout**, path restores included, and whatever `guess` says. A value no boolean reads refuses `CONFIG_BAD_BOOLEAN_VALUE` keyed `checkout.guess`; between it and the config keys every command validates (`core.*`, `branch.autoSetupMerge`, …) the one on the lower config line is refused. A repository with no work tree refuses `WORK_TREE_REQUIRED` before any of these checks.
+- **`diff.ignoreSubmodules` is validated on every checkout** (switch, `-b`, path restore, `switch`, `restore`), as git's checkout callback parses it. A valueless entry refuses `CONFIG_MISSING_VALUE` and a value outside `none` / `untracked` / `dirty` / `all` refuses `CONFIG_INVALID_ENUM_VALUE`, raced by config line against `checkout.guess` and `core.ignorecase` (the lower line wins). No other `diff.*` key is read: a malformed `[diff "<driver>"]` key or `diff.renames` never refuses a checkout.
 
 ## Remote-branch guess
 
@@ -134,6 +135,7 @@ await repo.checkout({ rev: 'main', force: true });
 ## Throws
 
 - `CONFIG_BAD_BOOLEAN_VALUE` — `core.fileMode` or `core.trustctime` holds a value git refuses, in local config or an active `config.worktree`; `checkout.guess` holds one (every checkout, the lower config line winning against the other validated keys); or, on the guess path, a remote's `mirror`, `skipDefaultUpdate`, `skipFetchAll`, `prune` or `pruneTags` does. A bad `core.checkstat` refuses `CONFIG_INVALID_ENUM_VALUE` (valueless: `CONFIG_MISSING_VALUE`).
+- `CONFIG_INVALID_ENUM_VALUE` — `diff.ignoreSubmodules` holds a value outside `none` / `untracked` / `dirty` / `all` (every checkout, as described above; valueless: `CONFIG_MISSING_VALUE`).
 - `CONFIG_MISSING_VALUE` — on the guess path, `checkout.defaultRemote` or a remote string key the guess reads (see [Remote-branch guess](#remote-branch-guess)) has no value.
 - `CHECKOUT_REMOTE_BRANCH_AMBIGUOUS { name, remotes }` — several remotes track `name` and no `checkout.defaultRemote` picks one; `remotes` lists them in config order.
 - `CHECKOUT_PATH_OR_TRACKING_BRANCH { name }` — the guess chose a remote-tracking ref and `name` is also a work-tree path.
