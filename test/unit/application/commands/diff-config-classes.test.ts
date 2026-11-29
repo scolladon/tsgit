@@ -188,6 +188,7 @@ const IC = '[core]\n\tignorecase = maybe\n';
 const DIFF_READERS: ReadonlyArray<readonly [string, (ctx: Context) => Promise<unknown>]> = [
   ['diff', (ctx) => diff(ctx)],
   ['reflog', (ctx) => reflog(ctx)],
+  ['reflog show', (ctx) => reflog(ctx, { action: 'show' })],
   ['notes.read', (ctx) => notesRead(ctx, { object: 'HEAD' })],
 ];
 

@@ -33,6 +33,7 @@ const AUTHOR: AuthorIdentity = {
 };
 
 const REGULAR = '100644';
+const SYMLINK = '120000';
 const TEN_LINES = 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n';
 
 const seededRepo = async (): Promise<Context> => {
@@ -923,6 +924,58 @@ describe('status intent-to-add entries', () => {
             unstaged: 'deleted',
             head: { id: empty, mode: REGULAR },
             index: { id: empty, mode: REGULAR },
+          },
+        ]);
+      });
+    });
+  });
+});
+
+describe('status intent-to-add pairing sources', () => {
+  describe('Given status.renames=copies, an unchanged tracked file and an intent-to-add copy of it', () => {
+    describe('When status runs', () => {
+      it('Then the copy is added with no origin, as git registers no unchanged source', async () => {
+        // Arrange
+        const sut = status;
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[status]\n\trenames = copies\n');
+        await intentToAddFile(ctx, 'd', TEN_LINES);
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result.changes).toEqual([
+          { path: 'd', unstaged: 'added', worktree: { mode: REGULAR } },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a tracked symlink removed and an intent-to-add symlink to the same target', () => {
+    describe('When status runs', () => {
+      it('Then the new link is unstaged renamed from the old one, scored on the link text', async () => {
+        // Arrange
+        const sut = status;
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await ctx.fs.symlink('target-of-link', `${ctx.layout.workDir}/L`);
+        await add(ctx, ['L']);
+        await commit(ctx, { message: 'one', author: AUTHOR });
+        const sourceId = (await readIndex(ctx)).entries[0]?.id;
+        await ctx.fs.rm(`${ctx.layout.workDir}/L`);
+        await ctx.fs.symlink('target-of-link', `${ctx.layout.workDir}/M`);
+        await add(ctx, ['M']);
+        await markIntentToAdd(ctx, 'M');
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result.changes).toEqual([
+          {
+            path: 'M',
+            unstaged: 'renamed',
+            origin: { path: 'L', score: 100 },
+            head: { id: sourceId, mode: SYMLINK },
+            index: { id: sourceId, mode: SYMLINK },
+            worktree: { mode: SYMLINK },
           },
         ]);
       });

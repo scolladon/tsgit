@@ -84,6 +84,75 @@ describe('findFirstInvalidRenames', () => {
 });
 
 describe('findFirstInvalidRenameLimit', () => {
+  describe('Given diff.renamelimit = 2147483647, When the finder scans the config', () => {
+    it('Then it accepts the C int bound', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, '[diff]\n\trenamelimit = 2147483647\n');
+      const sut = findFirstInvalidRenameLimit;
+      // Act
+      const result = await sut(ctx);
+      // Assert
+      expect(result).toEqual(undefined);
+    });
+  });
+
+  describe('Given diff.renamelimit = -2147483648, When the finder scans the config', () => {
+    it('Then it accepts the C int bound', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, '[diff]\n\trenamelimit = -2147483648\n');
+      const sut = findFirstInvalidRenameLimit;
+      // Act
+      const result = await sut(ctx);
+      // Assert
+      expect(result).toEqual(undefined);
+    });
+  });
+
+  describe('Given diff.renamelimit = 2147483648, When the finder scans the config', () => {
+    it('Then it returns the out of range refusal', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(ctx, '[diff]\n\trenamelimit = 2147483648\n');
+      const sut = findFirstInvalidRenameLimit;
+      // Act
+      const result = await sut(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'numeric',
+        entry: {
+          key: 'diff.renamelimit',
+          source,
+          line: 2,
+          value: '2147483648',
+          reason: 'out of range',
+        },
+      });
+    });
+  });
+
+  describe('Given diff.renamelimit = -2147483649, When the finder scans the config', () => {
+    it('Then it returns the out of range refusal', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(ctx, '[diff]\n\trenamelimit = -2147483649\n');
+      const sut = findFirstInvalidRenameLimit;
+      // Act
+      const result = await sut(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'numeric',
+        entry: {
+          key: 'diff.renamelimit',
+          source,
+          line: 2,
+          value: '-2147483649',
+          reason: 'out of range',
+        },
+      });
+    });
+  });
   describe('Given diff.renamelimit = abc, When the finder scans the config', () => {
     it('Then it returns the numeric invalid unit refusal', async () => {
       // Arrange

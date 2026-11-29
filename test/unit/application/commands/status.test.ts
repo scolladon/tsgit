@@ -12,6 +12,7 @@ import {
   type ChangedPath,
   type StatusResult,
   status,
+  statusForDirtyCheck,
   toStagedKind,
   toUnstagedKind,
 } from '../../../../src/application/commands/status.js';
@@ -1663,6 +1664,28 @@ describe('status — remote.promisor guard', () => {
     });
   });
   describe('Given a repository with no work tree', () => {
+    describe('When a dirty check that reads no diff config runs', () => {
+      it('Then throws WORK_TREE_REQUIRED naming the status operation', async () => {
+        // Arrange
+        const ctx = asBareContext(await seedClean());
+        const sut = statusForDirtyCheck;
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut(ctx, { diffConfig: 'none' });
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toMatchObject({
+          code: 'WORK_TREE_REQUIRED',
+          operation: 'status',
+        });
+      });
+    });
+
     describe('When status', () => {
       it('Then throws WORK_TREE_REQUIRED naming the status operation', async () => {
         // Arrange
