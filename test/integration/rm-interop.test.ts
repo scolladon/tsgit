@@ -269,6 +269,39 @@ describe.skipIf(!GIT_AVAILABLE)('rm porcelain interop', () => {
     });
   });
 
+  describe.each([
+    ['an empty', ''],
+    ['a non-empty', 'e\n'],
+  ])('Given an intent-to-add path over %s working file in both repos', (_label, content) => {
+    const seedIntentToAdd = async (): Promise<void> => {
+      await seedCommitted('a.txt', 'one\n');
+      await writeBoth('e', content);
+      runGit(['-C', pair.peer, 'add', '-N', 'e']);
+      runGit(['-C', pair.ours, 'add', '-N', 'e']);
+    };
+
+    describe('When repo.rm and git rm try to remove it (plain, then --cached)', () => {
+      it('Then both refuse plain and both drop the placeholder under --cached', async () => {
+        // Arrange
+        await seedIntentToAdd();
+
+        // Act
+        const peerPlain = tryRunGit(['-C', pair.peer, 'rm', '-q', 'e']);
+        const oursPlain = await repoRmCode(['e']);
+        const peerCached = tryRunGit(['-C', pair.peer, 'rm', '-q', '--cached', 'e']);
+        const oursCached = await repoRmCode(['e'], { cached: true });
+
+        // Assert
+        expect(peerPlain.ok).toBe(false);
+        expect(oursPlain).toBe('RM_STAGED_AND_LOCAL_CHANGES');
+        expect(peerCached.ok).toBe(true);
+        expect(oursCached).toBe('');
+        expect(lsStage(pair.ours)).toBe(lsStage(pair.peer));
+        expect(await readFile(path.join(pair.ours, 'e'), 'utf8')).toBe(content);
+      });
+    });
+  });
+
   describe('Given a committed directory d in both repos', () => {
     const seedDirectory = async (): Promise<void> => {
       await mkdir(path.join(pair.peer, 'd'));

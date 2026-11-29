@@ -10,7 +10,16 @@
  *   unique:         tsgit pairs staged renames as git's status does
  *   interopSurface: status
  */
-import { appendFile, chmod, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -631,3 +640,53 @@ describe.skipIf(!GIT_AVAILABLE)('status interop — a rename whose source is not
     });
   });
 });
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'status interop — an intent-to-add file under a recording clean filter',
+  () => {
+    /** `c` moved on disk to `d` with its last lines rewritten, `d` marked intent-to-add; a `tee` clean driver logs every clean of `d`. */
+    const recordingTwin = async (slug: string, renames: string) => {
+      const { dir, ctx } = await baseRepo(slug);
+      const log = path.join(dir, '.git', 'clean.log');
+      await rm(path.join(dir, 'c'));
+      await writeFile(
+        path.join(dir, 'd'),
+        `${tenLines('c').split('\n').slice(0, 8).join('\n')}\nX\nY\n`,
+      );
+      await writeFile(path.join(dir, '.git', 'info', 'attributes'), 'd filter=rec\n');
+      git(dir, 'config', 'filter.rec.clean', `tee -a "${log}"`);
+      git(dir, 'config', 'status.renames', renames);
+      git(dir, 'add', '-N', 'd');
+      await writeFile(log, '');
+      return { dir, ctx, heard: () => readFile(log, 'utf8') };
+    };
+
+    describe.each([
+      { renames: 'true', cleans: 1 },
+      { renames: 'false', cleans: 0 },
+    ])('Given status.renames=$renames', ({ renames, cleans }) => {
+      describe('When both tools run status', () => {
+        it(
+          'Then tsgit cleans the intent-to-add file exactly as often as git does',
+          async () => {
+            // Arrange
+            const gitTwin = await recordingTwin(`ita-clean-git-${renames}`, renames);
+            const tsgitTwin = await recordingTwin(`ita-clean-tsgit-${renames}`, renames);
+            const sut = statusCmd;
+
+            // Act
+            const porcelain = git(gitTwin.dir, 'status', '--porcelain', '--untracked-files=no');
+            const result = await sut(tsgitTwin.ctx);
+
+            // Assert
+            const content = await readFile(path.join(gitTwin.dir, 'd'), 'utf8');
+            expect(await gitTwin.heard()).toBe(content.repeat(cleans));
+            expect(await tsgitTwin.heard()).toBe(await gitTwin.heard());
+            expect(reconstruct(result)).toBe(porcelain);
+          },
+          SETUP_TIMEOUT,
+        );
+      });
+    });
+  },
+);

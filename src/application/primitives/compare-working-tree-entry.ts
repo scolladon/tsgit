@@ -142,6 +142,9 @@ const statOnlyVerdict = (
   // A file↔symlink kind change is git's `T`, decided on mode alone — no hash
   // needed and the content is meaningless across kinds.
   if (!isSameKind(worktreeMode, entry.mode)) return { status: 'type-changed', worktreeMode };
+  // git's `ie_match_stat`: a placeholder was never added, so it never matches its
+  // work-tree file — whatever the file holds, nothing is read or clean-filtered.
+  if (entry.flags.intentToAdd) return { status: 'modified', worktreeMode };
   if (scope.indexMtime === undefined) return undefined;
   // Stat-cache short-circuit (`ie_match_stat`): only armed when the caller
   // supplies the index file's own mtime, the racy guard's reference point.
@@ -313,16 +316,15 @@ const compareGitlink = async (
 };
 
 /**
- * Entries git's refresh leaves alone: unmerged, assume-valid, sparse, placeholder,
- * and a matching gitlink — `refresh_cache_ent` returns it without marking it up to
- * date or filling its stat data.
+ * Entries git's refresh leaves alone: unmerged, assume-valid, sparse, and a matching
+ * gitlink — `refresh_cache_ent` returns it without marking it up to date or filling
+ * its stat data. A placeholder never compares unchanged, so it never reaches here.
  */
 const shouldRefresh = (entry: IndexEntry, stat: FileStat, check: StatCheck): boolean =>
   entry.mode !== FILE_MODE.GITLINK &&
   entry.flags.stage === 0 &&
   !entry.flags.assumeValid &&
   !entry.flags.skipWorktree &&
-  !entry.flags.intentToAdd &&
   !matchesStatData(entry, stat, check);
 
 export const compareFile = async (

@@ -398,6 +398,24 @@ const localModificationOf = async (
   return isWorkingTreeModified(delta.status) ? 'modified' : 'clean';
 };
 
+const valveDepsOf = async (
+  ctx: Context,
+  scanner: LeadingPathScanner,
+  indexMtime: GitIndex['indexMtime'],
+): Promise<ValveDeps> => {
+  const provider = await buildCheckinAttributeProvider(ctx);
+  // git runs the checkout's status with `--ignore-submodules=none -uall`.
+  const childStatus: ChildStatus = (child) =>
+    statusForDirtyCheck(child, { submoduleIgnore: 'none', pairing: NO_PAIRING });
+  const executableBit = await readExecutableBitTrust(ctx);
+  const statCheck = await readStatCheck(ctx);
+  return { scanner, provider, indexMtime, childStatus, executableBit, statCheck };
+};
+
+/** `rm --cached` of a placeholder loses nothing: its content was never added, so git never refuses it. */
+const dropsPlaceholderOnly = (entry: IndexEntry, cached: boolean): boolean =>
+  cached && entry.flags.intentToAdd;
+
 /** Classify entries by modification category for the safety valve. */
 const classifyEntries = async (
   ctx: Context,
@@ -407,17 +425,12 @@ const classifyEntries = async (
   cached: boolean,
   indexMtime: GitIndex['indexMtime'],
 ): Promise<LocalModCategories> => {
-  const provider = await buildCheckinAttributeProvider(ctx);
-  // git runs the checkout's status with `--ignore-submodules=none -uall`.
-  const childStatus: ChildStatus = (child) =>
-    statusForDirtyCheck(child, { submoduleIgnore: 'none', pairing: NO_PAIRING });
-  const executableBit = await readExecutableBitTrust(ctx);
-  const statCheck = await readStatCheck(ctx);
-  const deps = { scanner, provider, indexMtime, childStatus, executableBit, statCheck };
+  const deps = await valveDepsOf(ctx, scanner, indexMtime);
   const both: FilePath[] = [];
   const stagedOnly: FilePath[] = [];
   const localOnly: FilePath[] = [];
   for (const entry of entries) {
+    if (dropsPlaceholderOnly(entry, cached)) continue;
     const verdict = await localModificationOf(ctx, deps, entry);
     if (verdict === 'vanished') continue;
     const local = verdict === 'modified';
