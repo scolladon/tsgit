@@ -355,15 +355,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   Not folded: adds feature behaviour (answering needs the caller's spelling of the work tree resolved against the real one).
 
-- **(submodule.active)** `submodule list` refuses a `submodule.active` pattern that is an absolute path inside the work tree, where `git submodule status` places it — deliberate (ADR-1280's leading-`/` rule), pinned against git 2.56.1 (macOS). A url-less submodule `sub`, no `submodule.sub.active`; git judges `<repo>/sub` and `<repo>` (also spelt through `/private`) active, and dies only on an absolute path outside the work tree. tsgit `isSubmoduleActive` (`src/application/commands/internal/submodule-active.ts`, `gitlinkPattern`) throws `PATHSPEC_OUTSIDE_REPO` on every leading `/`. Before the refusal the pattern was matched as a relative path and judged inactive.
-  ```
-  git config --unset submodule.sub.url; git config submodule.active "$PWD/sub"
-  git submodule status          -> " <oid> sub (heads/master)"; exit 0
-  tsgit submodule.list()        -> threw {"code":"PATHSPEC_OUTSIDE_REPO","path":"<repo>/sub"}
-  git config submodule.active /sub; git submodule status -> fatal: /sub: '/sub' is outside repository at '<repo>'; exit 128
-  ```
-  Not folded: adds feature behaviour (placing it needs the pattern resolved against the real work tree).
-
 - **(core.excludesFile)** A repository-local `core.excludesFile` that names a file outside the repository makes every ignore consumer (`isIgnored`, `status`, `add`) throw `PERMISSION_DENIED` where git reads the file — pre-existing, pinned against git 2.56.1, both `core.ignorecase` values. The file holds `ab/`; it sits beside the repository, or under the home directory. git reports `ab/c` ignored by that file, line 1, and exits 0. tsgit `readGlobalExcludes` (`src/application/primitives/internal/read-gitignore.ts`) reads the path through the adapter, which is rooted at the layout roots only and refuses a path lexically outside them: ADR-625 makes that refusal deliberate. A global `core.excludesFile`, the common case, is not read at all today, because typed config reads the repository's own file only (32.7). Reading the file needs the out-of-root reader 32.7 is scoped to design.
   ```
   mkdir -p repo/ab; git -C repo init -q; printf 'ab/\n' >global-excludes

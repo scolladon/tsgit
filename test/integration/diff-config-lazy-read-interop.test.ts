@@ -11,8 +11,8 @@
  *   unique:         each verb refuses a malformed diff key only where git reads that key's class
  *   interopSurface: log, show, whatchanged, diff, reflog, notes, revList, revParse, blame, grep, catFile, describe, status, stash, submodule, merge, pull, cherryPick, revert, rebase, rangeDiff, commit, add, mv, rm, reset, checkout, branch
  */
-import { existsSync, writeFileSync } from 'node:fs';
-import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFile, cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -2177,6 +2177,139 @@ describe.skipIf(!GIT_AVAILABLE)(
   },
 );
 
+/** An absolute pattern spelt from one side's own work tree, so each side judges its own. */
+interface AbsolutePatternRow {
+  readonly name: string;
+  readonly pattern: (dir: string) => string;
+  readonly active: boolean;
+}
+
+const ALIAS_SUFFIX = '-alias';
+const INNER_LINK = 'link';
+
+/** Each side gets a symlink beside its work tree and one inside it, both leading to the work tree. */
+const linkWorkTree = async (dir: string): Promise<void> => {
+  await symlink(dir, `${dir}${ALIAS_SUFFIX}`);
+  createdDirs.push(`${dir}${ALIAS_SUFFIX}`);
+  await symlink(dir, path.join(dir, INNER_LINK));
+};
+
+const ABSOLUTE_PATTERN_ROWS: ReadonlyArray<AbsolutePatternRow> = [
+  {
+    name: 'the submodule below the work tree',
+    pattern: (dir) => `${dir}/${SUBMODULE_PATH}`,
+    active: true,
+  },
+  {
+    name: 'the submodule below the real work tree',
+    pattern: (dir) => `${realpathSync(dir)}/${SUBMODULE_PATH}`,
+    active: true,
+  },
+  { name: 'the work tree', pattern: (dir) => dir, active: true },
+  { name: 'the work tree with a trailing slash', pattern: (dir) => `${dir}/`, active: true },
+  {
+    name: 'the submodule below a symlink to the work tree',
+    pattern: (dir) => `${dir}${ALIAS_SUFFIX}/${SUBMODULE_PATH}`,
+    active: true,
+  },
+  {
+    name: 'the submodule below a symlink inside the work tree',
+    pattern: (dir) => `${dir}/${INNER_LINK}/${SUBMODULE_PATH}`,
+    active: false,
+  },
+  { name: 'another path below the work tree', pattern: (dir) => `${dir}/zz`, active: false },
+];
+
+const ABSOLUTE_OUTSIDE_ROWS: ReadonlyArray<Omit<AbsolutePatternRow, 'active'>> = [
+  { name: 'the work tree parent', pattern: (dir) => `${dir}/..` },
+  { name: 'a sibling extending the work tree name', pattern: (dir) => `${dir}x` },
+];
+
+const absolutePatternTwin = async (
+  slug: string,
+  row: Omit<AbsolutePatternRow, 'active'>,
+): Promise<Twin> => {
+  const twinned = await twinPreparedBy(slug, DRV, urlLessUnderAll());
+  for (const dir of [twinned.theirs, twinned.ours]) {
+    await linkWorkTree(dir);
+    addActivePatterns(dir, [row.pattern(dir)]);
+  }
+  return twinned;
+};
+
+// git for Windows reads a drive-letter path as absolute, which the pattern placement does not.
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'Given an absolute submodule.active pattern on diff.foo.binary, When submodule status runs',
+  () => {
+    it.each(ABSOLUTE_PATTERN_ROWS.map((row) => [row.name, row] as const))(
+      'Then naming %s judges the submodule as git does',
+      async (_name, row) => {
+        // Arrange
+        const { theirs, ours } = await absolutePatternTwin(
+          `submodule-absolute-${slugOf(row.name)}`,
+          row,
+        );
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status']);
+        const data = await refusalOf(ours, (r) => r.submodule.list());
+
+        // Assert
+        expect(expected.exitCode).toBe(row.active ? GIT_FATAL_EXIT : 0);
+        if (!row.active) return expect(data).toBeUndefined();
+        expect(expected.stderr).toContain(DRV_DEATH.stderr);
+        expect(data).toMatchObject(DRV_DEATH.data);
+      },
+      SETUP_TIMEOUT,
+    );
+
+    it.each(ABSOLUTE_OUTSIDE_ROWS.map((row) => [row.name, row] as const))(
+      'Then naming %s refuses on the pattern in git and in tsgit',
+      async (_name, row) => {
+        // Arrange
+        const { theirs, ours } = await absolutePatternTwin(
+          `submodule-absolute-${slugOf(row.name)}`,
+          row,
+        );
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status']);
+        const data = await refusalOf(ours, (r) => r.submodule.list());
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(OUTSIDE(row.pattern(theirs)).stderr);
+        expect(data).toEqual(OUTSIDE(row.pattern(ours)).data);
+      },
+      SETUP_TIMEOUT,
+    );
+
+    // A case-insensitive filesystem resolves the other spelling, which git still compares verbatim.
+    it.skipIf(process.platform !== 'darwin')(
+      'Then naming the work tree in another case refuses on the pattern in git and in tsgit',
+      async () => {
+        // Arrange
+        const row = {
+          name: 'the work tree in another case',
+          pattern: (dir: string) =>
+            path.join(path.dirname(dir), path.basename(dir).toUpperCase(), SUBMODULE_PATH),
+        };
+        const { theirs, ours } = await absolutePatternTwin('submodule-absolute-other-case', row);
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status']);
+        const data = await refusalOf(ours, (r) => r.submodule.list());
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(OUTSIDE(row.pattern(theirs)).stderr);
+        expect(data).toEqual(OUTSIDE(row.pattern(ours)).data);
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
 const SUBMODULE_ROWS = [
   ['a populated submodule on diff.foo.binary', 'populated', DRV, DRV_REFUSAL],
   [
@@ -2499,6 +2632,24 @@ const nestedUnderActivePattern = async (slug: string, pattern: string): Promise<
   return twinOf(theirs);
 };
 
+/**
+ * `sub`'s config drops `nested`'s url and lets an absolute pattern spelt from each side decide
+ * it, beside a malformed driver key that `sub` reads only once `nested` is active.
+ */
+const nestedUnderAbsolutePattern = async (
+  slug: string,
+  pattern: (dir: string) => string,
+): Promise<Twin> => {
+  const { theirs } = await nestedFixture(slug, 'populated');
+  gitStep(path.join(theirs, 'sub'), 'config', '--remove-section', `submodule.${NESTED_PATH}`);
+  const twinned = await twinOf(theirs);
+  for (const dir of [twinned.theirs, twinned.ours]) {
+    const subConfig = path.join(dir, '.git', 'modules', 'sub', 'config');
+    await appendFile(subConfig, `[submodule]\n\tactive = ${pattern(dir)}\n${DRV}`);
+  }
+  return twinned;
+};
+
 /** The path column of each `submodule status` line (`<flag><oid> <path>[ (<describe>)]`). */
 const statusPaths = (stdout: string): ReadonlyArray<string> =>
   stdout
@@ -2566,6 +2717,50 @@ describe.skipIf(!GIT_AVAILABLE)(
         // Assert
         expect(expected.exitCode).toBe(0);
         expect(data).toBeUndefined();
+      },
+      SETUP_TIMEOUT,
+    );
+
+    it(
+      'Then a nested submodule under an absolute pattern below its owner judges it active in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await nestedUnderAbsolutePattern(
+          'submodule-nested-absolute-inside',
+          (dir) => path.join(dir, 'sub', NESTED_PATH),
+        );
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);
+        const data = await refusalOf(ours, (r) => r.submodule.list({ recursive: true }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(DRV_DEATH.stderr);
+        expect(data).toMatchObject(DRV_DEATH.data);
+      },
+      SETUP_TIMEOUT,
+    );
+
+    it(
+      'Then a nested submodule under an absolute pattern below the superproject only refuses on the pattern in git and in tsgit',
+      async () => {
+        // Arrange
+        const pattern = (dir: string) => path.join(dir, NESTED_PATH);
+        const { theirs, ours } = await nestedUnderAbsolutePattern(
+          'submodule-nested-absolute-outside',
+          pattern,
+        );
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);
+        const data = await refusalOf(ours, (r) => r.submodule.list({ recursive: true }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(OUTSIDE(pattern(theirs)).stderr);
+        expect(expected.stderr).toContain("failed to recurse into submodule 'sub'");
+        expect(data).toEqual(OUTSIDE(pattern(ours)).data);
       },
       SETUP_TIMEOUT,
     );

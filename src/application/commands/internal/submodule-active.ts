@@ -6,6 +6,7 @@ import { hasGlobSpecial } from '../../../domain/pathspec/wildcard.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../../primitives/config-read.js';
 import { getAllConfigValues } from '../../primitives/config-scoped-read.js';
+import { workTreeRelativePath } from './work-tree-relative-path.js';
 
 const ACTIVE_PATHSPECS_KEY = 'submodule.active';
 const DIRECTORY_SUFFIX = /\/$/;
@@ -23,22 +24,31 @@ const activePathspecs = async (ctx: Context): Promise<ReadonlyArray<string> | un
 
 const SEPARATOR = '/';
 
+/** A pattern as git's `prefix_path` places it below the work tree, `undefined` outside it. */
+const placedPattern = async (ctx: Context, pattern: string): Promise<string | undefined> =>
+  pattern.startsWith(SEPARATOR) ? workTreeRelativePath(ctx, pattern) : normalizePathCopy(pattern);
+
 /**
  * A pattern as git's `prefix_path` collapses it, or git's death on one it cannot place
  * inside the work tree. git matches the gitlink as a directory, so a literal `dir/` still
  * names it, while a glob is matched against the bare path.
  */
-const gitlinkPattern = (pattern: string): string => {
-  const normalized = pattern.startsWith(SEPARATOR) ? undefined : normalizePathCopy(pattern);
+const gitlinkPattern = async (ctx: Context, pattern: string): Promise<string> => {
+  const normalized = await placedPattern(ctx, pattern);
   if (normalized === undefined) throw pathspecOutsideRepo(pattern as FilePath);
   if (hasGlobSpecial(normalized)) return normalized;
   return normalized.replace(DIRECTORY_SUFFIX, '');
 };
 
-/** git's `parse_pathspec` reads every value for an empty one before it places any. */
-const gitlinkPatterns = (patterns: ReadonlyArray<string>): ReadonlyArray<string> => {
+/** git's `parse_pathspec` reads every value for an empty one, then places them in order. */
+const gitlinkPatterns = async (
+  ctx: Context,
+  patterns: ReadonlyArray<string>,
+): Promise<ReadonlyArray<string>> => {
   if (patterns.includes('')) throw emptyPathspec();
-  return patterns.map(gitlinkPattern);
+  const placed: string[] = [];
+  for (const pattern of patterns) placed.push(await gitlinkPattern(ctx, pattern));
+  return placed;
 };
 
 /**
@@ -47,10 +57,14 @@ const gitlinkPatterns = (patterns: ReadonlyArray<string>): ReadonlyArray<string>
  */
 const EXCLUSION_MARK = '!';
 
-const matchesGitlink = (patterns: ReadonlyArray<string>, path: FilePath): boolean =>
-  compilePathspec(gitlinkPatterns(patterns).map((pattern) => `${EXCLUSION_MARK}${pattern}`)).some(
-    ({ compiled }) => compiled.test(path),
-  );
+const matchesGitlink = async (
+  ctx: Context,
+  patterns: ReadonlyArray<string>,
+  path: FilePath,
+): Promise<boolean> =>
+  compilePathspec(
+    (await gitlinkPatterns(ctx, patterns)).map((pattern) => `${EXCLUSION_MARK}${pattern}`),
+  ).some(({ compiled }) => compiled.test(path));
 
 /**
  * git's `is_submodule_active`: `submodule.<name>.active`, else the `submodule.active`
@@ -64,6 +78,6 @@ export const isSubmoduleActive = async (
   const own = (await readConfig(ctx)).submodule?.get(name);
   if (own?.active !== undefined) return own.active;
   const patterns = await activePathspecs(ctx);
-  if (patterns !== undefined) return matchesGitlink(patterns, path);
+  if (patterns !== undefined) return matchesGitlink(ctx, patterns, path);
   return own?.url !== undefined;
 };

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { isSubmoduleActive } from '../../../../../src/application/commands/internal/submodule-active.js';
+import { deriveContext } from '../../../../../src/application/primitives/derive-context.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
 import type { FilePath } from '../../../../../src/domain/objects/index.js';
+import type { Context } from '../../../../../src/ports/context.js';
 
 const NAME = 'm';
 const PATH = 'm' as FilePath;
@@ -70,6 +72,13 @@ const CASES = [
   ],
   ['a submodule.active pathspec and its leading-! twin', activePathspecs('m', '!m'), true],
   ['a leading-! submodule.active pathspec', activePathspecs('!m'), false],
+  ['an absolute pathspec naming the path in the work tree', activePathspecs('/repo/m'), true],
+  ['an absolute pathspec naming the work tree', activePathspecs('/repo'), true],
+  ['an absolute pathspec naming the work tree then /', activePathspecs('/repo/'), true],
+  ['an absolute pathspec naming the directory in the work tree', activePathspecs('/repo/m/'), true],
+  ['an absolute glob matching the path in the work tree', activePathspecs('/repo/m*'), true],
+  ['an absolute pathspec climbing back to the path', activePathspecs('/repo/x/../m'), true],
+  ['an absolute pathspec missing the path in the work tree', activePathspecs('/repo/zz'), false],
 ] as const;
 
 describe('isSubmoduleActive', () => {
@@ -156,6 +165,28 @@ const REFUSALS = [
     OUTSIDE('m/../..'),
   ],
   ['an absolute submodule.active pathspec', activePathspecs('/m'), OUTSIDE('/m')],
+  ['the root as a submodule.active pathspec', activePathspecs('/'), OUTSIDE('/')],
+  ['an absolute pathspec climbing above the root', activePathspecs('/..'), OUTSIDE('/..')],
+  [
+    'an absolute pathspec naming the work tree parent',
+    activePathspecs('/repo/..'),
+    OUTSIDE('/repo/..'),
+  ],
+  [
+    'an absolute pathspec extending the work tree name',
+    activePathspecs('/repos'),
+    OUTSIDE('/repos'),
+  ],
+  [
+    'an absolute pathspec spelling the work tree in another case',
+    activePathspecs('/REPO/m'),
+    OUTSIDE('/REPO/m'),
+  ],
+  [
+    'an absolute pathspec climbing out through the path',
+    activePathspecs('/repo/m/../..'),
+    OUTSIDE('/repo/m/../..'),
+  ],
   ['a configured url and an empty submodule.active pathspec', URL + activePathspecs('""'), EMPTY],
   ['an outside pathspec before an empty one', activePathspecs('../x', '""'), EMPTY],
   [
@@ -178,6 +209,66 @@ describe('isSubmoduleActive refusing a submodule.active pathspec', () => {
 
         // Assert
         expect(result).toEqual(expected);
+      });
+    });
+  });
+});
+
+const WORK_TREE = '/repo/w';
+const ALIAS = '/repo/alias';
+
+/** A work tree below the adapter root, reached also through a symlink beside it. */
+const aliasedContext = async (config: string): Promise<Context> => {
+  const root = createMemoryContext();
+  const ctx = deriveContext(root, {
+    layout: { ...root.layout, workDir: WORK_TREE, gitDir: `${WORK_TREE}/.git` },
+  });
+  await ctx.fs.mkdir(`${WORK_TREE}/.git`);
+  await ctx.fs.symlink(WORK_TREE, ALIAS);
+  await ctx.fs.symlink(WORK_TREE, `${WORK_TREE}/link`);
+  await ctx.fs.writeUtf8(`${WORK_TREE}/.git/config`, config);
+  return ctx;
+};
+
+const ALIASED_CASES = [
+  ['the path spelt through the work tree', `${WORK_TREE}/m`, true],
+  ['the path spelt through a symlink to the work tree', `${ALIAS}/m`, true],
+  ['a symlink to the work tree', ALIAS, true],
+  ['the path spelt through a symlink inside the work tree', `${WORK_TREE}/link/m`, false],
+] as const;
+
+describe('isSubmoduleActive in a work tree reached through a symlink', () => {
+  describe.each(ALIASED_CASES)(
+    'Given an absolute pathspec naming %s',
+    (_title, pattern, expected) => {
+      describe('When the submodule is judged', () => {
+        it('Then it answers as git judges the path below the work tree', async () => {
+          // Arrange
+          const ctx = await aliasedContext(activePathspecs(pattern));
+          const sut = isSubmoduleActive;
+
+          // Act
+          const result = await sut(ctx, NAME, PATH);
+
+          // Assert
+          expect(result).toBe(expected);
+        });
+      });
+    },
+  );
+
+  describe('Given an absolute pathspec naming a sibling of the work tree', () => {
+    describe('When the submodule is judged', () => {
+      it('Then it refuses the pathspec as outside the repository', async () => {
+        // Arrange
+        const ctx = await aliasedContext(activePathspecs('/repo/m'));
+        const sut = isSubmoduleActive;
+
+        // Act
+        const result = await sut(ctx, NAME, PATH).catch((error: TsgitError) => error.data);
+
+        // Assert
+        expect(result).toEqual(OUTSIDE('/repo/m'));
       });
     });
   });
