@@ -24,6 +24,7 @@ import {
 } from '../../primitives/apply-merge-to-worktree.js';
 import { createCommit } from '../../primitives/create-commit.js';
 import { removeAutoMerge } from '../../primitives/internal/auto-merge-ref.js';
+import { assertDiffConfigValid } from '../../primitives/internal/diff-config-gate.js';
 import { acquireIndexLock, type IndexLock } from '../../primitives/internal/index-lock.js';
 import {
   assertNoPendingOperation,
@@ -314,6 +315,61 @@ export const writeSequencerStop = async (
   await writeAbortSafety(ctx, stop.currentHead);
   await writeSequencerOpts(ctx, stop.opts);
 };
+
+/** A pick or revert run's sequence: whether it replays several commits, and the HEAD it started from. */
+export interface SequenceState {
+  readonly multiPick: boolean;
+  readonly sequenceHead: ObjectId;
+}
+
+/** Where a sequence stopped: the stopped commit, first in `remaining`, and the HEAD it stopped over. */
+export interface StopContext {
+  readonly seq: SequenceState;
+  readonly source: ObjectId;
+  readonly cData: CommitData;
+  readonly remaining: ReadonlyArray<ObjectId>;
+  readonly currentHead: ObjectId;
+}
+
+/** Persist the sequencer dir when a multi-commit sequence stops; a single commit leaves none. */
+export const stopSequence = async (
+  ctx: Context,
+  command: ReplayCommand,
+  stop: Pick<StopContext, 'seq' | 'remaining' | 'currentHead'>,
+  opts: SequencerOpts,
+): Promise<void> => {
+  if (!stop.seq.multiPick) return;
+  await writeSequencerStop(ctx, command, {
+    sequenceHead: stop.seq.sequenceHead,
+    remaining: stop.remaining,
+    currentHead: stop.currentHead,
+    opts,
+  });
+};
+
+/** How a replayed commit stops a sequence: on a conflict, or changing nothing. */
+export type StopOutcome =
+  | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
+  | { readonly kind: 'empty' };
+
+/**
+ * The tail a pick or revert stop shares once its own markers are written: the
+ * sequencer dir, then, for an empty stop, the status pass of the `git commit`
+ * child git hands it to, which dies over the stop state.
+ */
+export const finishReplayStop = async (
+  ctx: Context,
+  command: ReplayCommand,
+  outcome: StopOutcome,
+  stop: StopContext,
+  opts: SequencerOpts,
+): Promise<void> => {
+  await stopSequence(ctx, command, stop, opts);
+  if (outcome.kind === 'empty') await assertDiffConfigValid(ctx, 'status');
+};
+
+/** The commits a stopped sequence still holds after the stopped one. */
+export const commitsAfterStop = (stop: StopContext): number => stop.remaining.length - 1;
 
 /** The state a `--continue` / `--skip` resumes: the stopped commit and the todo on disk. */
 export interface ResumeState {

@@ -41,9 +41,11 @@ import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
   commitResolvedReplay,
+  commitsAfterStop,
   type Finalised,
   finaliseResolvedReplay,
   finaliseStoppedReplay,
+  finishReplayStop,
   HEAD,
   openReplayResume,
   openReplayRun,
@@ -52,14 +54,17 @@ import {
   replayOntoHead,
   requireContinuableHead,
   runNoCommitReplay,
+  type SequenceState,
+  type StopContext,
+  stopSequence,
   toConflictList,
-  writeSequencerStop,
 } from './internal/replay-sequence.js';
 import { isSequence, type SequencerRevisions } from './internal/sequencer-revisions.js';
 import {
   clearSequencer,
   readSequencerHead,
   readSequencerOpts,
+  type SequencerOpts,
 } from './internal/sequencer-state.js';
 
 export type { ConflictType } from '../../domain/merge/index.js';
@@ -131,27 +136,12 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
 const pickOrder = (revisions: SequencerRevisions): ReadonlyArray<ObjectId> =>
   revisions.kind === 'walked' ? [...revisions.commits].reverse() : revisions.commits;
 
-interface SequenceState {
-  readonly multiPick: boolean;
-  readonly sequenceHead: ObjectId;
-}
-
-/** Persist the git-faithful sequencer dir when a multi-pick sequence stops. */
-const stopSequence = async (
-  ctx: Context,
-  seq: SequenceState,
-  remaining: ReadonlyArray<ObjectId>,
-  currentHead: ObjectId,
-  opts: PickOptions,
-): Promise<void> => {
-  if (!seq.multiPick) return;
-  await writeSequencerStop(ctx, CHERRY_PICK_COMMAND, {
-    sequenceHead: seq.sequenceHead,
-    remaining,
-    currentHead,
-    opts: { recordOrigin: opts.recordOrigin, allowEmpty: opts.allowEmpty, noCommit: false },
-  });
-};
+/** The resume flags a stopped pick sequence persists. */
+const sequencerOptsOf = (opts: PickOptions): SequencerOpts => ({
+  recordOrigin: opts.recordOrigin,
+  allowEmpty: opts.allowEmpty,
+  noCommit: false,
+});
 
 /**
  * Drive the pick work-list from `startOurId`, committing each clean pick and
@@ -175,7 +165,8 @@ const runSequence = async (
       // Partial-apply: earlier picks are already committed. A merge stops AT it —
       // the sequencer keeps it as todo[0] (no CHERRY_PICK_HEAD, since it never
       // started). The user resolves with `skip` or `abort`.
-      await stopSequence(ctx, seq, todo.slice(i), ourId, opts);
+      const stop = { seq, remaining: todo.slice(i), currentHead: ourId };
+      await stopSequence(ctx, CHERRY_PICK_COMMAND, stop, sequencerOptsOf(opts));
       throw CHERRY_PICK_COMMAND.refuseMerge(source);
     }
     const { cData } = read;
@@ -196,14 +187,6 @@ const runSequence = async (
   return { kind: 'picked', commits: applied };
 };
 
-interface StopContext {
-  readonly seq: SequenceState;
-  readonly source: ObjectId;
-  readonly cData: CommitData;
-  readonly remaining: ReadonlyArray<ObjectId>;
-  readonly currentHead: ObjectId;
-}
-
 /** Persist a conflict/empty stop (markers + sequencer for a multi-pick) and shape the result. */
 const stopRun = async (
   ctx: Context,
@@ -213,10 +196,8 @@ const stopRun = async (
 ): Promise<CherryPickResult> => {
   const conflicts = outcome.kind === 'conflict' ? outcome.conflicts : undefined;
   await persistStop(ctx, stop.source, stop.cData, conflicts, opts);
-  await stopSequence(ctx, stop.seq, stop.remaining, stop.currentHead, opts);
-  // git hands an empty pick to its `git commit` child, whose status pass dies over the stop state.
-  if (outcome.kind === 'empty') await assertDiffConfigValid(ctx, 'status');
-  const remaining = stop.remaining.length - 1;
+  await finishReplayStop(ctx, CHERRY_PICK_COMMAND, outcome, stop, sequencerOptsOf(opts));
+  const remaining = commitsAfterStop(stop);
   return outcome.kind === 'conflict'
     ? {
         kind: 'conflict',
