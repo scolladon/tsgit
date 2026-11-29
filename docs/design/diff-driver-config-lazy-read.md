@@ -84,11 +84,12 @@ clean superproject config), `submodule status` with no submodule, `remote -v`, `
 | V4 | `pull --no-rebase` (merge subprocess) | 128 | 128 | G3 |
 | V5 | `notes show` (execs `git show`) | 128 | 128 | G3 |
 | V6 | `reflog` (list, i.e. `log -g`) | 128 | 128 | G3 |
-| V7 | `stash push`, `stash apply`, `stash pop`, `stash drop` | 128 | 0 | G2 |
+| V7 | `stash push`, `stash apply`, `stash pop`, `stash drop` | 128 | 128 (`stash apply`/`stash pop`, git 2.56.1: the merge machinery reads `diff.renames`); 0 (`stash push`, `stash drop`) | G2 |
 | V8 | `stash list`, no stash | 128 | 0 | G2 |
 | V9 | `stash list` with one stash, `stash show` | 128 | 128 | G2, then G3 (`log -g` / `diff`) |
 | V10 | `cherry-pick side`, `rebase side` (not up to date), `pull --rebase` | 128 | 128 | G2, plus G6 when the pick merges |
-| V11 | `cherry-pick --abort`/`--skip`/`--continue` (in progress), `revert --abort` | 128 | 0 | G2 |
+| V11 | `cherry-pick --abort`/`--skip`, `revert --abort` (in progress) | 128 | 0 | G2 |
+| V11b | `cherry-pick --continue`, `revert --continue` (in progress) | 128 | 128 (the commit child runs G4, git 2.56.1) | G2, then the commit child's G4 |
 | V12 | `rebase -i side` stopping at a leading `break` | 128 | 0 | G2 (no pick ran, so G6 did not run) |
 | V13 | `rebase --continue` after that `break` | 128 | 128 | G2, plus G6 |
 | V14 | `rebase --abort` after that `break` | 0 | 0 | none |
@@ -380,6 +381,8 @@ calls the class check. They do this through a second entry point,
 (O44). `order` per command: `'after-eager'` for `rebase.*`, `pull`, `notes.read` and
 `submodule.list` (O40–O43), and `'race'` for every other diffed command (O1–O18, O45).
 
+`pull` runs its gate at entry, before the fetch, as `{ diff: 'ui', order: 'after-eager' }` (`git_pull_config` is the first pass, O41), so a bad key refuses before any network work.
+
 The G6 reads (`readMergeRenameConfig`) stay as they are. They still give O35/O36, because
 `basic` does not parse `diff.renames`.
 
@@ -494,6 +497,14 @@ gains the `rename`/`copy` arms (the "never emits renames" comment goes). Widenin
     `test/bench/status-racy-window.bench.ts` is (ADR-1267 refused an automated ratio row). Both
     new keys end in `> tsgit`, so `gatedEntries` keeps them and CI's benchmark-compare
     (`status` is in `docs/perf/hot-paths.json`) tracks them base against head from the next PR.
+- **Measured (PB4, Part 14), recorded from `test/bench/status.bench.ts`'s doc comment.** Load
+  average 4.4-6.4 (a loaded machine), Node v22.22.3, git 2.56.1. Pair mean / twin mean, small
+  tier; medium tier: run 1 0.98; 0.84, run 2 1.17; 0.99, run 3 1.37; 1.13. Defect ratio (every
+  destination's first byte overwritten, so every pair goes inexact): 16.2 (small); 2.65 (medium).
+  The gate, pair / twin <= 1.6 on every tier, sits between the measured ratios and the defect
+  ratio. **Quiet re-measure pending**: the 1-minute load was 4.07 when this was written (the
+  bar is below 4), so the pair has not been re-run on a quiet machine. The numbers above stand
+  until it is.
 - **Clean rows.** `npm run bench:ab -- main HEAD <rounds> status.bench.ts status-dirty.bench.ts`
   after the commit: the settled and stat-invalid rows and `status-dirty.bench.ts` (pairing off)
   must not move beyond `bench-check`'s threshold. The new pair shows as `new` there, which is

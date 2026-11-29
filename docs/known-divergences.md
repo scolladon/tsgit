@@ -398,6 +398,8 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit checkout({ rev: 'master' }) -> ok, branch refs/heads/master
   ```
 
+- **(diff config)** A malformed display-only diff key is accepted where git dies. Pinned against git 2.56.1 (design `diff-driver-config-lazy-read`, matrix K, K6–K9): each key set alone, malformed, makes git's `status` exit 128 (and `log`, `diff`, `show`, `commit`, `blame` or `stash` per the matrix); tsgit runs, because it has no reader for the key and ADR-1288 adds no validator without one. Keys: `diff.indentHeuristic`, `diff.suppressBlankEmpty`, `diff.wsErrorHighlight`, `diff.dirstat`, `color.diff.<slot>`, `color.diff`, `diff.context`, `diff.interHunkContext`, `diff.noprefix`, `diff.relative`, `diff.autoRefreshIndex`, `diff.trustExitCode`, `diff.colorMoved`, `diff.colorMovedWS`, `diff.statNameWidth`, `diff.orderFile`, `diff.external`, `diff.wordRegex`, `diff.submodule`, `diff.srcPrefix`. Example: `[diff] context = -1` ⇒ git `status` exit 128; tsgit `status` returns its result. Edge: needs a hand-edited malformed key.
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
