@@ -26,8 +26,9 @@ describe('findFirstInvalidRenames', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\trenames = maybe\n');
+      const sut = findFirstInvalidRenames;
       // Act
-      const result = await findFirstInvalidRenames(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'boolean',
@@ -43,8 +44,9 @@ describe('findFirstInvalidRenames', () => {
         // Arrange
         const ctx = createMemoryContext();
         await seed(ctx, `[diff]\n\trenames = ${value}\n`);
+        const sut = findFirstInvalidRenames;
         // Act
-        const result = await findFirstInvalidRenames(ctx);
+        const result = await sut(ctx);
         // Assert
         expect(result).toBeUndefined();
       });
@@ -56,8 +58,9 @@ describe('findFirstInvalidRenames', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, '[diff]\n\trenames\n');
+      const sut = findFirstInvalidRenames;
       // Act
-      const result = await findFirstInvalidRenames(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -68,8 +71,9 @@ describe('findFirstInvalidRenames', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\trenames = true\n\trenames = maybe\n');
+      const sut = findFirstInvalidRenames;
       // Act
-      const result = await findFirstInvalidRenames(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'boolean',
@@ -85,8 +89,9 @@ describe('findFirstInvalidRenameLimit', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\trenamelimit = abc\n');
+      const sut = findFirstInvalidRenameLimit;
       // Act
-      const result = await findFirstInvalidRenameLimit(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'numeric',
@@ -100,8 +105,9 @@ describe('findFirstInvalidRenameLimit', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\trenamelimit\n');
+      const sut = findFirstInvalidRenameLimit;
       // Act
-      const result = await findFirstInvalidRenameLimit(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'numeric',
@@ -115,8 +121,9 @@ describe('findFirstInvalidRenameLimit', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\trenamelimit = 99999999999\n');
+      const sut = findFirstInvalidRenameLimit;
       // Act
-      const result = await findFirstInvalidRenameLimit(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'numeric',
@@ -136,8 +143,9 @@ describe('findFirstInvalidRenameLimit', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\trenamelimit = 5\n\trenamelimit = abc\n');
+      const sut = findFirstInvalidRenameLimit;
       // Act
-      const result = await findFirstInvalidRenameLimit(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'numeric',
@@ -151,8 +159,9 @@ describe('findFirstInvalidRenameLimit', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, '[diff "x"]\n\trenamelimit = abc\n');
+      const sut = findFirstInvalidRenameLimit;
       // Act
-      const result = await findFirstInvalidRenameLimit(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -167,8 +176,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, `[status]\n\trenames = false\n${REN}`);
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -179,8 +189,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, `${REN}[status]\n\trenames = true\n`);
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'boolean',
@@ -194,8 +205,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[status]\n\trenames = maybe\n');
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'boolean',
@@ -209,8 +221,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[status]\n\trenamelimit = abc\n');
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'numeric',
@@ -224,8 +237,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, '[status]\n\trenamelimit = 5\n[diff]\n\trenamelimit = abc\n');
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -236,8 +250,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\trenamelimit = abc\n[status]\n\trenamelimit = 5\n');
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'numeric',
@@ -254,8 +269,9 @@ describe('findFirstStatusRenameRefusal', () => {
         ctx,
         '[status]\n\trenamelimit = 5\n\trenamelimit = -1\n[diff]\n\trenamelimit = abc\n',
       );
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'numeric',
@@ -272,8 +288,9 @@ describe('findFirstStatusRenameRefusal', () => {
         ctx,
         '[diff]\n\trenamelimit = 1\n[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = abc\n',
       );
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'numeric',
@@ -287,8 +304,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, `[status]\n\trenames = true\n${REN}`);
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -299,8 +317,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, `[diff]\n\trenames = false\n${REN.replace('[diff]\n', '')}`);
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -311,8 +330,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, '[diff]\n\trenamelimit = 5\n\trenamelimit = abc\n');
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -323,8 +343,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[status]\n\trenames = maybe\n\trenames = true\n');
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'boolean',
@@ -338,8 +359,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\trenamelimit\n');
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'numeric',
@@ -353,8 +375,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = abc\n');
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'numeric',
@@ -368,8 +391,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, '[status "x"]\n\trenames = maybe\n');
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -380,8 +404,9 @@ describe('findFirstStatusRenameRefusal', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, `[status]\n\trenames\n${REN}`);
+      const sut = findFirstStatusRenameRefusal;
       // Act
-      const result = await findFirstStatusRenameRefusal(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -394,8 +419,9 @@ describe('findFirstInvalidDiffAlgorithm', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\talgorithm = bogus\n');
+      const sut = findFirstInvalidDiffAlgorithm;
       // Act
-      const result = await findFirstInvalidDiffAlgorithm(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'unknown',
@@ -409,8 +435,9 @@ describe('findFirstInvalidDiffAlgorithm', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\talgorithm\n');
+      const sut = findFirstInvalidDiffAlgorithm;
       // Act
-      const result = await findFirstInvalidDiffAlgorithm(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'valueless',
@@ -424,8 +451,9 @@ describe('findFirstInvalidDiffAlgorithm', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, '[diff]\n\tALGORITHM = Histogram\n');
+      const sut = findFirstInvalidDiffAlgorithm;
       // Act
-      const result = await findFirstInvalidDiffAlgorithm(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -436,8 +464,9 @@ describe('findFirstInvalidDiffAlgorithm', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\talgorithm = patience\n\talgorithm = bogus\n');
+      const sut = findFirstInvalidDiffAlgorithm;
       // Act
-      const result = await findFirstInvalidDiffAlgorithm(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'unknown',
@@ -451,8 +480,9 @@ describe('findFirstInvalidDiffAlgorithm', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, '[diff "foo"]\n\talgorithm = bogus\n');
+      const sut = findFirstInvalidDiffAlgorithm;
       // Act
-      const result = await findFirstInvalidDiffAlgorithm(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
     });
@@ -467,8 +497,9 @@ describe('findFirstInvalidIgnoreSubmodules', () => {
         // Arrange
         const ctx = createMemoryContext();
         const source = await seed(ctx, `[diff]\n\tignoreSubmodules = ${value}\n`);
+        const sut = findFirstInvalidIgnoreSubmodules;
         // Act
-        const result = await findFirstInvalidIgnoreSubmodules(ctx);
+        const result = await sut(ctx);
         // Assert
         expect(result).toEqual({
           kind: 'enum',
@@ -483,8 +514,9 @@ describe('findFirstInvalidIgnoreSubmodules', () => {
       // Arrange
       const ctx = createMemoryContext();
       const source = await seed(ctx, '[diff]\n\tignoreSubmodules\n');
+      const sut = findFirstInvalidIgnoreSubmodules;
       // Act
-      const result = await findFirstInvalidIgnoreSubmodules(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toEqual({
         kind: 'valueless',
@@ -498,10 +530,102 @@ describe('findFirstInvalidIgnoreSubmodules', () => {
       // Arrange
       const ctx = createMemoryContext();
       await seed(ctx, '[diff]\n\tignoresubmodules = all\n');
+      const sut = findFirstInvalidIgnoreSubmodules;
       // Act
-      const result = await findFirstInvalidIgnoreSubmodules(ctx);
+      const result = await sut(ctx);
       // Assert
       expect(result).toBeUndefined();
+    });
+  });
+});
+
+describe('findFirstStatusRenameRefusal beyond the status and diff sections', () => {
+  describe('Given merge.renames = maybe and merge.renamelimit = abc, When the finder scans the config', () => {
+    it('Then it returns undefined because status reads neither key', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, '[merge]\n\trenames = maybe\n\trenamelimit = abc\n');
+      const sut = findFirstStatusRenameRefusal;
+      // Act
+      const result = await sut(ctx);
+      // Assert
+      expect(result).toBeUndefined();
+    });
+  });
+});
+
+describe('the rename finders on mixed-case sections and keys', () => {
+  describe.each([
+    {
+      finder: 'findFirstStatusRenameRefusal',
+      sut: findFirstStatusRenameRefusal,
+      label: '[Status] RenameLimit = abc',
+      config: '[Status]\n\tRenameLimit = abc\n',
+      key: 'status.renamelimit',
+    },
+    {
+      finder: 'findFirstStatusRenameRefusal',
+      sut: findFirstStatusRenameRefusal,
+      label: '[Diff] RenameLimit = abc',
+      config: '[Diff]\n\tRenameLimit = abc\n',
+      key: 'diff.renamelimit',
+    },
+    {
+      finder: 'findFirstInvalidRenameLimit',
+      sut: findFirstInvalidRenameLimit,
+      label: '[Diff] RenameLimit = abc',
+      config: '[Diff]\n\tRenameLimit = abc\n',
+      key: 'diff.renamelimit',
+    },
+  ])('Given $label, When $finder scans the config', ({ sut, config, key }) => {
+    it('Then it refuses the lower-cased key at line 2', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(ctx, config);
+      // Act
+      const result = await sut(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'numeric',
+        entry: { key, source, line: 2, value: 'abc', reason: 'invalid unit' },
+      });
+    });
+  });
+
+  describe.each([
+    {
+      finder: 'findFirstStatusRenameRefusal',
+      sut: findFirstStatusRenameRefusal,
+      label: '[Status] Renames = maybe',
+      config: '[Status]\n\tRenames = maybe\n',
+      key: 'status.renames',
+    },
+    {
+      finder: 'findFirstStatusRenameRefusal',
+      sut: findFirstStatusRenameRefusal,
+      label: '[Diff] Renames = maybe',
+      config: '[Diff]\n\tRenames = maybe\n',
+      key: 'diff.renames',
+    },
+    {
+      finder: 'findFirstInvalidRenames',
+      sut: findFirstInvalidRenames,
+      label: '[Diff] Renames = maybe',
+      config: '[Diff]\n\tRenames = maybe\n',
+      key: 'diff.renames',
+    },
+  ])('Given $label, When $finder scans the config', ({ sut, config, key }) => {
+    it('Then it refuses the lower-cased key at line 2', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const source = await seed(ctx, config);
+      // Act
+      const result = await sut(ctx);
+      // Assert
+      expect(result).toEqual({
+        kind: 'boolean',
+        entry: { key, source, line: 2, value: 'maybe' },
+      });
     });
   });
 });

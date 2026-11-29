@@ -18,7 +18,13 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
-import { GIT_AVAILABLE, git, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import {
+  GIT_AVAILABLE,
+  git,
+  revParseStdout,
+  runGitEnv,
+  tryRunGitWithExit,
+} from './interop-helpers.js';
 
 const SETUP_TIMEOUT = 60_000;
 const GIT_FATAL_EXIT = 128;
@@ -136,13 +142,63 @@ const VERBS: ReadonlyArray<Verb> = [
   { name: 'range-diff', args: ['range-diff', 'main...side'], run: (r) => r.rangeDiff(RANGE) },
 ];
 
+const RENAME_LIMIT_KEY = 'diff.renamelimit';
+const IGNORE_SUBMODULES_KEY = 'diff.ignoresubmodules';
+const ALGORITHM_KEY = 'diff.algorithm';
+const RENAME_LIMIT = '[diff]\n\trenamelimit = abc\n';
+const VALUELESS_RENAME_LIMIT = '[diff]\n\trenamelimit\n';
+const BOGUS_IGNORE_SUBMODULES = '[diff]\n\tignoreSubmodules = bogus\n';
+const VALUELESS_IGNORE_SUBMODULES = '[diff]\n\tignoreSubmodules\n';
+/** git names no key when it dies on the value: `bad --ignore-submodules argument: bogus`. */
+const IGNORE_SUBMODULES_DIE = 'bad --ignore-submodules argument: bogus';
+
+/** label, fragment, the key tsgit names, its code, and what git's stderr carries. */
+const RENAME_LIMIT_ROWS = [
+  [
+    'a bogus diff.renamelimit',
+    RENAME_LIMIT,
+    RENAME_LIMIT_KEY,
+    'CONFIG_BAD_NUMERIC_VALUE',
+    RENAME_LIMIT_KEY,
+  ],
+  [
+    'a valueless diff.renamelimit',
+    VALUELESS_RENAME_LIMIT,
+    RENAME_LIMIT_KEY,
+    'CONFIG_BAD_NUMERIC_VALUE',
+    RENAME_LIMIT_KEY,
+  ],
+] as const;
+
+const IGNORE_SUBMODULES_ROWS = [
+  [
+    'a bogus diff.ignoreSubmodules',
+    BOGUS_IGNORE_SUBMODULES,
+    IGNORE_SUBMODULES_KEY,
+    'CONFIG_INVALID_ENUM_VALUE',
+    IGNORE_SUBMODULES_DIE,
+  ],
+  [
+    'a valueless diff.ignoreSubmodules',
+    VALUELESS_IGNORE_SUBMODULES,
+    IGNORE_SUBMODULES_KEY,
+    'CONFIG_MISSING_VALUE',
+    IGNORE_SUBMODULES_KEY,
+  ],
+] as const;
+
 const ROWS = VERBS.flatMap((verb) =>
   (
     [
-      ['diff.foo.binary', DRV, DRV_KEY],
-      ['diff.renames', REN, REN_KEY],
+      ['diff.foo.binary', DRV, DRV_KEY, 'CONFIG_BAD_BOOLEAN_VALUE', DRV_KEY],
+      ['diff.renames', REN, REN_KEY, 'CONFIG_BAD_BOOLEAN_VALUE', REN_KEY],
+      ...RENAME_LIMIT_ROWS,
+      ...IGNORE_SUBMODULES_ROWS,
     ] as const
-  ).map(([label, fragment, key]) => [`${verb.name} on ${label}`, verb, fragment, key] as const),
+  ).map(
+    ([label, fragment, key, code, marker]) =>
+      [`${verb.name} on ${label}`, verb, fragment, key, code, marker] as const,
+  ),
 );
 
 afterAll(async () => {
@@ -152,7 +208,7 @@ afterAll(async () => {
 describe.skipIf(!GIT_AVAILABLE)('Given a malformed diff key, When a ui-class verb runs', () => {
   it.each(ROWS)(
     'Then %s refuses in git and in tsgit',
-    async (_label, verb, fragment, key) => {
+    async (_label, verb, fragment, key, code, marker) => {
       // Arrange
       const { theirs, ours } = await twin(`ui-${verb.name}`, fragment);
 
@@ -162,8 +218,8 @@ describe.skipIf(!GIT_AVAILABLE)('Given a malformed diff key, When a ui-class ver
 
       // Assert
       expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
-      expect(expected.stderr).toContain(key);
-      expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key });
+      expect(expected.stderr).toContain(marker);
+      expect(data).toMatchObject({ code, key });
     },
     SETUP_TIMEOUT,
   );
@@ -408,11 +464,15 @@ describe.skipIf(!GIT_AVAILABLE)(
 const USERDIFF_VERBS: ReadonlyArray<Verb> = [
   { name: 'grep', args: ['grep', '1'], run: (r) => r.grep({ patterns: [/1/] }) },
   { name: 'blame', args: ['blame', 'a'], run: (r) => r.blame('a') },
-  { name: 'cat-file -p', args: ['cat-file', '-p', 'HEAD'], run: (r) => r.catFile({ ids: [] }) },
+  {
+    name: 'cat-file -p',
+    args: ['cat-file', '-p', 'HEAD'],
+    run: async (r) => r.catFile({ ids: [revParseStdout(await r.revParse('HEAD'))] }),
+  },
   {
     name: 'cat-file blob',
     args: ['cat-file', 'blob', 'HEAD:a'],
-    run: (r) => r.catFile({ ids: [] }),
+    run: async (r) => r.catFile({ ids: [revParseStdout(await r.revParse('HEAD:a'))] }),
   },
 ];
 
@@ -553,12 +613,42 @@ const STATUS_VERBS: ReadonlyArray<Verb> = [
 const STATUS_REFUSAL_ROWS = STATUS_VERBS.flatMap((verb) =>
   (
     [
-      ['diff.foo.binary', DRV, DRV_KEY],
-      ['diff.renames', REN, REN_KEY],
-      ['status.renames', STATUS_RENAMES, 'status.renames'],
-      ['diff.renames before status.renames=true', REN + STATUS_RENAMES_TRUE, REN_KEY],
+      ['diff.foo.binary', DRV, DRV_KEY, 'CONFIG_BAD_BOOLEAN_VALUE', DRV_KEY],
+      ['diff.renames', REN, REN_KEY, 'CONFIG_BAD_BOOLEAN_VALUE', REN_KEY],
+      [
+        'status.renames',
+        STATUS_RENAMES,
+        'status.renames',
+        'CONFIG_BAD_BOOLEAN_VALUE',
+        'status.renames',
+      ],
+      [
+        'diff.renames before status.renames=true',
+        REN + STATUS_RENAMES_TRUE,
+        REN_KEY,
+        'CONFIG_BAD_BOOLEAN_VALUE',
+        REN_KEY,
+      ],
+      [
+        'a bogus diff.algorithm',
+        BOGUS_ALGORITHM,
+        ALGORITHM_KEY,
+        'CONFIG_UNKNOWN_VALUE',
+        ALGORITHM_KEY,
+      ],
+      [
+        'a valueless diff.algorithm',
+        '[diff]\n\talgorithm\n',
+        ALGORITHM_KEY,
+        'CONFIG_MISSING_VALUE',
+        ALGORITHM_KEY,
+      ],
+      ...IGNORE_SUBMODULES_ROWS,
     ] as const
-  ).map(([label, fragment, key]) => [`${verb.name} on ${label}`, verb, fragment, key] as const),
+  ).map(
+    ([label, fragment, key, code, marker]) =>
+      [`${verb.name} on ${label}`, verb, fragment, key, code, marker] as const,
+  ),
 );
 
 describe.skipIf(!GIT_AVAILABLE)(
@@ -566,7 +656,7 @@ describe.skipIf(!GIT_AVAILABLE)(
   () => {
     it.each(STATUS_REFUSAL_ROWS)(
       'Then %s refuses in git and in tsgit',
-      async (name, verb, fragment, key) => {
+      async (name, verb, fragment, key, code, marker) => {
         // Arrange
         const { theirs, ours } = await twin(`st-${slugOf(name)}`, fragment);
 
@@ -576,8 +666,8 @@ describe.skipIf(!GIT_AVAILABLE)(
 
         // Assert
         expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
-        expect(expected.stderr).toContain(key);
-        expect(data).toMatchObject({ key });
+        expect(expected.stderr).toContain(marker);
+        expect(data).toMatchObject({ code, key });
       },
       SETUP_TIMEOUT,
     );
@@ -966,9 +1056,6 @@ describe.skipIf(!GIT_AVAILABLE)('Given a driver key and core.ignorecase, When me
     SETUP_TIMEOUT,
   );
 });
-
-const RENAME_LIMIT = '[diff]\n\trenamelimit = abc\n';
-const RENAME_LIMIT_KEY = 'diff.renamelimit';
 
 const gitStep = (dir: string, ...args: ReadonlyArray<string>): void => {
   expect(runTheirs(dir, args).exitCode).toBe(0);

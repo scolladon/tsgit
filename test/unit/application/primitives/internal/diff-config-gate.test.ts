@@ -4,7 +4,6 @@ import { init } from '../../../../../src/application/commands/init.js';
 import {
   assertDiffConfigValid,
   assertOperationalRepositoryWithDiffConfig,
-  type DiffConfigClass,
   type DiffConfigGate,
 } from '../../../../../src/application/primitives/internal/diff-config-gate.js';
 import { assertOperationalRepository } from '../../../../../src/application/primitives/internal/repo-state.js';
@@ -39,25 +38,16 @@ const catchTsgitError = async (thunk: () => Promise<unknown>): Promise<TsgitErro
   throw new Error('expected thunk to throw');
 };
 
-const refusalOf = async (config: string, gate: DiffConfigGate): Promise<TsgitError> => {
-  const ctx = await seededCtx(config);
-  return catchTsgitError(() => assertOperationalRepositoryWithDiffConfig(ctx, gate));
-};
-
-const resolves = async (config: string, diff: DiffConfigClass): Promise<void> => {
-  const ctx = await seededCtx(config);
-  await assertOperationalRepositoryWithDiffConfig(ctx, { diff });
-};
-
 describe('assertOperationalRepositoryWithDiffConfig', () => {
   describe('Given the userdiff class', () => {
     describe('When a driver string key is valueless', () => {
       it('Then it refuses with the key, source and line', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx(K1);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut(K1, { diff: 'userdiff' });
+        const caught = await catchTsgitError(() => sut(ctx, { diff: 'userdiff' }));
 
         // Assert
         expect(caught.data).toMatchObject({
@@ -79,13 +69,14 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     ])('When $label', ({ config }) => {
       it('Then it resolves', async () => {
         // Arrange
-        const sut = resolves;
+        const ctx = await seededCtx(config);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const result = sut(config, 'userdiff');
+        const result = sut(ctx, { diff: 'userdiff' });
 
         // Assert
-        await expect(result).resolves.toBeUndefined();
+        await expect(result).resolves.toBe(ctx.layout.workDir);
       });
     });
 
@@ -94,12 +85,11 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
       (key) => {
         it('Then it refuses with CONFIG_MISSING_VALUE naming its line', async () => {
           // Arrange
-          const sut = refusalOf;
+          const ctx = await seededCtx(`[diff "MyDriver"]\n\tbinary = true\n\t${key}\n`);
+          const sut = assertOperationalRepositoryWithDiffConfig;
 
           // Act
-          const caught = await sut(`[diff "MyDriver"]\n\tbinary = true\n\t${key}\n`, {
-            diff: 'userdiff',
-          });
+          const caught = await catchTsgitError(() => sut(ctx, { diff: 'userdiff' }));
 
           // Assert
           expect(caught.data).toMatchObject({
@@ -123,10 +113,11 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     ])('When $key holds a value git refuses', ({ config, key }) => {
       it('Then it refuses with CONFIG_BAD_BOOLEAN_VALUE', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx(config);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut(config, { diff: 'userdiff' });
+        const caught = await catchTsgitError(() => sut(ctx, { diff: 'userdiff' }));
 
         // Assert
         expect(caught.data).toMatchObject({
@@ -142,10 +133,11 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     describe('When diff.algorithm is unknown', () => {
       it('Then it refuses with CONFIG_UNKNOWN_VALUE', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx(K11);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut(K11, { diff: 'blame' });
+        const caught = await catchTsgitError(() => sut(ctx, { diff: 'blame' }));
 
         // Assert
         expect(caught.data).toMatchObject({
@@ -162,10 +154,11 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     describe('When diff.renamelimit is not an integer', () => {
       it('Then it refuses with CONFIG_BAD_NUMERIC_VALUE', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx(K4);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut(K4, { diff: 'basic' });
+        const caught = await catchTsgitError(() => sut(ctx, { diff: 'basic' }));
 
         // Assert
         expect(caught.data).toMatchObject({
@@ -180,13 +173,14 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     describe('When diff.renames = maybe', () => {
       it('Then it resolves', async () => {
         // Arrange
-        const sut = resolves;
+        const ctx = await seededCtx(REN);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const result = sut(REN, 'basic');
+        const result = sut(ctx, { diff: 'basic' });
 
         // Assert
-        await expect(result).resolves.toBeUndefined();
+        await expect(result).resolves.toBe(ctx.layout.workDir);
       });
     });
   });
@@ -198,6 +192,12 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
         config: REN,
         code: 'CONFIG_BAD_BOOLEAN_VALUE',
         key: 'diff.renames',
+      },
+      {
+        label: 'diff.renamelimit = abc',
+        config: K4,
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'diff.renamelimit',
       },
       {
         label: 'diff.algorithm = bogus',
@@ -214,10 +214,11 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     ])('When $label', ({ config, code, key }) => {
       it('Then it refuses', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx(config);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut(config, { diff: 'ui' });
+        const caught = await catchTsgitError(() => sut(ctx, { diff: 'ui' }));
 
         // Assert
         expect(caught.data).toMatchObject({ code, key });
@@ -232,10 +233,11 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     ])('When $key = maybe', ({ config, key }) => {
       it('Then it refuses with CONFIG_BAD_BOOLEAN_VALUE', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx(config);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut(config, { diff: 'status' });
+        const caught = await catchTsgitError(() => sut(ctx, { diff: 'status' }));
 
         // Assert
         expect(caught.data).toMatchObject({
@@ -243,6 +245,33 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
           key,
           value: 'maybe',
         });
+      });
+    });
+
+    describe.each([
+      {
+        label: 'diff.algorithm = bogus',
+        config: K11,
+        code: 'CONFIG_UNKNOWN_VALUE',
+        key: 'diff.algorithm',
+      },
+      {
+        label: 'diff.ignoreSubmodules = bogus',
+        config: K12,
+        code: 'CONFIG_INVALID_ENUM_VALUE',
+        key: 'diff.ignoresubmodules',
+      },
+    ])('When $label', ({ config, code, key }) => {
+      it('Then it refuses with the key, value and line', async () => {
+        // Arrange
+        const ctx = await seededCtx(config);
+        const sut = assertOperationalRepositoryWithDiffConfig;
+
+        // Act
+        const caught = await catchTsgitError(() => sut(ctx, { diff: 'status' }));
+
+        // Assert
+        expect(caught.data).toMatchObject({ code, key, value: 'bogus', line: 2 });
       });
     });
 
@@ -258,13 +287,14 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     ])('When $label', ({ config }) => {
       it('Then it resolves because status intercepts the diff key', async () => {
         // Arrange
-        const sut = resolves;
+        const ctx = await seededCtx(config);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const result = sut(config, 'status');
+        const result = sut(ctx, { diff: 'status' });
 
         // Assert
-        await expect(result).resolves.toBeUndefined();
+        await expect(result).resolves.toBe(ctx.layout.workDir);
       });
     });
   });
@@ -273,13 +303,14 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     describe('When a driver string key is valueless', () => {
       it('Then it resolves', async () => {
         // Arrange
-        const sut = resolves;
+        const ctx = await seededCtx(K1);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const result = sut(K1, 'none');
+        const result = sut(ctx, { diff: 'none' });
 
         // Assert
-        await expect(result).resolves.toBeUndefined();
+        await expect(result).resolves.toBe(ctx.layout.workDir);
       });
     });
   });
@@ -299,10 +330,11 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     ])('When $label', ({ config, key }) => {
       it('Then the lower line is named', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx(config);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut(config, { diff: 'userdiff', order: 'race' });
+        const caught = await catchTsgitError(() => sut(ctx, { diff: 'userdiff', order: 'race' }));
 
         // Assert
         expect(caught.data).toMatchObject({ key });
@@ -312,10 +344,11 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     describe('When a ui rename key precedes a valueless driver key', () => {
       it('Then diff.renames is named', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx(`${REN}${K1}`);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut(`${REN}${K1}`, { diff: 'ui' });
+        const caught = await catchTsgitError(() => sut(ctx, { diff: 'ui' }));
 
         // Assert
         expect(caught.data).toMatchObject({ key: 'diff.renames' });
@@ -327,10 +360,13 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     describe('When a valueless driver key precedes core.ignorecase', () => {
       it('Then the eager refusal is named first', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx(`${K1}${IC}`);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut(`${K1}${IC}`, { diff: 'userdiff', order: 'after-eager' });
+        const caught = await catchTsgitError(() =>
+          sut(ctx, { diff: 'userdiff', order: 'after-eager' }),
+        );
 
         // Assert
         expect(caught.data).toMatchObject({ key: 'core.ignorecase' });
@@ -340,10 +376,13 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     describe('When only a driver key is bad', () => {
       it('Then the class finders refuse after the eager pass', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx(K1);
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut(K1, { diff: 'userdiff', order: 'after-eager' });
+        const caught = await catchTsgitError(() =>
+          sut(ctx, { diff: 'userdiff', order: 'after-eager' }),
+        );
 
         // Assert
         expect(caught.data).toMatchObject({ key: 'diff.foo.algorithm' });
@@ -390,14 +429,13 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
     describe('When the gate runs', () => {
       it('Then the setting is named', async () => {
         // Arrange
-        const sut = refusalOf;
+        const ctx = await seededCtx('[core]\n\tpackedGitLimit = abc\n');
+        const sut = assertOperationalRepositoryWithDiffConfig;
 
         // Act
-        const caught = await sut('[core]\n\tpackedGitLimit = abc\n', {
-          diff: 'status',
-          workTree: 'status',
-          settingsFirst: true,
-        });
+        const caught = await catchTsgitError(() =>
+          sut(ctx, { diff: 'status', workTree: 'status', settingsFirst: true }),
+        );
 
         // Assert
         expect(caught.data).toMatchObject({ key: 'core.packedgitlimit' });
