@@ -454,6 +454,8 @@ export interface CommandBooleanKeys {
  * the same file-order pass as `git_default_config`, so a bad command key and a
  * bad eager key race by line — the lower one is named.
  *
+ * `otherKeys` are the callback's non-boolean keys, raced in the same pass.
+ *
  * Setup runs un-memoized, as the settings-first tier runs it. The hit path then
  * pays one scan of the command keys over the cached token stream and leaves the
  * shared gate memo untouched; only a bad command key re-derives the eager
@@ -462,9 +464,10 @@ export interface CommandBooleanKeys {
 export const assertOperationalRepositoryWithCommandKeys = (
   ctx: Context,
   command: CommandBooleanKeys,
+  otherKeys: ReadonlyArray<RefusalFinder> = [],
 ): Promise<FilePath> =>
   assertOperationalRepositoryWithFinders(ctx, {
-    finders: [commandKeyFinder(command)],
+    finders: [commandKeyFinder(command), ...otherKeys],
     workTree: command.operation,
   });
 

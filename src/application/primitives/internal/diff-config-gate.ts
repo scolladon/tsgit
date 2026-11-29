@@ -76,6 +76,8 @@ const userdiff: RefusalFinder = async (ctx) => {
 
 const algorithm = adapt(findFirstInvalidDiffAlgorithm);
 const ignoreSubmodules = adapt(findFirstInvalidIgnoreSubmodules);
+/** `diff.ignoreSubmodules` alone, for a builtin whose own callback parses it (`git_checkout_config`). */
+export const ignoreSubmodulesRefusal: RefusalFinder = ignoreSubmodules;
 const renameLimit = adapt(findFirstInvalidRenameLimit);
 const renames = adapt(findFirstInvalidRenames);
 const statusRenames = adapt(findFirstStatusRenameRefusal);

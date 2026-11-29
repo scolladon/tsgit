@@ -1908,3 +1908,88 @@ describe.skipIf(!GIT_AVAILABLE)('Given a malformed driver key, When a none-class
     SETUP_TIMEOUT,
   );
 });
+
+const CHECKOUT_MODES = [
+  ['checkout of a branch', ['checkout', 'side'], (r: Repository) => r.checkout({ rev: 'side' })],
+  [
+    'checkout -b',
+    ['checkout', '-b', 'nb'],
+    (r: Repository) => r.checkout({ createBranch: { name: 'nb' } }),
+  ],
+  ['checkout -- a', ['checkout', '--', 'a'], (r: Repository) => r.checkout({ paths: ['a'] })],
+  ['switch', ['switch', 'side'], (r: Repository) => r.checkout({ rev: 'side' })],
+  ['restore', ['restore', 'a'], (r: Repository) => r.checkout({ paths: ['a'] })],
+] as const;
+
+const IGNORE_SUBMODULES_VALUELESS = '[diff]\n\tignoreSubmodules\n';
+const GUESS_MAYBE = '[checkout]\n\tguess = maybe\n';
+const LOWERED_IGNORE_SUBMODULES = 'diff.ignoresubmodules';
+
+const CHECKOUT_KEYS = [
+  [
+    'diff.ignoreSubmodules = bogus',
+    IGNORE_SUBMODULES_BOGUS,
+    'bad --ignore-submodules argument: bogus',
+    { code: 'CONFIG_INVALID_ENUM_VALUE', key: LOWERED_IGNORE_SUBMODULES },
+  ],
+  [
+    'a valueless diff.ignoreSubmodules',
+    IGNORE_SUBMODULES_VALUELESS,
+    `missing value for '${LOWERED_IGNORE_SUBMODULES}'`,
+    { code: 'CONFIG_MISSING_VALUE', key: LOWERED_IGNORE_SUBMODULES },
+  ],
+  [
+    'diff.ignoreSubmodules above checkout.guess',
+    IGNORE_SUBMODULES_BOGUS + GUESS_MAYBE,
+    'bad --ignore-submodules argument: bogus',
+    { code: 'CONFIG_INVALID_ENUM_VALUE', key: LOWERED_IGNORE_SUBMODULES },
+  ],
+  [
+    'diff.ignoreSubmodules below checkout.guess',
+    GUESS_MAYBE + IGNORE_SUBMODULES_BOGUS,
+    "bad boolean config value 'maybe' for 'checkout.guess'",
+    { code: BAD_BOOLEAN, key: 'checkout.guess' },
+  ],
+  [
+    'diff.ignoreSubmodules above core.ignorecase',
+    IGNORE_SUBMODULES_BOGUS + IC,
+    'bad --ignore-submodules argument: bogus',
+    { code: 'CONFIG_INVALID_ENUM_VALUE', key: LOWERED_IGNORE_SUBMODULES },
+  ],
+  [
+    'diff.ignoreSubmodules below core.ignorecase',
+    IC + IGNORE_SUBMODULES_BOGUS,
+    `bad boolean config value 'maybe' for '${IC_KEY}'`,
+    IGNORECASE_REFUSAL,
+  ],
+] as const;
+
+const CHECKOUT_CASES = CHECKOUT_MODES.flatMap(([mode, args, run]) =>
+  CHECKOUT_KEYS.map(
+    ([label, fragment, message, refusal]) =>
+      [`${mode} on ${label}`, { args, run, fragment, message, refusal }] as const,
+  ),
+);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed diff.ignoreSubmodules, When checkout, switch or restore runs',
+  () => {
+    it.each(CHECKOUT_CASES)(
+      'Then %s refuses in git and in tsgit',
+      async (name, row) => {
+        // Arrange
+        const { theirs, ours } = await twin(`checkout-${slugOf(name)}`, row.fragment);
+
+        // Act
+        const expected = runTheirs(theirs, row.args);
+        const data = await refusalOf(ours, row.run);
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(row.message);
+        expect(data).toMatchObject(row.refusal);
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);

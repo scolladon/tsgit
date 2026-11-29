@@ -98,6 +98,7 @@ clean superproject config), `submodule status` with no submodule, `remote -v`, `
 | V16 | `submodule status`/`summary` with one populated submodule | 128 | 0 | G2, per submodule |
 | V17 | `worktree remove ../wt2` (runs `status --porcelain` in the worktree) | 128¹ | 128¹ | the child's G4 |
 | V18 | the submodule's own config bad (`DRV` in `.git/modules/sm/config`): superproject `status`, `rm sm`, `submodule deinit sm`, `describe --dirty` | 128 | — | the child's G4 |
+| V19 | `checkout <branch>`, `checkout -b`, `checkout -- a`, `switch`, `restore` | 0 | 0 | none for `DRV`/`REN`, but `git_checkout_config` parses `diff.ignoreSubmodules` on every mode: bogus or valueless refuses 128, racing `checkout.guess` and the eager `core.*` keys by line (git 2.56.1) |
 
 ¹ The child prints the config fatal, then the parent prints `fatal: failed to run 'git status' on '../wt2', code 128`. The worktree is kept.
 
@@ -131,7 +132,7 @@ columns `status`, `log -1`, `diff`, `show`, `commit --allow-empty`, `blame`, `st
 | # | Key | git | tsgit reader |
 |---|---|---|---|
 | K11 | `diff.algorithm = bogus` | 128 on all but `stash list` (0): `error: unknown value for config 'diff.algorithm': bogus` / `fatal: bad config variable 'diff.algorithm' in file '.git/config' at line N` | `readUiDiffAlgorithm` (`merge-rename-config.ts`), called by `merge.run` only; it refuses `configUnknownValue` there |
-| K12 | `diff.ignoreSubmodules = bogus` / valueless | 128 on `status`, `log`, `diff`, `show`, `commit`; 0 on `blame`, `stash list`. `fatal: bad --ignore-submodules argument: bogus` / `error: missing value for 'diff.ignoresubmodules'` + `bad config variable` | `submoduleIgnores` (`internal/submodule-state.ts`), called by `status` only, after its gate; last entry, `configInvalidEnumValue` / `configMissingValue` |
+| K12 | `diff.ignoreSubmodules = bogus` / valueless | 128 on `status`, `log`, `diff`, `show`, `commit`, `checkout`, `switch`, `restore` (V19); 0 on `blame`, `stash list`. `fatal: bad --ignore-submodules argument: bogus` / `error: missing value for 'diff.ignoresubmodules'` + `bad config variable` | `submoduleIgnores` (`internal/submodule-state.ts`), called by `status` only, after its gate; last entry, `configInvalidEnumValue` / `configMissingValue` |
 
 ### Pinned matrix O — ordering (lesson 065: one row per pair of steps)
 
@@ -561,7 +562,7 @@ PD1's row, ready to copy (its id: the next free one the docs writer assigns):
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-8 | `diff.algorithm` and `diff.ignoreSubmodules` (read by tsgit, K11/K12) | ADR-1295 (DOCTRINE D-8) | B: fold both into the class finders with the readers' grammars: `diff.algorithm` in `ui`, `status` and `blame`'s extras; `diff.ignoreSubmodules` in `ui` and `status` | adopted, D-8 covers it |
+| DC-8 | `diff.algorithm` and `diff.ignoreSubmodules` (read by tsgit, K11/K12) | ADR-1295 (DOCTRINE D-8) | B: fold both into the class finders with the readers' grammars: `diff.algorithm` in `ui`, `status` and `blame`'s extras; `diff.ignoreSubmodules` in `ui` and `status`, and in `checkout`'s own key race (V19) | adopted, D-8 covers it |
 
 ### Settled by doctrine, not candidates
 
