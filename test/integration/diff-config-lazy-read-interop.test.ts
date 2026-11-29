@@ -1850,9 +1850,24 @@ const addSubmodule = async (dir: string): Promise<void> => {
 };
 
 /** How the submodule stands once added: checked out and active, or one of the shapes git reads no diff config at. */
-type SubmoduleShape = 'populated' | 'unpopulated' | 'inactive' | 'deactivated' | 'not-a-repository';
+type SubmoduleShape =
+  | 'populated'
+  | 'unpopulated'
+  | 'inactive'
+  | 'deactivated'
+  | 'not-a-repository'
+  | 'url-less under a dotted pattern'
+  | 'url-less under a glob ending in /';
 
 const SUBMODULE_SECTION = `submodule.${SUBMODULE_PATH}`;
+
+/** Drops the url so only the `submodule.active` pathspec decides. */
+const urlLessUnder =
+  (pattern: string) =>
+  async (dir: string): Promise<void> => {
+    gitStep(dir, 'config', '--remove-section', SUBMODULE_SECTION);
+    gitStep(dir, 'config', 'submodule.active', pattern);
+  };
 
 const SHAPE_STEPS: Readonly<Record<SubmoduleShape, (dir: string) => Promise<void>>> = {
   populated: async () => {},
@@ -1864,6 +1879,8 @@ const SHAPE_STEPS: Readonly<Record<SubmoduleShape, (dir: string) => Promise<void
     await rm(dotGit);
     await mkdir(dotGit);
   },
+  'url-less under a dotted pattern': urlLessUnder(`./${SUBMODULE_PATH}`),
+  'url-less under a glob ending in /': urlLessUnder(`${SUBMODULE_PATH}*/`),
 };
 
 /** `twin` prepares synchronously, so the submodule is built before the copy. */
@@ -2025,6 +2042,18 @@ const SUBMODULE_ROWS = [
   [
     'an active submodule whose .git directory is no repository on diff.foo.binary',
     'not-a-repository',
+    DRV,
+    undefined,
+  ],
+  [
+    'a url-less submodule named by a dotted submodule.active on diff.foo.binary',
+    'url-less under a dotted pattern',
+    DRV,
+    DRV_REFUSAL,
+  ],
+  [
+    'a url-less submodule beside a submodule.active glob ending in a slash on diff.foo.binary',
+    'url-less under a glob ending in /',
     DRV,
     undefined,
   ],
