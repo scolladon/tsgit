@@ -16,7 +16,10 @@ import {
   parseIniSectionsFromTokens,
   tokenizeConfig,
 } from '../../domain/config/config-ini.js';
-import { parseRenameDetection } from '../../domain/config/rename-detection.js';
+import {
+  parseRenameDetection,
+  type RenameDetection,
+} from '../../domain/config/rename-detection.js';
 import { TsgitError } from '../../domain/error.js';
 import type { FsckConfiguredSeverity } from '../../domain/fsck/index.js';
 import { CONFIGURABLE_MSG_IDS, FATAL_MSG_IDS, parseFsckSeverity } from '../../domain/fsck/index.js';
@@ -1269,15 +1272,26 @@ export const findLastInvalidMaxTreeDepth = (
 ): Promise<InvalidNumericEntry | undefined> =>
   findLastInvalidRepoInt(ctx, 'core', MAX_TREE_DEPTH_KEY);
 
-/** git's `git_config_int` grammar: why it dies on `value`, or `undefined` when it parses. */
-const cIntRefusal = (value: string | null): InvalidNumericEntry['reason'] | undefined => {
+type CIntResult =
+  | { readonly ok: true; readonly value: number }
+  | { readonly ok: false; readonly reason: InvalidNumericEntry['reason'] };
+
+/** git's `git_config_int` grammar: the value it parses, or why it dies on `value`. */
+const cIntOf = (value: string | null): CIntResult => {
   const parsed = parseGitInt(value);
-  if (!parsed.ok) return parsed.reason;
+  if (!parsed.ok) return parsed;
   // The C-`int` narrowing sits here, on top of `parseGitInt`: `parseGitInt`'s own
   // bounds are int64, so a magnitude like 4294967296 comes back `ok` from it —
   // this comparison is what turns that into `out of range`.
-  if (parsed.value < GIT_C_INT_MIN || parsed.value > GIT_C_INT_MAX) return 'out of range';
-  return undefined;
+  if (parsed.value < GIT_C_INT_MIN || parsed.value > GIT_C_INT_MAX) {
+    return { ok: false, reason: 'out of range' };
+  }
+  return parsed;
+};
+
+const cIntRefusal = (value: string | null): InvalidNumericEntry['reason'] | undefined => {
+  const parsed = cIntOf(value);
+  return parsed.ok ? undefined : parsed.reason;
 };
 
 /**
@@ -3108,25 +3122,31 @@ const statusWalkSection = (header: ConfigHeaderToken): string | undefined => {
   return header.subsection === undefined && STATUS_WALK_SECTIONS.has(section) ? section : undefined;
 };
 
-/** Which of git's two status slots an earlier entry already filled. */
-interface StatusSlots {
-  readonly renamesSet: boolean;
-  readonly limitSet: boolean;
+/**
+ * git's two status rename slots as its config walk settles them: the rename detection mode,
+ * and the last limit value written (the unset sentinel reopens the slot).
+ */
+export interface StatusRenameSlots {
+  readonly renames?: RenameDetection;
+  readonly limit?: number;
 }
 
-type StatusStep =
+/** The walk's outcome: the first refusal it met, or the settled slots. */
+export type StatusRenameWalk =
   | { readonly refusal: DiffKeyRefusal }
-  | { readonly refusal?: undefined; readonly slots: StatusSlots };
+  | { readonly refusal?: undefined; readonly slots: StatusRenameSlots };
+
+const isLimitOpen = ({ limit }: StatusRenameSlots): boolean =>
+  limit === undefined || limit === RENAME_LIMIT_UNSET;
 
 const renamesStep = (
   token: ConfigEntryToken,
   source: string,
   key: string,
-  slots: StatusSlots,
-): StatusStep => {
-  if (parseRenameDetection(token.value) !== undefined) {
-    return { slots: { ...slots, renamesSet: true } };
-  }
+  slots: StatusRenameSlots,
+): StatusRenameWalk => {
+  const renames = parseRenameDetection(token.value);
+  if (renames !== undefined) return { slots: { ...slots, renames } };
   const entry = { key, source, line: token.startLine + 1, value: token.value ?? '' };
   return { refusal: { kind: 'boolean', entry } };
 };
@@ -3135,41 +3155,39 @@ const limitStep = (
   token: ConfigEntryToken,
   source: string,
   key: string,
-  slots: StatusSlots,
-): StatusStep => {
-  const entry = intRefusalOf(token, source, key);
-  if (entry !== undefined) return { refusal: { kind: 'numeric', entry } };
-  const filled = parseGitInt(token.value);
-  const isUnset = filled.ok && filled.value === RENAME_LIMIT_UNSET;
-  return { slots: { ...slots, limitSet: !isUnset } };
+  slots: StatusRenameSlots,
+): StatusRenameWalk => {
+  const parsed = cIntOf(token.value);
+  if (parsed.ok) return { slots: { ...slots, limit: parsed.value } };
+  const entry = { key, source, line: token.startLine + 1, value: token.value ?? '' };
+  return { refusal: { kind: 'numeric', entry: { ...entry, reason: parsed.reason } } };
 };
 
 const statusStep = (
   section: string,
   token: ConfigEntryToken,
   source: string,
-  slots: StatusSlots,
-): StatusStep => {
+  slots: StatusRenameSlots,
+): StatusRenameWalk => {
   const name = token.key.toLowerCase();
   const key = `${section}.${name}`;
-  if (name === 'renames' && (section === 'status' || !slots.renamesSet)) {
+  if (name === 'renames' && (section === 'status' || slots.renames === undefined)) {
     return renamesStep(token, source, key, slots);
   }
-  if (name === 'renamelimit' && (section === 'status' || !slots.limitSet)) {
+  if (name === 'renamelimit' && (section === 'status' || isLimitOpen(slots))) {
     return limitStep(token, source, key, slots);
   }
   return { slots };
 };
 
 /**
- * git's status config walk: `status.*` and `diff.*` in file order, where a
- * `diff.*` entry is only parsed while the matching slot is still unset.
+ * git's status config walk: `status.*` and `diff.*` in file order, where a `status.*` entry
+ * always writes its slot and a `diff.*` entry writes only while the slot is unset. Stops at
+ * the first entry it cannot parse.
  */
-export const findFirstStatusRenameRefusal = async (
-  ctx: Context,
-): Promise<DiffKeyRefusal | undefined> => {
+export const walkStatusRenameSlots = async (ctx: Context): Promise<StatusRenameWalk> => {
   const { tokens, source } = await readConfigEntry(ctx);
-  let slots: StatusSlots = { renamesSet: false, limitSet: false };
+  let walk: StatusRenameWalk = { slots: {} };
   let section: string | undefined;
   for (const token of tokens) {
     if (token.kind === 'header') {
@@ -3177,9 +3195,12 @@ export const findFirstStatusRenameRefusal = async (
       continue;
     }
     if (section === undefined || token.kind !== 'entry') continue;
-    const step = statusStep(section, token, source, slots);
-    if (step.refusal !== undefined) return step.refusal;
-    slots = step.slots;
+    walk = statusStep(section, token, source, walk.slots);
+    if (walk.refusal !== undefined) return walk;
   }
-  return undefined;
+  return walk;
 };
+
+export const findFirstStatusRenameRefusal = async (
+  ctx: Context,
+): Promise<DiffKeyRefusal | undefined> => (await walkStatusRenameSlots(ctx)).refusal;
