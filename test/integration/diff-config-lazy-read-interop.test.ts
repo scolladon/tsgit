@@ -1680,6 +1680,82 @@ describe.skipIf(!GIT_AVAILABLE)(
   },
 );
 
+/** `main` moves on after its clashing edit, so reverting that edit conflicts with the later one. */
+const plantClashThenLater = (dir: string): void => {
+  plantClash(dir);
+  commitEdit(dir, 'a', 'later\n');
+};
+
+interface ConflictStopRow {
+  readonly name: string;
+  readonly prepare: (dir: string) => void;
+  readonly args: ReadonlyArray<string>;
+  readonly run: (repo: Repository) => Promise<{ readonly kind: string }>;
+  /** The stop-state files whose presence git and tsgit must agree on. */
+  readonly stateFiles: ReadonlyArray<string>;
+}
+
+const CONFLICT_STOP_ROWS: ReadonlyArray<ConflictStopRow> = [
+  {
+    name: 'cherry-pick of a clashing commit',
+    prepare: plantClash,
+    args: ['cherry-pick', 'clash'],
+    run: (r) => r.cherryPick.run({ commits: ['clash'] }),
+    stateFiles: ['CHERRY_PICK_HEAD', 'MERGE_MSG', 'AUTO_MERGE'],
+  },
+  {
+    name: 'revert of a clashing commit',
+    prepare: plantClashThenLater,
+    args: ['revert', '--no-edit', 'HEAD~1'],
+    run: (r) => r.revert.run({ commits: ['HEAD~1'] }),
+    stateFiles: ['REVERT_HEAD', 'MERGE_MSG', 'AUTO_MERGE'],
+  },
+];
+
+const CONFLICT_STOP_CASES = CONFLICT_STOP_ROWS.flatMap((row) =>
+  EMPTY_STOP_KEYS.map(
+    ([label, fragment]) => [`${row.name} on ${label}`, { ...row, fragment }] as const,
+  ),
+);
+
+const resultOf = async (
+  dir: string,
+  run: (repo: Repository) => Promise<{ readonly kind: string }>,
+): Promise<{ readonly kind: string }> => {
+  const repo = await openRepository({ cwd: dir });
+  try {
+    return await run(repo);
+  } finally {
+    await repo.dispose();
+  }
+};
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed status-class key, When a pick or revert stops on a conflict',
+  () => {
+    it.each(CONFLICT_STOP_CASES)(
+      'Then %s stops in git and in tsgit over the same stop state',
+      async (_name, row) => {
+        // Arrange
+        const { theirs, ours } = await twin(`clash-${slugOf(_name)}`, row.fragment, row.prepare);
+
+        // Act
+        const expected = runTheirs(theirs, row.args);
+        const result = await resultOf(ours, row.run);
+
+        // Assert
+        expect(expected.exitCode).toBe(1);
+        expect(result.kind).toBe('conflict');
+        expect(presentStateOf(ours, row.stateFiles)).toEqual(
+          presentStateOf(theirs, row.stateFiles),
+        );
+        expect(git(ours, 'ls-files', '-s')).toBe(git(theirs, 'ls-files', '-s'));
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
 const BREAK_EDITOR = { GIT_SEQUENCE_EDITOR: 'echo break >' };
 
 describe.skipIf(!GIT_AVAILABLE)('Given a malformed key, When an interactive rebase starts', () => {

@@ -927,6 +927,59 @@ describe('Given a pick or revert that stops empty and a malformed status-class k
   });
 });
 
+/** `main` moves on after its clashing edit, so reverting that edit conflicts with the later one. */
+const clashingThenLater = async (): Promise<Context> => {
+  const ctx = await clashingBranches();
+  await writeAndCommit(ctx, 'later\n', 'later edit');
+  return ctx;
+};
+
+const CONFLICT_STOPS: ReadonlyArray<
+  readonly [string, () => Promise<Context>, (ctx: Context) => Promise<{ readonly kind: string }>]
+> = [
+  [
+    'cherryPickRun of a clashing commit',
+    clashingBranches,
+    (ctx) => cherryPickRun(ctx, { commits: ['side'] }),
+  ],
+  [
+    'revertRun of a clashing commit',
+    clashingThenLater,
+    (ctx) => revertRun(ctx, { commits: ['HEAD~1'] }),
+  ],
+];
+
+const STATUS_CLASS_KEYS = [
+  ['status.renames', STATUS_REN],
+  ['diff.ignoreSubmodules', IGNORE_SUBMODULES_BOGUS],
+] as const;
+
+const CONFLICT_CASES = CONFLICT_STOPS.flatMap(([name, setup, sut]) =>
+  STATUS_CLASS_KEYS.map(([key, fragment]) => [name, key, setup, sut, fragment] as const),
+);
+
+describe('Given a pick or revert that stops on a conflict and a malformed status-class key', () => {
+  describe('When the sequencer reaches the conflict stop', () => {
+    it.each(CONFLICT_CASES)(
+      'Then %s stops on the conflict over a malformed %s',
+      async (_name, _key, setup, sut, fragment) => {
+        // Arrange
+        const ctx = await setup();
+        await appendConfig(ctx, fragment);
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toMatchObject({
+          kind: 'conflict',
+          conflicts: [{ path: 'a', type: 'content' }],
+        });
+      },
+    );
+  });
+});
+
 /** `topic` carries `x` then `second`; `main` has moved on in file `a`: a `clashing` second commit conflicts with it. */
 const editStop = async (second: 'clean' | 'clashing', plan: StopPlan): Promise<Context> => {
   const ctx = await seededRepo();
