@@ -1856,10 +1856,15 @@ type SubmoduleShape =
   | 'inactive'
   | 'deactivated'
   | 'not-a-repository'
+  | 'url-less under a pattern naming it'
+  | 'url-less under a pattern missing it'
   | 'url-less under a dotted pattern'
-  | 'url-less under a glob ending in /';
+  | 'url-less under a glob ending in /'
+  | 'valueless pattern beside its url';
 
 const SUBMODULE_SECTION = `submodule.${SUBMODULE_PATH}`;
+
+const VALUELESS_ACTIVE_PATHSPEC = '[submodule]\n\tactive\n';
 
 /** Drops the url so only the `submodule.active` pathspec decides. */
 const urlLessUnder =
@@ -1879,8 +1884,12 @@ const SHAPE_STEPS: Readonly<Record<SubmoduleShape, (dir: string) => Promise<void
     await rm(dotGit);
     await mkdir(dotGit);
   },
+  'url-less under a pattern naming it': urlLessUnder(SUBMODULE_PATH),
+  'url-less under a pattern missing it': urlLessUnder('zz'),
   'url-less under a dotted pattern': urlLessUnder(`./${SUBMODULE_PATH}`),
   'url-less under a glob ending in /': urlLessUnder(`${SUBMODULE_PATH}*/`),
+  'valueless pattern beside its url': async (dir) =>
+    appendFile(path.join(dir, '.git', 'config'), VALUELESS_ACTIVE_PATHSPEC),
 };
 
 /** `twin` prepares synchronously, so the submodule is built before the copy. */
@@ -2044,6 +2053,24 @@ const SUBMODULE_ROWS = [
     'not-a-repository',
     DRV,
     undefined,
+  ],
+  [
+    'a url-less submodule named by submodule.active on diff.foo.binary',
+    'url-less under a pattern naming it',
+    DRV,
+    DRV_REFUSAL,
+  ],
+  [
+    'a url-less submodule missed by submodule.active on diff.foo.binary',
+    'url-less under a pattern missing it',
+    DRV,
+    undefined,
+  ],
+  [
+    'a submodule with a url beside a valueless submodule.active on diff.foo.binary',
+    'valueless pattern beside its url',
+    DRV,
+    DRV_REFUSAL,
   ],
   [
     'a url-less submodule named by a dotted submodule.active on diff.foo.binary',
@@ -2285,19 +2312,38 @@ describe.skipIf(!GIT_AVAILABLE)(
 
 const NESTED_TEXTCONV = '[diff "x"]\n\ttextconv\n';
 
-/** `sub` carries its own submodule `nested`; `sub`'s own config has a valueless driver key. */
-const nestedSubmodule = async (
+const NESTED_PATH = 'nested';
+
+/** `sub` carries its own submodule `nested`; returns the superproject and `sub`'s config file. */
+const nestedFixture = async (
   slug: string,
   nested: 'populated' | 'unpopulated',
-): Promise<Twin> => {
+): Promise<{ readonly theirs: string; readonly subConfig: string }> => {
   const theirs = await buildFixture(slug);
   const middle = await sourceRepo();
-  addSubmoduleAt(middle, await sourceRepo(), 'nested');
+  addSubmoduleAt(middle, await sourceRepo(), NESTED_PATH);
   addSubmoduleAt(theirs, middle, 'sub');
   if (nested === 'populated') {
     gitStep(theirs, ...FILE_PROTOCOL, 'submodule', 'update', '-q', '--init', '--recursive');
   }
-  await appendFile(path.join(theirs, '.git', 'modules', 'sub', 'config'), NESTED_TEXTCONV);
+  return { theirs, subConfig: path.join(theirs, '.git', 'modules', 'sub', 'config') };
+};
+
+/** `sub`'s own config has a valueless driver key. */
+const nestedSubmodule = async (
+  slug: string,
+  nested: 'populated' | 'unpopulated',
+): Promise<Twin> => {
+  const { theirs, subConfig } = await nestedFixture(slug, nested);
+  await appendFile(subConfig, NESTED_TEXTCONV);
+  return twinOf(theirs);
+};
+
+/** `sub`'s config drops `nested`'s url, lets `pattern` decide it, and has a malformed driver key. */
+const nestedUnderActivePattern = async (slug: string, pattern: string): Promise<Twin> => {
+  const { theirs, subConfig } = await nestedFixture(slug, 'populated');
+  gitStep(path.join(theirs, 'sub'), 'config', '--remove-section', `submodule.${NESTED_PATH}`);
+  await appendFile(subConfig, `[submodule]\n\tactive = ${pattern}\n${DRV}`);
   return twinOf(theirs);
 };
 
@@ -2326,6 +2372,48 @@ describe.skipIf(!GIT_AVAILABLE)(
         expect(expected.stderr).toContain("bad config variable 'diff.x.textconv'");
         expect(expected.stderr).toContain("failed to recurse into submodule 'sub'");
         expect(data).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'diff.x.textconv' });
+      },
+      SETUP_TIMEOUT,
+    );
+
+    it(
+      'Then a nested submodule its own submodule.active names refuses on that config in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await nestedUnderActivePattern(
+          'submodule-nested-active-pattern',
+          NESTED_PATH,
+        );
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);
+        const data = await refusalOf(ours, (r) => r.submodule.list({ recursive: true }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(`bad boolean config value 'maybe' for '${DRV_KEY}'`);
+        expect(expected.stderr).toContain("failed to recurse into submodule 'sub'");
+        expect(data).toMatchObject(DRV_REFUSAL);
+      },
+      SETUP_TIMEOUT,
+    );
+
+    it(
+      'Then a nested submodule its own submodule.active misses by the superproject path resolves in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await nestedUnderActivePattern(
+          'submodule-nested-superproject-pattern',
+          `sub/${NESTED_PATH}`,
+        );
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);
+        const data = await refusalOf(ours, (r) => r.submodule.list({ recursive: true }));
+
+        // Assert
+        expect(expected.exitCode).toBe(0);
+        expect(data).toBeUndefined();
       },
       SETUP_TIMEOUT,
     );

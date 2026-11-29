@@ -43,6 +43,16 @@ const CASES = [
   ],
   ['a valueless submodule.active and a configured url', VALUELESS_PATHSPEC + URL, true],
   ['a valueless submodule.active and no url', VALUELESS_PATHSPEC, false],
+  [
+    'a submodule.active pathspec naming the path then a valueless one, and no url',
+    '[submodule]\n\tactive = m\n\tactive\n',
+    false,
+  ],
+  [
+    'a valueless submodule.active then a pathspec naming the path, and no url',
+    '[submodule]\n\tactive\n\tactive = m\n',
+    false,
+  ],
 ] as const;
 
 describe('isSubmoduleActive', () => {
