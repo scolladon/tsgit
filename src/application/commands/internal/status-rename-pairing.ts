@@ -31,12 +31,16 @@ export const similarityPercent = ({ score, maxScore }: SimilarityScore): number 
   Math.floor((score * PERCENT) / maxScore);
 
 const hasPairingShape = (changes: ReadonlyArray<DiffChange>, mode: RenameDetection): boolean => {
+  // Stryker disable next-line BooleanLiteral: equivalent — only widens the shortcut; the detector pairs nothing in a diff without a destination.
   let adds = false;
   let deletes = false;
+  // Stryker disable next-line BooleanLiteral: equivalent — only widens the shortcut; the detector pairs nothing in a diff without a source.
   let modifies = false;
   for (const change of changes) {
+    // Stryker disable next-line EqualityOperator: equivalent — only widens the shortcut: any diff the real test admits holds a non-add, so the detector still runs and returns the same pairs.
     adds ||= change.type === 'add';
     deletes ||= change.type === 'delete';
+    // Stryker disable next-line EqualityOperator: equivalent — only widens the shortcut: any diff the real test admits holds a non-modify, so the detector still runs and returns the same pairs.
     modifies ||= change.type === 'modify';
   }
   if (mode === 'copies') return adds && (deletes || modifies);
@@ -164,6 +168,7 @@ export const pairWorktreeRenames = async (
 ): Promise<ReadonlyArray<WorktreePair>> => {
   if (pairing.mode === 'off') return [];
   const { sources, present } = candidatesOf(input, pairing.mode);
+  // Stryker disable next-line LogicalOperator: equivalent — hashing intent-to-add entries with no source stores nothing and the detector pairs nothing.
   if (sources.length === 0 || present.length === 0) return [];
   const provider = await buildCheckinAttributeProvider(ctx);
   const added: DiffChange[] = [];

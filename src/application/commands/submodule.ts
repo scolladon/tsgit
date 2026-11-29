@@ -432,6 +432,7 @@ export interface SubmoduleDeinitResult {
 const assertSubmoduleClean = async (ctx: Context, name: string, path: FilePath): Promise<void> => {
   const child = await deriveSubmoduleContext(ctx, name, path);
   if (child === undefined) return;
+  // Stryker disable next-line ObjectLiteral: equivalent — pairing only relabels changes, never `clean`, and the gate refuses a malformed rename config first.
   const result = await statusForDirtyCheck(child, { pairing: NO_PAIRING });
   if (!result.clean) throw submoduleHasModifications(path);
 };

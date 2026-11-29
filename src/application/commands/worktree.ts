@@ -380,6 +380,7 @@ export const worktreeRemove = async (
   assertUnlocked(entry, opts.force === true);
   if (opts.force !== true) {
     const child = deriveWorktreeContext(ctx, entry.id, worktreePath);
+    // Stryker disable next-line ObjectLiteral: equivalent — pairing only relabels changes, never `clean`, and the gate refuses a malformed rename config first.
     if (!(await statusForDirtyCheck(child, { pairing: NO_PAIRING })).clean)
       throw worktreeDirty(worktreePath);
   }

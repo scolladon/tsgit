@@ -9,6 +9,7 @@ const FIRST_COMPONENT_OFFSET = 1;
 
 /** git's `normalize_path_copy` over an absolute path: the root kept, `undefined` where a `..` climbs above it. */
 const normalizeAbsolute = (path: string): string | undefined => {
+  // Stryker disable next-line MethodExpression: equivalent — normalizePathCopy drops the empty leading component, so '/a' and 'a' normalise alike.
   const rest = normalizePathCopy(path.slice(FIRST_COMPONENT_OFFSET));
   return rest === undefined ? undefined : `${SEPARATOR}${rest}`;
 };
@@ -38,6 +39,7 @@ const physicallyBelow = async (
   workTree: string,
 ): Promise<string | undefined> => {
   const start = path.startsWith(workTree) ? workTree.length : FIRST_COMPONENT_OFFSET;
+  // Stryker disable next-line ArithmeticOperator: equivalent — the two extra positions hold the root `/` (prefix '' resolves ROOTLESS) or no separator.
   for (let index = start + 1; index < path.length; index++) {
     if (path[index] !== SEPARATOR) continue;
     if (await resolvesTo(ctx, path.slice(0, index), workTree)) return path.slice(index + 1);
@@ -55,6 +57,7 @@ export const workTreeRelativePath = async (
 ): Promise<string | undefined> => {
   const normalized = normalizeAbsolute(absolute);
   if (normalized === undefined) return undefined;
+  // Stryker disable next-line StringLiteral: equivalent — every caller holds a work tree: the root passed requireWorkTree and each nested owner is a checked-out submodule.
   const workTree = requireWorkTree(ctx, 'submodule status');
   return textuallyBelow(normalized, workTree) ?? physicallyBelow(ctx, normalized, workTree);
 };

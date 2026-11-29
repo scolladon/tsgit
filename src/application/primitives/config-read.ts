@@ -3147,6 +3147,7 @@ const renamesStep = (
 ): StatusRenameWalk => {
   const renames = parseRenameDetection(token.value);
   if (renames !== undefined) return { slots: { ...slots, renames } };
+  // Stryker disable next-line StringLiteral: equivalent — a valueless status.renames parses as 'renames', so this refusal only sees a string value.
   const entry = { key, source, line: token.startLine + 1, value: token.value ?? '' };
   return { refusal: { kind: 'boolean', entry } };
 };
