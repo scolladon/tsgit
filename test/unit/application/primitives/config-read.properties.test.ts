@@ -10,6 +10,7 @@ import {
   scanHeaderPrefix,
   walkStatusRenameSlots,
 } from '../../../../src/application/primitives/config-read.js';
+import type { RenameDetection } from '../../../../src/domain/config/rename-detection.js';
 import { TsgitError } from '../../../../src/domain/error.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { arbConfigKey, arbHeaderIdentity } from './arbitraries.js';
@@ -570,30 +571,90 @@ describe('walkStatusRenameSlots composition properties', () => {
   });
 });
 
-describe('readStatusRenameConfig composition properties', () => {
-  describe('Given an arbitrary status walk config', () => {
-    describe('When the reader settles it', () => {
-      it('Then it refuses exactly when the walk does, naming the same key, value and source', async () => {
+/** One valid entry the status walk reads, or one in a section it skips. */
+interface SlotEntry {
+  readonly section: 'status' | 'diff' | 'merge';
+  readonly key: 'renames' | 'renamelimit';
+  readonly value: string;
+}
+
+const RENAME_MODES: Readonly<Record<string, RenameDetection>> = {
+  true: 'renames',
+  yes: 'renames',
+  '1': 'renames',
+  false: 'off',
+  off: 'off',
+  '0': 'off',
+  copies: 'copies',
+  copy: 'copies',
+};
+const MODEL_LIMITS = ['-1', '0', '5', '200'] as const;
+const LIMIT_REOPENS = -1;
+
+const arbSlotEntry = (): fc.Arbitrary<SlotEntry> =>
+  fc.oneof(
+    fc.record({
+      section: fc.constantFrom('status', 'diff', 'merge'),
+      key: fc.constant('renames'),
+      value: fc.constantFrom(...Object.keys(RENAME_MODES)),
+    }),
+    fc.record({
+      section: fc.constantFrom('status', 'diff', 'merge'),
+      key: fc.constant('renamelimit'),
+      value: fc.constantFrom(...MODEL_LIMITS),
+    }),
+  );
+
+const slotConfigOf = (entries: ReadonlyArray<SlotEntry>): string =>
+  entries.map(({ section, key, value }) => `[${section}]\n\t${key} = ${value}\n`).join('');
+
+const readsSlot =
+  (entries: ReadonlyArray<SlotEntry>, key: SlotEntry['key']) =>
+  (section: SlotEntry['section']): ReadonlyArray<string> =>
+    entries.filter((entry) => entry.section === section && entry.key === key).map((e) => e.value);
+
+/** git's mode slot: the last status.renames, else the first diff.renames. */
+const modelMode = (entries: ReadonlyArray<SlotEntry>): RenameDetection | undefined => {
+  const values = readsSlot(entries, 'renames');
+  const chosen = values('status').at(-1) ?? values('diff')[0];
+  return chosen === undefined ? undefined : RENAME_MODES[chosen];
+};
+
+/** git's limit slot: status.renamelimit always writes, diff.renamelimit only while unset or reopened by -1. */
+const modelLimit = (entries: ReadonlyArray<SlotEntry>): number | undefined =>
+  entries
+    .filter((entry) => entry.key === 'renamelimit' && entry.section !== 'merge')
+    .reduce<number | undefined>((limit, { section, value }) => {
+      const open = limit === undefined || limit === LIMIT_REOPENS;
+      return section === 'status' || open ? Number(value) : limit;
+    }, undefined);
+
+describe('walkStatusRenameSlots model properties', () => {
+  describe('Given arbitrary valid status, diff and unrelated rename entries', () => {
+    describe('When the walk and the reader settle them', () => {
+      it("Then both agree with a model of git's two slots", async () => {
         // Arrange
-        const sut = readStatusRenameConfig;
+        const sut = walkStatusRenameSlots;
 
         // Act + Assert
         await fc.assert(
-          fc.asyncProperty(arbWalkConfig(), async (text) => {
-            const { refusal } = await walkStatusRenameSlots(await configured(text));
-            const verdict = await sut(await configured(text)).catch((err: unknown) => err);
-            if (refusal === undefined) {
-              expect(verdict).not.toBeInstanceOf(TsgitError);
-              return;
-            }
-            expect(verdict).toBeInstanceOf(TsgitError);
-            expect((verdict as TsgitError).data).toMatchObject({
-              key: refusal.entry.key,
-              source: refusal.entry.source,
-              ...('value' in refusal.entry && { value: refusal.entry.value }),
+          fc.asyncProperty(fc.array(arbSlotEntry(), { maxLength: 10 }), async (entries) => {
+            const text = slotConfigOf(entries);
+            const mode = modelMode(entries);
+            const limit = modelLimit(entries);
+            const walk = await sut(await configured(text));
+            expect(walk).toEqual({
+              slots: {
+                ...(mode !== undefined && { renames: mode }),
+                ...(limit !== undefined && { limit }),
+              },
+            });
+            expect(await readStatusRenameConfig(await configured(text))).toEqual({
+              mode: mode ?? 'renames',
+              limit: limit === undefined || limit < 0 ? undefined : limit,
             });
           }),
-          { numRuns: 100 },
+          { numRuns: 200 },
         );
       });
     });

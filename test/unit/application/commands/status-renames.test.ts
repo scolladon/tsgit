@@ -679,6 +679,26 @@ describe('status intent-to-add entries', () => {
     });
   });
 
+  describe('Given status.renames=copies and two empty intent-to-add files', () => {
+    describe('When status runs', () => {
+      it('Then each is added with no origin', async () => {
+        // Arrange
+        const sut = status;
+        const ctx = await seededRepo();
+        await appendConfig(ctx, '[status]\n\trenames = copies\n');
+        await intentToAddFile(ctx, 'p', '');
+        await intentToAddFile(ctx, 'q', '');
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result.changes).toEqual([
+          { path: 'p', unstaged: 'added', worktree: { mode: REGULAR } },
+          { path: 'q', unstaged: 'added', worktree: { mode: REGULAR } },
+        ]);
+      });
+    });
+  });
+
   describe('Given status.renames=copies, a tracked file edited in the work tree and an intent-to-add copy of its index blob', () => {
     describe('When status runs', () => {
       it('Then the source stays modified and the copy carries the source index blob', async () => {

@@ -410,6 +410,16 @@ const RENAME_MATRIX: ReadonlyArray<RenameScenario> = [
     },
   },
   {
+    label: 'two empty files marked intent-to-add under status.renames=copies',
+    slug: 'ita-empty-copies',
+    arrange: async (dir) => {
+      git(dir, 'config', 'status.renames', 'copies');
+      await writeFile(path.join(dir, 'p'), '');
+      await writeFile(path.join(dir, 'q'), '');
+      git(dir, 'add', '-N', 'p', 'q');
+    },
+  },
+  {
     label: 'a file moved on disk and marked intent-to-add under diff.renames=false',
     slug: 'ita-moved-renames-off',
     arrange: async (dir) => {
