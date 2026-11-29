@@ -41,6 +41,9 @@ import * as ts from 'typescript';
  * `assertOperationalRepositoryWithCommandKeys` is the operational tier for the
  * builtins whose config callback also validates its own boolean keys: the same
  * refusals plus those keys, raised by config line order.
+ * `assertOperationalRepositoryWithDiffConfig` is the operational tier for the
+ * builtins that read a class of `diff.*` keys: the same refusals plus that
+ * class, raised by config line order. It lives in another module too.
  *
  * Deliberately NOT here: `requireWorkTree` reaches no tier at all — it only
  * tests `workTreeConfigBogus` and `workDir`, so listing it would exempt a verb
@@ -55,6 +58,7 @@ const GATING_SYMBOLS: ReadonlyArray<string> = [
   'assertOperationalRepository',
   'assertOperationalRepositorySettingsFirst',
   'assertOperationalRepositoryWithCommandKeys',
+  'assertOperationalRepositoryWithDiffConfig',
   'assertUsableForBundleVerify',
 ];
 
