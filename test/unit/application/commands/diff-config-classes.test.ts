@@ -380,7 +380,7 @@ describe('Given a malformed status.renames', () => {
   });
 });
 
-describe('Given a malformed diff.renames', () => {
+describe('Given a malformed diff.renames read by the status class', () => {
   describe('When status or commit runs', () => {
     it.each(STATUS_COMMANDS)('Then %s refuses on diff.renames', async (_name, run) => {
       // Arrange
@@ -654,8 +654,10 @@ describe('Given a malformed diff.renamelimit and no rebase in progress', () => {
       });
     });
   });
+});
 
-  describe('When core.ignorecase is malformed on a later line, rebaseContinue runs', () => {
+describe('Given a malformed diff.renamelimit above a malformed core.ignorecase and no rebase in progress', () => {
+  describe('When rebaseContinue runs', () => {
     it('Then the eager class refuses first', async () => {
       // Arrange
       const ctx = await seededRepo();
@@ -673,7 +675,7 @@ describe('Given a malformed diff.renamelimit and no rebase in progress', () => {
   });
 });
 
-describe('Given a malformed driver key in a bare repository, When the sequencer starts', () => {
+describe('Given a malformed driver key in a bare repository', () => {
   describe('When cherryPickRun runs', () => {
     it('Then it refuses on the missing work tree', async () => {
       // Arrange

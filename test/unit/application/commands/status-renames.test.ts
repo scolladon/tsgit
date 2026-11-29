@@ -419,14 +419,15 @@ describe('status staged renames', () => {
         // Arrange
         const ctx = await seededRepo();
         const warnings: string[] = [];
-        const sut = {
+        const loggedCtx = {
           ...ctx,
           logger: { ...ctx.logger, warn: (m: string) => void warnings.push(m) },
         };
         await appendConfig(ctx, '[status]\n\trenamelimit = 1\n');
         await inexactRenames(ctx);
+        const sut = status;
         // Act
-        const result = await status(sut);
+        const result = await sut(loggedCtx);
         // Assert
         expect(kindsOf(result.changes)).toEqual([
           ['c', 'deleted'],
