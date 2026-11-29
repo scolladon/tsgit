@@ -1136,6 +1136,16 @@ const stopRebaseWithMoreCommits = (dir: string): void => {
   commitByHand(dir);
 };
 
+/** A revert stopped on its first commit, resolved and committed by hand, a second revert left. */
+const stopRevertWithMoreCommits = (dir: string): void => {
+  plantClash(dir);
+  commitEdit(dir, 'a', 'later\n');
+  commitNew(dir, 'e');
+  expect(runTheirs(dir, ['revert', '--no-edit', 'HEAD~2', 'HEAD']).exitCode).toBe(1);
+  resolveStop(dir);
+  commitByHand(dir);
+};
+
 const plantAhead = (dir: string): void => {
   gitStep(dir, 'checkout', '-q', '-b', 'ahead');
   commitEdit(dir, 'c', 'ahead\n');
@@ -1292,6 +1302,13 @@ const CHERRY_PICK_ROWS: ReadonlyArray<SequencerRow> = [
     refusal: REN_REFUSAL,
   },
   {
+    name: 'cherry-pick --continue on status.renames over a resolution committed by hand',
+    fragment: STATUS_RENAMES + IDENTITY,
+    prepare: stopWithMorePicks,
+    args: ['cherry-pick', '--continue'],
+    run: (r) => r.cherryPick.continue(),
+  },
+  {
     name: 'cherry-pick --continue on status.renames over a resolved conflict',
     fragment: STATUS_RENAMES,
     prepare: stoppedAndResolved('cherry-pick', 'clash'),
@@ -1317,6 +1334,13 @@ const CHERRY_PICK_ROWS: ReadonlyArray<SequencerRow> = [
 ];
 
 const REVERT_ROWS: ReadonlyArray<SequencerRow> = [
+  {
+    name: 'revert --continue on status.renames over a resolution committed by hand',
+    fragment: STATUS_RENAMES + IDENTITY,
+    prepare: stopRevertWithMoreCommits,
+    args: ['revert', '--continue'],
+    run: (r) => r.revert.continue(),
+  },
   {
     name: 'revert --abort on diff.foo.binary',
     fragment: DRV,
@@ -1486,6 +1510,13 @@ const REBASE_ROWS: ReadonlyArray<SequencerRow> = [
     run: (r) => r.rebase.continue(),
     refusal: STATUS_REN_REFUSAL,
     refusedExit: 1,
+  },
+  {
+    name: 'rebase --continue on status.renames over a resolution committed by hand with commits left',
+    fragment: STATUS_RENAMES + IDENTITY,
+    prepare: stopRebaseWithMoreCommits,
+    args: ['rebase', '--continue'],
+    run: (r) => r.rebase.continue(),
   },
   {
     name: 'rebase --continue on diff.renames over a resolution committed by hand with commits left',

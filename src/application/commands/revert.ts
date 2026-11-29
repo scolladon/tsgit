@@ -306,7 +306,8 @@ export const revertContinue = async (ctx: Context): Promise<RevertResult> => {
     workTree: REVERT_CONTINUE,
   });
   const resume = await openReplayResume(ctx, REVERT_COMMAND, REVERT_CONTINUE);
-  await assertDiffConfigValid(ctx, 'status');
+  // git runs its commit child only for a stop still pending; a resolution committed by hand commits nothing here.
+  if (resume.source !== undefined) await assertDiffConfigValid(ctx, 'status');
   const branch = await requireContinuableHead(ctx, REVERT_CONTINUE);
   const start = await finaliseStoppedReplay(resume, await resolveRef(ctx, branch), (_, ourId) =>
     finaliseInProgressRevert(ctx, ourId),

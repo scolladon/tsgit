@@ -369,7 +369,8 @@ export const cherryPickContinue = async (
     workTree: CHERRY_PICK_CONTINUE,
   });
   const resume = await openReplayResume(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_CONTINUE);
-  await assertDiffConfigValid(ctx, 'status');
+  // git runs its commit child only for a stop still pending; a resolution committed by hand commits nothing here.
+  if (resume.source !== undefined) await assertDiffConfigValid(ctx, 'status');
   const branch = await requireContinuableHead(ctx, CHERRY_PICK_CONTINUE);
   const opts = await resolveResumeOpts(ctx, input);
   const start = await finaliseStoppedReplay(
