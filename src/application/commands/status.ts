@@ -35,7 +35,10 @@ import type {
 } from '../primitives/compare-working-tree-entry.js';
 import { assertValidPromisorRemoteConfig } from '../primitives/internal/boolean-config-guard.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
-import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
+import {
+  assertOperationalRepositoryWithDiffConfig,
+  type DiffConfigClass,
+} from '../primitives/internal/diff-config-gate.js';
 import { withFilterProcessPool } from '../primitives/internal/filter-process-pool.js';
 import { acquireOptionalIndexLock, type IndexLock } from '../primitives/internal/index-lock.js';
 import { hasRacyTimestamp } from '../primitives/internal/is-entry-stat-clean.js';
@@ -203,11 +206,14 @@ export interface DirtyCheckStatusOptions extends StatusOptions {
   readonly untrackedFiles?: UntrackedFilesMode;
   /** git's `--ignore-submodules=<mode>` on the command line: every gitlink takes it, the configured modes unread. */
   readonly submoduleIgnore?: SubmoduleIgnore;
-  /** The dirty check `describe --dirty` runs in-process: no diff config pass. */
-  readonly diffConfigGate?: false;
-  /** The dirty checks pair no renames: the rename config goes unread. */
-  readonly pairRenames?: false;
+  /** The diff config class the gate validates; `describe --dirty`'s in-process check reads `none`. Default `status`. */
+  readonly diffConfig?: StatusDiffConfig;
+  /** The pairing used in place of the rename config, left unread; the dirty checks pass `NO_PAIRING`. */
+  readonly pairing?: StagedPairing;
 }
+
+/** The diff config classes a status gate runs: its own, or none for an in-process dirty check. */
+export type StatusDiffConfig = Extract<DiffConfigClass, 'status' | 'none'>;
 
 /** The status git runs inside a submodule for a dirty check. */
 export const statusForDirtyCheck = (
@@ -290,16 +296,18 @@ const headViewOf = async (ctx: Context): Promise<HeadView> => {
   }
 };
 
-const gateStatus = async (ctx: Context, opts: DirtyCheckStatusOptions): Promise<string> => {
-  if (opts.diffConfigGate === false) {
-    await assertOperationalRepositorySettingsFirst(ctx);
-  } else {
-    await assertOperationalRepositoryWithDiffConfig(ctx, {
+const STATUS_GATES: Readonly<Record<StatusDiffConfig, (ctx: Context) => Promise<FilePath>>> = {
+  status: (ctx) =>
+    assertOperationalRepositoryWithDiffConfig(ctx, {
       diff: 'status',
       workTree: 'status',
       settingsFirst: true,
-    });
-  }
+    }),
+  none: assertOperationalRepositorySettingsFirst,
+};
+
+const gateStatus = async (ctx: Context, opts: DirtyCheckStatusOptions): Promise<string> => {
+  await STATUS_GATES[opts.diffConfig ?? 'status'](ctx);
   return requireWorkTree(ctx, 'status');
 };
 
@@ -345,7 +353,7 @@ const scanAndReport = async (
   const dirtyChecks = { refresh, ignores, untrackedFiles };
   const submodules = await submoduleStatesOf(ctx, tracked, trackedScan, dirtyChecks);
   const lock = refresh ? await acquireOptionalIndexLock(ctx) : undefined;
-  const pairing = opts.pairRenames === false ? NO_PAIRING : await readStatusRenameConfig(ctx);
+  const pairing = opts.pairing ?? (await readStatusRenameConfig(ctx));
   const scan = {
     index,
     tracked,
@@ -456,7 +464,7 @@ const submoduleStatesOf = async (
       statusForDirtyCheck(child, {
         refresh,
         untrackedFiles: childUntrackedFiles(untrackedFiles, ignore),
-        pairRenames: false,
+        pairing: NO_PAIRING,
       });
     states.set(path, await submoduleState(ctx, entry, delta, { childStatus, ignore }));
   }

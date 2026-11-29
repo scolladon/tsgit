@@ -70,6 +70,7 @@ import {
   trackPositives,
 } from './internal/pathspec-intake.js';
 import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
+import { NO_PAIRING } from './internal/status-rename-pairing.js';
 import {
   absorbGitDirs,
   type ChildStatus,
@@ -409,7 +410,7 @@ const classifyEntries = async (
   const provider = await buildCheckinAttributeProvider(ctx);
   // git runs the checkout's status with `--ignore-submodules=none -uall`.
   const childStatus: ChildStatus = (child) =>
-    statusForDirtyCheck(child, { submoduleIgnore: 'none', pairRenames: false });
+    statusForDirtyCheck(child, { submoduleIgnore: 'none', pairing: NO_PAIRING });
   const executableBit = await readExecutableBitTrust(ctx);
   const statCheck = await readStatCheck(ctx);
   const deps = { scanner, provider, indexMtime, childStatus, executableBit, statCheck };

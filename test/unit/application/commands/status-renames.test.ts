@@ -4,7 +4,10 @@ import { add } from '../../../../src/application/commands/add.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { readStatusRenameConfig } from '../../../../src/application/commands/internal/status-rename-config.js';
-import { pairStagedRenames } from '../../../../src/application/commands/internal/status-rename-pairing.js';
+import {
+  NO_PAIRING,
+  pairStagedRenames,
+} from '../../../../src/application/commands/internal/status-rename-pairing.js';
 import { mv } from '../../../../src/application/commands/mv.js';
 import { rm } from '../../../../src/application/commands/rm.js';
 import { status, statusForDirtyCheck } from '../../../../src/application/commands/status.js';
@@ -600,14 +603,14 @@ describe('status staged renames', () => {
   });
 
   describe('Given a staged move', () => {
-    describe('When a dirty check runs with pairRenames off', () => {
+    describe('When a dirty check runs with no pairing', () => {
       it('Then it reports a deletion and an addition', async () => {
         // Arrange
         const sut = statusForDirtyCheck;
         const ctx = await seededRepo();
         await mv(ctx, ['c'], 'd');
         // Act
-        const result = await sut(ctx, { pairRenames: false });
+        const result = await sut(ctx, { pairing: NO_PAIRING });
         // Assert
         expect(kindsOf(result.changes)).toEqual([
           ['c', 'deleted'],
