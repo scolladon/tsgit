@@ -75,7 +75,7 @@ import {
   type ConfigOperation,
   updateConfigOperations,
 } from '../primitives/update-config.js';
-import { walkSubmodules } from '../primitives/walk-submodules.js';
+import { type OwnedSubmoduleEntry, walkOwnedSubmodules } from '../primitives/walk-submodules.js';
 import { writeObject } from '../primitives/write-object.js';
 import { checkout } from './checkout.js';
 import { type CloneResult, clone } from './clone.js';
@@ -506,16 +506,26 @@ const coerceRef = (ref: string, config: HashConfig): RefName | ObjectId =>
 const isPopulated = (ctx: Context, entry: SubmoduleEntry): Promise<boolean> =>
   ctx.fs.exists(joinPath(joinPath(requireWorkTree(ctx, 'submodule status'), entry.path), '.git'));
 
-/** git runs its diff config pass once per populated submodule; the first one decides. */
-const assertDiffConfigOnFirstPopulated = async (
+/**
+ * Drain the walk in order. git runs a repository's diff config pass at each of its
+ * populated submodules, before reaching the next entry, and a recursion runs the
+ * submodule's own pass in its own config: the first populated entry of each
+ * repository decides for it.
+ */
+const collectCheckingDiffConfig = async (
   ctx: Context,
-  entries: ReadonlyArray<SubmoduleEntry>,
-): Promise<void> => {
-  for (const entry of entries) {
-    if (!(await isPopulated(ctx, entry))) continue;
-    await assertDiffConfigValid(ctx, 'basic');
-    return;
+  walk: AsyncIterable<OwnedSubmoduleEntry>,
+): Promise<SubmoduleEntry[]> => {
+  const checked = new Set<string>();
+  const entries: SubmoduleEntry[] = [];
+  for await (const { entry, owner } of walk) {
+    if (!checked.has(owner.layout.gitDir) && (await isPopulated(ctx, entry))) {
+      checked.add(owner.layout.gitDir);
+      await assertDiffConfigValid(owner, 'basic');
+    }
+    entries.push(entry);
   }
+  return entries;
 };
 
 export const submoduleList = async (
@@ -531,17 +541,13 @@ export const submoduleList = async (
   });
   const ref = coerceRef(opts.ref ?? 'HEAD', ctx.hashConfig);
   const recursive = opts.recursive === true;
-  const entries: SubmoduleEntry[] = [];
-  for await (const entry of walkSubmodules(ctx, {
+  const walk = walkOwnedSubmodules(ctx, {
     ref,
     recursive,
-    // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `walkSubmodules` reads `options?.maxDepth ?? MAX_SUBMODULE_DEPTH`, so spreading `{ maxDepth: undefined }` is identical to spreading `{}`; the conditional only exists to keep the spread well-typed under `exactOptionalPropertyTypes`.
+    // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `walkOwnedSubmodules` reads `options?.maxDepth ?? MAX_SUBMODULE_DEPTH`, so spreading `{ maxDepth: undefined }` is identical to spreading `{}`; the conditional only exists to keep the spread well-typed under `exactOptionalPropertyTypes`.
     ...(opts.maxDepth !== undefined ? { maxDepth: opts.maxDepth } : {}),
-  })) {
-    entries.push(entry);
-  }
-  await assertDiffConfigOnFirstPopulated(ctx, entries);
-  return { entries };
+  });
+  return { entries: await collectCheckingDiffConfig(ctx, walk) };
 };
 
 const SUBMODULE_SECTION = 'submodule';

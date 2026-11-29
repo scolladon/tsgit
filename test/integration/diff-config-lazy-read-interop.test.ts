@@ -1993,3 +1993,135 @@ describe.skipIf(!GIT_AVAILABLE)(
     );
   },
 );
+
+const FILE_PROTOCOL = ['-c', 'protocol.file.allow=always'] as const;
+
+const sourceRepo = async (): Promise<string> => {
+  const source = await mkdtemp(path.join(os.tmpdir(), 'tsgit-ddc-src-'));
+  createdDirs.push(source);
+  git(source, 'init', '-q', '-b', 'main');
+  await commitFile(source, 'inner', 'inner\n');
+  return source;
+};
+
+const addSubmoduleAt = (dir: string, source: string, at: string): void => {
+  gitStep(dir, ...FILE_PROTOCOL, 'submodule', 'add', '-q', source, at);
+  gitStep(dir, 'commit', '-q', '-m', `add ${at}`);
+};
+
+/** Copy the prepared `theirs` so git and tsgit never see each other's writes. */
+const twinOf = async (theirs: string): Promise<Twin> => {
+  const ours = `${theirs}-ours`;
+  createdDirs.push(ours);
+  await cp(theirs, ours, { recursive: true });
+  return { theirs, ours };
+};
+
+/** `s1` is populated; HEAD records `s2` at a blob of its own store, so recursing into `s2` fails. */
+const populatedThenUnreadable = async (slug: string): Promise<Twin> => {
+  const theirs = await buildFixture(slug);
+  const source = await sourceRepo();
+  addSubmoduleAt(theirs, source, 's1');
+  addSubmoduleAt(theirs, source, 's2');
+  const blobFile = path.join(theirs, 'not a commit');
+  writeFileSync(blobFile, 'not a commit\n');
+  const blob = git(path.join(theirs, 's2'), 'hash-object', '-w', blobFile).trim();
+  gitStep(theirs, 'update-index', '--cacheinfo', `160000,${blob},s2`);
+  gitStep(theirs, 'commit', '-q', '-m', 'record a blob');
+  return twinOf(theirs);
+};
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a populated submodule ahead of one the walk cannot recurse into, When submodule status --recursive runs',
+  () => {
+    it(
+      'Then a malformed diff.renamelimit is refused first in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await populatedThenUnreadable('submodule-walk-order');
+        for (const dir of [theirs, ours])
+          await appendFile(path.join(dir, '.git', 'config'), RENAME_LIMIT);
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);
+        const data = await refusalOf(ours, (r) => r.submodule.list({ recursive: true }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(RENAME_LIMIT_KEY);
+        expect(data).toMatchObject(LIMIT_REFUSAL);
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
+
+const NESTED_TEXTCONV = '[diff "x"]\n\ttextconv\n';
+
+/** `sub` carries its own submodule `nested`; `sub`'s own config has a valueless driver key. */
+const nestedSubmodule = async (
+  slug: string,
+  nested: 'populated' | 'unpopulated',
+): Promise<Twin> => {
+  const theirs = await buildFixture(slug);
+  const middle = await sourceRepo();
+  addSubmoduleAt(middle, await sourceRepo(), 'nested');
+  addSubmoduleAt(theirs, middle, 'sub');
+  if (nested === 'populated') {
+    gitStep(theirs, ...FILE_PROTOCOL, 'submodule', 'update', '-q', '--init', '--recursive');
+  }
+  await appendFile(path.join(theirs, '.git', 'modules', 'sub', 'config'), NESTED_TEXTCONV);
+  return twinOf(theirs);
+};
+
+/** The path column of each `submodule status` line (`<flag><oid> <path>[ (<describe>)]`). */
+const statusPaths = (stdout: string): ReadonlyArray<string> =>
+  stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.slice(1).split(' ')[1] as string);
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a submodule whose own config is malformed, When submodule status --recursive runs',
+  () => {
+    it(
+      'Then a populated nested submodule refuses on that config in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await nestedSubmodule('submodule-nested-populated', 'populated');
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);
+        const data = await refusalOf(ours, (r) => r.submodule.list({ recursive: true }));
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain("bad config variable 'diff.x.textconv'");
+        expect(expected.stderr).toContain("failed to recurse into submodule 'sub'");
+        expect(data).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'diff.x.textconv' });
+      },
+      SETUP_TIMEOUT,
+    );
+
+    it(
+      'Then an unpopulated nested submodule lists both levels in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await nestedSubmodule(
+          'submodule-nested-unpopulated',
+          'unpopulated',
+        );
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);
+        const repo = await openRepository({ cwd: ours });
+        const result = await repo.submodule.list({ recursive: true }).finally(() => repo.dispose());
+
+        // Assert
+        expect(expected.exitCode).toBe(0);
+        expect(result.entries.map((entry) => entry.path)).toEqual(statusPaths(expected.stdout));
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);

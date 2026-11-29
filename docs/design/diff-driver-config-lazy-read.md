@@ -96,6 +96,7 @@ clean superproject config), `submodule status` with no submodule, `remote -v`, `
 | V14 | `rebase --abort` after that `break` | 0 | 0 | none |
 | V15 | `grep 1`, `blame a`, `cat-file -p HEAD`, `cat-file blob HEAD:a`, `archive --format=zip` | 128 | 0 | G1 |
 | V16 | `submodule status`/`summary` with one populated submodule | 128 | 0 | G2, per submodule |
+| V16b | `submodule status --recursive` | 128 | 0 | G2 at the first populated submodule, before the walk reaches a later entry; each recursion then runs G2 in the submodule's own config at its first populated submodule (`fatal: failed to recurse into submodule '<name>'`), git 2.56.1 |
 | V17 | `worktree remove ../wt2` (runs `status --porcelain` in the worktree) | 128¹ | 128¹ | the child's G4 |
 | V18 | the submodule's own config bad (`DRV` in `.git/modules/sm/config`): superproject `status`, `rm sm`, `submodule deinit sm`, `describe --dirty` | 128 | — | the child's G4 |
 | V19 | `checkout <branch>`, `checkout -b`, `checkout -- a`, `switch`, `restore` | 0 | 0 | none for `DRV`/`REN`, but `git_checkout_config` parses `diff.ignoreSubmodules` on every mode: bogus or valueless refuses 128, racing `checkout.guess` and the eager `core.*` keys by line (git 2.56.1) |

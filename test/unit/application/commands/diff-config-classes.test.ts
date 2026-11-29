@@ -55,10 +55,16 @@ import { submoduleList } from '../../../../src/application/commands/submodule.js
 import { tagCreate } from '../../../../src/application/commands/tag.js';
 import { whatchanged } from '../../../../src/application/commands/whatchanged.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
+import { deriveSubmoduleCloneContext } from '../../../../src/application/primitives/internal/submodule-context.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
-import type { AuthorIdentity, Blob, ObjectId } from '../../../../src/domain/objects/index.js';
+import type {
+  AuthorIdentity,
+  Blob,
+  FilePath,
+  ObjectId,
+} from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
@@ -1234,6 +1240,154 @@ describe('Given a malformed diff.renamelimit and no submodule', () => {
 
       // Assert
       expect(result.entries).toEqual([]);
+    });
+  });
+});
+
+const commitTree = (ctx: Context, tree: ObjectId): Promise<ObjectId> =>
+  writeObject(ctx, {
+    type: 'commit',
+    id: '' as ObjectId,
+    data: { tree, parents: [], author: AUTHOR, committer: AUTHOR, message: 'm', extraHeaders: [] },
+  });
+
+const gitmodulesOf = (names: ReadonlyArray<string>): string =>
+  names
+    .map((name) => `[submodule "${name}"]\n\tpath = ${name}\n\turl = https://e/${name}.git\n`)
+    .join('');
+
+/** A commit whose tree carries `.gitmodules` and one gitlink per `links` entry. */
+const commitGitlinks = async (
+  ctx: Context,
+  links: ReadonlyArray<readonly [string, ObjectId]>,
+): Promise<ObjectId> => {
+  const gitmodules = await writeObject(ctx, blobOf(gitmodulesOf(links.map(([name]) => name))));
+  const tree = await writeTree(ctx, [
+    treeEntry(FILE_MODE.REGULAR, '.gitmodules', gitmodules),
+    ...links.map(([name, id]) => treeEntry(FILE_MODE.GITLINK, name, id)),
+  ]);
+  return commitTree(ctx, tree);
+};
+
+/** An absorbed `.git/modules/<name>` store whose HEAD is what `build` returns, populated at `<name>/.git`. */
+const absorbedSubmodule = async (
+  ctx: Context,
+  name: string,
+  build: (child: Context) => Promise<ObjectId>,
+): Promise<ObjectId> => {
+  const child = deriveSubmoduleCloneContext(ctx, name, name as FilePath);
+  await ctx.fs.writeUtf8(`${child.layout.gitDir}/config`, '[core]\n\tbare = false\n');
+  const head = await build(child);
+  await ctx.fs.writeUtf8(`${child.layout.gitDir}/HEAD`, `${head}\n`);
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${name}/.git`, `gitdir: ../.git/modules/${name}\n`);
+  return head;
+};
+
+const pointHeadAt = async (ctx: Context, links: ReadonlyArray<readonly [string, ObjectId]>) => {
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/HEAD`, `${await commitGitlinks(ctx, links)}\n`);
+};
+
+/** `first` is populated; `second`'s gitlink names a blob in its own store, so recursing into it fails the walk. */
+const populatedThenUnreadable = async (): Promise<Context> => {
+  const ctx = await seededRepo();
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/first/.git`, 'gitdir: ../.git\n');
+  const blob = await absorbedSubmodule(ctx, 'second', (child) =>
+    writeObject(child, blobOf('not a commit')),
+  );
+  await pointHeadAt(ctx, [
+    ['first', GITLINK_ID],
+    ['second', blob],
+  ]);
+  return ctx;
+};
+
+describe('Given a populated submodule ahead of one the walk cannot recurse into', () => {
+  describe('When submoduleList recurses', () => {
+    it('Then the walk failure surfaces when the config is valid', async () => {
+      // Arrange
+      const ctx = await populatedThenUnreadable();
+
+      // Act
+      const error = await catchTsgitError(() => submoduleList(ctx, { recursive: true }));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'UNEXPECTED_OBJECT_TYPE',
+        expected: 'tree',
+        actual: 'blob',
+      });
+    });
+
+    it('Then a malformed diff.renamelimit is refused at the first populated submodule', async () => {
+      // Arrange
+      const ctx = await populatedThenUnreadable();
+      await appendConfig(ctx, RENAME_LIMIT);
+
+      // Act
+      const error = await catchTsgitError(() => submoduleList(ctx, { recursive: true }));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'diff.renamelimit',
+      });
+    });
+  });
+});
+
+const VALUELESS_TEXTCONV = '[diff "x"]\n\ttextconv\n';
+
+/** `sub` is populated and its own config carries a valueless driver key; `sub/inner` is populated on demand. */
+const nestedSubmodule = async (inner: 'populated' | 'unpopulated'): Promise<Context> => {
+  const ctx = await seededRepo();
+  const subHead = await absorbedSubmodule(ctx, 'sub', async (child) => {
+    const config = `${child.layout.gitDir}/config`;
+    await ctx.fs.writeUtf8(config, (await ctx.fs.readUtf8(config)) + VALUELESS_TEXTCONV);
+    return commitGitlinks(child, [['inner', GITLINK_ID]]);
+  });
+  if (inner === 'populated')
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/sub/inner/.git`, 'gitdir: x\n');
+  await pointHeadAt(ctx, [['sub', subHead]]);
+  return ctx;
+};
+
+describe('Given a populated submodule whose own config is malformed', () => {
+  describe('When submoduleList recurses into a populated nested submodule', () => {
+    it('Then it refuses on the submodule config', async () => {
+      // Arrange
+      const ctx = await nestedSubmodule('populated');
+
+      // Act
+      const error = await catchTsgitError(() => submoduleList(ctx, { recursive: true }));
+
+      // Assert
+      expect(error.data).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'diff.x.textconv' });
+    });
+  });
+
+  describe('When submoduleList recurses into an unpopulated nested submodule', () => {
+    it('Then it lists both levels', async () => {
+      // Arrange
+      const ctx = await nestedSubmodule('unpopulated');
+
+      // Act
+      const result = await submoduleList(ctx, { recursive: true });
+
+      // Assert
+      expect(result.entries.map((entry) => entry.path)).toEqual(['sub', 'sub/inner']);
+    });
+  });
+
+  describe('When submoduleList does not recurse', () => {
+    it('Then it lists the submodule', async () => {
+      // Arrange
+      const ctx = await nestedSubmodule('populated');
+
+      // Act
+      const result = await submoduleList(ctx);
+
+      // Assert
+      expect(result.entries.map((entry) => entry.path)).toEqual(['sub']);
     });
   });
 });

@@ -42,6 +42,20 @@ export async function* walkSubmodules(
   ctx: Context,
   options?: WalkSubmodulesOptions,
 ): AsyncIterable<SubmoduleEntry> {
+  for await (const { entry } of walkOwnedSubmodules(ctx, options)) yield entry;
+}
+
+/** A walked submodule and the repository whose tree records it. */
+export interface OwnedSubmoduleEntry {
+  readonly entry: SubmoduleEntry;
+  readonly owner: Context;
+}
+
+/** `walkSubmodules`, pairing each entry with the repository it was found in. */
+export async function* walkOwnedSubmodules(
+  ctx: Context,
+  options?: WalkSubmodulesOptions,
+): AsyncIterable<OwnedSubmoduleEntry> {
   const ref = options?.ref ?? HEAD_REF;
   const recursive = options?.recursive === true;
   const maxDepth = options?.maxDepth ?? MAX_SUBMODULE_DEPTH;
@@ -60,14 +74,14 @@ async function* walkInTree(
   visited: ReadonlySet<string>,
   recursive: boolean,
   maxDepth: number,
-): AsyncIterable<SubmoduleEntry> {
+): AsyncIterable<OwnedSubmoduleEntry> {
   const rows = await readGitmodules(ctx, tree);
   // Stryker disable next-line ObjectLiteral: equivalent — `walkTree`'s `recursive` option defaults to `true` when omitted (see `walk-tree.ts`), so `{}` and `{ recursive: true }` produce identical traversals.
   for await (const entry of walkTree(ctx, tree, { recursive: true })) {
     if (entry.mode !== FILE_MODE.GITLINK) continue;
     const fullPath = joinPathSegment(pathPrefix, entry.path) as FilePath;
     const row = rows.get(entry.path);
-    yield buildEntry(row, entry.path, entry.id, fullPath, depth, parent);
+    yield { entry: buildEntry(row, entry.path, entry.id, fullPath, depth, parent), owner: ctx };
     if (!recursive) continue;
     if (depth >= maxDepth) continue;
     const childCtx = await deriveSubmoduleContext(ctx, row?.name, entry.path, visited);
