@@ -296,18 +296,17 @@ const headViewOf = async (ctx: Context): Promise<HeadView> => {
   }
 };
 
-const STATUS_GATES: Readonly<Record<StatusDiffConfig, (ctx: Context) => Promise<FilePath>>> = {
-  status: (ctx) =>
-    assertOperationalRepositoryWithDiffConfig(ctx, {
-      diff: 'status',
-      workTree: 'status',
-      settingsFirst: true,
-    }),
-  none: assertOperationalRepositorySettingsFirst,
-};
+const gateStatusConfig = (ctx: Context, diffConfig: StatusDiffConfig): Promise<FilePath> =>
+  diffConfig === 'none'
+    ? assertOperationalRepositorySettingsFirst(ctx)
+    : assertOperationalRepositoryWithDiffConfig(ctx, {
+        diff: 'status',
+        workTree: 'status',
+        settingsFirst: true,
+      });
 
 const gateStatus = async (ctx: Context, opts: DirtyCheckStatusOptions): Promise<string> => {
-  await STATUS_GATES[opts.diffConfig ?? 'status'](ctx);
+  await gateStatusConfig(ctx, opts.diffConfig ?? 'status');
   return requireWorkTree(ctx, 'status');
 };
 
