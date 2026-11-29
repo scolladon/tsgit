@@ -216,7 +216,7 @@ describe('commands/submodule', () => {
           expectedParent: undefined,
         },
       ])('Then $label', async ({ options, expectedDepths, expectedParent }) => {
-        // Arrange — set up an absorbed nested submodule.
+        // Arrange — set up an absorbed nested submodule, active and checked out.
         __resetConfigCacheForTests();
         const ctx = await buildSeededContext();
         const childGitDir = `${ctx.layout.gitDir}/modules/foo`;
@@ -229,6 +229,12 @@ describe('commands/submodule', () => {
         ]);
         const childCommit = await writeCommit(childCtx, childTreeId);
         await ctx.fs.writeUtf8(`${childGitDir}/HEAD`, `${childCommit}\n`);
+        await ctx.fs.mkdir(`${childGitDir}/refs`);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/foo/.git`, 'gitdir: ../.git/modules/foo\n');
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          '[submodule "foo"]\n\turl = https://e/foo.git\n',
+        );
 
         const text = '[submodule "foo"]\n\tpath = foo\n\turl = https://e/foo.git\n';
         const parentTree = await writeRoot(ctx, text, [{ name: 'foo', id: childCommit }]);

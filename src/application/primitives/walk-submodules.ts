@@ -51,18 +51,28 @@ export interface OwnedSubmoduleEntry {
   readonly owner: Context;
 }
 
-/** `walkSubmodules`, pairing each entry with the repository it was found in. */
+/** Whether a recursive walk goes on into a yielded submodule's own gitlinks. */
+export type SubmoduleDescent = (owned: OwnedSubmoduleEntry) => Promise<boolean>;
+
+const DESCEND_ANYWHERE: SubmoduleDescent = async () => true;
+const DESCEND_NOWHERE: SubmoduleDescent = async () => false;
+
+/**
+ * `walkSubmodules`, pairing each entry with the repository it was found in. A recursive walk
+ * goes into a locally available submodule only where `descends` allows it.
+ */
 export async function* walkOwnedSubmodules(
   ctx: Context,
   options?: WalkSubmodulesOptions,
+  descends: SubmoduleDescent = DESCEND_ANYWHERE,
 ): AsyncIterable<OwnedSubmoduleEntry> {
   const ref = options?.ref ?? HEAD_REF;
-  const recursive = options?.recursive === true;
+  const descent = options?.recursive === true ? descends : DESCEND_NOWHERE;
   const maxDepth = options?.maxDepth ?? MAX_SUBMODULE_DEPTH;
   const rootTree = await readTree(ctx, ref);
   // Stryker disable next-line ArrayDeclaration: equivalent — the visited-gitdir cycle guard is itself documented as defense-in-depth that cannot fire under safe names + the absorbed layout (paths only deepen), so seeding the set is observationally identical to seeding it with the empty array.
   const visited: ReadonlySet<string> = new Set<string>([ctx.layout.gitDir]);
-  yield* walkInTree(ctx, rootTree, 0, undefined, '', visited, recursive, maxDepth);
+  yield* walkInTree(ctx, rootTree, 0, undefined, '', visited, descent, maxDepth);
 }
 
 async function* walkInTree(
@@ -72,7 +82,7 @@ async function* walkInTree(
   parent: FilePath | undefined,
   pathPrefix: string,
   visited: ReadonlySet<string>,
-  recursive: boolean,
+  descends: SubmoduleDescent,
   maxDepth: number,
 ): AsyncIterable<OwnedSubmoduleEntry> {
   const rows = await readGitmodules(ctx, tree);
@@ -81,9 +91,13 @@ async function* walkInTree(
     if (entry.mode !== FILE_MODE.GITLINK) continue;
     const fullPath = joinPathSegment(pathPrefix, entry.path) as FilePath;
     const row = rows.get(entry.path);
-    yield { entry: buildEntry(row, entry.path, entry.id, fullPath, depth, parent), owner: ctx };
-    if (!recursive) continue;
+    const owned = {
+      entry: buildEntry(row, entry.path, entry.id, fullPath, depth, parent),
+      owner: ctx,
+    };
+    yield owned;
     if (depth >= maxDepth) continue;
+    if (!(await descends(owned))) continue;
     const childCtx = await deriveSubmoduleContext(ctx, row?.name, entry.path, visited);
     if (childCtx === undefined) continue;
     const childTree = await tryReadTree(childCtx, entry.id);
@@ -96,7 +110,7 @@ async function* walkInTree(
       fullPath,
       fullPath,
       nextVisited,
-      recursive,
+      descends,
       maxDepth,
     );
   }

@@ -1419,10 +1419,10 @@ const pointHeadAt = async (ctx: Context, links: ReadonlyArray<readonly [string, 
   await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/HEAD`, `${await commitGitlinks(ctx, links)}\n`);
 };
 
-/** `first` is active and populated; `second`'s gitlink names a blob in its own store, so recursing into it fails the walk. */
+/** `first` and `second` are active and populated; `second`'s gitlink names a blob in its own store, so recursing into it fails the walk. */
 const populatedThenUnreadable = async (): Promise<Context> => {
   const ctx = await seededRepo();
-  await appendConfig(ctx, gitmodulesOf(['first']));
+  await appendConfig(ctx, gitmodulesOf(['first', 'second']));
   await ctx.fs.writeUtf8(`${ctx.layout.workDir}/first/.git`, 'gitdir: ../.git\n');
   const blob = await absorbedSubmodule(ctx, 'second', (child) =>
     writeObject(child, blobOf('not a commit')),
@@ -1587,24 +1587,64 @@ const NESTED_UNDER_INACTIVE: ReadonlyArray<readonly [string, string]> = [
   ['a malformed own config and a submodule.active climbing above it', OUTSIDE_PATTERN],
 ];
 
-describe.each(NESTED_UNDER_INACTIVE)(
-  'Given a deactivated populated submodule with %s',
-  (_title, activation) => {
-    describe('When submoduleList recurses', () => {
-      it('Then it lists both levels without reading the submodule config', async () => {
+const deactivate = (ctx: Context): Promise<void> =>
+  appendConfig(ctx, '[submodule "sub"]\n\tactive = false\n');
+
+/** git's `deinit` empties the checkout but keeps the absorbed repository. */
+const depopulate = (ctx: Context): Promise<void> => ctx.fs.rm(`${ctx.layout.workDir}/sub/.git`);
+
+const UNREACHED_PARENTS: ReadonlyArray<readonly [string, (ctx: Context) => Promise<void>]> = [
+  ['deactivated', deactivate],
+  ['unpopulated', depopulate],
+];
+
+describe.each(UNREACHED_PARENTS)('Given a %s submodule', (_shape, leaveUnreached) => {
+  describe.each(NESTED_UNDER_INACTIVE)(
+    'When it has %s and submoduleList recurses',
+    (_title, activation) => {
+      it('Then it lists the submodule alone without reading its config', async () => {
         // Arrange
         const ctx = await nestedSubmodule('populated', activation);
-        await appendConfig(ctx, '[submodule "sub"]\n\tactive = false\n');
+        await leaveUnreached(ctx);
 
         // Act
         const result = await submoduleList(ctx, { recursive: true });
 
         // Assert
-        expect(result.entries.map((entry) => entry.path)).toEqual(['sub', 'sub/inner']);
+        expect(result.entries.map((entry) => entry.path)).toEqual(['sub']);
       });
+    },
+  );
+});
+
+describe('Given a deactivated submodule ahead of an active populated one', () => {
+  describe('When submoduleList recurses', () => {
+    it('Then it lists the deactivated one alone and still walks into the next', async () => {
+      // Arrange
+      const ctx = await seededRepo();
+      await appendConfig(
+        ctx,
+        gitmodulesOf(['off', 'on']) + '[submodule "off"]\n\tactive = false\n',
+      );
+      const off = await absorbedSubmodule(ctx, 'off', (child) =>
+        commitGitlinks(child, [['deep', GITLINK_ID]]),
+      );
+      const on = await absorbedSubmodule(ctx, 'on', (child) =>
+        commitGitlinks(child, [['deep', GITLINK_ID]]),
+      );
+      await pointHeadAt(ctx, [
+        ['off', off],
+        ['on', on],
+      ]);
+
+      // Act
+      const result = await submoduleList(ctx, { recursive: true });
+
+      // Assert
+      expect(result.entries.map((entry) => entry.path)).toEqual(['off', 'on', 'on/deep']);
     });
-  },
-);
+  });
+});
 
 const VALUELESS_WORDREGEX = '[diff "foo"]\n\twordregex\n';
 

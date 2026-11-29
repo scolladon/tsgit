@@ -519,24 +519,17 @@ const readsDiffConfig = async (
   (await probeGitlinkCheckout(ctx, entry.path)).kind === 'repository';
 
 /**
- * Drain the walk in order. git judges each entry of a repository its status reaches,
- * runs the repository's diff config pass at each active checked-out submodule before
- * reaching the next entry, and recurses only into such a submodule, in its own config.
+ * Drain the walk in order. git runs the repository's diff config pass at each active
+ * checked-out submodule before reaching the next entry.
  */
 const collectCheckingDiffConfig = async (
   ctx: Context,
   walk: AsyncIterable<OwnedSubmoduleEntry>,
 ): Promise<SubmoduleEntry[]> => {
-  const reached = new Set<string>();
   const entries: SubmoduleEntry[] = [];
   for await (const owned of walk) {
-    const { entry, owner } = owned;
-    const judged = entry.parent === undefined || reached.has(entry.parent);
-    if (judged && (await readsDiffConfig(ctx, owned))) {
-      reached.add(entry.path);
-      await assertDiffConfigValid(owner, 'basic');
-    }
-    entries.push(entry);
+    if (await readsDiffConfig(ctx, owned)) await assertDiffConfigValid(owned.owner, 'basic');
+    entries.push(owned.entry);
   }
   return entries;
 };
@@ -554,12 +547,17 @@ export const submoduleList = async (
   });
   const ref = coerceRef(opts.ref ?? 'HEAD', ctx.hashConfig);
   const recursive = opts.recursive === true;
-  const walk = walkOwnedSubmodules(ctx, {
-    ref,
-    recursive,
-    // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `walkOwnedSubmodules` reads `options?.maxDepth ?? MAX_SUBMODULE_DEPTH`, so spreading `{ maxDepth: undefined }` is identical to spreading `{}`; the conditional only exists to keep the spread well-typed under `exactOptionalPropertyTypes`.
-    ...(opts.maxDepth !== undefined ? { maxDepth: opts.maxDepth } : {}),
-  });
+  // git's status recurses only into a submodule it judges active and checked out.
+  const walk = walkOwnedSubmodules(
+    ctx,
+    {
+      ref,
+      recursive,
+      // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `walkOwnedSubmodules` reads `options?.maxDepth ?? MAX_SUBMODULE_DEPTH`, so spreading `{ maxDepth: undefined }` is identical to spreading `{}`; the conditional only exists to keep the spread well-typed under `exactOptionalPropertyTypes`.
+      ...(opts.maxDepth !== undefined ? { maxDepth: opts.maxDepth } : {}),
+    },
+    (owned) => readsDiffConfig(ctx, owned),
+  );
   return { entries: await collectCheckingDiffConfig(ctx, walk) };
 };
 

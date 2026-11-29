@@ -2650,6 +2650,18 @@ const nestedUnderAbsolutePattern = async (
   return twinned;
 };
 
+/** A nested-fixture superproject whose `sub` git does not recurse into, its absorbed repository kept. */
+const UNREACHED_SUBMODULES: ReadonlyArray<readonly [string, (dir: string) => void]> = [
+  ['deactivated', (dir) => gitStep(dir, 'config', 'submodule.sub.active', 'false')],
+  [
+    'unpopulated',
+    (dir) => {
+      gitStep(dir, 'submodule', 'deinit', '-q', '-f', 'sub');
+      gitStep(dir, 'config', 'submodule.sub.active', 'true');
+    },
+  ],
+];
+
 /** The path column of each `submodule status` line (`<flag><oid> <path>[ (<describe>)]`). */
 const statusPaths = (stdout: string): ReadonlyArray<string> =>
   stdout
@@ -2787,20 +2799,22 @@ describe.skipIf(!GIT_AVAILABLE)(
       SETUP_TIMEOUT,
     );
 
-    it(
-      'Then a deactivated submodule is not recursed into in git and in tsgit',
-      async () => {
+    it.each(UNREACHED_SUBMODULES)(
+      'Then the %s submodule is listed but not recursed into in git and in tsgit',
+      async (shape, leaveUnreached) => {
         // Arrange
-        const { theirs, ours } = await nestedSubmodule('submodule-nested-deactivated', 'populated');
-        for (const dir of [theirs, ours]) gitStep(dir, 'config', 'submodule.sub.active', 'false');
+        const { theirs, ours } = await nestedSubmodule(`submodule-nested-${shape}`, 'populated');
+        for (const dir of [theirs, ours]) leaveUnreached(dir);
 
         // Act
         const expected = runTheirs(theirs, ['submodule', 'status', '--recursive']);
-        const data = await refusalOf(ours, (r) => r.submodule.list({ recursive: true }));
+        const repo = await openRepository({ cwd: ours });
+        const result = await repo.submodule.list({ recursive: true }).finally(() => repo.dispose());
 
         // Assert
         expect(expected.exitCode).toBe(0);
-        expect(data).toBeUndefined();
+        expect(statusPaths(expected.stdout)).toEqual(['sub']);
+        expect(result.entries.map((entry) => entry.path)).toEqual(['sub']);
       },
       SETUP_TIMEOUT,
     );
