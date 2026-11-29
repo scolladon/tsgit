@@ -585,7 +585,15 @@ done
 # argument, the work-tree gate ahead of checkout's config pass, the empty-pathspec
 # refusal and add's index lock taken before its pathspec — runtime code in every
 # distribution form, none removable without dropping the behaviour.
-SIZE_CAP=$((1559 * 1024))
+# Raised 1559 -> 1568 KiB by the lazy diff-config read and status rename pairing:
+# the measured pack landed at 1 604 636 B, 8 220 B over the old cap, attributable
+# to the per-class diff-config gate and its finders (driver keys, diff.renames,
+# rename limits, diff.algorithm, diff.ignoreSubmodules), the status rename and
+# copy pairing with its config reader, the intent-to-add work-tree pairing, the
+# ChangedPath origin member and their wiring into every diff-reading command —
+# runtime code in every distribution form, none removable without dropping the
+# behaviour.
+SIZE_CAP=$((1568 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
