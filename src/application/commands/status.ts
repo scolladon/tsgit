@@ -635,8 +635,17 @@ const buildChanges = (
   );
   return mergeWorktreePairs(changes, worktreePairs)
     .sort((a, b) => comparePaths(a.path, b.path))
-    .map((change) => ({ ...change, path: viewOfEscaped(change.path) }));
+    .map(viewOfChange);
 };
+
+/** A record's paths as the caller reads them: an escaped byte decodes as git's lossy view does. */
+const viewOfChange = (change: ChangedPath): ChangedPath => ({
+  ...change,
+  path: viewOfEscaped(change.path),
+  ...(change.origin !== undefined && {
+    origin: { ...change.origin, path: viewOfEscaped(change.origin.path) },
+  }),
+});
 
 /**
  * Fold git's work-tree rename pairs into the records: the destination reports the pair with the

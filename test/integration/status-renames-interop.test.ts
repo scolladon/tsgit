@@ -540,3 +540,64 @@ describe.skipIf(!GIT_AVAILABLE)(
     });
   },
 );
+
+/** git's `-z` record: the rename source after a NUL, every record NUL-terminated. */
+const reconstructV2Z = (s: StatusResult): string =>
+  [...s.changes]
+    .sort(byPath)
+    .map((c) => `${v2Line(c).replace('\t', '\0')}\0`)
+    .join('');
+
+const LOSSY_PATH = Buffer.from([0x61, 0xff, 0x62]);
+
+/** A committed `a\377b` holding `x\n`, absent from the work tree; `plain` holds the same bytes. */
+const lossyRepo = async (slug: string): Promise<{ dir: string; ctx: Context }> => {
+  const { dir, ctx } = await baseRepo(slug);
+  await writeFile(path.join(dir, 'plain'), 'x\n');
+  const blob = git(dir, 'hash-object', '-w', 'plain').trim();
+  const line = Buffer.concat([Buffer.from(`100644 ${blob}\t`), LOSSY_PATH, Buffer.from('\n')]);
+  runGit(['-C', dir, 'update-index', '--index-info'], { input: line });
+  runGit(['-C', dir, 'commit', '-q', '-m', 'lossy'], { env: datedEnv() });
+  return { dir, ctx };
+};
+
+describe.skipIf(!GIT_AVAILABLE)('status interop — a rename whose source is not UTF-8', () => {
+  describe.each([
+    {
+      title: 'the source removed from the index and plain staged',
+      slug: 'lossy-staged',
+      arrange: (dir: string) => {
+        const zero = Buffer.concat([Buffer.from(`0 ${ZERO_OID}\t`), LOSSY_PATH, Buffer.from('\n')]);
+        runGit(['-C', dir, 'update-index', '--index-info'], { input: zero });
+        git(dir, 'add', 'plain');
+      },
+    },
+    {
+      title: 'the source absent from the work tree and plain intent-to-add',
+      slug: 'lossy-worktree',
+      arrange: (dir: string) => {
+        git(dir, 'add', '-N', 'plain');
+      },
+    },
+  ])('Given a committed a\\377b with $title', ({ slug, arrange }) => {
+    describe('When status runs', () => {
+      it(
+        'Then origin.path carries git -z porcelain v2 lossy view',
+        async () => {
+          // Arrange
+          const { dir, ctx } = await lossyRepo(slug);
+          arrange(dir);
+
+          // Act
+          const result = await statusCmd(ctx);
+
+          // Assert
+          expect(reconstructV2Z(result)).toBe(
+            git(dir, 'status', '--porcelain=v2', '-z', '--untracked-files=no'),
+          );
+        },
+        SETUP_TIMEOUT,
+      );
+    });
+  });
+});
