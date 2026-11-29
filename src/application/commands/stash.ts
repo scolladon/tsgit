@@ -138,6 +138,7 @@ import { walkWorkingTreeReporting } from '../primitives/walk-working-tree.js';
 import { buildRepoIgnorePredicate } from './internal/build-ignore-evaluator.js';
 import { checkOutSkippedChanges } from './internal/check-out-skipped-changes.js';
 import { acquireIndexLock } from './internal/index-update.js';
+import { refuseIntentToAddInWorkTree } from './internal/intent-to-add-gate.js';
 import { takeMergeAutostash } from './internal/merge-autostash.js';
 import { FILE_FLAG } from './internal/post-checkout.js';
 import { refreshAndWriteIndex, refreshedIndex } from './internal/refresh-index.js';
@@ -907,6 +908,11 @@ const createStashCommits = async (
     opts.includeUntracked === true
       ? [await writer.untracked(await synthesizeTreeFromIndex(ctx, untracked.entries))]
       : [];
+  await refuseIntentToAddInWorkTree(
+    ctx,
+    workDir,
+    found.tracked.map(({ entry }) => entry),
+  );
   const working = await projectWorkingTree(ctx, workDir, found.tracked, found.scope);
   const wTree = await synthesizeTreeFromIndex(ctx, working.entries);
   const stash = await writer.stash(wTree, [base.b, i, ...u]);

@@ -186,6 +186,56 @@ describe.skipIf(!GIT_AVAILABLE)('stash porcelain interop', () => {
     });
   });
 
+  describe.each([
+    { flag: 'no option', pushArgs: ['stash'], input: {} },
+    { flag: '-u', pushArgs: ['stash', '-u'], input: { includeUntracked: true } },
+    {
+      flag: '--keep-index',
+      pushArgs: ['stash', '--keep-index'],
+      input: { keepIndex: true },
+    },
+  ])(
+    'Given intent-to-add entries over present files and a tracked edit',
+    ({ flag, pushArgs, input }) => {
+      describe(`When stash push runs in each with ${flag}`, () => {
+        it('Then both refuse on the first entry in index order and write no stash', async () => {
+          // Arrange
+          await seed();
+          await writeBoth(pair, 'z', 'z\n');
+          await writeBoth(pair, 'b', 'b\n');
+          await writeBoth(pair, 'a.txt', 'line1\nedited\n');
+          for (const dir of [pair.peer, pair.ours]) git(dir, 'add', '-N', 'z', 'b');
+
+          // Act
+          const peerResult = tryRunGitWithExit(['-C', pair.peer, ...pushArgs]);
+          const error = await repo.stash.push(input).then(
+            () => undefined,
+            (e: unknown) => e as TsgitError,
+          );
+
+          // Assert
+          expect(peerResult.exitCode).toBe(GIT_SAVE_REFUSED_EXIT);
+          expect(peerResult.stderr).toContain("error: Entry 'b' not uptodate. Cannot merge.\n");
+          expect(error?.data).toEqual({
+            code: 'WORKING_TREE_DIRTY',
+            localChanges: ['b'],
+            untracked: [],
+          });
+          expect(lsStage(pair.ours)).toEqual(lsStage(pair.peer));
+          expect(git(pair.ours, 'status', '--porcelain')).toEqual(
+            git(pair.peer, 'status', '--porcelain'),
+          );
+          for (const dir of [pair.peer, pair.ours]) {
+            expect(tryRunGit(['-C', dir, 'rev-parse', '--verify', '-q', 'refs/stash']).ok).toBe(
+              false,
+            );
+            expect(await readFile(path.join(dir, 'a.txt'), 'utf8')).toBe('line1\nedited\n');
+          }
+        });
+      });
+    },
+  );
+
   describe('Given a dirty working file on the stashed path', () => {
     describe('When stash apply runs in each', () => {
       it('Then both refuse to overwrite the local change', async () => {
