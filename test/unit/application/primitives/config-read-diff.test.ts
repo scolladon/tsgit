@@ -21,7 +21,7 @@ beforeEach(() => {
 });
 
 describe('findFirstInvalidRenames', () => {
-  describe('Given diff.renames = maybe on line 2', () => {
+  describe('Given diff.renames = maybe on line 2, When the finder scans the config', () => {
     it('Then it returns the boolean refusal at that line', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -36,19 +36,22 @@ describe('findFirstInvalidRenames', () => {
     });
   });
 
-  describe.each(['', 'COPY', 'copies', '2', 'true'])('Given diff.renames = %j', (value) => {
-    it('Then it returns undefined', async () => {
-      // Arrange
-      const ctx = createMemoryContext();
-      await seed(ctx, `[diff]\n\trenames = ${value}\n`);
-      // Act
-      const result = await findFirstInvalidRenames(ctx);
-      // Assert
-      expect(result).toBeUndefined();
-    });
-  });
+  describe.each(['', 'COPY', 'copies', '2', 'true'])(
+    'Given diff.renames = %j, When the finder scans the config',
+    (value) => {
+      it('Then it returns undefined', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, `[diff]\n\trenames = ${value}\n`);
+        // Act
+        const result = await findFirstInvalidRenames(ctx);
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    },
+  );
 
-  describe('Given a valueless diff.renames', () => {
+  describe('Given a valueless diff.renames, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -60,7 +63,7 @@ describe('findFirstInvalidRenames', () => {
     });
   });
 
-  describe('Given diff.renames = true then maybe', () => {
+  describe('Given diff.renames = true then maybe, When the finder scans the config', () => {
     it('Then it returns the second entry', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -77,7 +80,7 @@ describe('findFirstInvalidRenames', () => {
 });
 
 describe('findFirstInvalidRenameLimit', () => {
-  describe('Given diff.renamelimit = abc', () => {
+  describe('Given diff.renamelimit = abc, When the finder scans the config', () => {
     it('Then it returns the numeric invalid unit refusal', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -92,7 +95,7 @@ describe('findFirstInvalidRenameLimit', () => {
     });
   });
 
-  describe('Given a valueless diff.renamelimit', () => {
+  describe('Given a valueless diff.renamelimit, When the finder scans the config', () => {
     it('Then it returns an empty value with invalid unit', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -107,7 +110,7 @@ describe('findFirstInvalidRenameLimit', () => {
     });
   });
 
-  describe('Given diff.renamelimit = 99999999999', () => {
+  describe('Given diff.renamelimit = 99999999999, When the finder scans the config', () => {
     it('Then it returns the out of range refusal', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -128,7 +131,7 @@ describe('findFirstInvalidRenameLimit', () => {
     });
   });
 
-  describe('Given diff.renamelimit = 5 then abc', () => {
+  describe('Given diff.renamelimit = 5 then abc, When the finder scans the config', () => {
     it('Then it returns the second entry', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -143,7 +146,7 @@ describe('findFirstInvalidRenameLimit', () => {
     });
   });
 
-  describe('Given a diff subsection renamelimit = abc', () => {
+  describe('Given a diff subsection renamelimit = abc, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -159,7 +162,7 @@ describe('findFirstInvalidRenameLimit', () => {
 describe('findFirstStatusRenameRefusal', () => {
   const REN = '[diff]\n\trenames = maybe\n';
 
-  describe('Given status.renames = false then diff.renames = maybe', () => {
+  describe('Given status.renames = false then diff.renames = maybe, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -171,7 +174,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given diff.renames = maybe then status.renames = true', () => {
+  describe('Given diff.renames = maybe then status.renames = true, When the finder scans the config', () => {
     it('Then it refuses diff.renames', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -186,7 +189,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given status.renames = maybe', () => {
+  describe('Given status.renames = maybe, When the finder scans the config', () => {
     it('Then it refuses status.renames', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -201,7 +204,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given status.renamelimit = abc', () => {
+  describe('Given status.renamelimit = abc, When the finder scans the config', () => {
     it('Then it refuses status.renamelimit', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -216,7 +219,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given status.renamelimit = 5 then diff.renamelimit = abc', () => {
+  describe('Given status.renamelimit = 5 then diff.renamelimit = abc, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -228,7 +231,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given diff.renamelimit = abc then status.renamelimit = 5', () => {
+  describe('Given diff.renamelimit = abc then status.renamelimit = 5, When the finder scans the config', () => {
     it('Then it refuses diff.renamelimit', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -243,7 +246,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given status.renamelimit = 5 then -1 then diff.renamelimit = abc', () => {
+  describe('Given status.renamelimit = 5 then -1 then diff.renamelimit = abc, When the finder scans the config', () => {
     it('Then it refuses diff.renamelimit because the status slot reopened', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -261,7 +264,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given diff.renamelimit = 1 then status.renamelimit = -1 then diff.renamelimit = abc', () => {
+  describe('Given diff.renamelimit = 1 then status.renamelimit = -1 then diff.renamelimit = abc, When the finder scans the config', () => {
     it('Then it refuses the second diff.renamelimit', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -279,7 +282,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given status.renames = true then diff.renames = maybe', () => {
+  describe('Given status.renames = true then diff.renames = maybe, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -291,7 +294,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given diff.renames = false then diff.renames = maybe', () => {
+  describe('Given diff.renames = false then diff.renames = maybe, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -303,7 +306,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given diff.renamelimit = 5 then abc', () => {
+  describe('Given diff.renamelimit = 5 then abc, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -315,7 +318,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given status.renames = maybe then status.renames = true', () => {
+  describe('Given status.renames = maybe then status.renames = true, When the finder scans the config', () => {
     it('Then it refuses the first status.renames', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -330,7 +333,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given a valueless diff.renamelimit', () => {
+  describe('Given a valueless diff.renamelimit, When the finder scans the config', () => {
     it('Then it refuses with an empty value', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -345,7 +348,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given status.renamelimit = -1 then diff.renamelimit = abc', () => {
+  describe('Given status.renamelimit = -1 then diff.renamelimit = abc, When the finder scans the config', () => {
     it('Then it refuses diff.renamelimit because -1 leaves the slot unset', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -360,7 +363,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given a status subsection renames = maybe', () => {
+  describe('Given a status subsection renames = maybe, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -372,7 +375,7 @@ describe('findFirstStatusRenameRefusal', () => {
     });
   });
 
-  describe('Given a valueless status.renames then diff.renames = maybe', () => {
+  describe('Given a valueless status.renames then diff.renames = maybe, When the finder scans the config', () => {
     it('Then it sets the slot and returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -386,7 +389,7 @@ describe('findFirstStatusRenameRefusal', () => {
 });
 
 describe('findFirstInvalidDiffAlgorithm', () => {
-  describe('Given diff.algorithm = bogus on line 2', () => {
+  describe('Given diff.algorithm = bogus on line 2, When the finder scans the config', () => {
     it('Then it returns the unknown refusal at that line', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -401,7 +404,7 @@ describe('findFirstInvalidDiffAlgorithm', () => {
     });
   });
 
-  describe('Given a valueless diff.algorithm', () => {
+  describe('Given a valueless diff.algorithm, When the finder scans the config', () => {
     it('Then it returns the valueless refusal', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -416,7 +419,7 @@ describe('findFirstInvalidDiffAlgorithm', () => {
     });
   });
 
-  describe('Given diff.algorithm = Histogram', () => {
+  describe('Given diff.algorithm = Histogram, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -428,7 +431,7 @@ describe('findFirstInvalidDiffAlgorithm', () => {
     });
   });
 
-  describe('Given diff.algorithm = patience then diff.algorithm = bogus', () => {
+  describe('Given diff.algorithm = patience then diff.algorithm = bogus, When the finder scans the config', () => {
     it('Then it refuses the second entry', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -443,7 +446,7 @@ describe('findFirstInvalidDiffAlgorithm', () => {
     });
   });
 
-  describe('Given a driver subsection algorithm = bogus', () => {
+  describe('Given a driver subsection algorithm = bogus, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -457,22 +460,25 @@ describe('findFirstInvalidDiffAlgorithm', () => {
 });
 
 describe('findFirstInvalidIgnoreSubmodules', () => {
-  describe.each(['bogus', 'ALL'])('Given diff.ignoreSubmodules = %s on line 2', (value) => {
-    it('Then it returns the enum refusal at that line', async () => {
-      // Arrange
-      const ctx = createMemoryContext();
-      const source = await seed(ctx, `[diff]\n\tignoreSubmodules = ${value}\n`);
-      // Act
-      const result = await findFirstInvalidIgnoreSubmodules(ctx);
-      // Assert
-      expect(result).toEqual({
-        kind: 'enum',
-        entry: { key: 'diff.ignoresubmodules', source, line: 2, value },
+  describe.each(['bogus', 'ALL'])(
+    'Given diff.ignoreSubmodules = %s on line 2, When the finder scans the config',
+    (value) => {
+      it('Then it returns the enum refusal at that line', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const source = await seed(ctx, `[diff]\n\tignoreSubmodules = ${value}\n`);
+        // Act
+        const result = await findFirstInvalidIgnoreSubmodules(ctx);
+        // Assert
+        expect(result).toEqual({
+          kind: 'enum',
+          entry: { key: 'diff.ignoresubmodules', source, line: 2, value },
+        });
       });
-    });
-  });
+    },
+  );
 
-  describe('Given a valueless diff.ignoreSubmodules', () => {
+  describe('Given a valueless diff.ignoreSubmodules, When the finder scans the config', () => {
     it('Then it returns the valueless refusal', async () => {
       // Arrange
       const ctx = createMemoryContext();
@@ -487,7 +493,7 @@ describe('findFirstInvalidIgnoreSubmodules', () => {
     });
   });
 
-  describe('Given diff.ignoreSubmodules = all', () => {
+  describe('Given diff.ignoreSubmodules = all, When the finder scans the config', () => {
     it('Then it returns undefined', async () => {
       // Arrange
       const ctx = createMemoryContext();

@@ -126,13 +126,14 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then one renamed record carries the origin and the source blob', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await mv(ctx, ['c'], 'd');
         const blob = await blobId(ctx, TEN_LINES);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           {
             path: 'd',
             staged: 'renamed',
@@ -150,6 +151,7 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then the score is the detector percentage rounded down', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await mv(ctx, ['c'], 'd');
         const content = `${TEN_LINES.split('\n').slice(0, 7).join('\n')}\nn8\nn9\nn10\n`;
@@ -158,9 +160,9 @@ describe('status staged renames', () => {
         const index = await blobId(ctx, content);
         const head = await blobId(ctx, TEN_LINES);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           {
             path: 'd',
             staged: 'renamed',
@@ -178,14 +180,15 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then it reports a deletion and an addition', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await rm(ctx, ['c']);
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/d`, 'x\ny\nz\n');
         await add(ctx, ['d']);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes.map(({ path, staged }) => [path, staged])).toEqual([
+        expect(result.changes.map(({ path, staged }) => [path, staged])).toEqual([
           ['c', 'deleted'],
           ['d', 'added'],
         ]);
@@ -197,14 +200,15 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then the record is renamed and unstaged modified', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await mv(ctx, ['c'], 'd');
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/d`, `${TEN_LINES}more\n`);
         const blob = await blobId(ctx, TEN_LINES);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           {
             path: 'd',
             staged: 'renamed',
@@ -223,14 +227,15 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then the record is renamed and unstaged deleted with no worktree side', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await mv(ctx, ['c'], 'd');
         await ctx.fs.rm(`${ctx.layout.workDir}/d`);
         const blob = await blobId(ctx, TEN_LINES);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           {
             path: 'd',
             staged: 'renamed',
@@ -248,6 +253,7 @@ describe('status staged renames', () => {
     describe('When the rename limit is forced to one', () => {
       it('Then the exact pairs still pair', async () => {
         // Arrange
+        const sut = pairStagedRenames;
         const ctx = await seededRepo();
         const staged: TreeDiff = {
           changes: [
@@ -258,9 +264,9 @@ describe('status staged renames', () => {
           ],
         };
         // Act
-        const sut = await pairStagedRenames(ctx, staged, { mode: 'renames', limit: 1 });
+        const result = await sut(ctx, staged, { mode: 'renames', limit: 1 });
         // Assert
-        expect(sut.changes.map((change) => change.type)).toEqual(['rename', 'rename']);
+        expect(result.changes.map((change) => change.type)).toEqual(['rename', 'rename']);
       });
     });
   });
@@ -269,14 +275,15 @@ describe('status staged renames', () => {
     describe('When status runs with copies off', () => {
       it('Then one is renamed and the other stays added', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await mv(ctx, ['c'], 'd');
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/e`, TEN_LINES);
         await add(ctx, ['e']);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes.map(({ path, staged }) => [path, staged])).toEqual([
+        expect(result.changes.map(({ path, staged }) => [path, staged])).toEqual([
           ['d', 'renamed'],
           ['e', 'added'],
         ]);
@@ -288,12 +295,13 @@ describe('status staged renames', () => {
     describe('When pairing runs', () => {
       it('Then the same diff object comes back untouched', async () => {
         // Arrange
+        const sut = pairStagedRenames;
         const ctx = await seededRepo();
         const staged: TreeDiff = { changes: [addOf('d', await blobId(ctx, TEN_LINES))] };
         // Act
-        const sut = await pairStagedRenames(ctx, staged, { mode: 'renames', limit: undefined });
+        const result = await sut(ctx, staged, { mode: 'renames', limit: undefined });
         // Assert
-        expect(sut).toBe(staged);
+        expect(result).toBe(staged);
       });
     });
   });
@@ -324,13 +332,14 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then the pairing follows the slot git keeps', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await mv(ctx, ['c'], 'd');
         await appendConfig(ctx, fragment);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(kindsOf(sut.changes).sort()).toEqual(expected);
+        expect(kindsOf(result.changes).sort()).toEqual(expected);
       });
     });
   });
@@ -339,14 +348,15 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then the copy stays added', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await appendConfig(ctx, '[diff]\n\trenames = copies\n');
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/e`, TEN_LINES);
         await add(ctx, ['e']);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(kindsOf(sut.changes)).toEqual([['e', 'added']]);
+        expect(kindsOf(result.changes)).toEqual([['e', 'added']]);
       });
     });
   });
@@ -358,15 +368,18 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then the source stays modified and the copy carries its origin', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await appendConfig(ctx, fragment);
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/e`, TEN_LINES);
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/c`, `${TEN_LINES}more\n`);
         await add(ctx, ['c', 'e']);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes.map(({ path, staged, origin }) => ({ path, staged, origin }))).toEqual([
+        expect(
+          result.changes.map(({ path, staged, origin }) => ({ path, staged, origin })),
+        ).toEqual([
           { path: 'c', staged: 'modified', origin: undefined },
           { path: 'e', staged: 'copied', origin: { path: 'c', score: 100 } },
         ]);
@@ -378,20 +391,21 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then the first destination is copied and the second renamed', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await appendConfig(ctx, '[diff]\n\trenames = copies\n');
         await mv(ctx, ['c'], 'd');
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/e`, TEN_LINES);
         await add(ctx, ['e']);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes.map(({ path, staged, origin }) => [path, staged, origin?.path])).toEqual(
-          [
-            ['d', 'copied', 'c'],
-            ['e', 'renamed', 'c'],
-          ],
-        );
+        expect(
+          result.changes.map(({ path, staged, origin }) => [path, staged, origin?.path]),
+        ).toEqual([
+          ['d', 'copied', 'c'],
+          ['e', 'renamed', 'c'],
+        ]);
       });
     });
   });
@@ -426,13 +440,14 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then both pair', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await appendConfig(ctx, '[status]\n\trenamelimit = 2\n');
         await inexactRenames(ctx);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(kindsOf(sut.changes)).toEqual([
+        expect(kindsOf(result.changes)).toEqual([
           ['d', 'renamed'],
           ['h', 'renamed'],
         ]);
@@ -456,12 +471,13 @@ describe('status staged renames', () => {
     describe('When the rename config is read', () => {
       it('Then zero stays the unlimited limit and a negative one falls back to the default', async () => {
         // Arrange
+        const sut = readStatusRenameConfig;
         const ctx = await seededRepo();
         await appendConfig(ctx, fragment);
         // Act
-        const sut = await readStatusRenameConfig(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut).toEqual({ mode: 'renames', limit });
+        expect(result).toEqual({ mode: 'renames', limit });
       });
     });
   });
@@ -470,13 +486,14 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then the unset status slot leaves the diff limit in force', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await appendConfig(ctx, '[status]\n\trenamelimit = -1\n[diff]\n\trenamelimit = 1\n');
         await inexactRenames(ctx);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(kindsOf(sut.changes)).toEqual([
+        expect(kindsOf(result.changes)).toEqual([
           ['c', 'deleted'],
           ['d', 'added'],
           ['f', 'deleted'],
@@ -518,12 +535,13 @@ describe('status staged renames', () => {
     describe('When the rename config is read', () => {
       it('Then the limit follows the last write of git slot', async () => {
         // Arrange
+        const sut = readStatusRenameConfig;
         const ctx = await seededRepo();
         await appendConfig(ctx, fragment);
         // Act
-        const sut = await readStatusRenameConfig(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut).toEqual({ mode: 'renames', limit });
+        expect(result).toEqual({ mode: 'renames', limit });
       });
     });
   });
@@ -532,13 +550,14 @@ describe('status staged renames', () => {
     describe('When status runs', () => {
       it('Then the first value settles it and the move is renamed', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await appendConfig(ctx, '[diff]\n\trenames = true\n\trenames = maybe\n');
         await mv(ctx, ['c'], 'd');
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(kindsOf(sut.changes)).toEqual([['d', 'renamed']]);
+        expect(kindsOf(result.changes)).toEqual([['d', 'renamed']]);
       });
     });
   });
@@ -584,12 +603,13 @@ describe('status staged renames', () => {
     describe('When a dirty check runs with pairRenames off', () => {
       it('Then it reports a deletion and an addition', async () => {
         // Arrange
+        const sut = statusForDirtyCheck;
         const ctx = await seededRepo();
         await mv(ctx, ['c'], 'd');
         // Act
-        const sut = await statusForDirtyCheck(ctx, { pairRenames: false });
+        const result = await sut(ctx, { pairRenames: false });
         // Assert
-        expect(kindsOf(sut.changes)).toEqual([
+        expect(kindsOf(result.changes)).toEqual([
           ['c', 'deleted'],
           ['d', 'added'],
         ]);
@@ -603,14 +623,15 @@ describe('status intent-to-add entries', () => {
     describe('When status runs', () => {
       it('Then the new path is unstaged renamed from the source, carrying the source index blob', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         const sourceId = (await readIndex(ctx)).entries[0]?.id;
         await ctx.fs.rm(`${ctx.layout.workDir}/c`);
         await intentToAddFile(ctx, 'd', TEN_LINES);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           {
             path: 'd',
             unstaged: 'renamed',
@@ -628,6 +649,7 @@ describe('status intent-to-add entries', () => {
     describe('When status runs', () => {
       it('Then the new path is unstaged renamed with the similarity score, the work-tree blob never stored', async () => {
         // Arrange
+        const sut = status;
         const ctx = createMemoryContext();
         await init(ctx);
         await writeWork(ctx, 'c', SEQ_ONE_TO_TEN);
@@ -637,9 +659,9 @@ describe('status intent-to-add entries', () => {
         await ctx.fs.rm(`${ctx.layout.workDir}/c`);
         await intentToAddUnstored(ctx, 'd', '1\n2\n3\n4\n5\n6\n7\nX\nY\nZ\n');
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           {
             path: 'd',
             unstaged: 'renamed',
@@ -657,14 +679,15 @@ describe('status intent-to-add entries', () => {
     describe('When status runs', () => {
       it('Then the work-tree column pairs nothing', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await appendConfig(ctx, '[diff]\n\trenames = false\n');
         await ctx.fs.rm(`${ctx.layout.workDir}/c`);
         await intentToAddFile(ctx, 'd', TEN_LINES);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           expect.objectContaining({ path: 'c', unstaged: 'deleted' }),
           { path: 'd', unstaged: 'added', worktree: { mode: REGULAR } },
         ]);
@@ -676,6 +699,7 @@ describe('status intent-to-add entries', () => {
     describe('When status runs', () => {
       it('Then the new path is unstaged renamed although its blob was never stored', async () => {
         // Arrange
+        const sut = status;
         const ctx = createMemoryContext();
         await init(ctx);
         await writeWork(ctx, 'a/f', SEQ_ONE_TO_TEN);
@@ -685,9 +709,9 @@ describe('status intent-to-add entries', () => {
         await ctx.fs.rm(`${ctx.layout.workDir}/a/f`);
         await intentToAddUnstored(ctx, 'b/f', '1\n2\n3\n4\n5\n6\n7\nX\nY\nZ\n');
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           {
             path: 'b/f',
             unstaged: 'renamed',
@@ -705,6 +729,7 @@ describe('status intent-to-add entries', () => {
     describe('When status runs', () => {
       it('Then the source keeps its staged row and the new path renames from its index blob', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         const headId = (await readIndex(ctx)).entries[0]?.id;
         await writeWork(ctx, 'c', `${TEN_LINES}l11\n`);
@@ -713,9 +738,9 @@ describe('status intent-to-add entries', () => {
         await ctx.fs.rm(`${ctx.layout.workDir}/c`);
         await intentToAddFile(ctx, 'd', `${TEN_LINES}l11\n`);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           {
             path: 'c',
             staged: 'modified',
@@ -739,13 +764,14 @@ describe('status intent-to-add entries', () => {
     describe('When status runs', () => {
       it('Then the new path is unstaged added with only its work-tree side', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await ctx.fs.rm(`${ctx.layout.workDir}/c`);
         await intentToAddFile(ctx, 'd', FILE_F);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           expect.objectContaining({ path: 'c', unstaged: 'deleted' }),
           { path: 'd', unstaged: 'added', worktree: { mode: REGULAR } },
         ]);
@@ -757,13 +783,14 @@ describe('status intent-to-add entries', () => {
     describe('When status runs', () => {
       it('Then the deletion stays staged and the copy is unstaged added', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await rm(ctx, ['c']);
         await intentToAddFile(ctx, 'd', FILE_F);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           expect.objectContaining({ path: 'c', staged: 'deleted' }),
           { path: 'd', unstaged: 'added', worktree: { mode: REGULAR } },
         ]);
@@ -775,14 +802,15 @@ describe('status intent-to-add entries', () => {
     describe('When status runs', () => {
       it('Then it is staged deleted and unstaged added, without an index side', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         const headId = (await readIndex(ctx)).entries[0]?.id;
         await rm(ctx, ['c'], { cached: true });
         await intentToAddFile(ctx, 'c', TEN_LINES);
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           {
             path: 'c',
             staged: 'deleted',
@@ -799,14 +827,15 @@ describe('status intent-to-add entries', () => {
     describe('When status runs', () => {
       it('Then it is unstaged deleted, with the placeholder on both the head and index sides', async () => {
         // Arrange
+        const sut = status;
         const ctx = await seededRepo();
         await intentToAddFile(ctx, 'd', FILE_F);
         await ctx.fs.rm(`${ctx.layout.workDir}/d`);
         const empty = await blobId(ctx, '');
         // Act
-        const sut = await status(ctx);
+        const result = await sut(ctx);
         // Assert
-        expect(sut.changes).toEqual([
+        expect(result.changes).toEqual([
           {
             path: 'd',
             unstaged: 'deleted',

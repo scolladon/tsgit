@@ -1,3 +1,16 @@
+/**
+ * Cross-tool interop — lazy diff-config refusals. Builds twin repos with canonical git
+ * (isolated env, signing off), seeds malformed diff-class keys (`diff.renames`, `diff.renamelimit`,
+ * `diff.algorithm`, `diff.<driver>.*`, `status.renames`, `core.ignorecase`) and asserts each
+ * verb refuses or proceeds exactly as git 2.56.1 does: same exit class, the same key
+ * named first, and no refusal where git never reads the key's class.
+ *
+ * @proves
+ *   surface:        diffConfigGate
+ *   bucket:         cross-tool-interop
+ *   unique:         each verb refuses a malformed diff key only where git reads that key's class
+ *   interopSurface: log, show, whatchanged, diff, reflog, notes, revList, revParse, blame, grep, catFile, describe, status, stash, submodule, merge, pull, cherryPick, revert, rebase, rangeDiff, commit, add, mv, rm, reset, checkout, branch
+ */
 import { writeFileSync } from 'node:fs';
 import { appendFile, cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -179,49 +192,55 @@ describe.skipIf(!GIT_AVAILABLE)('Given core.ignorecase and a driver key, When lo
   );
 });
 
-describe.skipIf(!GIT_AVAILABLE)('Given a malformed diff.renames and an unknown revision', () => {
-  it.each([
-    ['log', ['log', 'nosuchrev'], (r: Repository) => r.log({ rev: 'nosuchrev' })],
-    ['show', ['show', 'nosuchrev'], (r: Repository) => r.show('nosuchrev')],
-  ] as const)(
-    'Then %s names the config',
-    async (name, args, run) => {
-      // Arrange
-      const { theirs, ours } = await twin(`rev-${name}`, REN);
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed diff.renames and an unknown revision, When log or show resolves it',
+  () => {
+    it.each([
+      ['log', ['log', 'nosuchrev'], (r: Repository) => r.log({ rev: 'nosuchrev' })],
+      ['show', ['show', 'nosuchrev'], (r: Repository) => r.show('nosuchrev')],
+    ] as const)(
+      'Then %s names the config',
+      async (name, args, run) => {
+        // Arrange
+        const { theirs, ours } = await twin(`rev-${name}`, REN);
 
-      // Act
-      const expected = runTheirs(theirs, args);
-      const data = await refusalOf(ours, run);
+        // Act
+        const expected = runTheirs(theirs, args);
+        const data = await refusalOf(ours, run);
 
-      // Assert
-      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
-      expect(expected.stderr).toContain(REN_KEY);
-      expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: REN_KEY });
-    },
-    SETUP_TIMEOUT,
-  );
-});
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(REN_KEY);
+        expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: REN_KEY });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
 
-describe.skipIf(!GIT_AVAILABLE)('Given a malformed diff.renames on an unborn branch', () => {
-  it(
-    'Then log refuses in git and in tsgit',
-    async () => {
-      // Arrange
-      const { theirs, ours } = await twin('unborn', REN);
-      for (const dir of [theirs, ours]) git(dir, 'checkout', '-q', '--orphan', 'fresh');
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed diff.renames on an unborn branch, When log runs',
+  () => {
+    it(
+      'Then log refuses in git and in tsgit',
+      async () => {
+        // Arrange
+        const { theirs, ours } = await twin('unborn', REN);
+        for (const dir of [theirs, ours]) git(dir, 'checkout', '-q', '--orphan', 'fresh');
 
-      // Act
-      const expected = runTheirs(theirs, ['log']);
-      const data = await refusalOf(ours, (r) => r.log());
+        // Act
+        const expected = runTheirs(theirs, ['log']);
+        const data = await refusalOf(ours, (r) => r.log());
 
-      // Assert
-      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
-      expect(expected.stderr).toContain(REN_KEY);
-      expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: REN_KEY });
-    },
-    SETUP_TIMEOUT,
-  );
-});
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(REN_KEY);
+        expect(data).toMatchObject({ code: 'CONFIG_BAD_BOOLEAN_VALUE', key: REN_KEY });
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
 
 const addNote = (dir: string): void => {
   const env = { ...datedEnv(), GIT_DIR: path.join(dir, '.git'), GIT_WORK_TREE: dir };
@@ -466,7 +485,7 @@ describe.skipIf(!GIT_AVAILABLE)('Given a valueless diff driver algorithm, When g
   );
 });
 
-describe.skipIf(!GIT_AVAILABLE)('Given an unknown diff.algorithm', () => {
+describe.skipIf(!GIT_AVAILABLE)('Given an unknown diff.algorithm, When blame and grep run', () => {
   it(
     'Then blame refuses and grep resolves, in git and in tsgit',
     async () => {
