@@ -593,7 +593,14 @@ done
 # ChangedPath origin member and their wiring into every diff-reading command —
 # runtime code in every distribution form, none removable without dropping the
 # behaviour.
-SIZE_CAP=$((1568 * 1024))
+# Raised 1568 -> 1570 KiB by the same change's review folds: the measured pack
+# landed at 1 606 950 B, 1 318 B over the old cap, attributable to the
+# active-submodule predicate (submodule.<name>.active, submodule.active patterns
+# with git's prefix_path and work-tree absolute mapping, url), the empty-stop
+# status-class check, checkout's diff.ignoreSubmodules finder and the stash
+# intent-to-add refusal — runtime code in every distribution form, none
+# removable without dropping the behaviour.
+SIZE_CAP=$((1570 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
