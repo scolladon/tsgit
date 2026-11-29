@@ -90,6 +90,7 @@ clean superproject config), `submodule status` with no submodule, `remote -v`, `
 | V10 | `cherry-pick side`, `rebase side` (not up to date), `pull --rebase` | 128 | 128 | G2, plus G6 when the pick merges |
 | V11 | `cherry-pick --abort`/`--skip`, `revert --abort` (in progress) | 128 | 0 | G2 |
 | V11b | `cherry-pick --continue`, `revert --continue` (in progress) | 128 | 128 (the commit child runs G4, git 2.56.1) | G2, then the commit child's G4 |
+| V11c | `cherry-pick`, `revert` of a commit that applies empty | 128 | 128 | G2, then the commit child's G4: a bad `status.renames` or `diff.ignoreSubmodules` refuses with exit 1 over the stop state git keeps (`CHERRY_PICK_HEAD`, `MERGE_MSG`, `sequencer/`), git 2.56.1 |
 | V12 | `rebase -i side` stopping at a leading `break` | 128 | 0 | G2 (no pick ran, so G6 did not run) |
 | V13 | `rebase --continue` after that `break` | 128 | 128 | G2, plus G6 |
 | V14 | `rebase --abort` after that `break` | 0 | 0 | none |

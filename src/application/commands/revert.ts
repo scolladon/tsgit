@@ -217,6 +217,8 @@ const stopRun = async (
   if (outcome.kind === 'conflict')
     await persistStop(ctx, stop.source, stop.cData, outcome.conflicts);
   await stopSequence(ctx, stop.seq, stop.remaining, stop.currentHead);
+  // git hands an empty revert to its `git commit` child, whose status pass dies over the stop state.
+  if (outcome.kind === 'empty') await assertDiffConfigValid(ctx, 'status');
   const remaining = stop.remaining.length - 1;
   return outcome.kind === 'conflict'
     ? {

@@ -820,6 +820,105 @@ const commitNamed = async (ctx: Context, name: string, content: string): Promise
   return (await commit(ctx, { message: `add ${name}`, author: AUTHOR })).id;
 };
 
+/** `side` adds `b`; when `main` carries the same bytes, picking `side` changes nothing; when it lacks them, reverting `side` does. */
+const sideAddingB = async (main: 'carries-b' | 'lacks-b'): Promise<Context> => {
+  const ctx = await seededRepo();
+  await appendConfig(ctx, IDENTITY);
+  await branchCreate(ctx, { name: 'side' });
+  await checkout(ctx, { rev: 'side' });
+  await commitNamed(ctx, 'b', 'b\n');
+  await checkout(ctx, { rev: 'main' });
+  if (main === 'carries-b') await commitNamed(ctx, 'b', 'b\n');
+  return ctx;
+};
+
+const IGNORE_SUBMODULES_BOGUS = '[diff]\n\tignoreSubmodules = bogus\n';
+
+const EMPTY_STOPS: ReadonlyArray<
+  readonly [string, () => Promise<Context>, (ctx: Context) => Promise<unknown>, string | undefined]
+> = [
+  [
+    'cherryPickRun of a redundant commit',
+    () => sideAddingB('carries-b'),
+    (ctx) => cherryPickRun(ctx, { commits: ['side'] }),
+    'CHERRY_PICK_HEAD',
+  ],
+  [
+    'cherryPickRun of a sequence led by a redundant commit',
+    () => sideAddingB('carries-b'),
+    (ctx) => cherryPickRun(ctx, { commits: ['side', 'main~1'] }),
+    'sequencer/todo',
+  ],
+  [
+    'revertRun of an absent change',
+    () => sideAddingB('lacks-b'),
+    (ctx) => revertRun(ctx, { commits: ['side'] }),
+    undefined,
+  ],
+  [
+    'revertRun of a sequence led by an absent change',
+    () => sideAddingB('lacks-b'),
+    (ctx) => revertRun(ctx, { commits: ['side', 'main'] }),
+    'sequencer/todo',
+  ],
+];
+
+/** A lone empty revert leaves no state to check, so only the stops that persist one are listed. */
+const STATEFUL_EMPTY_STOPS = EMPTY_STOPS.flatMap(([name, setup, sut, stateFile]) =>
+  stateFile === undefined ? [] : [[name, setup, sut, stateFile] as const],
+);
+
+describe('Given a pick or revert that stops empty and a malformed status-class key', () => {
+  describe('When the sequencer reaches the empty stop', () => {
+    it.each(EMPTY_STOPS)('Then %s refuses on status.renames', async (_name, setup, sut) => {
+      // Arrange
+      const ctx = await setup();
+      await appendConfig(ctx, STATUS_REN);
+
+      // Act
+      const error = await catchTsgitError(() => sut(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_BOOLEAN_VALUE',
+        key: 'status.renames',
+        value: 'maybe',
+      });
+    });
+
+    it.each(EMPTY_STOPS)('Then %s refuses on diff.ignoreSubmodules', async (_name, setup, sut) => {
+      // Arrange
+      const ctx = await setup();
+      await appendConfig(ctx, IGNORE_SUBMODULES_BOGUS);
+
+      // Act
+      const error = await catchTsgitError(() => sut(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_INVALID_ENUM_VALUE',
+        key: 'diff.ignoresubmodules',
+        value: 'bogus',
+      });
+    });
+
+    it.each(STATEFUL_EMPTY_STOPS)(
+      'Then %s leaves the empty stop state behind',
+      async (_name, setup, sut, stateFile) => {
+        // Arrange
+        const ctx = await setup();
+        await appendConfig(ctx, STATUS_REN);
+
+        // Act
+        await catchTsgitError(() => sut(ctx));
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/${stateFile}`)).toBe(true);
+      },
+    );
+  });
+});
+
 /** `topic` carries `x` then `second`; `main` has moved on in file `a`: a `clashing` second commit conflicts with it. */
 const editStop = async (second: 'clean' | 'clashing', plan: StopPlan): Promise<Context> => {
   const ctx = await seededRepo();

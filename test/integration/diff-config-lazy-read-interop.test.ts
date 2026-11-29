@@ -11,7 +11,7 @@
  *   unique:         each verb refuses a malformed diff key only where git reads that key's class
  *   interopSurface: log, show, whatchanged, diff, reflog, notes, revList, revParse, blame, grep, catFile, describe, status, stash, submodule, merge, pull, cherryPick, revert, rebase, rangeDiff, commit, add, mv, rm, reset, checkout, branch
  */
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { appendFile, cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1492,6 +1492,106 @@ describe.skipIf(!GIT_AVAILABLE)('Given a malformed key, When a sequencer verb ru
     SETUP_TIMEOUT,
   );
 });
+
+/** `dup` adds `c` with the bytes `main` already carries: picking it changes nothing. */
+const plantRedundant = (dir: string): void => {
+  gitStep(dir, 'checkout', '-q', '-b', 'dup', 'main~1');
+  commitNew(dir, 'c');
+  gitStep(dir, 'checkout', '-q', 'main');
+};
+
+interface EmptyStopRow {
+  readonly name: string;
+  readonly prepare?: (dir: string) => void;
+  readonly args: ReadonlyArray<string>;
+  readonly run: (repo: Repository) => Promise<unknown>;
+  /** The stop-state files whose presence git and tsgit must agree on. */
+  readonly stateFiles: ReadonlyArray<string>;
+}
+
+const PICK_STATE = ['CHERRY_PICK_HEAD', 'MERGE_MSG', 'sequencer/todo', 'sequencer/head'];
+const REVERT_STATE = ['REVERT_HEAD', 'sequencer/todo', 'sequencer/head'];
+
+const EMPTY_STOP_ROWS: ReadonlyArray<EmptyStopRow> = [
+  {
+    name: 'cherry-pick of a redundant commit',
+    prepare: plantRedundant,
+    args: ['cherry-pick', 'dup'],
+    run: (r) => r.cherryPick.run({ commits: ['dup'] }),
+    stateFiles: PICK_STATE,
+  },
+  {
+    name: 'cherry-pick of a sequence led by a redundant commit',
+    prepare: plantRedundant,
+    args: ['cherry-pick', 'dup', 'side'],
+    run: (r) => r.cherryPick.run({ commits: ['dup', 'side'] }),
+    stateFiles: PICK_STATE,
+  },
+  {
+    name: 'revert of an absent change',
+    args: ['revert', '--no-edit', 'side'],
+    run: (r) => r.revert.run({ commits: ['side'] }),
+    stateFiles: REVERT_STATE,
+  },
+  {
+    name: 'revert of a sequence led by an absent change',
+    args: ['revert', '--no-edit', 'side', 'main'],
+    run: (r) => r.revert.run({ commits: ['side', 'main'] }),
+    stateFiles: REVERT_STATE,
+  },
+];
+
+const IGNORE_SUBMODULES_BOGUS = '[diff]\n\tignoreSubmodules = bogus\n';
+const EMPTY_STOP_KEYS = [
+  [
+    'status.renames',
+    STATUS_RENAMES,
+    "bad boolean config value 'maybe' for 'status.renames'",
+    STATUS_REN_REFUSAL,
+  ],
+  [
+    'diff.ignoreSubmodules',
+    IGNORE_SUBMODULES_BOGUS,
+    'bad --ignore-submodules argument: bogus',
+    { code: 'CONFIG_INVALID_ENUM_VALUE', key: 'diff.ignoresubmodules' },
+  ],
+] as const;
+
+const EMPTY_STOP_CASES = EMPTY_STOP_ROWS.flatMap((row) =>
+  EMPTY_STOP_KEYS.map(
+    ([label, fragment, message, refusal]) =>
+      [`${row.name} on ${label}`, { ...row, fragment, message, refusal }] as const,
+  ),
+);
+
+const presentStateOf = (dir: string, files: ReadonlyArray<string>): ReadonlyArray<string> =>
+  files.filter((file) => existsSync(path.join(dir, '.git', file)));
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a malformed status-class key, When a pick or revert stops empty',
+  () => {
+    it.each(EMPTY_STOP_CASES)(
+      'Then %s refuses in git and in tsgit over the same stop state',
+      async (_name, row) => {
+        // Arrange
+        const { theirs, ours } = await twin(`empty-${slugOf(_name)}`, row.fragment, row.prepare);
+
+        // Act
+        const expected = runTheirs(theirs, row.args);
+        const data = await refusalOf(ours, row.run);
+
+        // Assert
+        expect(expected.exitCode).toBe(1);
+        expect(expected.stderr).toContain(row.message);
+        expect(data).toMatchObject(row.refusal);
+        expect(presentStateOf(ours, row.stateFiles)).toEqual(
+          presentStateOf(theirs, row.stateFiles),
+        );
+      },
+      SETUP_TIMEOUT,
+    );
+  },
+);
 
 const BREAK_EDITOR = { GIT_SEQUENCE_EDITOR: 'echo break >' };
 

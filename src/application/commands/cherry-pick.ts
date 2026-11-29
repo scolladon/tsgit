@@ -185,26 +185,46 @@ const runSequence = async (
       ourId = outcome.id;
       continue;
     }
-    await persistStop(
+    return stopRun(
       ctx,
-      source,
-      cData,
-      outcome.kind === 'conflict' ? outcome.conflicts : undefined,
+      outcome,
+      { seq, source, cData, remaining: todo.slice(i), currentHead: ourId },
       opts,
     );
-    await stopSequence(ctx, seq, todo.slice(i), ourId, opts);
-    const remaining = todo.length - (i + 1);
-    return outcome.kind === 'conflict'
-      ? {
-          kind: 'conflict',
-          commit: source,
-          conflicts: toConflictList(outcome.conflicts),
-          remaining,
-        }
-      : { kind: 'empty', commit: source, remaining };
   }
   await clearSequencer(ctx);
   return { kind: 'picked', commits: applied };
+};
+
+interface StopContext {
+  readonly seq: SequenceState;
+  readonly source: ObjectId;
+  readonly cData: CommitData;
+  readonly remaining: ReadonlyArray<ObjectId>;
+  readonly currentHead: ObjectId;
+}
+
+/** Persist a conflict/empty stop (markers + sequencer for a multi-pick) and shape the result. */
+const stopRun = async (
+  ctx: Context,
+  outcome: Exclude<PickOutcome, { readonly kind: 'committed' }>,
+  stop: StopContext,
+  opts: PickOptions,
+): Promise<CherryPickResult> => {
+  const conflicts = outcome.kind === 'conflict' ? outcome.conflicts : undefined;
+  await persistStop(ctx, stop.source, stop.cData, conflicts, opts);
+  await stopSequence(ctx, stop.seq, stop.remaining, stop.currentHead, opts);
+  // git hands an empty pick to its `git commit` child, whose status pass dies over the stop state.
+  if (outcome.kind === 'empty') await assertDiffConfigValid(ctx, 'status');
+  const remaining = stop.remaining.length - 1;
+  return outcome.kind === 'conflict'
+    ? {
+        kind: 'conflict',
+        commit: stop.source,
+        conflicts: toConflictList(outcome.conflicts),
+        remaining,
+      }
+    : { kind: 'empty', commit: stop.source, remaining };
 };
 
 /** git's `-x` footer: a blank line then `(cherry picked from commit <full-oid>)`. */
