@@ -8,6 +8,7 @@ import {
   commitCherryPickReflog,
   commitInitialReflog,
   commitMergeReflog,
+  commitRebaseReflog,
   commitReflog,
   fetchReflogMessage,
   PUSH_UPDATE,
@@ -40,6 +41,11 @@ describe('Given the reflog message builders', () => {
     it('Then commitCherryPickReflog prefixes with "commit (cherry-pick): "', () => {
       // Arrange / Act / Assert
       expect(commitCherryPickReflog('pick it')).toBe('commit (cherry-pick): pick it');
+    });
+
+    it('Then commitRebaseReflog prefixes with "commit (rebase): "', () => {
+      // Arrange / Act / Assert
+      expect(commitRebaseReflog('pick it')).toBe('commit (rebase): pick it');
     });
 
     it('Then commitReflog prefixes with "commit: "', () => {

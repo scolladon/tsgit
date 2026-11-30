@@ -446,6 +446,32 @@ const expectSameStop = ({ theirs, ours }: { theirs: string; ours: string }): voi
   }
 };
 
+const LATER = EPOCH + 1_000;
+const LATER_COMMITTER = {
+  ...DATED_ENV,
+  GIT_COMMITTER_NAME: 'B',
+  GIT_COMMITTER_EMAIL: 'b@x',
+  GIT_COMMITTER_DATE: `${LATER} +0000`,
+};
+
+/** Both repositories end up with a new committer identity and a later clock, the commit's author
+ *  staying whoever the picked commit named. */
+const switchIdentity = (dirs: ReadonlyArray<string>): void => {
+  vi.setSystemTime(LATER * 1000);
+  for (const dir of dirs) {
+    dated(dir, 'config', 'user.name', 'B');
+    dated(dir, 'config', 'user.email', 'b@x');
+  }
+};
+
+const commitAtStop = (dir: string): void => {
+  runGit(['-C', dir, 'commit', '-q', '--allow-empty', '--no-edit'], { env: LATER_COMMITTER });
+};
+
+const headCommitBytes = (dir: string): string => dated(dir, 'cat-file', 'commit', 'HEAD');
+
+const headReflogSubjects = (dir: string): string => dated(dir, 'reflog', '--format=%gs');
+
 const EMPTY_STOP_ROWS: ReadonlyArray<{
   readonly label: string;
   readonly actions: ReadonlyArray<TodoAction>;
@@ -813,6 +839,76 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           expect(gitRebase.stderr).toContain('already a rebase-merge directory');
           expect(merge).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' });
           expect(rebase).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'rebase' });
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(['tsgit', 'git'] as const)(
+    'Given the empty stop made by %s, When tsgit commits another identity and continues',
+    (stopper) => {
+      it(
+        'Then the commit keeps the picked author, logs commit (rebase) and post-rewrite maps the pick to it, as git does',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpEmptyPick);
+          const { theirs, ours, repo } = fixture;
+          if (stopper === 'tsgit') await startEmptyBoth(fixture, []);
+          else for (const dir of [theirs, ours]) startGitFromTodo(dir, todoWithSubjects(dir, []));
+          switchIdentity([theirs, ours]);
+
+          // Act
+          commitAtStop(theirs);
+          await repo.commit({ message: '', allowEmpty: true });
+          const stopCommit = { theirs: headCommitBytes(theirs), ours: headCommitBytes(ours) };
+          runGit(['-C', theirs, 'rebase', '--continue'], { env: LATER_COMMITTER });
+          await repo.rebase.continue();
+
+          // Assert
+          expect(stopCommit.ours).toBe(stopCommit.theirs);
+          expect(stopCommit.ours).toContain('author A <a@x> 1700000000 +0000');
+          expect(stopCommit.ours).toContain('committer B <b@x> 1700001000 +0000');
+          expect(headReflogSubjects(ours)).toContain('commit (rebase): o-x');
+          expect(
+            headReflogSubjects(ours)
+              .split('\n')
+              .filter((l) => l.startsWith('commit')),
+          ).toEqual(
+            headReflogSubjects(theirs)
+              .split('\n')
+              .filter((l) => l.startsWith('commit')),
+          );
+          expect(hookOutput(ours)).toBe(hookOutput(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    },
+  );
+
+  describe('Given a cherry-pick conflict resolved by a committer other than the picked author', () => {
+    describe('When both tools commit it', () => {
+      it(
+        'Then the author is the picked commit, the committer the new identity and the reflog commit (cherry-pick)',
+        async () => {
+          // Arrange
+          const { theirs, ours, repo } = await twin([]);
+          tryRunGitWithExit(['-C', theirs, 'cherry-pick', 'other'], { env: DATED_ENV });
+          await repo.cherryPick.run({ commits: ['other'] });
+          resolveConflict([theirs, ours]);
+          switchIdentity([theirs, ours]);
+
+          // Act
+          runGit(['-C', theirs, 'commit', '-q', '--no-edit', '--cleanup=strip'], {
+            env: LATER_COMMITTER,
+          });
+          await repo.commit({ message: '' });
+
+          // Assert
+          expect(headCommitBytes(ours)).toBe(headCommitBytes(theirs));
+          expect(headCommitBytes(ours)).toContain('author A <a@x> 1700000000 +0000');
+          expect(headReflogSubjects(ours)).toBe(headReflogSubjects(theirs));
+          expect(headReflogSubjects(ours)).toContain('commit (cherry-pick): oa');
         },
         ROW_TIMEOUT,
       );

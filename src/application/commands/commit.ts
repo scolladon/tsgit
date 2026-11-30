@@ -9,6 +9,7 @@ import {
   commitCherryPickReflog,
   commitInitialReflog,
   commitMergeReflog,
+  commitRebaseReflog,
   commitReflog,
 } from '../../domain/reflog/reflog-messages.js';
 import {
@@ -49,12 +50,14 @@ import {
   sanitizeMessage,
   stripComments,
 } from './internal/commit-message.js';
+import { readCommitData } from './internal/history-rewrite.js';
 import {
   readMergeHeads,
   readMergeMsg,
   readSquashMsg,
   readsNoFastForward,
 } from './internal/merge-state.js';
+import { readRebaseHead, rebaseInProgress } from './internal/rebase-state.js';
 import { assertNoPendingOperation, readHeadRaw } from './internal/repo-state.js';
 import { readRevertHead } from './internal/revert-state.js';
 import { signCommitData } from './internal/sign-request.js';
@@ -141,8 +144,10 @@ export const commit = async (ctx: Context, opts: CommitOptions): Promise<CommitR
     // before falling back to the default identity.
     await assertNoValuelessConfig(ctx, 'user', undefined, ['name', 'email']);
   }
-  const author = resolveAuthor(buildResolverInput(opts.author, configUser));
-  const committer = resolveCommitter(buildCommitterInput(opts.committer, author, configUser));
+  const ownIdentity = resolveAuthor(buildResolverInput(opts.author, configUser));
+  const committer = resolveCommitter(buildCommitterInput(opts.committer, ownIdentity, configUser));
+  const whence = await commitWhenceOf(ctx, markers);
+  const author = await authorOf(ctx, whence, opts.author, ownIdentity, cherryPickHead);
   const head = await readHeadRaw(ctx);
   const parentId = head.kind === 'symbolic' ? await tryResolve(ctx, head.target) : head.id;
   const parents = await buildParents(ctx, parentId, markers.mergeHeads);
@@ -176,7 +181,7 @@ export const commit = async (ctx: Context, opts: CommitOptions): Promise<CommitR
     ...(gpgSignature !== undefined ? { gpgSignature } : {}),
   });
   const branch = head.kind === 'symbolic' ? head.target : undefined;
-  const reflogMessage = commitReflogMessage(message, parentId, mergeHead, cherryPickHead);
+  const reflogMessage = commitReflogMessage(message, parentId, whence);
   await writeCommitRef(ctx, { branch, id, parentId, reflogMessage });
   await removeCommittedState(ctx);
   // post-commit is informational — it runs after the commit lands and cannot
@@ -306,22 +311,46 @@ const messageSourceOf = (
   return draftSource;
 };
 
+/** git's `sequencer_determine_whence`: what the commit being made concludes. */
+type CommitWhence = 'merge' | 'cherry-pick' | 'rebase-pick' | 'plain';
+
+const commitWhenceOf = async (ctx: Context, markers: PendingMarkers): Promise<CommitWhence> => {
+  if (markers.mergeHead !== undefined) return 'merge';
+  if (markers.cherryPickHead === undefined) return 'plain';
+  const atRebasePick =
+    (await rebaseInProgress(ctx)) && (await readRebaseHead(ctx)) === markers.cherryPickHead;
+  return atRebasePick ? 'rebase-pick' : 'cherry-pick';
+};
+
+/** A commit concluding a pick keeps the picked commit's author unless one is given, as git does. */
+const authorOf = async (
+  ctx: Context,
+  whence: CommitWhence,
+  explicit: AuthorIdentity | undefined,
+  own: AuthorIdentity,
+  pickedHead: ObjectId | undefined,
+): Promise<AuthorIdentity> => {
+  if (explicit !== undefined) return explicit;
+  if (pickedHead === undefined || whence === 'merge') return own;
+  return (await readCommitData(ctx, pickedHead)).author;
+};
+
 /**
  * Build the catalogued reflog message for a commit: `commit (initial):` for the
- * first commit on a branch, `commit (merge):` / `commit (cherry-pick):` when
- * resolving a conflicted merge / cherry-pick, `commit:` otherwise. `<subject>`
- * is the message's first line.
+ * first commit on a branch, `commit (merge):` / `commit (cherry-pick):` /
+ * `commit (rebase):` when concluding that operation, `commit:` otherwise.
+ * `<subject>` is the message's first line.
  */
 const commitReflogMessage = (
   message: string,
   parentId: ObjectId | undefined,
-  mergeHead: ObjectId | undefined,
-  cherryPickHead: ObjectId | undefined,
+  whence: CommitWhence,
 ): string => {
   const subject = subjectLine(message);
   if (parentId === undefined) return commitInitialReflog(subject);
-  if (mergeHead !== undefined) return commitMergeReflog(subject);
-  if (cherryPickHead !== undefined) return commitCherryPickReflog(subject);
+  if (whence === 'merge') return commitMergeReflog(subject);
+  if (whence === 'cherry-pick') return commitCherryPickReflog(subject);
+  if (whence === 'rebase-pick') return commitRebaseReflog(subject);
   return commitReflog(subject);
 };
 
