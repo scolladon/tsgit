@@ -1101,6 +1101,65 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
     });
   });
 
+  describe.each([
+    { label: 'edit', actions: ['edit', 'edit', 'pick'] },
+    { label: 'squash', actions: ['edit', 'squash', 'pick'] },
+    { label: 'fixup', actions: ['edit', 'fixup', 'pick'] },
+    { label: 'last squash', actions: ['edit', 'squash', 'drop'] },
+    { label: 'last fixup', actions: ['edit', 'fixup', 'drop'] },
+  ] as ReadonlyArray<{ label: string; actions: ReadonlyArray<TodoAction> }>)(
+    'Given a git --empty=drop rebase -i stopped before an emptied $label line',
+    ({ label, actions }) => {
+      describe('When both tools resume it to the end', () => {
+        it(
+          'Then the line is dropped as git does: same stops, commits, reflog and post-rewrite',
+          async () => {
+            // Arrange
+            const { theirs, ours, repo } = await emptyTwin(setUpEmptyPick);
+            for (const dir of [theirs, ours]) {
+              writeFileSync(`${dir}.todo`, todoWithSubjects(dir, actions));
+              tryRunGitWithExit(
+                [
+                  '-C',
+                  dir,
+                  '-c',
+                  `sequence.editor=cp ${dir}.todo`,
+                  'rebase',
+                  '-i',
+                  '--empty=drop',
+                  'other',
+                ],
+                { env: DATED_ENV },
+              );
+            }
+
+            // Act
+            const git = gitResume(theirs, 'continue');
+            const result = await repo.rebase.continue();
+            const stopped = gitMarker(theirs, 'rebase-merge');
+            if (stopped) expectSameStop({ theirs, ours }, actions);
+            if (stopped) gitResume(theirs, 'continue');
+            if (stopped) await repo.rebase.continue();
+
+            // Assert
+            expect(git).toBe(0);
+            expect(stopped).toBe(label === 'edit');
+            expect(result.kind).toBe(stopped ? 'stopped' : 'rebased');
+            expect(gitMarker(ours, 'rebase-merge')).toBe(false);
+            expect(gitMarker(theirs, 'rebase-merge')).toBe(false);
+            for (const name of FINISHED_FILES) {
+              expect(gitFileBytes(ours, name), name).toBe(gitFileBytes(theirs, name));
+            }
+            expect(hookOutput(theirs)).not.toBe('');
+            expect(hookOutput(ours)).toBe(hookOutput(theirs));
+            expectSameHistory(ours, theirs);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
   describe.each(POLICY_ROWS)('Given a git $label rebase stopped at a conflict', (row) => {
     describe('When both tools resume it to the end', () => {
       it(

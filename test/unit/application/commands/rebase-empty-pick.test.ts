@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
+import { MemoryHookRunner } from '../../../../src/adapters/memory/memory-hook-runner.js';
 import { add } from '../../../../src/application/commands/add.js';
 import { branchCreate } from '../../../../src/application/commands/branch.js';
 import { checkout } from '../../../../src/application/commands/checkout.js';
@@ -679,8 +680,19 @@ describe('a resumed rebase whose group head is a root commit', () => {
 
 describe('a resumed rebase over the redundant-commit policy git wrote', () => {
   /** other: ox adds x and w, oa rewrites a. withO: oc rewrites a (conflicts), o2 adds x (empty on other), o3 adds z. */
-  const stopOnConflict = async (interactive: boolean, emptyLast = false) => {
-    const ctx = createMemoryContext();
+  const stopOnConflict = async (
+    interactive: boolean,
+    {
+      emptyLast = false,
+      o2Action = 'pick',
+      hooks,
+    }: {
+      emptyLast?: boolean;
+      o2Action?: 'pick' | 'edit' | 'squash';
+      hooks?: MemoryHookRunner;
+    } = {},
+  ) => {
+    const ctx = createMemoryContext(hooks === undefined ? {} : { hooks });
     await init(ctx);
     await setUser(ctx);
     await writeAddCommit(ctx, 'a', '1\n2\n3\n', 'base');
@@ -697,7 +709,7 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
     const o3 = await writeAddCommit(ctx, 'z', 'z\n', 'o3');
     // A reword line makes the todo interactive, so a resume runs the interactive loop.
     const reword = { action: 'reword', oid: o3, message: 'o3 reworded' } as const;
-    const pickO2 = { action: 'pick', oid: o2 } as const;
+    const pickO2 = { action: o2Action, oid: o2 } as const;
     const todo = [
       { action: 'pick', oid: oc } as const,
       ...(emptyLast ? [reword, pickO2] : [pickO2, reword]),
@@ -819,7 +831,7 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
   describe('Given an interactive rebase git started with the drop policy and the empty pick last, When continued', () => {
     it('Then the rebase finishes without AUTO_MERGE', async () => {
       // Arrange
-      const { ctx } = await stopOnConflict(true, true);
+      const { ctx } = await stopOnConflict(true, { emptyLast: true });
       await writePolicy(ctx, 'drop');
       await resolveA(ctx);
       const sut = rebaseContinue;
@@ -830,6 +842,73 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
       // Assert
       expect(result.kind).toBe('rebased');
       expect(await exists(ctx, 'AUTO_MERGE')).toBe(false);
+    });
+  });
+
+  describe('Given an interactive rebase git started with the drop policy, When continued over an emptied edit line', () => {
+    it('Then it drops the commit and stops for the edit with nothing to amend', async () => {
+      // Arrange
+      const { ctx, o2 } = await stopOnConflict(true, { o2Action: 'edit' });
+      await writePolicy(ctx, 'drop');
+      await resolveA(ctx);
+      const sut = rebaseContinue;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result).toEqual({ kind: 'stopped', commit: o2, remaining: 1 });
+      expect(await readGit(ctx, 'rebase-merge/stopped-sha')).toBe(`${o2}\n`);
+      expect(await exists(ctx, 'rebase-merge/amend')).toBe(false);
+      expect(await exists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+      expect(await exists(ctx, 'AUTO_MERGE')).toBe(false);
+      expect(await reflogMessages(ctx, 'HEAD')).not.toContain('rebase (edit): o2');
+    });
+  });
+
+  describe('Given an interactive rebase git started with the drop policy, When continued over an emptied last squash member', () => {
+    it('Then the member is dropped: the group keeps its message and the member rewrites nothing', async () => {
+      // Arrange
+      const { ctx, o2, o3 } = await stopOnConflict(true, { emptyLast: true, o2Action: 'squash' });
+      await writePolicy(ctx, 'drop');
+      await resolveA(ctx);
+      const sut = rebaseContinue;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result.kind).toBe('rebased');
+      if (result.kind === 'rebased') {
+        expect(result.commits.map((c) => c.source)).not.toContain(o2);
+        expect(result.commits.map((c) => c.source)).toContain(o3);
+      }
+      const group = await readCommitData(
+        ctx,
+        (await resolveRef(ctx, 'HEAD' as RefName)) as ObjectId,
+      );
+      expect(group.message).toBe('o3\n');
+      expect(await exists(ctx, 'AUTO_MERGE')).toBe(false);
+    });
+  });
+
+  describe('Given an interactive rebase git started with the drop policy, When continued over an emptied member that ends a group opened before the stop', () => {
+    it('Then post-rewrite maps the group base to the group commit and leaves the member out', async () => {
+      // Arrange
+      const hooks = new MemoryHookRunner();
+      const { ctx, oc, o3 } = await stopOnConflict(true, { o2Action: 'squash', hooks });
+      await writePolicy(ctx, 'drop');
+      await resolveA(ctx);
+      const sut = rebaseContinue;
+
+      // Act
+      await sut(ctx);
+
+      // Assert
+      const rewrites = hooks.calls.filter((call) => call.name === 'post-rewrite');
+      expect(
+        rewrites.map((call) => call.stdin.split('\n').map((row) => row.split(' ')[0])),
+      ).toEqual([[oc, o3, '']]);
     });
   });
 

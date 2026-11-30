@@ -1749,6 +1749,7 @@ type MeldOutcome =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'committed'; readonly created: ObjectId; readonly message: string }
   | { readonly kind: 'empty' }
+  | { readonly kind: 'dropped' }
   | WorktreeRefusal;
 
 /** git amends the group commit with the empty-commit check on: a meld that lands on the group commit's
@@ -1773,10 +1774,14 @@ const meldGroupMember = async (
   head: ObjectId,
   group: MeldGroup,
   isLast: boolean,
+  onEmpty: RedundantCommitPolicy,
 ): Promise<MeldOutcome> => {
   const headData = await readCommitData(ctx, head);
   const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
   if (outcome.kind !== 'clean') return outcome;
+  if (onEmpty === 'drop' && (await becameEmpty(ctx, outcome, cData, onEmpty))) {
+    return { kind: 'dropped' };
+  }
   if (await meldEmptiesGroup(ctx, outcome, cData, headData)) return { kind: 'empty' };
   const message = joinMeldGroup(group, inst, cData, isLast);
   const created = await commitAndAdvance(ctx, {
@@ -1907,9 +1912,18 @@ const replayMeld = async (
 ): Promise<InteractiveLineOutcome> => {
   const { ic, index, inst, cData } = line;
   const isLast = !meldContinues(ic.todo, index);
-  const meld = await meldGroupMember(ctx, inst, cData, replay.head, replay.group, isLast);
+  const meld = await meldGroupMember(
+    ctx,
+    inst,
+    cData,
+    replay.head,
+    replay.group,
+    isLast,
+    ic.onEmpty,
+  );
   if (meld.kind === 'refused') return refuseMeldMember(ctx, line, replay, meld);
   if (meld.kind === 'empty') return { stop: await stopOnEmptyMeld(ctx, line, replay) };
+  if (meld.kind === 'dropped') return dropMeldMember(ctx, replay, isLast);
   if (meld.kind === 'conflict') {
     await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
     return { stop: conflictResult(inst.oid, meld.conflicts, remainingAfter(line)) };
@@ -1917,6 +1931,17 @@ const replayMeld = async (
   await fireAmendRewrite(ctx, replay.head, meld.created);
   const recorded = recordCreated(replay, inst.oid, meld.created);
   return { next: meldContinues(ic.todo, index) ? recorded : flushMeldGroup(recorded) };
+};
+
+/** git's `--empty=drop` drops a member the replay made empty: the group keeps its commit and message,
+ *  and the member answers to nothing in `rewritten-list`. */
+const dropMeldMember = async (
+  ctx: Context,
+  replay: InteractiveReplay,
+  isLast: boolean,
+): Promise<InteractiveLineOutcome> => {
+  await removeAutoMerge(ctx);
+  return { next: isLast ? flushMeldGroup(replay) : replay };
 };
 
 /** git flushes `rewritten-pending` when its group ends: every member answers to the group's final commit. */
@@ -2061,7 +2086,8 @@ const stopOnStepConflict = async (
   return conflictResult(line.inst.oid, conflicts, remainingAfter(line));
 };
 
-/** git's `--empty=drop` drops the pick with its AUTO_MERGE and records no rewrite; the other policy stops. */
+/** git's `--empty=drop` drops the pick with its AUTO_MERGE and records no rewrite, still stopping for
+ *  an `edit` line; the other policy stops. */
 const emptyPick = async (
   ctx: Context,
   line: ReplayedLine,
@@ -2069,7 +2095,21 @@ const emptyPick = async (
 ): Promise<InteractiveLineOutcome> => {
   if (line.ic.onEmpty === 'stop') return { stop: await stopOnEmptyPick(ctx, line, replay) };
   await removeAutoMerge(ctx);
+  if (line.inst.action === 'edit') return { stop: await stopForDroppedEdit(ctx, line, replay) };
   return { next: replay };
+};
+
+/** git stops at a dropped `edit` line with nothing to amend: HEAD stays at the previous commit. */
+const stopForDroppedEdit = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<RebaseResult> => {
+  await persistInteractiveStop(ctx, line.ic, line.index, {
+    ...stoppedLineFields(line, line.cData.message),
+    rewritten: replay.rewritten,
+  });
+  return { kind: 'stopped', commit: line.inst.oid, remaining: remainingAfter(line) };
 };
 
 /** The clean replay left HEAD's tree: persist the stop first, as git's commit child
