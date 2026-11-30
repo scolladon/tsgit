@@ -600,7 +600,14 @@ done
 # status-class check, checkout's diff.ignoreSubmodules finder and the stash
 # intent-to-add refusal — runtime code in every distribution form, none
 # removable without dropping the behaviour.
-SIZE_CAP=$((1570 * 1024))
+# Raised 1570 -> 1572 KiB by the interactive empty-pick stop: the measured
+# pack landed at 1 609 364 B, 1 684 B over the old cap, attributable to the
+# empty result kind and its stop writers (pick and meld), the resumed
+# drop_redundant_commits policy, the per-line REBASE_HEAD cleanup, the
+# rebase-directory pending marker and commit's picked-author and reflog
+# whence — runtime code in every distribution form, none removable without
+# dropping the behaviour.
+SIZE_CAP=$((1572 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
