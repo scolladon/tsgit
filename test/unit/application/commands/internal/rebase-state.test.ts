@@ -1,20 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
-import {
-  clearRebaseState,
-  deleteRebaseHead,
-  readRebaseHead,
-  readRebaseProgress,
-  readRebaseState,
-  readRedundantCommitPolicy,
-  readRewrittenList,
-  rebaseInProgress,
-  writeRebaseStop,
-  writeRescheduledLine,
-  writeRescheduledPick,
-} from '../../../../../src/application/commands/internal/rebase-state.js';
 import type { AuthorIdentity, ObjectId } from '../../../../../src/domain/objects/index.js';
-import { rebaseTodoBackup } from '../../../../../src/domain/rebase/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
 // Object verification is updateRef's concern; these suites pin the state layout with ids no store holds.
@@ -27,6 +12,28 @@ vi.mock(
     assertRefTargetValid: async () => undefined,
   }),
 );
+
+// A worker that shares its module registry may already hold rebase-state bound to the real
+// ref-target; a fresh import is the one the mock above reaches, and the context and todo
+// helpers come from that same fresh graph.
+vi.resetModules();
+const { createMemoryContext } = await import(
+  '../../../../../src/adapters/memory/memory-adapter.js'
+);
+const { rebaseTodoBackup } = await import('../../../../../src/domain/rebase/index.js');
+const {
+  clearRebaseState,
+  deleteRebaseHead,
+  readRebaseHead,
+  readRebaseProgress,
+  readRebaseState,
+  readRedundantCommitPolicy,
+  readRewrittenList,
+  rebaseInProgress,
+  writeRebaseStop,
+  writeRescheduledLine,
+  writeRescheduledPick,
+} = await import('../../../../../src/application/commands/internal/rebase-state.js');
 
 const ONTO = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as ObjectId;
 const ORIG = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' as ObjectId;
