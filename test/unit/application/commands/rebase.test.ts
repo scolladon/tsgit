@@ -1411,6 +1411,7 @@ describe('rebaseContinue', () => {
       it('Then it commits the resolution and finishes, reattaching HEAD', async () => {
         // Arrange
         const ctx = await seedConflict();
+        const stopped = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/rebase-merge/stopped-sha`);
         await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nRESOLVED\n');
         await add(ctx, ['f.txt']);
 
@@ -1424,7 +1425,7 @@ describe('rebaseContinue', () => {
           expect(result.commits.length).toBe(1);
         }
         expect(await headIsSymbolic(ctx)).toBe(true);
-        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(false);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(stopped);
         const tipId = await resolveRef(ctx, 'refs/heads/topic' as RefName);
         const tip = await readCommit(ctx, tipId);
         expect(tip.author).toEqual(FEAT_AUTHOR);
@@ -1572,6 +1573,7 @@ describe('rebaseSkip', () => {
       it('Then it drops the commit and finishes with only the clean picks', async () => {
         // Arrange
         const ctx = await seedConflict();
+        const stopped = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/rebase-merge/stopped-sha`);
 
         // Act
         const result = await rebaseSkip(ctx);
@@ -1580,7 +1582,7 @@ describe('rebaseSkip', () => {
         expect(result.kind).toBe('rebased');
         if (result.kind === 'rebased') expect(result.commits.length).toBe(0);
         expect(await headIsSymbolic(ctx)).toBe(true);
-        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(false);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(stopped);
         // f.txt holds main's version (t2 dropped); a.txt (t1) survived.
         expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('l1\nMAIN\n');
         expect(await ctx.fs.exists(work(ctx, 'a.txt'))).toBe(true);
@@ -3901,6 +3903,102 @@ describe('rebase — stop markers and continue refusals', () => {
         const result = await readMerge(ctx, 'stopped-sha');
         expect(result).toBe(`${c2}\n`);
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(`${c2}\n`);
+      });
+    });
+  });
+
+  describe('Given an edit stop on the last line', () => {
+    describe('When continued', () => {
+      it('Then REBASE_HEAD names the edited commit', async () => {
+        // Arrange
+        const { ctx, base, c1, c2 } = await seedLinear();
+        await rebaseRun(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'drop', oid: c1 },
+            { action: 'edit', oid: c2 },
+          ],
+        });
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(`${c2}\n`);
+      });
+    });
+  });
+
+  describe('Given a conflict stop on a middle line', () => {
+    describe('When continued to the end', () => {
+      it('Then REBASE_HEAD is gone', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await writeAddCommit(ctx, 'f.txt', 'l1\nl2\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await checkout(ctx, { rev: 'topic' });
+        await writeAddCommit(ctx, 'a.txt', 'a\n', 't1');
+        await writeAddCommit(ctx, 'f.txt', 'l1\nTOPIC\n', 't2');
+        await writeAddCommit(ctx, 'b.txt', 'b\n', 't3');
+        await checkout(ctx, { rev: 'main' });
+        await writeAddCommit(ctx, 'f.txt', 'l1\nMAIN\n', 'm1');
+        await checkout(ctx, { rev: 'topic' });
+        await rebaseRun(ctx, { upstream: 'main' });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nRESOLVED\n');
+        await add(ctx, ['f.txt']);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a flat rebase with no stop', () => {
+    describe('When it finishes', () => {
+      it('Then no REBASE_HEAD exists', async () => {
+        // Arrange
+        const { ctx, base, c3 } = await seedLinear();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: [{ action: 'pick', oid: c3 }] });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a REBASE_HEAD left by a finished rebase', () => {
+    describe('When a new rebase replays its first line', () => {
+      it('Then REBASE_HEAD is gone', async () => {
+        // Arrange
+        const { ctx, base, c1, c2 } = await seedLinear();
+        await rebaseRun(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'drop', oid: c1 },
+            { action: 'edit', oid: c2 },
+          ],
+        });
+        await rebaseContinue(ctx);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: c1,
+          interactive: [{ action: 'pick', oid: await mainTipOid(ctx) }],
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(false);
       });
     });
   });

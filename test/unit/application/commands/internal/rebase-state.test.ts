@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import {
   clearRebaseState,
+  deleteRebaseHead,
   readRebaseHead,
   readRebaseProgress,
   readRebaseState,
@@ -295,7 +296,7 @@ describe('rebase-state', () => {
     });
 
     describe('When clearRebaseState removes it', () => {
-      it('Then the state dir and REBASE_HEAD are gone', async () => {
+      it('Then the state dir is gone and REBASE_HEAD stays', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await writeRebaseStop(ctx, STOP);
@@ -305,6 +306,20 @@ describe('rebase-state', () => {
 
         // Assert
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+        expect(await readRebaseHead(ctx)).toBe(T2);
+      });
+    });
+
+    describe('When deleteRebaseHead runs', () => {
+      it('Then REBASE_HEAD is gone', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, STOP);
+
+        // Act
+        await deleteRebaseHead(ctx);
+
+        // Assert
         expect(await readRebaseHead(ctx)).toBeUndefined();
       });
     });

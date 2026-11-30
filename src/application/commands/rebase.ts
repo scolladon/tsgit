@@ -109,6 +109,7 @@ import { resolveRebaseReplay } from './internal/rebase-replay.js';
 import { resolveRebaseSides } from './internal/rebase-revisions.js';
 import {
   clearRebaseState,
+  deleteRebaseHead,
   dropFixupGroup,
   type MeldMarkers,
   type RebaseProgress,
@@ -793,6 +794,12 @@ const advanceFlat = async (
   }
 };
 
+/** git unlinks AUTO_MERGE and REBASE_HEAD before each todo line. */
+const startLine = async (ctx: Context): Promise<void> => {
+  await removeAutoMerge(ctx);
+  await deleteRebaseHead(ctx);
+};
+
 /** Replay `rc.todo` from the detached HEAD `ourId`; stop on conflict, else finish. */
 const replayFrom = async (
   ctx: Context,
@@ -807,7 +814,7 @@ const replayFrom = async (
   };
   await refuseDirtyIndexBeforeFirstPick(ctx, rc, ourId);
   for (let i = 0; i < rc.todo.length; i += 1) {
-    await removeAutoMerge(ctx);
+    await startLine(ctx);
     const stop = await advanceFlat(ctx, rc, i, await replayLine(ctx, rc, i, flat.cur), flat);
     if (stop !== undefined) return stop;
   }
@@ -1229,6 +1236,7 @@ export const rebaseAbort = async (ctx: Context): Promise<RebaseAbortResult> => {
   await returnHeadFromRebase(ctx, { branch, origHead: state.origHead, currentHead });
   await removeBranchState(ctx, 'silent');
   await deleteRewrittenRefs(ctx, state.done);
+  await deleteRebaseHead(ctx);
   await endRebaseState(ctx);
   return { head: state.origHead, headName: state.headName };
 };
@@ -1785,7 +1793,7 @@ const replayInstruction = async (
   replay: InteractiveReplay,
 ): Promise<InteractiveLineOutcome> => {
   const inst = ic.todo[index]!;
-  await removeAutoMerge(ctx);
+  await startLine(ctx);
   if (inst.action === 'drop') return { next: replay };
   const cData = await readCommitData(ctx, inst.oid);
   const line: ReplayedLine = { ic, index, inst, cData, patch: await renderCommitPatch(ctx, cData) };

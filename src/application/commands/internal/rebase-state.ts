@@ -2,8 +2,8 @@
  * Git-byte-faithful `.git/rebase-merge/` state for a non-interactive `rebase`
  * (the merge backend). Every file the backend writes is reproduced exactly so a
  * tsgit-stopped rebase is resumable by `git rebase --continue` and vice-versa
- * (ADR-229). `.git/REBASE_HEAD` (the marker `assertNoPendingOperation` reads) is
- * written alongside.
+ * (ADR-229). `.git/REBASE_HEAD` is written alongside; like git, only the start of a
+ * todo line (or an abort) deletes it, so it outlives the state directory.
  *
  * Files: `head-name` (`refs/heads/<b>` | `detached HEAD`), `onto`, `orig-head`,
  * `git-rebase-todo` (remaining) + `git-rebase-todo.backup`, `done`, `message`,
@@ -456,8 +456,11 @@ export const writeAutostash = (ctx: Context, stash: ObjectId): Promise<void> =>
 export const readAutostash = (ctx: Context): Promise<ObjectId | undefined> =>
   readOptionalOidFile(ctx, file(ctx, 'autostash'));
 
-/** Remove the whole `.git/rebase-merge/` dir and `.git/REBASE_HEAD`. Idempotent. */
+/** Remove the whole `.git/rebase-merge/` dir; `REBASE_HEAD` stays, as in git. Idempotent. */
 export const clearRebaseState = async (ctx: Context): Promise<void> => {
   if (await ctx.fs.exists(dir(ctx))) await ctx.fs.rmRecursive(dir(ctx));
-  await deleteRootRef(ctx, REBASE_HEAD_REF);
 };
+
+/** git unlinks `REBASE_HEAD` as each todo line starts and on abort, never at the finish. */
+export const deleteRebaseHead = (ctx: Context): Promise<void> =>
+  deleteRootRef(ctx, REBASE_HEAD_REF);
