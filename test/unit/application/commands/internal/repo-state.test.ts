@@ -569,7 +569,7 @@ describe('internal/repo-state', () => {
 
     describe('Given a pending-operation marker that holds no object id', () => {
       describe('When called', () => {
-        it.each(['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD'])(
+        it.each(['CHERRY_PICK_HEAD', 'REVERT_HEAD'])(
           'Then a broken %s does not count as in progress, as git reads it',
           async (marker) => {
             // Arrange
@@ -586,12 +586,102 @@ describe('internal/repo-state', () => {
       });
     });
 
+    describe('Given the rebase state directories', () => {
+      const caughtOperation = async (ctx: Context): Promise<string | undefined> => {
+        try {
+          await assertNoPendingOperation(ctx);
+        } catch (err) {
+          const data = (err as TsgitError).data;
+          return data.code === 'OPERATION_IN_PROGRESS' ? data.operation : data.code;
+        }
+        return undefined;
+      };
+
+      describe('When a rebase-merge directory exists without REBASE_HEAD', () => {
+        it('Then it throws OPERATION_IN_PROGRESS with operation rebase', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.writeUtf8(
+            `${ctx.layout.gitDir}/rebase-merge/head-name`,
+            'refs/heads/main\n',
+          );
+
+          // Act
+          const result = await caughtOperation(ctx);
+
+          // Assert
+          expect(result).toBe('rebase');
+        });
+      });
+
+      describe('When a valid REBASE_HEAD remains without any rebase state directory', () => {
+        it('Then it resolves', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/REBASE_HEAD`, `${'a'.repeat(40)}\n`);
+
+          // Act
+          const result = await assertNoPendingOperation(ctx);
+
+          // Assert
+          expect(result).toBeUndefined();
+        });
+      });
+
+      describe('When a rebase-apply directory exists without an applying file', () => {
+        it('Then it throws OPERATION_IN_PROGRESS with operation rebase', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.writeUtf8(
+            `${ctx.layout.gitDir}/rebase-apply/head-name`,
+            'refs/heads/main\n',
+          );
+
+          // Act
+          const result = await caughtOperation(ctx);
+
+          // Assert
+          expect(result).toBe('rebase');
+        });
+      });
+
+      describe('When a rebase-apply directory holds an applying file (an am)', () => {
+        it('Then it resolves', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-apply/applying`, '');
+
+          // Act
+          const result = await assertNoPendingOperation(ctx);
+
+          // Assert
+          expect(result).toBeUndefined();
+        });
+      });
+
+      describe('When a rebase-merge directory exists and rebase is excepted', () => {
+        it('Then it resolves', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.writeUtf8(
+            `${ctx.layout.gitDir}/rebase-merge/head-name`,
+            'refs/heads/main\n',
+          );
+
+          // Act
+          const result = await assertNoPendingOperation(ctx, { except: 'rebase' });
+
+          // Assert
+          expect(result).toBeUndefined();
+        });
+      });
+    });
+
     describe('Given a single pending-operation marker file exists', () => {
       describe('When called', () => {
         it.each([
           { marker: 'CHERRY_PICK_HEAD', operation: 'cherry-pick', label: 'CHERRY_PICK_HEAD' },
           { marker: 'REVERT_HEAD', operation: 'revert', label: 'REVERT_HEAD' },
-          { marker: 'REBASE_HEAD', operation: 'rebase', label: 'REBASE_HEAD' },
         ])('Then .git/$label throws with operation $operation', async ({ marker, operation }) => {
           // Arrange
           const ctx = createMemoryContext();

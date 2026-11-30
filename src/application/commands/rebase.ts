@@ -10,6 +10,7 @@ import {
   checkoutOverwriteDirty,
   invalidOption,
   noOperationInProgress,
+  operationInProgress,
   workingTreeDirty,
 } from '../../domain/commands/error.js';
 import { renderPatch, sortedRecordedPaths } from '../../domain/diff/index.js';
@@ -50,6 +51,7 @@ import {
   rebaseRewordReflog,
   rebaseStartCheckout,
 } from '../../domain/reflog/reflog-messages.js';
+import { REBASE } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
 import { createCommit, createCommitWithStoredHeaders } from '../primitives/create-commit.js';
@@ -65,6 +67,7 @@ import {
   assertNoPendingOperation,
   branchRefFromHead,
   readHeadRaw,
+  rebaseStateExists,
 } from '../primitives/internal/repo-state.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
 import { mergeBasesOf } from '../primitives/merge-base.js';
@@ -878,6 +881,7 @@ export const rebaseRun = async (
     workTree: 'rebase',
     settingsFirst: true,
   });
+  if (await rebaseStateExists(ctx)) throw operationInProgress(REBASE);
   await assertNoPendingOperation(ctx);
   const sides = await resolveRunSides(ctx, input);
   if (input.interactive !== undefined && rebasingMerges(input.rebaseMerges)) {
