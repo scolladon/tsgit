@@ -58,6 +58,15 @@ const rebaseHead = (dir: string): string | undefined => {
   return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 };
 
+/** Records the post-rewrite input of a rebase, so both tools' rewritten-commit maps compare. */
+const installRewriteHook = (dir: string): void => {
+  writeFileSync(
+    path.join(dir, '.git', 'hooks', 'post-rewrite'),
+    `#!/bin/sh\n[ "$1" = rebase ] && cat >> "$(git rev-parse --git-dir)/${HOOK_OUT}"\n`,
+    { mode: 0o755 },
+  );
+};
+
 /** main: base. other: oa rewrites a's first line. side: s. topic: [mid,] oc rewrites it too, then
  *  optionally e (a clean file) after it. */
 const setUp = (dir: string, extraLines: ReadonlyArray<string>): void => {
@@ -72,6 +81,7 @@ const setUp = (dir: string, extraLines: ReadonlyArray<string>): void => {
   dated(dir, 'checkout', '-q', '-b', 'topic', 'main');
   commitFile(dir, 'a', 'C\n2\n3\n', 'oc');
   for (const file of extraLines) commitFile(dir, file, `${file}\n`, file);
+  installRewriteHook(dir);
 };
 
 const twin = async (extraLines: ReadonlyArray<string>) => {
@@ -201,14 +211,7 @@ const setUpEmptyPick = (dir: string): void => {
   dated(dir, 'commit', '-q', '-m', 'ox');
   dated(dir, 'checkout', '-q', '-b', 'withO', 'main');
   for (const file of ['y', 'x', 'z']) commitFile(dir, file, `${file}\n`, `o-${file}`);
-  const hook = path.join(dir, '.git', 'hooks', 'post-rewrite');
-  writeFileSync(
-    hook,
-    `#!/bin/sh\n[ "$1" = rebase ] && cat >> "$(git rev-parse --git-dir)/${HOOK_OUT}"\n`,
-    {
-      mode: 0o755,
-    },
-  );
+  installRewriteHook(dir);
 };
 
 const gitMarker = (dir: string, name: string): boolean => existsSync(path.join(dir, '.git', name));
@@ -495,7 +498,13 @@ const POLICY_ROWS: ReadonlyArray<PolicyRow> = [
   },
 ];
 
-const FINISHED_FILES = ['HEAD', 'refs/heads/withO', 'logs/HEAD', 'REBASE_HEAD'] as const;
+const FINISHED_FILES = [
+  'HEAD',
+  'refs/heads/withO',
+  'logs/HEAD',
+  'REBASE_HEAD',
+  'AUTO_MERGE',
+] as const;
 
 /** git starts the rebase: an interactive one edits its first line, so the first stop is not the conflict. */
 const startGitWithPolicy = (dir: string, row: PolicyRow): void => {
@@ -739,6 +748,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           expect(dated(ours, 'rev-parse', 'HEAD^{tree}')).toBe(
             dated(theirs, 'rev-parse', 'HEAD^{tree}'),
           );
+          expect(hookOutput(theirs)).not.toBe('');
           expect(hookOutput(ours)).toBe(hookOutput(theirs));
           expectSameHistory(ours, theirs);
         },

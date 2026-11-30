@@ -679,7 +679,7 @@ describe('a resumed rebase whose group head is a root commit', () => {
 
 describe('a resumed rebase over the redundant-commit policy git wrote', () => {
   /** other: ox adds x and w, oa rewrites a. withO: oc rewrites a (conflicts), o2 adds x (empty on other), o3 adds z. */
-  const stopOnConflict = async (interactive: boolean) => {
+  const stopOnConflict = async (interactive: boolean, emptyLast = false) => {
     const ctx = createMemoryContext();
     await init(ctx);
     await setUser(ctx);
@@ -696,11 +696,12 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
     const o2 = await writeAddCommit(ctx, 'x', 'x\n', 'o2');
     const o3 = await writeAddCommit(ctx, 'z', 'z\n', 'o3');
     // A reword line makes the todo interactive, so a resume runs the interactive loop.
+    const reword = { action: 'reword', oid: o3, message: 'o3 reworded' } as const;
+    const pickO2 = { action: 'pick', oid: o2 } as const;
     const todo = [
-      { action: 'pick', oid: oc },
-      { action: 'pick', oid: o2 },
-      { action: 'reword', oid: o3, message: 'o3 reworded' },
-    ] as const;
+      { action: 'pick', oid: oc } as const,
+      ...(emptyLast ? [reword, pickO2] : [pickO2, reword]),
+    ];
     const stopped = await rebaseRun(ctx, {
       upstream: 'other',
       ...(interactive ? { interactive: todo } : {}),
@@ -812,6 +813,23 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
       if (result.kind === 'rebased') {
         expect(result.commits.map((c) => c.source)).not.toContain(o2);
       }
+    });
+  });
+
+  describe('Given an interactive rebase git started with the drop policy and the empty pick last, When continued', () => {
+    it('Then the rebase finishes without AUTO_MERGE', async () => {
+      // Arrange
+      const { ctx } = await stopOnConflict(true, true);
+      await writePolicy(ctx, 'drop');
+      await resolveA(ctx);
+      const sut = rebaseContinue;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result.kind).toBe('rebased');
+      expect(await exists(ctx, 'AUTO_MERGE')).toBe(false);
     });
   });
 

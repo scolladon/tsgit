@@ -4010,6 +4010,43 @@ describe('rebase — stop markers and continue refusals', () => {
     });
   });
 
+  describe.each([
+    { loop: 'flat', interactive: false },
+    { loop: 'interactive', interactive: true },
+  ])('Given a $loop conflict stop on the last line', ({ interactive }) => {
+    describe('When continued', () => {
+      it('Then REBASE_HEAD still names the stopped commit, as git leaves it', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await writeAddCommit(ctx, 'f.txt', 'l1\nl2\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await checkout(ctx, { rev: 'topic' });
+        const t1 = await writeAddCommit(ctx, 'f.txt', 'l1\nTOPIC\n', 't1');
+        await checkout(ctx, { rev: 'main' });
+        await writeAddCommit(ctx, 'f.txt', 'l1\nMAIN\n', 'm1');
+        await checkout(ctx, { rev: 'topic' });
+        await rebaseRun(ctx, {
+          upstream: 'main',
+          ...(interactive
+            ? { interactive: [{ action: 'reword', oid: t1, message: 't1 reworded' }] }
+            : {}),
+        });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nRESOLVED\n');
+        await add(ctx, ['f.txt']);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(`${t1}\n`);
+      });
+    });
+  });
+
   describe('Given an interactive rebase with no stop', () => {
     describe('When it finishes', () => {
       it('Then no REBASE_HEAD exists', async () => {
