@@ -96,9 +96,10 @@ describe('rebaseRun -i over a pick that became empty', () => {
     it('Then it returns the empty result naming o2 with one pick remaining', async () => {
       // Arrange
       const { ctx, o1, o2, o3 } = await seedEmptyPick();
+      const sut = rebaseRun;
 
       // Act
-      const sut = await rebaseRun(ctx, {
+      const result = await sut(ctx, {
         upstream: 'other',
         interactive: [
           { action: 'pick', oid: o1 },
@@ -108,7 +109,7 @@ describe('rebaseRun -i over a pick that became empty', () => {
       });
 
       // Assert
-      expect(sut).toEqual({ kind: 'empty', commit: o2, remaining: 1 });
+      expect(result).toEqual({ kind: 'empty', commit: o2, remaining: 1 });
     });
 
     it('Then HEAD is detached at the replay of o1 and the branch still names o3', async () => {
@@ -164,9 +165,10 @@ describe('rebaseRun -i over a pick that became empty', () => {
     it('Then it stops empty and keeps the original message', async () => {
       // Arrange
       const { ctx, o1, o2 } = await seedEmptyPick();
+      const sut = rebaseRun;
 
       // Act
-      const sut = await rebaseRun(ctx, {
+      const result = await sut(ctx, {
         upstream: 'other',
         interactive: [
           { action: 'pick', oid: o1 },
@@ -175,7 +177,7 @@ describe('rebaseRun -i over a pick that became empty', () => {
       });
 
       // Assert
-      expect(sut).toEqual({ kind: 'empty', commit: o2, remaining: 0 });
+      expect(result).toEqual({ kind: 'empty', commit: o2, remaining: 0 });
       expect(await readMerge(ctx, 'message')).toBe('o2\n');
       expect(await readMerge(ctx, 'done')).toMatch(new RegExp(`reword ${o2} # o2\\n$`));
     });
@@ -185,9 +187,10 @@ describe('rebaseRun -i over a pick that became empty', () => {
     it('Then it stops empty rather than stopped and writes no amend', async () => {
       // Arrange
       const { ctx, o1, o2 } = await seedEmptyPick();
+      const sut = rebaseRun;
 
       // Act
-      const sut = await rebaseRun(ctx, {
+      const result = await sut(ctx, {
         upstream: 'other',
         interactive: [
           { action: 'pick', oid: o1 },
@@ -196,7 +199,7 @@ describe('rebaseRun -i over a pick that became empty', () => {
       });
 
       // Assert
-      expect(sut).toEqual({ kind: 'empty', commit: o2, remaining: 0 });
+      expect(result).toEqual({ kind: 'empty', commit: o2, remaining: 0 });
       expect(await exists(ctx, 'rebase-merge/amend')).toBe(false);
     });
   });
@@ -205,9 +208,10 @@ describe('rebaseRun -i over a pick that became empty', () => {
     it('Then HEAD is the upstream tip and nothing is recorded as rewritten', async () => {
       // Arrange
       const { ctx, o2, o3, otherTip } = await seedEmptyPick();
+      const sut = rebaseRun;
 
       // Act
-      const sut = await rebaseRun(ctx, {
+      const result = await sut(ctx, {
         upstream: 'other',
         interactive: [
           { action: 'pick', oid: o2 },
@@ -216,7 +220,7 @@ describe('rebaseRun -i over a pick that became empty', () => {
       });
 
       // Assert
-      expect(sut).toEqual({ kind: 'empty', commit: o2, remaining: 1 });
+      expect(result).toEqual({ kind: 'empty', commit: o2, remaining: 1 });
       expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(otherTip);
       expect(await exists(ctx, 'rebase-merge/rewritten-list')).toBe(false);
     });
@@ -227,9 +231,10 @@ describe('rebaseRun -i over a pick that became empty', () => {
       // Arrange
       const { ctx, o1, o3 } = await seedEmptyPick();
       const oe = (await commit(ctx, { message: 'oe', author: AUTHOR, allowEmpty: true })).id;
+      const sut = rebaseRun;
 
       // Act
-      const sut = await rebaseRun(ctx, {
+      const result = await sut(ctx, {
         upstream: 'other',
         interactive: [
           { action: 'pick', oid: o1 },
@@ -239,7 +244,7 @@ describe('rebaseRun -i over a pick that became empty', () => {
       });
 
       // Assert
-      expect(sut.kind).toBe('rebased');
+      expect(result.kind).toBe('rebased');
     });
   });
 
@@ -247,9 +252,10 @@ describe('rebaseRun -i over a pick that became empty', () => {
     it('Then it is committed, not stopped on', async () => {
       // Arrange
       const { ctx, o1, o3 } = await seedEmptyPick();
+      const sut = rebaseRun;
 
       // Act
-      const sut = await rebaseRun(ctx, {
+      const result = await sut(ctx, {
         upstream: 'other',
         interactive: [
           { action: 'pick', oid: o1 },
@@ -258,7 +264,7 @@ describe('rebaseRun -i over a pick that became empty', () => {
       });
 
       // Assert
-      expect(sut.kind).toBe('rebased');
+      expect(result.kind).toBe('rebased');
     });
   });
 
@@ -272,15 +278,16 @@ describe('rebaseRun -i over a pick that became empty', () => {
       await branchCreate(ctx, { name: 'topic' });
       await checkout(ctx, { rev: 'topic' });
       const empty = (await commit(ctx, { message: 'oe', author: AUTHOR, allowEmpty: true })).id;
+      const sut = rebaseRun;
 
       // Act
-      const sut = await rebaseRun(ctx, {
+      const result = await sut(ctx, {
         upstream: 'main',
         interactive: [{ action: 'pick', oid: empty }],
       });
 
       // Assert
-      expect(sut.kind).toBe('rebased');
+      expect(result.kind).toBe('rebased');
       expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(empty);
     });
   });
@@ -291,9 +298,10 @@ describe('rebaseRun -i over a pick that became empty', () => {
       it('Then it melds without a stop', async () => {
         // Arrange
         const { ctx, o1, o2 } = await seedEmptyPick();
+        const sut = rebaseRun;
 
         // Act
-        const sut = await rebaseRun(ctx, {
+        const result = await sut(ctx, {
           upstream: 'other',
           interactive: [
             { action: 'pick', oid: o1 },
@@ -302,7 +310,7 @@ describe('rebaseRun -i over a pick that became empty', () => {
         });
 
         // Assert
-        expect(sut.kind).toBe('rebased');
+        expect(result.kind).toBe('rebased');
       });
     },
   );
@@ -329,12 +337,13 @@ describe('a resumed all-pick rebase over a later pick that became empty', () => 
     it('Then it stops empty again naming o4w with nothing remaining', async () => {
       // Arrange
       const { ctx, o4w } = await stopAtO2();
+      const sut = rebaseContinue;
 
       // Act
-      const sut = await rebaseContinue(ctx);
+      const result = await sut(ctx);
 
       // Assert
-      expect(sut).toEqual({ kind: 'empty', commit: o4w, remaining: 0 });
+      expect(result).toEqual({ kind: 'empty', commit: o4w, remaining: 0 });
       expect(await readGit(ctx, 'CHERRY_PICK_HEAD')).toBe(`${o4w}\n`);
       expect(await exists(ctx, 'rebase-merge/drop_redundant_commits')).toBe(false);
     });
@@ -344,16 +353,17 @@ describe('a resumed all-pick rebase over a later pick that became empty', () => 
     it('Then it stops empty again naming o4w with nothing remaining', async () => {
       // Arrange
       const { ctx, o4w } = await stopAtO2();
+      const sut = rebaseSkip;
 
       // Act
-      const sut = await rebaseSkip(ctx);
+      const result = await sut(ctx);
 
       // Assert
-      expect(sut).toEqual({ kind: 'empty', commit: o4w, remaining: 0 });
+      expect(result).toEqual({ kind: 'empty', commit: o4w, remaining: 0 });
     });
   });
 
-  describe('Given an oq refused by an untracked q and followed by the empty o2', () => {
+  describe('Given an oq refused by an untracked q and followed by the empty o2, When q is removed and rebase continued', () => {
     it('Then removing q and continuing stops empty at o2', async () => {
       // Arrange
       const { ctx, o1, oq, oqGone, o2, o3 } = await seedEmptyPick({ oq: true });
@@ -373,12 +383,13 @@ describe('a resumed all-pick rebase over a later pick that became empty', () => 
         expect((error as { data: { code: string } }).data.code).toBe('WORKING_TREE_DIRTY');
       }
       await ctx.fs.rm(`${ctx.layout.workDir}/q`);
+      const sut = rebaseContinue;
 
       // Act
-      const sut = await rebaseContinue(ctx);
+      const result = await sut(ctx);
 
       // Assert
-      expect(sut).toEqual({ kind: 'empty', commit: o2, remaining: 1 });
+      expect(result).toEqual({ kind: 'empty', commit: o2, remaining: 1 });
     });
   });
 });
@@ -403,12 +414,13 @@ describe('a resumed flat rebase over a later pick that became empty', () => {
       expect(stopped.kind).toBe('conflict');
       await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a`, 'R\n2\n3\n');
       await add(ctx, ['a']);
+      const sut = rebaseContinue;
 
       // Act
-      const sut = await rebaseContinue(ctx);
+      const result = await sut(ctx);
 
       // Assert
-      expect(sut.kind).toBe('rebased');
+      expect(result.kind).toBe('rebased');
     });
   });
 });
@@ -435,47 +447,55 @@ const seedEmptyBase = async (member: 'carried' | 'empty') => {
 };
 
 describe('rebaseRun -i over a fixup or squash that empties its group', () => {
-  const emptiedByFixup = async (action: 'fixup' | 'squash' = 'fixup') => {
+  const emptyingFixup = async (action: 'fixup' | 'squash' = 'fixup') => {
     const seeded = await seedEmptyPick({ o5rmz: true });
-    const { ctx, o1, o3, o5rmz } = seeded;
-    const result = await rebaseRun(ctx, {
+    const { o1, o3, o5rmz } = seeded;
+    const options = {
       upstream: 'other',
       interactive: [
         { action: 'pick', oid: o1 },
         { action: 'pick', oid: o3 },
         { action, oid: o5rmz },
       ],
-    });
-    return { ...seeded, result };
+    } as const;
+    return { ...seeded, options };
+  };
+
+  const stoppedOnFixup = async () => {
+    const seeded = await emptyingFixup();
+    await rebaseRun(seeded.ctx, seeded.options);
+    return seeded;
   };
 
   describe('Given pick o1, pick o3, fixup o5rmz that undoes o3, When rebased', () => {
     it('Then it returns the empty result naming o5rmz with nothing remaining', async () => {
       // Arrange
-      const { o5rmz, result } = await emptiedByFixup();
+      const { ctx, o5rmz, options } = await emptyingFixup();
+      const sut = rebaseRun;
 
       // Act
-      const sut = result;
+      const result = await sut(ctx, options);
 
       // Assert
-      expect(sut).toEqual({ kind: 'empty', commit: o5rmz, remaining: 0 });
+      expect(result).toEqual({ kind: 'empty', commit: o5rmz, remaining: 0 });
     });
 
     it('Then the stop state is the meld stop file set naming o5rmz, with no CHERRY_PICK_HEAD', async () => {
       // Arrange
-      const { ctx, o3, o5rmz } = await emptiedByFixup();
-      const head = await resolveRef(ctx, 'HEAD' as RefName);
-      const template = readMerge(ctx, 'message-squash');
+      const { ctx, o3, o5rmz, options } = await emptyingFixup();
+      const sut = rebaseRun;
 
       // Act
-      const sut = readMerge(ctx, 'current-fixups');
+      await sut(ctx, options);
 
       // Assert
+      const head = await resolveRef(ctx, 'HEAD' as RefName);
+      const template = await readMerge(ctx, 'message-squash');
       expect(await readMerge(ctx, 'amend')).toBe(`${head}\n`);
-      expect(await sut).toBe(`fixup ${o5rmz}`);
+      expect(await readMerge(ctx, 'current-fixups')).toBe(`fixup ${o5rmz}`);
       expect(await readMerge(ctx, 'message-fixup')).toBe('o3\n');
-      expect(await readMerge(ctx, 'message')).toBe(await template);
-      expect(await readGit(ctx, 'MERGE_MSG')).toBe(await template);
+      expect(await readMerge(ctx, 'message')).toBe(template);
+      expect(await readGit(ctx, 'MERGE_MSG')).toBe(template);
       expect(await readMerge(ctx, 'stopped-sha')).toBe(`${o5rmz}\n`);
       expect(await readGit(ctx, 'REBASE_HEAD')).toBe(`${o5rmz}\n`);
       expect(await exists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
@@ -485,13 +505,14 @@ describe('rebaseRun -i over a fixup or squash that empties its group', () => {
 
     it('Then HEAD stays at the replay of o3 and the member change is staged', async () => {
       // Arrange
-      const { ctx } = await emptiedByFixup();
+      const { ctx, options } = await emptyingFixup();
+      const sut = rebaseRun;
 
       // Act
-      const sut = (await reflogMessages(ctx, 'HEAD'))[0];
+      await sut(ctx, options);
 
       // Assert
-      expect(sut).toBe('rebase (pick): o3');
+      expect((await reflogMessages(ctx, 'HEAD'))[0]).toBe('rebase (pick): o3');
       expect((await readIndex(ctx)).entries.map((e) => e.path)).not.toContain('z');
     });
   });
@@ -499,26 +520,28 @@ describe('rebaseRun -i over a fixup or squash that empties its group', () => {
   describe('Given pick o1, pick o3, squash o5rmz that undoes o3, When rebased', () => {
     it('Then it stops empty with the squash template and no message-fixup', async () => {
       // Arrange
-      const { ctx, o5rmz, result } = await emptiedByFixup('squash');
+      const { ctx, o5rmz, options } = await emptyingFixup('squash');
+      const sut = rebaseRun;
 
       // Act
-      const sut = await readMerge(ctx, 'message-squash');
+      const result = await sut(ctx, options);
 
       // Assert
       expect(result).toEqual({ kind: 'empty', commit: o5rmz, remaining: 0 });
-      expect(sut).toContain('This is the commit message #2:');
+      expect(await readMerge(ctx, 'message-squash')).toContain('This is the commit message #2:');
       expect(await readMerge(ctx, 'current-fixups')).toBe(`squash ${o5rmz}`);
       expect(await exists(ctx, 'rebase-merge/message-fixup')).toBe(false);
     });
   });
 
-  describe('Given a fixup whose change other carries, on a kept originally empty base', () => {
+  describe('Given a fixup whose change other carries, on a kept originally empty base, When rebased', () => {
     it('Then it stops empty', async () => {
       // Arrange
       const { ctx, oe, fx } = await seedEmptyBase('carried');
+      const sut = rebaseRun;
 
       // Act
-      const sut = await rebaseRun(ctx, {
+      const result = await sut(ctx, {
         upstream: 'other',
         interactive: [
           { action: 'pick', oid: oe },
@@ -527,17 +550,18 @@ describe('rebaseRun -i over a fixup or squash that empties its group', () => {
       });
 
       // Assert
-      expect(sut).toEqual({ kind: 'empty', commit: fx, remaining: 0 });
+      expect(result).toEqual({ kind: 'empty', commit: fx, remaining: 0 });
     });
   });
 
-  describe('Given a fixup of an originally empty commit on an originally empty base', () => {
+  describe('Given a fixup of an originally empty commit on an originally empty base, When rebased', () => {
     it('Then it melds without a stop', async () => {
       // Arrange
       const { ctx, oe, fx } = await seedEmptyBase('empty');
+      const sut = rebaseRun;
 
       // Act
-      const sut = await rebaseRun(ctx, {
+      const result = await sut(ctx, {
         upstream: 'other',
         interactive: [
           { action: 'pick', oid: oe },
@@ -546,24 +570,25 @@ describe('rebaseRun -i over a fixup or squash that empties its group', () => {
       });
 
       // Assert
-      expect(sut.kind).toBe('rebased');
+      expect(result.kind).toBe('rebased');
     });
   });
 
   describe('Given the stop over fixup o5rmz, When continued', () => {
     it('Then o3 is amended to its parent tree with its own message', async () => {
       // Arrange
-      const { ctx } = await emptiedByFixup();
+      const { ctx } = await stoppedOnFixup();
       const stoppedHead = await resolveRef(ctx, 'HEAD' as RefName);
+      const sut = rebaseContinue;
 
       // Act
-      const sut = await rebaseContinue(ctx);
+      const result = await sut(ctx);
 
       // Assert
       const head = await resolveRef(ctx, 'HEAD' as RefName);
       const headData = await readCommitData(ctx, head);
       const parentData = await readCommitData(ctx, headData.parents[0] as ObjectId);
-      expect(sut.kind).toBe('rebased');
+      expect(result.kind).toBe('rebased');
       expect(head).not.toBe(stoppedHead);
       expect(headData.tree).toBe(parentData.tree);
       expect(headData.message).toBe('o3\n');
@@ -573,14 +598,15 @@ describe('rebaseRun -i over a fixup or squash that empties its group', () => {
   describe('Given the stop over fixup o5rmz, When skipped', () => {
     it('Then the replay of o3 is kept', async () => {
       // Arrange
-      const { ctx } = await emptiedByFixup();
+      const { ctx } = await stoppedOnFixup();
       const stoppedHead = await resolveRef(ctx, 'HEAD' as RefName);
+      const sut = rebaseSkip;
 
       // Act
-      const sut = await rebaseSkip(ctx);
+      const result = await sut(ctx);
 
       // Assert
-      expect(sut.kind).toBe('rebased');
+      expect(result.kind).toBe('rebased');
       expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(stoppedHead);
     });
   });

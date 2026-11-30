@@ -288,12 +288,13 @@ describe('rebase-state', () => {
         // Arrange
         const ctx = createMemoryContext();
         await writeRebaseStop(ctx, { ...STOP, redundantCommits: 'drop' });
+        const sut = readRedundantCommitPolicy;
 
         // Act
-        const sut = await readRedundantCommitPolicy(ctx);
+        const result = await sut(ctx);
 
         // Assert
-        expect(sut).toBe('drop');
+        expect(result).toBe('drop');
       });
     });
 
@@ -302,12 +303,13 @@ describe('rebase-state', () => {
         // Arrange
         const ctx = createMemoryContext();
         await writeRebaseStop(ctx, STOP);
+        const sut = readRedundantCommitPolicy;
 
         // Act
-        const sut = await readRedundantCommitPolicy(ctx);
+        const result = await sut(ctx);
 
         // Assert
-        expect(sut).toBe('stop');
+        expect(result).toBe('stop');
       });
     });
 
