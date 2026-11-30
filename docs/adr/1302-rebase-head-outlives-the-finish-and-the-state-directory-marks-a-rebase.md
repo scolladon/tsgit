@@ -39,3 +39,14 @@ refuse; git detects a rebase by its state directory.
 
 - Every `assertNoPendingOperation` consumer changes its rebase marker; one unit row each, and
   an interop pin of a `merge` after a finished last-line stop.
+
+## Refinements adopted at planning
+
+**Adopted-as-recommended (no trade-off, ADR-226):**
+
+- A rebase is in progress when `rebase-merge/` exists, or `rebase-apply/` exists without its
+  `applying` file. This is git's `wt_status_check_rebase`, and tsgit's `rebasingBranch` already
+  reads it, so the two predicates agree. A git `am` stop is not a rebase.
+- `rebase.run` checks its own state directory before the other pending markers, as git does
+  ("already a rebase-merge directory"). An empty stop holds `CHERRY_PICK_HEAD` beside
+  `rebase-merge/`, so the shared marker order would refuse with `cherry-pick` instead.
