@@ -20,7 +20,7 @@
 - A part that would be a pure test pass over already-landed code merges into its
   neighbour.
 - A part should land in ~100 tool calls. More than ~5 RED→GREEN cycles, or more than 6
-  files in its `### Context` block, is two parts. What counts is a backticked path:
+  files in its `### Context` block, is two parts. What counts is a path in backticks:
   backtick the files the part CREATES or EDITS, and write read-only reference paths in
   plain text.
 
@@ -453,7 +453,7 @@ precedent), src/application/commands/pull.ts (`PullResult.rebase`, type only).
    bytes; the oids match because both clocks and identities are pinned), plus CHERRY_PICK_HEAD, REBASE_HEAD, MERGE_MSG,
    AUTO_MERGE, ORIG_HEAD, HEAD, refs/heads/withO and the HEAD reflog, byte-equal; tsgit returns
    `empty`. A file that differs for a reason outside this change is an IMPACT line in the
-   handback, never an exclusion. I2/I3/I4 (E7 reword, E8 edit, E11 first line). Today tsgit
+   hand-back, never an exclusion. I2/I3/I4 (E7 reword, E8 edit, E11 first line). Today tsgit
    finishes.
 10. GUARD (interop) I5 (E9, E10) and I6 (E12): both tools finish with the same tree and commit
     count.
@@ -675,7 +675,7 @@ Files edited:
   - Resume needs no new code if the pins hold: `continue` → `resumeInteractiveStop` (line
     ~2096) sees `currentFixups` and a tree ≠ HEAD's → `commitFixupResolution` (line ~2146)
     amends to the staged tree (F2); `skip` → `rebaseSkipInteractive` resets to HEAD and keeps
-    the group commit (F3). The "emptybase" variant stages nothing, so its continue is the clean
+    the group commit (F3). The empty-base variant stages nothing, so its continue is the clean
     path (`dropFixupGroup`, keep HEAD) — pin it against git before relying on it.
 - `test/unit/application/commands/rebase-empty-pick.test.ts` — meld rows; add an `o5rmz`
   option (removes `z` on top of `o3`) to the seed, and an originally-empty-base seed.
