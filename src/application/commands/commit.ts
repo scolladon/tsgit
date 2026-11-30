@@ -147,7 +147,7 @@ export const commit = async (ctx: Context, opts: CommitOptions): Promise<CommitR
   const ownIdentity = resolveAuthor(buildResolverInput(opts.author, configUser));
   const committer = resolveCommitter(buildCommitterInput(opts.committer, ownIdentity, configUser));
   const whence = await commitWhenceOf(ctx, markers);
-  const author = await authorOf(ctx, whence, opts.author, ownIdentity, cherryPickHead);
+  const author = await authorOf(ctx, opts.author, ownIdentity, cherryPickHead);
   const head = await readHeadRaw(ctx);
   const parentId = head.kind === 'symbolic' ? await tryResolve(ctx, head.target) : head.id;
   const parents = await buildParents(ctx, parentId, markers.mergeHeads);
@@ -325,13 +325,12 @@ const commitWhenceOf = async (ctx: Context, markers: PendingMarkers): Promise<Co
 /** A commit concluding a pick keeps the picked commit's author unless one is given, as git does. */
 const authorOf = async (
   ctx: Context,
-  whence: CommitWhence,
   explicit: AuthorIdentity | undefined,
   own: AuthorIdentity,
   pickedHead: ObjectId | undefined,
 ): Promise<AuthorIdentity> => {
   if (explicit !== undefined) return explicit;
-  if (pickedHead === undefined || whence === 'merge') return own;
+  if (pickedHead === undefined) return own;
   return (await readCommitData(ctx, pickedHead)).author;
 };
 
