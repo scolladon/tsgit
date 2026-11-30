@@ -11,11 +11,17 @@ import {
   rebaseSkip,
 } from '../../../../src/application/commands/rebase.js';
 import { rm } from '../../../../src/application/commands/rm.js';
+import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import { readCommitData } from '../../../../src/application/primitives/internal/read-commit-data.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
+import { updateRef } from '../../../../src/application/primitives/update-ref.js';
+import { writeObject } from '../../../../src/application/primitives/write-object.js';
+import { writeTree } from '../../../../src/application/primitives/write-tree.js';
+import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
+import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
 
 const AUTHOR: AuthorIdentity = {
@@ -608,6 +614,61 @@ describe('rebaseRun -i over a fixup or squash that empties its group', () => {
       // Assert
       expect(result.kind).toBe('rebased');
       expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(stoppedHead);
+    });
+  });
+});
+
+describe('a resumed rebase whose group head is a root commit', () => {
+  /** main: h0 adds a and f, c1 rewrites f, c2 removes a. unrelated: an unrelated root R holding only a. */
+  const seedRootOnto = async () => {
+    const ctx = createMemoryContext();
+    await init(ctx);
+    await setUser(ctx);
+    await writeAddCommit(ctx, 'a', '1\n', 'h0');
+    const h0 = await writeAddCommit(ctx, 'f', 'f0\n', 'h0f');
+    const c1 = await writeAddCommit(ctx, 'f', 'f1\n', 'c1');
+    const c2 = await dropFile(ctx, 'a');
+    const blob = await writeObject(ctx, {
+      type: 'blob',
+      content: new TextEncoder().encode('1\n'),
+      id: '' as ObjectId,
+    });
+    const tree = await writeTree(ctx, [treeEntry(FILE_MODE.REGULAR, 'a' as never, blob)]);
+    const root = await createCommit(ctx, {
+      tree,
+      parents: [],
+      author: AUTHOR,
+      committer: AUTHOR,
+      message: 'R\n',
+      extraHeaders: [],
+    });
+    await updateRef(ctx, 'refs/heads/unrelated' as RefName, root, {
+      reflogMessage: 'branch: seed',
+    });
+    return { ctx, h0, c1, c2, root };
+  };
+
+  describe('Given pick c1 skipped after its conflict and fixup c2 that removes the root commit tree, When the conflict is skipped', () => {
+    it('Then it stops empty naming c2 with the removal staged', async () => {
+      // Arrange
+      const { ctx, h0, c1, c2, root } = await seedRootOnto();
+      await rebaseRun(ctx, {
+        upstream: h0,
+        onto: 'unrelated',
+        interactive: [
+          { action: 'pick', oid: c1 },
+          { action: 'fixup', oid: c2 },
+        ],
+      });
+      const sut = rebaseSkip;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result).toEqual({ kind: 'empty', commit: c2, remaining: 0 });
+      expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(root);
+      expect((await readIndex(ctx)).entries).toHaveLength(0);
     });
   });
 });
