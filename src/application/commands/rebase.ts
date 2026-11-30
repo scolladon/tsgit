@@ -1764,6 +1764,7 @@ const meldEmptiesGroup = async (
   const parentTree =
     parentId === undefined ? emptyTreeOid(ctx.hashConfig) : await treeOf(ctx, parentId);
   if (outcome.mergedTree !== parentTree) return false;
+  // Stryker disable next-line ConditionalExpression: equivalent — an originally empty member changes nothing on its side, so its clean merge always yields oursTree; the first operand only skips the tree read, as git's is_index_unchanged does.
   return outcome.mergedTree !== outcome.oursTree || !(await isOriginallyEmpty(ctx, cData));
 };
 
