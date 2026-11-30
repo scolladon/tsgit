@@ -5492,3 +5492,158 @@ describe('rebase -i over a line an untracked occupant refuses', () => {
     });
   });
 });
+
+const gitFileExists = (ctx: Context, name: string): Promise<boolean> =>
+  ctx.fs.exists(`${ctx.layout.gitDir}/${name}`);
+
+const plantStopMarkers = async (ctx: Context): Promise<void> => {
+  const stopped = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/rebase-merge/stopped-sha`);
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`, stopped);
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`, stopped);
+};
+
+const resolveToHead = async (ctx: Context, content: string): Promise<void> => {
+  await ctx.fs.writeUtf8(work(ctx, 'f.txt'), content);
+  await add(ctx, ['f.txt']);
+};
+
+const interactiveStop = async (
+  lastLine: boolean,
+): Promise<Awaited<ReturnType<typeof seedTopicConflict>>> => {
+  const seeded = await seedTopicConflict();
+  const { ctx, t1, t2, t3 } = seeded;
+  const tail = lastLine ? [] : [{ action: 'pick' as const, oid: t3 }];
+  await rebaseRun(ctx, {
+    upstream: 'main',
+    interactive: [
+      { action: 'pick', oid: t1 },
+      { action: 'reword', oid: t2, message: 'reworded' },
+      ...tail,
+    ],
+  });
+  await plantStopMarkers(ctx);
+  return seeded;
+};
+
+describe('rebase stop cleanup on resume', () => {
+  describe('Given a flat conflict stop resolved back to HEAD', () => {
+    describe('When continued', () => {
+      it('Then MERGE_MSG is gone', async () => {
+        // Arrange
+        const ctx = await seedConflict();
+        await resolveToHead(ctx, 'l1\nMAIN\n');
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await gitFileExists(ctx, 'MERGE_MSG')).toBe(false);
+      });
+
+      it('Then CHERRY_PICK_HEAD is gone and AUTO_MERGE is kept', async () => {
+        // Arrange
+        const ctx = await seedConflict();
+        await plantStopMarkers(ctx);
+        await resolveToHead(ctx, 'l1\nMAIN\n');
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await gitFileExists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+        expect(await gitFileExists(ctx, 'AUTO_MERGE')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a flat conflict stop resolved with a change and a CHERRY_PICK_HEAD', () => {
+    describe('When continued', () => {
+      it('Then CHERRY_PICK_HEAD is gone', async () => {
+        // Arrange
+        const ctx = await seedConflict();
+        await plantStopMarkers(ctx);
+        await resolveToHead(ctx, 'l1\nRESOLVED\n');
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await gitFileExists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an interactive conflict stop on a middle reword resolved back to HEAD', () => {
+    describe('When continued', () => {
+      it('Then MERGE_MSG and CHERRY_PICK_HEAD are gone', async () => {
+        // Arrange
+        const { ctx } = await interactiveStop(false);
+        await resolveToHead(ctx, 'MAIN\n');
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await gitFileExists(ctx, 'MERGE_MSG')).toBe(false);
+        expect(await gitFileExists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an interactive conflict stop on the last reword resolved back to HEAD', () => {
+    describe('When continued', () => {
+      it('Then CHERRY_PICK_HEAD is gone and AUTO_MERGE is kept', async () => {
+        // Arrange
+        const { ctx } = await interactiveStop(true);
+        await resolveToHead(ctx, 'MAIN\n');
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await gitFileExists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+        expect(await gitFileExists(ctx, 'AUTO_MERGE')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an interactive conflict stop on a middle line', () => {
+    describe('When skipped', () => {
+      it('Then MERGE_MSG and CHERRY_PICK_HEAD are gone', async () => {
+        // Arrange
+        const { ctx } = await interactiveStop(false);
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await gitFileExists(ctx, 'MERGE_MSG')).toBe(false);
+        expect(await gitFileExists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an interactive conflict stop on the last line', () => {
+    describe('When skipped', () => {
+      it('Then MERGE_MSG, CHERRY_PICK_HEAD and AUTO_MERGE are gone', async () => {
+        // Arrange
+        const { ctx } = await interactiveStop(true);
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await gitFileExists(ctx, 'MERGE_MSG')).toBe(false);
+        expect(await gitFileExists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+        expect(await gitFileExists(ctx, 'AUTO_MERGE')).toBe(false);
+      });
+    });
+  });
+});

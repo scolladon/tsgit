@@ -27,6 +27,7 @@ import { openRepository } from '../../src/index.node.js';
 import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
 
 const ROW_TIMEOUT = 60_000;
+const HOOK_OUT = 'post-rewrite-out';
 const EPOCH = 1_700_000_000;
 const DATED_ENV = {
   ...runGitEnv(),
@@ -185,6 +186,140 @@ const finishBoth = async (scenario: Scenario, theirs: string, ours: string, repo
   await repo.rebase.continue();
 };
 
+/** main: base adds a. other: ox adds x and w. withO: o1 adds y, o2 adds x (empty on other), o3 adds z. */
+const setUpEmptyPick = (dir: string): void => {
+  runGit(['init', '-q', '-b', 'main', dir], { env: DATED_ENV });
+  dated(dir, 'config', 'user.name', 'A');
+  dated(dir, 'config', 'user.email', 'a@x');
+  commitFile(dir, 'a', '1\n2\n3\n', 'base');
+  dated(dir, 'checkout', '-q', '-b', 'other');
+  writeFileSync(path.join(dir, 'x'), 'x\n');
+  writeFileSync(path.join(dir, 'w'), 'w\n');
+  dated(dir, 'add', 'x', 'w');
+  dated(dir, 'commit', '-q', '-m', 'ox');
+  dated(dir, 'checkout', '-q', '-b', 'withO', 'main');
+  for (const file of ['y', 'x', 'z']) commitFile(dir, file, `${file}\n`, `o-${file}`);
+  const hook = path.join(dir, '.git', 'hooks', 'post-rewrite');
+  writeFileSync(
+    hook,
+    `#!/bin/sh\n[ "$1" = rebase ] && cat >> "$(git rev-parse --git-dir)/${HOOK_OUT}"\n`,
+    {
+      mode: 0o755,
+    },
+  );
+};
+
+const gitMarker = (dir: string, name: string): boolean => existsSync(path.join(dir, '.git', name));
+
+const hookOutput = (dir: string): string =>
+  gitMarker(dir, HOOK_OUT) ? readFileSync(path.join(dir, '.git', HOOK_OUT), 'utf8') : '';
+
+/** Both repositories are stopped by git; only the resume differs. */
+const stopWithGit = (
+  dir: string,
+  upstream: string,
+  setUpDir: (dir: string) => void,
+  todoActions: ReadonlyArray<string>,
+  range: string,
+): void => {
+  setUpDir(dir);
+  const todoFile = `${dir}.todo`;
+  const oids = dated(dir, 'rev-list', '--reverse', range).trim().split('\n');
+  const todo = oids.map((oid, i) => `${todoActions[i] ?? 'pick'} ${oid} # x\n`).join('');
+  writeFileSync(todoFile, todo);
+  tryRunGitWithExit(['-C', dir, '-c', `sequence.editor=cp ${todoFile}`, 'rebase', '-i', upstream], {
+    env: DATED_ENV,
+  });
+};
+
+type Resume = 'continue' | 'skip';
+
+interface StopRow {
+  readonly label: string;
+  readonly setUpDir: (dir: string) => void;
+  readonly upstream: string;
+  readonly range: string;
+  readonly actions: ReadonlyArray<string>;
+  readonly prepare: (dir: string) => void;
+  readonly resume: Resume;
+}
+
+const noPreparation = (): void => {};
+
+const resolveToHead = (dir: string): void => {
+  writeFileSync(path.join(dir, 'a'), 'A\n2\n3\n');
+  dated(dir, 'add', 'a');
+};
+
+const stageQ = (dir: string): void => {
+  writeFileSync(path.join(dir, 'q'), 'q\n');
+  dated(dir, 'add', 'q');
+};
+
+const EMPTY_PICK = { setUpDir: setUpEmptyPick, upstream: 'other', range: 'other..withO' } as const;
+const CONFLICT_LAST = {
+  setUpDir: (dir: string) => setUp(dir, []),
+  upstream: 'other',
+  range: 'other..topic',
+} as const;
+const CONFLICT = {
+  setUpDir: (dir: string) => setUp(dir, ['e']),
+  upstream: 'other',
+  range: 'other..topic',
+} as const;
+
+const STOP_ROWS: ReadonlyArray<StopRow> = [
+  {
+    ...EMPTY_PICK,
+    label: 'an empty pick continued',
+    actions: ['pick', 'pick', 'pick'],
+    prepare: noPreparation,
+    resume: 'continue',
+  },
+  {
+    ...EMPTY_PICK,
+    label: 'an empty reword continued',
+    actions: ['pick', 'reword', 'pick'],
+    prepare: noPreparation,
+    resume: 'continue',
+  },
+  {
+    ...EMPTY_PICK,
+    label: 'an empty reword skipped',
+    actions: ['pick', 'reword', 'pick'],
+    prepare: noPreparation,
+    resume: 'skip',
+  },
+  {
+    ...EMPTY_PICK,
+    label: 'an empty edit with a staged file continued',
+    actions: ['pick', 'edit', 'pick'],
+    prepare: stageQ,
+    resume: 'continue',
+  },
+  {
+    ...CONFLICT,
+    label: 'a middle reword conflict resolved to HEAD',
+    actions: ['reword', 'pick'],
+    prepare: resolveToHead,
+    resume: 'continue',
+  },
+  {
+    ...CONFLICT,
+    label: 'a middle reword conflict skipped',
+    actions: ['reword', 'pick'],
+    prepare: noPreparation,
+    resume: 'skip',
+  },
+  {
+    ...CONFLICT_LAST,
+    label: 'a last-line pick conflict resolved to HEAD',
+    actions: ['pick'],
+    prepare: resolveToHead,
+    resume: 'continue',
+  },
+];
+
 beforeAll(() => {
   if (!GIT_AVAILABLE) return;
   root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tsgit-interop-rebase-head-')));
@@ -261,6 +396,41 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           // Assert
           expect(rebaseHead(theirs)).toBeUndefined();
           expect(rebaseHead(ours)).toBeUndefined();
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(STOP_ROWS)('Given a git stop on $label', (row) => {
+    describe('When git resumes one copy and tsgit the other', () => {
+      it(
+        'Then the resumed state, tree and post-rewrite input match git and no stop marker stays',
+        async () => {
+          // Arrange
+          const theirs = path.join(root, `git-${Math.random().toString(36).slice(2)}`);
+          const ours = `${theirs}-ts`;
+          for (const dir of [theirs, ours]) {
+            stopWithGit(dir, row.upstream, row.setUpDir, row.actions, row.range);
+            row.prepare(dir);
+          }
+          vi.useFakeTimers({ toFake: ['Date'] });
+          vi.setSystemTime(EPOCH * 1000);
+          const repo = await openRepository({ cwd: ours });
+
+          // Act
+          dated(theirs, 'rebase', `--${row.resume}`);
+          await (row.resume === 'skip' ? repo.rebase.skip() : repo.rebase.continue());
+
+          // Assert
+          expect(gitMarker(ours, 'CHERRY_PICK_HEAD')).toBe(gitMarker(theirs, 'CHERRY_PICK_HEAD'));
+          expect(gitMarker(ours, 'MERGE_MSG')).toBe(gitMarker(theirs, 'MERGE_MSG'));
+          expect(gitMarker(ours, 'CHERRY_PICK_HEAD')).toBe(false);
+          expect(gitMarker(ours, 'MERGE_MSG')).toBe(false);
+          expect(dated(ours, 'rev-parse', 'HEAD^{tree}')).toBe(
+            dated(theirs, 'rev-parse', 'HEAD^{tree}'),
+          );
+          expect(hookOutput(ours)).toBe(hookOutput(theirs));
         },
         ROW_TIMEOUT,
       );

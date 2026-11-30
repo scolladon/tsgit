@@ -80,7 +80,7 @@ import { updateRef } from '../primitives/update-ref.js';
 import { walkCommits, walkCommitsStoppingAt } from '../primitives/walk-commits.js';
 import { configuredAutostash } from './internal/autostash-config.js';
 import { removeBranchState, removeCommittedState } from './internal/branch-state.js';
-import { conflictMergeMsg } from './internal/cherry-pick-state.js';
+import { clearCherryPickHead, conflictMergeMsg } from './internal/cherry-pick-state.js';
 import {
   cleanWorkTreePreflight,
   type SubmoduleIgnoreModes,
@@ -1128,7 +1128,7 @@ const commitResolution = async (
   parents: { readonly head: ObjectId; readonly mergeHead: ObjectId | undefined },
 ): Promise<ObjectId | undefined> => {
   if (await treeMatchesCommit(ctx, tree, parents.head)) {
-    if (parents.mergeHead !== undefined) await dropPendingMerge(ctx);
+    await concludeCleanStop(ctx, parents.mergeHead);
     return undefined;
   }
   const resolutionId = await commitStoppedResolution(ctx, state, tree, parents);
@@ -1136,10 +1136,12 @@ const commitResolution = async (
   return resolutionId;
 };
 
-/** A merge resolved to HEAD's own tree commits nothing; its MERGE_HEAD and MERGE_MSG go, MERGE_MODE stays, as in git. */
-const dropPendingMerge = async (ctx: Context): Promise<void> => {
-  await ctx.fs.rm(`${ctx.layout.gitDir}/MERGE_HEAD`);
+/** A stop resolved to HEAD's own tree commits nothing; its MERGE_MSG and CHERRY_PICK_HEAD go
+ *  with any pending MERGE_HEAD, while MERGE_MODE and AUTO_MERGE stay, as in git. */
+const concludeCleanStop = async (ctx: Context, mergeHead: ObjectId | undefined): Promise<void> => {
+  if (mergeHead !== undefined) await ctx.fs.rm(`${ctx.layout.gitDir}/MERGE_HEAD`);
   await clearMergeMsg(ctx);
+  await clearCherryPickHead(ctx);
 };
 
 /** git's `has_unstaged_changes` gate: a tracked file changed but not staged stops `--continue`. */
@@ -2063,6 +2065,7 @@ const rebaseContinueInteractive = async (
   const resumeHead = await resumeInteractiveStop(ctx, state, tree, currentHead);
   // git's `commit_staged_changes` drops AUTO_MERGE once it commits the stop.
   if (resumeHead !== currentHead) await concludeStopCommit(ctx);
+  else await concludeCleanStop(ctx, undefined);
   return replayInteractive(ctx, ic, resumeHead, await resumedSeed(ctx, ic, state, resumeHead));
 };
 
@@ -2096,10 +2099,11 @@ const resumedSeed = async (
   return { applied: [], rewritten: listed, group };
 };
 
-/** The commit that concludes a stop takes its `AUTO_MERGE` and `MERGE_MSG` with it. */
+/** The commit that concludes a stop takes its `AUTO_MERGE`, `MERGE_MSG` and `CHERRY_PICK_HEAD` with it. */
 const concludeStopCommit = async (ctx: Context): Promise<void> => {
   await removeAutoMerge(ctx);
   await clearMergeMsg(ctx);
+  await clearCherryPickHead(ctx);
 };
 
 /** git's `commit_staged_changes`: nothing staged against HEAD → keep HEAD (the
@@ -2189,6 +2193,7 @@ const isEditStop = (state: RebaseState): state is RebaseState & { readonly amend
 const rebaseSkipInteractive = async (ctx: Context, state: RebaseState): Promise<RebaseResult> => {
   const target = await resolveRef(ctx, HEAD);
   await protectedResetWorktreeToCommit(ctx, target);
+  await removeBranchState(ctx, 'silent');
   if (isEditStop(state)) return rebaseContinueInteractive(ctx, state);
   const ic: InteractiveContext = {
     branch: branchOf(state.headName),
