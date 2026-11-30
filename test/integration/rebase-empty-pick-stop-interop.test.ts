@@ -460,6 +460,42 @@ const expectSameStop = ({ theirs, ours }: { theirs: string; ours: string }): voi
   }
 };
 
+interface PolicyRow {
+  readonly label: string;
+  readonly empty: 'drop' | 'keep';
+  readonly interactive: boolean;
+  /** Each resume `continue`s; `resolve` first stages the conflict's resolution. */
+  readonly resumes: ReadonlyArray<'plain' | 'resolve'>;
+}
+
+const POLICY_ROWS: ReadonlyArray<PolicyRow> = [
+  { label: 'flat --empty=keep', empty: 'keep', interactive: false, resumes: ['resolve'] },
+  {
+    label: 'interactive --empty=keep',
+    empty: 'keep',
+    interactive: true,
+    resumes: ['plain', 'resolve'],
+  },
+  {
+    label: 'interactive --empty=drop',
+    empty: 'drop',
+    interactive: true,
+    resumes: ['plain', 'resolve'],
+  },
+];
+
+const FINISHED_FILES = ['HEAD', 'refs/heads/withO', 'logs/HEAD', 'REBASE_HEAD'] as const;
+
+/** git starts the rebase: an interactive one edits its first line, so the first stop is not the conflict. */
+const startGitWithPolicy = (dir: string, row: PolicyRow): void => {
+  const todoFile = `${dir}.todo`;
+  writeFileSync(todoFile, todoWithSubjects(dir, row.interactive ? ['edit'] : []));
+  const editor = row.interactive
+    ? ['-c', `sequence.editor=cp ${todoFile}`, 'rebase', '-i']
+    : ['rebase'];
+  tryRunGitWithExit(['-C', dir, ...editor, `--empty=${row.empty}`, 'other'], { env: DATED_ENV });
+};
+
 const LATER = EPOCH + 1_000;
 const LATER_COMMITTER = {
   ...DATED_ENV,
@@ -1026,6 +1062,35 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           expect(git.exitCode).toBe(128);
           expect(git.stderr).toContain("It looks like 'git am' is in progress. Cannot rebase.");
           expect(refusal).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'am' });
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(POLICY_ROWS)('Given a git $label rebase stopped at a conflict', (row) => {
+    describe('When both tools resume it to the end', () => {
+      it(
+        'Then the empty picks are handled as git does: same commits, reflog and post-rewrite',
+        async () => {
+          // Arrange
+          const { theirs, ours, repo } = await emptyTwin(setUpEmptyAroundConflict);
+          for (const dir of [theirs, ours]) startGitWithPolicy(dir, row);
+
+          // Act
+          for (const phase of row.resumes) {
+            if (phase === 'resolve') resolveConflict([theirs, ours]);
+            gitResume(theirs, 'continue');
+            await repo.rebase.continue();
+          }
+
+          // Assert
+          expect(gitMarker(ours, 'rebase-merge')).toBe(false);
+          expect(gitMarker(theirs, 'rebase-merge')).toBe(false);
+          for (const name of FINISHED_FILES) {
+            expect(gitFileBytes(ours, name), name).toBe(gitFileBytes(theirs, name));
+          }
+          expect(hookOutput(ours)).toBe(hookOutput(theirs));
         },
         ROW_TIMEOUT,
       );

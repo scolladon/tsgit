@@ -672,3 +672,157 @@ describe('a resumed rebase whose group head is a root commit', () => {
     });
   });
 });
+
+describe('a resumed rebase over the redundant-commit policy git wrote', () => {
+  /** other: ox adds x and w, oa rewrites a. withO: oc rewrites a (conflicts), o2 adds x (empty on other), o3 adds z. */
+  const stopOnConflict = async (interactive: boolean) => {
+    const ctx = createMemoryContext();
+    await init(ctx);
+    await setUser(ctx);
+    await writeAddCommit(ctx, 'a', '1\n2\n3\n', 'base');
+    await branchCreate(ctx, { name: 'other' });
+    await branchCreate(ctx, { name: 'withO' });
+    await checkout(ctx, { rev: 'other' });
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/w`, 'w\n');
+    await add(ctx, ['w']);
+    await writeAddCommit(ctx, 'x', 'x\n', 'ox');
+    await writeAddCommit(ctx, 'a', 'A\n2\n3\n', 'oa');
+    await checkout(ctx, { rev: 'withO' });
+    const oc = await writeAddCommit(ctx, 'a', 'C\n2\n3\n', 'oc');
+    const o2 = await writeAddCommit(ctx, 'x', 'x\n', 'o2');
+    const o3 = await writeAddCommit(ctx, 'z', 'z\n', 'o3');
+    // A reword line makes the todo interactive, so a resume runs the interactive loop.
+    const todo = [
+      { action: 'pick', oid: oc },
+      { action: 'pick', oid: o2 },
+      { action: 'reword', oid: o3, message: 'o3 reworded' },
+    ] as const;
+    const stopped = await rebaseRun(ctx, {
+      upstream: 'other',
+      ...(interactive ? { interactive: todo } : {}),
+    });
+    expect(stopped.kind).toBe('conflict');
+    return { ctx, oc, o2, o3 };
+  };
+
+  const writePolicy = async (ctx: Context, policy: 'drop' | 'keep'): Promise<void> => {
+    const dir = `${ctx.layout.gitDir}/rebase-merge`;
+    if (await ctx.fs.exists(`${dir}/drop_redundant_commits`)) {
+      await ctx.fs.rm(`${dir}/drop_redundant_commits`);
+    }
+    await ctx.fs.writeUtf8(`${dir}/${policy}_redundant_commits`, '');
+  };
+
+  const resolveA = async (ctx: Context): Promise<void> => {
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a`, 'R\n2\n3\n');
+    await add(ctx, ['a']);
+  };
+
+  describe.each([
+    { loop: 'flat', interactive: false },
+    { loop: 'interactive', interactive: true },
+  ])(
+    'Given a $loop rebase git started with the keep policy, When continued over an empty pick',
+    ({ interactive }) => {
+      it('Then the empty pick is committed as an empty commit with its own message', async () => {
+        // Arrange
+        const { ctx } = await stopOnConflict(interactive);
+        await writePolicy(ctx, 'keep');
+        await resolveA(ctx);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        const log = await reflogMessages(ctx, 'HEAD');
+        expect(log).toContain('rebase (pick): o2');
+        const tip = await readCommitData(
+          ctx,
+          (await resolveRef(ctx, 'HEAD' as RefName)) as ObjectId,
+        );
+        const kept = await readCommitData(ctx, tip.parents[0] as ObjectId);
+        const before = await readCommitData(ctx, kept.parents[0] as ObjectId);
+        expect(kept.message).toBe('o2\n');
+        expect(kept.tree).toBe(before.tree);
+      });
+    },
+  );
+
+  describe.each([
+    { loop: 'flat', interactive: false },
+    { loop: 'interactive', interactive: true },
+  ])(
+    'Given a $loop rebase with both policy files, When continued over an empty pick',
+    ({ interactive }) => {
+      it('Then keep wins and the empty pick is committed', async () => {
+        // Arrange
+        const { ctx } = await stopOnConflict(interactive);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/keep_redundant_commits`, '');
+        await resolveA(ctx);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await reflogMessages(ctx, 'HEAD')).toContain('rebase (pick): o2');
+      });
+    },
+  );
+
+  describe('Given an interactive rebase git started with the drop policy, When continued over an empty pick', () => {
+    it('Then the empty pick is dropped and the rebase finishes', async () => {
+      // Arrange
+      const { ctx, o2, o3 } = await stopOnConflict(true);
+      await writePolicy(ctx, 'drop');
+      await resolveA(ctx);
+      const sut = rebaseContinue;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result.kind).toBe('rebased');
+      if (result.kind === 'rebased') {
+        expect(result.commits.map((c) => c.source)).not.toContain(o2);
+        expect(result.commits.map((c) => c.source)).toContain(o3);
+      }
+      expect(await reflogMessages(ctx, 'HEAD')).not.toContain('rebase (pick): o2');
+    });
+  });
+
+  describe('Given an interactive rebase git started with the drop policy, When the conflict is skipped over an empty pick', () => {
+    it('Then the empty pick is dropped and the rebase finishes', async () => {
+      // Arrange
+      const { ctx, o2 } = await stopOnConflict(true);
+      await writePolicy(ctx, 'drop');
+      const sut = rebaseSkip;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result.kind).toBe('rebased');
+      if (result.kind === 'rebased') {
+        expect(result.commits.map((c) => c.source)).not.toContain(o2);
+      }
+    });
+  });
+
+  describe('Given a tsgit interactive start, When continued over an empty pick', () => {
+    it('Then it still stops on the empty pick', async () => {
+      // Arrange
+      const { ctx, o2 } = await stopOnConflict(true);
+      await resolveA(ctx);
+      const sut = rebaseContinue;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result).toEqual({ kind: 'empty', commit: o2, remaining: 1 });
+    });
+  });
+});

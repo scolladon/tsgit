@@ -57,8 +57,8 @@ export interface CurrentFixup {
   readonly oid: ObjectId;
 }
 
-/** What git does with a pick that turns out empty: `drop` it (the flat default) or `stop` on it. */
-export type RedundantCommitPolicy = 'drop' | 'stop';
+/** What git does with a pick that turns out empty: `drop` it (the flat default), `keep` it as an empty commit, or `stop` on it. */
+export type RedundantCommitPolicy = 'drop' | 'keep' | 'stop';
 
 /** Everything `writeRebaseStop` persists for one conflict stop. */
 export interface RebaseStop {
@@ -186,6 +186,7 @@ const dir = (ctx: Context): string => `${ctx.layout.gitDir}/rebase-merge`;
 const file = (ctx: Context, name: string): string => `${dir(ctx)}/${name}`;
 const REBASE_HEAD_REF = REBASE_HEAD as RefName;
 const REDUNDANT_COMMITS_FILE = 'drop_redundant_commits';
+const KEPT_COMMITS_FILE = 'keep_redundant_commits';
 const mergeMsgPath = (ctx: Context): string => `${ctx.layout.gitDir}/${MERGE_MSG}`;
 
 /**
@@ -321,9 +322,12 @@ const writeOrRemove = async (
 export const readRebaseHead = (ctx: Context): Promise<ObjectId | undefined> =>
   readRootRef(ctx, REBASE_HEAD_REF);
 
-/** git reads `--empty=drop` back from the file a flat start wrote; its absence means stop. */
-export const readRedundantCommitPolicy = async (ctx: Context): Promise<RedundantCommitPolicy> =>
-  (await ctx.fs.exists(file(ctx, REDUNDANT_COMMITS_FILE))) ? 'drop' : 'stop';
+/** git reads `--empty=keep` / `--empty=drop` back from the file the start wrote, keep first as git's
+ *  `allow_empty` does; neither file means stop. */
+export const readRedundantCommitPolicy = async (ctx: Context): Promise<RedundantCommitPolicy> => {
+  if (await ctx.fs.exists(file(ctx, KEPT_COMMITS_FILE))) return 'keep';
+  return (await ctx.fs.exists(file(ctx, REDUNDANT_COMMITS_FILE))) ? 'drop' : 'stop';
+};
 
 export const rebaseInProgress = (ctx: Context): Promise<boolean> => ctx.fs.exists(dir(ctx));
 

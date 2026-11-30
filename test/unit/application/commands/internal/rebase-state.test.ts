@@ -313,6 +313,31 @@ describe('rebase-state', () => {
       });
     });
 
+    describe.each([
+      { label: 'keep_redundant_commits', files: ['keep_redundant_commits'], policy: 'keep' },
+      {
+        label: 'both policy files',
+        files: ['keep_redundant_commits', 'drop_redundant_commits'],
+        policy: 'keep',
+      },
+    ])('When readRedundantCommitPolicy reads a state holding $label', ({ files, policy }) => {
+      it(`Then it answers ${policy}`, async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, STOP);
+        for (const name of files) {
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/${name}`, '');
+        }
+        const sut = readRedundantCommitPolicy;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toBe(policy);
+      });
+    });
+
     describe('When rebaseInProgress is queried then the state is cleared', () => {
       it('Then it reports true, and false after the clear', async () => {
         // Arrange
