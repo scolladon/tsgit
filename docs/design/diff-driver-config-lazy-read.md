@@ -505,9 +505,10 @@ gains the `rename`/`copy` arms (the "never emits renames" comment goes). Widenin
   tier; medium tier: run 1 0.98; 0.84, run 2 1.17; 0.99, run 3 1.37; 1.13. Defect ratio (every
   destination's first byte overwritten, so every pair goes inexact): 16.2 (small); 2.65 (medium).
   The gate, pair / twin <= 1.6 on every tier, sits between the measured ratios and the defect
-  ratio. **Quiet re-measure pending**: the 1-minute load was 4.07 when this was written (the
-  bar is below 4), so the pair has not been re-run on a quiet machine. The numbers above stand
-  until it is.
+  ratio. **Re-measured before propose** (2026-11-30, no foreign vitest or Stryker, 1-minute
+  load 3.1-5.2, so above the bar of 4 for part of the runs), pair mean / twin mean, small;
+  medium: run 1 1.20; 1.11, run 2 1.16; 1.02, run 3 0.86 (twin rme ±27%); 1.13. Every ratio
+  stays under the 1.6 gate and well below the defect ratio.
 - **Clean rows.** `npm run bench:ab -- main HEAD <rounds> status.bench.ts status-dirty.bench.ts`
   after the commit: the settled and stat-invalid rows and `status-dirty.bench.ts` (pairing off)
   must not move beyond `bench-check`'s threshold. The new pair shows as `new` there, which is
