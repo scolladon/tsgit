@@ -52,7 +52,7 @@ import {
   rebaseRewordReflog,
   rebaseStartCheckout,
 } from '../../domain/reflog/reflog-messages.js';
-import { REBASE } from '../../domain/sequencer/operation-labels.js';
+import { AM, REBASE } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
 import { createCommit, createCommitWithStoredHeaders } from '../primitives/create-commit.js';
@@ -65,6 +65,7 @@ import {
 } from '../primitives/internal/diff-config-gate.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import {
+  amInProgress,
   assertNoPendingOperation,
   branchRefFromHead,
   readHeadRaw,
@@ -927,6 +928,7 @@ export const rebaseRun = async (
     workTree: 'rebase',
     settingsFirst: true,
   });
+  if (await amInProgress(ctx)) throw operationInProgress(AM);
   if (await rebaseStateExists(ctx)) throw operationInProgress(REBASE);
   await assertNoPendingOperation(ctx);
   const sides = await resolveRunSides(ctx, input);

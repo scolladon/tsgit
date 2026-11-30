@@ -17,8 +17,11 @@ export const CHERRY_PICK = 'cherry-pick';
 /** Records a revert in progress. */
 export const REVERT = 'revert';
 
+/** Records a mailbox application (`git am`) in progress. */
+export const AM = 'am';
+
 /** The pending-operation vocabulary, in marker-detection precedence order. */
-export const PENDING_OPERATIONS = [MERGE, REBASE, CHERRY_PICK, REVERT] as const;
+export const PENDING_OPERATIONS = [MERGE, REBASE, CHERRY_PICK, REVERT, AM] as const;
 
 /** One of git's mutually-exclusive in-progress sequencer operations. */
 export type PendingOperation = (typeof PENDING_OPERATIONS)[number];

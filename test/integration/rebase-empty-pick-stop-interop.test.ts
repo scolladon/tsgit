@@ -13,6 +13,7 @@
 
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -995,6 +996,36 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           expect(headCommitBytes(ours)).toContain('author A <a@x> 1700000000 +0000');
           expect(headReflogSubjects(ours)).toBe(headReflogSubjects(theirs));
           expect(headReflogSubjects(ours)).toContain('commit (cherry-pick): oa');
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given an am in progress beside a rebase-merge directory', () => {
+    describe('When both tools start a rebase', () => {
+      it(
+        'Then git dies 128 naming am and tsgit refuses with the am operation',
+        async () => {
+          // Arrange
+          const { theirs, ours, repo } = await twin([]);
+          for (const dir of [theirs, ours]) {
+            mkdirSync(path.join(dir, '.git', 'rebase-apply'));
+            writeFileSync(path.join(dir, '.git', 'rebase-apply', 'applying'), '');
+            mkdirSync(path.join(dir, '.git', 'rebase-merge'));
+          }
+
+          // Act
+          const git = tryRunGitWithExit(['-C', theirs, 'rebase', 'other'], { env: DATED_ENV });
+          const refusal = await repo.rebase.run({ upstream: 'other' }).then(
+            () => undefined,
+            (err: { readonly data: unknown }) => err.data,
+          );
+
+          // Assert
+          expect(git.exitCode).toBe(128);
+          expect(git.stderr).toContain("It looks like 'git am' is in progress. Cannot rebase.");
+          expect(refusal).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'am' });
         },
         ROW_TIMEOUT,
       );

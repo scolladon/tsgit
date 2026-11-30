@@ -547,6 +547,26 @@ describe('rebaseRun', () => {
       });
     });
 
+    describe('When rebaseRun starts while an am is in progress', () => {
+      it.each([
+        { label: 'alone', extra: [] as ReadonlyArray<string> },
+        { label: 'beside a rebase-merge directory', extra: ['rebase-merge/head-name'] },
+        { label: 'beside a MERGE_HEAD', extra: ['MERGE_HEAD'] },
+      ])('Then it refuses naming the am operation, $label', async ({ extra }) => {
+        // Arrange
+        const { ctx } = await seedDivergent();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-apply/applying`, '');
+        for (const name of extra) await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${name}`, 'x\n');
+        const sut = rebaseRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { upstream: 'main' }));
+
+        // Assert
+        expect(data).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'am' });
+      });
+    });
+
     describe('When a replayed pick would overwrite an untracked working-tree file', () => {
       it('Then it refuses with WORKING_TREE_DIRTY and releases the index lock', async () => {
         // Arrange — topic adds then removes `collide.txt`, so topic HEAD does not

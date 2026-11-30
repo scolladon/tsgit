@@ -667,6 +667,10 @@ export const rebaseStateExists = async (ctx: Context): Promise<boolean> => {
   return !(await ctx.fs.exists(`${gitDir}/${REBASE_APPLY_DIR}/${APPLYING_MARKER}`));
 };
 
+/** An `am` leaves `rebase-apply/applying`; git's rebase refuses it before any other marker. */
+export const amInProgress = (ctx: Context): Promise<boolean> =>
+  ctx.fs.exists(`${ctx.layout.gitDir}/${REBASE_APPLY_DIR}/${APPLYING_MARKER}`);
+
 /** git's `MERGE_HEAD` is a file beside the ref backend; every other marker is a root ref. */
 const markerPresent = (ctx: Context, name: RefName): Promise<boolean> =>
   isPseudoRef(name) ? ctx.fs.exists(`${ctx.layout.gitDir}/${name}`) : rootRefExists(ctx, name);
