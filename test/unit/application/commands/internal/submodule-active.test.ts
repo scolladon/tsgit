@@ -263,12 +263,14 @@ describe('isSubmoduleActive in a work tree reached through a symlink', () => {
     ['below a file', '/repo/file/x/m', INVALID('/repo/file/x')],
     ['ending under a file', '/repo/file/x', INVALID('/repo/file/x')],
     ['ending in a missing entry', '/repo/nope', OUTSIDE('/repo/nope')],
+    ['through a symlink loop', '/repo/loop/x/m', INVALID('/repo/loop')],
   ])('Given an absolute pathspec %s', (_title, pattern, expected) => {
     describe('When the submodule is judged', () => {
       it('Then it refuses where git dies on the pattern', async () => {
         // Arrange
         const ctx = await aliasedContext(activePathspecs(pattern));
         await ctx.fs.writeUtf8('/repo/file', 'f\n');
+        await ctx.fs.symlink('/repo/loop', '/repo/loop');
         const sut = isSubmoduleActive;
 
         // Act
