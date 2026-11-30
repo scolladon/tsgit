@@ -1,5 +1,7 @@
+import { invalidPath } from '../../../domain/commands/error.js';
 import { normalizePathCopy } from '../../../domain/path/normalize-path-copy.js';
 import type { Context } from '../../../ports/context.js';
+import type { RealpathFailureReason } from '../../primitives/internal/alternate-chain.js';
 import { realPathOutcomeOf } from '../../primitives/internal/real-path.js';
 import { requireWorkTree } from '../../primitives/internal/repo-state.js';
 
@@ -23,9 +25,19 @@ const textuallyBelow = (path: string, workTree: string): string | undefined => {
   return undefined;
 };
 
+/** The walk faults git's `die_on_error` dies on; a permission refusal (an adapter's sandbox boundary too) reads as no match. */
+const FATAL_REALPATH_FAULTS: ReadonlySet<RealpathFailureReason> = new Set([
+  'FILE_NOT_FOUND',
+  'NOT_A_DIRECTORY',
+  'SYMLINK_LOOP',
+]);
+
+/** git resolves each candidate with `die_on_error`: a missing middle component refuses the pattern. */
 const resolvesTo = async (ctx: Context, path: string, workTree: string): Promise<boolean> => {
   const outcome = await realPathOutcomeOf(ctx, path);
-  return outcome.kind === 'resolved' && outcome.path === workTree;
+  if (outcome.kind === 'resolved') return outcome.path === workTree;
+  if (FATAL_REALPATH_FAULTS.has(outcome.reason)) throw invalidPath(outcome.path);
+  return false;
 };
 
 /**
@@ -39,7 +51,7 @@ const physicallyBelow = async (
   workTree: string,
 ): Promise<string | undefined> => {
   const start = path.startsWith(workTree) ? workTree.length : FIRST_COMPONENT_OFFSET;
-  // Stryker disable next-line ArithmeticOperator: equivalent — the two extra positions hold the root `/` (prefix '' resolves ROOTLESS) or no separator.
+  // Stryker disable next-line ArithmeticOperator: equivalent — the two extra positions hold the root `/` (prefix '' resolves ROOTLESS, no match) or no separator.
   for (let index = start + 1; index < path.length; index++) {
     if (path[index] !== SEPARATOR) continue;
     if (await resolvesTo(ctx, path.slice(0, index), workTree)) return path.slice(index + 1);

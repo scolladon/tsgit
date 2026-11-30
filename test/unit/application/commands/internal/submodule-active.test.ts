@@ -150,6 +150,7 @@ const refusalOf = async (config: string): Promise<TsgitError['data']> => {
 };
 
 const OUTSIDE = (path: string) => ({ code: 'PATHSPEC_OUTSIDE_REPO', path }) as const;
+const INVALID = (path: string) => ({ code: 'INVALID_PATH', path }) as const;
 const EMPTY = { code: 'EMPTY_PATHSPEC' } as const;
 
 const REFUSALS = [
@@ -256,6 +257,28 @@ describe('isSubmoduleActive in a work tree reached through a symlink', () => {
       });
     },
   );
+
+  describe.each([
+    ['through a missing directory', '/repo/nope/x/m', INVALID('/repo/nope')],
+    ['below a file', '/repo/file/x/m', INVALID('/repo/file/x')],
+    ['ending under a file', '/repo/file/x', INVALID('/repo/file/x')],
+    ['ending in a missing entry', '/repo/nope', OUTSIDE('/repo/nope')],
+  ])('Given an absolute pathspec %s', (_title, pattern, expected) => {
+    describe('When the submodule is judged', () => {
+      it('Then it refuses where git dies on the pattern', async () => {
+        // Arrange
+        const ctx = await aliasedContext(activePathspecs(pattern));
+        await ctx.fs.writeUtf8('/repo/file', 'f\n');
+        const sut = isSubmoduleActive;
+
+        // Act
+        const result = await sut(ctx, NAME, PATH).catch((error: TsgitError) => error.data);
+
+        // Assert
+        expect(result).toEqual(expected);
+      });
+    });
+  });
 
   describe('Given an absolute pathspec naming a sibling of the work tree', () => {
     describe('When the submodule is judged', () => {

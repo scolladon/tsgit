@@ -45,6 +45,7 @@ export type CommandError =
     }
   | { readonly code: 'PATHSPEC_OUTSIDE_REPO'; readonly path: FilePath }
   | { readonly code: 'PATHSPEC_BEYOND_SYMLINK'; readonly path: FilePath }
+  | { readonly code: 'INVALID_PATH'; readonly path: string }
   | { readonly code: 'NOTHING_TO_COMMIT' }
   | { readonly code: 'EMPTY_COMMIT_MESSAGE' }
   | { readonly code: 'AUTHOR_UNCONFIGURED' }
@@ -667,6 +668,10 @@ export const pathspecOutsideRepo = (path: FilePath): TsgitError =>
 
 export const pathspecBeyondSymlink = (path: FilePath): TsgitError =>
   new TsgitError({ code: 'PATHSPEC_BEYOND_SYMLINK', path });
+
+/** git's `strbuf_realpath` death: `path` is where resolution stopped, its resolved parent plus the failing component. */
+export const invalidPath = (path: string): TsgitError =>
+  new TsgitError({ code: 'INVALID_PATH', path });
 
 export const nothingToCommit = (): TsgitError => new TsgitError({ code: 'NOTHING_TO_COMMIT' });
 

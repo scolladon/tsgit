@@ -2315,6 +2315,31 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
       SETUP_TIMEOUT,
     );
 
+    it(
+      'Then naming a path through a missing directory refuses on that directory in git and in tsgit',
+      async () => {
+        // Arrange
+        const missingBeside = (dir: string): string =>
+          `${realpathSync(path.dirname(dir))}/${path.basename(dir)}-missing`;
+        const { theirs, ours } = await absolutePatternTwin('submodule-absolute-missing-directory', {
+          name: 'a path through a missing directory',
+          pattern: (dir) => `${dir}-missing/x/${SUBMODULE_PATH}`,
+        });
+
+        // Act
+        const expected = runTheirs(theirs, ['submodule', 'status']);
+        const data = await refusalOf(ours, (r) => r.submodule.list());
+
+        // Assert
+        expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+        expect(expected.stderr).toContain(
+          `fatal: Invalid path '${missingBeside(theirs)}': No such file or directory`,
+        );
+        expect(data).toEqual({ code: 'INVALID_PATH', path: missingBeside(ours) });
+      },
+      SETUP_TIMEOUT,
+    );
+
     // A case-insensitive filesystem resolves the other spelling, which git still compares verbatim.
     it.skipIf(process.platform !== 'darwin')(
       'Then naming the work tree in another case refuses on the pattern in git and in tsgit',
