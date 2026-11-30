@@ -14,6 +14,7 @@
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -320,6 +321,169 @@ const STOP_ROWS: ReadonlyArray<StopRow> = [
   },
 ];
 
+const setUpEmptyPickWithOe = (dir: string): void => {
+  setUpEmptyPick(dir);
+  dated(dir, 'commit', '-q', '--allow-empty', '-m', 'oe');
+};
+
+const walkFiles = (base: string, rel = ''): ReadonlyArray<string> =>
+  readdirSync(path.join(base, rel), { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory()
+      ? walkFiles(base, path.join(rel, entry.name))
+      : [path.join(rel, entry.name)],
+  );
+
+const readDirBytes = (dir: string, sub: string): Record<string, string> =>
+  Object.fromEntries(
+    existsSync(path.join(dir, '.git', sub))
+      ? walkFiles(path.join(dir, '.git', sub)).map((f) => [
+          f,
+          readFileSync(path.join(dir, '.git', sub, f), 'utf8'),
+        ])
+      : [],
+  );
+
+const gitFileBytes = (dir: string, name: string): string | undefined =>
+  gitMarker(dir, name) ? readFileSync(path.join(dir, '.git', name), 'utf8') : undefined;
+
+const STOP_STATE_FILES = [
+  'CHERRY_PICK_HEAD',
+  'REBASE_HEAD',
+  'MERGE_MSG',
+  'AUTO_MERGE',
+  'ORIG_HEAD',
+  'HEAD',
+  'refs/heads/withO',
+  'logs/HEAD',
+] as const;
+
+const emptyTwin = async (setUpDir: (dir: string) => void) => {
+  const theirs = path.join(root, `git-${Math.random().toString(36).slice(2)}`);
+  const ours = `${theirs}-ts`;
+  setUpDir(theirs);
+  setUpDir(ours);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(EPOCH * 1000);
+  const repo = await openRepository({ cwd: ours });
+  return { theirs, ours, repo };
+};
+
+type TodoAction = 'pick' | 'reword' | 'edit' | 'squash' | 'fixup' | 'drop';
+
+const startGitFromTodo = (theirs: string, todo: string): { exitCode: number; stderr: string } => {
+  const todoFile = `${theirs}.todo`;
+  writeFileSync(todoFile, todo);
+  return tryRunGitWithExit(
+    ['-C', theirs, '-c', `sequence.editor=cp ${todoFile}`, 'rebase', '-i', 'other'],
+    { env: DATED_ENV },
+  );
+};
+
+const withOOids = (dir: string): ReadonlyArray<string> =>
+  dated(dir, 'rev-list', '--reverse', 'other..withO').trim().split('\n');
+
+const interactiveOf = (oids: ReadonlyArray<string>, actions: ReadonlyArray<TodoAction>) =>
+  oids.map((oid, i) => {
+    const action = actions[i] ?? 'pick';
+    return action === 'reword' ? { action, oid, message: 'o2' } : { action, oid };
+  });
+
+const todoWithSubjects = (dir: string, actions: ReadonlyArray<TodoAction>): string =>
+  dated(dir, 'log', '--reverse', '--format=%H %s', 'other..withO')
+    .trim()
+    .split('\n')
+    .map((line, i) => `${actions[i] ?? 'pick'} ${line.replace(' ', ' # ')}\n`)
+    .join('');
+
+const startEmptyBoth = async (
+  { theirs, ours, repo }: Awaited<ReturnType<typeof emptyTwin>>,
+  actions: ReadonlyArray<TodoAction>,
+) => {
+  const git = startGitFromTodo(theirs, todoWithSubjects(theirs, actions));
+  const result = await repo.rebase.run({
+    upstream: 'other',
+    interactive: interactiveOf(withOOids(ours), actions),
+  });
+  return { git, result };
+};
+
+/** git backs up the todo it generated before the editor ran (every line `pick`); tsgit backs up the
+ *  instructions it was given, so the backup is compared only where the two todos agree. */
+const withoutTodoBackup = (bytes: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(bytes).filter(([name]) => name !== 'git-rebase-todo.backup'));
+
+const expectSameStop = ({ theirs, ours }: { theirs: string; ours: string }): void => {
+  expect(withoutTodoBackup(readDirBytes(ours, 'rebase-merge'))).toEqual(
+    withoutTodoBackup(readDirBytes(theirs, 'rebase-merge')),
+  );
+  for (const name of STOP_STATE_FILES) {
+    expect(gitFileBytes(ours, name), name).toBe(gitFileBytes(theirs, name));
+  }
+};
+
+const EMPTY_STOP_ROWS: ReadonlyArray<{
+  readonly label: string;
+  readonly actions: ReadonlyArray<TodoAction>;
+}> = [
+  { label: 'a pick', actions: ['pick', 'pick', 'pick'] },
+  { label: 'a reword', actions: ['pick', 'reword', 'pick'] },
+  { label: 'an edit', actions: ['pick', 'edit', 'pick'] },
+  { label: 'the first line', actions: ['drop', 'pick', 'pick'] },
+];
+
+const MELD_ROWS: ReadonlyArray<{
+  readonly label: string;
+  readonly setUpDir: (dir: string) => void;
+  readonly actions: ReadonlyArray<TodoAction>;
+}> = [
+  { label: 'a squash', setUpDir: setUpEmptyPick, actions: ['pick', 'squash'] },
+  { label: 'a fixup', setUpDir: setUpEmptyPick, actions: ['pick', 'fixup'] },
+  {
+    label: 'a commit empty by origin',
+    setUpDir: setUpEmptyPickWithOe,
+    actions: ['pick', 'drop', 'pick', 'pick'],
+  },
+];
+
+const BAD_KEYS = [
+  {
+    key: 'status.renames',
+    value: 'bogus',
+    code: 'CONFIG_BAD_BOOLEAN_VALUE',
+    fatal: "bad boolean config value 'bogus' for 'status.renames'",
+  },
+  {
+    key: 'status.renamelimit',
+    value: 'abc',
+    code: 'CONFIG_BAD_NUMERIC_VALUE',
+    fatal: "bad numeric config value 'abc' for 'status.renamelimit'",
+  },
+  {
+    key: 'diff.ignoreSubmodules',
+    value: 'bogus',
+    code: 'CONFIG_INVALID_ENUM_VALUE',
+    fatal: 'bad --ignore-submodules argument: bogus',
+  },
+] as const;
+
+const refusalData = async (run: () => Promise<unknown>): Promise<Record<string, unknown>> => {
+  try {
+    await run();
+  } catch (err) {
+    return (err as { data: Record<string, unknown> }).data;
+  }
+  throw new Error('expected a refusal');
+};
+
+const continueExit = async (run: () => Promise<unknown>): Promise<number> => {
+  try {
+    await run();
+    return 0;
+  } catch {
+    return 1;
+  }
+};
+
 beforeAll(() => {
   if (!GIT_AVAILABLE) return;
   root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tsgit-interop-rebase-head-')));
@@ -431,6 +595,118 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
             dated(theirs, 'rev-parse', 'HEAD^{tree}'),
           );
           expect(hookOutput(ours)).toBe(hookOutput(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+  describe.each(EMPTY_STOP_ROWS)('Given a pick that became empty on $label', ({ actions }) => {
+    describe('When both tools run the rebase', () => {
+      it(
+        'Then tsgit returns empty and the stop state matches git byte for byte',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpEmptyPick);
+
+          // Act
+          const { git, result } = await startEmptyBoth(fixture, actions);
+
+          // Assert
+          expect(git.exitCode).toBe(1);
+          expect(result.kind).toBe('empty');
+          expectSameStop(fixture);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(MELD_ROWS)(
+    'Given $label over a pick that became empty',
+    ({ setUpDir, actions }) => {
+      describe('When both tools run the rebase', () => {
+        it(
+          'Then both finish with the same tree and commit count',
+          async () => {
+            // Arrange
+            const fixture = await emptyTwin(setUpDir);
+            const { theirs, ours } = fixture;
+
+            // Act
+            const { git, result } = await startEmptyBoth(fixture, actions);
+
+            // Assert
+            expect(git.exitCode).toBe(0);
+            expect(result.kind).toBe('rebased');
+            expect(dated(ours, 'rev-parse', 'HEAD^{tree}')).toBe(
+              dated(theirs, 'rev-parse', 'HEAD^{tree}'),
+            );
+            expect(dated(ours, 'rev-list', '--count', 'HEAD')).toBe(
+              dated(theirs, 'rev-list', '--count', 'HEAD'),
+            );
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each(BAD_KEYS)('Given $key malformed after setup', ({ key, value, code, fatal }) => {
+    describe('When both tools reach the empty stop', () => {
+      it(
+        'Then git dies with the fatal, tsgit refuses with the key, the stop state is equal and continue exits alike',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpEmptyPick);
+          const { theirs, ours, repo } = fixture;
+          const todo = todoWithSubjects(theirs, []);
+          const interactive = interactiveOf(withOOids(ours), []);
+          for (const dir of [theirs, ours]) dated(dir, 'config', key, value);
+
+          // Act
+          const git = startGitFromTodo(theirs, todo);
+          const data = await refusalData(() => repo.rebase.run({ upstream: 'other', interactive }));
+          const gitContinue = tryRunGitWithExit(['-C', theirs, 'rebase', '--continue'], {
+            env: DATED_ENV,
+          });
+          const tsgitContinue = await continueExit(() => repo.rebase.continue());
+
+          // Assert
+          expect(git.exitCode).toBe(1);
+          expect(git.stderr).toContain(fatal);
+          expect(data).toMatchObject({ code, key: key.toLowerCase() });
+          expectSameStop(fixture);
+          expect(tsgitContinue).toBe(gitContinue.exitCode);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given the empty stop', () => {
+    describe('When both tools start a merge and a rebase', () => {
+      it(
+        'Then git and tsgit refuse both, naming the cherry-pick and the rebase',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpEmptyPick);
+          const { theirs, repo } = fixture;
+          await startEmptyBoth(fixture, ['pick', 'pick', 'pick']);
+
+          // Act
+          const gitMerge = tryRunGitWithExit(['-C', theirs, 'merge', 'other'], { env: DATED_ENV });
+          const gitRebase = tryRunGitWithExit(['-C', theirs, 'rebase', 'other'], {
+            env: DATED_ENV,
+          });
+          const merge = await refusalData(() => repo.merge.run({ rev: 'other' }));
+          const rebase = await refusalData(() => repo.rebase.run({ upstream: 'other' }));
+
+          // Assert
+          expect(gitMerge.exitCode).toBe(128);
+          expect(gitMerge.stderr).toContain('You have not concluded your cherry-pick');
+          expect(gitRebase.stderr).toContain('already a rebase-merge directory');
+          expect(merge).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' });
+          expect(rebase).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'rebase' });
         },
         ROW_TIMEOUT,
       );

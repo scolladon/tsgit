@@ -80,7 +80,11 @@ import { updateRef } from '../primitives/update-ref.js';
 import { walkCommits, walkCommitsStoppingAt } from '../primitives/walk-commits.js';
 import { configuredAutostash } from './internal/autostash-config.js';
 import { removeBranchState, removeCommittedState } from './internal/branch-state.js';
-import { clearCherryPickHead, conflictMergeMsg } from './internal/cherry-pick-state.js';
+import {
+  clearCherryPickHead,
+  conflictMergeMsg,
+  writeCherryPickHead,
+} from './internal/cherry-pick-state.js';
 import {
   cleanWorkTreePreflight,
   type SubmoduleIgnoreModes,
@@ -212,6 +216,14 @@ export type RebaseResult =
       // `edit`: a conflict-free voluntary stop, resumed by `continue` after the
       // caller amends the tree (or `skip`/`abort`).
       readonly kind: 'stopped';
+      readonly commit: ObjectId;
+      readonly remaining: number;
+    }
+  | {
+      // A pick whose clean replay left HEAD's tree: HEAD stays at the last replayed
+      // commit and nothing was committed for it. Resumed by `continue` (commits what
+      // is staged, or drops the pick when nothing is), `skip` or `abort`.
+      readonly kind: 'empty';
       readonly commit: ObjectId;
       readonly remaining: number;
     };
@@ -399,6 +411,14 @@ const mergeUnderLock = async (
   });
 };
 
+/** git keeps a commit that started empty and drops only one the replay made empty. */
+const becameEmpty = async (
+  ctx: Context,
+  outcome: { readonly mergedTree: ObjectId; readonly oursTree: ObjectId },
+  cData: CommitData,
+): Promise<boolean> =>
+  outcome.mergedTree === outcome.oursTree && !(await isOriginallyEmpty(ctx, cData));
+
 /** Apply one commit onto the detached HEAD `ourId`; commit it (single-parent,
  *  `rebase (pick)`) when the clean merge changed the tree, else report `empty`. */
 const replayOne = async (
@@ -411,10 +431,7 @@ const replayOne = async (
   if (cData.parents[0] === ourId) return fastForwardReplayed(ctx, source, reflogAction);
   const outcome = await mergeUnderLock(ctx, source, cData, ourId);
   if (outcome.kind !== 'clean') return outcome;
-  // git keeps a commit that started empty and drops only one the replay made empty.
-  if (outcome.mergedTree === outcome.oursTree && !(await isOriginallyEmpty(ctx, cData))) {
-    return { kind: 'empty' };
-  }
+  if (await becameEmpty(ctx, outcome, cData)) return { kind: 'empty' };
   return {
     kind: 'committed',
     id: await commitPick(ctx, outcome.mergedTree, cData, ourId, reflogAction),
@@ -1436,11 +1453,13 @@ type Step =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'advanced'; readonly created: ObjectId }
   | { readonly kind: 'edit-stop'; readonly created: ObjectId }
+  | { readonly kind: 'empty' }
   | WorktreeRefusal;
 
 type Produced =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'committed'; readonly created: ObjectId }
+  | { readonly kind: 'empty' }
   | WorktreeRefusal;
 
 const fastForwardProduced = async (ctx: Context, target: ObjectId): Promise<Produced> => {
@@ -1460,6 +1479,7 @@ const produceOnto = async (
   if (cData.parents[0] === head) return fastForwardProduced(ctx, inst.oid);
   const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
   if (outcome.kind !== 'clean') return outcome;
+  if (await becameEmpty(ctx, outcome, cData)) return { kind: 'empty' };
   const created = await commitAndAdvance(ctx, {
     tree: outcome.mergedTree,
     parent: head,
@@ -1943,6 +1963,7 @@ const replayStep = async (
   if (step.kind === 'conflict') {
     return { stop: await stopOnStepConflict(ctx, line, replay, step.conflicts) };
   }
+  if (step.kind === 'empty') return { stop: await stopOnEmptyPick(ctx, line, replay) };
   if (step.kind === 'edit-stop')
     return { stop: await stopForEdit(ctx, line, replay, step.created) };
   const next = recordCreated(replay, inst.oid, step.created);
@@ -1963,6 +1984,27 @@ const stopOnStepConflict = async (
     mergeMsg: message,
   });
   return conflictResult(line.inst.oid, conflicts, remainingAfter(line));
+};
+
+/** The clean replay left HEAD's tree: persist the stop first, as git's commit child
+ *  dies over an already-written stop when a status-class key is malformed. */
+const stopOnEmptyPick = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<RebaseResult> => {
+  await persistInteractiveStop(ctx, line.ic, line.index, {
+    ...stoppedLineFields(line, line.cData.message),
+    rewritten: replay.rewritten,
+    mergeMsg: line.cData.message,
+  });
+  await concludeEmptyStop(ctx, line.inst.oid);
+  return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
+};
+
+const concludeEmptyStop = async (ctx: Context, source: ObjectId): Promise<void> => {
+  await writeCherryPickHead(ctx, source);
+  await assertDiffConfigValid(ctx, 'status');
 };
 
 const stopForEdit = async (
