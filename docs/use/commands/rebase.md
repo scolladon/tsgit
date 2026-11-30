@@ -7,7 +7,9 @@ shared `applyMergeToWorktree` primitive — **source author preserved, current
 committer**, single parent), then the branch is updated and HEAD reattached at
 finish. Commits already present upstream (cherry-pick equivalents) are dropped by
 patch-id. Conflicts stop under a byte-faithful, bidirectionally cross-tool
-resumable `.git/rebase-merge/` state + `.git/REBASE_HEAD`.
+resumable `.git/rebase-merge/` state + `.git/REBASE_HEAD`. A rebase is in
+progress while its state directory exists (`rebase-merge/`, or `rebase-apply/`
+without `applying`); `REBASE_HEAD` is not the marker.
 
 Interactive editing (`rebase -i`) is supported via the `interactive` field — see
 [Interactive](#interactive-rebase--i) below.
@@ -41,7 +43,8 @@ type RebaseResult =
   | { kind: 'rebased'; commits: ReadonlyArray<{ source: ObjectId; created: ObjectId }> }
   | { kind: 'up-to-date' }
   | { kind: 'conflict'; commit: ObjectId; conflicts: ReadonlyArray<{ path: FilePath; type: ConflictType }>; remaining: number }
-  | { kind: 'stopped'; commit: ObjectId; remaining: number }; // an `edit` pause
+  | { kind: 'stopped'; commit: ObjectId; remaining: number } // an `edit` pause
+  | { kind: 'empty'; commit: ObjectId; remaining: number }; // an interactive pick that came out empty
 ```
 
 ## Behaviour
@@ -68,6 +71,9 @@ type RebaseResult =
 - **Conflict.** Returns `{ kind: 'conflict', ... }`, leaving HEAD detached at the
   last good pick and writing the full `.git/rebase-merge/` state + `REBASE_HEAD`.
   Resolve with `repo.add(paths)` then `repo.rebase.continue()`.
+- **`REBASE_HEAD` lifetime.** Deleted when each todo line starts and on `abort`,
+  never at the finish: a rebase whose last line stopped leaves it after
+  finishing, as git does.
 - **Raw path bytes.** The replay carries non-UTF-8 path names byte-exact through the merge, the index and the new commits; results report the U+FFFD view.
 - **Sparse checkout.** Under an active sparse checkout (cone or non-cone; patterns fold ASCII case under `core.ignorecase`; a linked worktree uses its own patterns) a replay follows git. A clean replay leaves a path outside the patterns skip-worktree and unwritten. A conflict stop writes every conflicted path, but a clean outcome outside the patterns, blob-backed or line-merged, stays unwritten and skip-worktree; the line-merged bytes are staged as a blob. An out-of-pattern file that is present in the work tree and up to date is removed and marked skip-worktree. One that is not up to date (content differs; a type or mode change; an occupant that is not a regular file or symlink; a path behind a symlinked leading directory) is kept, its entry unchanged, and one warning is logged through the logger: `The following paths are not up to date and were left despite sparse patterns:`, one tab-indented path per line, then ``After fixing the above paths, you may want to run `git sparse-checkout reapply`.`` The executable bit counts as a change only when `core.filemode` is not `false`; a symlink entry checked out as a file is not a type change when `core.symlinks` is `false`.
 - **Conflict path safety.** Before any conflict is materialised, every
@@ -115,8 +121,11 @@ type RebaseResult =
 - **`abort`, `skip` and the `reset` step protect untracked files.** These reset like git's untracked-protecting hard reset: tracked paths are rewritten, an occupant is displaced as in [`reset`](reset.md#behaviour), and an untracked file or symlink where the reset adds a path (at the path or in a leading component), a directory holding an untracked file where it adds or deletes one, refuse with `WORKING_TREE_DIRTY`, every offending path listed in `untracked`. Ignored occupants are overwritten, including those beneath a directory an ignore rule excludes. A refused `abort` or `skip` keeps `rebase-merge/` and HEAD; a refused `reset <label>` step stays at the head of `git-rebase-todo` and at the end of `done`. The `skip` of an `edit` stop and of a rescheduled pick resets the same way. An unmerged path holding a directory with an untracked file refuses; a file there is overwritten.
 - **A refused line is rescheduled.** A `pick`, `edit`, `reword`, `squash` or `fixup` line whose merge or checkout an untracked occupant refuses (fast-forwards included; on `run`, `continue` and `skip`, flat or interactive) throws `WORKING_TREE_DIRTY` and leaves git's rescheduled state: HEAD stays on the last replayed commit, the line heads `git-rebase-todo` and is appended to `done` (`msgnum` counts `done`; `end` counts `done` plus the todo minus one), `REBASE_HEAD` names the line's commit and `author-script` holds its author, and `amend`, `message`, `patch` and `stopped-sha` are removed. Inside a squash/fixup group the group files (`current-fixups` with the refused member, `rewritten-pending`, `message-squash`, and `message-fixup` for a fixup-only group) take their place. `continue` refuses a staged change (`localChanges`) and otherwise retries the line, which a second refusal appends to `done` once more; `skip` resets as above and retries it. A `merge -C` line keeps throwing without rescheduling.
 - **State files for the empty-commit policy and the rewrite list.** `drop_redundant_commits` is written on a flat start only (git's `--empty=drop` default) and is absent from an interactive start, whose policy is to stop; a resume leaves the file as the start wrote it. `rewritten-list` is written only once it holds a rewrite. A pick dropped as already upstream is not written to it.
+- **Empty-pick policy on resume.** `continue` and `skip` (flat or interactive) read the policy back from git's start files: `keep_redundant_commits` (wins when both exist) commits a pick that came out empty; `drop_redundant_commits` drops it; neither stops on it with `{ kind: 'empty' }`. Under `drop`, an emptied `edit` line is dropped but the rebase still stops at it with nothing to amend (`{ kind: 'stopped' }`, no `amend` file, HEAD on the previous commit); an emptied `squash`/`fixup` member is dropped, its message still joins the group's combined message when a later member commits, and it is left out of `rewritten-list`. So a rebase started interactively keeps stopping on empty picks across every resume, and a flat one keeps dropping them.
 - **Refusals.** A dirty index/working tree (`WORKING_TREE_DIRTY`), an operation
-  already in progress (`OPERATION_IN_PROGRESS`), an unborn branch
+  already in progress (`OPERATION_IN_PROGRESS`; `run` checks its own state
+  directory before the other pending markers, and refuses with operation `am`
+  while `rebase-apply/applying` exists), an unborn branch
   (`NO_INITIAL_COMMIT`), no work tree (`WORK_TREE_REQUIRED`).
 
 ## Autostash (`--autostash`)
@@ -195,6 +204,26 @@ await repo.rebase.run({
   changed tree amends it). `skip()` drops the edit; `abort()` unwinds.
 - **squash/fixup chains.** Reproduced faithfully — each member commits with the
   running combination template, cleaned only at the group's end (ADR-237).
+- **Empty pick.** A `pick`, `reword` or `edit` whose clean replay leaves HEAD's
+  tree unchanged, and whose commit was not empty by origin, stops as
+  `git rebase -i` (`--empty=stop`) does: `{ kind: 'empty', commit, remaining }`.
+  Nothing is committed for it; HEAD stays detached on the previous commit and
+  the branch does not move. `rebase-merge/done` ends with the line, `message`
+  and `MERGE_MSG` hold the commit's original message (a `reword` message is not
+  used), `CHERRY_PICK_HEAD` and `REBASE_HEAD` name the commit, and no `amend`
+  file is written. `continue` with nothing staged drops the pick, as `skip`
+  does; staged changes are committed with the pick's message and author
+  (`rebase (continue): <subject>`); `repo.commit({ allowEmpty: true, … })`
+  before `continue` keeps it as an empty commit (`commit (rebase): <subject>`,
+  the picked commit's author). `continue` and `skip` remove `MERGE_MSG` and
+  `CHERRY_PICK_HEAD`. A commit empty by origin is kept. Flat runs still drop
+  such a pick.
+- **Empty meld.** A `squash`/`fixup` member whose clean meld would leave the
+  group commit with its parent's tree also stops `{ kind: 'empty' }`, with git's
+  group files (`amend`, `current-fixups`, `message-squash`, `rewritten-pending`,
+  `message-fixup` for a fixup-only group), `MERGE_MSG`, `REBASE_HEAD` and
+  `AUTO_MERGE`, the meld staged. `continue` amends the group commit to the empty
+  tree; `skip` keeps it as it was.
 - **Refusals.** An `oid` outside the replayed range, a leading `squash`/`fixup`
   (nothing to meld into), an empty/all-`drop` list, a `reword` without a
   `message`, or a `reword`/`squash` whose `message` cleans to empty all throw
@@ -215,7 +244,9 @@ await repo.rebase.run({
   touch is checked in one pass before any of them is written, so a hostile
   path anywhere in the batch refuses the whole write, atomically.
 - `OPERATION_IN_PROGRESS` — another operation (merge / cherry-pick / revert /
-  rebase) is already pending.
+  rebase) is already pending. A rebase is detected by its state directory, not
+  by `REBASE_HEAD`; `run` reports `rebase` first when that directory exists,
+  and `am` while `rebase-apply/applying` exists.
 - `NO_INITIAL_COMMIT` — `run` on an unborn branch.
 - `WORK_TREE_REQUIRED` — `run`/`continue`/`skip`/`abort` against a repository with no work tree (bare, or opened without one).
 - `NO_OPERATION_IN_PROGRESS` — `continue`/`skip`/`abort` with no rebase in progress.
@@ -225,7 +256,7 @@ await repo.rebase.run({
   `squash`/`fixup`, an empty/all-`drop` list, a `reword` without a `message`, or a
   `reword`/`squash` whose `message` cleans to empty.
 - `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` — the diff config the sequencer loads, read once `run` is past the up-to-date check, git's `basic` class: a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`); or a `diff.renameLimit` that is not an integer (`CONFIG_BAD_NUMERIC_VALUE`, `value: ''` when valueless). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renames`, `diff.algorithm` and `diff.ignoreSubmodules` are not read.
-- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_UNKNOWN_VALUE` / `CONFIG_INVALID_ENUM_VALUE` — a pick that stops empty (or a `continue` that commits) runs the `status` class check where git's `commit` child would, and a `continue` over a resolution committed by hand does not; see [`status`](status.md#behaviour).
+- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_UNKNOWN_VALUE` / `CONFIG_INVALID_ENUM_VALUE` — a pick or meld that stops empty (or a `continue` that commits) runs the `status` class check where git's `commit` child would, and a `continue` over a resolution committed by hand does not; see [`status`](status.md#behaviour).
 
 See [`../errors.md`](../errors.md) for the canonical `TsgitError.data.code` list.
 
