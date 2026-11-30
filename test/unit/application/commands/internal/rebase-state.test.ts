@@ -6,6 +6,7 @@ import {
   readRebaseHead,
   readRebaseProgress,
   readRebaseState,
+  readRedundantCommitPolicy,
   readRewrittenList,
   rebaseInProgress,
   writeRebaseStop,
@@ -279,6 +280,34 @@ describe('rebase-state', () => {
 
         // Assert
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/amend`)).toBe(false);
+      });
+    });
+
+    describe('When readRedundantCommitPolicy reads a state holding drop_redundant_commits', () => {
+      it('Then it answers drop', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, { ...STOP, redundantCommits: 'drop' });
+
+        // Act
+        const sut = await readRedundantCommitPolicy(ctx);
+
+        // Assert
+        expect(sut).toBe('drop');
+      });
+    });
+
+    describe('When readRedundantCommitPolicy reads a state without drop_redundant_commits', () => {
+      it('Then it answers stop', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, STOP);
+
+        // Act
+        const sut = await readRedundantCommitPolicy(ctx);
+
+        // Assert
+        expect(sut).toBe('stop');
       });
     });
 

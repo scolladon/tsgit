@@ -125,6 +125,7 @@ import {
   readMessageSquash,
   readRebaseProgress,
   readRebaseState,
+  readRedundantCommitPolicy,
   readRewrittenList,
   readRewrittenPending,
   serializeRewritten,
@@ -503,6 +504,8 @@ interface ReplayContext extends FinishSides {
   readonly backupHeader?: RebaseBackupHeader;
   /** Set by a flat start only: git writes its `--empty=drop` default once and reads it back on `continue`. */
   readonly redundantCommits?: RedundantCommitPolicy;
+  /** What the loop does with a pick that became empty. */
+  readonly onEmpty: RedundantCommitPolicy;
   /** The submodule ignore modes the pre-flight read; a resumed run reads them afresh, as git's new process does. */
   readonly submoduleIgnores?: SubmoduleIgnoreModes;
 }
@@ -796,6 +799,7 @@ const advanceFlat = async (
       return undefined;
     // git's dropped empty pick takes its AUTO_MERGE with it and is not recorded as rewritten.
     case 'empty':
+      if (rc.onEmpty === 'stop') return stopOnEmptyFlat(ctx, rc, index, flat);
       await removeAutoMerge(ctx);
       return undefined;
     case 'conflict':
@@ -809,6 +813,21 @@ const advanceFlat = async (
       return undefined;
     }
   }
+};
+
+/** A resumed flat loop without the policy file stops on an empty pick, as the interactive loop does. */
+const stopOnEmptyFlat = async (
+  ctx: Context,
+  rc: ReplayContext,
+  index: number,
+  flat: FlatProgress,
+): Promise<RebaseResult> => {
+  const line = rc.todo[index] as PlannedPick;
+  const cData = await readCommitData(ctx, line.oid);
+  const stopped = { source: line.oid, cData, message: cData.message };
+  await persistStop(ctx, rc, index, stopped, flat.rewritten);
+  await concludeEmptyStop(ctx, line.oid);
+  return { kind: 'empty', commit: line.oid, remaining: rc.todo.length - (index + 1) };
 };
 
 /** git unlinks AUTO_MERGE and REBASE_HEAD before each todo line. */
@@ -999,6 +1018,7 @@ const startReplay = async (
     todo,
     backupHeader: backupHeaderOf(upstream, headCommit, onto),
     redundantCommits: 'drop',
+    onEmpty: 'drop',
     submoduleIgnores: preflight.modes,
   };
   return replayFrom(ctx, rc, onto, { applied: [], rewritten: [] });
@@ -1066,7 +1086,8 @@ const retryRescheduledPick = async (
   progress: RebaseProgress,
   head: ObjectId,
 ): Promise<RebaseResult> => {
-  const rc = { ...replayContextOf(progress), doneBefore: progress.done };
+  const policy = await readRedundantCommitPolicy(ctx);
+  const rc = { ...replayContextOf(progress, policy), doneBefore: progress.done };
   if (isInteractiveState(progress)) return retryInteractive(ctx, rc, head);
   return replayFrom(ctx, rc, head, { applied: [], rewritten: await readRewrittenList(ctx) });
 };
@@ -1125,7 +1146,7 @@ const continueStop = async (ctx: Context, state: RebaseState): Promise<RebaseRes
   const tree = await writeContinuedIndex(ctx);
   const stopped = stoppedCommit(state);
   const currentHead = await resolveRef(ctx, HEAD);
-  const rc = replayContextOf(state);
+  const rc = replayContextOf(state, await readRedundantCommitPolicy(ctx));
   const rewrittenBefore = await readRewrittenList(ctx);
   const mergeHead = await readMergeHead(ctx);
   const created = await commitResolution(ctx, state, tree, { head: currentHead, mergeHead });
@@ -1169,6 +1190,7 @@ const assertNothingUnstaged = async (ctx: Context): Promise<void> => {
 
 const replayContextOf = (
   state: Pick<RebaseProgress, 'headName' | 'onto' | 'origHead' | 'done' | 'remaining'>,
+  onEmpty: RedundantCommitPolicy,
 ): ReplayContext => ({
   reflogAction: REBASE_REFLOG_ACTION,
   branch: branchOf(state.headName),
@@ -1176,6 +1198,7 @@ const replayContextOf = (
   origHead: state.origHead,
   doneBefore: state.done,
   todo: state.remaining,
+  onEmpty,
 });
 
 /** Commit the staged resolution as the stopped commit (its author, the current
@@ -1230,7 +1253,8 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
   await removeBranchState(ctx, 'silent');
   // git's continue records the skipped commit as rewritten to HEAD.
   const skipped = [stoppedCommit(state), currentHead] as const;
-  return replayFrom(ctx, replayContextOf(state), currentHead, {
+  const policy = await readRedundantCommitPolicy(ctx);
+  return replayFrom(ctx, replayContextOf(state, policy), currentHead, {
     applied: [],
     rewritten: [...(await readRewrittenList(ctx)), skipped],
   });

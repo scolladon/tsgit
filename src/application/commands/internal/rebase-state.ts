@@ -185,6 +185,7 @@ export interface RebaseState {
 const dir = (ctx: Context): string => `${ctx.layout.gitDir}/rebase-merge`;
 const file = (ctx: Context, name: string): string => `${dir(ctx)}/${name}`;
 const REBASE_HEAD_REF = REBASE_HEAD as RefName;
+const REDUNDANT_COMMITS_FILE = 'drop_redundant_commits';
 const mergeMsgPath = (ctx: Context): string => `${ctx.layout.gitDir}/${MERGE_MSG}`;
 
 /**
@@ -216,7 +217,7 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
     await write('rewritten-list', serializeRewritten(stop.rewritten));
   }
   await write('patch', stop.patch);
-  if (stop.redundantCommits === 'drop') await write('drop_redundant_commits', '');
+  if (stop.redundantCommits === 'drop') await write(REDUNDANT_COMMITS_FILE, '');
   await write('no-reschedule-failed-exec', '');
   await write('stopped-sha', `${stop.stoppedSha}\n`);
   const labels = stop.done.filter((line) => line.action === 'label');
@@ -250,7 +251,7 @@ const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<vo
   await write('end', `${fullTodo.length}\n`);
   await write('msgnum', `${stop.done.length}\n`);
   await write('interactive', '');
-  if (stop.redundantCommits === 'drop') await write('drop_redundant_commits', '');
+  if (stop.redundantCommits === 'drop') await write(REDUNDANT_COMMITS_FILE, '');
   await write('no-reschedule-failed-exec', '');
 };
 
@@ -319,6 +320,10 @@ const writeOrRemove = async (
 
 export const readRebaseHead = (ctx: Context): Promise<ObjectId | undefined> =>
   readRootRef(ctx, REBASE_HEAD_REF);
+
+/** git reads `--empty=drop` back from the file a flat start wrote; its absence means stop. */
+export const readRedundantCommitPolicy = async (ctx: Context): Promise<RedundantCommitPolicy> =>
+  (await ctx.fs.exists(file(ctx, REDUNDANT_COMMITS_FILE))) ? 'drop' : 'stop';
 
 export const rebaseInProgress = (ctx: Context): Promise<boolean> => ctx.fs.exists(dir(ctx));
 

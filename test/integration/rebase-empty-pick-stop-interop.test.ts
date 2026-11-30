@@ -326,6 +326,31 @@ const setUpEmptyPickWithOe = (dir: string): void => {
   dated(dir, 'commit', '-q', '--allow-empty', '-m', 'oe');
 };
 
+const setUpEmptyPickWithO4w = (dir: string): void => {
+  setUpEmptyPick(dir);
+  commitFile(dir, 'w', 'w\n', 'o4w');
+};
+
+/** other also rewrites a's first line (oa); withO adds oc, which conflicts with it, then o4w, empty like o2. */
+const setUpEmptyAroundConflict = (dir: string): void => {
+  setUpEmptyPick(dir);
+  commitFile(dir, 'a', 'C\n2\n3\n', 'oc');
+  commitFile(dir, 'w', 'w\n', 'o4w');
+  dated(dir, 'checkout', '-q', 'other');
+  commitFile(dir, 'a', 'A\n2\n3\n', 'oa');
+  dated(dir, 'checkout', '-q', 'withO');
+};
+
+const resolveAndStage = (dir: string): void => {
+  writeFileSync(path.join(dir, 'a'), 'R\n2\n3\n');
+  dated(dir, 'add', 'a');
+};
+
+const gitResume = (dir: string, resume: Resume): number =>
+  tryRunGitWithExit(['-C', dir, 'rebase', `--${resume}`], { env: DATED_ENV }).exitCode;
+
+const RESUMES: ReadonlyArray<Resume> = ['continue', 'skip'];
+
 const walkFiles = (base: string, rel = ''): ReadonlyArray<string> =>
   readdirSync(path.join(base, rel), { withFileTypes: true }).flatMap((entry) =>
     entry.isDirectory()
@@ -677,6 +702,87 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           expect(data).toMatchObject({ code, key: key.toLowerCase() });
           expectSameStop(fixture);
           expect(tsgitContinue).toBe(gitContinue.exitCode);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(RESUMES)(
+    'Given tsgit and git both stopped on an empty pick before another, When %s',
+    (resume) => {
+      it(
+        'Then both stop empty again at the later pick with equal state',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpEmptyPickWithO4w);
+          const { theirs, repo } = fixture;
+          await startEmptyBoth(fixture, []);
+
+          // Act
+          const gitExit = gitResume(theirs, resume);
+          const result = await (resume === 'skip' ? repo.rebase.skip() : repo.rebase.continue());
+
+          // Assert
+          expect(gitExit).toBe(1);
+          expect(result.kind).toBe('empty');
+          expectSameStop(fixture);
+        },
+        ROW_TIMEOUT,
+      );
+    },
+  );
+
+  describe.each(RESUMES)(
+    'Given git stopped on an empty pick before another, When tsgit %ss',
+    (resume) => {
+      it(
+        'Then tsgit stops empty again at the later pick as git does',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpEmptyPickWithO4w);
+          const { theirs, ours, repo } = fixture;
+          const todo = todoWithSubjects(theirs, []);
+          startGitFromTodo(theirs, todo);
+          startGitFromTodo(ours, todo);
+
+          // Act
+          const gitExit = gitResume(theirs, resume);
+          const result = await (resume === 'skip' ? repo.rebase.skip() : repo.rebase.continue());
+
+          // Assert
+          expect(gitExit).toBe(1);
+          expect(result.kind).toBe('empty');
+          expectSameStop(fixture);
+        },
+        ROW_TIMEOUT,
+      );
+    },
+  );
+
+  describe('Given an empty stop, a conflict, then another empty pick', () => {
+    describe('When both tools skip, resolve and continue', () => {
+      it(
+        'Then both stop empty at the later pick with equal state',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpEmptyAroundConflict);
+          const { theirs, ours, repo } = fixture;
+          await startEmptyBoth(fixture, []);
+          gitResume(theirs, 'skip');
+          const conflict = await repo.rebase.skip();
+          resolveAndStage(theirs);
+          resolveAndStage(ours);
+
+          // Act
+          const gitExit = gitResume(theirs, 'continue');
+          const result = await repo.rebase.continue();
+
+          // Assert
+          expect(conflict.kind).toBe('conflict');
+          expect(gitExit).toBe(1);
+          expect(result.kind).toBe('empty');
+          expectSameStop(fixture);
         },
         ROW_TIMEOUT,
       );

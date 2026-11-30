@@ -5,7 +5,12 @@ import { branchCreate } from '../../../../src/application/commands/branch.js';
 import { checkout } from '../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
-import { rebaseRun } from '../../../../src/application/commands/rebase.js';
+import {
+  rebaseContinue,
+  rebaseRun,
+  rebaseSkip,
+} from '../../../../src/application/commands/rebase.js';
+import { rm } from '../../../../src/application/commands/rm.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
@@ -44,8 +49,13 @@ const reflogMessages = async (ctx: Context, ref: string): Promise<ReadonlyArray<
 const exists = (ctx: Context, relative: string): Promise<boolean> =>
   ctx.fs.exists(`${ctx.layout.gitDir}/${relative}`);
 
+const dropFile = async (ctx: Context, name: string): Promise<ObjectId> => {
+  await rm(ctx, [name]);
+  return (await commit(ctx, { message: `drop ${name}`, author: AUTHOR })).id;
+};
+
 /** main: base. other: ox adds x and w. withO: o1 adds y, o2 adds x (already on other), o3 adds z. HEAD on withO. */
-const seedEmptyPick = async () => {
+const seedEmptyPick = async (extra: { readonly o4w?: boolean; readonly oq?: boolean } = {}) => {
   const ctx = createMemoryContext();
   await init(ctx);
   await setUser(ctx);
@@ -54,12 +64,25 @@ const seedEmptyPick = async () => {
   await branchCreate(ctx, { name: 'withO' });
   await checkout(ctx, { rev: 'other' });
   await ctx.fs.writeUtf8(`${ctx.layout.workDir}/w`, 'w\n');
+  await add(ctx, ['w']);
   const otherTip = await writeAddCommit(ctx, 'x', 'x\n', 'ox');
   await checkout(ctx, { rev: 'withO' });
   const o1 = await writeAddCommit(ctx, 'y', 'y\n', 'o1');
+  const oq = extra.oq ? await writeAddCommit(ctx, 'q', 'q\n', 'oq') : undefined;
+  const oqGone = extra.oq ? await dropFile(ctx, 'q') : undefined;
   const o2 = await writeAddCommit(ctx, 'x', 'x\n', 'o2');
   const o3 = await writeAddCommit(ctx, 'z', 'z\n', 'o3');
-  return { ctx, o1, o2, o3, otherTip };
+  const o4w = extra.o4w ? await writeAddCommit(ctx, 'w', 'w\n', 'o4w') : undefined;
+  return {
+    ctx,
+    o1,
+    o2,
+    o3,
+    otherTip,
+    o4w: o4w as ObjectId,
+    oq: oq as ObjectId,
+    oqGone: oqGone as ObjectId,
+  };
 };
 
 describe('rebaseRun -i over a pick that became empty', () => {
@@ -277,4 +300,109 @@ describe('rebaseRun -i over a pick that became empty', () => {
       });
     },
   );
+});
+
+describe('a resumed all-pick rebase over a later pick that became empty', () => {
+  const stopAtO2 = async () => {
+    const seeded = await seedEmptyPick({ o4w: true });
+    const { ctx, o1, o2, o3, o4w } = seeded;
+    const first = await rebaseRun(ctx, {
+      upstream: 'other',
+      interactive: [
+        { action: 'pick', oid: o1 },
+        { action: 'pick', oid: o2 },
+        { action: 'pick', oid: o3 },
+        { action: 'pick', oid: o4w },
+      ],
+    });
+    expect(first).toEqual({ kind: 'empty', commit: o2, remaining: 2 });
+    return seeded;
+  };
+
+  describe('Given the stop at o2 and a later empty o4w, When continued', () => {
+    it('Then it stops empty again naming o4w with nothing remaining', async () => {
+      // Arrange
+      const { ctx, o4w } = await stopAtO2();
+
+      // Act
+      const sut = await rebaseContinue(ctx);
+
+      // Assert
+      expect(sut).toEqual({ kind: 'empty', commit: o4w, remaining: 0 });
+      expect(await readGit(ctx, 'CHERRY_PICK_HEAD')).toBe(`${o4w}\n`);
+      expect(await exists(ctx, 'rebase-merge/drop_redundant_commits')).toBe(false);
+    });
+  });
+
+  describe('Given the stop at o2 and a later empty o4w, When skipped', () => {
+    it('Then it stops empty again naming o4w with nothing remaining', async () => {
+      // Arrange
+      const { ctx, o4w } = await stopAtO2();
+
+      // Act
+      const sut = await rebaseSkip(ctx);
+
+      // Assert
+      expect(sut).toEqual({ kind: 'empty', commit: o4w, remaining: 0 });
+    });
+  });
+
+  describe('Given an oq refused by an untracked q and followed by the empty o2', () => {
+    it('Then removing q and continuing stops empty at o2', async () => {
+      // Arrange
+      const { ctx, o1, oq, oqGone, o2, o3 } = await seedEmptyPick({ oq: true });
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/q`, 'occ\n');
+      try {
+        await rebaseRun(ctx, {
+          upstream: 'other',
+          interactive: [
+            { action: 'pick', oid: o1 },
+            { action: 'pick', oid: oq },
+            { action: 'pick', oid: oqGone },
+            { action: 'pick', oid: o2 },
+            { action: 'pick', oid: o3 },
+          ],
+        });
+      } catch (error) {
+        expect((error as { data: { code: string } }).data.code).toBe('WORKING_TREE_DIRTY');
+      }
+      await ctx.fs.rm(`${ctx.layout.workDir}/q`);
+
+      // Act
+      const sut = await rebaseContinue(ctx);
+
+      // Assert
+      expect(sut).toEqual({ kind: 'empty', commit: o2, remaining: 1 });
+    });
+  });
+});
+
+describe('a resumed flat rebase over a later pick that became empty', () => {
+  describe('Given a flat rebase stopped on a conflict and a later empty pick, When continued', () => {
+    it('Then the empty pick is dropped and the rebase finishes', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await init(ctx);
+      await setUser(ctx);
+      await writeAddCommit(ctx, 'a', '1\n2\n3\n', 'base');
+      await branchCreate(ctx, { name: 'other' });
+      await branchCreate(ctx, { name: 'withO' });
+      await checkout(ctx, { rev: 'other' });
+      await writeAddCommit(ctx, 'x', 'x\n', 'ox');
+      await writeAddCommit(ctx, 'a', 'A\n2\n3\n', 'oa');
+      await checkout(ctx, { rev: 'withO' });
+      await writeAddCommit(ctx, 'a', 'C\n2\n3\n', 'oc');
+      await writeAddCommit(ctx, 'x', 'x\n', 'o2');
+      const stopped = await rebaseRun(ctx, { upstream: 'other' });
+      expect(stopped.kind).toBe('conflict');
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a`, 'R\n2\n3\n');
+      await add(ctx, ['a']);
+
+      // Act
+      const sut = await rebaseContinue(ctx);
+
+      // Assert
+      expect(sut.kind).toBe('rebased');
+    });
+  });
 });
