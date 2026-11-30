@@ -226,9 +226,10 @@ describe('commit — cherry-pick and rebase pick stops', () => {
       it('Then the reflog reads commit (rebase)', async () => {
         // Arrange
         const { ctx } = await seedStop(stopSetup);
+        const sut = commit;
 
         // Act
-        await commit(ctx, { message: 'picked', allowEmpty: true });
+        await sut(ctx, { message: 'picked', allowEmpty: true });
 
         // Assert
         expect(await lastReflogMessage(ctx)).toBe('commit (rebase): picked');
@@ -245,9 +246,10 @@ describe('commit — cherry-pick and rebase pick stops', () => {
       it('Then the reflog reads commit (cherry-pick)', async () => {
         // Arrange
         const { ctx } = await seedStop(setup);
+        const sut = commit;
 
         // Act
-        await commit(ctx, { message: 'picked', allowEmpty: true });
+        await sut(ctx, { message: 'picked', allowEmpty: true });
 
         // Assert
         expect(await lastReflogMessage(ctx)).toBe('commit (cherry-pick): picked');
@@ -263,9 +265,10 @@ describe('commit — cherry-pick and rebase pick stops', () => {
       it("Then the author is the picked commit's and the committer the configured identity", async () => {
         // Arrange
         const { ctx } = await seedStop(setup);
+        const sut = commit;
 
         // Act
-        const result = await commit(ctx, { message: 'picked', allowEmpty: true });
+        const result = await sut(ctx, { message: 'picked', allowEmpty: true });
 
         // Assert
         const data = await readObject(ctx, result.id);
@@ -282,9 +285,10 @@ describe('commit — cherry-pick and rebase pick stops', () => {
       it('Then the explicit author wins', async () => {
         // Arrange
         const { ctx } = await seedStop(stopSetup);
+        const sut = commit;
 
         // Act
-        const result = await commit(ctx, { message: 'picked', author, allowEmpty: true });
+        const result = await sut(ctx, { message: 'picked', author, allowEmpty: true });
 
         // Assert
         const data = await readObject(ctx, result.id);

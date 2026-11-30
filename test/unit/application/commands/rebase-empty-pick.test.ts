@@ -122,8 +122,10 @@ describe('rebaseRun -i over a pick that became empty', () => {
       // Arrange
       const { ctx, o1, o2, o3 } = await seedEmptyPick();
 
+      const sut = rebaseRun;
+
       // Act
-      await rebaseRun(ctx, {
+      await sut(ctx, {
         upstream: 'other',
         interactive: [
           { action: 'pick', oid: o1 },
@@ -141,8 +143,10 @@ describe('rebaseRun -i over a pick that became empty', () => {
       // Arrange
       const { ctx, o1, o2, o3 } = await seedEmptyPick();
 
+      const sut = rebaseRun;
+
       // Act
-      await rebaseRun(ctx, {
+      await sut(ctx, {
         upstream: 'other',
         interactive: [
           { action: 'pick', oid: o1 },

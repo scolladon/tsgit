@@ -4010,7 +4010,7 @@ describe('rebase — stop markers and continue refusals', () => {
     });
   });
 
-  describe('Given a flat rebase with no stop', () => {
+  describe('Given an interactive rebase with no stop', () => {
     describe('When it finishes', () => {
       it('Then no REBASE_HEAD exists', async () => {
         // Arrange
