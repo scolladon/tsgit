@@ -330,6 +330,12 @@ const setUpEmptyPickWithOe = (dir: string): void => {
   dated(dir, 'commit', '-q', '--allow-empty', '-m', 'oe');
 };
 
+/** A clean pick after o3, so a meld group ending on o3 is not the rebase's last line. */
+const setUpEmptyPickWithV = (dir: string): void => {
+  setUpEmptyPick(dir);
+  commitFile(dir, 'v', 'v\n', 'ov');
+};
+
 const setUpEmptyPickWithO4w = (dir: string): void => {
   setUpEmptyPick(dir);
   commitFile(dir, 'w', 'w\n', 'o4w');
@@ -1107,15 +1113,29 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
     { label: 'fixup', actions: ['edit', 'fixup', 'pick'] },
     { label: 'last squash', actions: ['edit', 'squash', 'drop'] },
     { label: 'last fixup', actions: ['edit', 'fixup', 'drop'] },
-  ] as ReadonlyArray<{ label: string; actions: ReadonlyArray<TodoAction> }>)(
+    {
+      label: 'squash then squash',
+      actions: ['edit', 'squash', 'squash', 'pick'],
+      setUpDir: setUpEmptyPickWithV,
+    },
+    {
+      label: 'squash then fixup',
+      actions: ['edit', 'squash', 'fixup', 'pick'],
+      setUpDir: setUpEmptyPickWithV,
+    },
+  ] as ReadonlyArray<{
+    label: string;
+    actions: ReadonlyArray<TodoAction>;
+    setUpDir?: (dir: string) => void;
+  }>)(
     'Given a git --empty=drop rebase -i stopped before an emptied $label line',
-    ({ label, actions }) => {
+    ({ label, actions, setUpDir = setUpEmptyPick }) => {
       describe('When both tools resume it to the end', () => {
         it(
           'Then the line is dropped as git does: same stops, commits, reflog and post-rewrite',
           async () => {
             // Arrange
-            const { theirs, ours, repo } = await emptyTwin(setUpEmptyPick);
+            const { theirs, ours, repo } = await emptyTwin(setUpDir);
             for (const dir of [theirs, ours]) {
               writeFileSync(`${dir}.todo`, todoWithSubjects(dir, actions));
               tryRunGitWithExit(

@@ -685,10 +685,12 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
     {
       emptyLast = false,
       o2Action = 'pick',
+      o3Squash = false,
       hooks,
     }: {
       emptyLast?: boolean;
       o2Action?: 'pick' | 'edit' | 'squash';
+      o3Squash?: boolean;
       hooks?: MemoryHookRunner;
     } = {},
   ) => {
@@ -708,7 +710,9 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
     const o2 = await writeAddCommit(ctx, 'x', 'x\n', 'o2');
     const o3 = await writeAddCommit(ctx, 'z', 'z\n', 'o3');
     // A reword line makes the todo interactive, so a resume runs the interactive loop.
-    const reword = { action: 'reword', oid: o3, message: 'o3 reworded' } as const;
+    const reword = o3Squash
+      ? ({ action: 'squash', oid: o3 } as const)
+      : ({ action: 'reword', oid: o3, message: 'o3 reworded' } as const);
     const pickO2 = { action: o2Action, oid: o2 } as const;
     const todo = [
       { action: 'pick', oid: oc } as const,
@@ -848,7 +852,7 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
   describe('Given an interactive rebase git started with the drop policy, When continued over an emptied edit line', () => {
     it('Then it drops the commit and stops for the edit with nothing to amend', async () => {
       // Arrange
-      const { ctx, o2 } = await stopOnConflict(true, { o2Action: 'edit' });
+      const { ctx, oc, o2 } = await stopOnConflict(true, { o2Action: 'edit' });
       await writePolicy(ctx, 'drop');
       await resolveA(ctx);
       const sut = rebaseContinue;
@@ -860,6 +864,8 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
       expect(result).toEqual({ kind: 'stopped', commit: o2, remaining: 1 });
       expect(await readGit(ctx, 'rebase-merge/stopped-sha')).toBe(`${o2}\n`);
       expect(await exists(ctx, 'rebase-merge/amend')).toBe(false);
+      const head = await resolveRef(ctx, 'HEAD' as RefName);
+      expect(await readGit(ctx, 'rebase-merge/rewritten-list')).toBe(`${oc} ${head}\n`);
       expect(await exists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
       expect(await exists(ctx, 'AUTO_MERGE')).toBe(false);
       expect(await reflogMessages(ctx, 'HEAD')).not.toContain('rebase (edit): o2');
@@ -909,6 +915,27 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
       expect(
         rewrites.map((call) => call.stdin.split('\n').map((row) => row.split(' ')[0])),
       ).toEqual([[oc, o3, '']]);
+    });
+  });
+
+  describe('Given an interactive rebase git started with the drop policy, When continued over an emptied squash member a later squash follows', () => {
+    it('Then the group commit still carries the dropped member message, as git does', async () => {
+      // Arrange
+      const { ctx } = await stopOnConflict(true, { o2Action: 'squash', o3Squash: true });
+      await writePolicy(ctx, 'drop');
+      await resolveA(ctx);
+      const sut = rebaseContinue;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result.kind).toBe('rebased');
+      const group = await readCommitData(
+        ctx,
+        (await resolveRef(ctx, 'HEAD' as RefName)) as ObjectId,
+      );
+      expect(group.message).toBe('oc\n\no2\n\no3\n');
     });
   });
 

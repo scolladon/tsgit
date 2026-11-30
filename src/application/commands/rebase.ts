@@ -1796,6 +1796,15 @@ const meldGroupMember = async (
   return { kind: 'committed', created, message };
 };
 
+/** git writes a member into `message-squash` and `current-fixups` before it picks it, so a member
+ *  the drop policy then drops still shows in the group's message. */
+const noteMeldMessage = (group: MeldGroup, inst: PlannedInstruction, cData: CommitData): void => {
+  group.members.push({ message: cData.message, skip: inst.action === 'fixup' });
+  group.fixups.push({ action: inst.action as 'squash' | 'fixup', oid: inst.oid });
+  // Stryker disable next-line ConditionalExpression: equivalent — forcing the `inst.message !== undefined` guard true makes a squash with no message assign `group.inline = undefined`, leaving the already-`undefined` field unchanged. (The whole-condition `→ true` and `&&` → `||` mutants are killed by the fixup-carrying-an-inline-message test.)
+  if (inst.action === 'squash' && inst.message !== undefined) group.inline = inst.message;
+};
+
 /** Add `inst` to the group and return the melded message: the template, or
  *  — on the group's last member — the cleaned final message. */
 const joinMeldGroup = (
@@ -1804,11 +1813,8 @@ const joinMeldGroup = (
   cData: CommitData,
   isLast: boolean,
 ): string => {
-  group.members.push({ message: cData.message, skip: inst.action === 'fixup' });
-  group.fixups.push({ action: inst.action as 'squash' | 'fixup', oid: inst.oid });
+  noteMeldMessage(group, inst, cData);
   group.pending.push(inst.oid);
-  // Stryker disable next-line ConditionalExpression: equivalent — forcing the `inst.message !== undefined` guard true makes a squash with no message assign `group.inline = undefined`, leaving the already-`undefined` field unchanged. (The whole-condition `→ true` and `&&` → `||` mutants are killed by the fixup-carrying-an-inline-message test.)
-  if (inst.action === 'squash' && inst.message !== undefined) group.inline = inst.message;
   const template = buildCombinedMessage([{ message: group.baseMessage }, ...group.members]);
   return isLast
     ? // Stryker disable next-line BooleanLiteral: equivalent — an empty squash inline message is rejected upfront by `planInteractive`; otherwise the template fallback retains the base commit's non-empty message, so it is never empty here.
@@ -1923,7 +1929,7 @@ const replayMeld = async (
   );
   if (meld.kind === 'refused') return refuseMeldMember(ctx, line, replay, meld);
   if (meld.kind === 'empty') return { stop: await stopOnEmptyMeld(ctx, line, replay) };
-  if (meld.kind === 'dropped') return dropMeldMember(ctx, replay, isLast);
+  if (meld.kind === 'dropped') return dropMeldMember(ctx, line, replay, isLast);
   if (meld.kind === 'conflict') {
     await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
     return { stop: conflictResult(inst.oid, meld.conflicts, remainingAfter(line)) };
@@ -1933,15 +1939,18 @@ const replayMeld = async (
   return { next: meldContinues(ic.todo, index) ? recorded : flushMeldGroup(recorded) };
 };
 
-/** git's `--empty=drop` drops a member the replay made empty: the group keeps its commit and message,
- *  and the member answers to nothing in `rewritten-list`. */
+/** git's `--empty=drop` drops a member the replay made empty: the group keeps its commit, the member
+ *  answers to nothing in `rewritten-list`, and only a later member's commit carries its message. */
 const dropMeldMember = async (
   ctx: Context,
+  line: ReplayedLine,
   replay: InteractiveReplay,
   isLast: boolean,
 ): Promise<InteractiveLineOutcome> => {
   await removeAutoMerge(ctx);
-  return { next: isLast ? flushMeldGroup(replay) : replay };
+  if (isLast) return { next: flushMeldGroup(replay) };
+  noteMeldMessage(replay.group, line.inst, line.cData);
+  return { next: replay };
 };
 
 /** git flushes `rewritten-pending` when its group ends: every member answers to the group's final commit. */
