@@ -44,7 +44,7 @@ moved 21 entries and 10 sub-rows there.
 | 1 | ~~**6.0.0**~~ shipped 2026-10-21 (v6.0.0, #315) | ~~#322~~ · ~~#321~~ · ~~#306~~ · ~~32.31~~ | breaking `FileSystem.write` released; ~~#321~~ was a reported user failure |
 | 2 | **fsck + git 2.56** (floats) | ~~#311~~ + ~~31.8~~ paired · ~~32.18~~ · ~~32.19~~ · ~~32.26~~ · ~~32.48~~ · ~~32.49~~ · ~~32.13~~ · ~~32.12~~ · ~~32.1 row D10~~ · ~~32.56~~ | git 2.56 landed with ~~#311~~; the corrupt-input rows of this cut moved to the ledger (ADR-1170), leaving two wrong-result rows on well-formed repositories |
 | 3 | **writers** | ~~32.11~~ non-breaking parts shipped (dialect, unmatched glob, `describe`, `name-rev`; the breaking tail is 32.11b in row 8) · ~~32.38~~ · ~~32.29~~ · ~~32.27~~ · ~~32.22~~ · ~~32.30~~ · ~~32.32~~ · ~~32.40~~ · ~~32.41~~ · ~~32.44~~ · ~~32.60~~ · ~~32.67~~ · ~~32.74~~ · ~~32.82~~ · ~~32.91~~ · ~~32.87~~ · ~~32.92~~ · 32.1 rows ~~A6~~, ~~A23~~, ~~D5~~, ~~D16~~ | data-integrity and wrong-result in `add` / `checkout` / `stash` / `status`; ~~32.38~~ led the cut: every repository with a submodule read dirty |
-| 4 | **sequencer** | 32.16 · 32.17 · 32.10 · 32.8 · 32.20 · ~~32.39~~ · 32.43 · 32.1 rows A2, A13, A20, B17, C6 | refusal mismatches in `merge` / `rebase` / `push` |
+| 4 | **sequencer** | 32.93 · 32.16 · 32.17 · 32.10 · 32.8 · 32.20 · ~~32.39~~ · 32.43 · 32.1 rows A2, A13, A20, B17, C6 | refusal mismatches in `merge` / `rebase` / `push` |
 | 5 | **local perf** | #310 → 31.5 · 31.12 · 31.13 | investigate #310 before measuring 31.5; 31.12 builds on the cache-tree (#322) |
 | 6 | **transport perf** | 31.6 · 32.5 · #307 · #308 | same receive path (index-pack, inflate) |
 | 7 | **subsystems** | 32.7 → 32.1 row B5 · 32.35 | global config is read by every caller with a `~/.gitconfig`; 32.35 answers `OBJECT_NOT_FOUND` after a concurrent fetch or gc; 32.7 crosses the containment boundary (security review first) |
@@ -860,4 +860,21 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   .gitignore 'ab/' then '!ab/c'
   git   -> exit 0, ".gitignore:1:ab/<TAB>ab/c"
   tsgit -> ignored:false
+  ```
+
+### Open (scoped 2026-11-30 — follow-ups surfaced by the diff-driver-config-lazy-read run, triaged)
+
+- [ ] **32.93** Interactive rebase commits a pick that became empty where git stops — pre-existing, pinned against git 2.56.1 on a well-formed repository. `rebase -i other withO`, where `other` already carries the change of `withO~1`: git stops at that pick (exit 1, "The previous cherry-pick is now empty … use 'git rebase --skip'", `rebase-merge/done` = `pick <oid> # o2`; `--empty=stop` is the `-i` default). tsgit `rebase.run({ upstream, interactive: [pick A, pick B] })` returns `kind: 'rebased'`, writes an empty commit `o2` (same tree as its parent) and moves `refs/heads/withO`. The flat path already matches git: it drops the pick (`src/application/commands/rebase.ts:411`). The interactive `produceOnto` (`rebase.ts:1439`) commits `mergedTree` without the empty-change check. Fix: in `produceOnto`, when `mergedTree` equals HEAD's tree and the commit was not empty by origin, stop as git does; with a malformed `status.renames` git refuses at that same stop, so run the `status` class check there. Pin with an interop row.
+  Not folded: out of scope.
+  ```
+  # git 2.56.1, scrubbed env, status.renames=false
+  rebase -i other withO              | rc=1 The previous cherry-pick is now empty, possibly due to conflict resolution. … please use 'git rebase --skip'
+  rebase -i --empty=stop other withO | rc=1 (same)
+  rebase other withO                 | rc=0 dropping 5898bf0… o2 -- patch contents already upstream
+  # status.renames=bogus: rebase -i -> rc=1 fatal: bad boolean config value 'bogus' for 'status.renames'
+  # tsgit (HEAD of the run and main a9c5bcd5)
+  interactive: {"kind":"rebased","commits":[{"source":"54aae8d…","created":"2cf2c49…"},{"source":"84116e2…",…}]}
+  flat:        {"kind":"rebased","commits":[{"source":"84116e2…","created":"7f3e6c0…"}]}
+  o2 tree=0beed4d2b84c86ba49c3330117e86d1454acfb1e
+  oq tree=0beed4d2b84c86ba49c3330117e86d1454acfb1e   <- o2 is empty
   ```
