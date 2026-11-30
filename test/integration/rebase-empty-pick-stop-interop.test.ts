@@ -470,6 +470,7 @@ interface PolicyRow {
 
 const POLICY_ROWS: ReadonlyArray<PolicyRow> = [
   { label: 'flat --empty=keep', empty: 'keep', interactive: false, resumes: ['resolve'] },
+  { label: 'flat --empty=drop', empty: 'drop', interactive: false, resumes: ['resolve'] },
   {
     label: 'interactive --empty=keep',
     empty: 'keep',
@@ -521,6 +522,15 @@ const commitAtStop = (dir: string): void => {
 const headCommitBytes = (dir: string): string => dated(dir, 'cat-file', 'commit', 'HEAD');
 
 const headReflogSubjects = (dir: string): string => dated(dir, 'reflog', '--format=%gs');
+
+const LAST_REFLOG_ENTRIES = 4;
+
+const expectSameHistory = (ours: string, theirs: string): void => {
+  expect(dated(ours, 'log', '--format=%H %an %s')).toBe(dated(theirs, 'log', '--format=%H %an %s'));
+  expect(dated(ours, 'reflog', '--format=%gs', `-${LAST_REFLOG_ENTRIES}`)).toBe(
+    dated(theirs, 'reflog', '--format=%gs', `-${LAST_REFLOG_ENTRIES}`),
+  );
+};
 
 const EMPTY_STOP_ROWS: ReadonlyArray<{
   readonly label: string;
@@ -720,6 +730,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
             dated(theirs, 'rev-parse', 'HEAD^{tree}'),
           );
           expect(hookOutput(ours)).toBe(hookOutput(theirs));
+          expectSameHistory(ours, theirs);
         },
         ROW_TIMEOUT,
       );
@@ -850,7 +861,9 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           expect(git.stderr).toContain(fatal);
           expect(data).toMatchObject({ code, key: key.toLowerCase() });
           expectSameStop(fixture);
-          expect(tsgitContinue).toBe(gitContinue.exitCode);
+          expect(gitContinue.exitCode).toBe(0);
+          expect(tsgitContinue).toBe(0);
+          expect(gitMarker(ours, 'rebase-merge')).toBe(false);
         },
         ROW_TIMEOUT,
       );
@@ -1091,9 +1104,67 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
             expect(gitFileBytes(ours, name), name).toBe(gitFileBytes(theirs, name));
           }
           expect(hookOutput(ours)).toBe(hookOutput(theirs));
+          expectSameHistory(ours, theirs);
         },
         ROW_TIMEOUT,
       );
     });
   });
+
+  describe.each(['git', 'tsgit'] as const)('Given the empty stop made by %s', (stopper) => {
+    describe('When git aborts one copy and tsgit the other', () => {
+      it(
+        'Then the refs, reflogs and stop state match git and rebase-merge is gone',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpEmptyPick);
+          const { theirs, ours, repo } = fixture;
+          if (stopper === 'tsgit') await startEmptyBoth(fixture, []);
+          else for (const dir of [theirs, ours]) startGitFromTodo(dir, todoWithSubjects(dir, []));
+
+          // Act
+          dated(theirs, 'rebase', '--abort');
+          await repo.rebase.abort();
+
+          // Assert
+          expect(gitMarker(ours, 'rebase-merge')).toBe(false);
+          expect(gitMarker(theirs, 'rebase-merge')).toBe(false);
+          for (const name of [...STOP_STATE_FILES, 'logs/refs/heads/withO']) {
+            expect(gitFileBytes(ours, name), name).toBe(gitFileBytes(theirs, name));
+          }
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(RESUMES)(
+    'Given an empty pick followed by a squash into it, When both tools %s the stop',
+    (resume) => {
+      it(
+        'Then the final commit, the count, the reflog tail and post-rewrite input match git',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpEmptyPick);
+          const { theirs, ours, repo } = fixture;
+          await startEmptyBoth(fixture, ['pick', 'pick', 'squash']);
+
+          // Act
+          const gitExit = gitResume(theirs, resume);
+          const result = await (resume === 'skip' ? repo.rebase.skip() : repo.rebase.continue());
+
+          // Assert
+          expect(gitExit).toBe(0);
+          expect(result.kind).toBe('rebased');
+          expect(headCommitBytes(ours)).toBe(headCommitBytes(theirs));
+          expect(dated(ours, 'rev-list', '--count', 'HEAD')).toBe(
+            dated(theirs, 'rev-list', '--count', 'HEAD'),
+          );
+          expectSameHistory(ours, theirs);
+          expect(hookOutput(ours)).toBe(hookOutput(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    },
+  );
 });
