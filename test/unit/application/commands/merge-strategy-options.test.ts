@@ -65,7 +65,6 @@ const bothEditLineSeven = async (): Promise<Context> => {
 const algorithmSensitive = async (config: string): Promise<Context> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
   await write(ctx, 'f', 'b\na\nc\na\nb\n');
   await commitAll(ctx, ['f'], 'base');
   await branchCreate(ctx, { name: 'side' });
@@ -75,6 +74,7 @@ const algorithmSensitive = async (config: string): Promise<Context> => {
   await checkout(ctx, { rev: 'main' });
   await write(ctx, 'f', 'b\na\na\nc\na\nb\n');
   await commitAll(ctx, ['f'], 'main');
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
   return ctx;
 };
 

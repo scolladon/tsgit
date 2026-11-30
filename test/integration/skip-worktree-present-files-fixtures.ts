@@ -127,6 +127,8 @@ const LETTER: Readonly<Record<ChangeKind, string>> = {
   deleted: 'D',
   'type-changed': 'T',
   'mode-changed': 'M',
+  renamed: 'R',
+  copied: 'C',
 };
 
 const letterOf = (kind: ChangeKind | undefined): string =>

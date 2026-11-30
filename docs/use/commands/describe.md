@@ -70,6 +70,8 @@ interface DescribeResult {
   repository has none. `broken` tolerates that same failure instead of
   refusing — a bare repository (or one with no resolved work tree) reports
   `dirty: true` rather than throwing, matching git's `<name>-broken` output.
+  The dirty check reads no diff config, as git's in-process check does not: a
+  malformed `status.renames` or `diff.*` key does not refuse it.
 - **Target:** `rev` is read as git's `get_oid_basic` reads it: the first
   candidate namespace whose ref resolves wins (`refs/tags/<name>` before
   `refs/heads/<name>`), whatever object it holds, and a later candidate is never

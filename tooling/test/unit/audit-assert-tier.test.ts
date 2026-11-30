@@ -675,6 +675,31 @@ describe('findUngatedVerbs', () => {
     });
   });
 
+  describe('Given a barrel-exported verb that gates through the diff-config operational tier', () => {
+    describe('When scanned', () => {
+      it('Then it is not reported — that tier refuses what the operational tier refuses', () => {
+        // Arrange
+        const files = {
+          [BARREL]: "export { diffClass } from './diff-class.js';\n",
+          '/virtual/src/application/commands/diff-class.ts': [
+            "import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';",
+            'type Context = { readonly root?: string };',
+            'export const diffClass = async (ctx: Context): Promise<void> => {',
+            "  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'ui' });",
+            '};',
+            '',
+          ].join('\n'),
+        };
+
+        // Act
+        const result = ungated(files);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
   describe('Given an exported helper that is not in the command barrel', () => {
     describe('When scanned', () => {
       it('Then it is not reported — only the public command surface is bound', () => {

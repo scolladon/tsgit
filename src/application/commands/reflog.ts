@@ -24,13 +24,13 @@ import { readReflogExpiryConfig } from '../primitives/config-read.js';
 import { enumerateRefs } from '../primitives/enumerate-refs.js';
 import { resolveExpiryCutoff } from '../primitives/expiry-cutoff.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { type PeeledRef, peelRefToCommit } from '../primitives/internal/peel-ref-to-commit.js';
 import { type CommitMeta, readCommitMeta } from '../primitives/internal/read-commit-meta.js';
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
 import { getRefStore, type RefUpdate } from '../primitives/ref-store.js';
 import { listReflogs, readReflogLenient } from '../primitives/reflog-store.js';
 import { resolveRef, resolveTerminalName } from '../primitives/resolve-ref.js';
-import { assertOperationalRepository } from './internal/repo-state.js';
 import { resolveRevisionName } from './internal/revision-name.js';
 
 export type { ReflogEntry } from '../../domain/reflog/reflog-entry.js';
@@ -92,8 +92,12 @@ const DEFAULT_EXPIRE_UNREACHABLE = '90.days.ago';
  */
 const resolveUserRef = (ref: string): RefName => validateRefName(ref);
 
+/** Only the list action renders a diff-driven view; the other actions read no diff config. */
+const reflogDiffClass = (opts: ReflogAction): 'ui' | 'none' =>
+  opts.action === undefined || opts.action === 'show' ? 'ui' : 'none';
+
 export const reflog = async (ctx: Context, opts: ReflogAction = {}): Promise<ReflogResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: reflogDiffClass(opts) });
   if (opts.action === 'exists') return runExists(ctx, opts.ref);
   if (opts.action === 'expire') return runExpire(ctx, opts);
   // `exists` and `expire` reach the repo-settings class on their own terms

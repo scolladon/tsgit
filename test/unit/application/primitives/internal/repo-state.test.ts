@@ -119,7 +119,7 @@ describe('primitives/internal/repo-state', () => {
 
   describe('Given a diff.<drv>.binary write between two commands holding neither auto nor a valid boolean', () => {
     describe('When the second command runs assertOperationalRepository', () => {
-      it('Then it refuses on the tristate-invalid value — git dies the same way on this key', async () => {
+      it('Then it resolves — git reads the key only in the verbs that load diff config', async () => {
         // Arrange
         const ctx = await seededCtx();
         await assertOperationalRepository(ctx);
@@ -128,15 +128,10 @@ describe('primitives/internal/repo-state', () => {
         ]);
 
         // Act
-        const caught = await catchTsgitError(() => assertOperationalRepository(ctx));
+        const result = await assertOperationalRepository(ctx);
 
         // Assert
-        expect(caught).toBeInstanceOf(TsgitError);
-        expect(caught.data).toMatchObject({
-          code: 'CONFIG_BAD_BOOLEAN_VALUE',
-          key: 'diff.MyDriver.binary',
-          value: 'bogus',
-        });
+        expect(typeof result).toBe('string');
       });
     });
   });

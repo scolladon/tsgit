@@ -26,6 +26,7 @@ import { type AuthorIdentity, type ObjectId, RefName } from '../../domain/object
 import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import type { Context } from '../../ports/context.js';
 import { readConfig } from '../primitives/config-read.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materializeTree } from '../primitives/materialize-tree.js';
 import { inMergeBases, mergeBasesOf, reduceHeads } from '../primitives/merge-base.js';
@@ -47,13 +48,7 @@ import { configuredPullRebase } from './internal/pull-rebase-config.js';
 import { refspecTrackingRef, upstreamTrackingRef } from './internal/pull-tracking-ref.js';
 import { argvReflogAction } from './internal/reflog-action.js';
 import { buildRemoteTable } from './internal/remote-config.js';
-import {
-  assertNoPendingOperation,
-  assertOperationalRepository,
-  branchRefFromHead,
-  readHeadRaw,
-  requireWorkTree,
-} from './internal/repo-state.js';
+import { assertNoPendingOperation, branchRefFromHead, readHeadRaw } from './internal/repo-state.js';
 import {
   type MergeInternalOptions,
   type MergeResult,
@@ -340,8 +335,11 @@ const canFastForward = async (
   inMergeBases(ctx, await resolveRef(ctx, RefName.from('HEAD')), heads[0]!.id);
 
 export const pull = async (ctx: Context, given: PullOptions = {}): Promise<PullResult> => {
-  await assertOperationalRepository(ctx);
-  requireWorkTree(ctx, 'pull');
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'ui',
+    workTree: 'pull',
+    order: 'after-eager',
+  });
   const plan = await planPull(ctx, given);
   const { opts, upstream, branchRef, origHead, rebase, unreconciled } = plan;
   const fetchResult = await fetchUpstream(ctx, opts, upstream);

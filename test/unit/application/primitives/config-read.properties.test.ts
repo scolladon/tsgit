@@ -1,13 +1,18 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
+import { readStatusRenameConfig } from '../../../../src/application/commands/internal/status-rename-config.js';
 import {
+  findFirstStatusRenameRefusal,
   parseGitBoolean,
   parseIniSections,
   readConfig,
   scanHeaderPrefix,
+  walkStatusRenameSlots,
 } from '../../../../src/application/primitives/config-read.js';
+import type { RenameDetection } from '../../../../src/domain/config/rename-detection.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import type { Context } from '../../../../src/ports/context.js';
 import { arbConfigKey, arbHeaderIdentity } from './arbitraries.js';
 
 /**
@@ -417,6 +422,239 @@ describe('readConfig core line-ending keys', () => {
             expect(core?.[field]).toBe(literal);
           }),
           { numRuns: 100 },
+        );
+      });
+    });
+  });
+});
+
+const WALK_HEADERS = ['[status]', '[diff]', '[merge]', '[Status]', '[DIFF]', '[diff "x"]'];
+const WALK_KEYS = ['renames', 'renamelimit', 'RenameLimit', 'Renames', 'algorithm'];
+const WALK_VALUES = ['true', 'false', 'copies', 'maybe', '5', '-1', '0', 'abc', ''];
+const VALID_RENAMES = ['true', 'false', 'copies', 'copy', 'yes', 'off', '1', '0'];
+const REFUSED_STATUS_RENAMES = '[status]\n\trenames = maybe\n';
+
+/** Config lines the status walk reads, skips or refuses, in any order. */
+const arbWalkLines = (): fc.Arbitrary<ReadonlyArray<string>> =>
+  fc.array(
+    fc.oneof(
+      fc.constantFrom(...WALK_HEADERS),
+      fc
+        .tuple(fc.constantFrom(...WALK_KEYS), fc.constantFrom(...WALK_VALUES))
+        .map(([key, value]) => `\t${key} = ${value}`),
+    ),
+    { maxLength: 12 },
+  );
+
+/** A config opened by a header, so every entry belongs to a section. */
+const arbWalkConfig = (): fc.Arbitrary<string> =>
+  fc
+    .tuple(fc.constantFrom(...WALK_HEADERS), arbWalkLines())
+    .map(([header, lines]) => `${[header, ...lines].join('\n')}\n`);
+
+const arbDiffRenamesTail = (): fc.Arbitrary<string> =>
+  fc
+    .array(fc.constantFrom(...WALK_VALUES), { maxLength: 8 })
+    .map((values) => `[diff]\n${values.map((value) => `\trenames = ${value}\n`).join('')}`);
+
+const configured = async (text: string): Promise<Context> => {
+  const ctx = createMemoryContext();
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, text);
+  return ctx;
+};
+
+const readerVerdict = async (text: string): Promise<unknown> => {
+  try {
+    return await readStatusRenameConfig(await configured(text));
+  } catch (err) {
+    if (err instanceof TsgitError) return err.data;
+    throw err;
+  }
+};
+
+describe('findFirstStatusRenameRefusal composition properties', () => {
+  describe('Given an arbitrary status walk config that ends in a refusal', () => {
+    describe('When any lines are appended after the refusal', () => {
+      it('Then the refusal is unchanged', async () => {
+        // Arrange
+        const sut = findFirstStatusRenameRefusal;
+
+        // Act + Assert
+        await fc.assert(
+          fc.asyncProperty(arbWalkConfig(), arbWalkLines(), async (prefix, tail) => {
+            const refused = `${prefix}${REFUSED_STATUS_RENAMES}`;
+            const before = await sut(await configured(refused));
+            const after = await sut(await configured(`${refused}${tail.join('\n')}\n`));
+            expect(before).toBeDefined();
+            expect(after).toEqual(before);
+          }),
+          { numRuns: 100 },
+        );
+      });
+    });
+  });
+});
+
+describe('walkStatusRenameSlots composition properties', () => {
+  describe('Given a leading valid status.renames and arbitrary later diff.renames entries', () => {
+    describe('When the walk and the reader settle the slots', () => {
+      it('Then the diff.renames entries are inert', async () => {
+        // Arrange
+        const sut = walkStatusRenameSlots;
+
+        // Act + Assert
+        await fc.assert(
+          fc.asyncProperty(
+            fc.constantFrom(...VALID_RENAMES),
+            arbDiffRenamesTail(),
+            async (value, tail) => {
+              const lead = `[status]\n\trenames = ${value}\n`;
+              const alone = await sut(await configured(lead));
+              const followed = await sut(await configured(`${lead}${tail}`));
+              expect(followed).toEqual(alone);
+              expect(await readerVerdict(`${lead}${tail}`)).toEqual(await readerVerdict(lead));
+            },
+          ),
+          { numRuns: 100 },
+        );
+      });
+    });
+  });
+
+  describe('Given an arbitrary status.renamelimit then -1 written to the status limit slot', () => {
+    const reopened = (limit: number, next: string): string =>
+      `[status]\n\trenamelimit = ${limit}\n\trenamelimit = -1\n[diff]\n\trenamelimit = ${next}\n`;
+
+    describe('When the next diff.renamelimit holds an integer', () => {
+      it('Then the slot settles as if diff.renamelimit were alone', async () => {
+        // Arrange
+        const sut = walkStatusRenameSlots;
+
+        // Act + Assert
+        await fc.assert(
+          fc.asyncProperty(
+            fc.integer({ min: -1000, max: 100_000 }),
+            fc.integer({ min: -1000, max: 100_000 }),
+            async (limit, next) => {
+              const diffAlone = `[diff]\n\trenamelimit = ${next}\n`;
+              const result = await sut(await configured(reopened(limit, `${next}`)));
+              expect(result).toEqual(await sut(await configured(diffAlone)));
+              expect(await readerVerdict(reopened(limit, `${next}`))).toEqual(
+                await readerVerdict(diffAlone),
+              );
+            },
+          ),
+          { numRuns: 100 },
+        );
+      });
+    });
+
+    describe('When the next diff.renamelimit is not an integer', () => {
+      it('Then the walk refuses diff.renamelimit at its line', async () => {
+        // Arrange
+        const sut = walkStatusRenameSlots;
+
+        // Act + Assert
+        await fc.assert(
+          fc.asyncProperty(fc.integer({ min: -1000, max: 100_000 }), async (limit) => {
+            const result = await sut(await configured(reopened(limit, 'abc')));
+            expect(result.refusal?.entry).toMatchObject({
+              key: 'diff.renamelimit',
+              line: 5,
+              value: 'abc',
+            });
+          }),
+          { numRuns: 100 },
+        );
+      });
+    });
+  });
+});
+
+/** One valid entry the status walk reads, or one in a section it skips. */
+interface SlotEntry {
+  readonly section: 'status' | 'diff' | 'merge';
+  readonly key: 'renames' | 'renamelimit';
+  readonly value: string;
+}
+
+const RENAME_MODES: Readonly<Record<string, RenameDetection>> = {
+  true: 'renames',
+  yes: 'renames',
+  '1': 'renames',
+  false: 'off',
+  off: 'off',
+  '0': 'off',
+  copies: 'copies',
+  copy: 'copies',
+};
+const MODEL_LIMITS = ['-1', '0', '5', '200'] as const;
+const LIMIT_REOPENS = -1;
+
+const arbSlotEntry = (): fc.Arbitrary<SlotEntry> =>
+  fc.oneof(
+    fc.record({
+      section: fc.constantFrom('status', 'diff', 'merge'),
+      key: fc.constant('renames'),
+      value: fc.constantFrom(...Object.keys(RENAME_MODES)),
+    }),
+    fc.record({
+      section: fc.constantFrom('status', 'diff', 'merge'),
+      key: fc.constant('renamelimit'),
+      value: fc.constantFrom(...MODEL_LIMITS),
+    }),
+  );
+
+const slotConfigOf = (entries: ReadonlyArray<SlotEntry>): string =>
+  entries.map(({ section, key, value }) => `[${section}]\n\t${key} = ${value}\n`).join('');
+
+const readsSlot =
+  (entries: ReadonlyArray<SlotEntry>, key: SlotEntry['key']) =>
+  (section: SlotEntry['section']): ReadonlyArray<string> =>
+    entries.filter((entry) => entry.section === section && entry.key === key).map((e) => e.value);
+
+/** git's mode slot: the last status.renames, else the first diff.renames. */
+const modelMode = (entries: ReadonlyArray<SlotEntry>): RenameDetection | undefined => {
+  const values = readsSlot(entries, 'renames');
+  const chosen = values('status').at(-1) ?? values('diff')[0];
+  return chosen === undefined ? undefined : RENAME_MODES[chosen];
+};
+
+/** git's limit slot: status.renamelimit always writes, diff.renamelimit only while unset or reopened by -1. */
+const modelLimit = (entries: ReadonlyArray<SlotEntry>): number | undefined =>
+  entries
+    .filter((entry) => entry.key === 'renamelimit' && entry.section !== 'merge')
+    .reduce<number | undefined>((limit, { section, value }) => {
+      const open = limit === undefined || limit === LIMIT_REOPENS;
+      return section === 'status' || open ? Number(value) : limit;
+    }, undefined);
+
+describe('walkStatusRenameSlots model properties', () => {
+  describe('Given arbitrary valid status, diff and unrelated rename entries', () => {
+    describe('When the walk and the reader settle them', () => {
+      it("Then both agree with a model of git's two slots", async () => {
+        // Arrange
+        const sut = walkStatusRenameSlots;
+
+        // Act + Assert
+        await fc.assert(
+          fc.asyncProperty(fc.array(arbSlotEntry(), { maxLength: 10 }), async (entries) => {
+            const text = slotConfigOf(entries);
+            const mode = modelMode(entries);
+            const limit = modelLimit(entries);
+            const walk = await sut(await configured(text));
+            expect(walk).toEqual({
+              slots: {
+                ...(mode !== undefined && { renames: mode }),
+                ...(limit !== undefined && { limit }),
+              },
+            });
+            expect(await readStatusRenameConfig(await configured(text))).toEqual({
+              mode: mode ?? 'renames',
+              limit: limit === undefined || limit < 0 ? undefined : limit,
+            });
+          }),
+          { numRuns: 200 },
         );
       });
     });

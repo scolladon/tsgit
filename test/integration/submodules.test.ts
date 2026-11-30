@@ -174,6 +174,17 @@ describe('integration/submodules', () => {
         ]);
         const parentCommit = await writeCommit(repo, parentTree);
         await repo.ctx.fs.writeUtf8(`${repo.ctx.layout.gitDir}/HEAD`, `${parentCommit}\n`);
+        // git recurses only into an active, checked-out submodule.
+        await repo.ctx.fs.appendUtf8(
+          `${gitDir}/config`,
+          '[submodule "vendorfoo"]\n\turl = https://e/foo.git\n',
+        );
+        await repo.ctx.fs.mkdir(`${childGitDir}/refs`);
+        await repo.ctx.fs.mkdir(`${repo.ctx.layout.workDir}/vendorfoo`);
+        await repo.ctx.fs.writeUtf8(
+          `${repo.ctx.layout.workDir}/vendorfoo/.git`,
+          'gitdir: ../.git/modules/vendorfoo\n',
+        );
 
         // Act
         const result = await repo.submodule.list({ recursive: true });

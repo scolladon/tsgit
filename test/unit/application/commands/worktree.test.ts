@@ -5,12 +5,14 @@ import { branchCreate } from '../../../../src/application/commands/branch.js';
 import { checkout } from '../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
+import { mv } from '../../../../src/application/commands/mv.js';
 import {
   worktreeAdd,
   worktreeList,
   worktreeMove,
   worktreeRemove,
 } from '../../../../src/application/commands/worktree.js';
+import { deriveWorktreeContext } from '../../../../src/application/primitives/internal/worktree-context.js';
 import { readTree } from '../../../../src/application/primitives/read-tree.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
@@ -700,6 +702,19 @@ describe('worktreeRemove', () => {
 
         // Act + Assert
         await expectError(() => worktreeRemove(ctx, 'wr2'), 'WORKTREE_DIRTY');
+      });
+    });
+
+    describe('When worktreeRemove runs without force on a worktree holding a staged move', () => {
+      it('Then it refuses with WORKTREE_DIRTY', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        const added = await worktreeAdd(ctx, { path: 'wr-mv' });
+        const child = deriveWorktreeContext(ctx, added.id, added.path);
+        await mv(child, ['a.txt'], 'b.txt');
+
+        // Act + Assert
+        await expectError(() => worktreeRemove(ctx, 'wr-mv'), 'WORKTREE_DIRTY');
       });
     });
 

@@ -1246,11 +1246,6 @@ describe('internal/repo-state', () => {
             expectedKey: 'core.ignorecase',
             label: 'core.ignoreCase = maybe',
           },
-          {
-            config: '[diff "MyDriver"]\n\tcachetextconv = maybe\n',
-            expectedKey: 'diff.MyDriver.cachetextconv',
-            label: '[diff "MyDriver"] cachetextconv = maybe (subsection verbatim)',
-          },
         ])('Then $label throws CONFIG_BAD_BOOLEAN_VALUE', async ({ config, expectedKey }) => {
           // Arrange
           const ctx = createMemoryContext();
@@ -1351,36 +1346,30 @@ describe('internal/repo-state', () => {
       });
     });
 
-    describe('Given a diff driver string key is valueless', () => {
+    describe('Given a diff driver key git reads only in the verbs that load diff config', () => {
       describe('When called', () => {
-        it.each(['textconv', 'command', 'funcname', 'xfuncname', 'wordregex'])(
-          'Then diff.MyDriver.%s throws CONFIG_MISSING_VALUE naming its line',
-          async (key) => {
-            // Arrange
-            const ctx = createMemoryContext();
-            await seedRepo(ctx);
-            await seedConfig(ctx, `[diff "MyDriver"]\n\tbinary = true\n\t${key}\n`);
-            const sut = assertEagerConfigValid;
+        it.each([
+          ['a valueless textconv', '[diff "MyDriver"]\n\ttextconv\n'],
+          ['a valueless command', '[diff "MyDriver"]\n\tcommand\n'],
+          ['a valueless funcname', '[diff "MyDriver"]\n\tfuncname\n'],
+          ['a valueless xfuncname', '[diff "MyDriver"]\n\txfuncname\n'],
+          ['a valueless wordregex', '[diff "MyDriver"]\n\twordregex\n'],
+          ['a cachetextconv git refuses', '[diff "MyDriver"]\n\tcachetextconv = maybe\n'],
+          ['a trustExitCode git refuses', '[diff "MyDriver"]\n\ttrustExitCode = maybe\n'],
+          ['a binary git refuses', '[diff "MyDriver"]\n\tbinary = maybe\n'],
+        ])('Then %s resolves', async (_label, config) => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seedRepo(ctx);
+          await seedConfig(ctx, config);
+          const sut = assertEagerConfigValid;
 
-            // Act
-            let caught: unknown;
-            try {
-              await sut(ctx);
-            } catch (err) {
-              caught = err;
-            }
+          // Act
+          const result = sut(ctx);
 
-            // Assert
-            const data = (caught as TsgitError).data as {
-              code: string;
-              key: string;
-              line: number;
-            };
-            expect(data.code).toBe('CONFIG_MISSING_VALUE');
-            expect(data.key).toBe(`diff.MyDriver.${key}`);
-            expect(data.line).toBe(3);
-          },
-        );
+          // Assert
+          await expect(result).resolves.toBeUndefined();
+        });
       });
     });
 
@@ -1398,31 +1387,6 @@ describe('internal/repo-state', () => {
 
           // Assert
           await expect(result).resolves.toBeUndefined();
-        });
-      });
-    });
-
-    describe('Given a diff driver trustExitCode holds a value git refuses', () => {
-      describe('When called', () => {
-        it('Then throws CONFIG_BAD_BOOLEAN_VALUE naming the key', async () => {
-          // Arrange
-          const ctx = createMemoryContext();
-          await seedRepo(ctx);
-          await seedConfig(ctx, '[diff "MyDriver"]\n\ttrustExitCode = maybe\n');
-          const sut = assertEagerConfigValid;
-
-          // Act
-          let caught: unknown;
-          try {
-            await sut(ctx);
-          } catch (err) {
-            caught = err;
-          }
-
-          // Assert
-          const data = (caught as TsgitError).data as BadBooleanData;
-          expect(data.code).toBe('CONFIG_BAD_BOOLEAN_VALUE');
-          expect(data.key).toBe('diff.MyDriver.trustexitcode');
         });
       });
     });

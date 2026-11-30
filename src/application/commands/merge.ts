@@ -94,6 +94,7 @@ import {
 import { flattenEscapedTree } from '../primitives/flatten-tree.js';
 import { writeAutoMerge } from '../primitives/internal/auto-merge-ref.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { indexPathRulesOf } from '../primitives/internal/index-path-rules.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
 import {
@@ -188,7 +189,6 @@ import { expandPriorCheckout } from './internal/prior-checkout.js';
 import { toConflictList } from './internal/replay-sequence.js';
 import {
   assertNoPendingOperation,
-  assertOperationalRepositorySettingsFirst,
   branchRefFromHead,
   readHeadRaw,
   requireWorkTree,
@@ -561,7 +561,11 @@ const computeMerge = async (
   given: MergeRunInput,
   internal: MergeInternalOptions,
 ): Promise<MergeEnding> => {
-  await assertOperationalRepositorySettingsFirst(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'ui',
+    workTree: 'merge',
+    settingsFirst: true,
+  });
   await assertStrategyConfig(ctx);
   await assertMergeMessageConfig(ctx);
   // git's merge reads `diff.algorithm` with its whole config, so a bad one refuses first.
@@ -570,7 +574,6 @@ const computeMerge = async (
   const branch = branchRefFromHead(head);
   const input = overBranchOptions(await branchMergeOptions(ctx, branch), given);
   await assertSquashCompatible(ctx, input);
-  requireWorkTree(ctx, 'merge');
   await assertNoPendingOperation(ctx);
   const ourId = head.kind === 'symbolic' ? await resolveRef(ctx, head.target) : head.id;
   const named = await resolveRemotes(ctx, mergeArguments(input.rev));

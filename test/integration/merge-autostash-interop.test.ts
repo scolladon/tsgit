@@ -128,7 +128,54 @@ const mergeBoth = async (dirs: { ours: string; theirs: string }): Promise<Contex
   return ctx;
 };
 
+const GIT_FATAL_EXIT = 128;
+
+/** An intent-to-add entry git cannot stash. */
+const markIntentToAdd = (dir: string): void => {
+  writeFileSync(path.join(dir, 'e'), 'e\n');
+  dated(dir, 'add', '-N', 'e');
+};
+
+const refusalOf = async (thunk: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    await thunk();
+  } catch (err) {
+    return (err as { data: unknown }).data;
+  }
+  return undefined;
+};
+
+const kept = (dir: string) => ({
+  head: git(dir, 'rev-parse', 'HEAD'),
+  stash: git(dir, 'stash', 'list'),
+  index: git(dir, 'ls-files', '-s'),
+});
+
 describe.skipIf(!GIT_AVAILABLE)('merge --autostash interop', () => {
+  describe('Given an intent-to-add entry, When both tools merge with autostash', () => {
+    it('Then both refuse to autostash on that path and keep HEAD, stash and index', async () => {
+      // Arrange
+      const dirs = setUp('merge-intent-to-add', 'clean');
+      markIntentToAdd(dirs.ours);
+      markIntentToAdd(dirs.theirs);
+      const sut = mergeRun;
+
+      // Act
+      const expected = tryRunGitWithExit(['-C', dirs.theirs, 'merge', '--autostash', 'side'], {
+        env: DATED_ENV,
+      });
+      const data = await refusalOf(() =>
+        sut(tsgitAt(dirs.ours), { rev: 'side', autostash: true, author: IDENTITY }),
+      );
+
+      // Assert
+      expect(expected.exitCode).toBe(GIT_FATAL_EXIT);
+      expect(expected.stderr).toContain('Cannot autostash');
+      expect(data).toMatchObject({ code: 'WORKING_TREE_DIRTY', localChanges: ['e'] });
+      expect(kept(dirs.ours)).toEqual(kept(dirs.theirs));
+    });
+  });
+
   describe.each([
     { kind: 'fast-forward' as const },
     { kind: 'clean' as const },

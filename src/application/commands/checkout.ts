@@ -29,6 +29,7 @@ import { newBranchRef, validateRefName } from '../../domain/refs/index.js';
 import { HEADS_PREFIX } from '../../domain/refs/ref-prefixes.js';
 import type { Context } from '../../ports/context.js';
 import type { CheckoutMetadata } from '../primitives/internal/apply-smudge-filter.js';
+import { ignoreSubmodulesRefusal } from '../primitives/internal/diff-config-gate.js';
 import { withFilterProcessPool } from '../primitives/internal/filter-process-pool.js';
 import type { IndexLock } from '../primitives/internal/index-lock.js';
 import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
@@ -823,7 +824,9 @@ export const checkout = (ctx: Context, opts: CheckoutOptions): Promise<CheckoutR
   withFilterProcessPool(ctx, () => checkoutInScope(ctx, opts));
 
 const checkoutInScope = async (ctx: Context, opts: CheckoutOptions): Promise<CheckoutResult> => {
-  await assertOperationalRepositoryWithCommandKeys(ctx, CHECKOUT_COMMAND_KEYS);
+  await assertOperationalRepositoryWithCommandKeys(ctx, CHECKOUT_COMMAND_KEYS, [
+    ignoreSubmodulesRefusal,
+  ]);
   assertSingleCheckoutMode(opts);
 
   ctx.progress.start(CHECKOUT_MATERIALIZE_OP);

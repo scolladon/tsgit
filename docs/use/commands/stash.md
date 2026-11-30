@@ -285,6 +285,8 @@ await repo.stash.apply({ restoreIndex: true });
   path anywhere refuses the whole conflict write, atomically).
 - `EOL_ROUND_TRIP_UNSAFE { path, loss, crlf, loneLf }` — `push` with `core.safecrlf=true` and a file whose line endings would not round trip.
 - `CONFIG_BAD_BOOLEAN_VALUE` — a malformed `core.autocrlf` / `core.safecrlf` (checked by every verb), or `merge.renormalize` on `apply`/`pop`.
+- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` — the diff config every verb loads, git's `basic` class: a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`); or a `diff.renameLimit` that is not an integer (`CONFIG_BAD_NUMERIC_VALUE`, `value: ''` when valueless). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renames`, `diff.algorithm` and `diff.ignoreSubmodules` are not read. `list` with at least one stash adds the `ui` keys.
+- `WORKING_TREE_DIRTY` — `push` (and the autostash of `merge` / `rebase`) while an intent-to-add entry's path is present in the work tree; `localChanges` names the first such entry in index order, as git's `Entry '<path>' not uptodate. Cannot merge.`. An intent-to-add entry whose file is deleted does not refuse.
 - `MERGE_HAS_CONFLICTS` — `apply`/`pop` while the index holds conflict stages; nothing is written and the stash is kept.
 - `INVALID_COMMIT` — `refs/stash` points at a commit that is not a stash entry.
 - `CONFIG_BAD_NUMERIC_VALUE` — a malformed `core.maxTreeDepth` /

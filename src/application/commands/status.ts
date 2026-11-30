@@ -8,6 +8,7 @@ import {
   type DiffChange,
   type FlatTree,
   type GroupedIndex,
+  type TreeDiff,
   type UnmergedEntryGroup,
 } from '../../domain/diff/index.js';
 import {
@@ -34,6 +35,10 @@ import type {
 } from '../primitives/compare-working-tree-entry.js';
 import { assertValidPromisorRemoteConfig } from '../primitives/internal/boolean-config-guard.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
+import {
+  assertOperationalRepositoryWithDiffConfig,
+  type DiffConfigClass,
+} from '../primitives/internal/diff-config-gate.js';
 import { withFilterProcessPool } from '../primitives/internal/filter-process-pool.js';
 import { acquireOptionalIndexLock, type IndexLock } from '../primitives/internal/index-lock.js';
 import { hasRacyTimestamp } from '../primitives/internal/is-entry-stat-clean.js';
@@ -56,6 +61,15 @@ import { createGranularityTracker } from './internal/progress-tracker.js';
 import { pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
 import { branchRefFromHead, readHeadRaw, requireWorkTree } from './internal/repo-state.js';
 import { resolveRevisionName } from './internal/revision-name.js';
+import { readStatusRenameConfig } from './internal/status-rename-config.js';
+import {
+  NO_PAIRING,
+  pairStagedRenames,
+  pairWorktreeRenames,
+  type StagedPairing,
+  similarityPercent,
+  type WorktreePair,
+} from './internal/status-rename-pairing.js';
 import {
   type SubmoduleIgnore,
   type SubmoduleState,
@@ -63,7 +77,14 @@ import {
   submoduleState,
 } from './internal/submodule-state.js';
 
-export type ChangeKind = 'modified' | 'added' | 'deleted' | 'type-changed' | 'mode-changed';
+export type ChangeKind =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'type-changed'
+  | 'mode-changed'
+  | 'renamed'
+  | 'copied';
 
 export type { ConflictKind } from '../../domain/diff/index.js';
 
@@ -88,7 +109,8 @@ export interface WorktreeSide {
  * present. The `head` / `index` / `worktree` sides carry the blobs that form the
  * change's diffs; a side is omitted when the path does not exist there (staged add
  * → no `head`; staged delete → no `index`; deleted in the worktree → no
- * `worktree`). The hunks for any path are one read away — staged: `head` blob ↔
+ * `worktree`). The `head` side of a renamed or copied record is the source's HEAD
+ * blob, read at `origin.path`. The hunks for any path are one read away — staged: `head` blob ↔
  * `index` blob; unstaged: `index` blob ↔ the working file at `path`.
  */
 export interface ChangedPath {
@@ -98,6 +120,8 @@ export interface ChangedPath {
   readonly head?: BlobSide;
   readonly index?: BlobSide;
   readonly worktree?: WorktreeSide;
+  /** The source of a rename or copy, in either column: git's `<origPath>`, and its `<X|Y><score>` as an integer percentage. */
+  readonly origin?: { readonly path: FilePath; readonly score: number };
   /**
    * git's porcelain v2 `S<c><m><u>` submodule field, present on a row whose HEAD or index
    * side is a gitlink and absent otherwise: `commitChanged` (`C`) is the submodule's HEAD
@@ -182,7 +206,14 @@ export interface DirtyCheckStatusOptions extends StatusOptions {
   readonly untrackedFiles?: UntrackedFilesMode;
   /** git's `--ignore-submodules=<mode>` on the command line: every gitlink takes it, the configured modes unread. */
   readonly submoduleIgnore?: SubmoduleIgnore;
+  /** The diff config class the gate validates; `describe --dirty`'s in-process check reads `none`. Default `status`. */
+  readonly diffConfig?: StatusDiffConfig;
+  /** The pairing used in place of the rename config, left unread; the dirty checks pass `NO_PAIRING`. */
+  readonly pairing?: StagedPairing;
 }
+
+/** The diff config classes a status gate runs: its own, or none for an in-process dirty check. */
+export type StatusDiffConfig = Extract<DiffConfigClass, 'status' | 'none'>;
 
 /** The status git runs inside a submodule for a dirty check. */
 export const statusForDirtyCheck = (
@@ -218,19 +249,30 @@ interface LockedScan {
   readonly workDir: string;
   readonly lock: IndexLock | undefined;
   readonly untrackedFiles: UntrackedFilesMode;
+  readonly pairing: StagedPairing;
 }
 
 /** Scans untracked, reports, then refreshes the index when able; the lock is released whatever happens. */
 const reportUnderLock = async (
   ctx: Context,
-  { index, tracked, trackedScan, submodules, hidden, workDir, lock, untrackedFiles }: LockedScan,
+  {
+    index,
+    tracked,
+    trackedScan,
+    submodules,
+    hidden,
+    workDir,
+    lock,
+    untrackedFiles,
+    pairing,
+  }: LockedScan,
 ): Promise<StatusReport> => {
   try {
     const untracked =
       untrackedFiles === 'no' ? [] : await scanUntracked(ctx, index, tracked.trackedPaths);
     const workingMap = withoutChanges(trackedScan.workingMap, hidden);
     const scanned = { workingMap, submodules, untracked };
-    const report = await reportStatus(ctx, { index, tracked, scanned, workDir });
+    const report = await reportStatus(ctx, { index, tracked, scanned, workDir, pairing });
     if (lock) await updateIndexIfAble(lock, index, trackedScan);
     return report;
   } finally {
@@ -254,12 +296,25 @@ const headViewOf = async (ctx: Context): Promise<HeadView> => {
   }
 };
 
+const gateStatusConfig = (ctx: Context, diffConfig: StatusDiffConfig): Promise<FilePath> =>
+  diffConfig === 'none'
+    ? assertOperationalRepositorySettingsFirst(ctx)
+    : assertOperationalRepositoryWithDiffConfig(ctx, {
+        diff: 'status',
+        workTree: 'status',
+        settingsFirst: true,
+      });
+
+const gateStatus = async (ctx: Context, opts: DirtyCheckStatusOptions): Promise<string> => {
+  await gateStatusConfig(ctx, opts.diffConfig ?? 'status');
+  return requireWorkTree(ctx, 'status');
+};
+
 const statusInScope = async (
   ctx: Context,
   opts: DirtyCheckStatusOptions,
 ): Promise<StatusResult> => {
-  await assertOperationalRepositorySettingsFirst(ctx);
-  const workDir = requireWorkTree(ctx, 'status');
+  const workDir = await gateStatus(ctx, opts);
   // Promisor-remote guard (see assertValidPromisorRemoteConfig) — loaded up front.
   await assertValidPromisorRemoteConfig(ctx);
   const head = await headViewOf(ctx);
@@ -297,7 +352,18 @@ const scanAndReport = async (
   const dirtyChecks = { refresh, ignores, untrackedFiles };
   const submodules = await submoduleStatesOf(ctx, tracked, trackedScan, dirtyChecks);
   const lock = refresh ? await acquireOptionalIndexLock(ctx) : undefined;
-  const scan = { index, tracked, trackedScan, submodules, hidden, workDir, lock, untrackedFiles };
+  const pairing = opts.pairing ?? (await readStatusRenameConfig(ctx));
+  const scan = {
+    index,
+    tracked,
+    trackedScan,
+    submodules,
+    hidden,
+    workDir,
+    lock,
+    untrackedFiles,
+    pairing,
+  };
   return reportUnderLock(ctx, scan);
 };
 
@@ -397,6 +463,7 @@ const submoduleStatesOf = async (
       statusForDirtyCheck(child, {
         refresh,
         untrackedFiles: childUntrackedFiles(untrackedFiles, ignore),
+        pairing: NO_PAIRING,
       });
     states.set(path, await submoduleState(ctx, entry, delta, { childStatus, ignore }));
   }
@@ -446,18 +513,27 @@ const reportStatus = async (
     tracked,
     scanned,
     workDir,
+    pairing,
   }: {
     readonly index: GitIndex;
     readonly tracked: TrackedEntries;
     readonly scanned: ScannedTree;
     readonly workDir: string;
+    readonly pairing: StagedPairing;
   },
 ): Promise<StatusReport> => {
   const headId = await resolveRevisionName(ctx, HEAD_NAME);
   const headTree = headId === undefined ? undefined : await readHeadTreeEscaped(ctx);
   const { unmerged: groups } = tracked.grouped;
-  const stagedKindMap = collectStagedKinds(index, headTree, groups);
-  const changes = buildChanges(stagedKindMap, scanned, headTree, tracked.stage0Map);
+  const staged = withoutUnmerged(diffIndexAgainstTreeKeyed(stagedView(index), headTree), groups);
+  const paired = await pairStagedRenames(ctx, staged, pairing);
+  const stagedKindMap = collectStagedKinds(paired);
+  const worktreePairs = await pairWorktreeRenames(
+    ctx,
+    { workDir, stage0Map: tracked.stage0Map, workingMap: scanned.workingMap },
+    pairing,
+  );
+  const changes = buildChanges(stagedKindMap, scanned, headTree, tracked.stage0Map, worktreePairs);
   const unmerged = await buildUnmergedEntries(ctx, groups, workDir);
   const { untracked } = scanned;
   const clean = changes.length === 0 && untracked.length === 0 && unmerged.length === 0;
@@ -498,21 +574,42 @@ const untrackedSpelling = ({
 }: Pick<WalkWorkingTreeEntry, 'path' | 'isDirectory'>): FilePath =>
   isDirectory ? (`${path}${SEPARATOR}` as FilePath) : path;
 
-/**
- * Staged pass: project the index-vs-HEAD diff onto staged kinds, dropping
- * conflicted paths (reported only under `unmerged`).
- */
-const collectStagedKinds = (
-  index: GitIndex,
-  headTree: FlatTree | undefined,
+const isIntentToAdd = (entry: IndexEntry | undefined): entry is IndexEntry =>
+  entry?.flags.intentToAdd === true;
+
+/** git's staged column never sees an intent-to-add placeholder: it is a work-tree addition. */
+const stagedView = (index: GitIndex): GitIndex =>
+  index.entries.some(isIntentToAdd)
+    ? { ...index, entries: index.entries.filter((entry) => !isIntentToAdd(entry)) }
+    : index;
+
+/** Conflicted paths are reported only under `unmerged`, never in the staged column. */
+const withoutUnmerged = (
+  diff: TreeDiff,
   unmerged: ReadonlyMap<FilePath, UnmergedEntryGroup>,
-): Map<FilePath, ChangeKind> => {
-  const map = new Map<FilePath, ChangeKind>();
-  for (const change of diffIndexAgainstTreeKeyed(index, headTree).changes) {
-    const path = primaryPath(change);
-    if (!unmerged.has(path)) map.set(path, toStagedKind(change));
-  }
+): TreeDiff => ({ changes: diff.changes.filter((change) => !unmerged.has(primaryPath(change))) });
+
+interface StagedChange {
+  readonly kind: ChangeKind;
+  readonly origin?: ChangedPath['origin'];
+  readonly source?: BlobSide;
+}
+
+/** Staged pass: project the paired index-vs-HEAD diff onto staged kinds, keyed by each change's primary path. */
+const collectStagedKinds = (staged: TreeDiff): Map<FilePath, StagedChange> => {
+  const map = new Map<FilePath, StagedChange>();
+  for (const change of staged.changes) map.set(primaryPath(change), toStagedChange(change));
   return map;
+};
+
+const toStagedChange = (change: DiffChange): StagedChange => {
+  const kind = toStagedKind(change);
+  if (change.type !== 'rename' && change.type !== 'copy') return { kind };
+  return {
+    kind,
+    origin: { path: change.oldPath, score: similarityPercent(change.similarity) },
+    source: { id: change.oldId, mode: change.oldMode },
+  };
 };
 
 /**
@@ -521,14 +618,17 @@ const collectStagedKinds = (
  * tracked files drop out. Records are byte-ordered by path.
  */
 const buildChanges = (
-  stagedKindMap: ReadonlyMap<FilePath, ChangeKind>,
+  stagedKindMap: ReadonlyMap<FilePath, StagedChange>,
   { workingMap, submodules }: Pick<ScannedTree, 'workingMap' | 'submodules'>,
   headTree: FlatTree | undefined,
   stage0Map: ReadonlyMap<FilePath, IndexEntry>,
+  worktreePairs: ReadonlyArray<WorktreePair>,
 ): ChangedPath[] => {
   const paths = new Set<FilePath>(stagedKindMap.keys());
   for (const [path, delta] of workingMap) {
-    if (unstagedKindOf(delta, submodules.get(path)) !== undefined) paths.add(path);
+    if (unstagedKindOf(delta, submodules.get(path), stage0Map.get(path)) !== undefined) {
+      paths.add(path);
+    }
   }
   const changes = [...paths].map((path) =>
     buildChangedPath(
@@ -540,16 +640,58 @@ const buildChanges = (
       submodules.get(path),
     ),
   );
-  return changes
+  return mergeWorktreePairs(changes, worktreePairs)
     .sort((a, b) => comparePaths(a.path, b.path))
-    .map((change) => ({ ...change, path: viewOfEscaped(change.path) }));
+    .map(viewOfChange);
 };
+
+/** A record's paths as the caller reads them: an escaped byte decodes as git's lossy view does. */
+const viewOfChange = (change: ChangedPath): ChangedPath => ({
+  ...change,
+  path: viewOfEscaped(change.path),
+  ...(change.origin !== undefined && {
+    origin: { ...change.origin, path: viewOfEscaped(change.origin.path) },
+  }),
+});
+
+/**
+ * Fold git's work-tree rename pairs into the records: the destination reports the pair with the
+ * source's index blob on both its head and index sides; the source loses its work-tree deletion.
+ */
+const mergeWorktreePairs = (
+  changes: ChangedPath[],
+  pairs: ReadonlyArray<WorktreePair>,
+): ChangedPath[] => {
+  if (pairs.length === 0) return changes;
+  const byDestination = new Map(pairs.map((pair) => [pair.path, pair]));
+  const sources = new Set(pairs.filter(({ kind }) => kind === 'renamed').map((p) => p.origin.path));
+  return changes.flatMap((change) => {
+    const pair = byDestination.get(change.path);
+    if (pair !== undefined) return [pairedRecord(change, pair)];
+    if (!sources.has(change.path)) return [change];
+    const { unstaged: _consumed, ...rest } = change;
+    return rest.staged === undefined ? [] : [rest];
+  });
+};
+
+const pairedRecord = (
+  change: ChangedPath,
+  { kind, origin, source }: WorktreePair,
+): ChangedPath => ({
+  ...change,
+  unstaged: kind,
+  origin,
+  head: source,
+  index: source,
+});
 
 /** A gitlink whose checkout holds changes is modified in the working tree though its commit did not move; a file in its place keeps its kind. */
 const unstagedKindOf = (
   delta: WorkingTreeDelta,
   checked: SubmoduleState | undefined,
+  indexEntry: IndexEntry | undefined,
 ): ChangeKind | undefined => {
+  if (isIntentToAdd(indexEntry) && delta.status !== 'absent') return 'added';
   const kind = toUnstagedKind(delta.status);
   if (kind !== undefined || checked === undefined) return kind;
   return checked.trackedChanges || checked.untrackedChanges ? 'modified' : undefined;
@@ -577,22 +719,29 @@ const submoduleOf = (
  */
 const buildChangedPath = (
   path: FilePath,
-  staged: ChangeKind | undefined,
+  staged: StagedChange | undefined,
   delta: WorkingTreeDelta | undefined,
   headTree: FlatTree | undefined,
   indexEntry: IndexEntry | undefined,
   checked: SubmoduleState | undefined,
 ): ChangedPath => {
-  const head = headTree?.entries.get(path);
-  const unstaged = delta === undefined ? undefined : unstagedKindOf(delta, checked);
+  const placeholder = isIntentToAdd(indexEntry);
+  const present = delta !== undefined && delta.status !== 'absent';
+  const head =
+    staged?.source ??
+    headTree?.entries.get(path) ??
+    (placeholder && !present ? indexEntry : undefined);
+  const unstaged = delta === undefined ? undefined : unstagedKindOf(delta, checked, indexEntry);
   const submodule = checked ?? submoduleOf(head, indexEntry);
   return {
     path,
-    ...(staged !== undefined && { staged }),
+    ...(staged !== undefined && { staged: staged.kind }),
     ...(unstaged !== undefined && { unstaged }),
     ...(head !== undefined && { head: { id: head.id, mode: head.mode } }),
-    ...(indexEntry !== undefined && { index: { id: indexEntry.id, mode: indexEntry.mode } }),
+    ...(indexEntry !== undefined &&
+      !(placeholder && present) && { index: { id: indexEntry.id, mode: indexEntry.mode } }),
     ...(delta?.worktreeMode !== undefined && { worktree: { mode: delta.worktreeMode } }),
+    ...(staged?.origin !== undefined && { origin: staged.origin }),
     ...(submodule !== undefined && { submodule }),
   };
 };
@@ -600,12 +749,13 @@ const buildChangedPath = (
 /**
  * Project an index-vs-HEAD `DiffChange` onto a staged `ChangeKind`. A kind change
  * is `type-changed` (git `T`); a same-blob mode difference is `mode-changed`; a
- * content change is `modified`. `diffIndexAgainstTree` never emits renames, so the
- * residual `modified` arm is only reached by a content-bearing `modify`.
+ * content change is `modified`; a paired rename or copy keeps its own kind.
  */
 export const toStagedKind = (change: DiffChange): ChangeKind => {
   if (change.type === 'add') return 'added';
   if (change.type === 'delete') return 'deleted';
+  if (change.type === 'rename') return 'renamed';
+  if (change.type === 'copy') return 'copied';
   if (change.type === 'type-change') return 'type-changed';
   if (change.type === 'modify' && change.oldId === change.newId) return 'mode-changed';
   return 'modified';

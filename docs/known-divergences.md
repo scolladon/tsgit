@@ -102,6 +102,22 @@ A damaged object, ref, index or state file, or a file the process cannot read.
   tsgit isIgnored(ab/c)                  -> threw {"code":"PERMISSION_DENIED","path":"<repo>/ab/.gitignore"}
   ```
 
+- **32.97** `submodule.list({ recursive: true })` throws when a gitlink records a blob of the submodule's own store — git 2.56.1 `submodule status --recursive` exits 0 and prints the entry with `+`; tsgit's recursive walk reads the recorded oid as a tree and throws `UNEXPECTED_OBJECT_TYPE`. Pre-existing on main. Locus: `src/application/primitives/walk-submodules.ts`.
+  Not folded: out of scope.
+  ```
+  blob=$(echo payload | git -C s2 hash-object -w --stdin); git update-index --cacheinfo 160000,$blob,s2; commit
+  git:   +4c36602080782ca11d457829b3d17ab66ea0c626 s2 (heads/master)   exit 0
+  tsgit: {"code":"UNEXPECTED_OBJECT_TYPE","expected":"tree","actual":"blob","id":"e18d4f97…"}   (main: same)
+  ```
+
+- **32.98** `submodule.list` lists a submodule whose gitfile is broken or garbage where git dies — git 2.56.1 `submodule status` exits 128 with `fatal: gitfile does not point to a valid repository: m/.git` (`gitdir: /nonexistent`) or `fatal: invalid gitfile format: m/.git` (garbage), active or not; tsgit returns the entry, `probeGitlinkCheckout` merging both faults into `unparsed-gitfile`. Pre-existing on main. Locus: `src/application/commands/submodule.ts`.
+  Not folded: out of scope.
+  ```
+  gitdir: /nonexistent -> git: fatal: gitfile does not point to a valid repository: m/.git (128); tsgit: entries [m]
+  garbage gitfile      -> git: fatal: invalid gitfile format: m/.git (128);                     tsgit: entries [m]
+  # main a9c5bcd5: same
+  ```
+
 ## Message only
 
 Exit codes and data match git; only the wording or the named path differs.
@@ -396,6 +412,53 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git checkout other        -> Switched to branch 'other' / same error; exit 128; HEAD ref: refs/heads/other
   git checkout -q master    -> exit 0
   tsgit checkout({ rev: 'master' }) -> ok, branch refs/heads/master
+  ```
+
+- **(diff config)** A malformed display-only diff key is accepted where git dies. Pinned against git 2.56.1 (design `diff-driver-config-lazy-read`, matrix K, K6–K9): each key set alone, malformed, makes git's `status` exit 128 (and `log`, `diff`, `show`, `commit`, `blame` or `stash` per the matrix); tsgit runs, because it has no reader for the key and ADR-1288 adds no validator without one. Keys: `diff.indentHeuristic`, `diff.suppressBlankEmpty`, `diff.wsErrorHighlight`, `diff.dirstat`, `color.diff.<slot>`, `color.diff`, `diff.context`, `diff.interHunkContext`, `diff.noprefix`, `diff.relative`, `diff.autoRefreshIndex`, `diff.trustExitCode`, `diff.colorMoved`, `diff.colorMovedWS`, `diff.statNameWidth`, `diff.orderFile`, `diff.external`, `diff.wordRegex`, `diff.submodule`, `diff.srcPrefix`. Example: `[diff] context = -1` ⇒ git `status` exit 128; tsgit `status` returns its result. Edge: needs a hand-edited malformed key.
+
+- **32.94** `status` blocks forever when a tracked or intent-to-add path is replaced by a FIFO — git 2.56.1 `status --porcelain=v2` answers at once, reporting the FIFO path as added or deleted without opening it; tsgit `status()` opens the FIFO and never returns until a writer opens it. Pre-existing on main. Locus: `src/application/commands/status.ts`.
+  Not folded: out of scope.
+  ```
+  seq 1 200 > old; git add old; git commit -qm c; seq 1 200 > new; git add -N new
+  mv old ../old.bak; mv new ../new.bak; mkfifo new
+  git status --porcelain=v2
+  1 .A N... 000000 000000 100644 0000000000000000000000000000000000000000 0000000000000000000000000000000000000000 new
+  1 .D N... 100644 100644 000000 aa5e3f80… aa5e3f80… old
+  tsgit status(): hangs (8 s watchdog), returns only once `echo > new` releases the open   (main: same)
+  ```
+
+- **32.95** Spike — an empty revert stop writes no `MERGE_MSG` where git 2.56.1 writes one — `revert side`, `revert --no-edit side` and `revert side master` (`side`'s change absent from HEAD) all exit 1 in git with `.git/MERGE_MSG` = `Revert "<subject>"\n\nThis reverts commit <oid>.`; tsgit returns `{ kind: 'empty' }` and writes no `MERGE_MSG` (the multi-commit case persists `sequencer/` in both). ADR-223 chose "no MERGE_MSG" from a git 2.54 probe, so this needs a decision. At the filing bar (data integrity) but over the net-zero cap of the run that found it. Pre-existing on main. Locus: `src/application/commands/revert.ts`.
+  Not folded: needs its own decision.
+  Question: did git change between 2.54 and 2.56, and should ADR-223 be amended so an empty revert stop writes git's MERGE_MSG?
+  ```
+  git revert side        rc=1 files: MERGE_MSG ("Revert \"<subject>\"\n\nThis reverts commit c2b3640c….")
+  tsgit                  {"kind":"empty","commit":"c2b3640c…","remaining":0} files: (none)
+  git revert side master rc=1 files: MERGE_MSG sequencer/abort-safety sequencer/head sequencer/todo
+  tsgit                  {"kind":"empty","remaining":1} files: sequencer/abort-safety sequencer/head sequencer/todo
+  ```
+
+- **32.96** `cherryPick({ allowEmpty: true })` commits a redundant pick where `git cherry-pick --allow-empty` stops — git's `--allow-empty` keeps only commits empty by origin; a pick made empty because the target already has the change stops (exit 1, "The previous cherry-pick is now empty"), and keeping it needs `--keep-redundant-commits`. tsgit reports `picked` and advances HEAD to a new empty commit. At the filing bar (data integrity) but over the net-zero cap of the run that found it; ranks below 32.93. Pre-existing on main. Locus: `src/application/commands/cherry-pick.ts`.
+  Not folded: out of scope.
+  ```
+  other has o; withO adds the same o as "o2"; on other:
+  git cherry-pick --allow-empty withO -> rc=1 The previous cherry-pick is now empty, possibly due to conflict resolution.  HEAD=o
+  tsgit cherryPick.run({ commits: ['withO'], allowEmpty: true }) -> {"kind":"picked",…}  HEAD=o2   (main: same)
+  ```
+
+- **32.99** `submodule.active` patterns ignore git's long-form pathspec magic — with `submodule.active = *` plus `:(exclude)m`, git 2.56.1 treats `m` as inactive (`submodule status` prints `-<sha> m`, exit 0, and never reads its diff config); tsgit reads `:(exclude)m` (and `:!m`, `:^m`) as a literal, keeps `m` active and reads its diff config. `src/domain/pathspec` has no magic parser. Locus: `src/application/commands/internal/submodule-active.ts`.
+  Not folded: adds feature behaviour.
+  ```
+  submodule.active = * and :(exclude)m, valueless [diff "x"] textconv
+  git:   -fe8d13cb… m   exit 0
+  tsgit: {"code":"CONFIG_MISSING_VALUE","key":"diff.x.textconv",…}
+  ```
+
+- **32.100** `status` reports a tracked file replaced by a nested repository as deleted where git reports a type change to a gitlink — git 2.56.1 porcelain v2 prints `1 .T SC.. 100644 100644 160000 … N` for a tracked file and `1 .A S... 000000 000000 160000 … N` for an intent-to-add one; tsgit reports `unstaged: 'deleted'` (`compare-working-tree-entry.ts` `directoryInPlace` reads as absent). Pre-existing on main. Locus: `src/application/primitives/compare-working-tree-entry.ts`.
+  Not folded: out of scope.
+  ```
+  tracked N replaced by a repository:
+  git:   1 .T SC.. 100644 100644 160000 587be6b4… 587be6b4… N
+  tsgit: [{"path":"N","unstaged":"deleted","head":{…"100644"},"index":{…"100644"}}]   (main: same)
   ```
 
 ## Performance off the hot path

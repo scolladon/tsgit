@@ -311,8 +311,15 @@ the ordinary content sniff, independently of whether the driver's `textconv` is 
 
 An out-of-grammar value (anything but `true`/`false`/`auto`/git's boolean synonyms) is
 refused the same way git refuses it — `CONFIG_BAD_BOOLEAN_VALUE` (see
-[`errors.md`](../errors.md)) — at the eager operational gate every command reads, before a
-single object is diffed.
+[`errors.md`](../errors.md)) — before a single object is diffed. Only the commands whose
+git builtin loads diff config read the key (`diff`, `log`, `show`, `status`, `grep`, `stash`,
+…); `add`, `reset`, `checkout`, `branch`, `tag`, `rev-parse`, `rm` and `mv` never do and
+ignore a malformed driver key.
+
+`diff` loads the `ui` class: the driver keys above, `diff.renameLimit` (`CONFIG_BAD_NUMERIC_VALUE`),
+`diff.renames` (`CONFIG_BAD_BOOLEAN_VALUE`; `copy` / `copies` accepted), `diff.algorithm`
+(`CONFIG_UNKNOWN_VALUE`) and `diff.ignoreSubmodules` (`CONFIG_INVALID_ENUM_VALUE`; valueless
+keys refuse `CONFIG_MISSING_VALUE`), raced by config line against the eager `core.*` keys.
 
 ## Rename and break similarity scoring (`diff` attribute)
 

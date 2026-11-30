@@ -1009,6 +1009,65 @@ describe('rm', () => {
     });
   });
 
+  describe.each([
+    ['an empty', ''],
+    ['a non-empty', 'e\n'],
+  ])('Given an intent-to-add entry over %s working file', (_label, content) => {
+    const EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' as ObjectId;
+
+    /** `git add -N e`: the placeholder names the empty blob and records no stat size. */
+    const seedIntentToAdd = async (): Promise<Context> => {
+      const ctx = await seedAndStage({ 'a.txt': 'a' });
+      await ctx.fs.writeUtf8(work(ctx, 'e'), content);
+      await add(ctx, ['e']);
+      const index = await readIndex(ctx);
+      const entries = index.entries.map((entry) =>
+        entry.path === 'e'
+          ? { ...entry, id: EMPTY_BLOB, fileSize: 0, flags: { ...entry.flags, intentToAdd: true } }
+          : entry,
+      );
+      await ctx.fs.write(
+        `${ctx.layout.gitDir}/index`,
+        await serializeIndexFixtureAsync({ ...index, entries }, ctx),
+      );
+      return ctx;
+    };
+
+    describe('When rm --cached', () => {
+      it('Then the placeholder leaves the index and the working file stays', async () => {
+        // Arrange
+        const ctx = await seedIntentToAdd();
+        const sut = rm;
+
+        // Act
+        const result = await sut(ctx, ['e'], { cached: true });
+
+        // Assert
+        expect(result.removed).toEqual(['e']);
+        expect((await readIndex(ctx)).entries.map((entry) => entry.path)).toEqual(['a.txt']);
+        expect(await ctx.fs.readUtf8(work(ctx, 'e'))).toBe(content);
+      });
+    });
+
+    describe('When rm without an override', () => {
+      it('Then it refuses with RM_STAGED_AND_LOCAL_CHANGES', async () => {
+        // Arrange
+        const ctx = await seedIntentToAdd();
+        const sut = rm;
+
+        // Act
+        const err = await expectError(() => sut(ctx, ['e']), 'RM_STAGED_AND_LOCAL_CHANGES');
+
+        // Assert
+        if (err.data.code !== 'RM_STAGED_AND_LOCAL_CHANGES') {
+          throw new Error('unexpected error shape');
+        }
+        expect(err.data.paths).toEqual(['e']);
+        expect(await ctx.fs.readUtf8(work(ctx, 'e'))).toBe(content);
+      });
+    });
+  });
+
   describe('Given a staged-but-never-committed file (unborn HEAD)', () => {
     describe('When rm without an override', () => {
       it('Then it refuses with RM_STAGED_CHANGES (the path is absent from HEAD)', async () => {

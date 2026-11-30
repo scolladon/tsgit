@@ -4,15 +4,12 @@ import type { ObjectId, RefName } from '../../domain/objects/index.js';
 import { resetMovingTo } from '../../domain/reflog/reflog-messages.js';
 import { MERGE, MERGE_ABORT } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { removeBranchState } from './internal/branch-state.js';
 import { takeMergeAutostash } from './internal/merge-autostash.js';
 import { readMergeHead, readOrigHead } from './internal/merge-state.js';
-import {
-  assertOperationalRepositorySettingsFirst,
-  readHeadRaw,
-  requireWorkTree,
-} from './internal/repo-state.js';
+import { readHeadRaw } from './internal/repo-state.js';
 import { mergeResetWorktreeToCommit } from './internal/reset-worktree.js';
 import { applyAutostash } from './stash.js';
 
@@ -36,8 +33,11 @@ export interface MergeAbortResult {
  * fire on the very `MERGE_HEAD` we're about to clear). See ADR-170.
  */
 export const mergeAbort = async (ctx: Context): Promise<MergeAbortResult> => {
-  await assertOperationalRepositorySettingsFirst(ctx);
-  requireWorkTree(ctx, MERGE_ABORT);
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'ui',
+    workTree: MERGE_ABORT,
+    settingsFirst: true,
+  });
   const mergeHead = await readMergeHead(ctx);
   // Load-bearing under the ADR-027 write order: `merge`'s conflict path
   // writes `ORIG_HEAD` *before* `MERGE_HEAD`. A crash between the two leaves

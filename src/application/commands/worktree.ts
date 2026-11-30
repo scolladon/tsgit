@@ -53,7 +53,8 @@ import { branchCreate } from './branch.js';
 import { interpretBranchName, previousCheckoutArg } from './internal/prior-checkout.js';
 import { assertOperationalRepository } from './internal/repo-state.js';
 import { resolveCommit } from './internal/resolve-rev.js';
-import { status } from './status.js';
+import { NO_PAIRING } from './internal/status-rename-pairing.js';
+import { statusForDirtyCheck } from './status.js';
 
 export type { WorktreeEntry };
 
@@ -379,7 +380,9 @@ export const worktreeRemove = async (
   assertUnlocked(entry, opts.force === true);
   if (opts.force !== true) {
     const child = deriveWorktreeContext(ctx, entry.id, worktreePath);
-    if (!(await status(child)).clean) throw worktreeDirty(worktreePath);
+    // Stryker disable next-line ObjectLiteral: equivalent — pairing only relabels changes, never `clean`, and the gate refuses a malformed rename config first.
+    if (!(await statusForDirtyCheck(child, { pairing: NO_PAIRING })).clean)
+      throw worktreeDirty(worktreePath);
   }
   await worktreeScopedFs(ctx, worktreePath).rmRecursive(worktreePath);
   await ctx.fs.rmRecursive(`${commonGitDir(ctx)}/worktrees/${entry.id}`);

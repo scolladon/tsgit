@@ -80,6 +80,10 @@ import {
 } from '../primitives/internal/clean-order.js';
 import { boundedMapFor, limiterFor } from '../primitives/internal/concurrency.js';
 import { convertToGit } from '../primitives/internal/convert-blob.js';
+import {
+  assertDiffConfigValid,
+  assertOperationalRepositoryWithDiffConfig,
+} from '../primitives/internal/diff-config-gate.js';
 import { lstatIfReachable } from '../primitives/internal/fs-probes.js';
 import type { IndexLock } from '../primitives/internal/index-lock.js';
 import { indexPathRulesOf } from '../primitives/internal/index-path-rules.js';
@@ -99,12 +103,7 @@ import {
   buildCheckinAttributeProvider,
 } from '../primitives/internal/read-gitattributes.js';
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
-import {
-  assertOperationalRepository,
-  type HeadState,
-  readHeadRaw,
-  requireWorkTree,
-} from '../primitives/internal/repo-state.js';
+import { type HeadState, readHeadRaw, requireWorkTree } from '../primitives/internal/repo-state.js';
 import {
   createLeadingPathScanner,
   type LeadingPathScanner,
@@ -139,6 +138,7 @@ import { walkWorkingTreeReporting } from '../primitives/walk-working-tree.js';
 import { buildRepoIgnorePredicate } from './internal/build-ignore-evaluator.js';
 import { checkOutSkippedChanges } from './internal/check-out-skipped-changes.js';
 import { acquireIndexLock } from './internal/index-update.js';
+import { refuseIntentToAddInWorkTree } from './internal/intent-to-add-gate.js';
 import { takeMergeAutostash } from './internal/merge-autostash.js';
 import { FILE_FLAG } from './internal/post-checkout.js';
 import { refreshAndWriteIndex, refreshedIndex } from './internal/refresh-index.js';
@@ -710,13 +710,13 @@ const hashUntracked = async (
 
 /**
  * `stash`'s own `prepare_repo_settings` prologue (git's `stash.c:2488`, top of
- * `cmd_stash`): the gate, then the work-tree requirement, then the
- * repo-settings class, in THAT order — git's `NEED_WORK_TREE` runs in
- * `run_builtin` ahead of `cmd_stash` itself, so a bare repo's `stash list`
- * dies on the missing work tree, not the class.
+ * `cmd_stash`): the gate with the work-tree requirement ahead of the config
+ * pass, then the repo-settings class, in THAT order — git's `NEED_WORK_TREE`
+ * runs in `run_builtin` ahead of `cmd_stash` itself, so a bare repo's `stash
+ * list` dies on the missing work tree, not the config.
  */
 const gateStash = async (ctx: Context, operation: string): Promise<string> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: operation });
   const workDir = requireWorkTree(ctx, operation);
   await assertRepoSettingsValid(ctx);
   return workDir;
@@ -908,6 +908,11 @@ const createStashCommits = async (
     opts.includeUntracked === true
       ? [await writer.untracked(await synthesizeTreeFromIndex(ctx, untracked.entries))]
       : [];
+  await refuseIntentToAddInWorkTree(
+    ctx,
+    workDir,
+    found.tracked.map(({ entry }) => entry),
+  );
   const working = await projectWorkingTree(ctx, workDir, found.tracked, found.scope);
   const wTree = await synthesizeTreeFromIndex(ctx, working.entries);
   const stash = await writer.stash(wTree, [base.b, i, ...u]);
@@ -924,7 +929,9 @@ export interface StashListResult {
 /** List the stash stack, newest-first (`stash@{0}` first). */
 export const stashList = async (ctx: Context): Promise<StashListResult> => {
   await gateStash(ctx, 'stash list');
-  return { entries: await readStashStack(ctx) };
+  const entries = await readStashStack(ctx);
+  if (entries.length > 0) await assertDiffConfigValid(ctx, 'ui');
+  return { entries };
 };
 
 export interface StashDropInput {

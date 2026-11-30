@@ -40,7 +40,7 @@ interface SubmoduleEntry {
 
 - **Source of truth = the tree.** Every gitlink (mode `160000`) at any depth becomes one entry; joined with `submodule.<name>.{path,url,branch}` from the tree's `.gitmodules` blob.
 - **Network is never touched.** `url` is opaque data carried through from `.gitmodules`.
-- **Nested recursion** descends only when the absorbed gitdir (`<gitDir>/modules/<name>`) is locally available. Uninitialised, missing-commit, cycle-detected, and depth-capped submodules yield their own entry but no children — git-faithful with `git submodule status --recursive`.
+- **Nested recursion** descends only when the submodule is active and its absorbed gitdir (`<gitDir>/modules/<name>`) is locally available. Inactive, uninitialised, unpopulated, missing-commit, cycle-detected, and depth-capped submodules yield their own entry but no children — git-faithful with `git submodule status --recursive`.
 - **A hostile gitlink path refuses instead of being silently skipped.** The
   "yields its own entry but no children" skip above covers only local
   *availability* — it does not cover the gitlink entry's own tree path. That
@@ -53,6 +53,8 @@ interface SubmoduleEntry {
 - **Name validation** rejects CVE-2018-17456-style attacks (empty / `.` / `..` segments, backslash, absolute, drive-prefixed, leading `-`, control characters) — this is a check on the `.gitmodules` **subsection name**, distinct from the gitlink tree-path check above.
 - **CVE-2018-11235 hardening:** `.gitmodules` is only read when the tree entry mode is `100644` / `100755` (symlink / directory / gitlink modes are ignored).
 - **A malformed `submodule.<name>.active` value throws.** Checked once per call across every `submodule.<n>.active` entry in `.git/config`; a value git's boolean grammar refuses throws `CONFIG_BAD_BOOLEAN_VALUE`. The subsectionless `[submodule] active` is inert in git and is never checked.
+- **The diff config is read at an active, checked-out submodule.** `list` loads git's `basic` diff class (the `[diff "<driver>"]` keys and `diff.renameLimit`: `CONFIG_MISSING_VALUE`, `CONFIG_BAD_BOOLEAN_VALUE`, `CONFIG_BAD_NUMERIC_VALUE`) once per repository, at its first active and checked-out submodule, as `git submodule status` does; with no such submodule a malformed key is ignored. Each nested repository runs the same pass in its own config before its own entries. A submodule is active when `submodule.<name>.active` says so, else when a `submodule.active` pathspec matches its path, else when it has a `submodule.<name>.url`.
+- **`submodule.active` patterns are placed as git's `prefix_path` places them.** A relative pattern is normalised (`.` and `..` segments collapsed); an absolute one inside the work tree is judged as the relative path it names, and one outside it refuses `PATHSPEC_OUTSIDE_REPO`. An absolute one that runs through a missing directory, below a file or into a symlink loop refuses `INVALID_PATH` naming where resolution stopped, as git dies `Invalid path '<path>'` (`More than 32 nested symlinks on path '<path>'` for the loop). An empty pattern refuses `EMPTY_PATHSPEC`. A leading `!` is a literal byte, not an exclusion, and long-form `:(…)` magic is not supported. A valueless `submodule.active` falls through to the url test.
 
 For streaming use [`walkSubmodules`](../primitives/walk-submodules.md) directly.
 

@@ -41,6 +41,7 @@ import type { Context } from '../../ports/context.js';
 import { detectSimilarityRenames } from '../primitives/detect-similarity-renames.js';
 import { diffTrees } from '../primitives/diff-trees.js';
 import { convertToGit } from '../primitives/internal/convert-blob.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { indexRuleEntries } from '../primitives/internal/index-rule-entries.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
 import { type PeelOutcome, peelChain, tagHop } from '../primitives/internal/peel-chain.js';
@@ -61,7 +62,7 @@ import {
   resolveCommitIshObject,
 } from './internal/commit-ish.js';
 import { readCommitData } from './internal/history-rewrite.js';
-import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
+import { requireWorkTree } from './internal/repo-state.js';
 
 const LINK_ENCODER = new TextEncoder();
 
@@ -179,7 +180,7 @@ export const blame = async (
   path: string,
   opts: BlameOptions = {},
 ): Promise<BlameResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'blame' });
   const filePath = FilePathFactory.from(path);
   const board: Scoreboard = {
     ctx,

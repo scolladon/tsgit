@@ -49,6 +49,8 @@ import { parseUpdateMode, type SubmoduleUpdateMode } from '../../domain/submodul
 import type { Context } from '../../ports/context.js';
 import { type ParsedConfig, readConfig } from '../primitives/config-read.js';
 import { assertValidBooleanConfigInSection } from '../primitives/internal/boolean-config-guard.js';
+import { assertDiffConfigValid } from '../primitives/internal/diff-config-gate.js';
+import { probeGitlinkCheckout } from '../primitives/internal/gitlink-head.js';
 import { indexEntryFromStat } from '../primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
@@ -74,7 +76,7 @@ import {
   type ConfigOperation,
   updateConfigOperations,
 } from '../primitives/update-config.js';
-import { walkSubmodules } from '../primitives/walk-submodules.js';
+import { type OwnedSubmoduleEntry, walkOwnedSubmodules } from '../primitives/walk-submodules.js';
 import { writeObject } from '../primitives/write-object.js';
 import { checkout } from './checkout.js';
 import { type CloneResult, clone } from './clone.js';
@@ -84,9 +86,11 @@ import {
   currentBranchRef,
   requireWorkTree,
 } from './internal/repo-state.js';
+import { NO_PAIRING } from './internal/status-rename-pairing.js';
+import { isSubmoduleActive } from './internal/submodule-active.js';
 import { mergeRun } from './merge.js';
 import { rebaseRun } from './rebase.js';
-import { status } from './status.js';
+import { statusForDirtyCheck } from './status.js';
 
 export type { SubmoduleEntry };
 
@@ -428,7 +432,8 @@ export interface SubmoduleDeinitResult {
 const assertSubmoduleClean = async (ctx: Context, name: string, path: FilePath): Promise<void> => {
   const child = await deriveSubmoduleContext(ctx, name, path);
   if (child === undefined) return;
-  const result = await status(child);
+  // Stryker disable next-line ObjectLiteral: equivalent — pairing only relabels changes, never `clean`, and the gate refuses a malformed rename config first.
+  const result = await statusForDirtyCheck(child, { pairing: NO_PAIRING });
   if (!result.clean) throw submoduleHasModifications(path);
 };
 
@@ -502,6 +507,34 @@ export interface SubmoduleListResult {
 const coerceRef = (ref: string, config: HashConfig): RefName | ObjectId =>
   isOid(ref, config) ? ObjectId.from(ref) : validateRefName(ref);
 
+/** The entry's path within the repository whose tree records it. */
+const ownerRelativePath = ({ path, parent }: SubmoduleEntry): FilePath =>
+  parent === undefined ? path : (path.slice(parent.length + 1) as FilePath);
+
+/** git reads the diff config at a submodule only once it is active and its `.git` leads to a repository. */
+const readsDiffConfig = async (
+  ctx: Context,
+  { entry, owner }: OwnedSubmoduleEntry,
+): Promise<boolean> =>
+  (await isSubmoduleActive(owner, entry.name, ownerRelativePath(entry))) &&
+  (await probeGitlinkCheckout(ctx, entry.path)).kind === 'repository';
+
+/**
+ * Drain the walk in order. git runs the repository's diff config pass at each active
+ * checked-out submodule before reaching the next entry.
+ */
+const collectCheckingDiffConfig = async (
+  ctx: Context,
+  walk: AsyncIterable<OwnedSubmoduleEntry>,
+): Promise<SubmoduleEntry[]> => {
+  const entries: SubmoduleEntry[] = [];
+  for await (const owned of walk) {
+    if (await readsDiffConfig(ctx, owned)) await assertDiffConfigValid(owned.owner, 'basic');
+    entries.push(owned.entry);
+  }
+  return entries;
+};
+
 export const submoduleList = async (
   ctx: Context,
   opts: SubmoduleListOptions = {},
@@ -515,16 +548,18 @@ export const submoduleList = async (
   });
   const ref = coerceRef(opts.ref ?? 'HEAD', ctx.hashConfig);
   const recursive = opts.recursive === true;
-  const entries: SubmoduleEntry[] = [];
-  for await (const entry of walkSubmodules(ctx, {
-    ref,
-    recursive,
-    // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `walkSubmodules` reads `options?.maxDepth ?? MAX_SUBMODULE_DEPTH`, so spreading `{ maxDepth: undefined }` is identical to spreading `{}`; the conditional only exists to keep the spread well-typed under `exactOptionalPropertyTypes`.
-    ...(opts.maxDepth !== undefined ? { maxDepth: opts.maxDepth } : {}),
-  })) {
-    entries.push(entry);
-  }
-  return { entries };
+  // git's status recurses only into a submodule it judges active and checked out.
+  const walk = walkOwnedSubmodules(
+    ctx,
+    {
+      ref,
+      recursive,
+      // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `walkOwnedSubmodules` reads `options?.maxDepth ?? MAX_SUBMODULE_DEPTH`, so spreading `{ maxDepth: undefined }` is identical to spreading `{}`; the conditional only exists to keep the spread well-typed under `exactOptionalPropertyTypes`.
+      ...(opts.maxDepth !== undefined ? { maxDepth: opts.maxDepth } : {}),
+    },
+    (owned) => readsDiffConfig(ctx, owned),
+  );
+  return { entries: await collectCheckingDiffConfig(ctx, walk) };
 };
 
 const SUBMODULE_SECTION = 'submodule';

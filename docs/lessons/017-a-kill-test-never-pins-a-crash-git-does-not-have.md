@@ -9,10 +9,12 @@ evidence:
   - src/application/primitives/apply-changeset.ts
   - test/integration/merge-abort-interop.test.ts
   - test/integration/sequencer-reset-interop.test.ts
+  - src/application/commands/cherry-pick.ts
+  - test/integration/diff-config-lazy-read-interop.test.ts
 source: { run: forced-checkout-displace-occupant, phase: validation, date: 2026-10-25 }
 status: active
 supersedes: []
-last-verified: 2026-11-25
+last-verified: 2026-11-30
 ---
 # 017 — A kill test never pins a crash git does not have
 
@@ -42,3 +44,5 @@ interop row.
 
 `src/application/primitives/apply-changeset.ts` — `displaceFile`, which now removes the leading file unconditionally.
 `test/integration/merge-abort-interop.test.ts` and `test/integration/sequencer-reset-interop.test.ts` — the nested-occupant rows.
+`src/application/commands/cherry-pick.ts` — `cherryPickContinue` runs the `status` class check only while a stop is pending (`resume.source`); revert and rebase `continue` match. A survivor that dropped rebase's unconditional check looked like a missing refusal row; git 2.56.1 `continue` over a resolution committed by hand exits 0 with a malformed `status.renames`.
+`test/integration/diff-config-lazy-read-interop.test.ts` — the three "status.renames over a resolution committed by hand" sequencer rows.

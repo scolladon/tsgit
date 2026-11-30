@@ -495,15 +495,24 @@ export function sizeCompatibleIds(
   return needed;
 }
 
+/** Blobs the caller holds in memory that never reached the object store (a work-tree file git has not stored); read from here instead of the store. */
+export type UnstoredBlobs = ReadonlyMap<ObjectId, Uint8Array>;
+
+const NO_UNSTORED_BLOBS: UnstoredBlobs = new Map();
+
 async function readDeclaredSizes(
   ctx: Context,
   ids: ReadonlyArray<ObjectId>,
+  unstored: UnstoredBlobs,
 ): Promise<ReadonlyMap<ObjectId, number>> {
   const entries = await boundedMapFor(
     ctx,
     'ioBound',
     ids,
-    async (id): Promise<readonly [ObjectId, number]> => [id, await readDeclaredObjectSize(ctx, id)],
+    async (id): Promise<readonly [ObjectId, number]> => [
+      id,
+      unstored.get(id)?.byteLength ?? (await readDeclaredObjectSize(ctx, id)),
+    ],
   );
   return new Map(entries);
 }
@@ -518,10 +527,11 @@ async function declaredSizesReusingFingerprints(
   ctx: Context,
   ids: ReadonlyArray<ObjectId>,
   knownSizes: ReadonlyMap<ObjectId, number>,
+  unstored: UnstoredBlobs,
 ): Promise<ReadonlyMap<ObjectId, number>> {
   // Stryker disable next-line MethodExpression: equivalent — bypassing this filter only re-reads a size that's already known (extra I/O); the backfill loop below overwrites every id's entry from knownSizes unconditionally, so the returned map ends up byte-identical either way.
   const unknownIds = ids.filter((id) => !knownSizes.has(id));
-  const sizes = new Map(await readDeclaredSizes(ctx, unknownIds));
+  const sizes = new Map(await readDeclaredSizes(ctx, unknownIds, unstored));
   for (const id of ids) {
     const size = knownSizes.get(id);
     if (size !== undefined) sizes.set(id, size);
@@ -543,10 +553,11 @@ async function selectHydrationIds(
   dstIds: ReadonlyArray<ObjectId>,
   threshold: number,
   knownSizes: ReadonlyMap<ObjectId, number>,
+  unstored: UnstoredBlobs,
 ): Promise<ReadonlyArray<ObjectId>> {
   const unique = Array.from(new Set([...srcIds, ...dstIds]));
   if (unique.length <= SIZE_GATE_MIN_IDS) return unique;
-  const sizes = await declaredSizesReusingFingerprints(ctx, unique, knownSizes);
+  const sizes = await declaredSizesReusingFingerprints(ctx, unique, knownSizes, unstored);
   return Array.from(sizeCompatibleIds(sizes, srcIds, dstIds, threshold));
 }
 
@@ -664,8 +675,9 @@ async function hydrateOneId(
   ctx: Context,
   id: ObjectId,
   buckets: ReadonlySet<CacheBucket>,
+  unstored: UnstoredBlobs,
 ): Promise<ReadonlyArray<readonly [FingerprintKey, BlobFingerprint]>> {
-  const { content } = await readBlob(ctx, id);
+  const content = unstored.get(id) ?? (await readBlob(ctx, id)).content;
   return buildEntriesForId(id, buckets, content);
 }
 
@@ -689,11 +701,12 @@ export async function hydrateFingerprints(
   entries: ReadonlyArray<PathedId>,
   known: ReadonlyMap<FingerprintKey, BlobFingerprint>,
   overridesByPath: ReadonlyMap<FilePath, BinaryOverride | undefined> = new Map(),
+  unstored: UnstoredBlobs = NO_UNSTORED_BLOBS,
 ): Promise<ReadonlyMap<FingerprintKey, BlobFingerprint>> {
   const requiredBuckets = requiredBucketsById(entries, overridesByPath);
   const missing = missingIds(requiredBuckets, known);
   const fetched = await boundedMapFor(ctx, 'ioBound', missing, (id) =>
-    hydrateOneId(ctx, id, requiredBuckets.get(id) as ReadonlySet<CacheBucket>),
+    hydrateOneId(ctx, id, requiredBuckets.get(id) as ReadonlySet<CacheBucket>, unstored),
   );
   const merged = new Map(known);
   for (const group of fetched) {
@@ -857,6 +870,7 @@ async function hydrateMatrixFingerprints(
   threshold: number,
   knownFingerprints: ReadonlyMap<FingerprintKey, BlobFingerprint>,
   resolver: SimilarityContentKindResolver,
+  unstored: UnstoredBlobs,
 ): Promise<HydratedMatrixFingerprints> {
   const allEntries = [
     ...srcEntries,
@@ -865,7 +879,14 @@ async function hydrateMatrixFingerprints(
   const srcIds = srcEntries.map((entry) => entry.id);
   const dstIds = destinations.map((d) => d.newId);
   const known = summarizeKnown(knownFingerprints);
-  const neededIds = await selectHydrationIds(ctx, srcIds, dstIds, threshold, known.sizeById);
+  const neededIds = await selectHydrationIds(
+    ctx,
+    srcIds,
+    dstIds,
+    threshold,
+    known.sizeById,
+    unstored,
+  );
   const neededSet = new Set(neededIds);
   // Stryker disable next-line MethodExpression,ConditionalExpression: equivalent — bypassing this filter (or forcing it always-true) only resolves overrides for extra, never-needed entries; hydrateFingerprints below still filters through the untouched `neededEntries`, so the fingerprints it actually builds are unaffected — wasted resolver.overrideFor calls, not a correctness change.
   const overrideEntries = allEntries.filter(
@@ -878,6 +899,7 @@ async function hydrateMatrixFingerprints(
     neededEntries,
     knownFingerprints,
     overridesByPath,
+    unstored,
   );
   return { fingerprints, overridesByPath };
 }
@@ -898,6 +920,7 @@ async function runInexactMatrix(
   options: InexactPassOptions,
   knownFingerprints: ReadonlyMap<FingerprintKey, BlobFingerprint>,
   resolver: SimilarityContentKindResolver,
+  unstored: UnstoredBlobs,
 ): Promise<InexactMatrixResult | null> {
   const matrixSources: IndexedSource[] = matrixIndices.map((index) => ({
     index,
@@ -912,6 +935,7 @@ async function runInexactMatrix(
     options.threshold,
     knownFingerprints,
     resolver,
+    unstored,
   );
 
   const candidates = buildMatrix(
@@ -1579,6 +1603,7 @@ async function runInexactMatrixIfPlanned(
   cull: SourceCull,
   knownFingerprints: ReadonlyMap<FingerprintKey, BlobFingerprint>,
   resolver: SimilarityContentKindResolver,
+  unstored: UnstoredBlobs,
 ): Promise<InexactMatrixResult | null> {
   const plan = resolveMatrixPlan(
     registry.sources,
@@ -1600,6 +1625,7 @@ async function runInexactMatrixIfPlanned(
     options,
     knownFingerprints,
     resolver,
+    unstored,
   );
 }
 
@@ -1758,6 +1784,7 @@ async function runBasenamePass(
   exact: ExactPairing,
   threshold: number,
   resolver: SimilarityContentKindResolver,
+  unstored: UnstoredBlobs,
 ): Promise<BasenamePassOutcome> {
   const candidates = regularBasenameCandidates(sources, exact.uses, exact.unpaired);
   // Stryker disable next-line ConditionalExpression,BlockStatement: equivalent — with candidates empty, every step below (id/size/override/fingerprint/score) operates on empty inputs and produces empty outputs, and applyBasenamePairs([]) is a no-op filter over exact.unpaired/exact.uses — falling through (forced-false condition, or an emptied block) reaches the identical { pairs: [], unpaired: exact.unpaired, uses: exact.uses, fingerprints: <empty> } this guard returns directly.
@@ -1767,11 +1794,17 @@ async function runBasenamePass(
 
   const minBasename = threshold + Math.trunc((MAX_SCORE - threshold) / 2);
   const candidateIds = Array.from(new Set(basenameCandidateIds(sources, candidates)));
-  const sizes = await readDeclaredSizes(ctx, candidateIds);
+  const sizes = await readDeclaredSizes(ctx, candidateIds, unstored);
   const survivors = sizeSurvivingBasenameCandidates(candidates, sources, sizes, minBasename);
   const survivorEntries = basenameCandidateEntries(sources, survivors);
   const overridesByPath = await resolveOverridesFor(ctx, resolver, survivorEntries);
-  const fingerprints = await hydrateFingerprints(ctx, survivorEntries, new Map(), overridesByPath);
+  const fingerprints = await hydrateFingerprints(
+    ctx,
+    survivorEntries,
+    new Map(),
+    overridesByPath,
+    unstored,
+  );
   const pairs = scoreBasenameCandidates(
     survivors,
     sources,
@@ -1804,11 +1837,12 @@ async function runBasenamePassIfEligible(
   copies: 'off' | 'on' | 'harder',
   threshold: number,
   resolver: SimilarityContentKindResolver,
+  unstored: UnstoredBlobs,
 ): Promise<BasenamePassOutcome> {
   if (!isBasenamePassEligible(copies, broken, threshold)) {
     return { pairs: [], unpaired: exact.unpaired, uses: exact.uses, fingerprints: new Map() };
   }
-  return runBasenamePass(ctx, sources, exact, threshold, resolver);
+  return runBasenamePass(ctx, sources, exact, threshold, resolver, unstored);
 }
 
 /** Folds an inexact-matrix result into the exact pass's pairs/unpaired/uses;
@@ -1833,6 +1867,7 @@ async function runInexactPhase(
   options: InexactPassOptions,
   knownFingerprints: ReadonlyMap<FingerprintKey, BlobFingerprint>,
   resolver: SimilarityContentKindResolver,
+  unstored: UnstoredBlobs,
 ): Promise<InexactPhaseOutcome> {
   // git's "Did we only want exact renames?" (`diffcore-rename.c:1480`): once
   // the threshold IS the ceiling, no approximate score could mean anything
@@ -1850,6 +1885,7 @@ async function runInexactPhase(
     cull,
     knownFingerprints,
     resolver,
+    unstored,
   );
   return mergeInexactOutcome(exact, inexact);
 }
@@ -1872,6 +1908,7 @@ async function runExactAndBasenamePasses(
   copies: 'off' | 'on' | 'harder',
   threshold: number,
   resolver: SimilarityContentKindResolver,
+  unstored: UnstoredBlobs,
 ): Promise<ExactAndBasenameOutcome> {
   const exactMode = copies === 'off' ? 'rename' : 'copy';
   const exact = pairIdenticalFiles(registry.sources, registry.destinations, exactMode);
@@ -1883,6 +1920,7 @@ async function runExactAndBasenamePasses(
     copies,
     threshold,
     resolver,
+    unstored,
   );
   return {
     pairing: {
@@ -1939,6 +1977,7 @@ export async function detectSimilarityRenames(
   diff: TreeDiff,
   options?: RenameDetectOptions,
   preimage?: ReadonlyMap<FilePath, FlatTreeEntry>,
+  unstored: UnstoredBlobs = NO_UNSTORED_BLOBS,
 ): Promise<TreeDiff> {
   const detectOptions = resolveDetectOptions(options);
   const mergeScore = resolveEffectiveMergeScore(detectOptions.breakRewrites);
@@ -1967,6 +2006,7 @@ export async function detectSimilarityRenames(
     detectOptions.copies,
     detectOptions.threshold,
     resolver,
+    unstored,
   );
 
   // Matrix: the cull-plus-limit gate, size-gated hydration, and selection.
@@ -1978,6 +2018,7 @@ export async function detectSimilarityRenames(
     detectOptions,
     mergeFingerprintMaps(breakOutcome.fingerprints, exactAndBasename.fingerprints),
     resolver,
+    unstored,
   );
 
   // Write-back, then assemble: reconciles every broken pair against its

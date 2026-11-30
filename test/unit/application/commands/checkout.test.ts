@@ -27,6 +27,7 @@ import type {
   RefName,
 } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
+import type { Context } from '../../../../src/ports/context.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 import { snapshotFiles } from './fixtures.js';
 
@@ -2781,6 +2782,96 @@ describe('Given checkout.guess = bogus in the repository config', () => {
       });
       expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/HEAD`)).toBe(headBefore);
       expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/a.txt`)).toBe('edited');
+    });
+  });
+});
+
+const appendRawConfig = async (ctx: Context, fragment: string): Promise<void> => {
+  const path = `${ctx.layout.gitDir}/config`;
+  await ctx.fs.writeUtf8(path, (await ctx.fs.readUtf8(path)) + fragment);
+  __resetConfigCacheForTests();
+};
+
+const IGNORE_SUBMODULES_BOGUS = '[diff]\n\tignoreSubmodules = bogus\n';
+const IGNORE_SUBMODULES_REFUSAL = {
+  code: 'CONFIG_INVALID_ENUM_VALUE',
+  key: 'diff.ignoresubmodules',
+  value: 'bogus',
+};
+const GUESS_MAYBE = '[checkout]\n\tguess = maybe\n';
+
+describe('Given a malformed diff.ignoreSubmodules in the repository config', () => {
+  describe.each([
+    { mode: 'a branch switch', opts: { rev: 'feature' } },
+    { mode: 'a branch creation', opts: { createBranch: { name: 'nb' } } },
+    { mode: 'a path restore', opts: { paths: ['a.txt'] } },
+  ])('When checkout runs $mode', ({ opts }) => {
+    it('Then it refuses the bogus mode and leaves HEAD and the work tree untouched', async () => {
+      // Arrange
+      const { ctx } = await seedWithBranches();
+      await appendRawConfig(ctx, IGNORE_SUBMODULES_BOGUS);
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'edited');
+      const headBefore = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/HEAD`);
+      const sut = checkout;
+
+      // Act
+      const result = await refusalOf(() => sut(ctx, opts));
+
+      // Assert
+      expect(result).toMatchObject(IGNORE_SUBMODULES_REFUSAL);
+      expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/HEAD`)).toBe(headBefore);
+      expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/a.txt`)).toBe('edited');
+    });
+  });
+
+  describe('When checkout runs over a valueless entry', () => {
+    it('Then it refuses the missing value', async () => {
+      // Arrange
+      const { ctx } = await seedWithBranches();
+      await appendRawConfig(ctx, '[diff]\n\tignoreSubmodules\n');
+      const sut = checkout;
+
+      // Act
+      const result = await refusalOf(() => sut(ctx, { rev: 'feature' }));
+
+      // Assert
+      expect(result).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'diff.ignoresubmodules' });
+    });
+  });
+
+  describe.each([
+    {
+      order: 'above a bad checkout.guess',
+      fragment: IGNORE_SUBMODULES_BOGUS + GUESS_MAYBE,
+      expected: IGNORE_SUBMODULES_REFUSAL,
+    },
+    {
+      order: 'below a bad checkout.guess',
+      fragment: GUESS_MAYBE + IGNORE_SUBMODULES_BOGUS,
+      expected: { code: 'CONFIG_BAD_BOOLEAN_VALUE', key: 'checkout.guess' },
+    },
+    {
+      order: 'above a bad core.ignorecase',
+      fragment: `${IGNORE_SUBMODULES_BOGUS}[core]\n\tignorecase = maybe\n`,
+      expected: IGNORE_SUBMODULES_REFUSAL,
+    },
+    {
+      order: 'below a bad core.ignorecase',
+      fragment: `[core]\n\tignorecase = maybe\n${IGNORE_SUBMODULES_BOGUS}`,
+      expected: { code: 'CONFIG_BAD_BOOLEAN_VALUE', key: 'core.ignorecase' },
+    },
+  ])('When checkout runs with the entry $order', ({ fragment, expected }) => {
+    it('Then the lower line is refused', async () => {
+      // Arrange
+      const { ctx } = await seedWithBranches();
+      await appendRawConfig(ctx, fragment);
+      const sut = checkout;
+
+      // Act
+      const result = await refusalOf(() => sut(ctx, { rev: 'feature' }));
+
+      // Assert
+      expect(result).toMatchObject(expected);
     });
   });
 });

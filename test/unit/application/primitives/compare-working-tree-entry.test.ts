@@ -1769,7 +1769,7 @@ describe('compareAndRefresh', () => {
         expect(result.refreshed).toBeUndefined();
       });
 
-      it('Then refreshed is undefined for an intent-to-add entry', async () => {
+      it('Then an intent-to-add entry over its own content is modified and never refreshed', async () => {
         // Arrange
         const { ctx, entry, indexMtime } = await stagedThenRewritten('hello\n');
         const placeholder: IndexEntry = { ...entry, flags: { ...entry.flags, intentToAdd: true } };
@@ -1779,7 +1779,7 @@ describe('compareAndRefresh', () => {
         const result = await sut(ctx, placeholder, { indexMtime });
 
         // Assert
-        expect(result.delta.status).toBe('unchanged');
+        expect(result.delta.status).toBe('modified');
         expect(result.refreshed).toBeUndefined();
       });
 
@@ -1846,6 +1846,61 @@ describe('compareAndRefresh', () => {
         // Assert
         expect(result).toBe('unchanged');
         expect(read).not.toHaveBeenCalled();
+      });
+    });
+  });
+});
+
+describe('compareAndRefresh on an intent-to-add entry', () => {
+  const EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' as ObjectId;
+
+  /** `git add -N`: the placeholder names the empty blob and records no stat size. */
+  const placeholderOver = async (
+    content: string,
+  ): Promise<{ ctx: Context; entry: IndexEntry; reads: string[] }> => {
+    const seeded = await seedFile('a.txt', content);
+    const reads: string[] = [];
+    const ctx: Context = {
+      ...seeded.ctx,
+      fs: {
+        ...seeded.ctx.fs,
+        read: async (readPath: string) => {
+          reads.push(readPath);
+          return seeded.ctx.fs.read(readPath);
+        },
+      },
+    };
+    const entry: IndexEntry = {
+      ...seeded.entry,
+      id: EMPTY_BLOB,
+      fileSize: 0,
+      flags: { ...seeded.entry.flags, intentToAdd: true },
+    };
+    return { ctx, entry, reads };
+  };
+
+  describe.each([
+    ['a non-empty', 'hello\n'],
+    ['an empty', ''],
+  ])('Given %s working file', (_label, content) => {
+    describe.each([
+      ['with the stat cache armed', true],
+      ['without the stat cache', false],
+    ])('When comparing it %s', (_scopeLabel, armed) => {
+      it("Then the delta is 'modified' with the working mode and the file is never read", async () => {
+        // Arrange
+        const { ctx, entry, reads } = await placeholderOver(content);
+        const scope = armed
+          ? { indexMtime: { seconds: entry.mtimeSeconds + 10, nanoseconds: 0 } }
+          : {};
+        const sut = compareAndRefresh;
+
+        // Act
+        const result = await sut(ctx, entry, scope);
+
+        // Assert
+        expect(result).toEqual({ delta: { status: 'modified', worktreeMode: '100644' } });
+        expect(reads).toEqual([]);
       });
     });
   });

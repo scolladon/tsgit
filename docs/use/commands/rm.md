@@ -35,6 +35,7 @@ Like `git rm`, `rm` refuses to destroy un-recoverable changes (validated up fron
 | index differs from `HEAD` (staged) | refuses `RM_STAGED_CHANGES` | removes index entry | removes |
 | working tree differs from index (local) | refuses `RM_LOCAL_MODIFICATIONS` | removes index entry | removes |
 | both staged **and** local | refuses `RM_STAGED_AND_LOCAL_CHANGES` | still refuses | removes |
+| intent-to-add placeholder (`add -N`) | an empty placeholder file refuses `RM_STAGED_AND_LOCAL_CHANGES` | removes index entry (git's `check_local_mod` exemption) | removes |
 | clean (matches index and `HEAD`) | removes | removes | removes |
 
 A path whose working file is already gone is never refused. `cached` keeps the

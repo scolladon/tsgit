@@ -5552,3 +5552,129 @@ describe('Given a stash whose work tree differs from its base', () => {
     });
   });
 });
+
+describe('Given intent-to-add entries in the index', () => {
+  const EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' as ObjectId;
+
+  /** `git add -N`: each placeholder names the empty blob and records no stat size. */
+  const markIntentToAdd = async (ctx: Context, paths: ReadonlyArray<string>): Promise<void> => {
+    await add(ctx, [...paths]);
+    const index = await readIndex(ctx);
+    const entries = index.entries.map((entry) =>
+      paths.includes(entry.path)
+        ? { ...entry, id: EMPTY_BLOB, fileSize: 0, flags: { ...entry.flags, intentToAdd: true } }
+        : entry,
+    );
+    await ctx.fs.write(
+      `${ctx.layout.gitDir}/index`,
+      await serializeIndexFixtureAsync({ ...index, entries }, ctx),
+    );
+  };
+
+  const stashRefExists = (ctx: Context): Promise<boolean> =>
+    ctx.fs.exists(`${ctx.layout.gitDir}/refs/stash`);
+
+  describe('When push runs while their files stand in the work tree', () => {
+    it('Then it refuses on the first one in index order and leaves the repository untouched', async () => {
+      // Arrange
+      const ctx = await setupRepo();
+      await write(ctx, 'z', 'z\n');
+      await write(ctx, 'b', '');
+      await markIntentToAdd(ctx, ['z', 'b']);
+      await write(ctx, 'a.txt', 'edited\n');
+      const indexBefore = await ctx.fs.read(`${ctx.layout.gitDir}/index`);
+      const sut = stashPush;
+
+      // Act
+      let caught: unknown;
+      try {
+        await sut(ctx, { includeUntracked: true });
+      } catch (err) {
+        caught = err;
+      }
+
+      // Assert
+      expect((caught as TsgitError).data).toEqual({
+        code: 'WORKING_TREE_DIRTY',
+        localChanges: ['b'],
+        untracked: [],
+      });
+      expect(await stashRefExists(ctx)).toBe(false);
+      expect(await ctx.fs.read(`${ctx.layout.gitDir}/index`)).toEqual(indexBefore);
+      expect(await read(ctx, 'a.txt')).toBe('edited\n');
+      expect(await read(ctx, 'z')).toBe('z\n');
+    });
+  });
+
+  describe('When push runs while a regular file stands where the entry needs a directory', () => {
+    it('Then it refuses on that entry', async () => {
+      // Arrange
+      const ctx = await setupRepo();
+      await write(ctx, 'd/e', 'e\n');
+      await markIntentToAdd(ctx, ['d/e']);
+      await ctx.fs.rmRecursive(`${ctx.layout.workDir}/d`);
+      await write(ctx, 'd', 'file\n');
+      const sut = stashPush;
+
+      // Act
+      let caught: unknown;
+      try {
+        await sut(ctx, {});
+      } catch (err) {
+        caught = err;
+      }
+
+      // Assert
+      expect((caught as TsgitError).data).toEqual({
+        code: 'WORKING_TREE_DIRTY',
+        localChanges: ['d/e'],
+        untracked: [],
+      });
+      expect(await stashRefExists(ctx)).toBe(false);
+    });
+  });
+
+  describe('When push runs after the entry file was deleted', () => {
+    it('Then the stash is saved', async () => {
+      // Arrange
+      const ctx = await setupRepo();
+      await write(ctx, 'e', 'e\n');
+      await markIntentToAdd(ctx, ['e']);
+      await ctx.fs.rm(`${ctx.layout.workDir}/e`);
+      const sut = stashPush;
+
+      // Act
+      const result = await sut(ctx, {});
+
+      // Assert
+      expect(result.kind).toBe('saved');
+      expect(await stashRefExists(ctx)).toBe(true);
+    });
+  });
+
+  describe('When an autostash is taken', () => {
+    it('Then the autostash refuses on the entry', async () => {
+      // Arrange
+      const ctx = await setupRepo();
+      await write(ctx, 'e', 'e\n');
+      await markIntentToAdd(ctx, ['e']);
+      const sut = createAutostash;
+
+      // Act
+      let caught: unknown;
+      try {
+        await sut(ctx);
+      } catch (err) {
+        caught = err;
+      }
+
+      // Assert
+      expect((caught as TsgitError).data).toEqual({
+        code: 'WORKING_TREE_DIRTY',
+        localChanges: ['e'],
+        untracked: [],
+      });
+      expect(await stashRefExists(ctx)).toBe(false);
+    });
+  });
+});

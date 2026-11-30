@@ -49,6 +49,7 @@ import {
   grepLineTooLong,
   hookFailed,
   invalidOption,
+  invalidPath,
   invalidPushDefault,
   invalidRevisionRange,
   invalidSymmetricRange,
@@ -467,6 +468,18 @@ describe('domain commands error — factory data', () => {
         expect(pathspecOutsideRepo('/etc/passwd' as FilePath).data).toEqual({
           code: 'PATHSPEC_OUTSIDE_REPO',
           path: '/etc/passwd',
+        });
+      });
+    });
+  });
+
+  describe('Given the invalidPath error helper', () => {
+    describe('When called', () => {
+      it('Then data matches expected shape', () => {
+        // Arrange + Assert
+        expect(invalidPath('/repo-missing').data).toEqual({
+          code: 'INVALID_PATH',
+          path: '/repo-missing',
         });
       });
     });
@@ -1892,6 +1905,7 @@ describe('domain commands error — extractDetail message formatting', () => {
       { code: 'PATHSPEC_BEYOND_SYMLINK', path: 'dir/file' as FilePath },
       'PATHSPEC_BEYOND_SYMLINK: pathspec is beyond a symbolic link: file',
     ],
+    [{ code: 'INVALID_PATH', path: '/repo-missing' }, 'INVALID_PATH: invalid path: repo-missing'],
     [
       { code: 'NOTHING_TO_COMMIT' },
       'NOTHING_TO_COMMIT: nothing to commit (use allowEmpty: true to commit anyway)',

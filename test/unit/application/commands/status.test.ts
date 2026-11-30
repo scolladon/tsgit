@@ -12,6 +12,7 @@ import {
   type ChangedPath,
   type StatusResult,
   status,
+  statusForDirtyCheck,
   toStagedKind,
   toUnstagedKind,
 } from '../../../../src/application/commands/status.js';
@@ -381,6 +382,7 @@ describe('status', () => {
         // Arrange
         const ctx = await seedClean();
         const view = '\uFFFD.txt' as FilePath;
+        const lossyBlob = await blobIn(ctx, 'lossy');
         const lossy: IndexEntry = {
           ctimeSeconds: 0,
           ctimeNanoseconds: 0,
@@ -392,7 +394,7 @@ describe('status', () => {
           uid: 0,
           gid: 0,
           fileSize: 0,
-          id: 'a'.repeat(40) as ObjectId,
+          id: lossyBlob,
           flags: STAGE0_FLAGS,
           path: view,
           pathBytes: Uint8Array.of(0xff, 0x2e, 0x74, 0x78, 0x74),
@@ -1662,6 +1664,28 @@ describe('status — remote.promisor guard', () => {
     });
   });
   describe('Given a repository with no work tree', () => {
+    describe('When a dirty check that reads no diff config runs', () => {
+      it('Then throws WORK_TREE_REQUIRED naming the status operation', async () => {
+        // Arrange
+        const ctx = asBareContext(await seedClean());
+        const sut = statusForDirtyCheck;
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut(ctx, { diffConfig: 'none' });
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toMatchObject({
+          code: 'WORK_TREE_REQUIRED',
+          operation: 'status',
+        });
+      });
+    });
+
     describe('When status', () => {
       it('Then throws WORK_TREE_REQUIRED naming the status operation', async () => {
         // Arrange
@@ -1854,6 +1878,66 @@ describe('status on escaped paths', () => {
       });
     });
   });
+  describe('Given HEAD holding a lossy path whose content the index now holds at plain only', () => {
+    describe('When status', () => {
+      it('Then the staged rename names its origin by the view', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const id = await blobIn(ctx, 'l');
+        await seedCommittedAndIndexed(ctx, [
+          { name: LOSSY_NAME, view: TWIN_VIEW, id, lossy: true },
+        ]);
+        const plain = { name: new TextEncoder().encode('plain'), view: 'plain' as FilePath };
+        const lock = await acquireIndexLock(ctx);
+        await lock.commit([indexEntryOf({ ...plain, id, lossy: false })], 'update');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/plain`, 'l');
+        const sut = status;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.changes.map((c) => [c.path, c.staged, c.origin])).toEqual([
+          ['plain', 'renamed', { path: TWIN_VIEW, score: 100 }],
+        ]);
+      });
+    });
+  });
+
+  describe('Given a lossy path deleted from the work tree and plain an intent-to-add copy of it', () => {
+    describe('When status', () => {
+      it('Then the work-tree rename names its origin by the view', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const id = await blobIn(ctx, 'l');
+        const empty = await blobIn(ctx, '');
+        const lossy = { name: LOSSY_NAME, view: TWIN_VIEW, id, lossy: true };
+        await seedCommittedAndIndexed(ctx, [lossy]);
+        const plain = indexEntryOf({
+          name: new TextEncoder().encode('plain'),
+          view: 'plain' as FilePath,
+          id: empty,
+          lossy: false,
+        });
+        const placeholder = { ...plain, flags: { ...plain.flags, intentToAdd: true } };
+        const lock = await acquireIndexLock(ctx);
+        await lock.commit([indexEntryOf(lossy), placeholder], 'update');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/plain`, 'l');
+        const sut = status;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.changes.map((c) => [c.path, c.unstaged, c.origin])).toEqual([
+          ['plain', 'renamed', { path: TWIN_VIEW, score: 100 }],
+        ]);
+      });
+    });
+  });
+
   describe('Given a conflicted lossy path next to a clean U+FFFD file of the same view', () => {
     describe('When status', () => {
       it('Then the conflict shows the view, with no work tree mode and no fs call naming the twin or an escape', async () => {

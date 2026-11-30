@@ -57,6 +57,7 @@ for (const entry of entries) {
 - `INVALID_OBJECT_ID` — a string id failed `ObjectId.from` parsing.
 - `OBJECT_TOO_LARGE` — a resolved object exceeds `maxBytes`.
 - `INVALID_OBJECT_HEADER` — a malformed loose header, or a loose commit / tree / tag whose header size disagrees with its body. A loose blob's size claim is not enforced.
+- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` — a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`). Only the driver keys are read here, git's `userdiff` class. Raced by config line against the eager `core.*` keys, the lower line refused.
 
 ## See also
 

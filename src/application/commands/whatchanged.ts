@@ -13,10 +13,10 @@ import type { TreeDiff } from '../../domain/diff/index.js';
 import type { Commit } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
+import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { walkCommits } from '../primitives/walk-commits.js';
 import { walkCommitsByDate } from '../primitives/walk-commits-by-date.js';
 import { diffCommitAgainstParent } from './internal/commit-diff.js';
-import { assertOperationalRepository } from './internal/repo-state.js';
 import { resolveCommit } from './internal/resolve-rev.js';
 import type { LogEntry, LogOrder } from './log.js';
 
@@ -84,7 +84,7 @@ export const whatchanged = async (
   ctx: Context,
   opts: WhatchangedOptions = {},
 ): Promise<ReadonlyArray<WhatchangedEntry>> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'ui' });
   const startId = await resolveCommit(ctx, opts.rev ?? 'HEAD');
   const exclude = await Promise.all((opts.excluding ?? []).map((r) => resolveCommit(ctx, r)));
   const beforeSeconds = opts.before !== undefined ? opts.before.getTime() / 1000 : undefined;

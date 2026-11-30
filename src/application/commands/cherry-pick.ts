@@ -21,7 +21,10 @@ import {
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { createCommit } from '../primitives/create-commit.js';
-import { assertOperationalRepository } from '../primitives/internal/repo-state.js';
+import {
+  assertDiffConfigValid,
+  assertOperationalRepositoryWithDiffConfig,
+} from '../primitives/internal/diff-config-gate.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { skipSequencerReset } from './internal/abort-sequencer-reset.js';
@@ -38,9 +41,11 @@ import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
   commitResolvedReplay,
+  commitsAfterStop,
   type Finalised,
   finaliseResolvedReplay,
   finaliseStoppedReplay,
+  finishReplayStop,
   HEAD,
   openReplayResume,
   openReplayRun,
@@ -49,14 +54,17 @@ import {
   replayOntoHead,
   requireContinuableHead,
   runNoCommitReplay,
+  type SequenceState,
+  type StopContext,
+  stopSequence,
   toConflictList,
-  writeSequencerStop,
 } from './internal/replay-sequence.js';
 import { isSequence, type SequencerRevisions } from './internal/sequencer-revisions.js';
 import {
   clearSequencer,
   readSequencerHead,
   readSequencerOpts,
+  type SequencerOpts,
 } from './internal/sequencer-state.js';
 
 export type { ConflictType } from '../../domain/merge/index.js';
@@ -128,27 +136,12 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
 const pickOrder = (revisions: SequencerRevisions): ReadonlyArray<ObjectId> =>
   revisions.kind === 'walked' ? [...revisions.commits].reverse() : revisions.commits;
 
-interface SequenceState {
-  readonly multiPick: boolean;
-  readonly sequenceHead: ObjectId;
-}
-
-/** Persist the git-faithful sequencer dir when a multi-pick sequence stops. */
-const stopSequence = async (
-  ctx: Context,
-  seq: SequenceState,
-  remaining: ReadonlyArray<ObjectId>,
-  currentHead: ObjectId,
-  opts: PickOptions,
-): Promise<void> => {
-  if (!seq.multiPick) return;
-  await writeSequencerStop(ctx, CHERRY_PICK_COMMAND, {
-    sequenceHead: seq.sequenceHead,
-    remaining,
-    currentHead,
-    opts: { recordOrigin: opts.recordOrigin, allowEmpty: opts.allowEmpty, noCommit: false },
-  });
-};
+/** The resume flags a stopped pick sequence persists. */
+const sequencerOptsOf = (opts: PickOptions): SequencerOpts => ({
+  recordOrigin: opts.recordOrigin,
+  allowEmpty: opts.allowEmpty,
+  noCommit: false,
+});
 
 /**
  * Drive the pick work-list from `startOurId`, committing each clean pick and
@@ -172,7 +165,8 @@ const runSequence = async (
       // Partial-apply: earlier picks are already committed. A merge stops AT it —
       // the sequencer keeps it as todo[0] (no CHERRY_PICK_HEAD, since it never
       // started). The user resolves with `skip` or `abort`.
-      await stopSequence(ctx, seq, todo.slice(i), ourId, opts);
+      const stop = { seq, remaining: todo.slice(i), currentHead: ourId };
+      await stopSequence(ctx, CHERRY_PICK_COMMAND, stop, sequencerOptsOf(opts));
       throw CHERRY_PICK_COMMAND.refuseMerge(source);
     }
     const { cData } = read;
@@ -182,26 +176,36 @@ const runSequence = async (
       ourId = outcome.id;
       continue;
     }
-    await persistStop(
+    return stopRun(
       ctx,
-      source,
-      cData,
-      outcome.kind === 'conflict' ? outcome.conflicts : undefined,
+      outcome,
+      { seq, source, cData, remaining: todo.slice(i), currentHead: ourId },
       opts,
     );
-    await stopSequence(ctx, seq, todo.slice(i), ourId, opts);
-    const remaining = todo.length - (i + 1);
-    return outcome.kind === 'conflict'
-      ? {
-          kind: 'conflict',
-          commit: source,
-          conflicts: toConflictList(outcome.conflicts),
-          remaining,
-        }
-      : { kind: 'empty', commit: source, remaining };
   }
   await clearSequencer(ctx);
   return { kind: 'picked', commits: applied };
+};
+
+/** Persist a conflict/empty stop (markers + sequencer for a multi-pick) and shape the result. */
+const stopRun = async (
+  ctx: Context,
+  outcome: Exclude<PickOutcome, { readonly kind: 'committed' }>,
+  stop: StopContext,
+  opts: PickOptions,
+): Promise<CherryPickResult> => {
+  const conflicts = outcome.kind === 'conflict' ? outcome.conflicts : undefined;
+  await persistStop(ctx, stop.source, stop.cData, conflicts, opts);
+  await finishReplayStop(ctx, CHERRY_PICK_COMMAND, outcome, stop, sequencerOptsOf(opts));
+  const remaining = commitsAfterStop(stop);
+  return outcome.kind === 'conflict'
+    ? {
+        kind: 'conflict',
+        commit: stop.source,
+        conflicts: toConflictList(outcome.conflicts),
+        remaining,
+      }
+    : { kind: 'empty', commit: stop.source, remaining };
 };
 
 /** git's `-x` footer: a blank line then `(cherry picked from commit <full-oid>)`. */
@@ -286,7 +290,7 @@ export const cherryPickRun = async (
   ctx: Context,
   input: CherryPickRunInput,
 ): Promise<CherryPickResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: CHERRY_PICK });
   const { ourId, revisions } = await openReplayRun(ctx, CHERRY_PICK_COMMAND, input.commits, {
     noCommit: input.noCommit === true,
   });
@@ -360,8 +364,13 @@ export const cherryPickContinue = async (
   ctx: Context,
   input: CherryPickContinueInput = {},
 ): Promise<CherryPickResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'basic',
+    workTree: CHERRY_PICK_CONTINUE,
+  });
   const resume = await openReplayResume(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_CONTINUE);
+  // git runs its commit child only for a stop still pending; a resolution committed by hand commits nothing here.
+  if (resume.source !== undefined) await assertDiffConfigValid(ctx, 'status');
   const branch = await requireContinuableHead(ctx, CHERRY_PICK_CONTINUE);
   const opts = await resolveResumeOpts(ctx, input);
   const start = await finaliseStoppedReplay(
@@ -401,7 +410,10 @@ export const cherryPickSkip = async (
   ctx: Context,
   input: CherryPickContinueInput = {},
 ): Promise<CherryPickResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'basic',
+    workTree: CHERRY_PICK_SKIP,
+  });
   const { todoOnDisk } = await openReplayResume(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_SKIP);
   const branch = await requireSymbolicHead(ctx, CHERRY_PICK_SKIP);
   const ourId = await resolveRef(ctx, branch);
@@ -428,6 +440,9 @@ export const cherryPickSkip = async (
  * `reset: moving to <oid>` reflog. Refuses when nothing is in progress.
  */
 export const cherryPickAbort = async (ctx: Context): Promise<CherryPickAbortResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'basic',
+    workTree: CHERRY_PICK_ABORT,
+  });
   return abortReplay(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_ABORT);
 };

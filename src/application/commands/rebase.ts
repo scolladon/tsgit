@@ -56,13 +56,15 @@ import { createCommit, createCommitWithStoredHeaders } from '../primitives/creat
 import { diffTrees } from '../primitives/diff-trees.js';
 import { flattenEscapedTree } from '../primitives/flatten-tree.js';
 import { removeAutoMerge } from '../primitives/internal/auto-merge-ref.js';
+import {
+  assertDiffConfigValid,
+  assertOperationalRepositoryWithDiffConfig,
+} from '../primitives/internal/diff-config-gate.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import {
   assertNoPendingOperation,
-  assertOperationalRepositorySettingsFirst,
   branchRefFromHead,
   readHeadRaw,
-  requireWorkTree,
 } from '../primitives/internal/repo-state.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
 import { mergeBasesOf } from '../primitives/merge-base.js';
@@ -871,8 +873,11 @@ export const rebaseRun = async (
   input: RebaseRunInput,
   { reflogAction }: RebaseInternalOptions = { reflogAction: REBASE_REFLOG_ACTION },
 ): Promise<RebaseResult> => {
-  await assertOperationalRepositorySettingsFirst(ctx);
-  requireWorkTree(ctx, 'rebase');
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'none',
+    workTree: 'rebase',
+    settingsFirst: true,
+  });
   await assertNoPendingOperation(ctx);
   const sides = await resolveRunSides(ctx, input);
   if (input.interactive !== undefined && rebasingMerges(input.rebaseMerges)) {
@@ -881,6 +886,7 @@ export const rebaseRun = async (
   const stash = await autostashIfWanted(ctx, input.autostash);
   const preflight = await cleanWorkTreePreflight(ctx, await treeOf(ctx, sides.headCommit));
   if (input.interactive !== undefined) {
+    await assertDiffConfigValid(ctx, 'basic');
     if (stash !== undefined) await writeAutostash(ctx, stash);
     const { branch, headCommit, upstream, onto, ontoName } = sides;
     const interactiveSides = { branch, headCommit, upstream, onto, ontoName };
@@ -908,6 +914,7 @@ const replayUnlessUpToDate = async (
   if (await canFastForward(ctx, { onto, upstream, head: sides.headCommit, branchBase })) {
     return finishUpToDate(ctx, run.stash);
   }
+  await assertDiffConfigValid(ctx, 'basic');
   if (run.stash !== undefined) await writeAutostash(ctx, run.stash);
   return startReplay(ctx, mode, sides, run);
 };
@@ -992,8 +999,12 @@ const branchOf = (headName: string): RefName | undefined =>
  * no commit — HEAD stands in for the stopped commit, as in git.
  */
 export const rebaseContinue = async (ctx: Context): Promise<RebaseResult> => {
-  await assertOperationalRepositorySettingsFirst(ctx);
-  requireWorkTree(ctx, 'rebase --continue');
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'basic',
+    workTree: 'rebase --continue',
+    settingsFirst: true,
+    order: 'after-eager',
+  });
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
   await assertNothingUnstaged(ctx);
@@ -1145,6 +1156,7 @@ const commitStoppedResolution = async (
   tree: ObjectId,
   { head, mergeHead }: { readonly head: ObjectId; readonly mergeHead: ObjectId | undefined },
 ): Promise<ObjectId> => {
+  await assertDiffConfigValid(ctx, 'status');
   // Stryker disable next-line BooleanLiteral: equivalent — the rebase `message` file carries the replayed commit's subject, so the stripped/sanitised message is always non-empty here and the empty-message guard never fires.
   const message = sanitizeMessage(stripComments(state.message), { allowEmpty: false });
   const created = await commitAndAdvance(ctx, {
@@ -1171,8 +1183,12 @@ const treeMatchesCommit = async (
 
 /** Drop the conflicted commit (hard-reset to the last good pick) and replay the rest. */
 export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
-  await assertOperationalRepositorySettingsFirst(ctx);
-  requireWorkTree(ctx, 'rebase --skip');
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'basic',
+    workTree: 'rebase --skip',
+    settingsFirst: true,
+    order: 'after-eager',
+  });
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
   await assertEverySourceLoadable(ctx);
@@ -1196,8 +1212,11 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
  * (the branch never moved during the replay, so it gets no entry), clear state.
  */
 export const rebaseAbort = async (ctx: Context): Promise<RebaseAbortResult> => {
-  await assertOperationalRepositorySettingsFirst(ctx);
-  requireWorkTree(ctx, 'rebase --abort');
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'none',
+    workTree: 'rebase --abort',
+    settingsFirst: true,
+  });
   const state = await readRebaseProgress(ctx);
   if (state === undefined) throw noOperationInProgress('rebase');
   const branch = branchOf(state.headName);
@@ -2100,6 +2119,7 @@ const amendEditStop = async (
   tree: ObjectId,
   editedHead: ObjectId,
 ): Promise<ObjectId> => {
+  await assertDiffConfigValid(ctx, 'status');
   const amendCommit = await readCommitData(ctx, editedHead);
   const created = await commitAndAdvance(ctx, {
     tree,
@@ -2129,6 +2149,7 @@ const commitFixupResolution = async (
   tree: ObjectId,
   currentHead: ObjectId,
 ): Promise<ObjectId> => {
+  await assertDiffConfigValid(ctx, 'status');
   const baseData = await readCommitData(ctx, currentHead);
   // Stryker disable next-line BooleanLiteral: equivalent — `state.message` is the stopped commit's (non-empty) message persisted at the stop, so the cleaned result is never empty here and the empty-message guard never fires.
   const message = sanitizeMessage(stripComments(state.message), { allowEmpty: false });

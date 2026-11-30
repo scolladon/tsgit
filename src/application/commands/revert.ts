@@ -22,7 +22,10 @@ import {
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { createCommit } from '../primitives/create-commit.js';
-import { assertOperationalRepository } from '../primitives/internal/repo-state.js';
+import {
+  assertDiffConfigValid,
+  assertOperationalRepositoryWithDiffConfig,
+} from '../primitives/internal/diff-config-gate.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { writeTree } from '../primitives/write-tree.js';
@@ -35,9 +38,11 @@ import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
   commitResolvedReplay,
+  commitsAfterStop,
   type Finalised,
   finaliseResolvedReplay,
   finaliseStoppedReplay,
+  finishReplayStop,
   HEAD,
   openReplayResume,
   openReplayRun,
@@ -46,8 +51,11 @@ import {
   replayOntoHead,
   requireContinuableHead,
   runNoCommitReplay,
+  type SequenceState,
+  type StopContext,
+  type StopOutcome,
+  stopSequence,
   toConflictList,
-  writeSequencerStop,
 } from './internal/replay-sequence.js';
 import {
   clearRevertHead,
@@ -56,7 +64,11 @@ import {
   writeRevertHead,
 } from './internal/revert-state.js';
 import { isSequence } from './internal/sequencer-revisions.js';
-import { clearSequencer, readSequencerHead } from './internal/sequencer-state.js';
+import {
+  clearSequencer,
+  readSequencerHead,
+  type SequencerOpts,
+} from './internal/sequencer-state.js';
 
 export type { ConflictType } from '../../domain/merge/index.js';
 
@@ -166,9 +178,7 @@ const persistStop = async (
   );
 };
 
-interface SequenceState {
-  readonly multiPick: boolean;
-  readonly sequenceHead: ObjectId;
+interface RevertSequenceState extends SequenceState {
   /**
    * What to do when the leading commit reverts empty: `'stop'` (a fresh run —
    * surface it as `kind:'empty'`) or `'drop'` (a `continue` that acknowledged
@@ -177,44 +187,24 @@ interface SequenceState {
   readonly onEmpty: 'stop' | 'drop';
 }
 
-/** Persist the git-faithful sequencer dir when a multi-revert sequence stops. */
-const stopSequence = async (
-  ctx: Context,
-  seq: SequenceState,
-  remaining: ReadonlyArray<ObjectId>,
-  currentHead: ObjectId,
-): Promise<void> => {
-  if (!seq.multiPick) return;
-  // revert exposes no record-origin/allow-empty/no-commit resume flags, so the
-  // opts file is always absent (the writer skips it when all options default).
-  await writeSequencerStop(ctx, REVERT_COMMAND, {
-    sequenceHead: seq.sequenceHead,
-    remaining,
-    currentHead,
-    opts: { recordOrigin: false, allowEmpty: false, noCommit: false },
-  });
+// revert exposes no record-origin/allow-empty/no-commit resume flags, so the
+// opts file is always absent (the writer skips it when all options default).
+const REVERT_SEQUENCER_OPTS: SequencerOpts = {
+  recordOrigin: false,
+  allowEmpty: false,
+  noCommit: false,
 };
-
-interface StopContext {
-  readonly seq: SequenceState;
-  readonly source: ObjectId;
-  readonly cData: CommitData;
-  readonly remaining: ReadonlyArray<ObjectId>;
-  readonly currentHead: ObjectId;
-}
 
 /** Persist a conflict/empty stop (markers + sequencer for a multi-revert) and shape the result. */
 const stopRun = async (
   ctx: Context,
-  outcome:
-    | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
-    | { readonly kind: 'empty' },
+  outcome: StopOutcome,
   stop: StopContext,
 ): Promise<RevertResult> => {
   if (outcome.kind === 'conflict')
     await persistStop(ctx, stop.source, stop.cData, outcome.conflicts);
-  await stopSequence(ctx, stop.seq, stop.remaining, stop.currentHead);
-  const remaining = stop.remaining.length - 1;
+  await finishReplayStop(ctx, REVERT_COMMAND, outcome, stop, REVERT_SEQUENCER_OPTS);
+  const remaining = commitsAfterStop(stop);
   return outcome.kind === 'conflict'
     ? {
         kind: 'conflict',
@@ -235,7 +225,7 @@ const runSequence = async (
   ctx: Context,
   todo: ReadonlyArray<ObjectId>,
   startOurId: ObjectId,
-  seq: SequenceState,
+  seq: RevertSequenceState,
 ): Promise<RevertResult> => {
   let ourId = startOurId;
   const applied: RevertedCommit[] = [];
@@ -245,7 +235,8 @@ const runSequence = async (
     if (read.kind === 'merge') {
       // Partial-apply: earlier reverts are committed. A merge stops AT it, keeping
       // it as todo[0] (no REVERT_HEAD — it never started).
-      await stopSequence(ctx, seq, todo.slice(i), ourId);
+      const stop = { seq, remaining: todo.slice(i), currentHead: ourId };
+      await stopSequence(ctx, REVERT_COMMAND, stop, REVERT_SEQUENCER_OPTS);
       throw REVERT_COMMAND.refuseMerge(source);
     }
     const { cData } = read;
@@ -271,13 +262,13 @@ const runSequence = async (
 };
 
 export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<RevertResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT });
   const { ourId, revisions } = await openReplayRun(ctx, REVERT_COMMAND, input.commits, {
     noCommit: input.noCommit === true,
   });
   const todo = revisions.commits;
   if (input.noCommit === true) return runNoCommitReplay(ctx, REVERT_COMMAND, todo);
-  const seq: SequenceState = {
+  const seq: RevertSequenceState = {
     multiPick: isSequence(input.commits, revisions),
     sequenceHead: ourId,
     onEmpty: 'stop',
@@ -310,8 +301,13 @@ const finaliseInProgressRevert = (ctx: Context, ourId: ObjectId): Promise<Finali
  * or the index is unmerged; a resolution that yields no change re-stops empty.
  */
 export const revertContinue = async (ctx: Context): Promise<RevertResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'basic',
+    workTree: REVERT_CONTINUE,
+  });
   const resume = await openReplayResume(ctx, REVERT_COMMAND, REVERT_CONTINUE);
+  // git runs its commit child only for a stop still pending; a resolution committed by hand commits nothing here.
+  if (resume.source !== undefined) await assertDiffConfigValid(ctx, 'status');
   const branch = await requireContinuableHead(ctx, REVERT_CONTINUE);
   const start = await finaliseStoppedReplay(resume, await resolveRef(ctx, branch), (_, ourId) =>
     finaliseInProgressRevert(ctx, ourId),
@@ -342,7 +338,7 @@ export interface RevertAbortResult {
  * state), then resume the remaining sequencer reverts (if any).
  */
 export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_SKIP });
   const { todoOnDisk } = await openReplayResume(ctx, REVERT_COMMAND, REVERT_SKIP);
   const branch = await requireSymbolicHead(ctx, REVERT_SKIP);
   const ourId = await resolveRef(ctx, branch);
@@ -361,6 +357,6 @@ export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
  * `reset: moving to <oid>` reflog. Refuses when nothing is in progress.
  */
 export const revertAbort = async (ctx: Context): Promise<RevertAbortResult> => {
-  await assertOperationalRepository(ctx);
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_ABORT });
   return abortReplay(ctx, REVERT_COMMAND, REVERT_ABORT);
 };
