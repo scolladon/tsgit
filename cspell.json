@@ -982,6 +982,7 @@
     "rbase",
     "RDONLY",
     "readback",
+    "readfileat",
     "readlink",
     "readonly",
     "realdir",
