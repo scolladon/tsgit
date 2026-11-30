@@ -341,6 +341,19 @@ const setUpEmptyAroundConflict = (dir: string): void => {
   dated(dir, 'checkout', '-q', 'withO');
 };
 
+/** o5rmz removes z again right after o3, so folding it into o3 leaves o3's parent tree. */
+const setUpFixupUndoingPick = (dir: string): void => {
+  setUpEmptyPick(dir);
+  dated(dir, 'rm', '-q', 'z');
+  dated(dir, 'commit', '-q', '-m', 'o5rmz');
+};
+
+/** oe is empty by origin; fxw adds w, which other already carries, so folding it into oe changes nothing. */
+const setUpFixupOnEmptyBase = (dir: string): void => {
+  setUpEmptyPickWithOe(dir);
+  commitFile(dir, 'w', 'w\n', 'fxw');
+};
+
 const resolveAndStage = (dir: string): void => {
   writeFileSync(path.join(dir, 'a'), 'R\n2\n3\n');
   dated(dir, 'add', 'a');
@@ -495,6 +508,30 @@ const MELD_ROWS: ReadonlyArray<{
     actions: ['pick', 'drop', 'pick', 'pick'],
   },
 ];
+
+const FIXUP_STOP_ROWS: ReadonlyArray<{
+  readonly label: string;
+  readonly setUpDir: (dir: string) => void;
+  readonly actions: ReadonlyArray<TodoAction>;
+}> = [
+  {
+    label: 'a fixup',
+    setUpDir: setUpFixupUndoingPick,
+    actions: ['pick', 'drop', 'pick', 'fixup'],
+  },
+  {
+    label: 'a squash',
+    setUpDir: setUpFixupUndoingPick,
+    actions: ['pick', 'drop', 'pick', 'squash'],
+  },
+  {
+    label: 'a fixup onto an originally empty base',
+    setUpDir: setUpFixupOnEmptyBase,
+    actions: ['drop', 'drop', 'pick', 'pick', 'fixup'],
+  },
+];
+
+const stagedChanges = (dir: string): string => dated(dir, 'diff', '--cached', '--name-status');
 
 const BAD_KEYS = [
   {
@@ -701,6 +738,55 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
       });
     },
   );
+
+  describe.each(FIXUP_STOP_ROWS)('Given $label that empties its group', ({ setUpDir, actions }) => {
+    describe('When both tools run the rebase', () => {
+      it(
+        'Then tsgit returns empty and the stop state, index and HEAD match git',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpDir);
+          const { theirs, ours } = fixture;
+
+          // Act
+          const { git, result } = await startEmptyBoth(fixture, actions);
+
+          // Assert
+          expect(git.exitCode).toBe(1);
+          expect(result.kind).toBe('empty');
+          expectSameStop(fixture);
+          expect(stagedChanges(ours)).toBe(stagedChanges(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe.each(RESUMES)('When both tools %s the stop', (resume) => {
+      it(
+        'Then the amended or kept commit, the tree and post-rewrite input match git',
+        async () => {
+          // Arrange
+          const fixture = await emptyTwin(setUpDir);
+          const { theirs, ours, repo } = fixture;
+          await startEmptyBoth(fixture, actions);
+
+          // Act
+          const gitExit = gitResume(theirs, resume);
+          const result = await (resume === 'skip' ? repo.rebase.skip() : repo.rebase.continue());
+
+          // Assert
+          expect(gitExit).toBe(0);
+          expect(result.kind).toBe('rebased');
+          expect(headCommitBytes(ours)).toBe(headCommitBytes(theirs));
+          expect(dated(ours, 'rev-parse', 'HEAD^{tree}')).toBe(
+            dated(theirs, 'rev-parse', 'HEAD^{tree}'),
+          );
+          expect(hookOutput(ours)).toBe(hookOutput(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 
   describe.each(BAD_KEYS)('Given $key malformed after setup', ({ key, value, code, fatal }) => {
     describe('When both tools reach the empty stop', () => {

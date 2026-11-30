@@ -11,6 +11,8 @@ import {
   rebaseSkip,
 } from '../../../../src/application/commands/rebase.js';
 import { rm } from '../../../../src/application/commands/rm.js';
+import { readCommitData } from '../../../../src/application/primitives/internal/read-commit-data.js';
+import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
@@ -55,7 +57,9 @@ const dropFile = async (ctx: Context, name: string): Promise<ObjectId> => {
 };
 
 /** main: base. other: ox adds x and w. withO: o1 adds y, o2 adds x (already on other), o3 adds z. HEAD on withO. */
-const seedEmptyPick = async (extra: { readonly o4w?: boolean; readonly oq?: boolean } = {}) => {
+const seedEmptyPick = async (
+  extra: { readonly o4w?: boolean; readonly oq?: boolean; readonly o5rmz?: boolean } = {},
+) => {
   const ctx = createMemoryContext();
   await init(ctx);
   await setUser(ctx);
@@ -73,6 +77,7 @@ const seedEmptyPick = async (extra: { readonly o4w?: boolean; readonly oq?: bool
   const o2 = await writeAddCommit(ctx, 'x', 'x\n', 'o2');
   const o3 = await writeAddCommit(ctx, 'z', 'z\n', 'o3');
   const o4w = extra.o4w ? await writeAddCommit(ctx, 'w', 'w\n', 'o4w') : undefined;
+  const o5rmz = extra.o5rmz ? await dropFile(ctx, 'z') : undefined;
   return {
     ctx,
     o1,
@@ -80,6 +85,7 @@ const seedEmptyPick = async (extra: { readonly o4w?: boolean; readonly oq?: bool
     o3,
     otherTip,
     o4w: o4w as ObjectId,
+    o5rmz: o5rmz as ObjectId,
     oq: oq as ObjectId,
     oqGone: oqGone as ObjectId,
   };
@@ -403,6 +409,179 @@ describe('a resumed flat rebase over a later pick that became empty', () => {
 
       // Assert
       expect(sut.kind).toBe('rebased');
+    });
+  });
+});
+
+/** HEAD on withO holding an originally empty `oe`, then `member`; `other` carries `x` and `w`. */
+const seedEmptyBase = async (member: 'carried' | 'empty') => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  await setUser(ctx);
+  await writeAddCommit(ctx, 'a', '1\n2\n3\n', 'base');
+  await branchCreate(ctx, { name: 'other' });
+  await branchCreate(ctx, { name: 'withO' });
+  await checkout(ctx, { rev: 'other' });
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/w`, 'w\n');
+  await add(ctx, ['w']);
+  await writeAddCommit(ctx, 'x', 'x\n', 'ox');
+  await checkout(ctx, { rev: 'withO' });
+  const oe = (await commit(ctx, { message: 'oe', author: AUTHOR, allowEmpty: true })).id;
+  const fx =
+    member === 'carried'
+      ? await writeAddCommit(ctx, 'x', 'x\n', 'fx')
+      : (await commit(ctx, { message: 'oe2', author: AUTHOR, allowEmpty: true })).id;
+  return { ctx, oe, fx };
+};
+
+describe('rebaseRun -i over a fixup or squash that empties its group', () => {
+  const emptiedByFixup = async (action: 'fixup' | 'squash' = 'fixup') => {
+    const seeded = await seedEmptyPick({ o5rmz: true });
+    const { ctx, o1, o3, o5rmz } = seeded;
+    const result = await rebaseRun(ctx, {
+      upstream: 'other',
+      interactive: [
+        { action: 'pick', oid: o1 },
+        { action: 'pick', oid: o3 },
+        { action, oid: o5rmz },
+      ],
+    });
+    return { ...seeded, result };
+  };
+
+  describe('Given pick o1, pick o3, fixup o5rmz that undoes o3, When rebased', () => {
+    it('Then it returns the empty result naming o5rmz with nothing remaining', async () => {
+      // Arrange
+      const { o5rmz, result } = await emptiedByFixup();
+
+      // Act
+      const sut = result;
+
+      // Assert
+      expect(sut).toEqual({ kind: 'empty', commit: o5rmz, remaining: 0 });
+    });
+
+    it('Then the stop state is the meld stop file set naming o5rmz, with no CHERRY_PICK_HEAD', async () => {
+      // Arrange
+      const { ctx, o3, o5rmz } = await emptiedByFixup();
+      const head = await resolveRef(ctx, 'HEAD' as RefName);
+      const template = readMerge(ctx, 'message-squash');
+
+      // Act
+      const sut = readMerge(ctx, 'current-fixups');
+
+      // Assert
+      expect(await readMerge(ctx, 'amend')).toBe(`${head}\n`);
+      expect(await sut).toBe(`fixup ${o5rmz}`);
+      expect(await readMerge(ctx, 'message-fixup')).toBe('o3\n');
+      expect(await readMerge(ctx, 'message')).toBe(await template);
+      expect(await readGit(ctx, 'MERGE_MSG')).toBe(await template);
+      expect(await readMerge(ctx, 'stopped-sha')).toBe(`${o5rmz}\n`);
+      expect(await readGit(ctx, 'REBASE_HEAD')).toBe(`${o5rmz}\n`);
+      expect(await exists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+      expect(await exists(ctx, 'AUTO_MERGE')).toBe(true);
+      expect(head).not.toBe(o3);
+    });
+
+    it('Then HEAD stays at the replay of o3 and the member change is staged', async () => {
+      // Arrange
+      const { ctx } = await emptiedByFixup();
+
+      // Act
+      const sut = (await reflogMessages(ctx, 'HEAD'))[0];
+
+      // Assert
+      expect(sut).toBe('rebase (pick): o3');
+      expect((await readIndex(ctx)).entries.map((e) => e.path)).not.toContain('z');
+    });
+  });
+
+  describe('Given pick o1, pick o3, squash o5rmz that undoes o3, When rebased', () => {
+    it('Then it stops empty with the squash template and no message-fixup', async () => {
+      // Arrange
+      const { ctx, o5rmz, result } = await emptiedByFixup('squash');
+
+      // Act
+      const sut = await readMerge(ctx, 'message-squash');
+
+      // Assert
+      expect(result).toEqual({ kind: 'empty', commit: o5rmz, remaining: 0 });
+      expect(sut).toContain('This is the commit message #2:');
+      expect(await readMerge(ctx, 'current-fixups')).toBe(`squash ${o5rmz}`);
+      expect(await exists(ctx, 'rebase-merge/message-fixup')).toBe(false);
+    });
+  });
+
+  describe('Given a fixup whose change other carries, on a kept originally empty base', () => {
+    it('Then it stops empty', async () => {
+      // Arrange
+      const { ctx, oe, fx } = await seedEmptyBase('carried');
+
+      // Act
+      const sut = await rebaseRun(ctx, {
+        upstream: 'other',
+        interactive: [
+          { action: 'pick', oid: oe },
+          { action: 'fixup', oid: fx },
+        ],
+      });
+
+      // Assert
+      expect(sut).toEqual({ kind: 'empty', commit: fx, remaining: 0 });
+    });
+  });
+
+  describe('Given a fixup of an originally empty commit on an originally empty base', () => {
+    it('Then it melds without a stop', async () => {
+      // Arrange
+      const { ctx, oe, fx } = await seedEmptyBase('empty');
+
+      // Act
+      const sut = await rebaseRun(ctx, {
+        upstream: 'other',
+        interactive: [
+          { action: 'pick', oid: oe },
+          { action: 'fixup', oid: fx },
+        ],
+      });
+
+      // Assert
+      expect(sut.kind).toBe('rebased');
+    });
+  });
+
+  describe('Given the stop over fixup o5rmz, When continued', () => {
+    it('Then o3 is amended to its parent tree with its own message', async () => {
+      // Arrange
+      const { ctx } = await emptiedByFixup();
+      const stoppedHead = await resolveRef(ctx, 'HEAD' as RefName);
+
+      // Act
+      const sut = await rebaseContinue(ctx);
+
+      // Assert
+      const head = await resolveRef(ctx, 'HEAD' as RefName);
+      const headData = await readCommitData(ctx, head);
+      const parentData = await readCommitData(ctx, headData.parents[0] as ObjectId);
+      expect(sut.kind).toBe('rebased');
+      expect(head).not.toBe(stoppedHead);
+      expect(headData.tree).toBe(parentData.tree);
+      expect(headData.message).toBe('o3\n');
+    });
+  });
+
+  describe('Given the stop over fixup o5rmz, When skipped', () => {
+    it('Then the replay of o3 is kept', async () => {
+      // Arrange
+      const { ctx } = await emptiedByFixup();
+      const stoppedHead = await resolveRef(ctx, 'HEAD' as RefName);
+
+      // Act
+      const sut = await rebaseSkip(ctx);
+
+      // Assert
+      expect(sut.kind).toBe('rebased');
+      expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(stoppedHead);
     });
   });
 });

@@ -55,6 +55,7 @@ import { submoduleList } from '../../../../src/application/commands/submodule.js
 import { tagCreate } from '../../../../src/application/commands/tag.js';
 import { whatchanged } from '../../../../src/application/commands/whatchanged.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
+import { readCommitData } from '../../../../src/application/primitives/internal/read-commit-data.js';
 import { deriveSubmoduleCloneContext } from '../../../../src/application/primitives/internal/submodule-context.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
@@ -864,6 +865,30 @@ const rebaseOverEmptySide = async (ctx: Context): Promise<unknown> =>
     interactive: [{ action: 'pick', oid: await resolveRef(ctx, 'refs/heads/side' as RefName) }],
   });
 
+/** `side` adds `b` then removes it again, so folding the second into the first leaves the first's parent tree. */
+const sideUndoingItself = async (): Promise<Context> => {
+  const ctx = await seededRepo();
+  await appendConfig(ctx, IDENTITY);
+  await branchCreate(ctx, { name: 'side' });
+  await checkout(ctx, { rev: 'side' });
+  await commitNamed(ctx, 'b', 'b\n');
+  await rm(ctx, ['b']);
+  await commit(ctx, { message: 'drop b', author: AUTHOR });
+  return ctx;
+};
+
+const rebaseFixupUndoingItself = async (ctx: Context): Promise<unknown> => {
+  const dropped = await resolveRef(ctx, 'refs/heads/side' as RefName);
+  const added = (await readCommitData(ctx, dropped)).parents[0] as ObjectId;
+  return rebaseRun(ctx, {
+    upstream: 'main',
+    interactive: [
+      { action: 'pick', oid: added },
+      { action: 'fixup', oid: dropped },
+    ],
+  });
+};
+
 const IGNORE_SUBMODULES_BOGUS = '[diff]\n\tignoreSubmodules = bogus\n';
 
 const EMPTY_STOPS: ReadonlyArray<
@@ -898,6 +923,12 @@ const EMPTY_STOPS: ReadonlyArray<
     sideBecomingEmptyOnMain,
     rebaseOverEmptySide,
     'CHERRY_PICK_HEAD',
+  ],
+  [
+    'rebaseRun -i over a fixup that empties its group',
+    sideUndoingItself,
+    rebaseFixupUndoingItself,
+    'rebase-merge/amend',
   ],
 ];
 

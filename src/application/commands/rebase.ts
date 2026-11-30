@@ -20,12 +20,13 @@ import { type ConflictType, type MergeConflict, replayLabels } from '../../domai
 import { amendedExtraHeaders } from '../../domain/objects/amend-headers.js';
 import type { CommitData, ExtraHeader } from '../../domain/objects/commit.js';
 import { subjectLine } from '../../domain/objects/commit-message.js';
-import type {
-  AuthorIdentity,
-  FileMode,
-  FilePath,
-  ObjectId,
-  RefName,
+import {
+  type AuthorIdentity,
+  emptyTreeOid,
+  type FileMode,
+  type FilePath,
+  type ObjectId,
+  type RefName,
 } from '../../domain/objects/index.js';
 import {
   buildCombinedMessage,
@@ -1728,7 +1729,23 @@ interface ReplaySeed {
 type MeldOutcome =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'committed'; readonly created: ObjectId; readonly message: string }
+  | { readonly kind: 'empty' }
   | WorktreeRefusal;
+
+/** git amends the group commit with the empty-commit check on: a meld that lands on the group commit's
+ *  parent tree stops, unless the merge changed nothing and the member was empty by origin. */
+const meldEmptiesGroup = async (
+  ctx: Context,
+  outcome: { readonly mergedTree: ObjectId; readonly oursTree: ObjectId },
+  cData: CommitData,
+  headData: CommitData,
+): Promise<boolean> => {
+  const parentId = headData.parents[0];
+  const parentTree =
+    parentId === undefined ? emptyTreeOid(ctx.hashConfig) : await treeOf(ctx, parentId);
+  if (outcome.mergedTree !== parentTree) return false;
+  return outcome.mergedTree !== outcome.oursTree || !(await isOriginallyEmpty(ctx, cData));
+};
 
 const meldGroupMember = async (
   ctx: Context,
@@ -1741,6 +1758,7 @@ const meldGroupMember = async (
   const headData = await readCommitData(ctx, head);
   const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
   if (outcome.kind !== 'clean') return outcome;
+  if (await meldEmptiesGroup(ctx, outcome, cData, headData)) return { kind: 'empty' };
   const message = joinMeldGroup(group, inst, cData, isLast);
   const created = await commitAndAdvance(ctx, {
     tree: outcome.mergedTree,
@@ -1871,6 +1889,7 @@ const replayMeld = async (
   const isLast = !meldContinues(ic.todo, index);
   const meld = await meldGroupMember(ctx, inst, cData, replay.head, replay.group, isLast);
   if (meld.kind === 'refused') return refuseMeldMember(ctx, line, replay, meld);
+  if (meld.kind === 'empty') return { stop: await stopOnEmptyMeld(ctx, line, replay) };
   if (meld.kind === 'conflict') {
     await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
     return { stop: conflictResult(inst.oid, meld.conflicts, remainingAfter(line)) };
@@ -1940,6 +1959,18 @@ const meldStopFields = (line: ReplayedLine, replay: InteractiveReplay): StopFiel
     ...files,
     mergeMsg: files.messageSquash,
   };
+};
+
+/** The member's clean merge left the group commit's parent tree: persist the meld stop first, as git's
+ *  amend dies over an already-written stop when a status-class key is malformed. */
+const stopOnEmptyMeld = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<RebaseResult> => {
+  await persistInteractiveStop(ctx, line.ic, line.index, meldStopFields(line, replay));
+  await assertDiffConfigValid(ctx, 'status');
+  return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
 };
 
 /** A refused squash/fixup member: reschedule it with the group's files, not `rewritten-list`. */
