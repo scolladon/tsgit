@@ -3960,6 +3960,36 @@ describe('rebase — stop markers and continue refusals', () => {
     });
   });
 
+  describe('Given a conflict stop followed by three more lines', () => {
+    describe('When continued to the end', () => {
+      it('Then REBASE_HEAD is gone', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await writeAddCommit(ctx, 'f.txt', 'l1\nl2\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await checkout(ctx, { rev: 'topic' });
+        await writeAddCommit(ctx, 'f.txt', 'l1\nTOPIC\n', 't1');
+        for (const name of ['a', 'b', 'c']) await writeAddCommit(ctx, name, `${name}\n`, name);
+        await checkout(ctx, { rev: 'main' });
+        await writeAddCommit(ctx, 'f.txt', 'l1\nMAIN\n', 'm1');
+        await checkout(ctx, { rev: 'topic' });
+        await rebaseRun(ctx, { upstream: 'main' });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nRESOLVED\n');
+        await add(ctx, ['f.txt']);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(false);
+      });
+    });
+  });
+
   describe('Given a flat rebase with no stop', () => {
     describe('When it finishes', () => {
       it('Then no REBASE_HEAD exists', async () => {

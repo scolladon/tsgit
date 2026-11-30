@@ -831,10 +831,11 @@ const stopOnEmptyFlat = async (
   return { kind: 'empty', commit: line.oid, remaining: rc.todo.length - (index + 1) };
 };
 
-/** git unlinks AUTO_MERGE and REBASE_HEAD before each todo line. */
-const startLine = async (ctx: Context): Promise<void> => {
-  await removeAutoMerge(ctx);
-  await deleteRebaseHead(ctx);
+/** git unlinks REBASE_HEAD before each todo line; only a stop writes it, and a stop leaves the loop,
+ *  so one unlink before the first line is the same on-disk state. An empty todo leaves it, as the
+ *  stop that ends a rebase does. */
+const beginReplay = async (ctx: Context, todo: ReadonlyArray<unknown>): Promise<void> => {
+  if (todo.length > 0) await deleteRebaseHead(ctx);
 };
 
 /** Replay `rc.todo` from the detached HEAD `ourId`; stop on conflict, else finish. */
@@ -850,8 +851,9 @@ const replayFrom = async (
     rewritten: [...seed.rewritten],
   };
   await refuseDirtyIndexBeforeFirstPick(ctx, rc, ourId);
+  await beginReplay(ctx, rc.todo);
   for (let i = 0; i < rc.todo.length; i += 1) {
-    await startLine(ctx);
+    await removeAutoMerge(ctx);
     const stop = await advanceFlat(ctx, rc, i, await replayLine(ctx, rc, i, flat.cur), flat);
     if (stop !== undefined) return stop;
   }
@@ -1807,6 +1809,7 @@ const replayInteractive = async (
     rewritten: [...seed.rewritten],
     group: seed.group ?? (await meldGroupFrom(ctx, startHead)),
   };
+  await beginReplay(ctx, ic.todo);
   for (let i = 0; i < ic.todo.length; i += 1) {
     const outcome = await replayInstruction(ctx, ic, i, replay);
     if ('stop' in outcome) return outcome.stop;
@@ -1857,7 +1860,7 @@ const replayInstruction = async (
   replay: InteractiveReplay,
 ): Promise<InteractiveLineOutcome> => {
   const inst = ic.todo[index]!;
-  await startLine(ctx);
+  await removeAutoMerge(ctx);
   if (inst.action === 'drop') return { next: replay };
   const cData = await readCommitData(ctx, inst.oid);
   const line: ReplayedLine = { ic, index, inst, cData, patch: await renderCommitPatch(ctx, cData) };
