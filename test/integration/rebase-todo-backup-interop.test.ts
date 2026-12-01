@@ -352,6 +352,50 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive todo backup interop', () => 
     });
   });
 
+  describe('Given S whose upstream-only tree object is missing from both repositories', () => {
+    describe('When both tools start an edit of o-y', () => {
+      it(
+        'Then git exits 128, tsgit refuses with the missing tree, and neither moves HEAD or writes state',
+        async () => {
+          // Arrange
+          const fixture = await twin(setUpS);
+          const plan: Plan = [
+            ['edit', 0],
+            ['pick', 1],
+            ['pick', 2],
+          ];
+          const interactive = interactiveFrom(generatedLines(fixture.ours, 'other'), plan);
+          const tree = dated(fixture.ours, 'rev-parse', 'other^{tree}').trim();
+          for (const dir of [fixture.theirs, fixture.ours]) {
+            rmSync(path.join(dir, '.git', 'objects', tree.slice(0, 2), tree.slice(2)), {
+              force: true,
+            });
+          }
+          const sut = fixture.repo.rebase;
+
+          // Act
+          const git = tryRunGitWithExit(
+            ['-C', fixture.theirs, '-c', 'sequence.editor=true', 'rebase', '-i', 'other'],
+            { env: DATED_ENV },
+          );
+          const attempt = sut.run({ upstream: 'other', interactive });
+
+          // Assert
+          await expect(attempt).rejects.toMatchObject({ data: { code: 'OBJECT_NOT_FOUND' } });
+          expect(git.exitCode).toBe(128);
+          for (const dir of [fixture.theirs, fixture.ours]) {
+            expect(readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8')).toBe(
+              'ref: refs/heads/withO\n',
+            );
+            expect(existsSync(path.join(dir, '.git', 'rebase-merge'))).toBe(false);
+            expect(existsSync(path.join(dir, '.git', 'ORIG_HEAD'))).toBe(false);
+          }
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
   describe('Given S rebased interactively onto main, where every pick fast-forwards', () => {
     describe('When both tools start with an edit of o-x', () => {
       it(

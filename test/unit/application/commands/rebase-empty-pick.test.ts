@@ -1313,3 +1313,47 @@ describe('rebaseRun -i todo backup', () => {
     });
   });
 });
+
+describe('rebaseRun -i over a repository missing an upstream-only tree', () => {
+  describe('Given an upstream commit whose tree is gone, When an interactive start builds its default todo', () => {
+    it('Then it refuses with the missing object and leaves HEAD, the branch and the state untouched', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await init(ctx);
+      await setUser(ctx);
+      await writeAddCommit(ctx, 'a', '1\n', 'base');
+      await branchCreate(ctx, { name: 'topic' });
+      await branchCreate(ctx, { name: 'main2' });
+      await checkout(ctx, { rev: 'topic' });
+      const h1 = await writeAddCommit(ctx, 'h1', 'h1\n', 'h1');
+      const h2 = await writeAddCommit(ctx, 'h2', 'h2\n', 'h2');
+      await checkout(ctx, { rev: 'main2' });
+      const u1 = await writeAddCommit(ctx, 'u1', 'u1\n', 'u1');
+      await writeAddCommit(ctx, 'u2', 'u2\n', 'u2');
+      await checkout(ctx, { rev: 'topic' });
+      const u1Tree = (await readCommitData(ctx, u1)).tree;
+      await ctx.fs.rm(`${ctx.layout.gitDir}/objects/${u1Tree.slice(0, 2)}/${u1Tree.slice(2)}`);
+      const headBefore = await readGit(ctx, 'HEAD');
+      const sut = rebaseRun;
+
+      // Act
+      const failure = await sut(ctx, {
+        upstream: 'main2',
+        interactive: [
+          { action: 'edit', oid: h1 },
+          { action: 'pick', oid: h2 },
+        ],
+      }).then(
+        () => undefined,
+        (error: unknown) => error as { readonly data: unknown },
+      );
+
+      // Assert
+      expect(failure?.data).toEqual({ code: 'OBJECT_NOT_FOUND', id: u1Tree });
+      expect(await readGit(ctx, 'HEAD')).toBe(headBefore);
+      expect(await resolveRef(ctx, 'refs/heads/topic' as RefName)).toBe(h2);
+      expect(await exists(ctx, 'ORIG_HEAD')).toBe(false);
+      expect(await exists(ctx, 'rebase-merge')).toBe(false);
+    });
+  });
+});

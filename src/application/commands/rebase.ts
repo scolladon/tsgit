@@ -2221,33 +2221,44 @@ const reopenMeldGroup = async (ctx: Context, group: MeldGroup, base: ObjectId): 
   group.inline = undefined;
 };
 
+/** git builds the default todo before it touches anything: a missing upstream-side object refuses the start. */
+const defaultTodoOf = async (
+  ctx: Context,
+  plan: InteractivePlan,
+): Promise<ReadonlyArray<PlannedLine>> =>
+  buildTodoEntries(
+    ctx,
+    await resolveRebaseReplay(ctx, { upstream: plan.upstream, head: plan.headCommit }),
+  );
+
+const interactiveContextOf = (
+  ctx: Context,
+  plan: InteractivePlan,
+  todo: ReadonlyArray<PlannedInstruction>,
+  foldCount: number,
+  defaultTodo: ReadonlyArray<PlannedLine>,
+): InteractiveContext => ({
+  branch: plan.branch,
+  onto: plan.onto,
+  origHead: plan.headCommit,
+  doneBefore: todo.slice(0, foldCount),
+  todo: todo.slice(foldCount),
+  fresh: () =>
+    freshStopOf(ctx, backupHeaderOf(plan.upstream, plan.headCommit, plan.onto), defaultTodo),
+  redundantCommits: 'stop',
+  onEmpty: 'stop',
+});
+
 const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promise<RebaseResult> => {
   const todo = await planInteractive(ctx, plan.instructions, plan.base, plan.headCommit);
   const foldCount = await leadingFold(ctx, todo, plan.onto);
   const foldedHead = foldCount > 0 ? todo[foldCount - 1]!.oid : plan.onto;
+  const defaultTodo = await defaultTodoOf(ctx, plan);
   await writeOrigHead(ctx, plan.headCommit);
   await detachInteractive(ctx, plan.headCommit, plan.ontoName, foldedHead);
-  const folded = todo.slice(0, foldCount);
-  const ic: InteractiveContext = {
-    branch: plan.branch,
-    onto: plan.onto,
-    origHead: plan.headCommit,
-    doneBefore: folded,
-    todo: todo.slice(foldCount),
-    fresh: async () =>
-      freshStopOf(
-        ctx,
-        backupHeaderOf(plan.upstream, plan.headCommit, plan.onto),
-        await buildTodoEntries(
-          ctx,
-          await resolveRebaseReplay(ctx, { upstream: plan.upstream, head: plan.headCommit }),
-        ),
-      ),
-    redundantCommits: 'stop',
-    onEmpty: 'stop',
-  };
+  const ic = interactiveContextOf(ctx, plan, todo, foldCount, defaultTodo);
   const seed: ReplaySeed = {
-    applied: folded.map((t) => ({ source: t.oid, created: t.oid })),
+    applied: ic.doneBefore.map((t) => ({ source: t.oid, created: t.oid })),
     rewritten: [],
   };
   return replayInteractive(ctx, ic, foldedHead, seed);
