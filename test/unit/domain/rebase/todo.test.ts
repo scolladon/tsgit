@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TsgitError } from '../../../../src/domain/error.js';
 import {
+  markOriginallyEmpty,
   parseRebaseTodo,
   type RebaseTodoEntry,
   type RebaseTodoLine,
@@ -205,6 +206,94 @@ describe('rebase todo grammar', () => {
         if (caught?.data.code === 'INVALID_SEQUENCER_TODO') {
           expect(caught.data.reason).toBe('merge -C 5cc0be3 # Merge');
         }
+      });
+    });
+  });
+});
+
+describe('markOriginallyEmpty', () => {
+  describe('Given a line of each commit verb whose oid is in the set', () => {
+    describe('When markOriginallyEmpty runs', () => {
+      it.each(['pick', 'reword', 'edit', 'squash', 'fixup', 'drop'] as const)(
+        'Then the %s subject ends with " # empty"',
+        (action) => {
+          // Arrange
+          const sut = markOriginallyEmpty;
+          const lines: ReadonlyArray<RebaseTodoLine> = [{ action, oid: 'aaaaaaa', subject: 's' }];
+
+          // Act
+          const result = sut(lines, new Set(['aaaaaaa']));
+
+          // Assert
+          expect(result).toEqual([{ action, oid: 'aaaaaaa', subject: 's # empty' }]);
+        },
+      );
+    });
+  });
+
+  describe('Given label, reset and merge lines whose oid is in the set', () => {
+    describe('When markOriginallyEmpty runs', () => {
+      it('Then they are returned unchanged', () => {
+        // Arrange
+        const sut = markOriginallyEmpty;
+        const lines: ReadonlyArray<RebaseTodoLine> = [
+          { action: 'label', label: 'onto' },
+          { action: 'reset', label: 'onto', subject: 'r' },
+          { action: 'merge', oid: 'aaaaaaa', labels: ['x'], subject: 'm' },
+        ];
+
+        // Act
+        const result = sut(lines, new Set(['aaaaaaa']));
+
+        // Assert
+        expect(result).toEqual(lines);
+      });
+    });
+  });
+
+  describe('Given a commit line whose oid is not in the set', () => {
+    describe('When markOriginallyEmpty runs', () => {
+      it('Then it is unchanged', () => {
+        // Arrange
+        const sut = markOriginallyEmpty;
+        const lines = [pick('aaaaaaa', 's')];
+
+        // Act
+        const result = sut(lines, new Set(['bbbbbbb']));
+
+        // Assert
+        expect(result).toEqual([pick('aaaaaaa', 's')]);
+      });
+    });
+  });
+
+  describe('Given the input array', () => {
+    describe('When markOriginallyEmpty runs', () => {
+      it('Then the input is not mutated', () => {
+        // Arrange
+        const sut = markOriginallyEmpty;
+        const lines = [pick('aaaaaaa', 's')];
+
+        // Act
+        sut(lines, new Set(['aaaaaaa']));
+
+        // Assert
+        expect(lines).toEqual([pick('aaaaaaa', 's')]);
+      });
+    });
+  });
+
+  describe('Given "pick <oid> # s # empty"', () => {
+    describe('When parsed then serialized', () => {
+      it('Then the bytes round-trip', () => {
+        // Arrange
+        const text = 'pick aaaaaaa # s # empty\n';
+
+        // Act
+        const result = serializeRebaseTodo(parseRebaseTodo(text));
+
+        // Assert
+        expect(result).toBe(text);
       });
     });
   });
