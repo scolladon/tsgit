@@ -7,6 +7,7 @@ subjects:
 - **Status:** accepted
 - **Date:** 2026-12-01
 - **Design:** docs/design/rebase-todo-backup-default-picks.md (DC-3, §2)
+- **Superseded by ADR-1307:** the interactive default todo is built before HEAD moves.
 
 ## Context
 
