@@ -132,6 +132,7 @@ import {
   readRewrittenPending,
   serializeRewritten,
   writeAutostash,
+  writeRebaseHead,
   writeRebaseStop,
   writeRescheduledLine,
   writeRescheduledPick,
@@ -836,9 +837,9 @@ const stopOnEmptyFlat = async (
   return { kind: 'empty', commit: line.oid, remaining: rc.todo.length - (index + 1) };
 };
 
-/** git unlinks REBASE_HEAD before each todo line; only a stop writes it, and a stop leaves the loop,
- *  so one unlink before the first line is the same on-disk state. An empty todo leaves it, as the
- *  stop that ends a rebase does. */
+/** git unlinks REBASE_HEAD before each todo line. A stop writes it and leaves the loop, and a squash
+ *  group writes it only when it closes the todo (`closeSquashGroup`), so one unlink before the first
+ *  line is the same on-disk state. An empty todo leaves it, as the stop that ends a rebase does. */
 const beginReplay = async (ctx: Context, todo: ReadonlyArray<unknown>): Promise<void> => {
   if (todo.length > 0) await deleteRebaseHead(ctx);
 };
@@ -1937,7 +1938,21 @@ const replayMeld = async (
   }
   await fireAmendRewrite(ctx, replay.head, meld.created);
   const recorded = recordCreated(replay, inst.oid, meld.created);
-  return { next: meldContinues(ic.todo, index) ? recorded : flushMeldGroup(recorded) };
+  if (meldContinues(ic.todo, index)) return { next: recorded };
+  await closeSquashGroup(ctx, line, replay.group);
+  return { next: flushMeldGroup(recorded) };
+};
+
+/** git commits a group holding a `squash` through its message editor and writes REBASE_HEAD for it;
+ *  the next todo line unlinks it, so only a group closing the todo leaves it behind. */
+const closeSquashGroup = async (
+  ctx: Context,
+  line: ReplayedLine,
+  group: MeldGroup,
+): Promise<void> => {
+  if (remainingAfter(line) > 0) return;
+  if (!group.fixups.some((member) => member.action === 'squash')) return;
+  await writeRebaseHead(ctx, line.inst.oid);
 };
 
 /** git's `--empty=drop` drops a member the replay made empty: the group keeps its commit, the member

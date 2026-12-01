@@ -330,6 +330,19 @@ const setUpEmptyPickWithOe = (dir: string): void => {
   dated(dir, 'commit', '-q', '--allow-empty', '-m', 'oe');
 };
 
+/** main: base. other: o adds a file. withO: four clean commits p, q, r, t over main. */
+const setUpLinear = (dir: string): void => {
+  runGit(['init', '-q', '-b', 'main', dir], { env: DATED_ENV });
+  dated(dir, 'config', 'user.name', 'A');
+  dated(dir, 'config', 'user.email', 'a@x');
+  commitFile(dir, 'a', '1\n', 'base');
+  dated(dir, 'checkout', '-q', '-b', 'other');
+  commitFile(dir, 'o', 'o\n', 'o');
+  dated(dir, 'checkout', '-q', '-b', 'withO', 'main');
+  for (const file of ['p', 'q', 'r', 't']) commitFile(dir, file, `${file}\n`, file);
+  installRewriteHook(dir);
+};
+
 /** A clean pick after o3, so a meld group ending on o3 is not the rebase's last line. */
 const setUpEmptyPickWithV = (dir: string): void => {
   setUpEmptyPick(dir);
@@ -691,6 +704,41 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
       );
     });
   });
+
+  describe.each([
+    { label: 'squash, squash', actions: ['pick', 'pick', 'squash', 'squash'] },
+    { label: 'pick, squash', actions: ['pick', 'pick', 'pick', 'squash'] },
+    { label: 'squash, fixup', actions: ['pick', 'pick', 'squash', 'fixup'] },
+    { label: 'fixup, fixup', actions: ['pick', 'pick', 'fixup', 'fixup'] },
+    { label: 'squash, then a pick', actions: ['pick', 'pick', 'squash', 'pick'] },
+    { label: 'squash, squash, then a drop', actions: ['pick', 'squash', 'squash', 'drop'] },
+  ] as ReadonlyArray<{ label: string; actions: ReadonlyArray<TodoAction> }>)(
+    'Given an interactive rebase whose todo ends $label',
+    ({ actions }) => {
+      describe('When both tools run it to the end', () => {
+        it(
+          'Then REBASE_HEAD, the commits and post-rewrite match git',
+          async () => {
+            // Arrange
+            const { theirs, ours, repo } = await emptyTwin(setUpLinear);
+            const interactive = interactiveOf(withOOids(ours), actions);
+
+            // Act
+            const git = startGitFromTodo(theirs, todoWithSubjects(theirs, actions));
+            const result = await repo.rebase.run({ upstream: 'other', interactive });
+
+            // Assert
+            expect(git.exitCode).toBe(0);
+            expect(result.kind).toBe('rebased');
+            expect(rebaseHead(ours)).toBe(rebaseHead(theirs));
+            expectSameHistory(ours, theirs);
+            expect(hookOutput(ours)).toBe(hookOutput(theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 
   describe('Given a conflict stop on a middle line', () => {
     describe('When both tools continue to the end', () => {

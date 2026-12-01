@@ -4063,6 +4063,43 @@ describe('rebase — stop markers and continue refusals', () => {
     });
   });
 
+  describe.each([
+    { label: 'a squash group closing the todo', actions: ['squash', 'squash'], left: 'c3' },
+    {
+      label: 'a squash then fixup group closing the todo',
+      actions: ['squash', 'fixup'],
+      left: 'c3',
+    },
+    { label: 'a fixup-only group closing the todo', actions: ['fixup', 'fixup'], left: undefined },
+    { label: 'a squash group followed by a pick', actions: ['squash', 'pick'], left: undefined },
+  ] as const)('Given $label', ({ actions, left }) => {
+    describe('When the interactive rebase finishes', () => {
+      it('Then REBASE_HEAD is left only after a squash group git commits through its editor', async () => {
+        // Arrange
+        const { ctx, base, c1, c2, c3 } = await seedLinear();
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c1 },
+            { action: actions[0], oid: c2 },
+            { action: actions[1], oid: c3 },
+          ],
+        });
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        const file = `${ctx.layout.gitDir}/REBASE_HEAD`;
+        const expected = left === undefined ? undefined : `${c3}\n`;
+        expect((await ctx.fs.exists(file)) ? await ctx.fs.readUtf8(file) : undefined).toBe(
+          expected,
+        );
+      });
+    });
+  });
+
   describe('Given a REBASE_HEAD left by a finished rebase', () => {
     describe('When a new rebase replays its first line', () => {
       it('Then REBASE_HEAD is gone', async () => {

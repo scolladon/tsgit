@@ -470,6 +470,10 @@ export const clearRebaseState = async (ctx: Context): Promise<void> => {
   if (await ctx.fs.exists(dir(ctx))) await ctx.fs.rmRecursive(dir(ctx));
 };
 
+/** git writes `REBASE_HEAD` when a squash group's final commit goes through its message editor. */
+export const writeRebaseHead = (ctx: Context, commit: ObjectId): Promise<void> =>
+  writeRootRef(ctx, REBASE_HEAD_REF, commit);
+
 /** git unlinks `REBASE_HEAD` as each todo line starts and on abort, never at the finish. */
 export const deleteRebaseHead = (ctx: Context): Promise<void> =>
   deleteRootRef(ctx, REBASE_HEAD_REF);
