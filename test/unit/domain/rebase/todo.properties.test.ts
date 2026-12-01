@@ -40,48 +40,50 @@ describe('rebase todo properties', () => {
 });
 
 describe('markOriginallyEmpty properties', () => {
-  describe('Given an arbitrary todo and an arbitrary subset of its oids, When marked', () => {
-    it('Then serializing and parsing round-trips the marked lines', () => {
-      // Arrange
-      const sut = markOriginallyEmpty;
+  describe('Given an arbitrary todo and an arbitrary subset of its oids', () => {
+    describe('When marked', () => {
+      it('Then serializing and parsing round-trips the marked lines', () => {
+        // Arrange
+        const sut = markOriginallyEmpty;
 
-      // Act + Assert
-      fc.assert(
-        fc.property(
-          arbRebaseTodoList().chain((lines) =>
-            fc.tuple(fc.constant(lines), fc.subarray(lines.map((line) => line.oid))),
+        // Act + Assert
+        fc.assert(
+          fc.property(
+            arbRebaseTodoList().chain((lines) =>
+              fc.tuple(fc.constant(lines), fc.subarray(lines.map((line) => line.oid))),
+            ),
+            ([lines, oids]) => {
+              const marked = sut(lines, new Set(oids));
+              expect(parseRebaseTodo(serializeRebaseTodo(marked))).toEqual(marked);
+            },
           ),
-          ([lines, oids]) => {
-            const marked = sut(lines, new Set(oids));
-            expect(parseRebaseTodo(serializeRebaseTodo(marked))).toEqual(marked);
-          },
-        ),
-        { numRuns: 200 },
-      );
-    });
+          { numRuns: 200 },
+        );
+      });
 
-    it('Then exactly the lines whose oid is in the subset change, each by the mark suffix', () => {
-      // Arrange
-      const sut = markOriginallyEmpty;
+      it('Then exactly the lines whose oid is in the subset change, each by the mark suffix', () => {
+        // Arrange
+        const sut = markOriginallyEmpty;
 
-      // Act + Assert
-      fc.assert(
-        fc.property(
-          arbRebaseTodoList().chain((lines) =>
-            fc.tuple(fc.constant(lines), fc.subarray(lines.map((line) => line.oid))),
+        // Act + Assert
+        fc.assert(
+          fc.property(
+            arbRebaseTodoList().chain((lines) =>
+              fc.tuple(fc.constant(lines), fc.subarray(lines.map((line) => line.oid))),
+            ),
+            ([lines, oids]) => {
+              const marked = sut(lines, new Set(oids));
+              const changed = marked.filter((line, index) => line !== lines[index]);
+              expect(changed.length).toBe(lines.filter((line) => oids.includes(line.oid)).length);
+              const expected = lines.map((line) =>
+                oids.includes(line.oid) ? `${line.subject}${MARK}` : line.subject,
+              );
+              expect(marked.map((line) => (line as RebaseTodoEntry).subject)).toEqual(expected);
+            },
           ),
-          ([lines, oids]) => {
-            const marked = sut(lines, new Set(oids));
-            const changed = marked.filter((line, index) => line !== lines[index]);
-            expect(changed.length).toBe(lines.filter((line) => oids.includes(line.oid)).length);
-            const expected = lines.map((line) =>
-              oids.includes(line.oid) ? `${line.subject}${MARK}` : line.subject,
-            );
-            expect(marked.map((line) => (line as RebaseTodoEntry).subject)).toEqual(expected);
-          },
-        ),
-        { numRuns: 100 },
-      );
+          { numRuns: 100 },
+        );
+      });
     });
   });
 });

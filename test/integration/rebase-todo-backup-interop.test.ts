@@ -99,6 +99,31 @@ const setUpRE = (dir: string): void => {
   writeFileSync(path.join(dir, 'f'), 'untracked\n');
 };
 
+const GITLINK_ID = 'c'.repeat(40);
+
+/** withO is o-y, o-empty, o-z, with a gitlink staged that the rebase pre-flight ignores but the first pick refuses. */
+const setUpG = (dir: string): void => {
+  initWithBase(dir);
+  addOtherSide(dir);
+  commitFile(dir, 'y', 'y\n', 'o-y');
+  dated(dir, 'commit', '-q', '--allow-empty', '-m', 'o-empty');
+  commitFile(dir, 'z', 'z\n', 'o-z');
+  dated(dir, 'update-index', '--add', '--cacheinfo', `160000,${GITLINK_ID},sub`);
+};
+
+/** As S's base, other gains oa and ob; withO is o-y, o-empty, then o-c1 and o-c2, which each conflict with other. */
+const setUpF = (dir: string): void => {
+  initWithBase(dir);
+  dated(dir, 'checkout', '-q', '-b', 'other');
+  commitFile(dir, 'a', 'U\n2\n3\n', 'oa');
+  commitFile(dir, 'a', 'U\n2\nV\n', 'ob');
+  dated(dir, 'checkout', '-q', '-b', 'withO', 'main');
+  commitFile(dir, 'y', 'y\n', 'o-y');
+  dated(dir, 'commit', '-q', '--allow-empty', '-m', 'o-empty');
+  commitFile(dir, 'a', 'W\n2\n3\n', 'o-c1');
+  commitFile(dir, 'a', 'W\n2\nZ\n', 'o-c2');
+};
+
 /** As S, then other gains oq and oa; withO gains o-q (patch-identical to oq), o-empty, fixup! o-y and o-conf (conflicts with oa). */
 const setUpA = (dir: string): void => {
   setUpS(dir);
@@ -440,6 +465,77 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive todo backup interop', () => 
           for (const dir of [fixture.theirs, fixture.ours]) {
             expect(dated(dir, 'for-each-ref', 'refs/rewritten')).toBe('');
           }
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      label: 'RE whose o-f is refused by an untracked f',
+      setUpDir: setUpRE,
+      refusal: { code: 'WORKING_TREE_DIRTY', untracked: ['f'] },
+    },
+    {
+      label: 'G whose first pick is refused by a staged gitlink',
+      setUpDir: setUpG,
+      refusal: { code: 'WORKING_TREE_DIRTY', localChanges: ['sub'] },
+    },
+  ])('Given $label, with the empty o-empty in the todo', ({ setUpDir, refusal }) => {
+    describe('When both tools start a flat rebase', () => {
+      it(
+        'Then the rebase-merge directory matches git and the empty mark appears once in the todo files',
+        async () => {
+          // Arrange
+          const fixture = await twin(setUpDir);
+          const sut = fixture.repo.rebase;
+
+          // Act
+          const git = tryRunGitWithExit(['-C', fixture.theirs, 'rebase', 'other'], {
+            env: DATED_ENV,
+          });
+          const attempt = sut.run({ upstream: 'other' });
+
+          // Assert
+          await expect(attempt).rejects.toMatchObject({ data: refusal });
+          expect(git.exitCode).toBe(1);
+          const ours = readDirBytes(fixture.ours, 'rebase-merge');
+          expect(ours).toEqual(readDirBytes(fixture.theirs, 'rebase-merge'));
+          const todoFiles = `${ours['done'] ?? ''}${ours['git-rebase-todo'] ?? ''}`;
+          expect(todoFiles.match(/# o-empty # empty\n/g)).toHaveLength(1);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given git stopped a flat rebase of F at o-c1 after the empty o-empty in both twins', () => {
+    describe('When each tool continues to the conflict at o-c2', () => {
+      it(
+        'Then the rebase-merge directories match and the empty mark appears once',
+        async () => {
+          // Arrange
+          const fixture = await twin(setUpF);
+          for (const dir of [fixture.theirs, fixture.ours]) {
+            tryRunGitWithExit(['-C', dir, 'rebase', 'other'], { env: DATED_ENV });
+            writeFileSync(path.join(dir, 'a'), 'R\n2\nV\n');
+            dated(dir, 'add', 'a');
+          }
+          const sut = fixture.repo.rebase.continue.bind(fixture.repo.rebase);
+
+          // Act
+          const git = tryRunGitWithExit(['-C', fixture.theirs, 'rebase', '--continue'], {
+            env: DATED_ENV,
+          });
+          const result = await sut();
+
+          // Assert
+          expect(git.exitCode).toBe(1);
+          expect(result.kind).toBe('conflict');
+          const ours = readDirBytes(fixture.ours, 'rebase-merge');
+          expect(ours).toEqual(readDirBytes(fixture.theirs, 'rebase-merge'));
+          expect((ours['done'] ?? '').match(/# o-empty # empty\n/g)).toHaveLength(1);
         },
         ROW_TIMEOUT,
       );

@@ -1050,6 +1050,31 @@ describe('rebaseRun', () => {
       });
     });
 
+    describe('When the first pick is refused and a later commit is empty by origin', () => {
+      it('Then the rescheduled todo carries the mark on that commit', async () => {
+        // Arrange
+        const { ctx, mainTip } = await seedStagedGitlink({
+          ontoSub: GITLINK_A,
+          secondCommit: true,
+        });
+        const empty = await gitlinkCommit(ctx, {
+          parents: [mainTip],
+          sub: GITLINK_A,
+          files: { 'f.txt': 'main\n', 'k2.txt': 'm2\n' },
+          message: 'm3\n',
+        });
+        await pointBranch(ctx, 'main', empty);
+        const sut = rebaseRun;
+
+        // Act
+        const attempt = sut(ctx, { upstream: 'side' });
+
+        // Assert
+        await expect(attempt).rejects.toMatchObject({ data: { code: 'WORKING_TREE_DIRTY' } });
+        expect(await readMerge(ctx, 'git-rebase-todo')).toContain(`pick ${empty} # m3 # empty\n`);
+      });
+    });
+
     describe('When there is nothing to replay', () => {
       it('Then the rebase succeeds and the staged gitlink stays in the index', async () => {
         // Arrange

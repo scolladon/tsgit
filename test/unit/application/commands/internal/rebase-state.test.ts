@@ -136,9 +136,10 @@ describe('rebase-state', () => {
         // Arrange
         const ctx = createMemoryContext();
         const { backup: _omitted, ...withoutBackup } = STOP;
+        const sut = writeRebaseStop;
 
         // Act
-        await writeRebaseStop(ctx, withoutBackup);
+        await sut(ctx, withoutBackup);
 
         // Assert
         expect(
@@ -458,9 +459,10 @@ describe('rebase-state', () => {
       it('Then the backup is the carried todo', async () => {
         // Arrange
         const ctx = createMemoryContext();
+        const sut = writeRescheduledLine;
 
         // Act
-        await writeRescheduledLine(ctx, RESCHEDULED);
+        await sut(ctx, RESCHEDULED);
 
         // Assert
         expect(await read(ctx, 'git-rebase-todo.backup')).toBe(
@@ -472,9 +474,10 @@ describe('rebase-state', () => {
         // Arrange
         const ctx = createMemoryContext();
         const { backup: _omitted, ...withoutBackup } = RESCHEDULED;
+        const sut = writeRescheduledLine;
 
         // Act
-        await writeRescheduledLine(ctx, withoutBackup);
+        await sut(ctx, withoutBackup);
 
         // Assert
         expect(

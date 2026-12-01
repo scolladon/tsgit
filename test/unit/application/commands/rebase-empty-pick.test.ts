@@ -1287,6 +1287,31 @@ describe('rebaseRun -i todo backup', () => {
           `pick ${oe} # oe # empty\n`,
         );
       });
+
+      it('Then done carries the mark on the executed oe line', async () => {
+        // Arrange
+        const { ctx, o1, o2, o3, oe } = await seedDefaultTodo('plain', { oe: true });
+        const addF = await writeAddCommit(ctx, 'f', 'f\n', 'addF');
+        await dropFile(ctx, 'f');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f`, 'untracked\n');
+        const sut = rebaseRun;
+
+        // Act
+        const attempt = sut(ctx, {
+          upstream: 'other',
+          interactive: [
+            { action: 'pick', oid: o1 },
+            { action: 'drop', oid: o2 },
+            { action: 'pick', oid: o3 },
+            { action: 'pick', oid: oe as ObjectId },
+            { action: 'pick', oid: addF },
+          ],
+        });
+
+        // Assert
+        await expect(attempt).rejects.toMatchObject({ data: { code: 'WORKING_TREE_DIRTY' } });
+        expect(await readMerge(ctx, 'done')).toContain(`pick ${oe} # oe # empty\n`);
+      });
     });
   });
 
