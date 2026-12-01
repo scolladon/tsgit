@@ -87,14 +87,49 @@ const setUpR = (dir: string): void => {
   writeFileSync(path.join(dir, 'f'), 'untracked\n');
 };
 
+/** As S, then other gains oq and oa; withO gains o-q (patch-identical to oq), o-empty, fixup! o-y and o-conf (conflicts with oa). */
+const setUpA = (dir: string): void => {
+  setUpS(dir);
+  dated(dir, 'checkout', '-q', 'other');
+  commitFile(dir, 'q', 'q\n', 'oq');
+  commitFile(dir, 'a', 'U\n2\n3\n', 'oa');
+  dated(dir, 'checkout', '-q', 'withO');
+  commitFile(dir, 'q', 'q\n', 'o-q');
+  dated(dir, 'commit', '-q', '--allow-empty', '-m', 'o-empty');
+  commitFile(dir, 'v', 'v\n', 'fixup! o-y');
+  commitFile(dir, 'a', 'W\n2\n3\n', 'o-conf');
+};
+
+/** As S, then withO gains o-empty and o-conf; other gains oa, which o-conf conflicts with. */
+const setUpE = (dir: string): void => {
+  setUpS(dir);
+  commitFile(dir, 'a', 'W\n2\n3\n', 'o-conf');
+  dated(dir, 'commit', '-q', '--allow-empty', '-m', 'o-empty');
+  dated(dir, 'checkout', '-q', 'other');
+  commitFile(dir, 'a', 'U\n2\n3\n', 'oa');
+  dated(dir, 'checkout', '-q', 'withO');
+};
+
 type TodoVerb = 'pick' | 'reword' | 'edit' | 'squash' | 'fixup' | 'drop';
 /** `[verb, index into git's generated list]`: the editor changes verbs and order only. */
 type Plan = ReadonlyArray<readonly [TodoVerb, number]>;
 
+const EMPTY_MARK = ' # empty';
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
 interface GeneratedLine {
   readonly oid: string;
   readonly subject: string;
+  /** git's generator marks a commit whose tree equals its first parent's (the empty tree for a root). */
+  readonly empty: boolean;
 }
+
+const generatedLine = (dir: string, line: string): GeneratedLine => {
+  const [oid = '', parent = '', tree = '', ...subject] = line.split(' ');
+  const parentTree =
+    parent === '' ? EMPTY_TREE : dated(dir, 'rev-parse', `${parent}^{tree}`).trim();
+  return { oid, subject: subject.join(' '), empty: tree === parentTree };
+};
 
 const generatedLines = (dir: string, upstream: string): ReadonlyArray<GeneratedLine> =>
   dated(
@@ -104,18 +139,18 @@ const generatedLines = (dir: string, upstream: string): ReadonlyArray<GeneratedL
     '--right-only',
     '--cherry-pick',
     '--no-merges',
-    '--format=%H %s',
+    '--format=%H %P %T %s',
     `${upstream}...withO`,
   )
     .trim()
     .split('\n')
-    .map((line) => ({ oid: line.slice(0, 40), subject: line.slice(41) }));
+    .map((line) => generatedLine(dir, line));
 
 const todoFrom = (lines: ReadonlyArray<GeneratedLine>, plan: Plan): string =>
   plan
     .map(([verb, index]) => {
       const line = lines[index] as GeneratedLine;
-      return `${verb} ${line.oid} # ${line.subject}\n`;
+      return `${verb} ${line.oid} # ${line.subject}${line.empty ? EMPTY_MARK : ''}\n`;
     })
     .join('');
 
@@ -394,6 +429,165 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive todo backup interop', () => 
           // Assert
           expect(result.exitCode).toBe(1);
           expect(backupOf(fixture.ours)).toBe(before);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given A stopped at an edit of o-y', () => {
+    describe('When both tools start the rebase', () => {
+      it(
+        'Then the backup lists six picks with o-q absent and the mark on o-empty, the directory matching git',
+        async () => {
+          // Arrange
+          const fixture = await twin(setUpA);
+          const plan: Plan = [
+            ['edit', 0],
+            ['pick', 1],
+            ['pick', 2],
+            ['pick', 3],
+            ['pick', 4],
+            ['pick', 5],
+          ];
+          const sut = startTsgit;
+
+          // Act
+          startGit(fixture.theirs, 'other', plan);
+          await sut(fixture, 'other', plan);
+
+          // Assert
+          expect(backupOf(fixture.ours)).toContain(' # o-empty # empty\n');
+          expect(backupOf(fixture.ours)).toContain('(6 commands)');
+          expect(readDirBytes(fixture.ours, 'rebase-merge')).toEqual(
+            readDirBytes(fixture.theirs, 'rebase-merge'),
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given A and pick o-y, drop o-x, pick o-z, o-empty, fixup! o-y and o-conf', () => {
+    describe('When both tools run to the conflict at o-conf', () => {
+      it(
+        'Then the directory and the backup match git byte for byte',
+        async () => {
+          // Arrange
+          const fixture = await twin(setUpA);
+          const plan: Plan = [
+            ['pick', 0],
+            ['drop', 1],
+            ['pick', 2],
+            ['pick', 3],
+            ['pick', 4],
+            ['pick', 5],
+          ];
+          const sut = startTsgit;
+
+          // Act
+          startGit(fixture.theirs, 'other', plan);
+          const result = await sut(fixture, 'other', plan);
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          expect(readDirBytes(fixture.ours, 'rebase-merge')).toEqual(
+            readDirBytes(fixture.theirs, 'rebase-merge'),
+          );
+          expect(backupOf(fixture.ours)).toBe(backupOf(fixture.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { label: 'flat', rebaseMerges: false, flags: [] as ReadonlyArray<string> },
+    { label: '--rebase-merges', rebaseMerges: true, flags: ['--rebase-merges'] },
+  ])('Given E rebased $label onto other', ({ rebaseMerges, flags }) => {
+    describe('When both tools run to the conflict at o-conf', () => {
+      it(
+        'Then done, the live todo and the backup match git byte for byte',
+        async () => {
+          // Arrange
+          const fixture = await twin(setUpE);
+          const sut = fixture.repo.rebase.run.bind(fixture.repo.rebase);
+
+          // Act
+          tryRunGitWithExit(['-C', fixture.theirs, 'rebase', ...flags, 'other'], {
+            env: DATED_ENV,
+          });
+          const result = await sut({ upstream: 'other', rebaseMerges });
+
+          // Assert
+          const [ours, theirs] = [fixture.ours, fixture.theirs].map((dir) =>
+            readDirBytes(dir, 'rebase-merge'),
+          );
+          expect(result.kind).toBe('conflict');
+          expect(ours?.['done']).toBe(theirs?.['done']);
+          expect(ours?.['git-rebase-todo']).toBe(theirs?.['git-rebase-todo']);
+          expect(ours?.[BACKUP]).toBe(theirs?.[BACKUP]);
+          expect(ours?.[BACKUP]).toContain(' # o-empty # empty\n');
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given A started by tsgit with every line a pick, stopping empty at o-x', () => {
+    describe('When git continues to the conflict at o-conf', () => {
+      it(
+        'Then the backup matches the git-started twin before and after the continue',
+        async () => {
+          // Arrange
+          const fixture = await twin(setUpA);
+          const plan: Plan = [0, 1, 2, 3, 4, 5].map((i) => ['pick', i] as const);
+          const sut = (dir: string) =>
+            tryRunGitWithExit(['-C', dir, 'rebase', '--continue'], { env: DATED_ENV });
+
+          // Act
+          startGit(fixture.theirs, 'other', plan);
+          await startTsgit(fixture, 'other', plan);
+          const before = [backupOf(fixture.ours), backupOf(fixture.theirs)];
+          sut(fixture.theirs);
+          sut(fixture.ours);
+
+          // Assert
+          expect(before[0]).toBe(before[1]);
+          expect(backupOf(fixture.ours)).toBe(backupOf(fixture.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given git stopped E at an edit of o-y in both twins', () => {
+    describe('When each tool continues to the empty pick of o-x', () => {
+      it(
+        'Then the directory matches git byte for byte with the mark once',
+        async () => {
+          // Arrange
+          const fixture = await twin(setUpE);
+          const plan: Plan = [
+            ['edit', 0],
+            ['pick', 1],
+            ['pick', 2],
+            ['pick', 3],
+            ['pick', 4],
+          ];
+          startGit(fixture.theirs, 'other', plan);
+          startGit(fixture.ours, 'other', plan);
+          const sut = fixture.repo.rebase.continue.bind(fixture.repo.rebase);
+
+          // Act
+          tryRunGitWithExit(['-C', fixture.theirs, 'rebase', '--continue'], { env: DATED_ENV });
+          await sut();
+
+          // Assert
+          expect(readDirBytes(fixture.ours, 'rebase-merge')).toEqual(
+            readDirBytes(fixture.theirs, 'rebase-merge'),
+          );
+          expect(backupOf(fixture.ours).match(/# o-empty # empty/g)).toHaveLength(1);
         },
         ROW_TIMEOUT,
       );

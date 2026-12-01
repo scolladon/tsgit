@@ -32,6 +32,7 @@ import {
   buildCombinedMessage,
   type CombinedMessageEntry,
   firstCommitMessage,
+  markOriginallyEmpty,
   type RebaseLabelLine,
   type RebaseResetLine,
   type RebaseTodoAction,
@@ -98,7 +99,7 @@ import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
 import { clearMergeMsg, readMergeHead, writeOrigHead } from './internal/merge-state.js';
-import { isOriginallyEmpty } from './internal/original-empty.js';
+import { isOriginallyEmpty, originallyEmptyOids } from './internal/original-empty.js';
 import { previousCheckoutArg } from './internal/prior-checkout.js';
 import { canFastForward } from './internal/rebase-fast-forward.js';
 import {
@@ -503,14 +504,38 @@ interface FinishSides {
 /** What a fresh run builds at its first stop, and only then: a run that never stops pays nothing. */
 interface FreshStop {
   readonly backup: RebaseTodoBackup;
+  /** git's generator text for the lines of a fresh run: a commit empty by origin carries its mark. */
+  readonly mark: (lines: ReadonlyArray<RebaseTodoLine>) => ReadonlyArray<RebaseTodoLine>;
 }
 
-/** git writes the backup once, at the first stop of a fresh run; a resume has no thunk and writes none. */
-const freshBackup = async (sides: {
-  readonly fresh?: () => Promise<FreshStop>;
-}): Promise<{ readonly backup?: RebaseTodoBackup }> => {
-  if (sides.fresh === undefined) return {};
-  return { backup: (await sides.fresh()).backup };
+/** The first stop of a fresh run: the backup holds git's default todo, marks included. */
+const freshStopOf = async (
+  ctx: Context,
+  header: RebaseTodoBackup['header'],
+  defaultTodo: ReadonlyArray<PlannedLine>,
+): Promise<FreshStop> => {
+  const empty = await originallyEmptyOids(
+    ctx,
+    defaultTodo.flatMap((line) => (line.action === 'pick' ? [line.oid] : [])),
+  );
+  const mark = (lines: ReadonlyArray<RebaseTodoLine>) => markOriginallyEmpty(lines, empty);
+  return { backup: { header, todo: mark(defaultTodo) }, mark };
+};
+
+/** The lines a stop writes. A fresh run stops once with git's generator text and the backup git writes
+ *  then; a resume has no thunk and writes back the lines it read, marks already in their subjects. */
+const freshStopLines = async (
+  sides: { readonly fresh?: () => Promise<FreshStop> },
+  done: ReadonlyArray<RebaseTodoLine>,
+  remaining: ReadonlyArray<RebaseTodoLine>,
+): Promise<{
+  readonly done: ReadonlyArray<RebaseTodoLine>;
+  readonly remaining: ReadonlyArray<RebaseTodoLine>;
+  readonly backup?: RebaseTodoBackup;
+}> => {
+  if (sides.fresh === undefined) return { done, remaining };
+  const { backup, mark } = await sides.fresh();
+  return { done: mark(done), remaining: mark(remaining), backup };
 };
 
 /** The shared context a replay loop needs to stop or finish. `branch` is
@@ -555,15 +580,17 @@ const persistStop = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    done: [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
-    remaining: rc.todo.slice(index + 1),
+    ...(await freshStopLines(
+      rc,
+      [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
+      rc.todo.slice(index + 1),
+    )),
     stoppedSha: source,
     stoppedAuthor: cData.author,
     message,
     rewritten,
     // git's patch of a merge commit shows no diff.
     patch: cData.parents.length > 1 ? '' : await renderCommitPatch(ctx, cData),
-    ...(await freshBackup(rc)),
     ...policyOf(rc),
     ...(cData.parents.length > 1 ? {} : { mergeMsg: message }),
   };
@@ -648,9 +675,11 @@ const refuseResetStep = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    done: [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
-    remaining: rc.todo.slice(index),
-    ...(await freshBackup(rc)),
+    ...(await freshStopLines(
+      rc,
+      [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
+      rc.todo.slice(index),
+    )),
     ...policyOf(rc),
   });
   throw workingTreeDirty(refusal);
@@ -723,10 +752,8 @@ const refuseDirtyIndexBeforeFirstPick = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    done: [...rc.doneBefore, first],
-    remaining: rc.todo,
+    ...(await freshStopLines(rc, [...rc.doneBefore, first], rc.todo)),
     pickSha: first.oid,
-    ...(await freshBackup(rc)),
     ...policyOf(rc),
   });
   throw workingTreeDirty({ localChanges: staged, untracked: [] });
@@ -767,9 +794,9 @@ const refuseRescheduled = async (
     headName: run.branch ?? 'detached HEAD',
     onto: run.onto,
     origHead: run.origHead,
-    ...(await freshBackup(run)),
     ...policyOf(run),
     ...rest,
+    ...(await freshStopLines(run, line.done, line.remaining)),
     pickSha,
     stoppedAuthor,
   });
@@ -1038,7 +1065,7 @@ const startReplay = async (
     origHead: headCommit,
     doneBefore: [],
     todo,
-    fresh: async () => ({ backup: { header: backupHeaderOf(upstream, headCommit, onto), todo } }),
+    fresh: () => freshStopOf(ctx, backupHeaderOf(upstream, headCommit, onto), todo),
     redundantCommits: 'drop',
     onEmpty: 'drop',
     submoduleIgnores: preflight.modes,
@@ -1682,14 +1709,16 @@ const persistInteractiveStop = async (
     headName: ic.branch ?? 'detached HEAD',
     onto: ic.onto,
     origHead: ic.origHead,
-    done: [...ic.doneBefore, ...ic.todo.slice(0, stopIndex + 1)],
-    remaining: ic.todo.slice(stopIndex + 1),
+    ...(await freshStopLines(
+      ic,
+      [...ic.doneBefore, ...ic.todo.slice(0, stopIndex + 1)],
+      ic.todo.slice(stopIndex + 1),
+    )),
     stoppedSha: fields.stoppedSha,
     stoppedAuthor: fields.author,
     message: fields.message,
     rewritten: fields.rewritten,
     patch: fields.patch,
-    ...(await freshBackup(ic)),
     ...policyOf(ic),
     ...optionalStopFields(fields),
   });
@@ -2205,15 +2234,15 @@ const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promis
     origHead: plan.headCommit,
     doneBefore: folded,
     todo: todo.slice(foldCount),
-    fresh: async () => ({
-      backup: {
-        header: backupHeaderOf(plan.upstream, plan.headCommit, plan.onto),
-        todo: await buildTodoEntries(
+    fresh: async () =>
+      freshStopOf(
+        ctx,
+        backupHeaderOf(plan.upstream, plan.headCommit, plan.onto),
+        await buildTodoEntries(
           ctx,
           await resolveRebaseReplay(ctx, { upstream: plan.upstream, head: plan.headCommit }),
         ),
-      },
-    }),
+      ),
     redundantCommits: 'stop',
     onEmpty: 'stop',
   };

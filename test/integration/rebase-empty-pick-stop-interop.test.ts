@@ -449,11 +449,24 @@ const interactiveOf = (oids: ReadonlyArray<string>, actions: ReadonlyArray<TodoA
     return action === 'reword' ? { action, oid, message: 'o2' } : { action, oid };
   });
 
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+/** git's generator marks a commit whose tree equals its first parent's (the empty tree for a root). */
+const generatorLine = (dir: string, line: string): string => {
+  const [oid = '', tree = ''] = line.split(' ');
+  const parentTree = tryRunGitWithExit(['-C', dir, 'rev-parse', `${oid}^^{tree}`], {
+    env: DATED_ENV,
+  });
+  const mark = tree === (parentTree.exitCode === 0 ? parentTree.stdout.trim() : EMPTY_TREE);
+  const subject = line.split(' ').slice(2).join(' ');
+  return `${oid} # ${subject}${mark ? ' # empty' : ''}`;
+};
+
 const todoWithSubjects = (dir: string, actions: ReadonlyArray<TodoAction>): string =>
-  dated(dir, 'log', '--reverse', '--format=%H %s', 'other..withO')
+  dated(dir, 'log', '--reverse', '--format=%H %T %s', 'other..withO')
     .trim()
     .split('\n')
-    .map((line, i) => `${actions[i] ?? 'pick'} ${line.replace(' ', ' # ')}\n`)
+    .map((line, i) => `${actions[i] ?? 'pick'} ${generatorLine(dir, line)}\n`)
     .join('');
 
 const startEmptyBoth = async (
@@ -468,25 +481,8 @@ const startEmptyBoth = async (
   return { git, result };
 };
 
-/** git backs up the todo it generated before the editor ran (every line `pick`); tsgit backs up the
- *  instructions it was given, so the backup is compared only where the two todos agree: all-pick. */
-const withoutTodoBackup = (
-  bytes: Record<string, string>,
-  actions: ReadonlyArray<string>,
-): Record<string, string> =>
-  actions.every((action) => action === 'pick')
-    ? bytes
-    : Object.fromEntries(
-        Object.entries(bytes).filter(([name]) => name !== 'git-rebase-todo.backup'),
-      );
-
-const expectSameStop = (
-  { theirs, ours }: { theirs: string; ours: string },
-  actions: ReadonlyArray<string>,
-): void => {
-  expect(withoutTodoBackup(readDirBytes(ours, 'rebase-merge'), actions)).toEqual(
-    withoutTodoBackup(readDirBytes(theirs, 'rebase-merge'), actions),
-  );
+const expectSameStop = ({ theirs, ours }: { theirs: string; ours: string }): void => {
+  expect(readDirBytes(ours, 'rebase-merge')).toEqual(readDirBytes(theirs, 'rebase-merge'));
   for (const name of STOP_STATE_FILES) {
     expect(gitFileBytes(ours, name), name).toBe(gitFileBytes(theirs, name));
   }
@@ -824,7 +820,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           // Assert
           expect(git.exitCode).toBe(1);
           expect(result.kind).toBe('empty');
-          expectSameStop(fixture, actions);
+          expectSameStop(fixture);
         },
         ROW_TIMEOUT,
       );
@@ -876,7 +872,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           // Assert
           expect(git.exitCode).toBe(1);
           expect(result.kind).toBe('empty');
-          expectSameStop(fixture, actions);
+          expectSameStop(fixture);
           expect(stagedChanges(ours)).toBe(stagedChanges(theirs));
         },
         ROW_TIMEOUT,
@@ -934,7 +930,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           expect(git.exitCode).toBe(1);
           expect(git.stderr).toContain(fatal);
           expect(data).toMatchObject({ code, key: key.toLowerCase() });
-          expectSameStop(fixture, []);
+          expectSameStop(fixture);
           expect(gitContinue.exitCode).toBe(0);
           expect(tsgitContinue).toBe(0);
           expect(gitMarker(ours, 'rebase-merge')).toBe(false);
@@ -962,7 +958,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           // Assert
           expect(gitExit).toBe(1);
           expect(result.kind).toBe('empty');
-          expectSameStop(fixture, []);
+          expectSameStop(fixture);
         },
         ROW_TIMEOUT,
       );
@@ -989,7 +985,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           // Assert
           expect(gitExit).toBe(1);
           expect(result.kind).toBe('empty');
-          expectSameStop(fixture, []);
+          expectSameStop(fixture);
         },
         ROW_TIMEOUT,
       );
@@ -1018,7 +1014,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
           expect(conflict.kind).toBe('conflict');
           expect(gitExit).toBe(1);
           expect(result.kind).toBe('empty');
-          expectSameStop(fixture, []);
+          expectSameStop(fixture);
         },
         ROW_TIMEOUT,
       );
@@ -1205,7 +1201,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase REBASE_HEAD lifetime interop', () => {
             const git = gitResume(theirs, 'continue');
             const result = await repo.rebase.continue();
             const stopped = gitMarker(theirs, 'rebase-merge');
-            if (stopped) expectSameStop({ theirs, ours }, actions);
+            if (stopped) expectSameStop({ theirs, ours });
             if (stopped) gitResume(theirs, 'continue');
             if (stopped) await repo.rebase.continue();
 

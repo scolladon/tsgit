@@ -959,10 +959,16 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
 
 describe('rebaseRun -i todo backup', () => {
   /** seedEmptyPick plus, on request, an oq on other with a patch-identical oqTwin on withO, or the conflicting oa / oc pair. */
-  const seedDefaultTodo = async (extra: 'oqTwin' | 'conflict' | 'plain' = 'plain') => {
+  const seedDefaultTodo = async (
+    extra: 'oqTwin' | 'conflict' | 'plain' = 'plain',
+    options: { readonly oe?: boolean } = {},
+  ) => {
     const seed = await seedEmptyPick();
     const { ctx } = seed;
-    if (extra === 'plain') return { ...seed, oqTwin: undefined, oc: undefined };
+    const oe = options.oe
+      ? (await commit(ctx, { message: 'oe', author: AUTHOR, allowEmpty: true })).id
+      : undefined;
+    if (extra === 'plain') return { ...seed, oe, oqTwin: undefined, oc: undefined };
     await checkout(ctx, { rev: 'other' });
     const otherTip =
       extra === 'oqTwin'
@@ -971,7 +977,7 @@ describe('rebaseRun -i todo backup', () => {
     await checkout(ctx, { rev: 'withO' });
     const oqTwin = extra === 'oqTwin' ? await writeAddCommit(ctx, 'q', 'q\n', 'oqTwin') : undefined;
     const oc = extra === 'conflict' ? await writeAddCommit(ctx, 'a', 'W\n2\n3\n', 'oc') : undefined;
-    return { ...seed, otherTip, oqTwin, oc };
+    return { ...seed, otherTip, oe, oqTwin, oc };
   };
 
   const backupOf = async (
@@ -1156,6 +1162,127 @@ describe('rebaseRun -i todo backup', () => {
             [addF, 'addF'],
             [removeF, 'drop f'],
           ]),
+        );
+      });
+    });
+  });
+
+  describe('Given oe empty by origin and a conflict after it', () => {
+    describe('When rebased flat onto other', () => {
+      it('Then done and the backup carry the mark on the oe line', async () => {
+        // Arrange
+        const { ctx, oe } = await seedDefaultTodo('conflict', { oe: true });
+        const marked = `pick ${oe} # oe # empty\n`;
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, { upstream: 'other' });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await readMerge(ctx, 'done')).toContain(marked);
+        expect(await readMerge(ctx, 'git-rebase-todo.backup')).toContain(marked);
+      });
+    });
+
+    describe('When rebased with --rebase-merges onto other', () => {
+      it('Then done and the backup carry the mark on the oe pick and none on a label', async () => {
+        // Arrange
+        const { ctx, oe } = await seedDefaultTodo('conflict', { oe: true });
+        const marked = `pick ${oe} # oe # empty\n`;
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, { upstream: 'other', rebaseMerges: true });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await readMerge(ctx, 'done')).toContain(marked);
+        expect(await readMerge(ctx, 'git-rebase-todo.backup')).toContain(marked);
+        expect(await readMerge(ctx, 'done')).toContain('label onto\n');
+      });
+    });
+  });
+
+  describe('Given edit o1 and oe later in the todo', () => {
+    describe('When the run stops at the edit', () => {
+      it('Then the backup and the live todo both carry the mark on oe', async () => {
+        // Arrange
+        const { ctx, o1, o2, o3, oe } = await seedDefaultTodo('plain', { oe: true });
+        const marked = `pick ${oe} # oe # empty\n`;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'other',
+          interactive: [
+            { action: 'edit', oid: o1 },
+            { action: 'pick', oid: o2 },
+            { action: 'pick', oid: o3 },
+            { action: 'pick', oid: oe as ObjectId },
+          ],
+        });
+
+        // Assert
+        expect(await readMerge(ctx, 'git-rebase-todo.backup')).toContain(marked);
+        expect(await readMerge(ctx, 'git-rebase-todo')).toContain(marked);
+      });
+    });
+  });
+
+  describe('Given the stop at edit o1 with oe later in the todo', () => {
+    describe('When continued to the empty stop at o2', () => {
+      it('Then the live todo line of oe carries the mark exactly once', async () => {
+        // Arrange
+        const { ctx, o1, o2, o3, oe } = await seedDefaultTodo('plain', { oe: true });
+        await rebaseRun(ctx, {
+          upstream: 'other',
+          interactive: [
+            { action: 'edit', oid: o1 },
+            { action: 'pick', oid: o2 },
+            { action: 'pick', oid: o3 },
+            { action: 'pick', oid: oe as ObjectId },
+          ],
+        });
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('empty');
+        expect(await readMerge(ctx, 'git-rebase-todo')).toContain(`pick ${oe} # oe # empty\n`);
+        expect(await readMerge(ctx, 'git-rebase-todo')).not.toContain('# empty # empty');
+      });
+    });
+  });
+
+  describe('Given addF refused by an untracked f with oe in the default todo', () => {
+    describe('When pick o1, drop o2, pick o3, pick oe, pick addF run', () => {
+      it('Then the rescheduled backup carries the mark on oe', async () => {
+        // Arrange
+        const { ctx, o1, o2, o3, oe } = await seedDefaultTodo('plain', { oe: true });
+        const addF = await writeAddCommit(ctx, 'f', 'f\n', 'addF');
+        await dropFile(ctx, 'f');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f`, 'untracked\n');
+        const sut = rebaseRun;
+
+        // Act
+        const attempt = sut(ctx, {
+          upstream: 'other',
+          interactive: [
+            { action: 'pick', oid: o1 },
+            { action: 'drop', oid: o2 },
+            { action: 'pick', oid: o3 },
+            { action: 'pick', oid: oe as ObjectId },
+            { action: 'pick', oid: addF },
+          ],
+        });
+
+        // Assert
+        await expect(attempt).rejects.toMatchObject({ data: { code: 'WORKING_TREE_DIRTY' } });
+        expect(await readMerge(ctx, 'git-rebase-todo.backup')).toContain(
+          `pick ${oe} # oe # empty\n`,
         );
       });
     });
