@@ -469,6 +469,8 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit: [{"path":"N","unstaged":"deleted","head":{…"100644"},"index":{…"100644"}}]   (main: same)
   ```
 
+- **(core.commentChar)** tsgit ignores `core.commentChar` — pinned against git 2.56.1: with `core.commentChar=';'`, `git rebase -i` writes the empty-by-origin mark as ` ; empty` and the help block with `;` (`; Rebase …`, `; Commands:`) in `rebase-merge/git-rebase-todo.backup`; tsgit `rebase.run({ interactive })` writes ` # empty` and `# Rebase …`. The same hard-coded `#` drives the squash/fixup template (`src/domain/rebase/squash-message.ts`) and the editor-default message cleanup (`src/application/commands/internal/commit-message.ts`). Only comment bytes differ: `git rebase --continue` on a tsgit stop behaves the same with and without the setting. Locus: `src/domain/rebase/todo-help.ts`. Not folded: adds feature behaviour (tsgit reads the key nowhere). Edge: needs a non-default `core.commentChar`.
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
