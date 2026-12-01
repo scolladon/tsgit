@@ -156,7 +156,8 @@ runs git's `--rebase-merges` todo instead of flattening the branch:
   it), `pick` lines, `label branch-point` on a commit with several children,
   `label <name>` on each merged tip (its `refs/heads/` name, else the name the
   merge subject quotes, sanitized), and `merge -C <oid> <label> # <subject>`.
-  Commits already upstream, and originally empty ones, are left out. A block
+  Commits already upstream are left out; an originally empty one is kept, its
+  `pick` line ending in git's ` # empty` mark. A block
   rooted outside the range resets to that commit's abbreviation, unless
   `'rebase-cousins'` resets it `onto`.
 - **Run.** A `label` names HEAD `refs/rewritten/<label>` (no reflog; the refs are
