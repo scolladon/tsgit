@@ -994,10 +994,10 @@ describe('rebaseRun -i todo backup', () => {
       },
     );
 
-  describe.each<{
+  const backupRows: ReadonlyArray<{
     readonly title: string;
     readonly lines: (o: Record<'o1' | 'o2' | 'o3', ObjectId>) => ReadonlyArray<RebaseInstruction>;
-  }>([
+  }> = [
     {
       title: 'reword o2 over the empty stop',
       lines: (o: Record<'o1' | 'o2' | 'o3', ObjectId>) => [
@@ -1038,7 +1038,9 @@ describe('rebaseRun -i todo backup', () => {
         { action: 'pick', oid: o.o1 },
       ],
     },
-  ])('Given S and $title', ({ lines }) => {
+  ];
+
+  describe.each(backupRows)('Given S and $title', ({ lines }) => {
     describe('When the run stops', () => {
       it('Then the backup is the three default picks, whatever the lines', async () => {
         // Arrange
