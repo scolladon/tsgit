@@ -87,6 +87,18 @@ const setUpR = (dir: string): void => {
   writeFileSync(path.join(dir, 'f'), 'untracked\n');
 };
 
+/** As R, with an empty o-empty between o-y and o-f. */
+const setUpRE = (dir: string): void => {
+  initWithBase(dir);
+  addOtherSide(dir);
+  commitFile(dir, 'y', 'y\n', 'o-y');
+  dated(dir, 'commit', '-q', '--allow-empty', '-m', 'o-empty');
+  commitFile(dir, 'f', 'f\n', 'o-f');
+  dated(dir, 'rm', '-q', 'f');
+  dated(dir, 'commit', '-q', '-m', 'o-unf');
+  writeFileSync(path.join(dir, 'f'), 'untracked\n');
+};
+
 /** As S, then other gains oq and oa; withO gains o-q (patch-identical to oq), o-empty, fixup! o-y and o-conf (conflicts with oa). */
 const setUpA = (dir: string): void => {
   setUpS(dir);
@@ -389,6 +401,44 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive todo backup interop', () => 
             );
             expect(existsSync(path.join(dir, '.git', 'rebase-merge'))).toBe(false);
             expect(existsSync(path.join(dir, '.git', 'ORIG_HEAD'))).toBe(false);
+          }
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given RE rebased with --rebase-merges, where o-f is refused by an untracked f', () => {
+    describe('When both tools start the rebase and then abort it', () => {
+      it(
+        'Then the rebase-merge directory matches git, label refs are listed for deletion, and abort leaves no rewritten ref',
+        async () => {
+          // Arrange
+          const fixture = await twin(setUpRE);
+          const sut = fixture.repo.rebase;
+
+          // Act
+          const git = tryRunGitWithExit(
+            ['-C', fixture.theirs, 'rebase', '--rebase-merges', 'other'],
+            { env: DATED_ENV },
+          );
+          const attempt = sut.run({ upstream: 'other', rebaseMerges: true });
+          await expect(attempt).rejects.toMatchObject({
+            data: { code: 'WORKING_TREE_DIRTY', untracked: ['f'] },
+          });
+          const stopped = {
+            ours: readDirBytes(fixture.ours, 'rebase-merge'),
+            theirs: readDirBytes(fixture.theirs, 'rebase-merge'),
+          };
+          tryRunGitWithExit(['-C', fixture.theirs, 'rebase', '--abort'], { env: DATED_ENV });
+          await sut.abort();
+
+          // Assert
+          expect(git.exitCode).toBe(1);
+          expect(stopped.ours['refs-to-delete']).toBe('refs/rewritten/onto\n');
+          expect(stopped.ours).toEqual(stopped.theirs);
+          for (const dir of [fixture.theirs, fixture.ours]) {
+            expect(dated(dir, 'for-each-ref', 'refs/rewritten')).toBe('');
           }
         },
         ROW_TIMEOUT,

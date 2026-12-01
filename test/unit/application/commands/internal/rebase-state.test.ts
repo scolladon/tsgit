@@ -494,6 +494,36 @@ describe('rebase-state', () => {
         expect(await read(ctx, 'msgnum')).toBe('2\n');
       });
     });
+
+    describe('When the executed lines hold labels and the reset is refused', () => {
+      it('Then refs-to-delete names every label ref', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRescheduledLine;
+        const labelled = {
+          ...RESCHEDULED,
+          done: [{ action: 'label', label: 'onto' }, PICK, { action: 'label', label: 'm' }, RESET],
+        } as const;
+
+        // Act
+        await sut(ctx, labelled);
+
+        // Assert
+        expect(await read(ctx, 'refs-to-delete')).toBe('refs/rewritten/onto\nrefs/rewritten/m\n');
+      });
+
+      it('Then no refs-to-delete file is written when no label was executed', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRescheduledLine;
+
+        // Act
+        await sut(ctx, RESCHEDULED);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/refs-to-delete`)).toBe(false);
+      });
+    });
   });
 
   describe('Given a pick refused before it ran', () => {
@@ -511,6 +541,24 @@ describe('rebase-state', () => {
     } as const;
     const entriesOf = async (ctx: Context): Promise<string[]> =>
       (await ctx.fs.readdir(`${ctx.layout.gitDir}/rebase-merge`)).map((entry) => entry.name).sort();
+
+    describe('When the executed lines hold labels and the pick is refused', () => {
+      it('Then refs-to-delete names every label ref', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRescheduledPick;
+        const labelled = {
+          ...RESCHEDULED,
+          done: [{ action: 'label', label: 'onto' }, FIRST, PICK],
+        } as const;
+
+        // Act
+        await sut(ctx, labelled);
+
+        // Assert
+        expect(await read(ctx, 'refs-to-delete')).toBe('refs/rewritten/onto\n');
+      });
+    });
 
     describe('When writeRescheduledPick persists it', () => {
       it('Then exactly the files git leaves exist, with no conflict-stop file', async () => {

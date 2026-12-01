@@ -205,6 +205,19 @@ const mergeMsgPath = (ctx: Context): string => `${ctx.layout.gitDir}/${MERGE_MSG
 export const serializeRewritten = (pairs: ReadonlyArray<readonly [ObjectId, ObjectId]>): string =>
   pairs.map(([oldId, newId]) => `${oldId} ${newId}\n`).join('');
 
+/** git lists every label ref it created so the run's end, or an abort, deletes them. */
+const writeRefsToDelete = async (
+  ctx: Context,
+  done: ReadonlyArray<RebaseTodoLine>,
+): Promise<void> => {
+  const labels = done.filter((line) => line.action === 'label');
+  if (labels.length === 0) return;
+  await ctx.fs.writeUtf8(
+    file(ctx, 'refs-to-delete'),
+    labels.map((l) => `refs/rewritten/${l.label}\n`).join(''),
+  );
+};
+
 export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<void> => {
   const fullTodo = [...stop.done, ...stop.remaining];
   const write = (name: string, body: string): Promise<void> =>
@@ -229,10 +242,7 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
   if (stop.redundantCommits === 'drop') await write(REDUNDANT_COMMITS_FILE, '');
   await write('no-reschedule-failed-exec', '');
   await write('stopped-sha', `${stop.stoppedSha}\n`);
-  const labels = stop.done.filter((line) => line.action === 'label');
-  if (labels.length > 0) {
-    await write('refs-to-delete', labels.map((l) => `refs/rewritten/${l.label}\n`).join(''));
-  }
+  await writeRefsToDelete(ctx, stop.done);
   await writeStopMarkers(ctx, stop);
   if (stop.messageSquash !== undefined) await write('message-squash', stop.messageSquash);
   if (stop.mergeMsg !== undefined) {
@@ -262,6 +272,7 @@ const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<vo
   await write('interactive', '');
   if (stop.redundantCommits === 'drop') await write(REDUNDANT_COMMITS_FILE, '');
   await write('no-reschedule-failed-exec', '');
+  await writeRefsToDelete(ctx, stop.done);
 };
 
 /** Persist git's state for a pick refused before it ran, exactly the files git leaves. */
