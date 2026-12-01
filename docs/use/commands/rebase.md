@@ -73,7 +73,10 @@ type RebaseResult =
   Resolve with `repo.add(paths)` then `repo.rebase.continue()`.
 - **`REBASE_HEAD` lifetime.** Deleted when each todo line starts and on `abort`,
   never at the finish: a rebase whose last line stopped leaves it after
-  finishing, as git does.
+  finishing, as git does. A `squash`/`fixup` group holding a `squash` that
+  closes the todo also leaves it, naming the group's last member: git commits
+  that group through its message editor, which writes `REBASE_HEAD`. A
+  fixup-only group, or one followed by another line, leaves none.
 - **Raw path bytes.** The replay carries non-UTF-8 path names byte-exact through the merge, the index and the new commits; results report the U+FFFD view.
 - **Sparse checkout.** Under an active sparse checkout (cone or non-cone; patterns fold ASCII case under `core.ignorecase`; a linked worktree uses its own patterns) a replay follows git. A clean replay leaves a path outside the patterns skip-worktree and unwritten. A conflict stop writes every conflicted path, but a clean outcome outside the patterns, blob-backed or line-merged, stays unwritten and skip-worktree; the line-merged bytes are staged as a blob. An out-of-pattern file that is present in the work tree and up to date is removed and marked skip-worktree. One that is not up to date (content differs; a type or mode change; an occupant that is not a regular file or symlink; a path behind a symlinked leading directory) is kept, its entry unchanged, and one warning is logged through the logger: `The following paths are not up to date and were left despite sparse patterns:`, one tab-indented path per line, then ``After fixing the above paths, you may want to run `git sparse-checkout reapply`.`` The executable bit counts as a change only when `core.filemode` is not `false`; a symlink entry checked out as a file is not a type change when `core.symlinks` is `false`.
 - **Conflict path safety.** Before any conflict is materialised, every
