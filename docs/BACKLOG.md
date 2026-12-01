@@ -44,7 +44,7 @@ moved 21 entries and 10 sub-rows there.
 | 1 | ~~**6.0.0**~~ shipped 2026-10-21 (v6.0.0, #315) | ~~#322~~ · ~~#321~~ · ~~#306~~ · ~~32.31~~ | breaking `FileSystem.write` released; ~~#321~~ was a reported user failure |
 | 2 | **fsck + git 2.56** (floats) | ~~#311~~ + ~~31.8~~ paired · ~~32.18~~ · ~~32.19~~ · ~~32.26~~ · ~~32.48~~ · ~~32.49~~ · ~~32.13~~ · ~~32.12~~ · ~~32.1 row D10~~ · ~~32.56~~ | git 2.56 landed with ~~#311~~; the corrupt-input rows of this cut moved to the ledger (ADR-1170), leaving two wrong-result rows on well-formed repositories |
 | 3 | **writers** | ~~32.11~~ non-breaking parts shipped (dialect, unmatched glob, `describe`, `name-rev`; the breaking tail is 32.11b in row 8) · ~~32.38~~ · ~~32.29~~ · ~~32.27~~ · ~~32.22~~ · ~~32.30~~ · ~~32.32~~ · ~~32.40~~ · ~~32.41~~ · ~~32.44~~ · ~~32.60~~ · ~~32.67~~ · ~~32.74~~ · ~~32.82~~ · ~~32.91~~ · ~~32.87~~ · ~~32.92~~ · 32.1 rows ~~A6~~, ~~A23~~, ~~D5~~, ~~D16~~ | data-integrity and wrong-result in `add` / `checkout` / `stash` / `status`; ~~32.38~~ led the cut: every repository with a submodule read dirty |
-| 4 | **sequencer** | 32.93 · 32.16 · 32.17 · 32.10 · 32.8 · 32.20 · ~~32.39~~ · 32.43 · 32.1 rows A2, A13, A20, B17, C6 | refusal mismatches in `merge` / `rebase` / `push` |
+| 4 | **sequencer** | ~~32.93~~ · 32.102 · 32.16 · 32.17 · 32.10 · 32.8 · 32.20 · ~~32.39~~ · 32.43 · 32.1 rows A2, A13, A20, B17, C6 | refusal mismatches in `merge` / `rebase` / `push` |
 | 5 | **local perf** | #310 → 31.5 · 31.12 · 31.13 | investigate #310 before measuring 31.5; 31.12 builds on the cache-tree (#322) |
 | 6 | **transport perf** | 31.6 · 32.5 · #307 · #308 | same receive path (index-pack, inflate) |
 | 7 | **subsystems** | 32.7 → 32.1 row B5 · 32.35 | global config is read by every caller with a `~/.gitconfig`; 32.35 answers `OBJECT_NOT_FOUND` after a concurrent fetch or gc; 32.7 crosses the containment boundary (security review first) |
@@ -864,7 +864,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
 ### Open (scoped 2026-11-30 — follow-ups surfaced by the diff-driver-config-lazy-read run, triaged)
 
-- [ ] **32.93** Interactive rebase commits a pick that became empty where git stops — pre-existing, pinned against git 2.56.1 on a well-formed repository. `rebase -i other withO`, where `other` already carries the change of `withO~1`: git stops at that pick (exit 1, "The previous cherry-pick is now empty … use 'git rebase --skip'", `rebase-merge/done` = `pick <oid> # o2`; `--empty=stop` is the `-i` default). tsgit `rebase.run({ upstream, interactive: [pick A, pick B] })` returns `kind: 'rebased'`, writes an empty commit `o2` (same tree as its parent) and moves `refs/heads/withO`. The flat path already matches git: it drops the pick (`src/application/commands/rebase.ts:411`). The interactive `produceOnto` (`rebase.ts:1439`) commits `mergedTree` without the empty-change check. Fix: in `produceOnto`, when `mergedTree` equals HEAD's tree and the commit was not empty by origin, stop as git does; with a malformed `status.renames` git refuses at that same stop, so run the `status` class check there. Pin with an interop row.
+- [x] **32.93** Interactive rebase commits a pick that became empty where git stops — pre-existing, pinned against git 2.56.1 on a well-formed repository. `rebase -i other withO`, where `other` already carries the change of `withO~1`: git stops at that pick (exit 1, "The previous cherry-pick is now empty … use 'git rebase --skip'", `rebase-merge/done` = `pick <oid> # o2`; `--empty=stop` is the `-i` default). tsgit `rebase.run({ upstream, interactive: [pick A, pick B] })` returns `kind: 'rebased'`, writes an empty commit `o2` (same tree as its parent) and moves `refs/heads/withO`. The flat path already matches git: it drops the pick (`src/application/commands/rebase.ts:411`). The interactive `produceOnto` (`rebase.ts:1439`) commits `mergedTree` without the empty-change check. Fix: in `produceOnto`, when `mergedTree` equals HEAD's tree and the commit was not empty by origin, stop as git does; with a malformed `status.renames` git refuses at that same stop, so run the `status` class check there. Pin with an interop row. · ADRs 1298–1302 · design/interactive-rebase-empty-pick-stop.md
   Not folded: out of scope.
   ```
   # git 2.56.1, scrubbed env, status.renames=false
@@ -877,4 +877,16 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   flat:        {"kind":"rebased","commits":[{"source":"84116e2…","created":"7f3e6c0…"}]}
   o2 tree=0beed4d2b84c86ba49c3330117e86d1454acfb1e
   oq tree=0beed4d2b84c86ba49c3330117e86d1454acfb1e   <- o2 is empty
+  ```
+
+### Open (scoped 2026-12-01 — follow-ups surfaced by the interactive-rebase-empty-pick-stop run, triaged)
+
+- [ ] **32.102** An interactive rebase writes the caller's instructions to `rebase-merge/git-rebase-todo.backup` where git writes the all-pick todo it generated before the editor ran — pre-existing, pinned against git 2.56.1 on a well-formed repository. git reads that file for `rebase.missingCommitsCheck` on `--edit-todo`. Dropping the `withoutTodoBackup` filter in `test/integration/rebase-empty-pick-stop-interop.test.ts` fails 3 of the 4 `Given a pick that became empty on …` rows: for reword and edit git's backup holds `pick <oid> # o-x` where tsgit's holds `reword …` / `edit …`; for a first-line drop git holds `pick <oid> # o-y` where tsgit holds `drop …`. Any stop whose instructions are not all `pick` is affected. `writeRebaseStop` and `writeRescheduled` build the backup from `[...done, ...remaining]` (`src/application/commands/internal/rebase-state.ts:209`, `:249`). Fix: carry the generated default todo (one `pick` per planned commit, before the instructions apply) on the stop beside `backupHeader`, serialize that, and remove the test filter so every row compares the backup.
+  Not folded: out of scope.
+  ```
+  vitest run --project integration rebase-empty-pick-stop-interop -t "Given a pick that became empty on"   (filter removed)
+  Tests  3 failed | 1 passed
+  'a reword':       - pick 2958cf49… # o-x   + reword 2958cf49… # o-x
+  'an edit':        - pick 2958cf49… # o-x   + edit 2958cf49… # o-x
+  'the first line': - pick e6f37a9a… # o-y   + drop e6f37a9a… # o-y
   ```

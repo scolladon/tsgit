@@ -2,8 +2,8 @@
  * Git-byte-faithful `.git/rebase-merge/` state for a non-interactive `rebase`
  * (the merge backend). Every file the backend writes is reproduced exactly so a
  * tsgit-stopped rebase is resumable by `git rebase --continue` and vice-versa
- * (ADR-229). `.git/REBASE_HEAD` (the marker `assertNoPendingOperation` reads) is
- * written alongside.
+ * (ADR-229). `.git/REBASE_HEAD` is written alongside; like git, only the start of a
+ * todo line (or an abort) deletes it, so it outlives the state directory.
  *
  * Files: `head-name` (`refs/heads/<b>` | `detached HEAD`), `onto`, `orig-head`,
  * `git-rebase-todo` (remaining) + `git-rebase-todo.backup`, `done`, `message`,
@@ -57,8 +57,8 @@ export interface CurrentFixup {
   readonly oid: ObjectId;
 }
 
-/** What git does with a pick that turns out empty: `drop` it (the flat default) or `stop` on it. */
-export type RedundantCommitPolicy = 'drop' | 'stop';
+/** What git does with a pick that turns out empty: `drop` it (the flat default), `keep` it as an empty commit, or `stop` on it. */
+export type RedundantCommitPolicy = 'drop' | 'keep' | 'stop';
 
 /** Everything `writeRebaseStop` persists for one conflict stop. */
 export interface RebaseStop {
@@ -185,6 +185,8 @@ export interface RebaseState {
 const dir = (ctx: Context): string => `${ctx.layout.gitDir}/rebase-merge`;
 const file = (ctx: Context, name: string): string => `${dir(ctx)}/${name}`;
 const REBASE_HEAD_REF = REBASE_HEAD as RefName;
+const REDUNDANT_COMMITS_FILE = 'drop_redundant_commits';
+const KEPT_COMMITS_FILE = 'keep_redundant_commits';
 const mergeMsgPath = (ctx: Context): string => `${ctx.layout.gitDir}/${MERGE_MSG}`;
 
 /**
@@ -216,7 +218,7 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
     await write('rewritten-list', serializeRewritten(stop.rewritten));
   }
   await write('patch', stop.patch);
-  if (stop.redundantCommits === 'drop') await write('drop_redundant_commits', '');
+  if (stop.redundantCommits === 'drop') await write(REDUNDANT_COMMITS_FILE, '');
   await write('no-reschedule-failed-exec', '');
   await write('stopped-sha', `${stop.stoppedSha}\n`);
   const labels = stop.done.filter((line) => line.action === 'label');
@@ -250,7 +252,7 @@ const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<vo
   await write('end', `${fullTodo.length}\n`);
   await write('msgnum', `${stop.done.length}\n`);
   await write('interactive', '');
-  if (stop.redundantCommits === 'drop') await write('drop_redundant_commits', '');
+  if (stop.redundantCommits === 'drop') await write(REDUNDANT_COMMITS_FILE, '');
   await write('no-reschedule-failed-exec', '');
 };
 
@@ -319,6 +321,13 @@ const writeOrRemove = async (
 
 export const readRebaseHead = (ctx: Context): Promise<ObjectId | undefined> =>
   readRootRef(ctx, REBASE_HEAD_REF);
+
+/** git reads `--empty=keep` / `--empty=drop` back from the file the start wrote, keep first as git's
+ *  `allow_empty` does; neither file means stop. */
+export const readRedundantCommitPolicy = async (ctx: Context): Promise<RedundantCommitPolicy> => {
+  if (await ctx.fs.exists(file(ctx, KEPT_COMMITS_FILE))) return 'keep';
+  return (await ctx.fs.exists(file(ctx, REDUNDANT_COMMITS_FILE))) ? 'drop' : 'stop';
+};
 
 export const rebaseInProgress = (ctx: Context): Promise<boolean> => ctx.fs.exists(dir(ctx));
 
@@ -456,8 +465,15 @@ export const writeAutostash = (ctx: Context, stash: ObjectId): Promise<void> =>
 export const readAutostash = (ctx: Context): Promise<ObjectId | undefined> =>
   readOptionalOidFile(ctx, file(ctx, 'autostash'));
 
-/** Remove the whole `.git/rebase-merge/` dir and `.git/REBASE_HEAD`. Idempotent. */
+/** Remove the whole `.git/rebase-merge/` dir; `REBASE_HEAD` stays, as in git. Idempotent. */
 export const clearRebaseState = async (ctx: Context): Promise<void> => {
   if (await ctx.fs.exists(dir(ctx))) await ctx.fs.rmRecursive(dir(ctx));
-  await deleteRootRef(ctx, REBASE_HEAD_REF);
 };
+
+/** git writes `REBASE_HEAD` when a squash group's final commit goes through its message editor. */
+export const writeRebaseHead = (ctx: Context, commit: ObjectId): Promise<void> =>
+  writeRootRef(ctx, REBASE_HEAD_REF, commit);
+
+/** git unlinks `REBASE_HEAD` as each todo line starts and on abort, never at the finish. */
+export const deleteRebaseHead = (ctx: Context): Promise<void> =>
+  deleteRootRef(ctx, REBASE_HEAD_REF);

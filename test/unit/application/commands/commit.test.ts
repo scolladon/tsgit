@@ -170,6 +170,135 @@ describe('commit — cherry-pick resolution', () => {
   });
 });
 
+describe('commit — cherry-pick and rebase pick stops', () => {
+  const picker: AuthorIdentity = {
+    name: 'Pat',
+    email: 'pat@example.com',
+    timestamp: 1_600_000_000,
+    timezoneOffset: '+0200',
+  };
+  const configuredIdentity = '[user]\n  name = Grace\n  email = grace@example.com\n';
+
+  const pickedCommit = async (ctx: Context, parent: ObjectId): Promise<ObjectId> =>
+    writeObject(ctx, {
+      type: 'commit',
+      id: '' as ObjectId,
+      data: {
+        tree: await writeTreeMod.writeTree(ctx, []),
+        parents: [parent],
+        author: picker,
+        committer: picker,
+        message: 'picked\n',
+        extraHeaders: [],
+      },
+    });
+
+  interface StopSetup {
+    readonly rebaseDir: boolean;
+    readonly rebaseHead: 'same' | 'other' | 'none';
+  }
+
+  const seedStop = async (setup: StopSetup) => {
+    const ctx = await seed({ 'a.txt': 'a\n' });
+    const base = (await commit(ctx, { message: 'base', author })).id;
+    const picked = await pickedCommit(ctx, base);
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, configuredIdentity);
+    __resetConfigCacheForTests();
+    const gitDir = ctx.layout.gitDir;
+    await ctx.fs.writeUtf8(`${gitDir}/CHERRY_PICK_HEAD`, `${picked}\n`);
+    if (setup.rebaseDir)
+      await ctx.fs.writeUtf8(`${gitDir}/rebase-merge/head-name`, 'refs/heads/main\n');
+    if (setup.rebaseHead === 'same') await ctx.fs.writeUtf8(`${gitDir}/REBASE_HEAD`, `${picked}\n`);
+    if (setup.rebaseHead === 'other') await ctx.fs.writeUtf8(`${gitDir}/REBASE_HEAD`, `${base}\n`);
+    return { ctx, base, picked };
+  };
+
+  const lastReflogMessage = async (ctx: Context): Promise<string | undefined> =>
+    (await readReflog(ctx, 'refs/heads/main' as RefName)).at(-1)?.message;
+
+  const stopSetup: StopSetup = {
+    rebaseDir: true,
+    rebaseHead: 'same',
+  };
+
+  describe('Given CHERRY_PICK_HEAD and the rebase state naming it', () => {
+    describe('When commit runs', () => {
+      it('Then the reflog reads commit (rebase)', async () => {
+        // Arrange
+        const { ctx } = await seedStop(stopSetup);
+        const sut = commit;
+
+        // Act
+        await sut(ctx, { message: 'picked', allowEmpty: true });
+
+        // Assert
+        expect(await lastReflogMessage(ctx)).toBe('commit (rebase): picked');
+      });
+    });
+  });
+
+  describe.each([
+    ['REBASE_HEAD names another commit', { ...stopSetup, rebaseHead: 'other' as const }],
+    ['there is no REBASE_HEAD', { ...stopSetup, rebaseHead: 'none' as const }],
+    ['there is no rebase-merge directory', { ...stopSetup, rebaseDir: false }],
+  ])('Given CHERRY_PICK_HEAD and %s', (_label, setup) => {
+    describe('When commit runs', () => {
+      it('Then the reflog reads commit (cherry-pick)', async () => {
+        // Arrange
+        const { ctx } = await seedStop(setup);
+        const sut = commit;
+
+        // Act
+        await sut(ctx, { message: 'picked', allowEmpty: true });
+
+        // Assert
+        expect(await lastReflogMessage(ctx)).toBe('commit (cherry-pick): picked');
+      });
+    });
+  });
+
+  describe('Given CHERRY_PICK_HEAD naming a commit by another author and no explicit author', () => {
+    describe.each([
+      ['a rebase stop', stopSetup],
+      ['a plain cherry-pick', { ...stopSetup, rebaseDir: false, rebaseHead: 'none' as const }],
+    ])('When commit runs at %s', (_label, setup) => {
+      it("Then the author is the picked commit's and the committer the configured identity", async () => {
+        // Arrange
+        const { ctx } = await seedStop(setup);
+        const sut = commit;
+
+        // Act
+        const result = await sut(ctx, { message: 'picked', allowEmpty: true });
+
+        // Assert
+        const data = await readObject(ctx, result.id);
+        if (data.type !== 'commit') throw new Error('expected a commit object');
+        expect(data.data.author).toEqual(picker);
+        expect(data.data.committer.name).toBe('Grace');
+        expect(data.data.committer.email).toBe('grace@example.com');
+      });
+    });
+  });
+
+  describe('Given CHERRY_PICK_HEAD and an explicit author', () => {
+    describe('When commit runs', () => {
+      it('Then the explicit author wins', async () => {
+        // Arrange
+        const { ctx } = await seedStop(stopSetup);
+        const sut = commit;
+
+        // Act
+        const result = await sut(ctx, { message: 'picked', author, allowEmpty: true });
+
+        // Assert
+        const data = await readObject(ctx, result.id);
+        if (data.type !== 'commit') throw new Error('expected a commit object');
+        expect(data.data.author).toEqual(author);
+      });
+    });
+  });
+});
+
 describe('commit — revert resolution', () => {
   const seedCommitted = async (): Promise<{ ctx: Context; base: ObjectId }> => {
     const ctx = await seed({ 'a.txt': 'a\n' });

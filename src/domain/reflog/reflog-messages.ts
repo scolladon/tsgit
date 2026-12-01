@@ -15,6 +15,9 @@ export const commitMergeReflog = (subject: string): string => `commit (merge): $
 export const commitCherryPickReflog = (subject: string): string =>
   `commit (cherry-pick): ${subject}`;
 
+/** `commit (rebase): <subject>` — the commit made at a rebase pick stop. */
+export const commitRebaseReflog = (subject: string): string => `commit (rebase): ${subject}`;
+
 /** `commit: <subject>` — an ordinary commit's reflog. */
 export const commitReflog = (subject: string): string => `commit: ${subject}`;
 

@@ -10,6 +10,7 @@ import {
   checkoutOverwriteDirty,
   invalidOption,
   noOperationInProgress,
+  operationInProgress,
   workingTreeDirty,
 } from '../../domain/commands/error.js';
 import { renderPatch, sortedRecordedPaths } from '../../domain/diff/index.js';
@@ -19,12 +20,13 @@ import { type ConflictType, type MergeConflict, replayLabels } from '../../domai
 import { amendedExtraHeaders } from '../../domain/objects/amend-headers.js';
 import type { CommitData, ExtraHeader } from '../../domain/objects/commit.js';
 import { subjectLine } from '../../domain/objects/commit-message.js';
-import type {
-  AuthorIdentity,
-  FileMode,
-  FilePath,
-  ObjectId,
-  RefName,
+import {
+  type AuthorIdentity,
+  emptyTreeOid,
+  type FileMode,
+  type FilePath,
+  type ObjectId,
+  type RefName,
 } from '../../domain/objects/index.js';
 import {
   buildCombinedMessage,
@@ -50,6 +52,7 @@ import {
   rebaseRewordReflog,
   rebaseStartCheckout,
 } from '../../domain/reflog/reflog-messages.js';
+import { AM, REBASE } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
 import { createCommit, createCommitWithStoredHeaders } from '../primitives/create-commit.js';
@@ -62,9 +65,11 @@ import {
 } from '../primitives/internal/diff-config-gate.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import {
+  amInProgress,
   assertNoPendingOperation,
   branchRefFromHead,
   readHeadRaw,
+  rebaseStateExists,
 } from '../primitives/internal/repo-state.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
 import { mergeBasesOf } from '../primitives/merge-base.js';
@@ -77,7 +82,11 @@ import { updateRef } from '../primitives/update-ref.js';
 import { walkCommits, walkCommitsStoppingAt } from '../primitives/walk-commits.js';
 import { configuredAutostash } from './internal/autostash-config.js';
 import { removeBranchState, removeCommittedState } from './internal/branch-state.js';
-import { conflictMergeMsg } from './internal/cherry-pick-state.js';
+import {
+  clearCherryPickHead,
+  conflictMergeMsg,
+  writeCherryPickHead,
+} from './internal/cherry-pick-state.js';
 import {
   cleanWorkTreePreflight,
   type SubmoduleIgnoreModes,
@@ -106,6 +115,7 @@ import { resolveRebaseReplay } from './internal/rebase-replay.js';
 import { resolveRebaseSides } from './internal/rebase-revisions.js';
 import {
   clearRebaseState,
+  deleteRebaseHead,
   dropFixupGroup,
   type MeldMarkers,
   type RebaseProgress,
@@ -117,10 +127,12 @@ import {
   readMessageSquash,
   readRebaseProgress,
   readRebaseState,
+  readRedundantCommitPolicy,
   readRewrittenList,
   readRewrittenPending,
   serializeRewritten,
   writeAutostash,
+  writeRebaseHead,
   writeRebaseStop,
   writeRescheduledLine,
   writeRescheduledPick,
@@ -208,6 +220,14 @@ export type RebaseResult =
       // `edit`: a conflict-free voluntary stop, resumed by `continue` after the
       // caller amends the tree (or `skip`/`abort`).
       readonly kind: 'stopped';
+      readonly commit: ObjectId;
+      readonly remaining: number;
+    }
+  | {
+      // A pick whose clean replay left HEAD's tree: HEAD stays at the last replayed
+      // commit and nothing was committed for it. Resumed by `continue` (commits what
+      // is staged, or drops the pick when nothing is), `skip` or `abort`.
+      readonly kind: 'empty';
       readonly commit: ObjectId;
       readonly remaining: number;
     };
@@ -395,6 +415,18 @@ const mergeUnderLock = async (
   });
 };
 
+/** git keeps a commit that started empty and drops only one the replay made empty; `keep` commits
+ *  the replayed one too. */
+const becameEmpty = async (
+  ctx: Context,
+  outcome: { readonly mergedTree: ObjectId; readonly oursTree: ObjectId },
+  cData: CommitData,
+  onEmpty: RedundantCommitPolicy,
+): Promise<boolean> =>
+  onEmpty !== 'keep' &&
+  outcome.mergedTree === outcome.oursTree &&
+  !(await isOriginallyEmpty(ctx, cData));
+
 /** Apply one commit onto the detached HEAD `ourId`; commit it (single-parent,
  *  `rebase (pick)`) when the clean merge changed the tree, else report `empty`. */
 const replayOne = async (
@@ -402,15 +434,12 @@ const replayOne = async (
   source: ObjectId,
   cData: CommitData,
   ourId: ObjectId,
-  reflogAction: string,
+  { reflogAction, onEmpty }: Pick<ReplayContext, 'reflogAction' | 'onEmpty'>,
 ): Promise<ReplayOutcome> => {
   if (cData.parents[0] === ourId) return fastForwardReplayed(ctx, source, reflogAction);
   const outcome = await mergeUnderLock(ctx, source, cData, ourId);
   if (outcome.kind !== 'clean') return outcome;
-  // git keeps a commit that started empty and drops only one the replay made empty.
-  if (outcome.mergedTree === outcome.oursTree && !(await isOriginallyEmpty(ctx, cData))) {
-    return { kind: 'empty' };
-  }
+  if (await becameEmpty(ctx, outcome, cData, onEmpty)) return { kind: 'empty' };
   return {
     kind: 'committed',
     id: await commitPick(ctx, outcome.mergedTree, cData, ourId, reflogAction),
@@ -482,6 +511,8 @@ interface ReplayContext extends FinishSides {
   readonly backupHeader?: RebaseBackupHeader;
   /** Set by a flat start only: git writes its `--empty=drop` default once and reads it back on `continue`. */
   readonly redundantCommits?: RedundantCommitPolicy;
+  /** What the loop does with a pick that became empty. */
+  readonly onEmpty: RedundantCommitPolicy;
   /** The submodule ignore modes the pre-flight read; a resumed run reads them afresh, as git's new process does. */
   readonly submoduleIgnores?: SubmoduleIgnoreModes;
 }
@@ -630,7 +661,7 @@ const replayLine = async (
     return outcome.kind === 'refused' ? refuseResetStep(ctx, rc, index, outcome) : outcome;
   }
   const cData = await readCommitData(ctx, line.oid);
-  if (line.action !== 'merge') return replayOne(ctx, line.oid, cData, cur, rc.reflogAction);
+  if (line.action !== 'merge') return replayOne(ctx, line.oid, cData, cur, rc);
   const step = { source: line.oid, original: cData, labels: line.labels, head: cur };
   return recreateMerge(ctx, { ...step, reflogAction: rc.reflogAction });
 };
@@ -775,6 +806,7 @@ const advanceFlat = async (
       return undefined;
     // git's dropped empty pick takes its AUTO_MERGE with it and is not recorded as rewritten.
     case 'empty':
+      if (rc.onEmpty === 'stop') return stopOnEmptyFlat(ctx, rc, index, flat);
       await removeAutoMerge(ctx);
       return undefined;
     case 'conflict':
@@ -790,6 +822,28 @@ const advanceFlat = async (
   }
 };
 
+/** A resumed flat loop without the policy file stops on an empty pick, as the interactive loop does. */
+const stopOnEmptyFlat = async (
+  ctx: Context,
+  rc: ReplayContext,
+  index: number,
+  flat: FlatProgress,
+): Promise<RebaseResult> => {
+  const line = rc.todo[index] as PlannedPick;
+  const cData = await readCommitData(ctx, line.oid);
+  const stopped = { source: line.oid, cData, message: cData.message };
+  await persistStop(ctx, rc, index, stopped, flat.rewritten);
+  await concludeEmptyStop(ctx, line.oid);
+  return { kind: 'empty', commit: line.oid, remaining: rc.todo.length - (index + 1) };
+};
+
+/** git unlinks REBASE_HEAD before each todo line. A stop writes it and leaves the loop, and a squash
+ *  group writes it only when it closes the todo (`closeSquashGroup`), so one unlink before the first
+ *  line is the same on-disk state. An empty todo leaves it, as the stop that ends a rebase does. */
+const beginReplay = async (ctx: Context, todo: ReadonlyArray<unknown>): Promise<void> => {
+  if (todo.length > 0) await deleteRebaseHead(ctx);
+};
+
 /** Replay `rc.todo` from the detached HEAD `ourId`; stop on conflict, else finish. */
 const replayFrom = async (
   ctx: Context,
@@ -803,6 +857,7 @@ const replayFrom = async (
     rewritten: [...seed.rewritten],
   };
   await refuseDirtyIndexBeforeFirstPick(ctx, rc, ourId);
+  await beginReplay(ctx, rc.todo);
   for (let i = 0; i < rc.todo.length; i += 1) {
     await removeAutoMerge(ctx);
     const stop = await advanceFlat(ctx, rc, i, await replayLine(ctx, rc, i, flat.cur), flat);
@@ -878,6 +933,8 @@ export const rebaseRun = async (
     workTree: 'rebase',
     settingsFirst: true,
   });
+  if (await amInProgress(ctx)) throw operationInProgress(AM);
+  if (await rebaseStateExists(ctx)) throw operationInProgress(REBASE);
   await assertNoPendingOperation(ctx);
   const sides = await resolveRunSides(ctx, input);
   if (input.interactive !== undefined && rebasingMerges(input.rebaseMerges)) {
@@ -971,6 +1028,7 @@ const startReplay = async (
     todo,
     backupHeader: backupHeaderOf(upstream, headCommit, onto),
     redundantCommits: 'drop',
+    onEmpty: 'drop',
     submoduleIgnores: preflight.modes,
   };
   return replayFrom(ctx, rc, onto, { applied: [], rewritten: [] });
@@ -1038,7 +1096,8 @@ const retryRescheduledPick = async (
   progress: RebaseProgress,
   head: ObjectId,
 ): Promise<RebaseResult> => {
-  const rc = { ...replayContextOf(progress), doneBefore: progress.done };
+  const policy = await readRedundantCommitPolicy(ctx);
+  const rc = { ...replayContextOf(progress, policy), doneBefore: progress.done };
   if (isInteractiveState(progress)) return retryInteractive(ctx, rc, head);
   return replayFrom(ctx, rc, head, { applied: [], rewritten: await readRewrittenList(ctx) });
 };
@@ -1055,6 +1114,7 @@ const retryInteractive = async (
     origHead: rc.origHead,
     doneBefore: commitEntries(rc.doneBefore),
     todo: commitEntries(rc.todo),
+    onEmpty: rc.onEmpty,
   };
   const group = await reopenedMeldGroup(ctx);
   // The group's earlier members sit in `rewritten-pending`, not `rewritten-list`: they land on the group head.
@@ -1097,7 +1157,7 @@ const continueStop = async (ctx: Context, state: RebaseState): Promise<RebaseRes
   const tree = await writeContinuedIndex(ctx);
   const stopped = stoppedCommit(state);
   const currentHead = await resolveRef(ctx, HEAD);
-  const rc = replayContextOf(state);
+  const rc = replayContextOf(state, await readRedundantCommitPolicy(ctx));
   const rewrittenBefore = await readRewrittenList(ctx);
   const mergeHead = await readMergeHead(ctx);
   const created = await commitResolution(ctx, state, tree, { head: currentHead, mergeHead });
@@ -1117,7 +1177,7 @@ const commitResolution = async (
   parents: { readonly head: ObjectId; readonly mergeHead: ObjectId | undefined },
 ): Promise<ObjectId | undefined> => {
   if (await treeMatchesCommit(ctx, tree, parents.head)) {
-    if (parents.mergeHead !== undefined) await dropPendingMerge(ctx);
+    await concludeCleanStop(ctx, parents.mergeHead);
     return undefined;
   }
   const resolutionId = await commitStoppedResolution(ctx, state, tree, parents);
@@ -1125,10 +1185,12 @@ const commitResolution = async (
   return resolutionId;
 };
 
-/** A merge resolved to HEAD's own tree commits nothing; its MERGE_HEAD and MERGE_MSG go, MERGE_MODE stays, as in git. */
-const dropPendingMerge = async (ctx: Context): Promise<void> => {
-  await ctx.fs.rm(`${ctx.layout.gitDir}/MERGE_HEAD`);
+/** A stop resolved to HEAD's own tree commits nothing; its MERGE_MSG and CHERRY_PICK_HEAD go
+ *  with any pending MERGE_HEAD, while MERGE_MODE and AUTO_MERGE stay, as in git. */
+const concludeCleanStop = async (ctx: Context, mergeHead: ObjectId | undefined): Promise<void> => {
+  if (mergeHead !== undefined) await ctx.fs.rm(`${ctx.layout.gitDir}/MERGE_HEAD`);
   await clearMergeMsg(ctx);
+  await clearCherryPickHead(ctx);
 };
 
 /** git's `has_unstaged_changes` gate: a tracked file changed but not staged stops `--continue`. */
@@ -1139,6 +1201,7 @@ const assertNothingUnstaged = async (ctx: Context): Promise<void> => {
 
 const replayContextOf = (
   state: Pick<RebaseProgress, 'headName' | 'onto' | 'origHead' | 'done' | 'remaining'>,
+  onEmpty: RedundantCommitPolicy,
 ): ReplayContext => ({
   reflogAction: REBASE_REFLOG_ACTION,
   branch: branchOf(state.headName),
@@ -1146,6 +1209,7 @@ const replayContextOf = (
   origHead: state.origHead,
   doneBefore: state.done,
   todo: state.remaining,
+  onEmpty,
 });
 
 /** Commit the staged resolution as the stopped commit (its author, the current
@@ -1200,7 +1264,8 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
   await removeBranchState(ctx, 'silent');
   // git's continue records the skipped commit as rewritten to HEAD.
   const skipped = [stoppedCommit(state), currentHead] as const;
-  return replayFrom(ctx, replayContextOf(state), currentHead, {
+  const policy = await readRedundantCommitPolicy(ctx);
+  return replayFrom(ctx, replayContextOf(state, policy), currentHead, {
     applied: [],
     rewritten: [...(await readRewrittenList(ctx)), skipped],
   });
@@ -1225,6 +1290,7 @@ export const rebaseAbort = async (ctx: Context): Promise<RebaseAbortResult> => {
   await returnHeadFromRebase(ctx, { branch, origHead: state.origHead, currentHead });
   await removeBranchState(ctx, 'silent');
   await deleteRewrittenRefs(ctx, state.done);
+  await deleteRebaseHead(ctx);
   await endRebaseState(ctx);
   return { head: state.origHead, headName: state.headName };
 };
@@ -1422,11 +1488,13 @@ type Step =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'advanced'; readonly created: ObjectId }
   | { readonly kind: 'edit-stop'; readonly created: ObjectId }
+  | { readonly kind: 'empty' }
   | WorktreeRefusal;
 
 type Produced =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'committed'; readonly created: ObjectId }
+  | { readonly kind: 'empty' }
   | WorktreeRefusal;
 
 const fastForwardProduced = async (ctx: Context, target: ObjectId): Promise<Produced> => {
@@ -1442,10 +1510,12 @@ const produceOnto = async (
   cData: CommitData,
   head: ObjectId,
   reflog: string,
+  onEmpty: RedundantCommitPolicy,
 ): Promise<Produced> => {
   if (cData.parents[0] === head) return fastForwardProduced(ctx, inst.oid);
   const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
   if (outcome.kind !== 'clean') return outcome;
+  if (await becameEmpty(ctx, outcome, cData, onEmpty)) return { kind: 'empty' };
   const created = await commitAndAdvance(ctx, {
     tree: outcome.mergedTree,
     parent: head,
@@ -1463,6 +1533,7 @@ const stepPick = async (
   inst: PlannedInstruction,
   cData: CommitData,
   head: ObjectId,
+  onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
   const produced = await produceOnto(
     ctx,
@@ -1470,6 +1541,7 @@ const stepPick = async (
     cData,
     head,
     rebasePickReflog(subjectLine(cData.message)),
+    onEmpty,
   );
   if (produced.kind !== 'committed') return produced;
   return { kind: 'advanced', created: produced.created };
@@ -1481,6 +1553,7 @@ const stepEdit = async (
   inst: PlannedInstruction,
   cData: CommitData,
   head: ObjectId,
+  onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
   const produced = await produceOnto(
     ctx,
@@ -1488,6 +1561,7 @@ const stepEdit = async (
     cData,
     head,
     rebaseEditReflog(subjectLine(cData.message)),
+    onEmpty,
   );
   if (produced.kind !== 'committed') return produced;
   return { kind: 'edit-stop', created: produced.created };
@@ -1505,6 +1579,7 @@ const stepReword = async (
   inst: PlannedInstruction,
   cData: CommitData,
   head: ObjectId,
+  onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
   // Stryker disable next-line BooleanLiteral: equivalent — `planInteractive` rejects an empty reword message upfront, and a reword reached on a resume falls back to the commit's own non-empty message, so the cleaned message is never empty here.
   const message = sanitizeMessage(inst.message ?? cData.message, { allowEmpty: false });
@@ -1514,6 +1589,7 @@ const stepReword = async (
     cData,
     head,
     rebaseRewordReflog(subjectLine(cData.message)),
+    onEmpty,
   );
   if (produced.kind !== 'committed') return produced;
   return { kind: 'advanced', created: await amendMessage(ctx, produced.created, message) };
@@ -1542,10 +1618,11 @@ const stepInstruction = (
   inst: PlannedInstruction,
   cData: CommitData,
   head: ObjectId,
+  onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
-  if (inst.action === 'reword') return stepReword(ctx, inst, cData, head);
-  if (inst.action === 'edit') return stepEdit(ctx, inst, cData, head);
-  return stepPick(ctx, inst, cData, head);
+  if (inst.action === 'reword') return stepReword(ctx, inst, cData, head, onEmpty);
+  if (inst.action === 'edit') return stepEdit(ctx, inst, cData, head, onEmpty);
+  return stepPick(ctx, inst, cData, head, onEmpty);
 };
 
 /** The replay context. `doneBefore` are the instructions completed before this
@@ -1560,6 +1637,8 @@ interface InteractiveContext {
   readonly backupHeader?: RebaseBackupHeader;
   /** Set by an interactive start only: git's `rebase -i` default writes no policy file. */
   readonly redundantCommits?: RedundantCommitPolicy;
+  /** What the loop does with a pick that became empty: a start stops, a resume reads git's policy file. */
+  readonly onEmpty: RedundantCommitPolicy;
 }
 
 interface StopFields {
@@ -1670,7 +1749,25 @@ interface ReplaySeed {
 type MeldOutcome =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'committed'; readonly created: ObjectId; readonly message: string }
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'dropped' }
   | WorktreeRefusal;
+
+/** git amends the group commit with the empty-commit check on: a meld that lands on the group commit's
+ *  parent tree stops, unless the merge changed nothing and the member was empty by origin. */
+const meldEmptiesGroup = async (
+  ctx: Context,
+  outcome: { readonly mergedTree: ObjectId; readonly oursTree: ObjectId },
+  cData: CommitData,
+  headData: CommitData,
+): Promise<boolean> => {
+  const parentId = headData.parents[0];
+  const parentTree =
+    parentId === undefined ? emptyTreeOid(ctx.hashConfig) : await treeOf(ctx, parentId);
+  if (outcome.mergedTree !== parentTree) return false;
+  // Stryker disable next-line ConditionalExpression: equivalent — an originally empty member changes nothing on its side, so its clean merge always yields oursTree; the first operand only skips the tree read, as git's is_index_unchanged does.
+  return outcome.mergedTree !== outcome.oursTree || !(await isOriginallyEmpty(ctx, cData));
+};
 
 const meldGroupMember = async (
   ctx: Context,
@@ -1679,10 +1776,15 @@ const meldGroupMember = async (
   head: ObjectId,
   group: MeldGroup,
   isLast: boolean,
+  onEmpty: RedundantCommitPolicy,
 ): Promise<MeldOutcome> => {
   const headData = await readCommitData(ctx, head);
   const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
   if (outcome.kind !== 'clean') return outcome;
+  if (onEmpty === 'drop' && (await becameEmpty(ctx, outcome, cData, onEmpty))) {
+    return { kind: 'dropped' };
+  }
+  if (await meldEmptiesGroup(ctx, outcome, cData, headData)) return { kind: 'empty' };
   const message = joinMeldGroup(group, inst, cData, isLast);
   const created = await commitAndAdvance(ctx, {
     tree: outcome.mergedTree,
@@ -1696,6 +1798,15 @@ const meldGroupMember = async (
   return { kind: 'committed', created, message };
 };
 
+/** git writes a member into `message-squash` and `current-fixups` before it picks it, so a member
+ *  the drop policy then drops still shows in the group's message. */
+const noteMeldMessage = (group: MeldGroup, inst: PlannedInstruction, cData: CommitData): void => {
+  group.members.push({ message: cData.message, skip: inst.action === 'fixup' });
+  group.fixups.push({ action: inst.action as 'squash' | 'fixup', oid: inst.oid });
+  // Stryker disable next-line ConditionalExpression: equivalent — forcing the `inst.message !== undefined` guard true makes a squash with no message assign `group.inline = undefined`, leaving the already-`undefined` field unchanged. (The whole-condition `→ true` and `&&` → `||` mutants are killed by the fixup-carrying-an-inline-message test.)
+  if (inst.action === 'squash' && inst.message !== undefined) group.inline = inst.message;
+};
+
 /** Add `inst` to the group and return the melded message: the template, or
  *  — on the group's last member — the cleaned final message. */
 const joinMeldGroup = (
@@ -1704,11 +1815,8 @@ const joinMeldGroup = (
   cData: CommitData,
   isLast: boolean,
 ): string => {
-  group.members.push({ message: cData.message, skip: inst.action === 'fixup' });
-  group.fixups.push({ action: inst.action as 'squash' | 'fixup', oid: inst.oid });
+  noteMeldMessage(group, inst, cData);
   group.pending.push(inst.oid);
-  // Stryker disable next-line ConditionalExpression: equivalent — forcing the `inst.message !== undefined` guard true makes a squash with no message assign `group.inline = undefined`, leaving the already-`undefined` field unchanged. (The whole-condition `→ true` and `&&` → `||` mutants are killed by the fixup-carrying-an-inline-message test.)
-  if (inst.action === 'squash' && inst.message !== undefined) group.inline = inst.message;
   const template = buildCombinedMessage([{ message: group.baseMessage }, ...group.members]);
   return isLast
     ? // Stryker disable next-line BooleanLiteral: equivalent — an empty squash inline message is rejected upfront by `planInteractive`; otherwise the template fallback retains the base commit's non-empty message, so it is never empty here.
@@ -1731,6 +1839,7 @@ const replayInteractive = async (
     rewritten: [...seed.rewritten],
     group: seed.group ?? (await meldGroupFrom(ctx, startHead)),
   };
+  await beginReplay(ctx, ic.todo);
   for (let i = 0; i < ic.todo.length; i += 1) {
     const outcome = await replayInstruction(ctx, ic, i, replay);
     if ('stop' in outcome) return outcome.stop;
@@ -1811,15 +1920,53 @@ const replayMeld = async (
 ): Promise<InteractiveLineOutcome> => {
   const { ic, index, inst, cData } = line;
   const isLast = !meldContinues(ic.todo, index);
-  const meld = await meldGroupMember(ctx, inst, cData, replay.head, replay.group, isLast);
+  const meld = await meldGroupMember(
+    ctx,
+    inst,
+    cData,
+    replay.head,
+    replay.group,
+    isLast,
+    ic.onEmpty,
+  );
   if (meld.kind === 'refused') return refuseMeldMember(ctx, line, replay, meld);
+  if (meld.kind === 'empty') return { stop: await stopOnEmptyMeld(ctx, line, replay) };
+  if (meld.kind === 'dropped') return dropMeldMember(ctx, line, replay, isLast);
   if (meld.kind === 'conflict') {
     await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
     return { stop: conflictResult(inst.oid, meld.conflicts, remainingAfter(line)) };
   }
   await fireAmendRewrite(ctx, replay.head, meld.created);
   const recorded = recordCreated(replay, inst.oid, meld.created);
-  return { next: meldContinues(ic.todo, index) ? recorded : flushMeldGroup(recorded) };
+  if (meldContinues(ic.todo, index)) return { next: recorded };
+  await closeSquashGroup(ctx, line, replay.group);
+  return { next: flushMeldGroup(recorded) };
+};
+
+/** git commits a group holding a `squash` through its message editor and writes REBASE_HEAD for it;
+ *  the next todo line unlinks it, so only a group closing the todo leaves it behind. */
+const closeSquashGroup = async (
+  ctx: Context,
+  line: ReplayedLine,
+  group: MeldGroup,
+): Promise<void> => {
+  if (remainingAfter(line) > 0) return;
+  if (!group.fixups.some((member) => member.action === 'squash')) return;
+  await writeRebaseHead(ctx, line.inst.oid);
+};
+
+/** git's `--empty=drop` drops a member the replay made empty: the group keeps its commit, the member
+ *  answers to nothing in `rewritten-list`, and only a later member's commit carries its message. */
+const dropMeldMember = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+  isLast: boolean,
+): Promise<InteractiveLineOutcome> => {
+  await removeAutoMerge(ctx);
+  if (isLast) return { next: flushMeldGroup(replay) };
+  noteMeldMessage(replay.group, line.inst, line.cData);
+  return { next: replay };
 };
 
 /** git flushes `rewritten-pending` when its group ends: every member answers to the group's final commit. */
@@ -1884,6 +2031,18 @@ const meldStopFields = (line: ReplayedLine, replay: InteractiveReplay): StopFiel
   };
 };
 
+/** The member's clean merge left the group commit's parent tree: persist the meld stop first, as git's
+ *  amend dies over an already-written stop when a status-class key is malformed. */
+const stopOnEmptyMeld = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<RebaseResult> => {
+  await persistInteractiveStop(ctx, line.ic, line.index, meldStopFields(line, replay));
+  await assertDiffConfigValid(ctx, 'status');
+  return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
+};
+
 /** A refused squash/fixup member: reschedule it with the group's files, not `rewritten-list`. */
 const refuseMeldMember = (
   ctx: Context,
@@ -1924,11 +2083,12 @@ const replayStep = async (
   replay: InteractiveReplay,
 ): Promise<InteractiveLineOutcome> => {
   const { inst, cData } = line;
-  const step = await stepInstruction(ctx, inst, cData, replay.head);
+  const step = await stepInstruction(ctx, inst, cData, replay.head, line.ic.onEmpty);
   if (step.kind === 'refused') return refuseInteractiveLine(ctx, line, replay, step);
   if (step.kind === 'conflict') {
     return { stop: await stopOnStepConflict(ctx, line, replay, step.conflicts) };
   }
+  if (step.kind === 'empty') return emptyPick(ctx, line, replay);
   if (step.kind === 'edit-stop')
     return { stop: await stopForEdit(ctx, line, replay, step.created) };
   const next = recordCreated(replay, inst.oid, step.created);
@@ -1949,6 +2109,53 @@ const stopOnStepConflict = async (
     mergeMsg: message,
   });
   return conflictResult(line.inst.oid, conflicts, remainingAfter(line));
+};
+
+/** git's `--empty=drop` drops the pick with its AUTO_MERGE and records no rewrite, still stopping for
+ *  an `edit` line; the other policy stops. */
+const emptyPick = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<InteractiveLineOutcome> => {
+  if (line.ic.onEmpty === 'stop') return { stop: await stopOnEmptyPick(ctx, line, replay) };
+  await removeAutoMerge(ctx);
+  if (line.inst.action === 'edit') return { stop: await stopForDroppedEdit(ctx, line, replay) };
+  return { next: replay };
+};
+
+/** git stops at a dropped `edit` line with nothing to amend: HEAD stays at the previous commit. */
+const stopForDroppedEdit = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<RebaseResult> => {
+  await persistInteractiveStop(ctx, line.ic, line.index, {
+    ...stoppedLineFields(line, line.cData.message),
+    rewritten: replay.rewritten,
+  });
+  return { kind: 'stopped', commit: line.inst.oid, remaining: remainingAfter(line) };
+};
+
+/** The clean replay left HEAD's tree: persist the stop first, as git's commit child
+ *  dies over an already-written stop when a status-class key is malformed. */
+const stopOnEmptyPick = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<RebaseResult> => {
+  await persistInteractiveStop(ctx, line.ic, line.index, {
+    ...stoppedLineFields(line, line.cData.message),
+    rewritten: replay.rewritten,
+    mergeMsg: line.cData.message,
+  });
+  await concludeEmptyStop(ctx, line.inst.oid);
+  return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
+};
+
+const concludeEmptyStop = async (ctx: Context, source: ObjectId): Promise<void> => {
+  await writeCherryPickHead(ctx, source);
+  await assertDiffConfigValid(ctx, 'status');
 };
 
 const stopForEdit = async (
@@ -1993,6 +2200,7 @@ const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promis
       shortOnto: shortOid(plan.onto),
     },
     redundantCommits: 'stop',
+    onEmpty: 'stop',
   };
   const seed: ReplaySeed = {
     applied: folded.map((t) => ({ source: t.oid, created: t.oid })),
@@ -2045,12 +2253,14 @@ const rebaseContinueInteractive = async (
     origHead: state.origHead,
     doneBefore: commitEntries(state.done),
     todo: commitEntries(state.remaining),
+    onEmpty: await readRedundantCommitPolicy(ctx),
   };
   const tree = await writeContinuedIndex(ctx);
   const currentHead = await resolveRef(ctx, HEAD);
   const resumeHead = await resumeInteractiveStop(ctx, state, tree, currentHead);
   // git's `commit_staged_changes` drops AUTO_MERGE once it commits the stop.
   if (resumeHead !== currentHead) await concludeStopCommit(ctx);
+  else await concludeCleanStop(ctx, undefined);
   return replayInteractive(ctx, ic, resumeHead, await resumedSeed(ctx, ic, state, resumeHead));
 };
 
@@ -2084,10 +2294,11 @@ const resumedSeed = async (
   return { applied: [], rewritten: listed, group };
 };
 
-/** The commit that concludes a stop takes its `AUTO_MERGE` and `MERGE_MSG` with it. */
+/** The commit that concludes a stop takes its `AUTO_MERGE`, `MERGE_MSG` and `CHERRY_PICK_HEAD` with it. */
 const concludeStopCommit = async (ctx: Context): Promise<void> => {
   await removeAutoMerge(ctx);
   await clearMergeMsg(ctx);
+  await clearCherryPickHead(ctx);
 };
 
 /** git's `commit_staged_changes`: nothing staged against HEAD → keep HEAD (the
@@ -2177,6 +2388,7 @@ const isEditStop = (state: RebaseState): state is RebaseState & { readonly amend
 const rebaseSkipInteractive = async (ctx: Context, state: RebaseState): Promise<RebaseResult> => {
   const target = await resolveRef(ctx, HEAD);
   await protectedResetWorktreeToCommit(ctx, target);
+  await removeBranchState(ctx, 'silent');
   if (isEditStop(state)) return rebaseContinueInteractive(ctx, state);
   const ic: InteractiveContext = {
     branch: branchOf(state.headName),
@@ -2184,6 +2396,7 @@ const rebaseSkipInteractive = async (ctx: Context, state: RebaseState): Promise<
     origHead: state.origHead,
     doneBefore: commitEntries(state.done),
     todo: commitEntries(state.remaining),
+    onEmpty: await readRedundantCommitPolicy(ctx),
   };
   return replayInteractive(ctx, ic, target, await resumedSeed(ctx, ic, state, target));
 };

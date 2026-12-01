@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AM,
   CHERRY_PICK,
   CHERRY_PICK_ABORT,
   CHERRY_PICK_CONTINUE,
@@ -16,9 +17,9 @@ import {
 
 describe('Given the git operation-label vocabulary', () => {
   describe('When reading the pending-operation set', () => {
-    it('Then PENDING_OPERATIONS lists merge, rebase, cherry-pick, revert in order', () => {
+    it('Then PENDING_OPERATIONS lists merge, rebase, cherry-pick, revert, am in order', () => {
       // Arrange / Act / Assert
-      expect(PENDING_OPERATIONS).toEqual(['merge', 'rebase', 'cherry-pick', 'revert']);
+      expect(PENDING_OPERATIONS).toEqual(['merge', 'rebase', 'cherry-pick', 'revert', 'am']);
     });
   });
 
@@ -28,6 +29,7 @@ describe('Given the git operation-label vocabulary', () => {
       ['REBASE', REBASE, 'rebase'],
       ['CHERRY_PICK', CHERRY_PICK, 'cherry-pick'],
       ['REVERT', REVERT, 'revert'],
+      ['AM', AM, 'am'],
     ])('Then %s is the %s operation label', (_name, actual, expected) => {
       // Arrange / Act / Assert
       expect(actual).toBe(expected);

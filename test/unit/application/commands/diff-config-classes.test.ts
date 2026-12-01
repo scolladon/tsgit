@@ -55,7 +55,9 @@ import { submoduleList } from '../../../../src/application/commands/submodule.js
 import { tagCreate } from '../../../../src/application/commands/tag.js';
 import { whatchanged } from '../../../../src/application/commands/whatchanged.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
+import { readCommitData } from '../../../../src/application/primitives/internal/read-commit-data.js';
 import { deriveSubmoduleCloneContext } from '../../../../src/application/primitives/internal/submodule-context.js';
+import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
@@ -64,6 +66,7 @@ import type {
   Blob,
   FilePath,
   ObjectId,
+  RefName,
 } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
@@ -841,6 +844,51 @@ const sideAddingB = async (main: 'carries-b' | 'lacks-b'): Promise<Context> => {
   return ctx;
 };
 
+/** `main` commits `b` and `c` together and `side` only `b`, so `side` is not patch-identical yet picks to nothing; HEAD on `side`. */
+const sideBecomingEmptyOnMain = async (): Promise<Context> => {
+  const ctx = await seededRepo();
+  await appendConfig(ctx, IDENTITY);
+  await branchCreate(ctx, { name: 'side' });
+  await checkout(ctx, { rev: 'side' });
+  await commitNamed(ctx, 'b', 'b\n');
+  await checkout(ctx, { rev: 'main' });
+  await writeNamed(ctx, 'b', 'b\n');
+  await writeNamed(ctx, 'c', 'c\n');
+  await commit(ctx, { message: 'add b and c', author: AUTHOR });
+  await checkout(ctx, { rev: 'side' });
+  return ctx;
+};
+
+const rebaseOverEmptySide = async (ctx: Context): Promise<unknown> =>
+  rebaseRun(ctx, {
+    upstream: 'main',
+    interactive: [{ action: 'pick', oid: await resolveRef(ctx, 'refs/heads/side' as RefName) }],
+  });
+
+/** `side` adds `b` then removes it again, so folding the second into the first leaves the first's parent tree. */
+const sideUndoingItself = async (): Promise<Context> => {
+  const ctx = await seededRepo();
+  await appendConfig(ctx, IDENTITY);
+  await branchCreate(ctx, { name: 'side' });
+  await checkout(ctx, { rev: 'side' });
+  await commitNamed(ctx, 'b', 'b\n');
+  await rm(ctx, ['b']);
+  await commit(ctx, { message: 'drop b', author: AUTHOR });
+  return ctx;
+};
+
+const rebaseFixupUndoingItself = async (ctx: Context): Promise<unknown> => {
+  const dropped = await resolveRef(ctx, 'refs/heads/side' as RefName);
+  const added = (await readCommitData(ctx, dropped)).parents[0] as ObjectId;
+  return rebaseRun(ctx, {
+    upstream: 'main',
+    interactive: [
+      { action: 'pick', oid: added },
+      { action: 'fixup', oid: dropped },
+    ],
+  });
+};
+
 const IGNORE_SUBMODULES_BOGUS = '[diff]\n\tignoreSubmodules = bogus\n';
 
 const EMPTY_STOPS: ReadonlyArray<
@@ -869,6 +917,18 @@ const EMPTY_STOPS: ReadonlyArray<
     () => sideAddingB('lacks-b'),
     (ctx) => revertRun(ctx, { commits: ['side', 'main'] }),
     'sequencer/todo',
+  ],
+  [
+    'rebaseRun -i over a pick that became empty',
+    sideBecomingEmptyOnMain,
+    rebaseOverEmptySide,
+    'CHERRY_PICK_HEAD',
+  ],
+  [
+    'rebaseRun -i over a fixup that empties its group',
+    sideUndoingItself,
+    rebaseFixupUndoingItself,
+    'rebase-merge/amend',
   ],
 ];
 
@@ -908,6 +968,22 @@ describe('Given a pick or revert that stops empty and a malformed status-class k
         code: 'CONFIG_INVALID_ENUM_VALUE',
         key: 'diff.ignoresubmodules',
         value: 'bogus',
+      });
+    });
+
+    it('Then rebaseRun -i over a pick that became empty refuses on status.renamelimit', async () => {
+      // Arrange
+      const ctx = await sideBecomingEmptyOnMain();
+      await appendConfig(ctx, '[status]\n\trenamelimit = abc\n');
+
+      // Act
+      const error = await catchTsgitError(() => rebaseOverEmptySide(ctx));
+
+      // Assert
+      expect(error.data).toMatchObject({
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'status.renamelimit',
+        value: 'abc',
       });
     });
 

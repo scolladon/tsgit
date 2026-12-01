@@ -1,18 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
-import {
-  clearRebaseState,
-  readRebaseHead,
-  readRebaseProgress,
-  readRebaseState,
-  readRewrittenList,
-  rebaseInProgress,
-  writeRebaseStop,
-  writeRescheduledLine,
-  writeRescheduledPick,
-} from '../../../../../src/application/commands/internal/rebase-state.js';
 import type { AuthorIdentity, ObjectId } from '../../../../../src/domain/objects/index.js';
-import { rebaseTodoBackup } from '../../../../../src/domain/rebase/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
 // Object verification is updateRef's concern; these suites pin the state layout with ids no store holds.
@@ -25,6 +12,28 @@ vi.mock(
     assertRefTargetValid: async () => undefined,
   }),
 );
+
+// A worker that shares its module registry may already hold rebase-state bound to the real
+// ref-target; a fresh import is the one the mock above reaches, and the context and todo
+// helpers come from that same fresh graph.
+vi.resetModules();
+const { createMemoryContext } = await import(
+  '../../../../../src/adapters/memory/memory-adapter.js'
+);
+const { rebaseTodoBackup } = await import('../../../../../src/domain/rebase/index.js');
+const {
+  clearRebaseState,
+  deleteRebaseHead,
+  readRebaseHead,
+  readRebaseProgress,
+  readRebaseState,
+  readRedundantCommitPolicy,
+  readRewrittenList,
+  rebaseInProgress,
+  writeRebaseStop,
+  writeRescheduledLine,
+  writeRescheduledPick,
+} = await import('../../../../../src/application/commands/internal/rebase-state.js');
 
 const ONTO = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as ObjectId;
 const ORIG = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' as ObjectId;
@@ -281,6 +290,61 @@ describe('rebase-state', () => {
       });
     });
 
+    describe('When readRedundantCommitPolicy reads a state holding drop_redundant_commits', () => {
+      it('Then it answers drop', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, { ...STOP, redundantCommits: 'drop' });
+        const sut = readRedundantCommitPolicy;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toBe('drop');
+      });
+    });
+
+    describe('When readRedundantCommitPolicy reads a state without drop_redundant_commits', () => {
+      it('Then it answers stop', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, STOP);
+        const sut = readRedundantCommitPolicy;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toBe('stop');
+      });
+    });
+
+    describe.each([
+      { label: 'keep_redundant_commits', files: ['keep_redundant_commits'], policy: 'keep' },
+      {
+        label: 'both policy files',
+        files: ['keep_redundant_commits', 'drop_redundant_commits'],
+        policy: 'keep',
+      },
+    ])('When readRedundantCommitPolicy reads a state holding $label', ({ files, policy }) => {
+      it(`Then it answers ${policy}`, async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, STOP);
+        for (const name of files) {
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/${name}`, '');
+        }
+        const sut = readRedundantCommitPolicy;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toBe(policy);
+      });
+    });
+
     describe('When rebaseInProgress is queried then the state is cleared', () => {
       it('Then it reports true, and false after the clear', async () => {
         // Arrange
@@ -295,7 +359,7 @@ describe('rebase-state', () => {
     });
 
     describe('When clearRebaseState removes it', () => {
-      it('Then the state dir and REBASE_HEAD are gone', async () => {
+      it('Then the state dir is gone and REBASE_HEAD stays', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await writeRebaseStop(ctx, STOP);
@@ -305,6 +369,20 @@ describe('rebase-state', () => {
 
         // Assert
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+        expect(await readRebaseHead(ctx)).toBe(T2);
+      });
+    });
+
+    describe('When deleteRebaseHead runs', () => {
+      it('Then REBASE_HEAD is gone', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, STOP);
+
+        // Act
+        await deleteRebaseHead(ctx);
+
+        // Assert
         expect(await readRebaseHead(ctx)).toBeUndefined();
       });
     });
