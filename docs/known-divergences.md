@@ -118,6 +118,14 @@ A damaged object, ref, index or state file, or a file the process cannot read.
   # main a9c5bcd5: same
   ```
 
+- **32.101** (rebase) An interactive rebase with an invalid `diff.algorithm` detaches HEAD and throws before it writes `rebase-merge/`, where git writes `rebase-merge/` and then dies at the first pick — pinned against git 2.56.1. git `rebase -i other` exits 128 (`fatal: unknown value for config 'diff.algorithm': bogus`), leaves HEAD detached at `other` and writes `rebase-merge/`; tsgit `rebase.run({ upstream: 'other', interactive: [...] })` throws `CONFIG_UNKNOWN_VALUE { key: 'diff.algorithm', value: 'bogus' }`, leaves HEAD detached at `other` and writes no `rebase-merge/` to abort. `rebaseRunInteractive` detaches before the first line reads the diff config. Pre-existing on main. Locus: `src/application/commands/rebase.ts`.
+  Not folded: out of scope.
+  ```
+  git config diff.algorithm bogus
+  git   rc=128  HEAD detached at other  rebase-merge: author-script done end git-rebase-todo … onto orig-head
+  tsgit threw {"code":"CONFIG_UNKNOWN_VALUE","key":"diff.algorithm","value":"bogus"}  HEAD detached at other  rebase-merge absent
+  ```
+
 ## Message only
 
 Exit codes and data match git; only the wording or the named path differs.
