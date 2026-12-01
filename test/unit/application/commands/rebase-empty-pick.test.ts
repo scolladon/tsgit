@@ -7,6 +7,7 @@ import { checkout } from '../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import {
+  type RebaseInstruction,
   rebaseContinue,
   rebaseRun,
   rebaseSkip,
@@ -23,6 +24,7 @@ import { writeTree } from '../../../../src/application/primitives/write-tree.js'
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
+import { rebaseTodoBackup } from '../../../../src/domain/rebase/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
 const AUTHOR: AuthorIdentity = {
@@ -951,6 +953,234 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
 
       // Assert
       expect(result).toEqual({ kind: 'empty', commit: o2, remaining: 1 });
+    });
+  });
+});
+
+describe('rebaseRun -i todo backup', () => {
+  /** seedEmptyPick plus, on request, an oq on other with a patch-identical oqTwin on withO, or the conflicting oa / oc pair. */
+  const seedDefaultTodo = async (extra: 'oqTwin' | 'conflict' | 'plain' = 'plain') => {
+    const seed = await seedEmptyPick();
+    const { ctx } = seed;
+    if (extra === 'plain') return { ...seed, oqTwin: undefined, oc: undefined };
+    await checkout(ctx, { rev: 'other' });
+    const otherTip =
+      extra === 'oqTwin'
+        ? await writeAddCommit(ctx, 'q', 'q\n', 'oq')
+        : await writeAddCommit(ctx, 'a', 'U\n2\n3\n', 'oa');
+    await checkout(ctx, { rev: 'withO' });
+    const oqTwin = extra === 'oqTwin' ? await writeAddCommit(ctx, 'q', 'q\n', 'oqTwin') : undefined;
+    const oc = extra === 'conflict' ? await writeAddCommit(ctx, 'a', 'W\n2\n3\n', 'oc') : undefined;
+    return { ...seed, otherTip, oqTwin, oc };
+  };
+
+  const backupOf = async (
+    ctx: Context,
+    otherTip: ObjectId,
+    picks: ReadonlyArray<readonly [ObjectId, string]>,
+  ): Promise<string> =>
+    rebaseTodoBackup(
+      picks.map(([oid, subject]) => ({ action: 'pick', oid, subject })),
+      {
+        shortUpstream: otherTip.slice(0, 7),
+        shortOrigHead: (await resolveRef(ctx, 'refs/heads/withO' as RefName)).slice(0, 7),
+        shortOnto: otherTip.slice(0, 7),
+      },
+    );
+
+  describe.each<{
+    readonly title: string;
+    readonly lines: (o: Record<'o1' | 'o2' | 'o3', ObjectId>) => ReadonlyArray<RebaseInstruction>;
+  }>([
+    {
+      title: 'reword o2 over the empty stop',
+      lines: (o: Record<'o1' | 'o2' | 'o3', ObjectId>) => [
+        { action: 'pick', oid: o.o1 },
+        { action: 'reword', oid: o.o2, message: 'o2' },
+        { action: 'pick', oid: o.o3 },
+      ],
+    },
+    {
+      title: 'edit o2 over the empty stop',
+      lines: (o: Record<'o1' | 'o2' | 'o3', ObjectId>) => [
+        { action: 'pick', oid: o.o1 },
+        { action: 'edit', oid: o.o2 },
+        { action: 'pick', oid: o.o3 },
+      ],
+    },
+    {
+      title: 'drop o1 first, stopping empty at o2',
+      lines: (o: Record<'o1' | 'o2' | 'o3', ObjectId>) => [
+        { action: 'drop', oid: o.o1 },
+        { action: 'pick', oid: o.o2 },
+        { action: 'pick', oid: o.o3 },
+      ],
+    },
+    {
+      title: 'edit o1, stopping at the edit',
+      lines: (o: Record<'o1' | 'o2' | 'o3', ObjectId>) => [
+        { action: 'edit', oid: o.o1 },
+        { action: 'pick', oid: o.o2 },
+        { action: 'pick', oid: o.o3 },
+      ],
+    },
+    {
+      title: 'the reorder o2, o3, o1',
+      lines: (o: Record<'o1' | 'o2' | 'o3', ObjectId>) => [
+        { action: 'pick', oid: o.o2 },
+        { action: 'pick', oid: o.o3 },
+        { action: 'pick', oid: o.o1 },
+      ],
+    },
+  ])('Given S and $title', ({ lines }) => {
+    describe('When the run stops', () => {
+      it('Then the backup is the three default picks, whatever the lines', async () => {
+        // Arrange
+        const { ctx, o1, o2, o3, otherTip } = await seedEmptyPick();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'other', interactive: lines({ o1, o2, o3 }) });
+
+        // Assert
+        expect(await readMerge(ctx, 'git-rebase-todo.backup')).toBe(
+          await backupOf(ctx, otherTip, [
+            [o1, 'o1'],
+            [o2, 'o2'],
+            [o3, 'o3'],
+          ]),
+        );
+      });
+    });
+  });
+
+  describe.each([
+    {
+      title: 'a squash meld conflict stop',
+      last: (oc: ObjectId) => ({ action: 'squash', oid: oc }) as const,
+    },
+    {
+      title: 'a plain conflict stop',
+      last: (oc: ObjectId) => ({ action: 'pick', oid: oc }) as const,
+    },
+  ])('Given the conflict pair and $title', ({ last }) => {
+    describe('When pick o1, drop o2, pick o3 and the last line run', () => {
+      it('Then the backup is the four default picks', async () => {
+        // Arrange
+        const { ctx, o1, o2, o3, oc, otherTip } = await seedDefaultTodo('conflict');
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, {
+          upstream: 'other',
+          interactive: [
+            { action: 'pick', oid: o1 },
+            { action: 'drop', oid: o2 },
+            { action: 'pick', oid: o3 },
+            last(oc as ObjectId),
+          ],
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await readMerge(ctx, 'git-rebase-todo.backup')).toBe(
+          await backupOf(ctx, otherTip, [
+            [o1, 'o1'],
+            [o2, 'o2'],
+            [o3, 'o3'],
+            [oc as ObjectId, 'oc'],
+          ]),
+        );
+      });
+    });
+  });
+
+  describe('Given edit o1, pick o3, pick oqTwin whose patch other carries as oq', () => {
+    describe('When the run stops at the edit', () => {
+      it('Then the backup is the three default picks, oqTwin absent', async () => {
+        // Arrange
+        const { ctx, o1, o2, o3, oqTwin, otherTip } = await seedDefaultTodo('oqTwin');
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'other',
+          interactive: [
+            { action: 'edit', oid: o1 },
+            { action: 'pick', oid: o3 },
+            { action: 'pick', oid: oqTwin as ObjectId },
+          ],
+        });
+
+        // Assert
+        expect(await readMerge(ctx, 'git-rebase-todo.backup')).toBe(
+          await backupOf(ctx, otherTip, [
+            [o1, 'o1'],
+            [o2, 'o2'],
+            [o3, 'o3'],
+          ]),
+        );
+      });
+    });
+  });
+
+  describe('Given addF refused by an untracked f and removeF after o3', () => {
+    describe('When reword o1, drop o2, pick o3, pick addF, pick removeF run', () => {
+      it('Then the refusal leaves the five default picks as the backup', async () => {
+        // Arrange
+        const { ctx, o1, o2, o3, otherTip } = await seedEmptyPick();
+        const addF = await writeAddCommit(ctx, 'f', 'f\n', 'addF');
+        const removeF = await dropFile(ctx, 'f');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f`, 'untracked\n');
+        const sut = rebaseRun;
+
+        // Act
+        const attempt = sut(ctx, {
+          upstream: 'other',
+          interactive: [
+            { action: 'reword', oid: o1, message: 'o1' },
+            { action: 'drop', oid: o2 },
+            { action: 'pick', oid: o3 },
+            { action: 'pick', oid: addF },
+            { action: 'pick', oid: removeF },
+          ],
+        });
+
+        // Assert
+        await expect(attempt).rejects.toMatchObject({ data: { code: 'WORKING_TREE_DIRTY' } });
+        expect(await readMerge(ctx, 'git-rebase-todo.backup')).toBe(
+          await backupOf(ctx, otherTip, [
+            [o1, 'o1'],
+            [o2, 'o2'],
+            [o3, 'o3'],
+            [addF, 'addF'],
+            [removeF, 'drop f'],
+          ]),
+        );
+      });
+    });
+  });
+
+  describe('Given an interactive run that never stops', () => {
+    describe('When it completes', () => {
+      it('Then no rebase-merge directory exists', async () => {
+        // Arrange
+        const { ctx, o1, o3 } = await seedEmptyPick();
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, {
+          upstream: 'other',
+          interactive: [
+            { action: 'pick', oid: o1 },
+            { action: 'pick', oid: o3 },
+          ],
+        });
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        expect(await exists(ctx, 'rebase-merge')).toBe(false);
+      });
     });
   });
 });

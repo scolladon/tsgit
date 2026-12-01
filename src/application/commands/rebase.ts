@@ -32,7 +32,6 @@ import {
   buildCombinedMessage,
   type CombinedMessageEntry,
   firstCommitMessage,
-  type RebaseBackupHeader,
   type RebaseLabelLine,
   type RebaseResetLine,
   type RebaseTodoAction,
@@ -121,6 +120,7 @@ import {
   type RebaseProgress,
   type RebaseState,
   type RebaseStop,
+  type RebaseTodoBackup,
   type RedundantCommitPolicy,
   readAutostash,
   readCurrentFixups,
@@ -500,6 +500,19 @@ interface FinishSides {
   readonly reflogAction: string;
 }
 
+/** What a fresh run builds at its first stop, and only then: a run that never stops pays nothing. */
+interface FreshStop {
+  readonly backup: RebaseTodoBackup;
+}
+
+/** git writes the backup once, at the first stop of a fresh run; a resume has no thunk and writes none. */
+const freshBackup = async (sides: {
+  readonly fresh?: () => Promise<FreshStop>;
+}): Promise<{ readonly backup?: RebaseTodoBackup }> => {
+  if (sides.fresh === undefined) return {};
+  return { backup: (await sides.fresh()).backup };
+};
+
 /** The shared context a replay loop needs to stop or finish. `branch` is
  *  `undefined` for a detached-HEAD rebase (head-name = `detached HEAD`). */
 interface ReplayContext extends FinishSides {
@@ -507,8 +520,8 @@ interface ReplayContext extends FinishSides {
   readonly doneBefore: ReadonlyArray<PlannedLine>;
   /** Instructions to replay in this loop (the live `git-rebase-todo`). */
   readonly todo: ReadonlyArray<PlannedLine>;
-  /** Set on the initial (fresh-run) stop only — git writes the backup once. */
-  readonly backupHeader?: RebaseBackupHeader;
+  /** Set on a fresh run only: git writes the backup once, at the first stop. */
+  readonly fresh?: () => Promise<FreshStop>;
   /** Set by a flat start only: git writes its `--empty=drop` default once and reads it back on `continue`. */
   readonly redundantCommits?: RedundantCommitPolicy;
   /** What the loop does with a pick that became empty. */
@@ -550,8 +563,7 @@ const persistStop = async (
     rewritten,
     // git's patch of a merge commit shows no diff.
     patch: cData.parents.length > 1 ? '' : await renderCommitPatch(ctx, cData),
-    // Stryker disable next-line ConditionalExpression: equivalent — on a continue/skip re-stop `rc.backupHeader` is `undefined`, so forcing this to `true` spreads `{ backupHeader: undefined }`, which `writeRebaseStop` skips exactly like the `{}` branch.
-    ...(rc.backupHeader !== undefined ? { backupHeader: rc.backupHeader } : {}),
+    ...(await freshBackup(rc)),
     ...policyOf(rc),
     ...(cData.parents.length > 1 ? {} : { mergeMsg: message }),
   };
@@ -638,7 +650,7 @@ const refuseResetStep = async (
     origHead: rc.origHead,
     done: [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
     remaining: rc.todo.slice(index),
-    backupHeader: rc.backupHeader,
+    ...(await freshBackup(rc)),
     ...policyOf(rc),
   });
   throw workingTreeDirty(refusal);
@@ -714,7 +726,7 @@ const refuseDirtyIndexBeforeFirstPick = async (
     done: [...rc.doneBefore, first],
     remaining: rc.todo,
     pickSha: first.oid,
-    backupHeader: rc.backupHeader,
+    ...(await freshBackup(rc)),
     ...policyOf(rc),
   });
   throw workingTreeDirty({ localChanges: staged, untracked: [] });
@@ -725,7 +737,7 @@ interface RescheduleSides {
   readonly branch: RefName | undefined;
   readonly onto: ObjectId;
   readonly origHead: ObjectId;
-  readonly backupHeader?: RebaseBackupHeader;
+  readonly fresh?: () => Promise<FreshStop>;
   readonly redundantCommits?: RedundantCommitPolicy;
 }
 
@@ -755,7 +767,7 @@ const refuseRescheduled = async (
     headName: run.branch ?? 'detached HEAD',
     onto: run.onto,
     origHead: run.origHead,
-    backupHeader: run.backupHeader,
+    ...(await freshBackup(run)),
     ...policyOf(run),
     ...rest,
     pickSha,
@@ -1026,7 +1038,7 @@ const startReplay = async (
     origHead: headCommit,
     doneBefore: [],
     todo,
-    backupHeader: backupHeaderOf(upstream, headCommit, onto),
+    fresh: async () => ({ backup: { header: backupHeaderOf(upstream, headCommit, onto), todo } }),
     redundantCommits: 'drop',
     onEmpty: 'drop',
     submoduleIgnores: preflight.modes,
@@ -1627,14 +1639,14 @@ const stepInstruction = (
 
 /** The replay context. `doneBefore` are the instructions completed before this
  *  loop (the folded prefix on a fresh run, the resolved prefix on a resume); a
- *  re-stop's `done` prepends them. `backupHeader` is set on the fresh run only. */
+ *  re-stop's `done` prepends them. `fresh` is set on the fresh run only. */
 interface InteractiveContext {
   readonly branch: RefName | undefined;
   readonly onto: ObjectId;
   readonly origHead: ObjectId;
   readonly doneBefore: ReadonlyArray<PlannedInstruction>;
   readonly todo: ReadonlyArray<PlannedInstruction>;
-  readonly backupHeader?: RebaseBackupHeader;
+  readonly fresh?: () => Promise<FreshStop>;
   /** Set by an interactive start only: git's `rebase -i` default writes no policy file. */
   readonly redundantCommits?: RedundantCommitPolicy;
   /** What the loop does with a pick that became empty: a start stops, a resume reads git's policy file. */
@@ -1677,8 +1689,7 @@ const persistInteractiveStop = async (
     message: fields.message,
     rewritten: fields.rewritten,
     patch: fields.patch,
-    // Stryker disable next-line ConditionalExpression: equivalent — when the field is `undefined`, forcing this to `true` spreads `{ backupHeader: undefined }`, which `writeRebaseStop`'s `if (field !== undefined)` skips exactly like the `{}` branch (byte-identical on-disk state).
-    ...(ic.backupHeader !== undefined ? { backupHeader: ic.backupHeader } : {}),
+    ...(await freshBackup(ic)),
     ...policyOf(ic),
     ...optionalStopFields(fields),
   });
@@ -2194,11 +2205,15 @@ const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promis
     origHead: plan.headCommit,
     doneBefore: folded,
     todo: todo.slice(foldCount),
-    backupHeader: {
-      shortUpstream: shortOid(plan.upstream),
-      shortOrigHead: shortOid(plan.headCommit),
-      shortOnto: shortOid(plan.onto),
-    },
+    fresh: async () => ({
+      backup: {
+        header: backupHeaderOf(plan.upstream, plan.headCommit, plan.onto),
+        todo: await buildTodoEntries(
+          ctx,
+          await resolveRebaseReplay(ctx, { upstream: plan.upstream, head: plan.headCommit }),
+        ),
+      },
+    }),
     redundantCommits: 'stop',
     onEmpty: 'stop',
   };

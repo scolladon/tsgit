@@ -60,6 +60,12 @@ export interface CurrentFixup {
 /** What git does with a pick that turns out empty: `drop` it (the flat default), `keep` it as an empty commit, or `stop` on it. */
 export type RedundantCommitPolicy = 'drop' | 'keep' | 'stop';
 
+/** The todo `git-rebase-todo.backup` holds: git's generated pick list, whatever the editor did. */
+export interface RebaseTodoBackup {
+  readonly header: RebaseBackupHeader;
+  readonly todo: ReadonlyArray<RebaseTodoLine>;
+}
+
 /** Everything `writeRebaseStop` persists for one conflict stop. */
 export interface RebaseStop {
   readonly headName: string;
@@ -75,10 +81,10 @@ export interface RebaseStop {
   /** `old new` oid pairs for the picks that committed cleanly before the stop. */
   readonly rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>;
   readonly patch: string;
-  /** Header for `git-rebase-todo.backup`. Set on the initial stop only — git
-   *  writes the backup once and never rewrites it, so `continue`/`skip` re-stops
-   *  omit it and leave the existing file untouched. */
-  readonly backupHeader?: RebaseBackupHeader;
+  /** Content of `git-rebase-todo.backup`. Set at the first stop of a fresh run only — git
+   *  writes the backup once, from the generated todo, and never rewrites it, so a resume
+   *  omits it and leaves the existing file untouched. */
+  readonly backup?: RebaseTodoBackup;
   /** Set on the initial stop only, like the backup: git writes the policy file once, at
    *  the start, and reads it back on `continue`; unset leaves the file as it is. */
   readonly redundantCommits?: RedundantCommitPolicy;
@@ -126,7 +132,8 @@ export interface RescheduledPick {
   /** The live todo, starting with the rescheduled pick. */
   readonly remaining: ReadonlyArray<RebaseTodoLine>;
   readonly pickSha: ObjectId;
-  readonly backupHeader: RebaseBackupHeader | undefined;
+  /** As on `RebaseStop`. */
+  readonly backup?: RebaseTodoBackup;
   /** As on `RebaseStop`: set by a start only. */
   readonly redundantCommits?: RedundantCommitPolicy;
   /** The refused commit's author (`author-script`); unset removes the file. */
@@ -146,7 +153,8 @@ export interface RescheduledLine {
   readonly done: ReadonlyArray<RebaseTodoLine>;
   /** The live todo, starting with the rescheduled line. */
   readonly remaining: ReadonlyArray<RebaseTodoLine>;
-  readonly backupHeader: RebaseBackupHeader | undefined;
+  /** As on `RebaseStop`. */
+  readonly backup?: RebaseTodoBackup;
   /** As on `RebaseStop`: set by a start only. */
   readonly redundantCommits?: RedundantCommitPolicy;
 }
@@ -205,8 +213,8 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
   await write('onto', `${stop.onto}\n`);
   await write('orig-head', `${stop.origHead}\n`);
   await write('git-rebase-todo', serializeRebaseTodo(stop.remaining));
-  if (stop.backupHeader !== undefined) {
-    await write('git-rebase-todo.backup', rebaseTodoBackup(fullTodo, stop.backupHeader));
+  if (stop.backup !== undefined) {
+    await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));
   }
   await write('done', serializeRebaseTodo(stop.done));
   await write('message', stop.message);
@@ -245,8 +253,8 @@ const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<vo
   await write('orig-head', `${stop.origHead}\n`);
   // git consumed the blank line that opens a block when it reached the rescheduled line.
   await write('git-rebase-todo', serializeRebaseTodo(stop.remaining).replace(/^\n/, ''));
-  if (stop.backupHeader !== undefined) {
-    await write('git-rebase-todo.backup', rebaseTodoBackup(fullTodo, stop.backupHeader));
+  if (stop.backup !== undefined) {
+    await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));
   }
   await write('done', serializeRebaseTodo(stop.done));
   await write('end', `${fullTodo.length}\n`);

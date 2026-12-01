@@ -49,6 +49,13 @@ const ADA: AuthorIdentity = {
   timezoneOffset: '+0000',
 };
 
+// Differs from done + remaining in verb and order: only the carried todo can produce its bytes.
+const DEFAULT_TODO = [
+  { action: 'reword', oid: T3, subject: 't3' },
+  { action: 'pick', oid: T2, subject: 't2' },
+  { action: 'pick', oid: T1, subject: 't1' },
+] as const;
+
 const STOP = {
   headName: 'refs/heads/topic',
   onto: ONTO,
@@ -63,7 +70,10 @@ const STOP = {
   message: 't2\n\n# Conflicts:\n#\tf\n',
   rewritten: [[T1, NEW1]] as ReadonlyArray<readonly [ObjectId, ObjectId]>,
   patch: 'diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n',
-  backupHeader: { shortUpstream: 'aaaaaaa', shortOrigHead: 'bbbbbbb', shortOnto: 'aaaaaaa' },
+  backup: {
+    header: { shortUpstream: 'aaaaaaa', shortOrigHead: 'bbbbbbb', shortOnto: 'aaaaaaa' },
+    todo: DEFAULT_TODO,
+  },
 } as const;
 
 const read = (ctx: Context, name: string): Promise<string> =>
@@ -118,8 +128,22 @@ describe('rebase-state', () => {
 
         // Assert
         expect(await read(ctx, 'git-rebase-todo.backup')).toBe(
-          rebaseTodoBackup([...STOP.done, ...STOP.remaining], STOP.backupHeader),
+          rebaseTodoBackup(STOP.backup.todo, STOP.backup.header),
         );
+      });
+
+      it('Then no backup is written when none is given', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { backup: _omitted, ...withoutBackup } = STOP;
+
+        // Act
+        await writeRebaseStop(ctx, withoutBackup);
+
+        // Assert
+        expect(
+          await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/git-rebase-todo.backup`),
+        ).toBe(false);
       });
 
       it('Then message / author-script / patch are byte-faithful', async () => {
@@ -398,7 +422,7 @@ describe('rebase-state', () => {
       origHead: ORIG,
       done: [PICK, RESET],
       remaining: [RESET, LAST],
-      backupHeader: STOP.backupHeader,
+      backup: STOP.backup,
     } as const;
 
     describe('When writeRescheduledLine persists it over a stale REBASE_HEAD', () => {
@@ -431,6 +455,33 @@ describe('rebase-state', () => {
         },
       );
 
+      it('Then the backup is the carried todo', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+
+        // Act
+        await writeRescheduledLine(ctx, RESCHEDULED);
+
+        // Assert
+        expect(await read(ctx, 'git-rebase-todo.backup')).toBe(
+          rebaseTodoBackup(STOP.backup.todo, STOP.backup.header),
+        );
+      });
+
+      it('Then no backup is written when none is given', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { backup: _omitted, ...withoutBackup } = RESCHEDULED;
+
+        // Act
+        await writeRescheduledLine(ctx, withoutBackup);
+
+        // Assert
+        expect(
+          await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/git-rebase-todo.backup`),
+        ).toBe(false);
+      });
+
       it('Then end counts the whole todo and msgnum the done lines', async () => {
         // Arrange
         const ctx = createMemoryContext();
@@ -456,7 +507,7 @@ describe('rebase-state', () => {
       done: [FIRST, PICK],
       remaining: [PICK, LAST],
       pickSha: T2,
-      backupHeader: STOP.backupHeader,
+      backup: STOP.backup,
     } as const;
     const entriesOf = async (ctx: Context): Promise<string[]> =>
       (await ctx.fs.readdir(`${ctx.layout.gitDir}/rebase-merge`)).map((entry) => entry.name).sort();
@@ -566,17 +617,16 @@ describe('rebase-state', () => {
         expect(await read(ctx, 'drop_redundant_commits')).toBe('');
       });
 
-      it('Then the backup lists the whole todo once and REBASE_HEAD names the pick', async () => {
+      it('Then the backup is the carried todo and REBASE_HEAD names the pick', async () => {
         // Arrange
         const ctx = createMemoryContext();
-        const fullTodo = [FIRST, PICK, LAST];
 
         // Act
         await writeRescheduledPick(ctx, RESCHEDULED);
 
         // Assert
         expect(await read(ctx, 'git-rebase-todo.backup')).toBe(
-          rebaseTodoBackup(fullTodo, STOP.backupHeader),
+          rebaseTodoBackup(STOP.backup.todo, STOP.backup.header),
         );
         expect(await readRebaseHead(ctx)).toBe(T2);
       });
@@ -584,7 +634,7 @@ describe('rebase-state', () => {
       it('Then no backup is written when none is given', async () => {
         // Arrange
         const ctx = createMemoryContext();
-        const withoutBackup = { ...RESCHEDULED, backupHeader: undefined };
+        const { backup: _omitted, ...withoutBackup } = RESCHEDULED;
 
         // Act
         await writeRescheduledPick(ctx, withoutBackup);
