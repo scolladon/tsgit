@@ -4100,6 +4100,39 @@ describe('rebase — stop markers and continue refusals', () => {
     });
   });
 
+  describe('Given a squash group of a base and two members and a post-rewrite hook', () => {
+    describe('When the interactive rebase finishes', () => {
+      it('Then post-rewrite maps every group commit to the final one, once each', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const ctx = createMemoryContext({ hooks: runner });
+        await init(ctx);
+        await setUser(ctx);
+        const base = await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+        const c1 = await writeAddCommit(ctx, '1.txt', '1\n', 'c1 subject');
+        const c2 = await writeAddCommit(ctx, '2.txt', '2\n', 'c2 subject');
+        const c3 = await writeAddCommit(ctx, '3.txt', '3\n', 'c3 subject');
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'reword', oid: c1, message: 'c1 reworded' },
+            { action: 'squash', oid: c2 },
+            { action: 'squash', oid: c3 },
+          ],
+        });
+
+        // Assert
+        const tip = await resolveRef(ctx, 'HEAD' as RefName);
+        expect(rebaseRewrites(runner).map((call) => call.stdin)).toEqual([
+          `${c1} ${tip}\n${c2} ${tip}\n${c3} ${tip}\n`,
+        ]);
+      });
+    });
+  });
+
   describe('Given a REBASE_HEAD left by a finished rebase', () => {
     describe('When a new rebase replays its first line', () => {
       it('Then REBASE_HEAD is gone', async () => {
