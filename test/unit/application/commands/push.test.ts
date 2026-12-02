@@ -2499,6 +2499,256 @@ describe('push — delete refspec', () => {
   });
 });
 
+interface SourceScene {
+  readonly ctx: ReturnType<typeof createMemoryContext>;
+  readonly transport: HttpTransport;
+  readonly requests: HttpRequest[];
+  readonly hooks: MemoryHookRunner;
+  readonly errors: string[];
+  readonly parent: BuiltCommit;
+  readonly tip: BuiltCommit;
+}
+
+interface SourceSceneSpec {
+  /** Local refs by name: `tip` or `parent` of the seeded two-commit history. */
+  readonly refs: Readonly<Record<string, 'tip' | 'parent'>>;
+  readonly advertised?: ReadonlyArray<string>;
+  readonly url?: string;
+}
+
+const seedSourceScene = async (spec: SourceSceneSpec): Promise<SourceScene> => {
+  const ctx = createMemoryContext();
+  const parent = await seedCommit(ctx, [], 'p');
+  const tip = await seedCommit(ctx, [parent.id], 't');
+  const placed = Object.entries(spec.refs).map(([name, at]) => [
+    name,
+    at === 'tip' ? tip.id : parent.id,
+  ]);
+  await seedRepo(ctx, { refs: { 'refs/heads/main': tip.id, ...Object.fromEntries(placed) } });
+  await writeOriginConfig(ctx);
+  if (spec.url !== undefined) {
+    await ctx.fs.writeUtf8(
+      `${ctx.layout.gitDir}/config`,
+      `[remote "origin"]\n  url = ${spec.url}\n  fetch = +refs/heads/*:refs/remotes/origin/*\n`,
+    );
+  }
+  const advertised = spec.advertised ?? ['refs/heads/main'];
+  const { transport, requests } = fakeServer({
+    url: 'https://example.com/r.git',
+    advertisedRefs: advertised.map((name) => ({ name, id: parent.id })),
+    reportStatus: { unpack: 'ok', refs: [{ name: 'refs/heads/x', status: 'ok' }] },
+  });
+  return { ctx, transport, requests, hooks: new MemoryHookRunner(), errors: [], parent, tip };
+};
+
+const pushRefspecs = (scene: SourceScene, refspecs: ReadonlyArray<string>): Promise<unknown> => {
+  const sut = push;
+  const logger = { error: (text: string) => scene.errors.push(text) };
+  const { ctx, transport, hooks } = scene;
+  return sut({ ...ctx, transport, hooks, logger }, { refspecs }).catch((err: unknown) => err);
+};
+
+interface PushedSourceRow {
+  readonly label: string;
+  readonly refs: SourceSceneSpec['refs'];
+  readonly refspec: string;
+}
+
+const PUSHED_SOURCE_ROWS: ReadonlyArray<PushedSourceRow> = [
+  {
+    label: 'a one-level ref and a tag of one name',
+    refs: { 'refs/dup2': 'tip', 'refs/tags/dup2': 'parent' },
+    refspec: 'dup2:refs/heads/q',
+  },
+  {
+    label: 'a one-level ref and a remote-tracking ref of one name',
+    refs: { 'refs/dup': 'tip', 'refs/remotes/dup': 'parent' },
+    refspec: 'dup:refs/heads/x',
+  },
+];
+
+describe('push — source matching', () => {
+  describe.each(PUSHED_SOURCE_ROWS)('Given $label', ({ refs, refspec }) => {
+    describe('When push sends the source', () => {
+      it('Then the one-level ref is no candidate and the other ref is pushed', async () => {
+        // Arrange
+        const scene = await seedSourceScene({ refs });
+
+        // Act
+        const result = (await pushRefspecs(scene, [refspec])) as {
+          pushedRefs: ReadonlyArray<{ newId: string }>;
+        };
+
+        // Assert
+        expect(result.pushedRefs[0]?.newId).toBe(scene.parent.id);
+      });
+    });
+  });
+
+  describe('Given a branch and a tag of one name', () => {
+    describe('When push names that source', () => {
+      it('Then it refuses before connecting and runs no hook', async () => {
+        // Arrange
+        const scene = await seedSourceScene({
+          refs: { 'refs/heads/dup': 'tip', 'refs/tags/dup': 'parent' },
+        });
+
+        // Act
+        const result = await pushRefspecs(scene, ['dup:x']);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [{ src: 'dup', reason: 'ambiguous' }],
+        });
+        expect(scene.errors).toEqual(['src refspec dup matches more than one']);
+        expect(scene.hooks.calls).toEqual([]);
+        expect(scene.requests).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a remote URL carrying a user name', () => {
+    describe('When push refuses a source', () => {
+      it('Then the error names the URL without it', async () => {
+        // Arrange
+        const scene = await seedSourceScene({
+          refs: { 'refs/heads/dup': 'tip', 'refs/tags/dup': 'parent' },
+          url: 'https://user@example.com/r.git',
+        });
+
+        // Act
+        const result = await pushRefspecs(scene, ['dup:x']);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [{ src: 'dup', reason: 'ambiguous' }],
+        });
+      });
+    });
+  });
+
+  describe('Given a missing source and an ambiguous one', () => {
+    describe('When push names them in either order', () => {
+      it('Then every refusal is reported in refspec order', async () => {
+        // Arrange
+        const refs = { 'refs/heads/dup': 'tip', 'refs/tags/dup': 'parent' } as const;
+        const first = await seedSourceScene({ refs });
+        const second = await seedSourceScene({ refs });
+
+        // Act
+        const missingFirst = await pushRefspecs(first, ['nope:x', 'dup:y']);
+        const ambiguousFirst = await pushRefspecs(second, ['dup:y', 'nope:x']);
+
+        // Assert
+        const nope = { src: 'nope', reason: 'no-match' };
+        const dup = { src: 'dup', reason: 'ambiguous' };
+        expect((missingFirst as TsgitError).data).toMatchObject({ unmatched: [nope, dup] });
+        expect(first.errors).toEqual([
+          'src refspec nope does not match any',
+          'src refspec dup matches more than one',
+        ]);
+        expect((ambiguousFirst as TsgitError).data).toMatchObject({ unmatched: [dup, nope] });
+        expect(second.errors).toEqual([
+          'src refspec dup matches more than one',
+          'src refspec nope does not match any',
+        ]);
+      });
+    });
+  });
+
+  describe('Given a source no ref matches', () => {
+    describe('When push names it', () => {
+      it('Then it refuses before connecting', async () => {
+        // Arrange
+        const scene = await seedSourceScene({ refs: {} });
+
+        // Act
+        const result = await pushRefspecs(scene, ['nope:x']);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [{ src: 'nope', reason: 'no-match' }],
+        });
+        expect(scene.requests).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a source refused and a destination the remote advertises ambiguously', () => {
+    describe('When push names both', () => {
+      it('Then only the source is reported', async () => {
+        // Arrange
+        const scene = await seedSourceScene({
+          refs: { 'refs/heads/d2': 'tip', 'refs/tags/d2': 'parent' },
+          advertised: ['refs/heads/dup', 'refs/tags/dup'],
+        });
+
+        // Act
+        const result = await pushRefspecs(scene, ['main:dup', 'd2:x']);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [{ src: 'd2', reason: 'ambiguous' }],
+        });
+      });
+    });
+  });
+
+  describe('Given a source refused and a delete of a ref the remote lacks', () => {
+    describe('When push names both', () => {
+      it('Then only the source is reported', async () => {
+        // Arrange
+        const scene = await seedSourceScene({
+          refs: { 'refs/heads/d2': 'tip', 'refs/tags/d2': 'parent' },
+        });
+
+        // Act
+        const result = await pushRefspecs(scene, [':nope', 'd2:x']);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [{ src: 'd2', reason: 'ambiguous' }],
+        });
+      });
+    });
+  });
+
+  describe('Given an ambiguous source', () => {
+    describe('When push logs the refusal', () => {
+      it('Then the logger receives the source and reason as context', async () => {
+        // Arrange
+        const scene = await seedSourceScene({
+          refs: { 'refs/heads/dup': 'tip', 'refs/tags/dup': 'parent' },
+        });
+        const error = vi.fn();
+        const { ctx, transport } = scene;
+        const sut = push;
+
+        // Act
+        await sut({ ...ctx, transport, logger: { error } }, { refspecs: ['dup:x'] }).catch(
+          () => undefined,
+        );
+
+        // Assert
+        expect(error).toHaveBeenCalledWith('src refspec dup matches more than one', {
+          src: 'dup',
+          reason: 'ambiguous',
+        });
+      });
+    });
+  });
+});
+
 const CLEAN_REPORT = { unpack: 'ok' as const, refs: [] };
 
 /** The remote's error packet, alone where the report-status lines belong. */

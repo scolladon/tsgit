@@ -20,8 +20,10 @@ import {
   configBadBooleanLiteral,
   invalidPushDefault,
   type PushUnmatchedRefspec,
+  type PushUnmatchedSource,
   pushRefspecUnmatched,
   pushRejected,
+  pushSourceUnmatched,
   sanitize,
   signedPushUnsupported,
 } from '../../domain/commands/error.js';
@@ -81,7 +83,12 @@ import { isAncestor } from './internal/is-ancestor.js';
 import { readLocalPushRefs } from './internal/local-push-refs.js';
 import { assertPeerAlgorithm } from './internal/object-format-guard.js';
 import { matchDeleteTarget } from './internal/push-delete-target.js';
-import { type LocalPushRefs, matchExplicitPush } from './internal/push-explicit-match.js';
+import {
+  type LocalPushRefs,
+  type MatchedSource,
+  matchExplicitPush,
+  matchPushSource,
+} from './internal/push-explicit-match.js';
 import {
   finalizePushRefspecs,
   type PushRefspecPlan,
@@ -266,9 +273,10 @@ const pushViaSession = async (ctx: Context, opts: PushOptions): Promise<PushResu
   const plan = await planPushRefspecs(config, opts, head);
   // Stryker disable next-line ArrayDeclaration: equivalent — the lone mutant makes the fallback a one-element spec without a colon, which `findTrackingRef` maps to nothing (`splitSides` leaves `dst` undefined, so `mapSource` returns undefined), exactly as the empty fallback does.
   const remote = { name: remoteName, trackingSpecs: config.remote?.get(remoteName)?.fetch ?? [] };
+  const checked = await matchPushSources(ctx, plan, url);
   const session = openGitSession(ctx, url, 'git-receive-pack');
   try {
-    return await negotiateAndSend(ctx, opts, remote, url, plan, session);
+    return await negotiateAndSend(ctx, opts, remote, url, checked, session);
   } finally {
     await session.close();
   }
@@ -285,11 +293,11 @@ const negotiateAndSend = async (
   opts: PushOptions,
   remote: PushRemote,
   url: string,
-  plan: PushRefspecPlan,
+  checked: CheckedPlan,
   session: GitServiceSession,
 ): Promise<PushResult> => {
   const adv = await discoverReceivePackRefs(session);
-  const refspecs = await targetRefspecs(ctx, plan, adv, url);
+  const refspecs = await targetRefspecs(ctx, checked, adv, url);
   const resolved = await resolveAllRefspecs(ctx, refspecs, adv, remote, opts);
   const movers = resolved.filter((r) => !isUpToDate(r));
   const refresh = (): Promise<void> => updateUpToDateTracking(ctx, resolved, remote);
@@ -307,14 +315,13 @@ const negotiateAndSend = async (
 /** The refspecs a push sends, finalised against what the remote advertised. */
 const targetRefspecs = async (
   ctx: Context,
-  plan: PushRefspecPlan,
+  checked: CheckedPlan,
   adv: Advertisement,
   url: string,
 ): Promise<ReadonlyArray<ParsedRefspec>> => {
-  const localHeads = await matchingLocalHeads(ctx, plan);
-  const written = plan.kind === 'explicit' ? plan.written : [];
-  const refspecs = finalizePushRefspecs(plan, adv, localHeads);
-  return matchExplicitTargets(ctx, { refspecs, written }, adv, url);
+  const localHeads = await matchingLocalHeads(ctx, checked.plan);
+  const refspecs = finalizePushRefspecs(checked.plan, adv, localHeads);
+  return matchExplicitTargets(ctx, refspecs, checked, adv, url);
 };
 
 /** Every local branch a `:` (matching) push considers; none for any other plan. */
@@ -372,21 +379,15 @@ const deleteOutcome = (parsed: ParsedRefspec, names: ReadonlyArray<string>): Tar
 
 const explicitOutcome = (
   parsed: ParsedRefspec,
-  written: string,
+  entry: CheckedSource,
   local: LocalPushRefs,
   names: ReadonlyArray<string>,
 ): TargetOutcome => {
-  const match = matchExplicitPush(written, parsed, local, names);
+  const match = matchExplicitPush(entry.written, parsed, entry.source, local, names);
   return match.kind === 'matched'
     ? { parsed: { ...parsed, src: match.src, dst: match.dst } }
     : { unmatched: { dst: match.dst, reason: match.reason } };
 };
-
-/** The refspecs to resolve, and how the user wrote them — none for a `push.default` plan. */
-interface ExplicitTargets {
-  readonly refspecs: ReadonlyArray<ParsedRefspec>;
-  readonly written: ReadonlyArray<string>;
-}
 
 /**
  * git's `match_explicit_refs`: each refspec as written resolves its source
@@ -394,18 +395,18 @@ interface ExplicitTargets {
  * destination that resolves to no single ref is reported, and then nothing at
  * all is sent.
  */
-const matchExplicitTargets = async (
+const matchExplicitTargets = (
   ctx: Context,
-  { refspecs, written }: ExplicitTargets,
+  refspecs: ReadonlyArray<ParsedRefspec>,
+  checked: CheckedPlan,
   adv: Advertisement,
   url: string,
-): Promise<ReadonlyArray<ParsedRefspec>> => {
+): ReadonlyArray<ParsedRefspec> => {
   const names = adv.refs.map((ref) => ref.name).filter((name) => name !== HAVE_LINE);
-  const local = written.length > 0 ? await readLocalPushRefs(ctx) : NO_LOCAL_REFS;
   const outcomes = refspecs.map((parsed, at): TargetOutcome => {
     if (parsed.isDelete) return deleteOutcome(parsed, names);
-    const spelled = written[at];
-    return spelled === undefined ? { parsed } : explicitOutcome(parsed, spelled, local, names);
+    const entry = checked.sources[at];
+    return entry === undefined ? { parsed } : explicitOutcome(parsed, entry, checked.local, names);
   });
   const unmatched = outcomes.flatMap((outcome) =>
     'unmatched' in outcome ? [outcome.unmatched] : [],
@@ -418,6 +419,89 @@ const matchExplicitTargets = async (
 };
 
 const NO_LOCAL_REFS: LocalPushRefs = { names: [], symrefs: new Map() };
+
+/** A source `match_explicit` settled: the refspec as written, and what its source resolved to. */
+interface CheckedSource {
+  readonly written: string;
+  readonly source: MatchedSource;
+}
+
+/** The plan with every explicit source checked; `sources` lines up with the plan's refspecs. */
+interface CheckedPlan {
+  readonly plan: PushRefspecPlan;
+  readonly local: LocalPushRefs;
+  readonly sources: ReadonlyArray<CheckedSource | undefined>;
+}
+
+const writtenRefspecs = (plan: PushRefspecPlan): ReadonlyArray<string> =>
+  plan.kind === 'explicit' ? plan.written : [];
+
+const isUnmatchedSource = (
+  checked: CheckedSource | PushUnmatchedSource | undefined,
+): checked is PushUnmatchedSource => checked !== undefined && 'reason' in checked;
+
+/** One refspec's source: settled, refused, or `undefined` when it has none to check. */
+const checkSource = async (
+  ctx: Context,
+  local: LocalPushRefs,
+  parsed: ParsedRefspec,
+  written: string | undefined,
+): Promise<CheckedSource | PushUnmatchedSource | undefined> => {
+  if (parsed.isDelete || written === undefined) return undefined;
+  const match = matchPushSource(written, parsed, local);
+  if (match.kind === 'ambiguous') return { src: match.src, reason: 'ambiguous' };
+  if (match.kind === 'matched') return { written, source: { src: match.src, ref: match.ref } };
+  const resolved = await resolveRefOrMissing(ctx, match.candidate as RefName);
+  if (resolved === undefined) return { src: match.src, reason: 'no-match' };
+  return { written, source: { src: match.candidate, ref: match.ref } };
+};
+
+/**
+ * git's `match_explicit_refs` checks every source before the transport opens:
+ * one a ref pair shares, or no ref has, is refused with all the others, and
+ * nothing is connected to, hooked or sent.
+ */
+const matchPushSources = async (
+  ctx: Context,
+  plan: PushRefspecPlan,
+  url: string,
+): Promise<CheckedPlan> => {
+  const written = writtenRefspecs(plan);
+  if (written.length === 0) return { plan, local: NO_LOCAL_REFS, sources: [] };
+  const local = await readLocalPushRefs(ctx);
+  const { settled, unmatched } = await collectSources(ctx, local, plan);
+  if (unmatched.length === 0) return { plan, local, sources: settled };
+  for (const entry of unmatched) logUnmatchedSource(ctx, entry);
+  throw pushSourceUnmatched(anonymizeRemoteUrl(url), unmatched);
+};
+
+/** Every refspec's source in order: those settled, aligned with the refspecs, and those refused. */
+const collectSources = async (
+  ctx: Context,
+  local: LocalPushRefs,
+  plan: PushRefspecPlan,
+): Promise<{
+  readonly settled: ReadonlyArray<CheckedSource | undefined>;
+  readonly unmatched: ReadonlyArray<PushUnmatchedSource>;
+}> => {
+  const written = writtenRefspecs(plan);
+  const settled: Array<CheckedSource | undefined> = [];
+  const unmatched: PushUnmatchedSource[] = [];
+  for (const [at, parsed] of plan.kind === 'explicit' ? plan.refspecs.entries() : []) {
+    const checked = await checkSource(ctx, local, parsed, written[at]);
+    if (isUnmatchedSource(checked)) unmatched.push(checked);
+    else settled.push(checked);
+  }
+  return { settled, unmatched };
+};
+
+const logUnmatchedSource = (ctx: Context, { src, reason }: PushUnmatchedSource): void => {
+  const message =
+    reason === 'ambiguous'
+      ? `src refspec ${src} matches more than one`
+      : `src refspec ${src} does not match any`;
+  ctx.logger?.error?.(message, { src, reason });
+};
 
 const logUnmatched = (ctx: Context, { dst, reason }: PushUnmatchedRefspec): void => {
   const message =
