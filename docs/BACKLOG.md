@@ -44,7 +44,7 @@ moved 21 entries and 10 sub-rows there.
 | 1 | ~~**6.0.0**~~ shipped 2026-10-21 (v6.0.0, #315) | ~~#322~~ · ~~#321~~ · ~~#306~~ · ~~32.31~~ | breaking `FileSystem.write` released; ~~#321~~ was a reported user failure |
 | 2 | **fsck + git 2.56** (floats) | ~~#311~~ + ~~31.8~~ paired · ~~32.18~~ · ~~32.19~~ · ~~32.26~~ · ~~32.48~~ · ~~32.49~~ · ~~32.13~~ · ~~32.12~~ · ~~32.1 row D10~~ · ~~32.56~~ | git 2.56 landed with ~~#311~~; the corrupt-input rows of this cut moved to the ledger (ADR-1170), leaving two wrong-result rows on well-formed repositories |
 | 3 | **writers** | ~~32.11~~ non-breaking parts shipped (dialect, unmatched glob, `describe`, `name-rev`; the breaking tail is 32.11b in row 8) · ~~32.38~~ · ~~32.29~~ · ~~32.27~~ · ~~32.22~~ · ~~32.30~~ · ~~32.32~~ · ~~32.40~~ · ~~32.41~~ · ~~32.44~~ · ~~32.60~~ · ~~32.67~~ · ~~32.74~~ · ~~32.82~~ · ~~32.91~~ · ~~32.87~~ · ~~32.92~~ · 32.1 rows ~~A6~~, ~~A23~~, ~~D5~~, ~~D16~~ | data-integrity and wrong-result in `add` / `checkout` / `stash` / `status`; ~~32.38~~ led the cut: every repository with a submodule read dirty |
-| 4 | **sequencer** | ~~32.93~~ · ~~32.102~~ · ~~32.16~~ · 32.17 · 32.10 · 32.8 · 32.20 · ~~32.39~~ · 32.43 · 32.1 rows A2, A13, A20, B17, C6 | refusal mismatches in `merge` / `rebase` / `push` |
+| 4 | **sequencer** | ~~32.93~~ · ~~32.102~~ · ~~32.16~~ · 32.17 · 32.103 · 32.10 · 32.8 · 32.20 · ~~32.39~~ · 32.43 · 32.1 rows A2, A13, A20, B17, C6 | refusal mismatches in `merge` / `rebase` / `push` |
 | 5 | **local perf** | #310 → 31.5 · 31.12 · 31.13 | investigate #310 before measuring 31.5; 31.12 builds on the cache-tree (#322) |
 | 6 | **transport perf** | 31.6 · 32.5 · #307 · #308 | same receive path (index-pack, inflate) |
 | 7 | **subsystems** | 32.7 → 32.1 row B5 · 32.35 | global config is read by every caller with a `~/.gitconfig`; 32.35 answers `OBJECT_NOT_FOUND` after a concurrent fetch or gc; 32.7 crosses the containment boundary (security review first) |
@@ -882,6 +882,16 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 ### Open (scoped 2026-12-01 — follow-ups surfaced by the interactive-rebase-empty-pick-stop run, triaged)
 
 - [x] **32.102** An interactive rebase writes the caller's instructions to `rebase-merge/git-rebase-todo.backup` where git writes the all-pick todo it generated before the editor ran — pre-existing, pinned against git 2.56.1 on a well-formed repository. git reads that file for `rebase.missingCommitsCheck` on `--edit-todo`. Dropping the `withoutTodoBackup` filter in `test/integration/rebase-empty-pick-stop-interop.test.ts` fails 3 of the 4 `Given a pick that became empty on …` rows: for reword and edit git's backup holds `pick <oid> # o-x` where tsgit's holds `reword …` / `edit …`; for a first-line drop git holds `pick <oid> # o-y` where tsgit holds `drop …`. Any stop whose instructions are not all `pick` is affected. `writeRebaseStop` and `writeRescheduled` build the backup from `[...done, ...remaining]` (`src/application/commands/internal/rebase-state.ts:209`, `:249`). Fix: carry the generated default todo (one `pick` per planned commit, before the instructions apply) on the stop beside `backupHeader`, serialize that, and remove the test filter so every row compares the backup. · ADRs 1303–1307 · design/rebase-todo-backup-default-picks.md
+
+### Open (scoped 2026-12-02 — follow-ups surfaced by the push-up-to-date-hook-ambiguous-src run, triaged)
+
+- [ ] **32.103** `push` refuses the matching refspec `:` that git accepts — pre-existing, pinned against git 2.56.1. git-push documents `:` (and `+:`) as "push matching branches"; tsgit's `parseRefspec` throws `REFSPEC_INVALID` "destination must not be empty" (`src/application/commands/internal/refspec.ts`) before any plan is built, although `push-refspecs.ts` already builds and expands a `{ kind: 'matching' }` plan for `push.default=matching`. Repo `main` at two commits, peer served by `git http-backend`, git twin over a local path:
+  ```
+  up to date (peer holds main):        tsgit REFSPEC_INVALID   git exit 0 "Everything up-to-date"
+  no common head (local mine+other):   tsgit REFSPEC_INVALID   git exit 0 "Everything up-to-date"
+  peer with no refs:                   tsgit REFSPEC_INVALID   git exit 1 "No refs in common and none specified; doing nothing."
+  ```
+  Fix: parse `:`/`+:` into the existing matching plan; pin the three rows with interop. Not folded: out of scope.
   Not folded: out of scope.
   ```
   vitest run --project integration rebase-empty-pick-stop-interop -t "Given a pick that became empty on"   (filter removed)
