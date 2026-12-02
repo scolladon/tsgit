@@ -518,7 +518,7 @@ npx vitest run test/unit/application/commands/push.test.ts test/integration/push
 
 ### Commit
 
-`fix(push)!: run pre-push and the send gates when nothing moves, and refuse a matching push to an empty peer, as git does`
+`fix(push)!: run pre-push and send gates when nothing moves; refuse a matching push to an empty peer`
 
 ## Part 4 — default pushes match their refspec as an explicit push does
 
@@ -635,7 +635,7 @@ npx cspell --no-progress docs/use/errors.md docs/use/commands/push.md && npm run
 
 ### Commit
 
-`docs(push): document the source refusal, the pre-push run when nothing moves and the empty-peer refusal`
+`docs(push): document the source refusal, pre-push when nothing moves and the empty-peer refusal`
 
 ## Part 6 — raise the bundle size caps
 
