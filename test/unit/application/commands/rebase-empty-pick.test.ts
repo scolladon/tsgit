@@ -913,7 +913,9 @@ describe('a resumed rebase over the redundant-commit policy git wrote', () => {
       await sut(ctx);
 
       // Assert
-      const rewrites = hooks.calls.filter((call) => call.name === 'post-rewrite');
+      const rewrites = hooks.calls.filter(
+        (call) => call.name === 'post-rewrite' && call.args[0] === 'rebase',
+      );
       expect(
         rewrites.map((call) => call.stdin.split('\n').map((row) => row.split(' ')[0])),
       ).toEqual([[oc, o3, '']]);

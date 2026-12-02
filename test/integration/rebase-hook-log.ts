@@ -60,14 +60,19 @@ export const rewriteGroups = (
 export const gitRebaseStep = (dir: string, step: '--continue' | '--skip') =>
   tryRunGitWithExit(['-C', dir, '-c', 'core.editor=true', 'rebase', step], { env: dated() });
 
-/** `git rebase -i <upstream>` with the prepared todo lines substituted for the generated todo. */
-export const gitRebaseTodo = (dir: string, upstream: string, todo: ReadonlyArray<string>) => {
+/** `git rebase -i <upstream>` with the prepared todo lines substituted for the generated todo; `editor` answers each message prompt. */
+export const gitRebaseTodo = (
+  dir: string,
+  upstream: string,
+  todo: ReadonlyArray<string>,
+  editor = 'true',
+) => {
   const scratch = mkdtempSync(path.join(os.tmpdir(), 'tsgit-rebase-todo-'));
   try {
     const file = path.join(scratch, 'todo');
     writeFileSync(file, `${todo.join('\n')}\n`);
     return tryRunGitWithExit(['-C', dir, '-c', 'core.editor=true', 'rebase', '-i', upstream], {
-      env: { ...dated(), GIT_SEQUENCE_EDITOR: `cp ${file}` },
+      env: { ...dated(), GIT_EDITOR: editor, GIT_SEQUENCE_EDITOR: `cp ${file}` },
     });
   } finally {
     rmSync(scratch, { recursive: true, force: true });

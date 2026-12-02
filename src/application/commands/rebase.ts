@@ -1641,7 +1641,7 @@ const amendMessage = async (
   message: string,
 ): Promise<ObjectId> => {
   const producedData = await readCommitData(ctx, produced);
-  return commitAndAdvance(ctx, {
+  const created = await commitAndAdvance(ctx, {
     tree: producedData.tree,
     parent: producedData.parents[0],
     expected: produced,
@@ -1650,6 +1650,8 @@ const amendMessage = async (
     reflog: rebaseRewordReflog(subjectLine(message)),
     carried: amendedExtraHeaders(producedData.extraHeaders),
   });
+  await fireAmendRewrite(ctx, produced, created);
+  return created;
 };
 
 const stepInstruction = (

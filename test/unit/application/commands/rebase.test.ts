@@ -2224,6 +2224,63 @@ describe('rebaseRun (interactive reword)', () => {
     });
   });
 
+  describe('Given a reword and a post-rewrite hook', () => {
+    describe('When the reword keeps the message', () => {
+      it('Then post-rewrite amend maps the picked commit to HEAD', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const ctx = createMemoryContext({ hooks: runner });
+        await init(ctx);
+        await setUser(ctx);
+        const base = await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+        const c1 = await writeAddCommit(ctx, '1.txt', '1\n', 'c1 subject');
+        const c2 = await writeAddCommit(ctx, '2.txt', '2\n', 'c2 subject');
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c1 },
+            { action: 'reword', oid: c2, message: 'c2 subject' },
+          ],
+        });
+
+        // Assert
+        const tip = await mainTipOid(ctx);
+        expect(amendRewrites(runner).map((call) => call.stdin)).toEqual([`${c2} ${tip}\n`]);
+      });
+    });
+
+    describe('When the reword changes the message', () => {
+      it('Then post-rewrite amend maps the picked commit to the reworded HEAD', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const ctx = createMemoryContext({ hooks: runner });
+        await init(ctx);
+        await setUser(ctx);
+        const base = await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+        const c1 = await writeAddCommit(ctx, '1.txt', '1\n', 'c1 subject');
+        const c2 = await writeAddCommit(ctx, '2.txt', '2\n', 'c2 subject');
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c1 },
+            { action: 'reword', oid: c2, message: 'new subject' },
+          ],
+        });
+
+        // Assert
+        const tip = await mainTipOid(ctx);
+        expect(amendRewrites(runner).map((call) => call.stdin)).toEqual([`${c2} ${tip}\n`]);
+        expect((await readCommit(ctx, tip)).message).toBe('new subject\n');
+      });
+    });
+  });
+
   describe('Given a reword whose base does not fast-forward', () => {
     describe('When a commit is dropped before the reworded commit', () => {
       it('Then it cherry-picks (reword:orig) then amends (reword:new)', async () => {

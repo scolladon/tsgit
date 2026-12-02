@@ -2071,6 +2071,10 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       );
     };
 
+    /** Each group's header and line count: tsgit's committer date is not pinned, so oids are not comparable. */
+    const shapeOf = (dir: string): ReadonlyArray<readonly [string, number]> =>
+      groupsOf(dir).map((group) => [group[0] as string, group.length - 1] as const);
+
     const T3_ROWS: ReadonlyArray<{
       readonly row: string;
       readonly lines: ReadonlyArray<Line>;
@@ -2346,6 +2350,81 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         expect(peer.exitCode).toBe(0);
         expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
         expect(targets(pair.ours)).toEqual([['<0>'], ['<1>', '<1>', '<1>']]);
+      });
+    });
+
+    describe('When a reword keeps the message between two picks', () => {
+      it('Then post-rewrite amend maps the picked commit to the amended one, as git does', async () => {
+        // Arrange
+        const sut = startBoth;
+
+        // Act
+        await sut(T4, [
+          ['pick', 1],
+          ['reword', 2],
+          ['pick', 4],
+        ]);
+
+        // Assert
+        expect(shapeOf(pair.ours)).toEqual(shapeOf(pair.peer));
+        expect(shapeOf(pair.peer).map((group) => group[0])).toEqual(['== amend', '== rebase']);
+      });
+    });
+
+    describe('When a reword supplies a new subject', () => {
+      it('Then the reflog and post-rewrite amend match git', async () => {
+        // Arrange
+        const T2 = T3.slice(0, 1).concat([['b', 'b\n']]);
+        for (const dir of [pair.peer, pair.ours]) buildTopic(dir, T2);
+        const todo = [1, 2].map(
+          (nth) => `${nth === 1 ? 'pick' : 'reword'} ${commitOid(pair.peer, 2, nth)}`,
+        );
+        gitRebaseTodo(pair.peer, 'main', todo, `sh -c 'echo "new subject" > "$0"'`);
+        const sut = withRepo;
+
+        // Act
+        await sut(pair.ours, (repo) =>
+          repo.rebase.run({
+            upstream: 'main',
+            interactive: [
+              { action: 'pick', oid: commitOid(pair.ours, 2, 1) },
+              { action: 'reword', oid: commitOid(pair.ours, 2, 2), message: 'new subject' },
+            ],
+          }),
+        );
+
+        // Assert
+        const subjects = (dir: string): string =>
+          git(dir, 'reflog', '-n', '3', '--format=%gs', 'HEAD').trim();
+        expect(subjects(pair.ours)).toBe(subjects(pair.peer));
+        expect(subjects(pair.peer).split('\n')[1]).toBe('rebase (reword): new subject');
+        expect(shapeOf(pair.ours)).toEqual(shapeOf(pair.peer));
+        expect(shapeOf(pair.peer).map((group) => group[0])).toEqual(['== amend', '== rebase']);
+      });
+    });
+
+    describe.each([
+      { member: 'pick' as const },
+      { member: 'squash' as const },
+      { member: 'fixup' as const },
+    ])('When a conflicting $member is skipped before a reword', ({ member }) => {
+      it('Then post-rewrite fires amend for the reword after the skip, as git does', async () => {
+        // Arrange
+        await startBoth(T3, [
+          ['pick', 1],
+          [member, 2],
+          ['reword', 3],
+        ]);
+        const sut = gitRebaseStep;
+
+        // Act
+        const peer = sut(pair.peer, '--skip');
+        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(shapeOf(pair.ours)).toEqual(shapeOf(pair.peer));
+        expect(shapeOf(pair.peer).map((group) => group[0])).toContain('== amend');
       });
     });
 
