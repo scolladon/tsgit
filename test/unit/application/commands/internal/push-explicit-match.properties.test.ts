@@ -17,7 +17,7 @@ const namesArb = fc.array(nameArb, { maxLength: 8 });
 // A two-letter alphabet makes the written source collide with the names often,
 // so matched, ambiguous and fallback verdicts all occur.
 const collidingComponentArb = fc.stringMatching(/^[ab]{1,2}$/);
-const collidingNamesArb = fc.array(
+const collidingNamesArb = fc.uniqueArray(
   fc.tuple(prefixArb, collidingComponentArb).map(([prefix, part]) => `${prefix}${part}`),
   { maxLength: 8 },
 );
