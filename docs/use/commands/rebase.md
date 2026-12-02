@@ -174,8 +174,14 @@ runs git's `--rebase-merges` todo instead of flattening the branch:
   `patch`, and the merge recorded in `rewritten-list` against HEAD, as git does.
   `continue` commits the two-parent merge (`rebase (continue): <subject>`);
   `skip` drops it.
-- **Refusals.** `INVALID_OPTION` (`rebaseMerges`) alongside `interactive`;
-  `UNSUPPORTED_OPERATION` for an octopus merge.
+- **Octopus.** A `merge -C <oid> <label> <label> …` with more than two parents is
+  recreated. Parents unchanged: it fast-forwards. Otherwise HEAD is merged with
+  each label in order and one commit carrying every parent is made with the
+  original message and author. A conflict in the last head stops with
+  `MERGE_HEAD` holding one line per head; `continue` commits every `MERGE_HEAD`
+  parent and `skip` drops the merge. A failure in an earlier head returns
+  `{ kind: 'conflict', conflicts: [] }`, as git stops there with nothing to resolve.
+- **Refusals.** `INVALID_OPTION` (`rebaseMerges`) alongside `interactive`.
 
 ## Interactive (`rebase -i`)
 
@@ -235,7 +241,29 @@ await repo.rebase.run({
   (nothing to meld into), an empty/all-`drop` list, a `reword` without a
   `message`, or a `reword`/`squash` whose `message` cleans to empty all throw
   `INVALID_OPTION` — **before any state change** (HEAD never moves).
-- **`post-rewrite amend`.** Each `squash` or `fixup` amends the group commit, so the `post-rewrite` hook also runs with `amend`, fed `<previous> <created>` for that commit, once per meld commit, besides the `rebase` call at the end.
+- **`post-rewrite amend`.** Each `squash` or `fixup` amends the group commit, so the `post-rewrite` hook also runs with `amend`, fed `<previous> <created>` for that commit, once per meld commit, besides the `rebase` call at the end. A `reword` amend, and the group re-commit that follows a skipped meld member, fire it too.
+
+## Hooks the sequencer fires
+
+| Step | Hooks, in order |
+|------|-----------------|
+| `reword` amend | `pre-commit`, `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`), `commit-msg`, `post-commit`, `post-rewrite amend` |
+| Group re-commit after a skipped meld member | `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`) … `post-commit`, `post-rewrite amend` |
+| `continue` commit | `prepare-commit-msg` (`COMMIT_EDITMSG message`) … `post-commit` |
+| Octopus merge | `pre-merge-commit`, `prepare-commit-msg` (`MERGE_MSG merge`), `commit-msg`, `post-merge 0` |
+
+Ordinary picks and a two-parent `merge -C` do not yet fire `prepare-commit-msg`
+or `post-commit`.
+
+- **A refusing hook.** When a blocking hook exits non-zero (a `reword`, the group
+  re-commit on `skip`, the `continue` commit, an octopus), the sequencer first
+  writes git's stop state, then `run`, `continue` or `skip` throw `HOOK_FAILED`
+  (`hook`, `exitCode`, `stderr`). `continue`, `skip` or `abort` resume it.
+- **A staged change from `pre-merge-commit`.** The octopus is committed with the
+  tree from before the hook; the change stays staged, and the next pick or real
+  merge refuses with `WORKING_TREE_DIRTY` and is rescheduled.
+- **`COMMIT_EDITMSG`.** On the `reword` and squash-chain editor paths it holds the
+  message only, without git's editor template ([known divergence](../../known-divergences.md)).
 - **Cross-stop messages (limitation).** Inline `reword`/`squash` messages are
   consumed during the single `run()` pass and are **not** carried across a stop.
   A `reword`/`squash` scheduled *after* a conflict or `edit` stop replays with
@@ -255,6 +283,7 @@ await repo.rebase.run({
   by `REBASE_HEAD`; `run` reports `rebase` first when that directory exists,
   and `am` while `rebase-apply/applying` exists.
 - `NO_INITIAL_COMMIT` — `run` on an unborn branch.
+- `HOOK_FAILED` — a blocking hook the sequencer fires refused (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); git's stop state is already written.
 - `OBJECT_NOT_FOUND` — an interactive `run` whose generated todo meets an object missing from the upstream side; nothing is written.
 - `WORK_TREE_REQUIRED` — `run`/`continue`/`skip`/`abort` against a repository with no work tree (bare, or opened without one).
 - `NO_OPERATION_IN_PROGRESS` — `continue`/`skip`/`abort` with no rebase in progress.

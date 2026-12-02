@@ -132,6 +132,14 @@ Exit codes and data match git; only the wording or the named path differs.
 
 - **32.2** Triage Tier 4 — message only: octopus info lines (A14) · blame warns once (A26) · `src refspec X does not match any` (B11) · `:path` diagnostics (C3) · stdin ambiguity warning (C9, **verify on main**) · `Promise.all` warnings past the first bad arg (C10) · ambiguity line before invalid type (C19, **verify on main**) · GDA2 misfit at parse (D3, **verify on main**) · `mark_tagged` logs (D7) · Bloom chunk warnings on read (D12) · midx error shape (D6). Evidence: [faithfulness-triage-2026-10](spike/faithfulness-triage-2026-10.md).
 
+- **COMMIT_EDITMSG editor template** (rebase) On the sequencer's editor paths (the group re-commit with a `squash` left in the chain, and a `reword` amend) `prepare-commit-msg` receives a `COMMIT_EDITMSG` holding the message only; git writes the message, a line feed, then its editor template (help comment block, author, date, rebase progress, staged-change list). Commits, reflogs and hook arguments are byte-equal; only a hook that parses the comment block differs. Data-only. See [ADR-1322](adr/1322-commit-editmsg-holds-the-message-without-gits-editor-template.md). Locus: `src/application/commands/rebase.ts`.
+  Not folded: the template is status display text.
+  ```
+  # pick t1, reword t2 with a squash left in the chain; GIT_EDITOR=true; prepare-commit-msg copies $1
+  git 2.56.1  squash-chain re-commit: copy of COMMIT_EDITMSG is 621 bytes (message + "# Please enter the commit message …" template)
+  tsgit       the same copy holds the message bytes only
+  ```
+
 - **32.46** `branch -d/-D` names a different worktree than git when two worktrees hold the branch — `worktreeBisecting` and `heldBranches` (src/application/commands/internal/checked-out-branches.ts L80–L125) walk `listWorktrees`, which sorts linked worktrees by path on purpose (list-worktrees.ts L205, for a stable `worktree.list`); git's `get_worktrees` walks `.git/worktrees` in readdir order, the bisect check returns the first match and the checkout map keeps the last registration. Two worktrees forced onto `sidecar` (`worktree add --force`), registered `zz` then `aa` (readdir: zz, aa): bisecting in both, git 2.56 `branch -D sidecar` names `…/zz … for bisect` and tsgit names `…/aa` (hold: bisect); with no bisect, git names `…/aa` and tsgit names `…/zz` (hold: checkout). Both tools refuse in every case with the same code and exit; only the `path` field differs, and reaching the state needs `--force`. Fix: give the hold checks an unsorted walk in the adapter's readdir order; `worktree.list` keeps its sort; pin both holds in branch-delete-worktree-interop with the names registered in the reverse of byte order. Data-only (the refusal's `path`). _(found during the git 2.56 follow-up review; checked-out-branches.ts L80)_
   Not folded: needs its own decision.
   ```

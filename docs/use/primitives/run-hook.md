@@ -37,14 +37,15 @@ completes and their exit code is ignored, exactly as canonical git treats them.
 | Hook | Fired by | Class | Arguments / stdin |
 |------|----------|-------|-------------------|
 | `pre-commit` | `commit` | blocking | — (skipped by `noVerify`) |
-| `prepare-commit-msg` | `commit` | blocking | `<editmsg-path> <source>` — `source` is `message` or `merge`; runs even under `noVerify` |
-| `commit-msg` | `commit` | blocking | `<editmsg-path>` (skipped by `noVerify`) |
-| `post-commit` | `commit` | informational | — |
-| `post-merge` | `merge` / `pull` (fast-forward + clean true-merge) | informational | `<squash-flag>` (always `0` — no `--squash`) |
+| `pre-merge-commit` | `rebase` (`rebaseMerges` octopus recreation) | blocking | — |
+| `prepare-commit-msg` | `commit`; `rebase` (reword, group re-commit, `continue`, octopus) | blocking | `<editmsg-path> <source>` — `source` is `message` or `merge`; `rebase` passes `commit HEAD` on a reword / group re-commit, `message` on `continue`, and `<gitDir>/MERGE_MSG merge` on an octopus; runs even under `noVerify` |
+| `commit-msg` | `commit`; `rebase` (reword, octopus) | blocking | `<editmsg-path>` (skipped by `noVerify`) |
+| `post-commit` | `commit`; `rebase` (reword, group re-commit, `continue`) | informational | — |
+| `post-merge` | `merge` / `pull` (fast-forward + clean true-merge); `rebase` (octopus) | informational | `<squash-flag>` (always `0` — no `--squash`) |
 | `post-checkout` | `checkout` (branch switch + path restore) | informational | `<prev-head> <new-head> <branch-flag>` (`1` switch, `0` file checkout) |
 | `pre-push` | `push` | blocking | args `<remote> <url>`; stdin one ref line per update |
 | `pre-rebase` | `rebase` | blocking | `<upstream>` |
-| `post-rewrite` | `rebase` (on completion) | informational | args `rebase`; stdin `<old> <new>` per rewritten commit |
+| `post-rewrite` | `rebase` (on completion; `amend` on a reword and a re-commit) | informational | args `rebase` or `amend`; stdin `<old> <new>` per rewritten commit |
 
 Server-side hooks (`pre-receive` / `update` / `post-receive` / `post-update`)
 are out of scope — tsgit is a client library with no `receive-pack` server
