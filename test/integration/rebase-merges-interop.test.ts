@@ -988,4 +988,163 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
       });
     });
   });
+
+  describe('Given an octopus recreated under logging merge hooks', () => {
+    const MERGE_HOOKS = [
+      'pre-commit',
+      'pre-merge-commit',
+      'prepare-commit-msg',
+      'commit-msg',
+      'post-commit',
+      'post-merge',
+    ];
+    const octopusWindow = (dir: string): ReadonlyArray<string> => {
+      const lines = readHookLog(dir)
+        .split('\n')
+        .filter((line) => line !== '');
+      return lines.slice(lines.indexOf('pre-merge-commit'), lines.indexOf('post-merge 0') + 1);
+    };
+    const hooked = (label: string, shape: Shape = octopus) => {
+      const dirs = setUp(label, shape);
+      for (const dir of [dirs.ours, dirs.theirs]) installHookLog(dir, MERGE_HOOKS);
+      return dirs;
+    };
+    const rebaseSettled = async (dirs: { ours: string; theirs: string }): Promise<unknown> => {
+      tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', 'main'], { env: DATED_ENV });
+      try {
+        await rebaseRun(tsgitAt(dirs.ours), { upstream: 'main', rebaseMerges: true });
+      } catch (err) {
+        return err;
+      }
+      return undefined;
+    };
+
+    describe('When both tools rebase it with merges', () => {
+      it('Then the merge hooks fire in git order with the same message bytes and no commit hook', async () => {
+        // Arrange
+        const dirs = hooked('octopus-merge-hooks');
+        const sut = rebaseSettled;
+
+        // Act
+        await sut(dirs);
+
+        // Assert
+        expect(octopusWindow(dirs.ours)).toEqual(octopusWindow(dirs.theirs));
+        expect(octopusWindow(dirs.ours)).toEqual([
+          'pre-merge-commit',
+          'prepare-commit-msg MERGE_MSG merge',
+          String(OCTOPUS_MESSAGE.length + 1),
+          OCTOPUS_MESSAGE,
+          'commit-msg MERGE_MSG',
+          String(OCTOPUS_MESSAGE.length + 1),
+          OCTOPUS_MESSAGE,
+          'post-merge 0',
+        ]);
+      });
+    });
+
+    describe.each(['prepare-commit-msg', 'commit-msg'])('When %s rewrites the message', (hook) => {
+      it('Then the merge commit and the reflog agree', async () => {
+        // Arrange
+        const dirs = hooked(`octopus-rewrite-${hook}`);
+        for (const dir of [dirs.ours, dirs.theirs]) setHookFlag(dir, 'rewrite', hook);
+        const sut = rebaseSettled;
+
+        // Act
+        await sut(dirs);
+
+        // Assert
+        const mergeEntry = (dir: string) => ({
+          message: git(dir, 'log', '-1', '--format=%B', 'HEAD~1'),
+          reflog: git(dir, 'reflog', '--format=%gs', 'HEAD')
+            .split('\n')
+            .filter((l) => l.startsWith('merge '))
+            .map((l) => l.replace(/[0-9a-f]{40}/g, '<oid>')),
+        });
+        expect(mergeEntry(dirs.ours)).toEqual(mergeEntry(dirs.theirs));
+        expect(mergeEntry(dirs.ours).message).toContain(`rewritten by ${hook}`);
+      });
+    });
+
+    describe('When post-merge exits non-zero', () => {
+      it('Then both rebases still finish alike', async () => {
+        // Arrange
+        const dirs = hooked('octopus-post-merge-fails');
+        for (const dir of [dirs.ours, dirs.theirs]) setHookFlag(dir, 'fail', 'post-merge');
+        const sut = rebaseSettled;
+
+        // Act
+        const error = await sut(dirs);
+
+        // Assert
+        expect(error).toBeUndefined();
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+
+    describe.each([
+      { hook: 'pre-merge-commit', source: '' },
+      { hook: 'prepare-commit-msg', source: 'merge' },
+      { hook: 'commit-msg', source: '' },
+    ])('When $hook refuses', ({ hook, source }) => {
+      const refuse = async (label: string) => {
+        const dirs = hooked(label);
+        for (const dir of [dirs.ours, dirs.theirs]) {
+          setHookFlag(dir, 'fail', hook, source);
+        }
+        return { dirs, error: await rebaseSettled(dirs) };
+      };
+
+      it('Then both stop with the same state and tsgit throws HOOK_FAILED', async () => {
+        // Arrange
+        const sut = refuse;
+
+        // Act
+        const { dirs, error } = await sut(`octopus-refuse-${hook}`);
+
+        // Assert
+        expect((error as TsgitError).data).toMatchObject({
+          code: 'HOOK_FAILED',
+          hook,
+          exitCode: 1,
+        });
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
+        expect(readGit(dirs.ours, 'MERGE_MSG')).toBe(`${OCTOPUS_MESSAGE}\n\n`);
+        expect(readGit(dirs.ours, 'MERGE_HEAD')).toHaveLength(82);
+        expect(readGit(dirs.ours, 'AUTO_MERGE')).toBeUndefined();
+        expect(readGit(dirs.theirs, 'AUTO_MERGE')).toBeUndefined();
+      });
+
+      it.each(['continue', 'skip'] as const)('Then %s resumes alike on both', async (action) => {
+        // Arrange
+        const { dirs } = await refuse(`octopus-refuse-${hook}-${action}`);
+        for (const dir of [dirs.ours, dirs.theirs]) clearHookFlags(dir);
+        const sut = action === 'continue' ? rebaseContinue : rebaseSkip;
+
+        // Act
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', `--${action}`], { env: DATED_ENV });
+        await sut(tsgitAt(dirs.ours));
+
+        // Assert
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+
+      it("Then git continuing tsgit's stop, and tsgit continuing git's, agree", async () => {
+        // Arrange
+        const { dirs } = await refuse(`octopus-refuse-cross-${hook}`);
+        for (const dir of [dirs.ours, dirs.theirs]) clearHookFlags(dir);
+        const sut = rebaseContinue;
+
+        // Act
+        tryRunGitWithExit(['-C', dirs.ours, 'rebase', '--continue'], { env: DATED_ENV });
+        await sut(tsgitAt(dirs.theirs));
+
+        // Assert
+        expect(git(dirs.ours, 'log', '--format=%P %s', 'HEAD')).toBe(
+          git(dirs.theirs, 'log', '--format=%P %s', 'HEAD'),
+        );
+      });
+    });
+  });
 });

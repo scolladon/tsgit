@@ -670,6 +670,7 @@ const fireAmendRewrite = (ctx: Context, previous: ObjectId, created: ObjectId): 
 
 type LineOutcome =
   | ReplayOutcome
+  | { readonly kind: 'hook-refused'; readonly error: TsgitError }
   | { readonly kind: 'moved'; readonly head: ObjectId }
   | { readonly kind: 'kept' };
 
@@ -859,6 +860,9 @@ const advanceFlat = async (
       return undefined;
     case 'conflict':
       return stopOnConflict(ctx, rc, { index, cur: flat.cur }, outcome.conflicts, flat.rewritten);
+    case 'hook-refused':
+      await stopOnConflict(ctx, rc, { index, cur: flat.cur }, [], flat.rewritten);
+      throw outcome.error;
     default: {
       const line = rc.todo[index] as PlannedPick | PlannedMerge;
       const created = outcome.kind === 'committed' ? outcome.id : flat.cur;
