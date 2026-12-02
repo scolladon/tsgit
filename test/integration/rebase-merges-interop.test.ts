@@ -202,6 +202,9 @@ const state = (dir: string) => ({
   stop: STOP_FILES.map((f) => readGit(dir, `rebase-merge/${f}`)),
 });
 
+/** `state` plus `AUTO_MERGE`, which a merge that finishes cleanly leaves behind in tsgit but not in git. */
+const stagedState = (dir: string) => ({ ...state(dir), autoMerge: readGit(dir, 'AUTO_MERGE') });
+
 const tsgitAt = (dir: string) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(EPOCH * 1000);
@@ -1338,6 +1341,27 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
     advanceMain(dir);
   };
 
+  /** The no-op merge, then a second octopus of two more side branches. */
+  const octopusThenRedundantMergeThenOctopus: Shape = (dir) => {
+    octopusThenRedundantMerge(dir);
+    dated(dir, 'checkout', '-q', 'main');
+    for (const side of ['s3', 's4']) {
+      dated(dir, 'checkout', '-q', '-b', side, 'main~1');
+      commitFile(dir, side);
+    }
+    dated(dir, 'checkout', '-q', 'topic');
+    dated(dir, 'merge', '-q', '--no-ff', '-s', 'octopus', 's3', 's4', '-m', 'second octopus');
+  };
+
+  /** The no-op merge, then a two-head merge of one more side branch. */
+  const octopusThenRedundantMergeThenTwoHead: Shape = (dir) => {
+    octopusThenRedundantMerge(dir);
+    dated(dir, 'checkout', '-q', '-b', 's3', 'main~1');
+    commitFile(dir, 's3');
+    dated(dir, 'checkout', '-q', 'topic');
+    dated(dir, 'merge', '-q', '--no-ff', 's3', '-m', 'merge s3');
+  };
+
   /** The no-op merge, then a commit: the staged change must still refuse that pick. */
   const octopusThenRedundantMergeThenPick: Shape = (dir) => {
     octopusThenRedundantMerge(dir);
@@ -1378,7 +1402,7 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
         localChanges: ['z'],
         untracked: [],
       });
-      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(stagedState(dirs.ours)).toEqual(stagedState(dirs.theirs));
       expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
       expect(git(dirs.ours, 'ls-files', '--stage')).toContain('\tz\n');
       expect(readGit(dirs.ours, 'rebase-merge/done')).toBe(
@@ -1405,7 +1429,7 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
       await sut(tsgitAt(dirs.ours));
 
       // Assert
-      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(stagedState(dirs.ours)).toEqual(stagedState(dirs.theirs));
     });
   });
 
@@ -1419,7 +1443,7 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
 
       // Assert
       expect(error).toBeUndefined();
-      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(stagedState(dirs.ours)).toEqual(stagedState(dirs.theirs));
       expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
       expect(git(dirs.ours, 'ls-files', '--stage')).toContain('\tz\n');
     });
@@ -1439,7 +1463,7 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
         localChanges: ['z'],
         untracked: [],
       });
-      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(stagedState(dirs.ours)).toEqual(stagedState(dirs.theirs));
       expect(readGit(dirs.ours, 'rebase-merge/done')).toBe(
         readGit(dirs.theirs, 'rebase-merge/done'),
       );
@@ -1464,7 +1488,7 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
         localChanges: ['z'],
         untracked: [],
       });
-      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(stagedState(dirs.ours)).toEqual(stagedState(dirs.theirs));
       expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
       expect(readGit(dirs.ours, 'rebase-merge/done')).toBe(
         readGit(dirs.theirs, 'rebase-merge/done'),
@@ -1488,7 +1512,7 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
 
       // Assert
       expect(error).toBeUndefined();
-      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(stagedState(dirs.ours)).toEqual(stagedState(dirs.theirs));
       expect(readGit(dirs.ours, 'MERGE_MSG')).toBeUndefined();
       expect(readGit(dirs.ours, 'MERGE_HEAD')).toBeUndefined();
       expect(readGit(dirs.ours, 'ORIG_HEAD')).toBeDefined();
@@ -1517,10 +1541,45 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
         localChanges: ['z'],
         untracked: [],
       });
-      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(stagedState(dirs.ours)).toEqual(stagedState(dirs.theirs));
       expect(readGit(dirs.ours, 'rebase-merge/git-rebase-todo')).toBe(
         readGit(dirs.theirs, 'rebase-merge/git-rebase-todo'),
       );
+    });
+  });
+
+  describe('When a merge that changes nothing and then an octopus follow it', () => {
+    it('Then both refuse the octopus and leave no merge message', async () => {
+      // Arrange
+      const sut = stagedRebase;
+
+      // Act
+      const { dirs, error } = await sut(
+        'octopus-staged-noop-octopus',
+        octopusThenRedundantMergeThenOctopus,
+      );
+
+      // Assert
+      expect(error).toBeUndefined();
+      expect(stagedState(dirs.ours)).toEqual(stagedState(dirs.theirs));
+      expect(readGit(dirs.ours, 'MERGE_MSG')).toBeUndefined();
+    });
+  });
+
+  describe('When a merge that changes nothing and then a two-head merge follow it', () => {
+    it('Then both refuse the merge alike', async () => {
+      // Arrange
+      const sut = stagedRebase;
+
+      // Act
+      const { dirs, error } = await sut(
+        'octopus-staged-noop-twohead',
+        octopusThenRedundantMergeThenTwoHead,
+      );
+
+      // Assert
+      expect((error as TsgitError).data).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+      expect(stagedState(dirs.ours)).toEqual(stagedState(dirs.theirs));
     });
   });
 

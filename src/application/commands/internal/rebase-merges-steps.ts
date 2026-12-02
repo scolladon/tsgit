@@ -24,6 +24,7 @@ import type { Context } from '../../../ports/context.js';
 import { applyMergeToWorktree } from '../../primitives/apply-merge-to-worktree.js';
 import { createCommit } from '../../primitives/create-commit.js';
 import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
+import { writeAutoMerge } from '../../primitives/internal/auto-merge-ref.js';
 import { acquireIndexLock, type IndexLock } from '../../primitives/internal/index-lock.js';
 import { mergeBasesOf } from '../../primitives/merge-base.js';
 import { readIndex } from '../../primitives/read-index.js';
@@ -34,6 +35,7 @@ import {
   runBlockingHook,
   runInformationalHook,
 } from '../../primitives/run-hook.js';
+import { synthesizeTreeFromIndex } from '../../primitives/synthesize-tree-from-index.js';
 import { conflictsHint } from './cherry-pick-state.js';
 import { stagedChangePaths } from './clean-work-tree.js';
 import { applyCommitMessageHooks, hookRefusal } from './commit-hooks.js';
@@ -41,6 +43,7 @@ import { resolveCommitIsh } from './commit-ish.js';
 import { resolveCurrentIdentity } from './current-identity.js';
 import { treeOf } from './history-rewrite.js';
 import {
+  clearMergeMsg,
   clearMergeStopFiles,
   writeMergeHead,
   writeMergeHeads,
@@ -236,7 +239,7 @@ const recreateOctopus = async (ctx: Context, step: MergeStep): Promise<MergeStep
   ) {
     return keepOriginal(ctx, step);
   }
-  if ((await stagedRefusal(ctx, step)) !== undefined) return failWithoutMessage(ctx, step);
+  if ((await stagedRefusal(ctx, step)) !== undefined) return refuseOctopusOnStagedChange(ctx, step);
   return mergeOctopus(
     ctx,
     step,
@@ -288,6 +291,16 @@ const failBeforeLastHead = async (ctx: Context, step: MergeStep): Promise<MergeS
 const failWithoutMessage = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
   await writeOrigHead(ctx, step.head);
   return { kind: 'conflict', conflicts: [] };
+};
+
+/** git leaves `AUTO_MERGE` naming the index tree, and no `MERGE_MSG` a no-op merge before it wrote. */
+const refuseOctopusOnStagedChange = async (
+  ctx: Context,
+  step: MergeStep,
+): Promise<MergeStepOutcome> => {
+  await writeAutoMerge(ctx, await synthesizeTreeFromIndex(ctx, (await readIndex(ctx)).entries));
+  await clearMergeMsg(ctx);
+  return failWithoutMessage(ctx, step);
 };
 
 const commitOctopus = async (
@@ -387,6 +400,7 @@ const recreateTwoHead = async (ctx: Context, step: MergeStep): Promise<MergeStep
   if (staged !== undefined) {
     await writeMergeHead(ctx, theirs.id);
     await writeMergeMode(ctx, 'never');
+    await clearMergeMsg(ctx);
     return staged;
   }
   const merged = await mergeLabelInto(ctx, step.head, theirs, base);

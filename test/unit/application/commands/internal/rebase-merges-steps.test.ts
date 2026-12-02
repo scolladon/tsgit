@@ -13,6 +13,7 @@ import {
 } from '../../../../../src/application/commands/internal/rebase-merges-steps.js';
 import { mergeRun } from '../../../../../src/application/commands/merge.js';
 import { createCommit } from '../../../../../src/application/primitives/create-commit.js';
+import { flattenEscapedTree } from '../../../../../src/application/primitives/flatten-tree.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../../src/application/primitives/read-object.js';
 import { getRefStore } from '../../../../../src/application/primitives/ref-store.js';
@@ -692,6 +693,28 @@ describe('recreateMerge over an octopus after a hook-staged change', () => {
         expect(await ctx.fs.exists(`${gitDir}/MERGE_HEAD`)).toBe(false);
         expect(await resolveRef(ctx, 'ORIG_HEAD' as RefName)).toBe(head);
         expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+      });
+    });
+  });
+
+  describe('Given a change staged against HEAD and a merge message left by an earlier merge', () => {
+    describe('When the octopus merge is recreated', () => {
+      it('Then AUTO_MERGE names the index tree and the merge message is gone', async () => {
+        // Arrange
+        const { ctx, step } = await stagedStep();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/z`, 'z\n');
+        await add(ctx, ['z']);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_MSG`, 'again\n');
+        const sut = recreateMerge;
+
+        // Act
+        await sut(ctx, step);
+
+        // Assert
+        const autoMerge = (await resolveRef(ctx, 'AUTO_MERGE' as RefName)) as ObjectId;
+        const { entries } = await flattenEscapedTree(ctx, autoMerge);
+        expect([...entries.keys()]).toContain('z');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
       });
     });
   });
