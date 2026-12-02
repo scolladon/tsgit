@@ -120,6 +120,11 @@ const REFUSAL_ROWS: ReadonlyArray<RefusalRow> = [
     ],
     refspecs: ['HEAD:refs/heads/v'],
   },
+  {
+    label: 'a source naming only a dangling symref',
+    seeds: [['symbolic-ref', 'refs/heads/dang', 'refs/heads/gone']],
+    refspecs: ['dang:refs/heads/y'],
+  },
 ];
 
 describe.skipIf(!GIT_AVAILABLE)('push source matching interop', () => {
@@ -308,6 +313,14 @@ describe.skipIf(!GIT_AVAILABLE)('push source matching interop', () => {
       label: 'only the stash ref',
       seeds: [['update-ref', 'refs/stash', 'HEAD']],
       refspecs: ['stash:refs/heads/t'],
+    },
+    {
+      label: 'a dangling symref branch and a tag of one name',
+      seeds: [
+        ['tag', 'dup', 'HEAD~1'],
+        ['symbolic-ref', 'refs/heads/dup', 'refs/heads/gone'],
+      ],
+      refspecs: ['dup:refs/heads/z'],
     },
   ];
 

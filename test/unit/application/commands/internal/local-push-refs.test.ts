@@ -35,8 +35,6 @@ describe('readLocalPushRefs', () => {
           'refs/remotes/origin/alias',
           'refs/remotes/origin/main',
           'refs/tags/lt',
-          'refs/x/a',
-          'refs/x/b',
         ]);
         expect(Object.fromEntries(result.symrefs)).toEqual({
           HEAD: 'refs/heads/main',
@@ -45,6 +43,58 @@ describe('readLocalPushRefs', () => {
           'refs/x/a': 'refs/x/b',
           'refs/x/b': 'refs/x/a',
         });
+      });
+    });
+  });
+
+  describe('Given a symref to a missing ref beside a resolving one', () => {
+    describe('When the local push refs are read', () => {
+      it('Then the dangling symref is no name and git warns that it ignores it', async () => {
+        // Arrange
+        const base = createMemoryContext();
+        await seedRepo(base, {
+          refs: {
+            'refs/heads/main': OID,
+            'refs/heads/ok': 'ref: refs/heads/main',
+            'refs/heads/dang': 'ref: refs/heads/gone',
+          },
+        });
+        const warnings: string[] = [];
+        const ctx = { ...base, logger: { warn: (line: string) => warnings.push(line) } };
+        const sut = readLocalPushRefs;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.names).toEqual(['refs/heads/main', 'refs/heads/ok']);
+        expect(warnings).toEqual(['ignoring dangling symref refs/heads/dang']);
+      });
+    });
+  });
+
+  describe('Given a symref loop', () => {
+    describe('When the local push refs are read', () => {
+      it('Then neither ref of the loop is a name and nothing is warned', async () => {
+        // Arrange
+        const base = createMemoryContext();
+        await seedRepo(base, {
+          refs: {
+            'refs/heads/main': OID,
+            'refs/x/a': 'ref: refs/x/b',
+            'refs/x/b': 'ref: refs/x/a',
+          },
+        });
+        const warnings: string[] = [];
+        const ctx = { ...base, logger: { warn: (line: string) => warnings.push(line) } };
+        const sut = readLocalPushRefs;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.names).toEqual(['refs/heads/main']);
+        expect(warnings).toEqual([]);
       });
     });
   });

@@ -23,6 +23,22 @@ const finalTarget = (target: string, targets: ReadonlyMap<string, string>): stri
   return at;
 };
 
+/**
+ * git's ref iteration leaves out a symref whose chain ends on no ref: a dangling
+ * one, which it warns about, and a loop, which it skips silently.
+ */
+const endsOnRef = (
+  ctx: Context,
+  name: string,
+  symrefs: ReadonlyMap<string, string>,
+  directs: ReadonlySet<string>,
+): boolean => {
+  const end = symrefs.get(name);
+  if (end === undefined || directs.has(end)) return true;
+  if (!symrefs.has(end)) ctx.logger?.warn?.(`ignoring dangling symref ${name}`, { refname: name });
+  return false;
+};
+
 export const readLocalPushRefs = async (ctx: Context): Promise<LocalPushRefs> => {
   const entries = await getRefStore(ctx).listRefs(REFS_PREFIX);
   const targets = new Map<string, string>();
@@ -32,5 +48,7 @@ export const readLocalPushRefs = async (ctx: Context): Promise<LocalPushRefs> =>
   if (head.kind === 'symbolic') targets.set(HEAD, head.target);
   const symrefs = new Map<string, string>();
   for (const [name, target] of targets) symrefs.set(name, finalTarget(target, targets));
-  return { names: entries.map((entry) => entry.name), symrefs };
+  const directs = new Set(entries.filter((e) => e.value.kind !== 'symbolic').map((e) => e.name));
+  const names = entries.map((entry) => entry.name);
+  return { names: names.filter((name) => endsOnRef(ctx, name, symrefs, directs)), symrefs };
 };
