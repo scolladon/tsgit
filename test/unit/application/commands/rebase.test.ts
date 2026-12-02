@@ -2539,6 +2539,37 @@ describe('rebaseRun (interactive reword commit hooks)', () => {
     },
   );
 
+  describe('Given a commit-msg hook that empties the message', () => {
+    describe('When a reword amends', () => {
+      it('Then it stops on the picked commit and throws EMPTY_COMMIT_MESSAGE', async () => {
+        // Arrange
+        const script: Partial<Record<HookName, HookScript>> = {};
+        const { ctx, base, c1, c2 } = await seedScriptedReword(script);
+        script['commit-msg'] = { rewrite: '' };
+        const sut = rebaseRun;
+
+        // Act
+        const data = await dataOf(() =>
+          sut(ctx, {
+            upstream: base,
+            interactive: [
+              { action: 'pick', oid: c1 },
+              { action: 'reword', oid: c2, message: 'new subject' },
+            ],
+          }),
+        );
+
+        // Assert
+        expect(data).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(c2);
+        expect(await readMerge(ctx, 'stopped-sha')).toBe(`${c2}\n`);
+        expect(await readMerge(ctx, 'done')).toBe(
+          `pick ${c1} # c1 subject\nreword ${c2} # t2 subject\n`,
+        );
+      });
+    });
+  });
+
   describe('Given a reword stopped by a refusing hook that is healed', () => {
     describe('When the rebase continues', () => {
       it('Then the picked commit stays and no amend rewrite is reported', async () => {
@@ -2680,6 +2711,45 @@ describe('rebaseRun (interactive) — empty reword/squash message', () => {
         expect(result.kind).toBe('rebased');
         const tip = await readCommit(ctx, await mainTipOid(ctx));
         expect(tip.message).toBe('c1 subject\n');
+      });
+    });
+  });
+});
+
+describe('rebaseContinue (conflict resolution commit hooks)', () => {
+  describe('Given a prepare-commit-msg hook that empties the resolution message', () => {
+    describe('When the stopped pick is continued', () => {
+      const stopped = async () => {
+        const script: Partial<Record<HookName, HookScript>> = {};
+        let ctx!: Context;
+        const { runner } = scriptedHookRunner(() => ctx, script);
+        ctx = createMemoryContext({ hooks: runner });
+        const seeded = await seedTopicConflictOn(ctx);
+        await rebaseRun(ctx, {
+          upstream: 'main',
+          interactive: [{ action: 'pick', oid: seeded.t2 }],
+        });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'RESOLVED\n');
+        await add(ctx, ['f.txt']);
+        return { ctx, script, t2: seeded.t2 };
+      };
+
+      it('Then it throws EMPTY_COMMIT_MESSAGE and the stop stays resumable', async () => {
+        // Arrange
+        const { ctx, script, t2 } = await stopped();
+        script['prepare-commit-msg'] = { rewrite: '' };
+        const sut = rebaseContinue;
+
+        // Act
+        const data = await dataOf(() => sut(ctx));
+        const kept = await readMerge(ctx, 'stopped-sha');
+        delete script['prepare-commit-msg'];
+        const resumed = await sut(ctx);
+
+        // Assert
+        expect(data).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
+        expect(kept).toBe(`${t2}\n`);
+        expect(resumed.kind).toBe('rebased');
       });
     });
   });

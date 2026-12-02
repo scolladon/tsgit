@@ -96,6 +96,7 @@ const hookScript = (name: string): string => {
     messageDump,
     '[ "$NAME" = post-rewrite ] && cat >> "$G/hook.log"',
     '[ -e "$G/hook-stage-$NAME" ] && { echo z > z && git add z; }',
+    '[ -e "$G/hook-empty-$NAME" ] && : > "$1"',
     '[ -e "$G/hook-rewrite-$NAME" ] && printf "rewritten by %s" "$NAME" > "$1"',
     'if [ -e "$G/hook-fail-$NAME" ]; then',
     '  only="$(cat "$G/hook-fail-$NAME")"',
@@ -122,7 +123,7 @@ export const truncateHookLog = (dir: string): void => {
   writeFileSync(path.join(dir, '.git', HOOK_LOG), '');
 };
 
-export type HookFlag = 'fail' | 'rewrite' | 'stage';
+export type HookFlag = 'fail' | 'rewrite' | 'stage' | 'empty';
 
 /** `onlySource` limits a `fail` flag to the calls whose 2nd argument matches (`prepare-commit-msg`'s message source). */
 export const setHookFlag = (dir: string, flag: HookFlag, name: string, onlySource = ''): void => {

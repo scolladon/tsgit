@@ -85,14 +85,17 @@ export const indexTreeAfterHook = async (ctx: Context): Promise<ObjectId> => {
   return (await updateCacheTree(ctx, index.entries, carried, 'write')).rootTree;
 };
 
-/** Run `run`; the `HOOK_FAILED` error it raises is returned so the caller can persist its stop first,
+/** The refusals git stops a sequencer on: a hook that exits non-zero, or one that empties the message. */
+const HOOK_REFUSAL_CODES: ReadonlySet<string> = new Set(['HOOK_FAILED', 'EMPTY_COMMIT_MESSAGE']);
+
+/** Run `run`; the hook refusal it raises is returned so the caller can persist its stop first,
  *  any other failure propagates. */
 export const hookRefusal = async (run: () => Promise<unknown>): Promise<TsgitError | undefined> => {
   try {
     await run();
     return undefined;
   } catch (err) {
-    if (err instanceof TsgitError && err.data.code === 'HOOK_FAILED') return err;
+    if (err instanceof TsgitError && HOOK_REFUSAL_CODES.has(err.data.code)) return err;
     throw err;
   }
 };

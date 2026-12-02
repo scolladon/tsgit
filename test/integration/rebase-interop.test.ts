@@ -2686,6 +2686,52 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       });
     });
 
+    describe('When the skipped member ends a group under a prepare-commit-msg that empties the message', () => {
+      const GROUP: ReadonlyArray<Line> = [
+        ['pick', 1],
+        ['squash', 2],
+        ['squash', 3],
+      ];
+
+      const emptiedSkip = async (): Promise<TsgitError['data'] | undefined> => {
+        await startBoth(T4, GROUP);
+        for (const dir of [pair.peer, pair.ours]) {
+          installHookLog(dir, ['prepare-commit-msg']);
+          setHookFlag(dir, 'empty', 'prepare-commit-msg');
+        }
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        expect(peer.exitCode).toBe(1);
+        try {
+          await withRepo(pair.ours, (repo) => repo.rebase.skip());
+        } catch (err) {
+          return (err as TsgitError).data;
+        }
+        return undefined;
+      };
+
+      /** tsgit annotates each todo line with its subject; git keeps the supplied text. */
+      const bare = (text: string): string => text.replace(/ # .*$/gm, '');
+
+      const stopOf = (dir: string): ReadonlyArray<string> => [
+        git(dir, 'log', '-1', '--format=%s'),
+        bare(stateFile(dir, 'done')),
+        bare(stateFile(dir, 'git-rebase-todo')),
+        existsSync(path.join(dir, '.git', 'MERGE_MSG')).toString(),
+      ];
+
+      it('Then both keep the stop and tsgit throws EMPTY_COMMIT_MESSAGE', async () => {
+        // Arrange
+        const sut = emptiedSkip;
+
+        // Act
+        const data = await sut();
+
+        // Assert
+        expect(data).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
+        expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+      });
+    });
+
     describe('When git stops and tsgit skips, and the reverse (X1)', () => {
       it('Then both end with the same messages and tree', async () => {
         // Arrange
@@ -2771,6 +2817,59 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         expect(subjects(pair.peer).split('\n')[1]).toBe('rebase (reword): new subject');
         expect(shapeOf(pair.ours)).toEqual(shapeOf(pair.peer));
         expect(shapeOf(pair.peer).map((group) => group[0])).toEqual(['== amend', '== rebase']);
+      });
+    });
+
+    describe('When a reword is amended under a commit-msg hook that empties the message', () => {
+      const rewordEmptied = async (): Promise<TsgitError['data'] | undefined> => {
+        const T2 = T3.slice(0, 1).concat([['b', 'b\n']]);
+        for (const dir of [pair.peer, pair.ours]) {
+          buildTopic(dir, T2);
+          installHookLog(dir, ['commit-msg']);
+          setHookFlag(dir, 'empty', 'commit-msg');
+        }
+        const todo = [1, 2].map(
+          (nth) => `${nth === 1 ? 'pick' : 'reword'} ${commitOid(pair.peer, 2, nth)}`,
+        );
+        const peer = gitRebaseTodo(pair.peer, 'main', todo, `sh -c 'echo "new subject" > "$0"'`);
+        expect(peer.exitCode).toBe(1);
+        try {
+          await withRepo(pair.ours, (repo) =>
+            repo.rebase.run({
+              upstream: 'main',
+              interactive: [
+                { action: 'pick', oid: commitOid(pair.ours, 2, 1) },
+                { action: 'reword', oid: commitOid(pair.ours, 2, 2), message: 'new subject' },
+              ],
+            }),
+          );
+        } catch (err) {
+          return (err as TsgitError).data;
+        }
+        return undefined;
+      };
+
+      /** git keeps the supplied todo verbatim; tsgit annotates each line with its subject. */
+      const bare = (text: string): string => text.replace(/ # .*$/gm, '');
+
+      const stopOf = (dir: string): ReadonlyArray<string> => [
+        git(dir, 'log', '-1', '--format=%s'),
+        bare(stateFile(dir, 'done')),
+        bare(stateFile(dir, 'git-rebase-todo')),
+        stateFile(dir, 'stopped-sha'),
+        readFileSync(path.join(dir, '.git', 'REBASE_HEAD'), 'utf8'),
+      ];
+
+      it('Then both stop on the picked commit with the same resumable state', async () => {
+        // Arrange
+        const sut = rewordEmptied;
+
+        // Act
+        const data = await sut();
+
+        // Assert
+        expect(data).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
+        expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
       });
     });
 

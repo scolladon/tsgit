@@ -1146,6 +1146,28 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
         );
       });
     });
+
+    describe('When commit-msg empties the message', () => {
+      const emptied = async (label: string) => {
+        const dirs = hooked(label);
+        for (const dir of [dirs.ours, dirs.theirs]) setHookFlag(dir, 'empty', 'commit-msg');
+        return { dirs, error: await rebaseSettled(dirs) };
+      };
+
+      it('Then both stop with the same state and tsgit throws EMPTY_COMMIT_MESSAGE', async () => {
+        // Arrange
+        const sut = emptied;
+
+        // Act
+        const { dirs, error } = await sut('octopus-empty-commit-msg');
+
+        // Assert
+        expect((error as TsgitError).data).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(readGit(dirs.ours, 'MERGE_MSG')).toBe(`${OCTOPUS_MESSAGE}\n\n`);
+        expect(readGit(dirs.ours, 'MERGE_HEAD')).toHaveLength(82);
+      });
+    });
   });
 });
 
