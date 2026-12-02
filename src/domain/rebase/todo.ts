@@ -9,6 +9,7 @@
  * `parseRebaseTodo` extracts the raw oid token (full or abbreviated) and leaves
  * resolution to the command tier. Blank and `#`-comment lines are ignored so a
  * git-written todo (which carries the help block) and the `.backup` round-trip.
+ * The generator's ` # empty` mark is subject text, so it round-trips through `parseRebaseTodo`.
  */
 import { invalidSequencerTodo } from '../commands/error.js';
 
@@ -70,6 +71,31 @@ const serializeLine = (line: RebaseTodoLine): string => {
       return `${line.action} ${line.oid} # ${line.subject}\n`;
   }
 };
+
+const EMPTY_MARK = ' # empty';
+
+const COMMIT_VERBS: ReadonlySet<RebaseTodoAction> = new Set([
+  'pick',
+  'reword',
+  'edit',
+  'squash',
+  'fixup',
+  'drop',
+]);
+
+const isCommitLine = (line: RebaseTodoLine): line is RebaseTodoEntry =>
+  COMMIT_VERBS.has(line.action as RebaseTodoAction);
+
+/** git's generator marks a commit empty by origin after its subject; label/reset/merge stay as is. */
+export const markOriginallyEmpty = (
+  lines: ReadonlyArray<RebaseTodoLine>,
+  emptyOids: ReadonlySet<string>,
+): ReadonlyArray<RebaseTodoLine> =>
+  lines.map((line) =>
+    isCommitLine(line) && emptyOids.has(line.oid)
+      ? { ...line, subject: `${line.subject}${EMPTY_MARK}` }
+      : line,
+  );
 
 export const serializeRebaseTodo = (entries: ReadonlyArray<RebaseTodoLine>): string =>
   entries.map(serializeLine).join('');

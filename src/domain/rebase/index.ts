@@ -14,6 +14,7 @@ export {
   firstCommitMessage,
 } from './squash-message.js';
 export {
+  markOriginallyEmpty,
   parseRebaseTodo,
   type RebaseLabelLine,
   type RebaseResetLine,

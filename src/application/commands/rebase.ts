@@ -32,7 +32,7 @@ import {
   buildCombinedMessage,
   type CombinedMessageEntry,
   firstCommitMessage,
-  type RebaseBackupHeader,
+  markOriginallyEmpty,
   type RebaseLabelLine,
   type RebaseResetLine,
   type RebaseTodoAction,
@@ -99,7 +99,7 @@ import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
 import { clearMergeMsg, readMergeHead, writeOrigHead } from './internal/merge-state.js';
-import { isOriginallyEmpty } from './internal/original-empty.js';
+import { isOriginallyEmpty, originallyEmptyOids } from './internal/original-empty.js';
 import { previousCheckoutArg } from './internal/prior-checkout.js';
 import { canFastForward } from './internal/rebase-fast-forward.js';
 import {
@@ -121,6 +121,7 @@ import {
   type RebaseProgress,
   type RebaseState,
   type RebaseStop,
+  type RebaseTodoBackup,
   type RedundantCommitPolicy,
   readAutostash,
   readCurrentFixups,
@@ -500,6 +501,43 @@ interface FinishSides {
   readonly reflogAction: string;
 }
 
+/** What a fresh run builds at its first stop, and only then: a run that never stops pays nothing. */
+interface FreshStop {
+  readonly backup: RebaseTodoBackup;
+  /** git's generator text for the lines of a fresh run: a commit empty by origin carries its mark. */
+  readonly mark: (lines: ReadonlyArray<RebaseTodoLine>) => ReadonlyArray<RebaseTodoLine>;
+}
+
+/** The first stop of a fresh run: the backup holds git's default todo, marks included. */
+const freshStopOf = async (
+  ctx: Context,
+  header: RebaseTodoBackup['header'],
+  defaultTodo: ReadonlyArray<PlannedLine>,
+): Promise<FreshStop> => {
+  const empty = await originallyEmptyOids(
+    ctx,
+    defaultTodo.flatMap((line) => (line.action === 'pick' ? [line.oid] : [])),
+  );
+  const mark = (lines: ReadonlyArray<RebaseTodoLine>) => markOriginallyEmpty(lines, empty);
+  return { backup: { header, todo: mark(defaultTodo) }, mark };
+};
+
+/** The lines a stop writes. A fresh run stops once with git's generator text and the backup git writes
+ *  then; a resume has no thunk and writes back the lines it read, marks already in their subjects. */
+const freshStopLines = async (
+  sides: { readonly fresh?: () => Promise<FreshStop> },
+  done: ReadonlyArray<RebaseTodoLine>,
+  remaining: ReadonlyArray<RebaseTodoLine>,
+): Promise<{
+  readonly done: ReadonlyArray<RebaseTodoLine>;
+  readonly remaining: ReadonlyArray<RebaseTodoLine>;
+  readonly backup?: RebaseTodoBackup;
+}> => {
+  if (sides.fresh === undefined) return { done, remaining };
+  const { backup, mark } = await sides.fresh();
+  return { done: mark(done), remaining: mark(remaining), backup };
+};
+
 /** The shared context a replay loop needs to stop or finish. `branch` is
  *  `undefined` for a detached-HEAD rebase (head-name = `detached HEAD`). */
 interface ReplayContext extends FinishSides {
@@ -507,8 +545,8 @@ interface ReplayContext extends FinishSides {
   readonly doneBefore: ReadonlyArray<PlannedLine>;
   /** Instructions to replay in this loop (the live `git-rebase-todo`). */
   readonly todo: ReadonlyArray<PlannedLine>;
-  /** Set on the initial (fresh-run) stop only — git writes the backup once. */
-  readonly backupHeader?: RebaseBackupHeader;
+  /** Set on a fresh run only: git writes the backup once, at the first stop. */
+  readonly fresh?: () => Promise<FreshStop>;
   /** Set by a flat start only: git writes its `--empty=drop` default once and reads it back on `continue`. */
   readonly redundantCommits?: RedundantCommitPolicy;
   /** What the loop does with a pick that became empty. */
@@ -542,16 +580,17 @@ const persistStop = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    done: [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
-    remaining: rc.todo.slice(index + 1),
+    ...(await freshStopLines(
+      rc,
+      [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
+      rc.todo.slice(index + 1),
+    )),
     stoppedSha: source,
     stoppedAuthor: cData.author,
     message,
     rewritten,
     // git's patch of a merge commit shows no diff.
     patch: cData.parents.length > 1 ? '' : await renderCommitPatch(ctx, cData),
-    // Stryker disable next-line ConditionalExpression: equivalent — on a continue/skip re-stop `rc.backupHeader` is `undefined`, so forcing this to `true` spreads `{ backupHeader: undefined }`, which `writeRebaseStop` skips exactly like the `{}` branch.
-    ...(rc.backupHeader !== undefined ? { backupHeader: rc.backupHeader } : {}),
     ...policyOf(rc),
     ...(cData.parents.length > 1 ? {} : { mergeMsg: message }),
   };
@@ -636,9 +675,11 @@ const refuseResetStep = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    done: [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
-    remaining: rc.todo.slice(index),
-    backupHeader: rc.backupHeader,
+    ...(await freshStopLines(
+      rc,
+      [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
+      rc.todo.slice(index),
+    )),
     ...policyOf(rc),
   });
   throw workingTreeDirty(refusal);
@@ -711,10 +752,8 @@ const refuseDirtyIndexBeforeFirstPick = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    done: [...rc.doneBefore, first],
-    remaining: rc.todo,
+    ...(await freshStopLines(rc, [...rc.doneBefore, first], rc.todo)),
     pickSha: first.oid,
-    backupHeader: rc.backupHeader,
     ...policyOf(rc),
   });
   throw workingTreeDirty({ localChanges: staged, untracked: [] });
@@ -725,7 +764,7 @@ interface RescheduleSides {
   readonly branch: RefName | undefined;
   readonly onto: ObjectId;
   readonly origHead: ObjectId;
-  readonly backupHeader?: RebaseBackupHeader;
+  readonly fresh?: () => Promise<FreshStop>;
   readonly redundantCommits?: RedundantCommitPolicy;
 }
 
@@ -755,9 +794,9 @@ const refuseRescheduled = async (
     headName: run.branch ?? 'detached HEAD',
     onto: run.onto,
     origHead: run.origHead,
-    backupHeader: run.backupHeader,
     ...policyOf(run),
     ...rest,
+    ...(await freshStopLines(run, line.done, line.remaining)),
     pickSha,
     stoppedAuthor,
   });
@@ -1026,7 +1065,7 @@ const startReplay = async (
     origHead: headCommit,
     doneBefore: [],
     todo,
-    backupHeader: backupHeaderOf(upstream, headCommit, onto),
+    fresh: () => freshStopOf(ctx, backupHeaderOf(upstream, headCommit, onto), todo),
     redundantCommits: 'drop',
     onEmpty: 'drop',
     submoduleIgnores: preflight.modes,
@@ -1627,14 +1666,14 @@ const stepInstruction = (
 
 /** The replay context. `doneBefore` are the instructions completed before this
  *  loop (the folded prefix on a fresh run, the resolved prefix on a resume); a
- *  re-stop's `done` prepends them. `backupHeader` is set on the fresh run only. */
+ *  re-stop's `done` prepends them. `fresh` is set on the fresh run only. */
 interface InteractiveContext {
   readonly branch: RefName | undefined;
   readonly onto: ObjectId;
   readonly origHead: ObjectId;
   readonly doneBefore: ReadonlyArray<PlannedInstruction>;
   readonly todo: ReadonlyArray<PlannedInstruction>;
-  readonly backupHeader?: RebaseBackupHeader;
+  readonly fresh?: () => Promise<FreshStop>;
   /** Set by an interactive start only: git's `rebase -i` default writes no policy file. */
   readonly redundantCommits?: RedundantCommitPolicy;
   /** What the loop does with a pick that became empty: a start stops, a resume reads git's policy file. */
@@ -1670,15 +1709,16 @@ const persistInteractiveStop = async (
     headName: ic.branch ?? 'detached HEAD',
     onto: ic.onto,
     origHead: ic.origHead,
-    done: [...ic.doneBefore, ...ic.todo.slice(0, stopIndex + 1)],
-    remaining: ic.todo.slice(stopIndex + 1),
+    ...(await freshStopLines(
+      ic,
+      [...ic.doneBefore, ...ic.todo.slice(0, stopIndex + 1)],
+      ic.todo.slice(stopIndex + 1),
+    )),
     stoppedSha: fields.stoppedSha,
     stoppedAuthor: fields.author,
     message: fields.message,
     rewritten: fields.rewritten,
     patch: fields.patch,
-    // Stryker disable next-line ConditionalExpression: equivalent — when the field is `undefined`, forcing this to `true` spreads `{ backupHeader: undefined }`, which `writeRebaseStop`'s `if (field !== undefined)` skips exactly like the `{}` branch (byte-identical on-disk state).
-    ...(ic.backupHeader !== undefined ? { backupHeader: ic.backupHeader } : {}),
     ...policyOf(ic),
     ...optionalStopFields(fields),
   });
@@ -2181,29 +2221,44 @@ const reopenMeldGroup = async (ctx: Context, group: MeldGroup, base: ObjectId): 
   group.inline = undefined;
 };
 
+/** git builds the default todo before it touches anything: a missing upstream-side object refuses the start. */
+const defaultTodoOf = async (
+  ctx: Context,
+  plan: InteractivePlan,
+): Promise<ReadonlyArray<PlannedLine>> =>
+  buildTodoEntries(
+    ctx,
+    await resolveRebaseReplay(ctx, { upstream: plan.upstream, head: plan.headCommit }),
+  );
+
+const interactiveContextOf = (
+  ctx: Context,
+  plan: InteractivePlan,
+  todo: ReadonlyArray<PlannedInstruction>,
+  foldCount: number,
+  defaultTodo: ReadonlyArray<PlannedLine>,
+): InteractiveContext => ({
+  branch: plan.branch,
+  onto: plan.onto,
+  origHead: plan.headCommit,
+  doneBefore: todo.slice(0, foldCount),
+  todo: todo.slice(foldCount),
+  fresh: () =>
+    freshStopOf(ctx, backupHeaderOf(plan.upstream, plan.headCommit, plan.onto), defaultTodo),
+  redundantCommits: 'stop',
+  onEmpty: 'stop',
+});
+
 const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promise<RebaseResult> => {
   const todo = await planInteractive(ctx, plan.instructions, plan.base, plan.headCommit);
   const foldCount = await leadingFold(ctx, todo, plan.onto);
   const foldedHead = foldCount > 0 ? todo[foldCount - 1]!.oid : plan.onto;
+  const defaultTodo = await defaultTodoOf(ctx, plan);
   await writeOrigHead(ctx, plan.headCommit);
   await detachInteractive(ctx, plan.headCommit, plan.ontoName, foldedHead);
-  const folded = todo.slice(0, foldCount);
-  const ic: InteractiveContext = {
-    branch: plan.branch,
-    onto: plan.onto,
-    origHead: plan.headCommit,
-    doneBefore: folded,
-    todo: todo.slice(foldCount),
-    backupHeader: {
-      shortUpstream: shortOid(plan.upstream),
-      shortOrigHead: shortOid(plan.headCommit),
-      shortOnto: shortOid(plan.onto),
-    },
-    redundantCommits: 'stop',
-    onEmpty: 'stop',
-  };
+  const ic = interactiveContextOf(ctx, plan, todo, foldCount, defaultTodo);
   const seed: ReplaySeed = {
-    applied: folded.map((t) => ({ source: t.oid, created: t.oid })),
+    applied: ic.doneBefore.map((t) => ({ source: t.oid, created: t.oid })),
     rewritten: [],
   };
   return replayInteractive(ctx, ic, foldedHead, seed);
