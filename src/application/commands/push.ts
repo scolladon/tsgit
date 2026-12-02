@@ -20,11 +20,9 @@ import {
   configBadBooleanLiteral,
   invalidPushDefault,
   type PushUnmatchedRefspec,
-  type PushUnmatchedSource,
   pushNoRefsInCommon,
   pushRefspecUnmatched,
   pushRejected,
-  pushSourceUnmatched,
   sanitize,
   signedPushUnsupported,
 } from '../../domain/commands/error.js';
@@ -50,7 +48,6 @@ import {
   readObjectFormat,
 } from '../../domain/protocol/index.js';
 import { PUSH_UPDATE } from '../../domain/reflog/reflog-messages.js';
-import { refCandidates } from '../../domain/refs/ref-candidates.js';
 import { HEADS_PREFIX, TAGS_PREFIX } from '../../domain/refs/ref-prefixes.js';
 import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import type { Context } from '../../ports/context.js';
@@ -82,23 +79,17 @@ import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { assertValidRemoteName, resolvePushRemote } from './internal/default-remote.js';
 import { type GitServiceSession, openGitSession } from './internal/git-service-session.js';
 import { isAncestor } from './internal/is-ancestor.js';
-import { readLocalPushRefs } from './internal/local-push-refs.js';
 import { assertPeerAlgorithm } from './internal/object-format-guard.js';
 import { matchDeleteTarget } from './internal/push-delete-target.js';
-import {
-  type LocalPushRefs,
-  type MatchedSource,
-  matchExplicitPush,
-  matchPushSource,
-} from './internal/push-explicit-match.js';
+import { type LocalPushRefs, matchExplicitPush } from './internal/push-explicit-match.js';
 import {
   finalizePushRefspecs,
   type PushRefspecPlan,
   planPushRefspecs,
 } from './internal/push-refspecs.js';
+import { type CheckedPlan, type CheckedSource, matchPushSources } from './internal/push-sources.js';
 import { discoverReceivePackRefs, selectPushCapabilities } from './internal/receive-pack-client.js';
-import { warnSkipped } from './internal/refname-ambiguity.js';
-import { type ParsedRefspec, parseRefspec } from './internal/refspec.js';
+import type { ParsedRefspec } from './internal/refspec.js';
 import { readRemoteConfig } from './internal/remote-config.js';
 import { findTrackingRef } from './internal/remote-tracking-ref.js';
 import { anonymizeRemoteUrl } from './internal/remote-url.js';
@@ -434,97 +425,6 @@ const matchExplicitTargets = (
   }
   for (const entry of unmatched) logUnmatched(ctx, entry);
   throw pushRefspecUnmatched(anonymizeRemoteUrl(url), unmatched);
-};
-
-const NO_LOCAL_REFS: LocalPushRefs = { names: [], symrefs: new Map() };
-
-/** A source `match_explicit` settled: the refspec as written, and what its source resolved to. */
-interface CheckedSource {
-  readonly written: string;
-  readonly source: MatchedSource;
-}
-
-/** The plan with every explicit source checked; `sources` lines up with the plan's refspecs. */
-interface CheckedPlan {
-  readonly plan: PushRefspecPlan;
-  readonly local: LocalPushRefs;
-  readonly sources: ReadonlyArray<CheckedSource | undefined>;
-}
-
-const isUnmatchedSource = (
-  checked: CheckedSource | PushUnmatchedSource | undefined,
-): checked is PushUnmatchedSource => checked !== undefined && 'reason' in checked;
-
-/** One refspec's source, as written: settled, refused, or `undefined` for a delete. */
-const checkSource = async (
-  ctx: Context,
-  local: LocalPushRefs,
-  written: string,
-): Promise<CheckedSource | PushUnmatchedSource | undefined> => {
-  const parsed = parseRefspec(written);
-  if (parsed.isDelete) return undefined;
-  const match = matchPushSource(written, parsed, local);
-  if (match.kind === 'ambiguous') return { src: match.src, reason: 'ambiguous' };
-  if (match.kind === 'matched') return { written, source: { src: match.src, ref: match.ref } };
-  warnDanglingCandidates(ctx, local, match.src);
-  const resolved = await resolveRefOrMissing(ctx, match.candidate as RefName);
-  if (resolved === undefined) return { src: match.src, reason: 'no-match' };
-  return { written, source: { src: match.candidate, ref: match.ref } };
-};
-
-const DANGLING_SYMREF = 'dangling-symref';
-
-/** git's `expand_ref` warning for each gitrevisions candidate of a source that falls back: a symref resolving to no ref. */
-const warnDanglingCandidates = (ctx: Context, local: LocalPushRefs, src: string): void => {
-  for (const candidate of refCandidates(src)) {
-    const unresolved = local.symrefs.has(candidate) && !local.names.includes(candidate);
-    if (unresolved) warnSkipped(ctx, candidate, DANGLING_SYMREF);
-  }
-};
-
-/**
- * git's `match_explicit_refs` checks every source before the transport opens:
- * one a ref pair shares, or no ref has, is refused with all the others, and
- * nothing is connected to, hooked or sent.
- */
-const matchPushSources = async (
-  ctx: Context,
-  plan: PushRefspecPlan,
-  url: string,
-): Promise<CheckedPlan> => {
-  if (plan.kind === 'matching') return { plan, local: NO_LOCAL_REFS, sources: [] };
-  const local = await readLocalPushRefs(ctx);
-  const { settled, unmatched } = await collectSources(ctx, local, plan.written);
-  if (unmatched.length === 0) return { plan, local, sources: settled };
-  for (const entry of unmatched) logUnmatchedSource(ctx, entry);
-  throw pushSourceUnmatched(anonymizeRemoteUrl(url), unmatched);
-};
-
-/** Every refspec's source in order: those settled, aligned with the refspecs, and those refused. */
-const collectSources = async (
-  ctx: Context,
-  local: LocalPushRefs,
-  written: ReadonlyArray<string>,
-): Promise<{
-  readonly settled: ReadonlyArray<CheckedSource | undefined>;
-  readonly unmatched: ReadonlyArray<PushUnmatchedSource>;
-}> => {
-  const settled: Array<CheckedSource | undefined> = [];
-  const unmatched: PushUnmatchedSource[] = [];
-  for (const spec of written) {
-    const checked = await checkSource(ctx, local, spec);
-    if (isUnmatchedSource(checked)) unmatched.push(checked);
-    else settled.push(checked);
-  }
-  return { settled, unmatched };
-};
-
-const logUnmatchedSource = (ctx: Context, { src, reason }: PushUnmatchedSource): void => {
-  const message =
-    reason === 'ambiguous'
-      ? `src refspec ${src} matches more than one`
-      : `src refspec ${src} does not match any`;
-  ctx.logger?.error?.(message, { src, reason });
 };
 
 const logUnmatched = (ctx: Context, { dst, reason }: PushUnmatchedRefspec): void => {
