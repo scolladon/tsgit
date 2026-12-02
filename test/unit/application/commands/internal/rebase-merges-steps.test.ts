@@ -158,6 +158,47 @@ describe('recreateMerge', () => {
   });
 });
 
+describe('recreateMerge over a label HEAD already contains', () => {
+  describe('Given an original merge whose label is an ancestor of HEAD', () => {
+    describe('When its merge is recreated', () => {
+      it('Then it is kept and the merge message is left behind, as git leaves it', async () => {
+        // Arrange
+        const ctx = await newRepo();
+        await commitFile(ctx, 'base');
+        await branchCreate(ctx, { name: 'early' });
+        await branchCreate(ctx, { name: 'side' });
+        await checkout(ctx, { rev: 'side' });
+        await commitFile(ctx, 'y');
+        await checkout(ctx, { rev: 'main' });
+        const head = await commitFile(ctx, 'h');
+        await mergeRun(ctx, {
+          rev: 'side',
+          fastForward: 'never',
+          author: AUTHOR,
+          message: 'again',
+        });
+        const source = await tip(ctx, 'main');
+        await checkout(ctx, { rev: head });
+        const step = {
+          source,
+          original: await readCommit(ctx, source),
+          labels: ['early'],
+          head,
+          reflogAction: REFLOG_ACTION,
+        };
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result).toEqual({ kind: 'kept' });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe('again\n');
+      });
+    });
+  });
+});
+
 describe('recreateMerge fast-forward over an occupant', () => {
   describe('Given an untracked file where the original merge adds a path', () => {
     describe('When its merge is kept by fast-forward', () => {

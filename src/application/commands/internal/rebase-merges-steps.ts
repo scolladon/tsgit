@@ -372,11 +372,17 @@ const keepOriginal = async (ctx: Context, step: MergeStep): Promise<MergeStepOut
   return moved.kind === 'refused' ? moved : { kind: 'committed', id: step.source };
 };
 
+/** git writes the merge message before it finds the merge up to date, and leaves it behind. */
+const keepUpToDate = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
+  await writeMergeMsg(ctx, step.original.message);
+  return { kind: 'kept' };
+};
+
 const recreateTwoHead = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
   const theirs = await lookupLabel(ctx, step.labels[0]!);
   if (keepsOriginalParents(step, [theirs.id])) return keepOriginal(ctx, step);
   const [base] = await mergeBasesOf(ctx, [step.head, theirs.id]);
-  if (base === theirs.id) return { kind: 'kept' };
+  if (base === theirs.id) return keepUpToDate(ctx, step);
   const staged = await stagedRefusal(ctx, step);
   if (staged !== undefined) {
     await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, theirs.id);

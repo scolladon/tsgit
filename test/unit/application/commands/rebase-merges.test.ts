@@ -154,6 +154,20 @@ describe('rebaseRun with rebaseMerges', () => {
     });
   });
 
+  describe('Given main already carries the merged side commit, When rebased with rebaseMerges and the pick after it commits', () => {
+    it('Then no merge message of the dropped merge is left behind', async () => {
+      // Arrange
+      const { ctx } = await seed({ upstreamFile: 'y' });
+      const sut = rebaseRun;
+
+      // Act
+      await sut(ctx, { upstream: 'main', rebaseMerges: true });
+
+      // Assert
+      expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
+    });
+  });
+
   describe('Given main already carries the merged side commit, When rebased with rebaseMerges and the result is read', () => {
     it('Then the dropped merge is not reported as a rebased commit', async () => {
       // Arrange

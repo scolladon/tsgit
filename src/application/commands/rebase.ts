@@ -492,6 +492,7 @@ const commitPick = async (
     expected: ourId,
     reflogMessage: rebasePickReflog(subjectLine(cData.message), reflogAction),
   });
+  await clearMergeMsg(ctx);
   return id;
 };
 

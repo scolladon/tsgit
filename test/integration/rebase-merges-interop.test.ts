@@ -1229,6 +1229,16 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
     advanceMain(dir);
   };
 
+  /** The no-op merge, then a commit: the staged change must still refuse that pick. */
+  const octopusThenRedundantMergeThenPick: Shape = (dir) => {
+    octopusThenRedundantMerge(dir);
+    dated(dir, 'checkout', '-q', 'topic');
+    commitFile(dir, 'r');
+    dated(dir, 'checkout', '-q', 'main');
+    commitFile(dir, 'm2');
+    dated(dir, 'checkout', '-q', 'topic');
+  };
+
   const stagedRebase = async (label: string, shape: Shape) => {
     const dirs = setUp(label, shape);
     for (const dir of [dirs.ours, dirs.theirs]) {
@@ -1378,6 +1388,30 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
         readGit(dirs.theirs, 'rebase-merge/done'),
       );
       expect(readHookLog(dirs.ours)).toBe(readHookLog(dirs.theirs));
+    });
+  });
+
+  describe('When a merge that changes nothing and then a pick follow it', () => {
+    it('Then the change survives the no-op merge and both refuse the pick alike', async () => {
+      // Arrange
+      const sut = stagedRebase;
+
+      // Act
+      const { dirs, error } = await sut(
+        'octopus-staged-noop-pick',
+        octopusThenRedundantMergeThenPick,
+      );
+
+      // Assert
+      expect((error as TsgitError).data).toMatchObject({
+        code: 'WORKING_TREE_DIRTY',
+        localChanges: ['z'],
+        untracked: [],
+      });
+      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(readGit(dirs.ours, 'rebase-merge/git-rebase-todo')).toBe(
+        readGit(dirs.theirs, 'rebase-merge/git-rebase-todo'),
+      );
     });
   });
 
