@@ -598,3 +598,52 @@ describe('recreateMerge over an octopus', () => {
     });
   });
 });
+
+describe('recreateMerge over an octopus after a hook-staged change', () => {
+  const stagedStep = async () => {
+    const { ctx, base, s1, s2, head, original } = await octopusRepo(CLEAN_SEED);
+    await checkout(ctx, { rev: head });
+    const source = await original([base, s1, s2], (await readCommit(ctx, base)).tree);
+    const step = { ...(await stepOver(ctx, source, head)), stagedChangePossible: true };
+    return { ctx, head, step };
+  };
+
+  describe('Given a change staged against HEAD', () => {
+    describe('When the octopus merge is recreated', () => {
+      it('Then it fails as git does: ORIG_HEAD only, no merge message, no merge heads', async () => {
+        // Arrange
+        const { ctx, head, step } = await stagedStep();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/z`, 'z\n');
+        await add(ctx, ['z']);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        const gitDir = ctx.layout.gitDir;
+        expect(result).toEqual({ kind: 'conflict', conflicts: [] });
+        expect(await ctx.fs.exists(`${gitDir}/MERGE_MSG`)).toBe(false);
+        expect(await ctx.fs.exists(`${gitDir}/MERGE_HEAD`)).toBe(false);
+        expect(await resolveRef(ctx, 'ORIG_HEAD' as RefName)).toBe(head);
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+      });
+    });
+  });
+
+  describe('Given a hook that staged nothing', () => {
+    describe('When the octopus merge is recreated', () => {
+      it('Then the octopus is committed', async () => {
+        // Arrange
+        const { ctx, step } = await stagedStep();
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('committed');
+      });
+    });
+  });
+});

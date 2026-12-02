@@ -235,6 +235,7 @@ const recreateOctopus = async (ctx: Context, step: MergeStep): Promise<MergeStep
   ) {
     return keepOriginal(ctx, step);
   }
+  if ((await stagedRefusal(ctx, step)) !== undefined) return failWithoutMessage(ctx, step);
   return mergeOctopus(
     ctx,
     step,
@@ -278,8 +279,13 @@ const attemptOctopus = async (
 
 /** git records `ORIG_HEAD` and leaves the message for the next attempt, the index and work tree untouched. */
 const failBeforeLastHead = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
-  await writeOrigHead(ctx, step.head);
   await writeMergeMsg(ctx, step.original.message);
+  return failWithoutMessage(ctx, step);
+};
+
+/** A staged change refuses the octopus before it starts: git records `ORIG_HEAD` and nothing else. */
+const failWithoutMessage = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
+  await writeOrigHead(ctx, step.head);
   return { kind: 'conflict', conflicts: [] };
 };
 

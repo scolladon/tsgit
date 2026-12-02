@@ -1215,6 +1215,20 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
     advanceMain(dir);
   };
 
+  /** The octopus, then a second octopus of two more side branches. */
+  const octopusThenOctopus: Shape = (dir) => {
+    octopusSides(dir, { s1: ['s1', 's1\n'], s2: ['s2', 's2\n'] });
+    commitFile(dir, 'p');
+    dated(dir, 'merge', '-q', 's1', 's2', '-m', OCTOPUS_MESSAGE);
+    for (const side of ['s3', 's4']) {
+      dated(dir, 'checkout', '-q', '-b', side, 'main');
+      commitFile(dir, side);
+    }
+    dated(dir, 'checkout', '-q', 'topic');
+    dated(dir, 'merge', '-q', '--no-ff', '-s', 'octopus', 's3', 's4', '-m', 'second octopus');
+    advanceMain(dir);
+  };
+
   const stagedRebase = async (label: string, shape: Shape) => {
     const dirs = setUp(label, shape);
     for (const dir of [dirs.ours, dirs.theirs]) {
@@ -1342,6 +1356,28 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
       expect(readGit(dirs.ours, 'rebase-merge/rewritten-list')).toBe(
         readGit(dirs.theirs, 'rebase-merge/rewritten-list'),
       );
+    });
+  });
+
+  describe('When a second octopus follows it', () => {
+    it('Then both refuse it with the octopus failure and leave no merge message', async () => {
+      // Arrange
+      const sut = stagedRebase;
+
+      // Act
+      const { dirs, error } = await sut('octopus-staged-octopus', octopusThenOctopus);
+
+      // Assert
+      expect(error).toBeUndefined();
+      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(readGit(dirs.ours, 'MERGE_MSG')).toBeUndefined();
+      expect(readGit(dirs.ours, 'MERGE_HEAD')).toBeUndefined();
+      expect(readGit(dirs.ours, 'ORIG_HEAD')).toBeDefined();
+      expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
+      expect(readGit(dirs.ours, 'rebase-merge/done')).toBe(
+        readGit(dirs.theirs, 'rebase-merge/done'),
+      );
+      expect(readHookLog(dirs.ours)).toBe(readHookLog(dirs.theirs));
     });
   });
 
