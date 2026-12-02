@@ -2714,8 +2714,11 @@ const seedTopicConflictOn = async (
 
 /** topic off base: t1 (a.txt), t2 (b.txt), t3 (f.txt=TOPIC), t4 (c.txt + f.txt=T4); main
  *  advances with m1 (f.txt=MAIN) — replaying t3 or t4 onto main conflicts. */
-const seedFourConflicting = async (
-  hooks?: MemoryHookRunner,
+const seedFourConflicting = (hooks?: HookRunner): ReturnType<typeof seedFourConflictingOn> =>
+  seedFourConflictingOn(createMemoryContext(hooks === undefined ? undefined : { hooks }));
+
+const seedFourConflictingOn = async (
+  ctx: Context,
 ): Promise<{
   ctx: Context;
   t1: ObjectId;
@@ -2723,7 +2726,6 @@ const seedFourConflicting = async (
   t3: ObjectId;
   t4: ObjectId;
 }> => {
-  const ctx = createMemoryContext(hooks === undefined ? undefined : { hooks });
   await init(ctx);
   await setUser(ctx);
   await writeAddCommit(ctx, 'f.txt', 'L\n', 'base');
@@ -6505,6 +6507,338 @@ describe('rebaseContinue (commit hooks, further stop kinds)', () => {
         expect(await gitFileExists(ctx, 'rebase-merge/stopped-sha')).toBe(true);
         expect(await gitFileExists(ctx, 'rebase-merge/message')).toBe(true);
         expect((await readIndex(ctx)).entries).toEqual(indexBefore);
+      });
+    });
+  });
+});
+
+const GROUP_LINES = ['pick t1', 'squash t2', 'squash t3'] as const;
+
+describe('rebaseSkip (a skipped member ends its group)', () => {
+  describe('Given a squash group whose last member conflicts', () => {
+    describe('When the conflicted member is skipped', () => {
+      it('Then the group is re-committed with the cleaned template and maps every member to it', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const seeded = await seedFourConflicting(runner);
+        const { ctx, t1, t2, t3 } = seeded;
+        await rebaseRun(ctx, { upstream: 'main', interactive: planOf(GROUP_LINES, seeded) });
+        const groupHead = await resolveRef(ctx, 'HEAD' as RefName);
+        const groupData = await readCommit(ctx, groupHead);
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const tip = await resolveRef(ctx, 'HEAD' as RefName);
+        const tipData = await readCommit(ctx, tip);
+        expect(tipData.message).toBe('t1 subject\n\nt2 subject\n');
+        expect(tipData.tree).toBe(groupData.tree);
+        expect(tipData.parents).toEqual(groupData.parents);
+        expect((await reflogMessages(ctx, 'HEAD'))[1]).toBe('rebase (continue): t1 subject');
+        expect(
+          amendRewrites(runner)
+            .map((call) => call.stdin)
+            .slice(-1),
+        ).toEqual([`${groupHead} ${tip}\n`]);
+        expect(rebaseRewrites(runner)[0]?.stdin).toBe(`${t1} ${tip}\n${t2} ${tip}\n${t3} ${tip}\n`);
+      });
+    });
+  });
+});
+
+type SkipLine = { action: 'pick' | 'drop' | 'edit' | 'reword' | 'squash' | 'fixup'; of: 't4' };
+
+const tipMessageAfterSkip = async (
+  lines: ReadonlyArray<string>,
+  after: ReadonlyArray<SkipLine>,
+): Promise<string> => {
+  const seeded = await seedFourConflicting();
+  const { ctx } = seeded;
+  const plan = [
+    ...planOf(lines, seeded),
+    ...after.map(({ action, of }) => ({ action, oid: seeded[of], message: 't4 reworded' })),
+  ];
+  await rebaseRun(ctx, { upstream: 'main', interactive: plan });
+  await rebaseSkip(ctx);
+  return (await readCommit(ctx, await resolveRef(ctx, 'HEAD' as RefName))).message;
+};
+
+describe('rebaseSkip (guards on re-committing a group)', () => {
+  describe('Given the group stop was committed by hand', () => {
+    describe('When the conflicted member is skipped', () => {
+      it('Then no amend fires and HEAD stays the commit made by hand', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const seeded = await seedFourConflicting(runner);
+        const { ctx } = seeded;
+        await rebaseRun(ctx, { upstream: 'main', interactive: planOf(GROUP_LINES, seeded) });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'R\n');
+        await add(ctx, ['f.txt']);
+        const byHand = (await commit(ctx, { message: 'by hand' })).id;
+        const amendsBefore = amendRewrites(runner).map((call) => call.stdin);
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(byHand);
+        expect(amendRewrites(runner).map((call) => call.stdin)).toEqual(amendsBefore);
+      });
+    });
+  });
+
+  describe('Given a group of the base and the skipped member only', () => {
+    describe('When the conflicted member is skipped', () => {
+      it('Then no re-commit happens and HEAD stays the base commit with its raw message', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const { ctx, t1, t2 } = await seedTopicConflict(runner);
+        await rebaseRun(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t2 },
+          ],
+        });
+        const groupHead = await resolveRef(ctx, 'HEAD' as RefName);
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(groupHead);
+        expect(amendRewrites(runner)).toEqual([]);
+      });
+    });
+  });
+});
+
+describe('rebaseSkip (what follows the skipped member)', () => {
+  describe.each([
+    { title: 'a pick', after: [{ action: 'pick', of: 't4' }] },
+    { title: 'a drop', after: [{ action: 'drop', of: 't4' }] },
+    { title: 'an edit', after: [{ action: 'edit', of: 't4' }] },
+    { title: 'a reword', after: [{ action: 'reword', of: 't4' }] },
+    { title: 'the end of the todo', after: [] },
+  ] as const)('Given $title follows the skipped member', ({ after }) => {
+    describe('When the conflicted member is skipped', () => {
+      it('Then the group is re-committed with the cleaned template', async () => {
+        // Arrange
+        const sut = tipMessageAfterSkip;
+
+        // Act
+        const result = await sut(GROUP_LINES, after);
+
+        // Assert
+        expect(result).toBe('t1 subject\n\nt2 subject\n');
+      });
+    });
+  });
+
+  describe.each([
+    { title: 'a squash', after: [{ action: 'squash', of: 't4' }] },
+    { title: 'a fixup', after: [{ action: 'fixup', of: 't4' }] },
+  ] as const)('Given $title follows the skipped member', ({ after }) => {
+    describe('When the conflicted member is skipped', () => {
+      it('Then the group stays open on its raw template', async () => {
+        // Arrange
+        const sut = tipMessageAfterSkip;
+
+        // Act
+        const result = await sut(GROUP_LINES, after);
+
+        // Assert
+        expect(result).toBe(
+          '# This is a combination of 2 commits.\n# This is the 1st commit message:\n\nt1 subject\n\n# This is the commit message #2:\n\nt2 subject\n',
+        );
+      });
+    });
+  });
+
+  describe.each([
+    { title: 'a fixup chain', lines: ['pick t1', 'fixup t2', 'fixup t3'], message: 't1 subject\n' },
+    {
+      title: 'a squash then a fixup',
+      lines: ['pick t1', 'squash t2', 'fixup t3'],
+      message: 't1 subject\n\nt2 subject\n',
+    },
+    {
+      title: 'a fixup then a squash',
+      lines: ['pick t1', 'fixup t2', 'squash t3'],
+      message: 't1 subject\n',
+    },
+  ])('Given $title ending on the conflicted member', ({ lines, message }) => {
+    describe('When the conflicted member is skipped', () => {
+      it('Then the re-committed message keeps only the members that were not fixups', async () => {
+        // Arrange
+        const sut = tipMessageAfterSkip;
+
+        // Act
+        const result = await sut(lines, []);
+
+        // Assert
+        expect(result).toBe(message);
+      });
+    });
+  });
+});
+
+const seedScriptedGroupStop = async (
+  script: Partial<Record<HookName, HookScript>>,
+): Promise<{ ctx: Context; log: ScriptedHookCall[]; oids: Oids }> => {
+  let ctx!: Context;
+  const { runner, log } = scriptedHookRunner(() => ctx, script);
+  ctx = createMemoryContext({ hooks: runner });
+  const oids = await seedFourConflictingOn(ctx);
+  await rebaseRun(ctx, { upstream: 'main', interactive: planOf(GROUP_LINES, oids) });
+  log.length = 0;
+  return { ctx, log, oids };
+};
+
+describe('rebaseSkip (commit hooks over the re-committed group)', () => {
+  describe('Given every commit hook wired and a group ending on the skipped member', () => {
+    describe('When the conflicted member is skipped', () => {
+      it('Then prepare-commit-msg sees HEAD message with source commit, then post-commit, then post-rewrite amend', async () => {
+        // Arrange
+        const { ctx, log } = await seedScriptedGroupStop({});
+        const groupMessage = (await readCommit(ctx, await resolveRef(ctx, 'HEAD' as RefName)))
+          .message;
+        const editMsg = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const commitHooks = log.filter((call) => !rebaseRewriteCall(call));
+        expect(commitHooks.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
+          {
+            name: 'prepare-commit-msg',
+            args: [editMsg, 'commit', 'HEAD'],
+            file: groupMessage,
+          },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'post-rewrite', args: ['amend'], file: undefined },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg that rewrites the message', () => {
+    describe('When the conflicted member is skipped', () => {
+      it('Then the re-commit and its reflog entry carry the cleaned rewrite', async () => {
+        // Arrange
+        const { ctx } = await seedScriptedGroupStop({
+          'prepare-commit-msg': { rewrite: '# dropped\nrewritten by prepare-commit-msg\n' },
+        });
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const tip = await resolveRef(ctx, 'HEAD' as RefName);
+        expect((await readCommit(ctx, tip)).message).toBe('rewritten by prepare-commit-msg\n');
+        expect(await reflogMessages(ctx, 'HEAD')).toContain(
+          'rebase (continue): rewritten by prepare-commit-msg',
+        );
+      });
+    });
+  });
+});
+
+const refusedGroupSkip = async (): Promise<{
+  ctx: Context;
+  oids: Oids;
+  groupHead: ObjectId;
+  script: Partial<Record<HookName, HookScript>>;
+  log: ScriptedHookCall[];
+  data: TsgitError['data'];
+}> => {
+  const script: Partial<Record<HookName, HookScript>> = {};
+  const { ctx, oids, log } = await seedScriptedGroupStop(script);
+  const groupHead = await resolveRef(ctx, 'HEAD' as RefName);
+  script['prepare-commit-msg'] = { exitCode: 1 };
+  const data = await refusalOf(() => rebaseSkip(ctx));
+  delete script['prepare-commit-msg'];
+  return { ctx, oids, groupHead, script, log, data };
+};
+
+describe('rebaseSkip (a refusing prepare-commit-msg)', () => {
+  describe('Given the hook refuses the re-commit of the group', () => {
+    describe('When the conflicted member is skipped', () => {
+      it('Then it throws HOOK_FAILED naming the hook and its exit code', async () => {
+        // Arrange
+        const sut = refusedGroupSkip;
+
+        // Act
+        const { data } = await sut();
+
+        // Assert
+        expect(data).toMatchObject({
+          code: 'HOOK_FAILED',
+          hook: 'prepare-commit-msg',
+          exitCode: 1,
+        });
+      });
+
+      it('Then HEAD stays the group commit and the skipped line is already dropped from current-fixups', async () => {
+        // Arrange
+        const sut = refusedGroupSkip;
+
+        // Act
+        const { ctx, oids, groupHead } = await sut();
+
+        // Assert
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(groupHead);
+        expect(await readMerge(ctx, 'current-fixups')).toBe(`squash ${oids.t2}`);
+        expect(await readMerge(ctx, 'amend')).toBe(`${groupHead}\n`);
+        expect(await readMerge(ctx, 'rewritten-pending')).toBe(`${oids.t1}\n${oids.t2}\n`);
+        expect(await resolveRef(ctx, 'REBASE_HEAD' as RefName)).toBe(oids.t3);
+      });
+    });
+
+    describe('When the rebase is then continued', () => {
+      it('Then it ends at the group commit with no amend and maps every member to it', async () => {
+        // Arrange
+        const { ctx, oids, groupHead, log } = await refusedGroupSkip();
+        log.length = 0;
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(groupHead);
+        expect(log.filter((call) => call.args[0] === 'amend')).toEqual([]);
+        const [mapped] = log.filter((call) => call.args[0] === 'rebase');
+        expect(mapped?.stdin).toBe(
+          `${oids.t1} ${groupHead}\n${oids.t2} ${groupHead}\n${oids.t3} ${groupHead}\n`,
+        );
+      });
+    });
+
+    describe('When the rebase is then skipped again', () => {
+      it('Then it ends at the group commit and maps every member to it', async () => {
+        // Arrange
+        const { ctx, oids, groupHead, log } = await refusedGroupSkip();
+        log.length = 0;
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(groupHead);
+        expect(log.filter((call) => call.args[0] === 'amend')).toEqual([]);
+        const [mapped] = log.filter((call) => call.args[0] === 'rebase');
+        expect(mapped?.stdin).toBe(
+          `${oids.t1} ${groupHead}\n${oids.t2} ${groupHead}\n${oids.t3} ${groupHead}\n`,
+        );
       });
     });
   });

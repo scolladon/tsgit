@@ -30,6 +30,7 @@ const {
   readRedundantCommitPolicy,
   readRewrittenList,
   rebaseInProgress,
+  writeCurrentFixups,
   writeRebaseStop,
   writeRescheduledLine,
   writeRescheduledPick,
@@ -1149,6 +1150,29 @@ describe('rebase-state', () => {
 
         // Assert — the exists() guard must skip the removal when nothing is there.
         expect(rmSpy).not.toHaveBeenCalled();
+      });
+    });
+  });
+});
+
+describe('writeCurrentFixups', () => {
+  describe('Given two group members', () => {
+    describe('When written', () => {
+      it('Then current-fixups holds one "<action> <oid>" line each with no final newline', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeCurrentFixups;
+
+        // Act
+        await sut(ctx, [
+          { action: 'squash', oid: T2 },
+          { action: 'fixup', oid: T3 },
+        ]);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/rebase-merge/current-fixups`)).toBe(
+          `squash ${T2}\nfixup ${T3}`,
+        );
       });
     });
   });

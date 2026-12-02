@@ -98,6 +98,7 @@ import {
   applyCommitMessageHooks,
   hookRefusal,
   indexTreeAfterHook,
+  type PrepareCommitMsgSource,
   runPreCommitHook,
 } from './internal/commit-hooks.js';
 import { resolveCommitIsh } from './internal/commit-ish.js';
@@ -140,6 +141,7 @@ import {
   readRewrittenPending,
   serializeRewritten,
   writeAutostash,
+  writeCurrentFixups,
   writeRebaseHead,
   writeRebaseStop,
   writeRescheduledLine,
@@ -1278,9 +1280,13 @@ const replayContextOf = (
 
 /** git's `--continue` commit runs `prepare-commit-msg` (source `message`) over the stop's message
  *  and returns the comment-stripped result; `--no-verify` semantics skip `commit-msg`. */
-const commitResolutionMessage = (ctx: Context, text: string): Promise<string> =>
+const commitResolutionMessage = (
+  ctx: Context,
+  text: string,
+  source: PrepareCommitMsgSource = 'message',
+): Promise<string> =>
   applyCommitMessageHooks(ctx, text, {
-    source: 'message',
+    source,
     noVerify: true,
     allowEmptyMessage: false,
     cleanup: 'strip',
@@ -2488,19 +2494,33 @@ const commitFixupResolution = async (
   currentHead: ObjectId,
 ): Promise<ObjectId> => {
   await assertDiffConfigValid(ctx, 'status');
-  const baseData = await readCommitData(ctx, currentHead);
-  const message = await commitResolutionMessage(ctx, state.message);
+  return commitGroup(ctx, { tree, head: currentHead, text: state.message, hookSource: 'message' });
+};
+
+/** Commit `tree` as the group commit replacing `head`: its hooked, comment-stripped `text`, its
+ *  author, its parent; then `post-commit` and the `amend` rewrite. */
+const commitGroup = async (
+  ctx: Context,
+  group: {
+    readonly tree: ObjectId;
+    readonly head: ObjectId;
+    readonly text: string;
+    readonly hookSource: PrepareCommitMsgSource;
+  },
+): Promise<ObjectId> => {
+  const baseData = await readCommitData(ctx, group.head);
+  const message = await commitResolutionMessage(ctx, group.text, group.hookSource);
   const created = await commitAndAdvance(ctx, {
-    tree,
+    tree: group.tree,
     parent: baseData.parents[0],
-    expected: currentHead,
+    expected: group.head,
     author: baseData.author,
     message,
     reflog: rebaseContinueReflog(subjectLine(message)),
     carried: amendedExtraHeaders(baseData.extraHeaders),
   });
   await runInformationalHook(ctx, 'post-commit');
-  await fireAmendRewrite(ctx, currentHead, created);
+  await fireAmendRewrite(ctx, group.head, created);
   return created;
 };
 
@@ -2525,12 +2545,17 @@ const rebaseSkipInteractive = async (ctx: Context, state: RebaseState): Promise<
     todo: commitEntries(state.remaining),
     onEmpty: await readRedundantCommitPolicy(ctx),
   };
-  const seed =
+  const resume =
     state.currentFixups === undefined
-      ? await resumedSeed(ctx, ic, state, target)
+      ? { head: target, seed: await resumedSeed(ctx, ic, state, target) }
       : await skipMeldMember(ctx, ic, state, target);
-  return replayInteractive(ctx, ic, target, seed);
+  return replayInteractive(ctx, ic, resume.head, resume.seed);
 };
+
+interface SkipResume {
+  readonly head: ObjectId;
+  readonly seed: ReplaySeed;
+}
 
 /** A skipped squash/fixup member leaves its group: it is the last `current-fixups` entry. */
 const skipMeldMember = async (
@@ -2538,17 +2563,44 @@ const skipMeldMember = async (
   ic: InteractiveContext,
   state: RebaseState,
   head: ObjectId,
-): Promise<ReplaySeed> => {
+): Promise<SkipResume> => {
   const remaining = (state.currentFixups ?? []).slice(0, -1);
   const kept = { ...state, currentFixups: remaining };
   const [next] = ic.todo;
-  const continuing = next?.action === 'squash' || next?.action === 'fixup';
-  if (state.amend !== head || remaining.length === 0 || !continuing) {
-    return resumedSeed(ctx, ic, kept, head);
+  if (state.amend !== head || remaining.length === 0) {
+    return { head, seed: await resumedSeed(ctx, ic, kept, head) };
+  }
+  if (next?.action !== 'squash' && next?.action !== 'fixup') {
+    return recommitGroup(ctx, state, head, remaining);
   }
   const group = await reopenedWithout(ctx, state, remaining);
-  if (group === undefined) return resumedSeed(ctx, ic, kept, head);
-  return { applied: [], rewritten: await readRewrittenList(ctx), group };
+  if (group === undefined) return { head, seed: await resumedSeed(ctx, ic, kept, head) };
+  return { head, seed: { applied: [], rewritten: await readRewrittenList(ctx), group } };
+};
+
+/** A skipped member ended its group: git has dropped its line from `current-fixups`, then commits
+ *  HEAD's own message back through the commit hooks, and the group's sources land on that commit. */
+const recommitGroup = async (
+  ctx: Context,
+  state: RebaseState,
+  head: ObjectId,
+  remaining: ReadonlyArray<CurrentFixup>,
+): Promise<SkipResume> => {
+  await writeCurrentFixups(ctx, remaining);
+  const headData = await readCommitData(ctx, head);
+  const created = await commitGroup(ctx, {
+    tree: headData.tree,
+    head,
+    text: headData.message,
+    hookSource: 'commit',
+  });
+  await dropFixupGroup(ctx);
+  const held = await heldSources(ctx, state);
+  const rewritten = [
+    ...(await readRewrittenList(ctx)),
+    ...held.map((source) => [source, created] as const),
+  ];
+  return { head: created, seed: { applied: [], rewritten } };
 };
 
 /** The group still open after its skipped member left, holding the skipped commit as folded. */
