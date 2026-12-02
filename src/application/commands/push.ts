@@ -21,6 +21,7 @@ import {
   invalidPushDefault,
   type PushUnmatchedRefspec,
   type PushUnmatchedSource,
+  pushNoRefsInCommon,
   pushRefspecUnmatched,
   pushRejected,
   pushSourceUnmatched,
@@ -300,16 +301,44 @@ const negotiateAndSend = async (
   const refspecs = await targetRefspecs(ctx, checked, adv, url);
   const resolved = await resolveAllRefspecs(ctx, refspecs, adv, remote, opts);
   const movers = resolved.filter((r) => !isUpToDate(r));
+  await runPrePushHook(ctx, opts.noVerify ?? false, remote.name, url, movers);
+  assertRefsInCommon(checked.plan, adv, url);
+  const intent = await assertSendable(ctx, adv, opts, remote.name);
   const refresh = (): Promise<void> => updateUpToDateTracking(ctx, resolved, remote);
-  const pushedRefs =
-    movers.length === 0
-      ? []
-      : await refreshingOnUnpackFailure(
-          () => pushMovers(ctx, session, adv, movers, remote, opts, url),
-          refresh,
-        );
+  const pushedRefs = await refreshingOnUnpackFailure(
+    () => sendUpdates(ctx, session, { adv, intent }, movers, remote, opts, url),
+    refresh,
+  );
   await refresh();
   return { remote: remote.name, url, pushedRefs };
+};
+
+/** The placeholder line a receive-pack with no ref advertises to carry its capabilities. */
+const CAPABILITIES_PLACEHOLDER = 'capabilities^{}';
+
+/** git refuses a matching push when the peer advertises no ref at all. */
+const assertRefsInCommon = (plan: PushRefspecPlan, adv: Advertisement, url: string): void => {
+  if (plan.kind !== 'matching') return;
+  const isRef = (ref: { readonly name: string }): boolean =>
+    ref.name !== HAVE_LINE && ref.name !== CAPABILITIES_PLACEHOLDER;
+  if (adv.refs.some(isRef)) return;
+  throw pushNoRefsInCommon(anonymizeRemoteUrl(url));
+};
+
+/** git's gates before it sends: hash algorithm, then `--signed`, then `--atomic`. */
+const assertSendable = async (
+  ctx: Context,
+  adv: Advertisement,
+  opts: PushOptions,
+  remoteName: string,
+): Promise<SigningIntent> => {
+  assertPeerAlgorithm(ctx.hashConfig.algorithm, readObjectFormat(adv.capabilities), 'push');
+  const mode = await resolveSignedPushMode(ctx, opts);
+  const intent = resolveSigningIntent(mode, parsePushCertNonce(adv.capabilities), remoteName);
+  if (opts.atomic === true && !adv.capabilities.includes(ATOMIC)) {
+    throw atomicPushUnsupported(remoteName);
+  }
+  return intent;
 };
 
 /** The refspecs a push sends, finalised against what the remote advertised. */
@@ -346,19 +375,6 @@ const refreshingOnUnpackFailure = async (
     if (errorDataCode(error) === 'PUSH_REJECTED') await refresh();
     throw error;
   }
-};
-
-const pushMovers = async (
-  ctx: Context,
-  session: GitServiceSession,
-  adv: Advertisement,
-  movers: ReadonlyArray<ResolvedRefspec>,
-  remote: PushRemote,
-  opts: PushOptions,
-  url: string,
-): Promise<ReadonlyArray<PushedRef>> => {
-  await runPrePushHook(ctx, opts.noVerify ?? false, remote.name, url, movers);
-  return sendUpdates(ctx, session, adv, movers, remote, opts, url);
 };
 
 /** git's up-to-date ref status: never a delete, which is always sent. */
@@ -529,7 +545,8 @@ const updateUpToDateTracking = async (
 /**
  * Fire the `pre-push` hook with git's canonical stdin payload — one
  * `<local-ref> SP <local-oid> SP <remote-ref> SP <remote-oid>` line per ref
- * being updated. A no-op when verification is disabled (`--no-verify`).
+ * being updated; an empty stdin when nothing moves. It runs on every push past
+ * ref matching, and is a no-op when verification is disabled (`--no-verify`).
  */
 const runPrePushHook = async (
   ctx: Context,
@@ -801,17 +818,13 @@ const buildPackfileFor = async (
 const sendUpdates = async (
   ctx: Context,
   session: GitServiceSession,
-  adv: Advertisement,
+  { adv, intent }: { readonly adv: Advertisement; readonly intent: SigningIntent },
   movers: ReadonlyArray<ResolvedRefspec>,
   remote: PushRemote,
   opts: PushOptions,
   url: string,
 ): Promise<ReadonlyArray<PushedRef>> => {
-  assertPeerAlgorithm(ctx.hashConfig.algorithm, readObjectFormat(adv.capabilities), 'push');
-  const mode = await resolveSignedPushMode(ctx, opts);
-  const nonce = parsePushCertNonce(adv.capabilities);
-  const intent = resolveSigningIntent(mode, nonce, remote.name);
-  const settled = settleBeforeSending(ctx, adv, movers, opts, remote.name);
+  const settled = settleBeforeSending(ctx, adv, movers, opts);
   const accepted = settled.filter((m) => m.rejection === undefined);
   // git's send_pack sends no command, and so nothing at all, when every ref was rejected.
   if (accepted.length === 0) return applyReportStatus(ctx, settled, [], remote.trackingSpecs);
@@ -849,19 +862,17 @@ const capabilityOptIns = (opts: PushOptions): ReadonlyArray<string> =>
   opts.atomic === true ? [ATOMIC] : [];
 
 /**
- * git's `send_pack` before it writes a command: an atomic push the server
- * cannot take dies, every delete is refused when the server lacks
- * `delete-refs`, and an atomic push with any rejected ref fails the rest.
+ * git's `send_pack` before it writes a command: every delete is refused when
+ * the server lacks `delete-refs`, and an atomic push with any rejected ref
+ * fails the rest.
  */
 const settleBeforeSending = (
   ctx: Context,
   adv: Advertisement,
   movers: ReadonlyArray<ResolvedRefspec>,
   opts: PushOptions,
-  remoteName: string,
 ): ReadonlyArray<SettledRefspec> => {
   const atomic = opts.atomic === true;
-  if (atomic && !adv.capabilities.includes(ATOMIC)) throw atomicPushUnsupported(remoteName);
   const deletable = adv.capabilities.includes(DELETE_REFS);
   const judged = movers.map((m) =>
     m.parsed.isDelete && !deletable ? { ...m, rejection: 'remote-ref-not-deletable' as const } : m,

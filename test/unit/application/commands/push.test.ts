@@ -4488,6 +4488,270 @@ describe('push — hooks', () => {
   });
 });
 
+interface NothingToSendSpec {
+  readonly algorithm?: 'sha256';
+  readonly advertised?: ReadonlyArray<string> | 'empty';
+  readonly advertisedCaps?: ReadonlyArray<string>;
+  readonly matching?: true;
+}
+
+interface NothingToSendScene {
+  readonly ctx: ReturnType<typeof createMemoryContext>;
+  readonly transport: HttpTransport;
+  readonly trackingRef: string;
+}
+
+/** `main` is local and advertised at the same commit; its tracking ref is missing. */
+const seedNothingToSend = async (spec: NothingToSendSpec = {}): Promise<NothingToSendScene> => {
+  const ctx = createMemoryContext(
+    spec.algorithm === undefined ? {} : { algorithm: spec.algorithm },
+  );
+  const tip = await seedCommit(ctx, [], 'only');
+  await seedRepo(ctx, { refs: { 'refs/heads/main': tip.id } });
+  await writeOriginConfig(ctx);
+  if (spec.matching === true) {
+    const config = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+    await ctx.fs.writeUtf8(
+      `${ctx.layout.gitDir}/config`,
+      `${config}[push]\n  default = matching\n`,
+    );
+  }
+  __resetConfigCacheForTests();
+  const advertised = spec.advertised ?? ['refs/heads/main'];
+  const { transport } = fakeServer({
+    url: 'https://example.com/r.git',
+    advertisedRefs: advertised === 'empty' ? [] : advertised.map((name) => ({ name, id: tip.id })),
+    ...(spec.advertisedCaps === undefined ? {} : { advertisedCaps: spec.advertisedCaps }),
+    reportStatus: { unpack: 'ok', refs: [] },
+  });
+  const trackingRef = `${ctx.layout.gitDir}/refs/remotes/origin/main`;
+  return { ctx, transport, trackingRef };
+};
+
+const declining = (): MemoryHookRunner =>
+  new MemoryHookRunner({
+    'pre-push': { kind: 'ran', exitCode: 1, stdout: '', stderr: 'declined' },
+  });
+
+const hookRequests = (hooks: MemoryHookRunner) =>
+  hooks.calls.map(({ name, args, stdin }) => ({ name, args, stdin }));
+
+const PRE_PUSH_WITHOUT_REFS = [
+  { name: 'pre-push', args: ['origin', 'https://example.com/r.git'], stdin: '' },
+];
+
+describe('push — nothing to send', () => {
+  describe('Given main up to date and a pre-push hook', () => {
+    describe('When push runs', () => {
+      it('Then the hook runs with origin, the url and an empty stdin, and pushedRefs is empty', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend();
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport, hooks });
+
+        // Assert
+        expect(hookRequests(hooks)).toEqual(PRE_PUSH_WITHOUT_REFS);
+        expect(result.pushedRefs).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given main up to date, its tracking ref missing and a failing hook', () => {
+    describe('When push runs', () => {
+      it('Then HOOK_FAILED is thrown and the tracking ref stays missing', async () => {
+        // Arrange
+        const { ctx, transport, trackingRef } = await seedNothingToSend();
+        const sut = push;
+
+        // Act
+        const caught = await sut({ ...ctx, transport, hooks: declining() }).catch(
+          (err: unknown) => err,
+        );
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'HOOK_FAILED',
+          hook: 'pre-push',
+          exitCode: 1,
+          stderr: 'declined',
+        });
+        expect(await ctx.fs.exists(trackingRef)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given main up to date, a failing hook and noVerify', () => {
+    describe('When push runs', () => {
+      it('Then pushedRefs is empty and the hook never ran', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend();
+        const hooks = declining();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport, hooks }, { noVerify: true });
+
+        // Assert
+        expect(result.pushedRefs).toEqual([]);
+        expect(hooks.calls).toEqual([]);
+      });
+    });
+  });
+
+  interface GateRow {
+    readonly label: string;
+    readonly spec: NothingToSendSpec;
+    readonly opts: { readonly signed?: 'yes'; readonly atomic?: true };
+    readonly data: Record<string, string>;
+  }
+
+  const GATE_ROWS: ReadonlyArray<GateRow> = [
+    {
+      label: 'a signed push and a peer without push-cert',
+      spec: {},
+      opts: { signed: 'yes' },
+      data: { code: 'SIGNED_PUSH_UNSUPPORTED', remote: 'origin' },
+    },
+    {
+      label: 'an atomic push and a peer without the atomic capability',
+      spec: { advertisedCaps: ['report-status', 'delete-refs'] },
+      opts: { atomic: true },
+      data: { code: 'ATOMIC_PUSH_UNSUPPORTED', remote: 'origin' },
+    },
+    {
+      label: 'a signed atomic push and a peer with neither capability',
+      spec: { advertisedCaps: ['report-status', 'delete-refs'] },
+      opts: { signed: 'yes', atomic: true },
+      data: { code: 'SIGNED_PUSH_UNSUPPORTED', remote: 'origin' },
+    },
+    {
+      label: 'a sha256 repository and a sha1 peer',
+      spec: { algorithm: 'sha256' },
+      opts: {},
+      data: { code: 'PUSH_OBJECT_FORMAT_UNSUPPORTED', local: 'sha256', remote: 'sha1' },
+    },
+  ];
+
+  describe.each(GATE_ROWS)('Given main up to date, $label', ({ spec, opts, data }) => {
+    describe('When push runs', () => {
+      it('Then the hook ran, the gate refuses and the tracking ref stays missing', async () => {
+        // Arrange
+        const { ctx, transport, trackingRef } = await seedNothingToSend(spec);
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const caught = await sut({ ...ctx, transport, hooks }, opts).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual(data);
+        expect(hookRequests(hooks)).toEqual(PRE_PUSH_WITHOUT_REFS);
+        expect(await ctx.fs.exists(trackingRef)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given push.default=matching and a peer advertising no ref', () => {
+    describe('When push runs with a hook', () => {
+      it('Then the hook runs with an empty stdin and PUSH_NO_REFS_IN_COMMON is thrown', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({ matching: true, advertised: 'empty' });
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const caught = await sut({ ...ctx, transport, hooks }).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'PUSH_NO_REFS_IN_COMMON',
+          url: 'https://example.com/r.git',
+        });
+        expect(hookRequests(hooks)).toEqual(PRE_PUSH_WITHOUT_REFS);
+      });
+    });
+
+    describe('When push runs with noVerify', () => {
+      it('Then PUSH_NO_REFS_IN_COMMON is thrown and no hook ran', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({ matching: true, advertised: 'empty' });
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const caught = await sut({ ...ctx, transport, hooks }, { noVerify: true }).catch(
+          (err: unknown) => err,
+        );
+
+        // Assert
+        expect((caught as TsgitError).data.code).toBe('PUSH_NO_REFS_IN_COMMON');
+        expect(hooks.calls).toEqual([]);
+      });
+    });
+
+    describe('When a sha256 repository pushes', () => {
+      it('Then PUSH_NO_REFS_IN_COMMON is thrown before the object-format gate', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({
+          algorithm: 'sha256',
+          matching: true,
+          advertised: 'empty',
+        });
+        const sut = push;
+
+        // Act
+        const caught = await sut({ ...ctx, transport }).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data.code).toBe('PUSH_NO_REFS_IN_COMMON');
+      });
+    });
+  });
+
+  describe('Given push.default=matching and a peer holding only a tag', () => {
+    describe('When push runs', () => {
+      it('Then pushedRefs is empty and the hook ran with an empty stdin', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({
+          matching: true,
+          advertised: ['refs/tags/v1'],
+        });
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport, hooks });
+
+        // Assert
+        expect(result.pushedRefs).toEqual([]);
+        expect(hookRequests(hooks)).toEqual(PRE_PUSH_WITHOUT_REFS);
+      });
+    });
+  });
+
+  describe('Given push.default=matching, a peer holding only another branch and local only main', () => {
+    describe('When push runs', () => {
+      it('Then pushedRefs is empty', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({
+          matching: true,
+          advertised: ['refs/heads/other'],
+        });
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport });
+
+        // Assert
+        expect(result.pushedRefs).toEqual([]);
+      });
+    });
+  });
+});
+
 describe('push — an advertised have whose tree is missing locally', () => {
   describe('Given a locally held advertised tip whose root tree object is absent', () => {
     describe('When push runs', () => {
