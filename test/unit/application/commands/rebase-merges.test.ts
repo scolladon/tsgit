@@ -13,10 +13,12 @@ import {
   rebaseSkip,
 } from '../../../../src/application/commands/rebase.js';
 import { rm } from '../../../../src/application/commands/rm.js';
+import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
+import { updateRef } from '../../../../src/application/primitives/update-ref.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
 import type { CommitData, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
@@ -744,6 +746,190 @@ describe('rebaseContinue into a reset step an untracked occupant refuses', () =>
 
         // Assert
         expect(await state(ctx, 'head-name')).toBe('detached HEAD\n');
+      });
+    });
+  });
+});
+
+const OCTOPUS_MESSAGE = "Merge branches 's1' and 's2' into topic\n";
+
+/**
+ * base (with f); s1 and s2 off base; topic: p sets f, an octopus of p, s1 and s2, q; main gains m.
+ * `conflictOn` names the head whose change to f collides with p's, so replaying the octopus
+ * stops on it (`last`, resolved by hand) or fails before it (`first`).
+ */
+const octopusSeed = async (
+  conflictOn: 'first' | 'last',
+): Promise<{ ctx: Context; octopus: ObjectId; p: ObjectId }> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await commitFile(ctx, 'base');
+  await commitFile(ctx, 'f', 'base\n');
+  const sides =
+    conflictOn === 'last'
+      ? ({ s1: ['s1', 's1\n'], s2: ['f', 'S2\n'] } as const)
+      : ({ s1: ['f', 'S1\n'], s2: ['s2', 's2\n'] } as const);
+  for (const side of ['s1', 's2'] as const) {
+    await branchCreate(ctx, { name: side });
+    await checkout(ctx, { rev: side });
+    await commitFile(ctx, sides[side][0], sides[side][1]);
+    await checkout(ctx, { rev: 'main' });
+  }
+  await branchCreate(ctx, { name: 'topic' });
+  await checkout(ctx, { rev: 'topic' });
+  const p = await commitFile(ctx, 'f', 'P\n');
+  const resolved = conflictOn === 'last' ? { f: 'R\n', s1: 's1\n' } : { f: 'S1\n', s2: 's2\n' };
+  for (const [name, body] of Object.entries(resolved)) {
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${name}`, body);
+    await add(ctx, [name]);
+  }
+  const scratch = await commit(ctx, { message: 'scratch', author: AUTHOR });
+  const octopus = await createCommit(ctx, {
+    tree: (await readCommit(ctx, scratch.id)).tree,
+    parents: [
+      p,
+      await resolveRef(ctx, 'refs/heads/s1' as RefName),
+      await resolveRef(ctx, 'refs/heads/s2' as RefName),
+    ],
+    author: AUTHOR,
+    committer: AUTHOR,
+    message: OCTOPUS_MESSAGE,
+  });
+  await updateRef(ctx, 'refs/heads/topic' as RefName, octopus, {
+    expected: scratch.id,
+    reflogMessage: 'octopus',
+  });
+  await commitFile(ctx, 'q');
+  await checkout(ctx, { rev: 'main' });
+  await commitFile(ctx, 'm');
+  await checkout(ctx, { rev: 'topic' });
+  return { ctx, octopus, p };
+};
+
+describe('rebaseContinue on an octopus stop', () => {
+  describe('Given an octopus whose last head conflicts', () => {
+    describe('When rebased with rebaseMerges', () => {
+      it('Then it stops on the octopus naming the conflicted path and records its rewrite to HEAD', async () => {
+        // Arrange
+        const { ctx, octopus } = await octopusSeed('last');
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(result).toMatchObject({
+          kind: 'conflict',
+          commit: octopus,
+          conflicts: [{ path: 'f', type: 'content' }],
+        });
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const recorded = (await gitFile(ctx, 'rebase-merge/rewritten-list')).trimEnd().split('\n');
+        expect(recorded.at(-1)).toBe(`${octopus} ${head}`);
+        expect(await gitFile(ctx, 'MERGE_HEAD')).toHaveLength(82);
+      });
+    });
+  });
+
+  describe('Given an octopus whose first head conflicts with HEAD', () => {
+    describe('When rebased with rebaseMerges', () => {
+      it('Then it stops on the octopus with no conflicted path and no merge heads', async () => {
+        // Arrange
+        const { ctx, octopus } = await octopusSeed('first');
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(result).toMatchObject({ kind: 'conflict', commit: octopus, conflicts: [] });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an octopus stopped on its last head', () => {
+    describe('When the rebase is skipped', () => {
+      it('Then the merge is dropped and the next pick lands on the rebased parent', async () => {
+        // Arrange
+        const { ctx } = await octopusSeed('last');
+        await rebaseRun(ctx, { upstream: 'main', rebaseMerges: true });
+        const sut = rebaseSkip;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/topic' as RefName));
+        const beneath = await readCommit(ctx, tip.parents[0]!);
+        expect({
+          tip: tip.message,
+          beneath: beneath.message,
+          parents: beneath.parents.length,
+        }).toEqual({
+          tip: 'q\n',
+          beneath: 'f\n',
+          parents: 1,
+        });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an octopus whose first head failed to merge', () => {
+    describe('When the rebase is continued with nothing staged', () => {
+      it('Then the merge is dropped and the next pick lands on the rebased parent', async () => {
+        // Arrange
+        const { ctx } = await octopusSeed('first');
+        await rebaseRun(ctx, { upstream: 'main', rebaseMerges: true });
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/topic' as RefName));
+        const beneath = await readCommit(ctx, tip.parents[0]!);
+        expect({
+          tip: tip.message,
+          beneath: beneath.message,
+          parents: beneath.parents.length,
+        }).toEqual({
+          tip: 'q\n',
+          beneath: 'f\n',
+          parents: 1,
+        });
+      });
+    });
+  });
+
+  describe('Given the last head of an octopus conflicts and is resolved', () => {
+    describe('When the rebase continued', () => {
+      it('Then the resolution commits as the three-parent merge, as git does', async () => {
+        // Arrange
+        const { ctx } = await octopusSeed('last');
+        await rebaseRun(ctx, { upstream: 'main', rebaseMerges: true });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f`, 'R\n');
+        await add(ctx, ['f']);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/topic' as RefName));
+        const merge = await readCommit(ctx, tip.parents[0]!);
+        expect(merge.parents).toHaveLength(3);
+        expect(await headReflog(ctx, 3)).toEqual([
+          'rebase (finish): returning to refs/heads/topic',
+          'rebase (pick): q',
+          "rebase (continue): Merge branches 's1' and 's2' into topic",
+        ]);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(false);
       });
     });
   });

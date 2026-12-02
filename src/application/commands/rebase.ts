@@ -105,7 +105,7 @@ import { resolveCommitIsh } from './internal/commit-ish.js';
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
-import { clearMergeMsg, readMergeHead, writeOrigHead } from './internal/merge-state.js';
+import { clearMergeMsg, readMergeHeads, writeOrigHead } from './internal/merge-state.js';
 import { isOriginallyEmpty, originallyEmptyOids } from './internal/original-empty.js';
 import { previousCheckoutArg } from './internal/prior-checkout.js';
 import { canFastForward } from './internal/rebase-fast-forward.js';
@@ -1225,8 +1225,8 @@ const continueStop = async (ctx: Context, state: RebaseState): Promise<RebaseRes
   const currentHead = await resolveRef(ctx, HEAD);
   const rc = replayContextOf(state, await readRedundantCommitPolicy(ctx));
   const rewrittenBefore = await readRewrittenList(ctx);
-  const mergeHead = await readMergeHead(ctx);
-  const created = await commitResolution(ctx, state, tree, { head: currentHead, mergeHead });
+  const mergeParents = (await readMergeHeads(ctx)) ?? [];
+  const created = await commitResolution(ctx, state, tree, { head: currentHead, mergeParents });
   const resumeAt = created ?? currentHead;
   return replayFrom(ctx, rc, resumeAt, {
     applied: created === undefined ? [] : [{ source: stopped, created }],
@@ -1240,10 +1240,10 @@ const commitResolution = async (
   ctx: Context,
   state: RebaseState,
   tree: ObjectId,
-  parents: { readonly head: ObjectId; readonly mergeHead: ObjectId | undefined },
+  parents: { readonly head: ObjectId; readonly mergeParents: ReadonlyArray<ObjectId> },
 ): Promise<ObjectId | undefined> => {
   if (await treeMatchesCommit(ctx, tree, parents.head)) {
-    await concludeCleanStop(ctx, parents.mergeHead);
+    await concludeCleanStop(ctx, parents.mergeParents);
     return undefined;
   }
   const resolutionId = await commitStoppedResolution(ctx, state, tree, parents);
@@ -1253,8 +1253,11 @@ const commitResolution = async (
 
 /** A stop resolved to HEAD's own tree commits nothing; its MERGE_MSG and CHERRY_PICK_HEAD go
  *  with any pending MERGE_HEAD, while MERGE_MODE and AUTO_MERGE stay, as in git. */
-const concludeCleanStop = async (ctx: Context, mergeHead: ObjectId | undefined): Promise<void> => {
-  if (mergeHead !== undefined) await ctx.fs.rm(`${ctx.layout.gitDir}/MERGE_HEAD`);
+const concludeCleanStop = async (
+  ctx: Context,
+  mergeParents: ReadonlyArray<ObjectId>,
+): Promise<void> => {
+  if (mergeParents.length > 0) await ctx.fs.rm(`${ctx.layout.gitDir}/MERGE_HEAD`);
   await clearMergeMsg(ctx);
   await clearCherryPickHead(ctx);
 };
@@ -1298,14 +1301,17 @@ const commitStoppedResolution = async (
   ctx: Context,
   state: RebaseState,
   tree: ObjectId,
-  { head, mergeHead }: { readonly head: ObjectId; readonly mergeHead: ObjectId | undefined },
+  {
+    head,
+    mergeParents,
+  }: { readonly head: ObjectId; readonly mergeParents: ReadonlyArray<ObjectId> },
 ): Promise<ObjectId> => {
   await assertDiffConfigValid(ctx, 'status');
   const message = await commitResolutionMessage(ctx, state.message);
   const created = await commitAndAdvance(ctx, {
     tree,
     parent: head,
-    ...(mergeHead !== undefined ? { mergeParent: mergeHead } : {}),
+    mergeParents,
     expected: head,
     author: state.author,
     message,
@@ -1313,7 +1319,7 @@ const commitStoppedResolution = async (
   });
   await runInformationalHook(ctx, 'post-commit');
   // A stopped `merge -C` commits as `git commit` does, which ends the merge.
-  if (mergeHead !== undefined) await removeCommittedState(ctx);
+  if (mergeParents.length > 0) await removeCommittedState(ctx);
   return created;
 };
 
@@ -1539,8 +1545,8 @@ const commitAndAdvance = async (
   spec: {
     readonly tree: ObjectId;
     readonly parent: ObjectId | undefined;
-    /** The merged head of a recreated merge, its second parent. */
-    readonly mergeParent?: ObjectId;
+    /** The merged heads of a recreated merge, its parents after `parent`. */
+    readonly mergeParents?: ReadonlyArray<ObjectId>;
     readonly expected: ObjectId;
     readonly author: CommitData['author'];
     readonly message: string;
@@ -1552,7 +1558,7 @@ const commitAndAdvance = async (
   const committer = await resolveCurrentIdentity(ctx);
   const commit = {
     tree: spec.tree,
-    parents: [spec.parent, spec.mergeParent].filter((p) => p !== undefined),
+    parents: [spec.parent, ...(spec.mergeParents ?? [])].filter((p) => p !== undefined),
     author: spec.author,
     committer,
     message: spec.message,
@@ -2393,7 +2399,7 @@ const rebaseContinueInteractive = async (
   const resumeHead = await resumeInteractiveStop(ctx, state, tree, currentHead);
   // git's `commit_staged_changes` drops AUTO_MERGE once it commits the stop.
   if (resumeHead !== currentHead) await concludeStopCommit(ctx);
-  else await concludeCleanStop(ctx, undefined);
+  else await concludeCleanStop(ctx, []);
   return replayInteractive(ctx, ic, resumeHead, await resumedSeed(ctx, ic, state, resumeHead));
 };
 
@@ -2450,7 +2456,7 @@ const resumeInteractiveStop = async (
   if (state.currentFixups !== undefined) await dropFixupGroup(ctx);
   if (clean) return currentHead;
   if (state.amend === undefined) {
-    return commitStoppedResolution(ctx, state, tree, { head: currentHead, mergeHead: undefined });
+    return commitStoppedResolution(ctx, state, tree, { head: currentHead, mergeParents: [] });
   }
   if (state.amend !== currentHead) throw await uncommittedOnTopOfEdit(ctx, currentHead);
   return amendEditStop(ctx, state, tree, currentHead);

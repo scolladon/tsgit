@@ -739,4 +739,149 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
       });
     });
   });
+  describe('Given an octopus stopped on its last head', () => {
+    const resolve = (dir: string): void => {
+      writeFileSync(path.join(dir, 'f'), 'R\n');
+      dated(dir, 'add', 'f');
+    };
+    const gitContinues = (dir: string, flag: string): void => {
+      tryRunGitWithExit(['-C', dir, 'rebase', flag], { env: DATED_ENV });
+    };
+
+    describe('When both tools resolve and continue', () => {
+      it('Then the three-parent merge, the reflogs and the state agree', async () => {
+        // Arrange
+        const dirs = setUp('octopus-continue', octopusLastHeadConflict);
+        await rebaseBoth(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+        resolve(dirs.ours);
+        resolve(dirs.theirs);
+        const sut = rebaseContinue;
+
+        // Act
+        gitContinues(dirs.theirs, '--continue');
+        await sut(tsgitAt(dirs.ours));
+
+        // Assert
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(
+          git(dirs.ours, 'rev-list', '--parents', '-1', 'HEAD~1').trim().split(' '),
+        ).toHaveLength(4);
+      });
+    });
+
+    describe('When both tools skip', () => {
+      it('Then the merge is dropped and the pick after it lands on the rebased parent', async () => {
+        // Arrange
+        const dirs = setUp('octopus-skip', octopusLastHeadConflict);
+        await rebaseBoth(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+        const sut = rebaseSkip;
+
+        // Act
+        gitContinues(dirs.theirs, '--skip');
+        await sut(tsgitAt(dirs.ours));
+
+        // Assert
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+
+    describe('When git stopped and tsgit continues', () => {
+      it('Then the result equals git continuing its own stop', async () => {
+        // Arrange
+        const dirs = setUp('octopus-cross-git-stops', octopusLastHeadConflict);
+        for (const dir of [dirs.ours, dirs.theirs]) {
+          tryRunGitWithExit(['-C', dir, 'rebase', '-r', 'main'], { env: DATED_ENV });
+          resolve(dir);
+        }
+        const sut = rebaseContinue;
+
+        // Act
+        gitContinues(dirs.theirs, '--continue');
+        await sut(tsgitAt(dirs.ours));
+
+        // Assert
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+
+    describe('When tsgit stopped and git continues', () => {
+      it('Then the result equals tsgit continuing its own stop', async () => {
+        // Arrange
+        const dirs = setUp('octopus-cross-tsgit-stops', octopusLastHeadConflict);
+        await rebaseRun(tsgitAt(dirs.ours), { upstream: 'main', rebaseMerges: true });
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', 'main'], { env: DATED_ENV });
+        resolve(dirs.ours);
+        resolve(dirs.theirs);
+        const sut = gitContinues;
+
+        // Act
+        sut(dirs.ours, '--continue');
+        gitContinues(dirs.theirs, '--continue');
+
+        // Assert
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+  });
+
+  describe('Given an octopus whose first head failed to merge', () => {
+    describe('When both tools continue with nothing staged', () => {
+      it('Then the merge is dropped and the state agrees', async () => {
+        // Arrange
+        const dirs = setUp('octopus-mid-continue', octopusPreLastConflict);
+        await rebaseBoth(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+        const sut = rebaseContinue;
+
+        // Act
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--continue'], { env: DATED_ENV });
+        await sut(tsgitAt(dirs.ours));
+
+        // Assert
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+  });
+
+  describe('Given an octopus stopped on its last head under logging commit hooks', () => {
+    const hookLines = (dir: string): ReadonlyArray<string> =>
+      readHookLog(dir)
+        .split('\n')
+        .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line));
+
+    describe('When both tools resolve and continue', () => {
+      it('Then prepare-commit-msg and post-commit fire as in git, and none fired at the stop', async () => {
+        // Arrange
+        const dirs = setUp('octopus-hooks', octopusLastHeadConflict);
+        for (const dir of [dirs.ours, dirs.theirs]) {
+          installHookLog(dir, ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit']);
+          truncateHookLog(dir);
+        }
+        await rebaseBoth(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+        const atStop = hookLines(dirs.ours);
+        for (const dir of [dirs.ours, dirs.theirs]) {
+          truncateHookLog(dir);
+          writeFileSync(path.join(dir, 'f'), 'R\n');
+          dated(dir, 'add', 'f');
+        }
+        const sut = rebaseContinue;
+
+        // Act
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--continue'], { env: DATED_ENV });
+        await sut(tsgitAt(dirs.ours));
+
+        // Assert
+        expect(atStop).toEqual([]);
+        const mergeHooks = (dir: string) => {
+          const lines = hookLines(dir);
+          return lines.slice(0, lines.indexOf('post-commit') + 1);
+        };
+        expect(mergeHooks(dirs.ours)).toEqual(mergeHooks(dirs.theirs));
+        expect(mergeHooks(dirs.ours)).toEqual([
+          'prepare-commit-msg COMMIT_EDITMSG message',
+          OCTOPUS_MESSAGE,
+          'post-commit',
+        ]);
+      });
+    });
+  });
 });
