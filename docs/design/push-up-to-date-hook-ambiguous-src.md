@@ -17,7 +17,7 @@ Every row was pinned against git 2.56.1 (macOS APFS, arm64). Each probe ran in a
 throwaway with `GIT_*` scrubbed, an isolated `HOME`, `GIT_CONFIG_NOSYSTEM=1`,
 `commit.gpgsign=false` and `tag.gpgsign=false`. The git side pushed to a bare peer over a local
 path (`origin` = `../r.git`). The `pre-push` hook printed its arguments and stdin to stderr and
-exited with `$HOOKEXIT`. tsgit rows ran on main d3c68760 (this branch has no code change yet)
+exited with the chosen status. tsgit rows ran on main d3c68760 (this branch has no code change yet)
 through the transpile hook,
 `<node-bin> --no-experimental-strip-types --import <worktree>/tooling/register-typescript-hooks.mjs`,
 pushing to a peer served by `git http-backend` (`test/integration/http-backend-transport.ts`,
@@ -120,7 +120,7 @@ exit 1, peer unchanged.
 | B17 / B17b / B17d | B1's refs; the remote is an unreachable path or `https://127.0.0.1:1/x.git` | `dup:x` / `nope:x` | the src error, exit 1, **without connecting** | — |
 | B17c | same | `main:x` | `fatal: '../nowhere.git' does not appear to be a git repository`, exit 128 | — |
 | B9 / B9b | `B dup` (HEAD), `T dup` (HEAD~1) | `dup~0:refs/heads/x`, `dup^{commit}:refs/heads/x2` | `warning: refname 'dup' is ambiguous.` ×2, pushes the **tag's** commit | `INVALID_REF` (expression sources unsupported; out of scope) |
-| B9d / B9e | same | `main~0:newshort`, `dup~0:newshort` | `The destination you provided is not a full refname …`, exit 1 | — (out of scope) |
+| B9d / B9e | same | `main~0:short`, `dup~0:short` | `The destination you provided is not a full refname …`, exit 1 | — (out of scope) |
 | B6e / B6f | `R1 refs/dup` only | `dup` / `dup:x` | `fatal: dup cannot be resolved to branch` (128) / "not a full refname" (1) | pushes `refs/dup`, rejected by the remote / pushes `refs/heads/x` (out of scope, see IMPACT) |
 
 What the matrix shows about git's source matching:
@@ -142,7 +142,7 @@ The **destination** side keeps one-level refs. Peer `refs/dup` plus `refs/heads/
 `main:dup` gives `dst refspec dup matches more than one` (B19), and tsgit already refuses that
 (`PUSH_REFSPEC_UNMATCHED`). So the one-level filter applies to the local side only.
 
-### Pinned matrix C — the ledgered default-push destination row (32.16, `known-divergences.md`)
+### Pinned matrix C — the ledger's default-push destination row (32.16, `known-divergences.md`)
 
 | # | Setup | Command | git 2.56.1 | tsgit main |
 |---|---|---|---|---|
@@ -456,7 +456,7 @@ Each part in order: write the red test first, then the fix.
   The existing rows "up-to-date … no POST", "declines the other branch" and `CONFIG_BAD_BOOLEAN_LITERAL`
   on a no-op push stay as they are.
 - `test/unit/domain/commands/error.test.ts`: the new factories' data, including URL
-  anonymization by the caller. `test/unit/domain/exhaustiveness.ts`: the new cases.
+  anonymizing by the caller. `test/unit/domain/exhaustiveness.ts`: the new cases.
 
 ### Interop
 
