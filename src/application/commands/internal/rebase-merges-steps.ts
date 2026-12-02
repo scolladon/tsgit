@@ -287,7 +287,7 @@ const failBeforeLastHead = async (ctx: Context, step: MergeStep): Promise<MergeS
   return failWithoutMessage(ctx, step);
 };
 
-/** A staged change refuses the octopus before it starts: git records `ORIG_HEAD` and nothing else. */
+/** The octopus ends as a stop with no conflicted path: git records `ORIG_HEAD`; callers write the rest. */
 const failWithoutMessage = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
   await writeOrigHead(ctx, step.head);
   return { kind: 'conflict', conflicts: [] };
