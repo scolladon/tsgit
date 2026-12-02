@@ -2793,7 +2793,7 @@ describe('rebaseContinue (conflict resolution commit hooks)', () => {
         return { ctx, script, t2: seeded.t2 };
       };
 
-      it('Then it throws EMPTY_COMMIT_MESSAGE and the stop stays resumable', async () => {
+      it('Then it throws EMPTY_COMMIT_MESSAGE and keeps the stopped commit', async () => {
         // Arrange
         const { ctx, script, t2 } = await stopped();
         script['prepare-commit-msg'] = { rewrite: '' };
@@ -2801,13 +2801,24 @@ describe('rebaseContinue (conflict resolution commit hooks)', () => {
 
         // Act
         const data = await dataOf(() => sut(ctx));
-        const kept = await readMerge(ctx, 'stopped-sha');
-        delete script['prepare-commit-msg'];
-        const resumed = await sut(ctx);
 
         // Assert
         expect(data).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
-        expect(kept).toBe(`${t2}\n`);
+        expect(await readMerge(ctx, 'stopped-sha')).toBe(`${t2}\n`);
+      });
+
+      it('Then the refused stop resumes once the hook stops emptying the message', async () => {
+        // Arrange
+        const { ctx, script } = await stopped();
+        script['prepare-commit-msg'] = { rewrite: '' };
+        await dataOf(() => rebaseContinue(ctx));
+        delete script['prepare-commit-msg'];
+        const sut = rebaseContinue;
+
+        // Act
+        const resumed = await sut(ctx);
+
+        // Assert
         expect(resumed.kind).toBe('rebased');
       });
     });

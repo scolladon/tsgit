@@ -2769,14 +2769,16 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         ['squash', 3],
       ];
 
-      const emptiedSkip = async (): Promise<TsgitError['data'] | undefined> => {
+      const arrangeEmptiedSkip = async (): Promise<number> => {
         await startBoth(T4, GROUP);
         for (const dir of [pair.peer, pair.ours]) {
           installHookLog(dir, ['prepare-commit-msg']);
           setHookFlag(dir, 'empty', 'prepare-commit-msg');
         }
-        const peer = gitRebaseStep(pair.peer, '--skip');
-        expect(peer.exitCode).toBe(1);
+        return gitRebaseStep(pair.peer, '--skip').exitCode;
+      };
+
+      const emptiedSkip = async (): Promise<TsgitError['data'] | undefined> => {
         try {
           await withRepo(pair.ours, (repo) => repo.rebase.skip());
         } catch (err) {
@@ -2797,12 +2799,14 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
 
       it('Then both keep the stop and tsgit throws EMPTY_COMMIT_MESSAGE', async () => {
         // Arrange
+        const peerExit = await arrangeEmptiedSkip();
         const sut = emptiedSkip;
 
         // Act
         const data = await sut();
 
         // Assert
+        expect(peerExit).toBe(1);
         expect(data).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
         expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
       });
@@ -2961,7 +2965,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
     });
 
     describe('When a reword is amended under a commit-msg hook that empties the message', () => {
-      const rewordEmptied = async (): Promise<TsgitError['data'] | undefined> => {
+      const arrangeRewordEmptied = (): number => {
         const T2 = T3.slice(0, 1).concat([['b', 'b\n']]);
         for (const dir of [pair.peer, pair.ours]) {
           buildTopic(dir, T2);
@@ -2971,8 +2975,10 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         const todo = [1, 2].map(
           (nth) => `${nth === 1 ? 'pick' : 'reword'} ${commitOid(pair.peer, 2, nth)}`,
         );
-        const peer = gitRebaseTodo(pair.peer, 'main', todo, `sh -c 'echo "new subject" > "$0"'`);
-        expect(peer.exitCode).toBe(1);
+        return gitRebaseTodo(pair.peer, 'main', todo, `sh -c 'echo "new subject" > "$0"'`).exitCode;
+      };
+
+      const rewordEmptied = async (): Promise<TsgitError['data'] | undefined> => {
         try {
           await withRepo(pair.ours, (repo) =>
             repo.rebase.run({
@@ -3002,12 +3008,14 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
 
       it('Then both stop on the picked commit with the same resumable state', async () => {
         // Arrange
+        const peerExit = arrangeRewordEmptied();
         const sut = rewordEmptied;
 
         // Act
         const data = await sut();
 
         // Assert
+        expect(peerExit).toBe(1);
         expect(data).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
         expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
       });

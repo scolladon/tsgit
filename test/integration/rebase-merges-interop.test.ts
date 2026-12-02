@@ -814,14 +814,14 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
       it('Then the result equals tsgit continuing its own stop', async () => {
         // Arrange
         const dirs = setUp('octopus-cross-tsgit-stops', octopusLastHeadConflict);
-        await rebaseRun(tsgitAt(dirs.ours), { upstream: 'main', rebaseMerges: true });
         tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', 'main'], { env: DATED_ENV });
-        resolve(dirs.ours);
         resolve(dirs.theirs);
-        const sut = dirs.ours;
+        const sut = rebaseRun;
 
         // Act
-        gitContinues(sut, '--continue');
+        await sut(tsgitAt(dirs.ours), { upstream: 'main', rebaseMerges: true });
+        resolve(dirs.ours);
+        gitContinues(dirs.ours, '--continue');
         gitContinues(dirs.theirs, '--continue');
 
         // Assert
@@ -1084,14 +1084,14 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
 
         // Act
         await sut(dirs);
-        const atStop = [mergeHookLines(dirs.ours), mergeHookLines(dirs.theirs)];
+        const atStop = [readHookLog(dirs.ours), mergeHookLines(dirs.theirs)];
         for (const dir of [dirs.ours, dirs.theirs]) truncateHookLog(dir);
         tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--continue'], { env: DATED_ENV });
         await rebaseContinue(tsgitAt(dirs.ours));
 
         // Assert
-        expect(atStop).toEqual([[], []]);
-        expect(mergeHookLines(dirs.ours)).toEqual([]);
+        expect(atStop).toEqual(['', []]);
+        expect(readHookLog(dirs.ours)).toBe('');
         expect(mergeHookLines(dirs.theirs)).toEqual([]);
       });
     });
