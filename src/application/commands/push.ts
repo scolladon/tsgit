@@ -96,7 +96,7 @@ import {
   planPushRefspecs,
 } from './internal/push-refspecs.js';
 import { discoverReceivePackRefs, selectPushCapabilities } from './internal/receive-pack-client.js';
-import type { ParsedRefspec } from './internal/refspec.js';
+import { type ParsedRefspec, parseRefspec } from './internal/refspec.js';
 import { readRemoteConfig } from './internal/remote-config.js';
 import { findTrackingRef } from './internal/remote-tracking-ref.js';
 import { anonymizeRemoteUrl } from './internal/remote-url.js';
@@ -449,21 +449,18 @@ interface CheckedPlan {
   readonly sources: ReadonlyArray<CheckedSource | undefined>;
 }
 
-const writtenRefspecs = (plan: PushRefspecPlan): ReadonlyArray<string> =>
-  plan.kind === 'matching' ? [] : plan.written;
-
 const isUnmatchedSource = (
   checked: CheckedSource | PushUnmatchedSource | undefined,
 ): checked is PushUnmatchedSource => checked !== undefined && 'reason' in checked;
 
-/** One refspec's source: settled, refused, or `undefined` when it has none to check. */
+/** One refspec's source, as written: settled, refused, or `undefined` for a delete. */
 const checkSource = async (
   ctx: Context,
   local: LocalPushRefs,
-  parsed: ParsedRefspec,
-  written: string | undefined,
+  written: string,
 ): Promise<CheckedSource | PushUnmatchedSource | undefined> => {
-  if (parsed.isDelete || written === undefined) return undefined;
+  const parsed = parseRefspec(written);
+  if (parsed.isDelete) return undefined;
   const match = matchPushSource(written, parsed, local);
   if (match.kind === 'ambiguous') return { src: match.src, reason: 'ambiguous' };
   if (match.kind === 'matched') return { written, source: { src: match.src, ref: match.ref } };
@@ -482,10 +479,9 @@ const matchPushSources = async (
   plan: PushRefspecPlan,
   url: string,
 ): Promise<CheckedPlan> => {
-  const written = writtenRefspecs(plan);
-  if (written.length === 0) return { plan, local: NO_LOCAL_REFS, sources: [] };
+  if (plan.kind === 'matching') return { plan, local: NO_LOCAL_REFS, sources: [] };
   const local = await readLocalPushRefs(ctx);
-  const { settled, unmatched } = await collectSources(ctx, local, plan);
+  const { settled, unmatched } = await collectSources(ctx, local, plan.written);
   if (unmatched.length === 0) return { plan, local, sources: settled };
   for (const entry of unmatched) logUnmatchedSource(ctx, entry);
   throw pushSourceUnmatched(anonymizeRemoteUrl(url), unmatched);
@@ -495,16 +491,15 @@ const matchPushSources = async (
 const collectSources = async (
   ctx: Context,
   local: LocalPushRefs,
-  plan: PushRefspecPlan,
+  written: ReadonlyArray<string>,
 ): Promise<{
   readonly settled: ReadonlyArray<CheckedSource | undefined>;
   readonly unmatched: ReadonlyArray<PushUnmatchedSource>;
 }> => {
-  const written = writtenRefspecs(plan);
   const settled: Array<CheckedSource | undefined> = [];
   const unmatched: PushUnmatchedSource[] = [];
-  for (const [at, parsed] of plan.kind === 'matching' ? [] : plan.refspecs.entries()) {
-    const checked = await checkSource(ctx, local, parsed, written[at]);
+  for (const spec of written) {
+    const checked = await checkSource(ctx, local, spec);
     if (isUnmatchedSource(checked)) unmatched.push(checked);
     else settled.push(checked);
   }
