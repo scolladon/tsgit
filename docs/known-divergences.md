@@ -212,9 +212,9 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **32.1 row D19** — valueless `branch.x.merge` (D19, **verify on main**). Evidence: [faithfulness-triage-2026-10](spike/faithfulness-triage-2026-10.md).
 
-- **32.16** (push) — the default `current`/`simple` push does not refuse an ambiguous destination (remote advertising `refs/heads/main` and `refs/heads/refs/heads/main`: git `dst refspec refs/heads/main matches more than one`, exit 1; tsgit pushes). Pinned against git 2.55.
-
 - **32.16** (push) — `:.have` / `main:.have` (git `fatal: invalid refspec`, exit 128; tsgit accepts `main:.have`, rejected as `refs/heads/.have`, and answers `PUSH_REFSPEC_UNMATCHED` for `:.have`). Pinned against git 2.55.
+
+- **32.104** (push) — a short source naming only a one-level ref (`refs/dup`, nothing else called `dup`) is sent where git refuses — pre-existing, pinned against git 2.56.1. `push origin dup`: git `fatal: dup cannot be resolved to branch`, exit 128; tsgit sends `refs/dup`, which the remote rejects (`funny refname`). `push origin dup:x`: git `The destination you provided is not a full refname`, exit 1, nothing sent; tsgit pushes `refs/heads/x`. The fallback that resolves a zero-candidate source (`src/application/commands/internal/push-explicit-match.ts`) keeps its pre-existing result. Not folded: out of scope.
 
 - **32.61** `sparseCheckout.set` refuses during a merge where git runs it — pre-existing, pinned against git 2.56.0. With a conflicted merge in progress (`c` at stages 1–3), git `sparse-checkout set dir` exits 0, warns `The following paths are unmerged and were left despite sparse patterns: c`, and writes `extensions.worktreeConfig = true`, `.git/config.worktree` and `.git/info/sparse-checkout`; tsgit `sparseCheckout.set({ patterns: ['dir'] })` throws `OPERATION_IN_PROGRESS { operation: 'merge' }` (`assertNoPendingOperation` in `assertSparseReady`, `src/application/commands/sparse-checkout.ts`) and writes nothing. Not folded: needs a probe of which pending operations git tolerates per verb.
   ```
@@ -508,6 +508,8 @@ Measured, on a command that is not on a common caller path.
 ## Feature gaps
 
 git supports a form that tsgit does not offer, and no caller has asked for it.
+
+- **32.105** (push) — a revision-expression source (`<rev>~N:<dst>`, git's `get_oid` fallback in `match_explicit_refs`) is refused — pre-existing, pinned against git 2.56.1. Branch `dup` only, `push origin dup~1:refs/heads/x`: git pushes the parent; tsgit throws `INVALID_REF` "ref name contains forbidden character" before connecting. With a branch and a tag both named `dup`, git warns `refname 'dup' is ambiguous.` and resolves `dup~0` to the tag. Not folded: adds feature behaviour.
 
 - **32.55** Spike — `describe` of a blob never names it as git's `describe_blob` does — pre-existing, pinned against git 2.56.0: one commit with `f` = `x`, annotated tag `v1`: git `describe <blob of f>` prints `v1:f` (exit 0); tsgit `describe(ctx, <blob oid>)` throws `NO_REACHABLE_NAMES { oid: <blob> }` (with a lightweight tag git refuses too: `No annotated tags can describe '<commit>'`). Not folded: adds feature behaviour. Question: which structured result shape carries the blob's describe (the commit's describe fields plus a `path`, no rendered `<tag>:<path>`), and which commit does git's walk pick when the blob appears in several commits or only off HEAD (`--reverse --objects` order, HEAD only or `--all`)?
 

@@ -10,17 +10,29 @@ import { readHeadRaw } from './repo-state.js';
 
 const REFS_PREFIX = 'refs/' as RefName;
 const HEAD = 'HEAD';
-/** git's `SYMREF_MAXDEPTH`: a chain, or a loop, is followed no further. */
+/** git's `SYMREF_MAXDEPTH`: the most refs one resolution reads, the symref itself included. */
 const SYMREF_MAX_DEPTH = 5;
+/** The symref and the ref the chain ends on are the two reads the hops between them leave. */
+const HOPS_BETWEEN = SYMREF_MAX_DEPTH - 2;
 
 const finalTarget = (target: string, targets: ReadonlyMap<string, string>): string => {
   let at = target;
-  for (let depth = 1; depth < SYMREF_MAX_DEPTH; depth += 1) {
+  for (let hop = 0; hop < HOPS_BETWEEN; hop += 1) {
     const next = targets.get(at);
     if (next === undefined) return at;
     at = next;
   }
   return at;
+};
+
+/** git's ref iteration leaves out a symref whose chain ends on no ref within its depth. */
+const endsOnRef = (
+  name: string,
+  symrefs: ReadonlyMap<string, string>,
+  directs: ReadonlySet<string>,
+): boolean => {
+  const end = symrefs.get(name);
+  return end === undefined || directs.has(end);
 };
 
 export const readLocalPushRefs = async (ctx: Context): Promise<LocalPushRefs> => {
@@ -32,5 +44,7 @@ export const readLocalPushRefs = async (ctx: Context): Promise<LocalPushRefs> =>
   if (head.kind === 'symbolic') targets.set(HEAD, head.target);
   const symrefs = new Map<string, string>();
   for (const [name, target] of targets) symrefs.set(name, finalTarget(target, targets));
-  return { names: entries.map((entry) => entry.name), symrefs };
+  const directs = new Set(entries.filter((e) => e.value.kind !== 'symbolic').map((e) => e.name));
+  const names = entries.map((entry) => entry.name);
+  return { names: names.filter((name) => endsOnRef(name, symrefs, directs)), symrefs };
 };

@@ -607,7 +607,13 @@ done
 # rebase-directory pending marker and commit's picked-author and reflog
 # whence, and the am-in-progress refusal — runtime code in every distribution
 # form, none removable without dropping the behaviour.
-SIZE_CAP=$((1574 * 1024))
+# Raised 1574 -> 1576 KiB by push's source refusal: the measured pack landed
+# at 1 612 958 B, 1 182 B over the old cap, attributable to the source pass
+# run before connecting (one-level candidate filter, ambiguous and missing
+# sources), the pre-push run and send gates when nothing moves, and the
+# empty-peer refusal — runtime code in every distribution form, none
+# removable without dropping the behaviour.
+SIZE_CAP=$((1576 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders

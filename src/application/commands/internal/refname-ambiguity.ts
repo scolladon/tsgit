@@ -64,7 +64,7 @@ const warnAmbiguous = (ctx: Context, name: string): void => {
 
 /** git's `expand_ref` warning for a candidate it skips: a dangling symref
  *  other than `HEAD`, or a broken ref below a directory. */
-const warnSkipped = (ctx: Context, candidate: RefName | 'HEAD', kind: string): void => {
+export const warnSkipped = (ctx: Context, candidate: RefName | 'HEAD', kind: string): void => {
   if (kind === 'dangling-symref' && candidate !== 'HEAD')
     ctx.logger?.warn?.(`ignoring dangling symref ${candidate}`, { refname: candidate });
   else if (kind === 'broken' && candidate.includes('/'))

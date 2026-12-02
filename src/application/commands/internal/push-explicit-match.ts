@@ -20,6 +20,23 @@ export type ExplicitMatch =
   | { readonly kind: 'matched'; readonly src: string; readonly dst: string }
   | { readonly kind: 'unmatched'; readonly dst: string; readonly reason: 'ambiguous' };
 
+/** The source side as git settled it: the full name pushed, and the ref it reads a default destination from. */
+export interface MatchedSource {
+  readonly src: string;
+  readonly ref: string | undefined;
+}
+
+/** `ambiguous` and `fallback` carry the source as written, the text git's refusal names. */
+export type SourceMatch =
+  | { readonly kind: 'matched'; readonly src: string; readonly ref: string }
+  | { readonly kind: 'ambiguous'; readonly src: string }
+  | {
+      readonly kind: 'fallback';
+      readonly src: string;
+      readonly candidate: string;
+      readonly ref: string | undefined;
+    };
+
 const REFS_PREFIX = 'refs/';
 const FORCE_PREFIX = '+';
 
@@ -35,6 +52,28 @@ const writtenSides = (raw: string): { readonly src: string; readonly dst: string
 const uniqueMatch = (pattern: string, names: ReadonlyArray<string>): string | undefined => {
   const matches = refspecMatches(pattern, names);
   return matches.length === 1 ? matches[0] : undefined;
+};
+
+/** git's `one_local_ref`: a ref only one level below `refs/` (`refs/stash`) is no push source candidate. */
+const isPushCandidate = (name: string): boolean => name.indexOf('/', REFS_PREFIX.length) !== -1;
+
+/**
+ * git's source half of `match_explicit`: the candidates exclude one-level refs,
+ * two of them are ambiguous, and none falls back to the name `parseRefspec`
+ * spelled — a source that exists when it resolves, a missing one when it does not.
+ */
+export const matchPushSource = (
+  raw: string,
+  parsed: ParsedRefspec,
+  local: LocalPushRefs,
+): SourceMatch => {
+  const { src } = writtenSides(raw);
+  const candidates = refspecMatches(src, local.names.filter(isPushCandidate));
+  if (candidates.length > 1) return { kind: 'ambiguous', src };
+  const [only] = candidates;
+  if (only !== undefined) return { kind: 'matched', src: only, ref: only };
+  const ref = uniqueMatch(src, local.names);
+  return { kind: 'fallback', src, candidate: ref ?? parsed.src, ref };
 };
 
 /** git's `guess_ref`: a new destination lands beside the branch or tag pushed. */
@@ -58,16 +97,16 @@ const defaultDestination = (
 export const matchExplicitPush = (
   raw: string,
   parsed: ParsedRefspec,
+  source: MatchedSource,
   local: LocalPushRefs,
   remoteNames: ReadonlyArray<string>,
 ): ExplicitMatch => {
   const written = writtenSides(raw);
-  const matched = uniqueMatch(written.src, local.names);
-  const src = matched ?? parsed.src;
-  const dstValue = written.dst ?? defaultDestination(src, matched, local) ?? parsed.dst;
+  const { src, ref } = source;
+  const dstValue = written.dst ?? defaultDestination(src, ref, local) ?? parsed.dst;
   const matches = refspecMatches(dstValue, remoteNames);
   if (matches.length > 1) return { kind: 'unmatched', dst: dstValue, reason: 'ambiguous' };
-  const peer = local.symrefs.get(src) ?? matched;
+  const peer = local.symrefs.get(src) ?? ref;
   const dst =
     matches[0] ??
     (dstValue.startsWith(REFS_PREFIX) ? dstValue : (guessRef(dstValue, peer) ?? parsed.dst));

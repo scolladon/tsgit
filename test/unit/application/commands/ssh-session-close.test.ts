@@ -82,10 +82,9 @@ describe('Given a stub ssh channel serving a broken advertisement', () => {
     it('Then the ssh channel is still closed', async () => {
       // Arrange
       const { ssh, closeSpy } = brokenSshTransport();
-      const ctx = {
-        ...(await memoryCtxWithOriginRemote('ssh://git@example.invalid/repo.git')),
-        ssh,
-      };
+      const base = await memoryCtxWithOriginRemote('ssh://git@example.invalid/repo.git');
+      await base.fs.writeUtf8(`${base.layout.gitDir}/refs/heads/main`, `${'1'.repeat(40)}\n`);
+      const ctx = { ...base, ssh };
 
       // Act
       let caught: unknown;

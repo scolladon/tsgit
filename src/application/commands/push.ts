@@ -20,6 +20,7 @@ import {
   configBadBooleanLiteral,
   invalidPushDefault,
   type PushUnmatchedRefspec,
+  pushNoRefsInCommon,
   pushRefspecUnmatched,
   pushRejected,
   sanitize,
@@ -78,7 +79,6 @@ import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { assertValidRemoteName, resolvePushRemote } from './internal/default-remote.js';
 import { type GitServiceSession, openGitSession } from './internal/git-service-session.js';
 import { isAncestor } from './internal/is-ancestor.js';
-import { readLocalPushRefs } from './internal/local-push-refs.js';
 import { assertPeerAlgorithm } from './internal/object-format-guard.js';
 import { matchDeleteTarget } from './internal/push-delete-target.js';
 import { type LocalPushRefs, matchExplicitPush } from './internal/push-explicit-match.js';
@@ -87,6 +87,7 @@ import {
   type PushRefspecPlan,
   planPushRefspecs,
 } from './internal/push-refspecs.js';
+import { type CheckedPlan, type CheckedSource, matchPushSources } from './internal/push-sources.js';
 import { discoverReceivePackRefs, selectPushCapabilities } from './internal/receive-pack-client.js';
 import type { ParsedRefspec } from './internal/refspec.js';
 import { readRemoteConfig } from './internal/remote-config.js';
@@ -266,9 +267,10 @@ const pushViaSession = async (ctx: Context, opts: PushOptions): Promise<PushResu
   const plan = await planPushRefspecs(config, opts, head);
   // Stryker disable next-line ArrayDeclaration: equivalent — the lone mutant makes the fallback a one-element spec without a colon, which `findTrackingRef` maps to nothing (`splitSides` leaves `dst` undefined, so `mapSource` returns undefined), exactly as the empty fallback does.
   const remote = { name: remoteName, trackingSpecs: config.remote?.get(remoteName)?.fetch ?? [] };
+  const checked = await matchPushSources(ctx, plan, url);
   const session = openGitSession(ctx, url, 'git-receive-pack');
   try {
-    return await negotiateAndSend(ctx, opts, remote, url, plan, session);
+    return await negotiateAndSend(ctx, opts, remote, url, checked, session);
   } finally {
     await session.close();
   }
@@ -285,36 +287,63 @@ const negotiateAndSend = async (
   opts: PushOptions,
   remote: PushRemote,
   url: string,
-  plan: PushRefspecPlan,
+  checked: CheckedPlan,
   session: GitServiceSession,
 ): Promise<PushResult> => {
   const adv = await discoverReceivePackRefs(session);
-  const refspecs = await targetRefspecs(ctx, plan, adv, url);
+  const refspecs = await targetRefspecs(ctx, checked, adv, url);
   const resolved = await resolveAllRefspecs(ctx, refspecs, adv, remote, opts);
   const movers = resolved.filter((r) => !isUpToDate(r));
+  await runPrePushHook(ctx, opts.noVerify ?? false, remote.name, url, movers);
+  assertRefsInCommon(checked.plan, adv, url);
+  const intent = await assertSendable(ctx, adv, opts, remote.name);
   const refresh = (): Promise<void> => updateUpToDateTracking(ctx, resolved, remote);
-  const pushedRefs =
-    movers.length === 0
-      ? []
-      : await refreshingOnUnpackFailure(
-          () => pushMovers(ctx, session, adv, movers, remote, opts, url),
-          refresh,
-        );
+  const pushedRefs = await refreshingOnUnpackFailure(
+    () => sendUpdates(ctx, session, { adv, intent }, movers, remote, opts, url),
+    refresh,
+  );
   await refresh();
   return { remote: remote.name, url, pushedRefs };
+};
+
+/** The placeholder line a receive-pack with no ref advertises to carry its capabilities. */
+const CAPABILITIES_PLACEHOLDER = 'capabilities^{}';
+
+/** git refuses a matching push when the peer advertises no ref at all. */
+const assertRefsInCommon = (plan: PushRefspecPlan, adv: Advertisement, url: string): void => {
+  if (plan.kind !== 'matching') return;
+  const isRef = (ref: { readonly name: string }): boolean =>
+    ref.name !== HAVE_LINE && ref.name !== CAPABILITIES_PLACEHOLDER;
+  if (adv.refs.some(isRef)) return;
+  throw pushNoRefsInCommon(anonymizeRemoteUrl(url));
+};
+
+/** git's gates before it sends: hash algorithm, then `--signed`, then `--atomic`. */
+const assertSendable = async (
+  ctx: Context,
+  adv: Advertisement,
+  opts: PushOptions,
+  remoteName: string,
+): Promise<SigningIntent> => {
+  assertPeerAlgorithm(ctx.hashConfig.algorithm, readObjectFormat(adv.capabilities), 'push');
+  const mode = await resolveSignedPushMode(ctx, opts);
+  const intent = resolveSigningIntent(mode, parsePushCertNonce(adv.capabilities), remoteName);
+  if (opts.atomic === true && !adv.capabilities.includes(ATOMIC)) {
+    throw atomicPushUnsupported(remoteName);
+  }
+  return intent;
 };
 
 /** The refspecs a push sends, finalised against what the remote advertised. */
 const targetRefspecs = async (
   ctx: Context,
-  plan: PushRefspecPlan,
+  checked: CheckedPlan,
   adv: Advertisement,
   url: string,
 ): Promise<ReadonlyArray<ParsedRefspec>> => {
-  const localHeads = await matchingLocalHeads(ctx, plan);
-  const written = plan.kind === 'explicit' ? plan.written : [];
-  const refspecs = finalizePushRefspecs(plan, adv, localHeads);
-  return matchExplicitTargets(ctx, { refspecs, written }, adv, url);
+  const localHeads = await matchingLocalHeads(ctx, checked.plan);
+  const refspecs = finalizePushRefspecs(checked.plan, adv, localHeads);
+  return matchExplicitTargets(ctx, refspecs, checked, adv, url);
 };
 
 /** Every local branch a `:` (matching) push considers; none for any other plan. */
@@ -341,19 +370,6 @@ const refreshingOnUnpackFailure = async (
   }
 };
 
-const pushMovers = async (
-  ctx: Context,
-  session: GitServiceSession,
-  adv: Advertisement,
-  movers: ReadonlyArray<ResolvedRefspec>,
-  remote: PushRemote,
-  opts: PushOptions,
-  url: string,
-): Promise<ReadonlyArray<PushedRef>> => {
-  await runPrePushHook(ctx, opts.noVerify ?? false, remote.name, url, movers);
-  return sendUpdates(ctx, session, adv, movers, remote, opts, url);
-};
-
 /** git's up-to-date ref status: never a delete, which is always sent. */
 const isUpToDate = (ref: ResolvedRefspec): boolean =>
   !ref.parsed.isDelete && ref.localOid === ref.remoteOid;
@@ -372,21 +388,15 @@ const deleteOutcome = (parsed: ParsedRefspec, names: ReadonlyArray<string>): Tar
 
 const explicitOutcome = (
   parsed: ParsedRefspec,
-  written: string,
+  entry: CheckedSource,
   local: LocalPushRefs,
   names: ReadonlyArray<string>,
 ): TargetOutcome => {
-  const match = matchExplicitPush(written, parsed, local, names);
+  const match = matchExplicitPush(entry.written, parsed, entry.source, local, names);
   return match.kind === 'matched'
     ? { parsed: { ...parsed, src: match.src, dst: match.dst } }
     : { unmatched: { dst: match.dst, reason: match.reason } };
 };
-
-/** The refspecs to resolve, and how the user wrote them — none for a `push.default` plan. */
-interface ExplicitTargets {
-  readonly refspecs: ReadonlyArray<ParsedRefspec>;
-  readonly written: ReadonlyArray<string>;
-}
 
 /**
  * git's `match_explicit_refs`: each refspec as written resolves its source
@@ -394,18 +404,18 @@ interface ExplicitTargets {
  * destination that resolves to no single ref is reported, and then nothing at
  * all is sent.
  */
-const matchExplicitTargets = async (
+const matchExplicitTargets = (
   ctx: Context,
-  { refspecs, written }: ExplicitTargets,
+  refspecs: ReadonlyArray<ParsedRefspec>,
+  checked: CheckedPlan,
   adv: Advertisement,
   url: string,
-): Promise<ReadonlyArray<ParsedRefspec>> => {
+): ReadonlyArray<ParsedRefspec> => {
   const names = adv.refs.map((ref) => ref.name).filter((name) => name !== HAVE_LINE);
-  const local = written.length > 0 ? await readLocalPushRefs(ctx) : NO_LOCAL_REFS;
   const outcomes = refspecs.map((parsed, at): TargetOutcome => {
     if (parsed.isDelete) return deleteOutcome(parsed, names);
-    const spelled = written[at];
-    return spelled === undefined ? { parsed } : explicitOutcome(parsed, spelled, local, names);
+    const entry = checked.sources[at];
+    return entry === undefined ? { parsed } : explicitOutcome(parsed, entry, checked.local, names);
   });
   const unmatched = outcomes.flatMap((outcome) =>
     'unmatched' in outcome ? [outcome.unmatched] : [],
@@ -416,8 +426,6 @@ const matchExplicitTargets = async (
   for (const entry of unmatched) logUnmatched(ctx, entry);
   throw pushRefspecUnmatched(anonymizeRemoteUrl(url), unmatched);
 };
-
-const NO_LOCAL_REFS: LocalPushRefs = { names: [], symrefs: new Map() };
 
 const logUnmatched = (ctx: Context, { dst, reason }: PushUnmatchedRefspec): void => {
   const message =
@@ -445,7 +453,8 @@ const updateUpToDateTracking = async (
 /**
  * Fire the `pre-push` hook with git's canonical stdin payload — one
  * `<local-ref> SP <local-oid> SP <remote-ref> SP <remote-oid>` line per ref
- * being updated. A no-op when verification is disabled (`--no-verify`).
+ * being updated; an empty stdin when nothing moves. It runs on every push past
+ * ref matching, and is a no-op when verification is disabled (`--no-verify`).
  */
 const runPrePushHook = async (
   ctx: Context,
@@ -717,17 +726,13 @@ const buildPackfileFor = async (
 const sendUpdates = async (
   ctx: Context,
   session: GitServiceSession,
-  adv: Advertisement,
+  { adv, intent }: { readonly adv: Advertisement; readonly intent: SigningIntent },
   movers: ReadonlyArray<ResolvedRefspec>,
   remote: PushRemote,
   opts: PushOptions,
   url: string,
 ): Promise<ReadonlyArray<PushedRef>> => {
-  assertPeerAlgorithm(ctx.hashConfig.algorithm, readObjectFormat(adv.capabilities), 'push');
-  const mode = await resolveSignedPushMode(ctx, opts);
-  const nonce = parsePushCertNonce(adv.capabilities);
-  const intent = resolveSigningIntent(mode, nonce, remote.name);
-  const settled = settleBeforeSending(ctx, adv, movers, opts, remote.name);
+  const settled = settleBeforeSending(ctx, adv, movers, opts);
   const accepted = settled.filter((m) => m.rejection === undefined);
   // git's send_pack sends no command, and so nothing at all, when every ref was rejected.
   if (accepted.length === 0) return applyReportStatus(ctx, settled, [], remote.trackingSpecs);
@@ -765,19 +770,17 @@ const capabilityOptIns = (opts: PushOptions): ReadonlyArray<string> =>
   opts.atomic === true ? [ATOMIC] : [];
 
 /**
- * git's `send_pack` before it writes a command: an atomic push the server
- * cannot take dies, every delete is refused when the server lacks
- * `delete-refs`, and an atomic push with any rejected ref fails the rest.
+ * git's `send_pack` before it writes a command: every delete is refused when
+ * the server lacks `delete-refs`, and an atomic push with any rejected ref
+ * fails the rest.
  */
 const settleBeforeSending = (
   ctx: Context,
   adv: Advertisement,
   movers: ReadonlyArray<ResolvedRefspec>,
   opts: PushOptions,
-  remoteName: string,
 ): ReadonlyArray<SettledRefspec> => {
   const atomic = opts.atomic === true;
-  if (atomic && !adv.capabilities.includes(ATOMIC)) throw atomicPushUnsupported(remoteName);
   const deletable = adv.capabilities.includes(DELETE_REFS);
   const judged = movers.map((m) =>
     m.parsed.isDelete && !deletable ? { ...m, rejection: 'remote-ref-not-deletable' as const } : m,

@@ -16,8 +16,10 @@ import {
   pullNoMergeCandidates,
   pushDefaultNothing,
   pushDetachedNoRefspec,
+  pushNoRefsInCommon,
   pushRefspecUnmatched,
   pushRemoteNotUpstream,
+  pushSourceUnmatched,
   pushUpstreamNameMismatch,
   rebaseRevisionInvalid,
   remoteRefNotFound,
@@ -2047,6 +2049,44 @@ describe('pushRefspecUnmatched error', () => {
         // Assert
         expect(result.message).toBe(
           "PUSH_REFSPEC_UNMATCHED: failed to push some refs to 'https://example.com/r.git'",
+        );
+      });
+    });
+  });
+});
+
+describe('pushSourceUnmatched error', () => {
+  describe('Given pushSourceUnmatched factory with a url', () => {
+    describe('When reading .message', () => {
+      it("Then message is git's failed-to-push line naming the url", () => {
+        // Arrange
+        const sut = pushSourceUnmatched;
+
+        // Act
+        const result = sut('https://example.com/r.git', [{ src: 'nope', reason: 'no-match' }]);
+
+        // Assert
+        expect(result.message).toBe(
+          "PUSH_SRC_REFSPEC_UNMATCHED: failed to push some refs to 'https://example.com/r.git'",
+        );
+      });
+    });
+  });
+});
+
+describe('pushNoRefsInCommon error', () => {
+  describe('Given pushNoRefsInCommon factory with a url', () => {
+    describe('When reading .message', () => {
+      it("Then message is git's failed-to-push line naming the url", () => {
+        // Arrange
+        const sut = pushNoRefsInCommon;
+
+        // Act
+        const result = sut('https://example.com/r.git');
+
+        // Assert
+        expect(result.message).toBe(
+          "PUSH_NO_REFS_IN_COMMON: failed to push some refs to 'https://example.com/r.git'",
         );
       });
     });
