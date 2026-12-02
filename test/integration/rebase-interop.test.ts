@@ -2034,7 +2034,9 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
     const instructions = (dir: string, count: number, lines: ReadonlyArray<Line>) =>
       lines.map(([action, nth]) => {
         const oid = commitOid(dir, count, nth);
-        return action === 'reword' ? { action, oid, message: 't-a' } : { action, oid };
+        return action === 'reword'
+          ? { action, oid, message: git(dir, 'log', '-1', '--format=%s', oid).trim() }
+          : { action, oid };
       });
 
     const withRepo = async (dir: string, ...steps: ReadonlyArray<Step>): Promise<void> => {
@@ -2081,9 +2083,17 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       );
     };
 
-    /** Each group's header and line count: tsgit's committer date is not pinned, so oids are not comparable. */
-    const shapeOf = (dir: string): ReadonlyArray<readonly [string, number]> =>
-      groupsOf(dir).map((group) => [group[0] as string, group.length - 1] as const);
+    const PINNED_CLOCK_MS = 1_700_000_000_000;
+
+    /** Git runs under FIXED_DATE; tsgit's committer date is pinned to it so a byte-identical amend maps an oid to itself on both. */
+    const pinTsgitClock = (): void => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(PINNED_CLOCK_MS);
+    };
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
     const T3_ROWS: ReadonlyArray<{
       readonly row: string;
@@ -2398,6 +2408,28 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       });
     });
 
+    describe('When edit t1, squash t3 stops on the squash after the edit was continued (S4)', () => {
+      it('Then rewritten-pending names the original t1', async () => {
+        // Arrange
+        await startBoth(T4, [
+          ['edit', 1],
+          ['squash', 3],
+        ]);
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--continue');
+        await sut(pair.ours, '--continue');
+
+        // Assert
+        const t1 = commitOid(pair.ours, 4, 1);
+        expect(peer.exitCode).toBe(1);
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(stateFile(dir, 'rewritten-pending')).toBe(`${t1}\n`);
+        }
+      });
+    });
+
     describe('When the stopped group was committed by hand and the stop is skipped (S5)', () => {
       it('Then no amend follows the one before the stop and every member maps to the hand commit', async () => {
         // Arrange
@@ -2468,6 +2500,17 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         ] as ReadonlyArray<Line>,
         groupBack: 1,
         continues: true,
+      },
+      {
+        row: 'G4 a reword follows',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+          ['reword', 4],
+        ] as ReadonlyArray<Line>,
+        groupBack: 1,
+        continues: false,
       },
       {
         row: 'G5 a fixup chain',
@@ -2648,7 +2691,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           const data = await sut();
 
           // Assert
-          expect(data).toMatchObject({ code: 'HOOK_FAILED', hook: 'prepare-commit-msg' });
+          expect(data).toMatchObject({
+            code: 'HOOK_FAILED',
+            hook: 'prepare-commit-msg',
+            exitCode: 1,
+          });
           expect(markers(pair.ours)).toEqual(markers(pair.peer));
           expect(git(pair.ours, 'log', '-1', '--format=%B')).toBe(
             git(pair.peer, 'log', '-1', '--format=%B'),
@@ -2674,6 +2721,43 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
               git(pair.peer, 'log', '-1', '--format=%B'),
             );
           },
+        );
+      });
+    });
+
+    describe('When the skipped member ends a fixup-only group followed by a pick under logging commit hooks (K2)', () => {
+      const FIXUP_CHAIN: ReadonlyArray<Line> = [
+        ['pick', 1],
+        ['fixup', 2],
+        ['fixup', 3],
+        ['pick', 4],
+      ];
+
+      /** The log up to the pick that follows the group: git fires commit hooks for every pick, tsgit only for a re-commit. */
+      const recommitWindow = (dir: string): string =>
+        readHookLog(dir).split(
+          /^(?:prepare-commit-msg COMMIT_EDITMSG message|post-rewrite rebase)$/m,
+        )[0] as string;
+
+      it('Then the re-commit hook log, message sizes and bytes included, is git byte for byte', async () => {
+        // Arrange
+        pinTsgitClock();
+        await startBoth(T4, FIXUP_CHAIN);
+        for (const dir of [pair.peer, pair.ours]) {
+          installHookLog(dir, ['prepare-commit-msg', 'commit-msg', 'post-commit', 'post-rewrite']);
+          truncateHookLog(dir);
+        }
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(recommitWindow(pair.ours)).toBe(recommitWindow(pair.peer));
+        expect(recommitWindow(pair.ours)).toContain(
+          'prepare-commit-msg COMMIT_EDITMSG commit HEAD\n126\n',
         );
       });
     });
@@ -2827,6 +2911,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
     describe('When a reword keeps the message between two picks', () => {
       it('Then post-rewrite amend maps the picked commit to the amended one, as git does', async () => {
         // Arrange
+        pinTsgitClock();
         const sut = startBoth;
 
         // Act
@@ -2837,8 +2922,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         ]);
 
         // Assert
-        expect(shapeOf(pair.ours)).toEqual(shapeOf(pair.peer));
-        expect(shapeOf(pair.peer).map((group) => group[0])).toEqual(['== amend', '== rebase']);
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(groupsOf(pair.peer).map((group) => group[0])).toEqual(['== amend', '== rebase']);
       });
     });
 
@@ -2851,6 +2936,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           (nth) => `${nth === 1 ? 'pick' : 'reword'} ${commitOid(pair.peer, 2, nth)}`,
         );
         gitRebaseTodo(pair.peer, 'main', todo, `sh -c 'echo "new subject" > "$0"'`);
+        pinTsgitClock();
         const sut = withRepo;
 
         // Act
@@ -2869,8 +2955,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           git(dir, 'reflog', '-n', '3', '--format=%gs', 'HEAD').trim();
         expect(subjects(pair.ours)).toBe(subjects(pair.peer));
         expect(subjects(pair.peer).split('\n')[1]).toBe('rebase (reword): new subject');
-        expect(shapeOf(pair.ours)).toEqual(shapeOf(pair.peer));
-        expect(shapeOf(pair.peer).map((group) => group[0])).toEqual(['== amend', '== rebase']);
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(groupsOf(pair.peer).map((group) => group[0])).toEqual(['== amend', '== rebase']);
       });
     });
 
@@ -2934,6 +3020,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
     ])('When a conflicting $member is skipped before a reword', ({ member }) => {
       it('Then post-rewrite fires amend for the reword after the skip, as git does', async () => {
         // Arrange
+        pinTsgitClock();
         await startBoth(T3, [
           ['pick', 1],
           [member, 2],
@@ -2947,8 +3034,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
 
         // Assert
         expect(peer.exitCode).toBe(0);
-        expect(shapeOf(pair.ours)).toEqual(shapeOf(pair.peer));
-        expect(shapeOf(pair.peer).map((group) => group[0])).toContain('== amend');
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(groupsOf(pair.peer).map((group) => group[0])).toContain('== amend');
       });
     });
 
