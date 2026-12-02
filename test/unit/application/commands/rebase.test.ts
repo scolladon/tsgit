@@ -28,6 +28,7 @@ import { writeObject } from '../../../../src/application/primitives/write-object
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
 import { carriedCacheTreeOf } from '../../../../src/domain/git-index/cache-tree-update.js';
+import type { HookName } from '../../../../src/domain/hooks/index.js';
 import { hexToBytes } from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type {
@@ -38,7 +39,15 @@ import type {
 } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
-import { asBareContext, failSourceLoad, snapshotFiles } from './fixtures.js';
+import type { HookRunner } from '../../../../src/ports/hook-runner.js';
+import {
+  asBareContext,
+  failSourceLoad,
+  type HookScript,
+  type ScriptedHookCall,
+  scriptedHookRunner,
+  snapshotFiles,
+} from './fixtures.js';
 
 const FEAT_AUTHOR: AuthorIdentity = {
   name: 'Feat',
@@ -2323,6 +2332,277 @@ describe('rebaseRun (interactive reword)', () => {
         expect(result.code).toBe('INVALID_OPTION');
         expect(result.option).toBe('interactive');
         expect(result.reason).toContain('reword requires a message');
+      });
+    });
+  });
+});
+
+const rebaseRewriteCall = (call: ScriptedHookCall): boolean =>
+  call.name === 'post-rewrite' && call.args[0] === 'rebase';
+
+const seedScriptedReword = async (
+  script: Partial<Record<HookName, HookScript>>,
+): Promise<{
+  ctx: Context;
+  log: ScriptedHookCall[];
+  base: ObjectId;
+  c1: ObjectId;
+  c2: ObjectId;
+}> => {
+  let ctx!: Context;
+  const { runner, log } = scriptedHookRunner(() => ctx, script);
+  ctx = createMemoryContext({ hooks: runner });
+  await init(ctx);
+  await setUser(ctx);
+  const base = await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+  const c1 = await writeAddCommit(ctx, '1.txt', '1\n', 'c1 subject');
+  const c2 = await writeAddCommit(ctx, '2.txt', '2\n', 't2 subject');
+  log.length = 0;
+  return { ctx, log, base, c1, c2 };
+};
+
+describe('rebaseRun (interactive reword commit hooks)', () => {
+  describe('Given a reword with every commit hook wired', () => {
+    describe('When the reword supplies a new message', () => {
+      it('Then the amend fires pre-commit, prepare-commit-msg, commit-msg, post-commit, post-rewrite in order', async () => {
+        // Arrange
+        const { ctx, log, base, c1, c2 } = await seedScriptedReword({});
+        const sut = rebaseRun;
+        const editMsg = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c1 },
+            { action: 'reword', oid: c2, message: 'new subject' },
+          ],
+        });
+
+        // Assert
+        const amendHooks = log.filter(
+          (call) => call.name !== 'pre-rebase' && !rebaseRewriteCall(call),
+        );
+        expect(amendHooks.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
+          { name: 'pre-commit', args: [], file: undefined },
+          {
+            name: 'prepare-commit-msg',
+            args: [editMsg, 'commit', 'HEAD'],
+            file: 't2 subject\n',
+          },
+          { name: 'commit-msg', args: [editMsg], file: 'new subject\n' },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'post-rewrite', args: ['amend'], file: undefined },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a pre-commit hook that stages a file', () => {
+    describe('When a reword amends', () => {
+      it('Then the reworded commit holds the staged file', async () => {
+        // Arrange
+        const stage: HookScript = {
+          effect: async (ctx) => {
+            await ctx.fs.writeUtf8(work(ctx, 'z.txt'), 'z\n');
+            await add(ctx, ['z.txt']);
+          },
+        };
+        const { ctx, base, c1, c2 } = await seedScriptedReword({ 'pre-commit': stage });
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c1 },
+            { action: 'reword', oid: c2, message: 'new subject' },
+          ],
+        });
+
+        // Assert
+        const tip = await readCommit(ctx, await mainTipOid(ctx));
+        const tree = await readObject(ctx, tip.tree);
+        const names = tree.type === 'tree' ? tree.entries.map((entry) => entry.name) : [];
+        expect(names).toContain('z.txt');
+      });
+    });
+  });
+
+  describe('Given a reword reached after an edit stop is continued', () => {
+    describe('When prepare-commit-msg rewrites the message', () => {
+      it('Then the reworded commit carries the rewrite', async () => {
+        // Arrange
+        const { ctx, base, c1, c2 } = await seedScriptedReword({
+          'prepare-commit-msg': { rewrite: 'rewritten by prepare-commit-msg' },
+        });
+        await rebaseRun(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'edit', oid: c1 },
+            { action: 'reword', oid: c2, message: 'dropped across the stop' },
+          ],
+        });
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const tip = await readCommit(ctx, await mainTipOid(ctx));
+        expect(tip.message).toBe('rewritten by prepare-commit-msg\n');
+      });
+    });
+  });
+
+  describe('Given a commit-msg hook that rewrites the message', () => {
+    describe('When a reword amends', () => {
+      it('Then the commit and the reflog carry the rewrite', async () => {
+        // Arrange
+        const { ctx, base, c1, c2 } = await seedScriptedReword({
+          'commit-msg': { rewrite: 'rewritten by commit-msg' },
+        });
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c1 },
+            { action: 'reword', oid: c2, message: 'new subject' },
+          ],
+        });
+
+        // Assert
+        const tip = await readCommit(ctx, await mainTipOid(ctx));
+        expect(tip.message).toBe('rewritten by commit-msg\n');
+        expect((await reflogMessages(ctx, 'HEAD'))[1]).toBe(
+          'rebase (reword): rewritten by commit-msg',
+        );
+      });
+    });
+  });
+
+  describe('Given no hook runner is wired', () => {
+    describe('When a reword supplies a message', () => {
+      it('Then the supplied message lands', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        const base = await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+        const c1 = await writeAddCommit(ctx, '1.txt', '1\n', 'c1 subject');
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [{ action: 'reword', oid: c1, message: 'new subject' }],
+        });
+
+        // Assert
+        const tip = await readCommit(ctx, await mainTipOid(ctx));
+        expect(tip.message).toBe('new subject\n');
+      });
+    });
+  });
+
+  describe.each(['pre-commit', 'prepare-commit-msg', 'commit-msg'] as const)(
+    'Given a %s hook that exits 1',
+    (hook) => {
+      describe('When a reword amends', () => {
+        it('Then it throws HOOK_FAILED after stopping on the picked commit', async () => {
+          // Arrange
+          const script: Partial<Record<HookName, HookScript>> = {};
+          const { ctx, log, base, c1, c2 } = await seedScriptedReword(script);
+          script[hook] = { exitCode: 1 };
+          const sut = rebaseRun;
+
+          // Act
+          const data = await dataOf(() =>
+            sut(ctx, {
+              upstream: base,
+              interactive: [
+                { action: 'pick', oid: c1 },
+                { action: 'reword', oid: c2, message: 'new subject' },
+              ],
+            }),
+          );
+
+          // Assert
+          expect(data).toMatchObject({ code: 'HOOK_FAILED', hook, exitCode: 1 });
+          expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(c2);
+          expect(await readMerge(ctx, 'stopped-sha')).toBe(`${c2}\n`);
+          expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/amend`)).toBe(false);
+          expect(log.at(-1)?.name).toBe(hook);
+        });
+      });
+    },
+  );
+
+  describe('Given a reword stopped by a refusing hook that is healed', () => {
+    describe('When the rebase continues', () => {
+      it('Then the picked commit stays and no amend rewrite is reported', async () => {
+        // Arrange
+        const script: Partial<Record<HookName, HookScript>> = {};
+        const { ctx, log, base, c1, c2 } = await seedScriptedReword(script);
+        script['commit-msg'] = { exitCode: 1 };
+        await dataOf(() =>
+          rebaseRun(ctx, {
+            upstream: base,
+            interactive: [
+              { action: 'pick', oid: c1 },
+              { action: 'reword', oid: c2, message: 'new subject' },
+            ],
+          }),
+        );
+        delete script['commit-msg'];
+        log.length = 0;
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const rewrites = log.filter((call) => call.name === 'post-rewrite');
+        expect(rewrites.map((call) => call.args)).toEqual([['rebase']]);
+        expect(rewrites[0]?.stdin.split('\n')).toContain(`${c2} ${c2}`);
+        expect(await mainTipOid(ctx)).toBe(c2);
+      });
+    });
+  });
+
+  describe('Given a hook runner that rejects with a plain error', () => {
+    describe('When a reword amends', () => {
+      it('Then that same error escapes and no stop is written', async () => {
+        // Arrange
+        const boom = new Error('runner crashed');
+        let ctx!: Context;
+        const { runner } = scriptedHookRunner(() => ctx);
+        const failing: HookRunner = {
+          run: async (request) => {
+            if (request.name === 'pre-commit' && armed) throw boom;
+            return runner.run(request);
+          },
+        };
+        let armed = false;
+        ctx = createMemoryContext({ hooks: failing });
+        await init(ctx);
+        await setUser(ctx);
+        const base = await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+        const c1 = await writeAddCommit(ctx, '1.txt', '1\n', 'c1 subject');
+        armed = true;
+        const sut = rebaseRun;
+
+        // Act
+        const outcome = await sut(ctx, {
+          upstream: base,
+          interactive: [{ action: 'reword', oid: c1, message: 'new subject' }],
+        }).catch((err: unknown) => err);
+
+        // Assert
+        expect(outcome).toBe(boom);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/stopped-sha`)).toBe(false);
       });
     });
   });

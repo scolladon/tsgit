@@ -94,6 +94,12 @@ import {
   unstagedChangePaths,
   type WorkTreePreflight,
 } from './internal/clean-work-tree.js';
+import {
+  applyCommitMessageHooks,
+  hookRefusal,
+  indexTreeAfterHook,
+  runPreCommitHook,
+} from './internal/commit-hooks.js';
 import { resolveCommitIsh } from './internal/commit-ish.js';
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
@@ -1528,6 +1534,7 @@ type Step =
   | { readonly kind: 'advanced'; readonly created: ObjectId }
   | { readonly kind: 'edit-stop'; readonly created: ObjectId }
   | { readonly kind: 'empty' }
+  | { readonly kind: 'hook-refused'; readonly created: ObjectId; readonly error: TsgitError }
   | WorktreeRefusal;
 
 type Produced =
@@ -1620,8 +1627,6 @@ const stepReword = async (
   head: ObjectId,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
-  // Stryker disable next-line BooleanLiteral: equivalent — `planInteractive` rejects an empty reword message upfront, and a reword reached on a resume falls back to the commit's own non-empty message, so the cleaned message is never empty here.
-  const message = sanitizeMessage(inst.message ?? cData.message, { allowEmpty: false });
   const produced = await produceOnto(
     ctx,
     inst,
@@ -1631,18 +1636,26 @@ const stepReword = async (
     onEmpty,
   );
   if (produced.kind !== 'committed') return produced;
-  return { kind: 'advanced', created: await amendMessage(ctx, produced.created, message) };
+  let created: ObjectId | undefined;
+  const error = await hookRefusal(async () => {
+    created = await amendMessage(ctx, produced.created, inst.message);
+  });
+  if (error !== undefined) return { kind: 'hook-refused', created: produced.created, error };
+  return { kind: 'advanced', created: created as ObjectId };
 };
 
-/** git's second reword step: amend `produced` to carry `message` (`rebase (reword): <new>`). */
+/** git's second reword step: amend `produced` to carry the supplied message, or the picked one on a
+ *  resume, through git's commit hooks (`rebase (reword): <new>`). */
 const amendMessage = async (
   ctx: Context,
   produced: ObjectId,
-  message: string,
+  supplied: string | undefined,
 ): Promise<ObjectId> => {
   const producedData = await readCommitData(ctx, produced);
+  const ran = await runPreCommitHook(ctx, false);
+  const message = await rewordMessage(ctx, producedData.message, supplied);
   const created = await commitAndAdvance(ctx, {
-    tree: producedData.tree,
+    tree: ran ? await indexTreeAfterHook(ctx) : producedData.tree,
     parent: producedData.parents[0],
     expected: produced,
     author: producedData.author,
@@ -1650,9 +1663,22 @@ const amendMessage = async (
     reflog: rebaseRewordReflog(subjectLine(message)),
     carried: amendedExtraHeaders(producedData.extraHeaders),
   });
+  await runInformationalHook(ctx, 'post-commit');
   await fireAmendRewrite(ctx, produced, created);
   return created;
 };
+
+const rewordMessage = (
+  ctx: Context,
+  picked: string,
+  supplied: string | undefined,
+): Promise<string> =>
+  applyCommitMessageHooks(ctx, picked, {
+    source: 'commit',
+    noVerify: false,
+    allowEmptyMessage: false,
+    ...(supplied === undefined ? {} : { edited: sanitizeMessage(supplied, { allowEmpty: false }) }),
+  });
 
 const stepInstruction = (
   ctx: Context,
@@ -2131,6 +2157,7 @@ const replayStep = async (
     return { stop: await stopOnStepConflict(ctx, line, replay, step.conflicts) };
   }
   if (step.kind === 'empty') return emptyPick(ctx, line, replay);
+  if (step.kind === 'hook-refused') return stopOnHookRefusal(ctx, line, replay, step.error);
   if (step.kind === 'edit-stop')
     return { stop: await stopForEdit(ctx, line, replay, step.created) };
   const next = recordCreated(replay, inst.oid, step.created);
@@ -2177,6 +2204,20 @@ const stopForDroppedEdit = async (
     rewritten: replay.rewritten,
   });
   return { kind: 'stopped', commit: line.inst.oid, remaining: remainingAfter(line) };
+};
+
+/** git leaves the picked commit as HEAD with the stop recorded, then dies over the hook's refusal. */
+const stopOnHookRefusal = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+  error: TsgitError,
+): Promise<never> => {
+  await persistInteractiveStop(ctx, line.ic, line.index, {
+    ...stoppedLineFields(line, line.cData.message),
+    rewritten: replay.rewritten,
+  });
+  throw error;
 };
 
 /** The clean replay left HEAD's tree: persist the stop first, as git's commit child

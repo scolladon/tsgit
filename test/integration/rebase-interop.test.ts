@@ -43,10 +43,15 @@ import {
 } from './interop-helpers.js';
 import { outcomeOfGitStderr } from './occupant-displacement-fixtures.js';
 import {
+  clearHookFlags,
   gitRebaseStep,
   gitRebaseTodo,
   rewriteGroups as groupsOf,
+  installHookLog,
   installPostRewriteLog,
+  readHookLog,
+  setHookFlag,
+  truncateHookLog,
 } from './rebase-hook-log.js';
 
 const FIXED_DATE = '1700000000 +0000';
@@ -2449,6 +2454,207 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
         expect(targets(pair.ours)).toEqual([['<0>', '<1>', '<1>', '<2>']]);
       });
+    });
+
+    describe('When a reword amends under logging commit hooks', () => {
+      const COMMIT_HOOKS = [
+        'pre-commit',
+        'prepare-commit-msg',
+        'commit-msg',
+        'post-commit',
+        'post-rewrite',
+      ];
+      const T2 = T3.slice(0, 1).concat([['b', 'b\n']]);
+      const NEW_SUBJECT_EDITOR = `sh -c 'echo "new subject" > "$0"'`;
+
+      const prepare = (): void => {
+        for (const dir of [pair.peer, pair.ours]) {
+          buildTopic(dir, T2);
+          installHookLog(dir, COMMIT_HOOKS);
+          truncateHookLog(dir);
+        }
+      };
+
+      const rewordLines = (dir: string): ReadonlyArray<string> => [
+        `pick ${commitOid(dir, 2, 1)} # t-a`,
+        `reword ${commitOid(dir, 2, 2)} # t-b`,
+      ];
+
+      const startReword = async (): Promise<unknown> => {
+        gitRebaseTodo(pair.peer, 'main', rewordLines(pair.peer), NEW_SUBJECT_EDITOR);
+        try {
+          await withRepo(pair.ours, (repo) =>
+            repo.rebase.run({
+              upstream: 'main',
+              interactive: [
+                { action: 'pick', oid: commitOid(pair.ours, 2, 1) },
+                { action: 'reword', oid: commitOid(pair.ours, 2, 2), message: 'new subject' },
+              ],
+            }),
+          );
+          return undefined;
+        } catch (err) {
+          return (err as TsgitError).data;
+        }
+      };
+
+      /** The hook log from the amend's first hook, ids named by first appearance; git's editor template (comment lines, sizes, blanks) is the only difference. */
+      const amendLog = (dir: string): ReadonlyArray<string> => {
+        const lines = readHookLog(dir).split('\n');
+        const seen: string[] = [];
+        const named = (oid: string): string => {
+          if (!seen.includes(oid)) seen.push(oid);
+          return `<${seen.indexOf(oid)}>`;
+        };
+        return lines
+          .slice(Math.max(0, lines.indexOf('pre-commit')))
+          .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line))
+          .map((line) => line.replace(/[0-9a-f]{40}/g, named));
+      };
+
+      const reflogSubjects = (dir: string): string =>
+        git(dir, 'reflog', '-n', '3', '--format=%gs', 'HEAD').trim();
+
+      it('Then the hooks fire in git order with git arguments and message bytes', async () => {
+        // Arrange
+        prepare();
+        const sut = startReword;
+
+        // Act
+        await sut();
+
+        // Assert
+        expect(amendLog(pair.ours)).toEqual(amendLog(pair.peer));
+        expect(amendLog(pair.ours).slice(0, 8)).toEqual([
+          'pre-commit',
+          'prepare-commit-msg COMMIT_EDITMSG commit HEAD',
+          't-b',
+          'commit-msg COMMIT_EDITMSG',
+          'new subject',
+          'post-commit',
+          'post-rewrite amend',
+          '<0> <1>',
+        ]);
+      });
+
+      it('Then a commit-msg rewrite lands in the commit and the reflog', async () => {
+        // Arrange
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) setHookFlag(dir, 'rewrite', 'commit-msg');
+        const sut = startReword;
+
+        // Act
+        await sut();
+
+        // Assert
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(git(dir, 'log', '-1', '--format=%B', 'topic').trim()).toBe(
+            'rewritten by commit-msg',
+          );
+        }
+        expect(reflogSubjects(pair.ours)).toBe(reflogSubjects(pair.peer));
+        expect(reflogSubjects(pair.peer).split('\n')[1]).toBe(
+          'rebase (reword): rewritten by commit-msg',
+        );
+      });
+
+      it('Then a file staged by pre-commit lands in the amended tree', async () => {
+        // Arrange
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) setHookFlag(dir, 'stage', 'pre-commit');
+        const sut = startReword;
+
+        // Act
+        await sut();
+
+        // Assert
+        const files = (dir: string): string => git(dir, 'ls-tree', '-r', '--name-only', 'topic');
+        expect(files(pair.peer)).toContain('z');
+        expect(files(pair.ours)).toBe(files(pair.peer));
+      });
+
+      describe.each(['pre-commit', 'prepare-commit-msg', 'commit-msg'])(
+        'When %s exits 1',
+        (hook) => {
+          const refuse = async (): Promise<unknown> => {
+            prepare();
+            for (const dir of [pair.peer, pair.ours]) {
+              setHookFlag(dir, 'fail', hook, hook === 'prepare-commit-msg' ? 'commit' : '');
+            }
+            return startReword();
+          };
+
+          it('Then the rebase stops on the picked commit and throws', async () => {
+            // Arrange
+            const sut = refuse;
+
+            // Act
+            const data = await sut();
+
+            // Assert
+            expect(data).toMatchObject({ code: 'HOOK_FAILED', hook, exitCode: 1 });
+            for (const dir of [pair.peer, pair.ours]) {
+              expect(existsSync(path.join(dir, '.git', 'rebase-merge', 'amend'))).toBe(false);
+              expect(existsSync(path.join(dir, '.git', 'REBASE_HEAD'))).toBe(true);
+            }
+            expect(stateFile(pair.ours, 'stopped-sha')).toBe(stateFile(pair.peer, 'stopped-sha'));
+            expect(git(pair.ours, 'rev-parse', 'HEAD^{tree}')).toBe(
+              git(pair.peer, 'rev-parse', 'HEAD^{tree}'),
+            );
+            expect(reflogSubjects(pair.ours)).toBe(reflogSubjects(pair.peer));
+            expect(amendLog(pair.ours)).toEqual(amendLog(pair.peer));
+          });
+
+          it('Then continue keeps the picked commit and maps it with post-rewrite rebase only', async () => {
+            // Arrange
+            await refuse();
+            for (const dir of [pair.peer, pair.ours]) {
+              clearHookFlags(dir);
+              truncateHookLog(dir);
+            }
+            const sut = gitRebaseStep;
+
+            // Act
+            const peer = sut(pair.peer, '--continue');
+            await withRepo(pair.ours, (repo) => repo.rebase.continue());
+
+            // Assert
+            expect(peer.exitCode).toBe(0);
+            expect(readHookLog(pair.ours).split('\n')).not.toContain('post-rewrite amend');
+            expect(amendLog(pair.ours)).toEqual(amendLog(pair.peer));
+            expect(git(pair.ours, 'rev-parse', 'topic^{tree}')).toBe(
+              git(pair.peer, 'rev-parse', 'topic^{tree}'),
+            );
+            expect(reflogSubjects(pair.ours)).toBe(reflogSubjects(pair.peer));
+          });
+
+          it('Then each tool continues the other tool refused reword the same way', async () => {
+            // Arrange
+            await refuse();
+            for (const dir of [pair.peer, pair.ours]) {
+              clearHookFlags(dir);
+              truncateHookLog(dir);
+            }
+            const sut = gitRebaseStep;
+
+            // Act
+            const crossed = sut(pair.ours, '--continue');
+            await withRepo(pair.peer, (repo) => repo.rebase.continue());
+
+            // Assert
+            expect(crossed.exitCode).toBe(0);
+            expect(amendLog(pair.ours).map((line) => line.replace(/<\d+>/g, '<oid>'))).toEqual(
+              amendLog(pair.peer).map((line) => line.replace(/<\d+>/g, '<oid>')),
+            );
+            expect(git(pair.ours, 'rev-parse', 'topic^{tree}')).toBe(
+              git(pair.peer, 'rev-parse', 'topic^{tree}'),
+            );
+            expect(git(pair.ours, 'log', '-1', '--format=%s', 'topic')).toBe(
+              git(pair.peer, 'log', '-1', '--format=%s', 'topic'),
+            );
+          });
+        },
+      );
     });
   });
 });

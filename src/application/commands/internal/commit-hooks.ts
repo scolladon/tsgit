@@ -1,3 +1,4 @@
+import { TsgitError } from '../../../domain/error.js';
 import { carriedCacheTreeOf } from '../../../domain/git-index/cache-tree-update.js';
 import type { ObjectId } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
@@ -82,4 +83,16 @@ export const indexTreeAfterHook = async (ctx: Context): Promise<ObjectId> => {
   rejectUnmergedIndex(index.entries);
   const carried = carriedCacheTreeOf(index.extensions, ctx.hashConfig.digestLength);
   return (await updateCacheTree(ctx, index.entries, carried, 'write')).rootTree;
+};
+
+/** Run `run`; the `HOOK_FAILED` error it raises is returned so the caller can persist its stop first,
+ *  any other failure propagates. */
+export const hookRefusal = async (run: () => Promise<unknown>): Promise<TsgitError | undefined> => {
+  try {
+    await run();
+    return undefined;
+  } catch (err) {
+    if (err instanceof TsgitError && err.data.code === 'HOOK_FAILED') return err;
+    throw err;
+  }
 };

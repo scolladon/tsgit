@@ -3,7 +3,7 @@
  * logger, a log reader that names created commits by order of appearance (so tools
  * with different committer dates compare), and the git-side drivers for a stop.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
@@ -76,5 +76,62 @@ export const gitRebaseTodo = (
     });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
+  }
+};
+
+const HOOK_LOG = 'hook.log';
+const MESSAGE_HOOKS: ReadonlyArray<string> = ['prepare-commit-msg', 'commit-msg'];
+
+const hookScript = (name: string): string => {
+  const messageDump = MESSAGE_HOOKS.includes(name)
+    ? '{ wc -c < "$1" | tr -d " "; cat "$1"; } >> "$G/hook.log"'
+    : ':';
+  return [
+    '#!/bin/sh',
+    'G="$(git rev-parse --git-dir)"',
+    `NAME=${name}`,
+    '{ printf "%s" "$NAME"; first=1; for a in "$@"; do',
+    '  if [ -n "$first" ]; then a="$(basename "$a")"; first=; fi',
+    '  printf " %s" "$a"; done; printf "\\n"; } >> "$G/hook.log"',
+    messageDump,
+    '[ "$NAME" = post-rewrite ] && cat >> "$G/hook.log"',
+    '[ -e "$G/hook-stage-$NAME" ] && { echo z > z && git add z; }',
+    '[ -e "$G/hook-rewrite-$NAME" ] && printf "rewritten by %s" "$NAME" > "$1"',
+    'if [ -e "$G/hook-fail-$NAME" ]; then',
+    '  only="$(cat "$G/hook-fail-$NAME")"',
+    '  if [ -z "$only" ] || [ "$only" = "$2" ]; then exit 1; fi',
+    'fi',
+    'exit 0',
+    '',
+  ].join('\n');
+};
+
+/** One logging hook per name: appends `<name> <args, first one basename'd>` (and the message file's size and text) to `<gitdir>/hook.log`. */
+export const installHookLog = (dir: string, names: ReadonlyArray<string>): void => {
+  for (const name of names) {
+    writeFileSync(path.join(dir, '.git', 'hooks', name), hookScript(name), { mode: 0o755 });
+  }
+};
+
+export const readHookLog = (dir: string): string => {
+  const file = path.join(dir, '.git', HOOK_LOG);
+  return existsSync(file) ? readFileSync(file, 'utf8') : '';
+};
+
+export const truncateHookLog = (dir: string): void => {
+  writeFileSync(path.join(dir, '.git', HOOK_LOG), '');
+};
+
+export type HookFlag = 'fail' | 'rewrite' | 'stage';
+
+/** `onlySource` limits a `fail` flag to the calls whose 2nd argument matches (`prepare-commit-msg`'s message source). */
+export const setHookFlag = (dir: string, flag: HookFlag, name: string, onlySource = ''): void => {
+  writeFileSync(path.join(dir, '.git', `hook-${flag}-${name}`), onlySource);
+};
+
+export const clearHookFlags = (dir: string): void => {
+  const gitDir = path.join(dir, '.git');
+  for (const entry of readdirSync(gitDir)) {
+    if (entry.startsWith('hook-')) rmSync(path.join(gitDir, entry));
   }
 };
