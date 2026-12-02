@@ -798,7 +798,7 @@ const mergeAlreadyMergedSide = async (ctx: Context, octopus: ObjectId): Promise<
  * stops on that head (`last`, resolved by hand) or fails on an earlier head (`first`).
  */
 const octopusSeed = async (
-  conflictOn: 'first' | 'last' | 'clean',
+  conflictOn: 'first' | 'last' | 'clean' | 'fast-forward',
   script?: Partial<Record<HookName, HookScript>>,
   tail: 'pick' | 'merge' | 'redundant-merge' = 'pick',
 ): Promise<{ ctx: Context; octopus: ObjectId; p: ObjectId; log: ScriptedHookCall[] }> => {
@@ -810,10 +810,11 @@ const octopusSeed = async (
   await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
   await commitFile(ctx, 'base');
   await commitFile(ctx, 'f', 'base\n');
+  const shape = conflictOn === 'fast-forward' ? 'clean' : conflictOn;
   const sides =
-    conflictOn === 'first'
+    shape === 'first'
       ? ({ s1: ['f', 'S1\n'], s2: ['s2', 's2\n'] } as const)
-      : ({ s1: ['s1', 's1\n'], s2: [conflictOn === 'last' ? 'f' : 's2', 'S2\n'] } as const);
+      : ({ s1: ['s1', 's1\n'], s2: [shape === 'last' ? 'f' : 's2', 'S2\n'] } as const);
   for (const side of ['s1', 's2'] as const) {
     await branchCreate(ctx, { name: side });
     await checkout(ctx, { rev: side });
@@ -827,7 +828,7 @@ const octopusSeed = async (
     clean: { s1: 's1\n', s2: 'S2\n' },
     last: { f: 'R\n', s1: 's1\n' },
     first: { f: 'S1\n', s2: 's2\n' },
-  }[conflictOn];
+  }[shape];
   for (const [name, body] of Object.entries(resolved)) {
     await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${name}`, body);
     await add(ctx, [name]);
@@ -851,12 +852,35 @@ const octopusSeed = async (
   if (tail === 'pick') await commitFile(ctx, 'q');
   else if (tail === 'merge') await mergeSideOffBase(ctx);
   else await mergeAlreadyMergedSide(ctx, octopus);
-  await checkout(ctx, { rev: 'main' });
-  await commitFile(ctx, 'm');
-  await checkout(ctx, { rev: 'topic' });
+  if (conflictOn !== 'fast-forward') {
+    await checkout(ctx, { rev: 'main' });
+    await commitFile(ctx, 'm');
+    await checkout(ctx, { rev: 'topic' });
+  }
   log.length = 0;
   Object.assign(live, script);
   return { ctx, octopus, p, log };
+};
+
+/** The merge's parents in order, each as its message and parents: the rebased `p`, then the rebased sides. */
+const octopusParents = async (
+  ctx: Context,
+  merge: CommitData,
+): Promise<ReadonlyArray<{ message: string; parents: ReadonlyArray<ObjectId> }>> =>
+  Promise.all(
+    merge.parents.map(async (id) => {
+      const { message, parents } = await readCommit(ctx, id);
+      return { message, parents };
+    }),
+  );
+
+const expectedOctopusParents = async (ctx: Context, lastHeadMessage: string) => {
+  const main = await resolveRef(ctx, 'refs/heads/main' as RefName);
+  return [
+    { message: 'f\n', parents: [main] },
+    { message: 's1\n', parents: [main] },
+    { message: lastHeadMessage, parents: [main] },
+  ];
 };
 
 describe('rebaseContinue on an octopus stop', () => {
@@ -975,7 +999,7 @@ describe('rebaseContinue on an octopus stop', () => {
         expect(result.kind).toBe('rebased');
         const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/topic' as RefName));
         const merge = await readCommit(ctx, tip.parents[0]!);
-        expect(merge.parents).toHaveLength(3);
+        expect(await octopusParents(ctx, merge)).toEqual(await expectedOctopusParents(ctx, 'f\n'));
         expect(await headReflog(ctx, 3)).toEqual([
           'rebase (finish): returning to refs/heads/topic',
           'rebase (pick): q',
@@ -1179,10 +1203,8 @@ describe('rebaseContinue and rebaseSkip after a refused octopus', () => {
         // Assert
         expect(result.kind).toBe('rebased');
         const merge = await topicMerge(ctx);
-        expect({ parents: merge.parents.length, message: merge.message }).toEqual({
-          parents: 3,
-          message: OCTOPUS_MESSAGE,
-        });
+        expect(merge.message).toBe(OCTOPUS_MESSAGE);
+        expect(await octopusParents(ctx, merge)).toEqual(await expectedOctopusParents(ctx, 's2\n'));
       });
     });
 
@@ -1205,6 +1227,22 @@ describe('rebaseContinue and rebaseSkip after a refused octopus', () => {
 });
 
 describe('rebaseRun over an octopus that fast-forwards or fails before its last head', () => {
+  describe('Given an octopus whose every line fast-forwards', () => {
+    describe('When rebased with every merge hook wired', () => {
+      it('Then no merge hook fires', async () => {
+        // Arrange
+        const { ctx, log } = await octopusSeed('fast-forward', {});
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(log.map((call) => call.name)).toEqual(['pre-rebase', 'post-rewrite']);
+      });
+    });
+  });
+
   describe('Given an octopus whose first head fails to merge', () => {
     describe('When rebased with every merge hook wired', () => {
       it('Then no merge hook fires', async () => {
@@ -1216,10 +1254,21 @@ describe('rebaseRun over an octopus that fast-forwards or fails before its last 
         await sut(ctx, { upstream: 'main', rebaseMerges: true });
 
         // Assert
-        const merge = log
-          .map((call) => call.name)
-          .filter((n) => n.includes('merge') && n !== 'pre-rebase');
-        expect(merge).toEqual([]);
+        expect(log.map((call) => call.name)).toEqual(['pre-rebase']);
+      });
+
+      it('Then continuing with nothing staged fires no merge hook either', async () => {
+        // Arrange
+        const { ctx, log } = await octopusSeed('first', {});
+        await rebaseRun(ctx, { upstream: 'main', rebaseMerges: true });
+        log.length = 0;
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(log.map((call) => call.name)).toEqual(['post-rewrite']);
       });
     });
   });
