@@ -29,7 +29,11 @@ import { mergeBasesOf } from '../../primitives/merge-base.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { getRefStore } from '../../primitives/ref-store.js';
 import { resolveRef } from '../../primitives/resolve-ref.js';
-import { runBlockingHook, runInformationalHook } from '../../primitives/run-hook.js';
+import {
+  type HookOutcome,
+  runBlockingHook,
+  runInformationalHook,
+} from '../../primitives/run-hook.js';
 import { conflictsHint } from './cherry-pick-state.js';
 import { applyCommitMessageHooks, hookRefusal } from './commit-hooks.js';
 import { resolveCommitIsh } from './commit-ish.js';
@@ -196,7 +200,12 @@ export interface MergeStep {
 }
 
 export type MergeStepOutcome =
-  | { readonly kind: 'committed'; readonly id: ObjectId }
+  | {
+      readonly kind: 'committed';
+      readonly id: ObjectId;
+      /** Whether `pre-merge-commit` ran: only then may it have staged a change the next pick must refuse. */
+      readonly preMergeCommit?: HookOutcome;
+    }
   | { readonly kind: 'kept' }
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'hook-refused'; readonly error: TsgitError }
@@ -282,21 +291,25 @@ const commitOctopus = async (
   await writeOctopusStop(ctx, step, ids, step.original.message);
   const hooked = await runMergeHooks(ctx, step.original.message);
   if ('error' in hooked) return refuseOctopus(ctx, step, hooked.error);
-  const { message } = hooked;
+  const { message, preMergeCommit } = hooked;
   const id = await commitMerge(ctx, step, trees.tree, ids, rebaseOctopusMergeReflog(ids), message);
   await clearMergeStopFiles(ctx);
   await runInformationalHook(ctx, 'post-merge', { args: ['0'] });
-  return { kind: 'committed', id };
+  return { kind: 'committed', id, preMergeCommit };
 };
 
 /** git's merge hooks in order; a refusal is returned so the stop can be written before it is thrown. */
 const runMergeHooks = async (
   ctx: Context,
   original: string,
-): Promise<{ readonly message: string } | { readonly error: TsgitError }> => {
+): Promise<
+  | { readonly message: string; readonly preMergeCommit: HookOutcome }
+  | { readonly error: TsgitError }
+> => {
   let message = original;
+  let preMergeCommit: HookOutcome = 'skipped';
   const error = await hookRefusal(async () => {
-    await runBlockingHook(ctx, 'pre-merge-commit');
+    preMergeCommit = await runBlockingHook(ctx, 'pre-merge-commit');
     message = await applyCommitMessageHooks(ctx, original, {
       file: 'MERGE_MSG',
       source: 'merge',
@@ -304,7 +317,7 @@ const runMergeHooks = async (
       allowEmptyMessage: false,
     });
   });
-  return error === undefined ? { message } : { error };
+  return error === undefined ? { message, preMergeCommit } : { error };
 };
 
 /** A merge hook refused: the stop stays as written, `MERGE_MSG` back to the original whatever a hook wrote. */

@@ -1148,3 +1148,128 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
     });
   });
 });
+
+describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
+  /** base; s1, s2 off base; topic: p, the octopus of s1 and s2, then nothing. */
+  const octopusLast: Shape = (dir) => {
+    octopusSides(dir, { s1: ['s1', 's1\n'], s2: ['s2', 's2\n'] });
+    commitFile(dir, 'p');
+    dated(dir, 'merge', '-q', 's1', 's2', '-m', OCTOPUS_MESSAGE);
+    advanceMain(dir);
+  };
+
+  /** The octopus is a branch point: a side branch forks from it and is merged back after q. */
+  const octopusThenSide: Shape = (dir) => {
+    octopusSides(dir, { s1: ['s1', 's1\n'], s2: ['s2', 's2\n'] });
+    commitFile(dir, 'p');
+    dated(dir, 'merge', '-q', 's1', 's2', '-m', OCTOPUS_MESSAGE);
+    dated(dir, 'checkout', '-q', '-b', 's4');
+    commitFile(dir, 's4');
+    dated(dir, 'checkout', '-q', 'topic');
+    commitFile(dir, 'q');
+    dated(dir, 'merge', '-q', '--no-ff', 's4', '-m', 'merge s4');
+    advanceMain(dir);
+  };
+
+  const stagedRebase = async (label: string, shape: Shape) => {
+    const dirs = setUp(label, shape);
+    for (const dir of [dirs.ours, dirs.theirs]) {
+      installHookLog(dir, ['pre-merge-commit']);
+      setHookFlag(dir, 'stage', 'pre-merge-commit');
+    }
+    tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', 'main'], { env: DATED_ENV });
+    let error: unknown;
+    try {
+      await rebaseRun(tsgitAt(dirs.ours), { upstream: 'main', rebaseMerges: true });
+    } catch (err) {
+      error = err;
+    }
+    return { dirs, error };
+  };
+
+  describe('When a pick follows it', () => {
+    it('Then both refuse the pick, leave it rescheduled and keep the change staged', async () => {
+      // Arrange
+      const sut = stagedRebase;
+
+      // Act
+      const { dirs, error } = await sut('octopus-staged-pick', octopus);
+
+      // Assert
+      expect((error as TsgitError).data).toMatchObject({
+        code: 'WORKING_TREE_DIRTY',
+        localChanges: ['z'],
+        untracked: [],
+      });
+      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
+      expect(git(dirs.ours, 'ls-files', '--stage')).toContain('\tz\n');
+      expect(readGit(dirs.ours, 'rebase-merge/done')).toBe(
+        readGit(dirs.theirs, 'rebase-merge/done'),
+      );
+      expect(readGit(dirs.ours, 'rebase-merge/git-rebase-todo')).toBe(
+        readGit(dirs.theirs, 'rebase-merge/git-rebase-todo'),
+      );
+      expect(readGit(dirs.ours, 'rebase-merge/rewritten-list')).toBe(
+        readGit(dirs.theirs, 'rebase-merge/rewritten-list'),
+      );
+    });
+
+    it('Then continuing after the change is committed agrees on both', async () => {
+      // Arrange
+      const { dirs } = await stagedRebase('octopus-staged-continue', octopus);
+      for (const dir of [dirs.ours, dirs.theirs]) {
+        dated(dir, 'commit', '-q', '-m', 'z');
+      }
+      const sut = rebaseContinue;
+
+      // Act
+      tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--continue'], { env: DATED_ENV });
+      await sut(tsgitAt(dirs.ours));
+
+      // Assert
+      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+    });
+  });
+
+  describe('When the octopus ends the todo', () => {
+    it('Then both finish with the change still staged', async () => {
+      // Arrange
+      const sut = stagedRebase;
+
+      // Act
+      const { dirs, error } = await sut('octopus-staged-end', octopusLast);
+
+      // Assert
+      expect(error).toBeUndefined();
+      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
+      expect(git(dirs.ours, 'ls-files', '--stage')).toContain('\tz\n');
+    });
+  });
+
+  describe('When a label follows it before the next pick', () => {
+    it('Then the change survives the label and both refuse the pick alike', async () => {
+      // Arrange
+      const sut = stagedRebase;
+
+      // Act
+      const { dirs, error } = await sut('octopus-staged-label', octopusThenSide);
+
+      // Assert
+      expect((error as TsgitError).data).toMatchObject({
+        code: 'WORKING_TREE_DIRTY',
+        localChanges: ['z'],
+        untracked: [],
+      });
+      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(readGit(dirs.ours, 'rebase-merge/done')).toBe(
+        readGit(dirs.theirs, 'rebase-merge/done'),
+      );
+      expect(readGit(dirs.ours, 'rebase-merge/git-rebase-todo')).toBe(
+        readGit(dirs.theirs, 'rebase-merge/git-rebase-todo'),
+      );
+      expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
+    });
+  });
+});

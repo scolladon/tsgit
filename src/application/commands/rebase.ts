@@ -77,7 +77,7 @@ import { assertEverySourceLoadable } from '../primitives/object-store.js';
 import { readIndex } from '../primitives/read-index.js';
 import { getRefStore } from '../primitives/ref-store.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
-import { runHook, runInformationalHook } from '../primitives/run-hook.js';
+import { type HookOutcome, runHook, runInformationalHook } from '../primitives/run-hook.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { walkCommits, walkCommitsStoppingAt } from '../primitives/walk-commits.js';
 import { configuredAutostash } from './internal/autostash-config.js';
@@ -243,7 +243,12 @@ export type RebaseResult =
     };
 
 type ReplayOutcome =
-  | { readonly kind: 'committed'; readonly id: ObjectId }
+  | {
+      readonly kind: 'committed';
+      readonly id: ObjectId;
+      /** Set by a recreated merge: whether `pre-merge-commit` ran. */
+      readonly preMergeCommit?: HookOutcome;
+    }
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'empty' }
   | WorktreeRefusal;
@@ -746,24 +751,31 @@ const stopOnConflict = async (
 /**
  * git's `do_pick_commit` refuses a pick while the index differs from HEAD, gitlinks
  * counted, and leaves the pick rescheduled so `--continue` retries it and `--abort` restores.
- * Every pick leaves the index equal to HEAD, so only a todo opening with a pick can meet a
- * dirty one: a `--rebase-merges` script opens with a `reset` that discards the staged change.
+ * Every pick leaves the index equal to HEAD, so a dirty one is met only by a todo opening with
+ * a pick (a `--rebase-merges` script opens with a `reset` that discards the staged change) or by
+ * the pick after a merge whose `pre-merge-commit` hook staged one.
  */
-const refuseDirtyIndexBeforeFirstPick = async (
+const refuseDirtyIndexBeforePick = async (
   ctx: Context,
   rc: ReplayContext,
-  cur: ObjectId,
+  at: { readonly index: number; readonly cur: ObjectId },
+  rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>,
 ): Promise<void> => {
-  const first = rc.todo[0];
-  if (first?.action !== 'pick') return;
-  const staged = await stagedChangePaths(ctx, await treeOf(ctx, cur), rc.submoduleIgnores);
+  const line = rc.todo[at.index];
+  if (line?.action !== 'pick') return;
+  const staged = await stagedChangePaths(ctx, await treeOf(ctx, at.cur), rc.submoduleIgnores);
   if (staged.length === 0) return;
   await writeRescheduledPick(ctx, {
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    ...(await freshStopLines(rc, [...rc.doneBefore, first], rc.todo)),
-    pickSha: first.oid,
+    ...(await freshStopLines(
+      rc,
+      [...rc.doneBefore, ...rc.todo.slice(0, at.index + 1)],
+      rc.todo.slice(at.index),
+    )),
+    pickSha: line.oid,
+    rewritten,
     ...policyOf(rc),
   });
   throw workingTreeDirty({ localChanges: staged, untracked: [] });
@@ -837,6 +849,8 @@ interface FlatProgress {
   cur: ObjectId;
   readonly applied: RebasedCommit[];
   readonly rewritten: Array<readonly [ObjectId, ObjectId]>;
+  /** The line just replayed was a merge whose `pre-merge-commit` hook ran and may have staged a change. */
+  stagedCheckDue: boolean;
 }
 
 /** Fold one flat line's outcome into `flat`; a conflict is the stop to return. */
@@ -867,6 +881,9 @@ const advanceFlat = async (
       const line = rc.todo[index] as PlannedPick | PlannedMerge;
       const created = outcome.kind === 'committed' ? outcome.id : flat.cur;
       if (outcome.kind === 'committed') flat.applied.push({ source: line.oid, created });
+      if (outcome.kind === 'committed' && outcome.preMergeCommit === 'ran') {
+        flat.stagedCheckDue = true;
+      }
       flat.rewritten.push([line.oid, created]);
       flat.cur = created;
       return undefined;
@@ -896,6 +913,22 @@ const beginReplay = async (ctx: Context, todo: ReadonlyArray<unknown>): Promise<
   if (todo.length > 0) await deleteRebaseHead(ctx);
 };
 
+/**
+ * A staged change survives `label` and a merge that changes nothing, so the check is carried to
+ * the next pick; the index is measured there, so a `reset` that discarded the change passes it.
+ * Ordinary picks pay nothing.
+ */
+const settleStagedCheck = async (
+  ctx: Context,
+  rc: ReplayContext,
+  index: number,
+  flat: FlatProgress,
+): Promise<void> => {
+  if (!flat.stagedCheckDue || rc.todo[index]?.action !== 'pick') return;
+  await refuseDirtyIndexBeforePick(ctx, rc, { index, cur: flat.cur }, flat.rewritten);
+  flat.stagedCheckDue = false;
+};
+
 /** Replay `rc.todo` from the detached HEAD `ourId`; stop on conflict, else finish. */
 const replayFrom = async (
   ctx: Context,
@@ -907,10 +940,12 @@ const replayFrom = async (
     cur: ourId,
     applied: [...seed.applied],
     rewritten: [...seed.rewritten],
+    stagedCheckDue: false,
   };
-  await refuseDirtyIndexBeforeFirstPick(ctx, rc, ourId);
+  await refuseDirtyIndexBeforePick(ctx, rc, { index: 0, cur: ourId }, []);
   await beginReplay(ctx, rc.todo);
   for (let i = 0; i < rc.todo.length; i += 1) {
+    await settleStagedCheck(ctx, rc, i, flat);
     await removeAutoMerge(ctx);
     const stop = await advanceFlat(ctx, rc, i, await replayLine(ctx, rc, i, flat.cur), flat);
     if (stop !== undefined) return stop;
