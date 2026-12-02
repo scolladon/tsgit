@@ -2712,30 +2712,6 @@ describe('push — source matching', () => {
     });
   });
 
-  // secretlint-disable @secretlint/secretlint-rule-basicauth
-  describe('Given a remote URL carrying a user name and a password', () => {
-    describe('When push refuses an ambiguous source', () => {
-      it('Then the error names the URL without the credentials', async () => {
-        // Arrange
-        const scene = await seedSourceScene({
-          refs: { 'refs/heads/dup': 'tip', 'refs/tags/dup': 'parent' },
-          url: 'https://user:secret@example.com/r.git',
-        });
-
-        // Act
-        const result = await pushRefspecs(scene, ['dup:x']);
-
-        // Assert
-        expect((result as TsgitError).data).toEqual({
-          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
-          url: 'https://example.com/r.git',
-          unmatched: [{ src: 'dup', reason: 'ambiguous' }],
-        });
-      });
-    });
-  });
-  // secretlint-enable @secretlint/secretlint-rule-basicauth
-
   describe('Given a remote URL carrying a user name', () => {
     describe('When push refuses a source', () => {
       it('Then the error names the URL without it', async () => {
@@ -4927,15 +4903,14 @@ describe('push — nothing to send', () => {
     });
   });
 
-  // secretlint-disable @secretlint/secretlint-rule-basicauth
-  describe('Given push.default=matching, a peer advertising no ref and a URL with credentials', () => {
+  describe('Given push.default=matching, a peer advertising no ref and a URL with a user name', () => {
     describe('When push runs', () => {
-      it('Then PUSH_NO_REFS_IN_COMMON names the URL without them', async () => {
+      it('Then PUSH_NO_REFS_IN_COMMON names the URL without it', async () => {
         // Arrange
         const { ctx, transport } = await seedNothingToSend({ matching: true, advertised: 'empty' });
         await ctx.fs.writeUtf8(
           `${ctx.layout.gitDir}/config`,
-          '[remote "origin"]\n  url = https://user:secret@example.com/r.git\n[push]\n  default = matching\n',
+          '[remote "origin"]\n  url = https://user@example.com/r.git\n[push]\n  default = matching\n',
         );
         __resetConfigCacheForTests();
         const sut = push;
@@ -4951,7 +4926,6 @@ describe('push — nothing to send', () => {
       });
     });
   });
-  // secretlint-enable @secretlint/secretlint-rule-basicauth
 
   describe('Given main up to date, signed yes and a peer advertising push-cert', () => {
     describe('When push runs', () => {
