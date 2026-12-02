@@ -1993,19 +1993,21 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
     type Line = readonly [Verb, number];
     type Repo = Awaited<ReturnType<typeof openRepository>>;
     type Step = (repo: Repo) => Promise<unknown>;
+    /** A topic commit: its file, its body, and its subject (default `t-<file>`). */
+    type FileSpec = readonly [file: string, body: string, title?: string];
 
     /** main: base (f=L), m1 (f=MAIN); topic off base: t1 adds a, then T3 t2 sets f and t3 adds c, or T4 t2 adds b, t3 sets f, t4 adds c. */
-    const buildTopic = (dir: string, files: ReadonlyArray<readonly [string, string]>): void => {
+    const buildTopic = (dir: string, files: ReadonlyArray<FileSpec>): void => {
       runGit(['init', '-q', '-b', 'main', dir]);
       configGit(dir);
       writeWork(dir, 'f', 'L\n');
       git(dir, 'add', 'f');
       gitCommit(dir, 'base');
       git(dir, 'checkout', '-q', '-b', 'topic');
-      for (const [file, body] of files) {
+      for (const [file, body, title] of files) {
         writeWork(dir, file, body);
         git(dir, 'add', file);
-        gitCommit(dir, `t-${file}`);
+        gitCommit(dir, title ?? `t-${file}`);
       }
       git(dir, 'checkout', '-q', 'main');
       writeWork(dir, 'f', 'MAIN\n');
@@ -2014,12 +2016,12 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       git(dir, 'checkout', '-q', 'topic');
       installPostRewriteLog(dir);
     };
-    const T3: ReadonlyArray<readonly [string, string]> = [
+    const T3: ReadonlyArray<FileSpec> = [
       ['a', 'a\n'],
       ['f', 'TOPIC\n'],
       ['c', 'c\n'],
     ];
-    const T4: ReadonlyArray<readonly [string, string]> = [
+    const T4: ReadonlyArray<FileSpec> = [
       ['a', 'a\n'],
       ['b', 'b\n'],
       ['f', 'TOPIC\n'],
@@ -2045,7 +2047,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
     };
 
     const startBoth = async (
-      files: ReadonlyArray<readonly [string, string]>,
+      files: ReadonlyArray<FileSpec>,
       lines: ReadonlyArray<Line>,
     ): Promise<void> => {
       for (const dir of [pair.peer, pair.ours]) buildTopic(dir, files);
@@ -2267,6 +2269,71 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         expect(peerSteps.map((step) => step.exitCode)).toEqual(peerSteps.map(() => 0));
         expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
         expect(existsSync(path.join(pair.ours, '.git', 'rebase-merge'))).toBe(false);
+      });
+    });
+
+    /** t3 and t4 both conflict with main, so a skip at t3 stops again at t4. */
+    const T4_BOTH_CONFLICT: ReadonlyArray<FileSpec> = [
+      ['a', 'a\n', 't1'],
+      ['b', 'b\n', 't2'],
+      ['f', 'TOPIC\n', 't3'],
+      ['f', 'T4\n', 't4'],
+    ];
+
+    describe.each([
+      {
+        row: 'a squash then a fixup follow the skipped member',
+        lines: [
+          ['pick', 1],
+          ['squash', 3],
+          ['fixup', 4],
+        ] as ReadonlyArray<Line>,
+      },
+      {
+        row: 'squash members surround the skipped member',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+          ['squash', 4],
+        ] as ReadonlyArray<Line>,
+      },
+      {
+        row: 'fixup members surround the skipped member',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+          ['squash', 3],
+          ['fixup', 4],
+        ] as ReadonlyArray<Line>,
+      },
+    ])('When $row and it is skipped at its stop', ({ lines }) => {
+      it('Then the group files hold git bytes and the continued group ends with git message', async () => {
+        // Arrange
+        await startBoth(T4_BOTH_CONFLICT, lines);
+        const sut = gitRebaseStep;
+
+        // Act
+        const peerSkip = sut(pair.peer, '--skip');
+        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+        const stopped = ['current-fixups', 'message-squash', 'rewritten-pending'].map((name) => [
+          stateFile(pair.ours, name),
+          stateFile(pair.peer, name),
+        ]);
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'f', 'RESOLVED\n');
+          git(dir, 'add', 'f');
+        }
+        const peerContinue = sut(pair.peer, '--continue');
+        await withRepo(pair.ours, (repo) => repo.rebase.continue());
+
+        // Assert
+        expect([peerSkip.exitCode, peerContinue.exitCode]).toEqual([1, 0]);
+        for (const [ours, theirs] of stopped) expect(ours).toBe(theirs);
+        expect(git(pair.ours, 'log', '-1', '--format=%B')).toBe(
+          git(pair.peer, 'log', '-1', '--format=%B'),
+        );
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
       });
     });
 

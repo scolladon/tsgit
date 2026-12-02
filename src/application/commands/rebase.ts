@@ -120,6 +120,7 @@ import { rebaseMergesTodo } from './internal/rebase-merges-todo.js';
 import { resolveRebaseReplay } from './internal/rebase-replay.js';
 import { resolveRebaseSides } from './internal/rebase-revisions.js';
 import {
+  type CurrentFixup,
   clearRebaseState,
   deleteRebaseHead,
   dropFixupGroup,
@@ -1178,16 +1179,34 @@ const reopenedMeldGroup = async (ctx: Context): Promise<MeldGroup | undefined> =
   const current = await readCurrentFixups(ctx);
   const pending = await readRewrittenPending(ctx);
   const squash = await readMessageSquash(ctx);
-  const baseMessage = squash === undefined ? undefined : firstCommitMessage(squash);
-  if (current === undefined || pending === undefined || baseMessage === undefined) return undefined;
-  const fixups = [...current];
+  if (current === undefined || pending === undefined || squash === undefined) return undefined;
+  return meldGroupOf(ctx, { fixups: current, pending, squash });
+};
+
+/** The open group over the given members, whose base message is the first one `message-squash` holds. */
+const meldGroupOf = async (
+  ctx: Context,
+  open: {
+    readonly fixups: ReadonlyArray<CurrentFixup>;
+    readonly pending: ReadonlyArray<ObjectId>;
+    readonly squash: string;
+  },
+): Promise<MeldGroup | undefined> => {
+  const baseMessage = firstCommitMessage(open.squash);
+  if (baseMessage === undefined) return undefined;
   const members = await Promise.all(
-    fixups.map(async ({ action, oid }) => ({
+    open.fixups.map(async ({ action, oid }) => ({
       message: (await readCommitData(ctx, oid)).message,
       skip: action === 'fixup',
     })),
   );
-  return { baseMessage, members, fixups, pending: [...pending], inline: undefined };
+  return {
+    baseMessage,
+    members,
+    fixups: [...open.fixups],
+    pending: [...open.pending],
+    inline: undefined,
+  };
 };
 
 /** git's `--skip` hard-resets to HEAD (dropping the staged change) and retries the rescheduled pick. */
@@ -2506,5 +2525,40 @@ const rebaseSkipInteractive = async (ctx: Context, state: RebaseState): Promise<
     todo: commitEntries(state.remaining),
     onEmpty: await readRedundantCommitPolicy(ctx),
   };
-  return replayInteractive(ctx, ic, target, await resumedSeed(ctx, ic, state, target));
+  const seed =
+    state.currentFixups === undefined
+      ? await resumedSeed(ctx, ic, state, target)
+      : await skipMeldMember(ctx, ic, state, target);
+  return replayInteractive(ctx, ic, target, seed);
+};
+
+/** A skipped squash/fixup member leaves its group: it is the last `current-fixups` entry. */
+const skipMeldMember = async (
+  ctx: Context,
+  ic: InteractiveContext,
+  state: RebaseState,
+  head: ObjectId,
+): Promise<ReplaySeed> => {
+  const remaining = (state.currentFixups ?? []).slice(0, -1);
+  const kept = { ...state, currentFixups: remaining };
+  const [next] = ic.todo;
+  const continuing = next?.action === 'squash' || next?.action === 'fixup';
+  if (state.amend !== head || remaining.length === 0 || !continuing) {
+    return resumedSeed(ctx, ic, kept, head);
+  }
+  const group = await reopenedWithout(ctx, state, remaining);
+  if (group === undefined) return resumedSeed(ctx, ic, kept, head);
+  return { applied: [], rewritten: await readRewrittenList(ctx), group };
+};
+
+/** The group still open after its skipped member left, holding the skipped commit as folded. */
+const reopenedWithout = async (
+  ctx: Context,
+  state: RebaseState,
+  remaining: ReadonlyArray<CurrentFixup>,
+): Promise<MeldGroup | undefined> => {
+  const squash = await readMessageSquash(ctx);
+  if (squash === undefined) return undefined;
+  const pending = await heldSources(ctx, state);
+  return meldGroupOf(ctx, { fixups: remaining, pending, squash });
 };

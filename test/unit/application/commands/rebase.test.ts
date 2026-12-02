@@ -2712,6 +2712,47 @@ const seedTopicConflictOn = async (
   return { ctx, t1, t2, t3 };
 };
 
+/** topic off base: t1 (a.txt), t2 (b.txt), t3 (f.txt=TOPIC), t4 (c.txt + f.txt=T4); main
+ *  advances with m1 (f.txt=MAIN) — replaying t3 or t4 onto main conflicts. */
+const seedFourConflicting = async (
+  hooks?: MemoryHookRunner,
+): Promise<{
+  ctx: Context;
+  t1: ObjectId;
+  t2: ObjectId;
+  t3: ObjectId;
+  t4: ObjectId;
+}> => {
+  const ctx = createMemoryContext(hooks === undefined ? undefined : { hooks });
+  await init(ctx);
+  await setUser(ctx);
+  await writeAddCommit(ctx, 'f.txt', 'L\n', 'base');
+  await branchCreate(ctx, { name: 'topic' });
+  await checkout(ctx, { rev: 'topic' });
+  const t1 = await writeAddCommit(ctx, 'a.txt', 'a\n', 't1 subject');
+  const t2 = await writeAddCommit(ctx, 'b.txt', 'b\n', 't2 subject');
+  const t3 = await writeAddCommit(ctx, 'f.txt', 'TOPIC\n', 't3 subject');
+  await ctx.fs.writeUtf8(work(ctx, 'c.txt'), 'c\n');
+  await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'T4\n');
+  await add(ctx, ['c.txt', 'f.txt']);
+  const t4 = (await commit(ctx, { message: 't4 subject', author: FEAT_AUTHOR })).id;
+  await checkout(ctx, { rev: 'main' });
+  await writeAddCommit(ctx, 'f.txt', 'MAIN\n', 'm1');
+  await checkout(ctx, { rev: 'topic' });
+  return { ctx, t1, t2, t3, t4 };
+};
+
+type Oids = { t1: ObjectId; t2: ObjectId; t3: ObjectId; t4: ObjectId };
+
+const planOf = (
+  lines: ReadonlyArray<string>,
+  oids: Oids,
+): ReadonlyArray<{ action: 'pick' | 'squash' | 'fixup'; oid: ObjectId }> =>
+  lines.map((line) => {
+    const [action, name] = line.split(' ') as ['pick' | 'squash' | 'fixup', keyof Oids];
+    return { action, oid: oids[name] };
+  });
+
 describe('rebaseRun (interactive edit / continue / skip)', () => {
   describe('Given an edit instruction that fast-forwards', () => {
     describe('When run interactively', () => {
@@ -3688,6 +3729,81 @@ describe('rebaseRun (interactive squash / fixup)', () => {
           (await readMerge(ctx, name)).trimEnd().split('\n');
         expect(await linesOf('current-fixups')).toEqual([`squash ${t3}`, `squash ${t2}`]);
         expect((await linesOf('rewritten-pending')).slice(1)).toEqual([t3]);
+      });
+    });
+  });
+
+  describe.each([
+    {
+      title: 'a squash then a fixup follow the skipped member',
+      lines: ['pick t1', 'squash t3', 'fixup t4'],
+      fixups: (o: Oids) => `fixup ${o.t4}`,
+      messageSquash:
+        '# This is a combination of 2 commits.\n# This is the 1st commit message:\n\nt1 subject\n' +
+        '\n# The commit message #2 will be skipped:\n\n# t4 subject\n',
+    },
+    {
+      title: 'a squash precedes the skipped member and a squash follows it',
+      lines: ['pick t1', 'squash t2', 'squash t3', 'squash t4'],
+      fixups: (o: Oids) => `squash ${o.t2}\nsquash ${o.t4}`,
+      messageSquash:
+        '# This is a combination of 3 commits.\n# This is the 1st commit message:\n\nt1 subject\n' +
+        '\n# This is the commit message #2:\n\nt2 subject\n' +
+        '\n# This is the commit message #3:\n\nt4 subject\n',
+    },
+    {
+      title: 'a fixup precedes the skipped member and a fixup follows it',
+      lines: ['pick t1', 'fixup t2', 'squash t3', 'fixup t4'],
+      fixups: (o: Oids) => `fixup ${o.t2}\nfixup ${o.t4}`,
+      messageSquash:
+        '# This is a combination of 3 commits.\n# This is the 1st commit message:\n\nt1 subject\n' +
+        '\n# The commit message #2 will be skipped:\n\n# t2 subject\n' +
+        '\n# The commit message #3 will be skipped:\n\n# t4 subject\n',
+    },
+  ])('Given $title', ({ lines, fixups, messageSquash }) => {
+    describe('When the conflicted member is skipped and the next member conflicts', () => {
+      it('Then current-fixups no longer lists the skipped member', async () => {
+        // Arrange
+        const seeded = await seedFourConflicting();
+        const { ctx } = seeded;
+        await rebaseRun(ctx, { upstream: 'main', interactive: planOf(lines, seeded) });
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await readMerge(ctx, 'current-fixups')).toBe(fixups(seeded));
+      });
+
+      it('Then rewritten-pending holds the group base, the earlier members and the skipped one', async () => {
+        // Arrange
+        const seeded = await seedFourConflicting();
+        const { ctx, t1, t2, t3 } = seeded;
+        await rebaseRun(ctx, { upstream: 'main', interactive: planOf(lines, seeded) });
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const held = (await readMerge(ctx, 'rewritten-pending')).trimEnd().split('\n');
+        const expected = lines.length === 3 ? [t1, t3] : [t1, t2, t3];
+        expect(held).toEqual(expected);
+      });
+
+      it('Then message-squash numbers only the members that remain', async () => {
+        // Arrange
+        const seeded = await seedFourConflicting();
+        const { ctx } = seeded;
+        await rebaseRun(ctx, { upstream: 'main', interactive: planOf(lines, seeded) });
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await readMerge(ctx, 'message-squash')).toBe(messageSquash);
       });
     });
   });
