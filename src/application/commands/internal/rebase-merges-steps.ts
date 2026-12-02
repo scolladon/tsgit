@@ -35,6 +35,7 @@ import {
   runInformationalHook,
 } from '../../primitives/run-hook.js';
 import { conflictsHint } from './cherry-pick-state.js';
+import { stagedChangePaths } from './clean-work-tree.js';
 import { applyCommitMessageHooks, hookRefusal } from './commit-hooks.js';
 import { resolveCommitIsh } from './commit-ish.js';
 import { resolveCurrentIdentity } from './current-identity.js';
@@ -197,6 +198,8 @@ export interface MergeStep {
   readonly labels: ReadonlyArray<string>;
   readonly head: ObjectId;
   readonly reflogAction: string;
+  /** A previous merge's `pre-merge-commit` hook may have staged a change a merge must refuse. */
+  readonly stagedChangePossible?: boolean;
 }
 
 export type MergeStepOutcome =
@@ -365,6 +368,12 @@ const recreateTwoHead = async (ctx: Context, step: MergeStep): Promise<MergeStep
   if (keepsOriginalParents(step, [theirs.id])) return keepOriginal(ctx, step);
   const [base] = await mergeBasesOf(ctx, [step.head, theirs.id]);
   if (base === theirs.id) return { kind: 'kept' };
+  const staged = await stagedRefusal(ctx, step);
+  if (staged !== undefined) {
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, theirs.id);
+    await writeMergeMode(ctx, 'never');
+    return staged;
+  }
   const merged = await mergeLabelInto(ctx, step.head, theirs, base);
   if (merged.kind === 'refused') return merged;
   if (merged.kind === 'conflict') {
@@ -375,6 +384,16 @@ const recreateTwoHead = async (ctx: Context, step: MergeStep): Promise<MergeStep
     kind: 'committed',
     id: await commitMerge(ctx, step, merged.mergedTree, [theirs.id], twoHeadReflog(step)),
   };
+};
+
+/** git's merge refuses to start while the index differs from HEAD, whatever the merge touches; it leaves `MERGE_HEAD` and `MERGE_MODE` behind. */
+const stagedRefusal = async (
+  ctx: Context,
+  step: MergeStep,
+): Promise<WorktreeRefusal | undefined> => {
+  if (step.stagedChangePossible !== true) return undefined;
+  const localChanges = await stagedChangePaths(ctx, await treeOf(ctx, step.head));
+  return localChanges.length === 0 ? undefined : { kind: 'refused', localChanges, untracked: [] };
 };
 
 /** Merge the labelled commit `theirs` into `head` over their merge base. */

@@ -706,6 +706,7 @@ const replayLine = async (
   rc: ReplayContext,
   index: number,
   cur: ObjectId,
+  stagedChangePossible = false,
 ): Promise<LineOutcome> => {
   const line = rc.todo[index]!;
   if (line.action === 'label') {
@@ -718,7 +719,13 @@ const replayLine = async (
   }
   const cData = await readCommitData(ctx, line.oid);
   if (line.action !== 'merge') return replayOne(ctx, line.oid, cData, cur, rc);
-  const step = { source: line.oid, original: cData, labels: line.labels, head: cur };
+  const step = {
+    source: line.oid,
+    original: cData,
+    labels: line.labels,
+    head: cur,
+    stagedChangePossible,
+  };
   return recreateMerge(ctx, { ...step, reflogAction: rc.reflogAction });
 };
 
@@ -880,9 +887,9 @@ const advanceFlat = async (
     default: {
       const line = rc.todo[index] as PlannedPick | PlannedMerge;
       const created = outcome.kind === 'committed' ? outcome.id : flat.cur;
-      if (outcome.kind === 'committed') flat.applied.push({ source: line.oid, created });
-      if (outcome.kind === 'committed' && outcome.preMergeCommit === 'ran') {
-        flat.stagedCheckDue = true;
+      if (outcome.kind === 'committed') {
+        flat.applied.push({ source: line.oid, created });
+        flat.stagedCheckDue = outcome.preMergeCommit === 'ran';
       }
       flat.rewritten.push([line.oid, created]);
       flat.cur = created;
@@ -947,7 +954,13 @@ const replayFrom = async (
   for (let i = 0; i < rc.todo.length; i += 1) {
     await settleStagedCheck(ctx, rc, i, flat);
     await removeAutoMerge(ctx);
-    const stop = await advanceFlat(ctx, rc, i, await replayLine(ctx, rc, i, flat.cur), flat);
+    const stop = await advanceFlat(
+      ctx,
+      rc,
+      i,
+      await replayLine(ctx, rc, i, flat.cur, flat.stagedCheckDue),
+      flat,
+    );
     if (stop !== undefined) return stop;
   }
   const { cur, applied, rewritten } = flat;
