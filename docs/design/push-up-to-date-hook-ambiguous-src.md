@@ -380,8 +380,10 @@ needs; `PUSH_NO_REFS_IN_COMMON` (DC-4 A) is the run's single extra item. That is
 
 Every push to a configured remote now spawns the hook lookup when nothing moves
 (`invokeHook` runs `assertNoValuelessConfig` + `readConfig`). git does the same on every push.
-The source pass moves the `readLocalPushRefs` that `matchExplicitTargets` already did; it adds
-one `resolveRefOrMissing` per fallback source only. There is no hot-path loop, so no bench row:
+For an explicit push, the source pass moves the `readLocalPushRefs` that `matchExplicitTargets`
+already did. A default push (`current`/`simple`/`upstream`) did not read the local refs before,
+and now reads them once, as git's `get_local_heads` does on every push. The pass adds one
+`resolveRefOrMissing` per fallback source only. There is no hot-path loop, so no bench row:
 D-7 is not triggered, because nothing is added per object or per ref beyond what git itself does.
 
 ## Decision candidates
