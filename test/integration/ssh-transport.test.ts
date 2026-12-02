@@ -116,6 +116,7 @@ describe('Given a memory-adapter context with no ssh transport', () => {
     it('Then it throws ADAPTER_UNAVAILABLE', async () => {
       // Arrange
       const ctx = await memoryCtxWithOriginRemote('ssh://git@example.invalid/repo.git');
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/heads/main`, `${'1'.repeat(40)}\n`);
 
       // Act & Assert
       await expectAdapterUnavailable(
