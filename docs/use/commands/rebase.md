@@ -249,7 +249,7 @@ await repo.rebase.run({
 |------|-----------------|
 | `reword` amend | `pre-commit`, `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`), `commit-msg`, `post-commit`, `post-rewrite amend` |
 | Group re-commit after a skipped meld member | `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`) … `post-commit`, `post-rewrite amend` |
-| `continue` commit | `prepare-commit-msg` (`COMMIT_EDITMSG message`) … `post-commit` |
+| `continue` commit, including the amend of an `edit` stop | `prepare-commit-msg` (`COMMIT_EDITMSG message`) … `post-commit` |
 | Octopus merge | `pre-merge-commit`, `prepare-commit-msg` (`MERGE_MSG merge`), `commit-msg`, `post-merge 0` |
 
 Ordinary picks and a two-parent `merge -C` do not yet fire `prepare-commit-msg`
@@ -258,10 +258,15 @@ or `post-commit`.
 - **A refusing hook.** When a blocking hook exits non-zero (a `reword`, the group
   re-commit on `skip`, the `continue` commit, an octopus), the sequencer first
   writes git's stop state, then `run`, `continue` or `skip` throw `HOOK_FAILED`
-  (`hook`, `exitCode`, `stderr`). `continue`, `skip` or `abort` resume it.
+  (`hook`, `exitCode`, `stderr`). `continue`, `skip` or `abort` resume it. A
+  `commit-msg` hook (or the message hooks of an octopus) that empties the message
+  is a refusal too: the stop is written the same way, then `EMPTY_COMMIT_MESSAGE`
+  is thrown.
 - **A staged change from `pre-merge-commit`.** The octopus is committed with the
   tree from before the hook; the change stays staged, and the next pick or real
-  merge refuses with `WORKING_TREE_DIRTY` and is rescheduled.
+  two-parent merge refuses with `WORKING_TREE_DIRTY` and is rescheduled. A next
+  octopus is not rescheduled: it stops as git's failed merge does
+  (`conflict` with no conflicts, `ORIG_HEAD` recorded, no `MERGE_HEAD`, no `MERGE_MSG`).
 - **`COMMIT_EDITMSG`.** On the `reword` and squash-chain editor paths it holds the
   message only, without git's editor template ([known divergence](../../known-divergences.md)).
 - **Cross-stop messages (limitation).** Inline `reword`/`squash` messages are
