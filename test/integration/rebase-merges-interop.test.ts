@@ -815,10 +815,10 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
         tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', 'main'], { env: DATED_ENV });
         resolve(dirs.ours);
         resolve(dirs.theirs);
-        const sut = gitContinues;
+        const sut = dirs.ours;
 
         // Act
-        sut(dirs.ours, '--continue');
+        gitContinues(sut, '--continue');
         gitContinues(dirs.theirs, '--continue');
 
         // Assert

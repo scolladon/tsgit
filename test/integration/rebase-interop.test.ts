@@ -2046,6 +2046,9 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       }
     };
 
+    const tsgitStep = (dir: string, step: '--continue' | '--skip'): Promise<void> =>
+      withRepo(dir, (repo) => (step === '--skip' ? repo.rebase.skip() : repo.rebase.continue()));
+
     const startBoth = async (
       files: ReadonlyArray<FileSpec>,
       lines: ReadonlyArray<Line>,
@@ -2235,11 +2238,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       it('Then post-rewrite maps as git does', async () => {
         // Arrange
         await startBoth(T3, lines);
-        const sut = gitRebaseStep;
+        const sut = tsgitStep;
 
         // Act
-        const peer = sut(pair.peer, '--skip');
-        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
 
         // Assert
         expect(peer.exitCode).toBe(0);
@@ -2252,18 +2255,15 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       it('Then post-rewrite maps as git does', async () => {
         // Arrange
         await startBoth(T3, lines);
-        const sut = gitRebaseStep;
+        const sut = tsgitStep;
 
         // Act
         const peerSteps = [
-          sut(pair.peer, '--skip'),
-          ...(continues ? [sut(pair.peer, '--continue')] : []),
+          gitRebaseStep(pair.peer, '--skip'),
+          ...(continues ? [gitRebaseStep(pair.peer, '--continue')] : []),
         ];
-        await withRepo(
-          pair.ours,
-          (repo) => repo.rebase.skip(),
-          ...(continues ? [(repo: Repo) => repo.rebase.continue()] : []),
-        );
+        await sut(pair.ours, '--skip');
+        if (continues) await sut(pair.ours, '--continue');
 
         // Assert
         expect(peerSteps.map((step) => step.exitCode)).toEqual(peerSteps.map(() => 0));
@@ -2311,11 +2311,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       it('Then the group files hold git bytes and the continued group ends with git message', async () => {
         // Arrange
         await startBoth(T4_BOTH_CONFLICT, lines);
-        const sut = gitRebaseStep;
+        const sut = tsgitStep;
 
         // Act
-        const peerSkip = sut(pair.peer, '--skip');
-        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+        const peerSkip = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
         const stopped = ['current-fixups', 'message-squash', 'rewritten-pending'].map((name) => [
           stateFile(pair.ours, name),
           stateFile(pair.peer, name),
@@ -2324,8 +2324,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           writeWork(dir, 'f', 'RESOLVED\n');
           git(dir, 'add', 'f');
         }
-        const peerContinue = sut(pair.peer, '--continue');
-        await withRepo(pair.ours, (repo) => repo.rebase.continue());
+        const peerContinue = gitRebaseStep(pair.peer, '--continue');
+        await sut(pair.ours, '--continue');
 
         // Assert
         expect([peerSkip.exitCode, peerContinue.exitCode]).toEqual([1, 0]);
@@ -2412,11 +2412,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           git(dir, 'reset', '-q', '--soft', 'HEAD~1');
           gitCommit(dir, 'by hand');
         }
-        const sut = gitRebaseStep;
+        const sut = tsgitStep;
 
         // Act
-        const peer = sut(pair.peer, '--skip');
-        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
 
         // Assert
         expect(peer.exitCode).toBe(0);
@@ -2506,18 +2506,15 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       it('Then the re-committed group holds git message, tree, reflog subjects and post-rewrite maps', async () => {
         // Arrange
         await startBoth(T4, lines);
-        const sut = gitRebaseStep;
+        const sut = tsgitStep;
 
         // Act
         const peerSteps = [
-          sut(pair.peer, '--skip'),
-          ...(continues ? [sut(pair.peer, '--continue')] : []),
+          gitRebaseStep(pair.peer, '--skip'),
+          ...(continues ? [gitRebaseStep(pair.peer, '--continue')] : []),
         ];
-        await withRepo(
-          pair.ours,
-          (repo) => repo.rebase.skip(),
-          ...(continues ? [(repo: Repo) => repo.rebase.continue()] : []),
-        );
+        await sut(pair.ours, '--skip');
+        if (continues) await sut(pair.ours, '--continue');
 
         // Assert
         expect(peerSteps.map((step) => step.exitCode)).toEqual(peerSteps.map(() => 0));
@@ -2658,22 +2655,17 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           );
         });
 
-        const ours = {
-          '--continue': (repo: Repo) => repo.rebase.continue(),
-          '--skip': (repo: Repo) => repo.rebase.skip(),
-        } as const;
-
         it.each(['--continue', '--skip'] as const)(
           'Then %s ends at the group commit with git maps',
           async (step) => {
             // Arrange
             await refuse();
             for (const dir of [pair.peer, pair.ours]) clearHookFlags(dir);
-            const sut = gitRebaseStep;
+            const sut = tsgitStep;
 
             // Act
-            const peer = sut(pair.peer, step);
-            await withRepo(pair.ours, ours[step]);
+            const peer = gitRebaseStep(pair.peer, step);
+            await sut(pair.ours, step);
 
             // Assert
             expect(peer.exitCode).toBe(0);
@@ -2751,11 +2743,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           writeFileSync(path.join(dir, 'extra'), 'extra\n');
           git(dir, 'add', 'extra');
         }
-        const sut = gitRebaseStep;
+        const sut = tsgitStep;
 
         // Act
-        const peer = sut(pair.peer, '--continue');
-        await withRepo(pair.ours, (repo) => repo.rebase.continue());
+        const peer = gitRebaseStep(pair.peer, '--continue');
+        await sut(pair.ours, '--continue');
 
         // Assert
         expect(peer.exitCode).toBe(0);
@@ -2776,11 +2768,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           ['fixup', 3],
           ['fixup', 4],
         ]);
-        const sut = gitRebaseStep;
+        const sut = tsgitStep;
 
         // Act
-        const peer = sut(pair.peer, '--skip');
-        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
 
         // Assert
         expect(peer.exitCode).toBe(0);
@@ -2815,11 +2807,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         await withRepo(pair.ours, (repo) =>
           repo.rebase.run({ upstream: 'main', interactive: instructions(pair.ours, 4, lines) }),
         );
-        const sut = gitRebaseStep;
+        const sut = tsgitStep;
 
         // Act
-        const crossed = sut(pair.ours, '--skip');
-        await withRepo(pair.peer, (repo) => repo.rebase.skip());
+        const crossed = gitRebaseStep(pair.ours, '--skip');
+        await sut(pair.peer, '--skip');
 
         // Assert
         expect(crossed.exitCode).toBe(0);
@@ -2947,11 +2939,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           [member, 2],
           ['reword', 3],
         ]);
-        const sut = gitRebaseStep;
+        const sut = tsgitStep;
 
         // Act
-        const peer = sut(pair.peer, '--skip');
-        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
 
         // Assert
         expect(peer.exitCode).toBe(0);
@@ -3139,11 +3131,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
               clearHookFlags(dir);
               truncateHookLog(dir);
             }
-            const sut = gitRebaseStep;
+            const sut = tsgitStep;
 
             // Act
-            const peer = sut(pair.peer, '--continue');
-            await withRepo(pair.ours, (repo) => repo.rebase.continue());
+            const peer = gitRebaseStep(pair.peer, '--continue');
+            await sut(pair.ours, '--continue');
 
             // Assert
             expect(peer.exitCode).toBe(0);
@@ -3162,11 +3154,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
               clearHookFlags(dir);
               truncateHookLog(dir);
             }
-            const sut = gitRebaseStep;
+            const sut = tsgitStep;
 
             // Act
-            const crossed = sut(pair.ours, '--continue');
-            await withRepo(pair.peer, (repo) => repo.rebase.continue());
+            const crossed = gitRebaseStep(pair.ours, '--continue');
+            await sut(pair.peer, '--continue');
 
             // Assert
             expect(crossed.exitCode).toBe(0);
