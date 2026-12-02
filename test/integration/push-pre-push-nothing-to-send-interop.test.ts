@@ -170,6 +170,7 @@ const ROWS: ReadonlyArray<Row> = [
     opts: { atomic: true },
     gitFlags: ['--atomic'],
     hookExit: PASSING,
+    dropTracking: true,
     tsgitCode: 'ATOMIC_PUSH_UNSUPPORTED',
     gitExit: 128,
     hookLogged: true,

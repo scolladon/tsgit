@@ -2609,6 +2609,133 @@ describe('push — source matching', () => {
     });
   });
 
+  describe('Given only refs/stash locally', () => {
+    describe('When push names it with a destination', () => {
+      it("Then the stash commit is pushed and the hook's local ref field is refs/stash", async () => {
+        // Arrange
+        const scene = await seedSourceScene({ refs: { 'refs/stash': 'tip' } });
+
+        // Act
+        const result = (await pushRefspecs(scene, ['stash:refs/heads/t'])) as {
+          pushedRefs: ReadonlyArray<{ newId: string }>;
+        };
+
+        // Assert
+        expect(result.pushedRefs[0]?.newId).toBe(scene.tip.id);
+        expect(scene.hooks.calls[0]?.stdin).toBe(
+          `refs/stash ${scene.tip.id} refs/heads/t ${ZERO_OID}\n`,
+        );
+      });
+    });
+
+    describe('When push names it without a destination', () => {
+      it('Then the destination defaults to the one-level ref', async () => {
+        // Arrange
+        const scene = await seedSourceScene({ refs: { 'refs/stash': 'tip' } });
+
+        // Act
+        await pushRefspecs(scene, ['stash']);
+
+        // Assert
+        expect(scene.hooks.calls[0]?.stdin).toBe(
+          `refs/stash ${scene.tip.id} refs/stash ${ZERO_OID}\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given an ambiguous source and an unambiguous one pushed atomically', () => {
+    describe('When push names both', () => {
+      it('Then only the ambiguous one is reported, nothing is sent and no hook runs', async () => {
+        // Arrange
+        const scene = await seedSourceScene({
+          refs: { 'refs/heads/dup': 'tip', 'refs/tags/dup': 'parent' },
+        });
+        const { ctx, transport, hooks } = scene;
+        const sut = push;
+
+        // Act
+        const caught = await sut(
+          { ...ctx, transport, hooks },
+          { refspecs: ['dup:x', 'main:y'], atomic: true },
+        ).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [{ src: 'dup', reason: 'ambiguous' }],
+        });
+        expect(scene.requests.filter((req) => req.method === 'POST')).toEqual([]);
+        expect(hooks.calls).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a branch, a tag and a one-level ref of one name', () => {
+    describe('When push names that source', () => {
+      it('Then it is refused as ambiguous', async () => {
+        // Arrange
+        const scene = await seedSourceScene({
+          refs: { 'refs/heads/dup': 'tip', 'refs/tags/dup': 'parent', 'refs/dup': 'parent' },
+        });
+
+        // Act
+        const result = await pushRefspecs(scene, ['dup:refs/heads/w']);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [{ src: 'dup', reason: 'ambiguous' }],
+        });
+      });
+    });
+  });
+
+  describe('Given a branch and a remote-tracking HEAD under a directory of its name', () => {
+    describe('When push names the branch', () => {
+      it('Then the branch is pushed', async () => {
+        // Arrange
+        const scene = await seedSourceScene({
+          refs: { 'refs/heads/dup': 'tip', 'refs/remotes/dup/HEAD': 'parent' },
+        });
+
+        // Act
+        const result = (await pushRefspecs(scene, ['dup:x'])) as {
+          pushedRefs: ReadonlyArray<{ newId: string }>;
+        };
+
+        // Assert
+        expect(result.pushedRefs[0]?.newId).toBe(scene.tip.id);
+      });
+    });
+  });
+
+  // secretlint-disable @secretlint/secretlint-rule-basicauth
+  describe('Given a remote URL carrying a user name and a password', () => {
+    describe('When push refuses an ambiguous source', () => {
+      it('Then the error names the URL without the credentials', async () => {
+        // Arrange
+        const scene = await seedSourceScene({
+          refs: { 'refs/heads/dup': 'tip', 'refs/tags/dup': 'parent' },
+          url: 'https://user:secret@example.com/r.git',
+        });
+
+        // Act
+        const result = await pushRefspecs(scene, ['dup:x']);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [{ src: 'dup', reason: 'ambiguous' }],
+        });
+      });
+    });
+  });
+  // secretlint-enable @secretlint/secretlint-rule-basicauth
+
   describe('Given a remote URL carrying a user name', () => {
     describe('When push refuses a source', () => {
       it('Then the error names the URL without it', async () => {
@@ -4530,6 +4657,7 @@ interface NothingToSendSpec {
   readonly advertised?: ReadonlyArray<string> | 'empty';
   readonly advertisedCaps?: ReadonlyArray<string>;
   readonly matching?: true;
+  readonly extraConfig?: string;
 }
 
 interface NothingToSendScene {
@@ -4552,6 +4680,10 @@ const seedNothingToSend = async (spec: NothingToSendSpec = {}): Promise<NothingT
       `${ctx.layout.gitDir}/config`,
       `${config}[push]\n  default = matching\n`,
     );
+  }
+  if (spec.extraConfig !== undefined) {
+    const config = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, `${config}${spec.extraConfig}`);
   }
   __resetConfigCacheForTests();
   const advertised = spec.advertised ?? ['refs/heads/main'];
@@ -4670,6 +4802,12 @@ describe('push — nothing to send', () => {
       opts: {},
       data: { code: 'PUSH_OBJECT_FORMAT_UNSUPPORTED', local: 'sha256', remote: 'sha1' },
     },
+    {
+      label: 'a signed sha256 push and a sha1 peer without push-cert',
+      spec: { algorithm: 'sha256' },
+      opts: { signed: 'yes' },
+      data: { code: 'PUSH_OBJECT_FORMAT_UNSUPPORTED', local: 'sha256', remote: 'sha1' },
+    },
   ];
 
   describe.each(GATE_ROWS)('Given main up to date, $label', ({ spec, opts, data }) => {
@@ -4744,6 +4882,113 @@ describe('push — nothing to send', () => {
 
         // Assert
         expect((caught as TsgitError).data.code).toBe('PUSH_NO_REFS_IN_COMMON');
+      });
+    });
+  });
+
+  describe('Given push.default=matching and a peer advertising only a have line', () => {
+    describe('When push runs', () => {
+      it('Then PUSH_NO_REFS_IN_COMMON is thrown', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({
+          matching: true,
+          advertised: ['.have'],
+        });
+        const sut = push;
+
+        // Act
+        const caught = await sut({ ...ctx, transport }).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'PUSH_NO_REFS_IN_COMMON',
+          url: 'https://example.com/r.git',
+        });
+      });
+    });
+  });
+
+  describe('Given push.default=matching and a peer advertising main and a have line', () => {
+    describe('When push runs', () => {
+      it('Then the push resolves', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({
+          matching: true,
+          advertised: ['refs/heads/main', '.have'],
+        });
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport });
+
+        // Assert
+        expect(result.pushedRefs).toEqual([]);
+      });
+    });
+  });
+
+  // secretlint-disable @secretlint/secretlint-rule-basicauth
+  describe('Given push.default=matching, a peer advertising no ref and a URL with credentials', () => {
+    describe('When push runs', () => {
+      it('Then PUSH_NO_REFS_IN_COMMON names the URL without them', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({ matching: true, advertised: 'empty' });
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          '[remote "origin"]\n  url = https://user:secret@example.com/r.git\n[push]\n  default = matching\n',
+        );
+        __resetConfigCacheForTests();
+        const sut = push;
+
+        // Act
+        const caught = await sut({ ...ctx, transport }).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'PUSH_NO_REFS_IN_COMMON',
+          url: 'https://example.com/r.git',
+        });
+      });
+    });
+  });
+  // secretlint-enable @secretlint/secretlint-rule-basicauth
+
+  describe('Given main up to date, signed yes and a peer advertising push-cert', () => {
+    describe('When push runs', () => {
+      it('Then the hook ran and pushedRefs is empty', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({
+          advertisedCaps: ['report-status', 'delete-refs', 'push-cert=1-abc'],
+        });
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport, hooks }, { signed: 'yes' });
+
+        // Assert
+        expect(hookRequests(hooks)).toEqual(PRE_PUSH_WITHOUT_REFS);
+        expect(result.pushedRefs).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given main up to date, push.gpgSign=if-asked and a peer without push-cert', () => {
+    describe('When push runs', () => {
+      it('Then the hook ran and pushedRefs is empty', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({
+          extraConfig: '[push]\n  gpgSign = if-asked\n',
+        });
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport, hooks });
+
+        // Assert
+        expect(hookRequests(hooks)).toEqual(PRE_PUSH_WITHOUT_REFS);
+        expect(result.pushedRefs).toEqual([]);
       });
     });
   });
