@@ -40,6 +40,11 @@ export type MergeMode = '' | typeof NO_FAST_FORWARD;
 const NO_FAST_FORWARD = 'no-ff';
 const ORIG_HEAD_REF = ORIG_HEAD as RefName;
 
+/** Write `.git/MERGE_HEAD` for a two-head merge: git's `do_merge` writes the id without a line feed. */
+export const writeMergeHead = async (ctx: Context, targetId: ObjectId): Promise<void> => {
+  await ctx.fs.writeUtf8(mergeHeadPath(ctx), targetId);
+};
+
 /** Write `.git/MERGE_HEAD`: each head merged's commit id + LF, in merge order. */
 export const writeMergeHeads = async (
   ctx: Context,

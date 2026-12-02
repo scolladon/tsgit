@@ -42,6 +42,7 @@ import { resolveCurrentIdentity } from './current-identity.js';
 import { treeOf } from './history-rewrite.js';
 import {
   clearMergeStopFiles,
+  writeMergeHead,
   writeMergeHeads,
   writeMergeMode,
   writeMergeMsg,
@@ -315,18 +316,17 @@ const runMergeHooks = async (
   | { readonly message: string; readonly preMergeCommit: HookOutcome }
   | { readonly error: TsgitError }
 > => {
-  let message = original;
-  let preMergeCommit: HookOutcome = 'skipped';
-  const error = await hookRefusal(async () => {
-    preMergeCommit = await runBlockingHook(ctx, 'pre-merge-commit');
-    message = await applyCommitMessageHooks(ctx, original, {
+  const ran = await hookRefusal(async () => {
+    const preMergeCommit = await runBlockingHook(ctx, 'pre-merge-commit');
+    const message = await applyCommitMessageHooks(ctx, original, {
       file: 'MERGE_MSG',
       source: 'merge',
       noVerify: false,
       allowEmptyMessage: false,
     });
+    return { message, preMergeCommit };
   });
-  return error === undefined ? { message, preMergeCommit } : { error };
+  return ran.kind === 'done' ? ran.value : { error: ran.error };
 };
 
 /** A merge hook refused: the stop stays as written, `MERGE_MSG` back to the original whatever a hook wrote. */
@@ -385,7 +385,7 @@ const recreateTwoHead = async (ctx: Context, step: MergeStep): Promise<MergeStep
   if (base === theirs.id) return keepUpToDate(ctx, step);
   const staged = await stagedRefusal(ctx, step);
   if (staged !== undefined) {
-    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, theirs.id);
+    await writeMergeHead(ctx, theirs.id);
     await writeMergeMode(ctx, 'never');
     return staged;
   }
@@ -427,7 +427,7 @@ const mergeLabelInto = async (
 
 /** git's `do_merge` writes MERGE_HEAD without a line feed, and MERGE_MSG verbatim. */
 const persistMergeStop = async (ctx: Context, theirs: ObjectId, message: string): Promise<void> => {
-  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, theirs);
+  await writeMergeHead(ctx, theirs);
   await writeMergeMode(ctx, 'never');
   await writeMergeMsg(ctx, message);
 };

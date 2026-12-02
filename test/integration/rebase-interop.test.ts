@@ -2767,6 +2767,33 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       });
     });
 
+    describe('When a fixup-only group loses its conflicting member and another fixup follows', () => {
+      it('Then both skip into the same group with the same messages and maps', async () => {
+        // Arrange
+        await startBoth(T4, [
+          ['pick', 1],
+          ['fixup', 2],
+          ['fixup', 3],
+          ['fixup', 4],
+        ]);
+        const sut = gitRebaseStep;
+
+        // Act
+        const peer = sut(pair.peer, '--skip');
+        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(git(pair.ours, 'log', '--format=%B', 'main..HEAD')).toBe(
+          git(pair.peer, 'log', '--format=%B', 'main..HEAD'),
+        );
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(git(pair.ours, 'rev-parse', 'HEAD^{tree}')).toBe(
+          git(pair.peer, 'rev-parse', 'HEAD^{tree}'),
+        );
+      });
+    });
+
     describe('When git stops and tsgit skips, and the reverse (X1)', () => {
       it('Then both end with the same messages and tree', async () => {
         // Arrange

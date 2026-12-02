@@ -701,13 +701,18 @@ const refuseResetStep = async (
   throw workingTreeDirty(refusal);
 };
 
+interface LinePosition {
+  readonly index: number;
+  readonly cur: ObjectId;
+  /** A previous merge's `pre-merge-commit` hook may have staged a change a merge must refuse. */
+  readonly stagedChangePossible: boolean;
+}
+
 /** Run one todo line on the detached HEAD `cur`. */
 const replayLine = async (
   ctx: Context,
   rc: ReplayContext,
-  index: number,
-  cur: ObjectId,
-  stagedChangePossible = false,
+  { index, cur, stagedChangePossible }: LinePosition,
 ): Promise<LineOutcome> => {
   const line = rc.todo[index]!;
   if (line.action === 'label') {
@@ -959,7 +964,11 @@ const replayFrom = async (
       ctx,
       rc,
       i,
-      await replayLine(ctx, rc, i, flat.cur, flat.stagedCheckDue),
+      await replayLine(ctx, rc, {
+        index: i,
+        cur: flat.cur,
+        stagedChangePossible: flat.stagedCheckDue,
+      }),
       flat,
     );
     if (stop !== undefined) return stop;
@@ -1730,12 +1739,11 @@ const stepReword = async (
     onEmpty,
   );
   if (produced.kind !== 'committed') return produced;
-  let created: ObjectId | undefined;
-  const error = await hookRefusal(async () => {
-    created = await amendMessage(ctx, produced.created, inst.message);
-  });
-  if (error !== undefined) return { kind: 'hook-refused', created: produced.created, error };
-  return { kind: 'advanced', created: created as ObjectId };
+  const amended = await hookRefusal(() => amendMessage(ctx, produced.created, inst.message));
+  if (amended.kind === 'refused') {
+    return { kind: 'hook-refused', created: produced.created, error: amended.error };
+  }
+  return { kind: 'advanced', created: amended.value };
 };
 
 /** git's second reword step: amend `produced` to carry the supplied message, or the picked one on a
@@ -2606,10 +2614,9 @@ const rebaseSkipInteractive = async (ctx: Context, state: RebaseState): Promise<
     todo: commitEntries(state.remaining),
     onEmpty: await readRedundantCommitPolicy(ctx),
   };
-  const resume =
-    state.currentFixups === undefined
-      ? { head: target, seed: await resumedSeed(ctx, ic, state, target) }
-      : await skipMeldMember(ctx, ic, state, target);
+  const resume = isMelding(state)
+    ? await skipMeldMember(ctx, ic, state, target)
+    : { head: target, seed: await resumedSeed(ctx, ic, state, target) };
   return replayInteractive(ctx, ic, resume.head, resume.seed);
 };
 
@@ -2618,14 +2625,18 @@ interface SkipResume {
   readonly seed: ReplaySeed;
 }
 
+type MeldingState = RebaseState & { readonly currentFixups: ReadonlyArray<CurrentFixup> };
+
+const isMelding = (state: RebaseState): state is MeldingState => state.currentFixups !== undefined;
+
 /** A skipped squash/fixup member leaves its group: it is the last `current-fixups` entry. */
 const skipMeldMember = async (
   ctx: Context,
   ic: InteractiveContext,
-  state: RebaseState,
+  state: MeldingState,
   head: ObjectId,
 ): Promise<SkipResume> => {
-  const remaining = (state.currentFixups ?? []).slice(0, -1);
+  const remaining = state.currentFixups.slice(0, -1);
   const kept = { ...state, currentFixups: remaining };
   const [next] = ic.todo;
   if (state.amend !== head || remaining.length === 0) {
