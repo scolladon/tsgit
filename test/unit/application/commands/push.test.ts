@@ -2763,6 +2763,56 @@ describe('push — source matching', () => {
     });
   });
 
+  describe('Given HEAD on the branch pushed', () => {
+    describe('When push names HEAD', () => {
+      it('Then it pushes and nothing is warned', async () => {
+        // Arrange
+        const scene = await seedSourceScene({ refs: {} });
+        const warnings: string[] = [];
+        const logger = { warn: (text: string) => warnings.push(text) };
+        const { ctx, transport, hooks } = scene;
+        const sut = push;
+
+        // Act
+        const result = await sut(
+          { ...ctx, transport, hooks, logger },
+          { refspecs: ['HEAD:refs/heads/x'] },
+        );
+
+        // Assert
+        expect(result.pushedRefs.map((ref) => ref.newId)).toEqual([scene.tip.id]);
+        expect(warnings).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a one-level symref resolving to the branch', () => {
+    describe('When push names it', () => {
+      it('Then it pushes and nothing is warned', async () => {
+        // Arrange
+        const scene = await seedSourceScene({ refs: {} });
+        await scene.ctx.fs.writeUtf8(
+          `${scene.ctx.layout.gitDir}/refs/alias`,
+          'ref: refs/heads/main\n',
+        );
+        const warnings: string[] = [];
+        const logger = { warn: (text: string) => warnings.push(text) };
+        const { ctx, transport, hooks } = scene;
+        const sut = push;
+
+        // Act
+        const result = await sut(
+          { ...ctx, transport, hooks, logger },
+          { refspecs: ['alias:refs/heads/x'] },
+        );
+
+        // Assert
+        expect(result.pushedRefs.map((ref) => ref.newId)).toEqual([scene.tip.id]);
+        expect(warnings).toEqual([]);
+      });
+    });
+  });
+
   describe('Given a dangling symref beside the branch pushed', () => {
     describe('When push names only the branch', () => {
       it('Then nothing is warned', async () => {

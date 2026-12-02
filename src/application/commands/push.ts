@@ -97,6 +97,7 @@ import {
   planPushRefspecs,
 } from './internal/push-refspecs.js';
 import { discoverReceivePackRefs, selectPushCapabilities } from './internal/receive-pack-client.js';
+import { warnSkipped } from './internal/refname-ambiguity.js';
 import { type ParsedRefspec, parseRefspec } from './internal/refspec.js';
 import { readRemoteConfig } from './internal/remote-config.js';
 import { findTrackingRef } from './internal/remote-tracking-ref.js';
@@ -471,18 +472,13 @@ const checkSource = async (
   return { written, source: { src: match.candidate, ref: match.ref } };
 };
 
-const HEAD_NAME = 'HEAD';
+const DANGLING_SYMREF = 'dangling-symref';
 
-/**
- * git's `expand_ref` warning for each gitrevisions candidate of an unmatched
- * source that is a symref resolving to no ref; `HEAD` is never warned.
- */
+/** git's `expand_ref` warning for each gitrevisions candidate of a source that falls back: a symref resolving to no ref. */
 const warnDanglingCandidates = (ctx: Context, local: LocalPushRefs, src: string): void => {
   for (const candidate of refCandidates(src)) {
-    const unresolved =
-      candidate !== HEAD_NAME && local.symrefs.has(candidate) && !local.names.includes(candidate);
-    if (unresolved)
-      ctx.logger?.warn?.(`ignoring dangling symref ${candidate}`, { refname: candidate });
+    const unresolved = local.symrefs.has(candidate) && !local.names.includes(candidate);
+    if (unresolved) warnSkipped(ctx, candidate, DANGLING_SYMREF);
   }
 };
 
