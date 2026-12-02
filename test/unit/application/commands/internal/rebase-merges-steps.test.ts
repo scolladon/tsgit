@@ -12,10 +12,14 @@ import {
   resetToLabel,
 } from '../../../../../src/application/commands/internal/rebase-merges-steps.js';
 import { mergeRun } from '../../../../../src/application/commands/merge.js';
+import { createCommit } from '../../../../../src/application/primitives/create-commit.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../../src/application/primitives/read-object.js';
+import { getRefStore } from '../../../../../src/application/primitives/ref-store.js';
 import { readReflog } from '../../../../../src/application/primitives/reflog-store.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
+import { writeObject } from '../../../../../src/application/primitives/write-object.js';
+import type { TsgitError } from '../../../../../src/domain/error.js';
 import {
   type CommitData,
   type ObjectId,
@@ -313,6 +317,283 @@ describe('resetToLabel', () => {
         // Assert
         expect(result).toEqual({ kind: 'moved', head: labelled });
         expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(labelled);
+      });
+    });
+  });
+});
+
+interface OctopusSeed {
+  readonly head: readonly [string, string];
+  readonly first: readonly [string, string];
+  readonly second: readonly [string, string];
+}
+
+const OCTOPUS_MESSAGE = 'Merge branches s1 and s2 into topic\n';
+
+const writeCommit = async (
+  ctx: Context,
+  [path, content]: readonly [string, string],
+): Promise<ObjectId> => {
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${path}`, content);
+  await add(ctx, [path]);
+  return (await commit(ctx, { message: path, author: AUTHOR })).id;
+};
+
+const branchedCommit = async (
+  ctx: Context,
+  name: string,
+  from: ObjectId,
+  file: readonly [string, string],
+): Promise<ObjectId> => {
+  await checkout(ctx, { rev: from });
+  await branchCreate(ctx, { name });
+  await checkout(ctx, { rev: name });
+  return writeCommit(ctx, file);
+};
+
+/** `base` holds `f`; `head`, `s1` and `s2` each branch off it with one file. */
+const octopusRepo = async (seed: OctopusSeed) => {
+  const ctx = await newRepo();
+  const base = await writeCommit(ctx, ['f', 'base\n']);
+  const s1 = await branchedCommit(ctx, 's1', base, seed.first);
+  const s2 = await branchedCommit(ctx, 's2', base, seed.second);
+  const head = await branchedCommit(ctx, 'head-line', base, seed.head);
+  const original = async (parents: ReadonlyArray<ObjectId>, tree: ObjectId) =>
+    createCommit(ctx, {
+      tree,
+      parents,
+      author: AUTHOR,
+      committer: AUTHOR,
+      message: OCTOPUS_MESSAGE,
+      extraHeaders: [],
+    });
+  return { ctx, base, s1, s2, head, original };
+};
+
+const CLEAN_SEED: OctopusSeed = {
+  head: ['h', 'h\n'],
+  first: ['a', 'a\n'],
+  second: ['b', 'b\n'],
+};
+
+const CONFLICT_LAST_SEED: OctopusSeed = {
+  head: ['f', 'head\n'],
+  first: ['a', 'a\n'],
+  second: ['f', 'two\n'],
+};
+
+const CONFLICT_MID_SEED: OctopusSeed = {
+  head: ['f', 'head\n'],
+  first: ['f', 'one\n'],
+  second: ['b', 'b\n'],
+};
+
+const stepOver = async (ctx: Context, source: ObjectId, head: ObjectId) => ({
+  source,
+  original: await readCommit(ctx, source),
+  labels: ['s1', 's2'],
+  head,
+  reflogAction: REFLOG_ACTION,
+});
+
+describe('recreateMerge over an octopus', () => {
+  describe('Given an original octopus whose parents are HEAD and the labelled heads', () => {
+    describe('When its merge is recreated', () => {
+      it('Then HEAD fast-forwards to the original with the fast-forward reflog', async () => {
+        // Arrange
+        const { ctx, s1, s2, head } = await octopusRepo(CLEAN_SEED);
+        await checkout(ctx, { rev: head });
+        await writeCommit(ctx, ['a', 'a\n']);
+        const tree = (await readCommit(ctx, await resolveRef(ctx, 'HEAD' as RefName))).tree;
+        await checkout(ctx, { rev: head });
+        const source = await createCommit(ctx, {
+          tree,
+          parents: [head, s1, s2],
+          author: AUTHOR,
+          committer: AUTHOR,
+          message: OCTOPUS_MESSAGE,
+          extraHeaders: [],
+        });
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, await stepOver(ctx, source, head));
+
+        // Assert
+        expect(result).toEqual({ kind: 'committed', id: source });
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(source);
+        const entries = await readReflog(ctx, 'HEAD' as RefName);
+        expect(entries.at(-1)?.message).toBe('rebase: fast-forward');
+      });
+    });
+  });
+
+  describe('Given an original octopus whose heads were rebased', () => {
+    describe('When its merge is recreated and every head merges cleanly', () => {
+      it('Then one commit with HEAD and every head as parents is made and the merge state is gone', async () => {
+        // Arrange
+        const { ctx, base, s1, s2, head, original } = await octopusRepo(CLEAN_SEED);
+        await checkout(ctx, { rev: head });
+        const source = await original([base, s1, s2], (await readCommit(ctx, base)).tree);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, await stepOver(ctx, source, head));
+
+        // Assert
+        if (result.kind !== 'committed') throw new Error(`expected committed, got ${result.kind}`);
+        const recreated = await readCommit(ctx, result.id);
+        expect(recreated.parents).toEqual([head, s1, s2]);
+        expect(recreated.author).toEqual(AUTHOR);
+        expect(recreated.message).toBe(OCTOPUS_MESSAGE);
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(result.id);
+        expect(await resolveRef(ctx, 'ORIG_HEAD' as RefName)).toBe(head);
+        const entries = await readReflog(ctx, 'HEAD' as RefName);
+        expect(entries.at(-1)?.message).toBe(
+          `merge ${s1} ${s2}: Merge made by the 'octopus' strategy.`,
+        );
+        const index = await readIndex(ctx);
+        expect(index.entries.map((e) => e.path)).toEqual(['a', 'b', 'f', 'h']);
+        for (const name of ['MERGE_HEAD', 'MERGE_MODE', 'MERGE_MSG']) {
+          expect(await ctx.fs.exists(`${ctx.layout.gitDir}/${name}`)).toBe(false);
+        }
+      });
+    });
+  });
+
+  describe('Given an original octopus whose last head conflicts with the merge so far', () => {
+    describe('When its merge is recreated', () => {
+      it('Then it stops with the conflict, every head in MERGE_HEAD and the hint after the message', async () => {
+        // Arrange
+        const { ctx, base, s1, s2, head, original } = await octopusRepo(CONFLICT_LAST_SEED);
+        await checkout(ctx, { rev: head });
+        const source = await original([base, s1, s2], (await readCommit(ctx, base)).tree);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, await stepOver(ctx, source, head));
+
+        // Assert
+        if (result.kind !== 'conflict') throw new Error(`expected conflict, got ${result.kind}`);
+        expect(result.conflicts.map((c) => c.path)).toEqual(['f']);
+        const gitDir = ctx.layout.gitDir;
+        expect(await ctx.fs.readUtf8(`${gitDir}/MERGE_HEAD`)).toBe(`${s1}\n${s2}\n`);
+        expect(await ctx.fs.readUtf8(`${gitDir}/MERGE_MODE`)).toBe('no-ff');
+        expect(await ctx.fs.readUtf8(`${gitDir}/MERGE_MSG`)).toBe(
+          `${OCTOPUS_MESSAGE}\n\n# Conflicts:\n#\tf\n`,
+        );
+        expect(await resolveRef(ctx, 'ORIG_HEAD' as RefName)).toBe(head);
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+        const stages = (await readIndex(ctx)).entries
+          .filter((e) => e.path === 'f')
+          .map((e) => e.flags.stage);
+        expect(stages).toEqual([1, 2, 3]);
+        expect(await ctx.fs.exists(`${gitDir}/AUTO_MERGE`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an original octopus whose first head conflicts with HEAD', () => {
+    describe('When its merge is recreated', () => {
+      it('Then the merge fails with no conflicts listed, the message alone kept and nothing merged', async () => {
+        // Arrange
+        const { ctx, base, s1, s2, head, original } = await octopusRepo(CONFLICT_MID_SEED);
+        await checkout(ctx, { rev: head });
+        const source = await original([base, s1, s2], (await readCommit(ctx, base)).tree);
+        const indexBefore = await readIndex(ctx);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, await stepOver(ctx, source, head));
+
+        // Assert
+        expect(result).toEqual({ kind: 'conflict', conflicts: [] });
+        const gitDir = ctx.layout.gitDir;
+        expect(await ctx.fs.readUtf8(`${gitDir}/MERGE_MSG`)).toBe(OCTOPUS_MESSAGE);
+        expect(await ctx.fs.exists(`${gitDir}/MERGE_HEAD`)).toBe(false);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('head\n');
+        expect(await readIndex(ctx)).toEqual(indexBefore);
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+        expect(await resolveRef(ctx, 'ORIG_HEAD' as RefName)).toBe(head);
+      });
+    });
+  });
+
+  describe('Given a label naming an object that is not a commit', () => {
+    describe('When its merge is recreated', () => {
+      it('Then the object error propagates rather than reading as a failed merge', async () => {
+        // Arrange
+        const { ctx, base, s1, s2, head, original } = await octopusRepo(CLEAN_SEED);
+        await checkout(ctx, { rev: head });
+        const blob = await writeObject(ctx, {
+          type: 'blob',
+          content: new Uint8Array([1]),
+          id: '' as ObjectId,
+        });
+        await getRefStore(ctx).applyRefUpdates([
+          { kind: 'set', name: 'refs/rewritten/not-a-commit' as RefName, id: blob },
+        ]);
+        const source = await original([base, s1, s2], (await readCommit(ctx, base)).tree);
+        const step = { ...(await stepOver(ctx, source, head)), labels: ['s1', 'not-a-commit'] };
+        const sut = recreateMerge;
+        let caught: unknown;
+
+        // Act
+        try {
+          await sut(ctx, step);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data.code).toBe('COMMIT_PARSE_FAILED');
+      });
+    });
+  });
+
+  describe('Given a label recorded under refs/rewritten', () => {
+    describe('When the octopus merge is recreated over it', () => {
+      it('Then the recorded commit, not a branch of that name, is merged', async () => {
+        // Arrange
+        const { ctx, base, s1, s2, head, original } = await octopusRepo(CLEAN_SEED);
+        await checkout(ctx, { rev: s1 });
+        await labelHead(ctx, 'first');
+        await checkout(ctx, { rev: head });
+        const source = await original([base, s1, s2], (await readCommit(ctx, base)).tree);
+        const step = { ...(await stepOver(ctx, source, head)), labels: ['first', 's2'] };
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        if (result.kind !== 'committed') throw new Error(`expected committed, got ${result.kind}`);
+        expect((await readCommit(ctx, result.id)).parents).toEqual([head, s1, s2]);
+      });
+    });
+  });
+
+  describe('Given an untracked file where the octopus adds a path', () => {
+    describe('When its merge is recreated', () => {
+      it('Then the merge fails as before the last head, the file kept and no merge heads written', async () => {
+        // Arrange
+        const { ctx, base, s1, s2, head, original } = await octopusRepo(CLEAN_SEED);
+        await checkout(ctx, { rev: head });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a`, 'occupant\n');
+        const source = await original([base, s1, s2], (await readCommit(ctx, base)).tree);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, await stepOver(ctx, source, head));
+
+        // Assert
+        expect(result).toEqual({ kind: 'conflict', conflicts: [] });
+        const gitDir = ctx.layout.gitDir;
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/a`)).toBe('occupant\n');
+        expect(await ctx.fs.readUtf8(`${gitDir}/MERGE_MSG`)).toBe(OCTOPUS_MESSAGE);
+        expect(await ctx.fs.exists(`${gitDir}/MERGE_HEAD`)).toBe(false);
+        expect(await resolveRef(ctx, 'ORIG_HEAD' as RefName)).toBe(head);
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
       });
     });
   });

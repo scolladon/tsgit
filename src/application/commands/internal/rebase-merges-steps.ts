@@ -5,30 +5,43 @@
  * fast-forward when nothing under it changed, else a merge of HEAD with the
  * label committed with the original's message and author.
  */
-import { unsupportedOperation } from '../../../domain/error.js';
+
+import type { FlatTreeEntry } from '../../../domain/diff/flat-tree.js';
+import { TsgitError } from '../../../domain/error.js';
 import { type MergeConflict, type MergeLabels, mergeLabels } from '../../../domain/merge/index.js';
 import type { CommitData } from '../../../domain/objects/commit.js';
 import { subjectLine } from '../../../domain/objects/commit-message.js';
-import { type ObjectId, RefName, zeroOid } from '../../../domain/objects/index.js';
+import { type FilePath, type ObjectId, RefName, zeroOid } from '../../../domain/objects/index.js';
 import type { RebaseTodoLine } from '../../../domain/rebase/index.js';
 import {
   REBASE_REFLOG_ACTION,
   rebaseFastForwardReflog,
   rebaseMergeReflog,
+  rebaseOctopusMergeReflog,
   rebaseResetReflog,
 } from '../../../domain/reflog/reflog-messages.js';
 import type { Context } from '../../../ports/context.js';
 import { applyMergeToWorktree } from '../../primitives/apply-merge-to-worktree.js';
 import { createCommit } from '../../primitives/create-commit.js';
+import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
 import { acquireIndexLock, type IndexLock } from '../../primitives/internal/index-lock.js';
 import { mergeBasesOf } from '../../primitives/merge-base.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { getRefStore } from '../../primitives/ref-store.js';
 import { resolveRef } from '../../primitives/resolve-ref.js';
+import { conflictsHint } from './cherry-pick-state.js';
 import { resolveCommitIsh } from './commit-ish.js';
 import { resolveCurrentIdentity } from './current-identity.js';
 import { treeOf } from './history-rewrite.js';
-import { writeMergeMode, writeMergeMsg } from './merge-state.js';
+import {
+  clearMergeStopFiles,
+  writeMergeHeads,
+  writeMergeMode,
+  writeMergeMsg,
+  writeOrigHead,
+} from './merge-state.js';
+import { type OctopusResult, octopusMerge } from './octopus-merge.js';
+import { workTreeTakes, writeOctopusConflict, writeOctopusTree } from './octopus-worktree.js';
 import {
   attemptProtectedResetWorktreeToCommit,
   type ResetOutcome,
@@ -193,17 +206,115 @@ const keepsOriginalParents = (step: MergeStep, merged: ReadonlyArray<ObjectId>):
   return original.length === parents.length && original.every((p, i) => p === parents[i]);
 };
 
-/** git's `do_merge` for one merged label. */
-export const recreateMerge = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
-  const [label, ...octopus] = step.labels;
-  if (octopus.length > 0) {
-    throw unsupportedOperation('rebase --rebase-merges', 'an octopus merge is not recreated');
+/** git's `do_merge`: one merged label is a two-head merge, several an octopus. */
+export const recreateMerge = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> =>
+  step.labels.length > 1 ? recreateOctopus(ctx, step) : recreateTwoHead(ctx, step);
+
+const recreateOctopus = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
+  const heads = await Promise.all(step.labels.map((label) => lookupLabel(ctx, label)));
+  if (
+    keepsOriginalParents(
+      step,
+      heads.map(({ id }) => id),
+    )
+  ) {
+    return keepOriginal(ctx, step);
   }
-  const theirs = await lookupLabel(ctx, label!);
-  if (keepsOriginalParents(step, [theirs.id])) {
-    const moved = await fastForwardHead(ctx, step.source, step.reflogAction);
-    return moved.kind === 'refused' ? moved : { kind: 'committed', id: step.source };
+  return mergeOctopus(
+    ctx,
+    step,
+    heads.map(({ id }) => id),
+  );
+};
+
+/** git's `merge -s octopus`: HEAD and every label merged, committed with the original's message. */
+const mergeOctopus = async (
+  ctx: Context,
+  step: MergeStep,
+  ids: ReadonlyArray<ObjectId>,
+): Promise<MergeStepOutcome> => {
+  const headTree = await treeOf(ctx, step.head);
+  const ours = (await flattenEscapedTree(ctx, headTree)).entries;
+  const result = await attemptOctopus(ctx, step, ids, ours);
+  if (result === undefined || result.kind === 'refused') return failBeforeLastHead(ctx, step);
+  if (result.kind === 'conflict') return stopOnOctopusConflict(ctx, step, ids, { ours, result });
+  return commitOctopus(ctx, step, ids, { tree: result.tree, headTree });
+};
+
+/** The octopus result, or `undefined` when a head before the last conflicted. A work tree that cannot take the result ends the same way. */
+const attemptOctopus = async (
+  ctx: Context,
+  step: MergeStep,
+  ids: ReadonlyArray<ObjectId>,
+  ours: ReadonlyMap<FilePath, FlatTreeEntry>,
+): Promise<OctopusResult | undefined> => {
+  try {
+    return await octopusMerge(
+      ctx,
+      step.head,
+      ids.map((id) => ({ id, name: id })),
+      (merged) => workTreeTakes(ctx, ours, merged),
+    );
+  } catch (err) {
+    if (err instanceof TsgitError && err.data.code === 'OCTOPUS_MERGE_FAILED') return undefined;
+    throw err;
   }
+};
+
+/** git records `ORIG_HEAD` and leaves the message for the next attempt, the index and work tree untouched. */
+const failBeforeLastHead = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
+  await writeOrigHead(ctx, step.head);
+  await writeMergeMsg(ctx, step.original.message);
+  return { kind: 'conflict', conflicts: [] };
+};
+
+const commitOctopus = async (
+  ctx: Context,
+  step: MergeStep,
+  ids: ReadonlyArray<ObjectId>,
+  trees: { readonly tree: ObjectId; readonly headTree: ObjectId },
+): Promise<MergeStepOutcome> => {
+  const refusal = await writeOctopusTree(ctx, { target: trees.tree, head: trees.headTree });
+  if (refusal !== undefined) return refusal;
+  await writeOctopusStop(ctx, step, ids, step.original.message);
+  const id = await commitMerge(ctx, step, trees.tree, ids, rebaseOctopusMergeReflog(ids));
+  await clearMergeStopFiles(ctx);
+  return { kind: 'committed', id };
+};
+
+/** The last head conflicted: the stop a `continue` resolves, `MERGE_MSG` carrying git's hint. */
+const stopOnOctopusConflict = async (
+  ctx: Context,
+  step: MergeStep,
+  ids: ReadonlyArray<ObjectId>,
+  stop: Parameters<typeof writeOctopusConflict>[1],
+): Promise<MergeStepOutcome> => {
+  const refusal = await writeOctopusConflict(ctx, stop, (paths) =>
+    writeOctopusStop(ctx, step, ids, `${step.original.message}\n${conflictsHint(paths)}`),
+  );
+  return refusal ?? { kind: 'conflict', conflicts: stop.result.conflicts };
+};
+
+const writeOctopusStop = async (
+  ctx: Context,
+  step: MergeStep,
+  ids: ReadonlyArray<ObjectId>,
+  message: string,
+): Promise<void> => {
+  await writeMergeHeads(ctx, ids);
+  await writeMergeMode(ctx, 'never');
+  await writeMergeMsg(ctx, message);
+  await writeOrigHead(ctx, step.head);
+};
+
+const keepOriginal = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
+  const moved = await fastForwardHead(ctx, step.source, step.reflogAction);
+  return moved.kind === 'refused' ? moved : { kind: 'committed', id: step.source };
+};
+
+const recreateTwoHead = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
+  const theirs = await lookupLabel(ctx, step.labels[0]!);
+  if (keepsOriginalParents(step, [theirs.id])) return keepOriginal(ctx, step);
   const [base] = await mergeBasesOf(ctx, [step.head, theirs.id]);
   if (base === theirs.id) return { kind: 'kept' };
   const merged = await mergeLabelInto(ctx, step.head, theirs, base);
@@ -212,7 +323,10 @@ export const recreateMerge = async (ctx: Context, step: MergeStep): Promise<Merg
     await persistMergeStop(ctx, theirs.id, step.original.message);
     return merged;
   }
-  return { kind: 'committed', id: await commitMerge(ctx, step, merged.mergedTree, theirs.id) };
+  return {
+    kind: 'committed',
+    id: await commitMerge(ctx, step, merged.mergedTree, [theirs.id], twoHeadReflog(step)),
+  };
 };
 
 /** Merge the labelled commit `theirs` into `head` over their merge base. */
@@ -240,23 +354,31 @@ const commitMerge = async (
   ctx: Context,
   step: MergeStep,
   tree: ObjectId,
-  theirs: ObjectId,
+  merged: ReadonlyArray<ObjectId>,
+  reflog: string,
 ): Promise<ObjectId> => {
   const id = await createCommit(ctx, {
     tree,
-    parents: [step.head, theirs],
+    parents: [step.head, ...merged],
     author: step.original.author,
     committer: await resolveCurrentIdentity(ctx),
     message: step.original.message,
     extraHeaders: [],
   });
-  await advanceHeadToMerge(ctx, step, id);
+  await advanceHeadToMerge(ctx, step, id, reflog);
   return id;
 };
 
-/** Move HEAD from the step's head to the recreated merge, `rebase (merge)`. */
-const advanceHeadToMerge = async (ctx: Context, step: MergeStep, id: ObjectId): Promise<void> => {
-  const message = rebaseMergeReflog(subjectLine(step.original.message), step.reflogAction);
+const twoHeadReflog = (step: MergeStep): string =>
+  rebaseMergeReflog(subjectLine(step.original.message), step.reflogAction);
+
+/** Move HEAD from the step's head to the recreated merge. */
+const advanceHeadToMerge = async (
+  ctx: Context,
+  step: MergeStep,
+  id: ObjectId,
+  message: string,
+): Promise<void> => {
   await getRefStore(ctx).applyRefUpdates([
     {
       kind: 'set',

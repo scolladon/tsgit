@@ -19,6 +19,7 @@ import {
   rebaseEditReflog,
   rebaseFinishOnto,
   rebaseFinishReturningTo,
+  rebaseOctopusMergeReflog,
   rebasePickReflog,
   rebaseRewordReflog,
   rebaseStartCheckout,
@@ -150,6 +151,13 @@ describe('Given the reflog message builders', () => {
     it('Then rebaseRewordReflog renders "rebase (reword): <subject>"', () => {
       // Arrange / Act / Assert
       expect(rebaseRewordReflog('a reword')).toBe('rebase (reword): a reword');
+    });
+
+    it('Then rebaseOctopusMergeReflog lists every merged head under the octopus strategy', () => {
+      // Arrange / Act / Assert
+      expect(rebaseOctopusMergeReflog(['aaa', 'bbb'])).toBe(
+        "merge aaa bbb: Merge made by the 'octopus' strategy.",
+      );
     });
 
     it('Then rebaseContinueReflog renders "rebase (continue): <subject>"', () => {

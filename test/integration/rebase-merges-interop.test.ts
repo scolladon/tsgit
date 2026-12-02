@@ -209,9 +209,9 @@ const rebaseBoth = async (
   dirs: { ours: string; theirs: string },
   gitArgs: ReadonlyArray<string>,
   input: RebaseRunInput,
-): Promise<void> => {
+): Promise<Awaited<ReturnType<typeof rebaseRun>>> => {
   tryRunGitWithExit(['-C', dirs.theirs, 'rebase', ...gitArgs, 'main'], { env: DATED_ENV });
-  await rebaseRun(tsgitAt(dirs.ours), input);
+  return rebaseRun(tsgitAt(dirs.ours), input);
 };
 
 /** main: base, m1 sets f; topic off base: t1 adds a, t2 adds b, t3 sets f, t4 adds c. */
@@ -241,6 +241,85 @@ const twoParentMerge: Shape = (dir) => {
   commitFile(dir, 'f', 'MAIN\n');
   dated(dir, 'checkout', '-q', 'topic');
   installPostRewriteLog(dir);
+};
+
+const OCTOPUS_MESSAGE = "Merge branches 's1' and 's2' into topic";
+
+/** base; s1 and s2 off base each set one file; topic off base: p, the octopus of s1 and s2, q. */
+const octopusSides = (dir: string, files: { s1: [string, string]; s2: [string, string] }): void => {
+  commitFile(dir, 'base');
+  commitFile(dir, 'f', 'base\n');
+  dated(dir, 'checkout', '-q', '-b', 's1');
+  commitFile(dir, files.s1[0], files.s1[1]);
+  dated(dir, 'checkout', '-q', 'main');
+  dated(dir, 'checkout', '-q', '-b', 's2');
+  commitFile(dir, files.s2[0], files.s2[1]);
+  dated(dir, 'checkout', '-q', 'main');
+  dated(dir, 'checkout', '-q', '-b', 'topic');
+};
+
+const advanceMain = (dir: string): void => {
+  dated(dir, 'checkout', '-q', 'main');
+  commitFile(dir, 'm');
+  dated(dir, 'checkout', '-q', 'topic');
+};
+
+/** base; s1, s2 off base add one file each; topic: p, octopus of s1 and s2, q; main gains m. */
+const octopus: Shape = (dir) => {
+  octopusSides(dir, { s1: ['s1', 's1\n'], s2: ['s2', 's2\n'] });
+  commitFile(dir, 'p');
+  dated(dir, 'merge', '-q', 's1', 's2', '-m', OCTOPUS_MESSAGE);
+  commitFile(dir, 'q');
+  advanceMain(dir);
+};
+
+/** The octopus with main unchanged: every instruction fast-forwards. */
+const octopusFastForward: Shape = (dir) => {
+  octopusSides(dir, { s1: ['s1', 's1\n'], s2: ['s2', 's2\n'] });
+  commitFile(dir, 'p');
+  dated(dir, 'merge', '-q', 's1', 's2', '-m', OCTOPUS_MESSAGE);
+  commitFile(dir, 'q');
+};
+
+/** s2 and p both set f; the octopus conflicts on its last head and is resolved by hand. */
+const octopusLastHeadConflict: Shape = (dir) => {
+  octopusSides(dir, { s1: ['s1', 's1\n'], s2: ['f', 'S2\n'] });
+  commitFile(dir, 'f', 'P\n');
+  tryRunGitWithExit(['-C', dir, 'merge', '-q', 's1', 's2', '-m', OCTOPUS_MESSAGE], {
+    env: DATED_ENV,
+  });
+  writeFileSync(path.join(dir, 'f'), 'R\n');
+  dated(dir, 'add', 'f');
+  dated(dir, 'commit', '-q', '--no-edit');
+  commitFile(dir, 'q');
+  advanceMain(dir);
+};
+
+/** s1 and p both set f; the three-parent original is built with commit-tree. */
+const octopusPreLastConflict: Shape = (dir) => {
+  octopusSides(dir, { s1: ['f', 'S1\n'], s2: ['s2', 's2\n'] });
+  commitFile(dir, 'f', 'P\n');
+  dated(dir, 'checkout', 's1', '--', 'f');
+  dated(dir, 'checkout', 's2', '--', 's2');
+  dated(dir, 'commit', '-q', '-m', 'scratch');
+  const tree = dated(dir, 'rev-parse', 'HEAD^{tree}').trim();
+  dated(dir, 'reset', '-q', '--hard', 'HEAD~1');
+  const merged = dated(
+    dir,
+    'commit-tree',
+    tree,
+    '-p',
+    'HEAD',
+    '-p',
+    's1',
+    '-p',
+    's2',
+    '-m',
+    'octo',
+  );
+  dated(dir, 'reset', '-q', '--hard', merged.trim());
+  commitFile(dir, 'q');
+  advanceMain(dir);
 };
 
 /** base carries p; the side commit deletes p and conflicts on k with main's u1; topic merges side. */
@@ -592,4 +671,72 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
       });
     },
   );
+
+  describe.each([
+    { label: 'clean', shape: octopus },
+    { label: 'fast-forward', shape: octopusFastForward },
+  ])('Given an octopus merge that recreates $label', ({ label, shape }) => {
+    describe('When both tools rebase it with merges', () => {
+      it('Then the three-parent merge, the reflogs and ORIG_HEAD agree', async () => {
+        // Arrange
+        const dirs = setUp(`octopus-${label}`, shape);
+        const sut = rebaseBoth;
+
+        // Act
+        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(result.kind).not.toBe('conflict');
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+  });
+
+  describe('Given an octopus merge whose last head conflicts when recreated', () => {
+    describe('When both tools rebase it with merges', () => {
+      it('Then both stop with the same merge heads, message, index and todo state', async () => {
+        // Arrange
+        const dirs = setUp('octopus-last', octopusLastHeadConflict);
+        const sut = rebaseBoth;
+
+        // Act
+        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        if (result.kind !== 'conflict') throw new Error(`expected conflict, got ${result.kind}`);
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(git(dirs.ours, 'ls-files', '--stage')).toEqual(
+          git(dirs.theirs, 'ls-files', '--stage'),
+        );
+        expect(readGit(dirs.ours, 'MERGE_HEAD')).toHaveLength(82);
+        expect(readGit(dirs.ours, 'MERGE_MODE')).toBe('no-ff');
+        expect(readGit(dirs.ours, 'AUTO_MERGE')).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given an octopus merge whose first head conflicts with HEAD when recreated', () => {
+    describe('When both tools rebase it with merges', () => {
+      it('Then both stop with a clean tree and index, the message alone and no merge heads', async () => {
+        // Arrange
+        const dirs = setUp('octopus-mid', octopusPreLastConflict);
+        const sut = rebaseBoth;
+
+        // Act
+        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        if (result.kind !== 'conflict') throw new Error(`expected conflict, got ${result.kind}`);
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(git(dirs.ours, 'ls-files', '--stage')).toEqual(
+          git(dirs.theirs, 'ls-files', '--stage'),
+        );
+        expect(git(dirs.ours, 'status', '--porcelain')).toEqual(
+          git(dirs.theirs, 'status', '--porcelain'),
+        );
+        expect(readGit(dirs.ours, 'MERGE_HEAD')).toBeUndefined();
+        expect(readGit(dirs.ours, 'MERGE_MSG')).toBe('octo\n');
+      });
+    });
+  });
 });

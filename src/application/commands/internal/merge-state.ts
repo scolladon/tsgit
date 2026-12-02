@@ -27,6 +27,7 @@ import {
   SQUASH_MSG,
 } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
+import { removeIfPresent } from '../../primitives/internal/fs-probes.js';
 import { deleteRootRef, readRootRef, writeRootRef } from '../../primitives/internal/root-ref.js';
 
 const mergeHeadPath = (ctx: Context): string => `${ctx.layout.gitDir}/${MERGE_HEAD}`;
@@ -66,6 +67,13 @@ export const readsNoFastForward = async (ctx: Context): Promise<boolean> => {
 /** Write `.git/MERGE_MSG` containing the merge message draft. */
 export const writeMergeMsg = async (ctx: Context, message: string): Promise<void> => {
   await ctx.fs.write(mergeMsgPath(ctx), encodeEscaped(message));
+};
+
+/** Drop `MERGE_HEAD`, `MERGE_MODE` and `MERGE_MSG` once the merge they describe is committed. */
+export const clearMergeStopFiles = async (ctx: Context): Promise<void> => {
+  for (const path of [mergeHeadPath(ctx), mergeModePath(ctx), mergeMsgPath(ctx)]) {
+    await removeIfPresent(ctx.fs, path);
+  }
 };
 
 /** Record the pre-merge HEAD commit in the `ORIG_HEAD` root ref. */
