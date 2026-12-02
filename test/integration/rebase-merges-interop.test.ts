@@ -42,7 +42,13 @@ import {
   outcomeOfGitStderr,
   outcomeOfTsgitRefusal,
 } from './occupant-displacement-fixtures.js';
-import { installPostRewriteLog, rewriteGroups } from './rebase-hook-log.js';
+import {
+  installHookLog,
+  installPostRewriteLog,
+  readHookLog,
+  rewriteGroups,
+  truncateHookLog,
+} from './rebase-hook-log.js';
 import {
   ABORT_ROWS,
   type AbortRow,
@@ -410,6 +416,41 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
 
         // Assert
         expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+
+    describe('When both tools resolve and continue under logging commit hooks', () => {
+      /** The log through the merge commit's `post-commit`; git's editor template (comment lines, sizes, blanks) is the only difference, and a pick after the merge is out of the comparison. */
+      const mergeCommitHooks = (dir: string): ReadonlyArray<string> => {
+        const lines = readHookLog(dir)
+          .split('\n')
+          .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line));
+        return lines.slice(0, lines.indexOf('post-commit') + 1);
+      };
+
+      it('Then prepare-commit-msg and post-commit fire as in git, with no pre-commit or commit-msg', async () => {
+        // Arrange
+        const dirs = setUp('stop-continue-hooks', forked({ conflict: true }));
+        await rebaseBoth(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+        for (const dir of [dirs.ours, dirs.theirs]) {
+          installHookLog(dir, ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit']);
+          truncateHookLog(dir);
+          writeFileSync(path.join(dir, 'y'), 'st\n');
+          dated(dir, 'add', 'y');
+        }
+        const sut = rebaseContinue;
+
+        // Act
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--continue'], { env: DATED_ENV });
+        await sut(tsgitAt(dirs.ours));
+
+        // Assert
+        expect(mergeCommitHooks(dirs.ours)).toEqual(mergeCommitHooks(dirs.theirs));
+        expect(mergeCommitHooks(dirs.ours)).toEqual([
+          'prepare-commit-msg COMMIT_EDITMSG message',
+          "Merge branch 'side' into topic",
+          'post-commit',
+        ]);
       });
     });
 

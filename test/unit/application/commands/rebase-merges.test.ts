@@ -20,6 +20,7 @@ import { resolveRef } from '../../../../src/application/primitives/resolve-ref.j
 import type { TsgitError } from '../../../../src/domain/error.js';
 import type { CommitData, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { scriptedHookRunner } from './fixtures.js';
 
 const AUTHOR = { name: 'Feat', email: 'feat@y', timestamp: 100, timezoneOffset: '+0000' };
 
@@ -347,6 +348,35 @@ describe('rebaseRun with rebaseMerges', () => {
       });
     });
 
+    describe('When the conflict is resolved with every commit hook wired and the rebase continued', () => {
+      it('Then the merge commit fires prepare-commit-msg with the merge message then post-commit', async () => {
+        // Arrange
+        let ctx!: Context;
+        const { runner, log } = scriptedHookRunner(() => ctx);
+        ctx = createMemoryContext({ hooks: runner });
+        await conflictingSeed(ctx);
+        await rebaseRun(ctx, { upstream: 'main', rebaseMerges: true });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/y`, 'st\n');
+        await add(ctx, ['y']);
+        log.length = 0;
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const commitHooks = log.filter(({ name }) => name !== 'post-rewrite');
+        expect(commitHooks.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
+          {
+            name: 'prepare-commit-msg',
+            args: [`${ctx.layout.gitDir}/COMMIT_EDITMSG`, 'message'],
+            file: "Merge branch 'side' into topic\n",
+          },
+          { name: 'post-commit', args: [], file: undefined },
+        ]);
+      });
+    });
+
     describe('When the conflict is resolved to the tree HEAD already holds and the rebase continued', () => {
       it('Then no merge commit is made, as git commits nothing for an index equal to HEAD', async () => {
         // Arrange
@@ -444,8 +474,9 @@ const cousinSeed = async (): Promise<Context> => {
 };
 
 /** The merge resolved a `y` add/add conflict by hand, so replaying it conflicts again. */
-const conflictingSeed = async (): Promise<{ ctx: Context; merge: ObjectId }> => {
-  const ctx = createMemoryContext();
+const conflictingSeed = async (
+  ctx: Context = createMemoryContext(),
+): Promise<{ ctx: Context; merge: ObjectId }> => {
   await init(ctx);
   await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
   await commitFile(ctx, 'base');

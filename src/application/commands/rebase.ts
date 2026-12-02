@@ -1257,6 +1257,16 @@ const replayContextOf = (
   onEmpty,
 });
 
+/** git's `--continue` commit runs `prepare-commit-msg` (source `message`) over the stop's message
+ *  and returns the comment-stripped result; `--no-verify` semantics skip `commit-msg`. */
+const commitResolutionMessage = (ctx: Context, text: string): Promise<string> =>
+  applyCommitMessageHooks(ctx, text, {
+    source: 'message',
+    noVerify: true,
+    allowEmptyMessage: false,
+    cleanup: 'strip',
+  });
+
 /** Commit the staged resolution as the stopped commit (its author, the current
  *  committer, its comment-stripped message) on top of HEAD. */
 const commitStoppedResolution = async (
@@ -1266,8 +1276,7 @@ const commitStoppedResolution = async (
   { head, mergeHead }: { readonly head: ObjectId; readonly mergeHead: ObjectId | undefined },
 ): Promise<ObjectId> => {
   await assertDiffConfigValid(ctx, 'status');
-  // Stryker disable next-line BooleanLiteral: equivalent — the rebase `message` file carries the replayed commit's subject, so the stripped/sanitised message is always non-empty here and the empty-message guard never fires.
-  const message = sanitizeMessage(stripComments(state.message), { allowEmpty: false });
+  const message = await commitResolutionMessage(ctx, state.message);
   const created = await commitAndAdvance(ctx, {
     tree,
     parent: head,
@@ -1277,6 +1286,7 @@ const commitStoppedResolution = async (
     message,
     reflog: rebaseContinueReflog(subjectLine(message)),
   });
+  await runInformationalHook(ctx, 'post-commit');
   // A stopped `merge -C` commits as `git commit` does, which ends the merge.
   if (mergeHead !== undefined) await removeCommittedState(ctx);
   return created;
@@ -2460,8 +2470,7 @@ const commitFixupResolution = async (
 ): Promise<ObjectId> => {
   await assertDiffConfigValid(ctx, 'status');
   const baseData = await readCommitData(ctx, currentHead);
-  // Stryker disable next-line BooleanLiteral: equivalent — `state.message` is the stopped commit's (non-empty) message persisted at the stop, so the cleaned result is never empty here and the empty-message guard never fires.
-  const message = sanitizeMessage(stripComments(state.message), { allowEmpty: false });
+  const message = await commitResolutionMessage(ctx, state.message);
   const created = await commitAndAdvance(ctx, {
     tree,
     parent: baseData.parents[0],
@@ -2471,6 +2480,7 @@ const commitFixupResolution = async (
     reflog: rebaseContinueReflog(subjectLine(message)),
     carried: amendedExtraHeaders(baseData.extraHeaders),
   });
+  await runInformationalHook(ctx, 'post-commit');
   await fireAmendRewrite(ctx, currentHead, created);
   return created;
 };

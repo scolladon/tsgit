@@ -1440,8 +1440,7 @@ describe('rebaseRun — unrelated histories', () => {
 });
 
 /** base f=l1/l2; topic adds a.txt (t1) then edits f (t2); main edits f conflictingly. */
-const seedConflict = async (): Promise<Context> => {
-  const ctx = createMemoryContext();
+const seedConflict = async (ctx: Context = createMemoryContext()): Promise<Context> => {
   await init(ctx);
   await setUser(ctx);
   await writeAddCommit(ctx, 'f.txt', 'l1\nl2\n', 'base');
@@ -2688,15 +2687,17 @@ describe('rebaseRun (interactive) — empty reword/squash message', () => {
 
 /** topic off base: t1 (a.txt clean), t2 (f.txt=TOPIC), t3 (c.txt clean); main
  *  advances with m1 (f.txt=MAIN) — replaying t2 onto main conflicts. */
-const seedTopicConflict = async (
-  hooks?: MemoryHookRunner,
+const seedTopicConflict = (hooks?: MemoryHookRunner): ReturnType<typeof seedTopicConflictOn> =>
+  seedTopicConflictOn(createMemoryContext(hooks === undefined ? undefined : { hooks }));
+
+const seedTopicConflictOn = async (
+  ctx: Context,
 ): Promise<{
   ctx: Context;
   t1: ObjectId;
   t2: ObjectId;
   t3: ObjectId;
 }> => {
-  const ctx = createMemoryContext(hooks === undefined ? undefined : { hooks });
   await init(ctx);
   await setUser(ctx);
   await writeAddCommit(ctx, 'f.txt', 'L\n', 'base');
@@ -6162,6 +6163,232 @@ describe('rebase stop cleanup on resume', () => {
         expect(await gitFileExists(ctx, 'MERGE_MSG')).toBe(false);
         expect(await gitFileExists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
         expect(await gitFileExists(ctx, 'AUTO_MERGE')).toBe(false);
+      });
+    });
+  });
+});
+
+const seedScriptedConflict = async (
+  script: Partial<Record<HookName, HookScript>>,
+): Promise<{ ctx: Context; log: ScriptedHookCall[] }> => {
+  let ctx!: Context;
+  const { runner, log } = scriptedHookRunner(() => ctx, script);
+  ctx = createMemoryContext({ hooks: runner });
+  await seedConflict(ctx);
+  log.length = 0;
+  return { ctx, log };
+};
+
+const resolveConflict = async (ctx: Context): Promise<void> => {
+  await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nRESOLVED\n');
+  await add(ctx, ['f.txt']);
+};
+
+describe('rebaseContinue (commit hooks)', () => {
+  describe('Given a flat conflict stop resolved with every commit hook wired', () => {
+    describe('When continued', () => {
+      it('Then the resolution commit fires prepare-commit-msg with the stop message and post-commit', async () => {
+        // Arrange
+        const { ctx, log } = await seedScriptedConflict({});
+        await resolveConflict(ctx);
+        const sut = rebaseContinue;
+        const editMsg = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const commitHooks = log.filter((call) => !rebaseRewriteCall(call));
+        expect(commitHooks.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
+          {
+            name: 'prepare-commit-msg',
+            args: [editMsg, 'message'],
+            file: 't2\n\n# Conflicts:\n#\tf.txt\n',
+          },
+          { name: 'post-commit', args: [], file: undefined },
+        ]);
+      });
+    });
+  });
+});
+
+describe('rebaseContinue (meld commit hooks)', () => {
+  describe('Given a squash meld conflict resolved with every commit hook wired', () => {
+    describe('When continued', () => {
+      it('Then the group commit fires prepare-commit-msg with the template, post-commit, then post-rewrite amend', async () => {
+        // Arrange
+        let ctx!: Context;
+        const { runner, log } = scriptedHookRunner(() => ctx, {});
+        ctx = createMemoryContext({ hooks: runner });
+        const { t1, t2 } = await seedTopicConflictOn(ctx);
+        await rebaseRun(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t2 },
+          ],
+        });
+        await resolveConflict(ctx);
+        log.length = 0;
+        const sut = rebaseContinue;
+        const editMsg = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const commitHooks = log.filter((call) => !rebaseRewriteCall(call));
+        expect(commitHooks.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
+          {
+            name: 'prepare-commit-msg',
+            args: [editMsg, 'message'],
+            file: '# This is a combination of 2 commits.\n# This is the 1st commit message:\n\nt1 subject\n\n# This is the commit message #2:\n\nt2 subject\n',
+          },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'post-rewrite', args: ['amend'], file: undefined },
+        ]);
+      });
+    });
+  });
+});
+
+const hookNames = (log: ReadonlyArray<ScriptedHookCall>): ReadonlyArray<string> =>
+  log.filter((call) => !rebaseRewriteCall(call)).map(({ name }) => name);
+
+const seedScriptedMeldStop = async (
+  script: Partial<Record<HookName, HookScript>>,
+): Promise<{ ctx: Context; log: ScriptedHookCall[] }> => {
+  let ctx!: Context;
+  const { runner, log } = scriptedHookRunner(() => ctx, script);
+  ctx = createMemoryContext({ hooks: runner });
+  const { t1, t2 } = await seedTopicConflictOn(ctx);
+  await rebaseRun(ctx, {
+    upstream: 'main',
+    interactive: [
+      { action: 'pick', oid: t1 },
+      { action: 'squash', oid: t2 },
+    ],
+  });
+  await resolveConflict(ctx);
+  log.length = 0;
+  return { ctx, log };
+};
+
+const refusalOf = async (run: () => Promise<unknown>): Promise<TsgitError['data']> => {
+  try {
+    await run();
+  } catch (err) {
+    return (err as TsgitError).data;
+  }
+  throw new Error('expected a refusal');
+};
+
+describe('rebaseContinue (commit hooks, further stop kinds)', () => {
+  describe('Given an interactive pick stop resolved', () => {
+    describe('When continued', () => {
+      it('Then it fires prepare-commit-msg then post-commit', async () => {
+        // Arrange
+        let ctx!: Context;
+        const { runner, log } = scriptedHookRunner(() => ctx, {});
+        ctx = createMemoryContext({ hooks: runner });
+        const { t1, t2 } = await seedTopicConflictOn(ctx);
+        await rebaseRun(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'pick', oid: t2 },
+          ],
+        });
+        await resolveConflict(ctx);
+        log.length = 0;
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(hookNames(log)).toEqual(['prepare-commit-msg', 'post-commit']);
+        expect(log[0]?.args[1]).toBe('message');
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg that rewrites the message', () => {
+    describe('When a flat stop is continued', () => {
+      it('Then the commit and its reflog entry carry the rewritten message', async () => {
+        // Arrange
+        const script: Partial<Record<HookName, HookScript>> = {};
+        const { ctx } = await seedScriptedConflict(script);
+        await resolveConflict(ctx);
+        script['prepare-commit-msg'] = { rewrite: 'rewritten by prepare-commit-msg\n' };
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const tip = await resolveRef(ctx, 'refs/heads/topic' as RefName);
+        expect((await readCommit(ctx, tip)).message).toBe('rewritten by prepare-commit-msg\n');
+        expect(await reflogMessages(ctx, 'HEAD')).toContain(
+          'rebase (continue): rewritten by prepare-commit-msg',
+        );
+      });
+    });
+  });
+
+  describe('Given a refusing prepare-commit-msg', () => {
+    describe('When a flat stop is continued', () => {
+      it('Then it throws HOOK_FAILED and keeps the stop with the resolution staged', async () => {
+        // Arrange
+        const script: Partial<Record<HookName, HookScript>> = {};
+        const { ctx } = await seedScriptedConflict(script);
+        await resolveConflict(ctx);
+        script['prepare-commit-msg'] = { exitCode: 1 };
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const indexBefore = (await readIndex(ctx)).entries;
+        const sut = rebaseContinue;
+
+        // Act
+        const data = await refusalOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toMatchObject({
+          code: 'HOOK_FAILED',
+          hook: 'prepare-commit-msg',
+          exitCode: 1,
+        });
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+        expect(await gitFileExists(ctx, 'MERGE_MSG')).toBe(true);
+        expect(await gitFileExists(ctx, 'rebase-merge/stopped-sha')).toBe(true);
+        expect(await gitFileExists(ctx, 'rebase-merge/message')).toBe(true);
+        expect((await readIndex(ctx)).entries).toEqual(indexBefore);
+      });
+    });
+
+    describe('When a meld stop is continued', () => {
+      it('Then it throws HOOK_FAILED and keeps the stop with the resolution staged', async () => {
+        // Arrange
+        const script: Partial<Record<HookName, HookScript>> = {};
+        const { ctx } = await seedScriptedMeldStop(script);
+        script['prepare-commit-msg'] = { exitCode: 1 };
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const indexBefore = (await readIndex(ctx)).entries;
+        const sut = rebaseContinue;
+
+        // Act
+        const data = await refusalOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toMatchObject({
+          code: 'HOOK_FAILED',
+          hook: 'prepare-commit-msg',
+          exitCode: 1,
+        });
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+        expect(await gitFileExists(ctx, 'MERGE_MSG')).toBe(true);
+        expect(await gitFileExists(ctx, 'rebase-merge/stopped-sha')).toBe(true);
+        expect(await gitFileExists(ctx, 'rebase-merge/message')).toBe(true);
+        expect((await readIndex(ctx)).entries).toEqual(indexBefore);
       });
     });
   });

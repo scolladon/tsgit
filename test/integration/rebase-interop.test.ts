@@ -2704,3 +2704,151 @@ function extraHeaderLines(dir: string, rev: string): string {
     .filter((line) => !/^(tree|parent|author|committer) /.test(line))
     .join('\n');
 }
+
+describe.skipIf(!GIT_AVAILABLE)('rebase continue commit hooks interop', () => {
+  let pair: PeerPair;
+  const COMMIT_HOOKS = [
+    'pre-commit',
+    'prepare-commit-msg',
+    'commit-msg',
+    'post-commit',
+    'post-rewrite',
+  ];
+
+  beforeEach(async () => {
+    pair = await makePeerPair('rebase-continue-hooks');
+  });
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  /** base f=L; topic t1 adds a, t2 adds b, t3 sets f; main sets f too. */
+  const buildConflicting = (dir: string): void => {
+    runGit(['init', '-q', '-b', 'main', dir]);
+    configGit(dir);
+    writeWork(dir, 'f.txt', 'L\n');
+    git(dir, 'add', 'f.txt');
+    gitCommit(dir, 'base');
+    git(dir, 'checkout', '-q', '-b', 'topic');
+    for (const [rel, body, title] of [
+      ['a.txt', 'a\n', 't1 subject'],
+      ['b.txt', 'b\n', 't2 subject'],
+      ['f.txt', 'TOPIC\n', 't3 subject'],
+    ] as const) {
+      writeWork(dir, rel, body);
+      git(dir, 'add', rel);
+      gitCommit(dir, title);
+    }
+    git(dir, 'checkout', '-q', 'main');
+    writeWork(dir, 'f.txt', 'MAIN\n');
+    git(dir, 'add', 'f.txt');
+    gitCommit(dir, 'm1');
+    git(dir, 'checkout', '-q', 'topic');
+    installHookLog(dir, COMMIT_HOOKS);
+  };
+
+  const topicOid = (dir: string, nth: number): string => oidAt(dir, `topic~${3 - nth}`);
+
+  const stopOn = async (picks: ReadonlyArray<readonly [string, number]>): Promise<void> => {
+    for (const dir of [pair.peer, pair.ours]) buildConflicting(dir);
+    const todo = (dir: string): ReadonlyArray<string> =>
+      picks.map(([action, nth]) => `${action} ${topicOid(dir, nth)}`);
+    gitRebaseTodo(pair.peer, 'main', todo(pair.peer));
+    const repo = await openRepository({ cwd: pair.ours });
+    try {
+      await repo.rebase.run({
+        upstream: 'main',
+        interactive: picks.map(([action, nth]) => ({
+          action: action as 'pick' | 'squash',
+          oid: topicOid(pair.ours, nth),
+        })),
+      });
+    } finally {
+      await repo.dispose();
+    }
+    for (const dir of [pair.peer, pair.ours]) {
+      writeWork(dir, 'f.txt', 'RESOLVED\n');
+      git(dir, 'add', 'f.txt');
+      truncateHookLog(dir);
+    }
+  };
+
+  const continueBoth = async (): Promise<number> => {
+    const peer = gitRebaseStep(pair.peer, '--continue');
+    const repo = await openRepository({ cwd: pair.ours });
+    try {
+      await repo.rebase.continue();
+    } finally {
+      await repo.dispose();
+    }
+    return peer.exitCode;
+  };
+
+  /** The hook log, ids named by first appearance; git's editor template (comment lines, sizes, blanks) is the only difference. */
+  const hookLines = (dir: string): ReadonlyArray<string> => {
+    const seen: string[] = [];
+    const named = (oid: string): string => {
+      if (!seen.includes(oid)) seen.push(oid);
+      return `<${seen.indexOf(oid)}>`;
+    };
+    return readHookLog(dir)
+      .split('\n')
+      .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line))
+      .map((line) => line.replace(/[0-9a-f]{40}/g, named));
+  };
+
+  describe('Given a pick stop resolved', () => {
+    describe('When continued', () => {
+      it('Then prepare-commit-msg and post-commit fire as in git, with no pre-commit or commit-msg', async () => {
+        // Arrange
+        await stopOn([
+          ['pick', 1],
+          ['pick', 2],
+          ['pick', 3],
+        ]);
+        const sut = continueBoth;
+
+        // Act
+        const exitCode = await sut();
+
+        // Assert
+        expect(exitCode).toBe(0);
+        expect(hookLines(pair.ours)).toEqual(hookLines(pair.peer));
+        expect(hookLines(pair.ours).slice(0, 3)).toEqual([
+          'prepare-commit-msg COMMIT_EDITMSG message',
+          't3 subject',
+          'post-commit',
+        ]);
+      });
+    });
+  });
+
+  describe('Given a meld stop resolved', () => {
+    describe('When continued', () => {
+      it('Then prepare-commit-msg, post-commit and post-rewrite amend fire as in git', async () => {
+        // Arrange
+        await stopOn([
+          ['pick', 1],
+          ['squash', 3],
+        ]);
+        const sut = continueBoth;
+
+        // Act
+        const exitCode = await sut();
+
+        // Assert
+        expect(exitCode).toBe(0);
+        expect(hookLines(pair.ours)).toEqual(hookLines(pair.peer));
+        expect(
+          hookLines(pair.ours)
+            .filter((line) => /^(pre-commit|prepare|commit-msg|post)/.test(line))
+            .slice(0, 3),
+        ).toEqual([
+          'prepare-commit-msg COMMIT_EDITMSG message',
+          'post-commit',
+          'post-rewrite amend',
+        ]);
+      });
+    });
+  });
+});
