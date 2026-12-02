@@ -8,17 +8,19 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { treeOf as commitTreeOf } from '../../../../src/application/commands/internal/history-rewrite.js';
 import { asMergeDirtyError } from '../../../../src/application/commands/internal/merge-dirty-error.js';
-import * as resetWorktreeMod from '../../../../src/application/commands/internal/reset-worktree.js';
 import {
   buildConflictIndexEntries,
-  type MergeRunInput,
   materialiseConflictBytes,
+  writeConflictToTree,
+  writeOutcomeToTree,
+} from '../../../../src/application/commands/internal/merge-worktree-write.js';
+import * as resetWorktreeMod from '../../../../src/application/commands/internal/reset-worktree.js';
+import {
+  type MergeRunInput,
   mergeRun,
   resolveMergeAuthor,
   resolveMergeCommitter,
-  writeConflictToTree,
   writeNestedTree,
-  writeOutcomeToTree,
 } from '../../../../src/application/commands/merge.js';
 import { reset } from '../../../../src/application/commands/reset.js';
 import { rm } from '../../../../src/application/commands/rm.js';
