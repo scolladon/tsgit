@@ -44,7 +44,7 @@ moved 21 entries and 10 sub-rows there.
 | 1 | ~~**6.0.0**~~ shipped 2026-10-21 (v6.0.0, #315) | ~~#322~~ · ~~#321~~ · ~~#306~~ · ~~32.31~~ | breaking `FileSystem.write` released; ~~#321~~ was a reported user failure |
 | 2 | **fsck + git 2.56** (floats) | ~~#311~~ + ~~31.8~~ paired · ~~32.18~~ · ~~32.19~~ · ~~32.26~~ · ~~32.48~~ · ~~32.49~~ · ~~32.13~~ · ~~32.12~~ · ~~32.1 row D10~~ · ~~32.56~~ | git 2.56 landed with ~~#311~~; the corrupt-input rows of this cut moved to the ledger (ADR-1170), leaving two wrong-result rows on well-formed repositories |
 | 3 | **writers** | ~~32.11~~ non-breaking parts shipped (dialect, unmatched glob, `describe`, `name-rev`; the breaking tail is 32.11b in row 8) · ~~32.38~~ · ~~32.29~~ · ~~32.27~~ · ~~32.22~~ · ~~32.30~~ · ~~32.32~~ · ~~32.40~~ · ~~32.41~~ · ~~32.44~~ · ~~32.60~~ · ~~32.67~~ · ~~32.74~~ · ~~32.82~~ · ~~32.91~~ · ~~32.87~~ · ~~32.92~~ · 32.1 rows ~~A6~~, ~~A23~~, ~~D5~~, ~~D16~~ | data-integrity and wrong-result in `add` / `checkout` / `stash` / `status`; ~~32.38~~ led the cut: every repository with a submodule read dirty |
-| 4 | **sequencer** | ~~32.93~~ · ~~32.102~~ · ~~32.16~~ · 32.17 · 32.103 · 32.10 · 32.8 · 32.20 · ~~32.39~~ · 32.43 · 32.1 rows A2, A13, A20, B17, C6 | refusal mismatches in `merge` / `rebase` / `push` |
+| 4 | **sequencer** | ~~32.93~~ · ~~32.102~~ · ~~32.16~~ · ~~32.17~~ · 32.103 · 32.10 · 32.8 · 32.20 · ~~32.39~~ · 32.43 · 32.1 rows A2, A13, A20, B17, C6 | refusal mismatches in `merge` / `rebase` / `push` |
 | 5 | **local perf** | #310 → 31.5 · 31.12 · 31.13 | investigate #310 before measuring 31.5; 31.12 builds on the cache-tree (#322) |
 | 6 | **transport perf** | 31.6 · 32.5 · #307 · #308 | same receive path (index-pack, inflate) |
 | 7 | **subsystems** | 32.7 → 32.1 row B5 · 32.35 | global config is read by every caller with a `~/.gitconfig`; 32.35 answers `OBJECT_NOT_FOUND` after a concurrent fetch or gc; 32.7 crosses the containment boundary (security review first) |
@@ -648,7 +648,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 - [x] **32.16** Push refusals and hook gaps — all pre-existing, pinned against git 2.55: · ADRs 1308–1312 · design/push-up-to-date-hook-ambiguous-src.md
   - an all-up-to-date push skips `pre-push` (git 2.55 runs it with empty stdin and prints `Everything up-to-date`; tsgit returns before the hook);
   - an ambiguous source with a branch and a tag both named `dup` (`push ../r dup:x`: git `error: src refspec dup matches more than one`, exit 1; tsgit pushes `refs/heads/dup`).
-- [ ] **32.17** Rebase sequencer state and `--rebase-merges` octopus — pre-existing, pinned against git 2.55:
+- [x] **32.17** Rebase sequencer state and `--rebase-merges` octopus — pre-existing, pinned against git 2.55 (rows 1–3 already fixed by #331, pinned as regression rows on git 2.56.1): · ADRs 1313–1323 · design/rebase-sequencer-state-octopus.md
   - skipping a squash-conflict or interactive conflict stop drops the skipped commit from `post-rewrite` stdin (`pick t1, squash t2 (conflict), pick t3` + skip: git `t1 g` / `t2 g` / `t3 tip`, tsgit `t1` / `t3`; `pick t1, pick t2 (conflict), drop t3` + skip: git `t1 x` / `t2 x`, tsgit `t1` only);
   - `rebase-merge/current-fixups` ends with `\n` (git: none, 47 bytes for one entry);
   - the first line of `rewritten-pending` holds the rebased group's base oid (git: the original oid);
