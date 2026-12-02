@@ -2940,7 +2940,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       });
 
       describe.each(['pre-commit', 'prepare-commit-msg', 'commit-msg'])(
-        'When %s exits 1',
+        'and %s exits 1',
         (hook) => {
           const refuse = async (): Promise<unknown> => {
             prepare();

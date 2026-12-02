@@ -781,7 +781,7 @@ const mergeAlreadyMergedSide = async (ctx: Context, octopus: ObjectId): Promise<
 /**
  * base (with f); s1 and s2 off base; topic: p sets f, an octopus of p, s1 and s2, q; main gains m.
  * `conflictOn` names the head whose change to f collides with p's, so replaying the octopus
- * stops on it (`last`, resolved by hand) or fails before it (`first`).
+ * stops on that head (`last`, resolved by hand) or fails on an earlier head (`first`).
  */
 const octopusSeed = async (
   conflictOn: 'first' | 'last' | 'clean',
