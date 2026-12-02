@@ -842,6 +842,8 @@ function extractDetail(data: TsgitErrorData): string {
     case 'ATOMIC_PUSH_UNSUPPORTED':
       return 'the receiving end does not support --atomic push';
     case 'PUSH_REFSPEC_UNMATCHED':
+    case 'PUSH_SRC_REFSPEC_UNMATCHED':
+    case 'PUSH_NO_REFS_IN_COMMON':
       return `failed to push some refs to '${data.url}'`;
     case 'REMOTE_REF_NOT_FOUND':
       return `couldn't find remote ref ${data.ref}`;

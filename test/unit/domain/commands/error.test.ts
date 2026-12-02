@@ -84,9 +84,11 @@ import {
   pushDefaultNothing,
   pushDetachedNoRefspec,
   pushMultipleUpstreams,
+  pushNoRefsInCommon,
   pushRefspecUnmatched,
   pushRejected,
   pushRemoteNotUpstream,
+  pushSourceUnmatched,
   pushUpstreamNameMismatch,
   remoteAdvertisesNoRefs,
   remoteExists,
@@ -2763,6 +2765,49 @@ describe('domain commands error — extractDetail message formatting', () => {
           code: 'PUSH_REFSPEC_UNMATCHED',
           url: 'https://example.com/r.git',
           unmatched: [{ dst: 'nope', reason: 'ambiguous' }],
+        });
+      });
+    });
+  });
+
+  describe('Given the pushSourceUnmatched error helper', () => {
+    describe('When called with a url and two entries', () => {
+      it('Then data carries code, url and each entry in order', () => {
+        // Arrange
+        const sut = pushSourceUnmatched;
+
+        // Act
+        const result = sut('https://example.com/r.git', [
+          { src: 'nope', reason: 'no-match' },
+          { src: 'dup', reason: 'ambiguous' },
+        ]);
+
+        // Assert
+        expect(result.data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [
+            { src: 'nope', reason: 'no-match' },
+            { src: 'dup', reason: 'ambiguous' },
+          ],
+        });
+      });
+    });
+  });
+
+  describe('Given the pushNoRefsInCommon error helper', () => {
+    describe('When called with a url', () => {
+      it('Then data carries code and url', () => {
+        // Arrange
+        const sut = pushNoRefsInCommon;
+
+        // Act
+        const result = sut('https://example.com/r.git');
+
+        // Assert
+        expect(result.data).toEqual({
+          code: 'PUSH_NO_REFS_IN_COMMON',
+          url: 'https://example.com/r.git',
         });
       });
     });

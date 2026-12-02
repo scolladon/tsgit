@@ -569,6 +569,12 @@ export type CommandError =
       readonly url: string;
       readonly unmatched: ReadonlyArray<PushUnmatchedRefspec>;
     }
+  | {
+      readonly code: 'PUSH_SRC_REFSPEC_UNMATCHED';
+      readonly url: string;
+      readonly unmatched: ReadonlyArray<PushUnmatchedSource>;
+    }
+  | { readonly code: 'PUSH_NO_REFS_IN_COMMON'; readonly url: string }
   | { readonly code: 'PUSH_DETACHED_NO_REFSPEC' }
   | { readonly code: 'REMOTE_REF_NOT_FOUND'; readonly ref: string }
   | {
@@ -1759,6 +1765,27 @@ export const pushRefspecUnmatched = (
   url: string,
   unmatched: ReadonlyArray<PushUnmatchedRefspec>,
 ): TsgitError => new TsgitError({ code: 'PUSH_REFSPEC_UNMATCHED', url, unmatched });
+
+/**
+ * Why a push refspec's source matched no single local ref: git's
+ * `src refspec <src> matches more than one` and `src refspec <src> does not match any`.
+ */
+export interface PushUnmatchedSource {
+  readonly src: string;
+  readonly reason: 'ambiguous' | 'no-match';
+}
+
+// Refusal: one or more refspec sources matched no single local ref. Every source
+// is checked before connecting; nothing is sent and no hook runs.
+export const pushSourceUnmatched = (
+  url: string,
+  unmatched: ReadonlyArray<PushUnmatchedSource>,
+): TsgitError => new TsgitError({ code: 'PUSH_SRC_REFSPEC_UNMATCHED', url, unmatched });
+
+// Refusal: a matching push to a peer that advertises no ref, raised after the
+// pre-push hook and before the send gates.
+export const pushNoRefsInCommon = (url: string): TsgitError =>
+  new TsgitError({ code: 'PUSH_NO_REFS_IN_COMMON', url });
 
 // Refusal: a fetch refspec naming one remote ref the remote does not advertise.
 export const remoteRefNotFound = (ref: string): TsgitError =>

@@ -4,6 +4,7 @@ export type {
   BranchMarkFailure,
   CommandError,
   PushUnmatchedRefspec,
+  PushUnmatchedSource,
   RebaseRevisionFailure,
   UntrackedNotRestored,
 } from './error.js';

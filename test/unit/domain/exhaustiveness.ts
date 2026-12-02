@@ -289,6 +289,8 @@ export function assertExhaustiveSwitch(data: TsgitErrorData): void {
     case 'SIGNED_PUSH_UNSUPPORTED':
     case 'ATOMIC_PUSH_UNSUPPORTED':
     case 'PUSH_REFSPEC_UNMATCHED':
+    case 'PUSH_SRC_REFSPEC_UNMATCHED':
+    case 'PUSH_NO_REFS_IN_COMMON':
     case 'REMOTE_REF_NOT_FOUND':
     case 'FETCH_REFSPEC_CONFLICT':
     case 'FETCH_REJECTED':
