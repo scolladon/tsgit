@@ -42,6 +42,12 @@ import {
   writeTreeOf,
 } from './interop-helpers.js';
 import { outcomeOfGitStderr } from './occupant-displacement-fixtures.js';
+import {
+  gitRebaseStep,
+  gitRebaseTodo,
+  rewriteGroups as groupsOf,
+  installPostRewriteLog,
+} from './rebase-hook-log.js';
 
 const FIXED_DATE = '1700000000 +0000';
 
@@ -1973,6 +1979,396 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         expect(await tsgitRebase(pair.ours, (repo) => repo.rebase.continue())).toBe('ok');
         const subjects = (dir: string): string => git(dir, 'log', '--format=%s', 'main').trim();
         expect(subjects(pair.ours)).toBe(subjects(pair.peer));
+      });
+    });
+  });
+
+  describe('Given a topic whose conflicting commit is skipped or grouped', () => {
+    type Verb = 'pick' | 'squash' | 'fixup' | 'drop' | 'edit' | 'reword';
+    type Line = readonly [Verb, number];
+    type Repo = Awaited<ReturnType<typeof openRepository>>;
+    type Step = (repo: Repo) => Promise<unknown>;
+
+    /** main: base (f=L), m1 (f=MAIN); topic off base: t1 adds a, then T3 t2 sets f and t3 adds c, or T4 t2 adds b, t3 sets f, t4 adds c. */
+    const buildTopic = (dir: string, files: ReadonlyArray<readonly [string, string]>): void => {
+      runGit(['init', '-q', '-b', 'main', dir]);
+      configGit(dir);
+      writeWork(dir, 'f', 'L\n');
+      git(dir, 'add', 'f');
+      gitCommit(dir, 'base');
+      git(dir, 'checkout', '-q', '-b', 'topic');
+      for (const [file, body] of files) {
+        writeWork(dir, file, body);
+        git(dir, 'add', file);
+        gitCommit(dir, `t-${file}`);
+      }
+      git(dir, 'checkout', '-q', 'main');
+      writeWork(dir, 'f', 'MAIN\n');
+      git(dir, 'add', 'f');
+      gitCommit(dir, 'm1');
+      git(dir, 'checkout', '-q', 'topic');
+      installPostRewriteLog(dir);
+    };
+    const T3: ReadonlyArray<readonly [string, string]> = [
+      ['a', 'a\n'],
+      ['f', 'TOPIC\n'],
+      ['c', 'c\n'],
+    ];
+    const T4: ReadonlyArray<readonly [string, string]> = [
+      ['a', 'a\n'],
+      ['b', 'b\n'],
+      ['f', 'TOPIC\n'],
+      ['c', 'c\n'],
+    ];
+
+    const commitOid = (dir: string, count: number, nth: number): string =>
+      oidAt(dir, `topic~${count - nth}`);
+
+    const instructions = (dir: string, count: number, lines: ReadonlyArray<Line>) =>
+      lines.map(([action, nth]) => {
+        const oid = commitOid(dir, count, nth);
+        return action === 'reword' ? { action, oid, message: 't-a' } : { action, oid };
+      });
+
+    const withRepo = async (dir: string, ...steps: ReadonlyArray<Step>): Promise<void> => {
+      const repo = await openRepository({ cwd: dir });
+      try {
+        for (const step of steps) await step(repo);
+      } finally {
+        await repo.dispose();
+      }
+    };
+
+    const startBoth = async (
+      files: ReadonlyArray<readonly [string, string]>,
+      lines: ReadonlyArray<Line>,
+    ): Promise<void> => {
+      for (const dir of [pair.peer, pair.ours]) buildTopic(dir, files);
+      const todo = instructions(pair.peer, files.length, lines).map(
+        ({ action, oid }) => `${action} ${oid}`,
+      );
+      gitRebaseTodo(pair.peer, 'main', todo);
+      await withRepo(pair.ours, (repo) =>
+        repo.rebase.run({
+          upstream: 'main',
+          interactive: instructions(pair.ours, files.length, lines),
+        }),
+      );
+    };
+
+    const stateFile = (dir: string, name: string): string =>
+      readFileSync(path.join(dir, '.git', 'rebase-merge', name), 'utf8');
+
+    /** Each group's created commits, named by the order they first appear. */
+    const targets = (dir: string): ReadonlyArray<ReadonlyArray<string>> => {
+      const created: string[] = [];
+      return groupsOf(dir).map((group) =>
+        group.slice(1).map((line) => {
+          const target = line.split(' -> ')[1] as string;
+          if (!created.includes(target)) created.push(target);
+          return `<${created.indexOf(target)}>`;
+        }),
+      );
+    };
+
+    const T3_ROWS: ReadonlyArray<{
+      readonly row: string;
+      readonly lines: ReadonlyArray<Line>;
+      readonly continues: boolean;
+    }> = [
+      {
+        row: 'A3',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A4',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+          ['pick', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A5',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+          ['squash', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A6',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+          ['fixup', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A8',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+          ['edit', 3],
+        ],
+        continues: true,
+      },
+      {
+        row: 'A9 squash',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A9 fixup',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A9 squash then drop',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['drop', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A9 fixup then drop',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+          ['drop', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A10 squash squash',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A10 fixup fixup',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+          ['fixup', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A10 squash fixup',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['fixup', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A11 squash',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['edit', 3],
+        ],
+        continues: true,
+      },
+      {
+        row: 'A11 fixup',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+          ['edit', 3],
+        ],
+        continues: true,
+      },
+    ];
+
+    describe.each([
+      {
+        row: 'A1',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['pick', 3],
+        ] as ReadonlyArray<Line>,
+        expected: [['<0>', '<0>', '<1>']],
+      },
+      {
+        row: 'A2',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+          ['drop', 3],
+        ] as ReadonlyArray<Line>,
+        expected: [['<0>', '<0>']],
+      },
+    ])('When $row is skipped at its second line', ({ lines, expected }) => {
+      it('Then post-rewrite maps as git does', async () => {
+        // Arrange
+        await startBoth(T3, lines);
+        const sut = gitRebaseStep;
+
+        // Act
+        const peer = sut(pair.peer, '--skip');
+        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(targets(pair.ours)).toEqual(expected);
+      });
+    });
+
+    describe.each(T3_ROWS)('When $row is skipped at its second line', ({ lines, continues }) => {
+      it('Then post-rewrite maps as git does', async () => {
+        // Arrange
+        await startBoth(T3, lines);
+        const sut = gitRebaseStep;
+
+        // Act
+        const peerSteps = [
+          sut(pair.peer, '--skip'),
+          ...(continues ? [sut(pair.peer, '--continue')] : []),
+        ];
+        await withRepo(
+          pair.ours,
+          (repo) => repo.rebase.skip(),
+          ...(continues ? [(repo: Repo) => repo.rebase.continue()] : []),
+        );
+
+        // Assert
+        expect(peerSteps.map((step) => step.exitCode)).toEqual(peerSteps.map(() => 0));
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(existsSync(path.join(pair.ours, '.git', 'rebase-merge'))).toBe(false);
+      });
+    });
+
+    describe('When squash t2 stops the group (S1)', () => {
+      it('Then current-fixups and rewritten-pending hold git bytes', async () => {
+        // Arrange
+        const sut = startBoth;
+
+        // Act
+        await sut(T3, [
+          ['pick', 1],
+          ['squash', 2],
+        ]);
+
+        // Assert
+        const t1 = commitOid(pair.ours, 3, 1);
+        const t2 = commitOid(pair.ours, 3, 2);
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(stateFile(dir, 'current-fixups')).toBe(`squash ${t2}`);
+          expect(stateFile(dir, 'rewritten-pending')).toBe(`${t1}\n`);
+        }
+      });
+    });
+
+    describe('When squash t2, squash t3 stops on the last (S2)', () => {
+      it('Then both group files hold git bytes', async () => {
+        // Arrange
+        const sut = startBoth;
+
+        // Act
+        await sut(T4, [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+        ]);
+
+        // Assert
+        const [t1, t2, t3] = [1, 2, 3].map((nth) => commitOid(pair.ours, 4, nth));
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(stateFile(dir, 'current-fixups')).toBe(`squash ${t2}\nsquash ${t3}`);
+          expect(stateFile(dir, 'rewritten-pending')).toBe(`${t1}\n${t2}\n`);
+        }
+      });
+    });
+
+    describe('When reword t1, squash t3 stops on the rebased base (S3)', () => {
+      it('Then rewritten-pending names the original t1', async () => {
+        // Arrange
+        const sut = startBoth;
+
+        // Act
+        await sut(T4, [
+          ['reword', 1],
+          ['squash', 3],
+        ]);
+
+        // Assert
+        const t1 = commitOid(pair.ours, 4, 1);
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(stateFile(dir, 'rewritten-pending')).toBe(`${t1}\n`);
+        }
+      });
+    });
+
+    describe('When the stopped group was committed by hand and the stop is skipped (S5)', () => {
+      it('Then no amend follows the one before the stop and every member maps to the hand commit', async () => {
+        // Arrange
+        await startBoth(T4, [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+        ]);
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'f', 'RESOLVED\n');
+          git(dir, 'add', 'f');
+          git(dir, 'reset', '-q', '--soft', 'HEAD~1');
+          gitCommit(dir, 'by hand');
+        }
+        const sut = gitRebaseStep;
+
+        // Act
+        const peer = sut(pair.peer, '--skip');
+        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(targets(pair.ours)).toEqual([['<0>'], ['<1>', '<1>', '<1>']]);
+      });
+    });
+
+    describe('When a flat rebase is skipped at its third commit (A14)', () => {
+      it('Then post-rewrite maps the skipped commit to the previous rewrite, as git does', async () => {
+        // Arrange
+        for (const dir of [pair.peer, pair.ours]) buildTopic(dir, T4);
+        tryRunGitWithExit(['-C', pair.peer, 'rebase', 'main'], {
+          env: { ...runGitEnv(), GIT_AUTHOR_DATE: FIXED_DATE, GIT_COMMITTER_DATE: FIXED_DATE },
+        });
+        const repo = await openRepository({ cwd: pair.ours });
+        await repo.rebase.run({ upstream: 'main' });
+        const sut = repo.rebase;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut.skip();
+        await repo.dispose();
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(targets(pair.ours)).toEqual([['<0>', '<1>', '<1>', '<2>']]);
       });
     });
   });

@@ -42,6 +42,7 @@ import {
   outcomeOfGitStderr,
   outcomeOfTsgitRefusal,
 } from './occupant-displacement-fixtures.js';
+import { installPostRewriteLog, rewriteGroups } from './rebase-hook-log.js';
 import {
   ABORT_ROWS,
   type AbortRow,
@@ -207,6 +208,35 @@ const rebaseBoth = async (
   await rebaseRun(tsgitAt(dirs.ours), input);
 };
 
+/** main: base, m1 sets f; topic off base: t1 adds a, t2 adds b, t3 sets f, t4 adds c. */
+const flatTopic: Shape = (dir) => {
+  commitFile(dir, 'base');
+  dated(dir, 'checkout', '-q', '-b', 'topic');
+  for (const file of ['a', 'b']) commitFile(dir, file);
+  commitFile(dir, 'f', 'TOPIC\n');
+  commitFile(dir, 'c');
+  dated(dir, 'checkout', '-q', 'main');
+  commitFile(dir, 'f', 'MAIN\n');
+  dated(dir, 'checkout', '-q', 'topic');
+  installPostRewriteLog(dir);
+};
+
+/** base; s1 off base sets f; topic off base: p, no-ff merge of s1, q; main gains m1 setting f. */
+const twoParentMerge: Shape = (dir) => {
+  commitFile(dir, 'base');
+  dated(dir, 'checkout', '-q', '-b', 's1');
+  commitFile(dir, 'f', 'S1\n');
+  dated(dir, 'checkout', '-q', 'main');
+  dated(dir, 'checkout', '-q', '-b', 'topic');
+  commitFile(dir, 'p');
+  dated(dir, 'merge', '-q', '--no-ff', 's1', '-m', "Merge branch 's1' into topic");
+  commitFile(dir, 'q');
+  dated(dir, 'checkout', '-q', 'main');
+  commitFile(dir, 'f', 'MAIN\n');
+  dated(dir, 'checkout', '-q', 'topic');
+  installPostRewriteLog(dir);
+};
+
 /** base carries p; the side commit deletes p and conflicts on k with main's u1; topic merges side. */
 const sideDeletingP: Shape = (dir) => {
   writeFileSync(path.join(dir, 'p'), 'p\n');
@@ -267,6 +297,18 @@ const refusedResetState = (dir: string) => ({
   msgnum: readGit(dir, 'rebase-merge/msgnum'),
   rebaseHead: readGit(dir, 'REBASE_HEAD'),
 });
+
+/** Each post-rewrite group's targets, renumbered by order of first appearance. */
+const targetsByGroup = (dir: string): ReadonlyArray<ReadonlyArray<string>> => {
+  const seen: string[] = [];
+  return rewriteGroups(dir).map((group) =>
+    group.slice(1).map((line) => {
+      const target = line.split(' -> ')[1] as string;
+      if (!seen.includes(target)) seen.push(target);
+      return `<${seen.indexOf(target)}>`;
+    }),
+  );
+};
 
 describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
   describe('Given a topic that merged a side branch, and an advanced main', () => {
@@ -399,6 +441,37 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
       });
     });
   });
+
+  describe.each([
+    { row: 'A15', label: 'flat-topic', shape: flatTopic, created: [['<0>', '<1>', '<1>', '<2>']] },
+    {
+      row: 'A16',
+      label: 'two-parent',
+      shape: twoParentMerge,
+      created: [['<0>', '<1>', '<1>', '<2>']],
+    },
+  ])(
+    'Given $row, a --rebase-merges rebase whose conflicting pick is skipped',
+    ({ label, shape, created }) => {
+      describe('When both tools skip the stop', () => {
+        it('Then the state and the post-rewrite mapping agree', async () => {
+          // Arrange
+          const dirs = setUp(`skip-${label}`, shape);
+          await rebaseBoth(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+          const sut = rebaseSkip;
+
+          // Act
+          tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--skip'], { env: DATED_ENV });
+          await sut(tsgitAt(dirs.ours));
+
+          // Assert
+          expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+          expect(rewriteGroups(dirs.ours)).toEqual(rewriteGroups(dirs.theirs));
+          expect(targetsByGroup(dirs.ours)).toEqual(created);
+        });
+      });
+    },
+  );
 
   describe('Given a resolved conflict followed by a reset step that would restore an untracked file', () => {
     describe('When both tools continue', () => {
