@@ -33,6 +33,7 @@ import {
   rebaseRun,
   rebaseSkip,
 } from '../../src/application/commands/rebase.js';
+import type { TsgitError } from '../../src/domain/error.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
 import {
   indexState,
@@ -43,10 +44,12 @@ import {
   outcomeOfTsgitRefusal,
 } from './occupant-displacement-fixtures.js';
 import {
+  clearHookFlags,
   installHookLog,
   installPostRewriteLog,
   readHookLog,
   rewriteGroups,
+  setHookFlag,
   truncateHookLog,
 } from './rebase-hook-log.js';
 import {
@@ -881,6 +884,107 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
           OCTOPUS_MESSAGE,
           'post-commit',
         ]);
+      });
+    });
+  });
+  describe('Given an octopus stopped on its last head and resolved under a rewriting prepare-commit-msg', () => {
+    describe('When both tools continue', () => {
+      it('Then the rewritten message lands in the merge commit and the reflog', async () => {
+        // Arrange
+        const dirs = setUp('octopus-hook-rewrite', octopusLastHeadConflict);
+        await rebaseBoth(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+        for (const dir of [dirs.ours, dirs.theirs]) {
+          installHookLog(dir, ['prepare-commit-msg']);
+          setHookFlag(dir, 'rewrite', 'prepare-commit-msg');
+          writeFileSync(path.join(dir, 'f'), 'R\n');
+          dated(dir, 'add', 'f');
+        }
+        const sut = rebaseContinue;
+
+        // Act
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--continue'], { env: DATED_ENV });
+        await sut(tsgitAt(dirs.ours));
+
+        // Assert
+        const mergeMessage = (dir: string) => git(dir, 'log', '-1', '--format=%B', 'HEAD~1');
+        expect(mergeMessage(dirs.ours)).toBe(mergeMessage(dirs.theirs));
+        expect(mergeMessage(dirs.ours)).toContain('rewritten by prepare-commit-msg');
+        const continueEntry = (dir: string) =>
+          git(dir, 'reflog', '--format=%gs', 'HEAD')
+            .split('\n')
+            .filter((line) => line.startsWith('rebase (continue)'));
+        expect(continueEntry(dirs.ours)).toEqual(continueEntry(dirs.theirs));
+        expect(continueEntry(dirs.ours)).toEqual([
+          'rebase (continue): rewritten by prepare-commit-msg',
+        ]);
+      });
+    });
+  });
+
+  describe('Given an octopus stopped on its last head and resolved under a refusing prepare-commit-msg', () => {
+    const refuseThenHeal = async (
+      label: string,
+    ): Promise<{
+      dirs: { ours: string; theirs: string };
+      error: unknown;
+      gitExit: number;
+    }> => {
+      const dirs = setUp(label, octopusLastHeadConflict);
+      await rebaseBoth(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+      for (const dir of [dirs.ours, dirs.theirs]) {
+        installHookLog(dir, ['prepare-commit-msg']);
+        setHookFlag(dir, 'fail', 'prepare-commit-msg');
+        writeFileSync(path.join(dir, 'f'), 'R\n');
+        dated(dir, 'add', 'f');
+      }
+      const gitExit = tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--continue'], {
+        env: DATED_ENV,
+      }).exitCode;
+      let error: unknown;
+      try {
+        await rebaseContinue(tsgitAt(dirs.ours));
+      } catch (err) {
+        error = err;
+      }
+      return { dirs, error, gitExit };
+    };
+
+    describe('When both tools continue', () => {
+      it('Then git exits 1, tsgit throws HOOK_FAILED, and HEAD, the index and MERGE_HEAD stay', async () => {
+        // Arrange
+        const sut = refuseThenHeal;
+
+        // Act
+        const { dirs, error, gitExit } = await sut('octopus-hook-refuse');
+
+        // Assert
+        expect(gitExit).toBe(1);
+        expect((error as TsgitError).data).toMatchObject({
+          code: 'HOOK_FAILED',
+          hook: 'prepare-commit-msg',
+          exitCode: 1,
+        });
+        expect(git(dirs.ours, 'rev-parse', 'HEAD')).toBe(git(dirs.theirs, 'rev-parse', 'HEAD'));
+        expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
+        expect(readGit(dirs.ours, 'MERGE_HEAD')).toHaveLength(82);
+        expect(readGit(dirs.theirs, 'MERGE_HEAD')).toHaveLength(82);
+      });
+
+      it('Then continuing again with the hook healed completes the three-parent merge on both', async () => {
+        // Arrange
+        const { dirs } = await refuseThenHeal('octopus-hook-heal');
+        for (const dir of [dirs.ours, dirs.theirs]) clearHookFlags(dir);
+        const sut = rebaseContinue;
+
+        // Act
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--continue'], { env: DATED_ENV });
+        await sut(tsgitAt(dirs.ours));
+
+        // Assert
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(
+          git(dirs.ours, 'rev-list', '--parents', '-1', 'HEAD~1').trim().split(' '),
+        ).toHaveLength(4);
       });
     });
   });
