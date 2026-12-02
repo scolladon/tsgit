@@ -2763,6 +2763,64 @@ describe('push — source matching', () => {
     });
   });
 
+  describe('Given a dangling symref beside the branch pushed', () => {
+    describe('When push names only the branch', () => {
+      it('Then nothing is warned', async () => {
+        // Arrange
+        const scene = await seedSourceScene({ refs: {} });
+        await scene.ctx.fs.writeUtf8(
+          `${scene.ctx.layout.gitDir}/refs/heads/dang`,
+          'ref: refs/heads/gone\n',
+        );
+        const warnings: string[] = [];
+        const logger = { warn: (text: string) => warnings.push(text) };
+        const { ctx, transport, hooks } = scene;
+        const sut = push;
+
+        // Act
+        await sut({ ...ctx, transport, hooks, logger }, { refspecs: ['main:refs/heads/x'] });
+
+        // Assert
+        expect(warnings).toEqual([]);
+      });
+    });
+
+    describe('When push names the dangling symref twice', () => {
+      it('Then each refspec warns that it ignores it and refuses it', async () => {
+        // Arrange
+        const scene = await seedSourceScene({ refs: {} });
+        await scene.ctx.fs.writeUtf8(
+          `${scene.ctx.layout.gitDir}/refs/heads/dang`,
+          'ref: refs/heads/gone\n',
+        );
+        const warnings: string[] = [];
+        const logger = { warn: (text: string) => warnings.push(text) };
+        const { ctx, transport, hooks } = scene;
+        const sut = push;
+
+        // Act
+        const caught = await sut(
+          { ...ctx, transport, hooks, logger },
+          { refspecs: ['dang:refs/heads/a', 'dang:refs/heads/b'] },
+        ).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [
+            { src: 'dang', reason: 'no-match' },
+            { src: 'dang', reason: 'no-match' },
+          ],
+        });
+        expect(warnings).toEqual([
+          'ignoring dangling symref refs/heads/dang',
+          'ignoring dangling symref refs/heads/dang',
+        ]);
+      });
+    });
+  });
+
   describe('Given a source no ref matches', () => {
     describe('When push names it', () => {
       it('Then it refuses before connecting', async () => {

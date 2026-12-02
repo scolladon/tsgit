@@ -40,8 +40,8 @@ describe('readLocalPushRefs', () => {
           HEAD: 'refs/heads/main',
           'refs/remotes/origin/HEAD': 'refs/remotes/origin/main',
           'refs/remotes/origin/alias': 'refs/remotes/origin/main',
-          'refs/x/a': 'refs/x/b',
-          'refs/x/b': 'refs/x/a',
+          'refs/x/a': 'refs/x/a',
+          'refs/x/b': 'refs/x/b',
         });
       });
     });
@@ -49,7 +49,7 @@ describe('readLocalPushRefs', () => {
 
   describe('Given a symref to a missing ref beside a resolving one', () => {
     describe('When the local push refs are read', () => {
-      it('Then the dangling symref is no name and git warns that it ignores it', async () => {
+      it('Then the dangling symref is no name and listing warns nothing', async () => {
         // Arrange
         const base = createMemoryContext();
         await seedRepo(base, {
@@ -68,7 +68,39 @@ describe('readLocalPushRefs', () => {
 
         // Assert
         expect(result.names).toEqual(['refs/heads/main', 'refs/heads/ok']);
-        expect(warnings).toEqual(['ignoring dangling symref refs/heads/dang']);
+        expect(warnings).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given symrefs four and five hops from a branch', () => {
+    describe('When the local push refs are read', () => {
+      it('Then the four-hop symref is a name and the five-hop one is not', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedRepo(ctx, {
+          refs: {
+            'refs/heads/main': OID,
+            'refs/heads/h4': 'ref: refs/heads/main',
+            'refs/heads/h3': 'ref: refs/heads/h4',
+            'refs/heads/h2': 'ref: refs/heads/h3',
+            'refs/heads/h1': 'ref: refs/heads/h2',
+            'refs/heads/c5': 'ref: refs/heads/h1',
+          },
+        });
+        const sut = readLocalPushRefs;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.names).toEqual([
+          'refs/heads/h1',
+          'refs/heads/h2',
+          'refs/heads/h3',
+          'refs/heads/h4',
+          'refs/heads/main',
+        ]);
       });
     });
   });

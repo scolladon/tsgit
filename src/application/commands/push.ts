@@ -50,6 +50,7 @@ import {
   readObjectFormat,
 } from '../../domain/protocol/index.js';
 import { PUSH_UPDATE } from '../../domain/reflog/reflog-messages.js';
+import { refCandidates } from '../../domain/refs/ref-candidates.js';
 import { HEADS_PREFIX, TAGS_PREFIX } from '../../domain/refs/ref-prefixes.js';
 import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import type { Context } from '../../ports/context.js';
@@ -464,9 +465,25 @@ const checkSource = async (
   const match = matchPushSource(written, parsed, local);
   if (match.kind === 'ambiguous') return { src: match.src, reason: 'ambiguous' };
   if (match.kind === 'matched') return { written, source: { src: match.src, ref: match.ref } };
+  warnDanglingCandidates(ctx, local, match.src);
   const resolved = await resolveRefOrMissing(ctx, match.candidate as RefName);
   if (resolved === undefined) return { src: match.src, reason: 'no-match' };
   return { written, source: { src: match.candidate, ref: match.ref } };
+};
+
+const HEAD_NAME = 'HEAD';
+
+/**
+ * git's `expand_ref` warning for each gitrevisions candidate of an unmatched
+ * source that is a symref resolving to no ref; `HEAD` is never warned.
+ */
+const warnDanglingCandidates = (ctx: Context, local: LocalPushRefs, src: string): void => {
+  for (const candidate of refCandidates(src)) {
+    const unresolved =
+      candidate !== HEAD_NAME && local.symrefs.has(candidate) && !local.names.includes(candidate);
+    if (unresolved)
+      ctx.logger?.warn?.(`ignoring dangling symref ${candidate}`, { refname: candidate });
+  }
 };
 
 /**

@@ -322,6 +322,18 @@ describe.skipIf(!GIT_AVAILABLE)('push source matching interop', () => {
       ],
       refspecs: ['dup:refs/heads/z'],
     },
+    {
+      label: 'a symref branch five hops from a branch and a tag of one name',
+      seeds: [
+        ['tag', 'c5', 'HEAD~1'],
+        ['symbolic-ref', 'refs/heads/h4', 'refs/heads/main'],
+        ['symbolic-ref', 'refs/heads/h3', 'refs/heads/h4'],
+        ['symbolic-ref', 'refs/heads/h2', 'refs/heads/h3'],
+        ['symbolic-ref', 'refs/heads/h1', 'refs/heads/h2'],
+        ['symbolic-ref', 'refs/heads/c5', 'refs/heads/h1'],
+      ],
+      refspecs: ['c5:refs/heads/f'],
+    },
   ];
 
   describe.each(PUSH_ROWS)('Given $label', ({ seeds, refspecs }) => {
