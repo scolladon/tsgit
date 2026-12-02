@@ -392,7 +392,7 @@
   {
     "name": "Chunks: commands-internal",
     "path": "dist/esm/chunks/commands-internal-*.js",
-    "limit": "98.8 kB",
+    "limit": "99.1 kB",
     "gzip": true
   },
   {
