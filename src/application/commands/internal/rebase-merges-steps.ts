@@ -339,7 +339,8 @@ const refuseOctopus = async (
   return { kind: 'hook-refused', error };
 };
 
-/** The last head conflicted: the stop a `continue` resolves, `MERGE_MSG` carrying git's hint. */
+/** The last head conflicted: the stop a `continue` resolves, `MERGE_MSG` carrying git's hint; a work
+ *  tree that cannot take the conflict ends as a merge that failed before the last head. */
 const stopOnOctopusConflict = async (
   ctx: Context,
   step: MergeStep,
@@ -349,7 +350,9 @@ const stopOnOctopusConflict = async (
   const refusal = await writeOctopusConflict(ctx, stop, (paths) =>
     writeOctopusStop(ctx, step, ids, `${step.original.message}\n${conflictsHint(paths)}`),
   );
-  return refusal ?? { kind: 'conflict', conflicts: stop.result.conflicts };
+  return refusal === undefined
+    ? { kind: 'conflict', conflicts: stop.result.conflicts }
+    : failBeforeLastHead(ctx, step);
 };
 
 const writeOctopusStop = async (

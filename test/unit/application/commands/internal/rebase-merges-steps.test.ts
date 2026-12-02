@@ -493,6 +493,30 @@ describe('recreateMerge over an octopus', () => {
     });
   });
 
+  describe('Given an untracked file where the last-head conflict would write a path', () => {
+    describe('When its merge is recreated', () => {
+      it('Then the merge fails as before the last head, the file kept and no merge heads written', async () => {
+        // Arrange
+        const { ctx, base, s1, s2, head, original } = await octopusRepo(CONFLICT_LAST_SEED);
+        await checkout(ctx, { rev: head });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a`, 'occupant\n');
+        const source = await original([base, s1, s2], (await readCommit(ctx, base)).tree);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, await stepOver(ctx, source, head));
+
+        // Assert
+        const gitDir = ctx.layout.gitDir;
+        expect(result).toEqual({ kind: 'conflict', conflicts: [] });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/a`)).toBe('occupant\n');
+        expect(await ctx.fs.readUtf8(`${gitDir}/MERGE_MSG`)).toBe(OCTOPUS_MESSAGE);
+        expect(await ctx.fs.exists(`${gitDir}/MERGE_HEAD`)).toBe(false);
+        expect(await resolveRef(ctx, 'ORIG_HEAD' as RefName)).toBe(head);
+      });
+    });
+  });
+
   describe('Given an original octopus whose first head conflicts with HEAD', () => {
     describe('When its merge is recreated', () => {
       it('Then the merge fails with no conflicts listed, the message alone kept and nothing merged', async () => {
