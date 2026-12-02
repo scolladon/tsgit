@@ -450,7 +450,7 @@ interface CheckedPlan {
 }
 
 const writtenRefspecs = (plan: PushRefspecPlan): ReadonlyArray<string> =>
-  plan.kind === 'explicit' ? plan.written : [];
+  plan.kind === 'matching' ? [] : plan.written;
 
 const isUnmatchedSource = (
   checked: CheckedSource | PushUnmatchedSource | undefined,
@@ -503,7 +503,7 @@ const collectSources = async (
   const written = writtenRefspecs(plan);
   const settled: Array<CheckedSource | undefined> = [];
   const unmatched: PushUnmatchedSource[] = [];
-  for (const [at, parsed] of plan.kind === 'explicit' ? plan.refspecs.entries() : []) {
+  for (const [at, parsed] of plan.kind === 'matching' ? [] : plan.refspecs.entries()) {
     const checked = await checkSource(ctx, local, parsed, written[at]);
     if (isUnmatchedSource(checked)) unmatched.push(checked);
     else settled.push(checked);

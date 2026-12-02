@@ -212,8 +212,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **32.1 row D19** — valueless `branch.x.merge` (D19, **verify on main**). Evidence: [faithfulness-triage-2026-10](spike/faithfulness-triage-2026-10.md).
 
-- **32.16** (push) — the default `current`/`simple` push does not refuse an ambiguous destination (remote advertising `refs/heads/main` and `refs/heads/refs/heads/main`: git `dst refspec refs/heads/main matches more than one`, exit 1; tsgit pushes). Pinned against git 2.55.
-
 - **32.16** (push) — `:.have` / `main:.have` (git `fatal: invalid refspec`, exit 128; tsgit accepts `main:.have`, rejected as `refs/heads/.have`, and answers `PUSH_REFSPEC_UNMATCHED` for `:.have`). Pinned against git 2.55.
 
 - **32.61** `sparseCheckout.set` refuses during a merge where git runs it — pre-existing, pinned against git 2.56.0. With a conflicted merge in progress (`c` at stages 1–3), git `sparse-checkout set dir` exits 0, warns `The following paths are unmerged and were left despite sparse patterns: c`, and writes `extensions.worktreeConfig = true`, `.git/config.worktree` and `.git/info/sparse-checkout`; tsgit `sparseCheckout.set({ patterns: ['dir'] })` throws `OPERATION_IN_PROGRESS { operation: 'merge' }` (`assertNoPendingOperation` in `assertSparseReady`, `src/application/commands/sparse-checkout.ts`) and writes nothing. Not folded: needs a probe of which pending operations git tolerates per verb.

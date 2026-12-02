@@ -32,7 +32,12 @@ export type PushRefspecPlan =
       /** Each refspec as written, which `match_explicit` resolves against the refs. */
       readonly written: ReadonlyArray<string>;
     }
-  | { readonly kind: 'fixed'; readonly refspecs: ReadonlyArray<ParsedRefspec> }
+  | {
+      readonly kind: 'fixed';
+      readonly refspecs: ReadonlyArray<ParsedRefspec>;
+      /** The refspec git builds for the default push, matched as written. */
+      readonly written: ReadonlyArray<string>;
+    }
   | { readonly kind: 'matching' };
 
 export interface PushRefspecOptions {
@@ -86,12 +91,18 @@ export const planPushRefspecs = async (
   return planSimple(config, opts, head);
 };
 
+const fixedPlan = (spec: string): PushRefspecPlan => ({
+  kind: 'fixed',
+  refspecs: [parseRefspec(spec)],
+  written: [spec],
+});
+
 const planCurrent = (head: HeadState): PushRefspecPlan => {
   const branch = branchRefFromHead(head);
   if (branch === undefined) {
     throw pushDetachedNoRefspec();
   }
-  return { kind: 'fixed', refspecs: [parseRefspec(`${branch}:${branch}`)] };
+  return fixedPlan(`${branch}:${branch}`);
 };
 
 /**
@@ -148,7 +159,7 @@ const planUpstream = (
   if (info.triangular) {
     throw pushRemoteNotUpstream(info.pushRemote, info.branchFull);
   }
-  return { kind: 'fixed', refspecs: [parseRefspec(`${info.branchFull}:${upstreamRef(info)}`)] };
+  return fixedPlan(`${info.branchFull}:${upstreamRef(info)}`);
 };
 
 /**
@@ -170,13 +181,13 @@ const planSimple = (
   const info = resolveBranchRemoteInfo(config, opts, branch);
   const branchFull = info.branchFull;
   if (info.triangular) {
-    return { kind: 'fixed', refspecs: [parseRefspec(`${branchFull}:${branchFull}`)] };
+    return fixedPlan(`${branchFull}:${branchFull}`);
   }
   const upstream = RefName.from(upstreamRef(info));
   if (shortBranchName(upstream) !== shortBranchName(branchFull)) {
     throw pushUpstreamNameMismatch(branchFull, upstream);
   }
-  return { kind: 'fixed', refspecs: [parseRefspec(`${branchFull}:${upstream}`)] };
+  return fixedPlan(`${branchFull}:${upstream}`);
 };
 
 /**

@@ -34,6 +34,7 @@ describe('Given push.default=current and an attached branch', () => {
         refspecs: [
           { force: 'normal', src: 'refs/heads/main', dst: 'refs/heads/main', isDelete: false },
         ],
+        written: ['refs/heads/main:refs/heads/main'],
       });
     });
   });
@@ -407,6 +408,7 @@ describe('Given push.default=upstream with a central remote and branch.merge set
         refspecs: [
           { force: 'normal', src: 'refs/heads/main', dst: 'refs/heads/other', isDelete: false },
         ],
+        written: ['refs/heads/main:refs/heads/other'],
       });
     });
   });
@@ -434,6 +436,7 @@ describe('Given push.default=simple with a triangular remote and branch.merge se
         refspecs: [
           { force: 'normal', src: 'refs/heads/main', dst: 'refs/heads/main', isDelete: false },
         ],
+        written: ['refs/heads/main:refs/heads/main'],
       });
     });
   });
@@ -489,6 +492,7 @@ describe('Given push.default=simple with a central remote and branch.merge set t
         refspecs: [
           { force: 'normal', src: 'refs/heads/main', dst: 'refs/heads/main', isDelete: false },
         ],
+        written: ['refs/heads/main:refs/heads/main'],
       });
     });
   });
@@ -503,6 +507,7 @@ describe('Given an explicit or fixed refspec plan', () => {
         refspecs: [
           { force: 'normal', src: 'refs/heads/main', dst: 'refs/heads/main', isDelete: false },
         ],
+        written: ['refs/heads/main:refs/heads/main'],
       };
 
       // Act

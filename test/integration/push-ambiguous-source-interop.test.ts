@@ -187,6 +187,45 @@ describe.skipIf(!GIT_AVAILABLE)('push source matching interop', () => {
     });
   });
 
+  describe('Given push.default=current and a peer holding the branch name twice', () => {
+    describe('When both tools push without a refspec', () => {
+      it("Then both refuse the destination with git's lines and leave the peers alike", async () => {
+        // Arrange
+        const { dir, peerRoot } = setUp(
+          'default-push-destination',
+          [['config', 'push.default', 'current']],
+          ['main:refs/heads/refs/heads/main'],
+        );
+        const before = peerRefs(peerRoot, 'peer.git');
+        const errors: string[] = [];
+        const ctx = {
+          ...createNodeContext({ workDir: dir }),
+          transport: backendTransport(peerRoot),
+          logger: { error: (text: string) => errors.push(text) },
+        };
+        const sut = push;
+
+        // Act
+        const caught = await sut(ctx, { remote: 'origin' }).catch((err: unknown) => err);
+
+        // Assert
+        const twin = path.join(peerRoot, 'twin.git');
+        const theirs = tryRunGitWithExit(['-C', dir, 'push', '--porcelain', twin]);
+        expect(theirs.exitCode).toBe(1);
+        expect((caught as { data?: unknown }).data).toEqual({
+          code: 'PUSH_REFSPEC_UNMATCHED',
+          url: PEER_URL,
+          unmatched: [{ dst: 'refs/heads/main', reason: 'ambiguous' }],
+        });
+        expect([...errors, `failed to push some refs to '${twin}'`]).toEqual(
+          gitErrorLines(theirs.stderr),
+        );
+        expect(peerRefs(peerRoot, 'peer.git')).toBe(before);
+        expect(peerRefs(peerRoot, 'twin.git')).toBe(before);
+      });
+    });
+  });
+
   describe.skipIf(!POSIX)(
     'Given a pre-push hook and an ambiguous source beside a valid one',
     () => {

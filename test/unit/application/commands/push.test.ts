@@ -2749,6 +2749,43 @@ describe('push — source matching', () => {
   });
 });
 
+const AMBIGUOUS_PEER_REFS = ['refs/heads/main', 'refs/heads/refs/heads/main'];
+
+const pushDefaultRows: ReadonlyArray<{ readonly label: string; readonly pushConfig: string }> = [
+  { label: 'push.default=current', pushConfig: '[push]\n  default = current\n' },
+  { label: 'push.default=simple with the upstream set', pushConfig: '' },
+];
+
+describe('push — default push destinations', () => {
+  describe.each(pushDefaultRows)('Given $label and an ambiguous peer destination', (row) => {
+    describe('When push runs without a refspec', () => {
+      it('Then it refuses the destination and sends nothing', async () => {
+        // Arrange
+        const scene = await seedSourceScene({ refs: {}, advertised: AMBIGUOUS_PEER_REFS });
+        const { ctx, transport, hooks, requests, errors } = scene;
+        const config = `${ctx.layout.gitDir}/config`;
+        await ctx.fs.writeUtf8(config, `${await ctx.fs.readUtf8(config)}${row.pushConfig}`);
+        const logger = { error: (text: string) => errors.push(text) };
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport, hooks, logger }, {}).catch(
+          (err: unknown) => err,
+        );
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'PUSH_REFSPEC_UNMATCHED',
+          url: 'https://example.com/r.git',
+          unmatched: [{ dst: 'refs/heads/main', reason: 'ambiguous' }],
+        });
+        expect(errors).toEqual(['dst refspec refs/heads/main matches more than one']);
+        expect(requests.filter((request) => request.method === 'POST')).toEqual([]);
+      });
+    });
+  });
+});
+
 const CLEAN_REPORT = { unpack: 'ok' as const, refs: [] };
 
 /** The remote's error packet, alone where the report-status lines belong. */
