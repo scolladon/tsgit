@@ -157,6 +157,39 @@ describe('recreateMerge', () => {
       });
     });
   });
+
+  describe('Given an AUTO_MERGE left by an earlier refused merge', () => {
+    describe('When a two-head merge is recreated and committed', () => {
+      it('Then AUTO_MERGE is gone', async () => {
+        // Arrange
+        const ctx = await newRepo();
+        await commitFile(ctx, 'base');
+        await branchCreate(ctx, { name: 'head-line' });
+        await branchCreate(ctx, { name: 'other' });
+        await checkout(ctx, { rev: 'other' });
+        await commitFile(ctx, 'z');
+        await checkout(ctx, { rev: 'head-line' });
+        const head = await commitFile(ctx, 'h');
+        await checkout(ctx, { rev: head });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`, `${head}\n`);
+        const step = {
+          source: head,
+          original: await readCommit(ctx, head),
+          labels: ['other'],
+          head,
+          reflogAction: REFLOG_ACTION,
+        };
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('committed');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(false);
+      });
+    });
+  });
 });
 
 describe('recreateMerge over a label HEAD already contains', () => {

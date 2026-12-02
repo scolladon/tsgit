@@ -24,7 +24,7 @@ import type { Context } from '../../../ports/context.js';
 import { applyMergeToWorktree } from '../../primitives/apply-merge-to-worktree.js';
 import { createCommit } from '../../primitives/create-commit.js';
 import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
-import { writeAutoMerge } from '../../primitives/internal/auto-merge-ref.js';
+import { removeAutoMerge, writeAutoMerge } from '../../primitives/internal/auto-merge-ref.js';
 import { acquireIndexLock, type IndexLock } from '../../primitives/internal/index-lock.js';
 import { mergeBasesOf } from '../../primitives/merge-base.js';
 import { readIndex } from '../../primitives/read-index.js';
@@ -463,6 +463,7 @@ const commitMerge = async (
     extraHeaders: [],
   });
   await advanceHeadToMerge(ctx, step, id, reflog);
+  await removeAutoMerge(ctx);
   return id;
 };
 
