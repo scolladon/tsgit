@@ -2732,6 +2732,41 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       });
     });
 
+    describe('When an edit stop is continued over a staged change under logging commit hooks', () => {
+      /** git's editor template (comment lines, sizes, blanks) is the only difference between the logs. */
+      const commitHookLog = (dir: string): ReadonlyArray<string> =>
+        readHookLog(dir)
+          .split('\n')
+          .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line));
+
+      it('Then prepare-commit-msg and post-commit fire with git arguments and message bytes', async () => {
+        // Arrange
+        await startBoth(T4, [
+          ['pick', 1],
+          ['edit', 2],
+        ]);
+        for (const dir of [pair.peer, pair.ours]) {
+          installHookLog(dir, ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit']);
+          truncateHookLog(dir);
+          writeFileSync(path.join(dir, 'extra'), 'extra\n');
+          git(dir, 'add', 'extra');
+        }
+        const sut = gitRebaseStep;
+
+        // Act
+        const peer = sut(pair.peer, '--continue');
+        await withRepo(pair.ours, (repo) => repo.rebase.continue());
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(commitHookLog(pair.ours)).toEqual(commitHookLog(pair.peer));
+        expect(commitHookLog(pair.ours).slice(0, 2)).toEqual([
+          'prepare-commit-msg COMMIT_EDITMSG message',
+          't-b',
+        ]);
+      });
+    });
+
     describe('When git stops and tsgit skips, and the reverse (X1)', () => {
       it('Then both end with the same messages and tree', async () => {
         // Arrange

@@ -2716,6 +2716,65 @@ describe('rebaseRun (interactive) — empty reword/squash message', () => {
   });
 });
 
+describe('rebaseContinue (edit stop amend hooks)', () => {
+  const stopAtEdit = async (script: Partial<Record<HookName, HookScript>>) => {
+    const seeded = await seedScriptedReword(script);
+    await rebaseRun(seeded.ctx, {
+      upstream: seeded.base,
+      interactive: [
+        { action: 'pick', oid: seeded.c1 },
+        { action: 'edit', oid: seeded.c2 },
+      ],
+    });
+    await seeded.ctx.fs.writeUtf8(work(seeded.ctx, 'extra.txt'), 'extra\n');
+    await add(seeded.ctx, ['extra.txt']);
+    seeded.log.length = 0;
+    return seeded;
+  };
+
+  describe('Given staged changes at an edit stop', () => {
+    describe('When the rebase continues', () => {
+      it('Then prepare-commit-msg and post-commit fire for the amend, in git order', async () => {
+        // Arrange
+        const { ctx, log } = await stopAtEdit({});
+        const editMsg = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const amendHooks = log.filter((call) => !rebaseRewriteCall(call));
+        expect(amendHooks.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
+          { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't2 subject\n' },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'post-rewrite', args: ['amend'], file: undefined },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg hook that refuses', () => {
+    describe('When the rebase continues over staged changes at an edit stop', () => {
+      it('Then it throws HOOK_FAILED and the stop is kept at the edited commit', async () => {
+        // Arrange
+        const script: Partial<Record<HookName, HookScript>> = {};
+        const { ctx, c2 } = await stopAtEdit(script);
+        script['prepare-commit-msg'] = { exitCode: 1 };
+        const sut = rebaseContinue;
+
+        // Act
+        const data = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'HOOK_FAILED', hook: 'prepare-commit-msg' });
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(c2);
+        expect(await readMerge(ctx, 'amend')).toBe(`${c2}\n`);
+      });
+    });
+  });
+});
+
 describe('rebaseContinue (conflict resolution commit hooks)', () => {
   describe('Given a prepare-commit-msg hook that empties the resolution message', () => {
     describe('When the stopped pick is continued', () => {

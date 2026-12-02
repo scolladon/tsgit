@@ -2523,15 +2523,17 @@ const amendEditStop = async (
 ): Promise<ObjectId> => {
   await assertDiffConfigValid(ctx, 'status');
   const amendCommit = await readCommitData(ctx, editedHead);
+  const message = await commitResolutionMessage(ctx, amendCommit.message);
   const created = await commitAndAdvance(ctx, {
     tree,
     parent: amendCommit.parents[0],
     expected: editedHead,
     author: state.author,
-    message: amendCommit.message,
-    reflog: rebaseContinueReflog(subjectLine(amendCommit.message)),
+    message,
+    reflog: rebaseContinueReflog(subjectLine(message)),
     carried: amendedExtraHeaders(amendCommit.extraHeaders),
   });
+  await runInformationalHook(ctx, 'post-commit');
   await fireAmendRewrite(ctx, editedHead, created);
   return created;
 };
