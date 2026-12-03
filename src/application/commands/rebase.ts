@@ -1962,6 +1962,7 @@ type MeldOutcome =
   | { readonly kind: 'committed'; readonly created: ObjectId; readonly message: string }
   | { readonly kind: 'empty' }
   | { readonly kind: 'dropped' }
+  | { readonly kind: 'hook-refused'; readonly error: TsgitError }
   | WorktreeRefusal;
 
 /** git amends the group commit with the empty-commit check on: a meld that lands on the group commit's
@@ -1996,43 +1997,76 @@ const meldGroupMember = async (
     return { kind: 'dropped' };
   }
   if (await meldEmptiesGroup(ctx, outcome, cData, headData)) return { kind: 'empty' };
-  const message = joinMeldGroup(group, inst, cData, isLast);
-  const created = await commitAndAdvance(ctx, {
-    tree: outcome.mergedTree,
-    parent: headData.parents[0],
-    expected: head,
-    author: headData.author,
+  const melded = await hookRefusal(() =>
+    meldMessage(ctx, withMeldMember(group, inst, cData), isLast),
+  );
+  if (melded.kind === 'refused') return { kind: 'hook-refused', error: melded.error };
+  const message = melded.value;
+  noteMeldMessage(group, inst, cData);
+  group.pending.push(inst.oid);
+  const created = await amendGroupCommit(ctx, headData, head, outcome.mergedTree, {
+    action: inst.action,
     message,
-    reflog: rebaseActionReflog(inst.action, subjectLine(message)),
-    carried: amendedExtraHeaders(headData.extraHeaders),
   });
   return { kind: 'committed', created, message };
 };
 
-/** git writes a member into `message-squash` and `current-fixups` before it picks it, so a member
- *  the drop policy then drops still shows in the group's message. */
-const noteMeldMessage = (group: MeldGroup, inst: PlannedInstruction, cData: CommitData): void => {
-  group.members.push({ message: cData.message, skip: inst.action === 'fixup' });
-  group.fixups.push({ action: inst.action as 'squash' | 'fixup', oid: inst.oid });
-  // Stryker disable next-line ConditionalExpression: equivalent — forcing the `inst.message !== undefined` guard true makes a squash with no message assign `group.inline = undefined`, leaving the already-`undefined` field unchanged. (The whole-condition `→ true` and `&&` → `||` mutants are killed by the fixup-carrying-an-inline-message test.)
-  if (inst.action === 'squash' && inst.message !== undefined) group.inline = inst.message;
+/** The group commit's replacement on HEAD's parent, then `post-commit`. */
+const amendGroupCommit = async (
+  ctx: Context,
+  headData: CommitData,
+  head: ObjectId,
+  tree: ObjectId,
+  meld: { readonly action: PlannedInstruction['action']; readonly message: string },
+): Promise<ObjectId> => {
+  const created = await commitAndAdvance(ctx, {
+    tree,
+    parent: headData.parents[0],
+    expected: head,
+    author: headData.author,
+    message: meld.message,
+    reflog: rebaseActionReflog(meld.action, subjectLine(meld.message)),
+    carried: amendedExtraHeaders(headData.extraHeaders),
+  });
+  await runInformationalHook(ctx, 'post-commit');
+  return created;
 };
 
-/** Add `inst` to the group and return the melded message: the template, or
- *  — on the group's last member — the cleaned final message. */
-const joinMeldGroup = (
+/** The meld's message through `prepare-commit-msg`: a last squash always strips (git commits it through
+ *  its editor), every other meld honours `commit.cleanup`. The group is left as it was on a refusal. */
+const meldMessage = async (ctx: Context, group: MeldGroup, isLast: boolean): Promise<string> => {
+  const input = meldHookInput(group, isLast);
+  if (!isLast || fixupOnlyGroup(group)) return pickMessage(ctx, input);
+  const edited = await applySequencerMessageHook(ctx, input, { alwaysWrite: false });
+  return sanitizeMessage(stripComments(edited), { allowEmpty: false });
+};
+
+const fixupOnlyGroup = (group: MeldGroup): boolean =>
+  group.fixups.every((member) => member.action === 'fixup');
+
+/** The group with `inst` noted in it: git writes a member into `message-squash` and `current-fixups`
+ *  before it picks it, so a member the drop policy then drops still shows in the group's message. */
+const withMeldMember = (
   group: MeldGroup,
   inst: PlannedInstruction,
   cData: CommitData,
-  isLast: boolean,
-): string => {
-  noteMeldMessage(group, inst, cData);
-  group.pending.push(inst.oid);
+): MeldGroup => ({
+  ...group,
+  members: [...group.members, { message: cData.message, skip: inst.action === 'fixup' }],
+  fixups: [...group.fixups, { action: inst.action as 'squash' | 'fixup', oid: inst.oid }],
+  inline: inst.action === 'squash' && inst.message !== undefined ? inst.message : group.inline,
+});
+
+const noteMeldMessage = (group: MeldGroup, inst: PlannedInstruction, cData: CommitData): void => {
+  Object.assign(group, withMeldMember(group, inst, cData));
+};
+
+/** What `prepare-commit-msg` gets for the member: the template, or — on the group's last member —
+ *  the base's message (fixup-only) or the squash's inline message / template, stripped after the hook. */
+const meldHookInput = (group: MeldGroup, isLast: boolean): string => {
   const template = buildCombinedMessage([{ message: group.baseMessage }, ...group.members]);
-  return isLast
-    ? // Stryker disable next-line BooleanLiteral: equivalent — an empty squash inline message is rejected upfront by `planInteractive`; otherwise the template fallback retains the base commit's non-empty message, so it is never empty here.
-      sanitizeMessage(group.inline ?? stripComments(template), { allowEmpty: false })
-    : template;
+  if (!isLast) return template;
+  return fixupOnlyGroup(group) ? group.baseMessage : (group.inline ?? template);
 };
 
 /** Replay `ic.todo` from `startHead`. Stops on the first conflict or `edit`;
@@ -2143,6 +2177,10 @@ const replayMeld = async (
   if (meld.kind === 'refused') return refuseMeldMember(ctx, line, replay, meld);
   if (meld.kind === 'empty') return { stop: await stopOnEmptyMeld(ctx, line, replay) };
   if (meld.kind === 'dropped') return dropMeldMember(ctx, line, replay, isLast);
+  if (meld.kind === 'hook-refused') {
+    await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
+    throw meld.error;
+  }
   if (meld.kind === 'conflict') {
     await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
     return { stop: conflictResult(inst.oid, meld.conflicts, remainingAfter(line)) };

@@ -2733,13 +2733,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         ['pick', 4],
       ];
 
-      /** The log up to the pick that follows the group: git fires commit hooks for every pick, tsgit only for a re-commit. */
-      const recommitWindow = (dir: string): string =>
-        readHookLog(dir).split(
-          /^(?:prepare-commit-msg COMMIT_EDITMSG message|post-rewrite rebase)$/m,
-        )[0] as string;
-
-      it('Then the re-commit hook log, message sizes and bytes included, is git byte for byte', async () => {
+      it('Then the whole hook log, message sizes and bytes included, is git byte for byte', async () => {
         // Arrange
         pinTsgitClock();
         await startBoth(T4, FIXUP_CHAIN);
@@ -2755,8 +2749,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
 
         // Assert
         expect(peer.exitCode).toBe(0);
-        expect(recommitWindow(pair.ours)).toBe(recommitWindow(pair.peer));
-        expect(recommitWindow(pair.ours)).toContain(
+        expect(readHookLog(pair.ours)).toBe(readHookLog(pair.peer));
+        expect(readHookLog(pair.ours)).toContain(
           'prepare-commit-msg COMMIT_EDITMSG commit HEAD\n126\n',
         );
       });
@@ -3086,6 +3080,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       const NEW_SUBJECT = 'new subject';
       const NEW_SUBJECT_EDITOR = `sh -c 'echo "${NEW_SUBJECT}" > "$0"'`;
       const LINE_2_SUBJECT = 't-b';
+      const KEEP_MESSAGE = 'true';
+      const EDITOR_TEMPLATE = '\n# Please enter the commit message';
 
       const prepare = (): void => {
         pinTsgitClock();
@@ -3113,13 +3109,9 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       const startBothHooked = async (
         upstream: string,
         verbs: ReadonlyArray<Verb>,
+        editor = NEW_SUBJECT_EDITOR,
       ): Promise<{ peerExit: number; error: TsgitError['data'] | undefined }> => {
-        const peer = gitRebaseTodo(
-          pair.peer,
-          upstream,
-          gitTodo(pair.peer, verbs),
-          NEW_SUBJECT_EDITOR,
-        );
+        const peer = gitRebaseTodo(pair.peer, upstream, gitTodo(pair.peer, verbs), editor);
         try {
           await withRepo(pair.ours, (repo) =>
             repo.rebase.run({ upstream, interactive: tsgitTodo(pair.ours, verbs) }),
@@ -3244,6 +3236,150 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
         },
       );
+
+      const bodyOf = (dir: string): string => git(dir, 'log', '-1', '--format=%B');
+      const reflogOf = (dir: string): string => git(dir, 'reflog', '--format=%gs', 'HEAD');
+      const fork = (): string => oidAt(pair.ours, 'main~1');
+
+      it.each([
+        ['fixup', ['pick', 'fixup']],
+        ['squash', ['pick', 'squash']],
+        ['fixup then squash', ['pick', 'fixup', 'squash']],
+      ] as const)(
+        'Then a hook appending a comment on a %s group fires the same pairs and commits the same bytes (J18)',
+        async (_title, verbs) => {
+          // Arrange
+          prepare();
+          for (const dir of [pair.peer, pair.ours])
+            setHookFlag(dir, 'append', 'prepare-commit-msg');
+          const sut = startBothHooked;
+
+          // Act
+          const started = await sut(fork(), verbs, KEEP_MESSAGE);
+
+          // Assert
+          expect(started.peerExit).toBe(0);
+          expect(started.error).toBeUndefined();
+          expect(fullLog(pair.ours)).toEqual(fullLog(pair.peer));
+          expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
+          expect(reflogOf(pair.ours)).toBe(reflogOf(pair.peer));
+        },
+      );
+
+      it.each([
+        ['fixup', ['pick', 'fixup']],
+        ['fixup then squash', ['pick', 'fixup', 'squash']],
+      ] as const)(
+        'Then commit.cleanup=strip cleans every meld of a %s group as git does (J18)',
+        async (_title, verbs) => {
+          // Arrange
+          prepare();
+          for (const dir of [pair.peer, pair.ours]) {
+            git(dir, 'config', 'commit.cleanup', 'strip');
+            setHookFlag(dir, 'append', 'prepare-commit-msg');
+          }
+          const sut = startBothHooked;
+
+          // Act
+          const started = await sut(fork(), verbs, KEEP_MESSAGE);
+
+          // Assert
+          expect(started.peerExit).toBe(0);
+          expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
+          expect(reflogOf(pair.ours)).toBe(reflogOf(pair.peer));
+        },
+      );
+
+      const meldStopState = (dir: string): ReadonlyArray<string> => [
+        ...[
+          'message',
+          'done',
+          'git-rebase-todo',
+          'current-fixups',
+          'message-squash',
+          'message-fixup',
+          'rewritten-pending',
+          'rewritten-list',
+          'amend',
+          'stopped-sha',
+        ].map((name) => {
+          const file = path.join(dir, '.git', 'rebase-merge', name);
+          return existsSync(file) ? readFileSync(file, 'utf8') : '<absent>';
+        }),
+        git(dir, 'rev-parse', 'HEAD'),
+        git(dir, 'ls-files', '-s'),
+        ...['REBASE_HEAD', 'MERGE_MSG', 'COMMIT_EDITMSG', 'CHERRY_PICK_HEAD'].map((name) => {
+          const file = path.join(dir, '.git', name);
+          // git appends its editor template to the message; tsgit writes the message only
+          return existsSync(file)
+            ? (readFileSync(file, 'utf8').split(EDITOR_TEMPLATE)[0] as string)
+            : '<absent>';
+        }),
+      ];
+
+      const oidFree = (lines: ReadonlyArray<string>): ReadonlyArray<string> =>
+        lines.map((text) => text.replace(/[0-9a-f]{40}/g, '<oid>'));
+
+      it.each([
+        ['fixup', 'fixup', 't-a'],
+        ['squash', 'squash', '# This is a combination of 2 commits.'],
+      ] as const)(
+        'Then a refusing hook on the last %s meld stops with git state files, and continuing matches (J18)',
+        async (_title, verb, firstLine) => {
+          // Arrange
+          prepare();
+          for (const dir of [pair.peer, pair.ours]) {
+            setHookFlag(dir, 'refuse-subject', 'prepare-commit-msg', firstLine);
+          }
+          const started = await startBothHooked(fork(), ['pick', verb], KEEP_MESSAGE);
+          const stopped = oidFree(meldStopState(pair.ours));
+          const stoppedPeer = meldStopState(pair.peer);
+          for (const dir of [pair.peer, pair.ours]) clearHookFlags(dir);
+          const sut = tsgitStep;
+
+          // Act
+          const peer = gitRebaseStep(pair.peer, '--continue');
+          await sut(pair.ours, '--continue');
+
+          // Assert
+          expect(started.peerExit).toBe(1);
+          expect(started.error).toMatchObject({ code: 'HOOK_FAILED', hook: 'prepare-commit-msg' });
+          expect(stopped).toEqual(oidFree(stoppedPeer));
+          expect(peer.exitCode).toBe(0);
+          expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
+        },
+      );
+
+      it('Then a hook emptying the last fixup meld commits an empty message as git does (J18)', async () => {
+        // Arrange
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) setHookFlag(dir, 'empty', 'prepare-commit-msg');
+        const sut = startBothHooked;
+
+        // Act
+        const started = await sut(fork(), ['pick', 'fixup'], KEEP_MESSAGE);
+
+        // Assert
+        expect(started.peerExit).toBe(0);
+        expect(started.error).toBeUndefined();
+        expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
+        expect(reflogOf(pair.ours)).toBe(reflogOf(pair.peer));
+      });
+
+      it('Then a hook emptying the last squash meld refuses and leaves the meld stop as git does (J18)', async () => {
+        // Arrange
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) setHookFlag(dir, 'empty', 'prepare-commit-msg');
+        const sut = startBothHooked;
+
+        // Act
+        const started = await sut(fork(), ['pick', 'squash'], KEEP_MESSAGE);
+
+        // Assert
+        expect(started.peerExit).toBe(1);
+        expect(started.error).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
+        expect(oidFree(meldStopState(pair.ours))).toEqual(oidFree(meldStopState(pair.peer)));
+      });
     });
 
     describe('When a reword amends under logging commit hooks', () => {

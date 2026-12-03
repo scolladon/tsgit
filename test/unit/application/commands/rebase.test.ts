@@ -7468,3 +7468,240 @@ describe('rebaseRun (interactive pick-step commit hooks)', () => {
     });
   });
 });
+
+const HOOK_TEXT = '\n# hook note\nadded  \n\n';
+
+const appendingHook: HookScript = {
+  effect: async (ctx) => ctx.fs.appendUtf8(`${ctx.layout.gitDir}/COMMIT_EDITMSG`, HOOK_TEXT),
+};
+
+interface MeldSeed {
+  readonly ctx: Context;
+  readonly log: ScriptedHookCall[];
+  readonly base: ObjectId;
+  readonly t1: ObjectId;
+  readonly t2: ObjectId;
+  readonly t3: ObjectId;
+}
+
+/** base; topic adds t1, t2, t3 (HEAD on topic), so a rebase onto `base` fast-forwards `pick t1`. */
+const seedMeldOntoBase = async (
+  script: Partial<Record<HookName, HookScript>>,
+  config = '',
+): Promise<MeldSeed> => {
+  let ctx!: Context;
+  const live: Partial<Record<HookName, HookScript>> = {};
+  const { runner, log } = scriptedHookRunner(() => ctx, live);
+  ctx = createMemoryContext({ hooks: runner });
+  await init(ctx);
+  await setUser(ctx);
+  if (config !== '') await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+  const base = await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+  const t1 = await writeAddCommit(ctx, 't1.txt', 't1\n', 't1\n');
+  const t2 = await writeAddCommit(ctx, 't2.txt', 't2\n', 't2\n');
+  const t3 = await writeAddCommit(ctx, 't3.txt', 't3\n', 't3\n');
+  log.length = 0;
+  Object.assign(live, script);
+  return { ctx, log, base, t1, t2, t3 };
+};
+
+const meldTodo = (
+  seed: MeldSeed,
+  ...melds: ReadonlyArray<'fixup' | 'squash'>
+): ReadonlyArray<{ action: 'pick' | 'fixup' | 'squash'; oid: ObjectId }> => [
+  { action: 'pick', oid: seed.t1 },
+  ...melds.map((action, i) => ({ action, oid: [seed.t2, seed.t3][i] as ObjectId })),
+];
+
+describe('rebaseRun (meld commit hooks)', () => {
+  describe('Given a fixup meld and a hook that appends a comment', () => {
+    describe('When the rebase runs', () => {
+      it('Then the hook gets the base message and the group commit keeps the hook text verbatim', async () => {
+        // Arrange
+        const seed = await seedMeldOntoBase({ 'prepare-commit-msg': appendingHook });
+        const { ctx, log, base } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: meldTodo(seed, 'fixup') });
+
+        // Assert
+        const fired = log.filter((call) => call.name !== 'pre-rebase');
+        expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
+          {
+            name: 'prepare-commit-msg',
+            args: [`${ctx.layout.gitDir}/COMMIT_EDITMSG`, 'message'],
+            file: 't1\n',
+          },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'post-rewrite', args: ['amend'], file: undefined },
+          { name: 'post-rewrite', args: ['rebase'], file: undefined },
+        ]);
+        expect(await headMessage(ctx)).toBe(`t1\n${HOOK_TEXT}`);
+      });
+    });
+  });
+
+  describe('Given a squash meld and a hook that appends a comment', () => {
+    describe('When the rebase runs', () => {
+      it('Then the group commit is the stripped combined message with the hook text', async () => {
+        // Arrange
+        const seed = await seedMeldOntoBase({ 'prepare-commit-msg': appendingHook });
+        const { ctx, base } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: meldTodo(seed, 'squash') });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('t1\n\nt2\n\nadded\n');
+      });
+    });
+  });
+
+  describe('Given two fixups and a hook that appends a comment', () => {
+    describe('When the rebase runs', () => {
+      it('Then the first meld commits the template plus the hook text verbatim', async () => {
+        // Arrange
+        const seed = await seedMeldOntoBase({ 'prepare-commit-msg': appendingHook });
+        const { ctx, base } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: meldTodo(seed, 'fixup', 'fixup') });
+
+        // Assert
+        const reflog = await reflogMessages(ctx, 'HEAD');
+        expect(reflog[2]).toBe('rebase (fixup): # This is a combination of 2 commits.');
+        expect(await headMessage(ctx)).toBe(`t1\n${HOOK_TEXT}`);
+        const entries = await readReflog(ctx, 'HEAD' as RefName);
+        const meldOne = await readCommit(ctx, entries[entries.length - 3]?.newId as ObjectId);
+        expect(meldOne.message).toBe(
+          `# This is a combination of 2 commits.\n# This is the 1st commit message:\n\nt1\n\n# The commit message #2 will be skipped:\n\n# t2\n${HOOK_TEXT}`,
+        );
+      });
+    });
+  });
+
+  describe('Given commit.cleanup strip and a hook that appends a comment', () => {
+    describe('When a fixup then a squash meld', () => {
+      it('Then every meld is cleaned', async () => {
+        // Arrange
+        const seed = await seedMeldOntoBase(
+          { 'prepare-commit-msg': appendingHook },
+          '\n[commit]\n\tcleanup = strip\n',
+        );
+        const { ctx, base } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: meldTodo(seed, 'fixup', 'squash') });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('t1\n\nt3\n\nadded\n');
+        expect((await reflogMessages(ctx, 'HEAD'))[2]).toBe('rebase (fixup): t1');
+      });
+    });
+
+    describe('When a fixup-only group melds', () => {
+      it('Then the last meld is cleaned by commit.cleanup', async () => {
+        // Arrange
+        const seed = await seedMeldOntoBase(
+          { 'prepare-commit-msg': appendingHook },
+          '\n[commit]\n\tcleanup = strip\n',
+        );
+        const { ctx, base } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: meldTodo(seed, 'fixup') });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('t1\n\nadded\n');
+      });
+    });
+  });
+
+  describe('Given a hook that empties the message', () => {
+    describe('When the last meld is a fixup', () => {
+      it('Then the group commit has an empty message', async () => {
+        // Arrange
+        const seed = await seedMeldOntoBase({ 'prepare-commit-msg': { rewrite: '' } });
+        const { ctx, base } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: meldTodo(seed, 'fixup') });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('');
+      });
+    });
+
+    describe('When the last meld is a squash', () => {
+      it('Then it refuses with an empty message and leaves the meld stop', async () => {
+        // Arrange
+        const seed = await seedMeldOntoBase({ 'prepare-commit-msg': { rewrite: '' } });
+        const { ctx, base, t2 } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        const error = await dataOfError(() =>
+          sut(ctx, { upstream: base, interactive: meldTodo(seed, 'squash') }),
+        );
+
+        // Assert
+        expect(error).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
+        expect(await readMerge(ctx, 'current-fixups')).toBe(`squash ${t2}`);
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg hook that refuses', () => {
+    describe('When the last meld is a fixup', () => {
+      it('Then it stops on the meld stop files without CHERRY_PICK_HEAD', async () => {
+        // Arrange
+        const seed = await seedMeldOntoBase({ 'prepare-commit-msg': { exitCode: 1 } });
+        const { ctx, log, base, t1, t2 } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        const error = await dataOfError(() =>
+          sut(ctx, { upstream: base, interactive: meldTodo(seed, 'fixup') }),
+        );
+
+        // Assert
+        expect(error).toMatchObject({ code: 'HOOK_FAILED', hook: 'prepare-commit-msg' });
+        expect(log.filter((call) => call.name === 'post-commit')).toEqual([]);
+        expect(await readMerge(ctx, 'current-fixups')).toBe(`fixup ${t2}`);
+        expect(await readMerge(ctx, 'rewritten-pending')).toBe(`${t1}\n`);
+        expect(await readMerge(ctx, 'message-fixup')).toBe('t1\n');
+        expect(await readMerge(ctx, 'message-squash')).toBe(
+          '# This is a combination of 2 commits.\n# This is the 1st commit message:\n\nt1\n\n# The commit message #2 will be skipped:\n\n# t2\n',
+        );
+        expect(await readMerge(ctx, 'amend')).toBe(`${t1}\n`);
+        expect(await gitFileExists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+      });
+    });
+
+    describe('When the last meld is a squash', () => {
+      it('Then the stop carries no message-fixup', async () => {
+        // Arrange
+        const seed = await seedMeldOntoBase({ 'prepare-commit-msg': { exitCode: 1 } });
+        const { ctx, base, t2 } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        const error = await dataOfError(() =>
+          sut(ctx, { upstream: base, interactive: meldTodo(seed, 'squash') }),
+        );
+
+        // Assert
+        expect(error).toMatchObject({ code: 'HOOK_FAILED', hook: 'prepare-commit-msg' });
+        expect(await readMerge(ctx, 'current-fixups')).toBe(`squash ${t2}`);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/message-fixup`)).toBe(false);
+        expect(await gitFileExists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+      });
+    });
+  });
+});
