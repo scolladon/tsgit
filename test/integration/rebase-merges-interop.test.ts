@@ -117,15 +117,26 @@ type Shape = (dir: string) => void;
 
 /** topic: c1, side s1 off c1, c2, merge of side, c3; main advances with u1 unless told not to. */
 const forked =
-  (opts: { conflict?: boolean; advanceMain?: boolean; upstreamFile?: string } = {}): Shape =>
+  (
+    opts: {
+      conflict?: boolean;
+      advanceMain?: boolean;
+      upstreamFile?: string;
+      mergeIsTip?: boolean;
+      sideOffC2?: boolean;
+    } = {},
+  ): Shape =>
   (dir) => {
     commitFile(dir, 'base');
     dated(dir, 'checkout', '-q', '-b', 'topic');
     commitFile(dir, 'c1');
+    if (opts.sideOffC2 === true) {
+      commitFile(dir, 'c2', 't\n');
+    }
     dated(dir, 'checkout', '-q', '-b', 'side');
     commitFile(dir, 'y', 's\n');
     dated(dir, 'checkout', '-q', 'topic');
-    commitFile(dir, opts.conflict === true ? 'y' : 'c2', 't\n');
+    if (opts.sideOffC2 !== true) commitFile(dir, opts.conflict === true ? 'y' : 'c2', 't\n');
     tryRunGitWithExit(
       ['-C', dir, 'merge', '-q', '--no-ff', 'side', '-m', "Merge branch 'side' into topic"],
       {
@@ -137,7 +148,7 @@ const forked =
       dated(dir, 'add', 'y');
       dated(dir, 'commit', '-q', '--no-edit');
     }
-    commitFile(dir, 'c3');
+    if (opts.mergeIsTip !== true) commitFile(dir, 'c3');
     if (opts.advanceMain === false) return;
     dated(dir, 'checkout', '-q', 'main');
     commitFile(dir, opts.upstreamFile ?? 'u1', 's\n');
@@ -192,11 +203,19 @@ const readGit = (dir: string, name: string): string | undefined => {
   return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 };
 
-const EDITOR_BLOCK = '\n# Please enter the commit message';
+/** The hook lines a sequencer commit of `message` fires. */
+const commitPair = (message: string): ReadonlyArray<string> => [
+  'prepare-commit-msg COMMIT_EDITMSG message',
+  message,
+  'post-commit',
+];
 
-/** git appends its editor help to COMMIT_EDITMSG; tsgit never writes it, so the cut is a no-op on tsgit's side. */
+const EDITOR_TEMPLATE =
+  /\n# (?:Conflicts:|It looks like you may be committing a merge|Please enter the commit message)/;
+
+/** git appends its editor template (conflict list, merge notice, help) to COMMIT_EDITMSG; tsgit writes none, so only the message is compared. */
 const editMessage = (dir: string): string | undefined =>
-  readGit(dir, 'COMMIT_EDITMSG')?.split(EDITOR_BLOCK)[0];
+  readGit(dir, 'COMMIT_EDITMSG')?.split(EDITOR_TEMPLATE)[0];
 
 const state = (dir: string) => ({
   log: git(dir, 'log', '--format=%H %P %an %s', 'HEAD'),
@@ -214,6 +233,7 @@ const state = (dir: string) => ({
     'CHERRY_PICK_HEAD',
   ].map((f) => readGit(dir, f)),
   index: git(dir, 'ls-files', '-s'),
+  editMsg: editMessage(dir),
   stop: STOP_FILES.map((f) => readGit(dir, `rebase-merge/${f}`)),
 });
 
@@ -517,13 +537,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
     });
 
     describe('When both tools resolve and continue under logging commit hooks', () => {
-      /** The log through the merge commit's `post-commit`; git's editor template (comment lines, sizes, blanks) is the only difference, and a pick after the merge is out of the comparison. */
-      const mergeCommitHooks = (dir: string): ReadonlyArray<string> => {
-        const lines = readHookLog(dir)
+      /** The whole log; git's editor template (comment lines, sizes, blanks) is the only difference and tsgit writes none. */
+      const mergeCommitHooks = (dir: string): ReadonlyArray<string> =>
+        readHookLog(dir)
           .split('\n')
           .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line));
-        return lines.slice(0, lines.indexOf('post-commit') + 1);
-      };
 
       it('Then prepare-commit-msg and post-commit fire as in git, with no pre-commit or commit-msg', async () => {
         // Arrange
@@ -546,6 +564,9 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
         expect(mergeCommitHooks(dirs.ours)).toEqual([
           'prepare-commit-msg COMMIT_EDITMSG message',
           "Merge branch 'side' into topic",
+          'post-commit',
+          'prepare-commit-msg COMMIT_EDITMSG message',
+          'c3',
           'post-commit',
         ]);
       });
@@ -888,22 +909,14 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
         await sut(tsgitAt(dirs.ours));
 
         // Assert
-        const pickPair = (message: string) => [
-          'prepare-commit-msg COMMIT_EDITMSG message',
-          message,
-          'post-commit',
-        ];
         expect(atStop[0]).toEqual(atStop[1]);
-        expect(atStop[0]).toEqual([...pickPair('s1'), ...pickPair('f'), ...pickPair('f')]);
-        const mergeHooks = (dir: string) => {
-          const lines = hookLines(dir);
-          return lines.slice(0, lines.indexOf('post-commit') + 1);
-        };
-        expect(mergeHooks(dirs.ours)).toEqual(mergeHooks(dirs.theirs));
-        expect(mergeHooks(dirs.ours)).toEqual([
+        expect(atStop[0]).toEqual([...commitPair('s1'), ...commitPair('f'), ...commitPair('f')]);
+        expect(hookLines(dirs.ours)).toEqual(hookLines(dirs.theirs));
+        expect(hookLines(dirs.ours)).toEqual([
           'prepare-commit-msg COMMIT_EDITMSG message',
           OCTOPUS_MESSAGE,
           'post-commit',
+          ...commitPair('q'),
         ]);
       });
     });
@@ -1018,12 +1031,16 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
       'post-commit',
       'post-merge',
     ];
-    const octopusWindow = (dir: string): ReadonlyArray<string> => {
-      const lines = readHookLog(dir)
+    const sizedPair = (message: string): ReadonlyArray<string> => [
+      'prepare-commit-msg COMMIT_EDITMSG message',
+      String(message.length + 1),
+      message,
+      'post-commit',
+    ];
+    const octopusWindow = (dir: string): ReadonlyArray<string> =>
+      readHookLog(dir)
         .split('\n')
         .filter((line) => line !== '');
-      return lines.slice(lines.indexOf('pre-merge-commit'), lines.indexOf('post-merge 0') + 1);
-    };
     const hooked = (label: string, shape: Shape = octopus) => {
       const dirs = setUp(label, shape);
       for (const dir of [dirs.ours, dirs.theirs]) {
@@ -1042,14 +1059,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
       return undefined;
     };
 
-    /** The hook lines the resume's own commit fired: git's editor template and the hooks of the pick that follows (tsgit's picks fire none) are cut. */
-    const resumeHooks = (dir: string): ReadonlyArray<string> => {
-      const lines = readHookLog(dir)
+    /** The hook lines of the resume; git's editor template (comment lines, sizes, blanks) is the only difference and tsgit writes none. */
+    const resumeHooks = (dir: string): ReadonlyArray<string> =>
+      readHookLog(dir)
         .split('\n')
         .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line));
-      const nextPick = lines.indexOf('q');
-      return nextPick === -1 ? lines : lines.slice(0, nextPick - 1);
-    };
 
     describe('When both tools rebase it with merges and post-rewrite is logged', () => {
       it('Then post-rewrite maps the octopus to its recreation, as git does', async () => {
@@ -1117,6 +1131,9 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
         // Assert
         expect(octopusWindow(dirs.ours)).toEqual(octopusWindow(dirs.theirs));
         expect(octopusWindow(dirs.ours)).toEqual([
+          ...sizedPair('s1'),
+          ...sizedPair('s2'),
+          ...sizedPair('p'),
           'pre-merge-commit',
           'prepare-commit-msg MERGE_MSG merge',
           String(OCTOPUS_MESSAGE.length + 1),
@@ -1125,6 +1142,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
           String(OCTOPUS_MESSAGE.length + 1),
           OCTOPUS_MESSAGE,
           'post-merge 0',
+          ...sizedPair('q'),
         ]);
       });
     });
@@ -1216,12 +1234,12 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
       it.each([
         {
           action: 'continue' as const,
-          fired: ['prepare-commit-msg COMMIT_EDITMSG message', OCTOPUS_MESSAGE, 'post-commit'],
+          fired: [...commitPair(OCTOPUS_MESSAGE), ...commitPair('q')],
           targets: (dir: string) => [oid(dir, 'HEAD~1^1'), oid(dir, 'HEAD~1')],
         },
         {
           action: 'skip' as const,
-          fired: [],
+          fired: commitPair('q'),
           targets: (dir: string) => [oid(dir, 'HEAD~1'), oid(dir, 'HEAD~1')],
         },
       ])('Then $action resumes alike on both', async ({ action, fired, targets }) => {
@@ -1645,8 +1663,6 @@ describe.skipIf(!GIT_AVAILABLE)('Given a forked topic under logging pick hooks',
   const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'];
   type Dirs = { ours: string; theirs: string };
 
-  const pickState = (dir: string) => ({ ...state(dir), editMsg: editMessage(dir) });
-
   const hookedFork = (label: string, shape: Shape = forked(), hooks = COMMIT_HOOKS): Dirs => {
     const dirs = setUp(label, shape);
     for (const dir of [dirs.ours, dirs.theirs]) {
@@ -1897,7 +1913,7 @@ describe.skipIf(!GIT_AVAILABLE)('Given a forked topic under logging pick hooks',
           hook: 'prepare-commit-msg',
           exitCode: 1,
         });
-        expect(pickState(dirs.ours)).toEqual(pickState(dirs.theirs));
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
         expect(readHookLog(dirs.ours)).toBe(readHookLog(dirs.theirs));
         const log = readHookLog(dirs.ours);
         expect(log.lastIndexOf('post-commit')).toBeLessThan(log.lastIndexOf('prepare-commit-msg'));
@@ -1977,7 +1993,7 @@ describe.skipIf(!GIT_AVAILABLE)('Given a forked topic under logging pick hooks',
 
       // Assert
       expect(error).toBeUndefined();
-      expect(pickState(dirs.ours)).toEqual(pickState(dirs.theirs));
+      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
       expect(readHookLog(dirs.ours)).toBe(readHookLog(dirs.theirs));
     });
   });
@@ -2028,3 +2044,256 @@ describe.skipIf(!GIT_AVAILABLE)('Given a forked topic under logging pick hooks',
     });
   });
 });
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a forked topic whose merge is recreated under logging hooks',
+  () => {
+    const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'];
+    const MERGE_SUBJECT = "Merge branch 'side' into topic";
+    type Dirs = { ours: string; theirs: string };
+
+    const hookedFork = (label: string, shape: Shape = forked(), hooks = COMMIT_HOOKS): Dirs => {
+      const dirs = setUp(label, shape);
+      for (const dir of [dirs.ours, dirs.theirs]) {
+        installHookLog(dir, hooks);
+        installPostRewriteLog(dir);
+      }
+      return dirs;
+    };
+
+    const setBoth = (dirs: Dirs, set: (dir: string) => void): void => {
+      for (const dir of [dirs.ours, dirs.theirs]) set(dir);
+    };
+
+    const rebaseSettled = async (dirs: Dirs): Promise<unknown> => {
+      tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', 'main'], { env: DATED_ENV });
+      try {
+        await rebaseRun(tsgitAt(dirs.ours), { upstream: 'main', rebaseMerges: true });
+      } catch (err) {
+        return err;
+      }
+      return undefined;
+    };
+
+    const newCommits = (dir: string): ReadonlyArray<string> =>
+      git(dir, 'rev-list', '--reverse', 'main..HEAD').trim().split('\n').filter(Boolean);
+
+    const commitBytes = (dir: string): string =>
+      newCommits(dir)
+        .map((oid) => git(dir, 'cat-file', 'commit', oid))
+        .join('\n--\n');
+
+    const mergeBody = (dir: string): string => git(dir, 'log', '-1', '--format=%B', 'HEAD~1');
+
+    const reflogSubjects = (dir: string): string => git(dir, 'reflog', '--format=%gs', 'HEAD');
+
+    const refuseMerge = async (label: string) => {
+      const dirs = hookedFork(label);
+      setBoth(dirs, (dir) =>
+        setHookFlag(dir, 'refuse-subject', 'prepare-commit-msg', MERGE_SUBJECT),
+      );
+      return { dirs, error: await rebaseSettled(dirs) };
+    };
+
+    const resumedHookLines = (dir: string): ReadonlyArray<string> =>
+      readHookLog(dir)
+        .split('\n')
+        .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line));
+
+    describe('When every commit hook is installed', () => {
+      it('Then the logs are equal and hold five pairs, the merge fourth', async () => {
+        // Arrange
+        const dirs = hookedFork('merge-hooks-all');
+        const sut = rebaseSettled;
+
+        // Act
+        const error = await sut(dirs);
+
+        // Assert
+        expect(error).toBeUndefined();
+        expect(readHookLog(dirs.ours)).toBe(readHookLog(dirs.theirs));
+        const lines = readHookLog(dirs.ours)
+          .split('\n')
+          .filter((line) => line.startsWith('prepare-commit-msg') || line === 'post-commit');
+        expect(lines).toHaveLength(10);
+        expect(lines.slice(6, 8)).toEqual([
+          'prepare-commit-msg COMMIT_EDITMSG message',
+          'post-commit',
+        ]);
+        expect(readHookLog(dirs.ours)).toContain(`\n${MERGE_SUBJECT}\n`);
+      });
+    });
+
+    describe('When prepare-commit-msg rewrites the message', () => {
+      it('Then the bodies and the reflog agree, the merge included', async () => {
+        // Arrange
+        const dirs = hookedFork('merge-hooks-rewrite');
+        setBoth(dirs, (dir) => setHookFlag(dir, 'rewrite', 'prepare-commit-msg'));
+        const sut = rebaseSettled;
+
+        // Act
+        await sut(dirs);
+
+        // Assert
+        expect(commitBytes(dirs.ours)).toBe(commitBytes(dirs.theirs));
+        expect(reflogSubjects(dirs.ours)).toBe(reflogSubjects(dirs.theirs));
+        expect(reflogSubjects(dirs.ours)).toContain(
+          'rebase (merge): rewritten by prepare-commit-msg',
+        );
+      });
+    });
+
+    describe.each(['strip', 'whitespace', 'scissors', 'verbatim', 'bogus'])(
+      'When commit.cleanup is %s and the hook appends a comment',
+      (mode) => {
+        it('Then the merge body and the commit bytes agree', async () => {
+          // Arrange
+          const dirs = hookedFork(`merge-hooks-cleanup-${mode}`);
+          setBoth(dirs, (dir) => {
+            dated(dir, 'config', 'commit.cleanup', mode);
+            setHookFlag(dir, 'append', 'prepare-commit-msg');
+          });
+          const sut = rebaseSettled;
+
+          // Act
+          await sut(dirs);
+
+          // Assert
+          expect(mergeBody(dirs.ours)).toBe(mergeBody(dirs.theirs));
+          expect(commitBytes(dirs.ours)).toBe(commitBytes(dirs.theirs));
+        });
+      },
+    );
+
+    describe('When the hook empties the message', () => {
+      it('Then the empty merge and the reflog lines agree and nothing throws', async () => {
+        // Arrange
+        const dirs = hookedFork('merge-hooks-empty');
+        setBoth(dirs, (dir) => setHookFlag(dir, 'empty', 'prepare-commit-msg'));
+        const sut = rebaseSettled;
+
+        // Act
+        const error = await sut(dirs);
+
+        // Assert
+        expect(error).toBeUndefined();
+        expect(mergeBody(dirs.ours)).toBe(mergeBody(dirs.theirs));
+        expect(reflogSubjects(dirs.ours)).toBe(reflogSubjects(dirs.theirs));
+        expect(reflogSubjects(dirs.ours)).toContain('rebase (merge):\n');
+      });
+    });
+
+    describe('When only post-commit is installed and the merge is the topic tip', () => {
+      it('Then COMMIT_EDITMSG holds the merge message on both', async () => {
+        // Arrange
+        const dirs = hookedFork('merge-hooks-editmsg', forked({ mergeIsTip: true }), [
+          'post-commit',
+        ]);
+        const sut = rebaseSettled;
+
+        // Act
+        const error = await sut(dirs);
+
+        // Assert
+        expect(error).toBeUndefined();
+        expect(editMessage(dirs.ours)).toBe(editMessage(dirs.theirs));
+        expect(editMessage(dirs.ours)).toBe(`${MERGE_SUBJECT}\n`);
+      });
+    });
+
+    describe('When prepare-commit-msg refuses the merge', () => {
+      it('Then both stop on the merge with the same state and tsgit throws HOOK_FAILED', async () => {
+        // Arrange
+        const sut = refuseMerge;
+
+        // Act
+        const { dirs, error } = await sut('merge-hooks-refuse');
+
+        // Assert
+        expect((error as TsgitError).data).toMatchObject({
+          code: 'HOOK_FAILED',
+          hook: 'prepare-commit-msg',
+          exitCode: 1,
+        });
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(readHookLog(dirs.ours)).toBe(readHookLog(dirs.theirs));
+        expect(readGit(dirs.ours, 'MERGE_MODE')).toBe('no-ff');
+      });
+    });
+
+    describe.each([
+      {
+        action: 'continue',
+        gitArgs: ['--continue'],
+        run: (dir: string) => rebaseContinue(tsgitAt(dir)),
+      },
+      { action: 'skip', gitArgs: ['--skip'], run: (dir: string) => rebaseSkip(tsgitAt(dir)) },
+    ])('When both tools $action after the refused merge', ({ action, gitArgs, run }) => {
+      it('Then the history, the reflog, the hook log and the post-rewrite groups agree', async () => {
+        // Arrange
+        const { dirs } = await refuseMerge(`merge-hooks-after-${action}`);
+        setBoth(dirs, (dir) => {
+          clearHookFlags(dir);
+          truncateHookLog(dir);
+        });
+        const sut = run;
+
+        // Act
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', ...gitArgs], { env: DATED_ENV });
+        await sut(dirs.ours);
+
+        // Assert
+        expect(git(dirs.ours, 'log', '--format=%H %P %s', 'HEAD')).toBe(
+          git(dirs.theirs, 'log', '--format=%H %P %s', 'HEAD'),
+        );
+        expect(git(dirs.ours, 'reflog', '--format=%H %gs', 'HEAD')).toBe(
+          git(dirs.theirs, 'reflog', '--format=%H %gs', 'HEAD'),
+        );
+        expect(resumedHookLines(dirs.ours)).toEqual(resumedHookLines(dirs.theirs));
+        expect(readGit(dirs.ours, 'post-rewrite.out')).toBe(
+          readGit(dirs.theirs, 'post-rewrite.out'),
+        );
+      });
+    });
+
+    describe('When git continues the stop tsgit left and tsgit continues the stop git left', () => {
+      it('Then the histories and the hook logs agree', async () => {
+        // Arrange
+        const { dirs } = await refuseMerge('merge-hooks-cross');
+        setBoth(dirs, (dir) => {
+          clearHookFlags(dir);
+          truncateHookLog(dir);
+        });
+        const sut = rebaseContinue;
+
+        // Act
+        tryRunGitWithExit(['-C', dirs.ours, 'rebase', '--continue'], { env: DATED_ENV });
+        await sut(tsgitAt(dirs.theirs));
+
+        // Assert
+        expect(git(dirs.ours, 'log', '--format=%P %s', 'HEAD')).toBe(
+          git(dirs.theirs, 'log', '--format=%P %s', 'HEAD'),
+        );
+        expect(resumedHookLines(dirs.ours)).toEqual(resumedHookLines(dirs.theirs));
+      });
+    });
+
+    describe.each(['prepare-commit-msg', 'post-commit'])('When %s stages a file', (hook) => {
+      it('Then every new commit holds the same files, the merge included', async () => {
+        // Arrange
+        const dirs = hookedFork(`merge-hooks-stage-${hook}`, forked({ sideOffC2: true }));
+        setBoth(dirs, (dir) => setHookFlag(dir, 'stage', hook));
+        const sut = rebaseSettled;
+
+        // Act
+        const error = await sut(dirs);
+
+        // Assert
+        const trees = (dir: string) =>
+          newCommits(dir).map((oid) => git(dir, 'ls-tree', '-r', '--name-only', oid));
+        expect(error).toBeUndefined();
+        expect(trees(dirs.ours)).toEqual(trees(dirs.theirs));
+      });
+    });
+  },
+);

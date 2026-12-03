@@ -56,9 +56,9 @@ const gitFile = (ctx: Context, name: string): Promise<string> =>
  * main advances with u1 unless `advanceMain` is false.
  */
 const seed = async (
-  opts: { advanceMain?: boolean; upstreamFile?: string } = {},
+  opts: { advanceMain?: boolean; upstreamFile?: string; ctx?: Context } = {},
 ): Promise<{ ctx: Context }> => {
-  const ctx = createMemoryContext();
+  const ctx = opts.ctx ?? createMemoryContext();
   await init(ctx);
   await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
   await commitFile(ctx, 'base');
@@ -767,6 +767,7 @@ describe('rebaseContinue into a reset step an untracked occupant refuses', () =>
   });
 });
 
+const MERGE_MESSAGE = "Merge branch 'side' into topic\n";
 const OCTOPUS_MESSAGE = "Merge branches 's1' and 's2' into topic\n";
 
 /** A side branch off the base, merged into the checked-out topic with a merge commit. */
@@ -1116,6 +1117,42 @@ const refusalOf = async (run: () => Promise<unknown>): Promise<TsgitError> => {
   }
   throw new Error('expected a refusal');
 };
+
+describe('rebaseRun when a hook refuses the recreated two-parent merge', () => {
+  describe('Given prepare-commit-msg exits 1 for the merge message only', () => {
+    describe('When rebased with rebaseMerges', () => {
+      it('Then the stop is written, HOOK_FAILED is thrown and the merge is recorded against HEAD', async () => {
+        // Arrange
+        let ctx!: Context;
+        let seen = '';
+        const { runner } = scriptedHookRunner(() => ctx, {
+          'prepare-commit-msg': {
+            exitCode: 1,
+            effect: async (c) => {
+              seen = await c.fs.readUtf8(`${c.layout.gitDir}/COMMIT_EDITMSG`);
+            },
+            refuseWhen: () => seen === MERGE_MESSAGE,
+          },
+        });
+        ctx = createMemoryContext({ hooks: runner });
+        await seed({ ctx });
+        const sut = rebaseRun;
+
+        // Act
+        const error = await refusalOf(() => sut(ctx, { upstream: 'main', rebaseMerges: true }));
+
+        // Assert
+        expect(error.data).toMatchObject({ code: 'HOOK_FAILED', hook: 'prepare-commit-msg' });
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const recorded = (await gitFile(ctx, 'rebase-merge/rewritten-list')).trimEnd().split('\n');
+        expect(recorded.at(-1)?.endsWith(` ${head}`)).toBe(true);
+        expect(await gitFile(ctx, 'MERGE_MSG')).toBe(MERGE_MESSAGE);
+        expect(await gitFile(ctx, 'MERGE_MODE')).toBe('no-ff');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+  });
+});
 
 describe('rebaseRun when a hook refuses the recreated octopus', () => {
   describe('Given pre-merge-commit exits 1', () => {

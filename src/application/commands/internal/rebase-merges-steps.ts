@@ -22,6 +22,7 @@ import {
 } from '../../../domain/reflog/reflog-messages.js';
 import type { Context } from '../../../ports/context.js';
 import { applyMergeToWorktree } from '../../primitives/apply-merge-to-worktree.js';
+import { readConfig } from '../../primitives/config-read.js';
 import { createCommit } from '../../primitives/create-commit.js';
 import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
 import { removeAutoMerge, writeAutoMerge } from '../../primitives/internal/auto-merge-ref.js';
@@ -34,7 +35,12 @@ import { runBlockingHook, runInformationalHook } from '../../primitives/run-hook
 import { synthesizeTreeFromIndex } from '../../primitives/synthesize-tree-from-index.js';
 import { conflictsHint } from './cherry-pick-state.js';
 import { stagedChangePaths } from './clean-work-tree.js';
-import { applyCommitMessageHooks, hookRefusal } from './commit-hooks.js';
+import {
+  applyCommitMessageHooks,
+  applySequencerMessageHook,
+  hookRefusal,
+  sequencerCleanup,
+} from './commit-hooks.js';
 import { resolveCommitIsh } from './commit-ish.js';
 import { resolveCurrentIdentity } from './current-identity.js';
 import { treeOf } from './history-rewrite.js';
@@ -408,10 +414,28 @@ const recreateTwoHead = async (ctx: Context, step: MergeStep): Promise<MergeStep
     await persistMergeStop(ctx, theirs.id, step.original.message);
     return merged;
   }
-  return {
-    kind: 'committed',
-    id: await commitMerge(ctx, step, merged.mergedTree, [theirs.id], twoHeadReflog(step)),
-  };
+  return commitTwoHead(ctx, step, theirs.id, merged.mergedTree);
+};
+
+/** git's `merge -C` commit: the hook pair runs even where a pick's would not (COMMIT_EDITMSG is always written). */
+const commitTwoHead = async (
+  ctx: Context,
+  step: MergeStep,
+  theirs: ObjectId,
+  tree: ObjectId,
+): Promise<MergeStepOutcome> => {
+  const edited = await hookRefusal(() =>
+    applySequencerMessageHook(ctx, step.original.message, { alwaysWrite: true }),
+  );
+  if (edited.kind === 'refused') {
+    await persistMergeStop(ctx, theirs, step.original.message);
+    return { kind: 'hook-refused', error: edited.error };
+  }
+  const message = sequencerCleanup((await readConfig(ctx)).commit?.cleanup)(edited.value);
+  const reflog = rebaseMergeReflog(subjectLine(message), step.reflogAction);
+  const id = await commitMerge(ctx, step, tree, [theirs], reflog, message);
+  await runInformationalHook(ctx, 'post-commit');
+  return { kind: 'committed', id };
 };
 
 /** git's merge refuses to start while the index differs from HEAD, whatever the merge touches; it leaves `MERGE_HEAD` and `MERGE_MODE` behind. */
@@ -466,9 +490,6 @@ const commitMerge = async (
   await removeAutoMerge(ctx);
   return id;
 };
-
-const twoHeadReflog = (step: MergeStep): string =>
-  rebaseMergeReflog(subjectLine(step.original.message), step.reflogAction);
 
 /** Move HEAD from the step's head to the recreated merge. */
 const advanceHeadToMerge = async (

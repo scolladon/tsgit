@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
+import { MemoryHookRunner } from '../../../../../src/adapters/memory/memory-hook-runner.js';
 import { add } from '../../../../../src/application/commands/add.js';
 import { branchCreate } from '../../../../../src/application/commands/branch.js';
 import { checkout } from '../../../../../src/application/commands/checkout.js';
@@ -21,6 +22,7 @@ import { readReflog } from '../../../../../src/application/primitives/reflog-sto
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
 import { writeObject } from '../../../../../src/application/primitives/write-object.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
+import type { HookName } from '../../../../../src/domain/hooks/index.js';
 import {
   type CommitData,
   type ObjectId,
@@ -28,12 +30,14 @@ import {
   zeroOid,
 } from '../../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
+import type { HookRunner } from '../../../../../src/ports/hook-runner.js';
+import { type HookScript, scriptedHookRunner } from '../fixtures.js';
 
 const AUTHOR = { name: 'Feat', email: 'feat@y', timestamp: 100, timezoneOffset: '+0000' };
 const REFLOG_ACTION = 'rebase';
 
-const newRepo = async (config = ''): Promise<Context> => {
-  const ctx = createMemoryContext();
+const newRepo = async (config = '', hooks?: HookRunner): Promise<Context> => {
+  const ctx = createMemoryContext(hooks === undefined ? {} : { hooks });
   await init(ctx);
   await ctx.fs.appendUtf8(
     `${ctx.layout.gitDir}/config`,
@@ -764,6 +768,170 @@ describe('recreateMerge over an octopus after a hook-staged change', () => {
 
         // Assert
         expect(result.kind).toBe('committed');
+      });
+    });
+  });
+});
+
+const hookedTwoHead = async (script: Partial<Record<HookName, HookScript>>, config = '') => {
+  let ctx: Context;
+  const live: Partial<Record<HookName, HookScript>> = {};
+  const { runner, log } = scriptedHookRunner(() => ctx, live);
+  ctx = await newRepo(config, runner);
+  const step = await twoHeadStep(ctx);
+  Object.assign(live, script);
+  log.length = 0;
+  return { ctx, log, step };
+};
+
+const twoHeadStep = async (ctx: Context) => {
+  await commitFile(ctx, 'base');
+  await branchCreate(ctx, { name: 'head-line' });
+  await branchCreate(ctx, { name: 'other' });
+  await checkout(ctx, { rev: 'other' });
+  await commitFile(ctx, 'z');
+  await checkout(ctx, { rev: 'head-line' });
+  const head = await commitFile(ctx, 'h');
+  await checkout(ctx, { rev: head });
+  if (await ctx.fs.exists(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)) {
+    await ctx.fs.rm(`${ctx.layout.gitDir}/COMMIT_EDITMSG`);
+  }
+  return {
+    source: head,
+    original: await readCommit(ctx, head),
+    labels: ['other'],
+    head,
+    reflogAction: REFLOG_ACTION,
+  };
+};
+
+describe('recreateMerge firing the commit hooks', () => {
+  describe('Given a two-head merge and a prepare-commit-msg and post-commit hook', () => {
+    describe('When it is recreated', () => {
+      it('Then the pair fires in order and the merge lands with two parents', async () => {
+        // Arrange
+        const { ctx, log, step } = await hookedTwoHead({});
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        if (result.kind !== 'committed') throw new Error(`expected committed, got ${result.kind}`);
+        expect(log.map((call) => call.name)).toEqual(['prepare-commit-msg', 'post-commit']);
+        expect(log[0]?.args).toEqual([`${ctx.layout.gitDir}/COMMIT_EDITMSG`, 'message']);
+        expect(log[0]?.file).toBe('h\n');
+        expect((await readCommit(ctx, result.id)).parents).toHaveLength(2);
+        const reflog = await readReflog(ctx, 'HEAD' as RefName);
+        expect(reflog.at(-1)?.message).toBe('rebase (merge): h');
+      });
+    });
+  });
+
+  describe('Given a runner with no prepare-commit-msg hook', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then COMMIT_EDITMSG still holds the original message and only post-commit fires', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner({
+          'post-commit': { kind: 'ran', exitCode: 0, stdout: '', stderr: '' },
+        });
+        const ctx = await newRepo('', runner);
+        const step = await twoHeadStep(ctx);
+        const before = runner.calls.length;
+        const sut = recreateMerge;
+
+        // Act
+        await sut(ctx, step);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)).toBe('h\n');
+        expect(runner.calls.slice(before).map((call) => call.name)).toEqual(['post-commit']);
+      });
+    });
+  });
+
+  describe('Given no hook runner at all', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then COMMIT_EDITMSG is written all the same', async () => {
+        // Arrange
+        const ctx = await newRepo();
+        const step = await twoHeadStep(ctx);
+        const sut = recreateMerge;
+
+        // Act
+        await sut(ctx, step);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)).toBe('h\n');
+      });
+    });
+  });
+
+  describe('Given a hook that rewrites the message under commit.cleanup=strip', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then the commit and the reflog subject carry the cleaned text', async () => {
+        // Arrange
+        const { ctx, step } = await hookedTwoHead(
+          { 'prepare-commit-msg': { rewrite: 'NEW m\n\n# c\n' } },
+          '[commit]\n\tcleanup = strip\n',
+        );
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        if (result.kind !== 'committed') throw new Error(`expected committed, got ${result.kind}`);
+        expect((await readCommit(ctx, result.id)).message).toBe('NEW m\n');
+        const reflog = await readReflog(ctx, 'HEAD' as RefName);
+        expect(reflog.at(-1)?.message).toBe('rebase (merge): NEW m');
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg hook that refuses', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then the merge stop is persisted, HEAD stays and post-commit never fires', async () => {
+        // Arrange
+        const { ctx, log, step } = await hookedTwoHead({ 'prepare-commit-msg': { exitCode: 1 } });
+        const sut = recreateMerge;
+        const theirs = await tip(ctx, 'other');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`, `${step.head}\n`);
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        if (result.kind !== 'hook-refused') throw new Error(`expected refusal, got ${result.kind}`);
+        expect(result.error.data.code).toBe('HOOK_FAILED');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(theirs);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MODE`)).toBe('no-ff');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe('h\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(true);
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(step.head);
+        expect(log.some((call) => call.name === 'post-commit')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a merge whose parents are those of the original', () => {
+    describe('When it is recreated and so kept', () => {
+      it('Then no hook fires and COMMIT_EDITMSG is not written', async () => {
+        // Arrange
+        const { ctx, log, step } = await hookedTwoHead({});
+        const kept = {
+          ...step,
+          original: { ...step.original, parents: [step.head, await tip(ctx, 'other')] },
+        };
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, kept);
+
+        // Assert
+        expect(result.kind).toBe('committed');
+        expect(log).toEqual([]);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)).toBe(false);
       });
     });
   });
