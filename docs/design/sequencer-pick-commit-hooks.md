@@ -8,7 +8,7 @@
 > (`src/application/commands/internal/rebase-merges-steps.ts`) run no hook, so a caller's hook
 > runs 0 times where git runs it 4 times (plain) or 5 times (`-r`).
 >
-> Status: draft. DC-1..DC-5 are open (§ Decision candidates).
+> Status: accepted. DC-1..DC-5 ratified by the user as recommended (A each); ADRs 1324–1329.
 
 ## Context
 
@@ -442,11 +442,11 @@ where they returned. That is D-3's case (DC-4).
 
 | # | Subject | Status |
 |---|---|---|
-| 1324 | Sequencer picks and the two-parent `merge -C` fire `prepare-commit-msg` and `post-commit` (P1–P4) | candidate, adopted by D-9 |
-| 1325 | The pick and `merge -C` messages are cleaned per `commit.cleanup` | candidate, DC-1 |
-| 1326 | `HookRunner.find` gates the pick's `COMMIT_EDITMSG` write | candidate, DC-2 |
-| 1327 | A refused pick writes the conflict stop with the plain message and `CHERRY_PICK_HEAD` | candidate, DC-3 |
-| 1328 | `fixup`/`squash` melds fire the pick's hook pair | candidate, DC-5 |
+| 1324 | Sequencer picks and the two-parent `merge -C` fire `prepare-commit-msg` and `post-commit` (P1–P4) | accepted, adopted by D-9 |
+| 1325 | The pick and `merge -C` messages are cleaned per `commit.cleanup` | accepted, DC-1 A |
+| 1326 | `HookRunner.find` gates the pick's `COMMIT_EDITMSG` write | accepted, DC-2 A |
+| 1327 | A refused pick writes the conflict stop with the plain message and `CHERRY_PICK_HEAD` | accepted, DC-3 A |
+| 1328 | `fixup`/`squash` melds fire the pick's hook pair | accepted, DC-5 A |
 
 DC-4 needs no ADR: D-3 decides it once DC-3 is ratified.
 
