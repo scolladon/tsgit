@@ -7559,6 +7559,65 @@ describe('rebaseRun (meld commit hooks)', () => {
     });
   });
 
+  describe('Given a squash meld carrying its own message and a hook that appends a comment', () => {
+    describe('When the rebase runs', () => {
+      it('Then the hook sees the template and the commit is the stripped message, as an editor gives git', async () => {
+        // Arrange
+        const seed = await seedMeldOntoBase({ 'prepare-commit-msg': appendingHook });
+        const { ctx, log, base, t1, t2 } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t2, message: 'own\n# dropped\n' },
+          ],
+        });
+
+        // Assert
+        const hooked = log.find((call) => call.name === 'prepare-commit-msg');
+        expect(hooked?.file).toBe(
+          '# This is a combination of 2 commits.\n# This is the 1st commit message:\n\nt1\n\n# This is the commit message #2:\n\nt2\n',
+        );
+        expect(await headMessage(ctx)).toBe('own\n');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)).toBe(
+          'own\n# dropped\n',
+        );
+      });
+    });
+  });
+
+  describe('Given a squash meld and no prepare-commit-msg', () => {
+    describe('When the rebase runs', () => {
+      it('Then COMMIT_EDITMSG holds the combined message, as git writes it for its editor', async () => {
+        // Arrange
+        const ctx = createMemoryContext({ hooks: new MemoryHookRunner({}) });
+        await init(ctx);
+        await setUser(ctx);
+        const base = await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+        const t1 = await writeAddCommit(ctx, 't1.txt', 't1\n', 't1\n');
+        const t2 = await writeAddCommit(ctx, 't2.txt', 't2\n', 't2\n');
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t2 },
+          ],
+        });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)).toBe(
+          '# This is a combination of 2 commits.\n# This is the 1st commit message:\n\nt1\n\n# This is the commit message #2:\n\nt2\n',
+        );
+      });
+    });
+  });
+
   describe('Given two fixups and a hook that appends a comment', () => {
     describe('When the rebase runs', () => {
       it('Then the first meld commits the template plus the hook text verbatim', async () => {

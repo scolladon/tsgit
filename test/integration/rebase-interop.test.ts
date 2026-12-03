@@ -3098,23 +3098,30 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           return `${verb} ${oid} # ${git(dir, 'log', '-1', '--format=%s', oid).trim()}`;
         });
 
-      const tsgitTodo = (dir: string, verbs: ReadonlyArray<Verb>) =>
+      /** tsgit's todo; `squashMessage` is the text git's editor writes on the last squash. */
+      const tsgitTodo = (dir: string, verbs: ReadonlyArray<Verb>, squashMessage?: string) =>
         verbs.map((verb, index) => {
           const oid = commitOid(dir, 3, index + 1);
-          return verb === 'reword'
-            ? { action: verb, oid, message: NEW_SUBJECT }
-            : { action: verb, oid };
+          if (verb === 'reword') return { action: verb, oid, message: NEW_SUBJECT };
+          if (verb === 'squash' && squashMessage !== undefined) {
+            return { action: verb, oid, message: squashMessage };
+          }
+          return { action: verb, oid };
         });
 
       const startBothHooked = async (
         upstream: string,
         verbs: ReadonlyArray<Verb>,
         editor = NEW_SUBJECT_EDITOR,
+        squashMessage?: string,
       ): Promise<{ peerExit: number; error: TsgitError['data'] | undefined }> => {
         const peer = gitRebaseTodo(pair.peer, upstream, gitTodo(pair.peer, verbs), editor);
         try {
           await withRepo(pair.ours, (repo) =>
-            repo.rebase.run({ upstream, interactive: tsgitTodo(pair.ours, verbs) }),
+            repo.rebase.run({
+              upstream,
+              interactive: tsgitTodo(pair.ours, verbs, squashMessage),
+            }),
           );
           return { peerExit: peer.exitCode, error: undefined };
         } catch (err) {
@@ -3265,6 +3272,31 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           expect(reflogOf(pair.ours)).toBe(reflogOf(pair.peer));
         },
       );
+
+      it('Then a last squash given its own message hands the hook the template and commits that message, as git does with an editor (J18)', async () => {
+        // Arrange
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) setHookFlag(dir, 'append', 'prepare-commit-msg');
+        const sut = startBothHooked;
+
+        // Act
+        const started = await sut(
+          fork(),
+          ['pick', 'squash'],
+          NEW_SUBJECT_EDITOR,
+          `${NEW_SUBJECT}\n`,
+        );
+
+        // Assert
+        expect(started.peerExit).toBe(0);
+        expect(started.error).toBeUndefined();
+        expect(fullLog(pair.ours)).toEqual(fullLog(pair.peer));
+        expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
+        expect(reflogOf(pair.ours)).toBe(reflogOf(pair.peer));
+        expect(readFileSync(path.join(pair.ours, '.git', 'COMMIT_EDITMSG'), 'utf8')).toBe(
+          readFileSync(path.join(pair.peer, '.git', 'COMMIT_EDITMSG'), 'utf8'),
+        );
+      });
 
       it.each([
         ['fixup', ['pick', 'fixup']],

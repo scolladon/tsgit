@@ -600,6 +600,62 @@ describe('commands/internal commit-hooks applySequencerMessageHook', () => {
     });
   });
 
+  describe('Given a prepare-commit-msg that rewrites the file and an edited text', () => {
+    describe('When applySequencerMessageHook', () => {
+      it('Then the hook sees the message and the edited text replaces its rewrite', async () => {
+        // Arrange
+        let ctx!: Context;
+        const { runner, log } = scriptedHookRunner(() => ctx, {
+          'prepare-commit-msg': { rewrite: 'hooked\n' },
+        });
+        ctx = createMemoryContext({ hooks: runner });
+        const sut = applySequencerMessageHook;
+
+        // Act
+        const result = await sut(ctx, 'c3\n', { alwaysWrite: true, edited: 'edited\n' });
+
+        // Assert
+        expect(result).toBe('edited\n');
+        expect(await ctx.fs.readUtf8(editMsgOf(ctx))).toBe('edited\n');
+        expect(log.map(({ name, file }) => ({ name, file }))).toEqual([
+          { name: 'prepare-commit-msg', file: 'c3\n' },
+        ]);
+      });
+    });
+  });
+
+  describe('Given no hook runner and an edited text', () => {
+    describe('When applySequencerMessageHook with alwaysWrite', () => {
+      it('Then the file and the result are the edited text', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = applySequencerMessageHook;
+
+        // Act
+        const result = await sut(ctx, 'c3\n', { alwaysWrite: true, edited: 'edited\n' });
+
+        // Assert
+        expect(result).toBe('edited\n');
+        expect(await ctx.fs.readUtf8(editMsgOf(ctx))).toBe('edited\n');
+      });
+    });
+
+    describe('When applySequencerMessageHook without alwaysWrite', () => {
+      it('Then the result is the edited text and no file is written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = applySequencerMessageHook;
+
+        // Act
+        const result = await sut(ctx, 'c3\n', { alwaysWrite: false, edited: 'edited\n' });
+
+        // Assert
+        expect(result).toBe('edited\n');
+        expect(await ctx.fs.exists(editMsgOf(ctx))).toBe(false);
+      });
+    });
+  });
+
   describe('Given a prepare-commit-msg that empties the file', () => {
     describe('When applySequencerMessageHook', () => {
       it('Then it returns the empty text without refusing', async () => {

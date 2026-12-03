@@ -2032,12 +2032,16 @@ const amendGroupCommit = async (
   return created;
 };
 
-/** The meld's message through `prepare-commit-msg`: a last squash always strips (git commits it through
- *  its editor), every other meld honours `commit.cleanup`. The group is left as it was on a refusal. */
+/** The meld's message through `prepare-commit-msg`: a last squash goes through git's editor commit —
+ *  COMMIT_EDITMSG always written, the squash's own message as the editor's text, stripped — every other
+ *  meld honours `commit.cleanup`. The group is left as it was on a refusal. */
 const meldMessage = async (ctx: Context, group: MeldGroup, isLast: boolean): Promise<string> => {
   const input = meldHookInput(group, isLast);
   if (!isLast || fixupOnlyGroup(group)) return pickMessage(ctx, input);
-  const edited = await applySequencerMessageHook(ctx, input, { alwaysWrite: false });
+  const edited = await applySequencerMessageHook(ctx, input, {
+    alwaysWrite: true,
+    edited: group.inline,
+  });
   return sanitizeMessage(stripComments(edited), { allowEmpty: false });
 };
 
@@ -2061,13 +2065,12 @@ const noteMeldMessage = (group: MeldGroup, inst: PlannedInstruction, cData: Comm
   Object.assign(group, withMeldMember(group, inst, cData));
 };
 
-/** What `prepare-commit-msg` gets for the member: the template, or — on the group's last member —
- *  the base's message (fixup-only) or the squash's inline message / template, stripped after the hook. */
-const meldHookInput = (group: MeldGroup, isLast: boolean): string => {
-  const template = buildCombinedMessage([{ message: group.baseMessage }, ...group.members]);
-  if (!isLast) return template;
-  return fixupOnlyGroup(group) ? group.baseMessage : (group.inline ?? template);
-};
+/** What `prepare-commit-msg` gets for the member: the template, or — on a fixup-only group's last
+ *  member — the base's message. */
+const meldHookInput = (group: MeldGroup, isLast: boolean): string =>
+  isLast && fixupOnlyGroup(group)
+    ? group.baseMessage
+    : buildCombinedMessage([{ message: group.baseMessage }, ...group.members]);
 
 /** Replay `ic.todo` from `startHead`. Stops on the first conflict or `edit`;
  *  otherwise finishes (updates the branch + reattaches HEAD). A run of
