@@ -1380,8 +1380,8 @@ const commitStoppedResolution = async (
     reflog: rebaseContinueReflog(subjectLine(message)),
   });
   await runInformationalHook(ctx, 'post-commit');
-  // A stopped `merge -C` commits as `git commit` does, which ends the merge.
-  if (mergeParents.length > 0) await removeCommittedState(ctx);
+  // `git commit` ends whatever merge state is pending, a stopped `merge -C` included.
+  await removeCommittedState(ctx);
   return created;
 };
 
