@@ -250,10 +250,13 @@ await repo.rebase.run({
 | `reword` amend | `pre-commit`, `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`), `commit-msg`, `post-commit`, `post-rewrite amend` |
 | Group re-commit after a skipped meld member | `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`) … `post-commit`, `post-rewrite amend` |
 | `continue` commit, including the amend of an `edit` stop | `prepare-commit-msg` (`COMMIT_EDITMSG message`) … `post-commit`, plus `post-rewrite amend` for the amend of an `edit` stop |
+| Pick, flat or interactive (also the pick step of `edit` and `reword`) | `prepare-commit-msg` (`COMMIT_EDITMSG message`), `post-commit` |
+| Recreated two-parent `merge -C` | `prepare-commit-msg` (`COMMIT_EDITMSG message`), `post-commit` |
+| `fixup` / `squash` meld | `prepare-commit-msg` (`COMMIT_EDITMSG message`), `post-commit`, `post-rewrite amend` |
 | Octopus merge | `pre-merge-commit`, `prepare-commit-msg` (`MERGE_MSG merge`), `commit-msg`, `post-merge 0` |
 
-Ordinary picks and a two-parent `merge -C` do not yet fire `prepare-commit-msg`
-or `post-commit`.
+A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never run
+`pre-commit` or `commit-msg`. A pick that fast-forwards fires nothing.
 
 - **A refusing hook.** When a blocking hook exits non-zero (a `reword`, the group
   re-commit on `skip`, the `continue` commit, an octopus), the sequencer first
@@ -263,6 +266,13 @@ or `post-commit`.
   the same way, then `EMPTY_COMMIT_MESSAGE` is thrown. That is `commit-msg` on
   a `reword` and on an octopus, and `prepare-commit-msg` on the `continue`,
   `edit`-amend and group re-commit paths, which run no `commit-msg`.
+  A refusing `prepare-commit-msg` on a pick or a `merge -C` stops as a conflict
+  does, with no amend: a pick writes the plain message to `MERGE_MSG` and
+  `rebase-merge/message` and records `CHERRY_PICK_HEAD`; a `merge -C` records
+  `MERGE_HEAD` and `MERGE_MODE`; a meld writes the group files. `HOOK_FAILED`
+  follows. A last `squash` whose hook empties the message throws
+  `EMPTY_COMMIT_MESSAGE`; a pick, a `merge -C` or another meld commits an empty
+  message. A failing `post-commit` is ignored.
 - **A staged change from `pre-merge-commit`.** The octopus is committed with the
   tree from before the hook; the change stays staged, and the next pick or real
   two-parent merge refuses with `WORKING_TREE_DIRTY` and is rescheduled. A next
@@ -271,6 +281,18 @@ or `post-commit`.
   naming the index tree, no `MERGE_HEAD`, no `MERGE_MSG`).
 - **`COMMIT_EDITMSG`.** On the `reword` and squash-chain editor paths it holds the
   message only, without git's editor template ([known divergence](../../known-divergences.md)).
+  A pick or a meld writes it only when a `prepare-commit-msg` hook exists (a custom
+  `HookRunner` without the optional `find` counts as having one); `merge -C` and the
+  last `squash` always write it.
+- **The message after the hook.** It is read back verbatim, unless `commit.cleanup`
+  is `strip` (comment lines removed) or `whitespace` / `scissors` (cleaned
+  accordingly). The last `squash` always strips. When its todo line carries a
+  `message`, that text stands in for git's editor: the hook sees git's combined
+  template, the given message then replaces the hook's text, and its `#` lines are
+  stripped (earlier versions kept an inline squash message's comment lines).
+  A valueless `commit.cleanup` refuses `run`, `continue` and `skip` with
+  `CONFIG_MISSING_VALUE` once work is due; `abort` still works.
+- **A staged change from a hook.** It rides into the next commit; there is no refusal.
 - **Cross-stop messages (limitation).** Inline `reword`/`squash` messages are
   consumed during the single `run()` pass and are **not** carried across a stop.
   A `reword`/`squash` scheduled *after* a conflict or `edit` stop replays with
@@ -290,6 +312,7 @@ or `post-commit`.
   by `REBASE_HEAD`; `run` reports `rebase` first when that directory exists,
   and `am` while `rebase-apply/applying` exists.
 - `NO_INITIAL_COMMIT` — `run` on an unborn branch.
+- `CONFIG_MISSING_VALUE` — a valueless `commit.cleanup` once `run`, `continue` or `skip` has work due (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); nothing is written.
 - `HOOK_FAILED` — a blocking hook the sequencer fires refused (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); git's stop state is already written.
 - `OBJECT_NOT_FOUND` — an interactive `run` whose generated todo meets an object missing from the upstream side; nothing is written.
 - `WORK_TREE_REQUIRED` — `run`/`continue`/`skip`/`abort` against a repository with no work tree (bare, or opened without one).
