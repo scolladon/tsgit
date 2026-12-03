@@ -4,7 +4,7 @@ import type { ObjectId } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
 import { updateCacheTree } from '../../primitives/internal/update-cache-tree.js';
 import { readIndex } from '../../primitives/read-index.js';
-import { runBlockingHook, runHook } from '../../primitives/run-hook.js';
+import { hookExists, runBlockingHook, runHook } from '../../primitives/run-hook.js';
 import { sanitizeMessage, stripComments } from './commit-message.js';
 import { rejectUnmergedIndex } from './unmerged-index.js';
 
@@ -70,6 +70,48 @@ export const applyCommitMessageHooks = async (
     await runHook(ctx, 'commit-msg', { args: [messagePath] });
   }
   return cleaned(await ctx.fs.readUtf8(messagePath), options);
+};
+
+const SEQUENCER_MESSAGE_SOURCE: PrepareCommitMsgSource = 'message';
+
+/**
+ * git's sequencer commit: COMMIT_EDITMSG is written when `prepare-commit-msg`
+ * exists, or always (`alwaysWrite`: the two-parent merge `-C`); the hook's text
+ * comes back uncleaned and an empty result is never refused.
+ */
+export const applySequencerMessageHook = async (
+  ctx: Context,
+  message: string,
+  options: { readonly alwaysWrite: boolean },
+): Promise<string> => {
+  const exists = await hookExists(ctx, 'prepare-commit-msg');
+  if (!exists && !options.alwaysWrite) return message;
+  const messagePath = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
+  await ctx.fs.writeUtf8(messagePath, message);
+  if (!exists) return message;
+  await runHook(ctx, 'prepare-commit-msg', {
+    args: messageArgs(messagePath, SEQUENCER_MESSAGE_SOURCE),
+  });
+  return ctx.fs.readUtf8(messagePath);
+};
+
+const CLEANUP_STRIP = 'strip';
+const CLEANUP_WHITESPACE = 'whitespace';
+const CLEANUP_SCISSORS = 'scissors';
+
+/**
+ * git's `commit.cleanup` as the sequencer applies it to a hook-edited message:
+ * `strip` drops `#` comment lines then strips whitespace, `whitespace` and `scissors`
+ * stripspace only, and every other value (case-sensitive) leaves it verbatim.
+ */
+export const sequencerCleanup = (mode: string | undefined): ((message: string) => string) => {
+  if (mode === CLEANUP_STRIP) {
+    return (message) => sanitizeMessage(stripComments(message), { allowEmpty: true });
+  }
+  if (mode === CLEANUP_WHITESPACE || mode === CLEANUP_SCISSORS) {
+    return (message) => sanitizeMessage(message, { allowEmpty: true });
+  }
+  return (message) => message;
 };
 
 const noRunnerMessage = (message: string, options: CommitMessageHookOptions): string => {

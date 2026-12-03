@@ -3,12 +3,15 @@ import { createMemoryContext } from '../../../../../src/adapters/memory/memory-a
 import { MemoryHookRunner } from '../../../../../src/adapters/memory/memory-hook-runner.js';
 import {
   applyCommitMessageHooks,
+  applySequencerMessageHook,
   runPreCommitHook,
+  sequencerCleanup,
 } from '../../../../../src/application/commands/internal/commit-hooks.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
 import type { HookName } from '../../../../../src/domain/hooks/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
 import type { HookRunner } from '../../../../../src/ports/hook-runner.js';
+import { scriptedHookRunner } from '../fixtures.js';
 
 /**
  * Build a memory Context whose message hooks optionally overwrite
@@ -497,6 +500,180 @@ describe('commands/internal commit-hooks applyCommitMessageHooks', () => {
           exitCode: 1,
           stderr: 'bad',
         });
+      });
+    });
+  });
+});
+
+describe('commands/internal commit-hooks applySequencerMessageHook', () => {
+  const editMsgOf = (ctx: Context): string => `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
+
+  describe('Given no hook runner', () => {
+    describe('When applySequencerMessageHook without alwaysWrite', () => {
+      it('Then it returns the message and writes no file', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+
+        // Act
+        const result = await applySequencerMessageHook(ctx, 'c3\n', { alwaysWrite: false });
+
+        // Assert
+        expect(result).toBe('c3\n');
+        expect(await ctx.fs.exists(editMsgOf(ctx))).toBe(false);
+      });
+    });
+
+    describe('When applySequencerMessageHook with alwaysWrite', () => {
+      it('Then it writes the message to COMMIT_EDITMSG', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+
+        // Act
+        const result = await applySequencerMessageHook(ctx, 'c3\n', { alwaysWrite: true });
+
+        // Assert
+        expect(result).toBe('c3\n');
+        expect(await ctx.fs.readUtf8(editMsgOf(ctx))).toBe('c3\n');
+      });
+    });
+  });
+
+  describe('Given a runner that has no prepare-commit-msg', () => {
+    describe('When applySequencerMessageHook without alwaysWrite', () => {
+      it('Then no file is written and no hook is run', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner({});
+        const ctx = createMemoryContext({ hooks: runner });
+
+        // Act
+        const result = await applySequencerMessageHook(ctx, 'c3\n', { alwaysWrite: false });
+
+        // Assert
+        expect(result).toBe('c3\n');
+        expect(await ctx.fs.exists(editMsgOf(ctx))).toBe(false);
+        expect(runner.calls).toEqual([]);
+      });
+    });
+
+    describe('When applySequencerMessageHook with alwaysWrite', () => {
+      it('Then the file holds the message and no hook is run', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner({});
+        const ctx = createMemoryContext({ hooks: runner });
+
+        // Act
+        const result = await applySequencerMessageHook(ctx, 'c3\n', { alwaysWrite: true });
+
+        // Assert
+        expect(result).toBe('c3\n');
+        expect(await ctx.fs.readUtf8(editMsgOf(ctx))).toBe('c3\n');
+        expect(runner.calls).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg that rewrites the file', () => {
+    describe('When applySequencerMessageHook', () => {
+      it('Then the hook sees the message and the rewrite comes back verbatim', async () => {
+        // Arrange
+        const rewrite = 'c3\n\n# a note\nadded  \n\n';
+        let ctx!: Context;
+        const { runner, log } = scriptedHookRunner(() => ctx, {
+          'prepare-commit-msg': { rewrite },
+        });
+        ctx = createMemoryContext({ hooks: runner });
+
+        // Act
+        const result = await applySequencerMessageHook(ctx, 'c3\n', { alwaysWrite: false });
+
+        // Assert
+        expect(result).toBe(rewrite);
+        expect(log).toEqual([
+          {
+            name: 'prepare-commit-msg',
+            args: [editMsgOf(ctx), 'message'],
+            stdin: '',
+            file: 'c3\n',
+          },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg that empties the file', () => {
+    describe('When applySequencerMessageHook', () => {
+      it('Then it returns the empty text without refusing', async () => {
+        // Arrange
+        let ctx!: Context;
+        const { runner } = scriptedHookRunner(() => ctx, { 'prepare-commit-msg': { rewrite: '' } });
+        ctx = createMemoryContext({ hooks: runner });
+
+        // Act
+        const result = await applySequencerMessageHook(ctx, 'c3\n', { alwaysWrite: false });
+
+        // Assert
+        expect(result).toBe('');
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg that exits 1', () => {
+    describe('When applySequencerMessageHook', () => {
+      it('Then it throws HOOK_FAILED and the file holds the original message', async () => {
+        // Arrange
+        let ctx!: Context;
+        const { runner } = scriptedHookRunner(() => ctx, {
+          'prepare-commit-msg': { exitCode: 1 },
+        });
+        ctx = createMemoryContext({ hooks: runner });
+
+        // Act
+        let caught: unknown;
+        try {
+          await applySequencerMessageHook(ctx, 'c3\n', { alwaysWrite: false });
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        const data = (caught as TsgitError).data as {
+          code: string;
+          hook: string;
+          exitCode: number;
+        };
+        expect(data.code).toBe('HOOK_FAILED');
+        expect(data.hook).toBe('prepare-commit-msg');
+        expect(data.exitCode).toBe(1);
+        expect(await ctx.fs.readUtf8(editMsgOf(ctx))).toBe('c3\n');
+      });
+    });
+  });
+});
+
+describe('commands/internal commit-hooks sequencerCleanup', () => {
+  const hooked = 'c3\n\n# a note\nadded  \n\n';
+
+  describe('Given a commit.cleanup mode', () => {
+    describe('When the sequencer cleans a hook-edited message', () => {
+      it.each([
+        ['strip', hooked, 'c3\n\nadded\n'],
+        ['whitespace', hooked, 'c3\n\n# a note\nadded\n'],
+        ['scissors', hooked, 'c3\n\n# a note\nadded\n'],
+        [undefined, hooked, hooked],
+        ['verbatim', hooked, hooked],
+        ['default', hooked, hooked],
+        ['bogus', hooked, hooked],
+        ['STRIP', hooked, hooked],
+        ['strip', '# only\n', ''],
+      ])('Then mode %s turns %j into %j', (mode, input, expected) => {
+        // Arrange
+        const sut = sequencerCleanup(mode);
+
+        // Act
+        const result = sut(input);
+
+        // Assert
+        expect(result).toBe(expected);
       });
     });
   });

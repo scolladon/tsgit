@@ -7973,6 +7973,49 @@ describe('Char-wise same-line, orphan, and key-grammar config parsing', () => {
     });
   });
 
+  describe('Given [commit] cleanup', () => {
+    describe('When readConfig', () => {
+      it.each([
+        ['strip', '[commit]\n  cleanup = strip\n', 'strip'],
+        ['an unknown value kept raw', '[commit]\n  cleanup = Bogus\n', 'Bogus'],
+      ])('Then commit.cleanup reads %s', async (_label, config, expected) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, config);
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect(result.commit?.cleanup).toBe(expected);
+      });
+
+      it('Then a valueless cleanup is not stored', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[commit]\n  cleanup\n');
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect(result.commit).toBeUndefined();
+      });
+
+      it('Then gpgsign and cleanup both populate commit', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[commit]\n  gpgsign = true\n  cleanup = whitespace\n');
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect(result.commit).toEqual({ gpgSign: true, cleanup: 'whitespace' });
+      });
+    });
+  });
+
   describe('Given [commit] with only a non-gpgsign key', () => {
     describe('When readConfig', () => {
       it('Then commit config stays undefined (only gpgsign populates it)', async () => {

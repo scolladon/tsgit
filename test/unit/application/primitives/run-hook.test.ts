@@ -3,6 +3,7 @@ import { createMemoryContext } from '../../../../src/adapters/memory/memory-adap
 import { MemoryHookRunner } from '../../../../src/adapters/memory/memory-hook-runner.js';
 import { __resetConfigCacheForTests } from '../../../../src/application/primitives/config-read.js';
 import {
+  hookExists,
   NO_HOOKS_SUBDIR,
   resolveHooksDir,
   runHook,
@@ -10,6 +11,7 @@ import {
 } from '../../../../src/application/primitives/run-hook.js';
 import { TsgitError } from '../../../../src/domain/error.js';
 import type { Context, RepositoryLayout } from '../../../../src/ports/context.js';
+import type { HookRunner } from '../../../../src/ports/hook-runner.js';
 
 const layout = (over: Partial<RepositoryLayout> = {}): RepositoryLayout => ({
   workDir: '/repo',
@@ -598,6 +600,124 @@ describe('primitives/run-hook runInformationalHook', () => {
 
         // Assert
         expect(runner.calls[0]?.hooksDir).toBe(`${ctx.layout.gitDir}/hooks`);
+      });
+    });
+  });
+});
+
+describe('primitives/run-hook hookExists', () => {
+  beforeEach(() => {
+    __resetConfigCacheForTests();
+  });
+
+  const lookupRecorder = (answer: boolean) => {
+    const lookups: Array<{ name: string; hooksDir: string }> = [];
+    const runner: HookRunner = {
+      run: () => Promise.resolve({ kind: 'skipped' }),
+      find: (lookup) => {
+        lookups.push({ name: lookup.name, hooksDir: lookup.hooksDir });
+        return Promise.resolve(answer);
+      },
+    };
+    return { runner, lookups };
+  };
+
+  describe('Given no hook runner', () => {
+    describe('When hookExists', () => {
+      it('Then it is false', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+
+        // Act
+        const result = await hookExists(ctx, 'prepare-commit-msg');
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a runner without find', () => {
+    describe('When hookExists', () => {
+      it('Then it is true', async () => {
+        // Arrange
+        const runner: HookRunner = { run: () => Promise.resolve({ kind: 'skipped' }) };
+        const ctx = createMemoryContext({ hooks: runner });
+
+        // Act
+        const result = await hookExists(ctx, 'prepare-commit-msg');
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a runner with find', () => {
+    describe('When hookExists', () => {
+      it.each([true, false])(
+        'Then it answers %s and passes the default hooks dir',
+        async (answer) => {
+          // Arrange
+          const { runner, lookups } = lookupRecorder(answer);
+          const ctx = createMemoryContext({ hooks: runner });
+
+          // Act
+          const result = await hookExists(ctx, 'prepare-commit-msg');
+
+          // Assert
+          expect(result).toBe(answer);
+          expect(lookups).toEqual([
+            { name: 'prepare-commit-msg', hooksDir: `${ctx.layout.gitDir}/hooks` },
+          ]);
+        },
+      );
+    });
+  });
+
+  describe('Given a configured core.hooksPath', () => {
+    describe('When hookExists', () => {
+      it.each([
+        { label: 'absolute', config: '[core]\n\thooksPath = /opt/gh\n', expected: '/opt/gh' },
+        { label: 'empty', config: '[core]\n\thooksPath = \n', expected: `/${NO_HOOKS_SUBDIR}` },
+      ])('Then the lookup dir reflects it ($label)', async ({ config, expected }) => {
+        // Arrange
+        const { runner, lookups } = lookupRecorder(true);
+        const ctx = createMemoryContext({ hooks: runner });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+
+        // Act
+        await hookExists(ctx, 'prepare-commit-msg');
+
+        // Assert
+        const dir = lookups[0]?.hooksDir ?? '';
+        expect(dir.endsWith(expected)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a valueless core.hooksPath', () => {
+    describe('When hookExists', () => {
+      it('Then it refuses with CONFIG_MISSING_VALUE for core.hookspath at that line', async () => {
+        // Arrange
+        const { runner } = lookupRecorder(true);
+        const ctx = createMemoryContext({ hooks: runner });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\thooksPath\n');
+
+        // Act
+        let caught: unknown;
+        try {
+          await hookExists(ctx, 'prepare-commit-msg');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        const data = (caught as TsgitError).data as { code: string; key: string; line: number };
+        expect(data.code).toBe('CONFIG_MISSING_VALUE');
+        expect(data.key).toBe('core.hookspath');
+        expect(data.line).toBe(2);
       });
     });
   });

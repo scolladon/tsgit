@@ -189,7 +189,11 @@ export interface ParsedConfig {
   /** `[extensions]` — `partialClone` names the promisor remote of a partial clone. */
   readonly extensions?: { readonly partialClone?: string };
   /** `commit.gpgSign` — sign commits by default when true. */
-  readonly commit?: { readonly gpgSign?: boolean };
+  readonly commit?: {
+    readonly gpgSign?: boolean;
+    /** `commit.cleanup`, raw: unknown values are kept, the reader maps them. */
+    readonly cleanup?: string;
+  };
   /** `tag.gpgSign` — sign annotated tags by default when true. */
   readonly tag?: { readonly gpgSign?: boolean };
   /**
@@ -1420,7 +1424,7 @@ interface MutableParsedConfig {
   diff?: Map<string, { textconv?: string; cachetextconv?: boolean; binary?: boolean }>;
   filter?: Map<string, { clean?: string; smudge?: string; process?: string; required?: boolean }>;
   extensions?: { partialClone?: string };
-  commit?: { gpgSign?: boolean };
+  commit?: { gpgSign?: boolean; cleanup?: string };
   tag?: { gpgSign?: boolean };
   pack?: MutablePack;
   gc?: MutableGc;
@@ -2073,11 +2077,18 @@ const mergeExtensions = (
   }
 };
 
-const mergeCommit = (acc: { commit?: { gpgSign?: boolean } }, sec: IniSection): void => {
+const mergeCommit = (
+  acc: { commit?: { gpgSign?: boolean; cleanup?: string } },
+  sec: IniSection,
+): void => {
   for (const { key, value } of sec.entries) {
-    if (key.toLowerCase() === 'gpgsign') {
+    const lowered = key.toLowerCase();
+    if (lowered === 'gpgsign') {
       const parsed = parseGitBoolean(value);
       if (parsed.ok) acc.commit = { ...acc.commit, gpgSign: parsed.value };
+    }
+    if (lowered === 'cleanup' && value !== null) {
+      acc.commit = { ...acc.commit, cleanup: value };
     }
   }
 };
