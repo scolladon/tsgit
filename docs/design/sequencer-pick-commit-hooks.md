@@ -108,7 +108,7 @@ The hook exits 1 when line 1 of its file matches the row's subject.
 | Row | Run, refused commit | git 2.56.1 |
 |---|---|---|
 | R1 | plain, `c2` (session pin F) | exit 1; stderr `error: 'prepare-commit-msg' hook failed` and `Could not apply 8ed8054... # c2`. Hook log: `pcm` ×2, **no `post-commit`** for c2. HEAD = c1'. `.git/`: `CHERRY_PICK_HEAD` = `REBASE_HEAD` = c2 + `\n`; `MERGE_MSG` = `c2\n`; `AUTO_MERGE` = the merged tree = the index tree; `COMMIT_EDITMSG` = `c2\n`; `ORIG_HEAD` = the original tip; no `MERGE_HEAD`, no `MERGE_MODE`. `rebase-merge/`: `message` `c2\n`, `author-script`, `patch`, `stopped-sha` c2, `done` (c1, c2), todo (y, c3), `msgnum` 2, `end` 4, `rewritten-list` (c1 → c1' only), **no `amend`**, no `refs-to-delete`. Index stages `c2.txt` (`A`) |
-| R2 | `-r`, `Merge side` (session pin H) | exit 1; stderr only `Could not apply dc6a6b8... side # Merge side`. HEAD = c2'. `MERGE_HEAD` = y' (no `\n`); `MERGE_MODE` = `no-ff` (no `\n`); `MERGE_MSG` = `Merge side\n`; `REBASE_HEAD` = `stopped-sha` = the original merge; `AUTO_MERGE` = the index tree; `COMMIT_EDITMSG` = `Merge side\n`; no `CHERRY_PICK_HEAD`; `rewritten-list` = c1 → c1', c2 → c2', y → y', **Merge side → c2' (HEAD)**; `refs-to-delete` = `refs/rewritten/onto`, `refs/rewritten/branch-point`; `msgnum` 9, `end` 10; no `amend`; todo = `pick c3` |
+| R2 | `-r`, `Merge side` (session pin H) | exit 1; stderr only `Could not apply dc6a6b8... side # Merge side`. HEAD = c2'. `MERGE_HEAD` = y' (no `\n`); `MERGE_MODE` = `no-ff` (no `\n`); `MERGE_MSG` = `Merge side\n`; `REBASE_HEAD` = `stopped-sha` = the original merge; `AUTO_MERGE` = the index tree; `COMMIT_EDITMSG` = `Merge side\n`; no `CHERRY_PICK_HEAD`; `rewritten-list` = c1 → c1', c2 → c2', y → y', **Merge side → c2' (HEAD)**; `refs-to-delete` = `refs/rewritten/onto`, `refs/rewritten/branch-point`, `refs/rewritten/side` (the `label side` that ran before the merge); `msgnum` 9, `end` 10; no `amend`; todo = `pick c3` |
 | R3 | `-i`, `pick c2` | as R1, plus `git-rebase-todo.backup` (a fresh interactive run) |
 | R4 | `-i`, `edit c2` / `reword c2`, the hook refusing only source `message` | as R3 for both: HEAD = c1', `CHERRY_PICK_HEAD`, `MERGE_MSG`, index stages `c2.txt`, no `amend` |
 | R5 | R1, the hook refusing once and rewriting line 1 to `NEW …` otherwise, then `rebase --continue` | `continue`: pair for c2 (`rebase (continue): NEW c2`), then y, c3. History `NEW c1, NEW c2, NEW y, NEW c3` |
@@ -395,6 +395,14 @@ where they returned. That is D-3's case (DC-4).
     it guards: an unconditional `COMMIT_EDITMSG` write + read per pick. The defect ratio is
     measured once as a third twin (B + one write and one read per pick), not committed.
   - Planning records both ratios here before the gate is set (D-7: never a ratio not measured).
+  - Measured (pending measurement on a quiet machine: both 1- and 5-minute load averages < 5, no
+    foreign `stryker`/`vitest` process; median of >= 9 samples, two runs; the bench ran once as a
+    smoke at load ~9, numbers discarded). Command: `vitest bench --run --config vitest.bench.config.ts
+    test/bench/rebase-pick-hooks.bench.ts`.
+    - A/B on the fixed code: pending.
+    - Defect twin (B + one `COMMIT_EDITMSG` write and read per pick) A/B: pending.
+    - Gate: pending; set between the two ratios. If A/B is not below the defect ratio, stop and
+      escalate.
 - `post-rewrite`, `refuseDirtyIndexBeforePick` and the octopus gate are unchanged (S1–S4: no new
   arm).
 
