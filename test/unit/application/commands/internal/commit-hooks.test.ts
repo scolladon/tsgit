@@ -667,10 +667,10 @@ describe('commands/internal commit-hooks sequencerCleanup', () => {
         ['strip', '# only\n', ''],
       ])('Then mode %s turns %j into %j', (mode, input, expected) => {
         // Arrange
-        const sut = sequencerCleanup(mode);
+        const sut = sequencerCleanup;
 
         // Act
-        const result = sut(input);
+        const result = sut(mode)(input);
 
         // Assert
         expect(result).toBe(expected);
