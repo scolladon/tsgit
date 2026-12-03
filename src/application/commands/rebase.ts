@@ -77,7 +77,7 @@ import { assertEverySourceLoadable } from '../primitives/object-store.js';
 import { readIndex } from '../primitives/read-index.js';
 import { getRefStore } from '../primitives/ref-store.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
-import { type HookOutcome, runHook, runInformationalHook } from '../primitives/run-hook.js';
+import { runHook, runInformationalHook } from '../primitives/run-hook.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { walkCommits, walkCommitsStoppingAt } from '../primitives/walk-commits.js';
 import { configuredAutostash } from './internal/autostash-config.js';
@@ -246,8 +246,8 @@ type ReplayOutcome =
   | {
       readonly kind: 'committed';
       readonly id: ObjectId;
-      /** Set by a recreated merge: whether `pre-merge-commit` ran. */
-      readonly preMergeCommit?: HookOutcome;
+      /** Set by a recreated octopus: a merge hook may have staged a change the next pick must refuse. */
+      readonly stagedChangePossible?: true;
     }
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'empty' }
@@ -862,7 +862,7 @@ interface FlatProgress {
   cur: ObjectId;
   readonly applied: RebasedCommit[];
   readonly rewritten: Array<readonly [ObjectId, ObjectId]>;
-  /** The line just replayed was a merge whose `pre-merge-commit` hook ran and may have staged a change. */
+  /** The line just replayed was an octopus whose merge hooks may have staged a change. */
   stagedCheckDue: boolean;
 }
 
@@ -895,7 +895,7 @@ const advanceFlat = async (
       const created = outcome.kind === 'committed' ? outcome.id : flat.cur;
       if (outcome.kind === 'committed') {
         flat.applied.push({ source: line.oid, created });
-        flat.stagedCheckDue = outcome.preMergeCommit === 'ran';
+        flat.stagedCheckDue = outcome.stagedChangePossible === true;
       }
       flat.rewritten.push([line.oid, created]);
       flat.cur = created;

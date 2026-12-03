@@ -1371,11 +1371,15 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
     dated(dir, 'checkout', '-q', 'topic');
   };
 
-  const stagedRebase = async (label: string, shape: Shape) => {
+  const stagedRebase = async (
+    label: string,
+    shape: Shape,
+    hook: 'pre-merge-commit' | 'post-merge' = 'pre-merge-commit',
+  ) => {
     const dirs = setUp(label, shape);
     for (const dir of [dirs.ours, dirs.theirs]) {
-      installHookLog(dir, ['pre-merge-commit']);
-      setHookFlag(dir, 'stage', 'pre-merge-commit');
+      installHookLog(dir, [hook]);
+      setHookFlag(dir, 'stage', hook);
     }
     tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', 'main'], { env: DATED_ENV });
     let error: unknown;
@@ -1429,6 +1433,32 @@ describe('Given an octopus whose pre-merge-commit hook stages a change', () => {
 
       // Assert
       expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+    });
+  });
+
+  describe('When post-merge stages the change and a pick follows', () => {
+    it('Then both refuse the pick, leave it rescheduled and keep the change staged', async () => {
+      // Arrange
+      const sut = stagedRebase;
+
+      // Act
+      const { dirs, error } = await sut('octopus-post-merge-staged-pick', octopus, 'post-merge');
+
+      // Assert
+      expect((error as TsgitError).data).toMatchObject({
+        code: 'WORKING_TREE_DIRTY',
+        localChanges: ['z'],
+        untracked: [],
+      });
+      expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
+      expect(git(dirs.ours, 'ls-files', '--stage')).toContain('\tz\n');
+      expect(readGit(dirs.ours, 'rebase-merge/done')).toBe(
+        readGit(dirs.theirs, 'rebase-merge/done'),
+      );
+      expect(readGit(dirs.ours, 'rebase-merge/git-rebase-todo')).toBe(
+        readGit(dirs.theirs, 'rebase-merge/git-rebase-todo'),
+      );
     });
   });
 

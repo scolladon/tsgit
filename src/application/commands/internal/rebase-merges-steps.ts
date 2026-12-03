@@ -30,11 +30,7 @@ import { mergeBasesOf } from '../../primitives/merge-base.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { getRefStore } from '../../primitives/ref-store.js';
 import { resolveRef } from '../../primitives/resolve-ref.js';
-import {
-  type HookOutcome,
-  runBlockingHook,
-  runInformationalHook,
-} from '../../primitives/run-hook.js';
+import { runBlockingHook, runInformationalHook } from '../../primitives/run-hook.js';
 import { synthesizeTreeFromIndex } from '../../primitives/synthesize-tree-from-index.js';
 import { conflictsHint } from './cherry-pick-state.js';
 import { stagedChangePaths } from './clean-work-tree.js';
@@ -202,7 +198,7 @@ export interface MergeStep {
   readonly labels: ReadonlyArray<string>;
   readonly head: ObjectId;
   readonly reflogAction: string;
-  /** A previous merge's `pre-merge-commit` hook may have staged a change a merge must refuse. */
+  /** A previous octopus's merge hooks may have staged a change a merge must refuse. */
   readonly stagedChangePossible?: boolean;
 }
 
@@ -210,8 +206,8 @@ export type MergeStepOutcome =
   | {
       readonly kind: 'committed';
       readonly id: ObjectId;
-      /** Whether `pre-merge-commit` ran: only then may it have staged a change the next pick must refuse. */
-      readonly preMergeCommit?: HookOutcome;
+      /** Set by a recreated octopus: a merge hook may have staged a change the next pick must refuse. */
+      readonly stagedChangePossible?: true;
     }
   | { readonly kind: 'kept' }
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
@@ -314,30 +310,33 @@ const commitOctopus = async (
   await writeOctopusStop(ctx, step, ids, step.original.message);
   const hooked = await runMergeHooks(ctx, step.original.message);
   if ('error' in hooked) return refuseOctopus(ctx, step, hooked.error);
-  const { message, preMergeCommit } = hooked;
-  const id = await commitMerge(ctx, step, trees.tree, ids, rebaseOctopusMergeReflog(ids), message);
+  const id = await commitMerge(
+    ctx,
+    step,
+    trees.tree,
+    ids,
+    rebaseOctopusMergeReflog(ids),
+    hooked.message,
+  );
   await clearMergeStopFiles(ctx);
   await runInformationalHook(ctx, 'post-merge', { args: ['0'] });
-  return { kind: 'committed', id, preMergeCommit };
+  return { kind: 'committed', id, stagedChangePossible: true };
 };
 
 /** git's merge hooks in order; a refusal is returned so the stop can be written before it is thrown. */
 const runMergeHooks = async (
   ctx: Context,
   original: string,
-): Promise<
-  | { readonly message: string; readonly preMergeCommit: HookOutcome }
-  | { readonly error: TsgitError }
-> => {
+): Promise<{ readonly message: string } | { readonly error: TsgitError }> => {
   const ran = await hookRefusal(async () => {
-    const preMergeCommit = await runBlockingHook(ctx, 'pre-merge-commit');
+    await runBlockingHook(ctx, 'pre-merge-commit');
     const message = await applyCommitMessageHooks(ctx, original, {
       file: 'MERGE_MSG',
       source: 'merge',
       noVerify: false,
       allowEmptyMessage: false,
     });
-    return { message, preMergeCommit };
+    return { message };
   });
   return ran.kind === 'done' ? ran.value : { error: ran.error };
 };

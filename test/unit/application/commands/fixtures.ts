@@ -297,6 +297,8 @@ export interface ScriptedHookCall {
 
 export interface HookScript {
   readonly exitCode?: number;
+  /** The hook is not installed: the runner reports `skipped` and runs nothing. */
+  readonly installed?: false;
   /** Text written over `args[0]` after the call is recorded. */
   readonly rewrite?: string;
   /** Arbitrary side effect, e.g. writing and staging a file. */
@@ -332,6 +334,7 @@ export const scriptedHookRunner = (
         ...(file === undefined ? {} : { file }),
       });
       const step = script[request.name];
+      if (step?.installed === false) return { kind: 'skipped' };
       if (step?.rewrite !== undefined)
         await ctx.fs.writeUtf8(request.args[0] as string, step.rewrite);
       await step?.effect?.(ctx);
