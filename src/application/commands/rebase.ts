@@ -895,6 +895,7 @@ const advanceFlat = async (
       const created = outcome.kind === 'committed' ? outcome.id : flat.cur;
       if (outcome.kind === 'committed') {
         flat.applied.push({ source: line.oid, created });
+        // Stryker disable next-line ConditionalExpression: equivalent — a commit that is not an octopus leaves the index equal to HEAD, so arming the check only repeats a passing index check
         flat.stagedCheckDue = outcome.stagedChangePossible === true;
       }
       flat.rewritten.push([line.oid, created]);
@@ -939,6 +940,7 @@ const settleStagedCheck = async (
 ): Promise<void> => {
   if (!flat.stagedCheckDue || rc.todo[index]?.action !== 'pick') return;
   await refuseDirtyIndexBeforePick(ctx, rc, { index, cur: flat.cur }, flat.rewritten);
+  // Stryker disable next-line BooleanLiteral: equivalent — a pick leaves the index equal to HEAD, so keeping the check armed only repeats a passing index check
   flat.stagedCheckDue = false;
 };
 
@@ -953,6 +955,7 @@ const replayFrom = async (
     cur: ourId,
     applied: [...seed.applied],
     rewritten: [...seed.rewritten],
+    // Stryker disable next-line BooleanLiteral: equivalent — the first pick is already checked by refuseDirtyIndexBeforePick before the loop; arming it only repeats a passing index check
     stagedCheckDue: false,
   };
   await refuseDirtyIndexBeforePick(ctx, rc, { index: 0, cur: ourId }, []);
@@ -1779,6 +1782,7 @@ const rewordMessage = (
     source: 'commit',
     noVerify: false,
     allowEmptyMessage: false,
+    // Stryker disable next-line BooleanLiteral: equivalent — planInteractive refuses an empty reword message up front, so the supplied text is never empty here
     ...(supplied === undefined ? {} : { edited: sanitizeMessage(supplied, { allowEmpty: false }) }),
   });
 

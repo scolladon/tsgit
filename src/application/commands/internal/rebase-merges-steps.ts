@@ -419,6 +419,7 @@ const stagedRefusal = async (
   ctx: Context,
   step: MergeStep,
 ): Promise<WorktreeRefusal | undefined> => {
+  // Stryker disable next-line ConditionalExpression: equivalent — without a staging hook the index equals HEAD, so the staged-path read always finds nothing
   if (step.stagedChangePossible !== true) return undefined;
   const localChanges = await stagedChangePaths(ctx, await treeOf(ctx, step.head));
   return localChanges.length === 0 ? undefined : { kind: 'refused', localChanges, untracked: [] };
