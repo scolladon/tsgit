@@ -1099,6 +1099,7 @@ export const rebaseRun = async (
   const preflight = await cleanWorkTreePreflight(ctx, await treeOf(ctx, sides.headCommit));
   if (input.interactive !== undefined) {
     await assertDiffConfigValid(ctx, 'basic');
+    await assertCommitCleanupValued(ctx);
     if (stash !== undefined) await writeAutostash(ctx, stash);
     const { branch, headCommit, upstream, onto, ontoName } = sides;
     const interactiveSides = { branch, headCommit, upstream, onto, ontoName };
@@ -1690,12 +1691,17 @@ type Step =
   | { readonly kind: 'edit-stop'; readonly created: ObjectId }
   | { readonly kind: 'empty' }
   | { readonly kind: 'hook-refused'; readonly created: ObjectId; readonly error: TsgitError }
+  | PickRefused
   | WorktreeRefusal;
+
+/** A hook refused the pick's own commit, before any commit was made: HEAD is unmoved. */
+type PickRefused = { readonly kind: 'pick-refused'; readonly error: TsgitError };
 
 type Produced =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'committed'; readonly created: ObjectId }
   | { readonly kind: 'empty' }
+  | PickRefused
   | WorktreeRefusal;
 
 const fastForwardProduced = async (ctx: Context, target: ObjectId): Promise<Produced> => {
@@ -1710,21 +1716,24 @@ const produceOnto = async (
   inst: PlannedInstruction,
   cData: CommitData,
   head: ObjectId,
-  reflog: string,
+  reflog: (subject: string) => string,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Produced> => {
   if (cData.parents[0] === head) return fastForwardProduced(ctx, inst.oid);
   const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
   if (outcome.kind !== 'clean') return outcome;
   if (await becameEmpty(ctx, outcome, cData, onEmpty)) return { kind: 'empty' };
+  const picked = await hookRefusal(() => pickMessage(ctx, cData.message));
+  if (picked.kind === 'refused') return { kind: 'pick-refused', error: picked.error };
   const created = await commitAndAdvance(ctx, {
     tree: outcome.mergedTree,
     parent: head,
     expected: head,
     author: cData.author,
-    message: cData.message,
-    reflog,
+    message: picked.value,
+    reflog: reflog(subjectLine(picked.value)),
   });
+  await runInformationalHook(ctx, 'post-commit');
   return { kind: 'committed', created };
 };
 
@@ -1736,14 +1745,7 @@ const stepPick = async (
   head: ObjectId,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
-  const produced = await produceOnto(
-    ctx,
-    inst,
-    cData,
-    head,
-    rebasePickReflog(subjectLine(cData.message)),
-    onEmpty,
-  );
+  const produced = await produceOnto(ctx, inst, cData, head, rebasePickReflog, onEmpty);
   if (produced.kind !== 'committed') return produced;
   return { kind: 'advanced', created: produced.created };
 };
@@ -1756,14 +1758,7 @@ const stepEdit = async (
   head: ObjectId,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
-  const produced = await produceOnto(
-    ctx,
-    inst,
-    cData,
-    head,
-    rebaseEditReflog(subjectLine(cData.message)),
-    onEmpty,
-  );
+  const produced = await produceOnto(ctx, inst, cData, head, rebaseEditReflog, onEmpty);
   if (produced.kind !== 'committed') return produced;
   return { kind: 'edit-stop', created: produced.created };
 };
@@ -1782,14 +1777,7 @@ const stepReword = async (
   head: ObjectId,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
-  const produced = await produceOnto(
-    ctx,
-    inst,
-    cData,
-    head,
-    rebaseRewordReflog(subjectLine(cData.message)),
-    onEmpty,
-  );
+  const produced = await produceOnto(ctx, inst, cData, head, rebaseRewordReflog, onEmpty);
   if (produced.kind !== 'committed') return produced;
   const amended = await hookRefusal(() => amendMessage(ctx, produced.created, inst.message));
   if (amended.kind === 'refused') {
@@ -2313,6 +2301,7 @@ const replayStep = async (
   }
   if (step.kind === 'empty') return emptyPick(ctx, line, replay);
   if (step.kind === 'hook-refused') return stopOnHookRefusal(ctx, line, replay, step.error);
+  if (step.kind === 'pick-refused') return stopOnPickRefusal(ctx, line, replay, step.error);
   if (step.kind === 'edit-stop')
     return { stop: await stopForEdit(ctx, line, replay, step.created) };
   const next = recordCreated(replay, inst.oid, step.created);
@@ -2375,6 +2364,30 @@ const stopOnHookRefusal = async (
   throw error;
 };
 
+/** git's `sequencer_commit` stops on the pick, even for `edit`: CHERRY_PICK_HEAD, the original message,
+ *  nothing to amend. */
+const stopOnPickRefusal = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+  error: TsgitError,
+): Promise<never> => {
+  await persistPickStop(ctx, line, replay);
+  await writeCherryPickHead(ctx, line.inst.oid);
+  throw error;
+};
+
+const persistPickStop = (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<void> =>
+  persistInteractiveStop(ctx, line.ic, line.index, {
+    ...stoppedLineFields(line, line.cData.message),
+    rewritten: replay.rewritten,
+    mergeMsg: line.cData.message,
+  });
+
 /** The clean replay left HEAD's tree: persist the stop first, as git's commit child
  *  dies over an already-written stop when a status-class key is malformed. */
 const stopOnEmptyPick = async (
@@ -2382,11 +2395,7 @@ const stopOnEmptyPick = async (
   line: ReplayedLine,
   replay: InteractiveReplay,
 ): Promise<RebaseResult> => {
-  await persistInteractiveStop(ctx, line.ic, line.index, {
-    ...stoppedLineFields(line, line.cData.message),
-    rewritten: replay.rewritten,
-    mergeMsg: line.cData.message,
-  });
+  await persistPickStop(ctx, line, replay);
   await concludeEmptyStop(ctx, line.inst.oid);
   return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
 };

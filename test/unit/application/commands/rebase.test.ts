@@ -6992,6 +6992,7 @@ interface FlatPickSeed {
   readonly log: ScriptedHookCall[];
   readonly mainTip: ObjectId;
   readonly t1: ObjectId;
+  readonly t2: ObjectId;
 }
 
 /** main: base; topic off base adds t1, t2; main advances with m1. HEAD on topic. */
@@ -7010,13 +7011,13 @@ const seedFlatPicks = async (
   await branchCreate(ctx, { name: 'topic' });
   await checkout(ctx, { rev: 'topic' });
   const t1 = await writeAddCommit(ctx, 't1.txt', 't1\n', 't1\n');
-  await writeAddCommit(ctx, 't2.txt', 't2\n', 't2\n');
+  const t2 = await writeAddCommit(ctx, 't2.txt', 't2\n', 't2\n');
   await checkout(ctx, { rev: 'main' });
   const mainTip = await writeAddCommit(ctx, 'm1.txt', 'm1\n', 'm1');
   await checkout(ctx, { rev: 'topic' });
   log.length = 0;
   Object.assign(live, script);
-  return { ctx, log, mainTip, t1 };
+  return { ctx, log, mainTip, t1, t2 };
 };
 
 const dataOfError = async (run: () => Promise<unknown>): Promise<unknown> => {
@@ -7294,6 +7295,174 @@ describe('rebaseRun (flat pick commit hooks)', () => {
         await sut(ctx);
 
         // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+      });
+    });
+  });
+});
+
+describe('rebaseRun (interactive pick-step commit hooks)', () => {
+  const PICK_STEP_ONLY = (args: ReadonlyArray<string>): boolean => args[1] === 'message';
+
+  describe('Given every hook is wired and two picks replay interactively', () => {
+    describe('When the rebase runs', () => {
+      it('Then each pick fires prepare-commit-msg then post-commit before post-rewrite', async () => {
+        // Arrange
+        const { ctx, log, t1, t2 } = await seedFlatPicks({});
+        const editMsg = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'pick', oid: t2 },
+          ],
+        });
+
+        // Assert
+        const fired = log.filter((call) => call.name !== 'pre-rebase');
+        expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
+          { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't1\n' },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't2\n' },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'post-rewrite', args: ['rebase'], file: undefined },
+        ]);
+      });
+    });
+
+    describe('When the hook rewrites the message under commit.cleanup strip', () => {
+      it('Then the commit keeps the cleaned text and the reflog reads its subject', async () => {
+        // Arrange
+        const { ctx, t1 } = await seedFlatPicks(
+          { 'prepare-commit-msg': { rewrite: REWRITTEN } },
+          '\n[commit]\n\tcleanup = strip\n',
+        );
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main', interactive: [{ action: 'pick', oid: t1 }] });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('NEW t2\n\nadded\n');
+        expect((await reflogMessages(ctx, 'HEAD'))[1]).toBe('rebase (pick): NEW t2');
+      });
+    });
+  });
+
+  describe('Given an edit line over a diverged pick', () => {
+    describe('When the rebase runs', () => {
+      it('Then the pair fires for its pick, the reflog reads rebase (edit) and it stops', async () => {
+        // Arrange
+        const { ctx, log, t1 } = await seedFlatPicks({});
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, {
+          upstream: 'main',
+          interactive: [{ action: 'edit', oid: t1 }],
+        });
+
+        // Assert
+        expect(result.kind).toBe('stopped');
+        expect(log.filter((call) => call.name !== 'pre-rebase').map((call) => call.name)).toEqual([
+          'prepare-commit-msg',
+          'post-commit',
+        ]);
+        expect((await reflogMessages(ctx, 'HEAD'))[0]).toBe('rebase (edit): t1');
+      });
+    });
+  });
+
+  describe('Given a reword line over a diverged pick', () => {
+    describe('When the rebase runs', () => {
+      it('Then the pick pair precedes the amend four and the pick step reads rebase (reword)', async () => {
+        // Arrange
+        const { ctx, log, t1 } = await seedFlatPicks({});
+        const editMsg = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'main',
+          interactive: [{ action: 'reword', oid: t1, message: 'R' }],
+        });
+
+        // Assert
+        const fired = log.filter((call) => call.name !== 'pre-rebase' && !rebaseRewriteCall(call));
+        expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
+          { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't1\n' },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'pre-commit', args: [], file: undefined },
+          { name: 'prepare-commit-msg', args: [editMsg, 'commit', 'HEAD'], file: 't1\n' },
+          { name: 'commit-msg', args: [editMsg], file: 'R\n' },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'post-rewrite', args: ['amend'], file: undefined },
+        ]);
+        expect((await reflogMessages(ctx, 'HEAD'))[2]).toBe('rebase (reword): t1');
+      });
+    });
+  });
+
+  describe.each(['pick', 'edit', 'reword'] as const)(
+    'Given a prepare-commit-msg hook that refuses the pick of a %s line',
+    (action) => {
+      describe('When the rebase runs', () => {
+        it('Then it stops on the pick with git’s files, no amend, and throws HOOK_FAILED', async () => {
+          // Arrange
+          const { ctx, mainTip, t1, t2 } = await seedFlatPicks({
+            'prepare-commit-msg': { exitCode: 1, refuseWhen: PICK_STEP_ONLY },
+          });
+          const sut = rebaseRun;
+
+          // Act
+          const error = await dataOfError(() =>
+            sut(ctx, {
+              upstream: 'main',
+              interactive: [
+                action === 'reword' ? { action, oid: t1, message: 'R' } : { action, oid: t1 },
+                { action: 'pick', oid: t2 },
+              ],
+            }),
+          );
+
+          // Assert
+          expect(error).toMatchObject({
+            code: 'HOOK_FAILED',
+            hook: 'prepare-commit-msg',
+            exitCode: 1,
+          });
+          expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(mainTip);
+          const gitDir = ctx.layout.gitDir;
+          expect(await readMerge(ctx, 'message')).toBe('t1\n');
+          expect(await ctx.fs.readUtf8(`${gitDir}/MERGE_MSG`)).toBe('t1\n');
+          expect(await ctx.fs.readUtf8(`${gitDir}/CHERRY_PICK_HEAD`)).toBe(`${t1}\n`);
+          expect(await ctx.fs.exists(`${gitDir}/rebase-merge/amend`)).toBe(false);
+          expect(await readMerge(ctx, 'done')).toBe(`${action} ${t1} # t1\n`);
+          expect(await readMerge(ctx, 'git-rebase-todo')).toBe(`pick ${t2} # t2\n`);
+        });
+      });
+    },
+  );
+
+  describe('Given a valueless commit.cleanup', () => {
+    describe('When an interactive rebase starts', () => {
+      it('Then it refuses before any state change', async () => {
+        // Arrange
+        const { ctx, t1 } = await seedFlatPicks({}, '\n[commit]\n\tcleanup\n');
+        const topic = await resolveRef(ctx, 'refs/heads/topic' as RefName);
+        const sut = rebaseRun;
+
+        // Act
+        const error = await dataOfError(() =>
+          sut(ctx, { upstream: 'main', interactive: [{ action: 'pick', oid: t1 }] }),
+        );
+
+        // Assert
+        expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        expect(await resolveRef(ctx, 'refs/heads/topic' as RefName)).toBe(topic);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
       });
     });

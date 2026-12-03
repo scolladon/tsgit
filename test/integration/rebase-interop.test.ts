@@ -3070,6 +3070,182 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       });
     });
 
+    describe('When an interactive rebase picks onto a moved upstream under logging commit hooks (J3, J4, J13)', () => {
+      const COMMIT_HOOKS = [
+        'pre-commit',
+        'prepare-commit-msg',
+        'commit-msg',
+        'post-commit',
+        'post-rewrite',
+      ];
+      const J_TOPIC: ReadonlyArray<FileSpec> = [
+        ['a', 'a\n'],
+        ['b', 'b\n'],
+        ['c', 'c\n'],
+      ];
+      const NEW_SUBJECT = 'new subject';
+      const NEW_SUBJECT_EDITOR = `sh -c 'echo "${NEW_SUBJECT}" > "$0"'`;
+      const LINE_2_SUBJECT = 't-b';
+
+      const prepare = (): void => {
+        pinTsgitClock();
+        for (const dir of [pair.peer, pair.ours]) {
+          buildTopic(dir, J_TOPIC);
+          installHookLog(dir, COMMIT_HOOKS);
+          truncateHookLog(dir);
+        }
+      };
+
+      const gitTodo = (dir: string, verbs: ReadonlyArray<Verb>): ReadonlyArray<string> =>
+        verbs.map((verb, index) => {
+          const oid = commitOid(dir, 3, index + 1);
+          return `${verb} ${oid} # ${git(dir, 'log', '-1', '--format=%s', oid).trim()}`;
+        });
+
+      const tsgitTodo = (dir: string, verbs: ReadonlyArray<Verb>) =>
+        verbs.map((verb, index) => {
+          const oid = commitOid(dir, 3, index + 1);
+          return verb === 'reword'
+            ? { action: verb, oid, message: NEW_SUBJECT }
+            : { action: verb, oid };
+        });
+
+      const startBothHooked = async (
+        upstream: string,
+        verbs: ReadonlyArray<Verb>,
+      ): Promise<{ peerExit: number; error: TsgitError['data'] | undefined }> => {
+        const peer = gitRebaseTodo(
+          pair.peer,
+          upstream,
+          gitTodo(pair.peer, verbs),
+          NEW_SUBJECT_EDITOR,
+        );
+        try {
+          await withRepo(pair.ours, (repo) =>
+            repo.rebase.run({ upstream, interactive: tsgitTodo(pair.ours, verbs) }),
+          );
+          return { peerExit: peer.exitCode, error: undefined };
+        } catch (err) {
+          return { peerExit: peer.exitCode, error: (err as TsgitError).data };
+        }
+      };
+
+      const hookNames = (dir: string): ReadonlyArray<string> =>
+        readHookLog(dir)
+          .split('\n')
+          .filter((line) => /^[a-z-]+( |$)/.test(line) && !line.startsWith('#'))
+          .map((line) => line.split(' ')[0] as string);
+
+      const fullLog = (dir: string): ReadonlyArray<string> => {
+        const seen: string[] = [];
+        const named = (oid: string): string => {
+          if (!seen.includes(oid)) seen.push(oid);
+          return `<${seen.indexOf(oid)}>`;
+        };
+        return readHookLog(dir)
+          .split('\n')
+          .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line))
+          .map((line) => line.replace(/[0-9a-f]{40}/g, named));
+      };
+
+      it('Then all-pick, reword and edit lines fire the same hook log as git (J3)', async () => {
+        // Arrange
+        prepare();
+        const sut = startBothHooked;
+
+        // Act
+        const started = await sut('main', ['pick', 'reword', 'edit']);
+
+        // Assert
+        expect(started.peerExit).toBe(0);
+        expect(started.error).toBeUndefined();
+        expect(fullLog(pair.ours)).toEqual(fullLog(pair.peer));
+        expect(hookNames(pair.ours)).toEqual(hookNames(pair.peer));
+        expect(git(pair.ours, 'reflog', '--format=%gs', 'HEAD')).toBe(
+          git(pair.peer, 'reflog', '--format=%gs', 'HEAD'),
+        );
+      });
+
+      it('Then an edit stop continues with the same hook log as git (J3)', async () => {
+        // Arrange
+        prepare();
+        await startBothHooked('main', ['pick', 'edit', 'pick']);
+        for (const dir of [pair.peer, pair.ours]) truncateHookLog(dir);
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--continue');
+        await sut(pair.ours, '--continue');
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(fullLog(pair.ours)).toEqual(fullLog(pair.peer));
+        expect(git(pair.ours, 'reflog', '--format=%gs', 'HEAD')).toBe(
+          git(pair.peer, 'reflog', '--format=%gs', 'HEAD'),
+        );
+      });
+
+      it('Then picks that fast-forward fire no hook and leave COMMIT_EDITMSG alone (J4)', async () => {
+        // Arrange
+        prepare();
+        const fork = oidAt(pair.ours, 'main~1');
+        const editMsg = (dir: string): string =>
+          readFileSync(path.join(dir, '.git', 'COMMIT_EDITMSG'), 'utf8');
+        const before = editMsg(pair.ours);
+        const sut = startBothHooked;
+
+        // Act
+        const started = await sut(fork, ['pick', 'pick', 'pick']);
+
+        // Assert
+        expect(started.peerExit).toBe(0);
+        expect(started.error).toBeUndefined();
+        expect(readHookLog(pair.ours)).toBe('');
+        expect(readHookLog(pair.peer)).toBe('');
+        expect(editMsg(pair.ours)).toBe(before);
+        expect(editMsg(pair.peer)).toBe(before);
+      });
+
+      const stopState = (dir: string): ReadonlyArray<string> => [
+        ...['message', 'done', 'git-rebase-todo', 'git-rebase-todo.backup'].map((name) =>
+          stateFile(dir, name),
+        ),
+        String(existsSync(path.join(dir, '.git', 'rebase-merge', 'amend'))),
+        git(dir, 'rev-parse', 'HEAD'),
+        git(dir, 'ls-files', '-s'),
+        ...['CHERRY_PICK_HEAD', 'MERGE_MSG', 'COMMIT_EDITMSG'].map((name) =>
+          readFileSync(path.join(dir, '.git', name), 'utf8'),
+        ),
+      ];
+
+      it.each(['pick', 'edit', 'reword'] as const)(
+        'Then a refusing hook on the %s line stops with git state files (J13)',
+        async (verb) => {
+          // Arrange
+          prepare();
+          for (const dir of [pair.peer, pair.ours]) {
+            setHookFlag(dir, 'refuse-subject', 'prepare-commit-msg', LINE_2_SUBJECT);
+          }
+          const sut = startBothHooked;
+
+          // Act
+          const started = await sut('main', ['pick', verb, 'pick']);
+
+          // Assert
+          expect(started.peerExit).toBe(1);
+          expect(started.error).toMatchObject({
+            code: 'HOOK_FAILED',
+            hook: 'prepare-commit-msg',
+            exitCode: 1,
+          });
+          expect(
+            stopState(pair.ours).map((text) => text.replace(/[0-9a-f]{40}/g, '<oid>')),
+          ).toEqual(stopState(pair.peer).map((text) => text.replace(/[0-9a-f]{40}/g, '<oid>')));
+          expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+        },
+      );
+    });
+
     describe('When a reword amends under logging commit hooks', () => {
       const COMMIT_HOOKS = [
         'pre-commit',
