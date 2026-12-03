@@ -51,4 +51,9 @@ export interface HookRunner {
    * non-zero exit — interpreting the exit code is the caller's policy.
    */
   readonly run: (request: HookRequest) => Promise<HookResult>;
+  /**
+   * Git's `find_hook`: whether `run` would execute `${hooksDir}/${name}`.
+   * A runner without it is treated as having every hook.
+   */
+  readonly find?: (lookup: Pick<HookRequest, 'name' | 'hooksDir'>) => Promise<boolean>;
 }

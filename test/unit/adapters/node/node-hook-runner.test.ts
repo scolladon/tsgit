@@ -135,6 +135,76 @@ describe('adapters/node NodeHookRunner — isRunnable', () => {
   });
 });
 
+describe('adapters/node NodeHookRunner — find', () => {
+  describe('Given an executable regular file', () => {
+    describe('When find', () => {
+      it('Then it resolves true for the hook path it stats', async () => {
+        // Arrange
+        const statted: string[] = [];
+        const { runner: sut } = makeHarness({
+          stat: (path) => {
+            statted.push(path);
+            return Promise.resolve({ mode: 0o755, isFile: () => true });
+          },
+        });
+
+        // Act
+        const result = await sut.find({ name: 'prepare-commit-msg', hooksDir: '/h' });
+
+        // Assert
+        expect(result).toBe(true);
+        expect(statted).toEqual(['/h/prepare-commit-msg']);
+      });
+    });
+  });
+
+  describe('Given a hook that is not runnable', () => {
+    describe('When find', () => {
+      it.each([
+        {
+          stat: () => Promise.reject(new Error('ENOENT')),
+          label: 'stat rejects (no such file) resolves false',
+        },
+        {
+          stat: () => Promise.resolve({ mode: 0o755, isFile: () => false }),
+          label: 'the path is a directory, resolves false',
+        },
+        {
+          stat: () => Promise.resolve({ mode: 0o644, isFile: () => true }),
+          label: 'a regular file has no executable bit on POSIX, resolves false',
+        },
+      ])('Then $label', async ({ stat }) => {
+        // Arrange
+        const { runner: sut } = makeHarness({ stat, platform: 'linux' });
+
+        // Act
+        const result = await sut.find({ name: 'prepare-commit-msg', hooksDir: '/h' });
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a regular file with no executable bit on Windows', () => {
+    describe('When find', () => {
+      it('Then it resolves true', async () => {
+        // Arrange
+        const { runner: sut } = makeHarness({
+          platform: 'win32',
+          stat: () => Promise.resolve({ mode: 0o644, isFile: () => true }),
+        });
+
+        // Act
+        const result = await sut.find({ name: 'prepare-commit-msg', hooksDir: '/h' });
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+});
+
 describe('adapters/node NodeHookRunner — spawn wiring', () => {
   describe('Given an executable hook', () => {
     describe('When run', () => {

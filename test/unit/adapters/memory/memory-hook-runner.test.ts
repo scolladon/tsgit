@@ -77,4 +77,25 @@ describe('adapters/memory MemoryHookRunner', () => {
       });
     });
   });
+
+  describe('Given a runner mapping only post-commit', () => {
+    describe('When find', () => {
+      it('Then it answers by mapping and records no call', async () => {
+        // Arrange
+        const sut = new MemoryHookRunner({
+          'post-commit': { kind: 'ran', exitCode: 0, stdout: '', stderr: '' },
+        });
+        const hooksDir = '/repo/.git/hooks';
+
+        // Act
+        const mapped = await sut.find({ name: 'post-commit', hooksDir });
+        const unmapped = await sut.find({ name: 'prepare-commit-msg', hooksDir });
+
+        // Assert
+        expect(mapped).toBe(true);
+        expect(unmapped).toBe(false);
+        expect(sut.calls).toEqual([]);
+      });
+    });
+  });
 });

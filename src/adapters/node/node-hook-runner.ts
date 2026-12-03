@@ -94,9 +94,14 @@ export class NodeHookRunner implements HookRunner {
   }
 
   async run(request: HookRequest): Promise<HookResult> {
-    const scriptPath = nodePath.join(request.hooksDir, request.name);
+    const scriptPath = scriptPathOf(request);
     if (!(await this.isRunnable(scriptPath))) return { kind: 'skipped' };
     return spawnHook(this.ops.spawn, scriptPath, request);
+  }
+
+  /** Whether `run` would execute this hook: the same check `run` applies before spawning. */
+  find(lookup: Pick<HookRequest, 'name' | 'hooksDir'>): Promise<boolean> {
+    return this.isRunnable(scriptPathOf(lookup));
   }
 
   /**
@@ -117,6 +122,9 @@ export class NodeHookRunner implements HookRunner {
     return this.isWindows || (mode & EXECUTABLE_BITS) !== 0;
   }
 }
+
+const scriptPathOf = (lookup: Pick<HookRequest, 'name' | 'hooksDir'>): string =>
+  nodePath.join(lookup.hooksDir, lookup.name);
 
 const spawnHook = (
   spawnFn: HookRunnerOps['spawn'],
