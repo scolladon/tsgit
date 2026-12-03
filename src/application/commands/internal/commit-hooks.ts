@@ -1,6 +1,12 @@
+import { TsgitError } from '../../../domain/error.js';
+import { carriedCacheTreeOf } from '../../../domain/git-index/cache-tree-update.js';
+import type { ObjectId } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
+import { updateCacheTree } from '../../primitives/internal/update-cache-tree.js';
+import { readIndex } from '../../primitives/read-index.js';
 import { runBlockingHook, runHook } from '../../primitives/run-hook.js';
-import { sanitizeMessage } from './commit-message.js';
+import { sanitizeMessage, stripComments } from './commit-message.js';
+import { rejectUnmergedIndex } from './unmerged-index.js';
 
 /** Fire the `pre-commit` hook unless verification is disabled (`--no-verify`); true iff a hook ran. */
 export const runPreCommitHook = async (ctx: Context, noVerify: boolean): Promise<boolean> => {
@@ -9,39 +15,93 @@ export const runPreCommitHook = async (ctx: Context, noVerify: boolean): Promise
 };
 
 /** git's `prepare-commit-msg` message source (the hook's 2nd argument): `message`
- *  (a supplied message), `squash` (a `SQUASH_MSG` draft) or `merge` (a merge /
- *  cherry-pick / revert resolution's `MERGE_MSG` draft). */
-export type PrepareCommitMsgSource = 'message' | 'merge' | 'squash';
+ *  (a supplied message), `squash` (a `SQUASH_MSG` draft), `merge` (a merge /
+ *  cherry-pick / revert resolution's `MERGE_MSG` draft) or `commit` (an amend
+ *  reusing a commit, which also passes `HEAD` as the 3rd argument). */
+export type PrepareCommitMsgSource = 'message' | 'merge' | 'squash' | 'commit';
+
+type MessageFile = 'COMMIT_EDITMSG' | 'MERGE_MSG';
+type MessageCleanup = 'whitespace' | 'strip';
 
 interface CommitMessageHookOptions {
   readonly noVerify: boolean;
   readonly allowEmptyMessage: boolean;
   readonly source: PrepareCommitMsgSource;
+  /** The message file the hooks see; defaults to `COMMIT_EDITMSG`. */
+  readonly file?: MessageFile;
+  /** Text written over the file after `prepare-commit-msg` — git's editor step. */
+  readonly edited?: string;
+  /** `whitespace` (default) is `stripspace`; `strip` also drops `#` comment lines first. */
+  readonly cleanup?: MessageCleanup;
 }
+
+const messageArgs = (path: string, source: PrepareCommitMsgSource): readonly string[] =>
+  source === 'commit' ? [path, source, 'HEAD'] : [path, source];
+
+const cleaned = (text: string, options: CommitMessageHookOptions): string =>
+  sanitizeMessage(options.cleanup === 'strip' ? stripComments(text) : text, {
+    allowEmpty: options.allowEmptyMessage,
+  });
 
 /**
  * Round-trip the commit message through the `prepare-commit-msg` and
- * `commit-msg` hooks, in git's order: write it to `.git/COMMIT_EDITMSG`, run
- * `prepare-commit-msg` (with the path and message source), then — unless
- * verification is disabled — `commit-msg`, then re-read the (possibly
- * rewritten) file and re-sanitise it.
+ * `commit-msg` hooks, in git's order: write it to the message file
+ * (`.git/COMMIT_EDITMSG` unless `file` says otherwise), run
+ * `prepare-commit-msg` (with the path and message source), write the `edited`
+ * text over the file when given, then — unless verification is disabled —
+ * `commit-msg`, then re-read the (possibly rewritten) file and clean it up.
  *
  * `prepare-commit-msg` runs even when `noVerify` is set: git's `--no-verify`
- * bypasses only `pre-commit` and `commit-msg`. Returns the message unchanged
- * (writing no file) when no hook runner is wired.
+ * bypasses only `pre-commit` and `commit-msg`. With no hook runner wired no
+ * file is written: the message comes back unchanged, or as the `edited` text
+ * (cleaned when `cleanup` is `strip`) when one is given.
  */
 export const applyCommitMessageHooks = async (
   ctx: Context,
   message: string,
   options: CommitMessageHookOptions,
 ): Promise<string> => {
-  if (ctx.hooks === undefined) return message;
-  const editMsgPath = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
-  await ctx.fs.writeUtf8(editMsgPath, message);
-  await runHook(ctx, 'prepare-commit-msg', { args: [editMsgPath, options.source] });
+  if (ctx.hooks === undefined) return noRunnerMessage(message, options);
+  const messagePath = `${ctx.layout.gitDir}/${options.file ?? 'COMMIT_EDITMSG'}`;
+  await ctx.fs.writeUtf8(messagePath, message);
+  await runHook(ctx, 'prepare-commit-msg', { args: messageArgs(messagePath, options.source) });
+  if (options.edited !== undefined) await ctx.fs.writeUtf8(messagePath, options.edited);
   if (!options.noVerify) {
-    await runHook(ctx, 'commit-msg', { args: [editMsgPath] });
+    await runHook(ctx, 'commit-msg', { args: [messagePath] });
   }
-  const edited = await ctx.fs.readUtf8(editMsgPath);
-  return sanitizeMessage(edited, { allowEmpty: options.allowEmptyMessage });
+  return cleaned(await ctx.fs.readUtf8(messagePath), options);
+};
+
+const noRunnerMessage = (message: string, options: CommitMessageHookOptions): string => {
+  const text = options.edited ?? message;
+  return options.cleanup === 'strip' ? cleaned(text, options) : text;
+};
+
+/** The tree of the index a pre-commit hook left behind; in memory only, as git's post-hook cache_tree_update. */
+export const indexTreeAfterHook = async (ctx: Context): Promise<ObjectId> => {
+  const index = await readIndex(ctx);
+  rejectUnmergedIndex(index.entries);
+  const carried = carriedCacheTreeOf(index.extensions, ctx.hashConfig.digestLength);
+  return (await updateCacheTree(ctx, index.entries, carried, 'write')).rootTree;
+};
+
+/** The refusals git stops a sequencer on: a hook that exits non-zero, or one that empties the message. */
+const HOOK_REFUSAL_CODES: ReadonlySet<string> = new Set(['HOOK_FAILED', 'EMPTY_COMMIT_MESSAGE']);
+
+/** What a hook-run step ended with: its value, or the refusal to persist a stop for before throwing it. */
+export type HookRun<T> =
+  | { readonly kind: 'done'; readonly value: T }
+  | { readonly kind: 'refused'; readonly error: TsgitError };
+
+/** Run `run`; the hook refusal it raises is returned so the caller can persist its stop first,
+ *  any other failure propagates. */
+export const hookRefusal = async <T>(run: () => Promise<T>): Promise<HookRun<T>> => {
+  try {
+    return { kind: 'done', value: await run() };
+  } catch (err) {
+    if (err instanceof TsgitError && HOOK_REFUSAL_CODES.has(err.data.code)) {
+      return { kind: 'refused', error: err };
+    }
+    throw err;
+  }
 };

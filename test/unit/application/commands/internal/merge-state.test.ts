@@ -1,17 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
-import { init } from '../../../../../src/application/commands/init.js';
-import {
-  readMergeHead,
-  readMergeHeads,
-  readMergeMsg,
-  readOrigHead,
-  readsNoFastForward,
-  writeMergeHeads,
-  writeMergeMode,
-  writeMergeMsg,
-  writeOrigHead,
-} from '../../../../../src/application/commands/internal/merge-state.js';
 import type { ObjectId } from '../../../../../src/domain/objects/index.js';
 
 // Object verification is updateRef's concern; these suites pin the state layout with ids no store holds.
@@ -24,6 +11,23 @@ vi.mock(
     assertRefTargetValid: async () => undefined,
   }),
 );
+
+vi.resetModules();
+const { createMemoryContext } = await import(
+  '../../../../../src/adapters/memory/memory-adapter.js'
+);
+const { init } = await import('../../../../../src/application/commands/init.js');
+const {
+  readMergeHead,
+  readMergeHeads,
+  readMergeMsg,
+  readOrigHead,
+  readsNoFastForward,
+  writeMergeHeads,
+  writeMergeMode,
+  writeMergeMsg,
+  writeOrigHead,
+} = await import('../../../../../src/application/commands/internal/merge-state.js');
 
 describe('merge-state', () => {
   describe('readsNoFastForward', () => {

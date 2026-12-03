@@ -7,6 +7,7 @@
  */
 export type HookName =
   | 'pre-commit'
+  | 'pre-merge-commit'
   | 'prepare-commit-msg'
   | 'commit-msg'
   | 'post-commit'

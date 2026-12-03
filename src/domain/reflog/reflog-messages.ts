@@ -123,6 +123,10 @@ export const rebaseResetReflog = (label: string, action = REBASE_REFLOG_ACTION):
 export const rebaseMergeReflog = (subject: string, action = REBASE_REFLOG_ACTION): string =>
   `${action} (merge): ${subject}`;
 
+/** `merge <heads>: Merge made by the 'octopus' strategy.` — an octopus recreated by `--rebase-merges`. */
+export const rebaseOctopusMergeReflog = (heads: ReadonlyArray<string>): string =>
+  `merge ${heads.join(' ')}: Merge made by the 'octopus' strategy.`;
+
 /** `<action>: fast-forward` — a rebase instruction that kept its commit. */
 export const rebaseFastForwardReflog = (action = REBASE_REFLOG_ACTION): string =>
   `${action}: fast-forward`;

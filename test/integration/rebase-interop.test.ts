@@ -42,6 +42,17 @@ import {
   writeTreeOf,
 } from './interop-helpers.js';
 import { outcomeOfGitStderr } from './occupant-displacement-fixtures.js';
+import {
+  clearHookFlags,
+  gitRebaseStep,
+  gitRebaseTodo,
+  rewriteGroups as groupsOf,
+  installHookLog,
+  installPostRewriteLog,
+  readHookLog,
+  setHookFlag,
+  truncateHookLog,
+} from './rebase-hook-log.js';
 
 const FIXED_DATE = '1700000000 +0000';
 
@@ -1976,6 +1987,1290 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
       });
     });
   });
+
+  describe('Given a topic whose conflicting commit is skipped or grouped', () => {
+    type Verb = 'pick' | 'squash' | 'fixup' | 'drop' | 'edit' | 'reword';
+    type Line = readonly [Verb, number];
+    type Repo = Awaited<ReturnType<typeof openRepository>>;
+    type Step = (repo: Repo) => Promise<unknown>;
+    /** A topic commit: its file, its body, and its subject (default `t-<file>`). */
+    type FileSpec = readonly [file: string, body: string, title?: string];
+
+    /** main: base (f=L), m1 (f=MAIN); topic off base: t1 adds a, then T3 t2 sets f and t3 adds c, or T4 t2 adds b, t3 sets f, t4 adds c. */
+    const buildTopic = (dir: string, files: ReadonlyArray<FileSpec>): void => {
+      runGit(['init', '-q', '-b', 'main', dir]);
+      configGit(dir);
+      writeWork(dir, 'f', 'L\n');
+      git(dir, 'add', 'f');
+      gitCommit(dir, 'base');
+      git(dir, 'checkout', '-q', '-b', 'topic');
+      for (const [file, body, title] of files) {
+        writeWork(dir, file, body);
+        git(dir, 'add', file);
+        gitCommit(dir, title ?? `t-${file}`);
+      }
+      git(dir, 'checkout', '-q', 'main');
+      writeWork(dir, 'f', 'MAIN\n');
+      git(dir, 'add', 'f');
+      gitCommit(dir, 'm1');
+      git(dir, 'checkout', '-q', 'topic');
+      installPostRewriteLog(dir);
+    };
+    const T3: ReadonlyArray<FileSpec> = [
+      ['a', 'a\n'],
+      ['f', 'TOPIC\n'],
+      ['c', 'c\n'],
+    ];
+    const T4: ReadonlyArray<FileSpec> = [
+      ['a', 'a\n'],
+      ['b', 'b\n'],
+      ['f', 'TOPIC\n'],
+      ['c', 'c\n'],
+    ];
+
+    const commitOid = (dir: string, count: number, nth: number): string =>
+      oidAt(dir, `topic~${count - nth}`);
+
+    const instructions = (dir: string, count: number, lines: ReadonlyArray<Line>) =>
+      lines.map(([action, nth]) => {
+        const oid = commitOid(dir, count, nth);
+        return action === 'reword'
+          ? { action, oid, message: git(dir, 'log', '-1', '--format=%s', oid).trim() }
+          : { action, oid };
+      });
+
+    const withRepo = async (dir: string, ...steps: ReadonlyArray<Step>): Promise<void> => {
+      const repo = await openRepository({ cwd: dir });
+      try {
+        for (const step of steps) await step(repo);
+      } finally {
+        await repo.dispose();
+      }
+    };
+
+    const tsgitStep = (dir: string, step: '--continue' | '--skip'): Promise<void> =>
+      withRepo(dir, (repo) => (step === '--skip' ? repo.rebase.skip() : repo.rebase.continue()));
+
+    const startBoth = async (
+      files: ReadonlyArray<FileSpec>,
+      lines: ReadonlyArray<Line>,
+    ): Promise<void> => {
+      for (const dir of [pair.peer, pair.ours]) buildTopic(dir, files);
+      const todo = instructions(pair.peer, files.length, lines).map(
+        ({ action, oid }) => `${action} ${oid}`,
+      );
+      gitRebaseTodo(pair.peer, 'main', todo);
+      await withRepo(pair.ours, (repo) =>
+        repo.rebase.run({
+          upstream: 'main',
+          interactive: instructions(pair.ours, files.length, lines),
+        }),
+      );
+    };
+
+    const stateFile = (dir: string, name: string): string =>
+      readFileSync(path.join(dir, '.git', 'rebase-merge', name), 'utf8');
+
+    /** Each group's created commits, named by the order they first appear. */
+    const targets = (dir: string): ReadonlyArray<ReadonlyArray<string>> => {
+      const created: string[] = [];
+      return groupsOf(dir).map((group) =>
+        group.slice(1).map((line) => {
+          const target = line.split(' -> ')[1] as string;
+          if (!created.includes(target)) created.push(target);
+          return `<${created.indexOf(target)}>`;
+        }),
+      );
+    };
+
+    const PINNED_CLOCK_MS = 1_700_000_000_000;
+
+    /** Git runs under FIXED_DATE; tsgit's committer date is pinned to it so a byte-identical amend maps an oid to itself on both. */
+    const pinTsgitClock = (): void => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(PINNED_CLOCK_MS);
+    };
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const T3_ROWS: ReadonlyArray<{
+      readonly row: string;
+      readonly lines: ReadonlyArray<Line>;
+      readonly continues: boolean;
+    }> = [
+      {
+        row: 'A3',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A4',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+          ['pick', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A5',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+          ['squash', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A6',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+          ['fixup', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A8',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+          ['edit', 3],
+        ],
+        continues: true,
+      },
+      {
+        row: 'A9 squash',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A9 fixup',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A9 squash then drop',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['drop', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A9 fixup then drop',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+          ['drop', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A10 squash squash',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A10 fixup fixup',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+          ['fixup', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A10 squash fixup',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['fixup', 3],
+        ],
+        continues: false,
+      },
+      {
+        row: 'A11 squash',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['edit', 3],
+        ],
+        continues: true,
+      },
+      {
+        row: 'A11 fixup',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+          ['edit', 3],
+        ],
+        continues: true,
+      },
+    ];
+
+    describe.each([
+      {
+        row: 'A1',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['pick', 3],
+        ] as ReadonlyArray<Line>,
+        expected: [['<0>', '<0>', '<1>']],
+      },
+      {
+        row: 'A2',
+        lines: [
+          ['pick', 1],
+          ['pick', 2],
+          ['drop', 3],
+        ] as ReadonlyArray<Line>,
+        expected: [['<0>', '<0>']],
+      },
+    ])('When $row is skipped at its second line', ({ lines, expected }) => {
+      it('Then post-rewrite maps as git does', async () => {
+        // Arrange
+        await startBoth(T3, lines);
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(targets(pair.ours)).toEqual(expected);
+      });
+    });
+
+    describe.each(T3_ROWS)('When $row is skipped at its second line', ({ lines, continues }) => {
+      it('Then post-rewrite maps as git does', async () => {
+        // Arrange
+        await startBoth(T3, lines);
+        const sut = tsgitStep;
+
+        // Act
+        const peerSteps = [
+          gitRebaseStep(pair.peer, '--skip'),
+          ...(continues ? [gitRebaseStep(pair.peer, '--continue')] : []),
+        ];
+        await sut(pair.ours, '--skip');
+        if (continues) await sut(pair.ours, '--continue');
+
+        // Assert
+        expect(peerSteps.map((step) => step.exitCode)).toEqual(peerSteps.map(() => 0));
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(existsSync(path.join(pair.ours, '.git', 'rebase-merge'))).toBe(false);
+      });
+    });
+
+    /** t3 and t4 both conflict with main, so a skip at t3 stops again at t4. */
+    const T4_BOTH_CONFLICT: ReadonlyArray<FileSpec> = [
+      ['a', 'a\n', 't1'],
+      ['b', 'b\n', 't2'],
+      ['f', 'TOPIC\n', 't3'],
+      ['f', 'T4\n', 't4'],
+    ];
+
+    describe.each([
+      {
+        row: 'a squash then a fixup follow the skipped member',
+        lines: [
+          ['pick', 1],
+          ['squash', 3],
+          ['fixup', 4],
+        ] as ReadonlyArray<Line>,
+      },
+      {
+        row: 'squash members surround the skipped member',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+          ['squash', 4],
+        ] as ReadonlyArray<Line>,
+      },
+      {
+        row: 'fixup members surround the skipped member',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+          ['squash', 3],
+          ['fixup', 4],
+        ] as ReadonlyArray<Line>,
+      },
+    ])('When $row and it is skipped at its stop', ({ lines }) => {
+      it('Then the group files hold git bytes and the continued group ends with git message', async () => {
+        // Arrange
+        await startBoth(T4_BOTH_CONFLICT, lines);
+        const sut = tsgitStep;
+
+        // Act
+        const peerSkip = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
+        const stopped = ['current-fixups', 'message-squash', 'rewritten-pending'].map((name) => [
+          stateFile(pair.ours, name),
+          stateFile(pair.peer, name),
+        ]);
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'f', 'RESOLVED\n');
+          git(dir, 'add', 'f');
+        }
+        const peerContinue = gitRebaseStep(pair.peer, '--continue');
+        await sut(pair.ours, '--continue');
+
+        // Assert
+        expect([peerSkip.exitCode, peerContinue.exitCode]).toEqual([1, 0]);
+        for (const [ours, theirs] of stopped) expect(ours).toBe(theirs);
+        expect(git(pair.ours, 'log', '-1', '--format=%B')).toBe(
+          git(pair.peer, 'log', '-1', '--format=%B'),
+        );
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+      });
+    });
+
+    describe('When squash t2 stops the group (S1)', () => {
+      it('Then current-fixups and rewritten-pending hold git bytes', async () => {
+        // Arrange
+        const sut = startBoth;
+
+        // Act
+        await sut(T3, [
+          ['pick', 1],
+          ['squash', 2],
+        ]);
+
+        // Assert
+        const t1 = commitOid(pair.ours, 3, 1);
+        const t2 = commitOid(pair.ours, 3, 2);
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(stateFile(dir, 'current-fixups')).toBe(`squash ${t2}`);
+          expect(stateFile(dir, 'rewritten-pending')).toBe(`${t1}\n`);
+        }
+      });
+    });
+
+    describe('When squash t2, squash t3 stops on the last (S2)', () => {
+      it('Then both group files hold git bytes', async () => {
+        // Arrange
+        const sut = startBoth;
+
+        // Act
+        await sut(T4, [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+        ]);
+
+        // Assert
+        const [t1, t2, t3] = [1, 2, 3].map((nth) => commitOid(pair.ours, 4, nth));
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(stateFile(dir, 'current-fixups')).toBe(`squash ${t2}\nsquash ${t3}`);
+          expect(stateFile(dir, 'rewritten-pending')).toBe(`${t1}\n${t2}\n`);
+        }
+      });
+    });
+
+    describe('When reword t1, squash t3 stops on the rebased base (S3)', () => {
+      it('Then rewritten-pending names the original t1', async () => {
+        // Arrange
+        const sut = startBoth;
+
+        // Act
+        await sut(T4, [
+          ['reword', 1],
+          ['squash', 3],
+        ]);
+
+        // Assert
+        const t1 = commitOid(pair.ours, 4, 1);
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(stateFile(dir, 'rewritten-pending')).toBe(`${t1}\n`);
+        }
+      });
+    });
+
+    describe('When edit t1, squash t3 stops on the squash after the edit was continued (S4)', () => {
+      it('Then rewritten-pending names the original t1', async () => {
+        // Arrange
+        await startBoth(T4, [
+          ['edit', 1],
+          ['squash', 3],
+        ]);
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--continue');
+        await sut(pair.ours, '--continue');
+
+        // Assert
+        const t1 = commitOid(pair.ours, 4, 1);
+        expect(peer.exitCode).toBe(1);
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(stateFile(dir, 'rewritten-pending')).toBe(`${t1}\n`);
+        }
+      });
+    });
+
+    describe('When the stopped group was committed by hand and the stop is skipped (S5)', () => {
+      it('Then no amend follows the one before the stop and every member maps to the hand commit', async () => {
+        // Arrange
+        await startBoth(T4, [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+        ]);
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'f', 'RESOLVED\n');
+          git(dir, 'add', 'f');
+          git(dir, 'reset', '-q', '--soft', 'HEAD~1');
+          gitCommit(dir, 'by hand');
+        }
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(targets(pair.ours)).toEqual([['<0>'], ['<1>', '<1>', '<1>']]);
+      });
+    });
+
+    describe.each([
+      {
+        row: 'G1 the group ends the todo',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+        ] as ReadonlyArray<Line>,
+        groupBack: 0,
+        continues: false,
+      },
+      {
+        row: 'G2 a drop follows',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+          ['drop', 4],
+        ] as ReadonlyArray<Line>,
+        groupBack: 0,
+        continues: false,
+      },
+      {
+        row: 'G3 a pick follows',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+          ['pick', 4],
+        ] as ReadonlyArray<Line>,
+        groupBack: 1,
+        continues: false,
+      },
+      {
+        row: 'G4 an edit follows',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+          ['edit', 4],
+        ] as ReadonlyArray<Line>,
+        groupBack: 1,
+        continues: true,
+      },
+      {
+        row: 'G4 a reword follows',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+          ['reword', 4],
+        ] as ReadonlyArray<Line>,
+        groupBack: 1,
+        continues: false,
+      },
+      {
+        row: 'G5 a fixup chain',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+          ['fixup', 3],
+          ['pick', 4],
+        ] as ReadonlyArray<Line>,
+        groupBack: 1,
+        continues: false,
+      },
+      {
+        row: 'G6 a squash then a fixup',
+        lines: [
+          ['pick', 1],
+          ['squash', 2],
+          ['fixup', 3],
+          ['pick', 4],
+        ] as ReadonlyArray<Line>,
+        groupBack: 1,
+        continues: false,
+      },
+      {
+        row: 'G6 a fixup then a squash',
+        lines: [
+          ['pick', 1],
+          ['fixup', 2],
+          ['squash', 3],
+          ['pick', 4],
+        ] as ReadonlyArray<Line>,
+        groupBack: 1,
+        continues: false,
+      },
+    ])('When $row and the conflicted member is skipped', ({ lines, groupBack, continues }) => {
+      it('Then the re-committed group holds git message, tree, reflog subjects and post-rewrite maps', async () => {
+        // Arrange
+        await startBoth(T4, lines);
+        const sut = tsgitStep;
+
+        // Act
+        const peerSteps = [
+          gitRebaseStep(pair.peer, '--skip'),
+          ...(continues ? [gitRebaseStep(pair.peer, '--continue')] : []),
+        ];
+        await sut(pair.ours, '--skip');
+        if (continues) await sut(pair.ours, '--continue');
+
+        // Assert
+        expect(peerSteps.map((step) => step.exitCode)).toEqual(peerSteps.map(() => 0));
+        const group = `HEAD~${groupBack}`;
+        expect(git(pair.ours, 'log', '-1', '--format=%B', group)).toBe(
+          git(pair.peer, 'log', '-1', '--format=%B', group),
+        );
+        expect(git(pair.ours, 'rev-parse', `${group}^{tree}`)).toBe(
+          git(pair.peer, 'rev-parse', `${group}^{tree}`),
+        );
+        expect(git(pair.ours, 'reflog', '--format=%gs', 'HEAD')).toBe(
+          git(pair.peer, 'reflog', '--format=%gs', 'HEAD'),
+        );
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+      });
+    });
+
+    describe('When the skipped member ends a group under logging commit hooks', () => {
+      const COMMIT_HOOKS = [
+        'pre-commit',
+        'prepare-commit-msg',
+        'commit-msg',
+        'post-commit',
+        'post-rewrite',
+      ];
+      const GROUP: ReadonlyArray<Line> = [
+        ['pick', 1],
+        ['squash', 2],
+        ['squash', 3],
+      ];
+
+      const startHooked = async (hooks: ReadonlyArray<string>): Promise<void> => {
+        await startBoth(T4, GROUP);
+        for (const dir of [pair.peer, pair.ours]) {
+          installHookLog(dir, hooks);
+          truncateHookLog(dir);
+        }
+      };
+
+      /** The hook log with ids named by first appearance; git's editor template (comment lines, sizes, blanks) is the only difference. */
+      const hookLog = (dir: string): ReadonlyArray<string> => {
+        const seen: string[] = [];
+        const named = (oid: string): string => {
+          if (!seen.includes(oid)) seen.push(oid);
+          return `<${seen.indexOf(oid)}>`;
+        };
+        return readHookLog(dir)
+          .split('\n')
+          .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line))
+          .map((line) => line.replace(/[0-9a-f]{40}/g, named));
+      };
+
+      const skipBoth = async (): Promise<number> => {
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await withRepo(pair.ours, (repo) => repo.rebase.skip());
+        return peer.exitCode;
+      };
+
+      it('Then the hooks fire in git order with git arguments and message bytes (K1, K2)', async () => {
+        // Arrange
+        await startHooked(COMMIT_HOOKS);
+        const sut = skipBoth;
+
+        // Act
+        const exitCode = await sut();
+
+        // Assert
+        expect(exitCode).toBe(0);
+        expect(hookLog(pair.ours)).toEqual(hookLog(pair.peer));
+        expect(hookLog(pair.ours).slice(0, 3)).toEqual([
+          'prepare-commit-msg COMMIT_EDITMSG commit HEAD',
+          't-a',
+          't-b',
+        ]);
+        expect(hookLog(pair.ours).filter((line) => line === 'pre-commit')).toEqual([]);
+        expect(hookLog(pair.ours).filter((line) => line.startsWith('commit-msg'))).toEqual([]);
+      });
+
+      it('Then a rewriting prepare-commit-msg lands with git message and reflog subject (K3)', async () => {
+        // Arrange
+        await startHooked(['prepare-commit-msg']);
+        for (const dir of [pair.peer, pair.ours]) {
+          setHookFlag(dir, 'rewrite', 'prepare-commit-msg');
+        }
+        const sut = skipBoth;
+
+        // Act
+        await sut();
+
+        // Assert
+        const group = 'HEAD';
+        expect(git(pair.ours, 'log', '-1', '--format=%B', group)).toBe(
+          git(pair.peer, 'log', '-1', '--format=%B', group),
+        );
+        expect(git(pair.ours, 'reflog', '--format=%gs', 'HEAD')).toBe(
+          git(pair.peer, 'reflog', '--format=%gs', 'HEAD'),
+        );
+      });
+
+      describe('and prepare-commit-msg refuses (K4)', () => {
+        const refuse = async (): Promise<TsgitError['data'] | undefined> => {
+          await startHooked(['prepare-commit-msg']);
+          for (const dir of [pair.peer, pair.ours]) {
+            setHookFlag(dir, 'fail', 'prepare-commit-msg');
+          }
+          const peer = gitRebaseStep(pair.peer, '--skip');
+          expect(peer.exitCode).toBe(1);
+          try {
+            await withRepo(pair.ours, (repo) => repo.rebase.skip());
+          } catch (err) {
+            return (err as TsgitError).data;
+          }
+          return undefined;
+        };
+
+        const markers = (dir: string): ReadonlyArray<string> => [
+          stateFile(dir, 'current-fixups'),
+          stateFile(dir, 'rewritten-pending'),
+          String(stateFile(dir, 'amend') === `${oidAt(dir, 'HEAD')}\n`),
+          String(existsSync(path.join(dir, '.git', 'REBASE_HEAD'))),
+          String(existsSync(path.join(dir, '.git', 'MERGE_MSG'))),
+          String(existsSync(path.join(dir, '.git', 'CHERRY_PICK_HEAD'))),
+          git(dir, 'status', '--porcelain'),
+        ];
+
+        it('Then the stop keeps git bytes and HEAD stays the group commit', async () => {
+          // Arrange
+          const sut = refuse;
+
+          // Act
+          const data = await sut();
+
+          // Assert
+          expect(data).toMatchObject({
+            code: 'HOOK_FAILED',
+            hook: 'prepare-commit-msg',
+            exitCode: 1,
+          });
+          expect(markers(pair.ours)).toEqual(markers(pair.peer));
+          expect(git(pair.ours, 'log', '-1', '--format=%B')).toBe(
+            git(pair.peer, 'log', '-1', '--format=%B'),
+          );
+        });
+
+        it.each(['--continue', '--skip'] as const)(
+          'Then %s ends at the group commit with git maps',
+          async (step) => {
+            // Arrange
+            await refuse();
+            for (const dir of [pair.peer, pair.ours]) clearHookFlags(dir);
+            const sut = tsgitStep;
+
+            // Act
+            const peer = gitRebaseStep(pair.peer, step);
+            await sut(pair.ours, step);
+
+            // Assert
+            expect(peer.exitCode).toBe(0);
+            expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+            expect(git(pair.ours, 'log', '-1', '--format=%B')).toBe(
+              git(pair.peer, 'log', '-1', '--format=%B'),
+            );
+          },
+        );
+      });
+    });
+
+    describe('When the skipped member ends a fixup-only group followed by a pick under logging commit hooks (K2)', () => {
+      const FIXUP_CHAIN: ReadonlyArray<Line> = [
+        ['pick', 1],
+        ['fixup', 2],
+        ['fixup', 3],
+        ['pick', 4],
+      ];
+
+      /** The log up to the pick that follows the group: git fires commit hooks for every pick, tsgit only for a re-commit. */
+      const recommitWindow = (dir: string): string =>
+        readHookLog(dir).split(
+          /^(?:prepare-commit-msg COMMIT_EDITMSG message|post-rewrite rebase)$/m,
+        )[0] as string;
+
+      it('Then the re-commit hook log, message sizes and bytes included, is git byte for byte', async () => {
+        // Arrange
+        pinTsgitClock();
+        await startBoth(T4, FIXUP_CHAIN);
+        for (const dir of [pair.peer, pair.ours]) {
+          installHookLog(dir, ['prepare-commit-msg', 'commit-msg', 'post-commit', 'post-rewrite']);
+          truncateHookLog(dir);
+        }
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(recommitWindow(pair.ours)).toBe(recommitWindow(pair.peer));
+        expect(recommitWindow(pair.ours)).toContain(
+          'prepare-commit-msg COMMIT_EDITMSG commit HEAD\n126\n',
+        );
+      });
+    });
+
+    describe('When the skipped member ends a group under a prepare-commit-msg that empties the message', () => {
+      const GROUP: ReadonlyArray<Line> = [
+        ['pick', 1],
+        ['squash', 2],
+        ['squash', 3],
+      ];
+
+      const arrangeEmptiedSkip = async (): Promise<number> => {
+        await startBoth(T4, GROUP);
+        for (const dir of [pair.peer, pair.ours]) {
+          installHookLog(dir, ['prepare-commit-msg']);
+          setHookFlag(dir, 'empty', 'prepare-commit-msg');
+        }
+        return gitRebaseStep(pair.peer, '--skip').exitCode;
+      };
+
+      const emptiedSkip = async (): Promise<TsgitError['data'] | undefined> => {
+        try {
+          await withRepo(pair.ours, (repo) => repo.rebase.skip());
+        } catch (err) {
+          return (err as TsgitError).data;
+        }
+        return undefined;
+      };
+
+      /** tsgit annotates each todo line with its subject; git keeps the supplied text. */
+      const bare = (text: string): string => text.replace(/ # .*$/gm, '');
+
+      const stopOf = (dir: string): ReadonlyArray<string> => [
+        git(dir, 'log', '-1', '--format=%s'),
+        bare(stateFile(dir, 'done')),
+        bare(stateFile(dir, 'git-rebase-todo')),
+        existsSync(path.join(dir, '.git', 'MERGE_MSG')).toString(),
+      ];
+
+      it('Then both keep the stop and tsgit throws EMPTY_COMMIT_MESSAGE', async () => {
+        // Arrange
+        const peerExit = await arrangeEmptiedSkip();
+        const sut = emptiedSkip;
+
+        // Act
+        const data = await sut();
+
+        // Assert
+        expect(peerExit).toBe(1);
+        expect(data).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
+        expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+      });
+    });
+
+    describe('When an edit stop is continued over a staged change under logging commit hooks', () => {
+      /** git's editor template (comment lines, sizes, blanks) is the only difference between the logs. */
+      const commitHookLog = (dir: string): ReadonlyArray<string> =>
+        readHookLog(dir)
+          .split('\n')
+          .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line));
+
+      it('Then prepare-commit-msg and post-commit fire with git arguments and message bytes', async () => {
+        // Arrange
+        await startBoth(T4, [
+          ['pick', 1],
+          ['edit', 2],
+        ]);
+        for (const dir of [pair.peer, pair.ours]) {
+          installHookLog(dir, ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit']);
+          truncateHookLog(dir);
+          writeFileSync(path.join(dir, 'extra'), 'extra\n');
+          git(dir, 'add', 'extra');
+        }
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--continue');
+        await sut(pair.ours, '--continue');
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(commitHookLog(pair.ours)).toEqual(commitHookLog(pair.peer));
+        expect(commitHookLog(pair.ours).slice(0, 2)).toEqual([
+          'prepare-commit-msg COMMIT_EDITMSG message',
+          't-b',
+        ]);
+      });
+    });
+
+    describe('When a fixup-only group loses its conflicting member and another fixup follows', () => {
+      it('Then both skip into the same group with the same messages and maps', async () => {
+        // Arrange
+        await startBoth(T4, [
+          ['pick', 1],
+          ['fixup', 2],
+          ['fixup', 3],
+          ['fixup', 4],
+        ]);
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(git(pair.ours, 'log', '--format=%B', 'main..HEAD')).toBe(
+          git(pair.peer, 'log', '--format=%B', 'main..HEAD'),
+        );
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(git(pair.ours, 'rev-parse', 'HEAD^{tree}')).toBe(
+          git(pair.peer, 'rev-parse', 'HEAD^{tree}'),
+        );
+      });
+    });
+
+    describe('When git stops and tsgit skips, and the reverse (X1)', () => {
+      it('Then both end with the same messages and tree', async () => {
+        // Arrange
+        const lines: ReadonlyArray<Line> = [
+          ['pick', 1],
+          ['squash', 2],
+          ['squash', 3],
+          ['pick', 4],
+        ];
+        for (const dir of [pair.peer, pair.ours]) buildTopic(dir, T4);
+        const subjects = ['t-a', 't-b', 't-f', 't-c'];
+        gitRebaseTodo(
+          pair.peer,
+          'main',
+          lines.map(
+            ([action, nth]) => `${action} ${commitOid(pair.peer, 4, nth)} # ${subjects[nth - 1]}`,
+          ),
+        );
+        await withRepo(pair.ours, (repo) =>
+          repo.rebase.run({ upstream: 'main', interactive: instructions(pair.ours, 4, lines) }),
+        );
+        const sut = tsgitStep;
+
+        // Act
+        const crossed = gitRebaseStep(pair.ours, '--skip');
+        await sut(pair.peer, '--skip');
+
+        // Assert
+        expect(crossed.exitCode).toBe(0);
+        expect(git(pair.ours, 'log', '-2', '--format=%B')).toBe(
+          git(pair.peer, 'log', '-2', '--format=%B'),
+        );
+        expect(git(pair.ours, 'rev-parse', 'HEAD^{tree}')).toBe(
+          git(pair.peer, 'rev-parse', 'HEAD^{tree}'),
+        );
+      });
+    });
+
+    describe('When a reword keeps the message between two picks', () => {
+      it('Then post-rewrite amend maps the picked commit to the amended one, as git does', async () => {
+        // Arrange
+        pinTsgitClock();
+        const sut = startBoth;
+
+        // Act
+        await sut(T4, [
+          ['pick', 1],
+          ['reword', 2],
+          ['pick', 4],
+        ]);
+
+        // Assert
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(groupsOf(pair.peer).map((group) => group[0])).toEqual(['== amend', '== rebase']);
+      });
+    });
+
+    describe('When a reword supplies a new subject', () => {
+      it('Then the reflog and post-rewrite amend match git', async () => {
+        // Arrange
+        const T2 = T3.slice(0, 1).concat([['b', 'b\n']]);
+        for (const dir of [pair.peer, pair.ours]) buildTopic(dir, T2);
+        const todo = [1, 2].map(
+          (nth) => `${nth === 1 ? 'pick' : 'reword'} ${commitOid(pair.peer, 2, nth)}`,
+        );
+        gitRebaseTodo(pair.peer, 'main', todo, `sh -c 'echo "new subject" > "$0"'`);
+        pinTsgitClock();
+        const sut = withRepo;
+
+        // Act
+        await sut(pair.ours, (repo) =>
+          repo.rebase.run({
+            upstream: 'main',
+            interactive: [
+              { action: 'pick', oid: commitOid(pair.ours, 2, 1) },
+              { action: 'reword', oid: commitOid(pair.ours, 2, 2), message: 'new subject' },
+            ],
+          }),
+        );
+
+        // Assert
+        const subjects = (dir: string): string =>
+          git(dir, 'reflog', '-n', '3', '--format=%gs', 'HEAD').trim();
+        expect(subjects(pair.ours)).toBe(subjects(pair.peer));
+        expect(subjects(pair.peer).split('\n')[1]).toBe('rebase (reword): new subject');
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(groupsOf(pair.peer).map((group) => group[0])).toEqual(['== amend', '== rebase']);
+      });
+    });
+
+    describe('When a reword is amended under a commit-msg hook that empties the message', () => {
+      const arrangeRewordEmptied = (): number => {
+        const T2 = T3.slice(0, 1).concat([['b', 'b\n']]);
+        for (const dir of [pair.peer, pair.ours]) {
+          buildTopic(dir, T2);
+          installHookLog(dir, ['commit-msg']);
+          setHookFlag(dir, 'empty', 'commit-msg');
+        }
+        const todo = [1, 2].map(
+          (nth) => `${nth === 1 ? 'pick' : 'reword'} ${commitOid(pair.peer, 2, nth)}`,
+        );
+        return gitRebaseTodo(pair.peer, 'main', todo, `sh -c 'echo "new subject" > "$0"'`).exitCode;
+      };
+
+      const rewordEmptied = async (): Promise<TsgitError['data'] | undefined> => {
+        try {
+          await withRepo(pair.ours, (repo) =>
+            repo.rebase.run({
+              upstream: 'main',
+              interactive: [
+                { action: 'pick', oid: commitOid(pair.ours, 2, 1) },
+                { action: 'reword', oid: commitOid(pair.ours, 2, 2), message: 'new subject' },
+              ],
+            }),
+          );
+        } catch (err) {
+          return (err as TsgitError).data;
+        }
+        return undefined;
+      };
+
+      /** git keeps the supplied todo verbatim; tsgit annotates each line with its subject. */
+      const bare = (text: string): string => text.replace(/ # .*$/gm, '');
+
+      const stopOf = (dir: string): ReadonlyArray<string> => [
+        git(dir, 'log', '-1', '--format=%s'),
+        bare(stateFile(dir, 'done')),
+        bare(stateFile(dir, 'git-rebase-todo')),
+        stateFile(dir, 'stopped-sha'),
+        readFileSync(path.join(dir, '.git', 'REBASE_HEAD'), 'utf8'),
+      ];
+
+      it('Then both stop on the picked commit with the same resumable state', async () => {
+        // Arrange
+        const peerExit = arrangeRewordEmptied();
+        const sut = rewordEmptied;
+
+        // Act
+        const data = await sut();
+
+        // Assert
+        expect(peerExit).toBe(1);
+        expect(data).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
+        expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+      });
+    });
+
+    describe.each([
+      { member: 'pick' as const },
+      { member: 'squash' as const },
+      { member: 'fixup' as const },
+    ])('When a conflicting $member is skipped before a reword', ({ member }) => {
+      it('Then post-rewrite fires amend for the reword after the skip, as git does', async () => {
+        // Arrange
+        pinTsgitClock();
+        await startBoth(T3, [
+          ['pick', 1],
+          [member, 2],
+          ['reword', 3],
+        ]);
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut(pair.ours, '--skip');
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(groupsOf(pair.peer).map((group) => group[0])).toContain('== amend');
+      });
+    });
+
+    describe('When a flat rebase is skipped at its third commit (A14)', () => {
+      it('Then post-rewrite maps the skipped commit to the previous rewrite, as git does', async () => {
+        // Arrange
+        for (const dir of [pair.peer, pair.ours]) buildTopic(dir, T4);
+        tryRunGitWithExit(['-C', pair.peer, 'rebase', 'main'], {
+          env: { ...runGitEnv(), GIT_AUTHOR_DATE: FIXED_DATE, GIT_COMMITTER_DATE: FIXED_DATE },
+        });
+        const repo = await openRepository({ cwd: pair.ours });
+        await repo.rebase.run({ upstream: 'main' });
+        const sut = repo.rebase;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--skip');
+        await sut.skip();
+        await repo.dispose();
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
+        expect(targets(pair.ours)).toEqual([['<0>', '<1>', '<1>', '<2>']]);
+      });
+    });
+
+    describe('When a reword amends under logging commit hooks', () => {
+      const COMMIT_HOOKS = [
+        'pre-commit',
+        'prepare-commit-msg',
+        'commit-msg',
+        'post-commit',
+        'post-rewrite',
+      ];
+      const T2 = T3.slice(0, 1).concat([['b', 'b\n']]);
+      const NEW_SUBJECT_EDITOR = `sh -c 'echo "new subject" > "$0"'`;
+
+      const prepare = (): void => {
+        for (const dir of [pair.peer, pair.ours]) {
+          buildTopic(dir, T2);
+          installHookLog(dir, COMMIT_HOOKS);
+          truncateHookLog(dir);
+        }
+      };
+
+      const rewordLines = (dir: string): ReadonlyArray<string> => [
+        `pick ${commitOid(dir, 2, 1)} # t-a`,
+        `reword ${commitOid(dir, 2, 2)} # t-b`,
+      ];
+
+      const startReword = async (): Promise<unknown> => {
+        gitRebaseTodo(pair.peer, 'main', rewordLines(pair.peer), NEW_SUBJECT_EDITOR);
+        try {
+          await withRepo(pair.ours, (repo) =>
+            repo.rebase.run({
+              upstream: 'main',
+              interactive: [
+                { action: 'pick', oid: commitOid(pair.ours, 2, 1) },
+                { action: 'reword', oid: commitOid(pair.ours, 2, 2), message: 'new subject' },
+              ],
+            }),
+          );
+          return undefined;
+        } catch (err) {
+          return (err as TsgitError).data;
+        }
+      };
+
+      /** The hook log from the amend's first hook, ids named by first appearance; git's editor template (comment lines, sizes, blanks) is the only difference. */
+      const amendLog = (dir: string): ReadonlyArray<string> => {
+        const lines = readHookLog(dir).split('\n');
+        const seen: string[] = [];
+        const named = (oid: string): string => {
+          if (!seen.includes(oid)) seen.push(oid);
+          return `<${seen.indexOf(oid)}>`;
+        };
+        return lines
+          .slice(Math.max(0, lines.indexOf('pre-commit')))
+          .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line))
+          .map((line) => line.replace(/[0-9a-f]{40}/g, named));
+      };
+
+      const reflogSubjects = (dir: string): string =>
+        git(dir, 'reflog', '-n', '3', '--format=%gs', 'HEAD').trim();
+
+      it('Then the hooks fire in git order with git arguments and message bytes', async () => {
+        // Arrange
+        prepare();
+        const sut = startReword;
+
+        // Act
+        await sut();
+
+        // Assert
+        expect(amendLog(pair.ours)).toEqual(amendLog(pair.peer));
+        expect(amendLog(pair.ours).slice(0, 8)).toEqual([
+          'pre-commit',
+          'prepare-commit-msg COMMIT_EDITMSG commit HEAD',
+          't-b',
+          'commit-msg COMMIT_EDITMSG',
+          'new subject',
+          'post-commit',
+          'post-rewrite amend',
+          '<0> <1>',
+        ]);
+      });
+
+      it('Then a commit-msg rewrite lands in the commit and the reflog', async () => {
+        // Arrange
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) setHookFlag(dir, 'rewrite', 'commit-msg');
+        const sut = startReword;
+
+        // Act
+        await sut();
+
+        // Assert
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(git(dir, 'log', '-1', '--format=%B', 'topic').trim()).toBe(
+            'rewritten by commit-msg',
+          );
+        }
+        expect(reflogSubjects(pair.ours)).toBe(reflogSubjects(pair.peer));
+        expect(reflogSubjects(pair.peer).split('\n')[1]).toBe(
+          'rebase (reword): rewritten by commit-msg',
+        );
+      });
+
+      it('Then a file staged by pre-commit lands in the amended tree', async () => {
+        // Arrange
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) setHookFlag(dir, 'stage', 'pre-commit');
+        const sut = startReword;
+
+        // Act
+        await sut();
+
+        // Assert
+        const files = (dir: string): string => git(dir, 'ls-tree', '-r', '--name-only', 'topic');
+        expect(files(pair.peer)).toContain('z');
+        expect(files(pair.ours)).toBe(files(pair.peer));
+      });
+
+      describe.each(['pre-commit', 'prepare-commit-msg', 'commit-msg'])(
+        'and %s exits 1',
+        (hook) => {
+          const refuse = async (): Promise<unknown> => {
+            prepare();
+            for (const dir of [pair.peer, pair.ours]) {
+              setHookFlag(dir, 'fail', hook, hook === 'prepare-commit-msg' ? 'commit' : '');
+            }
+            return startReword();
+          };
+
+          it('Then the rebase stops on the picked commit and throws', async () => {
+            // Arrange
+            const sut = refuse;
+
+            // Act
+            const data = await sut();
+
+            // Assert
+            expect(data).toMatchObject({ code: 'HOOK_FAILED', hook, exitCode: 1 });
+            for (const dir of [pair.peer, pair.ours]) {
+              expect(existsSync(path.join(dir, '.git', 'rebase-merge', 'amend'))).toBe(false);
+              expect(existsSync(path.join(dir, '.git', 'REBASE_HEAD'))).toBe(true);
+            }
+            expect(stateFile(pair.ours, 'stopped-sha')).toBe(stateFile(pair.peer, 'stopped-sha'));
+            expect(git(pair.ours, 'rev-parse', 'HEAD^{tree}')).toBe(
+              git(pair.peer, 'rev-parse', 'HEAD^{tree}'),
+            );
+            expect(reflogSubjects(pair.ours)).toBe(reflogSubjects(pair.peer));
+            expect(amendLog(pair.ours)).toEqual(amendLog(pair.peer));
+          });
+
+          it('Then continue keeps the picked commit and maps it with post-rewrite rebase only', async () => {
+            // Arrange
+            await refuse();
+            for (const dir of [pair.peer, pair.ours]) {
+              clearHookFlags(dir);
+              truncateHookLog(dir);
+            }
+            const sut = tsgitStep;
+
+            // Act
+            const peer = gitRebaseStep(pair.peer, '--continue');
+            await sut(pair.ours, '--continue');
+
+            // Assert
+            expect(peer.exitCode).toBe(0);
+            expect(readHookLog(pair.ours).split('\n')).not.toContain('post-rewrite amend');
+            expect(amendLog(pair.ours)).toEqual(amendLog(pair.peer));
+            expect(git(pair.ours, 'rev-parse', 'topic^{tree}')).toBe(
+              git(pair.peer, 'rev-parse', 'topic^{tree}'),
+            );
+            expect(reflogSubjects(pair.ours)).toBe(reflogSubjects(pair.peer));
+          });
+
+          it('Then each tool continues the other tool refused reword the same way', async () => {
+            // Arrange
+            await refuse();
+            for (const dir of [pair.peer, pair.ours]) {
+              clearHookFlags(dir);
+              truncateHookLog(dir);
+            }
+            const sut = tsgitStep;
+
+            // Act
+            const crossed = gitRebaseStep(pair.ours, '--continue');
+            await sut(pair.peer, '--continue');
+
+            // Assert
+            expect(crossed.exitCode).toBe(0);
+            expect(amendLog(pair.ours).map((line) => line.replace(/<\d+>/g, '<oid>'))).toEqual(
+              amendLog(pair.peer).map((line) => line.replace(/<\d+>/g, '<oid>')),
+            );
+            expect(git(pair.ours, 'rev-parse', 'topic^{tree}')).toBe(
+              git(pair.peer, 'rev-parse', 'topic^{tree}'),
+            );
+            expect(git(pair.ours, 'log', '-1', '--format=%s', 'topic')).toBe(
+              git(pair.peer, 'log', '-1', '--format=%s', 'topic'),
+            );
+          });
+        },
+      );
+    });
+  });
 });
 
 /** main: a-b-c-d; `side` at b; `feat` off `side` adds f and tracks main. HEAD left on feat. */
@@ -2023,3 +3318,151 @@ function extraHeaderLines(dir: string, rev: string): string {
     .filter((line) => !/^(tree|parent|author|committer) /.test(line))
     .join('\n');
 }
+
+describe.skipIf(!GIT_AVAILABLE)('rebase continue commit hooks interop', () => {
+  let pair: PeerPair;
+  const COMMIT_HOOKS = [
+    'pre-commit',
+    'prepare-commit-msg',
+    'commit-msg',
+    'post-commit',
+    'post-rewrite',
+  ];
+
+  beforeEach(async () => {
+    pair = await makePeerPair('rebase-continue-hooks');
+  });
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  /** base f=L; topic t1 adds a, t2 adds b, t3 sets f; main sets f too. */
+  const buildConflicting = (dir: string): void => {
+    runGit(['init', '-q', '-b', 'main', dir]);
+    configGit(dir);
+    writeWork(dir, 'f.txt', 'L\n');
+    git(dir, 'add', 'f.txt');
+    gitCommit(dir, 'base');
+    git(dir, 'checkout', '-q', '-b', 'topic');
+    for (const [rel, body, title] of [
+      ['a.txt', 'a\n', 't1 subject'],
+      ['b.txt', 'b\n', 't2 subject'],
+      ['f.txt', 'TOPIC\n', 't3 subject'],
+    ] as const) {
+      writeWork(dir, rel, body);
+      git(dir, 'add', rel);
+      gitCommit(dir, title);
+    }
+    git(dir, 'checkout', '-q', 'main');
+    writeWork(dir, 'f.txt', 'MAIN\n');
+    git(dir, 'add', 'f.txt');
+    gitCommit(dir, 'm1');
+    git(dir, 'checkout', '-q', 'topic');
+    installHookLog(dir, COMMIT_HOOKS);
+  };
+
+  const topicOid = (dir: string, nth: number): string => oidAt(dir, `topic~${3 - nth}`);
+
+  const stopOn = async (picks: ReadonlyArray<readonly [string, number]>): Promise<void> => {
+    for (const dir of [pair.peer, pair.ours]) buildConflicting(dir);
+    const todo = (dir: string): ReadonlyArray<string> =>
+      picks.map(([action, nth]) => `${action} ${topicOid(dir, nth)}`);
+    gitRebaseTodo(pair.peer, 'main', todo(pair.peer));
+    const repo = await openRepository({ cwd: pair.ours });
+    try {
+      await repo.rebase.run({
+        upstream: 'main',
+        interactive: picks.map(([action, nth]) => ({
+          action: action as 'pick' | 'squash',
+          oid: topicOid(pair.ours, nth),
+        })),
+      });
+    } finally {
+      await repo.dispose();
+    }
+    for (const dir of [pair.peer, pair.ours]) {
+      writeWork(dir, 'f.txt', 'RESOLVED\n');
+      git(dir, 'add', 'f.txt');
+      truncateHookLog(dir);
+    }
+  };
+
+  const continueBoth = async (): Promise<number> => {
+    const peer = gitRebaseStep(pair.peer, '--continue');
+    const repo = await openRepository({ cwd: pair.ours });
+    try {
+      await repo.rebase.continue();
+    } finally {
+      await repo.dispose();
+    }
+    return peer.exitCode;
+  };
+
+  /** The hook log, ids named by first appearance; git's editor template (comment lines, sizes, blanks) is the only difference. */
+  const hookLines = (dir: string): ReadonlyArray<string> => {
+    const seen: string[] = [];
+    const named = (oid: string): string => {
+      if (!seen.includes(oid)) seen.push(oid);
+      return `<${seen.indexOf(oid)}>`;
+    };
+    return readHookLog(dir)
+      .split('\n')
+      .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line))
+      .map((line) => line.replace(/[0-9a-f]{40}/g, named));
+  };
+
+  describe('Given a pick stop resolved', () => {
+    describe('When continued', () => {
+      it('Then prepare-commit-msg and post-commit fire as in git, with no pre-commit or commit-msg', async () => {
+        // Arrange
+        await stopOn([
+          ['pick', 1],
+          ['pick', 2],
+          ['pick', 3],
+        ]);
+        const sut = continueBoth;
+
+        // Act
+        const exitCode = await sut();
+
+        // Assert
+        expect(exitCode).toBe(0);
+        expect(hookLines(pair.ours)).toEqual(hookLines(pair.peer));
+        expect(hookLines(pair.ours).slice(0, 3)).toEqual([
+          'prepare-commit-msg COMMIT_EDITMSG message',
+          't3 subject',
+          'post-commit',
+        ]);
+      });
+    });
+  });
+
+  describe('Given a meld stop resolved', () => {
+    describe('When continued', () => {
+      it('Then prepare-commit-msg, post-commit and post-rewrite amend fire as in git', async () => {
+        // Arrange
+        await stopOn([
+          ['pick', 1],
+          ['squash', 3],
+        ]);
+        const sut = continueBoth;
+
+        // Act
+        const exitCode = await sut();
+
+        // Assert
+        expect(exitCode).toBe(0);
+        expect(hookLines(pair.ours)).toEqual(hookLines(pair.peer));
+        expect(
+          hookLines(pair.ours)
+            .filter((line) => /^(pre-commit|prepare|commit-msg|post)/.test(line))
+            .slice(0, 3),
+        ).toEqual([
+          'prepare-commit-msg COMMIT_EDITMSG message',
+          'post-commit',
+          'post-rewrite amend',
+        ]);
+      });
+    });
+  });
+});

@@ -317,17 +317,22 @@ const writeStopMarkers = async (
 ): Promise<void> => {
   await writeOrRemove(ctx, 'amend', stop.amend === undefined ? undefined : `${stop.amend}\n`);
   await writeOrRemove(ctx, 'message-fixup', stop.messageFixup);
-  await writeOrRemove(
-    ctx,
-    'current-fixups',
-    stop.currentFixups?.map((f) => `${f.action} ${f.oid}`).join('\n'),
-  );
+  await writeOrRemove(ctx, 'current-fixups', serialisedFixups(stop.currentFixups));
   await writeOrRemove(
     ctx,
     'rewritten-pending',
     stop.rewrittenPending?.map((oid) => `${oid}\n`).join(''),
   );
 };
+
+const serialisedFixups = (fixups: ReadonlyArray<CurrentFixup> | undefined): string | undefined =>
+  fixups?.map((f) => `${f.action} ${f.oid}`).join('\n');
+
+/** The group members that remain once a skipped one left; git rewrites the file before it commits. */
+export const writeCurrentFixups = (
+  ctx: Context,
+  fixups: ReadonlyArray<CurrentFixup>,
+): Promise<void> => writeOrRemove(ctx, 'current-fixups', serialisedFixups(fixups));
 
 const writeOrRemove = async (
   ctx: Context,

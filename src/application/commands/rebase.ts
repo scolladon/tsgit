@@ -94,11 +94,18 @@ import {
   unstagedChangePaths,
   type WorkTreePreflight,
 } from './internal/clean-work-tree.js';
+import {
+  applyCommitMessageHooks,
+  hookRefusal,
+  indexTreeAfterHook,
+  type PrepareCommitMsgSource,
+  runPreCommitHook,
+} from './internal/commit-hooks.js';
 import { resolveCommitIsh } from './internal/commit-ish.js';
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
-import { clearMergeMsg, readMergeHead, writeOrigHead } from './internal/merge-state.js';
+import { clearMergeMsg, readMergeHeads, writeOrigHead } from './internal/merge-state.js';
 import { isOriginallyEmpty, originallyEmptyOids } from './internal/original-empty.js';
 import { previousCheckoutArg } from './internal/prior-checkout.js';
 import { canFastForward } from './internal/rebase-fast-forward.js';
@@ -114,6 +121,7 @@ import { rebaseMergesTodo } from './internal/rebase-merges-todo.js';
 import { resolveRebaseReplay } from './internal/rebase-replay.js';
 import { resolveRebaseSides } from './internal/rebase-revisions.js';
 import {
+  type CurrentFixup,
   clearRebaseState,
   deleteRebaseHead,
   dropFixupGroup,
@@ -133,6 +141,7 @@ import {
   readRewrittenPending,
   serializeRewritten,
   writeAutostash,
+  writeCurrentFixups,
   writeRebaseHead,
   writeRebaseStop,
   writeRescheduledLine,
@@ -234,7 +243,12 @@ export type RebaseResult =
     };
 
 type ReplayOutcome =
-  | { readonly kind: 'committed'; readonly id: ObjectId }
+  | {
+      readonly kind: 'committed';
+      readonly id: ObjectId;
+      /** Set by a recreated octopus: a merge hook may have staged a change the next pick must refuse. */
+      readonly stagedChangePossible?: true;
+    }
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'empty' }
   | WorktreeRefusal;
@@ -478,6 +492,7 @@ const commitPick = async (
     expected: ourId,
     reflogMessage: rebasePickReflog(subjectLine(cData.message), reflogAction),
   });
+  await clearMergeMsg(ctx);
   return id;
 };
 
@@ -661,6 +676,7 @@ const fireAmendRewrite = (ctx: Context, previous: ObjectId, created: ObjectId): 
 
 type LineOutcome =
   | ReplayOutcome
+  | { readonly kind: 'hook-refused'; readonly error: TsgitError }
   | { readonly kind: 'moved'; readonly head: ObjectId }
   | { readonly kind: 'kept' };
 
@@ -685,12 +701,18 @@ const refuseResetStep = async (
   throw workingTreeDirty(refusal);
 };
 
+interface LinePosition {
+  readonly index: number;
+  readonly cur: ObjectId;
+  /** A previous merge's `pre-merge-commit` hook may have staged a change a merge must refuse. */
+  readonly stagedChangePossible: boolean;
+}
+
 /** Run one todo line on the detached HEAD `cur`. */
 const replayLine = async (
   ctx: Context,
   rc: ReplayContext,
-  index: number,
-  cur: ObjectId,
+  { index, cur, stagedChangePossible }: LinePosition,
 ): Promise<LineOutcome> => {
   const line = rc.todo[index]!;
   if (line.action === 'label') {
@@ -703,7 +725,13 @@ const replayLine = async (
   }
   const cData = await readCommitData(ctx, line.oid);
   if (line.action !== 'merge') return replayOne(ctx, line.oid, cData, cur, rc);
-  const step = { source: line.oid, original: cData, labels: line.labels, head: cur };
+  const step = {
+    source: line.oid,
+    original: cData,
+    labels: line.labels,
+    head: cur,
+    stagedChangePossible,
+  };
   return recreateMerge(ctx, { ...step, reflogAction: rc.reflogAction });
 };
 
@@ -736,24 +764,31 @@ const stopOnConflict = async (
 /**
  * git's `do_pick_commit` refuses a pick while the index differs from HEAD, gitlinks
  * counted, and leaves the pick rescheduled so `--continue` retries it and `--abort` restores.
- * Every pick leaves the index equal to HEAD, so only a todo opening with a pick can meet a
- * dirty one: a `--rebase-merges` script opens with a `reset` that discards the staged change.
+ * Every pick leaves the index equal to HEAD, so a dirty one is met only by a todo opening with
+ * a pick (a `--rebase-merges` script opens with a `reset` that discards the staged change) or by
+ * the pick after a merge whose `pre-merge-commit` hook staged one.
  */
-const refuseDirtyIndexBeforeFirstPick = async (
+const refuseDirtyIndexBeforePick = async (
   ctx: Context,
   rc: ReplayContext,
-  cur: ObjectId,
+  at: { readonly index: number; readonly cur: ObjectId },
+  rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>,
 ): Promise<void> => {
-  const first = rc.todo[0];
-  if (first?.action !== 'pick') return;
-  const staged = await stagedChangePaths(ctx, await treeOf(ctx, cur), rc.submoduleIgnores);
+  const line = rc.todo[at.index];
+  if (line?.action !== 'pick') return;
+  const staged = await stagedChangePaths(ctx, await treeOf(ctx, at.cur), rc.submoduleIgnores);
   if (staged.length === 0) return;
   await writeRescheduledPick(ctx, {
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    ...(await freshStopLines(rc, [...rc.doneBefore, first], rc.todo)),
-    pickSha: first.oid,
+    ...(await freshStopLines(
+      rc,
+      [...rc.doneBefore, ...rc.todo.slice(0, at.index + 1)],
+      rc.todo.slice(at.index),
+    )),
+    pickSha: line.oid,
+    rewritten,
     ...policyOf(rc),
   });
   throw workingTreeDirty({ localChanges: staged, untracked: [] });
@@ -827,6 +862,8 @@ interface FlatProgress {
   cur: ObjectId;
   readonly applied: RebasedCommit[];
   readonly rewritten: Array<readonly [ObjectId, ObjectId]>;
+  /** The line just replayed was an octopus whose merge hooks may have staged a change. */
+  stagedCheckDue: boolean;
 }
 
 /** Fold one flat line's outcome into `flat`; a conflict is the stop to return. */
@@ -850,10 +887,17 @@ const advanceFlat = async (
       return undefined;
     case 'conflict':
       return stopOnConflict(ctx, rc, { index, cur: flat.cur }, outcome.conflicts, flat.rewritten);
+    case 'hook-refused':
+      await stopOnConflict(ctx, rc, { index, cur: flat.cur }, [], flat.rewritten);
+      throw outcome.error;
     default: {
       const line = rc.todo[index] as PlannedPick | PlannedMerge;
       const created = outcome.kind === 'committed' ? outcome.id : flat.cur;
-      if (outcome.kind === 'committed') flat.applied.push({ source: line.oid, created });
+      if (outcome.kind === 'committed') {
+        flat.applied.push({ source: line.oid, created });
+        // Stryker disable next-line ConditionalExpression: equivalent — a commit that is not an octopus leaves the index equal to HEAD, so arming the check only repeats a passing index check
+        flat.stagedCheckDue = outcome.stagedChangePossible === true;
+      }
       flat.rewritten.push([line.oid, created]);
       flat.cur = created;
       return undefined;
@@ -883,6 +927,23 @@ const beginReplay = async (ctx: Context, todo: ReadonlyArray<unknown>): Promise<
   if (todo.length > 0) await deleteRebaseHead(ctx);
 };
 
+/**
+ * A staged change survives `label` and a merge that changes nothing, so the check is carried to
+ * the next pick; the index is measured there, so a `reset` that discarded the change passes it.
+ * Ordinary picks pay nothing.
+ */
+const settleStagedCheck = async (
+  ctx: Context,
+  rc: ReplayContext,
+  index: number,
+  flat: FlatProgress,
+): Promise<void> => {
+  if (!flat.stagedCheckDue || rc.todo[index]?.action !== 'pick') return;
+  await refuseDirtyIndexBeforePick(ctx, rc, { index, cur: flat.cur }, flat.rewritten);
+  // Stryker disable next-line BooleanLiteral: equivalent — a pick leaves the index equal to HEAD, so keeping the check armed only repeats a passing index check
+  flat.stagedCheckDue = false;
+};
+
 /** Replay `rc.todo` from the detached HEAD `ourId`; stop on conflict, else finish. */
 const replayFrom = async (
   ctx: Context,
@@ -894,12 +955,25 @@ const replayFrom = async (
     cur: ourId,
     applied: [...seed.applied],
     rewritten: [...seed.rewritten],
+    // Stryker disable next-line BooleanLiteral: equivalent — the first pick is already checked by refuseDirtyIndexBeforePick before the loop; arming it only repeats a passing index check
+    stagedCheckDue: false,
   };
-  await refuseDirtyIndexBeforeFirstPick(ctx, rc, ourId);
+  await refuseDirtyIndexBeforePick(ctx, rc, { index: 0, cur: ourId }, []);
   await beginReplay(ctx, rc.todo);
   for (let i = 0; i < rc.todo.length; i += 1) {
+    await settleStagedCheck(ctx, rc, i, flat);
     await removeAutoMerge(ctx);
-    const stop = await advanceFlat(ctx, rc, i, await replayLine(ctx, rc, i, flat.cur), flat);
+    const stop = await advanceFlat(
+      ctx,
+      rc,
+      i,
+      await replayLine(ctx, rc, {
+        index: i,
+        cur: flat.cur,
+        stagedChangePossible: flat.stagedCheckDue,
+      }),
+      flat,
+    );
     if (stop !== undefined) return stop;
   }
   const { cur, applied, rewritten } = flat;
@@ -1172,16 +1246,34 @@ const reopenedMeldGroup = async (ctx: Context): Promise<MeldGroup | undefined> =
   const current = await readCurrentFixups(ctx);
   const pending = await readRewrittenPending(ctx);
   const squash = await readMessageSquash(ctx);
-  const baseMessage = squash === undefined ? undefined : firstCommitMessage(squash);
-  if (current === undefined || pending === undefined || baseMessage === undefined) return undefined;
-  const fixups = [...current];
+  if (current === undefined || pending === undefined || squash === undefined) return undefined;
+  return meldGroupOf(ctx, { fixups: current, pending, squash });
+};
+
+/** The open group over the given members, whose base message is the first one `message-squash` holds. */
+const meldGroupOf = async (
+  ctx: Context,
+  open: {
+    readonly fixups: ReadonlyArray<CurrentFixup>;
+    readonly pending: ReadonlyArray<ObjectId>;
+    readonly squash: string;
+  },
+): Promise<MeldGroup | undefined> => {
+  const baseMessage = firstCommitMessage(open.squash);
+  if (baseMessage === undefined) return undefined;
   const members = await Promise.all(
-    fixups.map(async ({ action, oid }) => ({
+    open.fixups.map(async ({ action, oid }) => ({
       message: (await readCommitData(ctx, oid)).message,
       skip: action === 'fixup',
     })),
   );
-  return { baseMessage, members, fixups, pending: [...pending], inline: undefined };
+  return {
+    baseMessage,
+    members,
+    fixups: [...open.fixups],
+    pending: [...open.pending],
+    inline: undefined,
+  };
 };
 
 /** git's `--skip` hard-resets to HEAD (dropping the staged change) and retries the rescheduled pick. */
@@ -1198,8 +1290,8 @@ const continueStop = async (ctx: Context, state: RebaseState): Promise<RebaseRes
   const currentHead = await resolveRef(ctx, HEAD);
   const rc = replayContextOf(state, await readRedundantCommitPolicy(ctx));
   const rewrittenBefore = await readRewrittenList(ctx);
-  const mergeHead = await readMergeHead(ctx);
-  const created = await commitResolution(ctx, state, tree, { head: currentHead, mergeHead });
+  const mergeParents = (await readMergeHeads(ctx)) ?? [];
+  const created = await commitResolution(ctx, state, tree, { head: currentHead, mergeParents });
   const resumeAt = created ?? currentHead;
   return replayFrom(ctx, rc, resumeAt, {
     applied: created === undefined ? [] : [{ source: stopped, created }],
@@ -1213,10 +1305,10 @@ const commitResolution = async (
   ctx: Context,
   state: RebaseState,
   tree: ObjectId,
-  parents: { readonly head: ObjectId; readonly mergeHead: ObjectId | undefined },
+  parents: { readonly head: ObjectId; readonly mergeParents: ReadonlyArray<ObjectId> },
 ): Promise<ObjectId | undefined> => {
   if (await treeMatchesCommit(ctx, tree, parents.head)) {
-    await concludeCleanStop(ctx, parents.mergeHead);
+    await concludeCleanStop(ctx, parents.mergeParents);
     return undefined;
   }
   const resolutionId = await commitStoppedResolution(ctx, state, tree, parents);
@@ -1226,8 +1318,11 @@ const commitResolution = async (
 
 /** A stop resolved to HEAD's own tree commits nothing; its MERGE_MSG and CHERRY_PICK_HEAD go
  *  with any pending MERGE_HEAD, while MERGE_MODE and AUTO_MERGE stay, as in git. */
-const concludeCleanStop = async (ctx: Context, mergeHead: ObjectId | undefined): Promise<void> => {
-  if (mergeHead !== undefined) await ctx.fs.rm(`${ctx.layout.gitDir}/MERGE_HEAD`);
+const concludeCleanStop = async (
+  ctx: Context,
+  mergeParents: ReadonlyArray<ObjectId>,
+): Promise<void> => {
+  if (mergeParents.length > 0) await ctx.fs.rm(`${ctx.layout.gitDir}/MERGE_HEAD`);
   await clearMergeMsg(ctx);
   await clearCherryPickHead(ctx);
 };
@@ -1251,28 +1346,45 @@ const replayContextOf = (
   onEmpty,
 });
 
+/** git's `--continue` commit runs `prepare-commit-msg` (source `message`) over the stop's message
+ *  and returns the comment-stripped result; `--no-verify` semantics skip `commit-msg`. */
+const commitResolutionMessage = (
+  ctx: Context,
+  text: string,
+  source: PrepareCommitMsgSource = 'message',
+): Promise<string> =>
+  applyCommitMessageHooks(ctx, text, {
+    source,
+    noVerify: true,
+    allowEmptyMessage: false,
+    cleanup: 'strip',
+  });
+
 /** Commit the staged resolution as the stopped commit (its author, the current
  *  committer, its comment-stripped message) on top of HEAD. */
 const commitStoppedResolution = async (
   ctx: Context,
   state: RebaseState,
   tree: ObjectId,
-  { head, mergeHead }: { readonly head: ObjectId; readonly mergeHead: ObjectId | undefined },
+  {
+    head,
+    mergeParents,
+  }: { readonly head: ObjectId; readonly mergeParents: ReadonlyArray<ObjectId> },
 ): Promise<ObjectId> => {
   await assertDiffConfigValid(ctx, 'status');
-  // Stryker disable next-line BooleanLiteral: equivalent — the rebase `message` file carries the replayed commit's subject, so the stripped/sanitised message is always non-empty here and the empty-message guard never fires.
-  const message = sanitizeMessage(stripComments(state.message), { allowEmpty: false });
+  const message = await commitResolutionMessage(ctx, state.message);
   const created = await commitAndAdvance(ctx, {
     tree,
     parent: head,
-    ...(mergeHead !== undefined ? { mergeParent: mergeHead } : {}),
+    mergeParents,
     expected: head,
     author: state.author,
     message,
     reflog: rebaseContinueReflog(subjectLine(message)),
   });
-  // A stopped `merge -C` commits as `git commit` does, which ends the merge.
-  if (mergeHead !== undefined) await removeCommittedState(ctx);
+  await runInformationalHook(ctx, 'post-commit');
+  // `git commit` ends whatever merge state is pending, a stopped `merge -C` included.
+  await removeCommittedState(ctx);
   return created;
 };
 
@@ -1498,8 +1610,8 @@ const commitAndAdvance = async (
   spec: {
     readonly tree: ObjectId;
     readonly parent: ObjectId | undefined;
-    /** The merged head of a recreated merge, its second parent. */
-    readonly mergeParent?: ObjectId;
+    /** The merged heads of a recreated merge, its parents after `parent`. */
+    readonly mergeParents?: ReadonlyArray<ObjectId>;
     readonly expected: ObjectId;
     readonly author: CommitData['author'];
     readonly message: string;
@@ -1511,7 +1623,7 @@ const commitAndAdvance = async (
   const committer = await resolveCurrentIdentity(ctx);
   const commit = {
     tree: spec.tree,
-    parents: [spec.parent, spec.mergeParent].filter((p) => p !== undefined),
+    parents: [spec.parent, ...(spec.mergeParents ?? [])].filter((p) => p !== undefined),
     author: spec.author,
     committer,
     message: spec.message,
@@ -1528,6 +1640,7 @@ type Step =
   | { readonly kind: 'advanced'; readonly created: ObjectId }
   | { readonly kind: 'edit-stop'; readonly created: ObjectId }
   | { readonly kind: 'empty' }
+  | { readonly kind: 'hook-refused'; readonly created: ObjectId; readonly error: TsgitError }
   | WorktreeRefusal;
 
 type Produced =
@@ -1620,8 +1733,6 @@ const stepReword = async (
   head: ObjectId,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
-  // Stryker disable next-line BooleanLiteral: equivalent — `planInteractive` rejects an empty reword message upfront, and a reword reached on a resume falls back to the commit's own non-empty message, so the cleaned message is never empty here.
-  const message = sanitizeMessage(inst.message ?? cData.message, { allowEmpty: false });
   const produced = await produceOnto(
     ctx,
     inst,
@@ -1631,18 +1742,25 @@ const stepReword = async (
     onEmpty,
   );
   if (produced.kind !== 'committed') return produced;
-  return { kind: 'advanced', created: await amendMessage(ctx, produced.created, message) };
+  const amended = await hookRefusal(() => amendMessage(ctx, produced.created, inst.message));
+  if (amended.kind === 'refused') {
+    return { kind: 'hook-refused', created: produced.created, error: amended.error };
+  }
+  return { kind: 'advanced', created: amended.value };
 };
 
-/** git's second reword step: amend `produced` to carry `message` (`rebase (reword): <new>`). */
+/** git's second reword step: amend `produced` to carry the supplied message, or the picked one on a
+ *  resume, through git's commit hooks (`rebase (reword): <new>`). */
 const amendMessage = async (
   ctx: Context,
   produced: ObjectId,
-  message: string,
+  supplied: string | undefined,
 ): Promise<ObjectId> => {
   const producedData = await readCommitData(ctx, produced);
-  return commitAndAdvance(ctx, {
-    tree: producedData.tree,
+  const ran = await runPreCommitHook(ctx, false);
+  const message = await rewordMessage(ctx, producedData.message, supplied);
+  const created = await commitAndAdvance(ctx, {
+    tree: ran ? await indexTreeAfterHook(ctx) : producedData.tree,
     parent: producedData.parents[0],
     expected: produced,
     author: producedData.author,
@@ -1650,7 +1768,23 @@ const amendMessage = async (
     reflog: rebaseRewordReflog(subjectLine(message)),
     carried: amendedExtraHeaders(producedData.extraHeaders),
   });
+  await runInformationalHook(ctx, 'post-commit');
+  await fireAmendRewrite(ctx, produced, created);
+  return created;
 };
+
+const rewordMessage = (
+  ctx: Context,
+  picked: string,
+  supplied: string | undefined,
+): Promise<string> =>
+  applyCommitMessageHooks(ctx, picked, {
+    source: 'commit',
+    noVerify: false,
+    allowEmptyMessage: false,
+    // Stryker disable next-line BooleanLiteral: equivalent — planInteractive refuses an empty reword message up front, so the supplied text is never empty here
+    ...(supplied === undefined ? {} : { edited: sanitizeMessage(supplied, { allowEmpty: false }) }),
+  });
 
 const stepInstruction = (
   ctx: Context,
@@ -2129,6 +2263,7 @@ const replayStep = async (
     return { stop: await stopOnStepConflict(ctx, line, replay, step.conflicts) };
   }
   if (step.kind === 'empty') return emptyPick(ctx, line, replay);
+  if (step.kind === 'hook-refused') return stopOnHookRefusal(ctx, line, replay, step.error);
   if (step.kind === 'edit-stop')
     return { stop: await stopForEdit(ctx, line, replay, step.created) };
   const next = recordCreated(replay, inst.oid, step.created);
@@ -2175,6 +2310,20 @@ const stopForDroppedEdit = async (
     rewritten: replay.rewritten,
   });
   return { kind: 'stopped', commit: line.inst.oid, remaining: remainingAfter(line) };
+};
+
+/** git leaves the picked commit as HEAD with the stop recorded, then dies over the hook's refusal. */
+const stopOnHookRefusal = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+  error: TsgitError,
+): Promise<never> => {
+  await persistInteractiveStop(ctx, line.ic, line.index, {
+    ...stoppedLineFields(line, line.cData.message),
+    rewritten: replay.rewritten,
+  });
+  throw error;
 };
 
 /** The clean replay left HEAD's tree: persist the stop first, as git's commit child
@@ -2315,7 +2464,7 @@ const rebaseContinueInteractive = async (
   const resumeHead = await resumeInteractiveStop(ctx, state, tree, currentHead);
   // git's `commit_staged_changes` drops AUTO_MERGE once it commits the stop.
   if (resumeHead !== currentHead) await concludeStopCommit(ctx);
-  else await concludeCleanStop(ctx, undefined);
+  else await concludeCleanStop(ctx, []);
   return replayInteractive(ctx, ic, resumeHead, await resumedSeed(ctx, ic, state, resumeHead));
 };
 
@@ -2372,7 +2521,7 @@ const resumeInteractiveStop = async (
   if (state.currentFixups !== undefined) await dropFixupGroup(ctx);
   if (clean) return currentHead;
   if (state.amend === undefined) {
-    return commitStoppedResolution(ctx, state, tree, { head: currentHead, mergeHead: undefined });
+    return commitStoppedResolution(ctx, state, tree, { head: currentHead, mergeParents: [] });
   }
   if (state.amend !== currentHead) throw await uncommittedOnTopOfEdit(ctx, currentHead);
   return amendEditStop(ctx, state, tree, currentHead);
@@ -2387,15 +2536,17 @@ const amendEditStop = async (
 ): Promise<ObjectId> => {
   await assertDiffConfigValid(ctx, 'status');
   const amendCommit = await readCommitData(ctx, editedHead);
+  const message = await commitResolutionMessage(ctx, amendCommit.message);
   const created = await commitAndAdvance(ctx, {
     tree,
     parent: amendCommit.parents[0],
     expected: editedHead,
     author: state.author,
-    message: amendCommit.message,
-    reflog: rebaseContinueReflog(subjectLine(amendCommit.message)),
+    message,
+    reflog: rebaseContinueReflog(subjectLine(message)),
     carried: amendedExtraHeaders(amendCommit.extraHeaders),
   });
+  await runInformationalHook(ctx, 'post-commit');
   await fireAmendRewrite(ctx, editedHead, created);
   return created;
 };
@@ -2416,19 +2567,33 @@ const commitFixupResolution = async (
   currentHead: ObjectId,
 ): Promise<ObjectId> => {
   await assertDiffConfigValid(ctx, 'status');
-  const baseData = await readCommitData(ctx, currentHead);
-  // Stryker disable next-line BooleanLiteral: equivalent — `state.message` is the stopped commit's (non-empty) message persisted at the stop, so the cleaned result is never empty here and the empty-message guard never fires.
-  const message = sanitizeMessage(stripComments(state.message), { allowEmpty: false });
+  return commitGroup(ctx, { tree, head: currentHead, text: state.message, hookSource: 'message' });
+};
+
+/** Commit `tree` as the group commit replacing `head`: its hooked, comment-stripped `text`, its
+ *  author, its parent; then `post-commit` and the `amend` rewrite. */
+const commitGroup = async (
+  ctx: Context,
+  group: {
+    readonly tree: ObjectId;
+    readonly head: ObjectId;
+    readonly text: string;
+    readonly hookSource: PrepareCommitMsgSource;
+  },
+): Promise<ObjectId> => {
+  const baseData = await readCommitData(ctx, group.head);
+  const message = await commitResolutionMessage(ctx, group.text, group.hookSource);
   const created = await commitAndAdvance(ctx, {
-    tree,
+    tree: group.tree,
     parent: baseData.parents[0],
-    expected: currentHead,
+    expected: group.head,
     author: baseData.author,
     message,
     reflog: rebaseContinueReflog(subjectLine(message)),
     carried: amendedExtraHeaders(baseData.extraHeaders),
   });
-  await fireAmendRewrite(ctx, currentHead, created);
+  await runInformationalHook(ctx, 'post-commit');
+  await fireAmendRewrite(ctx, group.head, created);
   return created;
 };
 
@@ -2453,5 +2618,75 @@ const rebaseSkipInteractive = async (ctx: Context, state: RebaseState): Promise<
     todo: commitEntries(state.remaining),
     onEmpty: await readRedundantCommitPolicy(ctx),
   };
-  return replayInteractive(ctx, ic, target, await resumedSeed(ctx, ic, state, target));
+  const resume = isMelding(state)
+    ? await skipMeldMember(ctx, ic, state, target)
+    : { head: target, seed: await resumedSeed(ctx, ic, state, target) };
+  return replayInteractive(ctx, ic, resume.head, resume.seed);
+};
+
+interface SkipResume {
+  readonly head: ObjectId;
+  readonly seed: ReplaySeed;
+}
+
+type MeldingState = RebaseState & { readonly currentFixups: ReadonlyArray<CurrentFixup> };
+
+const isMelding = (state: RebaseState): state is MeldingState => state.currentFixups !== undefined;
+
+/** A skipped squash/fixup member leaves its group: it is the last `current-fixups` entry. */
+const skipMeldMember = async (
+  ctx: Context,
+  ic: InteractiveContext,
+  state: MeldingState,
+  head: ObjectId,
+): Promise<SkipResume> => {
+  const remaining = state.currentFixups.slice(0, -1);
+  const kept = { ...state, currentFixups: remaining };
+  const [next] = ic.todo;
+  if (state.amend !== head || remaining.length === 0) {
+    return { head, seed: await resumedSeed(ctx, ic, kept, head) };
+  }
+  if (next?.action !== 'squash' && next?.action !== 'fixup') {
+    return recommitGroup(ctx, state, head, remaining);
+  }
+  const group = await reopenedWithout(ctx, state, remaining);
+  if (group === undefined) return { head, seed: await resumedSeed(ctx, ic, kept, head) };
+  return { head, seed: { applied: [], rewritten: await readRewrittenList(ctx), group } };
+};
+
+/** A skipped member ended its group: git has dropped its line from `current-fixups`, then commits
+ *  HEAD's own message back through the commit hooks, and the group's sources land on that commit. */
+const recommitGroup = async (
+  ctx: Context,
+  state: RebaseState,
+  head: ObjectId,
+  remaining: ReadonlyArray<CurrentFixup>,
+): Promise<SkipResume> => {
+  await writeCurrentFixups(ctx, remaining);
+  const headData = await readCommitData(ctx, head);
+  const created = await commitGroup(ctx, {
+    tree: headData.tree,
+    head,
+    text: headData.message,
+    hookSource: 'commit',
+  });
+  await dropFixupGroup(ctx);
+  const held = await heldSources(ctx, state);
+  const rewritten = [
+    ...(await readRewrittenList(ctx)),
+    ...held.map((source) => [source, created] as const),
+  ];
+  return { head: created, seed: { applied: [], rewritten } };
+};
+
+/** The group still open after its skipped member left, holding the skipped commit as folded. */
+const reopenedWithout = async (
+  ctx: Context,
+  state: RebaseState,
+  remaining: ReadonlyArray<CurrentFixup>,
+): Promise<MeldGroup | undefined> => {
+  const squash = await readMessageSquash(ctx);
+  if (squash === undefined) return undefined;
+  const pending = await heldSources(ctx, state);
+  return meldGroupOf(ctx, { fixups: remaining, pending, squash });
 };

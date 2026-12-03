@@ -9,6 +9,7 @@
 
 import { vi } from 'vitest';
 import { getObjectStore } from '../../../../src/application/primitives/object-store.js';
+import type { HookName } from '../../../../src/domain/hooks/index.js';
 import { serializeObject } from '../../../../src/domain/objects/git-object.js';
 import type {
   AuthorIdentity,
@@ -20,6 +21,7 @@ import { ObjectId as ObjectIdFactory } from '../../../../src/domain/objects/inde
 import { encodePktStream } from '../../../../src/domain/protocol/pkt-line.js';
 import { computeLooseObjectPath } from '../../../../src/domain/storage/loose-path.js';
 import type { Context } from '../../../../src/ports/context.js';
+import type { HookRunner } from '../../../../src/ports/hook-runner.js';
 import type {
   HttpRequest,
   HttpResponse,
@@ -283,4 +285,61 @@ export const failSourceLoad = async (ctx: Context): Promise<Error> => {
   const store = await getObjectStore(ctx);
   vi.spyOn(store.primary.registry, 'assertLoadable').mockRejectedValue(loadError);
   return loadError;
+};
+
+export interface ScriptedHookCall {
+  readonly name: HookName;
+  readonly args: ReadonlyArray<string>;
+  readonly stdin: string;
+  /** Bytes of `args[0]` at call time, when it is a file the hook may read. */
+  readonly file?: string;
+}
+
+export interface HookScript {
+  readonly exitCode?: number;
+  /** The hook is not installed: the runner reports `skipped` and runs nothing. */
+  readonly installed?: false;
+  /** Text written over `args[0]` after the call is recorded. */
+  readonly rewrite?: string;
+  /** Arbitrary side effect, e.g. writing and staging a file. */
+  readonly effect?: (ctx: Context) => Promise<void>;
+}
+
+const readableFile = async (
+  ctx: Context,
+  path: string | undefined,
+): Promise<string | undefined> => {
+  if (path === undefined || !path.startsWith('/')) return undefined;
+  return (await ctx.fs.exists(path)) ? ctx.fs.readUtf8(path) : undefined;
+};
+
+/**
+ * A hook runner that records every call (with the bytes of the message file
+ * as the hook saw it) and runs per-hook effects and exit codes. The context
+ * is read lazily because the runner is wired into the context it serves.
+ */
+export const scriptedHookRunner = (
+  getCtx: () => Context,
+  script: Partial<Record<HookName, HookScript>> = {},
+): { readonly runner: HookRunner; readonly log: ScriptedHookCall[] } => {
+  const log: ScriptedHookCall[] = [];
+  const runner: HookRunner = {
+    run: async (request) => {
+      const ctx = getCtx();
+      const file = await readableFile(ctx, request.args[0]);
+      log.push({
+        name: request.name,
+        args: request.args,
+        stdin: request.stdin,
+        ...(file === undefined ? {} : { file }),
+      });
+      const step = script[request.name];
+      if (step?.installed === false) return { kind: 'skipped' };
+      if (step?.rewrite !== undefined)
+        await ctx.fs.writeUtf8(request.args[0] as string, step.rewrite);
+      await step?.effect?.(ctx);
+      return { kind: 'ran', exitCode: step?.exitCode ?? 0, stdout: '', stderr: '' };
+    },
+  };
+  return { runner, log };
 };

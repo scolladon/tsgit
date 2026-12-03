@@ -58,3 +58,10 @@ design can apply without reopening the conversation. Each entry cites the ADR th
 - **Rule:** validate every key tsgit consumes in that pass, with those keys' ordering rules; record the display-only keys as one row in `docs/known-divergences.md`; never add a validator that no reader uses.
 - **Evidence:** ADR-1288
 - **Counter-cases:** none
+
+## D-9 — A path that recreates a git operation fires git's hooks even when tsgit's standalone command does not yet
+
+- **Trigger:** a sequencer or rebase step recreates an operation (a merge, a commit) and the design recommends firing only the hooks tsgit's own command fires, because the command's missing hooks are already a backlog item.
+- **Rule:** fire every hook git fires on that path, in git's order and with git's arguments, and pin each one in interop, including a failing blocking hook (whether the step stops or aborts); the standalone command's gap stays its own item.
+- **Evidence:** ADR-1317
+- **Counter-cases:** none

@@ -152542,6 +152542,10 @@
 							},
 							{
 								"type": "literal",
+								"value": "pre-merge-commit"
+							},
+							{
+								"type": "literal",
 								"value": "prepare-commit-msg"
 							},
 							{

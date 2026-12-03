@@ -17,13 +17,18 @@ import type { HookRunner } from '../../../../../src/ports/hook-runner.js';
  * rewrite map keyed by hook name lets a test compose prepare-commit-msg and
  * commit-msg edits in order.
  */
-const hookedContext = (rewrites: Partial<Record<HookName, string>> = {}): Context => {
+const hookedContext = (
+  rewrites: Partial<Record<HookName, string>> = {},
+  seen: { readonly name: HookName; readonly text: string }[] = [],
+): Context => {
   let ctx!: Context;
   const runner: HookRunner = {
     run: async (request) => {
+      const messagePath = request.args?.[0] as string;
+      seen.push({ name: request.name, text: await ctx.fs.readUtf8(messagePath) });
       const replacement = rewrites[request.name];
       if (replacement !== undefined) {
-        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/COMMIT_EDITMSG`, replacement);
+        await ctx.fs.writeUtf8(messagePath, replacement);
       }
       return { kind: 'ran', exitCode: 0, stdout: '', stderr: '' };
     },
@@ -205,6 +210,155 @@ describe('commands/internal commit-hooks applyCommitMessageHooks', () => {
         // Assert — no runner ⇒ the round-trip is skipped entirely.
         expect(result).toBe('original');
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given source commit', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then prepare-commit-msg receives the commit source and HEAD', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const ctx = createMemoryContext({ hooks: runner });
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        await sut(ctx, 'msg', { ...opts, source: 'commit' });
+
+        // Assert
+        expect(runner.calls[0]?.args).toEqual([
+          `${ctx.layout.gitDir}/COMMIT_EDITMSG`,
+          'commit',
+          'HEAD',
+        ]);
+      });
+    });
+  });
+
+  describe('Given file MERGE_MSG', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then both hooks get the MERGE_MSG path and COMMIT_EDITMSG is not created', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const ctx = createMemoryContext({ hooks: runner });
+        const mergeMsg = `${ctx.layout.gitDir}/MERGE_MSG`;
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        await sut(ctx, 'msg', { ...opts, file: 'MERGE_MSG' });
+
+        // Assert
+        expect(runner.calls[0]?.args).toEqual([mergeMsg, 'message']);
+        expect(runner.calls[1]?.args).toEqual([mergeMsg]);
+        expect(await ctx.fs.readUtf8(mergeMsg)).toBe('msg');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given cleanup absent and a hook that rewrites the message keeping a comment line', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then the comment line is kept', async () => {
+        // Arrange
+        const ctx = hookedContext({ 'commit-msg': 'subject\n# kept\n' });
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        const result = await sut(ctx, 'original', opts);
+
+        // Assert
+        expect(result).toBe('subject\n# kept\n');
+      });
+    });
+  });
+
+  describe('Given an edited text', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then prepare-commit-msg sees the original and commit-msg sees the edited text', async () => {
+        // Arrange
+        const seen: { readonly name: HookName; readonly text: string }[] = [];
+        const ctx = hookedContext({}, seen);
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        const result = await sut(ctx, 'original', { ...opts, edited: 'new subject' });
+
+        // Assert
+        expect(seen).toEqual([
+          { name: 'prepare-commit-msg', text: 'original' },
+          { name: 'commit-msg', text: 'new subject' },
+        ]);
+        expect(result).toBe('new subject\n');
+      });
+    });
+  });
+
+  describe('Given no edited text and a prepare-commit-msg rewrite', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then commit-msg sees the rewrite and the result carries it', async () => {
+        // Arrange
+        const seen: { readonly name: HookName; readonly text: string }[] = [];
+        const ctx = hookedContext({ 'prepare-commit-msg': 'from prepare' }, seen);
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        const result = await sut(ctx, 'original', opts);
+
+        // Assert
+        expect(seen[1]).toEqual({ name: 'commit-msg', text: 'from prepare' });
+        expect(result).toBe('from prepare\n');
+      });
+    });
+  });
+
+  describe('Given cleanup strip', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then comment lines are dropped from the re-read text', async () => {
+        // Arrange
+        const ctx = hookedContext();
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        const result = await sut(ctx, 'subject\n# note\nbody', { ...opts, cleanup: 'strip' });
+
+        // Assert
+        expect(result).toBe('subject\nbody\n');
+      });
+    });
+  });
+
+  describe('Given no hook runner and an edited text', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then the edited text is returned', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        const result = await sut(ctx, 'original', { ...opts, edited: 'new subject' });
+
+        // Assert
+        expect(result).toBe('new subject');
+      });
+    });
+  });
+
+  describe('Given no hook runner and cleanup strip', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then comment lines are stripped from the returned text', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        const result = await sut(ctx, 'original\n# note', {
+          ...opts,
+          edited: 'new\n# note',
+          cleanup: 'strip',
+        });
+
+        // Assert
+        expect(result).toBe('new\n');
       });
     });
   });
