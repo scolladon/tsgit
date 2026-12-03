@@ -15,6 +15,7 @@ import {
 } from '../../../../src/application/commands/rebase.js';
 import { reset } from '../../../../src/application/commands/reset.js';
 import { rm } from '../../../../src/application/commands/rm.js';
+import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
 import { invalidateShallowSet } from '../../../../src/application/primitives/internal/shallow-set.js';
@@ -6981,6 +6982,319 @@ describe('rebaseSkip (a refusing prepare-commit-msg)', () => {
         expect(mapped?.stdin).toBe(
           `${oids.t1} ${groupHead}\n${oids.t2} ${groupHead}\n${oids.t3} ${groupHead}\n`,
         );
+      });
+    });
+  });
+});
+
+interface FlatPickSeed {
+  readonly ctx: Context;
+  readonly log: ScriptedHookCall[];
+  readonly mainTip: ObjectId;
+  readonly t1: ObjectId;
+}
+
+/** main: base; topic off base adds t1, t2; main advances with m1. HEAD on topic. */
+const seedFlatPicks = async (
+  script: Partial<Record<HookName, HookScript>>,
+  config = '',
+): Promise<FlatPickSeed> => {
+  let ctx!: Context;
+  const live: Partial<Record<HookName, HookScript>> = {};
+  const { runner, log } = scriptedHookRunner(() => ctx, live);
+  ctx = createMemoryContext({ hooks: runner });
+  await init(ctx);
+  await setUser(ctx);
+  if (config !== '') await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+  await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+  await branchCreate(ctx, { name: 'topic' });
+  await checkout(ctx, { rev: 'topic' });
+  const t1 = await writeAddCommit(ctx, 't1.txt', 't1\n', 't1\n');
+  await writeAddCommit(ctx, 't2.txt', 't2\n', 't2\n');
+  await checkout(ctx, { rev: 'main' });
+  const mainTip = await writeAddCommit(ctx, 'm1.txt', 'm1\n', 'm1');
+  await checkout(ctx, { rev: 'topic' });
+  log.length = 0;
+  Object.assign(live, script);
+  return { ctx, log, mainTip, t1 };
+};
+
+const dataOfError = async (run: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    await run();
+  } catch (err) {
+    return (err as TsgitError).data;
+  }
+  return undefined;
+};
+
+const headMessage = async (ctx: Context): Promise<string> =>
+  (await readCommit(ctx, await resolveRef(ctx, 'HEAD' as RefName))).message;
+
+const REWRITTEN = 'NEW t2\n\n# a note\nadded  \n\n';
+
+describe('rebaseRun (flat pick commit hooks)', () => {
+  describe('Given every hook is wired and two picks replay onto an advanced main', () => {
+    describe('When the rebase runs', () => {
+      it('Then each pick fires prepare-commit-msg then post-commit before post-rewrite', async () => {
+        // Arrange
+        const { ctx, log } = await seedFlatPicks({});
+        const editMsg = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        const fired = log.filter((call) => call.name !== 'pre-rebase');
+        expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
+          { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't1\n' },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't2\n' },
+          { name: 'post-commit', args: [], file: undefined },
+          { name: 'post-rewrite', args: ['rebase'], file: undefined },
+        ]);
+      });
+    });
+
+    describe('When the hook rewrites the message', () => {
+      it('Then the commit keeps that text verbatim and the reflog reads its subject', async () => {
+        // Arrange
+        const { ctx } = await seedFlatPicks({ 'prepare-commit-msg': { rewrite: REWRITTEN } });
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe(REWRITTEN);
+        expect((await reflogMessages(ctx, 'HEAD'))[1]).toBe('rebase (pick): NEW t2');
+      });
+    });
+  });
+
+  describe('Given a runner that reports no hook installed', () => {
+    describe('When the rebase runs', () => {
+      it('Then no COMMIT_EDITMSG is written and post-commit is still asked for', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner({});
+        const ctx = createMemoryContext({ hooks: runner });
+        await init(ctx);
+        await setUser(ctx);
+        await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await checkout(ctx, { rev: 'topic' });
+        await writeAddCommit(ctx, 't1.txt', 't1\n', 't1');
+        await writeAddCommit(ctx, 't2.txt', 't2\n', 't2');
+        await checkout(ctx, { rev: 'main' });
+        await writeAddCommit(ctx, 'm1.txt', 'm1\n', 'm1');
+        await checkout(ctx, { rev: 'topic' });
+        const seeded = runner.calls.length;
+        await ctx.fs.rmRecursive(`${ctx.layout.gitDir}/COMMIT_EDITMSG`);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)).toBe(false);
+        expect(
+          runner.calls
+            .slice(seeded)
+            .map((call) => call.name)
+            .filter((name) => name !== 'pre-rebase'),
+        ).toEqual(['post-commit', 'post-commit', 'post-rewrite']);
+      });
+    });
+  });
+
+  describe('Given a context without a hook runner', () => {
+    describe('When the rebase runs', () => {
+      it('Then no COMMIT_EDITMSG is written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await checkout(ctx, { rev: 'topic' });
+        await writeAddCommit(ctx, 't1.txt', 't1\n', 't1');
+        await checkout(ctx, { rev: 'main' });
+        await writeAddCommit(ctx, 'm1.txt', 'm1\n', 'm1');
+        await checkout(ctx, { rev: 'topic' });
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the topic already sits on the upstream tip', () => {
+    describe('When the rebase runs', () => {
+      it('Then no commit hook fires for the fast-forwarded picks', async () => {
+        // Arrange
+        const { ctx, log } = await seedFlatPicks({});
+        await checkout(ctx, { rev: 'main' });
+        await writeAddCommit(ctx, 'ahead.txt', 'a\n', 'ahead');
+        await checkout(ctx, { rev: 'topic' });
+        await rebaseRun(ctx, { upstream: 'main' });
+        log.length = 0;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(log.map((call) => call.name)).not.toContain('prepare-commit-msg');
+        expect(log.map((call) => call.name)).not.toContain('post-commit');
+      });
+    });
+  });
+
+  describe('Given commit.cleanup strip and a hook that appends a comment', () => {
+    describe('When the rebase runs', () => {
+      it('Then the comment is stripped from the commit', async () => {
+        // Arrange
+        const { ctx } = await seedFlatPicks(
+          { 'prepare-commit-msg': { rewrite: REWRITTEN } },
+          '\n[commit]\n\tcleanup = strip\n',
+        );
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('NEW t2\n\nadded\n');
+      });
+    });
+  });
+
+  describe('Given commit.cleanup whitespace and a hook that appends a comment', () => {
+    describe('When the rebase runs', () => {
+      it('Then only the whitespace is cleaned', async () => {
+        // Arrange
+        const { ctx } = await seedFlatPicks(
+          { 'prepare-commit-msg': { rewrite: REWRITTEN } },
+          '\n[commit]\n\tcleanup = whitespace\n',
+        );
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('NEW t2\n\n# a note\nadded\n');
+      });
+    });
+  });
+
+  describe('Given a hook that empties the message', () => {
+    describe('When the rebase runs', () => {
+      it('Then the commit is empty and the reflog subject has no trailing space', async () => {
+        // Arrange
+        const { ctx } = await seedFlatPicks({ 'prepare-commit-msg': { rewrite: '' } });
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('');
+        expect((await reflogMessages(ctx, 'HEAD'))[1]).toBe('rebase (pick):');
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg hook that refuses', () => {
+    describe('When the first pick runs', () => {
+      it('Then it stops on the pick with git’s files and throws HOOK_FAILED', async () => {
+        // Arrange
+        const { ctx, log, mainTip, t1 } = await seedFlatPicks({
+          'prepare-commit-msg': { exitCode: 1 },
+        });
+        const sut = rebaseRun;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx, { upstream: 'main' }));
+
+        // Assert
+        expect(error).toMatchObject({
+          code: 'HOOK_FAILED',
+          hook: 'prepare-commit-msg',
+          exitCode: 1,
+        });
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(mainTip);
+        const gitDir = ctx.layout.gitDir;
+        expect(await readMerge(ctx, 'message')).toBe('t1\n');
+        expect(await ctx.fs.readUtf8(`${gitDir}/MERGE_MSG`)).toBe('t1\n');
+        expect(await ctx.fs.readUtf8(`${gitDir}/CHERRY_PICK_HEAD`)).toBe(`${t1}\n`);
+        expect(await ctx.fs.readUtf8(`${gitDir}/REBASE_HEAD`)).toBe(`${t1}\n`);
+        expect(await ctx.fs.exists(`${gitDir}/rebase-merge/amend`)).toBe(false);
+        expect(await ctx.fs.readUtf8(`${gitDir}/COMMIT_EDITMSG`)).toBe('t1\n');
+        expect(log.map((call) => call.name)).not.toContain('post-commit');
+      });
+    });
+  });
+
+  describe('Given a valueless commit.cleanup', () => {
+    describe('When the rebase starts', () => {
+      it('Then it refuses before any state change', async () => {
+        // Arrange
+        const { ctx, mainTip } = await seedFlatPicks({}, '\n[commit]\n\tcleanup\n');
+        const topic = await resolveRef(ctx, 'refs/heads/topic' as RefName);
+        const sut = rebaseRun;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx, { upstream: 'main' }));
+
+        // Assert
+        expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        expect(await resolveRef(ctx, 'refs/heads/topic' as RefName)).toBe(topic);
+        expect(topic).not.toBe(mainTip);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+      });
+    });
+
+    describe('When a refused stop is continued, skipped or aborted', () => {
+      const refusedStop = async (): Promise<Context> => {
+        const { ctx } = await seedFlatPicks({ 'prepare-commit-msg': { exitCode: 1 } });
+        await rebaseRun(ctx, { upstream: 'main' }).catch(() => undefined);
+        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[commit]\n\tcleanup\n');
+        invalidateConfigCache(ctx);
+        return ctx;
+      };
+
+      it.each([
+        ['continue', rebaseContinue],
+        ['skip', rebaseSkip],
+      ])('Then %s refuses and leaves the stop untouched', async (_name, sut) => {
+        // Arrange
+        const ctx = await refusedStop();
+        const before = await snapshotFiles(ctx);
+
+        // Act
+        const error = await dataOfError(() => sut(ctx));
+
+        // Assert
+        expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+
+      it('Then abort succeeds', async () => {
+        // Arrange
+        const ctx = await refusedStop();
+        const sut = rebaseAbort;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
       });
     });
   });

@@ -55,6 +55,7 @@ import {
 import { AM, REBASE } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
+import { readConfig } from '../primitives/config-read.js';
 import { createCommit, createCommitWithStoredHeaders } from '../primitives/create-commit.js';
 import { diffTrees } from '../primitives/diff-trees.js';
 import { flattenEscapedTree } from '../primitives/flatten-tree.js';
@@ -71,6 +72,7 @@ import {
   readHeadRaw,
   rebaseStateExists,
 } from '../primitives/internal/repo-state.js';
+import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
 import { mergeBasesOf } from '../primitives/merge-base.js';
 import { assertEverySourceLoadable } from '../primitives/object-store.js';
@@ -96,10 +98,12 @@ import {
 } from './internal/clean-work-tree.js';
 import {
   applyCommitMessageHooks,
+  applySequencerMessageHook,
   hookRefusal,
   indexTreeAfterHook,
   type PrepareCommitMsgSource,
   runPreCommitHook,
+  sequencerCleanup,
 } from './internal/commit-hooks.js';
 import { resolveCommitIsh } from './internal/commit-ish.js';
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
@@ -250,6 +254,7 @@ type ReplayOutcome =
       readonly stagedChangePossible?: true;
     }
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
+  | { readonly kind: 'hook-refused'; readonly error: TsgitError }
   | { readonly kind: 'empty' }
   | WorktreeRefusal;
 
@@ -455,10 +460,12 @@ const replayOne = async (
   const outcome = await mergeUnderLock(ctx, source, cData, ourId);
   if (outcome.kind !== 'clean') return outcome;
   if (await becameEmpty(ctx, outcome, cData, onEmpty)) return { kind: 'empty' };
-  return {
-    kind: 'committed',
-    id: await commitPick(ctx, outcome.mergedTree, cData, ourId, reflogAction),
-  };
+  const picked = await hookRefusal(() =>
+    commitPick(ctx, outcome.mergedTree, cData, ourId, reflogAction),
+  );
+  return picked.kind === 'refused'
+    ? { kind: 'hook-refused', error: picked.error }
+    : { kind: 'committed', id: picked.value };
 };
 
 /** Keep `source` verbatim by fast-forwarding to it; an occupant refuses before HEAD moves. */
@@ -471,6 +478,12 @@ const fastForwardReplayed = async (
   return moved.kind === 'refused' ? moved : { kind: 'committed', id: source };
 };
 
+/** The message a sequencer commit lands with: the hook's edit, then `commit.cleanup`. */
+const pickMessage = async (ctx: Context, message: string): Promise<string> => {
+  const edited = await applySequencerMessageHook(ctx, message, { alwaysWrite: false });
+  return sequencerCleanup((await readConfig(ctx)).commit?.cleanup)(edited);
+};
+
 /** Commit a clean pick's tree onto `ourId` and advance HEAD with `rebase (pick)`. */
 const commitPick = async (
   ctx: Context,
@@ -479,20 +492,22 @@ const commitPick = async (
   ourId: ObjectId,
   reflogAction: string,
 ): Promise<ObjectId> => {
+  const message = await pickMessage(ctx, cData.message);
   const committer = await resolveCurrentIdentity(ctx);
   const id = await createCommit(ctx, {
     tree,
     parents: [ourId],
     author: cData.author,
     committer,
-    message: cData.message,
+    message,
     extraHeaders: [],
   });
   await updateRef(ctx, HEAD, id, {
     expected: ourId,
-    reflogMessage: rebasePickReflog(subjectLine(cData.message), reflogAction),
+    reflogMessage: rebasePickReflog(subjectLine(message), reflogAction),
   });
   await clearMergeMsg(ctx);
+  await runInformationalHook(ctx, 'post-commit');
   return id;
 };
 
@@ -888,8 +903,7 @@ const advanceFlat = async (
     case 'conflict':
       return stopOnConflict(ctx, rc, { index, cur: flat.cur }, outcome.conflicts, flat.rewritten);
     case 'hook-refused':
-      await stopOnConflict(ctx, rc, { index, cur: flat.cur }, [], flat.rewritten);
-      throw outcome.error;
+      return stopOnRefusedFlat(ctx, rc, index, flat, outcome.error);
     default: {
       const line = rc.todo[index] as PlannedPick | PlannedMerge;
       const created = outcome.kind === 'committed' ? outcome.id : flat.cur;
@@ -905,6 +919,37 @@ const advanceFlat = async (
   }
 };
 
+/** A refused octopus keeps the conflict-style stop; a refused pick stops as git's `sequencer_commit` does. */
+const stopOnRefusedFlat = async (
+  ctx: Context,
+  rc: ReplayContext,
+  index: number,
+  flat: FlatProgress,
+  error: TsgitError,
+): Promise<never> => {
+  if ((rc.todo[index] as PlannedPick | PlannedMerge).action === 'merge') {
+    await stopOnConflict(ctx, rc, { index, cur: flat.cur }, [], flat.rewritten);
+  } else {
+    await stopOnPick(ctx, rc, index, flat);
+  }
+  throw error;
+};
+
+/** Persist a flat pick's stop with git's `CHERRY_PICK_HEAD`: the message files hold the original text. */
+const stopOnPick = async (
+  ctx: Context,
+  rc: ReplayContext,
+  index: number,
+  flat: FlatProgress,
+): Promise<PlannedPick> => {
+  const line = rc.todo[index] as PlannedPick;
+  const cData = await readCommitData(ctx, line.oid);
+  const stopped = { source: line.oid, cData, message: cData.message };
+  await persistStop(ctx, rc, index, stopped, flat.rewritten);
+  await writeCherryPickHead(ctx, line.oid);
+  return line;
+};
+
 /** A resumed flat loop without the policy file stops on an empty pick, as the interactive loop does. */
 const stopOnEmptyFlat = async (
   ctx: Context,
@@ -912,11 +957,8 @@ const stopOnEmptyFlat = async (
   index: number,
   flat: FlatProgress,
 ): Promise<RebaseResult> => {
-  const line = rc.todo[index] as PlannedPick;
-  const cData = await readCommitData(ctx, line.oid);
-  const stopped = { source: line.oid, cData, message: cData.message };
-  await persistStop(ctx, rc, index, stopped, flat.rewritten);
-  await concludeEmptyStop(ctx, line.oid);
+  const line = await stopOnPick(ctx, rc, index, flat);
+  await assertDiffConfigValid(ctx, 'status');
   return { kind: 'empty', commit: line.oid, remaining: rc.todo.length - (index + 1) };
 };
 
@@ -1085,9 +1127,14 @@ const replayUnlessUpToDate = async (
     return finishUpToDate(ctx, run.stash);
   }
   await assertDiffConfigValid(ctx, 'basic');
+  await assertCommitCleanupValued(ctx);
   if (run.stash !== undefined) await writeAutostash(ctx, run.stash);
   return startReplay(ctx, mode, sides, run);
 };
+
+/** git reads `commit.cleanup` when its sequencer commits, so a valueless key dies once work is due. */
+const assertCommitCleanupValued = (ctx: Context): Promise<void> =>
+  assertNoValuelessConfig(ctx, 'commit', undefined, ['cleanup']);
 
 /** Both sides of a non-interactive run, named and resolved. */
 interface RunSides {
@@ -1178,6 +1225,7 @@ export const rebaseContinue = async (ctx: Context): Promise<RebaseResult> => {
   });
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
+  await assertCommitCleanupValued(ctx);
   await assertNothingUnstaged(ctx);
   await assertEverySourceLoadable(ctx);
   if (progress.rescheduled) return continueRescheduled(ctx, progress);
@@ -1406,6 +1454,7 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
   });
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
+  await assertCommitCleanupValued(ctx);
   await assertEverySourceLoadable(ctx);
   if (progress.rescheduled) return skipRescheduled(ctx, progress);
   const state = (await readRebaseState(ctx)) as RebaseState;

@@ -98,6 +98,8 @@ const hookScript = (name: string): string => {
     '[ -e "$G/hook-stage-$NAME" ] && { echo z > z && git add z; }',
     '[ -e "$G/hook-empty-$NAME" ] && : > "$1"',
     '[ -e "$G/hook-rewrite-$NAME" ] && printf "rewritten by %s" "$NAME" > "$1"',
+    '[ -e "$G/hook-append-$NAME" ] && printf \'\\n# a note\\nadded  \\n\\n\' >> "$1"',
+    '[ -e "$G/hook-refuse-subject-$NAME" ] && [ "$(head -n1 "$1")" = "$(cat "$G/hook-refuse-subject-$NAME")" ] && exit 1',
     'if [ -e "$G/hook-fail-$NAME" ]; then',
     '  only="$(cat "$G/hook-fail-$NAME")"',
     '  if [ -z "$only" ] || [ "$only" = "$2" ]; then exit 1; fi',
@@ -123,9 +125,9 @@ export const truncateHookLog = (dir: string): void => {
   writeFileSync(path.join(dir, '.git', HOOK_LOG), '');
 };
 
-export type HookFlag = 'fail' | 'rewrite' | 'stage' | 'empty';
+export type HookFlag = 'fail' | 'rewrite' | 'stage' | 'empty' | 'append' | 'refuse-subject';
 
-/** `onlySource` limits a `fail` flag to the calls whose 2nd argument matches (`prepare-commit-msg`'s message source). */
+/** The 4th argument is the flag file's content: the source a `fail` matches (`prepare-commit-msg`'s 2nd argument), the subject a `refuse-subject` matches. */
 export const setHookFlag = (dir: string, flag: HookFlag, name: string, onlySource = ''): void => {
   writeFileSync(path.join(dir, '.git', `hook-${flag}-${name}`), onlySource);
 };

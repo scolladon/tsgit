@@ -390,6 +390,7 @@ describe('rebaseRun with rebaseMerges', () => {
             file: "Merge branch 'side' into topic\n",
           },
           { name: 'post-commit', args: [], file: undefined },
+          ...pickPair(ctx, 'c3\n'),
         ]);
       });
     });
@@ -1011,6 +1012,15 @@ describe('rebaseContinue on an octopus stop', () => {
   });
 });
 
+const pickPair = (ctx: Context, message: string) => [
+  {
+    name: 'prepare-commit-msg',
+    args: [`${ctx.layout.gitDir}/COMMIT_EDITMSG`, 'message'],
+    file: message,
+  },
+  { name: 'post-commit', args: [], file: undefined },
+];
+
 const hookCalls = (log: ReadonlyArray<ScriptedHookCall>) =>
   log
     .filter((call) => call.name !== 'post-rewrite')
@@ -1035,10 +1045,14 @@ describe('rebaseRun recreating a clean octopus (merge hooks)', () => {
             (call) => call.name !== 'pre-rebase' && call.name !== 'post-checkout',
           ),
         ).toEqual([
+          ...pickPair(ctx, 's1\n'),
+          ...pickPair(ctx, 's2\n'),
+          ...pickPair(ctx, 'f\n'),
           { name: 'pre-merge-commit', args: [], file: undefined },
           { name: 'prepare-commit-msg', args: [mergeMsg, 'merge'], file: OCTOPUS_MESSAGE },
           { name: 'commit-msg', args: [mergeMsg], file: OCTOPUS_MESSAGE },
           { name: 'post-merge', args: ['0'], file: undefined },
+          ...pickPair(ctx, 'q\n'),
         ]);
       });
     });
@@ -1129,7 +1143,9 @@ describe('rebaseRun when a hook refuses the recreated octopus', () => {
         expect(await gitFile(ctx, 'rebase-merge/stopped-sha')).toBe(`${octopus}\n`);
         const recorded = (await gitFile(ctx, 'rebase-merge/rewritten-list')).trimEnd().split('\n');
         expect(recorded.at(-1)).toBe(`${octopus} ${head}`);
-        expect(log.map((call) => call.name)).not.toContain('prepare-commit-msg');
+        expect(
+          log.filter((call) => call.name === 'prepare-commit-msg').map((call) => call.args[1]),
+        ).toEqual(['message', 'message', 'message']);
       });
     });
   });
@@ -1140,7 +1156,9 @@ describe('rebaseRun when a message hook refuses the recreated octopus', () => {
     describe('When rebased with rebaseMerges', () => {
       it('Then HOOK_FAILED names it and no later hook fired', async () => {
         // Arrange
-        const { ctx, log } = await octopusSeed('clean', { 'prepare-commit-msg': { exitCode: 1 } });
+        const { ctx, log } = await octopusSeed('clean', {
+          'prepare-commit-msg': { exitCode: 1, refuseWhen: (args) => args[1] === 'merge' },
+        });
         const sut = rebaseRun;
 
         // Act
@@ -1277,7 +1295,10 @@ describe('rebaseRun over an octopus that fast-forwards or fails before its last 
         await sut(ctx, { upstream: 'main', rebaseMerges: true });
 
         // Assert
-        expect(log.map((call) => call.name)).toEqual(['pre-rebase']);
+        expect(log.map((call) => call.name)).toEqual([
+          'pre-rebase',
+          ...Array(3).fill(['prepare-commit-msg', 'post-commit']).flat(),
+        ]);
       });
 
       it('Then continuing with nothing staged fires no merge hook either', async () => {
@@ -1291,7 +1312,11 @@ describe('rebaseRun over an octopus that fast-forwards or fails before its last 
         await sut(ctx);
 
         // Assert
-        expect(log.map((call) => call.name)).toEqual(['post-rewrite']);
+        expect(log.map((call) => call.name)).toEqual([
+          'prepare-commit-msg',
+          'post-commit',
+          'post-rewrite',
+        ]);
       });
     });
   });
