@@ -10,7 +10,7 @@ subjects:
 
 ## Context
 
-ADR-1325 makes the sequencer read `commit.cleanup`. git 2.56.1 refuses a valueless `[commit] cleanup` with exit 128 before any state change on `rebase`, `--continue` and `--skip`; `--abort` still works.
+ADR-1325 makes the sequencer read `commit.cleanup`. git 2.56.1 refuses a valueless `[commit] cleanup` with exit 128 before any state change on `rebase`, `--continue` and `--skip`, but only once work is due: an up-to-date branch, a rebase already in progress, a dirty tree, or no rebase to continue or skip report their own outcome first. `--abort` still works.
 
 ## Options considered
 
@@ -31,3 +31,7 @@ ADR-1325 makes the sequencer read `commit.cleanup`. git 2.56.1 refuses a valuele
 ### Negative
 
 - One config guard per entry point.
+
+## Notes
+
+The guard sits where git dies, after the checks git runs first: in `rebaseRun` right before the first replay, in `rebaseContinue` and `rebaseSkip` right after the no-rebase check (pinned in interop).
