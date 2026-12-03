@@ -447,8 +447,8 @@ where they returned. That is D-3's case (DC-4).
 | 1326 | `HookRunner.find` gates the pick's `COMMIT_EDITMSG` write | accepted, DC-2 A |
 | 1327 | A refused pick writes the conflict stop with the plain message and `CHERRY_PICK_HEAD` | accepted, DC-3 A |
 | 1328 | `fixup`/`squash` melds fire the pick's hook pair | accepted, DC-5 A |
+| 1329 | Firing the pick hooks is a breaking change (D-3) | accepted, DC-4 A |
 
-DC-4 needs no ADR: D-3 decides it once DC-3 is ratified.
 
 ## Test strategy
 
