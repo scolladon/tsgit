@@ -6,10 +6,11 @@ kind: gotcha
 trigger: a suite with a module-level vi.mock passes alone but fails when files share a module registry (--no-isolate, Stryker)
 evidence:
   - test/unit/application/commands/internal/rebase-state.test.ts
+  - test/unit/application/commands/internal/merge-state.test.ts
 source: { run: interactive-rebase-empty-pick-stop, phase: validation, date: 2026-11-30 }
 status: active
 supersedes: []
-last-verified: 2026-11-30
+last-verified: 2026-12-03
 ---
 # 068 — A module mock reaches only an importer evaluated after it
 
@@ -42,3 +43,7 @@ Keep type-only imports static.
 `test/unit/application/commands/internal/rebase-state.test.ts` — the `vi.mock` of `ref-target.js`
 followed by `vi.resetModules()` and the dynamic imports of `memory-adapter.js`,
 `domain/rebase/index.js` and `rebase-state.js`.
+
+`test/unit/application/commands/internal/merge-state.test.ts` — the same `ref-target.js` mock; its
+`--no-isolate` baseline went red 2 runs in 5 (`OBJECT_NOT_FOUND` from `writeOrigHead`) until it took
+the same fresh dynamic imports.
