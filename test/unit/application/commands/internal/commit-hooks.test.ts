@@ -256,6 +256,22 @@ describe('commands/internal commit-hooks applyCommitMessageHooks', () => {
     });
   });
 
+  describe('Given cleanup absent and a hook that rewrites the message keeping a comment line', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then the comment line is kept', async () => {
+        // Arrange
+        const ctx = hookedContext({ 'commit-msg': 'subject\n# kept\n' });
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        const result = await sut(ctx, 'original', opts);
+
+        // Assert
+        expect(result).toBe('subject\n# kept\n');
+      });
+    });
+  });
+
   describe('Given an edited text', () => {
     describe('When applyCommitMessageHooks', () => {
       it('Then prepare-commit-msg sees the original and commit-msg sees the edited text', async () => {

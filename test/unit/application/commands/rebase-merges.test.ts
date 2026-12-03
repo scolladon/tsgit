@@ -1183,6 +1183,29 @@ describe('rebaseRun when a message hook refuses the recreated octopus', () => {
   });
 });
 
+describe('rebaseRun when commit-msg empties the recreated octopus message', () => {
+  describe('Given commit-msg rewrites the message to nothing', () => {
+    describe('When rebased with rebaseMerges', () => {
+      it('Then EMPTY_COMMIT_MESSAGE is thrown with the stop written and MERGE_MSG the original', async () => {
+        // Arrange
+        const { ctx, octopus } = await octopusSeed('clean', { 'commit-msg': { rewrite: '' } });
+        const sut = rebaseRun;
+
+        // Act
+        const error = await refusalOf(() => sut(ctx, { upstream: 'main', rebaseMerges: true }));
+
+        // Assert
+        expect(error.data.code).toBe('EMPTY_COMMIT_MESSAGE');
+        expect(await gitFile(ctx, 'MERGE_MSG')).toBe(`${OCTOPUS_MESSAGE}\n`);
+        expect(await gitFile(ctx, 'MERGE_HEAD')).toHaveLength(82);
+        const done = (await gitFile(ctx, 'rebase-merge/done')).trimEnd().split('\n');
+        expect(done.at(-1)).toMatch(/^merge /);
+        expect(await gitFile(ctx, 'rebase-merge/stopped-sha')).toBe(`${octopus}\n`);
+      });
+    });
+  });
+});
+
 describe('rebaseContinue and rebaseSkip after a refused octopus', () => {
   const refused = async () => {
     const seeded = await octopusSeed('clean', { 'pre-merge-commit': { exitCode: 1 } });

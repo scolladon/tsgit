@@ -13,6 +13,7 @@ import {
   writeOctopusTree,
 } from '../../../../../src/application/commands/internal/octopus-worktree.js';
 import { flattenEscapedTree } from '../../../../../src/application/primitives/flatten-tree.js';
+import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../../src/application/primitives/read-object.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
@@ -207,6 +208,28 @@ describe('octopus-worktree', () => {
         // Assert
         expect(result).toEqual({ kind: 'refused', localChanges: ['x'], untracked: [] });
         expect(await readWork(ctx, 'x')).toBe('LOCAL\n');
+      });
+    });
+  });
+
+  describe('Given a refused tree write', () => {
+    describe('When the index lock is acquired afterwards', () => {
+      it('Then the acquisition succeeds because no index.lock was left behind', async () => {
+        // Arrange
+        const { ctx, head, r2 } = await diverged();
+        await write(ctx, 'x', 'LOCAL\n');
+        await writeOctopusTree(ctx, {
+          target: await treeOfCommit(ctx, r2),
+          head: await treeOfCommit(ctx, head),
+        });
+        const sut = acquireIndexLock;
+
+        // Act
+        const lock = await sut(ctx);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(true);
+        await lock.release();
       });
     });
   });
