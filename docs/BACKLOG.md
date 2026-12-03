@@ -44,7 +44,7 @@ moved 21 entries and 10 sub-rows there.
 | 1 | ~~**6.0.0**~~ shipped 2026-10-21 (v6.0.0, #315) | ~~#322~~ · ~~#321~~ · ~~#306~~ · ~~32.31~~ | breaking `FileSystem.write` released; ~~#321~~ was a reported user failure |
 | 2 | **fsck + git 2.56** (floats) | ~~#311~~ + ~~31.8~~ paired · ~~32.18~~ · ~~32.19~~ · ~~32.26~~ · ~~32.48~~ · ~~32.49~~ · ~~32.13~~ · ~~32.12~~ · ~~32.1 row D10~~ · ~~32.56~~ | git 2.56 landed with ~~#311~~; the corrupt-input rows of this cut moved to the ledger (ADR-1170), leaving two wrong-result rows on well-formed repositories |
 | 3 | **writers** | ~~32.11~~ non-breaking parts shipped (dialect, unmatched glob, `describe`, `name-rev`; the breaking tail is 32.11b in row 8) · ~~32.38~~ · ~~32.29~~ · ~~32.27~~ · ~~32.22~~ · ~~32.30~~ · ~~32.32~~ · ~~32.40~~ · ~~32.41~~ · ~~32.44~~ · ~~32.60~~ · ~~32.67~~ · ~~32.74~~ · ~~32.82~~ · ~~32.91~~ · ~~32.87~~ · ~~32.92~~ · 32.1 rows ~~A6~~, ~~A23~~, ~~D5~~, ~~D16~~ | data-integrity and wrong-result in `add` / `checkout` / `stash` / `status`; ~~32.38~~ led the cut: every repository with a submodule read dirty |
-| 4 | **sequencer** | ~~32.93~~ · ~~32.102~~ · ~~32.16~~ · ~~32.17~~ · 32.103 · 32.10 · 32.8 · 32.20 · ~~32.39~~ · 32.43 · 32.1 rows A2, A13, A20, B17, C6 | refusal mismatches in `merge` / `rebase` / `push` |
+| 4 | **sequencer** | ~~32.93~~ · ~~32.102~~ · ~~32.16~~ · ~~32.17~~ · 32.106 · 32.103 · 32.10 · 32.8 · 32.20 · ~~32.39~~ · 32.43 · 32.1 rows A2, A13, A20, B17, C6 | refusal mismatches in `merge` / `rebase` / `push` |
 | 5 | **local perf** | #310 → 31.5 · 31.12 · 31.13 | investigate #310 before measuring 31.5; 31.12 builds on the cache-tree (#322) |
 | 6 | **transport perf** | 31.6 · 32.5 · #307 · #308 | same receive path (index-pack, inflate) |
 | 7 | **subsystems** | 32.7 → 32.1 row B5 · 32.35 | global config is read by every caller with a `~/.gitconfig`; 32.35 answers `OBJECT_NOT_FOUND` after a concurrent fetch or gc; 32.7 crosses the containment boundary (security review first) |
@@ -900,3 +900,16 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   'an edit':        - pick 2958cf49… # o-x   + edit 2958cf49… # o-x
   'the first line': - pick e6f37a9a… # o-y   + drop e6f37a9a… # o-y
   ```
+
+### Open (scoped 2026-12-03 — follow-ups surfaced by the rebase-sequencer-state-octopus run, triaged)
+
+- [ ] **32.106** Sequencer picks and a two-parent `merge -C` fire no `prepare-commit-msg` or `post-commit` — pre-existing, pinned against git 2.56.1. git's sequencer commits every pick, and the recreated two-parent merge under `--rebase-merges`, through the commit path, which calls `prepare-commit-msg .git/COMMIT_EDITMSG message` then `post-commit` once per commit, on the plain and the `-r` rebase. tsgit's `commitPick` (`src/application/commands/rebase.ts`) and `recreateMerge`/`commitMerge` (`src/application/commands/internal/rebase-merges-steps.ts`) make no hook call, so a caller's hook runs 0 times where git runs it 4 or 5 times. Commits, refs and reflogs are byte-equal. The `--continue` commit already fires the pair (`commitResolutionMessage` and `post-commit` in `commitStoppedResolution`); `docs/use/commands/rebase.md` § Hooks the sequencer fires says these two steps "do not yet fire" the hooks, and ADR-1319 records the deferral. Fixture `forked()` of rebase-merges-interop (topic: c1, c2, side `y` merged with `--no-ff`, c3; main gains u1), recorder hooks `echo "<hook> $*" >> .git/probe-hooks.log`:
+  ```
+  # git 2.56.1, scrubbed env, GIT_EDITOR=true; tsgit rebaseRun({ upstream: 'main', rebaseMerges }) on the twin
+  rebase -r main   git:   (prepare-commit-msg .git/COMMIT_EDITMSG message / post-commit) x 5   (4 picks + merge -C)
+                   tsgit: .git/probe-hooks.log absent
+  rebase main      git:   (prepare-commit-msg .git/COMMIT_EDITMSG message / post-commit) x 4
+                   tsgit: .git/probe-hooks.log absent
+  both tools: identical `log --graph --format=%s`, no error
+  ```
+  Fix: run the `--continue` pair (`prepare-commit-msg` source `message` over COMMIT_EDITMSG, use the returned message, then `post-commit`) in `commitPick` and in the two-parent merge commit; pin against git whether a hook-rewritten message lands in the pick's commit and reflog, and whether a refusing hook stops the pick; pin with a recorder-hook interop row over plain picks, `-r` picks and the `merge -C` line; then delete the "do not yet fire" sentence in rebase.md and the comment above `mergeHookLines` in rebase-merges-interop.test.ts. A perf note: a hook-runner probe per pick sits on the rebase hot path (D-7 bench pair). Not folded: out of scope.
