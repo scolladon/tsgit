@@ -296,7 +296,15 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
   unstaged and unmerged checks, `skip` after its hard reset (the stop's
   `AUTO_MERGE`, `CHERRY_PICK_HEAD` and `MERGE_MSG` are gone; `REBASE_HEAD`,
   `ORIG_HEAD` and the rest of `rebase-merge/` stay). `abort` still works.
-- **A staged change from a hook.** It rides into the next commit; there is no refusal.
+- **A staged change from a hook.** It rides into the next pick's commit; there is no
+  refusal. A recreated two-parent `merge -C` merges from HEAD's tree and ignores it: the
+  merge result becomes the index, a staged edit or deletion of a path the merge leaves
+  alone returns to the work tree as an unstaged change, and a staged addition counts as
+  an untracked file, refused only where the merge writes that path (`WORKING_TREE_DIRTY`
+  with the path in `untracked`; a work-tree edit of a path the merge changes lists it in
+  `localChanges`). A refused `merge -C` keeps `rebase-merge/`, the index as it was, and
+  records `MERGE_HEAD` (no line feed) and `MERGE_MODE`. An octopus refuses the change as
+  a next octopus does, above.
 - **Cross-stop messages (limitation).** Inline `reword`/`squash` messages are
   consumed during the single `run()` pass and are **not** carried across a stop.
   A `reword`/`squash` scheduled *after* a conflict or `edit` stop replays with

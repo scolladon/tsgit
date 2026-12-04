@@ -8,6 +8,7 @@
 
 import type { FlatTreeEntry } from '../../../domain/diff/flat-tree.js';
 import { TsgitError } from '../../../domain/error.js';
+import type { GitIndex } from '../../../domain/git-index/index.js';
 import { type MergeConflict, type MergeLabels, mergeLabels } from '../../../domain/merge/index.js';
 import type { CommitData } from '../../../domain/objects/commit.js';
 import { subjectLine } from '../../../domain/objects/commit-message.js';
@@ -22,6 +23,7 @@ import {
 } from '../../../domain/reflog/reflog-messages.js';
 import type { Context } from '../../../ports/context.js';
 import { applyMergeToWorktree } from '../../primitives/apply-merge-to-worktree.js';
+import { buildIndexFromTree } from '../../primitives/build-index-from-tree.js';
 import { readConfig } from '../../primitives/config-read.js';
 import { createCommit } from '../../primitives/create-commit.js';
 import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
@@ -151,6 +153,8 @@ export interface MergeTreesInput {
   readonly ours: ObjectId;
   readonly theirsTree: ObjectId;
   readonly labels: MergeLabels;
+  /** `head-tree`: the merge sees `ours`' tree as its index, as git's two-head `merge -C` does, so a staged change is invisible to it. */
+  readonly indexAs?: 'head-tree';
 }
 
 export type MergeTreesOutcome =
@@ -172,6 +176,20 @@ export const mergeTreesUnderLock = async (
   }
 };
 
+/** The on-disk index, or HEAD's tree as one, keeping the stat data of the entries that equal it. */
+const mergeBaseIndex = async (
+  ctx: Context,
+  indexAs: MergeTreesInput['indexAs'],
+  oursTree: ObjectId,
+): Promise<GitIndex> => {
+  const onDisk = await readIndex(ctx);
+  if (indexAs === undefined) return onDisk;
+  return {
+    ...onDisk,
+    entries: await buildIndexFromTree(ctx, { targetTree: oursTree, currentIndex: onDisk }),
+  };
+};
+
 /** Merge into the work tree and commit the result to the locked index. */
 const mergeIntoLockedIndex = async (
   ctx: Context,
@@ -183,7 +201,7 @@ const mergeIntoLockedIndex = async (
     baseTree: input.baseTree,
     oursTree,
     theirsTree: input.theirsTree,
-    currentIndex: await readIndex(ctx),
+    currentIndex: await mergeBaseIndex(ctx, input.indexAs, oursTree),
     labels: input.labels,
   });
   if (res.kind === 'would-overwrite') {
@@ -401,20 +419,27 @@ const recreateTwoHead = async (ctx: Context, step: MergeStep): Promise<MergeStep
   if (keepsOriginalParents(step, [theirs.id])) return keepOriginal(ctx, step);
   const [base] = await mergeBasesOf(ctx, [step.head, theirs.id]);
   if (base === theirs.id) return keepUpToDate(ctx, step);
-  const staged = await stagedRefusal(ctx, step);
-  if (staged !== undefined) {
-    await writeMergeHead(ctx, theirs.id);
-    await writeMergeMode(ctx, 'never');
-    await clearMergeMsg(ctx);
-    return staged;
-  }
+  const staged = await carriedStagedRefusal(ctx, step);
+  if (staged !== undefined) return leaveRefusedMerge(ctx, theirs.id, staged);
   const merged = await mergeLabelInto(ctx, step.head, theirs, base);
-  if (merged.kind === 'refused') return merged;
+  if (merged.kind === 'refused') return leaveRefusedMerge(ctx, theirs.id, merged);
   if (merged.kind === 'conflict') {
     await persistMergeStop(ctx, theirs.id, step.original.message);
     return merged;
   }
   return commitTwoHead(ctx, step, theirs.id, merged.mergedTree);
+};
+
+/** git refuses before it merges: `MERGE_HEAD` and `MERGE_MODE` stay, with no `MERGE_MSG`. */
+const leaveRefusedMerge = async (
+  ctx: Context,
+  theirs: ObjectId,
+  refusal: WorktreeRefusal,
+): Promise<WorktreeRefusal> => {
+  await writeMergeHead(ctx, theirs);
+  await writeMergeMode(ctx, 'never');
+  await clearMergeMsg(ctx);
+  return refusal;
 };
 
 /** git's `merge -C` commit: the hook pair runs even where a pick's would not (COMMIT_EDITMSG is always written). */
@@ -436,13 +461,18 @@ const commitTwoHead = async (
   return { kind: 'committed', id };
 };
 
-/** git's merge refuses to start while the index differs from HEAD, whatever the merge touches; it leaves `MERGE_HEAD` and `MERGE_MODE` behind. */
+/** A two-head merge ignores what a hook staged, but not what an octopus's merge hooks left behind. */
+const carriedStagedRefusal = async (
+  ctx: Context,
+  step: MergeStep,
+): Promise<WorktreeRefusal | undefined> =>
+  step.stagedChangePossible === true ? stagedRefusal(ctx, step) : undefined;
+
+/** git's octopus refuses to start while the index differs from HEAD, whatever the merge touches. */
 const stagedRefusal = async (
   ctx: Context,
   step: MergeStep,
 ): Promise<WorktreeRefusal | undefined> => {
-  // Stryker disable next-line ConditionalExpression: equivalent — without a staging hook the index equals HEAD, so the staged-path read always finds nothing
-  if (step.stagedChangePossible !== true) return undefined;
   const localChanges = await stagedChangePaths(ctx, await treeOf(ctx, step.head));
   return localChanges.length === 0 ? undefined : { kind: 'refused', localChanges, untracked: [] };
 };
@@ -459,6 +489,7 @@ const mergeLabelInto = async (
     ours: head,
     theirsTree: await treeOf(ctx, theirs.id),
     labels: mergeLabels(theirs.name, base),
+    indexAs: 'head-tree',
   });
 
 /** git's `do_merge` writes MERGE_HEAD without a line feed, and MERGE_MSG verbatim. */

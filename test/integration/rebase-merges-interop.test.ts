@@ -2297,3 +2297,233 @@ describe.skipIf(!GIT_AVAILABLE)(
     });
   },
 );
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'Given a post-commit hook that touches the index before a merge line',
+  () => {
+    type SideKind = 'adds-y-and-z' | 'edits-c1';
+
+    /** topic: c1, side off c1 (adds y and z, or edits c1), c2, the merge of side, c3; main gains u1. */
+    const hookedFork =
+      (side: SideKind): Shape =>
+      (dir) => {
+        commitFile(dir, 'base');
+        dated(dir, 'checkout', '-q', '-b', 'topic');
+        commitFile(dir, 'c1');
+        dated(dir, 'checkout', '-q', '-b', 'side');
+        if (side === 'edits-c1') {
+          commitFile(dir, 'c1', 'c1\nside\n');
+        } else {
+          commitFile(dir, 'y', 's\n');
+          commitFile(dir, 'z', 'zs\n');
+        }
+        dated(dir, 'checkout', '-q', 'topic');
+        commitFile(dir, 'c2', 't\n');
+        dated(dir, 'merge', '-q', '--no-ff', 'side', '-m', "Merge branch 'side' into topic");
+        commitFile(dir, 'c3');
+        dated(dir, 'checkout', '-q', 'main');
+        commitFile(dir, 'u1', 's\n');
+        dated(dir, 'checkout', '-q', 'topic');
+      };
+
+    /** A `post-commit` hook running `action` after the commit whose subject is `subject`. */
+    const installActionHook = (dir: string, subject: string, action: string): void => {
+      writeFileSync(
+        path.join(dir, '.git', 'hooks', 'post-commit'),
+        `#!/bin/sh\n[ "$(git log -1 --format=%s)" = "${subject}" ] && { ${action} ; }\nexit 0\n`,
+        { mode: 0o755 },
+      );
+    };
+
+    const settle = async (
+      label: string,
+      shape: Shape,
+      hook: { subject: string; action: string },
+      rebaseArgs: { gitArgs: ReadonlyArray<string>; input: RebaseRunInput } = {
+        gitArgs: ['-r'],
+        input: { upstream: 'main', rebaseMerges: true },
+      },
+    ) => {
+      const dirs = setUp(label, shape);
+      for (const dir of [dirs.ours, dirs.theirs]) installActionHook(dir, hook.subject, hook.action);
+      tryRunGitWithExit(['-C', dirs.theirs, 'rebase', ...rebaseArgs.gitArgs, 'main'], {
+        env: DATED_ENV,
+      });
+      let error: unknown;
+      try {
+        await rebaseRun(tsgitAt(dirs.ours), rebaseArgs.input);
+      } catch (err) {
+        error = err;
+      }
+      return { dirs, error };
+    };
+
+    const slug = (title: string): string => title.replace(/[^a-z]+/gi, '-');
+    const status = (dir: string): string => git(dir, 'status', '--porcelain');
+    const headFiles = (dir: string): string => git(dir, 'ls-tree', '-r', 'HEAD');
+    const rebaseDirKept = (dir: string): boolean =>
+      existsSync(path.join(dir, '.git', 'rebase-merge'));
+
+    const MERGED_ROWS = [
+      ['a staged edit of a path the merge leaves alone', 'echo m >> c1 && git add c1'],
+      ['a staged deletion of a path the merge leaves alone', 'git rm -q c1'],
+      ['a staged addition the merge does not write', 'echo w > w && git add w'],
+    ] as const;
+
+    describe.each(MERGED_ROWS)('When it stages %s', (title, action) => {
+      it('Then the merge ignores it and both leave the change in the work tree only', async () => {
+        // Arrange
+        const sut = settle;
+
+        // Act
+        const { dirs, error } = await sut(
+          `hook-merged-${slug(title)}`,
+          hookedFork('adds-y-and-z'),
+          {
+            subject: 'c2',
+            action,
+          },
+        );
+
+        // Assert
+        expect(error).toBeUndefined();
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(status(dirs.ours)).toBe(status(dirs.theirs));
+        expect(headFiles(dirs.ours)).toBe(headFiles(dirs.theirs));
+      });
+    });
+
+    const REFUSED_ROWS = [
+      [
+        'a staged addition of the bytes the merge adds',
+        'echo zs > z && git add z',
+        'adds-y-and-z',
+        [],
+        ['z'],
+      ],
+      [
+        'a staged addition of other bytes at a path the merge adds',
+        'echo junk > z && git add z',
+        'adds-y-and-z',
+        [],
+        ['z'],
+      ],
+      [
+        'a staged addition at another path the merge adds',
+        'echo m > y && git add y',
+        'adds-y-and-z',
+        [],
+        ['y'],
+      ],
+      ['an untracked file at a path the merge adds', 'echo junk > z', 'adds-y-and-z', [], ['z']],
+      ['a work-tree edit of a path the merge changes', 'echo m >> c1', 'edits-c1', ['c1'], []],
+    ] as const;
+
+    describe.each(REFUSED_ROWS)(
+      'When it leaves %s',
+      (title, action, side, localChanges, untracked) => {
+        it('Then both refuse the merge, keep rebase-merge and leave MERGE_HEAD and MERGE_MODE', async () => {
+          // Arrange
+          const sut = settle;
+
+          // Act
+          const { dirs, error } = await sut(`hook-refused-${slug(title)}`, hookedFork(side), {
+            subject: 'c2',
+            action,
+          });
+
+          // Assert
+          expect((error as TsgitError).data).toMatchObject({
+            code: 'WORKING_TREE_DIRTY',
+            localChanges,
+            untracked,
+          });
+          expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+          expect(status(dirs.ours)).toBe(status(dirs.theirs));
+          expect(rebaseDirKept(dirs.ours)).toBe(true);
+          expect(readGit(dirs.ours, 'MERGE_HEAD')).toBe(readGit(dirs.theirs, 'MERGE_HEAD'));
+          expect(readGit(dirs.ours, 'MERGE_HEAD')).toMatch(/^[0-9a-f]{40}$/);
+          expect(readGit(dirs.ours, 'MERGE_MODE')).toBe(readGit(dirs.theirs, 'MERGE_MODE'));
+          expect(readGit(dirs.ours, 'MERGE_MODE')).toBe('no-ff');
+        });
+      },
+    );
+
+    /** base; a, b, c on topic; u1 on main: a plain replay of three picks. */
+    const threePicks: Shape = (dir) => {
+      commitFile(dir, 'base');
+      dated(dir, 'checkout', '-q', '-b', 'topic');
+      for (const file of ['a', 'b', 'c']) commitFile(dir, file);
+      dated(dir, 'checkout', '-q', 'main');
+      commitFile(dir, 'u1');
+      dated(dir, 'checkout', '-q', 'topic');
+    };
+
+    describe('When a pick stages a change and the next pick leaves it alone', () => {
+      it('Then both fold the change into the next commit instead of refusing it', async () => {
+        // Arrange
+        const sut = settle;
+
+        // Act
+        const { dirs, error } = await sut(
+          'hook-pick-pick',
+          threePicks,
+          { subject: 'a', action: 'echo w > w && git add w' },
+          { gitArgs: [], input: { upstream: 'main' } },
+        );
+
+        // Assert
+        expect(error).toBeUndefined();
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(git(dirs.ours, 'ls-tree', '--name-only', '-r', 'HEAD~1')).toContain('w');
+      });
+    });
+
+    /** base; s1, s2 off base; topic: p, the octopus of s1 and s2, q, r; main gains m. */
+    const octopusThenTwoPicks: Shape = (dir) => {
+      octopusSides(dir, { s1: ['s1', 's1\n'], s2: ['s2', 's2\n'] });
+      commitFile(dir, 'p');
+      dated(dir, 'merge', '-q', 's1', 's2', '-m', OCTOPUS_MESSAGE);
+      commitFile(dir, 'q');
+      commitFile(dir, 'r');
+      advanceMain(dir);
+    };
+
+    describe('When a pick after an octopus stages a change and the next pick leaves it alone', () => {
+      it('Then both fold the change into that commit instead of refusing it', async () => {
+        // Arrange
+        const sut = settle;
+
+        // Act
+        const { dirs, error } = await sut('hook-octopus-pick-pick', octopusThenTwoPicks, {
+          subject: 'q',
+          action: 'echo w > w && git add w',
+        });
+
+        // Assert
+        expect(error).toBeUndefined();
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(git(dirs.ours, 'ls-tree', '--name-only', '-r', 'HEAD')).toContain('w');
+      });
+    });
+
+    describe('When the commit before an octopus stages a change', () => {
+      it('Then both fail the octopus as git does and keep the change staged', async () => {
+        // Arrange
+        const sut = settle;
+
+        // Act
+        const { dirs, error } = await sut('hook-before-octopus', octopus, {
+          subject: 'p',
+          action: 'echo z > z && git add z',
+        });
+
+        // Assert
+        expect(error).toBeUndefined();
+        expect(readGit(dirs.ours, 'MERGE_HEAD')).toBeUndefined();
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
+      });
+    });
+  },
+);

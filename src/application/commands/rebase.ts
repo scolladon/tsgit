@@ -784,7 +784,8 @@ const stopOnConflict = async (
 /**
  * git's `do_pick_commit` refuses a pick while the index differs from HEAD, gitlinks
  * counted, and leaves the pick rescheduled so `--continue` retries it and `--abort` restores.
- * Every pick leaves the index equal to HEAD, so a dirty one is met only by a todo opening with
+ * A pick's own commit leaves the index equal to HEAD (what a `post-commit` hook stages rides into the
+ * next pick, as git's does), so a dirty one is met only by a todo opening with
  * a pick (a `--rebase-merges` script opens with a `reset` that discards the staged change) or by
  * the pick after a merge whose `pre-merge-commit` hook staged one.
  */
@@ -914,7 +915,6 @@ const advanceFlat = async (
       const created = outcome.kind === 'committed' ? outcome.id : flat.cur;
       if (outcome.kind === 'committed') {
         flat.applied.push({ source: line.oid, created });
-        // Stryker disable next-line ConditionalExpression: equivalent — a commit that is not an octopus leaves the index equal to HEAD, so arming the check only repeats a passing index check
         flat.stagedCheckDue = outcome.stagedChangePossible === true;
       }
       flat.rewritten.push([line.oid, created]);
@@ -987,7 +987,7 @@ const settleStagedCheck = async (
 ): Promise<void> => {
   if (!flat.stagedCheckDue || rc.todo[index]?.action !== 'pick') return;
   await refuseDirtyIndexBeforePick(ctx, rc, { index, cur: flat.cur }, flat.rewritten);
-  // Stryker disable next-line BooleanLiteral: equivalent — a pick leaves the index equal to HEAD, so keeping the check armed only repeats a passing index check
+  // Stryker disable next-line BooleanLiteral: equivalent — a pick that commits re-arms the flag from its own outcome in advanceFlat, and one that commits nothing (fast-forward, dropped empty) fires no hook, so the index stays as the check just measured it
   flat.stagedCheckDue = false;
 };
 

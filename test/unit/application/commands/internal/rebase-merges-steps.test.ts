@@ -13,6 +13,7 @@ import {
   resetToLabel,
 } from '../../../../../src/application/commands/internal/rebase-merges-steps.js';
 import { mergeRun } from '../../../../../src/application/commands/merge.js';
+import { rm } from '../../../../../src/application/commands/rm.js';
 import { createCommit } from '../../../../../src/application/primitives/create-commit.js';
 import { flattenEscapedTree } from '../../../../../src/application/primitives/flatten-tree.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
@@ -932,6 +933,179 @@ describe('recreateMerge firing the commit hooks', () => {
         expect(result.kind).toBe('committed');
         expect(log).toEqual([]);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/COMMIT_EDITMSG`)).toBe(false);
+      });
+    });
+  });
+});
+
+const writeAndStage = async (ctx: Context, name: string, body: string): Promise<void> => {
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${name}`, body);
+  await add(ctx, [name]);
+};
+
+const SIDE_BODY = 'base\nside\n';
+
+/** HEAD carries `o`; the original merge joined `side` (adding `s`, or changing `base`) to a line off the same base. */
+const twoHeadOverHead = async (sideChangesBase = false) => {
+  const ctx = await newRepo();
+  const base = await commitFile(ctx, 'base');
+  await branchCreate(ctx, { name: 'side' });
+  await branchCreate(ctx, { name: 'other' });
+  await branchCreate(ctx, { name: 'head-line' });
+  await checkout(ctx, { rev: 'side' });
+  if (sideChangesBase) {
+    await writeAndStage(ctx, 'base', SIDE_BODY);
+    await commit(ctx, { message: 'side', author: AUTHOR });
+  } else {
+    await commitFile(ctx, 's');
+  }
+  const sideTip = await tip(ctx, 'side');
+  await checkout(ctx, { rev: 'other' });
+  await commitFile(ctx, 'h');
+  await mergeRun(ctx, { rev: 'side', fastForward: 'never', author: AUTHOR });
+  const source = await tip(ctx, 'other');
+  await checkout(ctx, { rev: 'head-line' });
+  const head = await commitFile(ctx, 'o');
+  await checkout(ctx, { rev: head });
+  const step = {
+    source,
+    original: await readCommit(ctx, source),
+    labels: ['side'],
+    head,
+    reflogAction: REFLOG_ACTION,
+  };
+  return { ctx, step, head, sideTip, base };
+};
+
+const treeFiles = async (ctx: Context, commitId: ObjectId): Promise<ReadonlyArray<string>> =>
+  [
+    ...(await flattenEscapedTree(ctx, (await readCommit(ctx, commitId)).tree)).entries.keys(),
+  ].sort();
+
+describe('recreateMerge over a change staged since HEAD', () => {
+  describe('Given a staged addition at a path the merged label adds', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then it is refused as untracked, with MERGE_HEAD and MERGE_MODE left and the staged index untouched', async () => {
+        // Arrange
+        const { ctx, step, sideTip } = await twoHeadOverHead();
+        await writeAndStage(ctx, 's', 'staged\n');
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result).toEqual({ kind: 'refused', localChanges: [], untracked: ['s'] });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(sideTip);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MODE`)).toBe('no-ff');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toContain('s');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/s`)).toBe('staged\n');
+      });
+    });
+  });
+
+  describe('Given a stale MERGE_MSG and an untracked file at a path the merge adds', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then it is refused and the merge message is gone', async () => {
+        // Arrange
+        const { ctx, step } = await twoHeadOverHead();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/s`, 'occupant\n');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_MSG`, 'stale\n');
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result).toEqual({ kind: 'refused', localChanges: [], untracked: ['s'] });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a work-tree edit of a path the merge changes', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then it is refused as a local change, with MERGE_HEAD and MERGE_MODE left', async () => {
+        // Arrange
+        const { ctx, step, sideTip } = await twoHeadOverHead(true);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/base`, 'edited\n');
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result).toEqual({ kind: 'refused', localChanges: ['base'], untracked: [] });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(sideTip);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MODE`)).toBe('no-ff');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/base`)).toBe('edited\n');
+      });
+    });
+  });
+
+  describe('Given a staged edit of a path the merge leaves alone', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then the merge keeps the committed version and the edit stays in the work tree, unstaged', async () => {
+        // Arrange
+        const { ctx, step, base } = await twoHeadOverHead();
+        await writeAndStage(ctx, 'base', 'staged\n');
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('committed');
+        const merged = (await readCommit(ctx, (result as { id: ObjectId }).id)).tree;
+        const blob = (await flattenEscapedTree(ctx, merged)).entries.get('base' as never)?.id;
+        const original = (
+          await flattenEscapedTree(ctx, (await readCommit(ctx, base)).tree)
+        ).entries.get('base' as never)?.id;
+        expect(blob).toBe(original);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/base`)).toBe('staged\n');
+        const index = (await readIndex(ctx)).entries.find((e) => e.path === 'base');
+        expect(index?.id).toBe(original);
+      });
+    });
+  });
+
+  describe('Given a staged deletion of a path the merge leaves alone', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then the merge keeps the path and the work tree stays without it', async () => {
+        // Arrange
+        const { ctx, step } = await twoHeadOverHead();
+        await rm(ctx, ['base']);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('committed');
+        expect(await treeFiles(ctx, (result as { id: ObjectId }).id)).toContain('base');
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/base`)).toBe(false);
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toContain('base');
+      });
+    });
+  });
+
+  describe('Given a staged addition at a path the merge does not write', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then the merge leaves it out and the file stays untracked', async () => {
+        // Arrange
+        const { ctx, step } = await twoHeadOverHead();
+        await writeAndStage(ctx, 'w', 'staged\n');
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('committed');
+        expect(await treeFiles(ctx, (result as { id: ObjectId }).id)).not.toContain('w');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/w`)).toBe('staged\n');
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).not.toContain('w');
       });
     });
   });
