@@ -165,7 +165,7 @@ leaves a ledger row in place of G-5. DC-5 B needs the user's go-ahead to file th
 | `src/adapters/node/node-hook-runner.ts` | `NodeHookRunner.run`, private `isRunnable(scriptPath)` (stat, `isFile`, exec bits unless Windows) | `find` wraps `isRunnable` |
 | `src/adapters/memory/memory-hook-runner.ts` | `MemoryHookRunner(outcomes)`, `run`, `calls` | `find` answers from `outcomes` (mapped ⇒ true) |
 | `src/application/primitives/run-hook.ts` | `invokeHook` (private), `runBlockingHook`, `runHook`, `runInformationalHook`, `resolveHooksDir` | gains `hookExists(ctx, name): Promise<boolean>`, built on the same request resolution as `invokeHook` (`assertNoValuelessConfig`, `resolveHooksDir`) |
-| `src/application/commands/internal/commit-hooks.ts` | `applyCommitMessageHooks(ctx, message, CommitMessageHookOptions)`, `hookRefusal(run)`, `HookRun<T>`, `MessageCleanup = 'whitespace' \| 'strip'` | gains `applySequencerMessageHook(ctx, message, { alwaysWrite })` (§ 2) and a `commit.cleanup` → cleanup function (§ 3) |
+| `src/application/commands/internal/commit-hooks.ts` | `applyCommitMessageHooks(ctx, message, CommitMessageHookOptions)`, `hookRefusal(run)`, `HookRun<T>`, `MessageCleanup = 'whitespace' \| 'strip'` | gains `applyPickMessageHook(ctx, message)` and `applyEditorMessageHook(ctx, message, edited?)` (§ 2) and a `commit.cleanup` → cleanup function (§ 3) |
 | `src/application/commands/internal/commit-message.ts` | `sanitizeMessage(raw, { allowEmpty })` (stripspace), `stripComments(message)` | reused for `strip` / `whitespace` |
 | `src/application/primitives/config-read.ts` | `ParsedConfig.commit?: { gpgSign?: boolean }` | gains `cleanup?: string` (DC-1 A) |
 | `src/application/commands/rebase.ts` | `replayOne(ctx, source, cData, ourId, { reflogAction, onEmpty }): Promise<ReplayOutcome>`; `commitPick(ctx, tree, cData, ourId, reflogAction): Promise<ObjectId>` | `commitPick` runs the hook pair; `replayOne` returns `{ kind: 'hook-refused', error }` |
@@ -279,26 +279,31 @@ is additive for callers who wrote their own (D-6: `feat`-shaped, no `!`).
 ### 2. The sequencer message hook (`internal/commit-hooks.ts`)
 
 ```ts
-/** git's sequencer commit: `COMMIT_EDITMSG` is written when the hook exists, or always
- *  (`alwaysWrite`, the two-parent `merge -C`); the hook's text comes back unclean. */
-export const applySequencerMessageHook = async (
+/** git's pick commit: `COMMIT_EDITMSG` is written only when the hook exists; the hook's
+ *  text comes back unclean. */
+export const applyPickMessageHook = async (ctx: Context, message: string): Promise<string> => {
+  if (!(await hookExists(ctx, 'prepare-commit-msg'))) return message;
+  return ctx.fs.readUtf8(await hookedEditMsg(ctx, message));
+};
+
+/** git's editor commit (the two-parent `merge -C`, the last squash): `COMMIT_EDITMSG` is
+ *  always written; an `edited` text replaces whatever the hook left. */
+export const applyEditorMessageHook = async (
   ctx: Context,
   message: string,
-  options: { readonly alwaysWrite: boolean },
+  edited?: string,
 ): Promise<string> => {
-  const exists = await hookExists(ctx, 'prepare-commit-msg');
-  if (!exists && !options.alwaysWrite) return message;
-  const path = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
-  await ctx.fs.writeUtf8(path, message);
-  if (!exists) return message;
-  await runHook(ctx, 'prepare-commit-msg', { args: [path, 'message'] });
-  return ctx.fs.readUtf8(path);
+  const hooked = await hookExists(ctx, 'prepare-commit-msg');
+  const path = hooked ? await hookedEditMsg(ctx, message) : await writeEditMsg(ctx, message);
+  if (edited === undefined) return ctx.fs.readUtf8(path);
+  await ctx.fs.writeUtf8(path, edited);
+  return edited;
 };
 ```
 
 It does not reuse `applyCommitMessageHooks`: that helper always writes when a runner is wired,
 always cleans, and runs `commit-msg` unless `noVerify`. Its callers keep it unchanged. Under
-R10 with `alwaysWrite`, the `merge -C` write happens with no runner too (git has no "no runner"
+R10 with `applyEditorMessageHook`, the `merge -C` write happens with no runner too (git has no "no runner"
 mode; E5 holds with no `prepare-commit-msg`).
 
 ### 3. `commit.cleanup` (DC-1 A)
@@ -324,7 +329,7 @@ strip paths either, so this keeps their behaviour (out of scope).
 ```ts
 // rebase.ts
 const commitPick = async (ctx, tree, cData, ourId, reflogAction): Promise<ObjectId> => {
-  const hooked = await applySequencerMessageHook(ctx, cData.message, { alwaysWrite: false });
+  const hooked = await applyPickMessageHook(ctx, cData.message);
   const message = sequencerCleanup((await readConfig(ctx)).commit?.cleanup)(hooked);
   const id = await createCommit(ctx, { tree, parents: [ourId], author: cData.author,
     committer: await resolveCurrentIdentity(ctx), message, extraHeaders: [] });
@@ -350,7 +355,7 @@ const commitPick = async (ctx, tree, cData, ourId, reflogAction): Promise<Object
   `persistMergeStop(ctx, theirs.id, step.original.message)` before returning `hook-refused`, as
   its conflict branch does.
 
-`recreateTwoHead`'s clean branch: `applySequencerMessageHook(…, { alwaysWrite: true })`, cleanup,
+`recreateTwoHead`'s clean branch: `applyEditorMessageHook(…)`, cleanup,
 `commitMerge(ctx, step, tree, [theirs.id], rebaseMergeReflog(subjectLine(message), …), message)`,
 then `post-commit`. `twoHeadReflog(step)` takes the message instead of the step. The octopus arm
 is untouched (its hooks are ADR-1317's).
@@ -375,7 +380,7 @@ where they returned. That is D-3's case (DC-4).
 
 ### 7. Size and perf
 
-- Size: `hookExists` + two `find` members, `applySequencerMessageHook`, `sequencerCleanup`, the
+- Size: `hookExists` + two `find` members, `applyPickMessageHook`, `applyEditorMessageHook`, `sequencerCleanup`, the
   pick-refusal stop arm, the `produceOnto` reflog builder. Estimate +0.4–0.7 kB gzipped. The caps
   have ~100 B of headroom: raise them once after review on a clean build (`rm -rf dist .wireit`)
   in a `chore(size)` commit.
@@ -446,7 +451,7 @@ where they returned. That is D-3's case (DC-4).
 | DC-2 | How a pick avoids writing `COMMIT_EDITMSG` when no `prepare-commit-msg` exists (E1–E4) | **A** optional `HookRunner.find` + `hookExists` primitive; a runner without `find` is treated as having the hook · **B** required `HookRunner.find` · **C** write, run, then restore the previous file (or unlink it) when the runner reports `skipped` | A | Only the runner knows what "runnable" means (exec bits, Windows, the memory double's map); the app layer cannot `stat` for it. A is additive (D-6). B breaks every caller's own runner for a write only `prepare-commit-msg` needs. C costs a read and a second write per pick, leaves a window where the file is wrong, and changes the file's mtime |
 | DC-3 | Stop shape for a refused pick (R1, R3, R4) | **A** a pick-refusal stop shared by both runners: the conflict stop with the plain message (no `# Conflicts:`), `MERGE_MSG`, `CHERRY_PICK_HEAD`, no `amend` (the empty-pick stop's writer, `persistStop` + `writeCherryPickHead`) · **B** reuse `stopOnConflict(…, [])` as the flat runner does for the octopus, adding `CHERRY_PICK_HEAD` · **C** a dedicated writer per runner | A | B writes `c2\n\n# Conflicts:\n` (`conflictMergeMsg` with no paths) where git writes `c2\n`. The empty-pick stop already writes R1's files in both runners, so A reuses it. C duplicates it. The merge refusal (R2) keeps `stopOnConflict`'s merge arm, which already matches R2 |
 | DC-4 | Breaking classification | **A** `fix(rebase)!:` with a `BREAKING CHANGE` note naming `rebase.run`/`continue`/`skip`, `pull` with `rebase`, and `HOOK_FAILED` · **B** plain `fix(rebase):` (D-6: only hooks now run) | A | D-3: with a refusing `prepare-commit-msg`, methods that returned now throw. #363 (ADR-1320) classified the same kind of change `!`. The `HookRunner.find` addition alone would be D-6-additive |
-| DC-5 | `fixup`/`squash` melds fire the pair too (I3, I4, M10, M11; tsgit T4: none) | **A** fold: `meldGroupMember` runs § 2 (`alwaysWrite: false`) on the joined message, then `post-commit`; the squash's last member cleans as its editor path does (M11), fixup verbatim (M10); planning pins the meld refusal shape and the message bytes in interop · **B** out of scope: reported to the user as IMPACT, filed only with the user's go-ahead (ADR-1170 cap) · **C** fold the hook pair only, with the message cleanup unchanged | A | Same behaviour (a sequencer commit fires the pair), same file, and I3 shows it on every `rebase -i` with a meld. Folding it now saves a second `rebase.ts` run. C leaves M10/M11 wrong. Cost: one more interop block (I3/I4, M10/M11, a refusal) and a re-pin of the meld's refusal stop, which is not pinned here (lesson 069) |
+| DC-5 | `fixup`/`squash` melds fire the pair too (I3, I4, M10, M11; tsgit T4: none) | **A** fold: `meldGroupMember` runs § 2 (`applyPickMessageHook`) on the joined message, then `post-commit`; the squash's last member cleans as its editor path does (M11), fixup verbatim (M10); planning pins the meld refusal shape and the message bytes in interop · **B** out of scope: reported to the user as IMPACT, filed only with the user's go-ahead (ADR-1170 cap) · **C** fold the hook pair only, with the message cleanup unchanged | A | Same behaviour (a sequencer commit fires the pair), same file, and I3 shows it on every `rebase -i` with a meld. Folding it now saves a second `rebase.ts` run. C leaves M10/M11 wrong. Cost: one more interop block (I3/I4, M10/M11, a refusal) and a re-pin of the meld's refusal stop, which is not pinned here (lesson 069) |
 
 ### ADRs
 
@@ -471,8 +476,8 @@ where they returned. That is D-3's case (DC-4).
 - `run-hook.test.ts`: `hookExists` false with no runner, true for a runner without `find`, the
   runner's answer otherwise; the `hooksDir` it passes honours `core.hooksPath` (absolute,
   relative, empty ⇒ sentinel); a valueless `core.hooksPath` refuses as `invokeHook` does.
-- `commit-hooks.test.ts`: `applySequencerMessageHook` with no hook writes nothing and returns the
-  message; with no hook and `alwaysWrite` writes the file and runs nothing; with a hook writes,
+- `commit-hooks.test.ts`: `applyPickMessageHook` with no hook writes nothing and returns the
+  message; `applyEditorMessageHook` with no hook writes the file and runs nothing; with a hook writes,
   runs with `[<gitDir>/COMMIT_EDITMSG, 'message']` and returns the file verbatim; a refusal
   propagates `HOOK_FAILED` (data asserted). `sequencerCleanup` per mode, `undefined`, an unknown
   value, an empty result.
@@ -517,8 +522,8 @@ kinds after a refusal (`label`, `reset`, `merge`, `pick`) are re-pinned in plann
 
 Scoped Stryker (`.claude/workflow/mutation.md`) on `commit-hooks.ts` (with `commit-hooks.test.ts`),
 `run-hook.ts` (`run-hook.test.ts`), both hook runners (their suites), `rebase-merges-steps.ts`
-and the changed `rebase.ts` helpers with their eponymous suites. Kill targets: the `alwaysWrite`
-and `exists` guards, the `'message'` literal, the `find === undefined ⇒ true` fallback, every
+and the changed `rebase.ts` helpers with their eponymous suites. Kill targets: the `exists`
+guards, the `'message'` literal, the `find === undefined ⇒ true` fallback, every
 `commit.cleanup` literal, the `post-commit` position after the ref update, the pick/merge branch
 of the refusal arm, `writeCherryPickHead` on the pick stop only.
 

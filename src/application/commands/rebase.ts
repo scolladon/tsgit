@@ -98,7 +98,8 @@ import {
 } from './internal/clean-work-tree.js';
 import {
   applyCommitMessageHooks,
-  applySequencerMessageHook,
+  applyEditorMessageHook,
+  applyPickMessageHook,
   hookRefusal,
   indexTreeAfterHook,
   type PrepareCommitMsgSource,
@@ -481,7 +482,7 @@ const fastForwardReplayed = async (
 
 /** The message a sequencer commit lands with: the hook's edit, then `commit.cleanup`. */
 const pickMessage = async (ctx: Context, message: string): Promise<string> => {
-  const edited = await applySequencerMessageHook(ctx, message, { alwaysWrite: false });
+  const edited = await applyPickMessageHook(ctx, message);
   return sequencerCleanup((await readConfig(ctx)).commit?.cleanup)(edited);
 };
 
@@ -1939,18 +1940,18 @@ const meldContinues = (todo: ReadonlyArray<PlannedInstruction>, index: number): 
   return next !== undefined && (next.action === 'squash' || next.action === 'fixup');
 };
 
-/** The mutable squash/fixup group accumulator threaded through the replay. */
+/** The squash/fixup group threaded through the replay; each meld hands on a new one. */
 interface MeldGroup {
   /** The group's base commit's original message (the `# 1st commit message`). */
-  baseMessage: string;
+  readonly baseMessage: string;
   /** Each melded member, kept (squash) or skipped (fixup), for the template. */
-  members: CombinedMessageEntry[];
+  readonly members: ReadonlyArray<CombinedMessageEntry>;
   /** The melded members' verbs + oids, for `current-fixups`. */
-  fixups: Array<{ readonly action: 'squash' | 'fixup'; readonly oid: ObjectId }>;
+  readonly fixups: ReadonlyArray<{ readonly action: 'squash' | 'fixup'; readonly oid: ObjectId }>;
   /** The oids folded so far (base + members), for `rewritten-pending`. */
-  pending: ObjectId[];
+  readonly pending: ReadonlyArray<ObjectId>;
   /** The latest squash member's explicit combined message, if any. */
-  inline: string | undefined;
+  readonly inline: string | undefined;
 }
 
 const conflictResult = (
@@ -1976,7 +1977,12 @@ interface ReplaySeed {
  *  group end, the cleaned) combined message. Returns the new group commit. */
 type MeldOutcome =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
-  | { readonly kind: 'committed'; readonly created: ObjectId; readonly message: string }
+  | {
+      readonly kind: 'committed';
+      readonly created: ObjectId;
+      readonly message: string;
+      readonly group: MeldGroup;
+    }
   | { readonly kind: 'empty' }
   | { readonly kind: 'dropped' }
   | { readonly kind: 'hook-refused'; readonly error: TsgitError }
@@ -2014,18 +2020,20 @@ const meldGroupMember = async (
     return { kind: 'dropped' };
   }
   if (await meldEmptiesGroup(ctx, outcome, cData, headData)) return { kind: 'empty' };
-  const melded = await hookRefusal(() =>
-    meldMessage(ctx, withMeldMember(group, inst, cData), isLast),
-  );
+  const melds = withMeldMember(group, inst, cData);
+  const melded = await hookRefusal(() => meldMessage(ctx, melds, isLast));
   if (melded.kind === 'refused') return { kind: 'hook-refused', error: melded.error };
   const message = melded.value;
-  noteMeldMessage(group, inst, cData);
-  group.pending.push(inst.oid);
   const created = await amendGroupCommit(ctx, headData, head, outcome.mergedTree, {
     action: inst.action,
     message,
   });
-  return { kind: 'committed', created, message };
+  return {
+    kind: 'committed',
+    created,
+    message,
+    group: { ...melds, pending: [...melds.pending, inst.oid] },
+  };
 };
 
 /** The group commit's replacement on HEAD's parent, then `post-commit`. */
@@ -2055,10 +2063,7 @@ const amendGroupCommit = async (
 const meldMessage = async (ctx: Context, group: MeldGroup, isLast: boolean): Promise<string> => {
   const input = meldHookInput(group, isLast);
   if (!isLast || fixupOnlyGroup(group)) return pickMessage(ctx, input);
-  const edited = await applySequencerMessageHook(ctx, input, {
-    alwaysWrite: true,
-    edited: group.inline,
-  });
+  const edited = await applyEditorMessageHook(ctx, input, group.inline);
   return sanitizeMessage(stripComments(edited), { allowEmpty: false });
 };
 
@@ -2077,10 +2082,6 @@ const withMeldMember = (
   fixups: [...group.fixups, { action: inst.action as 'squash' | 'fixup', oid: inst.oid }],
   inline: inst.action === 'squash' && inst.message !== undefined ? inst.message : group.inline,
 });
-
-const noteMeldMessage = (group: MeldGroup, inst: PlannedInstruction, cData: CommitData): void => {
-  Object.assign(group, withMeldMember(group, inst, cData));
-};
 
 /** What `prepare-commit-msg` gets for the member: the template, or — on a fixup-only group's last
  *  member — the base's message. */
@@ -2206,9 +2207,9 @@ const replayMeld = async (
     return { stop: conflictResult(inst.oid, meld.conflicts, remainingAfter(line)) };
   }
   await fireAmendRewrite(ctx, replay.head, meld.created);
-  const recorded = recordCreated(replay, inst.oid, meld.created);
+  const recorded = { ...recordCreated(replay, inst.oid, meld.created), group: meld.group };
   if (meldContinues(ic.todo, index)) return { next: recorded };
-  await closeSquashGroup(ctx, line, replay.group);
+  await closeSquashGroup(ctx, line, meld.group);
   return { next: flushMeldGroup(recorded) };
 };
 
@@ -2234,8 +2235,7 @@ const dropMeldMember = async (
 ): Promise<InteractiveLineOutcome> => {
   await removeAutoMerge(ctx);
   if (isLast) return { next: flushMeldGroup(replay) };
-  noteMeldMessage(replay.group, line.inst, line.cData);
-  return { next: replay };
+  return { next: { ...replay, group: withMeldMember(replay.group, line.inst, line.cData) } };
 };
 
 /** git flushes `rewritten-pending` when its group ends: every member answers to the group's final commit. */
@@ -2362,9 +2362,8 @@ const replayStep = async (
   if (step.kind === 'pick-refused') return stopOnPickRefusal(ctx, line, replay, step.error);
   if (step.kind === 'edit-stop')
     return { stop: await stopForEdit(ctx, line, replay, step.created) };
-  const next = recordCreated(replay, inst.oid, step.created);
-  await reopenMeldGroup(ctx, next.group, step.created);
-  return { next };
+  const recorded = recordCreated(replay, inst.oid, step.created);
+  return { next: { ...recorded, group: await meldGroupFrom(ctx, step.created) } };
 };
 
 const stopOnStepConflict = async (
@@ -2475,15 +2474,6 @@ const stopForEdit = async (
     amend: created,
   });
   return { kind: 'stopped', commit: line.inst.oid, remaining: remainingAfter(line) };
-};
-
-/** Reset `group` in place onto `base`: the next squash/fixup melds into it. */
-const reopenMeldGroup = async (ctx: Context, group: MeldGroup, base: ObjectId): Promise<void> => {
-  group.baseMessage = (await readCommitData(ctx, base)).message;
-  group.members = [];
-  group.fixups = [];
-  group.pending = [base];
-  group.inline = undefined;
 };
 
 /** git builds the default todo before it touches anything: a missing upstream-side object refuses the start. */

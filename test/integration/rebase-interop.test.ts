@@ -3517,13 +3517,25 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           'rewritten-list',
           'amend',
           'stopped-sha',
+          'author-script',
+          'patch',
+          'msgnum',
+          'end',
+          'git-rebase-todo.backup',
         ].map((name) => {
           const file = path.join(dir, '.git', 'rebase-merge', name);
           return existsSync(file) ? readFileSync(file, 'utf8') : '<absent>';
         }),
         git(dir, 'rev-parse', 'HEAD'),
         git(dir, 'ls-files', '-s'),
-        ...['REBASE_HEAD', 'MERGE_MSG', 'COMMIT_EDITMSG', 'CHERRY_PICK_HEAD'].map((name) => {
+        ...[
+          'REBASE_HEAD',
+          'MERGE_MSG',
+          'COMMIT_EDITMSG',
+          'CHERRY_PICK_HEAD',
+          'AUTO_MERGE',
+          'ORIG_HEAD',
+        ].map((name) => {
           const file = path.join(dir, '.git', name);
           // git appends its editor template to the message; tsgit writes the message only
           return existsSync(file)

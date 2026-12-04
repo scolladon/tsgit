@@ -37,7 +37,7 @@ import { conflictsHint } from './cherry-pick-state.js';
 import { stagedChangePaths } from './clean-work-tree.js';
 import {
   applyCommitMessageHooks,
-  applySequencerMessageHook,
+  applyEditorMessageHook,
   hookRefusal,
   sequencerCleanup,
 } from './commit-hooks.js';
@@ -424,9 +424,7 @@ const commitTwoHead = async (
   theirs: ObjectId,
   tree: ObjectId,
 ): Promise<MergeStepOutcome> => {
-  const edited = await hookRefusal(() =>
-    applySequencerMessageHook(ctx, step.original.message, { alwaysWrite: true }),
-  );
+  const edited = await hookRefusal(() => applyEditorMessageHook(ctx, step.original.message));
   if (edited.kind === 'refused') {
     await persistMergeStop(ctx, theirs, step.original.message);
     return { kind: 'hook-refused', error: edited.error };

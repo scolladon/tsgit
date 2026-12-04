@@ -74,29 +74,47 @@ export const applyCommitMessageHooks = async (
 
 const SEQUENCER_MESSAGE_SOURCE: PrepareCommitMsgSource = 'message';
 
-/**
- * git's sequencer commit: COMMIT_EDITMSG is written when `prepare-commit-msg`
- * exists, or always (`alwaysWrite`: the two-parent merge `-C`, the last squash);
- * the hook's text comes back uncleaned and an empty result is never refused.
- * An `edited` text is git's editor step: it replaces whatever the hook left.
- */
-export const applySequencerMessageHook = async (
-  ctx: Context,
-  message: string,
-  options: { readonly alwaysWrite: boolean; readonly edited?: string | undefined },
-): Promise<string> => {
-  const exists = await hookExists(ctx, 'prepare-commit-msg');
-  if (!exists && !options.alwaysWrite) return options.edited ?? message;
+const PREPARE_COMMIT_MSG = 'prepare-commit-msg';
+
+const writeEditMsg = async (ctx: Context, message: string): Promise<string> => {
   const messagePath = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
   await ctx.fs.writeUtf8(messagePath, message);
-  if (exists) {
-    await runHook(ctx, 'prepare-commit-msg', {
-      args: messageArgs(messagePath, SEQUENCER_MESSAGE_SOURCE),
-    });
-  }
-  if (options.edited === undefined) return exists ? ctx.fs.readUtf8(messagePath) : message;
-  await ctx.fs.writeUtf8(messagePath, options.edited);
-  return options.edited;
+  return messagePath;
+};
+
+/** COMMIT_EDITMSG holding `message`, handed to `prepare-commit-msg` as git's sequencer does. */
+const hookedEditMsg = async (ctx: Context, message: string): Promise<string> => {
+  const messagePath = await writeEditMsg(ctx, message);
+  await runHook(ctx, PREPARE_COMMIT_MSG, {
+    args: messageArgs(messagePath, SEQUENCER_MESSAGE_SOURCE),
+  });
+  return messagePath;
+};
+
+/**
+ * git's pick commit: COMMIT_EDITMSG is written only when `prepare-commit-msg` exists; the
+ * hook's text comes back uncleaned and an empty result is never refused.
+ */
+export const applyPickMessageHook = async (ctx: Context, message: string): Promise<string> => {
+  if (!(await hookExists(ctx, PREPARE_COMMIT_MSG))) return message;
+  return ctx.fs.readUtf8(await hookedEditMsg(ctx, message));
+};
+
+/**
+ * git's editor commit (the two-parent `merge -C`, the last squash): COMMIT_EDITMSG is always
+ * written, then `prepare-commit-msg` runs when it exists. An `edited` text is git's editor
+ * step: it replaces whatever the hook left.
+ */
+export const applyEditorMessageHook = async (
+  ctx: Context,
+  message: string,
+  edited?: string,
+): Promise<string> => {
+  const hooked = await hookExists(ctx, PREPARE_COMMIT_MSG);
+  const messagePath = hooked ? await hookedEditMsg(ctx, message) : await writeEditMsg(ctx, message);
+  if (edited === undefined) return ctx.fs.readUtf8(messagePath);
+  await ctx.fs.writeUtf8(messagePath, edited);
+  return edited;
 };
 
 const CLEANUP_STRIP = 'strip';

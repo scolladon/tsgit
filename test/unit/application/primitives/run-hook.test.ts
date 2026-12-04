@@ -627,9 +627,10 @@ describe('primitives/run-hook hookExists', () => {
       it('Then it is false', async () => {
         // Arrange
         const ctx = createMemoryContext();
+        const sut = hookExists;
 
         // Act
-        const result = await hookExists(ctx, 'prepare-commit-msg');
+        const result = await sut(ctx, 'prepare-commit-msg');
 
         // Assert
         expect(result).toBe(false);
@@ -643,9 +644,10 @@ describe('primitives/run-hook hookExists', () => {
         // Arrange
         const runner: HookRunner = { run: () => Promise.resolve({ kind: 'skipped' }) };
         const ctx = createMemoryContext({ hooks: runner });
+        const sut = hookExists;
 
         // Act
-        const result = await hookExists(ctx, 'prepare-commit-msg');
+        const result = await sut(ctx, 'prepare-commit-msg');
 
         // Assert
         expect(result).toBe(true);
@@ -661,9 +663,10 @@ describe('primitives/run-hook hookExists', () => {
           // Arrange
           const { runner, lookups } = lookupRecorder(answer);
           const ctx = createMemoryContext({ hooks: runner });
+          const sut = hookExists;
 
           // Act
-          const result = await hookExists(ctx, 'prepare-commit-msg');
+          const result = await sut(ctx, 'prepare-commit-msg');
 
           // Assert
           expect(result).toBe(answer);
@@ -685,9 +688,10 @@ describe('primitives/run-hook hookExists', () => {
         const { runner, lookups } = lookupRecorder(true);
         const ctx = createMemoryContext({ hooks: runner });
         await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+        const sut = hookExists;
 
         // Act
-        await hookExists(ctx, 'prepare-commit-msg');
+        await sut(ctx, 'prepare-commit-msg');
 
         // Assert
         const dir = lookups[0]?.hooksDir ?? '';
@@ -703,11 +707,12 @@ describe('primitives/run-hook hookExists', () => {
         const { runner } = lookupRecorder(true);
         const ctx = createMemoryContext({ hooks: runner });
         await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\thooksPath\n');
+        const sut = hookExists;
 
         // Act
         let caught: unknown;
         try {
-          await hookExists(ctx, 'prepare-commit-msg');
+          await sut(ctx, 'prepare-commit-msg');
         } catch (err) {
           caught = err;
         }
