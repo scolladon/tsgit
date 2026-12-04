@@ -153,7 +153,7 @@ describe('adapters/node NodeHookRunner — find', () => {
 
         // Assert
         expect(result).toBe(true);
-        expect(statted).toEqual(['/h/prepare-commit-msg']);
+        expect(statted).toEqual([nodePath.join('/h', 'prepare-commit-msg')]);
       });
     });
   });
