@@ -159,7 +159,7 @@ export interface MergeTreesInput {
   readonly theirsTree: ObjectId;
   readonly labels: MergeLabels;
   /** `head-tree`: the merge sees `ours`' tree as its index, as git's two-head `merge -C` does, so a staged change is invisible to it. */
-  readonly indexAs?: 'head-tree';
+  readonly indexAs: 'on-disk' | 'head-tree';
 }
 
 export type MergeTreesOutcome =
@@ -188,7 +188,7 @@ const mergeBaseIndex = async (
   oursTree: ObjectId,
 ): Promise<GitIndex> => {
   const onDisk = await readIndex(ctx);
-  if (indexAs === undefined) return onDisk;
+  if (indexAs !== 'head-tree') return onDisk;
   return {
     ...onDisk,
     entries: await buildIndexFromTree(ctx, { targetTree: oursTree, currentIndex: onDisk }),

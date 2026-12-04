@@ -437,6 +437,7 @@ const mergeUnderLock = async (
     ours: ourId,
     theirsTree: cData.tree,
     labels: replayLabels(source, subjectLine(cData.message)),
+    indexAs: 'on-disk',
   });
 };
 
@@ -784,10 +785,10 @@ const stopOnConflict = async (
 /**
  * git's `do_pick_commit` refuses a pick while the index differs from HEAD, gitlinks
  * counted, and leaves the pick rescheduled so `--continue` retries it and `--abort` restores.
- * A pick's own commit leaves the index equal to HEAD (what a `post-commit` hook stages rides into the
- * next pick, as git's does), so a dirty one is met only by a todo opening with
- * a pick (a `--rebase-merges` script opens with a `reset` that discards the staged change) or by
- * the pick after a merge whose `pre-merge-commit` hook staged one.
+ * Armed only where git re-reads the index: a todo opening with a pick (a `--rebase-merges` script
+ * opens with a `reset` that discards the staged change) and the pick after an octopus whose merge
+ * hooks may have staged a change. What a `post-commit` hook stages rides into the next pick, which
+ * refuses only where it writes that path.
  */
 const refuseDirtyIndexBeforePick = async (
   ctx: Context,
@@ -987,7 +988,7 @@ const settleStagedCheck = async (
 ): Promise<void> => {
   if (!flat.stagedCheckDue || rc.todo[index]?.action !== 'pick') return;
   await refuseDirtyIndexBeforePick(ctx, rc, { index, cur: flat.cur }, flat.rewritten);
-  // Stryker disable next-line BooleanLiteral: equivalent — a pick that commits re-arms the flag from its own outcome in advanceFlat, and one that commits nothing (fast-forward, dropped empty) fires no hook, so the index stays as the check just measured it
+  // Stryker disable next-line BooleanLiteral: equivalent — a pick that commits (a fast-forward included) re-arms the flag from its own outcome in advanceFlat; a dropped empty pick fires no hook and leaves the index equal to HEAD, as the check just measured it
   flat.stagedCheckDue = false;
 };
 

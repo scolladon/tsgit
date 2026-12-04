@@ -8188,3 +8188,27 @@ describe('rebaseRun when post-commit stages a change on a path the next pick wri
     });
   });
 });
+
+describe('rebaseRun when post-commit stages a change on a path the next pick leaves alone', () => {
+  describe('Given a pick whose hook staged an unrelated path before the next pick', () => {
+    describe('When rebased', () => {
+      it('Then the rebase completes and the next commit absorbs the staged path', async () => {
+        // Arrange
+        const { ctx, mainTip } = await seedPickAfterHookStaging('adds g', (live) =>
+          stageFile(live, 'w', 'hook\n'),
+        );
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, { upstream: mainTip });
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/topic' as RefName));
+        const tree = await readObject(ctx, tip.tree);
+        if (tree.type !== 'tree') throw new Error('not a tree');
+        expect(tree.entries.map((entry) => entry.name)).toEqual(expect.arrayContaining(['g', 'w']));
+      });
+    });
+  });
+});

@@ -14,6 +14,7 @@ import {
 } from '../../../../src/application/commands/rebase.js';
 import { rm } from '../../../../src/application/commands/rm.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
+import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
@@ -1514,6 +1515,48 @@ describe('rebaseRun when pre-merge-commit stages a change before a two-parent me
         // Assert
         expect(result.kind).toBe('rebased');
         expect(await ctx.fs.exists(`${ctx.layout.workDir}/z`)).toBe(true);
+      });
+    });
+  });
+});
+
+describe('rebaseRun when a pick hook stages a change before a recreated two-parent merge', () => {
+  describe('Given post-commit stages an edit of a path the merge leaves alone after the pick of c2', () => {
+    describe('When rebased with rebaseMerges', () => {
+      it('Then the merge commits with the path as HEAD has it and the edit stays in the work tree only', async () => {
+        // Arrange
+        let ctx!: Context;
+        let armed = false;
+        const { runner } = scriptedHookRunner(() => ctx, {
+          'post-commit': {
+            effect: async (live) => {
+              if (!armed) return;
+              const head = await readCommit(live, await resolveRef(live, 'HEAD' as RefName));
+              if (head.message !== 'c2\n') return;
+              await live.fs.writeUtf8(`${live.layout.workDir}/c1`, 'c1\nhook\n');
+              await add(live, ['c1']);
+            },
+          },
+        });
+        ctx = createMemoryContext({ hooks: runner });
+        await seed({ ctx });
+        armed = true;
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/topic' as RefName));
+        const merge = await readCommit(ctx, tip.parents[0]!);
+        expect(merge.parents).toHaveLength(2);
+        const mergeTree = await readObject(ctx, merge.tree);
+        if (mergeTree.type !== 'tree') throw new Error('not a tree');
+        const committed = mergeTree.entries.find((entry) => entry.name === 'c1');
+        const indexed = (await readIndex(ctx)).entries.find((entry) => entry.path === 'c1');
+        expect(indexed?.id).toBe(committed?.id);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/c1`)).toBe('c1\nhook\n');
       });
     });
   });

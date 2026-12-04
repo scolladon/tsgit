@@ -28,6 +28,7 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import {
+  type RebaseResult,
   type RebaseRunInput,
   rebaseAbort,
   rebaseContinue,
@@ -2339,23 +2340,33 @@ describe.skipIf(!GIT_AVAILABLE)(
       label: string,
       shape: Shape,
       hook: { subject: string; action: string },
-      rebaseArgs: { gitArgs: ReadonlyArray<string>; input: RebaseRunInput } = {
+      rebaseArgs: {
+        gitArgs: ReadonlyArray<string>;
+        input: RebaseRunInput | ((ours: string) => RebaseRunInput);
+        gitEnv?: NodeJS.ProcessEnv;
+      } = {
         gitArgs: ['-r'],
         input: { upstream: 'main', rebaseMerges: true },
       },
     ) => {
       const dirs = setUp(label, shape);
       for (const dir of [dirs.ours, dirs.theirs]) installActionHook(dir, hook.subject, hook.action);
-      tryRunGitWithExit(['-C', dirs.theirs, 'rebase', ...rebaseArgs.gitArgs, 'main'], {
-        env: DATED_ENV,
-      });
+      const { exitCode: gitExit } = tryRunGitWithExit(
+        ['-C', dirs.theirs, 'rebase', ...rebaseArgs.gitArgs, 'main'],
+        { env: { ...DATED_ENV, ...rebaseArgs.gitEnv } },
+      );
+      const { input } = rebaseArgs;
       let error: unknown;
+      let result: RebaseResult | undefined;
       try {
-        await rebaseRun(tsgitAt(dirs.ours), rebaseArgs.input);
+        result = await rebaseRun(
+          tsgitAt(dirs.ours),
+          typeof input === 'function' ? input(dirs.ours) : input,
+        );
       } catch (err) {
         error = err;
       }
-      return { dirs, error };
+      return { dirs, error, result, gitExit };
     };
 
     const slug = (title: string): string => title.replace(/[^a-z]+/gi, '-');
@@ -2368,6 +2379,7 @@ describe.skipIf(!GIT_AVAILABLE)(
       ['a staged edit of a path the merge leaves alone', 'echo m >> c1 && git add c1'],
       ['a staged deletion of a path the merge leaves alone', 'git rm -q c1'],
       ['a staged addition the merge does not write', 'echo w > w && git add w'],
+      ['an index removal of a path the merge leaves alone', 'git rm -q --cached c1'],
     ] as const;
 
     describe.each(MERGED_ROWS)('When it stages %s', (title, action) => {
@@ -2376,7 +2388,7 @@ describe.skipIf(!GIT_AVAILABLE)(
         const sut = settle;
 
         // Act
-        const { dirs, error } = await sut(
+        const { dirs, error, result, gitExit } = await sut(
           `hook-merged-${slug(title)}`,
           hookedFork('adds-y-and-z'),
           {
@@ -2387,8 +2399,13 @@ describe.skipIf(!GIT_AVAILABLE)(
 
         // Assert
         expect(error).toBeUndefined();
+        expect(result?.kind).toBe('rebased');
+        expect(gitExit).toBe(0);
         expect(state(dirs.ours)).toEqual(state(dirs.theirs));
         expect(status(dirs.ours)).toBe(status(dirs.theirs));
+        expect(git(dirs.ours, 'diff-files', '--name-only')).toBe(
+          git(dirs.theirs, 'diff-files', '--name-only'),
+        );
         expect(headFiles(dirs.ours)).toBe(headFiles(dirs.theirs));
       });
     });
@@ -2427,10 +2444,11 @@ describe.skipIf(!GIT_AVAILABLE)(
           const sut = settle;
 
           // Act
-          const { dirs, error } = await sut(`hook-refused-${slug(title)}`, hookedFork(side), {
-            subject: 'c2',
-            action,
-          });
+          const { dirs, error, gitExit } = await sut(
+            `hook-refused-${slug(title)}`,
+            hookedFork(side),
+            { subject: 'c2', action },
+          );
 
           // Assert
           expect((error as TsgitError).data).toMatchObject({
@@ -2438,6 +2456,7 @@ describe.skipIf(!GIT_AVAILABLE)(
             localChanges,
             untracked,
           });
+          expect(gitExit).not.toBe(0);
           expect(state(dirs.ours)).toEqual(state(dirs.theirs));
           expect(status(dirs.ours)).toBe(status(dirs.theirs));
           expect(rebaseDirKept(dirs.ours)).toBe(true);
@@ -2465,7 +2484,7 @@ describe.skipIf(!GIT_AVAILABLE)(
         const sut = settle;
 
         // Act
-        const { dirs, error } = await sut(
+        const { dirs, error, result, gitExit } = await sut(
           'hook-pick-pick',
           threePicks,
           { subject: 'a', action: 'echo w > w && git add w' },
@@ -2474,6 +2493,8 @@ describe.skipIf(!GIT_AVAILABLE)(
 
         // Assert
         expect(error).toBeUndefined();
+        expect(result?.kind).toBe('rebased');
+        expect(gitExit).toBe(0);
         expect(state(dirs.ours)).toEqual(state(dirs.theirs));
         expect(git(dirs.ours, 'ls-tree', '--name-only', '-r', 'HEAD~1')).toContain('w');
       });
@@ -2512,7 +2533,7 @@ describe.skipIf(!GIT_AVAILABLE)(
           const sut = settle;
 
           // Act
-          const { dirs, error } = await sut(
+          const { dirs, error, gitExit } = await sut(
             `hook-written-${slug(title)}-${slug(flavour)}`,
             pickAfterHook(next),
             { subject: 'a', action },
@@ -2525,6 +2546,7 @@ describe.skipIf(!GIT_AVAILABLE)(
             localChanges: [path],
             untracked: [],
           });
+          expect(gitExit).not.toBe(0);
           expect(state(dirs.ours)).toEqual(state(dirs.theirs));
           expect(status(dirs.ours)).toBe(status(dirs.theirs));
           expect(rebaseDirKept(dirs.ours)).toBe(true);
@@ -2533,16 +2555,62 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
+    const INTERACTIVE_VERBS = ['pick', 'fixup'] as const;
+
+    describe.each(INTERACTIVE_VERBS)(
+      'When a pick stages an addition of a path an interactive %s writes',
+      (verb) => {
+        it('Then both refuse that line, reschedule it and keep the stop state', async () => {
+          // Arrange
+          const sut = settle;
+
+          // Act
+          const { dirs, error, gitExit } = await sut(
+            `hook-interactive-${verb}`,
+            pickAfterHook('adds-g'),
+            { subject: 'a', action: 'echo x > g && git add g' },
+            {
+              gitArgs: ['-i'],
+              gitEnv: { GIT_SEQUENCE_EDITOR: `sed -i.bak -e '/ g$/s/^pick/${verb}/'` },
+              input: (ours) => ({
+                upstream: 'main',
+                interactive: [
+                  { action: 'pick', oid: git(ours, 'rev-parse', 'topic~1').trim() },
+                  { action: verb, oid: git(ours, 'rev-parse', 'topic').trim() },
+                ],
+              }),
+            },
+          );
+
+          // Assert
+          expect((error as TsgitError).data).toMatchObject({
+            code: 'WORKING_TREE_DIRTY',
+            localChanges: ['g'],
+            untracked: [],
+          });
+          expect(gitExit).not.toBe(0);
+          expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+          expect(status(dirs.ours)).toBe(status(dirs.theirs));
+          expect(rebaseDirKept(dirs.ours)).toBe(true);
+          expect(readGit(dirs.ours, 'REBASE_HEAD')).toMatch(/^[0-9a-f]{40}\n$/);
+        });
+      },
+    );
+
     describe('When a merge stages an addition of a path the next pick adds', () => {
       it('Then both refuse that pick, reschedule it and keep the stop state', async () => {
         // Arrange
         const sut = settle;
 
         // Act
-        const { dirs, error } = await sut('hook-merge-then-pick', hookedFork('adds-y-and-z'), {
-          subject: "Merge branch 'side' into topic",
-          action: 'echo x > c3 && git add c3',
-        });
+        const { dirs, error, gitExit } = await sut(
+          'hook-merge-then-pick',
+          hookedFork('adds-y-and-z'),
+          {
+            subject: "Merge branch 'side' into topic",
+            action: 'echo x > c3 && git add c3',
+          },
+        );
 
         // Assert
         expect((error as TsgitError).data).toMatchObject({
@@ -2550,6 +2618,7 @@ describe.skipIf(!GIT_AVAILABLE)(
           localChanges: ['c3'],
           untracked: [],
         });
+        expect(gitExit).not.toBe(0);
         expect(state(dirs.ours)).toEqual(state(dirs.theirs));
         expect(status(dirs.ours)).toBe(status(dirs.theirs));
         expect(rebaseDirKept(dirs.ours)).toBe(true);
@@ -2572,13 +2641,19 @@ describe.skipIf(!GIT_AVAILABLE)(
         const sut = settle;
 
         // Act
-        const { dirs, error } = await sut('hook-octopus-pick-pick', octopusThenTwoPicks, {
-          subject: 'q',
-          action: 'echo w > w && git add w',
-        });
+        const { dirs, error, result, gitExit } = await sut(
+          'hook-octopus-pick-pick',
+          octopusThenTwoPicks,
+          {
+            subject: 'q',
+            action: 'echo w > w && git add w',
+          },
+        );
 
         // Assert
         expect(error).toBeUndefined();
+        expect(result?.kind).toBe('rebased');
+        expect(gitExit).toBe(0);
         expect(state(dirs.ours)).toEqual(state(dirs.theirs));
         expect(git(dirs.ours, 'ls-tree', '--name-only', '-r', 'HEAD')).toContain('w');
       });
@@ -2590,13 +2665,15 @@ describe.skipIf(!GIT_AVAILABLE)(
         const sut = settle;
 
         // Act
-        const { dirs, error } = await sut('hook-before-octopus', octopus, {
+        const { dirs, error, result, gitExit } = await sut('hook-before-octopus', octopus, {
           subject: 'p',
           action: 'echo z > z && git add z',
         });
 
         // Assert
         expect(error).toBeUndefined();
+        expect(result?.kind).toBe('conflict');
+        expect(gitExit).not.toBe(0);
         expect(readGit(dirs.ours, 'MERGE_HEAD')).toBeUndefined();
         expect(state(dirs.ours)).toEqual(state(dirs.theirs));
         expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));

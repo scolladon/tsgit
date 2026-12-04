@@ -8,6 +8,7 @@ import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
 import {
   labelHead,
+  type MergeStepOutcome,
   mergeTreesUnderLock,
   recreateMerge,
   resetToLabel,
@@ -26,6 +27,7 @@ import type { TsgitError } from '../../../../../src/domain/error.js';
 import type { HookName } from '../../../../../src/domain/hooks/index.js';
 import {
   type CommitData,
+  FilePath,
   type ObjectId,
   type RefName,
   zeroOid,
@@ -343,6 +345,7 @@ describe('mergeTreesUnderLock', () => {
           ours: base,
           theirsTree: (await readCommit(ctx, theirs)).tree,
           labels: { base: 'base', ours: 'HEAD', theirs: 'side' },
+          indexAs: 'on-disk',
         });
 
         // Assert
@@ -374,6 +377,7 @@ describe('mergeTreesUnderLock over a change staged since HEAD', () => {
           ours: base,
           theirsTree: (await readCommit(ctx, theirs)).tree,
           labels: { base: 'base', ours: 'HEAD', theirs: 'side' },
+          indexAs: 'on-disk',
         });
 
         // Assert
@@ -737,13 +741,40 @@ describe('recreateMerge over an octopus', () => {
 });
 
 describe('recreateMerge over an octopus after a hook-staged change', () => {
-  const stagedStep = async () => {
+  const unflaggedStep = async () => {
     const { ctx, base, s1, s2, head, original } = await octopusRepo(CLEAN_SEED);
     await checkout(ctx, { rev: head });
     const source = await original([base, s1, s2], (await readCommit(ctx, base)).tree);
-    const step = { ...(await stepOver(ctx, source, head)), stagedChangePossible: true };
-    return { ctx, head, step };
+    return { ctx, head, step: await stepOver(ctx, source, head) };
   };
+
+  const stagedStep = async () => {
+    const { step, ...rest } = await unflaggedStep();
+    return { ...rest, step: { ...step, stagedChangePossible: true } };
+  };
+
+  describe('Given a change staged against HEAD and no staging hook before the octopus', () => {
+    describe('When the octopus merge is recreated', () => {
+      it('Then it still fails as git does: ORIG_HEAD only, no merge message, no merge heads', async () => {
+        // Arrange
+        const { ctx, head, step } = await unflaggedStep();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/z`, 'z\n');
+        await add(ctx, ['z']);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        const gitDir = ctx.layout.gitDir;
+        expect(result).toEqual({ kind: 'conflict', conflicts: [] });
+        expect(await ctx.fs.exists(`${gitDir}/MERGE_MSG`)).toBe(false);
+        expect(await ctx.fs.exists(`${gitDir}/MERGE_HEAD`)).toBe(false);
+        expect(await resolveRef(ctx, 'ORIG_HEAD' as RefName)).toBe(head);
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+      });
+    });
+  });
 
   describe('Given a change staged against HEAD', () => {
     describe('When the octopus merge is recreated', () => {
@@ -1010,6 +1041,11 @@ const twoHeadOverHead = async (sideChangesBase = false) => {
   return { ctx, step, head, sideTip, base };
 };
 
+const committedId = (result: MergeStepOutcome): ObjectId => {
+  if (result.kind !== 'committed') throw new Error(`expected committed, got ${result.kind}`);
+  return result.id;
+};
+
 const treeFiles = async (ctx: Context, commitId: ObjectId): Promise<ReadonlyArray<string>> =>
   [
     ...(await flattenEscapedTree(ctx, (await readCommit(ctx, commitId)).tree)).entries.keys(),
@@ -1090,11 +1126,11 @@ describe('recreateMerge over a change staged since HEAD', () => {
 
         // Assert
         expect(result.kind).toBe('committed');
-        const merged = (await readCommit(ctx, (result as { id: ObjectId }).id)).tree;
-        const blob = (await flattenEscapedTree(ctx, merged)).entries.get('base' as never)?.id;
+        const merged = (await readCommit(ctx, committedId(result))).tree;
+        const blob = (await flattenEscapedTree(ctx, merged)).entries.get(FilePath.from('base'))?.id;
         const original = (
           await flattenEscapedTree(ctx, (await readCommit(ctx, base)).tree)
-        ).entries.get('base' as never)?.id;
+        ).entries.get(FilePath.from('base'))?.id;
         expect(blob).toBe(original);
         expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/base`)).toBe('staged\n');
         const index = (await readIndex(ctx)).entries.find((e) => e.path === 'base');
@@ -1116,7 +1152,7 @@ describe('recreateMerge over a change staged since HEAD', () => {
 
         // Assert
         expect(result.kind).toBe('committed');
-        expect(await treeFiles(ctx, (result as { id: ObjectId }).id)).toContain('base');
+        expect(await treeFiles(ctx, committedId(result))).toContain('base');
         expect(await ctx.fs.exists(`${ctx.layout.workDir}/base`)).toBe(false);
         expect((await readIndex(ctx)).entries.map((e) => e.path)).toContain('base');
       });
@@ -1136,7 +1172,7 @@ describe('recreateMerge over a change staged since HEAD', () => {
 
         // Assert
         expect(result.kind).toBe('committed');
-        expect(await treeFiles(ctx, (result as { id: ObjectId }).id)).not.toContain('w');
+        expect(await treeFiles(ctx, committedId(result))).not.toContain('w');
         expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/w`)).toBe('staged\n');
         expect((await readIndex(ctx)).entries.map((e) => e.path)).not.toContain('w');
       });
