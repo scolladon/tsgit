@@ -743,6 +743,8 @@ describe('commands/internal commit-hooks sequencerCleanup', () => {
         ['bogus', hooked, hooked],
         ['STRIP', hooked, hooked],
         ['strip', '# only\n', ''],
+        ['whitespace', '  \n\n', ''],
+        ['scissors', '\n', ''],
       ])('Then mode %s turns %j into %j', (mode, input, expected) => {
         // Arrange
         const sut = sequencerCleanup;

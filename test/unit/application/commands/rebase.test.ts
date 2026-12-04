@@ -3450,6 +3450,34 @@ describe('rebaseRun (interactive squash / fixup)', () => {
     });
   });
 
+  describe('Given a squash with an explicit combined message followed by another member', () => {
+    describe('When the later member carries no squash message of its own', () => {
+      it.each([
+        ['a fixup', { action: 'fixup' as const }],
+        ['a fixup with an ignored message', { action: 'fixup' as const, message: 'ignored' }],
+        ['a squash without a message', { action: 'squash' as const }],
+      ])('Then %s keeps the earlier squash message', async (_label, later) => {
+        // Arrange
+        const { ctx, base, c1, c2, c3 } = await seedLinear();
+
+        // Act
+        const result = await rebaseRun(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c1 },
+            { action: 'squash', oid: c2, message: 'merged c1 and c2' },
+            { ...later, oid: c3 },
+          ],
+        });
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        const tip = await readCommit(ctx, await mainTipOid(ctx));
+        expect(tip.message).toBe('merged c1 and c2\n');
+      });
+    });
+  });
+
   describe('Given a leading squash', () => {
     describe('When the first non-drop instruction is a squash', () => {
       it('Then it refuses with INVALID_OPTION (no previous commit)', async () => {
