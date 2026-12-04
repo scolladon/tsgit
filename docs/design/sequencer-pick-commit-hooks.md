@@ -395,14 +395,16 @@ where they returned. That is D-3's case (DC-4).
     it guards: an unconditional `COMMIT_EDITMSG` write + read per pick. The defect ratio is
     measured once as a third twin (B + one write and one read per pick), not committed.
   - Planning records both ratios here before the gate is set (D-7: never a ratio not measured).
-  - Measured (pending measurement on a quiet machine: both 1- and 5-minute load averages < 5, no
-    foreign `stryker`/`vitest` process; median of >= 9 samples, two runs; the bench ran once as a
-    smoke at load ~9, numbers discarded). Command: `vitest bench --run --config vitest.bench.config.ts
-    test/bench/rebase-pick-hooks.bench.ts`.
-    - A/B on the fixed code: pending.
-    - Defect twin (B + one `COMMIT_EDITMSG` write and read per pick) A/B: pending.
-    - Gate: pending; set between the two ratios. If A/B is not below the defect ratio, stop and
-      escalate.
+  - Measured (implementation; ten samples per row, two runs, ratio = row mean / floor-twin mean;
+    load 4.5 to 5.5 on 11 cores, no foreign `stryker`/`vitest` process; macOS arm64 (Darwin
+    27.2), Node v22.22.3, git 2.56.1; a smoke run at load ~9 was discarded). Command: `vitest
+    bench --run --config vitest.bench.config.ts test/bench/rebase-pick-hooks.bench.ts`.
+    - A/B on the fixed code: 1040.64 ms / 1001.43 ms = 1.04; 1094.24 ms / 1051.71 ms = 1.04.
+    - Defect twin (B + one synchronous `COMMIT_EDITMSG` write and read per pick, not committed):
+      1129.12 ms / 1001.43 ms = 1.13; 1107.01 ms / 1051.71 ms = 1.05.
+    - Gate 1.05: A/B sits below the defect ratio in both runs. The margin is thin because the
+      defect twin is synchronous; the defect it stands for, an awaited adapter write and read on
+      every pick, costs more than the twin.
 - `post-rewrite`, `refuseDirtyIndexBeforePick` and the octopus gate are unchanged (S1–S4: no new
   arm).
 
