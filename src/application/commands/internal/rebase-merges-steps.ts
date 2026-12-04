@@ -22,7 +22,11 @@ import {
   rebaseResetReflog,
 } from '../../../domain/reflog/reflog-messages.js';
 import type { Context } from '../../../ports/context.js';
-import { applyMergeToWorktree } from '../../primitives/apply-merge-to-worktree.js';
+import {
+  type ApplyMergeInput,
+  type ApplyMergeResult,
+  applyMergeToWorktree,
+} from '../../primitives/apply-merge-to-worktree.js';
 import { buildIndexFromTree } from '../../primitives/build-index-from-tree.js';
 import { readConfig } from '../../primitives/config-read.js';
 import { createCommit } from '../../primitives/create-commit.js';
@@ -60,6 +64,7 @@ import { workTreeTakes, writeOctopusConflict, writeOctopusTree } from './octopus
 import {
   attemptProtectedResetWorktreeToCommit,
   type ResetOutcome,
+  refusalOrRethrow,
   type WorktreeRefusal,
 } from './reset-worktree.js';
 
@@ -190,6 +195,18 @@ const mergeBaseIndex = async (
   };
 };
 
+/** git's two-way merge refuses a path it writes where the index staged another version; the primitive raises that as a checkout refusal, a step reports it as the refusal it is. */
+const applyOrRefuse = async (
+  ctx: Context,
+  input: ApplyMergeInput,
+): Promise<ApplyMergeResult | WorktreeRefusal> => {
+  try {
+    return await applyMergeToWorktree(ctx, input);
+  } catch (err) {
+    return refusalOrRethrow(err);
+  }
+};
+
 /** Merge into the work tree and commit the result to the locked index. */
 const mergeIntoLockedIndex = async (
   ctx: Context,
@@ -197,14 +214,14 @@ const mergeIntoLockedIndex = async (
   input: MergeTreesInput,
   oursTree: ObjectId,
 ): Promise<MergeTreesOutcome> => {
-  const res = await applyMergeToWorktree(ctx, {
+  const res = await applyOrRefuse(ctx, {
     baseTree: input.baseTree,
     oursTree,
     theirsTree: input.theirsTree,
     currentIndex: await mergeBaseIndex(ctx, input.indexAs, oursTree),
     labels: input.labels,
   });
-  if (res.kind === 'would-overwrite') {
+  if (res.kind === 'would-overwrite' || res.kind === 'refused') {
     return { kind: 'refused', localChanges: res.localChanges, untracked: res.untracked };
   }
   if (res.kind === 'conflict') {

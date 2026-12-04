@@ -297,7 +297,10 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
   `AUTO_MERGE`, `CHERRY_PICK_HEAD` and `MERGE_MSG` are gone; `REBASE_HEAD`,
   `ORIG_HEAD` and the rest of `rebase-merge/` stay). `abort` still works.
 - **A staged change from a hook.** It rides into the next pick's commit; there is no
-  refusal. A recreated two-parent `merge -C` merges from HEAD's tree and ignores it: the
+  refusal, except where that pick writes the staged path (an addition, an edit or a
+  deletion there): the pick is refused (`WORKING_TREE_DIRTY`, the path in `localChanges`)
+  and left rescheduled, with `rebase-merge/`, `ORIG_HEAD`, `REBASE_HEAD` and the staged
+  index kept, so `continue` retries it and `abort` restores. A recreated two-parent `merge -C` merges from HEAD's tree and ignores it: the
   merge result becomes the index, a staged edit or deletion of a path the merge leaves
   alone returns to the work tree as an unstaged change, and a staged addition counts as
   an untracked file, refused only where the merge writes that path (`WORKING_TREE_DIRTY`

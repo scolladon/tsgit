@@ -8064,3 +8064,127 @@ describe('rebaseRun (meld commit hooks)', () => {
     });
   });
 });
+
+type NextPick = 'adds g' | 'edits f';
+
+/** main: base with f, then m1; topic: t1, then a pick that adds `g` or edits `f`. HEAD on topic. */
+const seedPickAfterHookStaging = async (
+  nextPick: NextPick,
+  stage: (ctx: Context) => Promise<void>,
+): Promise<{ ctx: Context; mainTip: ObjectId; next: ObjectId }> => {
+  let ctx!: Context;
+  let armed = false;
+  const { runner } = scriptedHookRunner(() => ctx, {
+    'post-commit': {
+      effect: async (live) => {
+        if (!armed) return;
+        armed = false;
+        await stage(live);
+      },
+    },
+  });
+  ctx = createMemoryContext({ hooks: runner });
+  await init(ctx);
+  await setUser(ctx);
+  await writeAddCommit(ctx, 'f', 'f\n', 'base');
+  await branchCreate(ctx, { name: 'topic' });
+  await checkout(ctx, { rev: 'topic' });
+  await writeAddCommit(ctx, 't1', 't1\n', 't1');
+  const next =
+    nextPick === 'adds g'
+      ? await writeAddCommit(ctx, 'g', 'g\n', 'next')
+      : await writeAddCommit(ctx, 'f', 'f\nnext\n', 'next');
+  await checkout(ctx, { rev: 'main' });
+  const mainTip = await writeAddCommit(ctx, 'm1', 'm1\n', 'm1');
+  await checkout(ctx, { rev: 'topic' });
+  armed = true;
+  return { ctx, mainTip, next };
+};
+
+const stageFile = async (ctx: Context, name: string, body: string): Promise<void> => {
+  await ctx.fs.writeUtf8(work(ctx, name), body);
+  await add(ctx, [name]);
+};
+
+const stagedPickRefusalCases: ReadonlyArray<{
+  readonly title: string;
+  readonly nextPick: NextPick;
+  readonly path: string;
+  readonly stage: (ctx: Context) => Promise<void>;
+  readonly indexed: boolean;
+}> = [
+  {
+    title: 'a staged addition of a path the next pick adds',
+    nextPick: 'adds g',
+    path: 'g',
+    stage: (ctx) => stageFile(ctx, 'g', 'hook\n'),
+    indexed: true,
+  },
+  {
+    title: 'a staged edit of a path the next pick edits',
+    nextPick: 'edits f',
+    path: 'f',
+    stage: (ctx) => stageFile(ctx, 'f', 'hook\n'),
+    indexed: true,
+  },
+  {
+    title: 'a staged deletion of a path the next pick edits',
+    nextPick: 'edits f',
+    path: 'f',
+    stage: async (ctx) => {
+      await rm(ctx, ['f']);
+    },
+    indexed: false,
+  },
+];
+
+describe('rebaseRun when post-commit stages a change on a path the next pick writes', () => {
+  describe.each(stagedPickRefusalCases)('Given $title', (scenario) => {
+    describe('When rebased', () => {
+      it('Then the pick is refused with the path and left rescheduled with its state kept', async () => {
+        // Arrange
+        const { ctx, mainTip } = await seedPickAfterHookStaging(scenario.nextPick, scenario.stage);
+        const sut = rebaseRun;
+
+        // Act
+        const error = await refusalOf(() => sut(ctx, { upstream: mainTip }));
+
+        // Assert
+        expect(error).toMatchObject({
+          code: 'WORKING_TREE_DIRTY',
+          localChanges: [scenario.path],
+          untracked: [],
+        });
+        const done = (await readMerge(ctx, 'done')).trimEnd().split('\n');
+        const todo = (await readMerge(ctx, 'git-rebase-todo')).trimEnd().split('\n');
+        expect(done).toHaveLength(2);
+        expect(done.at(-1)).toMatch(/^pick [0-9a-f]{40} # next$/);
+        expect(todo).toEqual([done.at(-1)]);
+        expect(await gitFileExists(ctx, 'ORIG_HEAD')).toBe(true);
+        expect(await gitFileExists(ctx, 'AUTO_MERGE')).toBe(false);
+        const indexed = (await readIndex(ctx)).entries.some((e) => e.path === scenario.path);
+        expect(indexed).toBe(scenario.indexed);
+      });
+    });
+  });
+
+  describe('Given a staged addition of a path the next pick adds', () => {
+    describe('When the refused rebase is aborted', () => {
+      it('Then the branch is back on its original tip', async () => {
+        // Arrange
+        const { ctx, mainTip, next } = await seedPickAfterHookStaging('adds g', (live) =>
+          stageFile(live, 'g', 'hook\n'),
+        );
+        await refusalOf(() => rebaseRun(ctx, { upstream: mainTip }));
+        const sut = rebaseAbort;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await resolveRef(ctx, 'refs/heads/topic' as RefName)).toBe(next);
+        expect(await gitFileExists(ctx, 'rebase-merge')).toBe(false);
+      });
+    });
+  });
+});

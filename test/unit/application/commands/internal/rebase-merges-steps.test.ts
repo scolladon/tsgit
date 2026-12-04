@@ -354,6 +354,39 @@ describe('mergeTreesUnderLock', () => {
   });
 });
 
+describe('mergeTreesUnderLock over a change staged since HEAD', () => {
+  describe('Given a staged addition at a path the merge adds', () => {
+    describe('When the trees are merged under the lock', () => {
+      it('Then it returns the refusal as a local change and leaves the staged addition and the lock free', async () => {
+        // Arrange
+        const ctx = await newRepo();
+        const base = await commitFile(ctx, 'base');
+        await branchCreate(ctx, { name: 'side' });
+        await checkout(ctx, { rev: 'side' });
+        const theirs = await commitFile(ctx, 's');
+        await checkout(ctx, { rev: base });
+        await writeAndStage(ctx, 's', 'staged\n');
+        const sut = mergeTreesUnderLock;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree: (await readCommit(ctx, base)).tree,
+          ours: base,
+          theirsTree: (await readCommit(ctx, theirs)).tree,
+          labels: { base: 'base', ours: 'HEAD', theirs: 'side' },
+        });
+
+        // Assert
+        expect(result).toEqual({ kind: 'refused', localChanges: ['s'], untracked: [] });
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toContain('s');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/s`)).toBe('staged\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(false);
+      });
+    });
+  });
+});
+
 describe('resetToLabel', () => {
   describe('Given an untracked file where the label tree adds a path', () => {
     describe('When the reset step runs', () => {

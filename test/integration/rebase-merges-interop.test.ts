@@ -2479,6 +2479,83 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
+    /** base with f; topic: a, then a commit that adds g or edits f; main gains u1. */
+    const pickAfterHook =
+      (next: 'adds-g' | 'edits-f'): Shape =>
+      (dir) => {
+        commitFile(dir, 'base');
+        commitFile(dir, 'f', 'f\n');
+        dated(dir, 'checkout', '-q', '-b', 'topic');
+        commitFile(dir, 'a');
+        if (next === 'adds-g') commitFile(dir, 'g');
+        else commitFile(dir, 'f', 'f\nnext\n');
+        dated(dir, 'checkout', '-q', 'main');
+        commitFile(dir, 'u1', 's\n');
+        dated(dir, 'checkout', '-q', 'topic');
+      };
+
+    const WRITTEN_PATH_ROWS = [
+      ['a staged addition of a path the next pick adds', 'echo x > g && git add g', 'adds-g', 'g'],
+      ['a staged edit of a path the next pick edits', 'echo x >> f && git add f', 'edits-f', 'f'],
+      ['a staged deletion of a path the next pick edits', 'git rm -q f', 'edits-f', 'f'],
+    ] as const;
+
+    const REBASE_FLAVOURS = [
+      ['a plain rebase', [], { upstream: 'main' }],
+      ['a rebase with rebaseMerges', ['-r'], { upstream: 'main', rebaseMerges: true }],
+    ] as const;
+
+    describe.each(WRITTEN_PATH_ROWS)('When a pick stages %s', (title, action, next, path) => {
+      describe.each(REBASE_FLAVOURS)('And it is replayed by %s', (flavour, gitArgs, input) => {
+        it('Then both refuse that pick, reschedule it and keep the stop state', async () => {
+          // Arrange
+          const sut = settle;
+
+          // Act
+          const { dirs, error } = await sut(
+            `hook-written-${slug(title)}-${slug(flavour)}`,
+            pickAfterHook(next),
+            { subject: 'a', action },
+            { gitArgs, input },
+          );
+
+          // Assert
+          expect((error as TsgitError).data).toMatchObject({
+            code: 'WORKING_TREE_DIRTY',
+            localChanges: [path],
+            untracked: [],
+          });
+          expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+          expect(status(dirs.ours)).toBe(status(dirs.theirs));
+          expect(rebaseDirKept(dirs.ours)).toBe(true);
+          expect(readGit(dirs.ours, 'REBASE_HEAD')).toMatch(/^[0-9a-f]{40}\n$/);
+        });
+      });
+    });
+
+    describe('When a merge stages an addition of a path the next pick adds', () => {
+      it('Then both refuse that pick, reschedule it and keep the stop state', async () => {
+        // Arrange
+        const sut = settle;
+
+        // Act
+        const { dirs, error } = await sut('hook-merge-then-pick', hookedFork('adds-y-and-z'), {
+          subject: "Merge branch 'side' into topic",
+          action: 'echo x > c3 && git add c3',
+        });
+
+        // Assert
+        expect((error as TsgitError).data).toMatchObject({
+          code: 'WORKING_TREE_DIRTY',
+          localChanges: ['c3'],
+          untracked: [],
+        });
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(status(dirs.ours)).toBe(status(dirs.theirs));
+        expect(rebaseDirKept(dirs.ours)).toBe(true);
+      });
+    });
+
     /** base; s1, s2 off base; topic: p, the octopus of s1 and s2, q, r; main gains m. */
     const octopusThenTwoPicks: Shape = (dir) => {
       octopusSides(dir, { s1: ['s1', 's1\n'], s2: ['s2', 's2\n'] });
