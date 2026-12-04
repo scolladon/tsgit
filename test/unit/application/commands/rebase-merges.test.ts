@@ -1554,7 +1554,11 @@ describe('rebaseRun when a pick hook stages a change before a recreated two-pare
         const mergeTree = await readObject(ctx, merge.tree);
         if (mergeTree.type !== 'tree') throw new Error('not a tree');
         const committed = mergeTree.entries.find((entry) => entry.name === 'c1');
+        const before = await readObject(ctx, (await readCommit(ctx, merge.parents[0]!)).tree);
+        if (before.type !== 'tree') throw new Error('not a tree');
+        const headC1 = before.entries.find((entry) => entry.name === 'c1');
         const indexed = (await readIndex(ctx)).entries.find((entry) => entry.path === 'c1');
+        expect(committed?.id).toBe(headC1?.id);
         expect(indexed?.id).toBe(committed?.id);
         expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/c1`)).toBe('c1\nhook\n');
       });
