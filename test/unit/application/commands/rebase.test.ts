@@ -4772,6 +4772,11 @@ describe('rebase — stop markers and continue refusals', () => {
       actions: ['squash', 'fixup'],
       left: 'c3',
     },
+    {
+      label: 'a fixup then squash group closing the todo',
+      actions: ['fixup', 'squash'],
+      left: 'c3',
+    },
     { label: 'a fixup-only group closing the todo', actions: ['fixup', 'fixup'], left: undefined },
     { label: 'a squash group followed by a pick', actions: ['squash', 'pick'], left: undefined },
   ] as const)('Given $label', ({ actions, left }) => {
@@ -7397,6 +7402,48 @@ describe('rebaseRun (flat pick commit hooks)', () => {
       });
     });
 
+    describe('When a conflict stop is continued', () => {
+      const conflictStop = async (): Promise<Context> => {
+        const ctx = await seedConflict();
+        await appendConfig(ctx, '\n[commit]\n\tcleanup\n');
+        invalidateConfigCache(ctx);
+        return ctx;
+      };
+
+      it('Then continue over an unresolved conflict refuses on the conflict first', async () => {
+        // Arrange
+        const ctx = await conflictStop();
+        const before = await snapshotFiles(ctx);
+        const sut = rebaseContinue;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx));
+
+        // Assert
+        expect(error).toMatchObject({ code: 'MERGE_HAS_CONFLICTS', paths: ['f.txt'] });
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+
+      it('Then continue over an unresolved conflict and an unstaged change refuses on the change first', async () => {
+        // Arrange
+        const ctx = await conflictStop();
+        await ctx.fs.writeUtf8(work(ctx, 'a.txt'), 'changed\n');
+        const before = await snapshotFiles(ctx);
+        const sut = rebaseContinue;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual({
+          code: 'WORKING_TREE_DIRTY',
+          localChanges: ['a.txt'],
+          untracked: [],
+        });
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+
     describe('When a refused stop is continued, skipped or aborted', () => {
       const refusedStop = async (): Promise<Context> => {
         const { ctx } = await seedFlatPicks({ 'prepare-commit-msg': { exitCode: 1 } });
@@ -7435,20 +7482,6 @@ describe('rebaseRun (flat pick commit hooks)', () => {
           localChanges: ['base.txt'],
           untracked: [],
         });
-      });
-
-      it('Then continue over an unresolved conflict refuses on the conflict first', async () => {
-        // Arrange
-        const ctx = await seedConflict();
-        await appendConfig(ctx, '\n[commit]\n\tcleanup\n');
-        invalidateConfigCache(ctx);
-        const sut = rebaseContinue;
-
-        // Act
-        const error = await dataOfError(() => sut(ctx));
-
-        // Assert
-        expect(error).toMatchObject({ code: 'MERGE_HAS_CONFLICTS', paths: ['f.txt'] });
       });
 
       it('Then skip resets the stop and drops its pick markers before it refuses', async () => {

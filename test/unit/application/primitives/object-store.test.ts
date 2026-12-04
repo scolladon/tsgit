@@ -910,16 +910,16 @@ describe('assertEverySourceLoadable', () => {
 });
 
 describe('assertPrimarySourceLoadable', () => {
-  describe('Given a primary and an corrupt alternate', () => {
+  describe('Given a primary and a corrupt alternate', () => {
     describe('When asserting the primary source', () => {
       it('Then it resolves without asking the alternate', async () => {
         // Arrange
         const ctx = await contextWithCorruptAlternate();
         const store = await getObjectStore(ctx);
         const alternate = vi.spyOn(requireAlternate(store).registry, 'assertLoadable');
+        const sut = assertPrimarySourceLoadable;
 
         // Act
-        const sut = assertPrimarySourceLoadable;
         const data = await rejectionData(sut(ctx));
 
         // Assert
@@ -929,7 +929,7 @@ describe('assertPrimarySourceLoadable', () => {
     });
   });
 
-  describe('Given an corrupt primary', () => {
+  describe('Given a corrupt primary', () => {
     describe('When asserting the primary source', () => {
       it('Then it rejects with the primary error', async () => {
         // Arrange
@@ -937,9 +937,9 @@ describe('assertPrimarySourceLoadable', () => {
         const store = await getObjectStore(ctx);
         const primaryError = new Error('primary first');
         vi.spyOn(store.primary.registry, 'assertLoadable').mockRejectedValue(primaryError);
+        const sut = assertPrimarySourceLoadable;
 
         // Act
-        const sut = assertPrimarySourceLoadable;
         const attempt = sut(ctx);
 
         // Assert

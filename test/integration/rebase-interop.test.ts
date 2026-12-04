@@ -1861,6 +1861,34 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         },
       );
 
+      it('Then --skip under a valueless commit.cleanup resets and refuses, leaving the state git leaves', async () => {
+        // Arrange
+        await refusedAfterEditStop();
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'z', 'z\n');
+          git(dir, 'add', 'z');
+          appendFileSync(path.join(dir, '.git', 'config'), '[commit]\n\tcleanup\n');
+        }
+        const markersOf = (dir: string): ReadonlyArray<string | undefined> =>
+          ['MERGE_MSG', 'AUTO_MERGE', 'CHERRY_PICK_HEAD'].map((name) => {
+            const file = path.join(dir, '.git', name);
+            return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+          });
+
+        // Act
+        const peer = gitRebase(pair.peer, '--skip');
+        const ours = await tsgitRebase(pair.ours, (repo) => repo.rebase.skip());
+
+        // Assert
+        expect(peer.exitCode).toBe(128);
+        expect(ours).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        expect(snapshot(pair.ours)).toEqual(snapshot(pair.peer));
+        expect(markersOf(pair.ours)).toEqual(markersOf(pair.peer));
+        expect(git(pair.ours, 'status', '--porcelain')).toBe(
+          git(pair.peer, 'status', '--porcelain'),
+        );
+      });
+
       it('Then a staged change still refuses the retry and end is re-counted', async () => {
         // Arrange
         await refusedAfterEditStop();
@@ -3450,6 +3478,14 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           `${path.join(alternate, 'objects')}\n`,
         );
       };
+      const dropCorruptMidx = (dir: string): void => {
+        for (const objects of [
+          path.join(dir, '.git', 'objects'),
+          path.join(dir, '.git', 'alternate.git', 'objects'),
+        ]) {
+          rmSync(path.join(objects, 'pack', 'multi-pack-index'), { force: true });
+        }
+      };
       const resolveF = (): void => {
         for (const dir of [pair.peer, pair.ours]) {
           writeWork(dir, 'f', 'RESOLVED\n');
@@ -3499,6 +3535,9 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           // Assert
           expect(peer.exitCode).toBe(exit);
           expect(error).toMatchObject(refusal);
+          // git itself cannot read the stop's status over the refused multi-pack-index
+          for (const dir of [pair.peer, pair.ours]) dropCorruptMidx(dir);
+          sameStop();
         },
       );
 
@@ -3532,6 +3571,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         // Assert
         expect(peer.exitCode).toBe(1);
         expect(error).toMatchObject({ code: 'MERGE_HAS_CONFLICTS', paths: ['f'] });
+        sameStop();
       });
 
       it.each([
@@ -3584,6 +3624,29 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
           expect(fullLog(pair.ours)).toEqual(fullLog(pair.peer));
           expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
           expect(reflogOf(pair.ours)).toBe(reflogOf(pair.peer));
+        },
+      );
+
+      it.each([
+        ['fixup-only', ['pick', 'fixup', 'fixup']],
+        ['squash then fixup', ['pick', 'squash', 'fixup']],
+        ['fixup then squash', ['pick', 'fixup', 'squash']],
+      ] as const)(
+        'Then a %s group closing the todo leaves the REBASE_HEAD git leaves',
+        async (_title, verbs) => {
+          // Arrange
+          prepare();
+          const rebaseHeadOf = (dir: string): string =>
+            fileOrAbsent(path.join(dir, '.git', 'REBASE_HEAD'));
+          const sut = startBothHooked;
+
+          // Act
+          const started = await sut('main', verbs, KEEP_MESSAGE);
+
+          // Assert
+          expect(started.peerExit).toBe(0);
+          expect(started.error).toBeUndefined();
+          expect(rebaseHeadOf(pair.ours)).toBe(rebaseHeadOf(pair.peer));
         },
       );
 
