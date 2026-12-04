@@ -291,7 +291,11 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
   template, the given message then replaces the hook's text, and its `#` lines are
   stripped (earlier versions kept an inline squash message's comment lines).
   A valueless `commit.cleanup` refuses `run`, `continue` and `skip` with
-  `CONFIG_MISSING_VALUE` once work is due; `abort` still works.
+  `CONFIG_MISSING_VALUE` once work is due, where git dies: `run` after the autostash
+  is recorded (`rebase-merge/` then holds only `autostash`), `continue` after its
+  unstaged and unmerged checks, `skip` after its hard reset (the stop's
+  `AUTO_MERGE`, `CHERRY_PICK_HEAD` and `MERGE_MSG` are gone; `REBASE_HEAD`,
+  `ORIG_HEAD` and the rest of `rebase-merge/` stay). `abort` still works.
 - **A staged change from a hook.** It rides into the next commit; there is no refusal.
 - **Cross-stop messages (limitation).** Inline `reword`/`squash` messages are
   consumed during the single `run()` pass and are **not** carried across a stop.
@@ -312,7 +316,7 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
   by `REBASE_HEAD`; `run` reports `rebase` first when that directory exists,
   and `am` while `rebase-apply/applying` exists.
 - `NO_INITIAL_COMMIT` — `run` on an unborn branch.
-- `CONFIG_MISSING_VALUE` — a valueless `commit.cleanup` once `run`, `continue` or `skip` has work due (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); nothing is written.
+- `CONFIG_MISSING_VALUE` — a valueless `commit.cleanup` once `run`, `continue` or `skip` has work due (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); `run` keeps a recorded autostash and `skip` keeps its reset, as git does.
 - `HOOK_FAILED` — a blocking hook the sequencer fires refused (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); git's stop state is already written.
 - `OBJECT_NOT_FOUND` — an interactive `run` whose generated todo meets an object missing from the upstream side; nothing is written.
 - `WORK_TREE_REQUIRED` — `run`/`continue`/`skip`/`abort` against a repository with no work tree (bare, or opened without one).
@@ -322,7 +326,7 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
 - `INVALID_OPTION` — an interactive todo with an out-of-range `oid`, a leading
   `squash`/`fixup`, an empty/all-`drop` list, a `reword` without a `message`, or a
   `reword`/`squash` whose `message` cleans to empty.
-- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` — the diff config the sequencer loads, read once `run` is past the up-to-date check, git's `basic` class: a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`); or a `diff.renameLimit` that is not an integer (`CONFIG_BAD_NUMERIC_VALUE`, `value: ''` when valueless). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renames`, `diff.algorithm` and `diff.ignoreSubmodules` are not read.
+- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` — the diff config the sequencer loads, read once `run` is past the up-to-date check and before an autostash is made (a dirty tree is left as it was, with no stash, as git's `Cannot autostash`), git's `basic` class: a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`); or a `diff.renameLimit` that is not an integer (`CONFIG_BAD_NUMERIC_VALUE`, `value: ''` when valueless). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renames`, `diff.algorithm` and `diff.ignoreSubmodules` are not read.
 - `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_UNKNOWN_VALUE` / `CONFIG_INVALID_ENUM_VALUE` — a pick or meld that stops empty (or a `continue` that commits) runs the `status` class check where git's `commit` child would, and a `continue` over a resolution committed by hand does not; see [`status`](status.md#behaviour).
 
 See [`../errors.md`](../errors.md) for the canonical `TsgitError.data.code` list.
