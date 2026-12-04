@@ -728,9 +728,9 @@ export const stashPush = async (
 ): Promise<StashPushResult> => {
   const workDir = await gateStash(ctx, 'stash');
   await refreshAndWriteIndex(ctx);
-  const saved = await stashAndReset(ctx, workDir, opts, (w) =>
-    pushStashRef(ctx, w.stash, w.message),
-  );
+  const saved = await stashAndReset(ctx, workDir, opts, {
+    record: (w) => pushStashRef(ctx, w.stash, w.message),
+  });
   if (saved.kind === 'saved') await finishStashReset(ctx, opts);
   return saved;
 };
@@ -751,58 +751,68 @@ const finishStashReset = async (ctx: Context, opts: StashPushInput): Promise<voi
  *  `stash create`, whose own config read can refuse. */
 export const createAutostash = async (
   ctx: Context,
-  beforeSnapshot: () => Promise<void> = async () => {},
+  beforeSnapshot: () => Promise<void> = NO_OP,
 ): Promise<ObjectId | undefined> => {
   const workDir = requireWorkTree(ctx, 'rebase');
-  const result = await stashAndReset(
-    ctx,
-    workDir,
-    { message: AUTOSTASH },
-    async () => {},
-    beforeSnapshot,
-  );
+  const result = await stashAndReset(ctx, workDir, { message: AUTOSTASH }, { beforeSnapshot });
   return result.kind === 'saved' ? result.stash : undefined;
 };
 
 const AUTOSTASH = 'autostash';
+
+const NO_OP = async (): Promise<void> => {};
+
+/** What a stash run does around its snapshot: `beforeSnapshot` once there is something to
+ *  stash, `record` once the stash commits exist. */
+interface SnapshotHooks {
+  readonly beforeSnapshot?: () => Promise<void>;
+  readonly record?: (w: { readonly stash: ObjectId; readonly message: string }) => Promise<void>;
+}
 
 /** Snapshot the local changes into stash commits, `record` them, then reset the tree. */
 const stashAndReset = async (
   ctx: Context,
   workDir: string,
   opts: StashPushInput,
-  record: (w: { readonly stash: ObjectId; readonly message: string }) => Promise<void>,
-  beforeSnapshot: () => Promise<void> = async () => {},
+  hooks: SnapshotHooks,
 ): Promise<StashPushResult> => {
-  const head = await readHeadRaw(ctx);
-  const base = await resolveBase(ctx, head);
-
+  const base = await resolveBase(ctx, await readHeadRaw(ctx));
   const lock = await acquireIndexLock(ctx);
   try {
-    const found = await findLocalChanges(ctx, opts, base);
-    if (!hasLocalChanges(found)) return { kind: 'no-local-changes' };
-    await beforeSnapshot();
-    const { iTree } = found;
-    const w = await createStashCommits(ctx, workDir, { base, found, opts });
-    const { untracked, working } = w;
-    await record(w);
-    await resetAfterPush(ctx, lock, {
-      workDir,
-      base,
-      iTree,
-      untracked,
-      emptyDirectories: found.untrackedEmptyDirectories,
-      opts,
-    });
-    return {
-      kind: 'saved',
-      stash: w.stash,
-      message: w.message,
-      eolNotices: [...untracked.eolNotices, ...working.eolNotices],
-    };
+    return await snapshotAndReset(ctx, lock, { workDir, opts, base }, hooks);
   } finally {
     await lock.release();
   }
+};
+
+interface SnapshotInputs {
+  readonly workDir: string;
+  readonly opts: StashPushInput;
+  readonly base: BaseState;
+}
+
+const snapshotAndReset = async (
+  ctx: Context,
+  lock: IndexLock,
+  { workDir, opts, base }: SnapshotInputs,
+  { beforeSnapshot = NO_OP, record = NO_OP }: SnapshotHooks,
+): Promise<StashPushResult> => {
+  const found = await findLocalChanges(ctx, opts, base);
+  if (!hasLocalChanges(found)) return { kind: 'no-local-changes' };
+  await beforeSnapshot();
+  const w = await createStashCommits(ctx, workDir, { base, found, opts });
+  const { untracked, working } = w;
+  await record(w);
+  await resetAfterPush(ctx, lock, {
+    workDir,
+    base,
+    iTree: found.iTree,
+    untracked,
+    emptyDirectories: found.untrackedEmptyDirectories,
+    opts,
+  });
+  const eolNotices = [...untracked.eolNotices, ...working.eolNotices];
+  return { kind: 'saved', stash: w.stash, message: w.message, eolNotices };
 };
 
 /**
