@@ -76,8 +76,8 @@ a row whose fixture settles index raciness with wall-clock sleeps: 2 of 3 alone 
 8 of 8 on main and on the branch, alternated, at load 4 to 9. Before the first of those runs, five
 orphaned vitest workers from hand-applied hanging mutants held a core each until they were ended.
 
-Refreshed 2026-12-04: a gate started at load 4.3 ended at load 25 to 30 with `syspolicyd` and
-`fseventsd` at the top of the CPU list and no foreign test process. One row of
+Refreshed 2026-12-04: a gate started at load 4.3 ended at load 25 to 30 with the macOS code-signing policy daemon and
+the file-event daemon at the top of the CPU list and no foreign test process. One row of
 `test/integration/merge-tracked-dirty-conflict-refusal-interop.test.ts` ("Y3/reset-adds merge t")
 failed `spawnSync git ETIMEDOUT` in its fixture; the file is absent from the diff and passed
 151/151 alone. The re-run, started at load 4.4, was green with only `test:integration` re-executing.
