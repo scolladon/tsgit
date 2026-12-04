@@ -23,7 +23,15 @@
  *   unique:         a rebase either tool starts is resumable by the other, and both drop the same already-upstream commit
  *   interopSurface: rebaseMerge, reflog
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -3205,16 +3213,41 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         expect(editMsg(pair.peer)).toBe(before);
       });
 
+      const STOP_STATE_FILES: ReadonlyArray<string> = [
+        'message',
+        'done',
+        'git-rebase-todo',
+        'git-rebase-todo.backup',
+        'amend',
+        'stopped-sha',
+        'author-script',
+        'patch',
+        'rewritten-list',
+        'msgnum',
+        'end',
+      ];
+      const STOP_MARKERS: ReadonlyArray<string> = [
+        'CHERRY_PICK_HEAD',
+        'MERGE_MSG',
+        'COMMIT_EDITMSG',
+        'REBASE_HEAD',
+        'AUTO_MERGE',
+        'ORIG_HEAD',
+      ];
+      const oidFree = (lines: ReadonlyArray<string>): ReadonlyArray<string> =>
+        lines.map((text) => text.replace(/[0-9a-f]{40}/g, '<oid>'));
+
+      const fileOrAbsent = (file: string): string =>
+        existsSync(file) ? readFileSync(file, 'utf8') : '<absent>';
+
       const stopState = (dir: string): ReadonlyArray<string> => [
-        ...['message', 'done', 'git-rebase-todo', 'git-rebase-todo.backup'].map((name) =>
-          stateFile(dir, name),
+        ...STOP_STATE_FILES.map((name) =>
+          fileOrAbsent(path.join(dir, '.git', 'rebase-merge', name)),
         ),
-        String(existsSync(path.join(dir, '.git', 'rebase-merge', 'amend'))),
         git(dir, 'rev-parse', 'HEAD'),
         git(dir, 'ls-files', '-s'),
-        ...['CHERRY_PICK_HEAD', 'MERGE_MSG', 'COMMIT_EDITMSG'].map((name) =>
-          readFileSync(path.join(dir, '.git', name), 'utf8'),
-        ),
+        git(dir, 'status', '--porcelain'),
+        ...STOP_MARKERS.map((name) => fileOrAbsent(path.join(dir, '.git', name))),
       ];
 
       it.each(['pick', 'edit', 'reword'] as const)(
@@ -3241,6 +3274,156 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
             stopState(pair.ours).map((text) => text.replace(/[0-9a-f]{40}/g, '<oid>')),
           ).toEqual(stopState(pair.peer).map((text) => text.replace(/[0-9a-f]{40}/g, '<oid>')));
           expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+        },
+      );
+
+      const VALUELESS_CLEANUP = '[commit]\n\tcleanup\n';
+      const addValuelessCleanup = (): void => {
+        for (const dir of [pair.peer, pair.ours]) {
+          appendFileSync(path.join(dir, '.git', 'config'), VALUELESS_CLEANUP);
+        }
+      };
+      const tsgitRefusal = async (step: Step): Promise<TsgitError['data'] | undefined> => {
+        try {
+          await withRepo(pair.ours, step);
+          return undefined;
+        } catch (err) {
+          return (err as TsgitError).data;
+        }
+      };
+      const sameStop = (): void => {
+        expect(oidFree(stopState(pair.ours))).toEqual(oidFree(stopState(pair.peer)));
+        expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+      };
+      /** A flat `git rebase main` whose second pick the hook refuses. */
+      const refusedPlainStop = async (): Promise<void> => {
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) {
+          setHookFlag(dir, 'refuse-subject', 'prepare-commit-msg', LINE_2_SUBJECT);
+        }
+        tryRunGitWithExit(['-C', pair.peer, 'rebase', 'main'], {
+          env: { ...runGitEnv(), GIT_AUTHOR_DATE: FIXED_DATE, GIT_COMMITTER_DATE: FIXED_DATE },
+        });
+        await tsgitRefusal((repo) => repo.rebase.run({ upstream: 'main' }));
+        for (const dir of [pair.peer, pair.ours]) clearHookFlags(dir);
+      };
+      const refusedInteractiveStop = async (verb: Verb): Promise<void> => {
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) {
+          setHookFlag(dir, 'refuse-subject', 'prepare-commit-msg', LINE_2_SUBJECT);
+        }
+        await startBothHooked('main', ['pick', verb, 'pick']);
+        for (const dir of [pair.peer, pair.ours]) clearHookFlags(dir);
+      };
+      const editStop = async (): Promise<void> => {
+        prepare();
+        await startBothHooked('main', ['pick', 'edit', 'pick']);
+      };
+      /** T3's second pick conflicts on `f`; git's todo carries the subjects tsgit writes. */
+      const conflictStop = async (): Promise<void> => {
+        pinTsgitClock();
+        for (const dir of [pair.peer, pair.ours]) buildTopic(dir, T3);
+        await startBothHooked('main', ['pick', 'pick', 'pick']);
+      };
+
+      it.each([
+        ['plain', []],
+        ['interactive', ['-i']],
+      ] as const)(
+        'Then a valueless commit.cleanup refuses a %s autostash run with the autostash kept, as git does',
+        async (_mode, flags) => {
+          // Arrange
+          prepare();
+          addValuelessCleanup();
+          for (const dir of [pair.peer, pair.ours]) writeWork(dir, 'f', 'dirty\n');
+          const interactive =
+            flags.length === 0
+              ? {}
+              : { interactive: tsgitTodo(pair.ours, ['pick', 'pick', 'pick']) };
+          const sut = tsgitRefusal;
+
+          // Act
+          const peer = tryRunGitWithExit(
+            ['-C', pair.peer, 'rebase', ...flags, '--autostash', 'main'],
+            { env: { ...runGitEnv(), GIT_SEQUENCE_EDITOR: 'true' } },
+          );
+          const error = await sut((repo) =>
+            repo.rebase.run({ upstream: 'main', autostash: true, ...interactive }),
+          );
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+          const autostashOf = (dir: string): string =>
+            readFileSync(path.join(dir, '.git', 'rebase-merge', 'autostash'), 'utf8').trim();
+          for (const dir of [pair.peer, pair.ours]) {
+            expect(readdirSync(path.join(dir, '.git', 'rebase-merge'))).toEqual(['autostash']);
+          }
+          const stashShape = (dir: string): ReadonlyArray<string> => [
+            git(dir, 'rev-parse', `${autostashOf(dir)}^1`, `${autostashOf(dir)}^{tree}`),
+            git(dir, 'status', '--porcelain'),
+            git(dir, 'stash', 'list'),
+            readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8'),
+            fileOrAbsent(path.join(dir, '.git', 'ORIG_HEAD')),
+            fileOrAbsent(path.join(dir, '.git', 'REBASE_HEAD')),
+          ];
+          expect(stashShape(pair.ours)).toEqual(stashShape(pair.peer));
+        },
+      );
+
+      it('Then a valueless commit.cleanup lets an unstaged change refuse --continue first, as git does', async () => {
+        // Arrange
+        await refusedInteractiveStop('pick');
+        addValuelessCleanup();
+        for (const dir of [pair.peer, pair.ours]) writeWork(dir, 'a', 'changed\n');
+        const sut = tsgitRefusal;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--continue');
+        const error = await sut((repo) => repo.rebase.continue());
+
+        // Assert
+        expect(peer.exitCode).toBe(1);
+        expect(error).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['a'], untracked: [] });
+        sameStop();
+      });
+
+      it('Then a valueless commit.cleanup lets an unresolved conflict refuse --continue first, as git does', async () => {
+        // Arrange
+        await conflictStop();
+        addValuelessCleanup();
+        const sut = tsgitRefusal;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--continue');
+        const error = await sut((repo) => repo.rebase.continue());
+
+        // Assert
+        expect(peer.exitCode).toBe(1);
+        expect(error).toMatchObject({ code: 'MERGE_HAS_CONFLICTS', paths: ['f'] });
+      });
+
+      it.each([
+        ['a flat hook-refused pick', refusedPlainStop],
+        ['an interactive hook-refused pick', () => refusedInteractiveStop('pick')],
+        ['an edit', editStop],
+        ['an interactive conflict', conflictStop],
+      ] as const)(
+        'Then a valueless commit.cleanup refuses --skip of %s stop after the reset, as git does',
+        async (_stop, stopOn) => {
+          // Arrange
+          await stopOn();
+          addValuelessCleanup();
+          const sut = tsgitRefusal;
+
+          // Act
+          const peer = gitRebaseStep(pair.peer, '--skip');
+          const error = await sut((repo) => repo.rebase.skip());
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+          sameStop();
         },
       );
 
@@ -3348,9 +3531,6 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
             : '<absent>';
         }),
       ];
-
-      const oidFree = (lines: ReadonlyArray<string>): ReadonlyArray<string> =>
-        lines.map((text) => text.replace(/[0-9a-f]{40}/g, '<oid>'));
 
       it.each([
         ['fixup', 'fixup', 't-a'],

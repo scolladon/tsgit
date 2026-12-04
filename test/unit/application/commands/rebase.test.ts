@@ -6,8 +6,13 @@ import { branchCreate } from '../../../../src/application/commands/branch.js';
 import { checkout } from '../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
+import {
+  stagedChangePaths,
+  unstagedChangePaths,
+} from '../../../../src/application/commands/internal/clean-work-tree.js';
 import { bindRebaseNamespace } from '../../../../src/application/commands/internal/rebase-namespace.js';
 import {
+  type RebaseRunInput,
   rebaseAbort,
   rebaseContinue,
   rebaseRun,
@@ -7029,6 +7034,30 @@ const dataOfError = async (run: () => Promise<unknown>): Promise<unknown> => {
   return undefined;
 };
 
+const SKIP_DROPPED_MARKERS: ReadonlyArray<string> = ['AUTO_MERGE', 'CHERRY_PICK_HEAD', 'MERGE_MSG'];
+const SKIP_KEPT_MARKERS: ReadonlyArray<string> = ['REBASE_HEAD', 'ORIG_HEAD'];
+
+/** git's skip resets to HEAD and drops the pick markers before its sequencer dies on the
+ *  config; every `rebase-merge/` file, `REBASE_HEAD` and `ORIG_HEAD` stay as they were. */
+const expectSkippedStop = async (
+  ctx: Context,
+  before: ReadonlyMap<string, string>,
+): Promise<void> => {
+  const gitDir = ctx.layout.gitDir;
+  const kept = SKIP_KEPT_MARKERS.map((name) => `${gitDir}/${name}`);
+  const stopState = (files: ReadonlyMap<string, string>) =>
+    [...files].filter(
+      ([file]) => file.startsWith(`${gitDir}/rebase-merge/`) || kept.includes(file),
+    );
+  expect(stopState(await snapshotFiles(ctx))).toEqual(stopState(before));
+  for (const name of SKIP_DROPPED_MARKERS) {
+    expect(await ctx.fs.exists(`${gitDir}/${name}`)).toBe(false);
+  }
+  const head = await readCommit(ctx, await resolveRef(ctx, 'HEAD' as RefName));
+  expect(await stagedChangePaths(ctx, head.tree)).toEqual([]);
+  expect(await unstagedChangePaths(ctx)).toEqual([]);
+};
+
 const headMessage = async (ctx: Context): Promise<string> =>
   (await readCommit(ctx, await resolveRef(ctx, 'HEAD' as RefName))).message;
 
@@ -7261,6 +7290,39 @@ describe('rebaseRun (flat pick commit hooks)', () => {
       });
     });
 
+    describe('When a rebase of a dirty tree starts with autostash', () => {
+      it.each([
+        ['plain', (): Partial<RebaseRunInput> => ({})],
+        [
+          'interactive',
+          (t1: ObjectId): Partial<RebaseRunInput> => ({
+            interactive: [{ action: 'pick', oid: t1 }],
+          }),
+        ],
+      ])('Then the %s run refuses with the autostash kept in rebase-merge', async (_mode, todo) => {
+        // Arrange
+        const { ctx, t1 } = await seedFlatPicks({}, '\n[commit]\n\tcleanup\n');
+        const topic = await resolveRef(ctx, 'refs/heads/topic' as RefName);
+        await ctx.fs.writeUtf8(work(ctx, 'base.txt'), 'dirty\n');
+        const sut = rebaseRun;
+
+        // Act
+        const error = await dataOfError(() =>
+          sut(ctx, { upstream: 'main', autostash: true, ...todo(t1) }),
+        );
+
+        // Assert
+        expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        const names = await ctx.fs.readdir(`${ctx.layout.gitDir}/rebase-merge`);
+        expect(names.map((entry) => entry.name)).toEqual(['autostash']);
+        const stash = (await readMerge(ctx, 'autostash')).trim() as ObjectId;
+        expect((await readCommit(ctx, stash)).parents[0]).toBe(topic);
+        expect(await ctx.fs.readUtf8(work(ctx, 'base.txt'))).toBe('base\n');
+        expect(await headIsSymbolic(ctx)).toBe(true);
+        expect(await resolveRef(ctx, 'refs/heads/topic' as RefName)).toBe(topic);
+      });
+    });
+
     describe('When a refused stop is continued, skipped or aborted', () => {
       const refusedStop = async (): Promise<Context> => {
         const { ctx } = await seedFlatPicks({ 'prepare-commit-msg': { exitCode: 1 } });
@@ -7270,13 +7332,11 @@ describe('rebaseRun (flat pick commit hooks)', () => {
         return ctx;
       };
 
-      it.each([
-        ['continue', rebaseContinue],
-        ['skip', rebaseSkip],
-      ])('Then %s refuses and leaves the stop untouched', async (_name, sut) => {
+      it('Then continue refuses and leaves the stop untouched', async () => {
         // Arrange
         const ctx = await refusedStop();
         const before = await snapshotFiles(ctx);
+        const sut = rebaseContinue;
 
         // Act
         const error = await dataOfError(() => sut(ctx));
@@ -7284,6 +7344,72 @@ describe('rebaseRun (flat pick commit hooks)', () => {
         // Assert
         expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
         expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+
+      it('Then continue over an unstaged change refuses on the change first', async () => {
+        // Arrange
+        const ctx = await refusedStop();
+        await ctx.fs.writeUtf8(work(ctx, 'base.txt'), 'changed\n');
+        const sut = rebaseContinue;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual({
+          code: 'WORKING_TREE_DIRTY',
+          localChanges: ['base.txt'],
+          untracked: [],
+        });
+      });
+
+      it('Then continue over an unresolved conflict refuses on the conflict first', async () => {
+        // Arrange
+        const ctx = await seedConflict();
+        await appendConfig(ctx, '\n[commit]\n\tcleanup\n');
+        invalidateConfigCache(ctx);
+        const sut = rebaseContinue;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx));
+
+        // Assert
+        expect(error).toMatchObject({ code: 'MERGE_HAS_CONFLICTS', paths: ['f.txt'] });
+      });
+
+      it('Then skip resets the stop and drops its pick markers before it refuses', async () => {
+        // Arrange
+        const ctx = await refusedStop();
+        const before = await snapshotFiles(ctx);
+        const sut = rebaseSkip;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx));
+
+        // Assert
+        expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        await expectSkippedStop(ctx, before);
+        const gitDir = ctx.layout.gitDir;
+        const marked = SKIP_DROPPED_MARKERS.filter((name) => before.has(`${gitDir}/${name}`));
+        expect(marked).toEqual(SKIP_DROPPED_MARKERS);
+        expect(await ctx.fs.exists(work(ctx, 't1.txt'))).toBe(false);
+      });
+
+      it('Then skip of a pick refused for a staged change resets it before it refuses', async () => {
+        // Arrange
+        const { ctx } = await seedStagedGitlink({ ontoSub: GITLINK_A });
+        await dataOf(() => rebaseRun(ctx, { upstream: 'side' }));
+        await appendConfig(ctx, '\n[commit]\n\tcleanup\n');
+        invalidateConfigCache(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = rebaseSkip;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx));
+
+        // Assert
+        expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        await expectSkippedStop(ctx, before);
       });
 
       it('Then abort succeeds', async () => {
@@ -7464,6 +7590,45 @@ describe('rebaseRun (interactive pick-step commit hooks)', () => {
         expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
         expect(await resolveRef(ctx, 'refs/heads/topic' as RefName)).toBe(topic);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+      });
+    });
+
+    describe('When an interactive stop is skipped', () => {
+      const conflictStop = async (): Promise<Context> => {
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        const picks = [t1, t2, t3].map((oid) => ({ action: 'pick' as const, oid }));
+        await rebaseRun(ctx, { upstream: 'main', interactive: picks });
+        return ctx;
+      };
+      const editStop = async (): Promise<Context> => {
+        const { ctx, t1, t2 } = await seedFlatPicks({});
+        const todo = [
+          { action: 'edit' as const, oid: t1 },
+          { action: 'pick' as const, oid: t2 },
+        ];
+        await rebaseRun(ctx, { upstream: 'main', interactive: todo });
+        return ctx;
+      };
+
+      it.each([
+        ['conflict', conflictStop],
+        ['edit', editStop],
+      ])('Then the %s stop is reset before the skip refuses', async (_stop, stopOn) => {
+        // Arrange
+        const ctx = await stopOn();
+        await appendConfig(ctx, '\n[commit]\n\tcleanup\n');
+        invalidateConfigCache(ctx);
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const before = await snapshotFiles(ctx);
+        const sut = rebaseSkip;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx));
+
+        // Assert
+        expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        await expectSkippedStop(ctx, before);
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
       });
     });
   });

@@ -66,7 +66,7 @@ the design are flagged **[contradicts design]**.
 | PL11 | `fixup c2, fixup …` last fixup meld, hook empties the file | commits an **empty** message, exit 0. |
 | PL12 | last `squash` meld, hook empties the file | exit 1, `Aborting commit due to empty commit message.`; the meld stop of PL6 is left. tsgit's `sanitizeMessage(…, { allowEmpty: false })` throws `EMPTY_COMMIT_MESSAGE`, which `hookRefusal` already treats as a refusal. |
 | PL13 | plain and `-r`, `commit.cleanup=strip`, hook rewrites the file to `# only\n` | every pick and the merge commit an **empty** message, exit 0; reflog `rebase (pick):` / `rebase (merge):` (no trailing space). R4's "strip emptying a message" is answered: it commits. |
-| PL14 | valueless `[commit] cleanup` (no `=`) | `git rebase main`: exit 128, `error: missing value for 'commit.cleanup'` + `fatal: bad config variable …`, before any state change (HEAD stays on topic). `rebase --continue` and `--skip` from a stop: exit 128, the stop untouched. `--abort`: succeeds. Not covered by the design. See DC-P1. |
+| PL14 | valueless `[commit] cleanup` (no `=`) | `git rebase main`: exit 128, `error: missing value for 'commit.cleanup'` + `fatal: bad config variable …`, before any state change (HEAD stays on topic). `rebase --continue` from a stop: exit 128 after its unstaged/unmerged check (exit 1 first), the stop untouched; `--skip`: exit 128 after the reset, which drops `AUTO_MERGE`, `CHERRY_PICK_HEAD` and `MERGE_MSG`. `rebase --autostash`: exit 128 after `rebase-merge/autostash` is written. `--abort`: succeeds. Not covered by the design. See DC-P1. |
 
 ## Decision candidates (new in planning; the plan follows each recommendation)
 

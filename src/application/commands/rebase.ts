@@ -158,6 +158,7 @@ import {
   protectedResetWorktreeToCommit,
   type WorktreeRefusal,
 } from './internal/reset-worktree.js';
+import { rejectUnmergedIndex } from './internal/unmerged-index.js';
 import { writeContinuedIndex } from './internal/write-index-cache-tree.js';
 import { applyAutostash, createAutostash } from './stash.js';
 
@@ -1099,8 +1100,8 @@ export const rebaseRun = async (
   const preflight = await cleanWorkTreePreflight(ctx, await treeOf(ctx, sides.headCommit));
   if (input.interactive !== undefined) {
     await assertDiffConfigValid(ctx, 'basic');
-    await assertCommitCleanupValued(ctx);
     if (stash !== undefined) await writeAutostash(ctx, stash);
+    await assertCommitCleanupValued(ctx);
     const { branch, headCommit, upstream, onto, ontoName } = sides;
     const interactiveSides = { branch, headCommit, upstream, onto, ontoName };
     return startInteractive(ctx, sides.upstreamName, input.interactive, interactiveSides);
@@ -1128,12 +1129,14 @@ const replayUnlessUpToDate = async (
     return finishUpToDate(ctx, run.stash);
   }
   await assertDiffConfigValid(ctx, 'basic');
-  await assertCommitCleanupValued(ctx);
   if (run.stash !== undefined) await writeAutostash(ctx, run.stash);
+  await assertCommitCleanupValued(ctx);
   return startReplay(ctx, mode, sides, run);
 };
 
-/** git reads `commit.cleanup` when its sequencer commits, so a valueless key dies once work is due. */
+/** git reads `commit.cleanup` when its sequencer starts, so a valueless key dies once work is due:
+ *  after the autostash is recorded, after `--continue`'s unstaged and unmerged checks, after
+ *  `--skip`'s reset. */
 const assertCommitCleanupValued = (ctx: Context): Promise<void> =>
   assertNoValuelessConfig(ctx, 'commit', undefined, ['cleanup']);
 
@@ -1226,9 +1229,10 @@ export const rebaseContinue = async (ctx: Context): Promise<RebaseResult> => {
   });
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
-  await assertCommitCleanupValued(ctx);
   await assertNothingUnstaged(ctx);
   await assertEverySourceLoadable(ctx);
+  await assertNothingUnmerged(ctx);
+  await assertCommitCleanupValued(ctx);
   if (progress.rescheduled) return continueRescheduled(ctx, progress);
   const state = (await readRebaseState(ctx)) as RebaseState;
   if (isInteractiveState(state)) return rebaseContinueInteractive(ctx, state);
@@ -1329,6 +1333,7 @@ const meldGroupOf = async (
 const skipRescheduled = async (ctx: Context, progress: RebaseProgress): Promise<RebaseResult> => {
   const head = await resolveRef(ctx, HEAD);
   await protectedResetWorktreeToCommit(ctx, head);
+  await assertCommitCleanupValued(ctx);
   return retryRescheduledPick(ctx, progress, head);
 };
 
@@ -1381,6 +1386,11 @@ const assertNothingUnstaged = async (ctx: Context): Promise<void> => {
   const unstaged = await unstagedChangePaths(ctx);
   if (unstaged.length > 0) throw workingTreeDirty({ localChanges: unstaged, untracked: [] });
 };
+
+/** The same gate's unmerged half: a path still conflicted stops `--continue` before its
+ *  sequencer reads any config. */
+const assertNothingUnmerged = async (ctx: Context): Promise<void> =>
+  rejectUnmergedIndex((await readIndex(ctx)).entries);
 
 const replayContextOf = (
   state: Pick<RebaseProgress, 'headName' | 'onto' | 'origHead' | 'done' | 'remaining'>,
@@ -1455,14 +1465,11 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
   });
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
-  await assertCommitCleanupValued(ctx);
   await assertEverySourceLoadable(ctx);
   if (progress.rescheduled) return skipRescheduled(ctx, progress);
   const state = (await readRebaseState(ctx)) as RebaseState;
   if (isInteractiveState(state)) return rebaseSkipInteractive(ctx, state);
-  const currentHead = await resolveRef(ctx, HEAD);
-  await protectedResetWorktreeToCommit(ctx, currentHead);
-  await removeBranchState(ctx, 'silent');
+  const currentHead = await resetSkippedStop(ctx);
   // git's continue records the skipped commit as rewritten to HEAD.
   const skipped = [stoppedCommit(state), currentHead] as const;
   const policy = await readRedundantCommitPolicy(ctx);
@@ -1470,6 +1477,16 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
     applied: [],
     rewritten: [...(await readRewrittenList(ctx)), skipped],
   });
+};
+
+/** git's skip is `reset --hard` to HEAD plus dropping the stop's markers; only then does its
+ *  sequencer read `commit.cleanup`, so a valueless key dies on the reset stop. */
+const resetSkippedStop = async (ctx: Context): Promise<ObjectId> => {
+  const head = await resolveRef(ctx, HEAD);
+  await protectedResetWorktreeToCommit(ctx, head);
+  await removeBranchState(ctx, 'silent');
+  await assertCommitCleanupValued(ctx);
+  return head;
 };
 
 /**
@@ -2705,9 +2722,7 @@ const isEditStop = (state: RebaseState): state is RebaseState & { readonly amend
  *  already made, so it stays and the remaining todo replays on top of it; a
  *  conflict stop never committed, so HEAD already sits at the last good pick. */
 const rebaseSkipInteractive = async (ctx: Context, state: RebaseState): Promise<RebaseResult> => {
-  const target = await resolveRef(ctx, HEAD);
-  await protectedResetWorktreeToCommit(ctx, target);
-  await removeBranchState(ctx, 'silent');
+  const target = await resetSkippedStop(ctx);
   if (isEditStop(state)) return rebaseContinueInteractive(ctx, state);
   const ic: InteractiveContext = {
     branch: branchOf(state.headName),
