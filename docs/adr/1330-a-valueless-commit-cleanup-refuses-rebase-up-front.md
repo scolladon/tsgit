@@ -15,7 +15,7 @@ ADR-1325 makes the sequencer read `commit.cleanup`. git 2.56.1 refuses a valuele
 git dies after some state is written, not before all of it:
 
 - `rebase --autostash` over a dirty tree: the autostash is created, the tree reset, and `.git/rebase-merge/autostash` written (the only file there); HEAD stays on the branch.
-- `--continue`: an unstaged change or an unmerged path refuses first (exit 1, `You must edit all merge conflicts …`); the config death comes after.
+- `--continue`: an unstaged change or an unmerged path refuses first (exit 1, `You must edit all merge conflicts …`); a primary object store git cannot set up (a multi-pack-index it refuses) dies next; the config death comes after, and an alternate's broken multi-pack-index only after that, at the commit's first lookup.
 - `--skip`: the stop is reset to HEAD (index and work tree), and `AUTO_MERGE`, `CHERRY_PICK_HEAD` and `MERGE_MSG` are removed; every `rebase-merge/` file (`done`, `rewritten-list` and `msgnum` included), `REBASE_HEAD` and `ORIG_HEAD` stay. Same on a conflict stop, a hook-refused pick stop and an `edit` stop.
 
 ## Options considered
@@ -40,4 +40,4 @@ git dies after some state is written, not before all of it:
 
 ## Notes
 
-The guard sits where git dies, after the checks git runs first: in `rebaseRun` after `writeAutostash` and before the first replay; in `rebaseContinue` after the unstaged and unmerged checks; in `rebaseSkip` after the reset and the removal of the stop's markers, on the flat, interactive and rescheduled paths. Pinned in `test/integration/rebase-interop.test.ts`.
+The guard sits where git dies, after the checks git runs first: in `rebaseRun` after `writeAutostash` and before the first replay; in `rebaseContinue` after the unstaged and unmerged checks and the primary store's gate, before every other source's gate; in `rebaseSkip` after the reset and the removal of the stop's markers, on the flat, interactive and rescheduled paths. Pinned in `test/integration/rebase-interop.test.ts`.

@@ -49,6 +49,7 @@ import {
   tryRunGitWithExit,
   writeTreeOf,
 } from './interop-helpers.js';
+import { mutateMidxOrThrow } from './midx-fixture-helpers.js';
 import { outcomeOfGitStderr } from './occupant-displacement-fixtures.js';
 import {
   clearHookFlags,
@@ -63,6 +64,12 @@ import {
 } from './rebase-hook-log.js';
 
 const FIXED_DATE = '1700000000 +0000';
+
+/** A multi-pack-index whose signature git and tsgit both refuse to load. */
+const flipSignature = (bytes: Buffer): Buffer => {
+  bytes[3] = (bytes[3] ?? 0) ^ 0x01;
+  return bytes;
+};
 
 const configGit = (dir: string): void => {
   git(dir, 'config', 'user.name', 'Ada');
@@ -3368,6 +3375,130 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
             fileOrAbsent(path.join(dir, '.git', 'REBASE_HEAD')),
           ];
           expect(stashShape(pair.ours)).toEqual(stashShape(pair.peer));
+        },
+      );
+
+      it.each([
+        ['diff.x.textconv', '[diff "x"]\n\ttextconv\n', 'CONFIG_MISSING_VALUE', []],
+        ['diff.x.textconv', '[diff "x"]\n\ttextconv\n', 'CONFIG_MISSING_VALUE', ['-i']],
+        ['diff.renamelimit', '[diff]\n\trenameLimit = bogus\n', 'CONFIG_BAD_NUMERIC_VALUE', []],
+        ['diff.renamelimit', '[diff]\n\trenameLimit = bogus\n', 'CONFIG_BAD_NUMERIC_VALUE', ['-i']],
+      ] as const)(
+        'Then a broken %s refuses an autostash run over a dirty tree before stashing, as git does',
+        async (key, config, code, flags) => {
+          // Arrange
+          prepare();
+          for (const dir of [pair.peer, pair.ours]) {
+            appendFileSync(path.join(dir, '.git', 'config'), config);
+            writeWork(dir, 'a', 'dirty\n');
+          }
+          const interactive =
+            flags.length === 0
+              ? {}
+              : { interactive: tsgitTodo(pair.ours, ['pick', 'pick', 'pick']) };
+          const sut = tsgitRefusal;
+
+          // Act
+          const peer = tryRunGitWithExit(
+            ['-C', pair.peer, 'rebase', ...flags, '--autostash', 'main'],
+            { env: { ...runGitEnv(), GIT_SEQUENCE_EDITOR: 'true' } },
+          );
+          const error = await sut((repo) =>
+            repo.rebase.run({ upstream: 'main', autostash: true, ...interactive }),
+          );
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Cannot autostash');
+          expect(error).toMatchObject({ code, key });
+          const refusedShape = (dir: string): ReadonlyArray<string> => [
+            readFileSync(path.join(dir, 'a'), 'utf8'),
+            readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8'),
+            String(existsSync(path.join(dir, '.git', 'rebase-merge'))),
+            String(tryRunGit(['-C', dir, 'rev-parse', '-q', '--verify', 'refs/stash']).ok),
+          ];
+          expect(refusedShape(pair.ours)).toEqual(refusedShape(pair.peer));
+          expect(refusedShape(pair.peer)).toEqual([
+            'dirty\n',
+            'ref: refs/heads/topic\n',
+            'false',
+            'false',
+          ]);
+        },
+      );
+
+      /** Packs `dir`'s objects behind a multi-pack-index whose signature git and tsgit both refuse. */
+      const corruptPrimaryMidx = (dir: string): void => {
+        git(dir, 'repack', '-q', '-a', '-d');
+        git(dir, 'multi-pack-index', 'write');
+        mutateMidxOrThrow(
+          path.join(dir, '.git', 'objects', 'pack', 'multi-pack-index'),
+          flipSignature,
+        );
+      };
+      /** Lists a packed copy of `dir` as an alternate whose multi-pack-index is refused. */
+      const corruptAlternateMidx = (dir: string): void => {
+        const alternate = path.join(dir, '.git', 'alternate.git');
+        runGit(['clone', '-q', '--no-local', '--bare', dir, alternate]);
+        git(alternate, 'multi-pack-index', 'write');
+        mutateMidxOrThrow(
+          path.join(alternate, 'objects', 'pack', 'multi-pack-index'),
+          flipSignature,
+        );
+        writeFileSync(
+          path.join(dir, '.git', 'objects', 'info', 'alternates'),
+          `${path.join(alternate, 'objects')}\n`,
+        );
+      };
+      const resolveF = (): void => {
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'f', 'RESOLVED\n');
+          git(dir, 'add', 'f');
+        }
+      };
+
+      it.each([
+        {
+          stop: 'an unresolved conflict',
+          store: 'primary',
+          resolve: (): void => {},
+          corrupt: corruptPrimaryMidx,
+          exit: 1,
+          refusal: { code: 'MERGE_HAS_CONFLICTS', paths: ['f'] },
+        },
+        {
+          stop: 'a resolved conflict',
+          store: 'primary',
+          resolve: resolveF,
+          corrupt: corruptPrimaryMidx,
+          exit: 128,
+          refusal: { code: 'INVALID_MULTI_PACK_INDEX', check: 'signature' },
+        },
+        {
+          stop: 'a resolved conflict',
+          store: 'alternate',
+          resolve: resolveF,
+          corrupt: corruptAlternateMidx,
+          exit: 128,
+          refusal: { code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' },
+        },
+      ])(
+        'Then --continue of $stop over a broken $store store and a valueless commit.cleanup refuses as git does',
+        async ({ resolve, corrupt, exit, refusal }) => {
+          // Arrange
+          await conflictStop();
+          resolve();
+          for (const dir of [pair.peer, pair.ours]) corrupt(dir);
+          addValuelessCleanup();
+          const sut = tsgitRefusal;
+
+          // Act
+          const peer = gitRebaseStep(pair.peer, '--continue');
+          const error = await sut((repo) => repo.rebase.continue());
+
+          // Assert
+          expect(peer.exitCode).toBe(exit);
+          expect(error).toMatchObject(refusal);
         },
       );
 

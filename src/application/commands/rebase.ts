@@ -75,7 +75,10 @@ import {
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
 import { mergeBasesOf } from '../primitives/merge-base.js';
-import { assertEverySourceLoadable } from '../primitives/object-store.js';
+import {
+  assertEverySourceLoadable,
+  assertPrimarySourceLoadable,
+} from '../primitives/object-store.js';
 import { readIndex } from '../primitives/read-index.js';
 import { getRefStore } from '../primitives/ref-store.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
@@ -1052,7 +1055,8 @@ const autostashIfWanted = async (
   given: boolean | undefined,
 ): Promise<ObjectId | undefined> => {
   if (!(given ?? (await configuredAutostash(ctx, 'rebase')) ?? false)) return undefined;
-  const stash = await createAutostash(ctx);
+  // git's `stash create` reads the basic diff config, so a dirty tree refuses before it is stashed.
+  const stash = await createAutostash(ctx, () => assertDiffConfigValid(ctx, 'basic'));
   if (stash !== undefined) {
     ctx.logger?.info?.(`Created autostash: ${await abbreviateObjectId(ctx, stash)}`);
   }
@@ -1231,9 +1235,10 @@ export const rebaseContinue = async (ctx: Context): Promise<RebaseResult> => {
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
   await assertNothingUnstaged(ctx);
-  await assertEverySourceLoadable(ctx);
   await assertNothingUnmerged(ctx);
+  await assertPrimarySourceLoadable(ctx);
   await assertCommitCleanupValued(ctx);
+  await assertEverySourceLoadable(ctx);
   if (progress.rescheduled) return continueRescheduled(ctx, progress);
   const state = (await readRebaseState(ctx)) as RebaseState;
   if (isInteractiveState(state)) return rebaseContinueInteractive(ctx, state);

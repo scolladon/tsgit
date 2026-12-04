@@ -9,6 +9,7 @@ import {
 import * as repoSettingsGateMod from '../../../../src/application/primitives/internal/repo-settings-gate.js';
 import {
   assertEverySourceLoadable,
+  assertPrimarySourceLoadable,
   everySourceLoadable,
   getObjectStore,
   narrowObjectSourceAccess,
@@ -903,6 +904,46 @@ describe('assertEverySourceLoadable', () => {
         // Assert
         await expect(attempt).rejects.toBe(primaryError);
         expect(alternate).not.toHaveBeenCalled();
+      });
+    });
+  });
+});
+
+describe('assertPrimarySourceLoadable', () => {
+  describe('Given a primary and an corrupt alternate', () => {
+    describe('When asserting the primary source', () => {
+      it('Then it resolves without asking the alternate', async () => {
+        // Arrange
+        const ctx = await contextWithCorruptAlternate();
+        const store = await getObjectStore(ctx);
+        const alternate = vi.spyOn(requireAlternate(store).registry, 'assertLoadable');
+
+        // Act
+        const sut = assertPrimarySourceLoadable;
+        const data = await rejectionData(sut(ctx));
+
+        // Assert
+        expect(data).toBeUndefined();
+        expect(alternate).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Given an corrupt primary', () => {
+    describe('When asserting the primary source', () => {
+      it('Then it rejects with the primary error', async () => {
+        // Arrange
+        const ctx = await contextWithCorruptAlternate();
+        const store = await getObjectStore(ctx);
+        const primaryError = new Error('primary first');
+        vi.spyOn(store.primary.registry, 'assertLoadable').mockRejectedValue(primaryError);
+
+        // Act
+        const sut = assertPrimarySourceLoadable;
+        const attempt = sut(ctx);
+
+        // Assert
+        await expect(attempt).rejects.toBe(primaryError);
       });
     });
   });

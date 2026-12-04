@@ -746,10 +746,21 @@ const finishStashReset = async (ctx: Context, opts: StashPushInput): Promise<voi
   await runInformationalHook(ctx, 'post-checkout', { args: [head, head, FILE_FLAG] });
 };
 
-/** git's `stash create` then `reset --hard`: the local changes as an unrecorded stash. */
-export const createAutostash = async (ctx: Context): Promise<ObjectId | undefined> => {
+/** git's `stash create` then `reset --hard`: the local changes as an unrecorded stash.
+ *  `beforeSnapshot` runs only once there is something to stash — where git spawns
+ *  `stash create`, whose own config read can refuse. */
+export const createAutostash = async (
+  ctx: Context,
+  beforeSnapshot: () => Promise<void> = async () => {},
+): Promise<ObjectId | undefined> => {
   const workDir = requireWorkTree(ctx, 'rebase');
-  const result = await stashAndReset(ctx, workDir, { message: AUTOSTASH }, async () => {});
+  const result = await stashAndReset(
+    ctx,
+    workDir,
+    { message: AUTOSTASH },
+    async () => {},
+    beforeSnapshot,
+  );
   return result.kind === 'saved' ? result.stash : undefined;
 };
 
@@ -761,6 +772,7 @@ const stashAndReset = async (
   workDir: string,
   opts: StashPushInput,
   record: (w: { readonly stash: ObjectId; readonly message: string }) => Promise<void>,
+  beforeSnapshot: () => Promise<void> = async () => {},
 ): Promise<StashPushResult> => {
   const head = await readHeadRaw(ctx);
   const base = await resolveBase(ctx, head);
@@ -769,6 +781,7 @@ const stashAndReset = async (
   try {
     const found = await findLocalChanges(ctx, opts, base);
     if (!hasLocalChanges(found)) return { kind: 'no-local-changes' };
+    await beforeSnapshot();
     const { iTree } = found;
     const w = await createStashCommits(ctx, workDir, { base, found, opts });
     const { untracked, working } = w;

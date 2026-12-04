@@ -6,6 +6,7 @@ import { checkout } from '../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { rebaseAbort, rebaseRun } from '../../../../src/application/commands/rebase.js';
+import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
@@ -26,6 +27,11 @@ const commitFile = async (ctx: Context, name: string, body = `${name}\n`): Promi
 
 const stashRef = async (ctx: Context): Promise<string> =>
   (await getRefStore(ctx).resolveDirect('refs/stash' as RefName)).kind;
+
+const ctxAppend = async (ctx: Context, config: string): Promise<void> => {
+  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+  invalidateConfigCache(ctx);
+};
 
 /** topic: base, f, t1; main: base, f, u1 (rewriting f when `upstreamTouchesF`). Then f is dirtied. */
 const seed = async (
@@ -161,6 +167,99 @@ describe('rebaseRun with autostash', () => {
       const obj = await readObject(ctx, stash as ObjectId);
       expect(obj.type === 'commit' && obj.data.message).toBe('On topic: autostash');
       expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('dirty\n');
+    });
+  });
+
+  describe('Given a dirty tree and a basic diff key git cannot read', () => {
+    const BROKEN_DIFF_KEYS = [
+      { key: 'diff.x.textconv', config: '[diff "x"]\n\ttextconv\n', code: 'CONFIG_MISSING_VALUE' },
+      {
+        key: 'diff.renamelimit',
+        config: '[diff]\n\trenameLimit = bogus\n',
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+      },
+    ];
+    const RUNS: ReadonlyArray<readonly [string, Parameters<typeof rebaseRun>[1]]> = [
+      ['a plain run', { upstream: 'main', autostash: true }],
+      ['an interactive run', { upstream: 'main', autostash: true, interactive: [] }],
+      ['an up-to-date run', { upstream: 'topic', autostash: true }],
+    ];
+
+    const brokenDiffRepo = async (config: string) => {
+      const seeded = await seed();
+      await ctxAppend(seeded.ctx, config);
+      return seeded;
+    };
+
+    describe.each(BROKEN_DIFF_KEYS)('When $key is broken', ({ key, config, code }) => {
+      it.each(RUNS)(
+        'Then %s refuses before stashing and leaves the tree dirty',
+        async (_run, input) => {
+          // Arrange
+          const { ctx, logger } = await brokenDiffRepo(config);
+          const headBefore = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/HEAD`);
+          const sut = rebaseRun;
+          let caught: TsgitError | undefined;
+
+          // Act
+          try {
+            await sut(ctx, input);
+          } catch (err) {
+            caught = err as TsgitError;
+          }
+
+          // Assert
+          expect(caught?.data).toMatchObject({ code, key });
+          expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('dirty\n');
+          expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+          expect(await stashRef(ctx)).toBe('missing');
+          expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/HEAD`)).toBe(headBefore);
+          expect(logger.info).not.toHaveBeenCalled();
+        },
+      );
+    });
+  });
+
+  describe('Given a clean tree and a broken basic diff key', () => {
+    describe('When rebased with autostash', () => {
+      it('Then it refuses once work is due, before writing any rebase state', async () => {
+        // Arrange
+        const { ctx } = await seed();
+        await write(ctx, 'f', 'f\n');
+        await ctxAppend(ctx, '[diff "x"]\n\ttextconv\n');
+        const sut = rebaseRun;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut(ctx, { upstream: 'main', autostash: true });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toMatchObject({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'diff.x.textconv',
+        });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+      });
+    });
+
+    describe('When an up-to-date branch is rebased with autostash', () => {
+      it('Then it reports up to date', async () => {
+        // Arrange
+        const { ctx } = await seed();
+        await write(ctx, 'f', 'f\n');
+        await ctxAppend(ctx, '[diff "x"]\n\ttextconv\n');
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, { upstream: 'topic', autostash: true });
+
+        // Assert
+        expect(result).toEqual({ kind: 'up-to-date' });
+      });
     });
   });
 });

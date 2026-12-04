@@ -4440,6 +4440,30 @@ describe('rebase at a shallow boundary', () => {
   });
 });
 
+const ALTERNATE_OBJECTS = '/repo/alt/objects';
+
+/** A conflict stop resolved and staged, over a context that lists an alternate object store. */
+const resolvedStopWithAlternate = async (): Promise<Context> => {
+  const ctx = createMemoryContext({
+    files: {
+      '/repo/.git/objects/info/alternates': new TextEncoder().encode(`${ALTERNATE_OBJECTS}\n`),
+    },
+  });
+  await ctx.fs.mkdir(ALTERNATE_OBJECTS);
+  await seedConflict(ctx);
+  await resolveToHead(ctx, 'l1\nRESOLVED\n');
+  return ctx;
+};
+
+/** Makes the listed alternate, not the primary, refuse to load. */
+const failAlternateLoad = async (ctx: Context): Promise<void> => {
+  const [, alternate] = (await objectStoreMod.getObjectStore(ctx)).sources;
+  if (alternate === undefined) throw new Error('expected an alternate source');
+  vi.spyOn(alternate.registry, 'assertLoadable').mockRejectedValue(
+    new Error('alternate cannot load'),
+  );
+};
+
 describe('Given an alternate that fails to load', () => {
   describe('When rebaseRun', () => {
     it('Then it rejects with the alternate error and leaves every file untouched', async () => {
@@ -4498,6 +4522,7 @@ describe('Given an alternate that fails to load', () => {
     it('Then it rejects with the alternate error and leaves every file untouched', async () => {
       // Arrange
       const ctx = await seedConflict();
+      await resolveToHead(ctx, 'l1\nRESOLVED\n');
       const before = await snapshotFiles(ctx);
       const loadError = await failSourceLoad(ctx);
       const sut = rebaseContinue;
@@ -4508,6 +4533,55 @@ describe('Given an alternate that fails to load', () => {
       // Assert
       await expect(attempt).rejects.toBe(loadError);
       expect(await snapshotFiles(ctx)).toEqual(before);
+      vi.restoreAllMocks();
+    });
+  });
+  describe('When rebaseContinue over an unresolved conflict', () => {
+    it('Then the conflict refuses before the source is loaded', async () => {
+      // Arrange
+      const ctx = await seedConflict();
+      await failSourceLoad(ctx);
+      const sut = rebaseContinue;
+
+      // Act
+      const data = await dataOf(() => sut(ctx));
+
+      // Assert
+      expect(data).toMatchObject({ code: 'MERGE_HAS_CONFLICTS', paths: ['f.txt'] });
+      vi.restoreAllMocks();
+    });
+  });
+  describe('When rebaseContinue under a valueless commit.cleanup', () => {
+    it('Then the primary source refuses before the config', async () => {
+      // Arrange
+      const ctx = await seedConflict();
+      await resolveToHead(ctx, 'l1\nRESOLVED\n');
+      await appendConfig(ctx, '\n[commit]\n\tcleanup\n');
+      invalidateConfigCache(ctx);
+      const loadError = await failSourceLoad(ctx);
+      const sut = rebaseContinue;
+
+      // Act
+      const attempt = sut(ctx);
+
+      // Assert
+      await expect(attempt).rejects.toBe(loadError);
+      vi.restoreAllMocks();
+    });
+
+    it('Then the config refuses before an alternate is loaded', async () => {
+      // Arrange
+      const ctx = await resolvedStopWithAlternate();
+      await appendConfig(ctx, '\n[commit]\n\tcleanup\n');
+      invalidateConfigCache(ctx);
+      await failAlternateLoad(ctx);
+      const sut = rebaseContinue;
+
+      // Act
+      const data = await dataOf(() => sut(ctx));
+
+      // Assert
+      expect(data).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
       vi.restoreAllMocks();
     });
   });
