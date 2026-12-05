@@ -26,6 +26,7 @@ const {
   deleteRebaseHead,
   readRebaseHead,
   readRebaseProgress,
+  readLiveTodo,
   readRebaseState,
   readRedundantCommitPolicy,
   readRewrittenList,
@@ -455,6 +456,61 @@ describe('rebase-state', () => {
         expect(await read(ctx, 'no-reschedule-failed-exec')).toBe('');
       });
     });
+
+    describe('When readRebaseProgress reads a line naming no commit', () => {
+      it('Then started is false and done and remaining are empty', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseNotStarted(ctx, {
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          todo: [{ action: 'pick', oid: 'nosuch' as ObjectId }],
+          backup: STOP.backup,
+        });
+
+        // Act
+        const result = await readRebaseProgress(ctx);
+
+        // Assert
+        expect(result).toEqual({
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          done: [],
+          remaining: [],
+          stoppedSha: undefined,
+          rescheduled: true,
+          started: false,
+        });
+      });
+    });
+
+    describe('When readLiveTodo reads it', () => {
+      it('Then the raw lines come back', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseNotStarted(ctx, {
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          todo: [
+            { action: 'pick', oid: 'nosuch' as ObjectId },
+            { action: 'edit', oid: T1 },
+          ],
+          backup: STOP.backup,
+        });
+
+        // Act
+        const result = await readLiveTodo(ctx);
+
+        // Assert
+        expect(result).toEqual([
+          { action: 'pick', oid: 'nosuch' },
+          { action: 'edit', oid: T1 },
+        ]);
+      });
+    });
   });
 
   describe('Given a reset step refused before it ran', () => {
@@ -765,6 +821,7 @@ describe('rebase-state', () => {
           ],
           stoppedSha: T2,
           rescheduled: true,
+          started: true,
         });
       });
     });

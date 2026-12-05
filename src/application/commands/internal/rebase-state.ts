@@ -169,6 +169,8 @@ export interface RebaseProgress {
   readonly stoppedSha: ObjectId | undefined;
   /** True when the stop is a refused pick (no `message`): `continue` retries it. */
   readonly rescheduled: boolean;
+  /** The `done` file exists, so a line has run; a rebase whose todo parser died has none. */
+  readonly started: boolean;
 }
 
 /** The aggregated read used by `continue` / `skip` / `abort`. */
@@ -404,21 +406,31 @@ export const readRebaseProgress = async (ctx: Context): Promise<RebaseProgress |
   const headName = (await ctx.fs.readUtf8(file(ctx, 'head-name'))).trimEnd();
   const onto = (await readOptionalOidFile(ctx, file(ctx, 'onto'))) as ObjectId;
   const origHead = (await readOptionalOidFile(ctx, file(ctx, 'orig-head'))) as ObjectId;
-  const done = await resolveEntries(ctx, parseRebaseTodo(await ctx.fs.readUtf8(file(ctx, 'done'))));
-  const remaining = await resolveEntries(
-    ctx,
-    parseRebaseTodo(await ctx.fs.readUtf8(file(ctx, 'git-rebase-todo'))),
-  );
+  const started = await ctx.fs.exists(file(ctx, 'done'));
   return {
     headName,
     onto,
     origHead,
-    done,
-    remaining,
+    ...(started ? await readTodoSides(ctx) : { done: [], remaining: [] }),
     stoppedSha: await readRebaseHead(ctx),
     rescheduled: !(await ctx.fs.exists(file(ctx, 'message'))),
+    started,
   };
 };
+
+const readTodoSides = async (
+  ctx: Context,
+): Promise<{
+  readonly done: ReadonlyArray<ResolvedRebaseTodoEntry>;
+  readonly remaining: ReadonlyArray<ResolvedRebaseTodoEntry>;
+}> => ({
+  done: await resolveEntries(ctx, parseRebaseTodo(await ctx.fs.readUtf8(file(ctx, 'done')))),
+  remaining: await resolveEntries(ctx, await readLiveTodo(ctx)),
+});
+
+/** The live todo as written, its lines unresolved: a not-started rebase may name no commit. */
+export const readLiveTodo = async (ctx: Context): Promise<ReadonlyArray<RebaseTodoLine>> =>
+  parseRebaseTodo(await ctx.fs.readUtf8(file(ctx, 'git-rebase-todo')));
 
 export const readRebaseState = async (ctx: Context): Promise<RebaseState | undefined> => {
   const progress = await readRebaseProgress(ctx);

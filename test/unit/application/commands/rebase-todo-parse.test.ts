@@ -6,7 +6,13 @@ import { branchCreate } from '../../../../src/application/commands/branch.js';
 import { checkout } from '../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
-import { type RebaseInstruction, rebaseRun } from '../../../../src/application/commands/rebase.js';
+import {
+  type RebaseInstruction,
+  rebaseAbort,
+  rebaseContinue,
+  rebaseRun,
+  rebaseSkip,
+} from '../../../../src/application/commands/rebase.js';
 import { tagCreate } from '../../../../src/application/commands/tag.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import { readCommitData } from '../../../../src/application/primitives/internal/read-commit-data.js';
@@ -833,6 +839,267 @@ describe('rebaseRun refusing a faulty todo leaves git state', () => {
 
         // Assert
         expect(await readMerge(s.ctx, 'head-name')).toBe('detached HEAD\n');
+      });
+    });
+  });
+});
+
+describe('rebase resuming a todo that refused', () => {
+  const STATE_FILES = [
+    'head-name',
+    'onto',
+    'orig-head',
+    'git-rebase-todo',
+    'git-rebase-todo.backup',
+    'interactive',
+    'no-reschedule-failed-exec',
+  ] as const;
+
+  const refused = async (extra: (s: Awaited<ReturnType<typeof seed>>) => RebaseInstruction) => {
+    const s = await seed();
+    await refusalOf(s.ctx, [
+      { action: 'pick', oid: s.t1 },
+      { action: 'pick', oid: s.tree },
+      extra(s),
+    ]);
+    return s;
+  };
+  const refusedPickT2 = () => refused((s) => ({ action: 'pick', oid: s.t2 }));
+
+  const repair = (s: Awaited<ReturnType<typeof seed>>, todo: string): Promise<void> =>
+    s.ctx.fs.writeUtf8(`${s.ctx.layout.gitDir}/rebase-merge/git-rebase-todo`, todo);
+
+  const snapshot = async (ctx: Context): Promise<ReadonlyArray<string>> => [
+    ...(await Promise.all(STATE_FILES.map((name) => readMerge(ctx, name)))),
+    ...(await Promise.all(['ORIG_HEAD', 'HEAD'].map((name) => readGit(ctx, name)))),
+    String(await ctx_exists(ctx, 'rebase-merge/end')),
+  ];
+
+  const faultOnTree = (s: Awaited<ReturnType<typeof seed>>) => ({
+    code: 'REBASE_TODO_INVALID',
+    faults: [{ line: 2, action: 'pick', revision: s.tree, reason: 'not-a-commit', type: 'tree' }],
+  });
+
+  const dataOf = async (action: () => Promise<unknown>): Promise<unknown> => {
+    try {
+      await action();
+    } catch (error) {
+      return (error as { data: unknown }).data;
+    }
+    throw new Error('expected a refusal');
+  };
+
+  describe('Given pick t1, pick <tree>, pick t2 refused', () => {
+    describe('When abort runs', () => {
+      it('Then HEAD returns to refs/heads/topic with the abort reflog and the state is gone', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        const sut = rebaseAbort;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(await readGit(s.ctx, 'HEAD')).toBe('ref: refs/heads/topic\n');
+        expect((await reflogMessages(s.ctx, 'HEAD'))[0]).toBe(
+          'rebase (abort): returning to refs/heads/topic',
+        );
+        expect(await ctx_exists(s.ctx, 'rebase-merge')).toBe(false);
+        expect(await branchTip(s.ctx, 'topic')).toBe(s.t2);
+      });
+    });
+  });
+
+  describe('Given pick t1, pick <tree>, pick t2 refused', () => {
+    describe('When continue runs on the faulty todo', () => {
+      it('Then it refuses with the same faults and no file changes', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        const before = await snapshot(s.ctx);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual(faultOnTree(s));
+        expect(await snapshot(s.ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given the faulty line deleted', () => {
+    describe('When continue runs', () => {
+      it('Then it finishes', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `pick ${s.t1}\npick ${s.t2}\n`);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await sut(s.ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        const log = await reflogMessages(s.ctx, 'HEAD');
+        expect(log).toContain('rebase (pick): t1');
+        expect(log).toContain('rebase (pick): t2');
+        expect(log[0]).toBe('rebase (finish): returning to refs/heads/topic');
+        const rewrite = s.hooks.calls.find(
+          (c) => c.name === 'post-rewrite' && c.args[0] === 'rebase',
+        );
+        expect(rewrite?.stdin.split('\n').map((row) => row.split(' ')[0])).toEqual([
+          s.t1,
+          s.t2,
+          '',
+        ]);
+      });
+    });
+  });
+
+  describe('Given an edit line repaired to carry no subject', () => {
+    describe('When continue runs', () => {
+      it('Then it stops at s1 and done holds both lines', async () => {
+        // Arrange
+        const s = await refused((x) => ({ action: 'edit', oid: x.s1 }));
+        await repair(s, `pick ${s.t1}\nedit ${s.s1}\n`);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(await readMerge(s.ctx, 'done')).toBe(`pick ${s.t1}\nedit ${s.s1}\n`);
+      });
+    });
+  });
+
+  describe('Given pick o1 first and a faulty line, repaired to pick o1 then pick t1', () => {
+    describe('When continue runs', () => {
+      it('Then o1 is fast-forwarded and post-rewrite lists o1 first', async () => {
+        // Arrange
+        const s = await seed();
+        await refusalOf(s.ctx, [
+          { action: 'pick', oid: s.o1 },
+          { action: 'pick', oid: s.tree },
+          { action: 'pick', oid: s.t1 },
+        ]);
+        await repair(s, `pick ${s.o1}\npick ${s.t1}\n`);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        const fastForward = (await readReflog(s.ctx, 'HEAD' as RefName)).find(
+          (e) => e.message === 'rebase: fast-forward',
+        );
+        expect(fastForward?.newId).toBe(s.o1);
+        const rewrite = s.hooks.calls.find(
+          (c) => c.name === 'post-rewrite' && c.args[0] === 'rebase',
+        );
+        expect(rewrite?.stdin.split('\n')[0]).toBe(`${s.o1} ${s.o1}`);
+      });
+    });
+  });
+
+  describe('Given an unstaged change', () => {
+    describe('When continue runs', () => {
+      it('Then the existing unstaged refusal wins', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await s.ctx.fs.writeUtf8(`${s.ctx.layout.workDir}/a`, 'dirty\n');
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'WORKING_TREE_DIRTY',
+          localChanges: ['a'],
+          untracked: [],
+        });
+      });
+    });
+  });
+
+  describe('Given the repaired todo and a staged change', () => {
+    describe('When continue runs', () => {
+      it('Then it refuses WORKING_TREE_DIRTY with the path and keeps the state', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `pick ${s.t1}\npick ${s.t2}\n`);
+        await s.ctx.fs.writeUtf8(`${s.ctx.layout.workDir}/staged`, 's\n');
+        await add(s.ctx, ['staged']);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'WORKING_TREE_DIRTY',
+          localChanges: ['staged'],
+          untracked: [],
+        });
+        expect(await ctx_exists(s.ctx, 'rebase-merge/git-rebase-todo')).toBe(true);
+        expect(await ctx_exists(s.ctx, 'rebase-merge/done')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given pick t1, pick <tree>, pick t2 refused', () => {
+    describe('When skip runs on the faulty todo', () => {
+      it('Then it refuses with the same faults and no state file changes', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        const before = (await snapshot(s.ctx)).slice(0, -1);
+        const sut = rebaseSkip;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual(faultOnTree(s));
+        expect((await snapshot(s.ctx)).slice(0, -1)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a dirty tracked file', () => {
+    describe('When skip runs on the faulty todo', () => {
+      it('Then the file is reset to HEAD before the refusal', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await s.ctx.fs.writeUtf8(`${s.ctx.layout.workDir}/a`, 'dirty\n');
+        const sut = rebaseSkip;
+
+        // Act
+        await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(await s.ctx.fs.readUtf8(`${s.ctx.layout.workDir}/a`)).toBe('1\n');
+      });
+    });
+  });
+
+  describe('Given the repaired todo', () => {
+    describe('When skip runs', () => {
+      it('Then it finishes as continue does', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `pick ${s.t1}\npick ${s.t2}\n`);
+        const sut = rebaseSkip;
+
+        // Act
+        const result = await sut(s.ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        expect((await reflogMessages(s.ctx, 'HEAD'))[0]).toBe(
+          'rebase (finish): returning to refs/heads/topic',
+        );
       });
     });
   });

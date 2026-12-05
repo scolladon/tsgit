@@ -40,6 +40,7 @@ import {
   type RebaseLabelLine,
   type RebaseResetLine,
   type RebaseTodoAction,
+  type RebaseTodoEntry,
   type RebaseTodoLine,
 } from '../../domain/rebase/index.js';
 import {
@@ -146,6 +147,7 @@ import {
   type RedundantCommitPolicy,
   readAutostash,
   readCurrentFixups,
+  readLiveTodo,
   readMessageSquash,
   readRebaseProgress,
   readRebaseState,
@@ -1224,6 +1226,7 @@ export const rebaseContinue = async (ctx: Context): Promise<RebaseResult> => {
   await assertPrimarySourceLoadable(ctx);
   await assertCommitCleanupValued(ctx);
   await assertEverySourceLoadable(ctx);
+  if (!progress.started) return continueNotStarted(ctx, progress);
   if (progress.rescheduled) return continueRescheduled(ctx, progress);
   const state = (await readRebaseState(ctx)) as RebaseState;
   if (isInteractiveState(state)) return rebaseContinueInteractive(ctx, state);
@@ -1246,6 +1249,39 @@ const continueRescheduled = async (
   if (staged.length > 0) throw workingTreeDirty({ localChanges: staged, untracked: [] });
   return retryRescheduledPick(ctx, progress, head);
 };
+
+/** A todo that refused leaves no `done`: `--continue` parses the live todo again, then replays it from HEAD. */
+const continueNotStarted = async (ctx: Context, progress: RebaseProgress): Promise<RebaseResult> =>
+  continueRescheduled(ctx, await replanNotStarted(ctx, progress));
+
+/** git's `--skip` hard-resets before its sequencer parses the todo, so a refusal leaves the tree reset. */
+const skipNotStarted = async (ctx: Context, progress: RebaseProgress): Promise<RebaseResult> => {
+  const head = await resolveRef(ctx, HEAD);
+  await protectedResetWorktreeToCommit(ctx, head);
+  await assertCommitCleanupValued(ctx);
+  return retryRescheduledPick(ctx, await replanNotStarted(ctx, progress), head);
+};
+
+/** The live todo's commit lines, parsed as a start parses them: every fault refuses, nothing written. */
+const replanNotStarted = async (
+  ctx: Context,
+  progress: RebaseProgress,
+): Promise<RebaseProgress> => {
+  const lines = commitLines(await readLiveTodo(ctx));
+  const parse = await parseTodoInstructions(
+    ctx,
+    lines.map(({ action, oid }) => ({ action, oid })),
+  );
+  if (parse.kind === 'faulty') throw rebaseTodoInvalid(parse.faults);
+  const remaining = parse.planned.map(({ action, oid }, index) => {
+    const subject = lines[index]?.subject;
+    return subject === undefined ? { action, oid } : { action, oid, subject };
+  });
+  return { ...progress, remaining };
+};
+
+const commitLines = (lines: ReadonlyArray<RebaseTodoLine>): ReadonlyArray<RebaseTodoEntry> =>
+  lines.filter((line): line is RebaseTodoEntry => COMMIT_ACTIONS.has(line.action));
 
 /** The rescheduled pick sits in `done` and in the live todo; the retry replays it from the todo, which lists it in `done` once more as git does. */
 const retryRescheduledPick = async (
@@ -1457,6 +1493,7 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
   await assertEverySourceLoadable(ctx);
+  if (!progress.started) return skipNotStarted(ctx, progress);
   if (progress.rescheduled) return skipRescheduled(ctx, progress);
   const state = (await readRebaseState(ctx)) as RebaseState;
   if (isInteractiveState(state)) return rebaseSkipInteractive(ctx, state);
