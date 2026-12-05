@@ -5116,6 +5116,581 @@ describe('push — nothing to send', () => {
   });
 });
 
+const NO_REFS_IN_COMMON = { code: 'PUSH_NO_REFS_IN_COMMON', url: 'https://example.com/r.git' };
+
+const diverged = async () => {
+  const ctx = createMemoryContext();
+  const remoteTip = await seedCommit(ctx, [], 'branch-a');
+  const localTip = await seedCommit(ctx, [], 'branch-b');
+  await seedRepo(ctx, { refs: { 'refs/heads/main': localTip.id } });
+  await writeOriginConfig(ctx);
+  const { transport } = fakeServer({
+    url: 'https://example.com/r.git',
+    advertisedRefs: [{ name: 'refs/heads/main', id: remoteTip.id }],
+    reportStatus: { unpack: 'ok', refs: [{ name: 'refs/heads/main', status: 'ok' }] },
+  });
+  return { ctx, transport, remoteTip, localTip };
+};
+
+interface LoneMatchingRow {
+  readonly refspecs: ReadonlyArray<string>;
+}
+
+const LONE_MATCHING_ROWS: ReadonlyArray<LoneMatchingRow> = [
+  { refspecs: ['+:'] },
+  { refspecs: [':', ':'] },
+];
+
+const FORCED_MATCHING_ROWS: ReadonlyArray<LoneMatchingRow> = [
+  { refspecs: ['+:'] },
+  { refspecs: [':', '+:'] },
+  { refspecs: ['+:', ':'] },
+];
+
+describe('push — the matching refspec', () => {
+  describe('Given a peer with no ref and a lone matching refspec', () => {
+    describe('When push runs', () => {
+      it('Then PUSH_NO_REFS_IN_COMMON is thrown after the hook ran without refs', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({ advertised: 'empty' });
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const caught = await sut({ ...ctx, transport, hooks }, { refspecs: [':'] }).catch(
+          (err: unknown) => err,
+        );
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual(NO_REFS_IN_COMMON);
+        expect(hookRequests(hooks)).toEqual(PRE_PUSH_WITHOUT_REFS);
+      });
+    });
+
+    describe('When push runs with noVerify', () => {
+      it('Then PUSH_NO_REFS_IN_COMMON is thrown and no hook ran', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({ advertised: 'empty' });
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const caught = await sut(
+          { ...ctx, transport, hooks },
+          { refspecs: [':'], noVerify: true },
+        ).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual(NO_REFS_IN_COMMON);
+        expect(hooks.calls).toEqual([]);
+      });
+    });
+
+    describe.each(LONE_MATCHING_ROWS)('When push runs with $refspecs', ({ refspecs }) => {
+      it('Then PUSH_NO_REFS_IN_COMMON is thrown', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({ advertised: 'empty' });
+        const sut = push;
+
+        // Act
+        const caught = await sut({ ...ctx, transport }, { refspecs }).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual(NO_REFS_IN_COMMON);
+      });
+    });
+
+    describe('When push runs atomically against a peer without atomic', () => {
+      it('Then PUSH_NO_REFS_IN_COMMON is thrown before the atomic gate', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({
+          advertised: 'empty',
+          advertisedCaps: ['report-status', 'delete-refs'],
+        });
+        const sut = push;
+
+        // Act
+        const caught = await sut({ ...ctx, transport }, { refspecs: [':'], atomic: true }).catch(
+          (err: unknown) => err,
+        );
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual(NO_REFS_IN_COMMON);
+      });
+    });
+
+    describe('When push runs with a failing hook', () => {
+      it('Then HOOK_FAILED is thrown instead', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({ advertised: 'empty' });
+        const sut = push;
+
+        // Act
+        const caught = await sut(
+          { ...ctx, transport, hooks: declining() },
+          { refspecs: [':'] },
+        ).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'HOOK_FAILED',
+          hook: 'pre-push',
+          exitCode: 1,
+          stderr: 'declined',
+        });
+      });
+    });
+  });
+
+  describe('Given main up to date, its tracking ref missing and a lone matching refspec', () => {
+    describe('When push runs', () => {
+      it('Then nothing is pushed, the hook runs empty and the tracking ref is recreated', async () => {
+        // Arrange
+        const { ctx, transport, trackingRef } = await seedNothingToSend();
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport, hooks }, { refspecs: [':'] });
+
+        // Assert
+        expect(result.pushedRefs).toEqual([]);
+        expect(hookRequests(hooks)).toEqual(PRE_PUSH_WITHOUT_REFS);
+        expect(await ctx.fs.exists(trackingRef)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given push.default=nothing and a lone matching refspec', () => {
+    describe('When push runs', () => {
+      it('Then the push proceeds instead of refusing', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({
+          extraConfig: '[push]\n  default = nothing\n',
+        });
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport }, { refspecs: [':'] });
+
+        // Assert
+        expect(result.pushedRefs).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a diverged main and a lone matching refspec', () => {
+    describe('When push runs', () => {
+      it('Then main is rejected as non-fast-forward', async () => {
+        // Arrange
+        const { ctx, transport, remoteTip, localTip } = await diverged();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport }, { refspecs: [':'] });
+
+        // Assert
+        expect(result.pushedRefs).toEqual([
+          {
+            name: 'refs/heads/main',
+            oldId: remoteTip.id,
+            newId: localTip.id,
+            status: 'rejected',
+            rejection: 'non-fast-forward',
+          },
+        ]);
+      });
+    });
+
+    describe('When push runs with force', () => {
+      it('Then main is force-updated', async () => {
+        // Arrange
+        const { ctx, transport, remoteTip, localTip } = await diverged();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport }, { refspecs: [':'], force: true });
+
+        // Assert
+        expect(result.pushedRefs).toEqual([
+          {
+            name: 'refs/heads/main',
+            oldId: remoteTip.id,
+            newId: localTip.id,
+            status: 'ok',
+            forcedUpdate: true,
+          },
+        ]);
+      });
+    });
+
+    describe.each(FORCED_MATCHING_ROWS)('When push runs with $refspecs', ({ refspecs }) => {
+      it('Then main is force-updated', async () => {
+        // Arrange
+        const { ctx, transport, remoteTip, localTip } = await diverged();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport }, { refspecs });
+
+        // Assert
+        expect(result.pushedRefs).toEqual([
+          {
+            name: 'refs/heads/main',
+            oldId: remoteTip.id,
+            newId: localTip.id,
+            status: 'ok',
+            forcedUpdate: true,
+          },
+        ]);
+      });
+    });
+  });
+
+  describe('Given three local heads of which the peer holds two', () => {
+    describe('When push runs with a lone matching refspec', () => {
+      it('Then only the head that differs is pushed and the hook sees it alone', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const parent = await seedCommit(ctx, [], 'parent');
+        const tip = await seedCommit(ctx, [parent.id], 'tip');
+        await seedRepo(ctx, {
+          refs: {
+            'refs/heads/main': tip.id,
+            'refs/heads/other': parent.id,
+            'refs/heads/solo': parent.id,
+          },
+        });
+        await writeOriginConfig(ctx);
+        const { transport } = fakeServer({
+          url: 'https://example.com/r.git',
+          advertisedRefs: [
+            { name: 'refs/heads/main', id: parent.id },
+            { name: 'refs/heads/other', id: parent.id },
+          ],
+          reportStatus: { unpack: 'ok', refs: [{ name: 'refs/heads/main', status: 'ok' }] },
+        });
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport, hooks }, { refspecs: [':'] });
+
+        // Assert
+        expect(result.pushedRefs.map((ref) => ref.name)).toEqual(['refs/heads/main']);
+        expect(hookRequests(hooks)).toEqual([
+          {
+            name: 'pre-push',
+            args: ['origin', 'https://example.com/r.git'],
+            stdin: `refs/heads/main ${tip.id} refs/heads/main ${parent.id}\n`,
+          },
+        ]);
+      });
+    });
+  });
+});
+
+describe('push — the matching refspec beside explicit refspecs', () => {
+  const URL = 'https://example.com/r.git';
+
+  describe('Given a destination the peer holds as a branch and a tag', () => {
+    describe('When push runs with the matching refspec and that short destination', () => {
+      it('Then the ambiguous destination is refused before the hook', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend({
+          advertised: ['refs/heads/main', 'refs/tags/main'],
+        });
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const caught = await sut(
+          { ...ctx, transport, hooks },
+          { refspecs: [':', 'main:main'] },
+        ).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'PUSH_REFSPEC_UNMATCHED',
+          url: URL,
+          unmatched: [{ dst: 'main', reason: 'ambiguous' }],
+        });
+        expect(hooks.calls).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a local repository without the written source', () => {
+    describe('When push runs with the matching refspec and a missing source', () => {
+      it('Then the source is refused before connecting', async () => {
+        // Arrange
+        const { ctx, transport } = await seedNothingToSend();
+        const requests: unknown[] = [];
+        const recording: HttpTransport = {
+          request: async (req) => {
+            requests.push(req);
+            return transport.request(req);
+          },
+        };
+        const sut = push;
+
+        // Act
+        const caught = await sut(
+          { ...ctx, transport: recording },
+          { refspecs: [':', 'nope:refs/heads/y'] },
+        ).catch((err: unknown) => err);
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'PUSH_SRC_REFSPEC_UNMATCHED',
+          url: URL,
+          unmatched: [{ src: 'nope', reason: 'no-match' }],
+        });
+        expect(requests).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a peer advertising no ref', () => {
+    describe('When push runs with the matching refspec and a new branch', () => {
+      it('Then the new branch is pushed and the hook lists it', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const tip = await seedCommit(ctx, [], 'tip');
+        await seedRepo(ctx, { refs: { 'refs/heads/main': tip.id } });
+        await writeOriginConfig(ctx);
+        const { transport } = fakeServer({
+          url: URL,
+          advertisedRefs: [],
+          reportStatus: { unpack: 'ok', refs: [{ name: 'refs/heads/y', status: 'ok' }] },
+        });
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const result = await sut(
+          { ...ctx, transport, hooks },
+          { refspecs: [':', 'main:refs/heads/y'] },
+        );
+
+        // Assert
+        expect(result.pushedRefs).toEqual([
+          { name: 'refs/heads/y', status: 'ok', oldId: ZERO_OID, newId: tip.id },
+        ]);
+        expect(hookRequests(hooks)).toEqual([
+          {
+            name: 'pre-push',
+            args: ['origin', URL],
+            stdin: `refs/heads/main ${tip.id} refs/heads/y ${ZERO_OID}\n`,
+          },
+        ]);
+      });
+    });
+
+    describe('When push runs with the matching refspec and a delete of a missing ref', () => {
+      it('Then the delete is reported ok', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const tip = await seedCommit(ctx, [], 'tip');
+        await seedRepo(ctx, { refs: { 'refs/heads/main': tip.id } });
+        await writeOriginConfig(ctx);
+        const { transport } = fakeServer({
+          url: URL,
+          advertisedRefs: [],
+          reportStatus: { unpack: 'ok', refs: [{ name: 'refs/heads/nope', status: 'ok' }] },
+        });
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport }, { refspecs: [':', ':refs/heads/nope'] });
+
+        // Assert
+        expect(result.pushedRefs.map((ref) => [ref.name, ref.status])).toEqual([
+          ['refs/heads/nope', 'ok'],
+        ]);
+      });
+    });
+  });
+});
+
+describe('push — the matching refspec beside refspecs resolving to a head', () => {
+  const URL = 'https://example.com/r.git';
+
+  interface Scene {
+    readonly ctx: ReturnType<typeof createMemoryContext>;
+    readonly transport: HttpTransport;
+    readonly tip: { readonly id: string };
+    readonly parent: { readonly id: string };
+  }
+
+  const seedScene = async (
+    advertised: Readonly<Record<string, 'tip' | 'parent'>>,
+    local: Readonly<Record<string, 'tip' | 'parent'>>,
+    reported: ReadonlyArray<string>,
+  ): Promise<Scene> => {
+    const ctx = createMemoryContext();
+    const parent = await seedCommit(ctx, [], 'parent');
+    const tip = await seedCommit(ctx, [parent.id], 'tip');
+    const idOf = (which: 'tip' | 'parent') => (which === 'tip' ? tip.id : parent.id);
+    await seedRepo(ctx, {
+      refs: Object.fromEntries(
+        Object.entries(local).map(([name, which]) => [`refs/heads/${name}`, idOf(which)]),
+      ),
+    });
+    await writeOriginConfig(ctx);
+    const { transport } = fakeServer({
+      url: URL,
+      advertisedRefs: Object.entries(advertised).map(([name, which]) => ({
+        name: `refs/heads/${name}`,
+        id: idOf(which),
+      })),
+      reportStatus: {
+        unpack: 'ok',
+        refs: reported.map((name) => ({ name: `refs/heads/${name}`, status: 'ok' as const })),
+      },
+    });
+    return { ctx, transport, tip, parent };
+  };
+
+  describe('Given main behind the peer-known parent', () => {
+    describe('When push runs with the matching refspec and main written short', () => {
+      it('Then main is sent once, as a single hook line', async () => {
+        // Arrange
+        const { ctx, transport, tip, parent } = await seedScene(
+          { main: 'parent' },
+          { main: 'tip' },
+          ['main'],
+        );
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport, hooks }, { refspecs: [':', 'main'] });
+
+        // Assert
+        expect(result.pushedRefs).toEqual([
+          { name: 'refs/heads/main', status: 'ok', oldId: parent.id, newId: tip.id },
+        ]);
+        expect(hookRequests(hooks)).toEqual([
+          {
+            name: 'pre-push',
+            args: ['origin', URL],
+            stdin: `refs/heads/main ${tip.id} refs/heads/main ${parent.id}\n`,
+          },
+        ]);
+      });
+    });
+  });
+
+  describe('Given other pushed onto a main that is ahead', () => {
+    describe('When push runs with the matching refspec and other onto main', () => {
+      it('Then only the explicit entry is judged and rejected', async () => {
+        // Arrange
+        const { ctx, transport, tip, parent } = await seedScene(
+          { main: 'tip', other: 'parent' },
+          { main: 'tip', other: 'parent' },
+          [],
+        );
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        const result = await sut(
+          { ...ctx, transport, hooks },
+          { refspecs: [':', 'other:refs/heads/main'] },
+        );
+
+        // Assert
+        expect(result.pushedRefs).toEqual([
+          {
+            name: 'refs/heads/main',
+            oldId: tip.id,
+            newId: parent.id,
+            status: 'rejected',
+            rejection: 'non-fast-forward',
+          },
+        ]);
+        expect(hookRequests(hooks)).toEqual([
+          { name: 'pre-push', args: ['origin', URL], stdin: '' },
+        ]);
+      });
+    });
+  });
+
+  describe('Given other ahead of the peer and a short delete of other', () => {
+    describe('When push runs with the matching refspec and the delete', () => {
+      it('Then other is deleted and not updated', async () => {
+        // Arrange
+        const { ctx, transport } = await seedScene(
+          { main: 'tip', other: 'parent' },
+          { main: 'tip', other: 'tip' },
+          ['other'],
+        );
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport }, { refspecs: [':', ':other'] });
+
+        // Assert
+        expect(result.pushedRefs.map((ref) => [ref.name, ref.newId])).toEqual([
+          ['refs/heads/other', ZERO_OID],
+        ]);
+      });
+    });
+  });
+
+  describe('Given main behind the peer-known parent and a new branch written', () => {
+    const ORDERINGS: ReadonlyArray<ReadonlyArray<string>> = [
+      ['main:refs/heads/y', ':'],
+      [':', 'main:refs/heads/y'],
+    ];
+
+    describe.each(ORDERINGS)('When push runs with %j', (...refspecs) => {
+      it('Then the hook lists main before y whatever the written order', async () => {
+        // Arrange
+        const { ctx, transport, tip, parent } = await seedScene(
+          { main: 'parent' },
+          { main: 'tip' },
+          ['main', 'y'],
+        );
+        const hooks = new MemoryHookRunner();
+        const sut = push;
+
+        // Act
+        await sut({ ...ctx, transport, hooks }, { refspecs });
+
+        // Assert
+        expect(hookRequests(hooks)).toEqual([
+          {
+            name: 'pre-push',
+            args: ['origin', URL],
+            stdin:
+              `refs/heads/main ${tip.id} refs/heads/main ${parent.id}\n` +
+              `refs/heads/main ${tip.id} refs/heads/y ${ZERO_OID}\n`,
+          },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a diverged main and a forced explicit main', () => {
+    describe('When push runs with the matching refspec and +main', () => {
+      it('Then main is force-updated', async () => {
+        // Arrange
+        const { ctx, transport } = await diverged();
+        const sut = push;
+
+        // Act
+        const result = await sut({ ...ctx, transport }, { refspecs: [':', '+main'] });
+
+        // Assert
+        expect(result.pushedRefs[0]?.status).toBe('ok');
+        expect(result.pushedRefs[0]?.forcedUpdate).toBe(true);
+      });
+    });
+  });
+});
+
 describe('push — an advertised have whose tree is missing locally', () => {
   describe('Given a locally held advertised tip whose root tree object is absent', () => {
     describe('When push runs', () => {

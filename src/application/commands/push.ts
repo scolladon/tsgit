@@ -309,9 +309,13 @@ const negotiateAndSend = async (
 /** The placeholder line a receive-pack with no ref advertises to carry its capabilities. */
 const CAPABILITIES_PLACEHOLDER = 'capabilities^{}';
 
-/** git refuses a matching push when the peer advertises no ref at all. */
+/**
+ * git refuses a push with no explicit refspec when the peer advertises no ref
+ * at all. Only a matching plan can lack one: an explicit or default plan
+ * always carries at least one.
+ */
 const assertRefsInCommon = (plan: PushRefspecPlan, adv: Advertisement, url: string): void => {
-  if (plan.kind !== 'matching') return;
+  if (plan.refspecs.length > 0) return;
   const isRef = (ref: { readonly name: string }): boolean =>
     ref.name !== HAVE_LINE && ref.name !== CAPABILITIES_PLACEHOLDER;
   if (adv.refs.some(isRef)) return;
@@ -341,9 +345,9 @@ const targetRefspecs = async (
   adv: Advertisement,
   url: string,
 ): Promise<ReadonlyArray<ParsedRefspec>> => {
+  const explicit = matchExplicitTargets(ctx, checked.plan.refspecs, checked, adv, url);
   const localHeads = await matchingLocalHeads(ctx, checked.plan);
-  const refspecs = finalizePushRefspecs(checked.plan, adv, localHeads);
-  return matchExplicitTargets(ctx, refspecs, checked, adv, url);
+  return finalizePushRefspecs(checked.plan, explicit, adv, localHeads);
 };
 
 /** Every local branch a `:` (matching) push considers; none for any other plan. */
@@ -413,9 +417,10 @@ const matchExplicitTargets = (
 ): ReadonlyArray<ParsedRefspec> => {
   const names = adv.refs.map((ref) => ref.name).filter((name) => name !== HAVE_LINE);
   const outcomes = refspecs.map((parsed, at): TargetOutcome => {
-    if (parsed.isDelete) return deleteOutcome(parsed, names);
     const entry = checked.sources[at];
-    return entry === undefined ? { parsed } : explicitOutcome(parsed, entry, checked.local, names);
+    return entry === undefined
+      ? deleteOutcome(parsed, names)
+      : explicitOutcome(parsed, entry, checked.local, names);
   });
   const unmatched = outcomes.flatMap((outcome) =>
     'unmatched' in outcome ? [outcome.unmatched] : [],

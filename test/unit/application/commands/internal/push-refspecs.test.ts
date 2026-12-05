@@ -5,6 +5,7 @@ import {
   type PushRefspecPlan,
   planPushRefspecs,
 } from '../../../../../src/application/commands/internal/push-refspecs.js';
+import type { ParsedRefspec } from '../../../../../src/application/commands/internal/refspec.js';
 import type { ParsedConfig } from '../../../../../src/application/primitives/config-read.js';
 import { readHeadRaw } from '../../../../../src/application/primitives/internal/repo-state.js';
 import { TsgitError } from '../../../../../src/domain/index.js';
@@ -15,6 +16,12 @@ import { seedRepo } from '../fixtures.js';
 const EMPTY_ADVERTISEMENT: Advertisement = { refs: [], capabilities: [] };
 const OID_A = ObjectId.from('a'.repeat(40));
 const OID_B = ObjectId.from('b'.repeat(40));
+const DEFAULT_MATCHING_PLAN = {
+  kind: 'matching',
+  force: 'normal',
+  refspecs: [],
+  written: [],
+};
 
 describe('Given push.default=current and an attached branch', () => {
   describe('When planPushRefspecs runs with no explicit refspec', () => {
@@ -231,7 +238,7 @@ describe('Given push.default=matching and an attached branch', () => {
       const result = await planPushRefspecs(config, {}, head);
 
       // Assert
-      expect(result).toEqual({ kind: 'matching' });
+      expect(result).toEqual(DEFAULT_MATCHING_PLAN);
     });
   });
 });
@@ -249,7 +256,7 @@ describe('Given push.default=matching and a detached HEAD', () => {
       const result = await planPushRefspecs(config, {}, head);
 
       // Assert — no detached refusal, unlike current/upstream/simple/nothing.
-      expect(result).toEqual({ kind: 'matching' });
+      expect(result).toEqual(DEFAULT_MATCHING_PLAN);
     });
   });
 });
@@ -510,17 +517,26 @@ describe('Given an explicit or fixed refspec plan', () => {
         written: ['refs/heads/main:refs/heads/main'],
       };
 
+      const explicit: ReadonlyArray<ParsedRefspec> = [
+        { force: 'normal', src: 'refs/heads/main', dst: 'refs/heads/main', isDelete: false },
+      ];
+
       // Act
-      const result = finalizePushRefspecs(plan, EMPTY_ADVERTISEMENT, []);
+      const result = finalizePushRefspecs(plan, explicit, EMPTY_ADVERTISEMENT, []);
 
       // Assert
-      expect(result).toBe(plan.refspecs);
+      expect(result).toBe(explicit);
     });
   });
 });
 
 describe('Given a matching refspec plan', () => {
-  const plan: PushRefspecPlan = { kind: 'matching' };
+  const plan: PushRefspecPlan = {
+    kind: 'matching',
+    force: 'normal',
+    refspecs: [],
+    written: [],
+  };
   const MAIN = RefName.from('refs/heads/main');
   const FEATURE = RefName.from('refs/heads/feature');
 
@@ -533,7 +549,7 @@ describe('Given a matching refspec plan', () => {
       };
 
       // Act
-      const result = finalizePushRefspecs(plan, adv, [MAIN, FEATURE]);
+      const result = finalizePushRefspecs(plan, [], adv, [MAIN, FEATURE]);
 
       // Assert
       expect(result).toEqual([
@@ -554,7 +570,7 @@ describe('Given a matching refspec plan', () => {
       };
 
       // Act
-      const result = finalizePushRefspecs(plan, adv, [MAIN, FEATURE]);
+      const result = finalizePushRefspecs(plan, [], adv, [MAIN, FEATURE]);
 
       // Assert
       expect(result).toEqual([
@@ -578,10 +594,250 @@ describe('Given a matching refspec plan', () => {
       };
 
       // Act
-      const result = finalizePushRefspecs(plan, adv, [MAIN, FEATURE]);
+      const result = finalizePushRefspecs(plan, [], adv, [MAIN, FEATURE]);
 
       // Assert
       expect(result).toEqual([]);
+    });
+  });
+});
+
+describe('Given a forced matching refspec plan', () => {
+  const MAIN = RefName.from('refs/heads/main');
+  const FEATURE = RefName.from('refs/heads/feature');
+  const plan: PushRefspecPlan = { kind: 'matching', force: 'force', refspecs: [], written: [] };
+  const adv: Advertisement = {
+    capabilities: [],
+    refs: [
+      { name: 'refs/heads/main', id: OID_A },
+      { name: 'refs/heads/feature', id: OID_B },
+    ],
+  };
+
+  describe('When finalizePushRefspecs expands it', () => {
+    it('Then every expansion carries the forced flag', () => {
+      // Arrange
+      const sut = finalizePushRefspecs;
+
+      // Act
+      const result = sut(plan, [], adv, [MAIN, FEATURE]);
+
+      // Assert
+      expect(result).toEqual([
+        { force: 'force', src: 'refs/heads/main', dst: 'refs/heads/main', isDelete: false },
+        { force: 'force', src: 'refs/heads/feature', dst: 'refs/heads/feature', isDelete: false },
+      ]);
+    });
+  });
+});
+
+describe('Given a matching refspec plan and explicit entries claiming destinations', () => {
+  const MAIN = RefName.from('refs/heads/main');
+  const FEATURE = RefName.from('refs/heads/feature');
+  const plan: PushRefspecPlan = { kind: 'matching', force: 'normal', refspecs: [], written: [] };
+  const adv: Advertisement = {
+    capabilities: [],
+    refs: [
+      { name: 'refs/heads/main', id: OID_A },
+      { name: 'refs/heads/feature', id: OID_B },
+    ],
+  };
+
+  describe('When an explicit refspec targets an advertised branch', () => {
+    it('Then that branch is not expanded again and the explicit entry comes first', () => {
+      // Arrange
+      const explicit: ReadonlyArray<ParsedRefspec> = [
+        { force: 'normal', src: 'refs/heads/other', dst: 'refs/heads/main', isDelete: false },
+      ];
+      const sut = finalizePushRefspecs;
+
+      // Act
+      const result = sut(plan, explicit, adv, [MAIN, FEATURE]);
+
+      // Assert
+      expect(result).toEqual([
+        ...explicit,
+        { force: 'normal', src: 'refs/heads/feature', dst: 'refs/heads/feature', isDelete: false },
+      ]);
+    });
+  });
+
+  describe('When an explicit delete targets an advertised branch', () => {
+    it('Then that branch is not expanded and the delete comes first', () => {
+      // Arrange
+      const explicit: ReadonlyArray<ParsedRefspec> = [
+        { force: 'normal', src: '', dst: 'refs/heads/main', isDelete: true },
+      ];
+      const sut = finalizePushRefspecs;
+
+      // Act
+      const result = sut(plan, explicit, adv, [MAIN, FEATURE]);
+
+      // Assert
+      expect(result).toEqual([
+        ...explicit,
+        { force: 'normal', src: 'refs/heads/feature', dst: 'refs/heads/feature', isDelete: false },
+      ]);
+    });
+  });
+
+  describe('When the peer advertises a tag named like a local branch and no such head', () => {
+    it('Then the branch is not expanded', () => {
+      // Arrange
+      const tagOnly: Advertisement = {
+        capabilities: [],
+        refs: [{ name: 'refs/tags/main', id: OID_A }],
+      };
+      const sut = finalizePushRefspecs;
+
+      // Act
+      const result = sut(plan, [], tagOnly, [MAIN]);
+
+      // Assert
+      expect(result).toEqual([]);
+    });
+  });
+});
+
+type PlannerRow = {
+  readonly refspecs: ReadonlyArray<string>;
+  readonly force: 'force' | 'normal';
+};
+
+const MATCHING_ROWS: ReadonlyArray<PlannerRow> = [
+  { refspecs: [':'], force: 'normal' },
+  { refspecs: ['+:'], force: 'force' },
+  { refspecs: [':', '+:'], force: 'force' },
+  { refspecs: ['+:', ':'], force: 'force' },
+  { refspecs: [':', ':'], force: 'normal' },
+];
+
+describe('Given explicit refspecs made only of the matching refspec', () => {
+  describe.each(MATCHING_ROWS)(
+    'When planPushRefspecs runs with $refspecs',
+    ({ refspecs, force }) => {
+      it('Then it returns a matching plan carrying the written force', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedRepo(ctx, {});
+        const head = await readHeadRaw(ctx);
+        const sut = planPushRefspecs;
+
+        // Act
+        const result = await sut({}, { refspecs }, head);
+
+        // Assert
+        expect(result).toEqual({ kind: 'matching', force, refspecs: [], written: [] });
+      });
+    },
+  );
+
+  describe('When push.default is nothing', () => {
+    it('Then the matching plan is returned without refusing', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seedRepo(ctx, {});
+      const head = await readHeadRaw(ctx);
+      const sut = planPushRefspecs;
+
+      // Act
+      const result = await sut({ push: { default: 'nothing' } }, { refspecs: [':'] }, head);
+
+      // Assert
+      expect(result).toEqual(DEFAULT_MATCHING_PLAN);
+    });
+  });
+
+  describe('When HEAD is detached', () => {
+    it('Then the matching plan is returned without refusing', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seedRepo(ctx, { head: '3333333333333333333333333333333333333333' });
+      const head = await readHeadRaw(ctx);
+      const sut = planPushRefspecs;
+
+      // Act
+      const result = await sut({}, { refspecs: [':'] }, head);
+
+      // Assert
+      expect(result).toEqual(DEFAULT_MATCHING_PLAN);
+    });
+  });
+});
+
+const parsedEntry = (dst: string, isDelete: boolean): ParsedRefspec =>
+  ({
+    force: 'normal',
+    src: isDelete ? '' : 'refs/heads/main',
+    dst,
+    isDelete,
+  }) as ParsedRefspec;
+
+type MixedRow = {
+  readonly refspecs: ReadonlyArray<string>;
+  readonly force: 'force' | 'normal';
+  readonly entries: ReadonlyArray<ParsedRefspec>;
+  readonly written: ReadonlyArray<string>;
+};
+
+const MIXED_ROWS: ReadonlyArray<MixedRow> = [
+  {
+    refspecs: [':', 'main:refs/heads/y'],
+    force: 'normal',
+    entries: [parsedEntry('refs/heads/y', false)],
+    written: ['main:refs/heads/y'],
+  },
+  {
+    refspecs: ['main:refs/heads/y', '+:'],
+    force: 'force',
+    entries: [parsedEntry('refs/heads/y', false)],
+    written: ['main:refs/heads/y'],
+  },
+  {
+    refspecs: [':', ':refs/heads/x'],
+    force: 'normal',
+    entries: [parsedEntry('refs/heads/x', true)],
+    written: [':refs/heads/x'],
+  },
+];
+
+describe('Given the matching refspec written beside explicit refspecs', () => {
+  describe.each(MIXED_ROWS)(
+    'When planPushRefspecs runs with $refspecs',
+    ({ refspecs, force, entries, written }) => {
+      it('Then it returns a matching plan carrying the explicit entries', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedRepo(ctx, {});
+        const head = await readHeadRaw(ctx);
+        const sut = planPushRefspecs;
+
+        // Act
+        const result = await sut({}, { refspecs }, head);
+
+        // Assert
+        expect(result).toEqual({ kind: 'matching', force, refspecs: entries, written });
+      });
+    },
+  );
+
+  describe('When a sibling refspec is malformed', () => {
+    it('Then it refuses with the sibling raw text', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seedRepo(ctx, {});
+      const head = await readHeadRaw(ctx);
+      const sut = planPushRefspecs;
+
+      // Act
+      const caught = await sut({}, { refspecs: [':', 'a:b:c'] }, head).catch((e: unknown) => e);
+
+      // Assert
+      expect((caught as TsgitError).data).toEqual({
+        code: 'REFSPEC_INVALID',
+        raw: 'a:b:c',
+        reason: 'refspec must contain at most one colon',
+      });
     });
   });
 });

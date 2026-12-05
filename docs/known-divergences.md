@@ -479,6 +479,12 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **(core.commentChar)** tsgit ignores `core.commentChar` — pinned against git 2.56.1: with `core.commentChar=';'`, `git rebase -i` writes the empty-by-origin mark as ` ; empty` and the help block with `;` (`; Rebase …`, `; Commands:`) in `rebase-merge/git-rebase-todo.backup`; tsgit `rebase.run({ interactive })` writes ` # empty` and `# Rebase …`. The same hard-coded `#` drives the squash/fixup template (`src/domain/rebase/squash-message.ts`) and the editor-default message cleanup (`src/application/commands/internal/commit-message.ts`). Only comment bytes differ: `git rebase --continue` on a tsgit stop behaves the same with and without the setting. Locus: `src/domain/rebase/todo-help.ts`. Not folded: adds feature behaviour (tsgit reads the key nowhere). Edge: needs a non-default `core.commentChar`.
 
+- **(remote)** `remoteAdd` refuses the fetch refspec `:` that git accepts — pinned against git 2.56.1: with `remote.x.fetch = :`, `git fetch x` exits 0, writes the remote HEAD to `FETCH_HEAD` and creates no tracking ref; tsgit `remoteAdd(ctx, { name: 'x', url, fetch: ':' })` throws `REFSPEC_INVALID { raw: ':', reason: 'destination must not be empty' }` and writes nothing. `git remote add` has no raw fetch-refspec option, so the input exists only on tsgit's surface. Whether tsgit `fetch` honours a git-written `:` was not probed. Locus: `parseRefspec` called from `remoteAdd` (`src/application/commands/remote.ts`). Not folded: out of scope. Edge: a fetch refspec few callers write.
+  ```
+  git config remote.x.fetch : ; git fetch x       # exit 0; FETCH_HEAD = remote HEAD; no refs written
+  tsgit remoteAdd({ fetch: ':' })                 # REFSPEC_INVALID { raw: ':', reason: 'destination must not be empty' }
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.

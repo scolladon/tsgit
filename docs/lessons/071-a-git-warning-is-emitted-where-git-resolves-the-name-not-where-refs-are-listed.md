@@ -11,7 +11,7 @@ evidence:
 source: { run: push-up-to-date-hook-ambiguous-src, phase: review, date: 2026-12-02 }
 status: active
 supersedes: []
-last-verified: 2026-12-02
+last-verified: 2026-12-05
 ---
 # 071 — A git warning is emitted where git resolves the name, not where refs are listed
 
