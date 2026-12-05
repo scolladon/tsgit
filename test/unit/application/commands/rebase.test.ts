@@ -5373,11 +5373,12 @@ describe('rebase start over an untracked occupant', () => {
     expect(await resolveRef(ctx, 'refs/heads/topic' as RefName)).toBe(topicTip);
     expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/HEAD`)).toBe('ref: refs/heads/topic\n');
     expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+    expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
   };
 
   describe('Given an untracked file where onto adds a path', () => {
     describe('When the flat rebase starts', () => {
-      it('Then it refuses, HEAD stays on the branch and no rebase state is left', async () => {
+      it('Then it refuses, HEAD stays on the branch and no rebase state or ORIG_HEAD is left', async () => {
         // Arrange
         const { ctx } = await seedDivergent();
         const topicTip = await resolveRef(ctx, 'refs/heads/topic' as RefName);
@@ -5394,7 +5395,7 @@ describe('rebase start over an untracked occupant', () => {
     });
 
     describe('When the interactive rebase starts', () => {
-      it('Then it refuses, HEAD stays on the branch and no rebase state is left', async () => {
+      it('Then it refuses, HEAD stays on the branch and no rebase state or ORIG_HEAD is left', async () => {
         // Arrange
         const { ctx } = await seedDivergent();
         const topicTip = await resolveRef(ctx, 'refs/heads/topic' as RefName);

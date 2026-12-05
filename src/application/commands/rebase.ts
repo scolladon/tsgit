@@ -410,6 +410,7 @@ const detachHead = async (
   carried: ReadonlyArray<CarriedGitlink>,
 ): Promise<void> => {
   await checkoutOntoOrEnd(ctx, onto);
+  await writeOrigHead(ctx, fromHead);
   await getRefStore(ctx).applyRefUpdates([
     {
       kind: 'set',
@@ -1208,7 +1209,6 @@ const startReplay = async (
     submoduleIgnores: preflight.modes,
   };
   await recordStart(ctx, rc, fresh, { done: [], todo });
-  await writeOrigHead(ctx, headCommit);
   await detachHead(ctx, headCommit, onto, sides.ontoName, reflogAction, carried);
   return replayFrom(ctx, rc, onto, { applied: [], rewritten: [] });
 };
@@ -1878,6 +1878,7 @@ const detachInteractive = async (
   foldedHead: ObjectId,
 ): Promise<void> => {
   await checkoutOntoOrEnd(ctx, foldedHead);
+  await writeOrigHead(ctx, fromHead);
   await getRefStore(ctx).applyRefUpdates([
     {
       kind: 'set',
@@ -2766,7 +2767,6 @@ const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promis
   // git holds the todo as written until its parser has read every line, so a line that dies it leaves this state.
   await recordStart(ctx, start, fresh, { done: [], todo: written });
   const parse = await parseTodoInstructions(ctx, plan.instructions);
-  await writeOrigHead(ctx, plan.headCommit);
   if (parse.kind === 'faulty') return refuseNotStarted(ctx, plan, parse.faults);
   const todo = parse.planned;
   const foldCount = await leadingFold(ctx, todo, plan.onto);

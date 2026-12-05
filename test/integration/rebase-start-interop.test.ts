@@ -10,7 +10,7 @@
  *   unique:         rebase start and fast-forward check out onto unforced and leave no state on refusal as canonical git
  *   interopSurface: working-tree
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TsgitError } from '../../src/domain/error.js';
@@ -109,12 +109,18 @@ const tsgitRebase = async (dir: string, repo: Repository, form: Form): Promise<S
   }
 };
 
+const origHeadOf = (dir: string): string | null => {
+  const file = path.join(dir, '.git', 'ORIG_HEAD');
+  return existsSync(file) ? readFileSync(file, 'utf8') : null;
+};
+
 const startState = (dir: string): ReadonlyArray<unknown> => [
   listing(dir),
   indexState(dir),
   tryRunGit(['-C', dir, 'rev-parse', 'HEAD^{tree}']).stdout,
   tryRunGit(['-C', dir, 'symbolic-ref', '-q', 'HEAD']).stdout,
   existsSync(path.join(dir, '.git', 'rebase-merge')),
+  origHeadOf(dir),
 ];
 
 const ROWS = REBASE_START_ROWS.flatMap((row) => row.variants.map((variant) => ({ row, variant })));
