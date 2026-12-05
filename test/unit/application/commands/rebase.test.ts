@@ -3557,7 +3557,7 @@ describe('rebaseRun (interactive squash / fixup)', () => {
 
   describe('Given a leading squash', () => {
     describe('When the first non-drop instruction is a squash', () => {
-      it('Then it refuses with INVALID_OPTION (no previous commit)', async () => {
+      it('Then it refuses with the todo-invalid error (no previous commit)', async () => {
         // Arrange
         const { ctx, base, c1 } = await seedLinear();
 
@@ -3567,9 +3567,10 @@ describe('rebaseRun (interactive squash / fixup)', () => {
         );
 
         // Assert
-        expect(result.code).toBe('INVALID_OPTION');
-        expect(result.option).toBe('interactive');
-        expect(result.reason).toContain("cannot 'squash' without a previous commit");
+        expect(result).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [{ line: 1, action: 'squash', revision: c1, reason: 'no-previous-commit' }],
+        });
       });
     });
   });
@@ -3837,7 +3838,7 @@ describe('rebaseRun (interactive squash / fixup)', () => {
 
   describe('Given a drop before a squash', () => {
     describe('When the squash becomes the first applied instruction', () => {
-      it('Then it refuses with INVALID_OPTION (no previous commit)', async () => {
+      it('Then it refuses with the todo-invalid error (no previous commit)', async () => {
         // Arrange
         const { ctx, base, c1, c2 } = await seedLinear();
 
@@ -3853,16 +3854,17 @@ describe('rebaseRun (interactive squash / fixup)', () => {
         );
 
         // Assert
-        expect(result.code).toBe('INVALID_OPTION');
-        expect(result.option).toBe('interactive');
-        expect(result.reason).toContain("cannot 'squash' without a previous commit");
+        expect(result).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [{ line: 2, action: 'squash', revision: c2, reason: 'no-previous-commit' }],
+        });
       });
     });
   });
 
   describe('Given a leading fixup', () => {
     describe('When the first non-drop instruction is a fixup', () => {
-      it('Then it refuses with INVALID_OPTION (no previous commit)', async () => {
+      it('Then it refuses with the todo-invalid error (no previous commit)', async () => {
         // Arrange
         const { ctx, base, c1, c2 } = await seedLinear();
 
@@ -3878,9 +3880,10 @@ describe('rebaseRun (interactive squash / fixup)', () => {
         );
 
         // Assert
-        expect(result.code).toBe('INVALID_OPTION');
-        expect(result.option).toBe('interactive');
-        expect(result.reason).toContain("cannot 'fixup' without a previous commit");
+        expect(result).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [{ line: 1, action: 'fixup', revision: c1, reason: 'no-previous-commit' }],
+        });
       });
     });
   });

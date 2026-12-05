@@ -13,6 +13,7 @@ import { readCommitData } from '../../../../src/application/primitives/internal/
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { updateRef } from '../../../../src/application/primitives/update-ref.js';
+import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -93,8 +94,15 @@ const seed = async () => {
   await checkout(ctx, { rev: 'other' });
   const o1 = await writeAddCommit(ctx, 'o', 'o\n', 'o1');
   await tagCreate(ctx, { name: 'tag-side', target: s1, message: 'tag of s1' });
+  const tree = (await readCommitData(ctx, t1)).tree;
+  const blob = await writeObject(ctx, {
+    type: 'blob',
+    content: new TextEncoder().encode('not a commit'),
+    id: '' as ObjectId,
+  });
+  await tagCreate(ctx, { name: 'tag-tree', target: tree, message: 'tag of a tree' });
   await checkout(ctx, { rev: 'topic' });
-  return { ctx, hooks, base, t1, t2, s1, q1, merge, m1, o1 };
+  return { ctx, hooks, base, t1, t2, s1, q1, merge, m1, o1, tree, blob };
 };
 
 const run = (ctx: Context, interactive: ReadonlyArray<RebaseInstruction>) =>
@@ -372,6 +380,242 @@ describe('rebaseRun with todo lines outside the rebased range', () => {
 
         // Assert
         expect(result.kind).toBe('rebased');
+      });
+    });
+  });
+});
+
+const MISSING = '1'.repeat(40);
+
+const refusalOf = async (
+  ctx: Context,
+  interactive: ReadonlyArray<RebaseInstruction>,
+): Promise<unknown> => {
+  try {
+    await run(ctx, interactive);
+  } catch (error) {
+    return (error as { data: unknown }).data;
+  }
+  throw new Error('expected a refusal');
+};
+
+const expectNothingStarted = async (ctx: Context): Promise<void> => {
+  expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
+  expect(await readGit(ctx, 'HEAD')).toBe('ref: refs/heads/topic\n');
+  expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+};
+
+describe('rebaseRun with a faulty todo', () => {
+  describe('Given a todo whose second line is faulty', () => {
+    type Row = {
+      readonly title: string;
+      readonly line: (s: Awaited<ReturnType<typeof seed>>) => RebaseInstruction;
+      readonly fault: Record<string, unknown>;
+    };
+    const rows: ReadonlyArray<Row> = [
+      {
+        title: 'names no object',
+        line: () => ({ action: 'pick', oid: 'nosuch' }),
+        fault: { action: 'pick', revision: 'nosuch', reason: 'unresolvable' },
+      },
+      {
+        title: 'is an abbreviation naming nothing',
+        line: () => ({ action: 'pick', oid: '0000000' }),
+        fault: { action: 'pick', revision: '0000000', reason: 'unresolvable' },
+      },
+      {
+        title: 'is a full-width oid with no object',
+        line: () => ({ action: 'pick', oid: MISSING }),
+        fault: { action: 'pick', revision: MISSING, reason: 'missing-object' },
+      },
+      {
+        title: 'names a tree',
+        line: (s) => ({ action: 'pick', oid: s.tree }),
+        fault: { action: 'pick', reason: 'not-a-commit', type: 'tree' },
+      },
+      {
+        title: 'names a blob',
+        line: (s) => ({ action: 'pick', oid: s.blob }),
+        fault: { action: 'pick', reason: 'not-a-commit', type: 'blob' },
+      },
+      {
+        title: 'names a tag of a tree',
+        line: () => ({ action: 'pick', oid: 'tag-tree' }),
+        fault: { action: 'pick', revision: 'tag-tree', reason: 'not-a-commit', type: 'tree' },
+      },
+      {
+        title: 'is a drop of a tree',
+        line: (s) => ({ action: 'drop', oid: s.tree }),
+        fault: { action: 'drop', reason: 'not-a-commit', type: 'tree' },
+      },
+      {
+        title: 'is a drop of a missing object',
+        line: () => ({ action: 'drop', oid: MISSING }),
+        fault: { action: 'drop', revision: MISSING, reason: 'missing-object' },
+      },
+    ];
+
+    describe.each(rows)('When the line $title', ({ line, fault }) => {
+      it('Then it refuses with that one fault on line 2', async () => {
+        // Arrange
+        const s = await seed();
+        const sut = refusalOf;
+        const instruction = line(s);
+
+        // Act
+        const result = await sut(s.ctx, [{ action: 'pick', oid: s.t1 }, instruction]);
+
+        // Assert
+        expect(result).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [{ line: 2, revision: instruction.oid, ...fault }],
+        });
+        await expectNothingStarted(s.ctx);
+      });
+    });
+  });
+
+  describe('Given pick t1 then a line naming the merge commit', () => {
+    describe.each(['pick', 'edit', 'reword', 'squash', 'fixup'] as const)(
+      'When it is %s',
+      (action) => {
+        it('Then it refuses merge-commit on line 2', async () => {
+          // Arrange
+          const { ctx, t1, merge } = await seed();
+          const sut = refusalOf;
+
+          // Act
+          const result = await sut(ctx, [
+            { action: 'pick', oid: t1 },
+            { action, oid: merge, ...(action === 'reword' ? { message: 'm\n' } : {}) },
+          ]);
+
+          // Assert
+          expect(result).toEqual({
+            code: 'REBASE_TODO_INVALID',
+            faults: [{ line: 2, action, revision: merge, reason: 'merge-commit' }],
+          });
+          await expectNothingStarted(ctx);
+        });
+      },
+    );
+  });
+
+  describe('Given a squash or fixup with no previous commit', () => {
+    type Row = {
+      readonly title: string;
+      readonly lines: (s: Awaited<ReturnType<typeof seed>>) => ReadonlyArray<RebaseInstruction>;
+      readonly faults: (s: Awaited<ReturnType<typeof seed>>) => ReadonlyArray<unknown>;
+    };
+    const none = (line: number, action: string, revision: string) => ({
+      line,
+      action,
+      revision,
+      reason: 'no-previous-commit',
+    });
+    const rows: ReadonlyArray<Row> = [
+      {
+        title: 'squash t1 alone',
+        lines: (s) => [{ action: 'squash', oid: s.t1 }],
+        faults: (s) => [none(1, 'squash', s.t1)],
+      },
+      {
+        title: 'fixup t1 then pick t2',
+        lines: (s) => [
+          { action: 'fixup', oid: s.t1 },
+          { action: 'pick', oid: s.t2 },
+        ],
+        faults: (s) => [none(1, 'fixup', s.t1)],
+      },
+      {
+        title: 'drop t1 then squash t2',
+        lines: (s) => [
+          { action: 'drop', oid: s.t1 },
+          { action: 'squash', oid: s.t2 },
+        ],
+        faults: (s) => [none(2, 'squash', s.t2)],
+      },
+      {
+        title: 'drop t1 then fixup t2',
+        lines: (s) => [
+          { action: 'drop', oid: s.t1 },
+          { action: 'fixup', oid: s.t2 },
+        ],
+        faults: (s) => [none(2, 'fixup', s.t2)],
+      },
+      {
+        title: 'squash s1 then pick t2',
+        lines: (s) => [
+          { action: 'squash', oid: s.s1 },
+          { action: 'pick', oid: s.t2 },
+        ],
+        faults: (s) => [none(1, 'squash', s.s1)],
+      },
+      {
+        title: 'squash t1 then squash t2 then pick s1',
+        lines: (s) => [
+          { action: 'squash', oid: s.t1 },
+          { action: 'squash', oid: s.t2 },
+          { action: 'pick', oid: s.s1 },
+        ],
+        faults: (s) => [none(1, 'squash', s.t1), none(2, 'squash', s.t2)],
+      },
+      {
+        title: 'squash t1 then pick a tree',
+        lines: (s) => [
+          { action: 'squash', oid: s.t1 },
+          { action: 'pick', oid: s.tree },
+        ],
+        faults: (s) => [
+          none(1, 'squash', s.t1),
+          { line: 2, action: 'pick', revision: s.tree, reason: 'not-a-commit', type: 'tree' },
+        ],
+      },
+      {
+        title: 'pick a tree then squash t1 (a failed line opens nothing)',
+        lines: (s) => [
+          { action: 'pick', oid: s.tree },
+          { action: 'squash', oid: s.t1 },
+        ],
+        faults: (s) => [
+          { line: 1, action: 'pick', revision: s.tree, reason: 'not-a-commit', type: 'tree' },
+          none(2, 'squash', s.t1),
+        ],
+      },
+      {
+        title: 'squash the merge then pick t1 (a failed line gets no leading check)',
+        lines: (s) => [
+          { action: 'squash', oid: s.merge },
+          { action: 'pick', oid: s.t1 },
+        ],
+        faults: (s) => [{ line: 1, action: 'squash', revision: s.merge, reason: 'merge-commit' }],
+      },
+      {
+        title: 'pick a tree, pick nosuch, pick t2',
+        lines: (s) => [
+          { action: 'pick', oid: s.tree },
+          { action: 'pick', oid: 'nosuch' },
+          { action: 'pick', oid: s.t2 },
+        ],
+        faults: (s) => [
+          { line: 1, action: 'pick', revision: s.tree, reason: 'not-a-commit', type: 'tree' },
+          { line: 2, action: 'pick', revision: 'nosuch', reason: 'unresolvable' },
+        ],
+      },
+    ];
+
+    describe.each(rows)('When the todo is $title', ({ lines, faults }) => {
+      it('Then it refuses with exactly the expected faults', async () => {
+        // Arrange
+        const s = await seed();
+        const sut = refusalOf;
+
+        // Act
+        const result = await sut(s.ctx, lines(s));
+
+        // Assert
+        expect(result).toEqual({ code: 'REBASE_TODO_INVALID', faults: faults(s) });
+        await expectNothingStarted(s.ctx);
       });
     });
   });

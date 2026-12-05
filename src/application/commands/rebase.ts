@@ -11,6 +11,8 @@ import {
   invalidOption,
   noOperationInProgress,
   operationInProgress,
+  type RebaseTodoFault,
+  rebaseTodoInvalid,
   workingTreeDirty,
 } from '../../domain/commands/error.js';
 import { renderPatch, sortedRecordedPaths } from '../../domain/diff/index.js';
@@ -27,6 +29,7 @@ import {
   type FilePath,
   isOid,
   type ObjectId,
+  type ObjectType,
   type RefName,
 } from '../../domain/objects/index.js';
 import {
@@ -110,10 +113,12 @@ import {
   runPreCommitHook,
   sequencerCleanup,
 } from './internal/commit-hooks.js';
+import { isObjectReadFault } from './internal/commit-ish.js';
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
 import { clearMergeMsg, readMergeHeads, writeOrigHead } from './internal/merge-state.js';
+import { namesNoObject } from './internal/misspelt-revision.js';
 import { isOriginallyEmpty, originallyEmptyOids } from './internal/original-empty.js';
 import { previousCheckoutArg } from './internal/prior-checkout.js';
 import { canFastForward } from './internal/rebase-fast-forward.js';
@@ -1542,12 +1547,40 @@ interface InteractivePlan {
   readonly ontoName: string;
 }
 
-/** git's get_oid on a todo revision: a full-width hex is taken as is, anything else is evaluated; tags peel to their commit. */
-const todoLineObject = async (ctx: Context, revision: string) => {
-  const id = isOid(revision, ctx.hashConfig)
-    ? (revision as ObjectId)
-    : await evaluateRevision(ctx, revision);
-  return peelChain(ctx, id, readObject, tagHop);
+/** git's get_oid on a todo revision: a full-width hex is taken as is, anything else is evaluated. */
+const todoLineId = async (ctx: Context, revision: string): Promise<ObjectId> =>
+  isOid(revision, ctx.hashConfig) ? (revision as ObjectId) : evaluateRevision(ctx, revision);
+
+type TodoFaultDetail =
+  | { readonly reason: 'unresolvable' | 'missing-object' | 'merge-commit' | 'no-previous-commit' }
+  | { readonly reason: 'not-a-commit'; readonly type: ObjectType };
+
+interface TodoFault {
+  readonly kind: 'fault';
+  readonly detail: TodoFaultDetail;
+}
+
+type TodoLineVerdict = { readonly kind: 'commit'; readonly id: ObjectId } | TodoFault;
+
+const todoFault = (detail: TodoFaultDetail): TodoFault => ({ kind: 'fault', detail });
+
+/** A todo revision's peeled object: a commit, or the fault git's parser reports for it. */
+const todoLineCommit = async (ctx: Context, revision: string): Promise<TodoLineVerdict> => {
+  let id: ObjectId;
+  try {
+    id = await todoLineId(ctx, revision);
+  } catch (error) {
+    if (namesNoObject(error)) return todoFault({ reason: 'unresolvable' });
+    throw error;
+  }
+  try {
+    const peeled = await peelChain(ctx, id, readObject, tagHop);
+    if (peeled.result.type === 'commit') return { kind: 'commit', id: peeled.id };
+    return todoFault({ reason: 'not-a-commit', type: peeled.result.type });
+  } catch (error) {
+    if (isObjectReadFault(error)) return todoFault({ reason: 'missing-object' });
+    throw error;
+  }
 };
 
 const assertReword = (inst: RebaseInstruction): void => {
@@ -1565,39 +1598,79 @@ const assertReword = (inst: RebaseInstruction): void => {
 
 /**
  * The refusals a library has no editor to repair, surfaced before any state
- * change: an empty list, a leading squash/fixup, a reword without a message
- * and an empty reword/squash message.
+ * change: an empty list, a reword without a message and an empty
+ * reword/squash message.
  */
 const assertInstructionsWellFormed = (instructions: ReadonlyArray<RebaseInstruction>): void => {
   if (instructions.length === 0) throw invalidOption('interactive', 'nothing to do');
-  const firstApplied = instructions.find((i) => i.action !== 'drop');
-  if (firstApplied?.action === 'squash' || firstApplied?.action === 'fixup') {
-    throw invalidOption('interactive', `cannot '${firstApplied.action}' without a previous commit`);
-  }
   for (const inst of instructions) assertReword(inst);
 };
 
-const planTodoInstruction = async (
+const plannedOf = async (
   ctx: Context,
   inst: RebaseInstruction,
-): Promise<PlannedInstruction> => {
-  const { id } = await todoLineObject(ctx, inst.oid);
-  return {
-    action: inst.action,
-    oid: id,
-    subject: subjectLine((await readCommitData(ctx, id)).message),
-    // Stryker disable next-line ConditionalExpression: equivalent — forcing this to `true` spreads `{ message: undefined }`, and every downstream reader (`inst.message ?? …`, `inst.message !== undefined`) treats an explicit `undefined` exactly like an absent key.
-    ...(inst.message !== undefined ? { message: inst.message } : {}),
-  };
+  id: ObjectId,
+): Promise<PlannedInstruction> => ({
+  action: inst.action,
+  oid: id,
+  subject: subjectLine((await readCommitData(ctx, id)).message),
+  // Stryker disable next-line ConditionalExpression: equivalent — forcing this to `true` spreads `{ message: undefined }`, and every downstream reader (`inst.message ?? …`, `inst.message !== undefined`) treats an explicit `undefined` exactly like an absent key.
+  ...(inst.message !== undefined ? { message: inst.message } : {}),
+});
+
+type TodoParse =
+  | { readonly kind: 'parsed'; readonly planned: ReadonlyArray<PlannedInstruction> }
+  | { readonly kind: 'faulty'; readonly faults: ReadonlyArray<RebaseTodoFault> };
+
+const MELD_ACTIONS: ReadonlySet<RebaseTodoAction> = new Set(['squash', 'fixup']);
+
+/** The first fault git's parser finds on a line that resolved to a commit: a merge, or a meld with nothing to meld into. */
+const commitLineFault = async (
+  ctx: Context,
+  inst: RebaseInstruction,
+  id: ObjectId,
+  opened: boolean,
+): Promise<TodoFaultDetail | undefined> => {
+  const data = await readCommitData(ctx, id);
+  if (data.parents.length > 1 && inst.action !== 'drop') return { reason: 'merge-commit' };
+  if (MELD_ACTIONS.has(inst.action) && !opened) return { reason: 'no-previous-commit' };
+  return undefined;
 };
 
-const planInteractive = async (
+type TodoLineOutcome =
+  | { readonly kind: 'planned'; readonly planned: PlannedInstruction }
+  | TodoFault;
+
+const classifyTodoLine = async (
+  ctx: Context,
+  inst: RebaseInstruction,
+  opened: boolean,
+): Promise<TodoLineOutcome> => {
+  const verdict = await todoLineCommit(ctx, inst.oid);
+  if (verdict.kind === 'fault') return verdict;
+  const detail = await commitLineFault(ctx, inst, verdict.id, opened);
+  if (detail !== undefined) return todoFault(detail);
+  return { kind: 'planned', planned: await plannedOf(ctx, inst, verdict.id) };
+};
+
+/** git's todo-list parser: every line, every fault, no throw. */
+const parseTodoInstructions = async (
   ctx: Context,
   instructions: ReadonlyArray<RebaseInstruction>,
-): Promise<ReadonlyArray<PlannedInstruction>> => {
+): Promise<TodoParse> => {
   const planned: PlannedInstruction[] = [];
-  for (const inst of instructions) planned.push(await planTodoInstruction(ctx, inst));
-  return planned;
+  const faults: RebaseTodoFault[] = [];
+  let opened = false;
+  for (const [index, inst] of instructions.entries()) {
+    const outcome = await classifyTodoLine(ctx, inst, opened);
+    if (outcome.kind === 'fault') {
+      faults.push({ line: index + 1, action: inst.action, revision: inst.oid, ...outcome.detail });
+      continue;
+    }
+    planned.push(outcome.planned);
+    opened = opened || inst.action !== 'drop';
+  }
+  return faults.length > 0 ? { kind: 'faulty', faults } : { kind: 'parsed', planned };
 };
 
 /** Count the leading run of `pick` instructions that linearly continue from
@@ -2497,7 +2570,9 @@ const interactiveContextOf = (
 const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promise<RebaseResult> => {
   assertInstructionsWellFormed(plan.instructions);
   const defaultTodo = await defaultTodoOf(ctx, plan);
-  const todo = await planInteractive(ctx, plan.instructions);
+  const parse = await parseTodoInstructions(ctx, plan.instructions);
+  if (parse.kind === 'faulty') throw rebaseTodoInvalid(parse.faults);
+  const todo = parse.planned;
   const foldCount = await leadingFold(ctx, todo, plan.onto);
   const foldedHead = foldCount > 0 ? todo[foldCount - 1]!.oid : plan.onto;
   await writeOrigHead(ctx, plan.headCommit);

@@ -493,13 +493,13 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a corrupt first commit-ish cand
   });
 
   describe.each([
-    { variant: 'non-hex', data: { code: 'INVALID_OBJECT_ID', value: NON_HEX_OBJECT } },
-    { variant: 'truncated', data: { code: 'INVALID_OBJECT_ID', value: TRUNCATED_OBJECT } },
-    { variant: 'absent', data: { code: 'OBJECT_NOT_FOUND', id: ABSENT_OBJECT } },
-    { variant: 'missing-ref', data: { code: 'OBJECT_NOT_FOUND', id: MISSING_REF_TARGET } },
-  ] as const)('Given $variant', ({ variant, data }) => {
+    { variant: 'non-hex', reason: 'missing-object', parsed: false },
+    { variant: 'truncated', reason: 'missing-object', parsed: false },
+    { variant: 'absent', reason: 'missing-object', parsed: false },
+    { variant: 'missing-ref', reason: 'missing-object', parsed: false },
+  ] as const)('Given $variant', ({ variant, reason, parsed }) => {
     describe('When git rebase -i and rebaseRun take the todo pick x', () => {
-      it('Then both refuse and tsgit writes no rebase state', async () => {
+      it('Then both refuse the line and tsgit writes no rebase state', async () => {
         // Arrange
         const { dir, c1, c2 } = await copyFixture(variant);
         const expected = tryRunGitWithExit(['-C', dir, 'rebase', '-i', c1], {
@@ -518,7 +518,11 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a corrupt first commit-ish cand
         // Assert
         expect(expected.exitCode).toBe(1);
         expect(expected.stderr).toContain('error: invalid line 1: pick x');
-        expect((result as TsgitError).data).toEqual(data);
+        expect(expected.stderr.includes("error: could not parse 'x'")).toBe(parsed);
+        expect((result as TsgitError).data).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [{ line: 1, action: 'pick', revision: 'x', reason }],
+        });
         expect(existsSync(path.join(dir, '.git', 'rebase-merge'))).toBe(false);
         expect(git(dir, 'rev-parse', 'HEAD').trim()).toBe(c2);
       });
