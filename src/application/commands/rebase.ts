@@ -1719,15 +1719,20 @@ type TodoLineVerdict = { readonly kind: 'commit'; readonly id: ObjectId } | Todo
 
 const todoFault = (detail: TodoFaultDetail): TodoFault => ({ kind: 'fault', detail });
 
-/** A todo revision's peeled object: a commit, or the fault git's parser reports for it. */
-const todoLineCommit = async (ctx: Context, revision: string): Promise<TodoLineVerdict> => {
-  let id: ObjectId;
+/** A todo revision's object id, or the fault git's parser reports for a name that resolves to nothing. */
+const resolveTodoId = async (ctx: Context, revision: string): Promise<ObjectId | TodoFault> => {
   try {
-    id = await todoLineId(ctx, revision);
+    return await todoLineId(ctx, revision);
   } catch (error) {
     if (namesNoObject(error)) return todoFault({ reason: 'unresolvable' });
     throw error;
   }
+};
+
+/** A todo revision's peeled object: a commit, or the fault git's parser reports for it. */
+const todoLineCommit = async (ctx: Context, revision: string): Promise<TodoLineVerdict> => {
+  const id = await resolveTodoId(ctx, revision);
+  if (typeof id !== 'string') return id;
   try {
     const peeled = await peelChain(ctx, id, readObject, tagHop);
     if (peeled.result.type === 'commit') return { kind: 'commit', id: peeled.id };
@@ -1794,17 +1799,14 @@ type TodoParse =
 
 const MELD_ACTIONS: ReadonlySet<RebaseTodoAction> = new Set(['squash', 'fixup']);
 
-/** The first fault git's parser finds on a line that resolved to a commit: a merge, or a meld with nothing to meld into. */
+/** The merge fault git's parser reports for a line that resolved to a commit: a `drop` accepts a merge. */
 const commitLineFault = async (
   ctx: Context,
   inst: RebaseInstruction,
   id: ObjectId,
-  opened: boolean,
 ): Promise<TodoFaultDetail | undefined> => {
   const data = await readCommitData(ctx, id);
-  if (data.parents.length > 1 && inst.action !== 'drop') return { reason: 'merge-commit' };
-  if (MELD_ACTIONS.has(inst.action) && !opened) return { reason: 'no-previous-commit' };
-  return undefined;
+  return data.parents.length > 1 && inst.action !== 'drop' ? { reason: 'merge-commit' } : undefined;
 };
 
 type TodoLineOutcome =
@@ -1814,14 +1816,19 @@ type TodoLineOutcome =
 const classifyTodoLine = async (
   ctx: Context,
   inst: RebaseInstruction,
-  opened: boolean,
 ): Promise<TodoLineOutcome> => {
   const verdict = await todoLineCommit(ctx, inst.oid);
   if (verdict.kind === 'fault') return verdict;
-  const detail = await commitLineFault(ctx, inst, verdict.id, opened);
+  const detail = await commitLineFault(ctx, inst, verdict.id);
   if (detail !== undefined) return todoFault(detail);
   return { kind: 'planned', planned: await plannedOf(ctx, inst, verdict.id) };
 };
+
+const faultAt = (
+  line: number,
+  inst: RebaseInstruction,
+  detail: TodoFaultDetail,
+): RebaseTodoFault => ({ line, action: inst.action, revision: inst.oid, ...detail });
 
 /** git's todo-list parser: every line, every fault, no throw. A fault is numbered by the
  *  line's place in the todo file when the caller read one, else by its place in the list. */
@@ -1834,14 +1841,14 @@ const parseTodoInstructions = async (
   const faults: RebaseTodoFault[] = [];
   let opened = false;
   for (const [index, inst] of instructions.entries()) {
-    const outcome = await classifyTodoLine(ctx, inst, opened);
+    const classified = await classifyTodoLine(ctx, inst);
+    const meldsIntoNothing = MELD_ACTIONS.has(inst.action) && !opened;
+    const outcome =
+      classified.kind === 'planned' && meldsIntoNothing
+        ? todoFault({ reason: 'no-previous-commit' })
+        : classified;
     if (outcome.kind === 'fault') {
-      faults.push({
-        line: fileLines[index]!,
-        action: inst.action,
-        revision: inst.oid,
-        ...outcome.detail,
-      });
+      faults.push(faultAt(fileLines[index]!, inst, outcome.detail));
       continue;
     }
     planned.push(outcome.planned);
