@@ -323,6 +323,22 @@ describe('rebaseRun with todo lines outside the rebased range', () => {
         // Assert
         expect(result).toEqual({ kind: 'empty', commit: base, remaining: 1 });
       });
+
+      it('Then the stop writes an empty patch, as git does for a root commit', async () => {
+        // Arrange
+        const { ctx, t1, t2, base } = await seed();
+        const sut = run;
+
+        // Act
+        await sut(ctx, [
+          { action: 'pick', oid: t1 },
+          { action: 'pick', oid: base },
+          { action: 'pick', oid: t2 },
+        ]);
+
+        // Assert
+        expect(await readMerge(ctx, 'patch')).toBe('');
+      });
     });
 
     describe('When run with pick m1 mid-list', () => {

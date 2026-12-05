@@ -512,10 +512,12 @@ const commitPick = async (
   return id;
 };
 
-/** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`. */
+/** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`;
+ *  git's log-tree shows no diff for a root commit, so its patch is empty. */
 const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<string> => {
   const parentId = cData.parents[0];
-  const parentTree = parentId !== undefined ? await treeOf(ctx, parentId) : undefined;
+  if (parentId === undefined) return '';
+  const parentTree = await treeOf(ctx, parentId);
   // Recurse like git: the patch file must render nested changes per-file, not
   // choke on a sub-tree the patch hydration would read as a blob.
   const diff = await diffTrees(ctx, parentTree, cData.tree, { recursive: true });
