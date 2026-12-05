@@ -341,9 +341,9 @@ const targetRefspecs = async (
   adv: Advertisement,
   url: string,
 ): Promise<ReadonlyArray<ParsedRefspec>> => {
+  const explicit = matchExplicitTargets(ctx, checked.plan.refspecs, checked, adv, url);
   const localHeads = await matchingLocalHeads(ctx, checked.plan);
-  const refspecs = finalizePushRefspecs(checked.plan, adv, localHeads);
-  return matchExplicitTargets(ctx, refspecs, checked, adv, url);
+  return finalizePushRefspecs(checked.plan, explicit, adv, localHeads);
 };
 
 /** Every local branch a `:` (matching) push considers; none for any other plan. */

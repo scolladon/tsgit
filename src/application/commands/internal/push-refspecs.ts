@@ -23,7 +23,7 @@ import { shortBranchName } from '../../../domain/refs/short-branch-name.js';
 import type { ParsedConfig } from '../../primitives/config-read.js';
 import { branchRefFromHead, type HeadState } from '../../primitives/internal/repo-state.js';
 import { defaultRemoteName, resolvePushRemote } from './default-remote.js';
-import { type ParsedRefspec, parseRefspec } from './refspec.js';
+import { type Force, type ParsedRefspec, parseRefspec } from './refspec.js';
 
 export type PushRefspecPlan =
   | {
@@ -38,7 +38,36 @@ export type PushRefspecPlan =
       /** The refspec git builds for the default push, matched as written. */
       readonly written: ReadonlyArray<string>;
     }
-  | { readonly kind: 'matching' };
+  | {
+      readonly kind: 'matching';
+      /** `'force'` when any written matching entry is `+:`. */
+      readonly force: Force;
+      /** The explicit refspecs written beside `:`, in written order; empty for `push.default=matching`. */
+      readonly refspecs: ReadonlyArray<ParsedRefspec>;
+      /** Each of those refspecs as written; empty for `push.default=matching`. */
+      readonly written: ReadonlyArray<string>;
+    };
+
+const MATCHING_REFSPEC = ':';
+const FORCED_MATCHING_REFSPEC = '+:';
+
+const isMatchingRefspec = (written: string): boolean =>
+  written === MATCHING_REFSPEC || written === FORCED_MATCHING_REFSPEC;
+
+const forceOf = (written: ReadonlyArray<string>): Force =>
+  written.includes(FORCED_MATCHING_REFSPEC) ? 'force' : 'normal';
+
+const DEFAULT_MATCHING_PLAN: PushRefspecPlan = {
+  kind: 'matching',
+  force: 'normal',
+  refspecs: [],
+  written: [],
+};
+
+const planExplicit = (all: ReadonlyArray<string>): PushRefspecPlan =>
+  all.every(isMatchingRefspec)
+    ? { kind: 'matching', force: forceOf(all), refspecs: [], written: [] }
+    : { kind: 'explicit', refspecs: all.map(parseRefspec), written: all };
 
 export interface PushRefspecOptions {
   readonly refspecs?: ReadonlyArray<string>;
@@ -48,7 +77,8 @@ export interface PushRefspecOptions {
 /**
  * Decide the refspecs to push, before the remote is contacted.
  *
- * Explicit `opts.refspecs` always win, regardless of `push.default`.
+ * Explicit `opts.refspecs` always win, regardless of `push.default`;
+ * written `:` / `+:` alone select the matching plan.
  * `push.default=current` computes the current-branch same-named refspec
  * and refuses on a detached HEAD. `push.default=nothing` always refuses,
  * regardless of HEAD state. `push.default=upstream` refuses on a detached
@@ -74,7 +104,7 @@ export const planPushRefspecs = async (
   head: HeadState,
 ): Promise<PushRefspecPlan> => {
   if (opts.refspecs !== undefined && opts.refspecs.length > 0) {
-    return { kind: 'explicit', refspecs: opts.refspecs.map(parseRefspec), written: opts.refspecs };
+    return planExplicit(opts.refspecs);
   }
   if (config.push?.default === 'current') {
     return planCurrent(head);
@@ -86,7 +116,7 @@ export const planPushRefspecs = async (
     return planUpstream(config, opts, head);
   }
   if (config.push?.default === 'matching') {
-    return { kind: 'matching' };
+    return DEFAULT_MATCHING_PLAN;
   }
   return planSimple(config, opts, head);
 };
@@ -192,23 +222,35 @@ const planSimple = (
 
 /**
  * Resolve a plan against the remote's ref advertisement. `explicit`/`fixed`
- * pass through unchanged. `matching` expands to one `<b>:<b>` refspec per
- * local `refs/heads/<b>` that the push remote also advertises under
- * `refs/heads/` — a local branch absent from the advertisement is simply
- * not pushed (no refusal; an empty result means nothing to push).
+ * return the already-resolved `explicit` refspecs. `matching` returns them
+ * first, then one `<b>:<b>` refspec per local `refs/heads/<b>` that the push
+ * remote also advertises under `refs/heads/` and no explicit entry claims as
+ * its destination, each carrying the plan's force — a local branch absent from
+ * the advertisement is simply not pushed (no refusal).
  */
 export const finalizePushRefspecs = (
   plan: PushRefspecPlan,
+  explicit: ReadonlyArray<ParsedRefspec>,
+  adv: Advertisement,
+  localHeads: ReadonlyArray<RefName>,
+): ReadonlyArray<ParsedRefspec> =>
+  plan.kind === 'matching'
+    ? [
+        ...explicit,
+        ...expandMatching(plan.force, new Set(explicit.map((p) => p.dst)), adv, localHeads),
+      ]
+    : explicit;
+
+const expandMatching = (
+  force: Force,
+  claimed: ReadonlySet<string>,
   adv: Advertisement,
   localHeads: ReadonlyArray<RefName>,
 ): ReadonlyArray<ParsedRefspec> => {
-  if (plan.kind !== 'matching') {
-    return plan.refspecs;
-  }
   const isHeadRef = (ref: AdvertisedRef): boolean => ref.name.startsWith(HEADS_PREFIX);
   // Stryker disable next-line MethodExpression: equivalent — the filter only removes non-head advertised refs (tags, HEAD); membership is queried solely for localHeads, all refs/heads/-prefixed, so filtered and unfiltered sets agree on every queried value.
   const advertisedHeads = new Set(adv.refs.filter(isHeadRef).map((ref) => ref.name));
   return localHeads
-    .filter((branch) => advertisedHeads.has(branch))
-    .map((branch) => parseRefspec(`${branch}:${branch}`));
+    .filter((branch) => advertisedHeads.has(branch) && !claimed.has(branch))
+    .map((branch) => ({ force, src: branch, dst: branch, isDelete: false }));
 };
