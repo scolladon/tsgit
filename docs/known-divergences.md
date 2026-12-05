@@ -555,3 +555,9 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
   todo: label here / pick <t1> / reset here    git rebase --continue -> exit 0, branch rebuilt
   tsgit rebase.continue()                      -> INVALID_OPTION interactive 'interactive instructions cannot carry merges'
   ```
+
+- **(rebase resume)** `rebase.continue()` and `rebase.skip()` on a todo holding a `fixup -C` or `fixup -c` line refuse with `INVALID_OPTION` where git replays it with the named commit's message — pinned against git 2.56.1. Todo `pick <t1>`, `fixup -C <t2>`: git `rebase --continue` exits 0; tsgit throws before any write and `abort()` still works. The meld has no replace-message form (`src/application/commands/rebase.ts`, `assertNoFixupMessageFlag`). Not folded: the replay is a feature addition; the refusal replaces a silent wrong message.
+  ```
+  todo: pick <t1> / fixup -C <t2>              git rebase --continue -> exit 0
+  tsgit rebase.continue()                      -> INVALID_OPTION interactive 'interactive instructions cannot carry fixup -C or fixup -c'
+  ```

@@ -1262,6 +1262,92 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe.each([
+    ['one-letter verbs', (s: { t1: string; t2: string }) => `p ${s.t1}\nd ${s.t2}\n`],
+    [
+      'text after the object name',
+      (s: { t1: string; t2: string }) => `pick ${s.t1} t1\npick ${s.t2} t2 more\n`,
+    ],
+    [
+      'indented, tab-separated lines',
+      (s: { t1: string; t2: string }) => `  pick\t${s.t1}\n\tp ${s.t2}\n`,
+    ],
+  ])('Given a repaired todo using %s', (_name, todoOf) => {
+    describe('When continue runs', () => {
+      it('Then the lines replay as git replays them', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, todoOf(s));
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await sut(s.ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        expect(await ctx_exists(s.ctx, 'rebase-merge')).toBe(false);
+      });
+    });
+  });
+
+  describe.each([
+    ['continue', rebaseContinue],
+    ['skip', rebaseSkip],
+  ] as const)('Given a repaired todo holding a fixup -C line', (name, resume) => {
+    describe(`When ${name} runs`, () => {
+      it('Then it refuses the unsupported line and leaves the state as it was', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `pick ${s.t1}\nfixup -C ${s.t2}\n`);
+        const before = await snapshot(s.ctx);
+        const sut = resume;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'interactive',
+          reason: 'interactive instructions cannot carry fixup -C or fixup -c',
+        });
+        expect(await snapshot(s.ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe.each([
+    ['continue', rebaseContinue],
+    ['skip', rebaseSkip],
+  ] as const)('Given an edit stop whose remaining todo holds a fixup -c line', (name, resume) => {
+    describe(`When ${name} runs`, () => {
+      it('Then it refuses the unsupported line and leaves the todo as it was', async () => {
+        // Arrange
+        const s = await seed();
+        await rebaseRun(s.ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'edit', oid: s.t1 },
+            { action: 'pick', oid: s.t2 },
+          ],
+        });
+        await repair(s, `fixup -c ${s.t2}\n`);
+        const sut = resume;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'interactive',
+          reason: 'interactive instructions cannot carry fixup -C or fixup -c',
+        });
+        expect(await readMerge(s.ctx, 'git-rebase-todo')).toBe(`fixup -c ${s.t2}\n`);
+      });
+    });
+  });
+
   describe('Given pick t1, reword t2 with a new message and a tree, refused', () => {
     describe('When the tree line is deleted and continue runs', () => {
       it('Then t2 keeps its own message', async () => {

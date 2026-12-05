@@ -142,6 +142,132 @@ describe('rebase todo grammar', () => {
         expect(serializeRebaseTodo(result)).toBe(text);
       });
     });
+
+    describe.each([
+      ['p', 'pick'],
+      ['r', 'reword'],
+      ['e', 'edit'],
+      ['s', 'squash'],
+      ['f', 'fixup'],
+      ['d', 'drop'],
+    ] as const)('When a line opens with the one-letter alias %s', (alias, action) => {
+      it(`Then it reads as ${action}`, () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = sut(`${alias} aaaaaaa\n`);
+
+        // Assert
+        expect(result).toEqual([{ action, oid: 'aaaaaaa' }]);
+      });
+    });
+
+    describe('When the object name is followed by text without a ` # ` separator', () => {
+      it('Then the first word is the oid and the text is no subject', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = sut('pick aaaaaaa t1 more\n');
+
+        // Assert
+        expect(result).toEqual([{ action: 'pick', oid: 'aaaaaaa' }]);
+        expect('subject' in result[0]!).toBe(false);
+      });
+    });
+
+    describe('When a line is indented or its verb is tab-separated', () => {
+      it('Then it reads as git reads it', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = sut('  e\taaaaaaa\n');
+
+        // Assert
+        expect(result).toEqual([{ action: 'edit', oid: 'aaaaaaa' }]);
+      });
+    });
+
+    describe('When the object name ends in a carriage return', () => {
+      it('Then the carriage return belongs to the name, as git has it', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = sut('pick aaaaaaa\r\n');
+
+        // Assert
+        expect(result).toEqual([{ action: 'pick', oid: 'aaaaaaa\r' }]);
+      });
+    });
+
+    describe.each([
+      ['-C', 'replace'],
+      ['-c', 'edit'],
+    ] as const)('When a fixup line carries %s', (flag, fixupMessage) => {
+      it('Then the object name is the word after the flag', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = sut(`f ${flag} aaaaaaa # s\n`);
+
+        // Assert
+        expect(result).toEqual([{ action: 'fixup', oid: 'aaaaaaa', subject: 's', fixupMessage }]);
+      });
+    });
+
+    describe('When a pick line starts its name with -C', () => {
+      it('Then -C is the object name', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = sut('pick -C aaaaaaa\n');
+
+        // Assert
+        expect(result).toEqual([{ action: 'pick', oid: '-C' }]);
+      });
+    });
+
+    describe('When a fixup line holds a flag and no object name', () => {
+      it('Then throws INVALID_SEQUENCER_TODO carrying the line', () => {
+        // Arrange
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          parseRebaseTodo('fixup -C\n');
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data.code).toBe('INVALID_SEQUENCER_TODO');
+        if (caught?.data.code === 'INVALID_SEQUENCER_TODO') {
+          expect(caught.data.reason).toContain('fixup -C');
+        }
+      });
+    });
+
+    describe('When a verb is not followed by a space', () => {
+      it('Then throws INVALID_SEQUENCER_TODO carrying the line', () => {
+        // Arrange
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          parseRebaseTodo('pick-aaaaaaa\n');
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data.code).toBe('INVALID_SEQUENCER_TODO');
+      });
+    });
   });
 
   describe('Given a --rebase-merges todo', () => {

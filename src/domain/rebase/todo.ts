@@ -20,7 +20,11 @@ export interface RebaseTodoEntry {
   readonly action: RebaseTodoAction;
   readonly oid: string;
   readonly subject?: string;
+  /** git's `fixup -C` (replace the message) or `fixup -c` (replace it and edit): read, never written. */
+  readonly fixupMessage?: FixupMessage;
 }
+
+export type FixupMessage = 'replace' | 'edit';
 
 /** `label <name>`: names the current HEAD `refs/rewritten/<name>`. */
 export interface RebaseLabelLine {
@@ -48,7 +52,26 @@ export interface RebaseMergeLine {
 /** One instruction of a todo, `--rebase-merges` verbs included. */
 export type RebaseTodoLine = RebaseTodoEntry | RebaseLabelLine | RebaseResetLine | RebaseMergeLine;
 
-const TODO_LINE = /^(pick|reword|edit|squash|fixup|drop) (\S+)(?: # (.*))?$/;
+// git's one-letter command aliases (`todo_command_info`), indented or tab-separated as it reads them.
+const VERB_ALIASES: Readonly<Record<string, RebaseTodoAction>> = {
+  pick: 'pick',
+  p: 'pick',
+  reword: 'reword',
+  r: 'reword',
+  edit: 'edit',
+  e: 'edit',
+  squash: 'squash',
+  s: 'squash',
+  fixup: 'fixup',
+  f: 'fixup',
+  drop: 'drop',
+  d: 'drop',
+};
+const TODO_LINE = /^[ \t]*(pick|p|reword|r|edit|e|squash|s|fixup|f|drop|d)[ \t]+([\s\S]*)$/;
+const FIXUP_FLAG = /^-([Cc])[ \t]*/;
+// git ends the object name at a space or tab: whatever follows is the line's own text.
+const OBJECT_NAME = /^([^ \t]+)([\s\S]*)$/;
+const SUBJECT_TAIL = /^ # ([\s\S]*)$/;
 const LABEL_LINE = /^label (\S+)$/;
 const RESET_LINE = /^reset (\[new root\]|\S+)(?: # (.*))?$/;
 const MERGE_LINE = /^merge -C (\S+) (\S.*?) # (.*)$/;
@@ -115,16 +138,25 @@ export const serializeRebaseScript = (entries: ReadonlyArray<RebaseTodoLine>): s
     })
     .join('');
 
+const FIXUP_MESSAGES: Readonly<Record<string, FixupMessage>> = { C: 'replace', c: 'edit' };
+
+const parseCommitLine = (line: string, verb: string, argument: string): RebaseTodoEntry => {
+  const action = VERB_ALIASES[verb]!;
+  const flag = action === 'fixup' ? FIXUP_FLAG.exec(argument) : null;
+  const name = OBJECT_NAME.exec(flag === null ? argument : argument.slice(flag[0].length));
+  if (name === null) throw invalidSequencerTodo(line);
+  const subject = SUBJECT_TAIL.exec(name[2]!)?.[1];
+  return {
+    action,
+    oid: name[1]!,
+    ...(subject !== undefined ? { subject } : {}),
+    ...(flag === null ? {} : { fixupMessage: FIXUP_MESSAGES[flag[1]!]! }),
+  };
+};
+
 const parseLine = (line: string): RebaseTodoLine => {
   const pick = TODO_LINE.exec(line);
-  if (pick !== null) {
-    const subject = pick[3];
-    return {
-      action: pick[1] as RebaseTodoAction,
-      oid: pick[2]!,
-      ...(subject !== undefined ? { subject } : {}),
-    };
-  }
+  if (pick !== null) return parseCommitLine(line, pick[1]!, pick[2]!);
   const label = LABEL_LINE.exec(line);
   if (label !== null) return { action: 'label', label: label[1]! };
   const reset = RESET_LINE.exec(line);

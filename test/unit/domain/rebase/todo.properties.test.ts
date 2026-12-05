@@ -6,7 +6,7 @@ import {
   type RebaseTodoEntry,
   serializeRebaseTodo,
 } from '../../../../src/domain/rebase/index.js';
-import { arbRebaseMergesTodo, arbRebaseTodoList } from './arbitraries.js';
+import { arbOid, arbRebaseMergesTodo, arbRebaseTodoList, arbSubject } from './arbitraries.js';
 
 const MARK = ' # empty';
 
@@ -53,6 +53,53 @@ describe('rebase todo properties', () => {
         }),
         { numRuns: 200 },
       );
+    });
+  });
+});
+
+describe('git todo line forms', () => {
+  const VERBS = [
+    ['pick', 'pick'],
+    ['p', 'pick'],
+    ['reword', 'reword'],
+    ['r', 'reword'],
+    ['edit', 'edit'],
+    ['e', 'edit'],
+    ['squash', 'squash'],
+    ['s', 'squash'],
+    ['fixup', 'fixup'],
+    ['f', 'fixup'],
+    ['drop', 'drop'],
+    ['d', 'drop'],
+  ] as const;
+  const arbBlanks = (min: number): fc.Arbitrary<string> =>
+    fc.array(fc.constantFrom(' ', '\t'), { minLength: min, maxLength: 3 }).map((a) => a.join(''));
+
+  describe('Given any verb or alias, indentation, separator and text after the object name', () => {
+    describe('When parsed', () => {
+      it('Then the line names the verb and the first word as its oid', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act + Assert
+        fc.assert(
+          fc.property(
+            fc.constantFrom(...VERBS),
+            arbBlanks(0),
+            arbBlanks(1),
+            arbOid(),
+            fc.oneof(
+              fc.constant(''),
+              arbSubject().map((text) => ` ${text}`),
+            ),
+            ([word, action], indent, separator, oid, tail) => {
+              const [entry] = sut(`${indent}${word}${separator}${oid}${tail}\n`);
+              expect(entry).toMatchObject({ action, oid });
+            },
+          ),
+          { numRuns: 200 },
+        );
+      });
     });
   });
 });

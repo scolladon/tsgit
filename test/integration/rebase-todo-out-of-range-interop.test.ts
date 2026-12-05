@@ -830,6 +830,74 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
     });
   });
 
+  /** Writes a todo as a user repairing the refused one would, `T1`/`T2` standing for the topic commits. */
+  const writeRepair = (dir: string, template: string): void => {
+    const todo = template
+      .replaceAll('T1', oidOf(dir, 'topic~1'))
+      .replaceAll('T2', oidOf(dir, 'topic'));
+    writeFileSync(path.join(dir, '.git', 'rebase-merge', 'git-rebase-todo'), todo);
+  };
+
+  describe.each([
+    ['one-letter verbs', 'p T1\np T2\n'],
+    ['text after the object name', 'pick T1 t1\npick T2 t2 more\n'],
+    ['an alias and text after the object name', 'p T1 t1\nf T2 not a subject\n'],
+    ['indented, tab-separated lines', '  pick\tT1\n\tp T2\n'],
+    ['a drop alias', 'p T1\nd T2\n'],
+  ])('Given a refused todo repaired with %s', (_label, template) => {
+    describe('When both tools continue', () => {
+      it(
+        'Then they finish alike with the same state',
+        async () => {
+          // Arrange
+          const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+          for (const dir of [theirs, ours]) writeRepair(dir, template);
+
+          // Act
+          const git = gitResume(theirs, 'continue');
+          const data = await tsgitResume(ours, 'continue');
+
+          // Assert
+          expect(git.exitCode).toBe(0);
+          expect(data).toBeUndefined();
+          expect(snapshot(ours, false)).toEqual(snapshot(theirs, false));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    ['continue', '-C'],
+    ['skip', '-c'],
+  ] as const)('Given a refused todo repaired with a fixup %s line', (resume, flag) => {
+    describe(`When both tools ${resume}`, () => {
+      it(
+        'Then git replays it and tsgit refuses before any write',
+        async () => {
+          // Arrange
+          const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+          for (const dir of [theirs, ours]) writeRepair(dir, `pick T1\nfixup ${flag} T2\n`);
+          const before = refusalState(ours);
+
+          // Act
+          const git = gitResume(theirs, resume);
+          const data = await tsgitResume(ours, resume);
+
+          // Assert
+          expect(git.exitCode).toBe(0);
+          expect(data).toEqual({
+            code: 'INVALID_OPTION',
+            option: 'interactive',
+            reason: 'interactive instructions cannot carry fixup -C or fixup -c',
+          });
+          expect(refusalState(ours)).toEqual(before);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
   describe.each(['continue', 'skip'] as const)(
     'Given a refused todo emptied of every byte',
     (resume) => {

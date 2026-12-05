@@ -18,6 +18,7 @@ import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../domain/objects/index.js';
 import {
   type AuthorIdentity,
+  type FixupMessage,
   parseAuthorScript,
   parseRebaseTodo,
   type RebaseBackupHeader,
@@ -41,6 +42,7 @@ export type ResolvedRebaseTodoEntry =
       readonly action: RebaseTodoAction;
       readonly oid: ObjectId;
       readonly subject?: string;
+      readonly fixupMessage?: FixupMessage;
     }
   | {
       readonly action: 'merge';

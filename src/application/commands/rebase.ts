@@ -1230,6 +1230,7 @@ export const rebaseContinue = async (ctx: Context): Promise<RebaseResult> => {
   });
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
+  assertNoFixupMessageFlag([...progress.done, ...progress.remaining]);
   await assertNothingUnstaged(ctx);
   await assertNothingUnmerged(ctx);
   await assertPrimarySourceLoadable(ctx);
@@ -1296,7 +1297,18 @@ const commitLines = (lines: ReadonlyArray<RebaseTodoLine>): ReadonlyArray<Rebase
   if (entries.length !== lines.length) {
     throw invalidOption('interactive', 'interactive instructions cannot carry merges');
   }
+  assertNoFixupMessageFlag(entries);
   return entries;
+};
+
+/** git's `fixup -C` / `-c` take the folded commit's message; the replay has no such meld, so it refuses rather than keep the wrong one. */
+const assertNoFixupMessageFlag = (lines: ReadonlyArray<RebaseTodoLine>): void => {
+  if (lines.some((line) => 'fixupMessage' in line)) {
+    throw invalidOption(
+      'interactive',
+      'interactive instructions cannot carry fixup -C or fixup -c',
+    );
+  }
 };
 
 /** The rescheduled pick sits in `done` and in the live todo; the retry replays it from the todo, which lists it in `done` once more as git does. */
@@ -1508,6 +1520,7 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
   });
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
+  assertNoFixupMessageFlag([...progress.done, ...progress.remaining]);
   await assertEverySourceLoadable(ctx);
   if (!progress.started) return skipNotStarted(ctx, progress);
   if (progress.rescheduled) return skipRescheduled(ctx, progress);
