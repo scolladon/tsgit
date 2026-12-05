@@ -22,6 +22,8 @@ export interface RebaseTodoEntry {
   readonly subject?: string;
   /** git's `fixup -C` (replace the message) or `fixup -c` (replace it and edit): read, never written. */
   readonly fixupMessage?: FixupMessage;
+  /** The line as the file held it, the comment and blank lines before it included, set only when `serializeRebaseTodo` would write it otherwise: git copies a resumed line verbatim. */
+  readonly text?: string;
 }
 
 export type FixupMessage = 'replace' | 'edit';
@@ -95,7 +97,9 @@ const serializeLine = (line: RebaseTodoLine): string => {
     case 'merge':
       return `merge -C ${line.oid} ${line.labels.join(' ')} # ${line.subject}\n`;
     default:
-      return `${line.action} ${line.oid}${subjectSuffix(line)}\n`;
+      return line.text !== undefined
+        ? `${line.text}\n`
+        : `${line.action} ${line.oid}${subjectSuffix(line)}\n`;
   }
 };
 
@@ -179,12 +183,34 @@ export interface SourcedTodoLine {
   readonly line: RebaseTodoLine;
 }
 
-export const parseRebaseTodoLines = (text: string): ReadonlyArray<SourcedTodoLine> =>
-  text
-    .split('\n')
-    .map((source, index) => ({ source, number: index + 1 }))
-    .filter(({ source }) => !COMMENT_LINE.test(source))
-    .map(({ source, number }) => ({ number, line: parseLine(source) }));
+/** A commit line keeps its source text when writing it back would not reproduce it. */
+const withSourceText = (
+  line: RebaseTodoLine,
+  source: string,
+  preceding: ReadonlyArray<string>,
+): RebaseTodoLine => {
+  if (!isCommitLine(line)) return line;
+  const text = [...preceding, source].join('\n');
+  return `${text}\n` === serializeLine(line) ? line : { ...line, text };
+};
+
+/** What the file held for an entry whose oid resolves to another: git writes the line back as read, so resolving must not rewrite it. */
+export const sourceTextOf = (entry: RebaseTodoEntry, resolvedOid: string): string | undefined =>
+  entry.text ?? (entry.oid === resolvedOid ? undefined : serializeLine(entry).slice(0, -1));
+
+export const parseRebaseTodoLines = (text: string): ReadonlyArray<SourcedTodoLine> => {
+  const lines: SourcedTodoLine[] = [];
+  let comments: string[] = [];
+  for (const [index, source] of text.split('\n').entries()) {
+    if (COMMENT_LINE.test(source)) {
+      comments.push(source);
+      continue;
+    }
+    lines.push({ number: index + 1, line: withSourceText(parseLine(source), source, comments) });
+    comments = [];
+  }
+  return lines;
+};
 
 export const parseRebaseTodo = (text: string): ReadonlyArray<RebaseTodoLine> =>
   parseRebaseTodoLines(text).map(({ line }) => line);

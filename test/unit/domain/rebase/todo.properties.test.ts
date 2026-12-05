@@ -111,6 +111,54 @@ describe('git todo line forms', () => {
   });
 });
 
+describe('git todo line text', () => {
+  describe('Given instruction lines in any form git reads, with comments between them', () => {
+    describe('When parsed then serialized', () => {
+      it('Then the text comes back byte for byte', () => {
+        // Arrange
+        const sut = (text: string): string => serializeRebaseTodo(parseRebaseTodo(text));
+        const arbLine = fc
+          .tuple(
+            fc.constantFrom('', '# note\n', '\n', '  # note\n'),
+            fc.constantFrom('', ' ', '\t'),
+            fc.constantFrom(
+              'pick',
+              'p',
+              'e',
+              'edit',
+              's',
+              'fixup',
+              'f',
+              'd',
+              'drop',
+              'r',
+              'reword',
+            ),
+            fc.constantFrom(' ', '\t', '  '),
+            arbOid(),
+            fc.oneof(
+              fc.constant(''),
+              arbSubject().map((text) => ` ${text}`),
+            ),
+          )
+          .map(
+            ([comment, indent, verb, gap, oid, tail]) =>
+              `${comment}${indent}${verb}${gap}${oid}${tail}\n`,
+          );
+
+        // Act + Assert
+        fc.assert(
+          fc.property(fc.array(arbLine, { maxLength: 8 }), (rows) => {
+            const text = rows.join('');
+            expect(sut(text)).toBe(text);
+          }),
+          { numRuns: 200 },
+        );
+      });
+    });
+  });
+});
+
 describe('todo line numbers', () => {
   describe('Given instructions interleaved with comment and blank lines', () => {
     describe('When parsed with their lines', () => {
@@ -139,7 +187,7 @@ describe('todo line numbers', () => {
                 /^(#| |\t|$)/.test(row) ? [] : [index + 1],
               );
               expect(parsed.map(({ number }) => number)).toEqual(expected);
-              expect(parsed.map(({ line }) => line)).toEqual(items.map(({ entry }) => entry));
+              expect(parsed.map(({ line }) => line)).toMatchObject(items.map(({ entry }) => entry));
             },
           ),
           { numRuns: 100 },

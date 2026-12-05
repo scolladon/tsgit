@@ -1371,6 +1371,60 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe.each([
+    ['continue', rebaseContinue],
+    ['skip', rebaseSkip],
+  ] as const)('Given a repaired todo written as a user would', (name, resume) => {
+    describe(`When ${name} runs and stops on an edit`, () => {
+      it('Then done and the live todo keep each line as written, comments included', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        const abbreviated = s.t1.slice(0, 8);
+        await repair(
+          s,
+          `# keep\npick ${abbreviated} t1\n\n  e\t${s.t2} no hash\n# tail\npick ${s.t1}\n`,
+        );
+        const sut = resume;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(await readMerge(s.ctx, 'done')).toBe(
+          `# keep\npick ${abbreviated} t1\n\n  e\t${s.t2} no hash\n`,
+        );
+        expect(await readMerge(s.ctx, 'git-rebase-todo')).toBe(`# tail\npick ${s.t1}\n`);
+      });
+    });
+  });
+
+  describe('Given an edit stop whose live todo was rewritten by hand', () => {
+    describe('When continue stops on the next edit', () => {
+      it('Then done keeps the earlier lines and the hand-written one as written', async () => {
+        // Arrange
+        const s = await seed();
+        await rebaseRun(s.ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'edit', oid: s.t1 },
+            { action: 'pick', oid: s.t2 },
+          ],
+        });
+        const doneBefore = await readMerge(s.ctx, 'done');
+        await repair(s, `# next\ne ${s.t2.slice(0, 8)} words\n`);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(await readMerge(s.ctx, 'done')).toBe(
+          `${doneBefore}# next\ne ${s.t2.slice(0, 8)} words\n`,
+        );
+      });
+    });
+  });
+
   describe('Given pick t1, reword t2 with a new message and a tree, refused', () => {
     describe('When the tree line is deleted and continue runs', () => {
       it('Then t2 keeps its own message', async () => {

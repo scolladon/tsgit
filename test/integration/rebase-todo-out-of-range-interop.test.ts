@@ -866,6 +866,44 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
       );
     });
   });
+  describe.each([
+    ['one-letter verbs', 'p T1\ne T2\n'],
+    ['text after the object name', 'pick T1 t1\nedit T2 not a subject\n'],
+    ['revision expressions', 'pick topic~1\nedit topic\npick T2\n'],
+    ['an abbreviated oid', 'pick T1\nedit T2\n'],
+    ['indented, tab-separated lines', '  pick\tT1\n\te T2\n'],
+    ['comments and blank lines', '# keep\npick T1\n\n  # note\n e\tT2 no hash\n# tail\npick T1\n'],
+  ])('Given a refused todo repaired with %s and an edit', (_label, template) => {
+    describe.each(['continue', 'skip'] as const)('When both tools %s', (resume) => {
+      it(
+        'Then they stop alike and keep each line as written in done and the todo',
+        async () => {
+          // Arrange
+          const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+          for (const dir of [theirs, ours]) {
+            writeRepair(
+              dir,
+              template.replace(
+                'pick T1\nedit T2',
+                `pick ${oidOf(dir, 'topic~1').slice(0, 9)}\nedit T2`,
+              ),
+            );
+          }
+
+          // Act
+          const git = gitResume(theirs, resume);
+          const data = await tsgitResume(ours, resume);
+
+          // Assert
+          expect(git.exitCode).toBe(0);
+          expect(data).toBeUndefined();
+          expect(snapshot(ours, false)).toEqual(snapshot(theirs, false));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
   describe.each(['continue', 'skip'] as const)(
     'Given a refused todo repaired with comments before a faulty line',
     (resume) => {

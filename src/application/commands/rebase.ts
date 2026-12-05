@@ -42,6 +42,7 @@ import {
   type RebaseTodoAction,
   type RebaseTodoEntry,
   type RebaseTodoLine,
+  sourceTextOf,
 } from '../../domain/rebase/index.js';
 import {
   REBASE_FAST_FORWARD,
@@ -1287,8 +1288,15 @@ const replanNotStarted = async (
   );
   if (parse.kind === 'faulty') throw rebaseTodoInvalid(parse.faults);
   const remaining = parse.planned.map(({ action, oid }, index) => {
-    const subject = lines[index]?.subject;
-    return subject === undefined ? { action, oid } : { action, oid, subject };
+    const line = lines[index]!;
+    const { subject } = line;
+    const text = sourceTextOf(line, oid);
+    return {
+      action,
+      oid,
+      ...(subject === undefined ? {} : { subject }),
+      ...(text === undefined ? {} : { text }),
+    };
   });
   return { ...progress, remaining };
 };
@@ -1605,6 +1613,8 @@ interface PlannedInstruction {
   readonly subject?: string;
   /** reword/squash message override. */
   readonly message?: string;
+  /** The line as a resumed todo held it, kept for the `done` and todo files git copies verbatim. */
+  readonly text?: string;
 }
 
 interface InteractivePlan {

@@ -31,6 +31,7 @@ import {
   type SourcedTodoLine,
   serializeAuthorScript,
   serializeRebaseTodo,
+  sourceTextOf,
 } from '../../../domain/rebase/index.js';
 import { MERGE_MSG, REBASE_HEAD } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
@@ -45,6 +46,7 @@ export type ResolvedRebaseTodoEntry =
       readonly oid: ObjectId;
       readonly subject?: string;
       readonly fixupMessage?: FixupMessage;
+      readonly text?: string;
     }
   | {
       readonly action: 'merge';
@@ -393,7 +395,9 @@ const resolveEntry = async (
   if (entry.action === 'label' || entry.action === 'reset') return entry;
   const oid = await resolveOidPrefix(ctx, entry.oid);
   if (oid === undefined) throw invalidSequencerTodo(`cannot resolve commit ${entry.oid}`);
-  return { ...entry, oid };
+  if (entry.action === 'merge') return { ...entry, oid };
+  const text = sourceTextOf(entry, oid);
+  return { ...entry, oid, ...(text === undefined ? {} : { text }) };
 };
 
 const resolveEntries = async (

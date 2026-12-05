@@ -7,6 +7,7 @@ import {
   type RebaseTodoEntry,
   type RebaseTodoLine,
   serializeRebaseTodo,
+  sourceTextOf,
 } from '../../../../src/domain/rebase/index.js';
 import { serializeRebaseScript } from '../../../../src/domain/rebase/todo.js';
 
@@ -76,7 +77,13 @@ describe('rebase todo grammar', () => {
         {
           label: 'the backup blank and comment lines are skipped',
           text: 'pick aaaaaaa # one\n\n# Rebase abc..def onto abc (2 commands)\n#\n# Commands:\npick bbbbbbb # two\n',
-          expected: [pick('aaaaaaa', 'one'), pick('bbbbbbb', 'two')],
+          expected: [
+            pick('aaaaaaa', 'one'),
+            {
+              ...pick('bbbbbbb', 'two'),
+              text: '\n# Rebase abc..def onto abc (2 commands)\n#\n# Commands:\npick bbbbbbb # two',
+            },
+          ],
         },
         {
           label: 'a literal # after the separator keeps the whole remainder as the subject',
@@ -160,7 +167,7 @@ describe('rebase todo grammar', () => {
         const result = sut(`${alias} aaaaaaa\n`);
 
         // Assert
-        expect(result).toEqual([{ action, oid: 'aaaaaaa' }]);
+        expect(result).toEqual([{ action, oid: 'aaaaaaa', text: `${alias} aaaaaaa` }]);
       });
     });
 
@@ -173,7 +180,7 @@ describe('rebase todo grammar', () => {
         const result = sut('pick aaaaaaa t1 more\n');
 
         // Assert
-        expect(result).toEqual([{ action: 'pick', oid: 'aaaaaaa' }]);
+        expect(result).toEqual([{ action: 'pick', oid: 'aaaaaaa', text: 'pick aaaaaaa t1 more' }]);
         expect('subject' in result[0]!).toBe(false);
       });
     });
@@ -187,7 +194,7 @@ describe('rebase todo grammar', () => {
         const result = sut('  e\taaaaaaa\n');
 
         // Assert
-        expect(result).toEqual([{ action: 'edit', oid: 'aaaaaaa' }]);
+        expect(result).toEqual([{ action: 'edit', oid: 'aaaaaaa', text: '  e\taaaaaaa' }]);
       });
     });
 
@@ -216,7 +223,15 @@ describe('rebase todo grammar', () => {
         const result = sut(`f ${flag} aaaaaaa # s\n`);
 
         // Assert
-        expect(result).toEqual([{ action: 'fixup', oid: 'aaaaaaa', subject: 's', fixupMessage }]);
+        expect(result).toEqual([
+          {
+            action: 'fixup',
+            oid: 'aaaaaaa',
+            subject: 's',
+            fixupMessage,
+            text: `f ${flag} aaaaaaa # s`,
+          },
+        ]);
       });
     });
 
@@ -229,7 +244,7 @@ describe('rebase todo grammar', () => {
         const result = sut('pick -C aaaaaaa\n');
 
         // Assert
-        expect(result).toEqual([{ action: 'pick', oid: '-C' }]);
+        expect(result).toEqual([{ action: 'pick', oid: '-C', text: 'pick -C aaaaaaa' }]);
       });
     });
 
@@ -271,6 +286,86 @@ describe('rebase todo grammar', () => {
     });
   });
 
+  describe('Given a line git reads but serializeRebaseTodo would write differently', () => {
+    describe('When parsed and serialized again', () => {
+      it.each([
+        ['an alias', 'p aaaaaaa\n'],
+        ['text after the object name', 'pick aaaaaaa t1 more\n'],
+        ['an abbreviated oid with indentation', '  \tedit aaaaaaa # s\n'],
+        ['a fixup flag', 'f -C aaaaaaa\n'],
+        ['comments and blank lines before it', '# keep\n\n  # note\npick aaaaaaa # s\n'],
+      ])('Then %s comes back as written', (_name, text) => {
+        // Arrange
+        const sut = serializeRebaseTodo;
+
+        // Act
+        const result = sut(parseRebaseTodo(text));
+
+        // Assert
+        expect(result).toBe(text);
+      });
+    });
+  });
+
+  describe('Given a line serializeRebaseTodo writes itself', () => {
+    describe('When parsed', () => {
+      it('Then the entry carries no text', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = sut('pick aaaaaaa # s\n');
+
+        // Assert
+        expect('text' in result[0]!).toBe(false);
+      });
+    });
+  });
+
+  describe('Given sourceTextOf', () => {
+    describe('When the entry carries its text', () => {
+      it('Then the text stays whatever the oid resolves to', () => {
+        // Arrange
+        const entry: RebaseTodoEntry = { action: 'pick', oid: 'aaaaaaa', text: '# c\np aaaaaaa x' };
+        const sut = sourceTextOf;
+
+        // Act
+        const result = sut(entry, 'a'.repeat(40));
+
+        // Assert
+        expect(result).toBe('# c\np aaaaaaa x');
+      });
+    });
+
+    describe('When the oid resolves to another spelling', () => {
+      it('Then the line as written is the text, without its newline', () => {
+        // Arrange
+        const entry: RebaseTodoEntry = { action: 'edit', oid: 'topic~1', subject: 's' };
+        const sut = sourceTextOf;
+
+        // Act
+        const result = sut(entry, 'a'.repeat(40));
+
+        // Assert
+        expect(result).toBe('edit topic~1 # s');
+      });
+    });
+
+    describe('When the oid is already the resolved one', () => {
+      it('Then there is no text to keep', () => {
+        // Arrange
+        const entry: RebaseTodoEntry = { action: 'pick', oid: 'a'.repeat(40) };
+        const sut = sourceTextOf;
+
+        // Act
+        const result = sut(entry, 'a'.repeat(40));
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+
   describe('Given parseRebaseTodoLines', () => {
     describe('When the text holds comments, blank lines and instructions', () => {
       it('Then each instruction carries its 1-based line in the text', () => {
@@ -282,7 +377,7 @@ describe('rebase todo grammar', () => {
 
         // Assert
         expect(result).toEqual([
-          { number: 2, line: { action: 'pick', oid: 'aaaaaaa' } },
+          { number: 2, line: { action: 'pick', oid: 'aaaaaaa', text: '# keep\npick aaaaaaa' } },
           { number: 5, line: { action: 'label', label: 'x' } },
           { number: 6, line: { action: 'drop', oid: 'bbbbbbb', subject: 's' } },
         ]);

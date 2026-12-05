@@ -25,5 +25,6 @@ export {
   type RebaseTodoLine,
   type SourcedTodoLine,
   serializeRebaseTodo,
+  sourceTextOf,
 } from './todo.js';
 export { type RebaseBackupHeader, rebaseTodoBackup } from './todo-help.js';

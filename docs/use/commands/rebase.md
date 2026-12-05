@@ -257,7 +257,9 @@ await repo.rebase.run({
   empty `faults` list, as git's `no commits parsed`; one repaired to hold
   `label`, `reset` or `merge` lines, or to hold a `fixup -C` or `fixup -c` line,
   refuses `INVALID_OPTION` (`abort` still works). A resumed todo reads every line
-  form git does: one-letter verbs, indentation and text after the object name. An all-`drop` list finishes with the branch at `onto`.
+  form git does (one-letter verbs, indentation, text after the object name),
+  numbers a fault by its line in the file, and keeps each line as written in
+  `done` and the todo. An all-`drop` list finishes with the branch at `onto`.
 - **`post-rewrite amend`.** Each `squash` or `fixup` amends the group commit, so the `post-rewrite` hook also runs with `amend`, fed `<previous> <created>` for that commit, once per meld commit, besides the `rebase` call at the end. A `reword` amend, and the group re-commit that follows a skipped meld member, fire it too.
 
 ## Hooks the sequencer fires
