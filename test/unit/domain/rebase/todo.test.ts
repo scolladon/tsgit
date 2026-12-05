@@ -628,4 +628,34 @@ describe('markOriginallyEmpty', () => {
       });
     });
   });
+
+  describe.each([
+    ['l', 'l x', { action: 'label', label: 'x', text: 'l x' }],
+    ['t', 't x # onto', { action: 'reset', label: 'x', subject: 'onto', text: 't x # onto' }],
+    [
+      'm',
+      'm -C aaaaaaa x y # s',
+      {
+        action: 'merge',
+        oid: 'aaaaaaa',
+        labels: ['x', 'y'],
+        subject: 's',
+        text: 'm -C aaaaaaa x y # s',
+      },
+    ],
+  ])('Given the one-letter verb %s', (_verb, source, expected) => {
+    describe('When parsed', () => {
+      it('Then it reads as the full verb and keeps the line as written', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = sut(`${source}\n`);
+
+        // Assert
+        expect(result).toEqual([expected]);
+        expect(serializeRebaseTodo(result)).toBe(`${source}\n`);
+      });
+    });
+  });
 });

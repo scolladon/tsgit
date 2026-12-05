@@ -80,9 +80,9 @@ const FIXUP_FLAG = /^-([Cc])[ \t]*/;
 // git ends the object name at a space or tab: whatever follows is the line's own text.
 const OBJECT_NAME = /^([^ \t]+)([\s\S]*)$/;
 const SUBJECT_TAIL = /^ # ([\s\S]*)$/;
-const LABEL_LINE = /^label (\S+)$/;
-const RESET_LINE = /^reset (\[new root\]|\S+)(?: # (.*))?$/;
-const MERGE_LINE = /^merge -C (\S+) (\S.*?) # (.*)$/;
+const LABEL_LINE = /^(?:label|l) (\S+)$/;
+const RESET_LINE = /^(?:reset|t) (\[new root\]|\S+)(?: # (.*))?$/;
+const MERGE_LINE = /^(?:merge|m) -C (\S+) (\S.*?) # (.*)$/;
 
 const resetText = (line: RebaseResetLine): string =>
   `reset ${line.label}${line.subject !== undefined ? ` # ${line.subject}` : ''}\n`;
@@ -219,9 +219,8 @@ export const parseRebaseTodoLines = (text: string): ReadonlyArray<SourcedTodoLin
 /** What follows the last instruction line as the file held it: git consumes a todo from its front and never rewrites the rest. */
 export const trailingOfTodo = (text: string): string => {
   const lines = text.split('\n');
-  let start = lines.length;
-  while (start > 0 && COMMENT_LINE.test(lines[start - 1]!)) start -= 1;
-  return lines.slice(start).join('\n');
+  const lastInstruction = lines.map((source) => COMMENT_LINE.test(source)).lastIndexOf(false);
+  return lines.slice(lastInstruction + 1).join('\n');
 };
 
 export const parseRebaseTodo = (text: string): ReadonlyArray<RebaseTodoLine> =>
