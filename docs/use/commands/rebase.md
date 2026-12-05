@@ -35,7 +35,7 @@ interface RebaseNamespace {
 
 interface RebaseInstruction {
   action: 'pick' | 'reword' | 'edit' | 'squash' | 'fixup' | 'drop';
-  oid: string; // a commit-ish in the `onto..HEAD` range
+  oid: string; // any revision naming a commit, in or out of `onto..HEAD`; a merge only on `drop`
   message?: string; // reword (required) / squash (optional combined message)
 }
 
@@ -122,7 +122,7 @@ type RebaseResult =
   the index to `onto`'s tree, carried change included, before any pick runs.
 - **Start checks out before HEAD moves.** `run` (flat or interactive, and the fast-forward onto `onto`) checks out `onto`'s tree as an unforced two-way checkout, before HEAD moves and before any rebase state is written. An untracked file or symlink in the way refuses (`untracked`; ignored ones are overwritten, including one beneath a directory an ignore rule excludes), leaving HEAD on the branch, the work tree and the absence of `rebase-merge/` as they were.
 - **Interactive start builds git's list first.** An interactive `run` builds git's generated todo before HEAD moves. An object missing from the upstream side refuses with `OBJECT_NOT_FOUND`, leaving HEAD on the branch, no `ORIG_HEAD` and no `rebase-merge/`, as git exits 128.
-- **`git-rebase-todo.backup`.** The first stop of a fresh rebase writes `rebase-merge/git-rebase-todo.backup` once, as git does: one `pick <oid> # <subject>` per commit of git's generated list (oldest first, upstream patch-identical commits excluded), under the `# Rebase <up>..<head> onto <onto> (<n> commands)` header and the help block, whatever the interactive instructions say (verbs and order). `continue` and `skip` never rewrite it.
+- **`git-rebase-todo.backup`.** The first stop of a fresh rebase writes `rebase-merge/git-rebase-todo.backup` once, as git does: one `pick <oid> # <subject>` per commit of git's generated list (oldest first, upstream patch-identical commits excluded), under the `# Rebase <up>..<head> onto <onto> (<n> commands)` header and the help block, whatever the interactive instructions say (verbs and order). `continue` and `skip` never rewrite it. A refused todo writes it too.
 - **`# empty` mark.** A commit empty by origin carries git's ` # empty` after its subject in the backup, `done` and `git-rebase-todo`, flat, under `rebaseMerges` and interactive.
 - **`abort`, `skip` and the `reset` step protect untracked files.** These reset like git's untracked-protecting hard reset: tracked paths are rewritten, an occupant is displaced as in [`reset`](reset.md#behaviour), and an untracked file or symlink where the reset adds a path (at the path or in a leading component), a directory holding an untracked file where it adds or deletes one, refuse with `WORKING_TREE_DIRTY`, every offending path listed in `untracked`. Ignored occupants are overwritten, including those beneath a directory an ignore rule excludes. A refused `abort` or `skip` keeps `rebase-merge/` and HEAD; a refused `reset <label>` step stays at the head of `git-rebase-todo` and at the end of `done`. The `skip` of an `edit` stop and of a rescheduled pick resets the same way. An unmerged path holding a directory with an untracked file refuses; a file there is overwritten.
 - **A refused line is rescheduled.** A `pick`, `edit`, `reword`, `squash` or `fixup` line whose merge or checkout an untracked occupant refuses (fast-forwards included; on `run`, `continue` and `skip`, flat or interactive) throws `WORKING_TREE_DIRTY` and leaves git's rescheduled state: HEAD stays on the last replayed commit, the line heads `git-rebase-todo` and is appended to `done` (`msgnum` counts `done`; `end` counts `done` plus the todo minus one), `REBASE_HEAD` names the line's commit and `author-script` holds its author, and `amend`, `message`, `patch` and `stopped-sha` are removed. Under `rebaseMerges` it also writes `refs-to-delete`, so a later `git rebase --abort` deletes `refs/rewritten/*`. Inside a squash/fixup group the group files (`current-fixups` with the refused member, `rewritten-pending`, `message-squash`, and `message-fixup` for a fixup-only group) take their place. `continue` refuses a staged change (`localChanges`) and otherwise retries the line, which a second refusal appends to `done` once more; `skip` resets as above and retries it. A `merge -C` line keeps throwing without rescheduling.
@@ -237,16 +237,27 @@ await repo.rebase.run({
   `message-fixup` for a fixup-only group), `MERGE_MSG`, `REBASE_HEAD` and
   `AUTO_MERGE`, the meld staged. `continue` amends the group commit to the empty
   tree; `skip` keeps it as it was.
-- **Refusals.** An `oid` outside the replayed range, a leading `squash`/`fixup`
-  (nothing to meld into), an empty/all-`drop` list, a `reword` without a
-  `message`, or a `reword`/`squash` whose `message` cleans to empty all throw
-  `INVALID_OPTION` — **before any state change** (HEAD never moves).
+- **Any commit may be named.** A line takes any commit git resolves, including
+  one outside the range, an ancestor of `onto` (it stops empty), a tag (peeled)
+  or a revision expression.
+- **Refusals.** An empty list, a `reword` without a `message`, or a
+  `reword`/`squash` whose `message` cleans to empty throw `INVALID_OPTION`,
+  leaving nothing. git's todo faults (an unresolvable revision, a missing
+  object, a non-commit by peeled type, a merge commit on any verb but `drop`, a
+  `squash`/`fixup` before any applied line) throw `REBASE_TODO_INVALID` listing
+  every faulty line, after `pre-rebase`, `ORIG_HEAD`, the detach at `onto` and
+  `post-checkout`, leaving git's not-started state (the seven files; `autostash`
+  kept). `continue` and `skip` re-refuse while the todo still has a fault; once
+  `git-rebase-todo` is repaired (for example by `git rebase --edit-todo`) they
+  replay it from HEAD, and `abort` restores. An all-`drop` list finishes with
+  the branch at `onto`.
 - **`post-rewrite amend`.** Each `squash` or `fixup` amends the group commit, so the `post-rewrite` hook also runs with `amend`, fed `<previous> <created>` for that commit, once per meld commit, besides the `rebase` call at the end. A `reword` amend, and the group re-commit that follows a skipped meld member, fire it too.
 
 ## Hooks the sequencer fires
 
 | Step | Hooks, in order |
 |------|-----------------|
+| Rebase start (flat, `rebaseMerges`, interactive, a refused todo, `pull` rebasing) | `post-checkout` (`<orig head> <start> 1`) |
 | `reword` amend | `pre-commit`, `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`), `commit-msg`, `post-commit`, `post-rewrite amend` |
 | Group re-commit after a skipped meld member | `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`) … `post-commit`, `post-rewrite amend` |
 | `continue` commit, including the amend of an `edit` stop | `prepare-commit-msg` (`COMMIT_EDITMSG message`) … `post-commit`, plus `post-rewrite amend` for the amend of an `edit` stop |
