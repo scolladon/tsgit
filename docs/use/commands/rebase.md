@@ -250,10 +250,13 @@ await repo.rebase.run({
 | `reword` amend | `pre-commit`, `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`), `commit-msg`, `post-commit`, `post-rewrite amend` |
 | Group re-commit after a skipped meld member | `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`) … `post-commit`, `post-rewrite amend` |
 | `continue` commit, including the amend of an `edit` stop | `prepare-commit-msg` (`COMMIT_EDITMSG message`) … `post-commit`, plus `post-rewrite amend` for the amend of an `edit` stop |
+| Pick, flat or interactive (also the pick step of `edit` and `reword`) | `prepare-commit-msg` (`COMMIT_EDITMSG message`), `post-commit` |
+| Recreated two-parent `merge -C` | `prepare-commit-msg` (`COMMIT_EDITMSG message`), `post-commit` |
+| `fixup` / `squash` meld | `prepare-commit-msg` (`COMMIT_EDITMSG message`), `post-commit`, `post-rewrite amend` |
 | Octopus merge | `pre-merge-commit`, `prepare-commit-msg` (`MERGE_MSG merge`), `commit-msg`, `post-merge 0` |
 
-Ordinary picks and a two-parent `merge -C` do not yet fire `prepare-commit-msg`
-or `post-commit`.
+A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never run
+`pre-commit` or `commit-msg`. A pick that fast-forwards fires nothing.
 
 - **A refusing hook.** When a blocking hook exits non-zero (a `reword`, the group
   re-commit on `skip`, the `continue` commit, an octopus), the sequencer first
@@ -263,6 +266,13 @@ or `post-commit`.
   the same way, then `EMPTY_COMMIT_MESSAGE` is thrown. That is `commit-msg` on
   a `reword` and on an octopus, and `prepare-commit-msg` on the `continue`,
   `edit`-amend and group re-commit paths, which run no `commit-msg`.
+  A refusing `prepare-commit-msg` on a pick or a `merge -C` stops as a conflict
+  does, with no amend: a pick writes the plain message to `MERGE_MSG` and
+  `rebase-merge/message` and records `CHERRY_PICK_HEAD`; a `merge -C` records
+  `MERGE_HEAD` and `MERGE_MODE`; a meld writes the group files. `HOOK_FAILED`
+  follows. A last `squash` whose hook empties the message throws
+  `EMPTY_COMMIT_MESSAGE`; a pick, a `merge -C` or another meld commits an empty
+  message. A failing `post-commit` is ignored.
 - **A staged change from `pre-merge-commit`.** The octopus is committed with the
   tree from before the hook; the change stays staged, and the next pick or real
   two-parent merge refuses with `WORKING_TREE_DIRTY` and is rescheduled. A next
@@ -271,6 +281,33 @@ or `post-commit`.
   naming the index tree, no `MERGE_HEAD`, no `MERGE_MSG`).
 - **`COMMIT_EDITMSG`.** On the `reword` and squash-chain editor paths it holds the
   message only, without git's editor template ([known divergence](../../known-divergences.md)).
+  A pick or a meld writes it only when a `prepare-commit-msg` hook exists (a custom
+  `HookRunner` without the optional `find` counts as having one); `merge -C` and the
+  last `squash` always write it.
+- **The message after the hook.** It is read back verbatim, unless `commit.cleanup`
+  is `strip` (comment lines removed) or `whitespace` / `scissors` (cleaned
+  accordingly). The last `squash` always strips. When its todo line carries a
+  `message`, that text stands in for git's editor: the hook sees git's combined
+  template, the given message then replaces the hook's text, and its `#` lines are
+  stripped (earlier versions kept an inline squash message's comment lines).
+  A valueless `commit.cleanup` refuses `run`, `continue` and `skip` with
+  `CONFIG_MISSING_VALUE` once work is due, where git dies: `run` after the autostash
+  is recorded (`rebase-merge/` then holds only `autostash`), `continue` after its
+  unstaged and unmerged checks, `skip` after its hard reset (the stop's
+  `AUTO_MERGE`, `CHERRY_PICK_HEAD` and `MERGE_MSG` are gone; `REBASE_HEAD`,
+  `ORIG_HEAD` and the rest of `rebase-merge/` stay). `abort` still works.
+- **A staged change from a hook.** It rides into the next pick's commit; there is no
+  refusal, except where that pick writes the staged path (an addition, an edit or a
+  deletion there): the pick is refused (`WORKING_TREE_DIRTY`, the path in `localChanges`)
+  and left rescheduled, with `rebase-merge/`, `ORIG_HEAD`, `REBASE_HEAD` and the staged
+  index kept, so `continue` retries it and `abort` restores. A recreated two-parent `merge -C` merges from HEAD's tree and ignores it: the
+  merge result becomes the index, a staged edit or deletion of a path the merge leaves
+  alone returns to the work tree as an unstaged change, and a staged addition counts as
+  an untracked file, refused only where the merge writes that path (`WORKING_TREE_DIRTY`
+  with the path in `untracked`; a work-tree edit of a path the merge changes lists it in
+  `localChanges`). A refused `merge -C` keeps `rebase-merge/`, the index as it was, and
+  records `MERGE_HEAD` (no line feed) and `MERGE_MODE`. An octopus refuses the change as
+  a next octopus does, above.
 - **Cross-stop messages (limitation).** Inline `reword`/`squash` messages are
   consumed during the single `run()` pass and are **not** carried across a stop.
   A `reword`/`squash` scheduled *after* a conflict or `edit` stop replays with
@@ -290,6 +327,7 @@ or `post-commit`.
   by `REBASE_HEAD`; `run` reports `rebase` first when that directory exists,
   and `am` while `rebase-apply/applying` exists.
 - `NO_INITIAL_COMMIT` — `run` on an unborn branch.
+- `CONFIG_MISSING_VALUE` — a valueless `commit.cleanup` once `run`, `continue` or `skip` has work due (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); `run` keeps a recorded autostash and `skip` keeps its reset, as git does.
 - `HOOK_FAILED` — a blocking hook the sequencer fires refused (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); git's stop state is already written.
 - `OBJECT_NOT_FOUND` — an interactive `run` whose generated todo meets an object missing from the upstream side; nothing is written.
 - `WORK_TREE_REQUIRED` — `run`/`continue`/`skip`/`abort` against a repository with no work tree (bare, or opened without one).
@@ -299,7 +337,7 @@ or `post-commit`.
 - `INVALID_OPTION` — an interactive todo with an out-of-range `oid`, a leading
   `squash`/`fixup`, an empty/all-`drop` list, a `reword` without a `message`, or a
   `reword`/`squash` whose `message` cleans to empty.
-- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` — the diff config the sequencer loads, read once `run` is past the up-to-date check, git's `basic` class: a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`); or a `diff.renameLimit` that is not an integer (`CONFIG_BAD_NUMERIC_VALUE`, `value: ''` when valueless). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renames`, `diff.algorithm` and `diff.ignoreSubmodules` are not read.
+- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` — the diff config the sequencer loads, read once `run` is past the up-to-date check and before an autostash is made (a dirty tree is left as it was, with no stash, as git's `Cannot autostash`), git's `basic` class: a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`); or a `diff.renameLimit` that is not an integer (`CONFIG_BAD_NUMERIC_VALUE`, `value: ''` when valueless). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renames`, `diff.algorithm` and `diff.ignoreSubmodules` are not read.
 - `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_UNKNOWN_VALUE` / `CONFIG_INVALID_ENUM_VALUE` — a pick or meld that stops empty (or a `continue` that commits) runs the `status` class check where git's `commit` child would, and a `continue` over a resolution committed by hand does not; see [`status`](status.md#behaviour).
 
 See [`../errors.md`](../errors.md) for the canonical `TsgitError.data.code` list.

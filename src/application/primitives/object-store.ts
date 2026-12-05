@@ -348,6 +348,13 @@ export const objectSources = async (ctx: Context): Promise<ObjectSourcesView> =>
   };
 };
 
+/** Gates the primary store's setup alone: git sets it up before reading any config,
+ *  while an alternate's is set up only at its first lookup. */
+export const assertPrimarySourceLoadable = async (ctx: Context): Promise<void> => {
+  const { primary } = await getObjectStore(ctx);
+  await primary.registry.assertLoadable();
+};
+
 /** Gates every source's store setup, primary first; the first rejection propagates. */
 export const assertEverySourceLoadable = async (ctx: Context): Promise<void> => {
   const store = await getObjectStore(ctx);

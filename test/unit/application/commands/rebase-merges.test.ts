@@ -14,6 +14,7 @@ import {
 } from '../../../../src/application/commands/rebase.js';
 import { rm } from '../../../../src/application/commands/rm.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
+import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
@@ -56,9 +57,9 @@ const gitFile = (ctx: Context, name: string): Promise<string> =>
  * main advances with u1 unless `advanceMain` is false.
  */
 const seed = async (
-  opts: { advanceMain?: boolean; upstreamFile?: string } = {},
+  opts: { advanceMain?: boolean; upstreamFile?: string; ctx?: Context } = {},
 ): Promise<{ ctx: Context }> => {
-  const ctx = createMemoryContext();
+  const ctx = opts.ctx ?? createMemoryContext();
   await init(ctx);
   await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
   await commitFile(ctx, 'base');
@@ -390,6 +391,7 @@ describe('rebaseRun with rebaseMerges', () => {
             file: "Merge branch 'side' into topic\n",
           },
           { name: 'post-commit', args: [], file: undefined },
+          ...pickPair(ctx, 'c3\n'),
         ]);
       });
     });
@@ -766,6 +768,7 @@ describe('rebaseContinue into a reset step an untracked occupant refuses', () =>
   });
 });
 
+const MERGE_MESSAGE = "Merge branch 'side' into topic\n";
 const OCTOPUS_MESSAGE = "Merge branches 's1' and 's2' into topic\n";
 
 /** A side branch off the base, merged into the checked-out topic with a merge commit. */
@@ -1011,6 +1014,15 @@ describe('rebaseContinue on an octopus stop', () => {
   });
 });
 
+const pickPair = (ctx: Context, message: string) => [
+  {
+    name: 'prepare-commit-msg',
+    args: [`${ctx.layout.gitDir}/COMMIT_EDITMSG`, 'message'],
+    file: message,
+  },
+  { name: 'post-commit', args: [], file: undefined },
+];
+
 const hookCalls = (log: ReadonlyArray<ScriptedHookCall>) =>
   log
     .filter((call) => call.name !== 'post-rewrite')
@@ -1035,10 +1047,14 @@ describe('rebaseRun recreating a clean octopus (merge hooks)', () => {
             (call) => call.name !== 'pre-rebase' && call.name !== 'post-checkout',
           ),
         ).toEqual([
+          ...pickPair(ctx, 's1\n'),
+          ...pickPair(ctx, 's2\n'),
+          ...pickPair(ctx, 'f\n'),
           { name: 'pre-merge-commit', args: [], file: undefined },
           { name: 'prepare-commit-msg', args: [mergeMsg, 'merge'], file: OCTOPUS_MESSAGE },
           { name: 'commit-msg', args: [mergeMsg], file: OCTOPUS_MESSAGE },
           { name: 'post-merge', args: ['0'], file: undefined },
+          ...pickPair(ctx, 'q\n'),
         ]);
       });
     });
@@ -1103,6 +1119,42 @@ const refusalOf = async (run: () => Promise<unknown>): Promise<TsgitError> => {
   throw new Error('expected a refusal');
 };
 
+describe('rebaseRun when a hook refuses the recreated two-parent merge', () => {
+  describe('Given prepare-commit-msg exits 1 for the merge message only', () => {
+    describe('When rebased with rebaseMerges', () => {
+      it('Then the stop is written, HOOK_FAILED is thrown and the merge is recorded against HEAD', async () => {
+        // Arrange
+        let ctx!: Context;
+        let seen = '';
+        const { runner } = scriptedHookRunner(() => ctx, {
+          'prepare-commit-msg': {
+            exitCode: 1,
+            effect: async (c) => {
+              seen = await c.fs.readUtf8(`${c.layout.gitDir}/COMMIT_EDITMSG`);
+            },
+            refuseWhen: () => seen === MERGE_MESSAGE,
+          },
+        });
+        ctx = createMemoryContext({ hooks: runner });
+        await seed({ ctx });
+        const sut = rebaseRun;
+
+        // Act
+        const error = await refusalOf(() => sut(ctx, { upstream: 'main', rebaseMerges: true }));
+
+        // Assert
+        expect(error.data).toMatchObject({ code: 'HOOK_FAILED', hook: 'prepare-commit-msg' });
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const recorded = (await gitFile(ctx, 'rebase-merge/rewritten-list')).trimEnd().split('\n');
+        expect(recorded.at(-1)?.endsWith(` ${head}`)).toBe(true);
+        expect(await gitFile(ctx, 'MERGE_MSG')).toBe(MERGE_MESSAGE);
+        expect(await gitFile(ctx, 'MERGE_MODE')).toBe('no-ff');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+  });
+});
+
 describe('rebaseRun when a hook refuses the recreated octopus', () => {
   describe('Given pre-merge-commit exits 1', () => {
     describe('When rebased with rebaseMerges', () => {
@@ -1129,7 +1181,9 @@ describe('rebaseRun when a hook refuses the recreated octopus', () => {
         expect(await gitFile(ctx, 'rebase-merge/stopped-sha')).toBe(`${octopus}\n`);
         const recorded = (await gitFile(ctx, 'rebase-merge/rewritten-list')).trimEnd().split('\n');
         expect(recorded.at(-1)).toBe(`${octopus} ${head}`);
-        expect(log.map((call) => call.name)).not.toContain('prepare-commit-msg');
+        expect(
+          log.filter((call) => call.name === 'prepare-commit-msg').map((call) => call.args[1]),
+        ).toEqual(['message', 'message', 'message']);
       });
     });
   });
@@ -1140,7 +1194,9 @@ describe('rebaseRun when a message hook refuses the recreated octopus', () => {
     describe('When rebased with rebaseMerges', () => {
       it('Then HOOK_FAILED names it and no later hook fired', async () => {
         // Arrange
-        const { ctx, log } = await octopusSeed('clean', { 'prepare-commit-msg': { exitCode: 1 } });
+        const { ctx, log } = await octopusSeed('clean', {
+          'prepare-commit-msg': { exitCode: 1, refuseWhen: (args) => args[1] === 'merge' },
+        });
         const sut = rebaseRun;
 
         // Act
@@ -1277,7 +1333,10 @@ describe('rebaseRun over an octopus that fast-forwards or fails before its last 
         await sut(ctx, { upstream: 'main', rebaseMerges: true });
 
         // Assert
-        expect(log.map((call) => call.name)).toEqual(['pre-rebase']);
+        expect(log.map((call) => call.name)).toEqual([
+          'pre-rebase',
+          ...Array(3).fill(['prepare-commit-msg', 'post-commit']).flat(),
+        ]);
       });
 
       it('Then continuing with nothing staged fires no merge hook either', async () => {
@@ -1291,7 +1350,11 @@ describe('rebaseRun over an octopus that fast-forwards or fails before its last 
         await sut(ctx);
 
         // Assert
-        expect(log.map((call) => call.name)).toEqual(['post-rewrite']);
+        expect(log.map((call) => call.name)).toEqual([
+          'prepare-commit-msg',
+          'post-commit',
+          'post-rewrite',
+        ]);
       });
     });
   });
@@ -1452,6 +1515,52 @@ describe('rebaseRun when pre-merge-commit stages a change before a two-parent me
         // Assert
         expect(result.kind).toBe('rebased');
         expect(await ctx.fs.exists(`${ctx.layout.workDir}/z`)).toBe(true);
+      });
+    });
+  });
+});
+
+describe('rebaseRun when a pick hook stages a change before a recreated two-parent merge', () => {
+  describe('Given post-commit stages an edit of a path the merge leaves alone after the pick of c2', () => {
+    describe('When rebased with rebaseMerges', () => {
+      it('Then the merge commits with the path as HEAD has it and the edit stays in the work tree only', async () => {
+        // Arrange
+        let ctx!: Context;
+        let armed = false;
+        const { runner } = scriptedHookRunner(() => ctx, {
+          'post-commit': {
+            effect: async (live) => {
+              if (!armed) return;
+              const head = await readCommit(live, await resolveRef(live, 'HEAD' as RefName));
+              if (head.message !== 'c2\n') return;
+              await live.fs.writeUtf8(`${live.layout.workDir}/c1`, 'c1\nhook\n');
+              await add(live, ['c1']);
+            },
+          },
+        });
+        ctx = createMemoryContext({ hooks: runner });
+        await seed({ ctx });
+        armed = true;
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/topic' as RefName));
+        const merge = await readCommit(ctx, tip.parents[0]!);
+        expect(merge.parents).toHaveLength(2);
+        const mergeTree = await readObject(ctx, merge.tree);
+        if (mergeTree.type !== 'tree') throw new Error('not a tree');
+        const committed = mergeTree.entries.find((entry) => entry.name === 'c1');
+        const before = await readObject(ctx, (await readCommit(ctx, merge.parents[0]!)).tree);
+        if (before.type !== 'tree') throw new Error('not a tree');
+        const headC1 = before.entries.find((entry) => entry.name === 'c1');
+        const indexed = (await readIndex(ctx)).entries.find((entry) => entry.path === 'c1');
+        expect(committed?.id).toBe(headC1?.id);
+        expect(indexed?.id).toBe(committed?.id);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/c1`)).toBe('c1\nhook\n');
       });
     });
   });

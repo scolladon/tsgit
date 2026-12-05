@@ -26,4 +26,9 @@ export class MemoryHookRunner implements HookRunner {
     this.recorded.push(request);
     return Promise.resolve(this.outcomes[request.name] ?? SKIPPED);
   }
+
+  /** Whether a hook is mapped. Not an invocation: it is never recorded on `calls`. */
+  find(lookup: Pick<HookRequest, 'name' | 'hooksDir'>): Promise<boolean> {
+    return Promise.resolve(lookup.name in this.outcomes);
+  }
 }

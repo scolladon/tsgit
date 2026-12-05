@@ -90,7 +90,7 @@ export const attemptProtectedResetWorktreeToCommit = async (
   }
 };
 
-const refusalOrRethrow = (err: unknown): WorktreeRefusal => {
+export const refusalOrRethrow = (err: unknown): WorktreeRefusal => {
   if (err instanceof TsgitError && err.data.code === 'CHECKOUT_OVERWRITE_DIRTY') {
     return { kind: 'refused', localChanges: err.data.localChanges, untracked: err.data.untracked };
   }

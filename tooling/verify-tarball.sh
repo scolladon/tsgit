@@ -613,7 +613,14 @@ done
 # sources), the pre-push run and send gates when nothing moves, and the
 # empty-peer refusal — runtime code in every distribution form, none
 # removable without dropping the behaviour.
-SIZE_CAP=$((1576 * 1024))
+# Raised 1576 -> 1578 KiB by the sequencer's commit hooks: the measured pack
+# landed at 1 615 495 B, 1 671 B over the old cap, attributable to the
+# prepare-commit-msg lookup and COMMIT_EDITMSG round-trip on every pick, merge
+# -C and meld, commit.cleanup, the refused-pick stop and the post-commit run —
+# runtime code in every distribution form, none removable without dropping the
+# behaviour. Raised again to 1579 KiB (1 616 189 B measured) by the head-tree index view
+# a recreated two-parent merge -C builds and the refused-pick translation.
+SIZE_CAP=$((1579 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders

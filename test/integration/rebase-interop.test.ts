@@ -23,7 +23,15 @@
  *   unique:         a rebase either tool starts is resumable by the other, and both drop the same already-upstream commit
  *   interopSurface: rebaseMerge, reflog
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +49,7 @@ import {
   tryRunGitWithExit,
   writeTreeOf,
 } from './interop-helpers.js';
+import { mutateMidxOrThrow } from './midx-fixture-helpers.js';
 import { outcomeOfGitStderr } from './occupant-displacement-fixtures.js';
 import {
   clearHookFlags,
@@ -55,6 +64,12 @@ import {
 } from './rebase-hook-log.js';
 
 const FIXED_DATE = '1700000000 +0000';
+
+/** A multi-pack-index whose signature git and tsgit both refuse to load. */
+const flipSignature = (bytes: Buffer): Buffer => {
+  bytes[3] = (bytes[3] ?? 0) ^ 0x01;
+  return bytes;
+};
 
 const configGit = (dir: string): void => {
   git(dir, 'config', 'user.name', 'Ada');
@@ -1846,6 +1861,34 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         },
       );
 
+      it('Then --skip under a valueless commit.cleanup resets and refuses, leaving the state git leaves', async () => {
+        // Arrange
+        await refusedAfterEditStop();
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'z', 'z\n');
+          git(dir, 'add', 'z');
+          appendFileSync(path.join(dir, '.git', 'config'), '[commit]\n\tcleanup\n');
+        }
+        const markersOf = (dir: string): ReadonlyArray<string | undefined> =>
+          ['MERGE_MSG', 'AUTO_MERGE', 'CHERRY_PICK_HEAD'].map((name) => {
+            const file = path.join(dir, '.git', name);
+            return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+          });
+
+        // Act
+        const peer = gitRebase(pair.peer, '--skip');
+        const ours = await tsgitRebase(pair.ours, (repo) => repo.rebase.skip());
+
+        // Assert
+        expect(peer.exitCode).toBe(128);
+        expect(ours).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        expect(snapshot(pair.ours)).toEqual(snapshot(pair.peer));
+        expect(markersOf(pair.ours)).toEqual(markersOf(pair.peer));
+        expect(git(pair.ours, 'status', '--porcelain')).toBe(
+          git(pair.peer, 'status', '--porcelain'),
+        );
+      });
+
       it('Then a staged change still refuses the retry and end is re-counted', async () => {
         // Arrange
         await refusedAfterEditStop();
@@ -2733,13 +2776,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         ['pick', 4],
       ];
 
-      /** The log up to the pick that follows the group: git fires commit hooks for every pick, tsgit only for a re-commit. */
-      const recommitWindow = (dir: string): string =>
-        readHookLog(dir).split(
-          /^(?:prepare-commit-msg COMMIT_EDITMSG message|post-rewrite rebase)$/m,
-        )[0] as string;
-
-      it('Then the re-commit hook log, message sizes and bytes included, is git byte for byte', async () => {
+      it('Then the whole hook log, message sizes and bytes included, is git byte for byte', async () => {
         // Arrange
         pinTsgitClock();
         await startBoth(T4, FIXUP_CHAIN);
@@ -2755,8 +2792,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
 
         // Assert
         expect(peer.exitCode).toBe(0);
-        expect(recommitWindow(pair.ours)).toBe(recommitWindow(pair.peer));
-        expect(recommitWindow(pair.ours)).toContain(
+        expect(readHookLog(pair.ours)).toBe(readHookLog(pair.peer));
+        expect(readHookLog(pair.ours)).toContain(
           'prepare-commit-msg COMMIT_EDITMSG commit HEAD\n126\n',
         );
       });
@@ -3067,6 +3104,699 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
         expect(peer.exitCode).toBe(0);
         expect(groupsOf(pair.ours)).toEqual(groupsOf(pair.peer));
         expect(targets(pair.ours)).toEqual([['<0>', '<1>', '<1>', '<2>']]);
+      });
+    });
+
+    describe('When an interactive rebase picks onto a moved upstream under logging commit hooks (J3, J4, J13)', () => {
+      const COMMIT_HOOKS = [
+        'pre-commit',
+        'prepare-commit-msg',
+        'commit-msg',
+        'post-commit',
+        'post-rewrite',
+      ];
+      const J_TOPIC: ReadonlyArray<FileSpec> = [
+        ['a', 'a\n'],
+        ['b', 'b\n'],
+        ['c', 'c\n'],
+      ];
+      const NEW_SUBJECT = 'new subject';
+      const NEW_SUBJECT_EDITOR = `sh -c 'echo "${NEW_SUBJECT}" > "$0"'`;
+      const LINE_2_SUBJECT = 't-b';
+      const KEEP_MESSAGE = 'true';
+      const EDITOR_TEMPLATE = '\n# Please enter the commit message';
+
+      const prepare = (): void => {
+        pinTsgitClock();
+        for (const dir of [pair.peer, pair.ours]) {
+          buildTopic(dir, J_TOPIC);
+          installHookLog(dir, COMMIT_HOOKS);
+          truncateHookLog(dir);
+        }
+      };
+
+      const gitTodo = (dir: string, verbs: ReadonlyArray<Verb>): ReadonlyArray<string> =>
+        verbs.map((verb, index) => {
+          const oid = commitOid(dir, 3, index + 1);
+          return `${verb} ${oid} # ${git(dir, 'log', '-1', '--format=%s', oid).trim()}`;
+        });
+
+      /** tsgit's todo; `squashMessage` is the text git's editor writes on the last squash. */
+      const tsgitTodo = (dir: string, verbs: ReadonlyArray<Verb>, squashMessage?: string) =>
+        verbs.map((verb, index) => {
+          const oid = commitOid(dir, 3, index + 1);
+          if (verb === 'reword') return { action: verb, oid, message: NEW_SUBJECT };
+          if (verb === 'squash' && squashMessage !== undefined) {
+            return { action: verb, oid, message: squashMessage };
+          }
+          return { action: verb, oid };
+        });
+
+      const startBothHooked = async (
+        upstream: string,
+        verbs: ReadonlyArray<Verb>,
+        editor = NEW_SUBJECT_EDITOR,
+        squashMessage?: string,
+      ): Promise<{ peerExit: number; error: TsgitError['data'] | undefined }> => {
+        const peer = gitRebaseTodo(pair.peer, upstream, gitTodo(pair.peer, verbs), editor);
+        try {
+          await withRepo(pair.ours, (repo) =>
+            repo.rebase.run({
+              upstream,
+              interactive: tsgitTodo(pair.ours, verbs, squashMessage),
+            }),
+          );
+          return { peerExit: peer.exitCode, error: undefined };
+        } catch (err) {
+          return { peerExit: peer.exitCode, error: (err as TsgitError).data };
+        }
+      };
+
+      const hookNames = (dir: string): ReadonlyArray<string> =>
+        readHookLog(dir)
+          .split('\n')
+          .filter((line) => /^[a-z-]+( |$)/.test(line) && !line.startsWith('#'))
+          .map((line) => line.split(' ')[0] as string);
+
+      const fullLog = (dir: string): ReadonlyArray<string> => {
+        const seen: string[] = [];
+        const named = (oid: string): string => {
+          if (!seen.includes(oid)) seen.push(oid);
+          return `<${seen.indexOf(oid)}>`;
+        };
+        return readHookLog(dir)
+          .split('\n')
+          .filter((line) => line !== '' && !line.startsWith('#') && !/^[0-9]+$/.test(line))
+          .map((line) => line.replace(/[0-9a-f]{40}/g, named));
+      };
+
+      it('Then all-pick, reword and edit lines fire the same hook log as git (J3)', async () => {
+        // Arrange
+        prepare();
+        const sut = startBothHooked;
+
+        // Act
+        const started = await sut('main', ['pick', 'reword', 'edit']);
+
+        // Assert
+        expect(started.peerExit).toBe(0);
+        expect(started.error).toBeUndefined();
+        expect(fullLog(pair.ours)).toEqual(fullLog(pair.peer));
+        expect(hookNames(pair.ours)).toEqual(hookNames(pair.peer));
+        expect(git(pair.ours, 'reflog', '--format=%gs', 'HEAD')).toBe(
+          git(pair.peer, 'reflog', '--format=%gs', 'HEAD'),
+        );
+      });
+
+      it('Then an edit stop continues with the same hook log as git (J3)', async () => {
+        // Arrange
+        prepare();
+        await startBothHooked('main', ['pick', 'edit', 'pick']);
+        for (const dir of [pair.peer, pair.ours]) truncateHookLog(dir);
+        const sut = tsgitStep;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--continue');
+        await sut(pair.ours, '--continue');
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(fullLog(pair.ours)).toEqual(fullLog(pair.peer));
+        expect(git(pair.ours, 'reflog', '--format=%gs', 'HEAD')).toBe(
+          git(pair.peer, 'reflog', '--format=%gs', 'HEAD'),
+        );
+      });
+
+      it('Then picks that fast-forward fire no hook and leave COMMIT_EDITMSG alone (J4)', async () => {
+        // Arrange
+        prepare();
+        const fork = oidAt(pair.ours, 'main~1');
+        const editMsg = (dir: string): string =>
+          readFileSync(path.join(dir, '.git', 'COMMIT_EDITMSG'), 'utf8');
+        const before = editMsg(pair.ours);
+        const sut = startBothHooked;
+
+        // Act
+        const started = await sut(fork, ['pick', 'pick', 'pick']);
+
+        // Assert
+        expect(started.peerExit).toBe(0);
+        expect(started.error).toBeUndefined();
+        expect(readHookLog(pair.ours)).toBe('');
+        expect(readHookLog(pair.peer)).toBe('');
+        expect(editMsg(pair.ours)).toBe(before);
+        expect(editMsg(pair.peer)).toBe(before);
+      });
+
+      const STOP_STATE_FILES: ReadonlyArray<string> = [
+        'message',
+        'done',
+        'git-rebase-todo',
+        'git-rebase-todo.backup',
+        'amend',
+        'stopped-sha',
+        'author-script',
+        'patch',
+        'rewritten-list',
+        'msgnum',
+        'end',
+      ];
+      const STOP_MARKERS: ReadonlyArray<string> = [
+        'CHERRY_PICK_HEAD',
+        'MERGE_MSG',
+        'COMMIT_EDITMSG',
+        'REBASE_HEAD',
+        'AUTO_MERGE',
+        'ORIG_HEAD',
+      ];
+      const oidFree = (lines: ReadonlyArray<string>): ReadonlyArray<string> =>
+        lines.map((text) => text.replace(/[0-9a-f]{40}/g, '<oid>'));
+
+      const fileOrAbsent = (file: string): string =>
+        existsSync(file) ? readFileSync(file, 'utf8') : '<absent>';
+
+      const stopState = (dir: string): ReadonlyArray<string> => [
+        ...STOP_STATE_FILES.map((name) =>
+          fileOrAbsent(path.join(dir, '.git', 'rebase-merge', name)),
+        ),
+        git(dir, 'rev-parse', 'HEAD'),
+        git(dir, 'ls-files', '-s'),
+        git(dir, 'status', '--porcelain'),
+        ...STOP_MARKERS.map((name) => fileOrAbsent(path.join(dir, '.git', name))),
+      ];
+
+      it.each(['pick', 'edit', 'reword'] as const)(
+        'Then a refusing hook on the %s line stops with git state files (J13)',
+        async (verb) => {
+          // Arrange
+          prepare();
+          for (const dir of [pair.peer, pair.ours]) {
+            setHookFlag(dir, 'refuse-subject', 'prepare-commit-msg', LINE_2_SUBJECT);
+          }
+          const sut = startBothHooked;
+
+          // Act
+          const started = await sut('main', ['pick', verb, 'pick']);
+
+          // Assert
+          expect(started.peerExit).toBe(1);
+          expect(started.error).toMatchObject({
+            code: 'HOOK_FAILED',
+            hook: 'prepare-commit-msg',
+            exitCode: 1,
+          });
+          expect(
+            stopState(pair.ours).map((text) => text.replace(/[0-9a-f]{40}/g, '<oid>')),
+          ).toEqual(stopState(pair.peer).map((text) => text.replace(/[0-9a-f]{40}/g, '<oid>')));
+          expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+        },
+      );
+
+      const VALUELESS_CLEANUP = '[commit]\n\tcleanup\n';
+      const addValuelessCleanup = (): void => {
+        for (const dir of [pair.peer, pair.ours]) {
+          appendFileSync(path.join(dir, '.git', 'config'), VALUELESS_CLEANUP);
+        }
+      };
+      const tsgitRefusal = async (step: Step): Promise<TsgitError['data'] | undefined> => {
+        try {
+          await withRepo(pair.ours, step);
+          return undefined;
+        } catch (err) {
+          return (err as TsgitError).data;
+        }
+      };
+      const sameStop = (): void => {
+        expect(oidFree(stopState(pair.ours))).toEqual(oidFree(stopState(pair.peer)));
+        expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+      };
+      /** A flat `git rebase main` whose second pick the hook refuses. */
+      const refusedPlainStop = async (): Promise<void> => {
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) {
+          setHookFlag(dir, 'refuse-subject', 'prepare-commit-msg', LINE_2_SUBJECT);
+        }
+        tryRunGitWithExit(['-C', pair.peer, 'rebase', 'main'], {
+          env: { ...runGitEnv(), GIT_AUTHOR_DATE: FIXED_DATE, GIT_COMMITTER_DATE: FIXED_DATE },
+        });
+        await tsgitRefusal((repo) => repo.rebase.run({ upstream: 'main' }));
+        for (const dir of [pair.peer, pair.ours]) clearHookFlags(dir);
+      };
+      const refusedInteractiveStop = async (verb: Verb): Promise<void> => {
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) {
+          setHookFlag(dir, 'refuse-subject', 'prepare-commit-msg', LINE_2_SUBJECT);
+        }
+        await startBothHooked('main', ['pick', verb, 'pick']);
+        for (const dir of [pair.peer, pair.ours]) clearHookFlags(dir);
+      };
+      const editStop = async (): Promise<void> => {
+        prepare();
+        await startBothHooked('main', ['pick', 'edit', 'pick']);
+      };
+      /** T3's second pick conflicts on `f`; git's todo carries the subjects tsgit writes. */
+      const conflictStop = async (): Promise<void> => {
+        pinTsgitClock();
+        for (const dir of [pair.peer, pair.ours]) buildTopic(dir, T3);
+        await startBothHooked('main', ['pick', 'pick', 'pick']);
+      };
+
+      it.each([
+        ['plain', []],
+        ['interactive', ['-i']],
+      ] as const)(
+        'Then a valueless commit.cleanup refuses a %s autostash run with the autostash kept, as git does',
+        async (_mode, flags) => {
+          // Arrange
+          prepare();
+          addValuelessCleanup();
+          for (const dir of [pair.peer, pair.ours]) writeWork(dir, 'f', 'dirty\n');
+          const interactive =
+            flags.length === 0
+              ? {}
+              : { interactive: tsgitTodo(pair.ours, ['pick', 'pick', 'pick']) };
+          const sut = tsgitRefusal;
+
+          // Act
+          const peer = tryRunGitWithExit(
+            ['-C', pair.peer, 'rebase', ...flags, '--autostash', 'main'],
+            { env: { ...runGitEnv(), GIT_SEQUENCE_EDITOR: 'true' } },
+          );
+          const error = await sut((repo) =>
+            repo.rebase.run({ upstream: 'main', autostash: true, ...interactive }),
+          );
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+          const autostashOf = (dir: string): string =>
+            readFileSync(path.join(dir, '.git', 'rebase-merge', 'autostash'), 'utf8').trim();
+          for (const dir of [pair.peer, pair.ours]) {
+            expect(readdirSync(path.join(dir, '.git', 'rebase-merge'))).toEqual(['autostash']);
+          }
+          const stashShape = (dir: string): ReadonlyArray<string> => [
+            git(dir, 'rev-parse', `${autostashOf(dir)}^1`, `${autostashOf(dir)}^{tree}`),
+            git(dir, 'status', '--porcelain'),
+            git(dir, 'stash', 'list'),
+            readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8'),
+            fileOrAbsent(path.join(dir, '.git', 'ORIG_HEAD')),
+            fileOrAbsent(path.join(dir, '.git', 'REBASE_HEAD')),
+          ];
+          expect(stashShape(pair.ours)).toEqual(stashShape(pair.peer));
+        },
+      );
+
+      it.each([
+        ['diff.x.textconv', '[diff "x"]\n\ttextconv\n', 'CONFIG_MISSING_VALUE', []],
+        ['diff.x.textconv', '[diff "x"]\n\ttextconv\n', 'CONFIG_MISSING_VALUE', ['-i']],
+        ['diff.renamelimit', '[diff]\n\trenameLimit = bogus\n', 'CONFIG_BAD_NUMERIC_VALUE', []],
+        ['diff.renamelimit', '[diff]\n\trenameLimit = bogus\n', 'CONFIG_BAD_NUMERIC_VALUE', ['-i']],
+      ] as const)(
+        'Then a broken %s refuses an autostash run over a dirty tree before stashing, as git does',
+        async (key, config, code, flags) => {
+          // Arrange
+          prepare();
+          for (const dir of [pair.peer, pair.ours]) {
+            appendFileSync(path.join(dir, '.git', 'config'), config);
+            writeWork(dir, 'a', 'dirty\n');
+          }
+          const interactive =
+            flags.length === 0
+              ? {}
+              : { interactive: tsgitTodo(pair.ours, ['pick', 'pick', 'pick']) };
+          const sut = tsgitRefusal;
+
+          // Act
+          const peer = tryRunGitWithExit(
+            ['-C', pair.peer, 'rebase', ...flags, '--autostash', 'main'],
+            { env: { ...runGitEnv(), GIT_SEQUENCE_EDITOR: 'true' } },
+          );
+          const error = await sut((repo) =>
+            repo.rebase.run({ upstream: 'main', autostash: true, ...interactive }),
+          );
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Cannot autostash');
+          expect(error).toMatchObject({ code, key });
+          const refusedShape = (dir: string): ReadonlyArray<string> => [
+            readFileSync(path.join(dir, 'a'), 'utf8'),
+            readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8'),
+            String(existsSync(path.join(dir, '.git', 'rebase-merge'))),
+            String(tryRunGit(['-C', dir, 'rev-parse', '-q', '--verify', 'refs/stash']).ok),
+          ];
+          expect(refusedShape(pair.ours)).toEqual(refusedShape(pair.peer));
+          expect(refusedShape(pair.peer)).toEqual([
+            'dirty\n',
+            'ref: refs/heads/topic\n',
+            'false',
+            'false',
+          ]);
+        },
+      );
+
+      /** Packs `dir`'s objects behind a multi-pack-index whose signature git and tsgit both refuse. */
+      const corruptPrimaryMidx = (dir: string): void => {
+        git(dir, 'repack', '-q', '-a', '-d');
+        git(dir, 'multi-pack-index', 'write');
+        mutateMidxOrThrow(
+          path.join(dir, '.git', 'objects', 'pack', 'multi-pack-index'),
+          flipSignature,
+        );
+      };
+      /** Lists a packed copy of `dir` as an alternate whose multi-pack-index is refused. */
+      const corruptAlternateMidx = (dir: string): void => {
+        const alternate = path.join(dir, '.git', 'alternate.git');
+        runGit(['clone', '-q', '--no-local', '--bare', dir, alternate]);
+        git(alternate, 'multi-pack-index', 'write');
+        mutateMidxOrThrow(
+          path.join(alternate, 'objects', 'pack', 'multi-pack-index'),
+          flipSignature,
+        );
+        writeFileSync(
+          path.join(dir, '.git', 'objects', 'info', 'alternates'),
+          `${path.join(alternate, 'objects')}\n`,
+        );
+      };
+      const dropCorruptMidx = (dir: string): void => {
+        for (const objects of [
+          path.join(dir, '.git', 'objects'),
+          path.join(dir, '.git', 'alternate.git', 'objects'),
+        ]) {
+          rmSync(path.join(objects, 'pack', 'multi-pack-index'), { force: true });
+        }
+      };
+      const resolveF = (): void => {
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'f', 'RESOLVED\n');
+          git(dir, 'add', 'f');
+        }
+      };
+
+      it.each([
+        {
+          stop: 'an unresolved conflict',
+          store: 'primary',
+          resolve: (): void => {},
+          corrupt: corruptPrimaryMidx,
+          exit: 1,
+          refusal: { code: 'MERGE_HAS_CONFLICTS', paths: ['f'] },
+        },
+        {
+          stop: 'a resolved conflict',
+          store: 'primary',
+          resolve: resolveF,
+          corrupt: corruptPrimaryMidx,
+          exit: 128,
+          refusal: { code: 'INVALID_MULTI_PACK_INDEX', check: 'signature' },
+        },
+        {
+          stop: 'a resolved conflict',
+          store: 'alternate',
+          resolve: resolveF,
+          corrupt: corruptAlternateMidx,
+          exit: 128,
+          refusal: { code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' },
+        },
+      ])(
+        'Then --continue of $stop over a broken $store store and a valueless commit.cleanup refuses as git does',
+        async ({ resolve, corrupt, exit, refusal }) => {
+          // Arrange
+          await conflictStop();
+          resolve();
+          for (const dir of [pair.peer, pair.ours]) corrupt(dir);
+          addValuelessCleanup();
+          const sut = tsgitRefusal;
+
+          // Act
+          const peer = gitRebaseStep(pair.peer, '--continue');
+          const error = await sut((repo) => repo.rebase.continue());
+
+          // Assert
+          expect(peer.exitCode).toBe(exit);
+          expect(error).toMatchObject(refusal);
+          // git itself cannot read the stop's status over the refused multi-pack-index
+          for (const dir of [pair.peer, pair.ours]) dropCorruptMidx(dir);
+          sameStop();
+        },
+      );
+
+      it('Then a valueless commit.cleanup lets an unstaged change refuse --continue first, as git does', async () => {
+        // Arrange
+        await refusedInteractiveStop('pick');
+        addValuelessCleanup();
+        for (const dir of [pair.peer, pair.ours]) writeWork(dir, 'a', 'changed\n');
+        const sut = tsgitRefusal;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--continue');
+        const error = await sut((repo) => repo.rebase.continue());
+
+        // Assert
+        expect(peer.exitCode).toBe(1);
+        expect(error).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['a'], untracked: [] });
+        sameStop();
+      });
+
+      it('Then a valueless commit.cleanup lets an unresolved conflict refuse --continue first, as git does', async () => {
+        // Arrange
+        await conflictStop();
+        addValuelessCleanup();
+        const sut = tsgitRefusal;
+
+        // Act
+        const peer = gitRebaseStep(pair.peer, '--continue');
+        const error = await sut((repo) => repo.rebase.continue());
+
+        // Assert
+        expect(peer.exitCode).toBe(1);
+        expect(error).toMatchObject({ code: 'MERGE_HAS_CONFLICTS', paths: ['f'] });
+        sameStop();
+      });
+
+      it.each([
+        ['a flat hook-refused pick', refusedPlainStop],
+        ['an interactive hook-refused pick', () => refusedInteractiveStop('pick')],
+        ['an edit', editStop],
+        ['an interactive conflict', conflictStop],
+      ] as const)(
+        'Then a valueless commit.cleanup refuses --skip of %s stop after the reset, as git does',
+        async (_stop, stopOn) => {
+          // Arrange
+          await stopOn();
+          addValuelessCleanup();
+          const sut = tsgitRefusal;
+
+          // Act
+          const peer = gitRebaseStep(pair.peer, '--skip');
+          const error = await sut((repo) => repo.rebase.skip());
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+          sameStop();
+        },
+      );
+
+      const bodyOf = (dir: string): string => git(dir, 'log', '-1', '--format=%B');
+      const reflogOf = (dir: string): string => git(dir, 'reflog', '--format=%gs', 'HEAD');
+      const fork = (): string => oidAt(pair.ours, 'main~1');
+
+      it.each([
+        ['fixup', ['pick', 'fixup']],
+        ['squash', ['pick', 'squash']],
+        ['fixup then squash', ['pick', 'fixup', 'squash']],
+      ] as const)(
+        'Then a hook appending a comment on a %s group fires the same pairs and commits the same bytes (J18)',
+        async (_title, verbs) => {
+          // Arrange
+          prepare();
+          for (const dir of [pair.peer, pair.ours])
+            setHookFlag(dir, 'append', 'prepare-commit-msg');
+          const sut = startBothHooked;
+
+          // Act
+          const started = await sut(fork(), verbs, KEEP_MESSAGE);
+
+          // Assert
+          expect(started.peerExit).toBe(0);
+          expect(started.error).toBeUndefined();
+          expect(fullLog(pair.ours)).toEqual(fullLog(pair.peer));
+          expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
+          expect(reflogOf(pair.ours)).toBe(reflogOf(pair.peer));
+        },
+      );
+
+      it.each([
+        ['fixup-only', ['pick', 'fixup', 'fixup']],
+        ['squash then fixup', ['pick', 'squash', 'fixup']],
+        ['fixup then squash', ['pick', 'fixup', 'squash']],
+      ] as const)(
+        'Then a %s group closing the todo leaves the REBASE_HEAD git leaves',
+        async (_title, verbs) => {
+          // Arrange
+          prepare();
+          const rebaseHeadOf = (dir: string): string =>
+            fileOrAbsent(path.join(dir, '.git', 'REBASE_HEAD'));
+          const sut = startBothHooked;
+
+          // Act
+          const started = await sut('main', verbs, KEEP_MESSAGE);
+
+          // Assert
+          expect(started.peerExit).toBe(0);
+          expect(started.error).toBeUndefined();
+          expect(rebaseHeadOf(pair.ours)).toBe(rebaseHeadOf(pair.peer));
+        },
+      );
+
+      it('Then a last squash given its own message hands the hook the template and commits that message, as git does with an editor (J18)', async () => {
+        // Arrange
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) setHookFlag(dir, 'append', 'prepare-commit-msg');
+        const sut = startBothHooked;
+
+        // Act
+        const started = await sut(
+          fork(),
+          ['pick', 'squash'],
+          NEW_SUBJECT_EDITOR,
+          `${NEW_SUBJECT}\n`,
+        );
+
+        // Assert
+        expect(started.peerExit).toBe(0);
+        expect(started.error).toBeUndefined();
+        expect(fullLog(pair.ours)).toEqual(fullLog(pair.peer));
+        expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
+        expect(reflogOf(pair.ours)).toBe(reflogOf(pair.peer));
+        expect(readFileSync(path.join(pair.ours, '.git', 'COMMIT_EDITMSG'), 'utf8')).toBe(
+          readFileSync(path.join(pair.peer, '.git', 'COMMIT_EDITMSG'), 'utf8'),
+        );
+      });
+
+      it.each([
+        ['fixup', ['pick', 'fixup']],
+        ['fixup then squash', ['pick', 'fixup', 'squash']],
+      ] as const)(
+        'Then commit.cleanup=strip cleans every meld of a %s group as git does (J18)',
+        async (_title, verbs) => {
+          // Arrange
+          prepare();
+          for (const dir of [pair.peer, pair.ours]) {
+            git(dir, 'config', 'commit.cleanup', 'strip');
+            setHookFlag(dir, 'append', 'prepare-commit-msg');
+          }
+          const sut = startBothHooked;
+
+          // Act
+          const started = await sut(fork(), verbs, KEEP_MESSAGE);
+
+          // Assert
+          expect(started.peerExit).toBe(0);
+          expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
+          expect(reflogOf(pair.ours)).toBe(reflogOf(pair.peer));
+        },
+      );
+
+      const meldStopState = (dir: string): ReadonlyArray<string> => [
+        ...[
+          'message',
+          'done',
+          'git-rebase-todo',
+          'current-fixups',
+          'message-squash',
+          'message-fixup',
+          'rewritten-pending',
+          'rewritten-list',
+          'amend',
+          'stopped-sha',
+          'author-script',
+          'patch',
+          'msgnum',
+          'end',
+          'git-rebase-todo.backup',
+        ].map((name) => {
+          const file = path.join(dir, '.git', 'rebase-merge', name);
+          return existsSync(file) ? readFileSync(file, 'utf8') : '<absent>';
+        }),
+        git(dir, 'rev-parse', 'HEAD'),
+        git(dir, 'ls-files', '-s'),
+        ...[
+          'REBASE_HEAD',
+          'MERGE_MSG',
+          'COMMIT_EDITMSG',
+          'CHERRY_PICK_HEAD',
+          'AUTO_MERGE',
+          'ORIG_HEAD',
+        ].map((name) => {
+          const file = path.join(dir, '.git', name);
+          // git appends its editor template to the message; tsgit writes the message only
+          return existsSync(file)
+            ? (readFileSync(file, 'utf8').split(EDITOR_TEMPLATE)[0] as string)
+            : '<absent>';
+        }),
+      ];
+
+      it.each([
+        ['fixup', 'fixup', 't-a'],
+        ['squash', 'squash', '# This is a combination of 2 commits.'],
+      ] as const)(
+        'Then a refusing hook on the last %s meld stops with git state files, and continuing matches (J18)',
+        async (_title, verb, firstLine) => {
+          // Arrange
+          prepare();
+          for (const dir of [pair.peer, pair.ours]) {
+            setHookFlag(dir, 'refuse-subject', 'prepare-commit-msg', firstLine);
+          }
+          const started = await startBothHooked(fork(), ['pick', verb], KEEP_MESSAGE);
+          const stopped = oidFree(meldStopState(pair.ours));
+          const stoppedPeer = meldStopState(pair.peer);
+          for (const dir of [pair.peer, pair.ours]) clearHookFlags(dir);
+          const sut = tsgitStep;
+
+          // Act
+          const peer = gitRebaseStep(pair.peer, '--continue');
+          await sut(pair.ours, '--continue');
+
+          // Assert
+          expect(started.peerExit).toBe(1);
+          expect(started.error).toMatchObject({ code: 'HOOK_FAILED', hook: 'prepare-commit-msg' });
+          expect(stopped).toEqual(oidFree(stoppedPeer));
+          expect(peer.exitCode).toBe(0);
+          expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
+        },
+      );
+
+      it('Then a hook emptying the last fixup meld commits an empty message as git does (J18)', async () => {
+        // Arrange
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) setHookFlag(dir, 'empty', 'prepare-commit-msg');
+        const sut = startBothHooked;
+
+        // Act
+        const started = await sut(fork(), ['pick', 'fixup'], KEEP_MESSAGE);
+
+        // Assert
+        expect(started.peerExit).toBe(0);
+        expect(started.error).toBeUndefined();
+        expect(bodyOf(pair.ours)).toBe(bodyOf(pair.peer));
+        expect(reflogOf(pair.ours)).toBe(reflogOf(pair.peer));
+      });
+
+      it('Then a hook emptying the last squash meld refuses and leaves the meld stop as git does (J18)', async () => {
+        // Arrange
+        prepare();
+        for (const dir of [pair.peer, pair.ours]) setHookFlag(dir, 'empty', 'prepare-commit-msg');
+        const sut = startBothHooked;
+
+        // Act
+        const started = await sut(fork(), ['pick', 'squash'], KEEP_MESSAGE);
+
+        // Assert
+        expect(started.peerExit).toBe(1);
+        expect(started.error).toMatchObject({ code: 'EMPTY_COMMIT_MESSAGE' });
+        expect(oidFree(meldStopState(pair.ours))).toEqual(oidFree(meldStopState(pair.peer)));
       });
     });
 

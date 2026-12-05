@@ -55,6 +55,7 @@ import {
 import { AM, REBASE } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
+import { readConfig } from '../primitives/config-read.js';
 import { createCommit, createCommitWithStoredHeaders } from '../primitives/create-commit.js';
 import { diffTrees } from '../primitives/diff-trees.js';
 import { flattenEscapedTree } from '../primitives/flatten-tree.js';
@@ -71,9 +72,13 @@ import {
   readHeadRaw,
   rebaseStateExists,
 } from '../primitives/internal/repo-state.js';
+import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
 import { mergeBasesOf } from '../primitives/merge-base.js';
-import { assertEverySourceLoadable } from '../primitives/object-store.js';
+import {
+  assertEverySourceLoadable,
+  assertPrimarySourceLoadable,
+} from '../primitives/object-store.js';
 import { readIndex } from '../primitives/read-index.js';
 import { getRefStore } from '../primitives/ref-store.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
@@ -96,10 +101,13 @@ import {
 } from './internal/clean-work-tree.js';
 import {
   applyCommitMessageHooks,
+  applyEditorMessageHook,
+  applyPickMessageHook,
   hookRefusal,
   indexTreeAfterHook,
   type PrepareCommitMsgSource,
   runPreCommitHook,
+  sequencerCleanup,
 } from './internal/commit-hooks.js';
 import { resolveCommitIsh } from './internal/commit-ish.js';
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
@@ -154,6 +162,7 @@ import {
   protectedResetWorktreeToCommit,
   type WorktreeRefusal,
 } from './internal/reset-worktree.js';
+import { rejectUnmergedIndex } from './internal/unmerged-index.js';
 import { writeContinuedIndex } from './internal/write-index-cache-tree.js';
 import { applyAutostash, createAutostash } from './stash.js';
 
@@ -250,6 +259,7 @@ type ReplayOutcome =
       readonly stagedChangePossible?: true;
     }
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
+  | { readonly kind: 'hook-refused'; readonly error: TsgitError }
   | { readonly kind: 'empty' }
   | WorktreeRefusal;
 
@@ -427,6 +437,7 @@ const mergeUnderLock = async (
     ours: ourId,
     theirsTree: cData.tree,
     labels: replayLabels(source, subjectLine(cData.message)),
+    indexAs: 'on-disk',
   });
 };
 
@@ -455,10 +466,12 @@ const replayOne = async (
   const outcome = await mergeUnderLock(ctx, source, cData, ourId);
   if (outcome.kind !== 'clean') return outcome;
   if (await becameEmpty(ctx, outcome, cData, onEmpty)) return { kind: 'empty' };
-  return {
-    kind: 'committed',
-    id: await commitPick(ctx, outcome.mergedTree, cData, ourId, reflogAction),
-  };
+  const picked = await hookRefusal(() =>
+    commitPick(ctx, outcome.mergedTree, cData, ourId, reflogAction),
+  );
+  return picked.kind === 'refused'
+    ? { kind: 'hook-refused', error: picked.error }
+    : { kind: 'committed', id: picked.value };
 };
 
 /** Keep `source` verbatim by fast-forwarding to it; an occupant refuses before HEAD moves. */
@@ -471,6 +484,12 @@ const fastForwardReplayed = async (
   return moved.kind === 'refused' ? moved : { kind: 'committed', id: source };
 };
 
+/** The message a sequencer commit lands with: the hook's edit, then `commit.cleanup`. */
+const pickMessage = async (ctx: Context, message: string): Promise<string> => {
+  const edited = await applyPickMessageHook(ctx, message);
+  return sequencerCleanup((await readConfig(ctx)).commit?.cleanup)(edited);
+};
+
 /** Commit a clean pick's tree onto `ourId` and advance HEAD with `rebase (pick)`. */
 const commitPick = async (
   ctx: Context,
@@ -479,20 +498,22 @@ const commitPick = async (
   ourId: ObjectId,
   reflogAction: string,
 ): Promise<ObjectId> => {
+  const message = await pickMessage(ctx, cData.message);
   const committer = await resolveCurrentIdentity(ctx);
   const id = await createCommit(ctx, {
     tree,
     parents: [ourId],
     author: cData.author,
     committer,
-    message: cData.message,
+    message,
     extraHeaders: [],
   });
   await updateRef(ctx, HEAD, id, {
     expected: ourId,
-    reflogMessage: rebasePickReflog(subjectLine(cData.message), reflogAction),
+    reflogMessage: rebasePickReflog(subjectLine(message), reflogAction),
   });
   await clearMergeMsg(ctx);
+  await runInformationalHook(ctx, 'post-commit');
   return id;
 };
 
@@ -764,9 +785,10 @@ const stopOnConflict = async (
 /**
  * git's `do_pick_commit` refuses a pick while the index differs from HEAD, gitlinks
  * counted, and leaves the pick rescheduled so `--continue` retries it and `--abort` restores.
- * Every pick leaves the index equal to HEAD, so a dirty one is met only by a todo opening with
- * a pick (a `--rebase-merges` script opens with a `reset` that discards the staged change) or by
- * the pick after a merge whose `pre-merge-commit` hook staged one.
+ * Armed only where git re-reads the index: a todo opening with a pick (a `--rebase-merges` script
+ * opens with a `reset` that discards the staged change) and the pick after an octopus whose merge
+ * hooks may have staged a change. What a `post-commit` hook stages rides into the next pick, which
+ * refuses only where it writes that path.
  */
 const refuseDirtyIndexBeforePick = async (
   ctx: Context,
@@ -888,14 +910,12 @@ const advanceFlat = async (
     case 'conflict':
       return stopOnConflict(ctx, rc, { index, cur: flat.cur }, outcome.conflicts, flat.rewritten);
     case 'hook-refused':
-      await stopOnConflict(ctx, rc, { index, cur: flat.cur }, [], flat.rewritten);
-      throw outcome.error;
+      return stopOnRefusedFlat(ctx, rc, index, flat, outcome.error);
     default: {
       const line = rc.todo[index] as PlannedPick | PlannedMerge;
       const created = outcome.kind === 'committed' ? outcome.id : flat.cur;
       if (outcome.kind === 'committed') {
         flat.applied.push({ source: line.oid, created });
-        // Stryker disable next-line ConditionalExpression: equivalent — a commit that is not an octopus leaves the index equal to HEAD, so arming the check only repeats a passing index check
         flat.stagedCheckDue = outcome.stagedChangePossible === true;
       }
       flat.rewritten.push([line.oid, created]);
@@ -905,6 +925,37 @@ const advanceFlat = async (
   }
 };
 
+/** A refused octopus keeps the conflict-style stop; a refused pick stops as git's `sequencer_commit` does. */
+const stopOnRefusedFlat = async (
+  ctx: Context,
+  rc: ReplayContext,
+  index: number,
+  flat: FlatProgress,
+  error: TsgitError,
+): Promise<never> => {
+  if ((rc.todo[index] as PlannedPick | PlannedMerge).action === 'merge') {
+    await stopOnConflict(ctx, rc, { index, cur: flat.cur }, [], flat.rewritten);
+  } else {
+    await stopOnPick(ctx, rc, index, flat);
+  }
+  throw error;
+};
+
+/** Persist a flat pick's stop with git's `CHERRY_PICK_HEAD`: the message files hold the original text. */
+const stopOnPick = async (
+  ctx: Context,
+  rc: ReplayContext,
+  index: number,
+  flat: FlatProgress,
+): Promise<PlannedPick> => {
+  const line = rc.todo[index] as PlannedPick;
+  const cData = await readCommitData(ctx, line.oid);
+  const stopped = { source: line.oid, cData, message: cData.message };
+  await persistStop(ctx, rc, index, stopped, flat.rewritten);
+  await writeCherryPickHead(ctx, line.oid);
+  return line;
+};
+
 /** A resumed flat loop without the policy file stops on an empty pick, as the interactive loop does. */
 const stopOnEmptyFlat = async (
   ctx: Context,
@@ -912,11 +963,8 @@ const stopOnEmptyFlat = async (
   index: number,
   flat: FlatProgress,
 ): Promise<RebaseResult> => {
-  const line = rc.todo[index] as PlannedPick;
-  const cData = await readCommitData(ctx, line.oid);
-  const stopped = { source: line.oid, cData, message: cData.message };
-  await persistStop(ctx, rc, index, stopped, flat.rewritten);
-  await concludeEmptyStop(ctx, line.oid);
+  const line = await stopOnPick(ctx, rc, index, flat);
+  await assertDiffConfigValid(ctx, 'status');
   return { kind: 'empty', commit: line.oid, remaining: rc.todo.length - (index + 1) };
 };
 
@@ -940,7 +988,7 @@ const settleStagedCheck = async (
 ): Promise<void> => {
   if (!flat.stagedCheckDue || rc.todo[index]?.action !== 'pick') return;
   await refuseDirtyIndexBeforePick(ctx, rc, { index, cur: flat.cur }, flat.rewritten);
-  // Stryker disable next-line BooleanLiteral: equivalent — a pick leaves the index equal to HEAD, so keeping the check armed only repeats a passing index check
+  // Stryker disable next-line BooleanLiteral: equivalent — a pick that commits (a fast-forward included) re-arms the flag from its own outcome in advanceFlat; a dropped empty pick fires no hook and leaves the index equal to HEAD, as the check just measured it
   flat.stagedCheckDue = false;
 };
 
@@ -1008,7 +1056,8 @@ const autostashIfWanted = async (
   given: boolean | undefined,
 ): Promise<ObjectId | undefined> => {
   if (!(given ?? (await configuredAutostash(ctx, 'rebase')) ?? false)) return undefined;
-  const stash = await createAutostash(ctx);
+  // git's `stash create` reads the basic diff config, so a dirty tree refuses before it is stashed.
+  const stash = await createAutostash(ctx, () => assertDiffConfigValid(ctx, 'basic'));
   if (stash !== undefined) {
     ctx.logger?.info?.(`Created autostash: ${await abbreviateObjectId(ctx, stash)}`);
   }
@@ -1058,6 +1107,7 @@ export const rebaseRun = async (
   if (input.interactive !== undefined) {
     await assertDiffConfigValid(ctx, 'basic');
     if (stash !== undefined) await writeAutostash(ctx, stash);
+    await assertCommitCleanupValued(ctx);
     const { branch, headCommit, upstream, onto, ontoName } = sides;
     const interactiveSides = { branch, headCommit, upstream, onto, ontoName };
     return startInteractive(ctx, sides.upstreamName, input.interactive, interactiveSides);
@@ -1086,8 +1136,15 @@ const replayUnlessUpToDate = async (
   }
   await assertDiffConfigValid(ctx, 'basic');
   if (run.stash !== undefined) await writeAutostash(ctx, run.stash);
+  await assertCommitCleanupValued(ctx);
   return startReplay(ctx, mode, sides, run);
 };
+
+/** git reads `commit.cleanup` when its sequencer starts, so a valueless key dies once work is due:
+ *  after the autostash is recorded, after `--continue`'s unstaged and unmerged checks, after
+ *  `--skip`'s reset. */
+const assertCommitCleanupValued = (ctx: Context): Promise<void> =>
+  assertNoValuelessConfig(ctx, 'commit', undefined, ['cleanup']);
 
 /** Both sides of a non-interactive run, named and resolved. */
 interface RunSides {
@@ -1179,6 +1236,9 @@ export const rebaseContinue = async (ctx: Context): Promise<RebaseResult> => {
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
   await assertNothingUnstaged(ctx);
+  await assertNothingUnmerged(ctx);
+  await assertPrimarySourceLoadable(ctx);
+  await assertCommitCleanupValued(ctx);
   await assertEverySourceLoadable(ctx);
   if (progress.rescheduled) return continueRescheduled(ctx, progress);
   const state = (await readRebaseState(ctx)) as RebaseState;
@@ -1280,6 +1340,7 @@ const meldGroupOf = async (
 const skipRescheduled = async (ctx: Context, progress: RebaseProgress): Promise<RebaseResult> => {
   const head = await resolveRef(ctx, HEAD);
   await protectedResetWorktreeToCommit(ctx, head);
+  await assertCommitCleanupValued(ctx);
   return retryRescheduledPick(ctx, progress, head);
 };
 
@@ -1332,6 +1393,11 @@ const assertNothingUnstaged = async (ctx: Context): Promise<void> => {
   const unstaged = await unstagedChangePaths(ctx);
   if (unstaged.length > 0) throw workingTreeDirty({ localChanges: unstaged, untracked: [] });
 };
+
+/** The same gate's unmerged half: a path still conflicted stops `--continue` before its
+ *  sequencer reads any config. */
+const assertNothingUnmerged = async (ctx: Context): Promise<void> =>
+  rejectUnmergedIndex((await readIndex(ctx)).entries);
 
 const replayContextOf = (
   state: Pick<RebaseProgress, 'headName' | 'onto' | 'origHead' | 'done' | 'remaining'>,
@@ -1410,9 +1476,7 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
   if (progress.rescheduled) return skipRescheduled(ctx, progress);
   const state = (await readRebaseState(ctx)) as RebaseState;
   if (isInteractiveState(state)) return rebaseSkipInteractive(ctx, state);
-  const currentHead = await resolveRef(ctx, HEAD);
-  await protectedResetWorktreeToCommit(ctx, currentHead);
-  await removeBranchState(ctx, 'silent');
+  const currentHead = await resetSkippedStop(ctx);
   // git's continue records the skipped commit as rewritten to HEAD.
   const skipped = [stoppedCommit(state), currentHead] as const;
   const policy = await readRedundantCommitPolicy(ctx);
@@ -1420,6 +1484,16 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
     applied: [],
     rewritten: [...(await readRewrittenList(ctx)), skipped],
   });
+};
+
+/** git's skip is `reset --hard` to HEAD plus dropping the stop's markers; only then does its
+ *  sequencer read `commit.cleanup`, so a valueless key dies on the reset stop. */
+const resetSkippedStop = async (ctx: Context): Promise<ObjectId> => {
+  const head = await resolveRef(ctx, HEAD);
+  await protectedResetWorktreeToCommit(ctx, head);
+  await removeBranchState(ctx, 'silent');
+  await assertCommitCleanupValued(ctx);
+  return head;
 };
 
 /**
@@ -1641,12 +1715,17 @@ type Step =
   | { readonly kind: 'edit-stop'; readonly created: ObjectId }
   | { readonly kind: 'empty' }
   | { readonly kind: 'hook-refused'; readonly created: ObjectId; readonly error: TsgitError }
+  | PickRefused
   | WorktreeRefusal;
+
+/** A hook refused the pick's own commit, before any commit was made: HEAD is unmoved. */
+type PickRefused = { readonly kind: 'pick-refused'; readonly error: TsgitError };
 
 type Produced =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
   | { readonly kind: 'committed'; readonly created: ObjectId }
   | { readonly kind: 'empty' }
+  | PickRefused
   | WorktreeRefusal;
 
 const fastForwardProduced = async (ctx: Context, target: ObjectId): Promise<Produced> => {
@@ -1661,21 +1740,24 @@ const produceOnto = async (
   inst: PlannedInstruction,
   cData: CommitData,
   head: ObjectId,
-  reflog: string,
+  reflog: (subject: string) => string,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Produced> => {
   if (cData.parents[0] === head) return fastForwardProduced(ctx, inst.oid);
   const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
   if (outcome.kind !== 'clean') return outcome;
   if (await becameEmpty(ctx, outcome, cData, onEmpty)) return { kind: 'empty' };
+  const picked = await hookRefusal(() => pickMessage(ctx, cData.message));
+  if (picked.kind === 'refused') return { kind: 'pick-refused', error: picked.error };
   const created = await commitAndAdvance(ctx, {
     tree: outcome.mergedTree,
     parent: head,
     expected: head,
     author: cData.author,
-    message: cData.message,
-    reflog,
+    message: picked.value,
+    reflog: reflog(subjectLine(picked.value)),
   });
+  await runInformationalHook(ctx, 'post-commit');
   return { kind: 'committed', created };
 };
 
@@ -1687,14 +1769,7 @@ const stepPick = async (
   head: ObjectId,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
-  const produced = await produceOnto(
-    ctx,
-    inst,
-    cData,
-    head,
-    rebasePickReflog(subjectLine(cData.message)),
-    onEmpty,
-  );
+  const produced = await produceOnto(ctx, inst, cData, head, rebasePickReflog, onEmpty);
   if (produced.kind !== 'committed') return produced;
   return { kind: 'advanced', created: produced.created };
 };
@@ -1707,14 +1782,7 @@ const stepEdit = async (
   head: ObjectId,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
-  const produced = await produceOnto(
-    ctx,
-    inst,
-    cData,
-    head,
-    rebaseEditReflog(subjectLine(cData.message)),
-    onEmpty,
-  );
+  const produced = await produceOnto(ctx, inst, cData, head, rebaseEditReflog, onEmpty);
   if (produced.kind !== 'committed') return produced;
   return { kind: 'edit-stop', created: produced.created };
 };
@@ -1733,14 +1801,7 @@ const stepReword = async (
   head: ObjectId,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Step> => {
-  const produced = await produceOnto(
-    ctx,
-    inst,
-    cData,
-    head,
-    rebaseRewordReflog(subjectLine(cData.message)),
-    onEmpty,
-  );
+  const produced = await produceOnto(ctx, inst, cData, head, rebaseRewordReflog, onEmpty);
   if (produced.kind !== 'committed') return produced;
   const amended = await hookRefusal(() => amendMessage(ctx, produced.created, inst.message));
   if (amended.kind === 'refused') {
@@ -1885,18 +1946,18 @@ const meldContinues = (todo: ReadonlyArray<PlannedInstruction>, index: number): 
   return next !== undefined && (next.action === 'squash' || next.action === 'fixup');
 };
 
-/** The mutable squash/fixup group accumulator threaded through the replay. */
+/** The squash/fixup group threaded through the replay; each meld hands on a new one. */
 interface MeldGroup {
   /** The group's base commit's original message (the `# 1st commit message`). */
-  baseMessage: string;
+  readonly baseMessage: string;
   /** Each melded member, kept (squash) or skipped (fixup), for the template. */
-  members: CombinedMessageEntry[];
+  readonly members: ReadonlyArray<CombinedMessageEntry>;
   /** The melded members' verbs + oids, for `current-fixups`. */
-  fixups: Array<{ readonly action: 'squash' | 'fixup'; readonly oid: ObjectId }>;
+  readonly fixups: ReadonlyArray<{ readonly action: 'squash' | 'fixup'; readonly oid: ObjectId }>;
   /** The oids folded so far (base + members), for `rewritten-pending`. */
-  pending: ObjectId[];
+  readonly pending: ReadonlyArray<ObjectId>;
   /** The latest squash member's explicit combined message, if any. */
-  inline: string | undefined;
+  readonly inline: string | undefined;
 }
 
 const conflictResult = (
@@ -1922,9 +1983,15 @@ interface ReplaySeed {
  *  group end, the cleaned) combined message. Returns the new group commit. */
 type MeldOutcome =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
-  | { readonly kind: 'committed'; readonly created: ObjectId; readonly message: string }
+  | {
+      readonly kind: 'committed';
+      readonly created: ObjectId;
+      readonly message: string;
+      readonly group: MeldGroup;
+    }
   | { readonly kind: 'empty' }
   | { readonly kind: 'dropped' }
+  | { readonly kind: 'hook-refused'; readonly error: TsgitError }
   | WorktreeRefusal;
 
 /** git amends the group commit with the empty-commit check on: a meld that lands on the group commit's
@@ -1959,44 +2026,75 @@ const meldGroupMember = async (
     return { kind: 'dropped' };
   }
   if (await meldEmptiesGroup(ctx, outcome, cData, headData)) return { kind: 'empty' };
-  const message = joinMeldGroup(group, inst, cData, isLast);
+  const melds = withMeldMember(group, inst, cData);
+  const melded = await hookRefusal(() => meldMessage(ctx, melds, isLast));
+  if (melded.kind === 'refused') return { kind: 'hook-refused', error: melded.error };
+  const message = melded.value;
+  const created = await amendGroupCommit(ctx, headData, head, outcome.mergedTree, {
+    action: inst.action,
+    message,
+  });
+  return {
+    kind: 'committed',
+    created,
+    message,
+    group: { ...melds, pending: [...melds.pending, inst.oid] },
+  };
+};
+
+/** The group commit's replacement on HEAD's parent, then `post-commit`. */
+const amendGroupCommit = async (
+  ctx: Context,
+  headData: CommitData,
+  head: ObjectId,
+  tree: ObjectId,
+  meld: { readonly action: PlannedInstruction['action']; readonly message: string },
+): Promise<ObjectId> => {
   const created = await commitAndAdvance(ctx, {
-    tree: outcome.mergedTree,
+    tree,
     parent: headData.parents[0],
     expected: head,
     author: headData.author,
-    message,
-    reflog: rebaseActionReflog(inst.action, subjectLine(message)),
+    message: meld.message,
+    reflog: rebaseActionReflog(meld.action, subjectLine(meld.message)),
     carried: amendedExtraHeaders(headData.extraHeaders),
   });
-  return { kind: 'committed', created, message };
+  await runInformationalHook(ctx, 'post-commit');
+  return created;
 };
 
-/** git writes a member into `message-squash` and `current-fixups` before it picks it, so a member
- *  the drop policy then drops still shows in the group's message. */
-const noteMeldMessage = (group: MeldGroup, inst: PlannedInstruction, cData: CommitData): void => {
-  group.members.push({ message: cData.message, skip: inst.action === 'fixup' });
-  group.fixups.push({ action: inst.action as 'squash' | 'fixup', oid: inst.oid });
-  // Stryker disable next-line ConditionalExpression: equivalent — forcing the `inst.message !== undefined` guard true makes a squash with no message assign `group.inline = undefined`, leaving the already-`undefined` field unchanged. (The whole-condition `→ true` and `&&` → `||` mutants are killed by the fixup-carrying-an-inline-message test.)
-  if (inst.action === 'squash' && inst.message !== undefined) group.inline = inst.message;
+/** The meld's message through `prepare-commit-msg`: a last squash goes through git's editor commit —
+ *  COMMIT_EDITMSG always written, the squash's own message as the editor's text, stripped — every other
+ *  meld honours `commit.cleanup`. The group is left as it was on a refusal. */
+const meldMessage = async (ctx: Context, group: MeldGroup, isLast: boolean): Promise<string> => {
+  const input = meldHookInput(group, isLast);
+  if (!isLast || fixupOnlyGroup(group)) return pickMessage(ctx, input);
+  const edited = await applyEditorMessageHook(ctx, input, group.inline);
+  return sanitizeMessage(stripComments(edited), { allowEmpty: false });
 };
 
-/** Add `inst` to the group and return the melded message: the template, or
- *  — on the group's last member — the cleaned final message. */
-const joinMeldGroup = (
+const fixupOnlyGroup = (group: MeldGroup): boolean =>
+  group.fixups.every((member) => member.action === 'fixup');
+
+/** The group with `inst` noted in it: git writes a member into `message-squash` and `current-fixups`
+ *  before it picks it, so a member the drop policy then drops still shows in the group's message. */
+const withMeldMember = (
   group: MeldGroup,
   inst: PlannedInstruction,
   cData: CommitData,
-  isLast: boolean,
-): string => {
-  noteMeldMessage(group, inst, cData);
-  group.pending.push(inst.oid);
-  const template = buildCombinedMessage([{ message: group.baseMessage }, ...group.members]);
-  return isLast
-    ? // Stryker disable next-line BooleanLiteral: equivalent — an empty squash inline message is rejected upfront by `planInteractive`; otherwise the template fallback retains the base commit's non-empty message, so it is never empty here.
-      sanitizeMessage(group.inline ?? stripComments(template), { allowEmpty: false })
-    : template;
-};
+): MeldGroup => ({
+  ...group,
+  members: [...group.members, { message: cData.message, skip: inst.action === 'fixup' }],
+  fixups: [...group.fixups, { action: inst.action as 'squash' | 'fixup', oid: inst.oid }],
+  inline: inst.action === 'squash' && inst.message !== undefined ? inst.message : group.inline,
+});
+
+/** What `prepare-commit-msg` gets for the member: the template, or — on a fixup-only group's last
+ *  member — the base's message. */
+const meldHookInput = (group: MeldGroup, isLast: boolean): string =>
+  isLast && fixupOnlyGroup(group)
+    ? group.baseMessage
+    : buildCombinedMessage([{ message: group.baseMessage }, ...group.members]);
 
 /** Replay `ic.todo` from `startHead`. Stops on the first conflict or `edit`;
  *  otherwise finishes (updates the branch + reattaches HEAD). A run of
@@ -2106,14 +2204,18 @@ const replayMeld = async (
   if (meld.kind === 'refused') return refuseMeldMember(ctx, line, replay, meld);
   if (meld.kind === 'empty') return { stop: await stopOnEmptyMeld(ctx, line, replay) };
   if (meld.kind === 'dropped') return dropMeldMember(ctx, line, replay, isLast);
+  if (meld.kind === 'hook-refused') {
+    await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
+    throw meld.error;
+  }
   if (meld.kind === 'conflict') {
     await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
     return { stop: conflictResult(inst.oid, meld.conflicts, remainingAfter(line)) };
   }
   await fireAmendRewrite(ctx, replay.head, meld.created);
-  const recorded = recordCreated(replay, inst.oid, meld.created);
+  const recorded = { ...recordCreated(replay, inst.oid, meld.created), group: meld.group };
   if (meldContinues(ic.todo, index)) return { next: recorded };
-  await closeSquashGroup(ctx, line, replay.group);
+  await closeSquashGroup(ctx, line, meld.group);
   return { next: flushMeldGroup(recorded) };
 };
 
@@ -2139,8 +2241,7 @@ const dropMeldMember = async (
 ): Promise<InteractiveLineOutcome> => {
   await removeAutoMerge(ctx);
   if (isLast) return { next: flushMeldGroup(replay) };
-  noteMeldMessage(replay.group, line.inst, line.cData);
-  return { next: replay };
+  return { next: { ...replay, group: withMeldMember(replay.group, line.inst, line.cData) } };
 };
 
 /** git flushes `rewritten-pending` when its group ends: every member answers to the group's final commit. */
@@ -2264,11 +2365,11 @@ const replayStep = async (
   }
   if (step.kind === 'empty') return emptyPick(ctx, line, replay);
   if (step.kind === 'hook-refused') return stopOnHookRefusal(ctx, line, replay, step.error);
+  if (step.kind === 'pick-refused') return stopOnPickRefusal(ctx, line, replay, step.error);
   if (step.kind === 'edit-stop')
     return { stop: await stopForEdit(ctx, line, replay, step.created) };
-  const next = recordCreated(replay, inst.oid, step.created);
-  await reopenMeldGroup(ctx, next.group, step.created);
-  return { next };
+  const recorded = recordCreated(replay, inst.oid, step.created);
+  return { next: { ...recorded, group: await meldGroupFrom(ctx, step.created) } };
 };
 
 const stopOnStepConflict = async (
@@ -2326,6 +2427,30 @@ const stopOnHookRefusal = async (
   throw error;
 };
 
+/** git's `sequencer_commit` stops on the pick, even for `edit`: CHERRY_PICK_HEAD, the original message,
+ *  nothing to amend. */
+const stopOnPickRefusal = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+  error: TsgitError,
+): Promise<never> => {
+  await persistPickStop(ctx, line, replay);
+  await writeCherryPickHead(ctx, line.inst.oid);
+  throw error;
+};
+
+const persistPickStop = (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<void> =>
+  persistInteractiveStop(ctx, line.ic, line.index, {
+    ...stoppedLineFields(line, line.cData.message),
+    rewritten: replay.rewritten,
+    mergeMsg: line.cData.message,
+  });
+
 /** The clean replay left HEAD's tree: persist the stop first, as git's commit child
  *  dies over an already-written stop when a status-class key is malformed. */
 const stopOnEmptyPick = async (
@@ -2333,11 +2458,7 @@ const stopOnEmptyPick = async (
   line: ReplayedLine,
   replay: InteractiveReplay,
 ): Promise<RebaseResult> => {
-  await persistInteractiveStop(ctx, line.ic, line.index, {
-    ...stoppedLineFields(line, line.cData.message),
-    rewritten: replay.rewritten,
-    mergeMsg: line.cData.message,
-  });
+  await persistPickStop(ctx, line, replay);
   await concludeEmptyStop(ctx, line.inst.oid);
   return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
 };
@@ -2359,15 +2480,6 @@ const stopForEdit = async (
     amend: created,
   });
   return { kind: 'stopped', commit: line.inst.oid, remaining: remainingAfter(line) };
-};
-
-/** Reset `group` in place onto `base`: the next squash/fixup melds into it. */
-const reopenMeldGroup = async (ctx: Context, group: MeldGroup, base: ObjectId): Promise<void> => {
-  group.baseMessage = (await readCommitData(ctx, base)).message;
-  group.members = [];
-  group.fixups = [];
-  group.pending = [base];
-  group.inline = undefined;
 };
 
 /** git builds the default todo before it touches anything: a missing upstream-side object refuses the start. */
@@ -2606,9 +2718,7 @@ const isEditStop = (state: RebaseState): state is RebaseState & { readonly amend
  *  already made, so it stays and the remaining todo replays on top of it; a
  *  conflict stop never committed, so HEAD already sits at the last good pick. */
 const rebaseSkipInteractive = async (ctx: Context, state: RebaseState): Promise<RebaseResult> => {
-  const target = await resolveRef(ctx, HEAD);
-  await protectedResetWorktreeToCommit(ctx, target);
-  await removeBranchState(ctx, 'silent');
+  const target = await resetSkippedStop(ctx);
   if (isEditStop(state)) return rebaseContinueInteractive(ctx, state);
   const ic: InteractiveContext = {
     branch: branchOf(state.headName),

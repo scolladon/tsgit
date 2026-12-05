@@ -100,6 +100,8 @@ await repo.push({ noVerify: true });
 const sandbox = await openRepository({ cwd: '.', hooks: false });
 ```
 
+A custom `HookRunner` may implement the optional `find({ name, hooksDir })` to answer git's hook lookup. Without it tsgit assumes every hook exists, so a rebase pick writes `COMMIT_EDITMSG` before asking `run`.
+
 `core.hooksPath` is honoured. The browser adapter has no hook runner — hooks are inert in browser contexts.
 
 ## Progress and cancellation

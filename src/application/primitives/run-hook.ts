@@ -51,6 +51,28 @@ export interface HookInput {
 }
 
 /**
+ * The hooks directory for this context. Refuses a present-but-valueless
+ * `core.hooksPath` (mirroring git's `find_hook` death) before any hook file is
+ * looked up.
+ */
+const hooksDirOf = async (ctx: Context): Promise<string> => {
+  await assertNoValuelessConfig(ctx, 'core', undefined, ['hookspath']);
+  const config = await readConfig(ctx);
+  return resolveHooksDir(config.core?.hooksPath, ctx.layout);
+};
+
+/**
+ * git's `find_hook`: whether the hook would run. No runner ⇒ false; a runner
+ * without `find` is treated as having every hook.
+ */
+export const hookExists = async (ctx: Context, name: HookName): Promise<boolean> => {
+  const runner = ctx.hooks;
+  if (runner === undefined) return false;
+  if (runner.find === undefined) return true;
+  return runner.find({ name, hooksDir: await hooksDirOf(ctx) });
+};
+
+/**
  * Resolve `ctx.hooks`, fill the `HookRequest` from `ctx.layout` + config, and
  * invoke the runner. Returns `undefined` when no runner is wired (browser, or
  * opted out); otherwise the raw `HookResult`. The shared chokepoint both the
@@ -66,11 +88,9 @@ const invokeHook = async (
 ): Promise<HookResult | undefined> => {
   const runner = ctx.hooks;
   if (runner === undefined) return undefined;
-  await assertNoValuelessConfig(ctx, 'core', undefined, ['hookspath']);
-  const config = await readConfig(ctx);
   const request: HookRequest = {
     name,
-    hooksDir: resolveHooksDir(config.core?.hooksPath, ctx.layout),
+    hooksDir: await hooksDirOf(ctx),
     workDir: getSpawnCwd(ctx.layout),
     gitDir: ctx.layout.gitDir,
     args: input.args ?? [],

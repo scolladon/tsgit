@@ -13,10 +13,11 @@ evidence:
   - test/integration/gitmodules-symlink-alias-interop.test.ts
   - test/integration/merge-abort-interop.test.ts
   - test/integration/skip-worktree-present-files-status-interop.test.ts:246
+  - test/integration/merge-tracked-dirty-conflict-refusal-interop.test.ts
 source: { run: lift-delta-chain-read-cap, phase: review, date: 2026-10-20 }
 status: active
 supersedes: []
-last-verified: 2026-11-26
+last-verified: 2026-12-04
 ---
 # 003 — Wall-clock budget tests fail under foreign load
 
@@ -74,3 +75,9 @@ third was an assertion at `test/integration/skip-worktree-present-files-status-i
 a row whose fixture settles index raciness with wall-clock sleeps: 2 of 3 alone at load 19 to 27,
 8 of 8 on main and on the branch, alternated, at load 4 to 9. Before the first of those runs, five
 orphaned vitest workers from hand-applied hanging mutants held a core each until they were ended.
+
+Refreshed 2026-12-04: a gate started at load 4.3 ended at load 25 to 30 with the macOS code-signing policy daemon and
+the file-event daemon at the top of the CPU list and no foreign test process. One row of
+`test/integration/merge-tracked-dirty-conflict-refusal-interop.test.ts` ("Y3/reset-adds merge t")
+failed `spawnSync git ETIMEDOUT` in its fixture; the file is absent from the diff and passed
+151/151 alone. The re-run, started at load 4.4, was green with only `test:integration` re-executing.

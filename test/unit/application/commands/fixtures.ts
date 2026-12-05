@@ -297,6 +297,8 @@ export interface ScriptedHookCall {
 
 export interface HookScript {
   readonly exitCode?: number;
+  /** Restricts `exitCode` to the calls whose arguments match; every other call exits 0. */
+  readonly refuseWhen?: (args: ReadonlyArray<string>) => boolean;
   /** The hook is not installed: the runner reports `skipped` and runs nothing. */
   readonly installed?: false;
   /** Text written over `args[0]` after the call is recorded. */
@@ -338,7 +340,8 @@ export const scriptedHookRunner = (
       if (step?.rewrite !== undefined)
         await ctx.fs.writeUtf8(request.args[0] as string, step.rewrite);
       await step?.effect?.(ctx);
-      return { kind: 'ran', exitCode: step?.exitCode ?? 0, stdout: '', stderr: '' };
+      const refused = step?.refuseWhen?.(request.args) ?? true;
+      return { kind: 'ran', exitCode: refused ? (step?.exitCode ?? 0) : 0, stdout: '', stderr: '' };
     },
   };
   return { runner, log };
