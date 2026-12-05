@@ -32,6 +32,8 @@ export type FixupMessage = 'replace' | 'edit';
 export interface RebaseLabelLine {
   readonly action: 'label';
   readonly label: string;
+  /** The line as the file held it, as {@link RebaseTodoEntry.text}. */
+  readonly text?: string;
 }
 
 /** `reset <label> [# <oneline>]`: moves HEAD to a label (or a commit-ish). */
@@ -41,6 +43,8 @@ export interface RebaseResetLine {
   readonly subject?: string;
   /** The block's tip label, git's `# Branch <label>` header — kept by the backup only. */
   readonly branch?: string;
+  /** The line as the file held it, as {@link RebaseTodoEntry.text}. */
+  readonly text?: string;
 }
 
 /** `merge -C <oid> <label>… # <oneline>`: recreates a merge with the original's message. */
@@ -49,6 +53,8 @@ export interface RebaseMergeLine {
   readonly oid: string;
   readonly labels: ReadonlyArray<string>;
   readonly subject: string;
+  /** The line as the file held it, as {@link RebaseTodoEntry.text}. */
+  readonly text?: string;
 }
 
 /** One instruction of a todo, `--rebase-merges` verbs included. */
@@ -89,6 +95,7 @@ const branchHeader = (line: RebaseTodoLine): string =>
 
 // git separates each `--rebase-merges` block — always opened by a `reset` — with a blank line.
 const serializeLine = (line: RebaseTodoLine): string => {
+  if (line.text !== undefined) return `${line.text}\n`;
   switch (line.action) {
     case 'label':
       return `label ${line.label}\n`;
@@ -97,9 +104,7 @@ const serializeLine = (line: RebaseTodoLine): string => {
     case 'merge':
       return `merge -C ${line.oid} ${line.labels.join(' ')} # ${line.subject}\n`;
     default:
-      return line.text !== undefined
-        ? `${line.text}\n`
-        : `${line.action} ${line.oid}${subjectSuffix(line)}\n`;
+      return `${line.action} ${line.oid}${subjectSuffix(line)}\n`;
   }
 };
 
@@ -189,7 +194,6 @@ const withSourceText = (
   source: string,
   preceding: ReadonlyArray<string>,
 ): RebaseTodoLine => {
-  if (!isCommitLine(line)) return line;
   const text = [...preceding, source].join('\n');
   return `${text}\n` === serializeLine(line) ? line : { ...line, text };
 };
@@ -210,6 +214,14 @@ export const parseRebaseTodoLines = (text: string): ReadonlyArray<SourcedTodoLin
     comments = [];
   }
   return lines;
+};
+
+/** What follows the last instruction line as the file held it: git consumes a todo from its front and never rewrites the rest. */
+export const trailingOfTodo = (text: string): string => {
+  const lines = text.split('\n');
+  let start = lines.length;
+  while (start > 0 && COMMENT_LINE.test(lines[start - 1]!)) start -= 1;
+  return lines.slice(start).join('\n');
 };
 
 export const parseRebaseTodo = (text: string): ReadonlyArray<RebaseTodoLine> =>

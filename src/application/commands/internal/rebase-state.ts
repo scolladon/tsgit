@@ -32,6 +32,7 @@ import {
   serializeAuthorScript,
   serializeRebaseTodo,
   sourceTextOf,
+  trailingOfTodo,
 } from '../../../domain/rebase/index.js';
 import { MERGE_MSG, REBASE_HEAD } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
@@ -226,6 +227,13 @@ const writeRefsToDelete = async (
   );
 };
 
+/** The lines still to run, then whatever followed the last instruction in the file being replaced. */
+const liveTodoOf = async (ctx: Context, remaining: string): Promise<string> => {
+  const name = file(ctx, 'git-rebase-todo');
+  const previous = (await ctx.fs.exists(name)) ? await ctx.fs.readUtf8(name) : '';
+  return `${remaining}${trailingOfTodo(previous)}`;
+};
+
 export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<void> => {
   const fullTodo = [...stop.done, ...stop.remaining];
   const write = (name: string, body: string): Promise<void> =>
@@ -233,7 +241,7 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
   await write('head-name', `${stop.headName}\n`);
   await write('onto', `${stop.onto}\n`);
   await write('orig-head', `${stop.origHead}\n`);
-  await write('git-rebase-todo', serializeRebaseTodo(stop.remaining));
+  await write('git-rebase-todo', await liveTodoOf(ctx, serializeRebaseTodo(stop.remaining)));
   if (stop.backup !== undefined) {
     await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));
   }
@@ -270,7 +278,10 @@ const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<vo
   await write('onto', `${stop.onto}\n`);
   await write('orig-head', `${stop.origHead}\n`);
   // git consumed the blank line that opens a block when it reached the rescheduled line.
-  await write('git-rebase-todo', serializeRebaseTodo(stop.remaining).replace(/^\n/, ''));
+  await write(
+    'git-rebase-todo',
+    await liveTodoOf(ctx, serializeRebaseTodo(stop.remaining).replace(/^\n/, '')),
+  );
   if (stop.backup !== undefined) {
     await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));
   }

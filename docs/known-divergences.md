@@ -561,9 +561,3 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
   todo: pick <t1> / fixup -C <t2>              git rebase --continue -> exit 0
   tsgit rebase.continue()                      -> INVALID_OPTION interactive 'interactive instructions cannot carry fixup -C or fixup -c'
   ```
-
-- **(rebase resume)** A resumed todo keeps each instruction line as written in `done` and in the live todo, with the comment and blank lines before it, but comment or blank lines after the last instruction are dropped where git keeps them in the live todo — pinned against git 2.56.1. Todo `pick <t1>`, `edit <t2>`, `# tail` stopped at the edit: git leaves `git-rebase-todo` holding `# tail`; tsgit leaves it empty (the comments ride on the instruction that follows them, and none follows). `label`, `reset` and `merge` lines drop their preceding comments the same way. Not folded: a trailing comment has no instruction to ride on, and it changes no replay.
-  ```
-  todo: pick <t1> / edit <t2> / # tail      git stop -> git-rebase-todo = "# tail\n"
-  tsgit stop                                -> git-rebase-todo = ""
-  ```

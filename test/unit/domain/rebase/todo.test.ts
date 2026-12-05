@@ -8,6 +8,7 @@ import {
   type RebaseTodoLine,
   serializeRebaseTodo,
   sourceTextOf,
+  trailingOfTodo,
 } from '../../../../src/domain/rebase/index.js';
 import { serializeRebaseScript } from '../../../../src/domain/rebase/todo.js';
 
@@ -378,7 +379,10 @@ describe('rebase todo grammar', () => {
         // Assert
         expect(result).toEqual([
           { number: 2, line: { action: 'pick', oid: 'aaaaaaa', text: '# keep\npick aaaaaaa' } },
-          { number: 5, line: { action: 'label', label: 'x' } },
+          {
+            number: 5,
+            line: { action: 'label', label: 'x', text: '\n  # indented\nlabel x' },
+          },
           { number: 6, line: { action: 'drop', oid: 'bbbbbbb', subject: 's' } },
         ]);
       });
@@ -435,7 +439,7 @@ describe('rebase todo grammar', () => {
         const sut = parseRebaseTodo;
 
         // Act
-        const result = sut(`${text}reset [new root]\n`);
+        const result = sut(`${text}\nreset [new root]\n`);
 
         // Assert
         expect(result).toEqual([...lines, { action: 'reset', label: '[new root]' }]);
@@ -577,6 +581,50 @@ describe('markOriginallyEmpty', () => {
 
         // Assert
         expect(result).toBe(text);
+      });
+    });
+  });
+
+  describe.each([
+    ['a comment before a label', '# note\nlabel onto\n'],
+    ['a comment before a reset', '# note\nreset onto\n'],
+    ['a blank line then a comment before a reset', '\n# note\n\nreset onto # base\n'],
+    ['a comment before a merge', '# note\nmerge -C aaaaaaa topic # subject\n'],
+    ['a reset not opened by a blank line', 'pick aaaaaaa # s\nreset onto\n'],
+  ])('Given a todo holding %s', (_name, text) => {
+    describe('When parsed then serialized', () => {
+      it('Then the bytes round-trip', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = serializeRebaseTodo(sut(text));
+
+        // Assert
+        expect(result).toBe(text);
+      });
+    });
+  });
+
+  describe.each([
+    ['text with no instruction', '# a\n\n', '# a\n\n'],
+    ['an instruction then a comment', 'pick a\n# tail\n', '# tail\n'],
+    ['an instruction then nothing', 'pick a\n', ''],
+    ['an instruction without a final newline', 'pick a', ''],
+    ['a comment without a final newline', 'pick a\n# tail', '# tail'],
+    ['a blank line, a comment and a blank line', 'pick a\n\n# t\n\n', '\n# t\n\n'],
+    ['a comment between two instructions', 'pick a\n# mid\npick b\n', ''],
+  ])('Given trailingOfTodo on %s', (_name, text, expected) => {
+    describe('When it reads the text', () => {
+      it('Then it returns what follows the last instruction', () => {
+        // Arrange
+        const sut = trailingOfTodo;
+
+        // Act
+        const result = sut(text);
+
+        // Assert
+        expect(result).toBe(expected);
       });
     });
   });

@@ -1264,3 +1264,37 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo revision that dies the parse intero
     });
   });
 });
+
+describe.skipIf(!GIT_AVAILABLE)('rebase todo resumed with text after its last line interop', () => {
+  describe.each([
+    ['a comment', '# tail\n'],
+    ['a blank line, a comment and a blank line', '\n# tail\n\n'],
+    ['a comment with no final newline', '# tail'],
+    ['two comments', '# a\n# b\n'],
+  ])('Given a repaired todo ending with %s', (_name, tail) => {
+    describe('When both tools continue to its last edit', () => {
+      it(
+        'Then the live todo and done hold the same bytes',
+        async () => {
+          // Arrange
+          const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+          for (const dir of [theirs, ours]) {
+            const todo = `edit ${oidOf(dir, 'topic~1')}\nedit ${oidOf(dir, 'topic')}\n${tail}`;
+            writeFileSync(path.join(dir, '.git', 'rebase-merge', 'git-rebase-todo'), todo);
+          }
+
+          // Act
+          const git = [gitResume(theirs, 'continue'), gitResume(theirs, 'continue')];
+          await tsgitResume(ours, 'continue');
+          await tsgitResume(ours, 'continue');
+
+          // Assert
+          expect(git.map(({ exitCode }) => exitCode)).toEqual([0, 0]);
+          expect(refusalState(ours).state['git-rebase-todo']).toBe(tail);
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+        },
+        FAMILY_TIMEOUT,
+      );
+    });
+  });
+});
