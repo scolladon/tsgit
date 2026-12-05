@@ -5305,30 +5305,44 @@ describe('push — the matching refspec', () => {
     describe('When push runs with force', () => {
       it('Then main is force-updated', async () => {
         // Arrange
-        const { ctx, transport } = await diverged();
+        const { ctx, transport, remoteTip, localTip } = await diverged();
         const sut = push;
 
         // Act
         const result = await sut({ ...ctx, transport }, { refspecs: [':'], force: true });
 
         // Assert
-        expect(result.pushedRefs[0]?.status).toBe('ok');
-        expect(result.pushedRefs[0]?.forcedUpdate).toBe(true);
+        expect(result.pushedRefs).toEqual([
+          {
+            name: 'refs/heads/main',
+            oldId: remoteTip.id,
+            newId: localTip.id,
+            status: 'ok',
+            forcedUpdate: true,
+          },
+        ]);
       });
     });
 
     describe.each(FORCED_MATCHING_ROWS)('When push runs with $refspecs', ({ refspecs }) => {
       it('Then main is force-updated', async () => {
         // Arrange
-        const { ctx, transport } = await diverged();
+        const { ctx, transport, remoteTip, localTip } = await diverged();
         const sut = push;
 
         // Act
         const result = await sut({ ...ctx, transport }, { refspecs });
 
         // Assert
-        expect(result.pushedRefs[0]?.status).toBe('ok');
-        expect(result.pushedRefs[0]?.forcedUpdate).toBe(true);
+        expect(result.pushedRefs).toEqual([
+          {
+            name: 'refs/heads/main',
+            oldId: remoteTip.id,
+            newId: localTip.id,
+            status: 'ok',
+            forcedUpdate: true,
+          },
+        ]);
       });
     });
   });

@@ -67,6 +67,30 @@ describe('finalizePushRefspecs properties', () => {
         );
       });
 
+      it('Then the result is the claims followed by every advertised, unclaimed local head in local order', () => {
+        // Arrange
+        const sut = finalizePushRefspecs;
+
+        // Act + Assert
+        fc.assert(
+          fc.property(
+            forceArb,
+            fc.array(claimArb, { maxLength: 4 }),
+            advertisementArb,
+            fc.array(headArb, { maxLength: 6 }),
+            (force, claims, adv, heads) => {
+              const advertised = new Set(adv.refs.map((ref) => ref.name));
+              const claimed = new Set(claims.map((claim) => claim.dst));
+              const expected = heads
+                .filter((head) => advertised.has(head) && !claimed.has(head))
+                .map((head) => ({ force, src: head, dst: head, isDelete: false }));
+              expect(sut(planOf(force), claims, adv, heads)).toEqual([...claims, ...expected]);
+            },
+          ),
+          { numRuns: NUM_RUNS },
+        );
+      });
+
       it('Then every expansion carries the plan force', () => {
         // Arrange
         const sut = finalizePushRefspecs;

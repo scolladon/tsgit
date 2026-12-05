@@ -57,6 +57,7 @@ interface Row {
   readonly refspecs: ReadonlyArray<string>;
   readonly force?: true;
   readonly noVerify?: true;
+  readonly atomic?: true;
   readonly hookExit?: number;
   readonly tsgitCode?: string;
 }
@@ -160,12 +161,16 @@ const caughtCode = (caught: unknown): string | undefined =>
 
 const MISSING_DELETE_WARNING = 'deleting a non-existent ref';
 
+const rejectionText = (ref: PushedRef): string | undefined =>
+  ref.rejection === 'remote' ? ref.reason : ref.rejection;
+
 const gitMarkers = (ref: PushedRef): ReadonlyArray<string> => {
   if (ref.oldId === ZERO_ID && ref.newId === ZERO_ID) return [MISSING_DELETE_WARNING];
   const short = ref.name.replace(/^refs\/(heads|tags)\//, '');
   const markers = [ref.newId === ZERO_ID ? short : `-> ${short}`];
-  if (ref.status === 'rejected') markers.push(`(${ref.rejection})`);
+  if (ref.status === 'rejected') markers.push(`(${rejectionText(ref)})`);
   if (ref.forcedUpdate === true) markers.push('(forced update)');
+  if (ref.status === 'rejected') return markers;
   if (ref.oldId === ZERO_ID) markers.push('[new branch]');
   if (ref.newId === ZERO_ID) markers.push('[deleted]');
   return markers;
@@ -174,6 +179,7 @@ const gitMarkers = (ref: PushedRef): ReadonlyArray<string> => {
 const gitFlagsOf = (row: Row): GitArgs => [
   ...(row.force === true ? ['--force'] : []),
   ...(row.noVerify === true ? ['--no-verify'] : []),
+  ...(row.atomic === true ? ['--atomic'] : []),
 ];
 
 const DIVERGE_MAIN: ReadonlyArray<GitArgs> = [['update-ref', 'refs/heads/main', 'origin/diverged']];
@@ -302,6 +308,86 @@ const ROWS: ReadonlyArray<Row> = [
     refspecs: [':', 'main:main'],
     tsgitCode: 'PUSH_REFSPEC_UNMATCHED',
   },
+  {
+    label: 'empty peers, matching written twice',
+    peerPushes: [],
+    refspecs: [':', ':'],
+    tsgitCode: 'PUSH_NO_REFS_IN_COMMON',
+  },
+  {
+    label: 'empty peers, atomic matching',
+    peerPushes: [],
+    refspecs: [':'],
+    atomic: true,
+    tsgitCode: 'PUSH_NO_REFS_IN_COMMON',
+  },
+  {
+    label: 'main diverged, forced then plain matching',
+    peerPushes: ['main'],
+    cloneSeeds: DIVERGE_MAIN,
+    refspecs: ['+:', ':'],
+  },
+  {
+    label: 'main diverged, forced matching beside an unforced main',
+    peerPushes: ['main'],
+    cloneSeeds: DIVERGE_MAIN,
+    refspecs: ['+:', 'main'],
+  },
+  {
+    label: 'main diverged, an unforced main beside forced matching',
+    peerPushes: ['main'],
+    cloneSeeds: DIVERGE_MAIN,
+    refspecs: ['main', '+:'],
+  },
+  {
+    label: 'main diverged, matching beside a forced main',
+    peerPushes: ['main'],
+    cloneSeeds: DIVERGE_MAIN,
+    refspecs: [':', '+main'],
+  },
+  {
+    label: 'peers hold only a tag behind the local tag',
+    peerPushes: ['main~1:refs/tags/v1'],
+    cloneSeeds: [['tag', 'v1', 'main']],
+    refspecs: [':'],
+  },
+  {
+    label: 'two branches ahead, matched in advertisement order',
+    peerPushes: ['main~1:refs/heads/a', 'main~1:refs/heads/main'],
+    cloneSeeds: [['branch', 'a', 'main']],
+    refspecs: [':'],
+  },
+  {
+    label: 'main behind, matching beside main',
+    peerPushes: ['main~1:refs/heads/main'],
+    refspecs: [':', 'main'],
+  },
+  {
+    label: 'main behind, a new branch written before matching',
+    peerPushes: ['main~1:refs/heads/main'],
+    refspecs: ['main:refs/heads/y', ':'],
+  },
+  {
+    label: 'other pushed onto main written before matching',
+    peerPushes: ['main', 'other'],
+    cloneSeeds: [['branch', 'other', 'origin/other']],
+    refspecs: ['other:refs/heads/main', ':'],
+  },
+  {
+    label: 'matching beside a delete of the peers current branch',
+    peerPushes: ['main~1:refs/heads/main'],
+    refspecs: [':', ':refs/heads/main'],
+  },
+  {
+    label: 'a delete of the peers current branch beside matching',
+    peerPushes: ['main~1:refs/heads/main'],
+    refspecs: [':refs/heads/main', ':'],
+  },
+  {
+    label: 'main up to date, matching beside a delete of the peers current branch',
+    peerPushes: ['main'],
+    refspecs: [':', ':refs/heads/main'],
+  },
 ];
 
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('push the matching refspec interop', () => {
@@ -322,6 +408,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('push the matching refspec interop', (
           refspecs: row.refspecs,
           ...(row.force === true ? { force: true } : {}),
           ...(row.noVerify === true ? { noVerify: true } : {}),
+          ...(row.atomic === true ? { atomic: true } : {}),
         }).catch((err: unknown) => err);
         const theirResult = tryRunGitWithExit([
           '-C',
