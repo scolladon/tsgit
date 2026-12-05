@@ -116,17 +116,30 @@ describe('rebase todo grammar', () => {
     });
 
     describe('When a pick line has no ` # ` subject separator', () => {
-      it('Then throws INVALID_SEQUENCER_TODO', () => {
-        // Arrange + Act
-        let caught: TsgitError | undefined;
-        try {
-          parseRebaseTodo('pick aaaaaaa\n');
-        } catch (err) {
-          caught = err as TsgitError;
-        }
+      it('Then it parses the verb and oid with no subject key', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = sut('pick aaaaaaa\n');
 
         // Assert
-        expect(caught?.data.code).toBe('INVALID_SEQUENCER_TODO');
+        expect(result).toEqual([{ action: 'pick', oid: 'aaaaaaa' }]);
+        expect('subject' in result[0]!).toBe(false);
+      });
+    });
+
+    describe('When a pick line has an empty subject', () => {
+      it('Then the subject is "" and the bytes round-trip', () => {
+        // Arrange
+        const text = 'pick aaaaaaa # \n';
+
+        // Act
+        const result = parseRebaseTodo(text);
+
+        // Assert
+        expect(result).toEqual([{ action: 'pick', oid: 'aaaaaaa', subject: '' }]);
+        expect(serializeRebaseTodo(result)).toBe(text);
       });
     });
   });
@@ -211,7 +224,36 @@ describe('rebase todo grammar', () => {
   });
 });
 
+describe('Given a subjectless drop line, When serialized', () => {
+  it('Then it is "drop nosuch\\n"', () => {
+    // Arrange
+    const sut = serializeRebaseTodo;
+
+    // Act
+    const result = sut([{ action: 'drop', oid: 'nosuch' }]);
+
+    // Assert
+    expect(result).toBe('drop nosuch\n');
+  });
+});
+
 describe('markOriginallyEmpty', () => {
+  describe('Given a subjectless commit line whose oid is in the set', () => {
+    describe('When markOriginallyEmpty runs', () => {
+      it('Then it is returned unchanged', () => {
+        // Arrange
+        const sut = markOriginallyEmpty;
+        const lines: ReadonlyArray<RebaseTodoLine> = [{ action: 'pick', oid: 'aaaaaaa' }];
+
+        // Act
+        const result = sut(lines, new Set(['aaaaaaa']));
+
+        // Assert
+        expect(result).toEqual(lines);
+      });
+    });
+  });
+
   describe('Given a line of each commit verb whose oid is in the set', () => {
     describe('When markOriginallyEmpty runs', () => {
       it.each(['pick', 'reword', 'edit', 'squash', 'fixup', 'drop'] as const)(

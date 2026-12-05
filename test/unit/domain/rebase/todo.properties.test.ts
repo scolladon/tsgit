@@ -23,6 +23,24 @@ describe('rebase todo properties', () => {
     });
   });
 
+  describe('Given an arbitrary subjectless todo, When serialized then parsed', () => {
+    it('Then it round-trips', () => {
+      // Arrange
+      const sut = parseRebaseTodo;
+
+      // Act + Assert
+      fc.assert(
+        fc.property(
+          arbRebaseTodoList().map((lines) => lines.map(({ action, oid }) => ({ action, oid }))),
+          (lines) => {
+            expect(sut(serializeRebaseTodo(lines))).toEqual(lines);
+          },
+        ),
+        { numRuns: 200 },
+      );
+    });
+  });
+
   describe('Given an arbitrary --rebase-merges todo, When serialized then parsed', () => {
     it('Then the round-trip preserves label, reset and merge lines', () => {
       // Arrange

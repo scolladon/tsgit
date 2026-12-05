@@ -268,7 +268,7 @@ type ReplayOutcome =
 interface PlannedPick {
   readonly action: RebaseTodoAction;
   readonly oid: ObjectId;
-  readonly subject: string;
+  readonly subject?: string;
 }
 
 /** A resolved `merge -C` line. */
@@ -1550,7 +1550,7 @@ const returnHeadFromRebase = async (
 interface PlannedInstruction {
   readonly action: RebaseTodoAction;
   readonly oid: ObjectId;
-  readonly subject: string;
+  readonly subject?: string;
   /** reword/squash message override. */
   readonly message?: string;
 }

@@ -1,8 +1,9 @@
 /**
  * Pure grammar for the rebase todo list (`.git/rebase-merge/git-rebase-todo`
  * and `done`), the git-faithful work-list of a `rebase`. Each instruction line
- * is `<verb> <oid> # <subject>` for one of the six interactive verbs (`pick`,
- * `reword`, `edit`, `squash`, `fixup`, `drop`) — note the ` # ` separator, which
+ * is `<verb> <oid> [# <subject>]` for one of the six interactive verbs (`pick`,
+ * `reword`, `edit`, `squash`, `fixup`, `drop`; the ` # <subject>` part is optional, as git
+ * accepts it) — note the ` # ` separator, which
  * distinguishes it from the `domain/sequencer` grammar (`pick <oid> <subject>`,
  * no `#`) used by cherry-pick / revert. A non-interactive rebase only ever emits
  * `pick`; `--rebase-merges` adds `label`, `reset` and `merge -C`. `serializeRebaseTodo` writes **full** oids (git re-resolves them);
@@ -18,7 +19,7 @@ export type RebaseTodoAction = 'pick' | 'reword' | 'edit' | 'squash' | 'fixup' |
 export interface RebaseTodoEntry {
   readonly action: RebaseTodoAction;
   readonly oid: string;
-  readonly subject: string;
+  readonly subject?: string;
 }
 
 /** `label <name>`: names the current HEAD `refs/rewritten/<name>`. */
@@ -47,13 +48,16 @@ export interface RebaseMergeLine {
 /** One instruction of a todo, `--rebase-merges` verbs included. */
 export type RebaseTodoLine = RebaseTodoEntry | RebaseLabelLine | RebaseResetLine | RebaseMergeLine;
 
-const TODO_LINE = /^(pick|reword|edit|squash|fixup|drop) (\S+) # (.*)$/;
+const TODO_LINE = /^(pick|reword|edit|squash|fixup|drop) (\S+)(?: # (.*))?$/;
 const LABEL_LINE = /^label (\S+)$/;
 const RESET_LINE = /^reset (\[new root\]|\S+)(?: # (.*))?$/;
 const MERGE_LINE = /^merge -C (\S+) (\S.*?) # (.*)$/;
 
 const resetText = (line: RebaseResetLine): string =>
   `reset ${line.label}${line.subject !== undefined ? ` # ${line.subject}` : ''}\n`;
+
+const subjectSuffix = (line: RebaseTodoEntry): string =>
+  line.subject !== undefined ? ` # ${line.subject}` : '';
 
 const branchHeader = (line: RebaseTodoLine): string =>
   line.action === 'reset' && line.branch !== undefined ? `# Branch ${line.branch}\n` : '';
@@ -68,7 +72,7 @@ const serializeLine = (line: RebaseTodoLine): string => {
     case 'merge':
       return `merge -C ${line.oid} ${line.labels.join(' ')} # ${line.subject}\n`;
     default:
-      return `${line.action} ${line.oid} # ${line.subject}\n`;
+      return `${line.action} ${line.oid}${subjectSuffix(line)}\n`;
   }
 };
 
@@ -92,7 +96,7 @@ export const markOriginallyEmpty = (
   emptyOids: ReadonlySet<string>,
 ): ReadonlyArray<RebaseTodoLine> =>
   lines.map((line) =>
-    isCommitLine(line) && emptyOids.has(line.oid)
+    isCommitLine(line) && line.subject !== undefined && emptyOids.has(line.oid)
       ? { ...line, subject: `${line.subject}${EMPTY_MARK}` }
       : line,
   );
@@ -114,7 +118,12 @@ export const serializeRebaseScript = (entries: ReadonlyArray<RebaseTodoLine>): s
 const parseLine = (line: string): RebaseTodoLine => {
   const pick = TODO_LINE.exec(line);
   if (pick !== null) {
-    return { action: pick[1] as RebaseTodoAction, oid: pick[2]!, subject: pick[3]! };
+    const subject = pick[3];
+    return {
+      action: pick[1] as RebaseTodoAction,
+      oid: pick[2]!,
+      ...(subject !== undefined ? { subject } : {}),
+    };
   }
   const label = LABEL_LINE.exec(line);
   if (label !== null) return { action: 'label', label: label[1]! };

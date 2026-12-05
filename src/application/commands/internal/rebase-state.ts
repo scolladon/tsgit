@@ -40,7 +40,7 @@ export type ResolvedRebaseTodoEntry =
   | {
       readonly action: RebaseTodoAction;
       readonly oid: ObjectId;
-      readonly subject: string;
+      readonly subject?: string;
     }
   | {
       readonly action: 'merge';

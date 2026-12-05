@@ -2901,6 +2901,56 @@ const planOf = (
     return { action, oid: oids[name] };
   });
 
+describe('rebase — an edit stop whose todo lines carry no subject', () => {
+  const stopSubjectless = async () => {
+    const seeded = await seedLinear();
+    const { ctx, base, c1, c2, c3 } = seeded;
+    await rebaseRun(ctx, {
+      upstream: base,
+      interactive: [
+        { action: 'pick', oid: c1 },
+        { action: 'edit', oid: c2 },
+        { action: 'pick', oid: c3 },
+      ],
+    });
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/done`, `pick ${c1}\nedit ${c2}\n`);
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/git-rebase-todo`, `pick ${c3}\n`);
+    return seeded;
+  };
+
+  describe('Given an edit stop whose done and todo lines carry no subject', () => {
+    describe('When continue runs', () => {
+      it('Then the rebase finishes with main at c3', async () => {
+        // Arrange
+        const { ctx, c3 } = await stopSubjectless();
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await mainTipOid(ctx)).toBe(c3);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+      });
+    });
+
+    describe('When abort runs', () => {
+      it('Then HEAD returns to refs/heads/main at c3', async () => {
+        // Arrange
+        const { ctx, c3 } = await stopSubjectless();
+        const sut = rebaseAbort;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(c3);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/HEAD`)).toBe('ref: refs/heads/main\n');
+      });
+    });
+  });
+});
+
 describe('rebaseRun (interactive edit / continue / skip)', () => {
   describe('Given an edit instruction that fast-forwards', () => {
     describe('When run interactively', () => {
