@@ -14,6 +14,7 @@
  */
 
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdtempSync,
@@ -25,9 +26,17 @@ import {
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { RebaseTodoFault } from '../../src/domain/commands/error.js';
+import { TsgitError, type TsgitErrorData } from '../../src/domain/error.js';
 import { openRepository } from '../../src/index.node.js';
-import { GIT_AVAILABLE, runGit, runGitEnv } from './interop-helpers.js';
-import { gitRebaseTodo, installHookLog, readDirBytes, readHookLog } from './rebase-hook-log.js';
+import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import {
+  gitRebaseStep,
+  gitRebaseTodo,
+  installHookLog,
+  readDirBytes,
+  readHookLog,
+} from './rebase-hook-log.js';
 
 const ROW_TIMEOUT = 60_000;
 const EPOCH = 1_700_000_000;
@@ -284,6 +293,564 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo naming out-of-range commits interop
           expect(readHookLog(ours)).toContain(`post-checkout ${t2} ${t1} 1\n`);
           expect(gitOut(ours, 'reflog', '--format=%gs', 'HEAD')).toContain(
             'rebase (start): checkout main~1',
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+/** One todo line of a refusal row: `rev` is resolved in the repository, or taken as typed when `literal`. */
+interface Line {
+  readonly verb: Verb;
+  readonly rev: string;
+  readonly literal?: true;
+  readonly message?: string;
+}
+
+const line = (verb: Verb, rev: string): Line =>
+  verb === 'reword' ? { verb, rev, message: 'RW' } : { verb, rev };
+const typed = (verb: Verb, rev: string): Line => ({ verb, rev, literal: true });
+
+const ABSENT_OID = '1'.repeat(40);
+const TREE = 'topic^{tree}';
+const BLOB = 'topic:t1';
+const MERGE = 'side';
+const ADVICE = "error: please fix this using 'git rebase --edit-todo'.";
+const T1 = line('pick', 'topic~1');
+const T2 = line('pick', 'topic');
+
+const setUpRefusal = (dir: string): void => {
+  setUpRange(dir);
+  dated(dir, 'tag', '-a', 'tag-tree', '-m', 'tag-tree', TREE);
+};
+
+const resolved = (dir: string, { rev, literal }: Line): string =>
+  literal === true ? rev : oidOf(dir, rev);
+
+/** tsgit stores the instruction's revision as given, so git's todo carries no subject comment. */
+const todoLine = (dir: string, entry: Line): string => `${entry.verb} ${resolved(dir, entry)}`;
+
+/** git's `error:` lines for a parser refusal, rebuilt from the faults (the library emits no text). */
+const gitErrorLines = (fault: RebaseTodoFault, theirs: string): ReadonlyArray<string> => {
+  const invalid = `error: invalid line ${fault.line}: ${fault.action} ${fault.revision}`;
+  switch (fault.reason) {
+    case 'unresolvable':
+      return [`error: could not parse '${fault.revision}'`, invalid];
+    case 'missing-object':
+      return [invalid];
+    case 'not-a-commit':
+      return [
+        `error: object ${oidOf(theirs, fault.revision)} is a ${fault.type}, not a commit`,
+        invalid,
+      ];
+    case 'merge-commit':
+      return [
+        fault.action === 'squash' || fault.action === 'fixup'
+          ? 'error: cannot squash merge commit into another commit'
+          : `error: '${fault.action}' does not accept merge commits`,
+        invalid,
+      ];
+    case 'no-previous-commit':
+      return [`error: cannot '${fault.action}' without a previous commit`];
+  }
+};
+
+/** git's `error:` lines up to, and excluding, the `--edit-todo` advice. */
+const gitStderrErrors = (stderr: string): ReadonlyArray<string> => {
+  const errors = stderr.split('\n').filter((entry) => entry.startsWith('error:'));
+  const advice = errors.indexOf(ADVICE);
+  return advice === -1 ? errors : errors.slice(0, advice);
+};
+
+const rebuiltLines = (faults: ReadonlyArray<RebaseTodoFault>, theirs: string) =>
+  faults.flatMap((fault) => gitErrorLines(fault, theirs));
+
+const refusalOf = async (action: () => Promise<unknown>): Promise<TsgitErrorData | undefined> => {
+  try {
+    await action();
+    return undefined;
+  } catch (error) {
+    if (error instanceof TsgitError) return error.data;
+    throw error;
+  }
+};
+
+const faultsOf = (data: TsgitErrorData | undefined): ReadonlyArray<RebaseTodoFault> => {
+  if (data?.code !== 'REBASE_TODO_INVALID')
+    throw new Error(`expected a todo refusal: ${data?.code}`);
+  return data.faults;
+};
+
+const refusalState = (dir: string) => {
+  const origHead = path.join(dir, '.git', 'ORIG_HEAD');
+  return {
+    state: readDirBytes(dir, 'rebase-merge'),
+    origHead: existsSync(origHead) ? readFileSync(origHead, 'utf8') : null,
+    head: readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8'),
+    headReflog: gitOut(dir, 'reflog', '--format=%H %gs', 'HEAD'),
+    topicReflog: gitOut(dir, 'reflog', '--format=%H %gs', 'topic'),
+    topic: gitOut(dir, 'rev-parse', 'topic'),
+    hooks: readHookLog(dir),
+  };
+};
+
+interface RefusalOptions {
+  readonly setup?: (dir: string) => void;
+  readonly gitSetup?: (dir: string) => void;
+  readonly autostash?: true;
+}
+
+/** Both tools run the same todo from a fresh fixture; tsgit's outcome is whatever it threw. */
+const refuseBoth = async (lines: ReadonlyArray<Line>, options: RefusalOptions = {}) => {
+  const theirs = freshDir();
+  const ours = `${theirs}-ts`;
+  for (const dir of [theirs, ours]) {
+    setUpRefusal(dir);
+    options.setup?.(dir);
+  }
+  options.gitSetup?.(theirs);
+  const gitResult = gitRebaseTodo(
+    theirs,
+    'main',
+    lines.map((entry) => todoLine(theirs, entry)),
+  );
+  const repo = await openAtEpoch(ours);
+  const data = await refusalOf(() =>
+    repo.rebase.run({
+      upstream: 'main',
+      ...(options.autostash === undefined ? {} : { autostash: true }),
+      interactive: lines.map((entry) => ({
+        action: entry.verb,
+        oid: resolved(ours, entry),
+        ...(entry.message === undefined ? {} : { message: entry.message }),
+      })),
+    }),
+  );
+  return { theirs, ours, gitResult, data };
+};
+
+type Resume = 'continue' | 'skip' | 'abort';
+
+const gitResume = (dir: string, resume: Resume) =>
+  resume === 'abort'
+    ? tryRunGitWithExit(['-C', dir, 'rebase', '--abort'], { env: DATED_ENV })
+    : gitRebaseStep(dir, `--${resume}`);
+
+const tsgitResume = async (dir: string, resume: Resume) => {
+  const repo = await openAtEpoch(dir);
+  return refusalOf(() => repo.rebase[resume]());
+};
+
+/** Drops the second line of the todo, as a user fixing the refused line would. */
+const repairTodo = (dir: string): void => {
+  const todo = path.join(dir, '.git', 'rebase-merge', 'git-rebase-todo');
+  const lines = readFileSync(todo, 'utf8').split('\n');
+  lines.splice(1, 1);
+  writeFileSync(todo, lines.join('\n'));
+};
+
+interface RefusalRow {
+  readonly id: string;
+  readonly lines: ReadonlyArray<Line>;
+}
+
+const around1 = (middle: Line): ReadonlyArray<Line> => [T1, middle, T2];
+
+const REASON_ROWS: ReadonlyArray<RefusalRow> = [
+  { id: 'an unknown name', lines: around1(typed('pick', 'nosuch')) },
+  { id: 'an unknown abbreviation', lines: around1(typed('pick', '0000000')) },
+  { id: 'an absent object id', lines: around1(typed('pick', ABSENT_OID)) },
+  { id: 'a tree', lines: around1(line('pick', TREE)) },
+  { id: 'a blob', lines: around1(line('pick', BLOB)) },
+  { id: 'a tag of a tree', lines: around1(line('pick', 'tag-tree')) },
+  { id: 'a pick of a merge', lines: around1(line('pick', MERGE)) },
+  { id: 'an edit of a merge', lines: around1(line('edit', MERGE)) },
+  { id: 'a reword of a merge', lines: around1(line('reword', MERGE)) },
+  { id: 'a squash of a merge', lines: around1(line('squash', MERGE)) },
+  { id: 'a fixup of a merge', lines: around1(line('fixup', MERGE)) },
+  { id: 'a drop of a tree', lines: around1(line('drop', TREE)) },
+  { id: 'a drop of an absent object id', lines: around1(typed('drop', ABSENT_OID)) },
+  {
+    id: 'every fault of the todo',
+    lines: [line('pick', TREE), typed('pick', 'nosuch'), T2],
+  },
+  {
+    id: 'a squash before any pick then a tree',
+    lines: [line('squash', 'topic~1'), line('pick', TREE)],
+  },
+  { id: 'a tree then a squash', lines: [line('pick', TREE), line('squash', 'topic~1')] },
+  { id: 'a squash of a merge then a pick', lines: [line('squash', MERGE), T1] },
+  { id: 'a leading squash', lines: [line('squash', 'topic~1'), T2] },
+  { id: 'a leading squash of an out-of-range commit', lines: [line('squash', 'side^1'), T2] },
+  { id: 'a squash after drops', lines: [line('drop', 'topic~1'), line('squash', 'topic')] },
+  { id: 'a fixup after drops', lines: [line('drop', 'topic~1'), line('fixup', 'topic')] },
+  {
+    id: 'a tree after an out-of-range first pick',
+    lines: [line('pick', 'other'), line('pick', TREE), T1],
+  },
+];
+
+describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
+  describe.each(REASON_ROWS)('Given a todo with $id', ({ lines }) => {
+    describe('When both tools run it', () => {
+      it(
+        'Then both refuse alike and leave the same start state, faults and hook log',
+        async () => {
+          // Arrange
+          const sut = refuseBoth;
+
+          // Act
+          const { theirs, ours, gitResult, data } = await sut(lines);
+
+          // Assert
+          expect(gitResult.exitCode).toBe(1);
+          expect(data?.code).toBe('REBASE_TODO_INVALID');
+          expect(rebuiltLines(faultsOf(data), theirs)).toEqual(gitStderrErrors(gitResult.stderr));
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+          expect(refusalState(ours).hooks).toMatch(/^pre-rebase[^\n]*\npost-checkout [^\n]*\n$/);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a fold-eligible first line followed by a tree', () => {
+    describe('When both tools run it', () => {
+      it(
+        'Then HEAD sits at onto in both',
+        async () => {
+          // Arrange
+          const sut = refuseBoth;
+
+          // Act
+          const { theirs, ours } = await sut([line('pick', 'other'), line('pick', TREE), T1]);
+
+          // Assert
+          expect(readFileSync(path.join(ours, '.git', 'HEAD'), 'utf8')).toBe(
+            `${oidOf(ours, 'main')}\n`,
+          );
+          expect(readFileSync(path.join(theirs, '.git', 'HEAD'), 'utf8')).toBe(
+            `${oidOf(theirs, 'main')}\n`,
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a todo of drops only', () => {
+    describe('When both tools run it', () => {
+      it(
+        'Then both finish with the branch at onto, equal reflogs and no post-rewrite',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const { theirs, ours } = await sut('main', [
+            step('drop', 'topic~1'),
+            step('drop', 'topic'),
+          ]);
+
+          // Assert
+          expect(snapshot(ours, false)).toEqual(snapshot(theirs, false));
+          expect(oidOf(ours, 'topic')).toBe(oidOf(ours, 'main'));
+          expect(readHookLog(ours)).not.toContain('post-rewrite');
+          expect(existsSync(path.join(ours, '.git', 'rebase-merge'))).toBe(false);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a dirty tree and an autostash under a refusing todo', () => {
+    describe('When both tools run it then abort', () => {
+      it(
+        'Then the autostash is kept in the state and the abort re-applies it',
+        async () => {
+          // Arrange
+          const dirty = (dir: string): void => writeFileSync(path.join(dir, 'a'), 'dirty\n');
+          const { theirs, ours, data } = await refuseBoth(around1(line('pick', TREE)), {
+            setup: dirty,
+            gitSetup: (dir) => dated(dir, 'config', 'rebase.autostash', 'true'),
+            autostash: true,
+          });
+          const keptTheirs = readDirBytes(theirs, 'rebase-merge').autostash;
+          const sut = tsgitResume;
+
+          // Act
+          const aborted = await sut(ours, 'abort');
+          gitResume(theirs, 'abort');
+
+          // Assert
+          expect(data?.code).toBe('REBASE_TODO_INVALID');
+          expect(keptTheirs).toMatch(/^[0-9a-f]{40}\n$/);
+          expect(aborted).toBeUndefined();
+          expect(gitOut(ours, 'status', '--porcelain')).toBe(' M a\n');
+          expect(gitOut(theirs, 'status', '--porcelain')).toBe(' M a\n');
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a valueless commit.cleanup under a refusing todo', () => {
+    describe('When both tools run it', () => {
+      it(
+        'Then both refuse before any write',
+        async () => {
+          // Arrange
+          const valueless = (dir: string): void =>
+            appendFileSync(path.join(dir, '.git', 'config'), '[commit]\n\tcleanup\n');
+          const sut = refuseBoth;
+
+          // Act
+          const { theirs, ours, gitResult, data } = await sut(around1(line('pick', TREE)), {
+            setup: valueless,
+          });
+
+          // Assert
+          expect(gitResult.exitCode).toBe(128);
+          expect(data?.code).not.toBe('REBASE_TODO_INVALID');
+          expect(data).toBeDefined();
+          for (const dir of [theirs, ours]) {
+            expect(refusalState(dir).origHead).not.toBe(`${oidOf(dir, 'topic')}\n`);
+            expect(refusalState(dir).state).toEqual({});
+            expect(gitOut(dir, 'symbolic-ref', 'HEAD')).toBe('refs/heads/topic\n');
+          }
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    ['continue', 'a continue'],
+    ['skip', 'a skip'],
+  ] as const)('Given each tool on its own refused state', (resume, label) => {
+    describe(`When it receives ${label}`, () => {
+      it(
+        'Then it refuses again with the state bytes unchanged',
+        async () => {
+          // Arrange
+          const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+          const before = refusalState(ours).state;
+
+          // Act
+          const git = gitResume(theirs, resume);
+          const data = await tsgitResume(ours, resume);
+
+          // Assert
+          expect(git.exitCode).toBe(1);
+          expect(rebuiltLines(faultsOf(data), theirs)).toEqual(gitStderrErrors(git.stderr));
+          expect(refusalState(ours).state).toEqual(before);
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given each tool on its own refused state', () => {
+    describe('When it aborts', () => {
+      it(
+        'Then HEAD returns to the branch, the reflog names the abort and the state is gone',
+        async () => {
+          // Arrange
+          const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+          const sut = tsgitResume;
+
+          // Act
+          const data = await sut(ours, 'abort');
+          const git = gitResume(theirs, 'abort');
+
+          // Assert
+          expect(data).toBeUndefined();
+          expect(git.exitCode).toBe(0);
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+          expect(gitOut(ours, 'reflog', '-1', '--format=%gs', 'HEAD')).toBe(
+            'rebase (abort): returning to refs/heads/topic\n',
+          );
+          expect(existsSync(path.join(ours, '.git', 'rebase-merge'))).toBe(false);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given staged changes on a repaired refused state', () => {
+    describe('When both tools continue', () => {
+      it(
+        'Then both refuse and leave the same rebase-merge bytes',
+        async () => {
+          // Arrange
+          const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+          for (const dir of [theirs, ours]) {
+            repairTodo(dir);
+            writeFileSync(path.join(dir, 'staged'), 'x\n');
+            dated(dir, 'add', 'staged');
+          }
+
+          // Act
+          const git = gitResume(theirs, 'continue');
+          const data = await tsgitResume(ours, 'continue');
+
+          // Assert
+          expect(git.exitCode).not.toBe(0);
+          expect(data).toBeDefined();
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    ['a refusing tree', around1(line('pick', TREE))],
+    ['a fold-eligible first line and a tree', [line('pick', 'other'), line('pick', TREE), T1]],
+  ])('Given git refuses %s', (_label, lines) => {
+    describe('When tsgit aborts its state', () => {
+      it(
+        'Then the result equals git aborting its own twin',
+        async () => {
+          // Arrange
+          const first = await refuseBoth(lines);
+          const twin = await refuseBoth(lines);
+
+          // Act
+          const data = await tsgitResume(first.theirs, 'abort');
+          gitResume(twin.theirs, 'abort');
+
+          // Assert
+          expect(data).toBeUndefined();
+          expect(refusalState(first.theirs)).toEqual(refusalState(twin.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe("When the line is deleted and tsgit continues git's state", () => {
+      it(
+        'Then it finishes as git continuing the twin',
+        async () => {
+          // Arrange
+          const first = await refuseBoth(lines);
+          const twin = await refuseBoth(lines);
+          repairTodo(first.theirs);
+          repairTodo(twin.theirs);
+
+          // Act
+          const data = await tsgitResume(first.theirs, 'continue');
+          const git = gitResume(twin.theirs, 'continue');
+
+          // Assert
+          expect(data).toBeUndefined();
+          expect(git.exitCode).toBe(0);
+          expect(snapshot(first.theirs, false)).toEqual(snapshot(twin.theirs, false));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe('When git continues the state tsgit refused after the same repair', () => {
+      it(
+        'Then it finishes as in the git-only twin',
+        async () => {
+          // Arrange
+          const mine = await refuseBoth(lines);
+          const twin = await refuseBoth(lines);
+          repairTodo(mine.ours);
+          repairTodo(twin.theirs);
+
+          // Act
+          const git = gitResume(mine.ours, 'continue');
+          const twinGit = gitResume(twin.theirs, 'continue');
+
+          // Assert
+          expect(git.exitCode).toBe(0);
+          expect(twinGit.exitCode).toBe(0);
+          expect(snapshot(mine.ours, false)).toEqual(snapshot(twin.theirs, false));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe('When git aborts the state tsgit refused', () => {
+      it(
+        'Then the result equals git aborting its own twin',
+        async () => {
+          // Arrange
+          const mine = await refuseBoth(lines);
+          const twin = await refuseBoth(lines);
+
+          // Act
+          const git = gitResume(mine.ours, 'abort');
+          gitResume(twin.theirs, 'abort');
+
+          // Assert
+          expect(git.exitCode).toBe(0);
+          expect(refusalState(mine.ours)).toEqual(refusalState(twin.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given git stopped at an edit from a subjectless todo', () => {
+    describe('When tsgit continues', () => {
+      it(
+        'Then it finishes as git continuing the twin',
+        async () => {
+          // Arrange
+          const stopped = (): string => {
+            const dir = freshDir();
+            setUpRange(dir);
+            const bare = (rev: string): string => oidOf(dir, rev);
+            gitRebaseTodo(dir, 'main', [`edit ${bare('topic~1')}`, `pick ${bare('topic')}`]);
+            return dir;
+          };
+          const mine = stopped();
+          const twin = stopped();
+
+          // Act
+          const data = await tsgitResume(mine, 'continue');
+          const git = gitResume(twin, 'continue');
+
+          // Assert
+          expect(data).toBeUndefined();
+          expect(git.exitCode).toBe(0);
+          expect(snapshot(mine, false)).toEqual(snapshot(twin, false));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a flat rebase onto main', () => {
+    describe('When both tools run it', () => {
+      it(
+        'Then post-checkout names the start alike',
+        async () => {
+          // Arrange
+          const theirs = freshDir();
+          const ours = `${theirs}-ts`;
+          setUpRange(theirs);
+          setUpRange(ours);
+          const repo = await openAtEpoch(ours);
+
+          // Act
+          dated(theirs, 'rebase', 'main');
+          await repo.rebase.run({ upstream: 'main' });
+
+          // Assert
+          expect(readHookLog(ours)).toBe(readHookLog(theirs));
+          expect(readHookLog(ours)).toContain('post-checkout ');
+          expect(gitOut(ours, 'reflog', '--format=%gs', 'HEAD')).toContain(
+            'rebase (start): checkout main',
           );
         },
         ROW_TIMEOUT,

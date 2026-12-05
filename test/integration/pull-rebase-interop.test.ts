@@ -21,6 +21,7 @@ import { pull } from '../../src/application/commands/pull.js';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import { installHookLog, readHookLog } from './rebase-hook-log.js';
 import { trackedContexts } from './repository-lifecycle.js';
 
 const createTrackedNodeContext = trackedContexts(createNodeContext);
@@ -133,6 +134,33 @@ describe.skipIf(!GIT_AVAILABLE)('pull rebase interop', () => {
 
         // Assert
         expect(state(ours)).toEqual(state(theirs));
+      });
+    });
+  });
+
+  describe('Given a local commit diverging from the advanced upstream and a post-checkout hook', () => {
+    describe('When both tools pull rebasing', () => {
+      it('Then the hook logs are equal and name the rebase start', async () => {
+        // Arrange
+        const { ours, theirs, work, peerRoot, peerPath } = setUp('start-hook');
+        for (const dir of [ours, theirs]) {
+          commitFile(dir, 'l.txt', 'l');
+          installHookLog(dir, ['post-checkout']);
+        }
+        commitFile(work, 'v.txt', 'v');
+        publish(work, peerPath);
+        const sut = pullBoth;
+
+        // Act
+        await sut(ours, theirs, peerRoot);
+
+        // Assert
+        const origHead = readFileSync(path.join(ours, '.git', 'ORIG_HEAD'), 'utf8').trim();
+        const logged = readHookLog(ours);
+        expect(logged).toBe(readHookLog(theirs));
+        expect(logged).toContain(
+          `post-checkout ${origHead} ${git(ours, 'rev-parse', 'HEAD~1').trim()} 1\n`,
+        );
       });
     });
   });
