@@ -1351,6 +1351,35 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe.each([
+    ['exec', 'exec echo hi'],
+    ['x', 'x echo hi'],
+    ['break', 'break'],
+    ['b', 'b'],
+    ['update-ref', 'update-ref refs/heads/foo'],
+    ['u', 'u refs/heads/foo'],
+  ])('Given a repaired todo holding the %s verb', (_name, line) => {
+    describe.each([
+      ['continue', rebaseContinue],
+      ['skip', rebaseSkip],
+    ] as const)('When %s runs', (_resume, resume) => {
+      it('Then it refuses the line as an invalid sequencer todo and leaves the state as it was', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `pick ${s.t1}\n${line}\n`);
+        const before = await snapshot(s.ctx);
+        const sut = resume;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'INVALID_SEQUENCER_TODO', reason: line });
+        expect(await snapshot(s.ctx)).toEqual(before);
+      });
+    });
+  });
+
   describe('Given a repaired todo holding a merge line', () => {
     describe('When continue runs', () => {
       it('Then it refuses the unsupported line', async () => {
