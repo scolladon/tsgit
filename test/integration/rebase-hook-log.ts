@@ -138,3 +138,21 @@ export const clearHookFlags = (dir: string): void => {
     if (entry.startsWith('hook-')) rmSync(path.join(gitDir, entry));
   }
 };
+
+const walkFiles = (base: string, rel = ''): ReadonlyArray<string> =>
+  readdirSync(path.join(base, rel), { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory()
+      ? walkFiles(base, path.join(rel, entry.name))
+      : [path.join(rel, entry.name)],
+  );
+
+/** Every file under `<gitdir>/<sub>` keyed by its relative path, with its text; empty when the directory is absent. */
+export const readDirBytes = (dir: string, sub: string): Record<string, string> =>
+  Object.fromEntries(
+    existsSync(path.join(dir, '.git', sub))
+      ? walkFiles(path.join(dir, '.git', sub)).map((f) => [
+          f,
+          readFileSync(path.join(dir, '.git', sub, f), 'utf8'),
+        ])
+      : [],
+  );
