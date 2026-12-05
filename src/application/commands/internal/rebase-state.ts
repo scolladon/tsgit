@@ -299,6 +299,30 @@ const writeRefusedLineFiles = async (ctx: Context, stop: RescheduledPick): Promi
   for (const stale of STALE_STOP_FILES) await writeOrRemove(ctx, stale, undefined);
 };
 
+/** What git leaves when its todo parser dies before the first line: the rebase is started, nothing replayed. */
+export interface RebaseNotStarted {
+  readonly headName: string;
+  readonly onto: ObjectId;
+  readonly origHead: ObjectId;
+  readonly todo: ReadonlyArray<RebaseTodoLine>;
+  readonly backup: RebaseTodoBackup;
+}
+
+export const writeRebaseNotStarted = async (
+  ctx: Context,
+  state: RebaseNotStarted,
+): Promise<void> => {
+  const write = (name: string, body: string): Promise<void> =>
+    ctx.fs.writeUtf8(file(ctx, name), body);
+  await write('head-name', `${state.headName}\n`);
+  await write('onto', `${state.onto}\n`);
+  await write('orig-head', `${state.origHead}\n`);
+  await write('git-rebase-todo', serializeRebaseTodo(state.todo));
+  await write('git-rebase-todo.backup', rebaseTodoBackup(state.backup.todo, state.backup.header));
+  await write('interactive', '');
+  await write('no-reschedule-failed-exec', '');
+};
+
 /** Persist git's state for a `reset` step refused before it ran: no `REBASE_HEAD`, it names no commit. */
 export const writeRescheduledLine = async (ctx: Context, stop: RescheduledLine): Promise<void> => {
   await writeRescheduled(ctx, stop);

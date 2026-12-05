@@ -156,6 +156,7 @@ import {
   writeAutostash,
   writeCurrentFixups,
   writeRebaseHead,
+  writeRebaseNotStarted,
   writeRebaseStop,
   writeRescheduledLine,
   writeRescheduledPick,
@@ -2567,15 +2568,38 @@ const interactiveContextOf = (
   onEmpty: 'stop',
 });
 
+/** git dies on a faulty todo after it started the rebase: HEAD detached at onto, the state files written. */
+const refuseNotStarted = async (
+  ctx: Context,
+  plan: InteractivePlan,
+  defaultTodo: ReadonlyArray<PlannedLine>,
+  faults: ReadonlyArray<RebaseTodoFault>,
+): Promise<never> => {
+  await detachInteractive(ctx, plan.headCommit, plan.ontoName, plan.onto);
+  const { backup } = await freshStopOf(
+    ctx,
+    backupHeaderOf(plan.upstream, plan.headCommit, plan.onto),
+    defaultTodo,
+  );
+  await writeRebaseNotStarted(ctx, {
+    headName: plan.branch ?? 'detached HEAD',
+    onto: plan.onto,
+    origHead: plan.headCommit,
+    todo: plan.instructions.map(({ action, oid }) => ({ action, oid })),
+    backup,
+  });
+  throw rebaseTodoInvalid(faults);
+};
+
 const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promise<RebaseResult> => {
   assertInstructionsWellFormed(plan.instructions);
   const defaultTodo = await defaultTodoOf(ctx, plan);
   const parse = await parseTodoInstructions(ctx, plan.instructions);
-  if (parse.kind === 'faulty') throw rebaseTodoInvalid(parse.faults);
+  await writeOrigHead(ctx, plan.headCommit);
+  if (parse.kind === 'faulty') return refuseNotStarted(ctx, plan, defaultTodo, parse.faults);
   const todo = parse.planned;
   const foldCount = await leadingFold(ctx, todo, plan.onto);
   const foldedHead = foldCount > 0 ? todo[foldCount - 1]!.oid : plan.onto;
-  await writeOrigHead(ctx, plan.headCommit);
   await detachInteractive(ctx, plan.headCommit, plan.ontoName, foldedHead);
   const ic = interactiveContextOf(ctx, plan, todo, foldCount, defaultTodo);
   const seed: ReplaySeed = {

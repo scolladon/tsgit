@@ -15,6 +15,7 @@ import { resolveRef } from '../../../../src/application/primitives/resolve-ref.j
 import { updateRef } from '../../../../src/application/primitives/update-ref.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
+import { rebaseTodoBackup } from '../../../../src/domain/rebase/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
 const AUTHOR: AuthorIdentity = {
@@ -390,19 +391,21 @@ const MISSING = '1'.repeat(40);
 const refusalOf = async (
   ctx: Context,
   interactive: ReadonlyArray<RebaseInstruction>,
+  extra: { readonly autostash?: boolean } = {},
 ): Promise<unknown> => {
   try {
-    await run(ctx, interactive);
+    await rebaseRun(ctx, { upstream: 'main', interactive, ...extra });
   } catch (error) {
     return (error as { data: unknown }).data;
   }
   throw new Error('expected a refusal');
 };
 
-const expectNothingStarted = async (ctx: Context): Promise<void> => {
-  expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
-  expect(await readGit(ctx, 'HEAD')).toBe('ref: refs/heads/topic\n');
-  expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+const expectNotStarted = async (ctx: Context): Promise<void> => {
+  expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(true);
+  expect(await readGit(ctx, 'HEAD')).toBe(`${await branchTip(ctx, 'main')}\n`);
+  expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/git-rebase-todo`)).toBe(true);
+  expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/done`)).toBe(false);
 };
 
 describe('rebaseRun with a faulty todo', () => {
@@ -470,7 +473,7 @@ describe('rebaseRun with a faulty todo', () => {
           code: 'REBASE_TODO_INVALID',
           faults: [{ line: 2, revision: instruction.oid, ...fault }],
         });
-        await expectNothingStarted(s.ctx);
+        await expectNotStarted(s.ctx);
       });
     });
   });
@@ -495,7 +498,7 @@ describe('rebaseRun with a faulty todo', () => {
             code: 'REBASE_TODO_INVALID',
             faults: [{ line: 2, action, revision: merge, reason: 'merge-commit' }],
           });
-          await expectNothingStarted(ctx);
+          await expectNotStarted(ctx);
         });
       },
     );
@@ -615,8 +618,225 @@ describe('rebaseRun with a faulty todo', () => {
 
         // Assert
         expect(result).toEqual({ code: 'REBASE_TODO_INVALID', faults: faults(s) });
-        await expectNothingStarted(s.ctx);
+        await expectNotStarted(s.ctx);
       });
     });
   });
 });
+
+describe('rebaseRun refusing a faulty todo leaves git state', () => {
+  const faultyTodo = (s: Awaited<ReturnType<typeof seed>>): ReadonlyArray<RebaseInstruction> => [
+    { action: 'pick', oid: s.t1 },
+    { action: 'pick', oid: s.tree },
+    { action: 'pick', oid: s.t2 },
+  ];
+
+  describe('Given pick t1, pick <tree>, pick t2', () => {
+    describe('When run refuses', () => {
+      it('Then ORIG_HEAD is the old tip', async () => {
+        // Arrange
+        const s = await seed();
+
+        // Act
+        await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        expect(await readGit(s.ctx, 'ORIG_HEAD')).toBe(`${s.t2}\n`);
+      });
+
+      it('Then HEAD is detached at onto with the start reflog entry', async () => {
+        // Arrange
+        const s = await seed();
+
+        // Act
+        await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        expect(await readGit(s.ctx, 'HEAD')).toBe(`${s.m1}\n`);
+        expect((await reflogMessages(s.ctx, 'HEAD'))[0]).toBe('rebase (start): checkout main');
+      });
+
+      it('Then the branch and its reflog are untouched', async () => {
+        // Arrange
+        const s = await seed();
+        const before = await reflogMessages(s.ctx, 'refs/heads/topic');
+
+        // Act
+        await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        expect(await branchTip(s.ctx, 'topic')).toBe(s.t2);
+        expect(await reflogMessages(s.ctx, 'refs/heads/topic')).toEqual(before);
+      });
+
+      it('Then the live todo holds every line as given', async () => {
+        // Arrange
+        const s = await seed();
+
+        // Act
+        await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        expect(await readMerge(s.ctx, 'git-rebase-todo')).toBe(
+          `pick ${s.t1}\npick ${s.tree}\npick ${s.t2}\n`,
+        );
+      });
+
+      it('Then the backup is the default todo', async () => {
+        // Arrange
+        const s = await seed();
+
+        // Act
+        await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        expect(await readMerge(s.ctx, 'git-rebase-todo.backup')).toBe(
+          rebaseTodoBackup(
+            [
+              { action: 'pick', oid: s.t1, subject: 't1' },
+              { action: 'pick', oid: s.t2, subject: 't2' },
+            ],
+            {
+              shortUpstream: s.m1.slice(0, 7),
+              shortOrigHead: s.t2.slice(0, 7),
+              shortOnto: s.m1.slice(0, 7),
+            },
+          ),
+        );
+      });
+
+      it('Then head-name is the branch and no done or REBASE_HEAD exists', async () => {
+        // Arrange
+        const s = await seed();
+
+        // Act
+        await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        expect(await readMerge(s.ctx, 'head-name')).toBe('refs/heads/topic\n');
+        expect(await ctx_exists(s.ctx, 'rebase-merge/done')).toBe(false);
+        expect(await ctx_exists(s.ctx, 'REBASE_HEAD')).toBe(false);
+      });
+
+      it('Then the error still lists the fault', async () => {
+        // Arrange
+        const s = await seed();
+
+        // Act
+        const result = await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [
+            { line: 2, action: 'pick', revision: s.tree, reason: 'not-a-commit', type: 'tree' },
+          ],
+        });
+      });
+    });
+  });
+
+  describe('Given a faulty todo opening with a commit outside the onto lineage', () => {
+    describe('When run refuses', () => {
+      it('Then HEAD is onto, not the leading line', async () => {
+        // Arrange
+        const s = await seed();
+
+        // Act
+        await refusalOf(s.ctx, [
+          { action: 'pick', oid: s.o1 },
+          { action: 'pick', oid: s.tree },
+          { action: 'pick', oid: s.t1 },
+        ]);
+
+        // Assert
+        expect(await readGit(s.ctx, 'HEAD')).toBe(`${s.m1}\n`);
+      });
+    });
+  });
+
+  describe('Given a dirty tracked file and autostash', () => {
+    describe('When run refuses', () => {
+      it('Then the autostash is recorded and the tree is clean', async () => {
+        // Arrange
+        const s = await seed();
+        await s.ctx.fs.writeUtf8(`${s.ctx.layout.workDir}/t1`, 'dirty\n');
+
+        // Act
+        await refusalOf(s.ctx, faultyTodo(s), { autostash: true });
+
+        // Assert
+        expect((await readMerge(s.ctx, 'autostash')).trim()).toMatch(/^[0-9a-f]{40}$/);
+        expect(await s.ctx.fs.exists(`${s.ctx.layout.workDir}/t1`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a valueless commit.cleanup', () => {
+    describe('When run refuses a faulty todo', () => {
+      it('Then the cleanup refusal wins and nothing starts', async () => {
+        // Arrange
+        const s = await seed();
+        await s.ctx.fs.appendUtf8(`${s.ctx.layout.gitDir}/config`, '\n[commit]\n\tcleanup\n');
+
+        // Act
+        const result = await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        expect((result as { code: string }).code).not.toBe('REBASE_TODO_INVALID');
+        expect(await ctx_exists(s.ctx, 'ORIG_HEAD')).toBe(false);
+        expect(await readGit(s.ctx, 'HEAD')).toBe('ref: refs/heads/topic\n');
+      });
+    });
+  });
+
+  describe('Given an empty todo', () => {
+    describe('When run', () => {
+      it('Then it refuses before ORIG_HEAD', async () => {
+        // Arrange
+        const s = await seed();
+
+        // Act
+        await refusalOf(s.ctx, []);
+
+        // Assert
+        expect(await ctx_exists(s.ctx, 'ORIG_HEAD')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the not-started state', () => {
+    describe('When run again', () => {
+      it('Then it refuses with a rebase in progress', async () => {
+        // Arrange
+        const s = await seed();
+        await refusalOf(s.ctx, faultyTodo(s));
+
+        // Act
+        const result = await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        expect(result).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'rebase' });
+      });
+    });
+  });
+
+  describe('Given a detached start', () => {
+    describe('When run refuses', () => {
+      it('Then head-name is detached HEAD', async () => {
+        // Arrange
+        const s = await seed();
+        await checkout(s.ctx, { rev: s.t2 });
+
+        // Act
+        await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        expect(await readMerge(s.ctx, 'head-name')).toBe('detached HEAD\n');
+      });
+    });
+  });
+});
+
+const ctx_exists = (ctx: Context, relative: string): Promise<boolean> =>
+  ctx.fs.exists(`${ctx.layout.gitDir}/${relative}`);

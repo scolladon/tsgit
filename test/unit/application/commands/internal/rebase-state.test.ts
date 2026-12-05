@@ -32,6 +32,7 @@ const {
   rebaseInProgress,
   writeCurrentFixups,
   writeRebaseStop,
+  writeRebaseNotStarted,
   writeRescheduledLine,
   writeRescheduledPick,
 } = await import('../../../../../src/application/commands/internal/rebase-state.js');
@@ -410,6 +411,48 @@ describe('rebase-state', () => {
 
         // Assert
         expect(await readRebaseHead(ctx)).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a not-started state', () => {
+    describe('When writeRebaseNotStarted persists it', () => {
+      it('Then the directory holds exactly the seven files with their bytes', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRebaseNotStarted;
+        const todo = [{ action: 'pick', oid: T1 }] as const;
+
+        // Act
+        await sut(ctx, {
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          todo,
+          backup: STOP.backup,
+        });
+
+        // Assert
+        expect(
+          (await ctx.fs.readdir(`${ctx.layout.gitDir}/rebase-merge`)).map((e) => e.name).sort(),
+        ).toEqual([
+          'git-rebase-todo',
+          'git-rebase-todo.backup',
+          'head-name',
+          'interactive',
+          'no-reschedule-failed-exec',
+          'onto',
+          'orig-head',
+        ]);
+        expect(await read(ctx, 'head-name')).toBe('refs/heads/topic\n');
+        expect(await read(ctx, 'onto')).toBe(`${ONTO}\n`);
+        expect(await read(ctx, 'orig-head')).toBe(`${ORIG}\n`);
+        expect(await read(ctx, 'git-rebase-todo')).toBe(`pick ${T1}\n`);
+        expect(await read(ctx, 'git-rebase-todo.backup')).toBe(
+          rebaseTodoBackup(STOP.backup.todo, STOP.backup.header),
+        );
+        expect(await read(ctx, 'interactive')).toBe('');
+        expect(await read(ctx, 'no-reschedule-failed-exec')).toBe('');
       });
     });
   });
