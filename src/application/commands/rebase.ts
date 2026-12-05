@@ -25,6 +25,7 @@ import {
   emptyTreeOid,
   type FileMode,
   type FilePath,
+  isOid,
   type ObjectId,
   type RefName,
 } from '../../domain/objects/index.js';
@@ -65,6 +66,7 @@ import {
   assertOperationalRepositoryWithDiffConfig,
 } from '../primitives/internal/diff-config-gate.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
+import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import {
   amInProgress,
   assertNoPendingOperation,
@@ -74,17 +76,16 @@ import {
 } from '../primitives/internal/repo-state.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
-import { mergeBasesOf } from '../primitives/merge-base.js';
 import {
   assertEverySourceLoadable,
   assertPrimarySourceLoadable,
 } from '../primitives/object-store.js';
 import { readIndex } from '../primitives/read-index.js';
+import { readObject } from '../primitives/read-object.js';
 import { getRefStore } from '../primitives/ref-store.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { runHook, runInformationalHook } from '../primitives/run-hook.js';
 import { updateRef } from '../primitives/update-ref.js';
-import { walkCommits, walkCommitsStoppingAt } from '../primitives/walk-commits.js';
 import { configuredAutostash } from './internal/autostash-config.js';
 import { removeBranchState, removeCommittedState } from './internal/branch-state.js';
 import {
@@ -109,7 +110,6 @@ import {
   runPreCommitHook,
   sequencerCleanup,
 } from './internal/commit-hooks.js';
-import { resolveCommitIsh } from './internal/commit-ish.js';
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
@@ -164,6 +164,7 @@ import {
 } from './internal/reset-worktree.js';
 import { rejectUnmergedIndex } from './internal/unmerged-index.js';
 import { writeContinuedIndex } from './internal/write-index-cache-tree.js';
+import { evaluateRevision } from './rev-parse.js';
 import { applyAutostash, createAutostash } from './stash.js';
 
 export type { ConflictType } from '../../domain/merge/index.js';
@@ -180,7 +181,7 @@ export type RebaseInteractiveAction = RebaseTodoAction;
 /** One post-`$EDITOR` interactive instruction — the edited-todo line as data. */
 export interface RebaseInstruction {
   readonly action: RebaseInteractiveAction;
-  /** A commit-ish in the `onto..HEAD` range. */
+  /** Any revision naming a commit, in or out of `onto..HEAD`, as git's todo accepts it; a merge commit only on `drop`. */
   readonly oid: string;
   /** reword: the new message (required). squash: the combined message
    *  (optional — defaults to git's combination template). Ignored otherwise. */
@@ -283,26 +284,6 @@ interface PlannedMerge {
 type PlannedLine = PlannedPick | PlannedMerge | RebaseLabelLine | RebaseResetLine;
 
 const shortOid = (oid: ObjectId): string => oid.slice(0, 7);
-
-/** Commits in `base..head`, oldest-first (the rebase work-list). `base`'s whole
- *  ancestor set is excluded so a shared root reached down a divergent branch
- *  cannot leak in. */
-const commitsToReplay = async (
-  ctx: Context,
-  base: ObjectId | undefined,
-  head: ObjectId,
-): Promise<ReadonlyArray<ObjectId>> => {
-  const excluded = new Set<ObjectId>();
-  // An undefined base means unrelated histories: nothing is shared, so the whole
-  // `head` history is the replay set (`∅..head`).
-  if (base !== undefined) {
-    for await (const c of walkCommits(ctx, { from: [base] })) excluded.add(c.id);
-  }
-  const ids: ObjectId[] = [];
-  for await (const c of walkCommitsStoppingAt(ctx, { from: [head], until: excluded }))
-    ids.push(c.id);
-  return ids.reverse();
-};
 
 const buildTodoEntries = async (
   ctx: Context,
@@ -1034,20 +1015,17 @@ const replayFrom = async (
 
 /**
  * An interactive rebase always has todo work (the caller supplies it), so it is
- * never the no-op "up to date" case — pre-rebase fires. No common ancestor
- * (unrelated histories) leaves `base` undefined and the whole branch replays
- * onto `onto` — faithful to `git rebase <unrelated>`.
+ * never the no-op "up to date" case — pre-rebase fires.
  */
 const startInteractive = async (
   ctx: Context,
   upstreamName: string,
   instructions: ReadonlyArray<RebaseInstruction>,
-  sides: Omit<InteractivePlan, 'instructions' | 'base'>,
+  sides: Omit<InteractivePlan, 'instructions'>,
 ): Promise<RebaseResult> => {
-  const [base] = await mergeBasesOf(ctx, [sides.upstream, sides.headCommit]);
   await assertEverySourceLoadable(ctx);
   await firePreRebase(ctx, upstreamName);
-  return rebaseRunInteractive(ctx, { ...sides, instructions, base });
+  return rebaseRunInteractive(ctx, { ...sides, instructions });
 };
 
 /** git's `--autostash` / `rebase.autostash`: stash a dirty tree before the rebase. */
@@ -1562,57 +1540,63 @@ interface InteractivePlan {
   readonly upstream: ObjectId;
   readonly onto: ObjectId;
   readonly ontoName: string;
-  readonly base: ObjectId | undefined;
 }
 
-/**
- * Resolve + validate the supplied todo against the `base..head` candidate set,
- * surfacing git's refusals before any state change: nothing-to-do (empty or
- * all-drop), a leading squash/fixup, a reword without a message, and an oid
- * outside the replayed range.
- */
-const planInteractive = async (
-  ctx: Context,
-  instructions: ReadonlyArray<RebaseInstruction>,
-  base: ObjectId | undefined,
-  head: ObjectId,
-): Promise<ReadonlyArray<PlannedInstruction>> => {
-  if (instructions.every((i) => i.action === 'drop')) {
-    throw invalidOption('interactive', 'nothing to do (every instruction drops a commit)');
+/** git's get_oid on a todo revision: a full-width hex is taken as is, anything else is evaluated; tags peel to their commit. */
+const todoLineObject = async (ctx: Context, revision: string) => {
+  const id = isOid(revision, ctx.hashConfig)
+    ? (revision as ObjectId)
+    : await evaluateRevision(ctx, revision);
+  return peelChain(ctx, id, readObject, tagHop);
+};
+
+const assertReword = (inst: RebaseInstruction): void => {
+  if (inst.action === 'reword' && inst.message === undefined) {
+    throw invalidOption('interactive', 'reword requires a message (no editor in a library)');
   }
+  if (
+    (inst.action === 'reword' || inst.action === 'squash') &&
+    inst.message !== undefined &&
+    sanitizeMessage(inst.message, { allowEmpty: true }) === ''
+  ) {
+    throw invalidOption('interactive', `${inst.action} message must not be empty`);
+  }
+};
+
+/**
+ * The refusals a library has no editor to repair, surfaced before any state
+ * change: an empty list, a leading squash/fixup, a reword without a message
+ * and an empty reword/squash message.
+ */
+const assertInstructionsWellFormed = (instructions: ReadonlyArray<RebaseInstruction>): void => {
+  if (instructions.length === 0) throw invalidOption('interactive', 'nothing to do');
   const firstApplied = instructions.find((i) => i.action !== 'drop');
   if (firstApplied?.action === 'squash' || firstApplied?.action === 'fixup') {
     throw invalidOption('interactive', `cannot '${firstApplied.action}' without a previous commit`);
   }
-  const candidates = new Set(await commitsToReplay(ctx, base, head));
+  for (const inst of instructions) assertReword(inst);
+};
+
+const planTodoInstruction = async (
+  ctx: Context,
+  inst: RebaseInstruction,
+): Promise<PlannedInstruction> => {
+  const { id } = await todoLineObject(ctx, inst.oid);
+  return {
+    action: inst.action,
+    oid: id,
+    subject: subjectLine((await readCommitData(ctx, id)).message),
+    // Stryker disable next-line ConditionalExpression: equivalent — forcing this to `true` spreads `{ message: undefined }`, and every downstream reader (`inst.message ?? …`, `inst.message !== undefined`) treats an explicit `undefined` exactly like an absent key.
+    ...(inst.message !== undefined ? { message: inst.message } : {}),
+  };
+};
+
+const planInteractive = async (
+  ctx: Context,
+  instructions: ReadonlyArray<RebaseInstruction>,
+): Promise<ReadonlyArray<PlannedInstruction>> => {
   const planned: PlannedInstruction[] = [];
-  for (const inst of instructions) {
-    if (inst.action === 'reword' && inst.message === undefined) {
-      throw invalidOption('interactive', 'reword requires a message (no editor in a library)');
-    }
-    if (
-      (inst.action === 'reword' || inst.action === 'squash') &&
-      inst.message !== undefined &&
-      sanitizeMessage(inst.message, { allowEmpty: true }) === ''
-    ) {
-      throw invalidOption('interactive', `${inst.action} message must not be empty`);
-    }
-    const oid = await resolveCommitIsh(ctx, inst.oid);
-    if (!candidates.has(oid)) {
-      throw invalidOption(
-        'interactive',
-        `commit ${oid} is not in the list of commits to be rebased`,
-      );
-    }
-    const subject = subjectLine((await readCommitData(ctx, oid)).message);
-    planned.push({
-      action: inst.action,
-      oid,
-      subject,
-      // Stryker disable next-line ConditionalExpression: equivalent — forcing this to `true` spreads `{ message: undefined }`, and every downstream reader (`inst.message ?? …`, `inst.message !== undefined`) treats an explicit `undefined` exactly like an absent key.
-      ...(inst.message !== undefined ? { message: inst.message } : {}),
-    });
-  }
+  for (const inst of instructions) planned.push(await planTodoInstruction(ctx, inst));
   return planned;
 };
 
@@ -1843,7 +1827,7 @@ const rewordMessage = (
     source: 'commit',
     noVerify: false,
     allowEmptyMessage: false,
-    // Stryker disable next-line BooleanLiteral: equivalent — planInteractive refuses an empty reword message up front, so the supplied text is never empty here
+    // Stryker disable next-line BooleanLiteral: equivalent — assertInstructionsWellFormed refuses an empty reword message up front, so the supplied text is never empty here
     ...(supplied === undefined ? {} : { edited: sanitizeMessage(supplied, { allowEmpty: false }) }),
   });
 
@@ -2511,10 +2495,11 @@ const interactiveContextOf = (
 });
 
 const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promise<RebaseResult> => {
-  const todo = await planInteractive(ctx, plan.instructions, plan.base, plan.headCommit);
+  assertInstructionsWellFormed(plan.instructions);
+  const defaultTodo = await defaultTodoOf(ctx, plan);
+  const todo = await planInteractive(ctx, plan.instructions);
   const foldCount = await leadingFold(ctx, todo, plan.onto);
   const foldedHead = foldCount > 0 ? todo[foldCount - 1]!.oid : plan.onto;
-  const defaultTodo = await defaultTodoOf(ctx, plan);
   await writeOrigHead(ctx, plan.headCommit);
   await detachInteractive(ctx, plan.headCommit, plan.ontoName, foldedHead);
   const ic = interactiveContextOf(ctx, plan, todo, foldCount, defaultTodo);

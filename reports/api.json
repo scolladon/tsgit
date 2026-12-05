@@ -126195,7 +126195,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "A commit-ish in the "
+										"text": "Any revision naming a commit, in or out of "
 									},
 									{
 										"kind": "code",
@@ -126203,7 +126203,15 @@
 									},
 									{
 										"kind": "text",
-										"text": " range."
+										"text": ", as git's todo accepts it; a merge commit only on "
+									},
+									{
+										"kind": "code",
+										"text": "`drop`"
+									},
+									{
+										"kind": "text",
+										"text": "."
 									}
 								]
 							},

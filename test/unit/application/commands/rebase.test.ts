@@ -2164,45 +2164,69 @@ describe('rebaseRun (interactive)', () => {
     });
   });
 
-  describe('Given an invalid interactive todo', () => {
+  describe('Given a todo whose instructions all drop', () => {
     describe('When every instruction is a drop', () => {
-      it('Then it refuses with INVALID_OPTION (nothing to do)', async () => {
+      it('Then it finishes with main at onto', async () => {
         // Arrange
         const { ctx, base, c1, c2, c3 } = await seedLinear();
+        const sut = rebaseRun;
 
         // Act
-        const result = await dataReason(() =>
-          rebaseRun(ctx, {
-            upstream: base,
-            interactive: [
-              { action: 'drop', oid: c1 },
-              { action: 'drop', oid: c2 },
-              { action: 'drop', oid: c3 },
-            ],
-          }),
-        );
+        const result = await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'drop', oid: c1 },
+            { action: 'drop', oid: c2 },
+            { action: 'drop', oid: c3 },
+          ],
+        });
 
         // Assert
-        expect(result.code).toBe('INVALID_OPTION');
-        expect(result.option).toBe('interactive');
-        expect(result.reason).toContain('nothing to do');
+        expect(result).toEqual({ kind: 'rebased', commits: [] });
+        expect(await mainTipOid(ctx)).toBe(base);
+        expect((await reflogMessages(ctx, 'HEAD'))[0]).toBe(
+          'rebase (finish): returning to refs/heads/main',
+        );
       });
     });
+  });
 
-    describe('When an instruction names a commit outside the range', () => {
-      it('Then it refuses with INVALID_OPTION (not in the list)', async () => {
+  describe('Given a todo naming a commit outside the replayed range', () => {
+    describe('When the only instruction picks the onto commit itself', () => {
+      it('Then it stops on the empty pick', async () => {
         // Arrange
         const { ctx, base } = await seedLinear();
+        const sut = rebaseRun;
 
         // Act
-        const result = await dataReason(() =>
-          rebaseRun(ctx, { upstream: base, interactive: [{ action: 'pick', oid: base }] }),
-        );
+        const result = await sut(ctx, {
+          upstream: base,
+          interactive: [{ action: 'pick', oid: base }],
+        });
 
         // Assert
-        expect(result.code).toBe('INVALID_OPTION');
-        expect(result.option).toBe('interactive');
-        expect(result.reason).toContain('is not in the list');
+        expect(result).toEqual({ kind: 'empty', commit: base, remaining: 0 });
+      });
+    });
+  });
+
+  describe('Given an empty todo', () => {
+    describe('When the list is empty', () => {
+      it('Then it refuses with nothing to do before any write', async () => {
+        // Arrange
+        const { ctx, base } = await seedLinear();
+        const sut = rebaseRun;
+
+        // Act
+        const data = await dataReason(() => sut(ctx, { upstream: base, interactive: [] }));
+
+        // Assert
+        expect(data).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'interactive',
+          reason: 'nothing to do',
+        });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
       });
     });
   });
@@ -2337,6 +2361,7 @@ describe('rebaseRun (interactive reword)', () => {
         expect(result.code).toBe('INVALID_OPTION');
         expect(result.option).toBe('interactive');
         expect(result.reason).toContain('reword requires a message');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
       });
     });
   });
@@ -2664,6 +2689,7 @@ describe('rebaseRun (interactive) — empty reword/squash message', () => {
         expect(result.code).toBe('INVALID_OPTION');
         expect(result.option).toBe('interactive');
         expect(result.reason).toContain('reword message must not be empty');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
         expect(await mainTipOid(ctx)).toBe(before); // HEAD never moved
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
       });
@@ -2692,6 +2718,7 @@ describe('rebaseRun (interactive) — empty reword/squash message', () => {
         expect(result.code).toBe('INVALID_OPTION');
         expect(result.option).toBe('interactive');
         expect(result.reason).toContain('squash message must not be empty');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
         expect(await mainTipOid(ctx)).toBe(before);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
       });
