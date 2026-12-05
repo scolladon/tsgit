@@ -1781,14 +1781,14 @@ const assertInstructionsWellFormed = (instructions: ReadonlyArray<RebaseInstruct
   }
 };
 
-const plannedOf = async (
-  ctx: Context,
+const plannedOf = (
   inst: RebaseInstruction,
   id: ObjectId,
-): Promise<PlannedInstruction> => ({
+  data: CommitData,
+): PlannedInstruction => ({
   action: inst.action,
   oid: id,
-  subject: subjectLine((await readCommitData(ctx, id)).message),
+  subject: subjectLine(data.message),
   // Stryker disable next-line ConditionalExpression: equivalent — forcing this to `true` spreads `{ message: undefined }`, and every downstream reader (`inst.message ?? …`, `inst.message !== undefined`) treats an explicit `undefined` exactly like an absent key.
   ...(inst.message !== undefined ? { message: inst.message } : {}),
 });
@@ -1800,14 +1800,8 @@ type TodoParse =
 const MELD_ACTIONS: ReadonlySet<RebaseTodoAction> = new Set(['squash', 'fixup']);
 
 /** The merge fault git's parser reports for a line that resolved to a commit: a `drop` accepts a merge. */
-const commitLineFault = async (
-  ctx: Context,
-  inst: RebaseInstruction,
-  id: ObjectId,
-): Promise<TodoFaultDetail | undefined> => {
-  const data = await readCommitData(ctx, id);
-  return data.parents.length > 1 && inst.action !== 'drop' ? { reason: 'merge-commit' } : undefined;
-};
+const commitLineFault = (inst: RebaseInstruction, data: CommitData): TodoFaultDetail | undefined =>
+  data.parents.length > 1 && inst.action !== 'drop' ? { reason: 'merge-commit' } : undefined;
 
 type TodoLineOutcome =
   | { readonly kind: 'planned'; readonly planned: PlannedInstruction }
@@ -1819,9 +1813,10 @@ const classifyTodoLine = async (
 ): Promise<TodoLineOutcome> => {
   const verdict = await todoLineCommit(ctx, inst.oid);
   if (verdict.kind === 'fault') return verdict;
-  const detail = await commitLineFault(ctx, inst, verdict.id);
+  const data = await readCommitData(ctx, verdict.id);
+  const detail = commitLineFault(inst, data);
   if (detail !== undefined) return todoFault(detail);
-  return { kind: 'planned', planned: await plannedOf(ctx, inst, verdict.id) };
+  return { kind: 'planned', planned: plannedOf(inst, verdict.id, data) };
 };
 
 const faultAt = (
