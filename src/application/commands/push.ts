@@ -309,9 +309,9 @@ const negotiateAndSend = async (
 /** The placeholder line a receive-pack with no ref advertises to carry its capabilities. */
 const CAPABILITIES_PLACEHOLDER = 'capabilities^{}';
 
-/** git refuses a matching push when the peer advertises no ref at all. */
+/** git refuses a matching push with no explicit refspec beside it when the peer advertises no ref at all. */
 const assertRefsInCommon = (plan: PushRefspecPlan, adv: Advertisement, url: string): void => {
-  if (plan.kind !== 'matching') return;
+  if (plan.kind !== 'matching' || plan.refspecs.length > 0) return;
   const isRef = (ref: { readonly name: string }): boolean =>
     ref.name !== HAVE_LINE && ref.name !== CAPABILITIES_PLACEHOLDER;
   if (adv.refs.some(isRef)) return;

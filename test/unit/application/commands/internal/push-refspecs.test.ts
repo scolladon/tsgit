@@ -764,3 +764,80 @@ describe('Given explicit refspecs made only of the matching refspec', () => {
     });
   });
 });
+
+const parsedEntry = (dst: string, isDelete: boolean): ParsedRefspec =>
+  ({
+    force: 'normal',
+    src: isDelete ? '' : 'refs/heads/main',
+    dst,
+    isDelete,
+  }) as ParsedRefspec;
+
+type MixedRow = {
+  readonly refspecs: ReadonlyArray<string>;
+  readonly force: 'force' | 'normal';
+  readonly entries: ReadonlyArray<ParsedRefspec>;
+  readonly written: ReadonlyArray<string>;
+};
+
+const MIXED_ROWS: ReadonlyArray<MixedRow> = [
+  {
+    refspecs: [':', 'main:refs/heads/y'],
+    force: 'normal',
+    entries: [parsedEntry('refs/heads/y', false)],
+    written: ['main:refs/heads/y'],
+  },
+  {
+    refspecs: ['main:refs/heads/y', '+:'],
+    force: 'force',
+    entries: [parsedEntry('refs/heads/y', false)],
+    written: ['main:refs/heads/y'],
+  },
+  {
+    refspecs: [':', ':refs/heads/x'],
+    force: 'normal',
+    entries: [parsedEntry('refs/heads/x', true)],
+    written: [':refs/heads/x'],
+  },
+];
+
+describe('Given the matching refspec written beside explicit refspecs', () => {
+  describe.each(MIXED_ROWS)(
+    'When planPushRefspecs runs with $refspecs',
+    ({ refspecs, force, entries, written }) => {
+      it('Then it returns a matching plan carrying the explicit entries', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedRepo(ctx, {});
+        const head = await readHeadRaw(ctx);
+        const sut = planPushRefspecs;
+
+        // Act
+        const result = await sut({}, { refspecs }, head);
+
+        // Assert
+        expect(result).toEqual({ kind: 'matching', force, refspecs: entries, written });
+      });
+    },
+  );
+
+  describe('When a sibling refspec is malformed', () => {
+    it('Then it refuses with the sibling raw text', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seedRepo(ctx, {});
+      const head = await readHeadRaw(ctx);
+      const sut = planPushRefspecs;
+
+      // Act
+      const caught = await sut({}, { refspecs: [':', 'a:b:c'] }, head).catch((e: unknown) => e);
+
+      // Assert
+      expect((caught as TsgitError).data).toEqual({
+        code: 'REFSPEC_INVALID',
+        raw: 'a:b:c',
+        reason: 'refspec must contain at most one colon',
+      });
+    });
+  });
+});

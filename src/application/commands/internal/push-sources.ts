@@ -63,14 +63,15 @@ const warnDanglingCandidates = (ctx: Context, local: LocalPushRefs, src: string)
 /**
  * git's `match_explicit_refs` checks every source before the transport opens:
  * one a ref pair shares, or no ref has, is refused with all the others, and
- * nothing is connected to, hooked or sent.
+ * nothing is connected to, hooked or sent. A plan with no written refspec
+ * (a bare matching refspec, `push.default=matching`) has no source to check.
  */
 export const matchPushSources = async (
   ctx: Context,
   plan: PushRefspecPlan,
   url: string,
 ): Promise<CheckedPlan> => {
-  if (plan.kind === 'matching') return { plan, local: NO_LOCAL_REFS, sources: [] };
+  if (plan.written.length === 0) return { plan, local: NO_LOCAL_REFS, sources: [] };
   const local = await readLocalPushRefs(ctx);
   const { settled, unmatched } = await collectSources(ctx, local, plan.written);
   if (unmatched.length === 0) return { plan, local, sources: settled };

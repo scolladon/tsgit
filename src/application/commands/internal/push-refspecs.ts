@@ -64,10 +64,14 @@ const DEFAULT_MATCHING_PLAN: PushRefspecPlan = {
   written: [],
 };
 
-const planExplicit = (all: ReadonlyArray<string>): PushRefspecPlan =>
-  all.every(isMatchingRefspec)
-    ? { kind: 'matching', force: forceOf(all), refspecs: [], written: [] }
-    : { kind: 'explicit', refspecs: all.map(parseRefspec), written: all };
+const planExplicit = (all: ReadonlyArray<string>): PushRefspecPlan => {
+  const written = all.filter((spec) => !isMatchingRefspec(spec));
+  const refspecs = written.map(parseRefspec);
+  const matching = all.filter(isMatchingRefspec);
+  return matching.length === 0
+    ? { kind: 'explicit', refspecs, written }
+    : { kind: 'matching', force: forceOf(matching), refspecs, written };
+};
 
 export interface PushRefspecOptions {
   readonly refspecs?: ReadonlyArray<string>;

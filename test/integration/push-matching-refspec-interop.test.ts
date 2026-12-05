@@ -158,9 +158,12 @@ const snapshot = (clone: string) => {
 const caughtCode = (caught: unknown): string | undefined =>
   (caught as { data?: { code?: string } }).data?.code;
 
+const MISSING_DELETE_WARNING = 'deleting a non-existent ref';
+
 const gitMarkers = (ref: PushedRef): ReadonlyArray<string> => {
+  if (ref.oldId === ZERO_ID && ref.newId === ZERO_ID) return [MISSING_DELETE_WARNING];
   const short = ref.name.replace(/^refs\/(heads|tags)\//, '');
-  const markers = [`-> ${short}`];
+  const markers = [ref.newId === ZERO_ID ? short : `-> ${short}`];
   if (ref.status === 'rejected') markers.push(`(${ref.rejection})`);
   if (ref.forcedUpdate === true) markers.push('(forced update)');
   if (ref.oldId === ZERO_ID) markers.push('[new branch]');
@@ -262,6 +265,42 @@ const ROWS: ReadonlyArray<Row> = [
     peerPushes: ['main~1:refs/heads/main'],
     cloneSeeds: [['config', 'push.default', 'nothing']],
     refspecs: [':'],
+  },
+  {
+    label: 'empty peers, matching beside a new branch',
+    peerPushes: [],
+    refspecs: [':', 'main:refs/heads/y'],
+  },
+  {
+    label: 'main behind, matching beside a new branch',
+    peerPushes: ['main~1:refs/heads/main'],
+    refspecs: [':', 'main:refs/heads/y'],
+  },
+  {
+    label: 'empty peers, matching beside a delete of a missing ref',
+    peerPushes: [],
+    refspecs: [':', ':refs/heads/nope'],
+  },
+  {
+    label: 'other pushed onto main beside matching',
+    peerPushes: ['main', 'other'],
+    cloneSeeds: [['branch', 'other', 'origin/other']],
+    refspecs: [':', 'other:refs/heads/main'],
+  },
+  {
+    label: 'matching beside a delete of other, main tracking deleted',
+    peerPushes: ['main', 'other'],
+    cloneSeeds: [
+      ['branch', 'other', 'main'],
+      ['update-ref', '-d', 'refs/remotes/origin/main'],
+    ],
+    refspecs: [':', ':refs/heads/other'],
+  },
+  {
+    label: 'matching beside a destination the peers hold as branch and tag',
+    peerPushes: ['main', 'main:refs/tags/main'],
+    refspecs: [':', 'main:main'],
+    tsgitCode: 'PUSH_REFSPEC_UNMATCHED',
   },
 ];
 
