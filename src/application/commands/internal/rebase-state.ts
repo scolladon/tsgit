@@ -432,6 +432,10 @@ const readTodoSides = async (
 export const readLiveTodo = async (ctx: Context): Promise<ReadonlyArray<RebaseTodoLine>> =>
   parseRebaseTodo(await ctx.fs.readUtf8(file(ctx, 'git-rebase-todo')));
 
+/** git counts a comment or a blank line as a todo item: only a file of no byte holds no line. */
+export const liveTodoHoldsNoLine = async (ctx: Context): Promise<boolean> =>
+  (await ctx.fs.readUtf8(file(ctx, 'git-rebase-todo'))) === '';
+
 export const readRebaseState = async (ctx: Context): Promise<RebaseState | undefined> => {
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) return undefined;

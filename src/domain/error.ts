@@ -297,6 +297,13 @@ const symlinkedSubmodulePathDetail = (path: string, component: string | undefine
     ? `expected submodule path '${path}' not to be a symbolic link`
     : `expected '${component}' in submodule path '${path}' not to be a symbolic link`;
 
+const rebaseTodoFaultsDetail = (
+  faults: ReadonlyArray<{ readonly line: number; readonly reason: string }>,
+): string =>
+  faults.length === 0
+    ? 'no commits parsed'
+    : faults.map((f) => `line ${f.line} (${f.reason})`).join(', ');
+
 function extractDetail(data: TsgitErrorData): string {
   switch (data.code) {
     case 'INVALID_OBJECT_ID':
@@ -767,7 +774,7 @@ function extractDetail(data: TsgitErrorData): string {
     case 'INVALID_SEQUENCER_TODO':
       return `invalid sequencer todo: ${data.reason}`;
     case 'REBASE_TODO_INVALID':
-      return `invalid rebase todo: ${data.faults.map((f) => `line ${f.line} (${f.reason})`).join(', ')}`;
+      return `invalid rebase todo: ${rebaseTodoFaultsDetail(data.faults)}`;
     case 'CHERRY_PICK_MERGE_NO_MAINLINE':
     case 'REVERT_MERGE_NO_MAINLINE':
       return `commit ${data.commit} is a merge but no -m option was given`;

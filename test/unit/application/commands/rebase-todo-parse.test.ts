@@ -1192,6 +1192,48 @@ describe('rebase resuming a todo that refused', () => {
       });
     });
   });
+
+  describe.each([
+    ['continue', rebaseContinue],
+    ['skip', rebaseSkip],
+  ] as const)('Given a todo emptied of every byte', (name, resume) => {
+    describe(`When ${name} runs`, () => {
+      it('Then it refuses with no faulty line and leaves the state as it was', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, '');
+        const before = await snapshot(s.ctx);
+        const sut = resume;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'REBASE_TODO_INVALID', faults: [] });
+        expect(await snapshot(s.ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe.each([
+    ['a comment', '# nothing\n'],
+    ['a blank line', '\n'],
+  ])('Given a todo holding only %s', (_name, todo) => {
+    describe('When continue runs', () => {
+      it('Then it finishes, as git does', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, todo);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await sut(s.ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+      });
+    });
+  });
 });
 
 const ctx_exists = (ctx: Context, relative: string): Promise<boolean> =>

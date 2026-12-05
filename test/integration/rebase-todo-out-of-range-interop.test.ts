@@ -830,6 +830,34 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
     });
   });
 
+  describe.each(['continue', 'skip'] as const)(
+    'Given a refused todo emptied of every byte',
+    (resume) => {
+      describe(`When both tools ${resume}`, () => {
+        it(
+          'Then both refuse with no commits parsed and leave the same state',
+          async () => {
+            // Arrange
+            const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+            for (const dir of [theirs, ours]) {
+              writeFileSync(path.join(dir, '.git', 'rebase-merge', 'git-rebase-todo'), '');
+            }
+
+            // Act
+            const git = gitResume(theirs, resume);
+            const data = await tsgitResume(ours, resume);
+
+            // Assert
+            expect(git.exitCode).toBe(1);
+            expect(data).toEqual({ code: 'REBASE_TODO_INVALID', faults: [] });
+            expect(refusalState(ours)).toEqual(refusalState(theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
   describe('Given a flat rebase onto main', () => {
     describe('When both tools run it', () => {
       it(

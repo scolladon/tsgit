@@ -140,6 +140,7 @@ import {
   clearRebaseState,
   deleteRebaseHead,
   dropFixupGroup,
+  liveTodoHoldsNoLine,
   type MeldMarkers,
   type RebaseProgress,
   type RebaseState,
@@ -1275,6 +1276,7 @@ const replanNotStarted = async (
   ctx: Context,
   progress: RebaseProgress,
 ): Promise<RebaseProgress> => {
+  if (await liveTodoHoldsNoLine(ctx)) throw rebaseTodoInvalid([]);
   const lines = commitLines(await readLiveTodo(ctx));
   const parse = await parseTodoInstructions(
     ctx,

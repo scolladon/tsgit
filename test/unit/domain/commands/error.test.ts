@@ -2329,6 +2329,10 @@ describe('domain commands error — extractDetail message formatting', () => {
       'REBASE_TODO_INVALID: invalid rebase todo: line 2 (not-a-commit), line 3 (unresolvable)',
     ],
     [
+      { code: 'REBASE_TODO_INVALID', faults: [] },
+      'REBASE_TODO_INVALID: invalid rebase todo: no commits parsed',
+    ],
+    [
       { code: 'CANNOT_PICK_NON_COMMIT', revision: 'HEAD:d/f', type: 'blob' },
       "CANNOT_PICK_NON_COMMIT: HEAD:d/f: can't cherry-pick a blob",
     ],
