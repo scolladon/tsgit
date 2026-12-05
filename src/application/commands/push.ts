@@ -413,9 +413,10 @@ const matchExplicitTargets = (
 ): ReadonlyArray<ParsedRefspec> => {
   const names = adv.refs.map((ref) => ref.name).filter((name) => name !== HAVE_LINE);
   const outcomes = refspecs.map((parsed, at): TargetOutcome => {
-    if (parsed.isDelete) return deleteOutcome(parsed, names);
     const entry = checked.sources[at];
-    return entry === undefined ? { parsed } : explicitOutcome(parsed, entry, checked.local, names);
+    return entry === undefined
+      ? deleteOutcome(parsed, names)
+      : explicitOutcome(parsed, entry, checked.local, names);
   });
   const unmatched = outcomes.flatMap((outcome) =>
     'unmatched' in outcome ? [outcome.unmatched] : [],

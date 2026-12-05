@@ -64,7 +64,7 @@ const DEFAULT_MATCHING_PLAN: PushRefspecPlan = {
   written: [],
 };
 
-const planExplicit = (all: ReadonlyArray<string>): PushRefspecPlan => {
+const planWrittenRefspecs = (all: ReadonlyArray<string>): PushRefspecPlan => {
   const written = all.filter((spec) => !isMatchingRefspec(spec));
   const refspecs = written.map(parseRefspec);
   const matching = all.filter(isMatchingRefspec);
@@ -82,7 +82,8 @@ export interface PushRefspecOptions {
  * Decide the refspecs to push, before the remote is contacted.
  *
  * Explicit `opts.refspecs` always win, regardless of `push.default`;
- * written `:` / `+:` alone select the matching plan.
+ * a written `:` / `+:` selects the matching plan, carrying the explicit
+ * refspecs written beside it.
  * `push.default=current` computes the current-branch same-named refspec
  * and refuses on a detached HEAD. `push.default=nothing` always refuses,
  * regardless of HEAD state. `push.default=upstream` refuses on a detached
@@ -108,7 +109,7 @@ export const planPushRefspecs = async (
   head: HeadState,
 ): Promise<PushRefspecPlan> => {
   if (opts.refspecs !== undefined && opts.refspecs.length > 0) {
-    return planExplicit(opts.refspecs);
+    return planWrittenRefspecs(opts.refspecs);
   }
   if (config.push?.default === 'current') {
     return planCurrent(head);
