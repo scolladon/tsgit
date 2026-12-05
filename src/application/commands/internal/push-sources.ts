@@ -71,6 +71,9 @@ export const matchPushSources = async (
   plan: PushRefspecPlan,
   url: string,
 ): Promise<CheckedPlan> => {
+  // Equivalent mutant, deliberately not suppressed — with no written refspec the
+  // fall-through reads the refs side-effect free and returns the same empty sources;
+  // this guard only skips that ref listing on every matching push.
   if (plan.written.length === 0) return { plan, local: NO_LOCAL_REFS, sources: [] };
   const local = await readLocalPushRefs(ctx);
   const { settled, unmatched } = await collectSources(ctx, local, plan.written);
