@@ -455,7 +455,7 @@ Narrowed Stryker buckets: `push-refspecs.ts` (its own suite plus the property si
 
 - `parseRefspec`'s `:` refusal for `remoteAdd({ fetch: ':' })`. git takes `remote.<n>.fetch = :`
   (F2), but `remote add` has no raw fetch-spec option. Below the filing bar (rare
-  configuration), see the IMPACT line in the handback.
+  configuration), recorded as an out-of-scope impact of this run.
 - `fetch({ refspecs: [':'] })` returns `updatedRefs: []`, where git writes `HEAD` to
   `FETCH_HEAD` (F1). Not probed byte-for-byte. To prove it, compare `.git/FETCH_HEAD` after both
   tools fetch `:` from the same peer.
