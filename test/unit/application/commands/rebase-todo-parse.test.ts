@@ -1550,6 +1550,55 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe('Given a repaired todo whose last instruction has no final newline', () => {
+    describe('When continue stops on an earlier edit', () => {
+      it('Then the live todo keeps that last line without a newline', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `edit ${s.t1}\npick ${s.t2}`);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(await readMerge(s.ctx, 'git-rebase-todo')).toBe(`pick ${s.t2}`);
+      });
+    });
+
+    describe('When continue stops on the last line, an edit', () => {
+      it('Then done keeps that line without a newline and nothing is left to run', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `pick ${s.t1}\nedit ${s.t2}`);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(await readMerge(s.ctx, 'done')).toBe(`pick ${s.t1}\nedit ${s.t2}`);
+        expect(await readMerge(s.ctx, 'git-rebase-todo')).toBe('');
+      });
+    });
+
+    describe('When continue stops on the edit and then finishes', () => {
+      it('Then the rebase completes', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `edit ${s.t1}\npick ${s.t2}`);
+        const sut = rebaseContinue;
+        await sut(s.ctx);
+
+        // Act
+        const result = await sut(s.ctx);
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+      });
+    });
+  });
+
   describe('Given an edit stop whose live todo was rewritten by hand', () => {
     describe('When continue stops on the next edit', () => {
       it('Then done keeps the earlier lines and the hand-written one as written', async () => {

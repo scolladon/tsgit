@@ -27,5 +27,7 @@ export {
   serializeRebaseTodo,
   sourceTextOf,
   trailingOfTodo,
+  withConsumedTodo,
+  withTodoTail,
 } from './todo.js';
 export { type RebaseBackupHeader, rebaseTodoBackup } from './todo-help.js';

@@ -9,6 +9,8 @@ import {
   serializeRebaseTodo,
   sourceTextOf,
   trailingOfTodo,
+  withConsumedTodo,
+  withTodoTail,
 } from '../../../../src/domain/rebase/index.js';
 import { serializeRebaseScript } from '../../../../src/domain/rebase/todo.js';
 
@@ -623,6 +625,67 @@ describe('markOriginallyEmpty', () => {
 
         // Act
         const result = sut(text);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe.each([
+    ['text with no instruction', 'pick b\n', '# a\n\n', 'pick b\n# a\n\n'],
+    ['an instruction then a comment', 'pick b\n', 'pick a\n# tail\n', 'pick b\n# tail\n'],
+    ['an instruction then nothing', 'pick b\n', 'pick a\n', 'pick b\n'],
+    ['an instruction without a final newline', 'pick b\n', 'pick a', 'pick b'],
+    ['an instruction without a final newline and nothing to run', '', 'pick a', ''],
+    ['a comment without a final newline', 'pick b\n', 'pick a\n# tail', 'pick b\n# tail'],
+    ['an empty file', 'pick b\n', '', 'pick b\n'],
+  ])('Given withTodoTail on %s', (_name, remaining, previous, expected) => {
+    describe('When it writes the lines still to run', () => {
+      it('Then the tail of the previous file follows them as the file held it', () => {
+        // Arrange
+        const sut = withTodoTail;
+
+        // Act
+        const result = sut(remaining, previous);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe.each([
+    [
+      'an unterminated last line with nothing left to run',
+      'edit a\n',
+      '',
+      'pick a\nedit a',
+      'edit a',
+    ],
+    [
+      'a terminated last line with nothing left to run',
+      'edit a\n',
+      '',
+      'pick a\nedit a\n',
+      'edit a\n',
+    ],
+    [
+      'an unterminated last line with lines left to run',
+      'edit a\n',
+      'pick b\n',
+      'edit a\npick b',
+      'edit a\n',
+    ],
+    ['an empty file', 'edit a\n', '', '', 'edit a\n'],
+  ])('Given withConsumedTodo on %s', (_name, done, remaining, previous, expected) => {
+    describe('When it writes the lines consumed so far', () => {
+      it('Then only a consumed unterminated last line loses its newline', () => {
+        // Arrange
+        const sut = withConsumedTodo;
+
+        // Act
+        const result = sut(done, remaining, previous);
 
         // Assert
         expect(result).toBe(expected);

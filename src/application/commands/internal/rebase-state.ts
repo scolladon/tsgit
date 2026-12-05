@@ -32,7 +32,8 @@ import {
   serializeAuthorScript,
   serializeRebaseTodo,
   sourceTextOf,
-  trailingOfTodo,
+  withConsumedTodo,
+  withTodoTail,
 } from '../../../domain/rebase/index.js';
 import { MERGE_MSG, REBASE_HEAD } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
@@ -227,11 +228,10 @@ const writeRefsToDelete = async (
   );
 };
 
-/** The lines still to run, then whatever followed the last instruction in the file being replaced. */
-const liveTodoOf = async (ctx: Context, remaining: string): Promise<string> => {
+/** The live todo as the file being replaced held it: git copies what it has not consumed on as read. */
+const readLiveTodoText = async (ctx: Context): Promise<string> => {
   const name = file(ctx, 'git-rebase-todo');
-  const previous = (await ctx.fs.exists(name)) ? await ctx.fs.readUtf8(name) : '';
-  return `${remaining}${trailingOfTodo(previous)}`;
+  return (await ctx.fs.exists(name)) ? ctx.fs.readUtf8(name) : '';
 };
 
 export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<void> => {
@@ -241,11 +241,13 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
   await write('head-name', `${stop.headName}\n`);
   await write('onto', `${stop.onto}\n`);
   await write('orig-head', `${stop.origHead}\n`);
-  await write('git-rebase-todo', await liveTodoOf(ctx, serializeRebaseTodo(stop.remaining)));
+  const previous = await readLiveTodoText(ctx);
+  const remaining = serializeRebaseTodo(stop.remaining);
+  await write('git-rebase-todo', withTodoTail(remaining, previous));
   if (stop.backup !== undefined) {
     await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));
   }
-  await write('done', serializeRebaseTodo(stop.done));
+  await write('done', withConsumedTodo(serializeRebaseTodo(stop.done), remaining, previous));
   await write('message', stop.message);
   await write('author-script', serializeAuthorScript(stop.stoppedAuthor));
   await write('end', `${fullTodo.length}\n`);
@@ -280,7 +282,10 @@ const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<vo
   // git consumed the blank line that opens a block when it reached the rescheduled line.
   await write(
     'git-rebase-todo',
-    await liveTodoOf(ctx, serializeRebaseTodo(stop.remaining).replace(/^\n/, '')),
+    withTodoTail(
+      serializeRebaseTodo(stop.remaining).replace(/^\n/, ''),
+      await readLiveTodoText(ctx),
+    ),
   );
   if (stop.backup !== undefined) {
     await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));

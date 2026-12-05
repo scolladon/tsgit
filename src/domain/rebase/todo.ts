@@ -223,5 +223,19 @@ export const trailingOfTodo = (text: string): string => {
   return lines.slice(lastInstruction + 1).join('\n');
 };
 
+/** A file whose last instruction line git read without its newline: it copies that line on as it read it. */
+const endsInUnterminatedInstruction = (text: string): boolean =>
+  text !== '' && !text.endsWith('\n') && trailingOfTodo(text) === '';
+
+const withoutFinalNewline = (text: string): string => text.replace(/\n$/, '');
+
+/** git consumes a todo from its front and keeps the rest as read: the lines still to run, then what trailed the file. */
+export const withTodoTail = (remaining: string, previous: string): string =>
+  `${endsInUnterminatedInstruction(previous) ? withoutFinalNewline(remaining) : remaining}${trailingOfTodo(previous)}`;
+
+/** The lines git consumed so far; when they end the file, its unterminated last line is copied as read. */
+export const withConsumedTodo = (done: string, remaining: string, previous: string): string =>
+  remaining === '' && endsInUnterminatedInstruction(previous) ? withoutFinalNewline(done) : done;
+
 export const parseRebaseTodo = (text: string): ReadonlyArray<RebaseTodoLine> =>
   parseRebaseTodoLines(text).map(({ line }) => line);
