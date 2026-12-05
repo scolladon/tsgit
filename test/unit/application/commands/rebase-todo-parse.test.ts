@@ -876,6 +876,46 @@ describe('rebaseRun refusing a faulty todo leaves git state', () => {
   });
 });
 
+describe('rebaseRun refusing a revision git cannot read back from a todo', () => {
+  const rows: ReadonlyArray<readonly [string, string]> = [
+    ['a newline', 'main\npick main~1'],
+    ['a comment marker', 'main # x'],
+    ['a leading space', ' main'],
+    ['a tab', 'main\tx'],
+    ['an empty string', ''],
+  ];
+
+  describe.each(rows)('Given the second instruction names a revision holding %s', (_name, oid) => {
+    describe('When run is called', () => {
+      it('Then it refuses with invalid-option naming the instruction and writes nothing', async () => {
+        // Arrange
+        const s = await seed();
+        const sut = run;
+        let data: unknown;
+
+        // Act
+        try {
+          await sut(s.ctx, [
+            { action: 'drop', oid: s.t1 },
+            { action: 'pick', oid },
+          ]);
+        } catch (error) {
+          data = (error as { data: unknown }).data;
+        }
+
+        // Assert
+        expect(data).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'interactive',
+          reason: 'instruction 2 revision must be one word without whitespace',
+        });
+        expect(await ctx_exists(s.ctx, 'rebase-merge')).toBe(false);
+        expect(await ctx_exists(s.ctx, 'ORIG_HEAD')).toBe(false);
+      });
+    });
+  });
+});
+
 describe('rebase resuming a todo that refused', () => {
   const STATE_FILES = [
     'head-name',

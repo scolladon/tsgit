@@ -1629,6 +1629,18 @@ const todoLineCommit = async (ctx: Context, revision: string): Promise<TodoLineV
   }
 };
 
+const TODO_WHITESPACE = /[ \t\n\v\f\r]/;
+
+/** A todo line carries its revision as the first whitespace-delimited word, so no other revision can reach a todo file. */
+const assertSingleWordRevision = (inst: RebaseInstruction, index: number): void => {
+  if (inst.oid === '' || TODO_WHITESPACE.test(inst.oid)) {
+    throw invalidOption(
+      'interactive',
+      `instruction ${index + 1} revision must be one word without whitespace`,
+    );
+  }
+};
+
 const assertReword = (inst: RebaseInstruction): void => {
   if (inst.action === 'reword' && inst.message === undefined) {
     throw invalidOption('interactive', 'reword requires a message (no editor in a library)');
@@ -1644,12 +1656,15 @@ const assertReword = (inst: RebaseInstruction): void => {
 
 /**
  * The refusals a library has no editor to repair, surfaced before any state
- * change: an empty list, a reword without a message and an empty
- * reword/squash message.
+ * change: an empty list, a revision that is not one word, a reword without a
+ * message and an empty reword/squash message.
  */
 const assertInstructionsWellFormed = (instructions: ReadonlyArray<RebaseInstruction>): void => {
   if (instructions.length === 0) throw invalidOption('interactive', 'nothing to do');
-  for (const inst of instructions) assertReword(inst);
+  for (const [index, inst] of instructions.entries()) {
+    assertSingleWordRevision(inst, index);
+    assertReword(inst);
+  }
 };
 
 const plannedOf = async (
