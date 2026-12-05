@@ -1041,6 +1041,7 @@ const startInteractive = async (
 ): Promise<RebaseResult> => {
   await assertEverySourceLoadable(ctx);
   await firePreRebase(ctx, upstreamName);
+  await assertCommitCleanupValued(ctx);
   return rebaseRunInteractive(ctx, { ...sides, instructions });
 };
 
@@ -1101,7 +1102,6 @@ export const rebaseRun = async (
   if (input.interactive !== undefined) {
     await assertDiffConfigValid(ctx, 'basic');
     if (stash !== undefined) await writeAutostash(ctx, stash);
-    await assertCommitCleanupValued(ctx);
     const { branch, headCommit, upstream, onto, ontoName } = sides;
     const interactiveSides = { branch, headCommit, upstream, onto, ontoName };
     return startInteractive(ctx, sides.upstreamName, input.interactive, interactiveSides);
@@ -1130,12 +1130,11 @@ const replayUnlessUpToDate = async (
   }
   await assertDiffConfigValid(ctx, 'basic');
   if (run.stash !== undefined) await writeAutostash(ctx, run.stash);
-  await assertCommitCleanupValued(ctx);
   return startReplay(ctx, mode, sides, run);
 };
 
 /** git reads `commit.cleanup` when its sequencer starts, so a valueless key dies once work is due:
- *  after the autostash is recorded, after `--continue`'s unstaged and unmerged checks, after
+ *  after the autostash is recorded and `pre-rebase` has run, after `--continue`'s unstaged and unmerged checks, after
  *  `--skip`'s reset. */
 const assertCommitCleanupValued = (ctx: Context): Promise<void> =>
   assertNoValuelessConfig(ctx, 'commit', undefined, ['cleanup']);
@@ -1179,6 +1178,7 @@ const startReplay = async (
   const { headCommit, upstream, onto } = sides;
   await assertEverySourceLoadable(ctx);
   await firePreRebase(ctx, sides.upstreamName);
+  await assertCommitCleanupValued(ctx);
   const todo = await planTodo(ctx, mode, { upstream, head: headCommit });
   const carried = await gitlinksToCarry(ctx, headCommit, onto, preflight.carried);
   await writeOrigHead(ctx, headCommit);

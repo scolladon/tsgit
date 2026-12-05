@@ -7553,6 +7553,30 @@ describe('rebaseRun (flat pick commit hooks)', () => {
       });
     });
 
+    describe('When the plain or the interactive rebase starts', () => {
+      it.each([
+        ['plain', (): Partial<RebaseRunInput> => ({})],
+        [
+          'interactive',
+          (t1: ObjectId): Partial<RebaseRunInput> => ({
+            interactive: [{ action: 'pick', oid: t1 }],
+          }),
+        ],
+      ])('Then the %s run fires pre-rebase before it refuses', async (_mode, todo) => {
+        // Arrange
+        const { ctx, log, t1 } = await seedFlatPicks({}, '\n[commit]\n\tcleanup\n');
+        const sut = rebaseRun;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx, { upstream: 'main', ...todo(t1) }));
+
+        // Assert
+        expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        expect(log.map((call) => [call.name, ...call.args])).toEqual([['pre-rebase', 'main']]);
+        expect(await headIsSymbolic(ctx)).toBe(true);
+      });
+    });
+
     describe('When a rebase of a dirty tree starts with autostash', () => {
       it.each([
         ['plain', (): Partial<RebaseRunInput> => ({})],
