@@ -87,7 +87,7 @@ import {
 } from '../primitives/object-store.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readObject } from '../primitives/read-object.js';
-import { getRefStore } from '../primitives/ref-store.js';
+import { getRefStore, type ReflogAppend, type RefUpdate } from '../primitives/ref-store.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { runHook, runInformationalHook } from '../primitives/run-hook.js';
 import { updateRef } from '../primitives/update-ref.js';
@@ -1616,9 +1616,10 @@ export const rebaseAbort = async (ctx: Context): Promise<RebaseAbortResult> => {
   const state = await readRebaseProgress(ctx);
   if (state === undefined) throw noOperationInProgress('rebase');
   const branch = branchOf(state.headName);
+  const attached = (await readHeadRaw(ctx)).kind === 'symbolic';
   const currentHead = await resolveRef(ctx, HEAD);
   await protectedResetWorktreeToCommit(ctx, state.origHead);
-  await returnHeadFromRebase(ctx, { branch, origHead: state.origHead, currentHead });
+  await returnHeadFromRebase(ctx, { branch, origHead: state.origHead, currentHead, attached });
   await removeBranchState(ctx, 'silent');
   await deleteRewrittenRefs(ctx, state.done);
   await deleteRebaseHead(ctx);
@@ -1627,28 +1628,57 @@ export const rebaseAbort = async (ctx: Context): Promise<RebaseAbortResult> => {
 };
 
 /** A branch rebase reattaches HEAD to the ref (`returning to <branch>`); a
- *  detached rebase moves HEAD back to the original oid (`returning to <oid>`). */
+ *  detached rebase moves HEAD back to the original oid (`returning to <oid>`). A HEAD still
+ *  on the branch, as a todo whose revision died git's parser leaves it, is first reset to the
+ *  original tip, which logs on HEAD and on a branch that moved. */
 const returnHeadFromRebase = async (
   ctx: Context,
   heads: {
     readonly branch: RefName | undefined;
     readonly origHead: ObjectId;
     readonly currentHead: ObjectId;
+    readonly attached: boolean;
   },
 ): Promise<void> => {
   const { branch, origHead } = heads;
-  const reflog = {
-    oldId: heads.currentHead,
+  const returning = (oldId: ObjectId) => ({
+    oldId,
     newId: origHead,
     message:
       branch !== undefined ? rebaseAbortReturningTo(branch) : rebaseAbortReturningTo(origHead),
-  };
+  });
+  const reset: ReadonlyArray<RefUpdate> =
+    heads.attached && branch !== undefined ? resetAttached(branch, heads, returning) : [];
   await getRefStore(ctx).applyRefUpdates([
+    ...reset,
     branch !== undefined
-      ? { kind: 'setSymbolic', name: HEAD, target: branch, reflog }
-      : { kind: 'set', name: HEAD, id: origHead, reflog },
+      ? {
+          kind: 'setSymbolic',
+          name: HEAD,
+          target: branch,
+          reflog: returning(heads.attached ? origHead : heads.currentHead),
+        }
+      : { kind: 'set', name: HEAD, id: origHead, reflog: returning(heads.currentHead) },
   ]);
 };
+
+const resetAttached = (
+  branch: RefName,
+  heads: { readonly origHead: ObjectId; readonly currentHead: ObjectId },
+  returning: (oldId: ObjectId) => ReflogAppend,
+): ReadonlyArray<RefUpdate> => [
+  ...(heads.currentHead === heads.origHead
+    ? []
+    : [
+        {
+          kind: 'set',
+          name: branch,
+          id: heads.origHead,
+          reflog: returning(heads.currentHead),
+        } as const,
+      ]),
+  { kind: 'reflogOnly', name: HEAD, reflog: returning(heads.currentHead) },
+];
 
 // ── interactive (`rebase -i`) ───────────────────────────────────────────────
 

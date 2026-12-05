@@ -165,6 +165,41 @@ describe.skipIf(!GIT_AVAILABLE)('pull rebase interop', () => {
     });
   });
 
+  describe('Given a diverging local commit and a post-checkout hook listing the rebase state', () => {
+    describe('When both tools pull rebasing', () => {
+      it('Then the hook sees the same rebase state, ORIG_HEAD and detached HEAD', async () => {
+        // Arrange
+        const { ours, theirs, work, peerRoot, peerPath } = setUp('start-state');
+        for (const dir of [ours, theirs]) {
+          commitFile(dir, 'l.txt', 'l');
+          writeFileSync(
+            path.join(dir, '.git', 'hooks', 'post-checkout'),
+            [
+              '#!/bin/sh',
+              'G="$(git rev-parse --git-dir)"',
+              '{ ls "$G/rebase-merge" 2>&1; [ -e "$G/ORIG_HEAD" ] && echo ORIG_HEAD; git symbolic-ref -q HEAD || echo detached; } > "$G/start-state.out"',
+              '',
+            ].join('\n'),
+            { mode: 0o755 },
+          );
+        }
+        commitFile(work, 'v.txt', 'v');
+        publish(work, peerPath);
+        const sut = pullBoth;
+
+        // Act
+        await sut(ours, theirs, peerRoot);
+
+        // Assert
+        const seen = readFileSync(path.join(ours, '.git', 'start-state.out'), 'utf8');
+        expect(seen).toBe(readFileSync(path.join(theirs, '.git', 'start-state.out'), 'utf8'));
+        expect(seen).toContain('drop_redundant_commits');
+        expect(seen).toContain('ORIG_HEAD');
+        expect(seen).toContain('detached');
+      });
+    });
+  });
+
   describe('Given rebase.autostash and a dirty tree under a diverging local commit', () => {
     describe('When both tools pull rebasing', () => {
       it('Then both stash, rebase and re-apply the local change alike', async () => {

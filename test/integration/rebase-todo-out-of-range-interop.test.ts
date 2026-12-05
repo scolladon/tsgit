@@ -1090,3 +1090,177 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
     });
   });
 });
+
+/** The configuration a revision family needs on both sides, plus the exit status git answers it with. */
+interface RevisionFamily {
+  readonly id: string;
+  readonly rev: string;
+  readonly config?: ReadonlyArray<readonly [string, string]>;
+  readonly dies: boolean;
+}
+
+const TRACKS_MAIN: ReadonlyArray<readonly [string, string]> = [
+  ['branch.topic.remote', '.'],
+  ['branch.topic.merge', 'refs/heads/main'],
+];
+
+const REVISION_FAMILIES: ReadonlyArray<RevisionFamily> = [
+  { id: 'an upstream the branch lacks', rev: 'topic@{u}', dies: true },
+  { id: 'the bare upstream the branch lacks', rev: '@{u}', dies: true },
+  { id: 'a push destination the branch lacks', rev: 'topic@{push}', dies: true },
+  {
+    id: 'an upstream no remote-tracking branch stores',
+    rev: 'topic@{u}',
+    config: [
+      ['branch.topic.remote', 'origin'],
+      ['branch.topic.merge', 'refs/heads/main'],
+    ],
+    dies: true,
+  },
+  {
+    id: 'a push destination without a tracking branch',
+    rev: 'topic@{push}',
+    config: TRACKS_MAIN,
+    dies: true,
+  },
+  { id: 'a reflog entry a branch lacks', rev: 'topic@{99}', dies: true },
+  { id: 'a reflog entry HEAD lacks', rev: 'HEAD@{99}', dies: true },
+  {
+    id: 'an upstream whose branch is gone',
+    rev: 'topic@{u}',
+    config: [
+      ['branch.topic.remote', '.'],
+      ['branch.topic.merge', 'refs/heads/gone'],
+    ],
+    dies: false,
+  },
+  { id: 'a checkout the history lacks', rev: '@{-5}', dies: false },
+  { id: 'a message search with no match', rev: 'HEAD^{/zzz}', dies: false },
+  { id: 'a top-level message search with no match', rev: ':/zzz', dies: false },
+  { id: 'a path the commit lacks', rev: 'topic:no-such-path', dies: false },
+  { id: 'an ancestor beyond the root', rev: 'HEAD~99', dies: false },
+  { id: 'an unknown name', rev: 'nosuch', dies: false },
+  { id: 'a previous-checkout reflog of a branch', rev: 'topic@{-1}', dies: false },
+];
+
+const FAMILY_TIMEOUT = 120_000;
+
+describe.skipIf(!GIT_AVAILABLE)('rebase todo revision that dies the parse interop', () => {
+  describe.each(REVISION_FAMILIES)('Given a todo line naming $id', ({ rev, config, dies }) => {
+    describe('When both tools run it', () => {
+      it(
+        'Then both refuse alike: a fault or a die, and the same state',
+        async () => {
+          // Arrange
+          const sut = refuseBoth;
+          const setup = (dir: string): void => {
+            for (const [key, value] of config ?? []) dated(dir, 'config', key, value);
+          };
+
+          // Act
+          const { theirs, ours, gitResult, data } = await sut([T1, typed('pick', rev)], { setup });
+
+          // Assert
+          expect(gitResult.exitCode).toBe(dies ? 128 : 1);
+          expect(data?.code === 'REBASE_TODO_INVALID').toBe(!dies);
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+          expect(refusalState(ours).head).toBe(
+            dies ? 'ref: refs/heads/topic\n' : `${oidOf(ours, 'main')}\n`,
+          );
+        },
+        FAMILY_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(['continue', 'skip', 'abort'] as const)(
+    'Given a state git left when a revision died the parse',
+    (resume) => {
+      describe(`When both tools ${resume}`, () => {
+        it(
+          'Then both end in the same state',
+          async () => {
+            // Arrange
+            const { theirs, ours } = await refuseBoth([T1, typed('pick', 'topic@{u}')]);
+
+            // Act
+            const git = gitResume(theirs, resume);
+            const data = await tsgitResume(ours, resume);
+
+            // Assert
+            expect(git.exitCode).toBe(resume === 'abort' ? 0 : 128);
+            expect(data === undefined).toBe(resume === 'abort');
+            expect(refusalState(ours)).toEqual(refusalState(theirs));
+          },
+          FAMILY_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe('Given the state git left when a revision died the parse', () => {
+    describe('When tsgit aborts it', () => {
+      it(
+        'Then the result equals git aborting its own twin',
+        async () => {
+          // Arrange
+          const first = await refuseBoth([T1, typed('pick', 'topic@{u}')]);
+          const twin = await refuseBoth([T1, typed('pick', 'topic@{u}')]);
+
+          // Act
+          const data = await tsgitResume(first.theirs, 'abort');
+          gitResume(twin.theirs, 'abort');
+
+          // Assert
+          expect(data).toBeUndefined();
+          expect(refusalState(first.theirs)).toEqual(refusalState(twin.theirs));
+        },
+        FAMILY_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given the state tsgit left when a revision died the parse', () => {
+    describe('When git aborts it', () => {
+      it(
+        'Then the result equals git aborting its own twin',
+        async () => {
+          // Arrange
+          const mine = await refuseBoth([T1, typed('pick', 'topic@{u}')]);
+          const twin = await refuseBoth([T1, typed('pick', 'topic@{u}')]);
+
+          // Act
+          const git = gitResume(mine.ours, 'abort');
+          gitResume(twin.theirs, 'abort');
+
+          // Assert
+          expect(git.exitCode).toBe(0);
+          expect(refusalState(mine.ours)).toEqual(refusalState(twin.theirs));
+        },
+        FAMILY_TIMEOUT,
+      );
+    });
+  });
+  describe('Given the state a dying revision left and a branch that moved on', () => {
+    describe('When both tools abort', () => {
+      it(
+        'Then the branch returns to the original tip and both log alike',
+        async () => {
+          // Arrange
+          const { theirs, ours } = await refuseBoth([T1, typed('pick', 'topic@{u}')]);
+          for (const dir of [theirs, ours]) commitFile(dir, 'extra', 'extra');
+
+          // Act
+          const git = gitResume(theirs, 'abort');
+          const data = await tsgitResume(ours, 'abort');
+
+          // Assert
+          expect(git.exitCode).toBe(0);
+          expect(data).toBeUndefined();
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+        },
+        FAMILY_TIMEOUT,
+      );
+    });
+  });
+});

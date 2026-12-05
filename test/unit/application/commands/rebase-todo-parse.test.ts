@@ -1615,5 +1615,131 @@ describe('rebase start writes its state before post-checkout fires', () => {
   });
 });
 
+const dataOfRun = async (
+  ctx: Context,
+  interactive: ReadonlyArray<RebaseInstruction>,
+): Promise<unknown> => {
+  try {
+    await rebaseRun(ctx, { upstream: 'main', interactive });
+  } catch (error) {
+    return (error as { data: unknown }).data;
+  }
+  throw new Error('expected a refusal');
+};
+
+const dies = async (s: Awaited<ReturnType<typeof seed>>, revision: string) => {
+  const data = await dataOfRun(s.ctx, [
+    { action: 'pick', oid: s.t1 },
+    { action: 'pick', oid: revision as ObjectId },
+  ]);
+  return { data };
+};
+
+describe('rebaseRun with a revision git dies on while it parses the todo', () => {
+  describe.each([
+    ['an upstream the branch lacks', 'topic@{u}', 'BRANCH_MARK_UNRESOLVED'],
+    ['a reflog entry HEAD lacks', 'HEAD@{99}', 'REFLOG_ENTRY_OUT_OF_RANGE'],
+  ])('Given a todo line naming %s', (_name, revision, code) => {
+    describe('When run refuses', () => {
+      it('Then the error propagates and no hook fired but pre-rebase', async () => {
+        // Arrange
+        const s = await seed();
+        const fired = s.hooks.calls.length;
+        const sut = dies;
+
+        // Act
+        const result = await sut(s, revision);
+
+        // Assert
+        expect((result.data as { code: string }).code).toBe(code);
+        expect(s.hooks.calls.slice(fired).map((call) => call.name)).toEqual(['pre-rebase']);
+      });
+
+      it("Then git's basic state stays, HEAD stays on the branch and no ORIG_HEAD exists", async () => {
+        // Arrange
+        const s = await seed();
+        const sut = dies;
+
+        // Act
+        await sut(s, revision);
+
+        // Assert
+        const snapshot = await snapshotOf(s.ctx);
+        expect(snapshot.rebaseMerge).toEqual(BASIC_STATE);
+        expect(snapshot.todo).toBe(`pick ${s.t1}\npick ${revision}\n`);
+        expect(snapshot.headAttached).toBe(true);
+        expect(snapshot.origHeadExists).toBe(false);
+        expect(await readMerge(s.ctx, 'orig-head')).toBe(`${s.t2}\n`);
+      });
+    });
+  });
+
+  describe('Given the state a dying revision left', () => {
+    describe('When abort runs', () => {
+      it('Then HEAD logs the return twice, the branch is untouched and the state is gone', async () => {
+        // Arrange
+        const s = await seed();
+        await dies(s, 'topic@{u}');
+        const branchLog = await reflogMessages(s.ctx, 'refs/heads/topic');
+        const sut = rebaseAbort;
+
+        // Act
+        const result = await sut(s.ctx);
+
+        // Assert
+        expect(result).toEqual({ head: s.t2, headName: 'refs/heads/topic' });
+        expect((await reflogMessages(s.ctx, 'HEAD')).slice(0, 3)).toEqual([
+          'rebase (abort): returning to refs/heads/topic',
+          'rebase (abort): returning to refs/heads/topic',
+          'checkout: moving from other to topic',
+        ]);
+        expect(await reflogMessages(s.ctx, 'refs/heads/topic')).toEqual(branchLog);
+        expect(await readGit(s.ctx, 'HEAD')).toBe('ref: refs/heads/topic\n');
+        expect(await ctx_exists(s.ctx, 'rebase-merge')).toBe(false);
+      });
+    });
+
+    describe('When the branch moved on before abort runs', () => {
+      it('Then the branch returns to the original tip with its own reflog entry', async () => {
+        // Arrange
+        const s = await seed();
+        await dies(s, 'topic@{u}');
+        await writeAddCommit(s.ctx, 'extra', 'extra\n', 'extra');
+        const sut = rebaseAbort;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(await branchTip(s.ctx, 'topic')).toBe(s.t2);
+        expect((await reflogMessages(s.ctx, 'refs/heads/topic'))[0]).toBe(
+          'rebase (abort): returning to refs/heads/topic',
+        );
+        expect(await ctx_exists(s.ctx, 'extra')).toBe(false);
+      });
+    });
+
+    describe.each([
+      ['continue', rebaseContinue],
+      ['skip', rebaseSkip],
+    ] as const)('When %s runs', (_name, resume) => {
+      it('Then it dies on the same revision and leaves the state bytes alone', async () => {
+        // Arrange
+        const s = await seed();
+        await dies(s, 'topic@{u}');
+        const before = await snapshotOf(s.ctx);
+        const sut = resume;
+
+        // Act
+        const error = await sut(s.ctx).catch((thrown: unknown) => thrown);
+
+        // Assert
+        expect((error as { data: { code: string } }).data.code).toBe('BRANCH_MARK_UNRESOLVED');
+        expect(await snapshotOf(s.ctx)).toEqual(before);
+      });
+    });
+  });
+});
+
 const ctx_exists = (ctx: Context, relative: string): Promise<boolean> =>
   ctx.fs.exists(`${ctx.layout.gitDir}/${relative}`);
