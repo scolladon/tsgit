@@ -1262,6 +1262,28 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe('Given pick t1, reword t2 with a new message and a tree, refused', () => {
+    describe('When the tree line is deleted and continue runs', () => {
+      it('Then t2 keeps its own message', async () => {
+        // Arrange
+        const s = await seed();
+        await refusalOf(s.ctx, [
+          { action: 'pick', oid: s.t1 },
+          { action: 'reword', oid: s.t2, message: 'NEW' },
+          { action: 'pick', oid: s.tree },
+        ]);
+        await repair(s, `pick ${s.t1}\nreword ${s.t2}\n`);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(await messageOf(s.ctx, await branchTip(s.ctx, 'topic'))).toBe('t2\n');
+      });
+    });
+  });
+
   describe.each([
     ['a comment', '# nothing\n'],
     ['a blank line', '\n'],

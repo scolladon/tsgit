@@ -240,7 +240,8 @@ await repo.rebase.run({
 - **Any commit may be named.** A line takes any commit git resolves, including
   one outside the range, an ancestor of `onto` (it stops empty), a tag (peeled)
   or a revision expression.
-- **Refusals.** An empty list, a `reword` without a `message`, or a
+- **Refusals.** An empty list, a revision that is empty or holds whitespace, a
+  `reword` without a `message`, or a
   `reword`/`squash` whose `message` cleans to empty throw `INVALID_OPTION`,
   leaving nothing. git's todo faults (an unresolvable revision, a missing
   object, a non-commit by peeled type, a merge commit on any verb but `drop`, a
@@ -249,8 +250,13 @@ await repo.rebase.run({
   `post-checkout`, leaving git's not-started state (the seven files; `autostash`
   kept). `continue` and `skip` re-refuse while the todo still has a fault; once
   `git-rebase-todo` is repaired (for example by `git rebase --edit-todo`) they
-  replay it from HEAD, and `abort` restores. An all-`drop` list finishes with
-  the branch at `onto`.
+  replay it from HEAD, and `abort` restores. A resumed `reword` or `squash`
+  uses the commit's own message: the not-started state keeps no supplied
+  message, so the route after a refusal that must keep a message is `abort()`
+  then `run()` again. A todo with no byte refuses `REBASE_TODO_INVALID` with an
+  empty `faults` list, as git's `no commits parsed`; one repaired to hold
+  `label`, `reset` or `merge` lines refuses `INVALID_OPTION` (`abort` still
+  works). An all-`drop` list finishes with the branch at `onto`.
 - **`post-rewrite amend`.** Each `squash` or `fixup` amends the group commit, so the `post-rewrite` hook also runs with `amend`, fed `<previous> <created>` for that commit, once per meld commit, besides the `rebase` call at the end. A `reword` amend, and the group re-commit that follows a skipped meld member, fire it too.
 
 ## Hooks the sequencer fires
