@@ -170,8 +170,21 @@ const parseLine = (line: string): RebaseTodoLine => {
   return { action: 'merge', oid: merge[1]!, labels: merge[2]!.split(' '), subject: merge[3]! };
 };
 
-export const parseRebaseTodo = (text: string): ReadonlyArray<RebaseTodoLine> =>
+// git reads a line holding only blanks, a carriage return or a `#` after its indentation as a comment.
+const COMMENT_LINE = /^[ \t]*(#|\r|$)/;
+
+/** An instruction with its 1-based line in the todo text: git numbers its faults by that line, comments and blanks counted. */
+export interface SourcedTodoLine {
+  readonly number: number;
+  readonly line: RebaseTodoLine;
+}
+
+export const parseRebaseTodoLines = (text: string): ReadonlyArray<SourcedTodoLine> =>
   text
     .split('\n')
-    .filter((line) => line !== '' && !line.startsWith('#'))
-    .map(parseLine);
+    .map((source, index) => ({ source, number: index + 1 }))
+    .filter(({ source }) => !COMMENT_LINE.test(source))
+    .map(({ source, number }) => ({ number, line: parseLine(source) }));
+
+export const parseRebaseTodo = (text: string): ReadonlyArray<RebaseTodoLine> =>
+  parseRebaseTodoLines(text).map(({ line }) => line);

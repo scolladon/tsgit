@@ -3,10 +3,17 @@ import { describe, expect, it } from 'vitest';
 import {
   markOriginallyEmpty,
   parseRebaseTodo,
+  parseRebaseTodoLines,
   type RebaseTodoEntry,
   serializeRebaseTodo,
 } from '../../../../src/domain/rebase/index.js';
-import { arbOid, arbRebaseMergesTodo, arbRebaseTodoList, arbSubject } from './arbitraries.js';
+import {
+  arbOid,
+  arbRebaseMergesTodo,
+  arbRebaseTodoEntry,
+  arbRebaseTodoList,
+  arbSubject,
+} from './arbitraries.js';
 
 const MARK = ' # empty';
 
@@ -98,6 +105,44 @@ describe('git todo line forms', () => {
             },
           ),
           { numRuns: 200 },
+        );
+      });
+    });
+  });
+});
+
+describe('todo line numbers', () => {
+  describe('Given instructions interleaved with comment and blank lines', () => {
+    describe('When parsed with their lines', () => {
+      it('Then each instruction is numbered by its line in the text', () => {
+        // Arrange
+        const sut = parseRebaseTodoLines;
+        const arbFiller = fc.constantFrom('', '# note', '  # note', ' \t');
+
+        // Act + Assert
+        fc.assert(
+          fc.property(
+            fc.array(
+              fc.record({
+                before: fc.array(arbFiller, { maxLength: 3 }),
+                entry: arbRebaseTodoEntry(),
+              }),
+              { maxLength: 8 },
+            ),
+            (items) => {
+              const rows = items.flatMap(({ before, entry }) => [
+                ...before,
+                serializeRebaseTodo([entry]).slice(0, -1),
+              ]);
+              const parsed = sut(`${rows.join('\n')}\n`);
+              const expected = rows.flatMap((row, index) =>
+                /^(#| |\t|$)/.test(row) ? [] : [index + 1],
+              );
+              expect(parsed.map(({ number }) => number)).toEqual(expected);
+              expect(parsed.map(({ line }) => line)).toEqual(items.map(({ entry }) => entry));
+            },
+          ),
+          { numRuns: 100 },
         );
       });
     });

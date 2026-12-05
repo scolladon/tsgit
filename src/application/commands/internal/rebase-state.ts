@@ -21,12 +21,14 @@ import {
   type FixupMessage,
   parseAuthorScript,
   parseRebaseTodo,
+  parseRebaseTodoLines,
   type RebaseBackupHeader,
   type RebaseLabelLine,
   type RebaseResetLine,
   type RebaseTodoAction,
   type RebaseTodoLine,
   rebaseTodoBackup,
+  type SourcedTodoLine,
   serializeAuthorScript,
   serializeRebaseTodo,
 } from '../../../domain/rebase/index.js';
@@ -432,7 +434,11 @@ const readTodoSides = async (
 
 /** The live todo as written, its lines unresolved: a not-started rebase may name no commit. */
 export const readLiveTodo = async (ctx: Context): Promise<ReadonlyArray<RebaseTodoLine>> =>
-  parseRebaseTodo(await ctx.fs.readUtf8(file(ctx, 'git-rebase-todo')));
+  (await readLiveTodoLines(ctx)).map(({ line }) => line);
+
+/** The live todo's lines, each with its line in the file: git numbers a parser fault by it. */
+export const readLiveTodoLines = async (ctx: Context): Promise<ReadonlyArray<SourcedTodoLine>> =>
+  parseRebaseTodoLines(await ctx.fs.readUtf8(file(ctx, 'git-rebase-todo')));
 
 /** git counts a comment or a blank line as a todo item: only a file of no byte holds no line. */
 export const liveTodoHoldsNoLine = async (ctx: Context): Promise<boolean> =>

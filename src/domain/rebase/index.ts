@@ -17,11 +17,13 @@ export {
   type FixupMessage,
   markOriginallyEmpty,
   parseRebaseTodo,
+  parseRebaseTodoLines,
   type RebaseLabelLine,
   type RebaseResetLine,
   type RebaseTodoAction,
   type RebaseTodoEntry,
   type RebaseTodoLine,
+  type SourcedTodoLine,
   serializeRebaseTodo,
 } from './todo.js';
 export { type RebaseBackupHeader, rebaseTodoBackup } from './todo-help.js';

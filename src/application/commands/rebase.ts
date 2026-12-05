@@ -149,7 +149,7 @@ import {
   type RedundantCommitPolicy,
   readAutostash,
   readCurrentFixups,
-  readLiveTodo,
+  readLiveTodoLines,
   readMessageSquash,
   readRebaseProgress,
   readRebaseState,
@@ -1278,10 +1278,12 @@ const replanNotStarted = async (
   progress: RebaseProgress,
 ): Promise<RebaseProgress> => {
   if (await liveTodoHoldsNoLine(ctx)) throw rebaseTodoInvalid([]);
-  const lines = commitLines(await readLiveTodo(ctx));
+  const sourced = await readLiveTodoLines(ctx);
+  const lines = commitLines(sourced.map(({ line }) => line));
   const parse = await parseTodoInstructions(
     ctx,
     lines.map(({ action, oid }) => ({ action, oid })),
+    sourced.map(({ number }) => number),
   );
   if (parse.kind === 'faulty') throw rebaseTodoInvalid(parse.faults);
   const remaining = parse.planned.map(({ action, oid }, index) => {
@@ -1735,10 +1737,12 @@ const classifyTodoLine = async (
   return { kind: 'planned', planned: await plannedOf(ctx, inst, verdict.id) };
 };
 
-/** git's todo-list parser: every line, every fault, no throw. */
+/** git's todo-list parser: every line, every fault, no throw. A fault is numbered by the
+ *  line's place in the todo file when the caller read one, else by its place in the list. */
 const parseTodoInstructions = async (
   ctx: Context,
   instructions: ReadonlyArray<RebaseInstruction>,
+  fileLines: ReadonlyArray<number> = instructions.map((_, index) => index + 1),
 ): Promise<TodoParse> => {
   const planned: PlannedInstruction[] = [];
   const faults: RebaseTodoFault[] = [];
@@ -1746,7 +1750,12 @@ const parseTodoInstructions = async (
   for (const [index, inst] of instructions.entries()) {
     const outcome = await classifyTodoLine(ctx, inst, opened);
     if (outcome.kind === 'fault') {
-      faults.push({ line: index + 1, action: inst.action, revision: inst.oid, ...outcome.detail });
+      faults.push({
+        line: fileLines[index]!,
+        action: inst.action,
+        revision: inst.oid,
+        ...outcome.detail,
+      });
       continue;
     }
     planned.push(outcome.planned);

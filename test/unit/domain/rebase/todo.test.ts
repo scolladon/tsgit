@@ -3,6 +3,7 @@ import type { TsgitError } from '../../../../src/domain/error.js';
 import {
   markOriginallyEmpty,
   parseRebaseTodo,
+  parseRebaseTodoLines,
   type RebaseTodoEntry,
   type RebaseTodoLine,
   serializeRebaseTodo,
@@ -266,6 +267,25 @@ describe('rebase todo grammar', () => {
 
         // Assert
         expect(caught?.data.code).toBe('INVALID_SEQUENCER_TODO');
+      });
+    });
+  });
+
+  describe('Given parseRebaseTodoLines', () => {
+    describe('When the text holds comments, blank lines and instructions', () => {
+      it('Then each instruction carries its 1-based line in the text', () => {
+        // Arrange
+        const sut = parseRebaseTodoLines;
+
+        // Act
+        const result = sut('# keep\npick aaaaaaa\n\n  # indented\nlabel x\ndrop bbbbbbb # s\n');
+
+        // Assert
+        expect(result).toEqual([
+          { number: 2, line: { action: 'pick', oid: 'aaaaaaa' } },
+          { number: 5, line: { action: 'label', label: 'x' } },
+          { number: 6, line: { action: 'drop', oid: 'bbbbbbb', subject: 's' } },
+        ]);
       });
     });
   });

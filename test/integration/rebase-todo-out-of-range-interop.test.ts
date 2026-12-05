@@ -866,6 +866,34 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
       );
     });
   });
+  describe.each(['continue', 'skip'] as const)(
+    'Given a refused todo repaired with comments before a faulty line',
+    (resume) => {
+      describe(`When both tools ${resume}`, () => {
+        it(
+          'Then both number the fault by its line in the file and leave the same state',
+          async () => {
+            // Arrange
+            const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+            for (const dir of [theirs, ours]) {
+              writeRepair(dir, '# keep\npick T1\n\n  # note\npick nosuch2\n');
+            }
+
+            // Act
+            const git = gitResume(theirs, resume);
+            const data = await tsgitResume(ours, resume);
+
+            // Assert
+            expect(git.exitCode).toBe(1);
+            expect(rebuiltLines(faultsOf(data), theirs)).toEqual(gitStderrErrors(git.stderr));
+            expect(faultsOf(data).map(({ line: number }) => number)).toEqual([5]);
+            expect(refusalState(ours)).toEqual(refusalState(theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 
   describe.each([
     ['continue', '-C'],

@@ -1348,6 +1348,29 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe.each([
+    ['continue', rebaseContinue],
+    ['skip', rebaseSkip],
+  ] as const)('Given a repaired todo with comments and a faulty line', (name, resume) => {
+    describe(`When ${name} runs`, () => {
+      it('Then the fault is numbered by its line in the file, comments counted', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `# keep\npick ${s.t1}\n\n  # note\npick nosuch2\n`);
+        const sut = resume;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [{ line: 5, action: 'pick', revision: 'nosuch2', reason: 'unresolvable' }],
+        });
+      });
+    });
+  });
+
   describe('Given pick t1, reword t2 with a new message and a tree, refused', () => {
     describe('When the tree line is deleted and continue runs', () => {
       it('Then t2 keeps its own message', async () => {
