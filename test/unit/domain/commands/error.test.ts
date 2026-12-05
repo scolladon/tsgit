@@ -90,6 +90,7 @@ import {
   pushRemoteNotUpstream,
   pushSourceUnmatched,
   pushUpstreamNameMismatch,
+  rebaseTodoInvalid,
   remoteAdvertisesNoRefs,
   remoteExists,
   remoteNameInvalid,
@@ -2318,6 +2319,16 @@ describe('domain commands error — extractDetail message formatting', () => {
     ],
     [{ code: 'EMPTY_COMMIT_SET' }, 'EMPTY_COMMIT_SET: empty commit set passed'],
     [
+      {
+        code: 'REBASE_TODO_INVALID',
+        faults: [
+          { line: 2, action: 'pick', revision: 'abc', reason: 'not-a-commit', type: 'tree' },
+          { line: 3, action: 'reword', revision: 'def', reason: 'unresolvable' },
+        ],
+      },
+      'REBASE_TODO_INVALID: invalid rebase todo: line 2 (not-a-commit), line 3 (unresolvable)',
+    ],
+    [
       { code: 'CANNOT_PICK_NON_COMMIT', revision: 'HEAD:d/f', type: 'blob' },
       "CANNOT_PICK_NON_COMMIT: HEAD:d/f: can't cherry-pick a blob",
     ],
@@ -2474,6 +2485,31 @@ describe('domain commands error — extractDetail message formatting', () => {
 
         // Assert
         expect(sut.message).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given the rebaseTodoInvalid error helper', () => {
+    describe('When called with a not-a-commit fault and an unresolvable fault whose revision carries a control byte', () => {
+      it('Then data carries every fault in order with the revision sanitised', () => {
+        // Arrange
+        const sut = rebaseTodoInvalid;
+        const faults = [
+          { line: 1, action: 'pick', revision: 'abc', reason: 'not-a-commit', type: 'tree' },
+          { line: 4, action: 'drop', revision: 'x\u001b', reason: 'unresolvable' },
+        ] as const;
+
+        // Act
+        const result = sut(faults);
+
+        // Assert
+        expect(result.data).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [faults[0], { ...faults[1], revision: sanitizeForDisplay('x\u001b') }],
+        });
+        expect(result.data).not.toEqual(
+          expect.objectContaining({ faults: [faults[0], faults[1]] }),
+        );
       });
     });
   });

@@ -6,6 +6,7 @@ import { MAX_OBJECT_ID_IN_ERROR, type ObjectType } from '../objects/error.js';
 import type { FilePath, ObjectId, RefName } from '../objects/object-id.js';
 import type { RevParseEntry } from '../objects/rev-parse-entry.js';
 import type { ReceivePackResponse as ReportStatus } from '../protocol/receive-pack.js';
+import type { RebaseTodoAction } from '../rebase/todo.js';
 import type { PendingOperation } from '../sequencer/operation-labels.js';
 import type { ConfigScope } from './config-scope.js';
 
@@ -31,6 +32,18 @@ export interface RejectedFetchUpdate {
   readonly newId: ObjectId;
   readonly rejection: FetchRejection;
 }
+
+/** One todo line git's parser rejects. */
+export type RebaseTodoFault = {
+  /** 1-based, as git numbers the todo's lines. */
+  readonly line: number;
+  readonly action: RebaseTodoAction;
+  /** The line's revision as given, sanitised. */
+  readonly revision: string;
+} & (
+  | { readonly reason: 'unresolvable' | 'missing-object' | 'merge-commit' | 'no-previous-commit' }
+  | { readonly reason: 'not-a-commit'; readonly type: ObjectType }
+);
 
 export type CommandError =
   | {
@@ -516,6 +529,7 @@ export type CommandError =
       readonly printed?: ReadonlyArray<RevParseEntry>;
     }
   | { readonly code: 'INVALID_SEQUENCER_TODO'; readonly reason: string }
+  | { readonly code: 'REBASE_TODO_INVALID'; readonly faults: ReadonlyArray<RebaseTodoFault> }
   | { readonly code: 'CHERRY_PICK_MERGE_NO_MAINLINE'; readonly commit: ObjectId }
   | { readonly code: 'REVERT_MERGE_NO_MAINLINE'; readonly commit: ObjectId }
   | { readonly code: 'NO_NAMES'; readonly oid: ObjectId }
@@ -1552,6 +1566,13 @@ export const ambiguousOidPrefix = (
 // (sanitised — a mid-write crash can leave control bytes behind).
 export const invalidSequencerTodo = (reason: string): TsgitError =>
   new TsgitError({ code: 'INVALID_SEQUENCER_TODO', reason: sanitizeForDisplay(reason) });
+
+// git's todo parser reports every faulty line, then dies once.
+export const rebaseTodoInvalid = (faults: ReadonlyArray<RebaseTodoFault>): TsgitError =>
+  new TsgitError({
+    code: 'REBASE_TODO_INVALID',
+    faults: faults.map((f) => ({ ...f, revision: sanitizeForDisplay(f.revision) })),
+  });
 
 // Picking a merge commit with no chosen mainline (`-m`). `commit` is a validated
 // 40-hex oid, embedded verbatim.

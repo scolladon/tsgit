@@ -766,6 +766,8 @@ function extractDetail(data: TsgitErrorData): string {
       return `short object id ${data.prefix} is ambiguous (${data.candidates.length} candidates)`;
     case 'INVALID_SEQUENCER_TODO':
       return `invalid sequencer todo: ${data.reason}`;
+    case 'REBASE_TODO_INVALID':
+      return `invalid rebase todo: ${data.faults.map((f) => `line ${f.line} (${f.reason})`).join(', ')}`;
     case 'CHERRY_PICK_MERGE_NO_MAINLINE':
     case 'REVERT_MERGE_NO_MAINLINE':
       return `commit ${data.commit} is a merge but no -m option was given`;
