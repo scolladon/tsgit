@@ -492,50 +492,48 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a corrupt first commit-ish cand
     });
   });
 
-  describe.each([
-    { variant: 'non-hex', reason: 'missing-object', parsed: false },
-    { variant: 'truncated', reason: 'missing-object', parsed: false },
-    { variant: 'absent', reason: 'missing-object', parsed: false },
-    { variant: 'missing-ref', reason: 'missing-object', parsed: false },
-  ] as const)('Given $variant', ({ variant, reason, parsed }) => {
-    describe('When git rebase -i and rebaseRun take the todo pick x', () => {
-      it('Then both refuse the line and leave the started rebase, as git does', async () => {
-        // Arrange
-        const { dir, c1, c2 } = await copyFixture(variant);
-        const expected = tryRunGitWithExit(['-C', dir, 'rebase', '-i', c1], {
-          env: { ...runGitEnv(), ...identity, GIT_SEQUENCE_EDITOR: "printf 'pick x\\n' >" },
-        });
-        const liveTodo = 'rebase-merge/git-rebase-todo';
-        const gitTodo = readFileSync(path.join(dir, '.git', liveTodo), 'utf8');
-        const gitHead = git(dir, 'rev-parse', 'HEAD').trim();
-        runGit(['-C', dir, 'rebase', '--abort'], { env: identity });
-        const ctx = createNodeContext({ workDir: dir });
-        const sut = rebaseRun;
+  describe.each(['non-hex', 'truncated', 'absent', 'missing-ref'] as const)(
+    'Given %s',
+    (variant) => {
+      describe('When git rebase -i and rebaseRun take the todo pick x', () => {
+        it('Then both refuse the line and leave the started rebase, as git does', async () => {
+          // Arrange
+          const { dir, c1, c2 } = await copyFixture(variant);
+          const expected = tryRunGitWithExit(['-C', dir, 'rebase', '-i', c1], {
+            env: { ...runGitEnv(), ...identity, GIT_SEQUENCE_EDITOR: "printf 'pick x\\n' >" },
+          });
+          const liveTodo = 'rebase-merge/git-rebase-todo';
+          const gitTodo = readFileSync(path.join(dir, '.git', liveTodo), 'utf8');
+          const gitHead = git(dir, 'rev-parse', 'HEAD').trim();
+          runGit(['-C', dir, 'rebase', '--abort'], { env: identity });
+          const ctx = createNodeContext({ workDir: dir });
+          const sut = rebaseRun;
 
-        // Act
-        const result = await sut(ctx, {
-          upstream: c1,
-          interactive: [{ action: 'pick', oid: 'x' }],
-        }).catch((error: TsgitError) => error);
+          // Act
+          const result = await sut(ctx, {
+            upstream: c1,
+            interactive: [{ action: 'pick', oid: 'x' }],
+          }).catch((error: TsgitError) => error);
 
-        // Assert
-        expect(expected.exitCode).toBe(1);
-        expect(expected.stderr).toContain('error: invalid line 1: pick x');
-        expect(expected.stderr.includes("error: could not parse 'x'")).toBe(parsed);
-        expect((result as TsgitError).data).toEqual({
-          code: 'REBASE_TODO_INVALID',
-          faults: [{ line: 1, action: 'pick', revision: 'x', reason }],
+          // Assert
+          expect(expected.exitCode).toBe(1);
+          expect(expected.stderr).toContain('error: invalid line 1: pick x');
+          expect(expected.stderr).not.toContain("error: could not parse 'x'");
+          expect((result as TsgitError).data).toEqual({
+            code: 'REBASE_TODO_INVALID',
+            faults: [{ line: 1, action: 'pick', revision: 'x', reason: 'missing-object' }],
+          });
+          expect(gitHead).toBe(c1);
+          expect(gitTodo).toBe('pick x\n');
+          expect(existsSync(path.join(dir, '.git', 'rebase-merge'))).toBe(true);
+          expect(git(dir, 'rev-parse', 'HEAD').trim()).toBe(c1);
+          expect(readFileSync(path.join(dir, '.git', liveTodo), 'utf8')).toBe(gitTodo);
+          runGit(['-C', dir, 'rebase', '--abort'], { env: identity });
+          expect(git(dir, 'rev-parse', 'HEAD').trim()).toBe(c2);
         });
-        expect(gitHead).toBe(c1);
-        expect(gitTodo).toBe('pick x\n');
-        expect(existsSync(path.join(dir, '.git', 'rebase-merge'))).toBe(true);
-        expect(git(dir, 'rev-parse', 'HEAD').trim()).toBe(c1);
-        expect(readFileSync(path.join(dir, '.git', liveTodo), 'utf8')).toBe(gitTodo);
-        runGit(['-C', dir, 'rebase', '--abort'], { env: identity });
-        expect(git(dir, 'rev-parse', 'HEAD').trim()).toBe(c2);
       });
-    });
-  });
+    },
+  );
 
   /** A branch `side` off c1 whose `f` conflicts with main's c2: a rebase-merges run onto it stops on c2. */
   const plantConflictingSide = (dir: string, c1: string): void => {

@@ -817,14 +817,18 @@ describe('rebaseRun refusing a faulty todo leaves git state', () => {
         // Arrange
         const s = await seed();
         await s.ctx.fs.appendUtf8(`${s.ctx.layout.gitDir}/config`, '\n[commit]\n\tcleanup\n');
+        const fired = s.hooks.calls.length;
 
         // Act
         const result = await refusalOf(s.ctx, faultyTodo(s));
 
         // Assert
-        expect((result as { code: string }).code).not.toBe('REBASE_TODO_INVALID');
+        expect(result).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
         expect(await ctx_exists(s.ctx, 'ORIG_HEAD')).toBe(false);
         expect(await readGit(s.ctx, 'HEAD')).toBe('ref: refs/heads/topic\n');
+        expect(
+          s.hooks.calls.slice(fired).map((call) => [call.name, ...call.args].join(' ')),
+        ).toEqual(['pre-rebase main']);
       });
     });
   });
@@ -836,9 +840,14 @@ describe('rebaseRun refusing a faulty todo leaves git state', () => {
         const s = await seed();
 
         // Act
-        await refusalOf(s.ctx, []);
+        const result = await refusalOf(s.ctx, []);
 
         // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'interactive',
+          reason: 'nothing to do',
+        });
         expect(await ctx_exists(s.ctx, 'ORIG_HEAD')).toBe(false);
       });
     });
@@ -1064,6 +1073,23 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe('Given an edit line repaired to carry the commit subjects', () => {
+    describe('When continue runs', () => {
+      it('Then done keeps the lines with their subjects', async () => {
+        // Arrange
+        const s = await refused((x) => ({ action: 'edit', oid: x.s1 }));
+        await repair(s, `pick ${s.t1} # t1\nedit ${s.s1} # s1\n`);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(await readMerge(s.ctx, 'done')).toBe(`pick ${s.t1} # t1\nedit ${s.s1} # s1\n`);
+      });
+    });
+  });
+
   describe('Given pick o1 first and a faulty line, repaired to pick o1 then pick t1', () => {
     describe('When continue runs', () => {
       it('Then o1 is fast-forwarded and post-rewrite lists o1 first', async () => {
@@ -1166,9 +1192,10 @@ describe('rebase resuming a todo that refused', () => {
         const sut = rebaseSkip;
 
         // Act
-        await dataOf(() => sut(s.ctx));
+        const result = await dataOf(() => sut(s.ctx));
 
         // Assert
+        expect(result).toEqual(faultOnTree(s));
         expect(await s.ctx.fs.readUtf8(`${s.ctx.layout.workDir}/a`)).toBe('1\n');
       });
     });
@@ -1211,6 +1238,57 @@ describe('rebase resuming a todo that refused', () => {
 
         // Assert
         expect(result).toEqual({ code: 'REBASE_TODO_INVALID', faults: [] });
+        expect(await snapshot(s.ctx)).toEqual(before);
+      });
+    });
+  });
+
+  const valueless = (s: Awaited<ReturnType<typeof seed>>): Promise<void> =>
+    s.ctx.fs.appendUtf8(`${s.ctx.layout.gitDir}/config`, '\n[commit]\n\tcleanup\n');
+
+  describe('Given a refused todo and a valueless commit.cleanup', () => {
+    describe('When continue runs', () => {
+      it('Then the cleanup refusal wins over the todo refusal and the state is unchanged', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await valueless(s);
+        const before = await snapshot(s.ctx);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'commit.cleanup',
+          source: `${s.ctx.layout.gitDir}/config`,
+          line: 11,
+        });
+        expect(await snapshot(s.ctx)).toEqual(before);
+      });
+    });
+
+    describe('When skip runs on a dirty tracked file', () => {
+      it('Then the file is reset, the cleanup refusal wins and the state is unchanged', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await valueless(s);
+        await s.ctx.fs.writeUtf8(`${s.ctx.layout.workDir}/a`, 'dirty\n');
+        const before = await snapshot(s.ctx);
+        const sut = rebaseSkip;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'commit.cleanup',
+          source: `${s.ctx.layout.gitDir}/config`,
+          line: 11,
+        });
+        expect(await s.ctx.fs.readUtf8(`${s.ctx.layout.workDir}/a`)).toBe('1\n');
         expect(await snapshot(s.ctx)).toEqual(before);
       });
     });

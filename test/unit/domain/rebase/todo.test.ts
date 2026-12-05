@@ -142,9 +142,10 @@ describe('rebase todo grammar', () => {
       it('Then the subject is "" and the bytes round-trip', () => {
         // Arrange
         const text = 'pick aaaaaaa # \n';
+        const sut = parseRebaseTodo;
 
         // Act
-        const result = parseRebaseTodo(text);
+        const result = sut(text);
 
         // Assert
         expect(result).toEqual([{ action: 'pick', oid: 'aaaaaaa', subject: '' }]);

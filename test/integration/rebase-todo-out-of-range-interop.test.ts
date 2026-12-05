@@ -630,10 +630,10 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
 
           // Assert
           expect(gitResult.exitCode).toBe(128);
-          expect(data?.code).not.toBe('REBASE_TODO_INVALID');
-          expect(data).toBeDefined();
+          expect(data).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
           for (const dir of [theirs, ours]) {
-            expect(refusalState(dir).origHead).not.toBe(`${oidOf(dir, 'topic')}\n`);
+            expect(refusalState(dir).origHead).toBe(`${oidOf(dir, 'side^1')}\n`);
+            expect(refusalState(dir).hooks).toBe('pre-rebase main\n');
             expect(refusalState(dir).state).toEqual({});
             expect(gitOut(dir, 'symbolic-ref', 'HEAD')).toBe('refs/heads/topic\n');
           }
@@ -643,6 +643,48 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
       );
     });
   });
+
+  describe.each([
+    ['continue', 'a clean tree', (_dir: string): void => undefined],
+    [
+      'skip',
+      'a dirty tracked file',
+      (dir: string): void => writeFileSync(path.join(dir, 'a'), 'dirty\n'),
+    ],
+  ] as const)(
+    'Given each tool on its refused state with a valueless commit.cleanup',
+    (resume, label, dirty) => {
+      describe(`When it receives a ${resume} over ${label}`, () => {
+        it(
+          'Then both refuse on the cleanup before the todo and leave the same state',
+          async () => {
+            // Arrange
+            const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+            for (const dir of [theirs, ours]) {
+              appendFileSync(path.join(dir, '.git', 'config'), '[commit]\n\tcleanup\n');
+              dirty(dir);
+            }
+            const before = refusalState(ours).state;
+
+            // Act
+            const git = gitResume(theirs, resume);
+            const data = await tsgitResume(ours, resume);
+
+            // Assert
+            expect(git.exitCode).toBe(128);
+            expect(git.stderr).toContain("missing value for 'commit.cleanup'");
+            expect(data).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+            expect(refusalState(ours).state).toEqual(before);
+            expect(readFileSync(path.join(ours, 'a'), 'utf8')).toBe(
+              readFileSync(path.join(theirs, 'a'), 'utf8'),
+            );
+            expect(refusalState(ours)).toEqual(refusalState(theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 
   describe.each([
     ['continue', 'a continue'],

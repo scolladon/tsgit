@@ -30,19 +30,23 @@ describe('rebase todo properties', () => {
     });
   });
 
-  describe('Given an arbitrary subjectless todo, When serialized then parsed', () => {
+  describe('Given an arbitrary todo mixing subjectless and subject-carrying lines, When serialized then parsed', () => {
     it('Then it round-trips', () => {
       // Arrange
       const sut = parseRebaseTodo;
+      const arbMixed = fc
+        .array(fc.tuple(arbRebaseTodoEntry(), fc.boolean()), { maxLength: 12 })
+        .map((rows) =>
+          rows.map(([entry, subjectless]) =>
+            subjectless ? { action: entry.action, oid: entry.oid } : entry,
+          ),
+        );
 
       // Act + Assert
       fc.assert(
-        fc.property(
-          arbRebaseTodoList().map((lines) => lines.map(({ action, oid }) => ({ action, oid }))),
-          (lines) => {
-            expect(sut(serializeRebaseTodo(lines))).toEqual(lines);
-          },
-        ),
+        fc.property(arbMixed, (lines) => {
+          expect(sut(serializeRebaseTodo(lines))).toEqual(lines);
+        }),
         { numRuns: 200 },
       );
     });
