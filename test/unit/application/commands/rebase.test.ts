@@ -2411,7 +2411,8 @@ describe('rebaseRun (interactive reword commit hooks)', () => {
 
         // Assert
         const amendHooks = log.filter(
-          (call) => call.name !== 'pre-rebase' && !rebaseRewriteCall(call),
+          (call) =>
+            call.name !== 'pre-rebase' && call.name !== 'post-checkout' && !rebaseRewriteCall(call),
         );
         expect(amendHooks.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
           { name: 'pre-commit', args: [], file: undefined },
@@ -4348,6 +4349,79 @@ describe('rebase — hooks', () => {
         const preRebase = runner.calls.filter((c) => c.name === 'pre-rebase');
         expect(preRebase).toHaveLength(1);
         expect(preRebase[0]?.args).toEqual(['main']);
+      });
+    });
+  });
+
+  describe('Given a flat rebase of topic onto main', () => {
+    describe('When run starts', () => {
+      it('Then post-checkout fires once with orig head, onto and 1 after pre-rebase', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const ctx = await seedDivergentHooked(runner);
+        const origHead = await resolveRef(ctx, 'refs/heads/topic' as RefName);
+        const onto = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        const fired = runner.calls.length;
+
+        // Act
+        await rebaseRun(ctx, { upstream: 'main' });
+
+        // Assert
+        const started = runner.calls.slice(fired);
+        expect(started.map((call) => call.name).slice(0, 2)).toEqual([
+          'pre-rebase',
+          'post-checkout',
+        ]);
+        const checkouts = started.filter((call) => call.name === 'post-checkout');
+        expect(checkouts.map((call) => call.args)).toEqual([[origHead, onto, '1']]);
+      });
+    });
+  });
+
+  describe('Given a rebaseMerges run of topic onto main', () => {
+    describe('When it starts', () => {
+      it('Then post-checkout fires once with orig head, onto and 1 after pre-rebase', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const ctx = await seedDivergentHooked(runner);
+        const origHead = await resolveRef(ctx, 'refs/heads/topic' as RefName);
+        const onto = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        const fired = runner.calls.length;
+
+        // Act
+        await rebaseRun(ctx, { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        const started = runner.calls.slice(fired);
+        expect(started.map((call) => call.name).slice(0, 2)).toEqual([
+          'pre-rebase',
+          'post-checkout',
+        ]);
+        const checkouts = started.filter((call) => call.name === 'post-checkout');
+        expect(checkouts.map((call) => call.args)).toEqual([[origHead, onto, '1']]);
+      });
+    });
+  });
+
+  describe('Given an interactive run whose first pick folds', () => {
+    describe('When it starts', () => {
+      it('Then post-checkout fires with orig head, the folded head and 1', async () => {
+        // Arrange
+        const { ctx, log, base, c1, c2 } = await seedScriptedReword({});
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c1 },
+            { action: 'drop', oid: c2 },
+          ],
+        });
+
+        // Assert
+        const checkouts = log.filter((call) => call.name === 'post-checkout');
+        expect(checkouts.map((call) => call.args)).toEqual([[c2, c1, '1']]);
       });
     });
   });
@@ -7263,7 +7337,9 @@ describe('rebaseRun (flat pick commit hooks)', () => {
         await sut(ctx, { upstream: 'main' });
 
         // Assert
-        const fired = log.filter((call) => call.name !== 'pre-rebase');
+        const fired = log.filter(
+          (call) => call.name !== 'pre-rebase' && call.name !== 'post-checkout',
+        );
         expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
           { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't1\n' },
           { name: 'post-commit', args: [], file: undefined },
@@ -7319,7 +7395,7 @@ describe('rebaseRun (flat pick commit hooks)', () => {
           runner.calls
             .slice(seeded)
             .map((call) => call.name)
-            .filter((name) => name !== 'pre-rebase'),
+            .filter((name) => name !== 'pre-rebase' && name !== 'post-checkout'),
         ).toEqual(['post-commit', 'post-commit', 'post-rewrite']);
       });
     });
@@ -7663,7 +7739,9 @@ describe('rebaseRun (interactive pick-step commit hooks)', () => {
         });
 
         // Assert
-        const fired = log.filter((call) => call.name !== 'pre-rebase');
+        const fired = log.filter(
+          (call) => call.name !== 'pre-rebase' && call.name !== 'post-checkout',
+        );
         expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
           { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't1\n' },
           { name: 'post-commit', args: [], file: undefined },
@@ -7708,10 +7786,11 @@ describe('rebaseRun (interactive pick-step commit hooks)', () => {
 
         // Assert
         expect(result.kind).toBe('stopped');
-        expect(log.filter((call) => call.name !== 'pre-rebase').map((call) => call.name)).toEqual([
-          'prepare-commit-msg',
-          'post-commit',
-        ]);
+        expect(
+          log
+            .filter((call) => call.name !== 'pre-rebase' && call.name !== 'post-checkout')
+            .map((call) => call.name),
+        ).toEqual(['prepare-commit-msg', 'post-commit']);
         expect((await reflogMessages(ctx, 'HEAD'))[0]).toBe('rebase (edit): t1');
       });
     });
@@ -7732,7 +7811,10 @@ describe('rebaseRun (interactive pick-step commit hooks)', () => {
         });
 
         // Assert
-        const fired = log.filter((call) => call.name !== 'pre-rebase' && !rebaseRewriteCall(call));
+        const fired = log.filter(
+          (call) =>
+            call.name !== 'pre-rebase' && call.name !== 'post-checkout' && !rebaseRewriteCall(call),
+        );
         expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
           { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't1\n' },
           { name: 'post-commit', args: [], file: undefined },
@@ -7906,7 +7988,9 @@ describe('rebaseRun (meld commit hooks)', () => {
         await sut(ctx, { upstream: base, interactive: meldTodo(seed, 'fixup') });
 
         // Assert
-        const fired = log.filter((call) => call.name !== 'pre-rebase');
+        const fired = log.filter(
+          (call) => call.name !== 'pre-rebase' && call.name !== 'post-checkout',
+        );
         expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
           {
             name: 'prepare-commit-msg',

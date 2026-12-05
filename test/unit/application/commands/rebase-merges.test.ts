@@ -1317,7 +1317,11 @@ describe('rebaseRun over an octopus that fast-forwards or fails before its last 
         await sut(ctx, { upstream: 'main', rebaseMerges: true });
 
         // Assert
-        expect(log.map((call) => call.name)).toEqual(['pre-rebase', 'post-rewrite']);
+        expect(log.map((call) => call.name)).toEqual([
+          'pre-rebase',
+          'post-checkout',
+          'post-rewrite',
+        ]);
       });
     });
   });
@@ -1335,6 +1339,7 @@ describe('rebaseRun over an octopus that fast-forwards or fails before its last 
         // Assert
         expect(log.map((call) => call.name)).toEqual([
           'pre-rebase',
+          'post-checkout',
           ...Array(3).fill(['prepare-commit-msg', 'post-commit']).flat(),
         ]);
       });

@@ -121,6 +121,7 @@ import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-re
 import { clearMergeMsg, readMergeHeads, writeOrigHead } from './internal/merge-state.js';
 import { namesNoObject } from './internal/misspelt-revision.js';
 import { isOriginallyEmpty, originallyEmptyOids } from './internal/original-empty.js';
+import { BRANCH_FLAG } from './internal/post-checkout.js';
 import { previousCheckoutArg } from './internal/prior-checkout.js';
 import { canFastForward } from './internal/rebase-fast-forward.js';
 import {
@@ -377,6 +378,10 @@ const restageCarried = async (
   }
 };
 
+/** git's `reset_head` runs post-checkout once HEAD is detached at the rebase start. */
+const firePostCheckoutAtStart = (ctx: Context, from: ObjectId, to: ObjectId): Promise<void> =>
+  runInformationalHook(ctx, 'post-checkout', { args: [from, to, BRANCH_FLAG] });
+
 /**
  * Detach HEAD onto `onto` — git's `rebase (start): checkout <onto>`. As a real
  * checkout it also resets the index + working tree to `onto`'s tree, so the
@@ -405,6 +410,7 @@ const detachHead = async (
     },
   ]);
   await restageCarried(ctx, carried);
+  await firePostCheckoutAtStart(ctx, fromHead, onto);
 };
 
 /**
@@ -1745,6 +1751,7 @@ const detachInteractive = async (
       reflog: { oldId: fromHead, newId: foldedHead, message: rebaseStartCheckout(ontoName) },
     },
   ]);
+  await firePostCheckoutAtStart(ctx, fromHead, foldedHead);
 };
 
 /** Fast-forward the detached HEAD onto `target` (kept verbatim — its first parent

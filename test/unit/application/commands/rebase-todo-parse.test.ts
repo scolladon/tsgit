@@ -639,6 +639,22 @@ describe('rebaseRun refusing a faulty todo leaves git state', () => {
 
   describe('Given pick t1, pick <tree>, pick t2', () => {
     describe('When run refuses', () => {
+      it('Then post-checkout fired once with orig head, onto and 1, and no commit hook fired', async () => {
+        // Arrange
+        const s = await seed();
+        const fired = s.hooks.calls.length;
+
+        // Act
+        await refusalOf(s.ctx, faultyTodo(s));
+
+        // Assert
+        const started = s.hooks.calls.slice(fired).map(({ name, args }) => ({ name, args }));
+        expect(started).toEqual([
+          { name: 'pre-rebase', args: ['main'] },
+          { name: 'post-checkout', args: [s.t2, s.m1, '1'] },
+        ]);
+      });
+
       it('Then ORIG_HEAD is the old tip', async () => {
         // Arrange
         const s = await seed();
@@ -906,6 +922,23 @@ describe('rebase resuming a todo that refused', () => {
         );
         expect(await ctx_exists(s.ctx, 'rebase-merge')).toBe(false);
         expect(await branchTip(s.ctx, 'topic')).toBe(s.t2);
+      });
+    });
+  });
+
+  describe('Given pick t1, pick <tree>, pick t2 refused', () => {
+    describe('When abort runs', () => {
+      it('Then no post-checkout is recorded for the abort', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        const sut = rebaseAbort;
+        const fired = s.hooks.calls.length;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(s.hooks.calls.slice(fired).map((call) => call.name)).not.toContain('post-checkout');
       });
     });
   });
