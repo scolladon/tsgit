@@ -33,7 +33,7 @@ const {
   rebaseInProgress,
   writeCurrentFixups,
   writeRebaseStop,
-  writeRebaseNotStarted,
+  writeRebaseBegun,
   writeRescheduledLine,
   writeRescheduledPick,
 } = await import('../../../../../src/application/commands/internal/rebase-state.js');
@@ -417,11 +417,11 @@ describe('rebase-state', () => {
   });
 
   describe('Given a not-started state', () => {
-    describe('When writeRebaseNotStarted persists it', () => {
+    describe('When writeRebaseBegun persists it', () => {
       it('Then the directory holds exactly the seven files with their bytes', async () => {
         // Arrange
         const ctx = createMemoryContext();
-        const sut = writeRebaseNotStarted;
+        const sut = writeRebaseBegun;
         const todo = [{ action: 'pick', oid: T1 }] as const;
 
         // Act
@@ -461,7 +461,7 @@ describe('rebase-state', () => {
       it('Then started is false and done and remaining are empty', async () => {
         // Arrange
         const ctx = createMemoryContext();
-        await writeRebaseNotStarted(ctx, {
+        await writeRebaseBegun(ctx, {
           headName: 'refs/heads/topic',
           onto: ONTO,
           origHead: ORIG,
@@ -490,7 +490,7 @@ describe('rebase-state', () => {
       it('Then the raw lines come back', async () => {
         // Arrange
         const ctx = createMemoryContext();
-        await writeRebaseNotStarted(ctx, {
+        await writeRebaseBegun(ctx, {
           headName: 'refs/heads/topic',
           onto: ONTO,
           origHead: ORIG,

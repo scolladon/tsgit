@@ -70,8 +70,7 @@ const messageOf = async (ctx: Context, id: ObjectId): Promise<string> =>
  * main: base, m1. topic (from base): t1, t2. side (from base): s1, then merge of s1 and q1.
  * other (from m1): o1. tag-side annotates s1. HEAD ends on topic.
  */
-const seed = async () => {
-  const hooks = new MemoryHookRunner();
+const seed = async (hooks: MemoryHookRunner = new MemoryHookRunner()) => {
   const ctx = createMemoryContext({ hooks });
   await init(ctx);
   await setUser(ctx);
@@ -646,12 +645,14 @@ describe('rebaseRun with a faulty todo', () => {
   });
 });
 
+const faultyTodoOf = (s: Awaited<ReturnType<typeof seed>>): ReadonlyArray<RebaseInstruction> => [
+  { action: 'pick', oid: s.t1 },
+  { action: 'pick', oid: s.tree },
+  { action: 'pick', oid: s.t2 },
+];
+
 describe('rebaseRun refusing a faulty todo leaves git state', () => {
-  const faultyTodo = (s: Awaited<ReturnType<typeof seed>>): ReadonlyArray<RebaseInstruction> => [
-    { action: 'pick', oid: s.t1 },
-    { action: 'pick', oid: s.tree },
-    { action: 'pick', oid: s.t2 },
-  ];
+  const faultyTodo = faultyTodoOf;
 
   describe('Given pick t1, pick <tree>, pick t2', () => {
     describe('When run refuses', () => {
@@ -1463,6 +1464,152 @@ describe('rebase resuming a todo that refused', () => {
 
         // Assert
         expect(result.kind).toBe('rebased');
+      });
+    });
+  });
+});
+
+/** What a `post-checkout` hook sees of the repository the moment git fires it at the rebase start. */
+interface StartSnapshot {
+  readonly rebaseMerge: ReadonlyArray<string>;
+  readonly origHeadExists: boolean;
+  readonly headAttached: boolean;
+  readonly todo: string | undefined;
+  readonly done: string | undefined;
+}
+
+class StartProbe extends MemoryHookRunner {
+  private ctx: Context | undefined;
+  private snapshot: StartSnapshot | undefined;
+
+  attach(ctx: Context): void {
+    this.ctx = ctx;
+  }
+
+  get seen(): StartSnapshot {
+    if (this.snapshot === undefined) throw new Error('post-checkout never fired');
+    return this.snapshot;
+  }
+
+  override async run(request: Parameters<MemoryHookRunner['run']>[0]) {
+    if (request.name === 'post-checkout' && this.ctx !== undefined) {
+      this.snapshot = await snapshotOf(this.ctx);
+    }
+    return super.run(request);
+  }
+}
+
+const snapshotOf = async (ctx: Context): Promise<StartSnapshot> => {
+  const dir = `${ctx.layout.gitDir}/rebase-merge`;
+  const present = await ctx.fs.exists(dir);
+  const read = async (name: string): Promise<string | undefined> =>
+    (await ctx.fs.exists(`${dir}/${name}`)) ? ctx.fs.readUtf8(`${dir}/${name}`) : undefined;
+  return {
+    rebaseMerge: present ? (await ctx.fs.readdir(dir)).map((entry) => entry.name).sort() : [],
+    origHeadExists: await ctx_exists(ctx, 'ORIG_HEAD'),
+    headAttached: (await readGit(ctx, 'HEAD')).startsWith('ref:'),
+    todo: await read('git-rebase-todo'),
+    done: await read('done'),
+  };
+};
+
+const BASIC_STATE = [
+  'git-rebase-todo',
+  'git-rebase-todo.backup',
+  'head-name',
+  'interactive',
+  'no-reschedule-failed-exec',
+  'onto',
+  'orig-head',
+];
+
+const startProbed = async () => {
+  const probe = new StartProbe();
+  const s = await seed(probe);
+  probe.attach(s.ctx);
+  return { ...s, probe };
+};
+
+describe('rebase start writes its state before post-checkout fires', () => {
+  describe('Given a valid interactive todo', () => {
+    describe('When the rebase starts', () => {
+      it("Then the hook sees git's basic state, ORIG_HEAD and a detached HEAD", async () => {
+        // Arrange
+        const s = await startProbed();
+        const sut = run;
+
+        // Act
+        await sut(s.ctx, [
+          { action: 'pick', oid: s.t1 },
+          { action: 'edit', oid: s.t2 },
+        ]);
+
+        // Assert
+        expect(s.probe.seen).toEqual({
+          rebaseMerge: BASIC_STATE,
+          origHeadExists: true,
+          headAttached: false,
+          todo: `pick ${s.t1} # t1\nedit ${s.t2} # t2\n`,
+          done: undefined,
+        });
+      });
+    });
+  });
+
+  describe('Given a valid interactive todo whose leading pick folds into the start', () => {
+    describe('When the rebase starts', () => {
+      it('Then the hook sees the folded pick in done and the rest in the todo', async () => {
+        // Arrange
+        const s = await startProbed();
+
+        // Act
+        await rebaseRun(s.ctx, {
+          upstream: s.base,
+          interactive: [
+            { action: 'pick', oid: s.t1 },
+            { action: 'edit', oid: s.t2 },
+          ],
+        });
+
+        // Assert
+        expect(s.probe.seen.rebaseMerge).toEqual(['done', ...BASIC_STATE]);
+        expect(s.probe.seen.done).toBe(`pick ${s.t1} # t1\n`);
+        expect(s.probe.seen.todo).toBe(`edit ${s.t2} # t2\n`);
+      });
+    });
+  });
+
+  describe('Given a faulty interactive todo', () => {
+    describe('When the rebase refuses it', () => {
+      it("Then the hook sees git's basic state and ORIG_HEAD", async () => {
+        // Arrange
+        const s = await startProbed();
+        const sut = refusalOf;
+
+        // Act
+        await sut(s.ctx, faultyTodoOf(s));
+
+        // Assert
+        expect(s.probe.seen.rebaseMerge).toEqual(BASIC_STATE);
+        expect(s.probe.seen.origHeadExists).toBe(true);
+        expect(s.probe.seen.headAttached).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a plain rebase', () => {
+    describe('When the rebase starts', () => {
+      it('Then the hook sees the basic state plus the empty-commit policy and the whole todo', async () => {
+        // Arrange
+        const s = await startProbed();
+
+        // Act
+        await rebaseRun(s.ctx, { upstream: 'main' });
+
+        // Assert
+        expect(s.probe.seen.rebaseMerge).toEqual(['drop_redundant_commits', ...BASIC_STATE]);
+        expect(s.probe.seen.origHeadExists).toBe(true);
+        expect(s.probe.seen.todo).toBe(`pick ${s.t1} # t1\npick ${s.t2} # t2\n`);
       });
     });
   });

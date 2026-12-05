@@ -307,19 +307,19 @@ const writeRefusedLineFiles = async (ctx: Context, stop: RescheduledPick): Promi
   for (const stale of STALE_STOP_FILES) await writeOrRemove(ctx, stale, undefined);
 };
 
-/** What git leaves when its todo parser dies before the first line: the rebase is started, nothing replayed. */
-export interface RebaseNotStarted {
+/** What git has written once it started the rebase and before it checks `onto` out: the todo not yet replayed, nothing run. */
+export interface RebaseBegun {
   readonly headName: string;
   readonly onto: ObjectId;
   readonly origHead: ObjectId;
+  /** The leading picks git folded into the start, absent when none folded. */
+  readonly done?: ReadonlyArray<RebaseTodoLine>;
   readonly todo: ReadonlyArray<RebaseTodoLine>;
   readonly backup: RebaseTodoBackup;
+  readonly redundantCommits?: RedundantCommitPolicy;
 }
 
-export const writeRebaseNotStarted = async (
-  ctx: Context,
-  state: RebaseNotStarted,
-): Promise<void> => {
+export const writeRebaseBegun = async (ctx: Context, state: RebaseBegun): Promise<void> => {
   const write = (name: string, body: string): Promise<void> =>
     ctx.fs.writeUtf8(file(ctx, name), body);
   await write('head-name', `${state.headName}\n`);
@@ -327,8 +327,28 @@ export const writeRebaseNotStarted = async (
   await write('orig-head', `${state.origHead}\n`);
   await write('git-rebase-todo', serializeRebaseTodo(state.todo));
   await write('git-rebase-todo.backup', rebaseTodoBackup(state.backup.todo, state.backup.header));
+  if (state.done !== undefined) await write('done', serializeRebaseTodo(state.done));
   await write('interactive', '');
+  if (state.redundantCommits === 'drop') await write(REDUNDANT_COMMITS_FILE, '');
   await write('no-reschedule-failed-exec', '');
+};
+
+const BEGUN_FILES = [
+  'head-name',
+  'onto',
+  'orig-head',
+  'git-rebase-todo',
+  'git-rebase-todo.backup',
+  'done',
+  'interactive',
+  REDUNDANT_COMMITS_FILE,
+  'no-reschedule-failed-exec',
+] as const;
+
+/** git ends a rebase whose checkout of `onto` failed: the state it began goes, an autostash it recorded stays. */
+export const removeRebaseBegun = async (ctx: Context): Promise<void> => {
+  for (const name of BEGUN_FILES) await writeOrRemove(ctx, name, undefined);
+  if ((await ctx.fs.readdir(dir(ctx))).length === 0) await ctx.fs.rmRecursive(dir(ctx));
 };
 
 /** Persist git's state for a `reset` step refused before it ran: no `REBASE_HEAD`, it names no commit. */

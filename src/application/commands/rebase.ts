@@ -157,11 +157,12 @@ import {
   readRedundantCommitPolicy,
   readRewrittenList,
   readRewrittenPending,
+  removeRebaseBegun,
   serializeRewritten,
   writeAutostash,
   writeCurrentFixups,
+  writeRebaseBegun,
   writeRebaseHead,
-  writeRebaseNotStarted,
   writeRebaseStop,
   writeRescheduledLine,
   writeRescheduledPick,
@@ -380,6 +381,16 @@ const restageCarried = async (
   }
 };
 
+/** A checkout of `onto` that refuses ends the rebase git had begun, HEAD staying where it was. */
+const checkoutOntoOrEnd = async (ctx: Context, onto: ObjectId): Promise<void> => {
+  try {
+    await checkoutWorktreeToCommit(ctx, onto);
+  } catch (error) {
+    await removeRebaseBegun(ctx);
+    throw error;
+  }
+};
+
 /** git's `reset_head` runs post-checkout once HEAD is detached at the rebase start. */
 const firePostCheckoutAtStart = (ctx: Context, from: ObjectId, to: ObjectId): Promise<void> =>
   runInformationalHook(ctx, 'post-checkout', { args: [from, to, BRANCH_FLAG] });
@@ -398,7 +409,7 @@ const detachHead = async (
   reflogAction: string,
   carried: ReadonlyArray<CarriedGitlink>,
 ): Promise<void> => {
-  await checkoutWorktreeToCommit(ctx, onto);
+  await checkoutOntoOrEnd(ctx, onto);
   await getRefStore(ctx).applyRefUpdates([
     {
       kind: 'set',
@@ -1183,8 +1194,7 @@ const startReplay = async (
   await assertCommitCleanupValued(ctx);
   const todo = await planTodo(ctx, mode, { upstream, head: headCommit });
   const carried = await gitlinksToCarry(ctx, headCommit, onto, preflight.carried);
-  await writeOrigHead(ctx, headCommit);
-  await detachHead(ctx, headCommit, onto, sides.ontoName, reflogAction, carried);
+  const fresh = once(() => freshStopOf(ctx, backupHeaderOf(upstream, headCommit, onto), todo));
   const rc: ReplayContext = {
     branch: sides.branch,
     onto,
@@ -1192,12 +1202,48 @@ const startReplay = async (
     origHead: headCommit,
     doneBefore: [],
     todo,
-    fresh: () => freshStopOf(ctx, backupHeaderOf(upstream, headCommit, onto), todo),
+    fresh,
     redundantCommits: 'drop',
     onEmpty: 'drop',
     submoduleIgnores: preflight.modes,
   };
+  await recordStart(ctx, rc, fresh, { done: [], todo });
+  await writeOrigHead(ctx, headCommit);
+  await detachHead(ctx, headCommit, onto, sides.ontoName, reflogAction, carried);
   return replayFrom(ctx, rc, onto, { applied: [], rewritten: [] });
+};
+
+const once = <T>(thunk: () => Promise<T>): (() => Promise<T>) => {
+  let started: Promise<T> | undefined;
+  return () => {
+    started ??= thunk();
+    return started;
+  };
+};
+
+/**
+ * git writes the rebase's basic state before it checks `onto` out, so a `post-checkout` hook already
+ * sees a rebase in progress. The lines are those the first stop would write; a later stop rewrites them.
+ */
+const recordStart = async (
+  ctx: Context,
+  start: Pick<ReplayContext, 'branch' | 'onto' | 'origHead' | 'redundantCommits'>,
+  fresh: () => Promise<FreshStop>,
+  lines: {
+    readonly done: ReadonlyArray<RebaseTodoLine>;
+    readonly todo: ReadonlyArray<RebaseTodoLine>;
+  },
+): Promise<void> => {
+  const { backup, mark } = await fresh();
+  await writeRebaseBegun(ctx, {
+    headName: start.branch ?? 'detached HEAD',
+    onto: start.onto,
+    origHead: start.origHead,
+    ...(lines.done.length > 0 ? { done: mark(lines.done) } : {}),
+    todo: mark(lines.todo),
+    backup,
+    ...policyOf(start),
+  });
 };
 
 const backupHeaderOf = (upstream: ObjectId, origHead: ObjectId, onto: ObjectId) => ({
@@ -1799,7 +1845,7 @@ const detachInteractive = async (
   ontoName: string,
   foldedHead: ObjectId,
 ): Promise<void> => {
-  await checkoutWorktreeToCommit(ctx, foldedHead);
+  await checkoutOntoOrEnd(ctx, foldedHead);
   await getRefStore(ctx).applyRefUpdates([
     {
       kind: 'set',
@@ -2652,19 +2698,17 @@ const defaultTodoOf = async (
   );
 
 const interactiveContextOf = (
-  ctx: Context,
   plan: InteractivePlan,
   todo: ReadonlyArray<PlannedInstruction>,
   foldCount: number,
-  defaultTodo: ReadonlyArray<PlannedLine>,
+  fresh: () => Promise<FreshStop>,
 ): InteractiveContext => ({
   branch: plan.branch,
   onto: plan.onto,
   origHead: plan.headCommit,
   doneBefore: todo.slice(0, foldCount),
   todo: todo.slice(foldCount),
-  fresh: () =>
-    freshStopOf(ctx, backupHeaderOf(plan.upstream, plan.headCommit, plan.onto), defaultTodo),
+  fresh,
   redundantCommits: 'stop',
   onEmpty: 'stop',
 });
@@ -2673,41 +2717,36 @@ const interactiveContextOf = (
 const refuseNotStarted = async (
   ctx: Context,
   plan: InteractivePlan,
-  defaultTodo: ReadonlyArray<PlannedLine>,
   faults: ReadonlyArray<RebaseTodoFault>,
 ): Promise<never> => {
   await detachInteractive(ctx, plan.headCommit, plan.ontoName, plan.onto);
-  const { backup } = await freshStopOf(
-    ctx,
-    backupHeaderOf(plan.upstream, plan.headCommit, plan.onto),
-    defaultTodo,
-  );
-  await writeRebaseNotStarted(ctx, {
-    headName: plan.branch ?? 'detached HEAD',
-    onto: plan.onto,
-    origHead: plan.headCommit,
-    todo: plan.instructions.map(({ action, oid }) => ({ action, oid })),
-    backup,
-  });
   throw rebaseTodoInvalid(faults);
 };
 
 const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promise<RebaseResult> => {
   assertInstructionsWellFormed(plan.instructions);
   const defaultTodo = await defaultTodoOf(ctx, plan);
+  const fresh = once(() =>
+    freshStopOf(ctx, backupHeaderOf(plan.upstream, plan.headCommit, plan.onto), defaultTodo),
+  );
+  const start = { branch: plan.branch, onto: plan.onto, origHead: plan.headCommit };
+  const written = plan.instructions.map(({ action, oid }) => ({ action, oid }));
+  // git holds the todo as written until its parser has read every line, so a line that dies it leaves this state.
+  await recordStart(ctx, start, fresh, { done: [], todo: written });
   const parse = await parseTodoInstructions(ctx, plan.instructions);
   await writeOrigHead(ctx, plan.headCommit);
-  if (parse.kind === 'faulty') return refuseNotStarted(ctx, plan, defaultTodo, parse.faults);
+  if (parse.kind === 'faulty') return refuseNotStarted(ctx, plan, parse.faults);
   const todo = parse.planned;
   const foldCount = await leadingFold(ctx, todo, plan.onto);
   const foldedHead = foldCount > 0 ? todo[foldCount - 1]!.oid : plan.onto;
+  const started = interactiveContextOf(plan, todo, foldCount, fresh);
+  await recordStart(ctx, start, fresh, { done: started.doneBefore, todo: started.todo });
   await detachInteractive(ctx, plan.headCommit, plan.ontoName, foldedHead);
-  const ic = interactiveContextOf(ctx, plan, todo, foldCount, defaultTodo);
   const seed: ReplaySeed = {
-    applied: ic.doneBefore.map((t) => ({ source: t.oid, created: t.oid })),
+    applied: started.doneBefore.map((t) => ({ source: t.oid, created: t.oid })),
     rewritten: [],
   };
-  return replayInteractive(ctx, ic, foldedHead, seed);
+  return replayInteractive(ctx, started, foldedHead, seed);
 };
 
 /** The stopped line's commit: a rebase stops only on a commit-carrying line. */

@@ -492,6 +492,22 @@ const REASON_ROWS: ReadonlyArray<RefusalRow> = [
   },
 ];
 
+const START_PROBE_OUT = 'start-probe.out';
+
+/** A `post-checkout` hook that writes what a rebase in progress looks like to it. */
+const installStartProbe = (dir: string): void => {
+  writeFileSync(
+    path.join(dir, '.git', 'hooks', 'post-checkout'),
+    [
+      '#!/bin/sh',
+      'G="$(git rev-parse --git-dir)"',
+      `{ ls "$G/rebase-merge" 2>&1; [ -e "$G/ORIG_HEAD" ] && echo ORIG_HEAD; git symbolic-ref -q HEAD || echo detached; } > "$G/${START_PROBE_OUT}"`,
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+};
+
 describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
   describe.each(REASON_ROWS)('Given a todo with $id', ({ lines }) => {
     describe('When both tools run it', () => {
@@ -1014,6 +1030,60 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
           expect(gitOut(ours, 'reflog', '--format=%gs', 'HEAD')).toContain(
             'rebase (start): checkout main',
           );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    ['a valid interactive todo', 'interactive'],
+    ['a faulty interactive todo', 'faulty'],
+    ['a plain rebase', 'plain'],
+  ] as const)('Given %s', (_name, form) => {
+    describe('When a post-checkout hook looks at the repository as the start fires it', () => {
+      it(
+        'Then both tools show it the same rebase state, ORIG_HEAD and HEAD',
+        async () => {
+          // Arrange
+          const theirs = freshDir();
+          const ours = `${theirs}-ts`;
+          for (const dir of [theirs, ours]) {
+            setUpRefusal(dir);
+            installStartProbe(dir);
+          }
+          const repo = await openAtEpoch(ours);
+          const todo = form === 'faulty' ? [T1, line('pick', TREE), T2] : [T1, T2];
+
+          // Act
+          if (form === 'plain') dated(theirs, 'rebase', 'main');
+          else {
+            gitRebaseTodo(
+              theirs,
+              'main',
+              todo.map((entry) => todoLine(theirs, entry)),
+            );
+          }
+          await refusalOf(() =>
+            repo.rebase.run({
+              upstream: 'main',
+              ...(form === 'plain'
+                ? {}
+                : {
+                    interactive: todo.map((entry) => ({
+                      action: entry.verb,
+                      oid: resolved(ours, entry),
+                    })),
+                  }),
+            }),
+          );
+
+          // Assert
+          const seen = readFileSync(path.join(ours, '.git', START_PROBE_OUT), 'utf8');
+          expect(seen).toBe(readFileSync(path.join(theirs, '.git', START_PROBE_OUT), 'utf8'));
+          expect(seen).toContain('git-rebase-todo.backup');
+          expect(seen).toContain('ORIG_HEAD');
+          expect(seen).toContain('detached');
         },
         ROW_TIMEOUT,
       );
