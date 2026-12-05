@@ -1216,6 +1216,53 @@ describe('rebase resuming a todo that refused', () => {
   });
 
   describe.each([
+    ['continue', rebaseContinue],
+    ['skip', rebaseSkip],
+  ] as const)('Given a repaired todo holding label, pick, reset and pick', (name, resume) => {
+    describe(`When ${name} runs`, () => {
+      it('Then it refuses the unsupported lines and leaves the state as it was', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `label here\npick ${s.t1}\nreset here\npick ${s.t2}\n`);
+        const before = await snapshot(s.ctx);
+        const sut = resume;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'interactive',
+          reason: 'interactive instructions cannot carry merges',
+        });
+        expect(await snapshot(s.ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a repaired todo holding a merge line', () => {
+    describe('When continue runs', () => {
+      it('Then it refuses the unsupported line', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `pick ${s.t1}\nmerge -C ${s.merge} here # merge\n`);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await dataOf(() => sut(s.ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'interactive',
+          reason: 'interactive instructions cannot carry merges',
+        });
+      });
+    });
+  });
+
+  describe.each([
     ['a comment', '# nothing\n'],
     ['a blank line', '\n'],
   ])('Given a todo holding only %s', (_name, todo) => {

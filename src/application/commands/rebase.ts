@@ -1290,8 +1290,14 @@ const replanNotStarted = async (
   return { ...progress, remaining };
 };
 
-const commitLines = (lines: ReadonlyArray<RebaseTodoLine>): ReadonlyArray<RebaseTodoEntry> =>
-  lines.filter((line): line is RebaseTodoEntry => COMMIT_ACTIONS.has(line.action));
+/** git replays label, reset and merge lines; the resume has no machinery for them, so it refuses rather than drop them. */
+const commitLines = (lines: ReadonlyArray<RebaseTodoLine>): ReadonlyArray<RebaseTodoEntry> => {
+  const entries = lines.filter((line): line is RebaseTodoEntry => COMMIT_ACTIONS.has(line.action));
+  if (entries.length !== lines.length) {
+    throw invalidOption('interactive', 'interactive instructions cannot carry merges');
+  }
+  return entries;
+};
 
 /** The rescheduled pick sits in `done` and in the live todo; the retry replays it from the todo, which lists it in `done` once more as git does. */
 const retryRescheduledPick = async (

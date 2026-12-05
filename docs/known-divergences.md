@@ -549,3 +549,9 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
   both: HEAD ref: refs/heads/feat | branch.feat.remote origin, .merge refs/heads/feat | branch: Created from origin/feat
   ```
   Not folded: adds feature behaviour; the explicit `createBranch` form already expresses it.
+
+- **(rebase resume)** `rebase.continue()` and `rebase.skip()` on a refused (not-started) todo that a caller repaired to hold `label`, `reset` or `merge` lines refuse with `INVALID_OPTION` where git replays them — pinned against git 2.56.1. Todo `label here`, `pick <t1>`, `reset here`: git `rebase --continue` replays all three (`Rebasing (3/3)`, exit 0); tsgit throws before any write, leaves `rebase-merge/` as it was and `abort()` still works. The resume has no label/reset/merge machinery for a not-started state (`src/application/commands/rebase.ts`, `commitLines`). Not folded: the replay is a feature addition; the refusal replaces a silent wrong result.
+  ```
+  todo: label here / pick <t1> / reset here    git rebase --continue -> exit 0, branch rebuilt
+  tsgit rebase.continue()                      -> INVALID_OPTION interactive 'interactive instructions cannot carry merges'
+  ```
