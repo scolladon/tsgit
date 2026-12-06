@@ -1388,6 +1388,42 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo revision that dies the parse intero
     },
   );
 
+  describe('Given a todo line naming a loose object whose bytes do not inflate', () => {
+    describe('When both tools run it', () => {
+      it(
+        'Then both report the line as faulty and leave the same state',
+        async () => {
+          // Arrange
+          const sut = refuseBoth;
+          const corrupt = (dir: string): void => {
+            writeFileSync(path.join(dir, 'corrupt-me'), 'corrupt-me\n');
+            const oid = dated(dir, 'hash-object', '-w', 'corrupt-me').trim();
+            rmSync(path.join(dir, 'corrupt-me'));
+            const object = path.join(dir, '.git', 'objects', oid.slice(0, 2), oid.slice(2));
+            chmodSync(object, 0o644);
+            writeFileSync(object, 'garbage');
+          };
+          const blob = 'eec657130271df75f1e8be337847dbbed5f0fec5';
+
+          // Act
+          const { theirs, ours, gitResult, data } = await sut([T1, typed('pick', blob)], {
+            setup: corrupt,
+          });
+
+          // Assert
+          expect(gitResult.exitCode).toBe(1);
+          expect(gitResult.stderr).toContain(`error: invalid line 2: pick ${blob}`);
+          expect(data).toEqual({
+            code: 'REBASE_TODO_INVALID',
+            faults: [{ line: 2, action: 'pick', revision: blob, reason: 'missing-object' }],
+          });
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+        },
+        FAMILY_TIMEOUT,
+      );
+    });
+  });
+
   describe.each(['continue', 'skip', 'abort'] as const)(
     'Given a state git left when a revision died the parse',
     (resume) => {

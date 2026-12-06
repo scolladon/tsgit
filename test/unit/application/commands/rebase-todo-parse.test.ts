@@ -435,6 +435,64 @@ const expectNotStarted = async (ctx: Context): Promise<void> => {
   expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/done`)).toBe(false);
 };
 
+const looseObjectPath = (ctx: Context, oid: string): string =>
+  `${ctx.layout.gitDir}/objects/${oid.slice(0, 2)}/${oid.slice(2)}`;
+
+describe('rebaseRun with a todo naming an unreadable object', () => {
+  describe('Given a loose object whose bytes do not inflate', () => {
+    describe('When the todo names it', () => {
+      it('Then the line refuses as a missing object, as git reports it', async () => {
+        // Arrange
+        const s = await seed();
+        await s.ctx.fs.write(looseObjectPath(s.ctx, s.blob), new TextEncoder().encode('garbage'));
+        const sut = refusalOf;
+
+        // Act
+        const result = await sut(s.ctx, [
+          { action: 'pick', oid: s.t1 },
+          { action: 'pick', oid: s.blob },
+        ]);
+
+        // Assert
+        expect(result).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [{ line: 2, action: 'pick', revision: s.blob, reason: 'missing-object' }],
+        });
+      });
+    });
+  });
+
+  describe('Given an object read that fails with an error that is not a git fault', () => {
+    describe('When the todo names that object', () => {
+      it('Then the error propagates unchanged', async () => {
+        // Arrange
+        const s = await seed();
+        const broken = new TypeError('read failed');
+        const target = looseObjectPath(s.ctx, s.blob);
+        const read = s.ctx.fs.read;
+        const fs = {
+          ...s.ctx.fs,
+          read: (path: string) => (path === target ? Promise.reject(broken) : read(path)),
+        };
+        const ctx = { ...s.ctx, fs };
+        const sut = rebaseRun;
+
+        // Act
+        const caught = await sut(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: s.t1 },
+            { action: 'pick', oid: s.blob },
+          ],
+        }).catch((error: unknown) => error);
+
+        // Assert
+        expect(caught).toBe(broken);
+      });
+    });
+  });
+});
+
 describe('rebaseRun with a faulty todo', () => {
   describe('Given a todo whose second line is faulty', () => {
     type Row = {
@@ -1733,6 +1791,44 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe('Given a pick rescheduled for an untracked file, the lines after it written by hand', () => {
+    describe('When the file is removed and continue retries the pick', () => {
+      it('Then done lists the hand-written lines as written', async () => {
+        // Arrange
+        const s = await seed();
+        await rebaseRun(s.ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'edit', oid: s.t1 },
+            { action: 'pick', oid: s.t2 },
+          ],
+        });
+        const occupant = `${s.ctx.layout.workDir}/t2`;
+        await s.ctx.fs.writeUtf8(occupant, 'occupant\n');
+        await rebaseContinue(s.ctx).catch(() => undefined);
+        const live = await readMerge(s.ctx, 'git-rebase-todo');
+        await repair(
+          s,
+          `${live}d ${s.s1.slice(0, 8)} words\ne ${s.o1.slice(0, 8)}\npick ${s.q1.slice(0, 8)} # q\n`,
+        );
+        await s.ctx.fs.rm(occupant);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(live).toBe(`pick ${s.t2} # t2\n`);
+        expect(await readGit(s.ctx, 'rebase-merge/done')).toContain(
+          `d ${s.s1.slice(0, 8)} words\ne ${s.o1.slice(0, 8)}\n`,
+        );
+        expect(await readGit(s.ctx, 'rebase-merge/git-rebase-todo')).toBe(
+          `pick ${s.q1.slice(0, 8)} # q\n`,
+        );
+      });
+    });
+  });
+
   describe('Given pick t1, reword t2 with a new message and a tree, refused', () => {
     describe('When the tree line is deleted and continue runs', () => {
       it('Then t2 keeps its own message', async () => {
@@ -1783,6 +1879,7 @@ interface StartSnapshot {
   readonly headAttached: boolean;
   readonly todo: string | undefined;
   readonly done: string | undefined;
+  readonly policy: string | undefined;
 }
 
 class StartProbe extends MemoryHookRunner {
@@ -1817,6 +1914,7 @@ const snapshotOf = async (ctx: Context): Promise<StartSnapshot> => {
     headAttached: (await readGit(ctx, 'HEAD')).startsWith('ref:'),
     todo: await read('git-rebase-todo'),
     done: await read('done'),
+    policy: await read('drop_redundant_commits'),
   };
 };
 
@@ -1858,6 +1956,7 @@ describe('rebase start writes its state before post-checkout fires', () => {
           headAttached: false,
           todo: `pick ${s.t1} # t1\nedit ${s.t2} # t2\n`,
           done: undefined,
+          policy: undefined,
         });
       });
     });
@@ -1917,6 +2016,7 @@ describe('rebase start writes its state before post-checkout fires', () => {
         expect(s.probe.seen.rebaseMerge).toEqual(['drop_redundant_commits', ...BASIC_STATE]);
         expect(s.probe.seen.origHeadExists).toBe(true);
         expect(s.probe.seen.todo).toBe(`pick ${s.t1} # t1\npick ${s.t2} # t2\n`);
+        expect(s.probe.seen.policy).toBe('');
       });
     });
   });

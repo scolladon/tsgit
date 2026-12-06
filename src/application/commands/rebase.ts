@@ -16,7 +16,7 @@ import {
   workingTreeDirty,
 } from '../../domain/commands/error.js';
 import { renderPatch, sortedRecordedPaths } from '../../domain/diff/index.js';
-import type { TsgitError } from '../../domain/error.js';
+import { TsgitError } from '../../domain/error.js';
 import type { IndexEntry } from '../../domain/git-index/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import { amendedExtraHeaders } from '../../domain/objects/amend-headers.js';
@@ -115,7 +115,6 @@ import {
   runPreCommitHook,
   sequencerCleanup,
 } from './internal/commit-hooks.js';
-import { isObjectReadFault } from './internal/commit-ish.js';
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
@@ -1728,7 +1727,7 @@ const resolveTodoId = async (ctx: Context, revision: string): Promise<ObjectId |
   }
 };
 
-/** A todo revision's peeled object: a commit, or the fault git's parser reports for it. */
+/** A todo revision's peeled object: a commit, or the fault git's parser reports for it — any object it cannot read, absent or corrupt, is a faulty line. */
 const todoLineCommit = async (ctx: Context, revision: string): Promise<TodoLineVerdict> => {
   const id = await resolveTodoId(ctx, revision);
   if (typeof id !== 'string') return id;
@@ -1737,7 +1736,7 @@ const todoLineCommit = async (ctx: Context, revision: string): Promise<TodoLineV
     if (peeled.result.type === 'commit') return { kind: 'commit', id: peeled.id };
     return todoFault({ reason: 'not-a-commit', type: peeled.result.type });
   } catch (error) {
-    if (isObjectReadFault(error)) return todoFault({ reason: 'missing-object' });
+    if (error instanceof TsgitError) return todoFault({ reason: 'missing-object' });
     throw error;
   }
 };
