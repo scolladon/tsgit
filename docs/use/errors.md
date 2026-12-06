@@ -176,7 +176,7 @@ Codes are grouped by domain. Within each group, alphabetical.
 | `INVALID_IDENTITY` | `reason` | Author / committer identity malformed. |
 | `INVALID_OPTION` | `option, reason` | Caller passed an incompatible option combination. |
 | `INVALID_SEQUENCER_TODO` | `reason` | A `.git/sequencer/todo` line could not be parsed or its commit could not be resolved. |
-| `REBASE_TODO_INVALID` | `faults` | An interactive `rebase.run` todo has lines git's parser rejects; each fault carries `line` (1-based), `action`, `revision` as given, `reason` (`unresolvable`, `missing-object`, `not-a-commit` with the peeled `type`, `merge-commit`, `no-previous-commit`). The rebase is left started, as git leaves it. |
+| `REBASE_TODO_INVALID` | `faults` | An interactive `rebase.run` todo has lines git's parser rejects; each fault carries `line` (1-based), `action`, `revision` as given, `reason` (`unresolvable`, `missing-object` (absent or unreadable), `not-a-commit` with the peeled `type`, `merge-commit`, `no-previous-commit`). The rebase is left started, as git leaves it. |
 | `INVALID_TAG` | `reason` | Tag object failed validation. Same second source as `INVALID_COMMIT`: [`updateRef`](primitives/update-ref.md) refuses a new target that hashes correctly but fails git's own `parse_tag_buffer` acceptance, which puts it on [`tag.create`](commands/tag.md), [`clone`](commands/clone.md) and every other ref write. |
 | `NOTHING_TO_COMMIT` | — | `commit` called when the index matches HEAD's tree (no changes to commit). |
 | `OPERATION_IN_PROGRESS` | `operation` | Another long-running operation (merge / rebase / cherry-pick) is pending. |
