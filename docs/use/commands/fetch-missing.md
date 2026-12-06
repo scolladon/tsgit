@@ -51,4 +51,4 @@ for (const oid of [blobA, blobB, blobC]) {
 - Primitives: [`fetchPack`](../primitives/internals.md#fetchpack), [`readObject`](../primitives/read-object.md) (transparent lazy-fetch)
 - Related commands: [`clone`](clone.md) (records the promisor), [`fetch`](fetch.md), [`catFile`](cat-file.md)
 - Recipes: [partial clone with lazy-fetch](../recipes.md#partial-clone)
-- ADRs: [079](../../adr/079-lazy-fetch-automatic-plus-batch.md), [080](../../adr/080-lazy-fetch-sends-no-filter.md), [081](../../adr/081-promisor-remote-port.md)
+- Rulings: [R-079](../../RULINGS.md), [R-080](../../RULINGS.md), [R-081](../../RULINGS.md)

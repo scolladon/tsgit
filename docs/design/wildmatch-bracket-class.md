@@ -11,7 +11,7 @@
 > - `?` matches a UTF-16 unit where git matches a byte;
 > - `.gitattributes` applies a `!`-led pattern that git skips.
 >
-> Status: draft → self-reviewed ×3 → decided (ADRs 1248–1258)
+> Status: draft → self-reviewed ×3 → decided (R-1248–R-1258)
 
 ## Context
 
@@ -284,7 +284,7 @@ values identical unless shown)**
 | Gap | Proof | Locus | Verdict |
 |---|---|---|---|
 | G-a `tokenizeIgnoreLine` runs `unescapePattern` before `compileGlob`. In `.gitignore` and sparse, `\*`/`\?` become wildcards and `a\` stays a literal. `.gitattributes` passes `\` through as a literal | E2, E3, E6, E10, S1, S2, SP8, SP12 (ignore); E1–E13 (attributes). Once classes exist, `\[a]` would turn into a class (E1, SP7 go red) | `src/domain/ignore/parse-gitignore.ts` `unescapePattern`, `tokenizeIgnoreLine`; `compile-glob.ts` | **Fold** (D-2: the class rows reach it; D-5: an edited seam). The escape moves into the matcher for all three consumers |
-| G-b `IgnoreRule.pattern` = `unescapePattern(stripTrailingSpaces(raw))`. git prints the pattern as written after the trailing-space trim | P1, P2 | `parseGitignore` | **Fold** (D-5). Exposed as `IsIgnoredMatchSource.pattern` (structured data, ADR-249) |
+| G-b `IgnoreRule.pattern` = `unescapePattern(stripTrailingSpaces(raw))`. git prints the pattern as written after the trailing-space trim | P1, P2 | `parseGitignore` | **Fold** (D-5). Exposed as `IsIgnoredMatchSource.pattern` (structured data, R-249) |
 | G-c ignore/attributes never fold case. Only sparse passes `caseFold` | L1–L4, E12, E13, F1–F12 under ic=true | `parseGitignore`, `parseGitattributes`, `read-gitignore.ts`, `read-gitattributes.ts`, `ignore-evaluator.ts` | **Fold** (D-2: the brief's ic=true class rows cannot go green without it) |
 | G-d `?` matches one UTF-16 unit; git matches one byte | Q2, Q3, Y3, SP11 | the `single` token of `compileGlob` | **Fold** (D-5: same matcher) |
 | G-e `parseGitattributes` applies a `!`-led pattern; git skips the line | N1 | `parseGitattributes` (`buildRule`) | **Fold** (D-5: the function this change edits). The warning is a DC (DC-F) |
@@ -320,9 +320,9 @@ core.ignorecase is %s')`).
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (prime directive). ADR-249: `IsIgnoredMatchSource.pattern` is data. git's attribute
-  warning is stderr text. ADR-1170 (filing bar, net-zero cap of one).
-- ADR-077 (linear matcher, `O(tokens × path)`) binds the new tokens. ADR-040 (one extracted
+- R-226 (prime directive). R-249: `IsIgnoredMatchSource.pattern` is data. git's attribute
+  warning is stderr text. R-1170 (filing bar, net-zero cap of one).
+- R-077 (linear matcher, `O(tokens × path)`) binds the new tokens. R-040 (one extracted
   `compileGlob`). `docs/design/compile-glob-redos.md` §1/§4 ("character classes are literal in
   v1") is superseded here.
 - DOCTRINE D-2 (the class rows reach G-a/G-c → fold whole, per consumer, interop pin per
@@ -471,7 +471,7 @@ Unanchored ≡ `NODIR`: a `NODIR` pattern holds no `/`, so its `*`, `?` and sets
 the basename git tests. The WM_PATHNAME body behind `(.*/)?` therefore admits the same paths
 (C58 `d/a`, C60 `x/ac`). That is why one dialect serves both of git's matchers.
 
-### 6. Complexity (ADR-077 preserved)
+### 6. Complexity (R-077 preserved)
 
 - Compile: one pass to build `closeAfter`, one pass over the pattern bytes, O(256) per set. O(n).
 - Match: tokens ≤ pattern bytes + 1. Each step fills one row of `path bytes + 1` cells in O(1)
@@ -535,9 +535,9 @@ says breaking.
 | DC-A | Where the class grammar lives | A: move `ref-glob`'s tokenizer and DP into `src/domain/glob/wildmatch.ts`; `ref-glob.ts` and `compile-glob.ts` become wrappers · B: extend `ref-glob.ts` in place with a `{ pathname, caseFold }` entry that `compileGlob` imports · C: a `class` token written into `compile-glob.ts` over UTF-16 units | A | One bracket grammar: jscpd stays quiet and the two parsers cannot drift. Bytes come free for G-d. The linear `[:` lookahead (R5) fixes `ref-glob`'s measured quadratic compile too, so nothing needs filing. B gives `.gitignore` a dependency on a module named for refs. C duplicates about 150 lines, still needs bytes for `?`/sets (R3), and leaves the `ref-glob` quadratic as an out-of-perimeter finding to file |
 | DC-B | Text the DP reads per `test` | A: `encodeEscaped(foldedPath)` per DP call, after the string fast paths · B: widen `GlobMatcher` with a bytes entry so `lastMatch`/`ruleMatches`/`verdictOf` encode once per path · C: DP over UTF-16 units for an ASCII path, bytes otherwise | A, gated by DC-E | Smallest seam. Fast paths settle most (rule, path) pairs before any encode. B touches three consumers and the pathspec `GlobMatcher` type. Take B only if the gate fails. C needs two copies of the DP |
 | DC-C | Fast paths | A: git's three (`prefix == patternlen`, `ENDSWITH`, literal prefix), each on `simple_length` and folded · B: today's two (pure literal, prefix), redefined on `simple_length` · C: none, DP only | A | All three are git's own and observably equal to wildmatch (R10). `ENDSWITH` covers the commonest `.gitignore` shape (`*.log`), which has no prefix and would otherwise always pay the encode and the DP |
-| DC-D | Set evaluation | A: 256-entry table per set, fold/negation/`/` baked in at compile · B: member list scanned per cell (`ref-glob` today) | A | O(1) per cell keeps ADR-077's bound independent of set size. Fold and negation are settled once. It is 256 B per set |
+| DC-D | Set evaluation | A: 256-entry table per set, fold/negation/`/` baked in at compile · B: member list scanned per cell (`ref-glob` today) | A | O(1) per cell keeps R-077's bound independent of set size. Fold and negation are settled once. It is 256 B per set |
 | DC-E | Perf gate (lesson 050) | A: new `test/bench/ignore-match.bench.ts`: 20k walked paths × a 40-rule `.gitignore`. Class-free rows ≤ 10 % over main (main is faithful there). Class rows ≤ 25 % over a floor twin where each set is replaced by `?` (same token count, one-byte test). Plus the bound rows in the perf test · B: perf-test bound rows only · C: add a `.gitignore` to `status.bench.ts` (shifts that series' history) | A | Main is no yardstick for class rows (it reads them as literals). The `?` twin is the floor git itself pays: one wildmatch step per byte. B proves the bound but not the hot path |
-| DC-F | git's negative-attribute warning (G-e fold itself is D-5) | A: drop the line silently · B: drop it and `ctx.logger?.warn` git's text · C: drop it and record the dropped line on `ParsedAttributes` | A | The warning is stderr text (ADR-249) and no command result carries parse diagnostics. B puts display text in the library. C adds a field nobody reads |
+| DC-F | git's negative-attribute warning (G-e fold itself is D-5) | A: drop the line silently · B: drop it and `ctx.logger?.warn` git's text · C: drop it and record the dropped line on `ParsedAttributes` | A | The warning is stderr text (R-249) and no command result carries parse diagnostics. B puts display text in the library. C adds a field nobody reads |
 | DC-G | Breaking mark | A: `fix(ignore): …` · B: `fix(ignore)!: …` | A | No signature change, and no returning→throwing change (D-3's trigger). Precedent: #326 changed the pathspec glob dialect as `fix(pathspec)`. B's case: existing repos see different ignore/attribute verdicts, and `IsIgnoredMatchSource.pattern` values change |
 | DC-H | Property oracle for the class grammar | A: a test-side reference port of git's recursive `dowild` (an independent algorithm, run on short patterns over a small alphabet), plus invariants · B: invariants only · C: agreement with `compilePathnameGlob` | A | The DP and git's backtracking recursion are different algorithms, so agreement is a real oracle, not a tautology. C is circular under DC-A A. B alone misses cross-branch grammar bugs (`[]-a]`, `[[:]]`) |
 | DC-I | Where ignore/attributes learn `core.ignoreCase` | A: read once per `buildIgnoreEvaluator`/`buildAttributeProviderFrom`, passed down · B: each loader calls `readConfig` · C: parse case-exact, re-parse folded on demand (`buildSparseMatcher`'s way) | A | One cached read per walk or query. B adds a config stat per directory loaded during the walk. C parses twice and needs `source` lines on every rule |
@@ -548,17 +548,17 @@ Every candidate was settled as recommended, so the design stands as written.
 
 | Candidate / gap | Outcome | Record |
 |---|---|---|
-| DC-A | user-ratified, option A | ADR-1248 |
-| G-a | folded (D-2, D-5) | ADR-1249 |
-| G-b | folded (D-5) | ADR-1250 |
-| G-c, DC-I | folded (D-2); option A adopted | ADR-1251 |
-| G-d, DC-B | folded (D-5); option A adopted | ADR-1252 |
-| DC-C | option A adopted | ADR-1253 |
-| DC-D | option A adopted | ADR-1254 |
-| DC-E | user-ratified, option A | ADR-1255 |
-| G-e, DC-F | folded (D-5); option A adopted (ADR-249) | ADR-1256 |
-| DC-G | user-ratified, option A | ADR-1257, DOCTRINE D-6 |
-| DC-H | option A adopted | ADR-1258 |
+| DC-A | user-ratified, option A | R-1248 |
+| G-a | folded (D-2, D-5) | R-1249 |
+| G-b | folded (D-5) | R-1250 |
+| G-c, DC-I | folded (D-2); option A adopted | R-1251 |
+| G-d, DC-B | folded (D-5); option A adopted | R-1252 |
+| DC-C | option A adopted | R-1253 |
+| DC-D | option A adopted | R-1254 |
+| DC-E | user-ratified, option A | R-1255 |
+| G-e, DC-F | folded (D-5); option A adopted (R-249) | R-1256 |
+| DC-G | user-ratified, option A | R-1257, DOCTRINE D-6 |
+| DC-H | option A adopted | R-1258 |
 
 ## Test strategy
 
@@ -614,7 +614,7 @@ Every candidate was settled as recommended, so the design stands as written.
     C49, C50; B6d C33, C34; B7 C56, C58, C60 (`[ab]c` vs `x/ac`); B9 C61, C62, C63; fold F1, F3,
     F5, F6, F7, F8, F10, F12; bytes Y1, Y3; G-e N1, N2 (attributes only); G-b P1 and P2 on their non-negated lines (ignore only,
     reconstructing `check-ignore -v`'s `<source>:<line>:<pattern>` from `source` and comparing
-    the bytes, ADR-249).
+    the bytes, R-249).
   - **Sparse rows:** SP1–SP12 (SP13 as a fold regression row). Paths never need two case
     variants on disk, so APFS case-insensitivity cannot merge them.
   - **Row constraints:** no ignore path starting with `:`; no path under a directory the
@@ -639,10 +639,10 @@ a line here contradicts one of them, this section wins.
 
 | Change | Measured | Record |
 |---|---|---|
-| The case fold and the byte encoding of a path are each remembered for the last two paths. The rules of one source test the same path in turn, and an attribute rule set tests a path and then its basename | folded ignore matching 19.9 / 19.5 ms against 17.6 / 18.2 ms case-exact; attribute-shaped loop 12.9 / 13.0 ms against 8.0 ms | ADR-1259, then ADR-1260 |
-| The tokens after a pattern's last star each consume one byte. A path whose last bytes fail them is refused before any table is filled | ignore-match bench 21.0 / 60.4 / 62.8 ms → 15.1 / 19.4 / 19.5 ms (no sets, sets, one-byte twin) | ADR-1260 |
+| The case fold and the byte encoding of a path are each remembered for the last two paths. The rules of one source test the same path in turn, and an attribute rule set tests a path and then its basename | folded ignore matching 19.9 / 19.5 ms against 17.6 / 18.2 ms case-exact; attribute-shaped loop 12.9 / 13.0 ms against 8.0 ms | R-1259, then R-1260 |
+| The tokens after a pattern's last star each consume one byte. A path whose last bytes fail them is refused before any table is filled | ignore-match bench 21.0 / 60.4 / 62.8 ms → 15.1 / 19.4 / 19.5 ms (no sets, sets, one-byte twin) | R-1260 |
 | A set holding one plain byte compiles to a byte token, never for `/` under `WM_PATHNAME`. Equal set tables are shared within one compile, keyed by the table packed sixteen slots to a UTF-16 unit | retained heap for a 1 MiB hostile file, branch against main: one line of `[ab]` 5.3 MB against 83 MB; 262 144 lines of `[a]` 163.6 against 161.5 MB. Compile of 262 144 × `[ab]`: 154 ms | review, security |
-| `asciiLower` lowers text that is ASCII throughout natively | identical output on every code unit, alone and embedded (362 162 comparisons) | ADR-1260 |
+| `asciiLower` lowers text that is ASCII throughout natively | identical output on every code unit, alone and embedded (362 162 comparisons) | R-1260 |
 | The compile bound of the perf suite gates compile time against filling one 256-slot table per set, measured in the same process (ratio 1.28, gate 4). It replaces the "under 1000 ms" row of the test strategy, which failed under load | 3 / 3 green at load 9–14 | review, tests |
 
 **Accepted residual.** A rule set where every line holds its own multi-member set keeps one
@@ -680,7 +680,7 @@ which removed a loop-bound equivalent.
 - Cone-mode patterns: `parseCone` and the cone matcher never call `compileGlob`.
 - The pathspec dialect (`wildcard.ts`): it is already wildmatch with flags 0, and only its import
   of `compileRefGlobBytes` is touched (same export).
-- `core.ignorecase` from global or system config: `readConfig` is local-only by ADR-182, as for
+- `core.ignorecase` from global or system config: `readConfig` is local-only by R-182, as for
   sparse today.
 - Looking up `.gitignore`/`.gitattributes` files under a case-variant directory name (a file
   system lookup, not the matcher).

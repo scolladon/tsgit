@@ -3,7 +3,7 @@
 > Extends `design/name-rev.md` §2.6 (deferred "the date cutoff (perf only,
 > observationally inert)"). This doc covers **only** the cutoff; the flood-walk
 > algorithm, selection comparator, ref filtering, and output shape are unchanged
-> and already pinned by ADRs 283–285 and `name-rev-interop`.
+> and already pinned by R-283–R-285 and `name-rev-interop`.
 
 ## Problem
 
@@ -355,7 +355,7 @@ and floor cases as isolated unit tests.
 git prunes on commit-graph generation numbers when available; tsgit has none.
 
 - **(A) A short ADR recording the scoped, output-inert omission of the
-  generation-number branch** (like ADR-276 recorded describe's inert breaks).
+  generation-number branch** (like R-276 recorded describe's inert breaks).
   Documents *why* reproducing only the date branch is faithful, for the next
   reader who diffs `name-rev.c` against tsgit.
 - (B) A note in this design doc only (§1.2 / §5), no ADR. Lighter; the omission
@@ -366,7 +366,7 @@ git prunes on commit-graph generation numbers when available; tsgit has none.
 **Recommendation: (B), unless the ADR conversation prefers a paper trail.** The
 omission is inert and self-evidently so once the commit-graph absence is stated;
 §1.2 and §5 already record it. Escalate to (A) only if the decisions phase wants
-the divergence formally ADR-logged for symmetry with 26.4a's ADR-460. **This is a
+the divergence formally ADR-logged for symmetry with 26.4a's R-460. **This is a
 user decision, not the designer's.**
 
 ### Decision 5 — Bench methodology
@@ -451,11 +451,11 @@ interop suite does).
 
 - No change to selection (`isBetterName`), step folding (`step.ts`), ref
   filtering (`ref-pattern.ts`), or the `NameRevResult` shape — all pinned by
-  ADRs 283–285.
+  R-283–R-285.
 - No public API change: no new `NameRevOptions` field, no new result field, no
   `describe --contains` surface change, **no `api.json` churn**.
 - No commit-graph / generation-number subsystem (tsgit has none; §1.2, §5).
-- No `describe` cutoff work — 26.4a (ADR-460) is a separate date-ordered walk
+- No `describe` cutoff work — 26.4a (R-460) is a separate date-ordered walk
   with a different (candidate-selection) termination story; this item does not
   touch `describe.ts` or `commitDateWalk`.
 

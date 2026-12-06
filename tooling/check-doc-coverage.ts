@@ -4,8 +4,8 @@
  * a corresponding page under docs/use/{commands,primitives}/ and is listed in
  * the funnel README.md index table.
  *
- * Source of truth: src/repository.ts (ADR-096).
- * Parser strategy: anchored regex over the file text (ADR-097).
+ * Source of truth: src/repository.ts (R-096).
+ * Parser strategy: anchored regex over the file text (R-097).
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
@@ -220,7 +220,7 @@ export const runCheck = (
     throw new Error(
       'check-doc-coverage: parser yielded zero commands AND zero primitives. ' +
         'The Repository interface in src/repository.ts may have been refactored ' +
-        'in a shape the regex no longer recognises (see ADR-097).',
+        'in a shape the regex no longer recognises (see R-097).',
     );
   }
   const allow = loadAllowList(path.join(repoRoot, 'scripts', 'check-doc-coverage.allowlist.json'));

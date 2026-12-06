@@ -6,13 +6,13 @@ A pure TypeScript git library. Lightning-fast, portable (Node.js + browser), zer
 
 ## Git-faithfulness (prime directive)
 
-Replicate canonical git's **observable behaviour byte-for-byte** — object SHAs, ref & reflog contents, on-disk state files (`sequencer/`, `MERGE_HEAD`, `CHERRY_PICK_HEAD`, …), refusal conditions, and message formats — **unless an ADR explicitly diverges and says why**. This is a project-wide invariant, not scoped to any workflow: it binds every change. Verify against real `git` (scrubbed `GIT_*`, signing off) rather than guessing; pin the result with a cross-tool interop test. Enforced by the interop harness + parity goldens + write-surface audit. See [ADR-226](docs/adr/226-git-faithfulness-prime-directive.md). A proven gap outside a change is *scheduled* only above the filing bar of [ADR-1170](docs/adr/1170-a-filing-bar-separates-the-backlog-from-a-divergence-ledger.md); below it, it is recorded in `docs/known-divergences.md`.
+Replicate canonical git's **observable behaviour byte-for-byte** — object SHAs, ref & reflog contents, on-disk state files (`sequencer/`, `MERGE_HEAD`, `CHERRY_PICK_HEAD`, …), refusal conditions, and message formats — **unless a ruling in `docs/RULINGS.md` explicitly diverges**. This is a project-wide invariant, not scoped to any workflow: it binds every change. Verify against real `git` (scrubbed `GIT_*`, signing off) rather than guessing; pin the result with a cross-tool interop test. Enforced by the interop harness + parity goldens + write-surface audit. See [R-226](docs/RULINGS.md). A proven gap outside a change is *scheduled* only above the filing bar of [R-1170](docs/RULINGS.md); below it, it is recorded in `docs/known-divergences.md`.
 
 ## Structured output, not cosmetics
 
 The library returns **data in a structured shape**; representing it — date formats, number formatting, output layout, hash abbreviation, suffixes/markers — is the **caller's** responsibility. A command surface must not carry options whose only job is to steer rendered text (`--long`, `--abbrev=<n>`, `--pretty`/`--format`, `--date=<mode>`, `--stat` widths, dirty `=<mark>`, …), nor return a pre-rendered line/`bytes`. Ship the underlying fields (oids, counts, timestamps, enums, booleans) and let the consumer format them.
 
-This **refines** the prime directive: byte-for-byte faithfulness binds the **data and on-disk state** (SHAs, refs, reflogs, state files, refusal conditions), not the **human-readable stdout** git prints. Pin faithfulness by reconstructing git's display *in the interop test* from the structured fields and comparing to real `git` — the library itself emits no display string. New commands follow this from day one; existing rendering-bearing commands (`show`, `log`, …) are swept by backlog **23.2a**. See [ADR-249](docs/adr/249-describe-structured-data-only.md).
+This **refines** the prime directive: byte-for-byte faithfulness binds the **data and on-disk state** (SHAs, refs, reflogs, state files, refusal conditions), not the **human-readable stdout** git prints. Pin faithfulness by reconstructing git's display *in the interop test* from the structured fields and comparing to real `git` — the library itself emits no display string. New commands follow this from day one; existing rendering-bearing commands (`show`, `log`, …) are swept by backlog **23.2a**. See [R-249](docs/RULINGS.md).
 
 ## Architecture
 
@@ -95,7 +95,7 @@ LSP/serena diagnostics are advisory only; the ground-truth gate is always
 
 ### Property-Based Testing
 
-Parsers, decoders, matchers and serializers get a `*.properties.test.ts` sibling alongside the example test — properties prove the *grammar* round-trips, examples document the literal Git encoding; they are additive, never substitutes. The four lenses that decide whether a property fits, the cases where they don't, and the layout/`numRuns` budget live in [`.claude/workflow/property-testing.md`](.claude/workflow/property-testing.md) (ADRs 134–136). If a diff touches one of those shapes without a property sibling, surface the gap in review and either add it or note which lens fails.
+Parsers, decoders, matchers and serializers get a `*.properties.test.ts` sibling alongside the example test — properties prove the *grammar* round-trips, examples document the literal Git encoding; they are additive, never substitutes. The four lenses that decide whether a property fits, the cases where they don't, and the layout/`numRuns` budget live in [`.claude/workflow/property-testing.md`](.claude/workflow/property-testing.md) (R-134–R-136). If a diff touches one of those shapes without a property sibling, surface the gap in review and either add it or note which lens fails.
 
 
 ## Code Style
@@ -134,7 +134,7 @@ its values here. Triggers: `"apply the workflow"`, `"the usual flow"`, or `/craf
 directly. Phase skills also run standalone — `/craft:review` (four-dimension battery on
 the current branch), `/craft:validation` (scoped Stryker run + triage).
 
-Phase sequence: **workspace → design → decisions (ADRs, with user) → planning ->
+Phase sequence: **workspace → design → decisions (rulings, with user) → planning ->
 implementation (TDD per part, atomic commits) → review x4 (code / security / tests / perf,
 per-dimension convergence) → refactoring (behaviour-preserving, may no-op with written
 justification) → validation (mutation; gates the PR) → documentation → propose (PR) ->
@@ -144,7 +144,7 @@ committed artifacts.
 **Non-negotiables** (hook-enforced where mechanical — see `.claude/hooks/` and the craft
 plugin hooks): never commit on a red `npm run validate`; never `--no-verify`; never use
 ignore directives (`@ts-ignore` / `v8 ignore` / `stryker-disable` / `biome-ignore`); never
-include phase/ADR refs inside source or test code; be git-faithful unless an ADR diverges.
+include phase/ruling refs inside source or test code; be git-faithful unless a ruling diverges.
 Escalate blockers as `{ unit, reason, ≤3 options }` — never spin, never silently abandon.
 
 
@@ -153,6 +153,7 @@ Escalate blockers as `{ unit, reason, ≤3 options }` — never spin, never sile
 - `docs/BACKLOG.md` — V1 roadmap and progress tracker
 - `docs/prd/` — Product requirements
 - `docs/design/` — Technical design documents (one per phase/subsystem)
-- `docs/plan/` — Implementation plans (step-by-step TDD sequences)
-- `docs/adr/` — Architecture decision records (when choosing between alternatives)
+- `docs/plan/` — Implementation plan of the run in flight (step-by-step TDD sequence); dropped before the PR, never merged
+- `docs/RULINGS.md` — Decision register: one line per ruling (what is settled, what was refused, for which paths)
+- `docs/DOCTRINE.md` — Rules distilled from rulings the user made against or beyond a design's recommendation
 - `docs/spike/` — Technical spike findings (research before design)

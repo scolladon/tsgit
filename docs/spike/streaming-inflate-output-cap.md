@@ -1,7 +1,7 @@
 # Spike — Streaming `streamInflate` output to relax the whole-member cap
 
-> Brief: 26.10's zero-dependency decoder is whole-member — it buffers the full decoded object in a `GrowableBuffer` and returns `{ output, bytesConsumed }`, guarded by a 2 GiB output cap (ADR-459). Would a *streaming* decoder that emits decoded chunks instead of buffering relax the memory ceiling? **Spike:** scope the `Compressor.streamInflate` port change, and decide whether the memory adapter can bound without materialising each object.
-> Surfaced by: 26.10 · relates to ADR-459 · sibling of `design/browser-clone-inflate-cursor.md`
+> Brief: 26.10's zero-dependency decoder is whole-member — it buffers the full decoded object in a `GrowableBuffer` and returns `{ output, bytesConsumed }`, guarded by a 2 GiB output cap (R-459). Would a *streaming* decoder that emits decoded chunks instead of buffering relax the memory ceiling? **Spike:** scope the `Compressor.streamInflate` port change, and decide whether the memory adapter can bound without materialising each object.
+> Surfaced by: 26.10 · relates to R-459 · sibling of `design/browser-clone-inflate-cursor.md`
 > Status: findings — recommendation is **park** (see §6)
 
 ## TL;DR
@@ -38,7 +38,7 @@ const entryEnd = entryHeader.dataOffset + inflate.bytesConsumed;                
 out.push({ offset, header: entryHeader, inflated: inflate.output, crc32: entryCrc });     // :333 — buffer whole object
 ```
 
-1. **`bytesConsumed` drives the walk.** The next entry begins at `dataOffset + bytesConsumed`; the compressed length of a member is not known a priori (ADR-459). This is intrinsic to the concatenated-member layout and orthogonal to streaming — it is *why* the separate `createInflateStream` transform (§5) cannot drive this walk.
+1. **`bytesConsumed` drives the walk.** The next entry begins at `dataOffset + bytesConsumed`; the compressed length of a member is not known a priori (R-459). This is intrinsic to the concatenated-member layout and orthogonal to streaming — it is *why* the separate `createInflateStream` transform (§5) cannot drive this walk.
 2. **The whole `inflated` output is retained** for delta resolution and SHA-1, discussed in §4.
 
 Note what `fetch-pack` does **not** do: it never writes inflated objects to disk. `writePackArtifacts` (`:507-527`) writes the *compressed* `packBytes` verbatim plus a generated `.idx`. Inflation exists only to compute each object's SHA-1 for the index and to resolve deltas — the decoded bytes are transient scratch.
@@ -71,7 +71,7 @@ Decoder-side changes to `inflate.ts`:
 - **Roll the adler32.** `verifyTrailer` (`:817`) recomputes `adler32(output)` over the whole buffer. adler32 is a rolling checksum, so fold each emitted chunk into a running value and verify at member end — no need to retain output. Compatible with streaming.
 - **`bytesConsumed` is unchanged** — `reader.position - offset`, resolved at completion.
 
-Adapter-side: Node can wire `createInflate`'s existing `'data'` events straight through (`node-compressor.ts:71` already sees chunks; it just concatenates them today). Browser/memory **cannot** use `DecompressionStream` here (no consumed-byte cursor, ADR-459 M2) — they must route through the windowed pure-JS decoder above.
+Adapter-side: Node can wire `createInflate`'s existing `'data'` events straight through (`node-compressor.ts:71` already sees chunks; it just concatenates them today). Browser/memory **cannot** use `DecompressionStream` here (no consumed-byte cursor, R-459 M2) — they must route through the windowed pure-JS decoder above.
 
 ## 4. Can the memory adapter bound without materialising? — No
 
@@ -98,7 +98,7 @@ So the cap that 26.10a targets guards a path where OPFS streaming has no natural
 
 **Do not implement now.** The cost/benefit is lopsided:
 
-- **Cost:** a new chunked port verb (§3), a windowed streaming rewrite of the RFC-1951 decoder with its own 100%-coverage + property-test + Node-oracle burden (mirroring ADR-459's negative consequence), a streaming `computeLooseObjectId`, and — for any real memory relief on the browser — an OPFS spill lifecycle for delta bases inside `resolveAllEntries` with a random-access-base rewrite of `applyDelta`.
+- **Cost:** a new chunked port verb (§3), a windowed streaming rewrite of the RFC-1951 decoder with its own 100%-coverage + property-test + Node-oracle burden (mirroring R-459's negative consequence), a streaming `computeLooseObjectId`, and — for any real memory relief on the browser — an OPFS spill lifecycle for delta bases inside `resolveAllEntries` with a random-access-base rewrite of `applyDelta`.
 - **Benefit:** relaxes a safety cap that never trips on real git objects, on two adapters, and **the memory adapter stays bounded by materialisation regardless** (§4).
 
 **Revisit only against a concrete trigger:** a real user (or interop case) hitting `'inflated output exceeds safety cap'` when cloning a repository with a single genuinely huge (>2 GiB decoded) blob on the browser or memory adapter.
@@ -119,4 +119,4 @@ So the cap that 26.10a targets guards a path where OPFS streaming has no natural
 | Back-references need a 32 KiB window | `src/adapters/inflate.ts:291-308` |
 | adler32 trailer (rolling, stream-compatible) | `src/adapters/inflate.ts:817-823` |
 | Checkout read path already streams, uncapped | `src/ports/compressor.ts:43`, `src/application/primitives/stream-blob.ts`, `object-resolver.ts:158` |
-| `DecompressionStream` has no consumed-byte cursor | ADR-459 (M2) |
+| `DecompressionStream` has no consumed-byte cursor | R-459 (M2) |

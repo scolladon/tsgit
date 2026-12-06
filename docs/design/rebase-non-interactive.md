@@ -12,7 +12,7 @@ abort-reset helper deferred by 22.2b.
 Non-interactive only — `pick`/`reword`/`edit`/`squash`/`fixup`/`drop` editing
 (`rebase -i`) is 22.4.
 
-## Faithfulness is the prime directive (ADR-226)
+## Faithfulness is the prime directive (R-226)
 
 Every observable byte must match real `git`: replayed commit SHAs (preserved
 author + new committer, single parent), the `refs/heads/<branch>` and `HEAD`
@@ -41,7 +41,7 @@ Confirmed by the ADR conversation (max-faithfulness across all three axes):
 - `--autosquash`, `--exec`, `--keep-empty`/`--empty=`, `--root`, `--merge`
   strategy/option flags, `--rebase-merges`.
 - `pull --rebase` wiring (a thin composition over this command — separate
-  follow-up; ADR-198 reserved the hook).
+  follow-up; R-198 reserved the hook).
 
 ## Background — how the merge backend works (verified)
 
@@ -95,7 +95,7 @@ where `newbase !== mergeBase` always replays (the base genuinely moves).
 
 The replay of one commit `C` onto the running detached HEAD `P` is exactly
 cherry-pick semantics through the shared `applyMergeToWorktree` primitive
-(ADR-215): `base = tree(parent(C))`, `ours = tree(P)`, `theirs = tree(C)`. A
+(R-215): `base = tree(parent(C))`, `ours = tree(P)`, `theirs = tree(C)`. A
 clean merge commits `{ tree: merged, parents: [P], author: C.author,
 committer: currentIdentity, message: C.message }`; the result advances `P`.
 
@@ -120,7 +120,7 @@ state file and never surfaced in the API, so byte-identity with `git patch-id`'s
 hex output is *not* a faithfulness requirement (and is brittle to reproduce
 across git versions). What is observable — *which commits get dropped* — is
 pinned by a **drop-set parity** interop test: a tsgit rebase and a git rebase
-over the same fixture drop the identical commits. See ADR-231.
+over the same fixture drop the identical commits. See R-231.
 
 ## On-disk state — `.git/rebase-merge/` (full byte-faithful)
 
@@ -194,7 +194,7 @@ absent (mirrors cherry-pick/revert).
 
 ## API surface
 
-Nested namespace `repo.rebase.*` (ADR-181/192/210 precedent), bound through
+Nested namespace `repo.rebase.*` (R-181/R-192/R-210 precedent), bound through
 `bindRebaseNamespace(ctx, guard)`, frozen, guard-first — identical shape to
 `repo.cherryPick.*` / `repo.revert.*`.
 
@@ -297,7 +297,7 @@ GWT describe/it split, AAA body, `sut`, 100% line/branch/function/statement,
 
 **Property** (`domain/rebase/todo.properties.test.ts`,
 `author-script.properties.test.ts`) — the todo grammar and author-script are a
-parse/serialize pair: `parse(serialize(x)) ≡ x` (round-trip lens, ADR-134/136),
+parse/serialize pair: `parse(serialize(x)) ≡ x` (round-trip lens, R-134/R-136),
 `numRuns: 200`. patch-id gets a composition property (equal trees → equal id;
 file-order-independent).
 
@@ -315,13 +315,13 @@ rebase`)
 
 ## ADRs (this design raises)
 
-- **ADR-228** — rebase replays on a detached HEAD (merge-backend model), not on
+- **R-228** — rebase replays on a detached HEAD (merge-backend model), not on
   the branch like cherry-pick/revert.
-- **ADR-229** — full byte-faithful `.git/rebase-merge/` state dir + cross-tool
+- **R-229** — full byte-faithful `.git/rebase-merge/` state dir + cross-tool
   resume (vs a tsgit-private subset).
-- **ADR-230** — `repo.rebase.*` nested-namespace surface + `run` input shape.
-- **ADR-231** — patch-id is an internal equivalence key; cherry-equivalent
+- **R-230** — `repo.rebase.*` nested-namespace surface + `run` input shape.
+- **R-231** — patch-id is an internal equivalence key; cherry-equivalent
   drop-faithfulness is pinned by observable drop-set parity, not by hex-identity
   with `git patch-id`.
-- **ADR-232** — `abortSequencerReset` extracted for cherry-pick + revert; rebase
+- **R-232** — `abortSequencerReset` extracted for cherry-pick + revert; rebase
   abort faithfully diverges (HEAD reattach) and does not route through it.

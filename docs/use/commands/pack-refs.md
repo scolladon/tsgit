@@ -88,4 +88,4 @@ await repo.packRefs(); // prunedLooseRefCount: 0, removedOrphanCount: 0
 ## See also
 
 - Related commands: [`packObjects`](pack-objects.md), [`branch`](branch.md), [`tag`](tag.md)
-- ADRs: [707](../../adr/707-tsgit-gains-a-pack-refs-surface.md)
+- Rulings: [R-707](../../RULINGS.md)

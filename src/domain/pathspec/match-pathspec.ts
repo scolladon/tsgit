@@ -8,7 +8,7 @@ import { MATCH_LEVEL, type MatchLevel, verbatimLevel } from './wildcard.js';
 // The last match wins. Starting state is `false` — a spec with only
 // negations matches nothing.
 //
-// See docs/adr/038-pathspec-exclusion.md.
+// See R-038.
 export const matchesPathspec = (spec: Pathspec, path: FilePath): boolean => {
   let matched = false;
   for (const entry of spec) {

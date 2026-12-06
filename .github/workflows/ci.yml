@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   # ──────────────────────────────────────────────
-  # Stage 0: Change detection (ADR-103)
+  # Stage 0: Change detection (R-103)
   #   On PR events, emit `code=true` if the diff touches any code-relevant
   #   path (src/, test/, tooling/, .github/, config). On push (main, tags)
   #   always `code=true`. Downstream code-gated jobs gate on this output
@@ -300,7 +300,7 @@ jobs:
   # Stage 4: Mutation Testing (PRs only, diff-scoped per Phase 19.1)
   #   Scopes Stryker to files changed in the PR vs base.sha, then enforces
   #   per-bucket mutation-score budgets (mutation-budgets.json).
-  #   See docs/design/phase-19-1-mutation-pyramid.md, ADRs 100/101/102.
+  #   See docs/design/phase-19-1-mutation-pyramid.md, R-100/R-101/R-102.
   # ──────────────────────────────────────────────
 
   mutation:
@@ -472,9 +472,9 @@ jobs:
   # Runs the shared parity SCENARIOS registry on Deno, Bun, and
   # Cloudflare Workers against the dist/ artifact produced by `build`.
   # Failures are blocking — the README `Cross-runtime` claim is gated
-  # on every cell staying green (ADR-144). The dist is consumed via
-  # direct file imports, not `npm:` specifiers (ADR-141). Workers is
-  # memory-only since workerd has no filesystem (ADR-143).
+  # on every cell staying green (R-144). The dist is consumed via
+  # direct file imports, not `npm:` specifiers (R-141). Workers is
+  # memory-only since workerd has no filesystem (R-143).
   # ──────────────────────────────────────────────
 
   # The Deno + Bun jobs deliberately skip `npm install`. The drivers only

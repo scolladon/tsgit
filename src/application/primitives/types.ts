@@ -39,14 +39,14 @@ export const MAX_COMMIT_MESSAGE_BYTES = 16 * 1024 * 1024;
  * Per-file size cap enforced by `add --all` before reading working-tree
  * bytes into memory. Mirrors `MAX_CONFLICT_OUTPUT_BYTES` (256 MiB) so the
  * write-side memory ceiling matches the read-side ceiling.
- * See `docs/adr/032-add-all-large-file-guard.md`.
+ * See `R-032`.
  */
 export const MAX_WORKING_TREE_BLOB_BYTES = 256 * 1024 * 1024;
 
 /**
  * Per-file cap on `.gitignore`, `.git/info/exclude`, and the global
  * excludesFile. 1 MiB leaves a 20× margin over real-world max-size
- * gitignore corpora. See `docs/adr/036-gitignore-bounded-read.md`.
+ * gitignore corpora. See `R-036`.
  */
 export const MAX_GITIGNORE_BYTES = 1 * 1024 * 1024;
 

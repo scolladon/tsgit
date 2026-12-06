@@ -15,7 +15,7 @@ the working-tree snapshot infra Phase 22 (cherry-pick / revert / rebase) reuses.
 Non-goals (deferred — see §11): patch mode (`-p`), pathspec-limited push,
 `stash clear`, `stash branch`, `stash show`, `stash create`/`store` plumbing.
 The shared ref-DWIM ladder gap that blocks `rev-parse stash@{N}` is fixed in this
-PR as a separate `fix(rev-parse)` slice (§12 / ADR-216) — stash's own verbs stay
+PR as a separate `fix(rev-parse)` slice (§12 / R-216) — stash's own verbs stay
 index-typed and do not depend on it.
 
 ## 2. Faithful data model (git on-disk, not invented)
@@ -63,7 +63,7 @@ stash-specific pollution of the shared gate).
 
 ## 3. API surface — nested namespace `repo.stash.*`
 
-Per the established multi-verb convention (ADR-181 / ADR-192: per-verb
+Per the established multi-verb convention (R-181 / R-192: per-verb
 Context-aware functions, concrete result types, no `kind`/`action` discriminator
 on input, frozen non-callable namespace), `stash` is a nested namespace:
 
@@ -279,7 +279,7 @@ payload is user-derived). Error assertions in tests must assert `.data` fields
   builders are total over arbitrary single-line ASCII subjects. The verb
   orchestration itself is integration/parity, not property (lens exclusion:
   "command facades … belong in integration/parity tests").
-- **Interop / parity** (`test/integration/*-interop.test.ts`): per ADR-204
+- **Interop / parity** (`test/integration/*-interop.test.ts`): per R-204
   `stash` is a `@writes` surface. Assert `repo.stash.push` then real
   `git stash list` / `git rev-parse stash@{0}^{tree}` / `git ls-files --stage`
   readback matches canonical git: the saved W/I/U trees, the reflog message, the
@@ -288,21 +288,21 @@ payload is user-derived). Error assertions in tests must assert `.data` fields
 
 ## 10. Key design decisions (resolved)
 
-1. **API surface** → nested namespace `repo.stash.*` (ADR-210).
+1. **API surface** → nested namespace `repo.stash.*` (R-210).
 2. **v1 scope** → 5 verbs + `-m` + `-u` + `--keep-index` + `--index`; patch /
-   pathspec / clear / branch / show / create-store deferred (ADR-211).
+   pathspec / clear / branch / show / create-store deferred (R-211).
 3. **Apply/pop conflict handling** → faithful markers + stage-1/2/3 unmerged
    index + upfront overwrite guard; conflict is a result, pop retains on conflict
-   (ADR-212).
+   (R-212).
 4. **Selector form** → numeric `index` (default 0); `stash@{N}` string deferred
-   (ADR-213).
+   (R-213).
 5. **Reflog creation** → `stash-ref` force-creates the `refs/stash` reflog;
-   `drop` rewrites the stack directly (ADR-214).
+   `drop` rewrites the stack directly (R-214).
 6. **Reuse architecture** → extract `applyMergeToWorktree` primitive shared with
-   Phase 22; `merge.ts` unchanged this phase (ADR-215).
+   Phase 22; `merge.ts` unchanged this phase (R-215).
 7. **`refCandidates` faithfulness gap** (§12) → **full** gitrevisions fix in this
    PR (add `refs/<name>`, swap heads↔tags, add `refs/remotes/<name>/HEAD`);
-   unlocks `rev-parse stash@{N}` (ADR-216). Stash verbs stay index-typed
+   unlocks `rev-parse stash@{N}` (R-216). Stash verbs stay index-typed
    regardless.
 
 ## 11. Deferred (explicitly out of scope for 21.3)
@@ -310,8 +310,8 @@ payload is user-derived). Error assertions in tests must assert `.data` fields
 - Patch mode (`stash -p`), pathspec-limited push (`stash push -- <paths>`).
 - `stash clear`, `stash branch <name>`, `stash show`, `stash create`/`store`.
 - The `stash@{N}` **string** selector at the stash verb API (the verbs take a
-  numeric `index`; ADR-213). `rev-parse stash@{N}` itself **does** ship via the
-  §12 ladder fix (ADR-216).
+  numeric `index`; R-213). `rev-parse stash@{N}` itself **does** ship via the
+  §12 ladder fix (R-216).
 - `--index` reinstatement of *conflicted* staged state (v1 `restoreIndex` only
   applies on a clean merge).
 
@@ -333,7 +333,7 @@ So it is a genuine gap, not an intentional design. The faithful fix lands in
 that one shared helper and flows automatically to both consumers (`rev-parse`
 and `merge`'s `resolveTarget`). Two parts, different risk:
 
-**Decided (ADR-216): the full fix ships in this PR** as a `fix(rev-parse)` slice
+**Decided (R-216): the full fix ships in this PR** as a `fix(rev-parse)` slice
 in the one shared helper:
 
 ```
@@ -351,7 +351,7 @@ Both consumers (`rev-parse`, `merge`'s `resolveTarget`) inherit the fix; it
 unlocks `rev-parse stash@{N}` / `merge stash`. The heads↔tags swap is
 behavioural — a name that is both a tag and a branch now resolves to the tag
 first (like git), so existing `rev-parse`/`merge` resolution-order tests are
-updated to match. Stash's own verbs stay index-typed (ADR-213) and do not depend
+updated to match. Stash's own verbs stay index-typed (R-213) and do not depend
 on this slice.
 ```
 

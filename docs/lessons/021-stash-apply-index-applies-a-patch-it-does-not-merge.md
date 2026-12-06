@@ -2,7 +2,7 @@
 subjects:
   - src/application/commands/internal/staged-patch.ts
   - src/domain/diff/apply-hunks.ts
-  - docs/adr/1103-the-stashed-index-is-judged-by-git-s-patch-rule.md
+  - docs/RULINGS.md:1109
 phases: [design, decisions, review]
 kind: gotcha
 trigger: a git command whose C source pipes one plumbing command into another is modelled with a merge

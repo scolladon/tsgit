@@ -73,8 +73,8 @@ Out of scope:
 
 - Any feature beyond the 14 enumerated items.
 - Reworking the `FileSystem` port. `FsOperations` and `PathPolicy`
-  remain adapter-internal `@internal` seams per ADR-046/047.
-- Windows-CI matrix changes — the existing matrix (per ADR-044, -048)
+  remain adapter-internal `@internal` seams per R-046/R-047.
+- Windows-CI matrix changes — the existing matrix (per R-044, -048)
   is sufficient to validate the new behaviour.
 - Browser adapter changes — the OPFS adapter does not consume
   `NodeFileSystem` and is unaffected.
@@ -559,7 +559,7 @@ adapter files; document any equivalent mutants inline.
 
 Cross-platform tests stay in `test/unit/`. Real-fs tests stay in the
 platform-segregated `test/integration/{posix-only,win-only}/`
-folders. No `skipIf` directives in `test/unit/` (per ADR-048).
+folders. No `skipIf` directives in `test/unit/` (per R-048).
 
 ## 4. Risks
 
@@ -617,12 +617,12 @@ folders. No `skipIf` directives in `test/unit/` (per ADR-048).
 
 Captured as ADRs (see §3 of CLAUDE.md):
 
-- **ADR-049**: Bundle vs split — why all 14 items go in one PR.
-- **ADR-050**: Cache invalidation policy for the normalised root and
+- **R-049**: Bundle vs split — why all 14 items go in one PR.
+- **R-050**: Cache invalidation policy for the normalised root and
   the resolveForCreation LRU.
-- **ADR-051**: Symlink target containment policy (absolute rejected,
+- **R-051**: Symlink target containment policy (absolute rejected,
   relative accepted unconditionally).
-- **ADR-052**: New `DIRECTORY_NOT_EMPTY` error code in the domain
+- **R-052**: New `DIRECTORY_NOT_EMPTY` error code in the domain
   error union.
 
 ## 6. Slice ordering

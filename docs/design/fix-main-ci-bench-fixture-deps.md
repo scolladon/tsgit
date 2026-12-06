@@ -4,15 +4,15 @@
 > mutates the shared cached fixture in place, and `deps` re-reds every day because
 > `@cloudflare/workers-types` publishes a date-versioned release daily. Fix the cause of
 > each, ship as one chore PR.
-> Status: draft → self-reviewed ×3 → revised against ADRs 791–799 → self-reviewed ×2 → D10/D11 settled against amended ADRs 798–799 → review refinements folded (see § Review refinements)
+> Status: draft → self-reviewed ×3 → revised against R-791–R-799 → self-reviewed ×2 → D10/D11 settled against amended R-798–R-799 → review refinements folded (see § Review refinements)
 
 ## Review refinements (fold-back after the four-dimension review)
 
 Ten review findings changed mechanisms below. The corrected rule is stated here once; the
-part text that still shows the pre-review shape is marked where it matters, and ADRs 791, 793
-and 799 carry the amended decisions.
+part text that still shows the pre-review shape is marked where it matters, and R-791, R-793
+and R-799 carry the amended decisions.
 
-1. **Identity probe by exit code, and an unverifiable cache is kept** (security MEDIUM; ADR-793
+1. **Identity probe by exit code, and an unverifiable cache is kept** (security MEDIUM; R-793
    amended). The probe is `symbolic-ref -q HEAD` and `rev-parse --verify -q
    refs/heads/main^{commit}`, run through `probeGit`, which reports the exit code instead of
    rejecting. Exit 1 is git's own answer — detached, or the ref is missing — and is a **proven**
@@ -28,7 +28,7 @@ and 799 carry the amended decisions.
    failure is logged, never replaces the build error) and `reuseWinnerOrRethrow`. The
    `toScaledFixture` helper and `leftoverDirName(cacheDir, kind, pid, stamp)` are exported.
 3. **Leftovers are reclaimed only when their pid is dead, and only for known labels**
-   (security MEDIUM; ADR-799 amended). The Part 6 paragraph rejecting a liveness gate is
+   (security MEDIUM; R-799 amended). The Part 6 paragraph rejecting a liveness gate is
    superseded: `process.kill(pid, 0)` errs only towards *keeping* (a reused pid keeps a stale
    leftover until the next prune), which is the safe direction, and the shape check alone was
    matching a build in flight. `walkBytes` and the candidate loop run sequentially — the
@@ -36,7 +36,7 @@ and 799 carry the amended decisions.
    vanished between listing and walking is skipped, not reported as a failure. The CLI renders
    through an exported `formatPruneReport` and sets `process.exitCode` rather than exiting.
 4. **Scratch copies live beside their fixture** as `<label>-v<N>.scratch.<pid>.<random>`
-   (security LOW + perf LOW; ADR-791 amended): same filesystem as every measured fixture, and an
+   (security LOW + perf LOW; R-791 amended): same filesystem as every measured fixture, and an
    orphaned copy is a leftover the prune verb can reclaim once its pid is gone. The `slug`
    parameter is gone. A failed `openRepository` disposes the copy before the error propagates.
 6. **The HEAD file is read before git is asked** (cycle-2 code MEDIUM). A cache whose `.git`
@@ -180,7 +180,7 @@ four consecutive runs while the local cache happens to sit at tip parity (and is
   scaled scenarios there copy first.
 - `test/bench/status-dirty.bench.ts` — *"the cached tier fixtures are read-only shared caches
   and cannot be dirtied"*.
-- `ADR-054` — *"The cached directory is never deleted by benches."*
+- `R-054` — *"The cached directory is never deleted by benches."*
 
 Write-surface audit of every bench that touches `fixture.cwd`:
 
@@ -200,19 +200,19 @@ and therefore resolve a cached fixture; the audit above covers all 16. The other
 
 ### Constraining decisions
 
-- **ADR-054** (bench fixture generation & caching) — the cache is version-keyed, the version
+- **R-054** (bench fixture generation & caching) — the cache is version-keyed, the version
   constant is the `actions/cache` key, *"the cached directory is never deleted by benches"*.
   Part 2 **refines** it: `ensureScaledFixture` — the generator, not a bench — gains the right
   to replace a directory it can prove is not the one it wrote. Surfaced as D3/D4, not decided
   here.
-- **ADR-474** (fixture-generator topology) and **ADR-503** (size taxonomy tiers) — fix the
+- **R-474** (fixture-generator topology) and **R-503** (size taxonomy tiers) — fix the
   spec/strategy shape. Neither is changed: no new label, no new strategy, no tier change.
 - `docs/design/perf-remediation-2026-08.md` R16 requires `test/bench/checkout.bench.ts` to
   exist and to compare medians before/after. Running it on a copy preserves that oracle
   (§ Part 1, measurement neutrality).
-- **ADRs 791–799** now settle every decision candidate below. Two of them fold work this
-  design had listed as out of scope back in: **ADR-798** (`resolveScaledContext` skips only on
-  an unavailable fixture — § Part 5) and **ADR-799** (stale caches are reclaimed only by an
+- **R-791–R-799** now settle every decision candidate below. Two of them fold work this
+  design had listed as out of scope back in: **R-798** (`resolveScaledContext` skips only on
+  an unavailable fixture — § Part 5) and **R-799** (stale caches are reclaimed only by an
   explicit `--prune` — § Part 6). Both are user rulings, not designer recommendations.
 
 ### Problem B — the `check:deps` treadmill (confirmed as briefed)
@@ -263,7 +263,7 @@ Verifiable statements that must hold when this ships.
    `meta.json`'s `headCommitId`.
 2. **R2** `describe.bench.ts`'s `TAG_DISTANCE` / `HEAD~10` and `name-rev.bench.ts`'s
    `DAY_AND_A_BIT` keep their current values, and neither bench's measured `sut` changes.
-   (ADR-795 settles D5 as (a): both files are untouched entirely.)
+   (R-795 settles D5 as (a): both files are untouched entirely.)
 3. **R3** `test/bench/checkout.bench.ts` still registers the same two scenarios at the same
    tiers with the same describe titles and the same `bench('tsgit', …)` name, so the
    `benchmark-snapshot` series and the `bench-to-snapshot` / `bench-summarize` keys are
@@ -297,7 +297,7 @@ Verifiable statements that must hold when this ships.
     are pinned by unit tests that never build a scaled fixture.
 13. **R13** `npm run bench:fixture -- --prune` removes, under the cache root, exactly the
     stale `<label>-v<N>` directories for known labels — stale meaning `N` **older than**
-    the current version (D10, settled by ADR-799) — plus every `.tmp.<pid>.<ms>`,
+    the current version (D10, settled by R-799) — plus every `.tmp.<pid>.<ms>`,
     `.corrupt.<pid>.<ms>` or `.scratch.<pid>.<random>` sibling of a known-label directory
     whose pid no longer belongs to a running process, and nothing else. It reports each removed path with its
     byte count, leaves the cache root and every current-version directory in place, and exits
@@ -634,7 +634,7 @@ applies to Part 1's helper extraction.
 `catch { return { given } }` swallows every exception `ensureScaledFixture` can raise and turns
 it into a silently **skipped** scenario — a thrown "corrupt fixture" error would vanish from the
 bench output entirely. Part 5 removes exactly that swallow, so this is no longer the argument
-against D3(b); what survives it is ADR-793's own reason, which does not depend on the catch:
+against D3(b); what survives it is R-793's own reason, which does not depend on the catch:
 throwing leaves every already-mutated local cache broken until someone removes it by hand, while
 replacing self-heals in 147 ms (small) / 3.65 s (medium). The conclusion is unchanged — the
 warning is written where the mismatch is *proved*, so it can name the label and the observed
@@ -773,7 +773,7 @@ than trusting the command; and re-run `npx cspell` fresh (it is wireit-cached, a
 
 ### Part 5 — `resolveScaledContext` skips only when the fixture is unavailable
 
-Folded in by **ADR-798**. This design listed the bare `catch` as out of scope; the user ruled it
+Folded in by **R-798**. This design listed the bare `catch` as out of scope; the user ruled it
 rides here. It is also what completes Part 2: without it, a rebuild that Part 2 starts and
 cannot finish leaves the run *shorter* instead of *red* — the benchmark rows simply stop
 existing, which is the one failure mode a snapshot series cannot show you.
@@ -788,7 +788,7 @@ existing, which is the one failure mode a snapshot series cannot show you.
 | module docstring | `:1-7` | *"registers a `benchScenario` that skips cleanly when the fixture cannot be built (no `git` CLI, Stryker sandbox)"* — already states the contract this part restores |
 | `FixtureUnavailableError` | `test/bench/support/fixture-generator.ts:235-241` | module-**private** `class … extends Error`, `name = 'FixtureUnavailableError'`; its docstring already says *"callers catch generically and skip"* — that line changes too |
 | its only throw site | `assertGitAvailable`, `:444-450` | `execFileAsync('git', ['--version'])` rejects ⇒ throw. Part 2 splits out the `gitAvailable()` predicate but keeps this wrapper as the sole thrower |
-| call sites | **14 direct calls across 10 bench files**, every one a module-top-level `const ctx = await resolveScaledContext(spec)` (`pack-read.bench.ts:98`'s sits inside a top-level `if`, still top-level `await`), plus `tieredScenario`'s loop (`tiered-bench.ts:55`) — 12 calls × 2 tiers — for the 38 resolutions per run counted in § Part 2 | a rejection is a **top-level-await** rejection: vitest fails the whole bench *file*, which is the loud signal ADR-798 asks for |
+| call sites | **14 direct calls across 10 bench files**, every one a module-top-level `const ctx = await resolveScaledContext(spec)` (`pack-read.bench.ts:98`'s sits inside a top-level `if`, still top-level `await`), plus `tieredScenario`'s loop (`tiered-bench.ts:55`) — 12 calls × 2 tiers — for the 38 resolutions per run counted in § Part 2 | a rejection is a **top-level-await** rejection: vitest fails the whole bench *file*, which is the loud signal R-798 asks for |
 
 **Exported narrowing surface — a predicate, not the class**
 
@@ -800,7 +800,7 @@ export const isFixtureUnavailable = (err: unknown): boolean =>
 
 Why the predicate and not `export class FixtureUnavailableError`:
 
-- ADR-798's ruling is worded that way — *"the generator exports the narrowing predicate rather
+- R-798's ruling is worded that way — *"the generator exports the narrowing predicate rather
   than asking callers to inspect messages"* — and it keeps the representation private: swapping
   the class for an error code later touches one file.
 - The single call site never uses the narrowed value; it skips or rethrows. So
@@ -848,7 +848,7 @@ cache miss ⇒ `assertGitAvailable()` ⇒ `FixtureUnavailableError` — still sk
 repair moves from 16 quiet bench files to a red `test:bench` naming the failure. That is the
 intended trade, and it is the direction the tooling already points (§ D11).
 
-**The two tooling callers (D11, settled by ADR-798 as amended).** `tooling/profile.ts:224-232`
+**The two tooling callers (D11, settled by R-798 as amended).** `tooling/profile.ts:224-232`
 wraps only `ensureScaledFixture(MEDIUM_FIXTURE)`; `tooling/bench-memory.ts:984-991` wraps the
 **whole** workload run, so today any workload failure is also reported as "fixture unavailable
 … install the `git` CLI". Both narrow the same way: the existing message and `process.exit(1)`
@@ -866,7 +866,7 @@ all edit `fixture-generator.ts` in the same PR, so the key is busted exactly **o
 
 ### Part 6 — `npm run bench:fixture -- --prune`, and nothing automatic
 
-Folded in by **ADR-799**. Reclaim is a deliberate developer action; no code path deletes a
+Folded in by **R-799**. Reclaim is a deliberate developer action; no code path deletes a
 cache directory on its own except Part 2's replacement of a directory that failed its identity
 probe.
 
@@ -954,12 +954,12 @@ export const classifyCacheEntry = (name: string): CacheEntryVerdict => { … };
   patterns are disjoint anyway — `medium-v2.tmp.9.17…` cannot match `VERSIONED`'s `$` anchor —
   so the order is defensive, not load-bearing.
 - The label must be **known**: membership via `Object.hasOwn(KNOWN_LABELS, label)`, no cast.
-  ADR-799 says "known-label" and that is also the safe side of the sibling-worktree hazard: a
+  R-799 says "known-label" and that is also the safe side of the sibling-worktree hazard: a
   branch that adds a label this checkout has never heard of keeps its directories.
   The `Record<FixtureSpec['label'], true>` shape is what makes the list self-correcting — the
   alternative (deriving the union from a `FIXTURE_LABELS` array exported by the generator) is
-  DRY-er but restructures `FixtureSpec`, which ADR-474 fixes and this PR does not touch.
-- The version predicate is `N < FIXTURE_GENERATOR_VERSION` — D10, settled by ADR-799 as
+  DRY-er but restructures `FixtureSpec`, which R-474 fixes and this PR does not touch.
+- The version predicate is `N < FIXTURE_GENERATOR_VERSION` — D10, settled by R-799 as
   amended: a prune run from an older checkout must never be able to remove a sibling
   worktree's newer, live fixtures; a downgrade leaves newer directories until a prune from
   that newer checkout reclaims them.
@@ -1053,21 +1053,21 @@ the prune verb belongs beside each:
 
 D1–D11 are settled; the ADR that settled each says whether it was adopted as recommended or
 ratified by the user. D10 and D11 were raised by this revision and settled by amending
-ADRs 799 and 798 respectively, both adopted as recommended.
+R-799 and R-798 respectively, both adopted as recommended.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why | Settled by |
 |---|---|---|---|---|---|
-| **D1** | Where the shared fixture-copy helper lives | (a) new `test/bench/support/fixture-scratch.ts`; (b) extend `test/bench/support/write-scratch.ts`; (c) put it in `test/bench/support/fixture-generator.ts` | **(a)** | (c) is disqualified by the CI cache key: `hashFiles('…/fixture-generator.ts')` means every future tweak to the copier would bust every fixture cache. (b) mixes two concerns and two dependency sets — `write-scratch.ts` exists to *build* repos through `openRepository`; a copier imports nothing from `src/`. | **ADR-791** — adopted as recommended |
-| **D2** | Which tiers `checkout.bench.ts` runs on, given the copy cost | (a) unchanged `MULTI_TIERS`, one copy per scenario per tier (measured ≈ 21 s added collection); (b) small tier only; (c) one copy per tier shared by both scenarios (≈ 11 s) | **(a)** | (b) drops the medium-scale signal the R16 oracle was built for. (c) makes the no-force scenario's clean-tree precondition depend on the force scenario's iteration-count parity — reintroducing exactly the coupling this PR removes, to save 11 s of a 30-minute budget. | **ADR-792** — adopted as recommended |
-| **D3** | What a non-pristine cached fixture triggers | (a) identity probe (`HEAD` symref + `refs/heads/main` oid) → `stderr` warning + replace; (b) identity probe → throw a distinct error and let benches skip; (c) identity probe **plus** `git status --porcelain` working-tree cleanliness → replace | **(a)** | (b) is silently swallowed by `resolveScaledContext`'s bare `catch`, turning a corrupt fixture into a missing benchmark row — the worst outcome — unless that catch is narrowed too. (c) costs an O(20 000-file) `status` scan on every one of the 38 resolutions and must special-case the fixture's own untracked `meta.json`, which is the only thing a pristine fixture's `status --porcelain` prints; it would still miss the tags and the dangling commit, which `status` does not report at all — so it buys a narrow slice of extra coverage for a wide cost. Rebuild is measured at 147 ms (small) / 3.65 s (medium), so replacing is cheap enough to be the default. | **ADR-793** — **ratified by the user** |
-| **D4** | Bump `FIXTURE_GENERATOR_VERSION` 3 → 4 | (a) do not bump; (b) bump to 4 | **(a)** | Nothing about the fixture *shape* changed, so the version constant would be lying. Part 2 already busts the `actions/cache` key by editing the same file, so (b) buys no cache invalidation that is not already happening. Against it: every developer's `-v3` directories are stranded — this machine holds **2.0 GB** across `v1`/`v2`/`v3` already, and nothing ever reclaims them. The one thing (b) buys — a forced local rebuild of the already-mutated `small-v3` — the Part 2 guard does for free, and more precisely. The stranded directories are reclaimed by Part 6 instead. | **ADR-794** — **ratified by the user** |
-| **D5** | `describe.bench.ts` / `name-rev.bench.ts` writing tags into shared fixtures | (a) leave as-is — additive, idempotent, `HEAD` untouched, and the D3(a) guard tolerates them by construction; (b) move both onto scratch copies for a uniform "never write a shared fixture" rule; (c) leave as-is and add a mechanical bench-suite check that fails when `fixture.cwd` reaches a writing API | **(a)** | (b) costs another ≈ 21 s per run (2 files × 2 tiers, medium dominating) to remove a class of write that has never broken anything and that the fixtures were built to absorb. (c) is the honest long-term answer but needs a taxonomy of "writing API" the repo does not have; it is a follow-up, not a chore-PR item — and per house policy a follow-up needs your explicit go rather than being filed silently. | **ADR-795** — adopted as recommended |
-| **D6** | `check:deps` treatment of `@cloudflare/workers-types` | (a) grep exception + rationale in `.claude/workflow.md`; (b) exception **and** a dependabot `ignore` entry, bumped on a manual cadence; (c) no exception — pin and bump on a cadence | **(a)** | Same treadmill rationale the other six exceptions already encode. (c) reds CI on every day the cadence is missed — the status quo that opened this PR. (b) removes the one mechanism that keeps the pin from rotting (dependabot's weekly PR) in exchange for nothing: the exception already stops the row from failing the gate, whether or not a bump PR is open. | **ADR-796** — adopted as recommended |
-| **D7** | How the fix is proved before merging | (a) two `gh workflow run bench.yml --ref <branch>` dispatches — first cold, second against the branch's own restored entry; (b) one dispatch (cold path only); (c) add the `bench` label so `benchmark-compare` runs on the PR | **(a)** | `benchmark-snapshot` runs only on `push` to `main`, so nothing on the PR exercises it; `bench.yml` runs the same `test:bench` under the same cache key. Only the second dispatch proves the case that has actually been failing — a *restored* fixture that `describe.bench.ts` then tags. (c) is worse than merely uninformative: `benchmark-compare` runs the base and head trees against **one shared** `~/.cache/tsgit-bench`, and the base tree still mutates it — so the head side's guard would fire every round, and the job is `continue-on-error: true` anyway. | **ADR-797** — adopted as recommended |
-| **D8** | Whether `resolveScaledContext`'s bare `catch` is narrowed here (this design had it out of scope) | (a) narrow to the unavailable condition, rethrow everything else; (b) leave the bare `catch`; (c) log and skip | **(a)** | (b) hides every future generator defect — including Part 2's own rebuild failures — as a benchmark row that silently stopped existing. (c) still drops the row from the snapshot series, and one log line inside a 30-minute CI log is not a signal. | **ADR-798** — **ratified by the user**, scope fold (§ Part 5) |
-| **D9** | Whether stale `<label>-v<N>` caches are ever reclaimed (this design had it out of scope) | (a) explicit `npm run bench:fixture -- --prune`; (b) automatic on the first resolution per process; (c) automatic with a 30-day age gate | **(a)** | (b) lets a `v3` bench run in one worktree delete the `v4` fixtures a sibling worktree is benchmarking, and the reverse. (c) narrows that hazard without removing it, and adds a time rule to test plus a magic number to justify. | **ADR-799** — **ratified by the user**, scope fold (§ Part 6) |
-| **D10** | Which versions `--prune` removes | (a) `N !== FIXTURE_GENERATOR_VERSION` — ADR-799's literal wording; (b) `N < FIXTURE_GENERATOR_VERSION`; (c) (a) plus a typed confirmation | **(b)** | ADR-799's context says "the **previous** `<label>-v<N>` directories", and its two rejected options were rejected because worktrees at different versions would "delete each other's live fixtures". (a) re-enters that hazard in one direction: run from a `v3` checkout it deletes a sibling worktree's live `v4` fixtures — under an explicit verb, but with no way for the developer to know. (b) matches the stated intent and cannot touch a future version; its only cost is that a downgrade leaves the newer directories behind until a `--prune` from that newer checkout reclaims them. (c) adds a prompt to a verb that is already opt-in, and makes the tool interactive for the first time. | **ADR-799 (amended)** — adopted-as-recommended (no user judgment) |
-| **D11** | The same misclassification in the two profiling/memory tools | (a) leave them; (b) narrow both with the exported predicate — friendly "install git" message for the unavailable case, the real error otherwise; (c) fix only the message text | **(b)** | ADR-798's consequence line says those tools "already let errors propagate". They do not, and the design should say so in its own words: `tooling/profile.ts:224-232` and `tooling/bench-memory.ts:984-991` each wrap the call in a bare `catch (err)` that prints "fixture unavailable … install the `git` CLI and retry" and exits 1 for *every* failure. The ADR's ruling is unaffected — they fail **loudly**, with a non-zero exit and the real message in the parenthesis, which is the property `resolveScaledContext` lacked — but a corrupt-fixture rebuild failure is reported as a missing `git`. With the predicate exported for Part 5, (b) is two lines per site in the same PR; (a) leaves a misdiagnosis in the two tools a developer reaches for when the benches misbehave. `tooling/gen-bench-fixture.ts` genuinely does propagate (top-level `main().catch` ⇒ message + exit 1) and needs nothing. | **ADR-798 (amended)** — adopted-as-recommended (no user judgment) |
+| **D1** | Where the shared fixture-copy helper lives | (a) new `test/bench/support/fixture-scratch.ts`; (b) extend `test/bench/support/write-scratch.ts`; (c) put it in `test/bench/support/fixture-generator.ts` | **(a)** | (c) is disqualified by the CI cache key: `hashFiles('…/fixture-generator.ts')` means every future tweak to the copier would bust every fixture cache. (b) mixes two concerns and two dependency sets — `write-scratch.ts` exists to *build* repos through `openRepository`; a copier imports nothing from `src/`. | **R-791** — adopted as recommended |
+| **D2** | Which tiers `checkout.bench.ts` runs on, given the copy cost | (a) unchanged `MULTI_TIERS`, one copy per scenario per tier (measured ≈ 21 s added collection); (b) small tier only; (c) one copy per tier shared by both scenarios (≈ 11 s) | **(a)** | (b) drops the medium-scale signal the R16 oracle was built for. (c) makes the no-force scenario's clean-tree precondition depend on the force scenario's iteration-count parity — reintroducing exactly the coupling this PR removes, to save 11 s of a 30-minute budget. | **R-792** — adopted as recommended |
+| **D3** | What a non-pristine cached fixture triggers | (a) identity probe (`HEAD` symref + `refs/heads/main` oid) → `stderr` warning + replace; (b) identity probe → throw a distinct error and let benches skip; (c) identity probe **plus** `git status --porcelain` working-tree cleanliness → replace | **(a)** | (b) is silently swallowed by `resolveScaledContext`'s bare `catch`, turning a corrupt fixture into a missing benchmark row — the worst outcome — unless that catch is narrowed too. (c) costs an O(20 000-file) `status` scan on every one of the 38 resolutions and must special-case the fixture's own untracked `meta.json`, which is the only thing a pristine fixture's `status --porcelain` prints; it would still miss the tags and the dangling commit, which `status` does not report at all — so it buys a narrow slice of extra coverage for a wide cost. Rebuild is measured at 147 ms (small) / 3.65 s (medium), so replacing is cheap enough to be the default. | **R-793** — **ratified by the user** |
+| **D4** | Bump `FIXTURE_GENERATOR_VERSION` 3 → 4 | (a) do not bump; (b) bump to 4 | **(a)** | Nothing about the fixture *shape* changed, so the version constant would be lying. Part 2 already busts the `actions/cache` key by editing the same file, so (b) buys no cache invalidation that is not already happening. Against it: every developer's `-v3` directories are stranded — this machine holds **2.0 GB** across `v1`/`v2`/`v3` already, and nothing ever reclaims them. The one thing (b) buys — a forced local rebuild of the already-mutated `small-v3` — the Part 2 guard does for free, and more precisely. The stranded directories are reclaimed by Part 6 instead. | **R-794** — **ratified by the user** |
+| **D5** | `describe.bench.ts` / `name-rev.bench.ts` writing tags into shared fixtures | (a) leave as-is — additive, idempotent, `HEAD` untouched, and the D3(a) guard tolerates them by construction; (b) move both onto scratch copies for a uniform "never write a shared fixture" rule; (c) leave as-is and add a mechanical bench-suite check that fails when `fixture.cwd` reaches a writing API | **(a)** | (b) costs another ≈ 21 s per run (2 files × 2 tiers, medium dominating) to remove a class of write that has never broken anything and that the fixtures were built to absorb. (c) is the honest long-term answer but needs a taxonomy of "writing API" the repo does not have; it is a follow-up, not a chore-PR item — and per house policy a follow-up needs your explicit go rather than being filed silently. | **R-795** — adopted as recommended |
+| **D6** | `check:deps` treatment of `@cloudflare/workers-types` | (a) grep exception + rationale in `.claude/workflow.md`; (b) exception **and** a dependabot `ignore` entry, bumped on a manual cadence; (c) no exception — pin and bump on a cadence | **(a)** | Same treadmill rationale the other six exceptions already encode. (c) reds CI on every day the cadence is missed — the status quo that opened this PR. (b) removes the one mechanism that keeps the pin from rotting (dependabot's weekly PR) in exchange for nothing: the exception already stops the row from failing the gate, whether or not a bump PR is open. | **R-796** — adopted as recommended |
+| **D7** | How the fix is proved before merging | (a) two `gh workflow run bench.yml --ref <branch>` dispatches — first cold, second against the branch's own restored entry; (b) one dispatch (cold path only); (c) add the `bench` label so `benchmark-compare` runs on the PR | **(a)** | `benchmark-snapshot` runs only on `push` to `main`, so nothing on the PR exercises it; `bench.yml` runs the same `test:bench` under the same cache key. Only the second dispatch proves the case that has actually been failing — a *restored* fixture that `describe.bench.ts` then tags. (c) is worse than merely uninformative: `benchmark-compare` runs the base and head trees against **one shared** `~/.cache/tsgit-bench`, and the base tree still mutates it — so the head side's guard would fire every round, and the job is `continue-on-error: true` anyway. | **R-797** — adopted as recommended |
+| **D8** | Whether `resolveScaledContext`'s bare `catch` is narrowed here (this design had it out of scope) | (a) narrow to the unavailable condition, rethrow everything else; (b) leave the bare `catch`; (c) log and skip | **(a)** | (b) hides every future generator defect — including Part 2's own rebuild failures — as a benchmark row that silently stopped existing. (c) still drops the row from the snapshot series, and one log line inside a 30-minute CI log is not a signal. | **R-798** — **ratified by the user**, scope fold (§ Part 5) |
+| **D9** | Whether stale `<label>-v<N>` caches are ever reclaimed (this design had it out of scope) | (a) explicit `npm run bench:fixture -- --prune`; (b) automatic on the first resolution per process; (c) automatic with a 30-day age gate | **(a)** | (b) lets a `v3` bench run in one worktree delete the `v4` fixtures a sibling worktree is benchmarking, and the reverse. (c) narrows that hazard without removing it, and adds a time rule to test plus a magic number to justify. | **R-799** — **ratified by the user**, scope fold (§ Part 6) |
+| **D10** | Which versions `--prune` removes | (a) `N !== FIXTURE_GENERATOR_VERSION` — R-799's literal wording; (b) `N < FIXTURE_GENERATOR_VERSION`; (c) (a) plus a typed confirmation | **(b)** | R-799's context says "the **previous** `<label>-v<N>` directories", and its two rejected options were rejected because worktrees at different versions would "delete each other's live fixtures". (a) re-enters that hazard in one direction: run from a `v3` checkout it deletes a sibling worktree's live `v4` fixtures — under an explicit verb, but with no way for the developer to know. (b) matches the stated intent and cannot touch a future version; its only cost is that a downgrade leaves the newer directories behind until a `--prune` from that newer checkout reclaims them. (c) adds a prompt to a verb that is already opt-in, and makes the tool interactive for the first time. | **R-799 (amended)** — adopted-as-recommended (no user judgment) |
+| **D11** | The same misclassification in the two profiling/memory tools | (a) leave them; (b) narrow both with the exported predicate — friendly "install git" message for the unavailable case, the real error otherwise; (c) fix only the message text | **(b)** | R-798's consequence line says those tools "already let errors propagate". They do not, and the design should say so in its own words: `tooling/profile.ts:224-232` and `tooling/bench-memory.ts:984-991` each wrap the call in a bare `catch (err)` that prints "fixture unavailable … install the `git` CLI and retry" and exits 1 for *every* failure. The ADR's ruling is unaffected — they fail **loudly**, with a non-zero exit and the real message in the parenthesis, which is the property `resolveScaledContext` lacked — but a corrupt-fixture rebuild failure is reported as a missing `git`. With the predicate exported for Part 5, (b) is two lines per site in the same PR; (a) leaves a misdiagnosis in the two tools a developer reaches for when the benches misbehave. `tooling/gen-bench-fixture.ts` genuinely does propagate (top-level `main().catch` ⇒ message + exit 1) and needs nothing. | **R-798 (amended)** — adopted-as-recommended (no user judgment) |
 
 ## Test strategy
 
@@ -1217,14 +1217,14 @@ for the first time since 2026-08-29.
   restore is precisely how a stale entry outlives its key.
 - **Changing `describe.bench.ts`'s `HEAD~10` / `TAG_DISTANCE`, or `name-rev.bench.ts`'s
   measured `sut`** — the benches are correct; the fixture was wrong.
-- **A `FixtureSpec` shape, tier or strategy change** — ADR-474 and ADR-503 stand untouched; no
+- **A `FixtureSpec` shape, tier or strategy change** — R-474 and R-503 stand untouched; no
   new label, no new strategy, no tier retuning. Part 6 reads the label vocabulary through an
   exhaustive `Record` in its own module rather than restructuring the union into an array.
 - **Moving `describe`/`name-rev` onto scratch copies** — D5(b)/(c); ≈ 21 s per run to close a
   class of write that has never broken anything.
 - **A mechanical "no writes to `fixture.cwd`" bench-suite check** — D5(c); needs a taxonomy of
   writing APIs the repo does not have.
-- **Automatic reclaim of stale fixture caches** — ADR-799 rules it out explicitly: no code path
+- **Automatic reclaim of stale fixture caches** — R-799 rules it out explicitly: no code path
   deletes a cache directory on its own. Part 2's replacement of a directory that failed its
   identity probe is the sole exception, and it acts only on a directory it can prove is not the
   one the generator wrote. An automatic sweep — on first resolution, or age-gated — would let a

@@ -62,20 +62,20 @@ stats.
 
 ### Constraining ADRs
 
-- ADR-226 (prime directive) and ADR-249 (structured output only): fields, never rendered text. Interop
+- R-226 (prime directive) and R-249 (structured output only): fields, never rendered text. Interop
   tests rebuild git's view from fields.
-- ADR-1033 (wildmatch dialect), ADR-1034 (glob-special set; its consequence line "the 256-byte and
-  `**`-count budgets are unchanged" is history), ADR-1035 (add refuses an unmatched pathspec under the
-  lock, before any object write), ADR-1036 (an unmatched glob whose verbatim path exists is not
-  refused), ADR-1037 (`PATHSPEC_NO_MATCH { pattern, patterns }`), ADR-1042, ADR-1044 (a backslash body
-  on POSIX), ADR-1045 (an unseen literal naming an unignored path on disk), ADR-1051, ADR-1053, ADR-1004.
-- ADR-1043 ratified keeping both budgets "to stay in scope". It records that the `**` cap exists "for a
-  RegExp reason that ADR-077 removed; git has no such cap", and names dropping it a separate faithful
+- R-1033 (wildmatch dialect), R-1034 (glob-special set; its consequence line "the 256-byte and
+  `**`-count budgets are unchanged" is history), R-1035 (add refuses an unmatched pathspec under the
+  lock, before any object write), R-1036 (an unmatched glob whose verbatim path exists is not
+  refused), R-1037 (`PATHSPEC_NO_MATCH { pattern, patterns }`), R-1042, R-1044 (a backslash body
+  on POSIX), R-1045 (an unseen literal naming an unignored path on disk), R-1051, R-1053, R-1004.
+- R-1043 ratified keeping both budgets "to stay in scope". It records that the `**` cap exists "for a
+  RegExp reason that R-077 removed; git has no such cap", and names dropping it a separate faithful
   follow-up. This change is that follow-up.
-- ADR-1048 (removing a refusal git does not make shipped as `fix`); ADR-1190 (a new refusal marked
-  breaking); ADR-1024 (removing a union member is breaking). These are release-marking precedents for
+- R-1048 (removing a refusal git does not make shipped as `fix`); R-1190 (a new refusal marked
+  breaking); R-1024 (removing a union member is breaking). These are release-marking precedents for
   D6.
-- ADR-1170 (filing bar): every row below is a refusal mismatch or wrong result on a well-formed
+- R-1170 (filing bar): every row below is a refusal mismatch or wrong result on a well-formed
   repository, so it is in scope. The deferred rows go to impact triage, not to the ledger by default.
 
 ## Requirements
@@ -251,7 +251,7 @@ bracket's size: a 100 000-byte bracket over 2000 short paths takes 8.5 s in tsgi
 2.56 (`git ls-files` with the same pattern). That is git-shaped cost, not a new class: git has no
 pattern cap either.
 A `*` run is one token, so the `**` count bounds nothing; that budget is a leftover of the RegExp
-compiler that ADR-077 removed. The byte budget does cap live tokens at about 256. For a 4000-byte path
+compiler that R-077 removed. The byte budget does cap live tokens at about 256. For a 4000-byte path
 that is 1.8 ms against 13.6–48.7 ms. That is a constant-factor saving that exists only on paths far
 longer than usual, and it is bought by refusing patterns git accepts (B1–B9, T1–T3). git's own
 wildmatch has no budget either (`git ls-files -- '*a'×24+'b'`: 9 ms). There is no ReDoS class: no
@@ -355,7 +355,7 @@ No validator change beyond §2. The resulting behaviour per row:
   `PATH_TOO_LONG` on the 4900-byte parent reads as "missing" and `mv` refuses
   `MV_DESTINATION_DIRECTORY_MISSING { source, destination }`. git reaches its rename and reports the
   rename failure. Both refuse and leave the state unchanged; only the code differs (D4).
-- Where the relabel sits (D4, ADR-1194): around the leaf rename in `moveNode`
+- Where the relabel sits (D4, R-1194): around the leaf rename in `moveNode`
   (`src/application/commands/internal/working-tree.ts`), after the source leaf's `lstat` succeeded,
   naming that leaf's repository-relative destination. A directory move reads every source descendant
   first, so a too-long source descendant keeps its own path; a catch around the whole move would
@@ -363,9 +363,9 @@ No validator change beyond §2. The resulting behaviour per row:
 - Ordering: `mv` refuses under the index lock before moving anything. A rename failure on the first
   leaf leaves the index unwritten, so R8 holds.
 
-### 6. Error data shapes (ADR-249)
+### 6. Error data shapes (R-249)
 
-No new code and no field change: `PATHSPEC_NO_MATCH { pattern, patterns }` (ADR-1037),
+No new code and no field change: `PATHSPEC_NO_MATCH { pattern, patterns }` (R-1037),
 `MV_SOURCE_NOT_TRACKED` / `MV_BAD_SOURCE { source, destination }`, `PATH_TOO_LONG { path }`, and grep's
 `{ paths: [] }`. `INVALID_OPTION` keeps every other `option`. `PATHSPEC_OUTSIDE_REPO` keeps every
 shape refusal. Neither union member is removed, so `reports/api.json` does not change. D4 option C is
@@ -394,12 +394,12 @@ the only route to a new code.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| D1 | The 256-byte budget and the four-`**` budget | **A** delete both. **B** keep a bound that refuses nothing: a short-circuit that answers "no match" without running the matcher when a pattern has more consuming tokens than the longest candidate path has bytes. This is an optimisation with the same outcome, not a refusal, and protects only the 13–49 ms per 4000-byte path case. **C** keep both (today). | **A** | The `**` count bounds nothing (one token per run). The byte budget saves a constant factor only on paths far longer than usual, and costs B1–B9 and T1–T3. B is YAGNI: no measured caller pays it. The new ADR supersedes ADR-1043's "budgets stay" clause (its bundle-cap decision stands) and closes its named follow-up |
+| D1 | The 256-byte budget and the four-`**` budget | **A** delete both. **B** keep a bound that refuses nothing: a short-circuit that answers "no match" without running the matcher when a pattern has more consuming tokens than the longest candidate path has bytes. This is an optimisation with the same outcome, not a refusal, and protects only the 13–49 ms per 4000-byte path case. **C** keep both (today). | **A** | The `**` count bounds nothing (one token per run). The byte budget saves a constant factor only on paths far longer than usual, and costs B1–B9 and T1–T3. B is YAGNI: no measured caller pays it. The new ADR supersedes R-1043's "budgets stay" clause (its bundle-cap decision stands) and closes its named follow-up |
 | D2 | Scope of the length-cap removal in `working-tree-path.ts` | **A** remove both caps from all three validators. **B** remove them only for pathspec bodies (a length-blind variant behind `validatePathspecBody`). **C** replace them with host-derived caps read through a new port method | **A** | B leaves K1 `add .`, K3, K5 status / blame and the walk refusing a real APFS / NTFS name on a well-formed repository. C duplicates what the OS already decides and adds a port. Afterwards the OS decides length (node: `PATH_TOO_LONG`; memory: none) and `maxDepth` bounds the walk |
 | D3 | How an `add` pathspec probe the OS refuses as too long is reported, and where the fold sits | **A** read it as absent (→ `PATHSPEC_NO_MATCH`), with the fold in a new `lstatPathspecBody` used by `literalStats` / `namesOnDisk` / `namesDiskPath` plus a call-site fold in `assertNoSymlinkedLeadingPath`. **B** surface `PATH_TOO_LONG`. **C** read it as absent but fold inside `lstatOrBeneathFile` and the scanner's `lstatPrefix` | **A** | Matches C1, C3, C4, C6. B keeps eight add rows unfaithful. C widens `hiddenWalkEntryOf`, `movedGitlinkOf` and 16 scanner consumers on no pinned row (folding in `lstatOrMissing` is proven wrong: `presentOnDisk`). git's `warning: could not open directory` (P1408) comes from its directory walk, not from the probe, so it belongs to deferred row X2: no structured analogue in this change |
 | D4 | `mv` to a destination the OS refuses as too long (M2, M5) | **A** leave as the scratch copy behaves: `PATH_TOO_LONG { path: <absolute source> }` for M2, `MV_DESTINATION_DIRECTORY_MISSING` for M5. **B** `mv` catches `PATH_TOO_LONG` from the move and re-raises `pathTooLong(<destination leaf, repo-relative>)`; M5 unchanged. **C** a new `MV_RENAME_FAILED { source, destination }` for both rows | **B** | Both rows already refuse with unchanged state. A ships a `path` naming the wrong operand (the source is not too long). B corrects the data with one catch and no union change. C matches git's two-name message, but it adds a union member (`feat`) to describe one errno |
-| D5 | git's side-channel warnings on now-accepted rows (I1 `warning: failed to stat`) | **A** none: success data only. **B** a new result field listing unreadable paths | **A** | ADR-249 binds data, and the warning changes no state. No consumer asks for it. The same question for the walk warning goes to deferred row X2 |
-| D6 | Release marking | **A** `fix:`. **B** `fix!:`. | **A** | Precedent ADR-1048: removing a refusal git does not make ships as `fix`. No union member, type or `api.json` entry changes (contrast ADR-1024). The only code shift for an input class is `PATHSPEC_OUTSIDE_REPO` → `PATHSPEC_NO_MATCH`, between two existing members, for names no file can carry. The breaking doctrine fires when the faithful fix breaks the API, and this one does not. B is right if the user counts a changed refusal code for an input class as breaking (as ADR-1190 counted a new refusal) |
+| D5 | git's side-channel warnings on now-accepted rows (I1 `warning: failed to stat`) | **A** none: success data only. **B** a new result field listing unreadable paths | **A** | R-249 binds data, and the warning changes no state. No consumer asks for it. The same question for the walk warning goes to deferred row X2 |
+| D6 | Release marking | **A** `fix:`. **B** `fix!:`. | **A** | Precedent R-1048: removing a refusal git does not make ships as `fix`. No union member, type or `api.json` entry changes (contrast R-1024). The only code shift for an input class is `PATHSPEC_OUTSIDE_REPO` → `PATHSPEC_NO_MATCH`, between two existing members, for names no file can carry. The breaking doctrine fires when the faithful fix breaks the API, and this one does not. B is right if the user counts a changed refusal code for an input class as breaking (as R-1190 counted a new refusal) |
 
 ## Test strategy
 

@@ -7,16 +7,16 @@
 > drop or re-admit the lossy name: parse, write, order, match, index → tree, tree → index.
 > Backlog 32.21 (data integrity).
 > Status: draft → self-reviewed ×3 → Parts 1-15 implemented → **revision 2** (2026-10-15): folds
-> ADR-973 (lossy entries never touched on disk), ADR-974 (no write through a leading symlink) and
+> R-973 (lossy entries never touched on disk), R-974 (no write through a leading symlink) and
 > the cycle-1 review (code / security / tests / perf). §D1-§D12 keep the original design; claims the
 > review falsified are marked **[falsified, see §Dn]** in place. New design: §D13-§D19, Parts 16-24.
-> **Revision 3** (2026-10-15): folds ADR-975 … ADR-980. ADR-977 (user-ratified) brings the merge
+> **Revision 3** (2026-10-15): folds R-975 … R-980. R-977 (user-ratified) brings the merge
 > engine into scope: §D13.5 pins it, §D19 designs it, Parts 24-33 implement it. DC6-DC11 are
 > decided; DC12-DC15 are new. Revision 2's Parts 18-24 are renumbered 19-23 and 34.
-> **Revision 4** (2026-10-16): folds ADR-981 (user-ratified: a lossy key **is** its escaped path;
-> ADR-972's `'\0' + latin1(bytes)` encoding is superseded), ADR-982 (public results show the U+FFFD
-> view) and ADR-983 (incremental switch). DC12-DC15 are decided. Text stating the NUL-prefixed key
-> is marked **[superseded, ADR-981]** in place. New: Part 18a (key switch), Part 18b (cache-tree
+> **Revision 4** (2026-10-16): folds R-981 (user-ratified: a lossy key **is** its escaped path;
+> R-972's `'\0' + latin1(bytes)` encoding is superseded), R-982 (public results show the U+FFFD
+> view) and R-983 (incremental switch). DC12-DC15 are decided. Text stating the NUL-prefixed key
+> is marked **[superseded, R-981]** in place. New: Part 18a (key switch), Part 18b (cache-tree
 > component keys, only if DC16 is B), Part 18c (caller strings, DC17), DC16-DC17.
 
 <!-- cspell:ignore xbfz injectivity xffit cgit bytewise FEFF FFFD DFFF EFBBBF EFBFBD efbbbf efbfbd ffff latin1 Latin1 roundtrip unpaired EILSEQ surrogateescape FFFE noncharacter noncharacters xfe xbe xaf xed xc0 xc3 xf4 lstat lstats unlinks pcheckout dirname -->
@@ -30,25 +30,25 @@
 
 | Source | Constraint on this design |
 |---|---|
-| ADR-226 / CLAUDE.md (git-faithfulness) | git stores entry paths as opaque bytes. Every rule below comes from the pinned matrix (§D1), not from memory. |
-| ADR-249 (structured data only) | Any new field is data (raw bytes), not a rendering. No display string is added. |
-| ADR-966 | Entries are ordered by the UTF-8 bytes of their path, then by stage. A raw-byte path must order by its raw bytes. |
+| R-226 / CLAUDE.md (git-faithfulness) | git stores entry paths as opaque bytes. Every rule below comes from the pinned matrix (§D1), not from memory. |
+| R-249 (structured data only) | Any new field is data (raw bytes), not a rendering. No display string is added. |
+| R-966 | Entries are ordered by the UTF-8 bytes of their path, then by stage. A raw-byte path must order by its raw bytes. |
 | #317 cache-tree `nameBytes` (`CacheTreeEntry.nameBytes`, `cache-tree.ts`) | House pattern: decode for display, keep raw bytes only when they do not round-trip, ASCII short-circuit, `slice()` copies, writers emit the bytes verbatim, matching keys on bytes. |
 | Tree side (`TreeEntry.nameBytes`, `WalkTreeOptions.pathBytes`, `resolve-tree-path.ts:208`) | Bytes are authoritative, the decoded string is a display view, matches use bytes. `TreeEntry.name` is already `decodePreservingBom(nameBytes)`. |
-| ADR-963 / 964 / 965 | A content-changing index write invalidates the cache-tree along the changed paths. A changed lossy path must invalidate the subtree whose `nameBytes` carry it. |
+| R-963 / 964 / 965 | A content-changing index write invalidates the cache-tree along the changed paths. A changed lossy path must invalidate the subtree whose `nameBytes` carry it. |
 | CLAUDE.md performance priorities | The index parse is a hot path (every command). UTF-8 paths must not allocate more than today. |
-| ADR-968 … ADR-972 | Ratified DC1-DC5 below (raw `pathBytes` when lossy, BOM kept, tree round trip in scope, lossy-only walk channel, `IndexPathKey`). |
-| ADR-973 (revision 2) | A lossy entry has no working-tree file tsgit can name: never written, unlinked, stat'd or read through its decoded view. It reads as absent for every reader (§D13). |
-| ADR-974 (revision 2) | A working-tree write never follows a symlink in its leading path, whatever order the pool runs writes in (§D18). |
-| ADR-975 (revision 3) | A skipped lossy write is silent: the command succeeds and `status` reports the entry deleted. |
-| ADR-976 (revision 3) | The sequential leading-directory phase runs only when the changeset writes a symlink (§D18). |
-| ADR-977 (revision 3, user-ratified) | The merge engine carries raw path bytes: every merge-engine consumer keeps a lossy name byte-exact (§D19). |
-| ADR-978 (revision 3) | Every `validateIndexPath` caller holding bytes passes them to the HFS check, parse included (§D17). |
-| ADR-979 (revision 3) | The cache-tree invalidation cost is accepted. |
-| ADR-980 (revision 3) | Pathspecs match lossy entries through the surrogate-escape view, internal only; the public `path` stays the U+FFFD view (§D15). |
-| ADR-981 (revision 4, user-ratified) | `indexPathKey` returns the escaped path: one key scheme for index writers, pathspecs and the merge engine. Supersedes ADR-972's key encoding only; the brand, injectivity, zero UTF-8 cost and "a string lookup never addresses a lossy entry" carry forward (§D5.1). |
-| ADR-982 (revision 4) | Merge, rebase, stash and cherry-pick results name paths by the U+FFFD view; no new public field (DC13 A, Part 29). |
-| ADR-983 (revision 4) | The engine switches outbound paths first, one consumer group per part, then brands its input (DC14 A, §D19.6). |
+| R-968 … R-972 | Ratified DC1-DC5 below (raw `pathBytes` when lossy, BOM kept, tree round trip in scope, lossy-only walk channel, `IndexPathKey`). |
+| R-973 (revision 2) | A lossy entry has no working-tree file tsgit can name: never written, unlinked, stat'd or read through its decoded view. It reads as absent for every reader (§D13). |
+| R-974 (revision 2) | A working-tree write never follows a symlink in its leading path, whatever order the pool runs writes in (§D18). |
+| R-975 (revision 3) | A skipped lossy write is silent: the command succeeds and `status` reports the entry deleted. |
+| R-976 (revision 3) | The sequential leading-directory phase runs only when the changeset writes a symlink (§D18). |
+| R-977 (revision 3, user-ratified) | The merge engine carries raw path bytes: every merge-engine consumer keeps a lossy name byte-exact (§D19). |
+| R-978 (revision 3) | Every `validateIndexPath` caller holding bytes passes them to the HFS check, parse included (§D17). |
+| R-979 (revision 3) | The cache-tree invalidation cost is accepted. |
+| R-980 (revision 3) | Pathspecs match lossy entries through the surrogate-escape view, internal only; the public `path` stays the U+FFFD view (§D15). |
+| R-981 (revision 4, user-ratified) | `indexPathKey` returns the escaped path: one key scheme for index writers, pathspecs and the merge engine. Supersedes R-972's key encoding only; the brand, injectivity, zero UTF-8 cost and "a string lookup never addresses a lossy entry" carry forward (§D5.1). |
+| R-982 (revision 4) | Merge, rebase, stash and cherry-pick results name paths by the U+FFFD view; no new public field (DC13 A, Part 29). |
+| R-983 (revision 4) | The engine switches outbound paths first, one consumer group per part, then brands its input (DC14 A, §D19.6). |
 
 All pins below ran in `mktemp -d` throwaways, never in this worktree.
 
@@ -72,7 +72,7 @@ All pins below ran in `mktemp -d` throwaways, never in this worktree.
 | Tree walk | `src/application/primitives/walk-tree.ts` — `WalkTreeOptions.pathBytes` (fresh array per entry when on), `nextFrameEntry`, `buildRootPrefix`, `buildChildPrefix`, `buildYieldedEntry`; `WalkTreeEntry.pathBytes?` (`src/application/primitives/types.ts:211`) | **Change** (§D8) |
 | Tree entry | `src/domain/objects/tree.ts` — `treeEntry(mode, name: string \| Uint8Array, id)` (copies bytes; `name = decodePreservingBom(nameBytes)`) | Reused (bytes overload) |
 | Index-writing commands with path-keyed maps | `add.ts` (`existing`/`newEntries: Map<FilePath, IndexEntry>`, lines 231-266, 586-652), `rm.ts` (`byPath`, lines 87-115), `mv.ts` (`readIndexMap` 129, `applyToIndex` 298, spread `{ ...entry, path: newPath }` line 306), `internal/apply-sparse-checkout.ts` (`toSkipWorktree` rebuilds without spread, `writtenByPath` 185), `internal/unstage-changes-unless-new.ts` (`byPath` → `comparePathStrings`, `occupiedBy` Sets), `submodule.ts:617`, `status.ts:225` (`stage0Map`), `stash.ts:376` (`tracked` Set), `internal/clean-work-tree.ts:40`, `find-would-overwrite.ts:88`, `compute-changeset.ts:45`, `apply-merge-to-worktree.ts:293` | **Change** (§D5) |
-| Interop harness | `test/integration/interop-helpers.ts` (`makePeerPair`, `initBothRepos`, `runGit`, `GIT_AVAILABLE`); precedent `test/integration/index-interop.test.ts` (ADR-966 twin) | Extended (§Test strategy) |
+| Interop harness | `test/integration/interop-helpers.ts` (`makePeerPair`, `initBothRepos`, `runGit`, `GIT_AVAILABLE`); precedent `test/integration/index-interop.test.ts` (R-966 twin) | Extended (§Test strategy) |
 | Unit fixtures | `test/unit/domain/git-index/arbitraries.ts` (`arbFilePath`, `arbIndexEntry`, `arbGitIndexV2/V3`, `arbCacheTreeEntry`); `index-parser.test.ts`, `index-writer.test.ts`, `diff-index-entries.test.ts`, `cache-tree.test.ts`, `carry-extensions.test.ts` and their `*.properties.test.ts` siblings; cache-tree `nameBytes` example tests at `cache-tree-parser.test.ts:451-505` | Extended |
 | Public API | `GitIndex` / `IndexEntry` (domain) reach `reports/api.json` through `export type * from './domain/git-index/index.js'` (`src/public-types.ts:75`); `readIndex` is public | **Changes** (§D10) |
 
@@ -100,7 +100,7 @@ Non-UTF-8 names cannot exist as files on APFS, so those entries are staged with
   matches the working tree name, the tree-walk path and a pathspec exactly as any other UTF-8 name.
 - **R3** A path whose bytes are not valid UTF-8 keeps its raw bytes on the entry. The index writer
   emits them verbatim; the name-length field is the raw length.
-- **R4** Entries order by raw path bytes then stage (ADR-966), raw-byte entries included. A
+- **R4** Entries order by raw path bytes then stage (R-966), raw-byte entries included. A
   tsgit-written index passes `git fsck` and lists in `git ls-files` the order git lists.
 - **R5** Two entries whose bytes differ never collapse into one, even when they decode to the same
   string (`\xff.txt` and `\xef\xbf\xbd.txt`; `caf\xe9` and `caf\xe8`). The same holds for a BOM
@@ -223,7 +223,7 @@ export function pathComparatorFor(entries) {
 const bytesOf = (e: IndexEntry) => e.pathBytes ?? encode(e.path);
 export const compareEntryBytes = (a, b) =>
   a.pathBytes === undefined && b.pathBytes === undefined
-    ? comparePathStrings(a.path, b.path)          // both UTF-8: the ADR-966 code-unit rank
+    ? comparePathStrings(a.path, b.path)          // both UTF-8: the R-966 code-unit rank
     : compareBytes(bytesOf(a), bytesOf(b));       // one side raw: encode the other
 ```
 
@@ -238,7 +238,7 @@ export const compareEntryBytes = (a, b) =>
 
 #### D5.1 The key
 
-**[superseded, ADR-981]** The NUL-prefixed encoding below (code block and first bullet) is
+**[superseded, R-981]** The NUL-prefixed encoding below (code block and first bullet) is
 replaced by the escaped path; the current key follows the original text.
 
 ```ts
@@ -257,7 +257,7 @@ export const indexPathKey = (entry: { path: FilePath; pathBytes?: Uint8Array }):
 - The brand makes the compiler reject a `Map<IndexPathKey, …>.get(entry.path)`: each keyed site in
   the sweep fails `check:types` until it is converted.
 
-**Current key (ADR-981, Part 18a).**
+**Current key (R-981, Part 18a).**
 
 ```ts
 // domain/git-index/index-path-key.ts
@@ -273,7 +273,7 @@ export const keyOfPath = (path: FilePath): IndexPathKey => path as string as Ind
   `encodeEscaped` recovers the bytes. Two different byte strings → two different keys.
 - Structural: ASCII, `/` included, keeps its code-unit index and an invalid sequence never spans
   `0x2F`, so the key of a byte prefix ending before a `/` is the key's own prefix at that `/`.
-  Ancestor keys are a plain `split('/')` (ADR-981 consequence; Part 18a).
+  Ancestor keys are a plain `split('/')` (R-981 consequence; Part 18a).
 - Zero cost for UTF-8 paths, as before. The UTF-16 *string order* of keys changes for lossy keys
   (`U+DCxx` sorts between `U+D7FF` and `U+E000`, no longer first); the only site that sorts bare keys
   is `compute-changeset.ts:130` (`[...allKeys].sort()`), whose order only fixes the order of the
@@ -299,7 +299,7 @@ Pinned (node v22.22.3, 20 000 random 1-6 byte strings through `new TextDecoder('
 | `index-lock.ts` `withRefreshedStat` (211) | `new Map(refreshed.map(e => [e.path, e]))` | `indexPathKey` |
 | `smudge-racily-clean.ts` `carriedOver` (60) | `racyByPath` on `entry.path` | `indexPathKey` |
 | `apply-sparse-checkout.ts` `toSkipWorktree` (~161), `writtenByPath` (185) | rebuilds the entry **without spread** (drops `pathBytes`); string map | spread the entry's path fields (`path`, `pathBytes`); keys |
-| `unstage-changes-unless-new.ts` `byPath`, `occupiedBy`, the ordered walk at line 62 | `comparePathStrings`; `Set<string>` of paths and ancestor dirs | entry comparator (§D4); key Sets by `indexPathKey`; ancestor dirs of a lossy path are cut from `pathBytes` at `0x2f`. **[superseded, ADR-981]**: ancestor keys are the key's own prefixes at `/` (Part 18a) |
+| `unstage-changes-unless-new.ts` `byPath`, `occupiedBy`, the ordered walk at line 62 | `comparePathStrings`; `Set<string>` of paths and ancestor dirs | entry comparator (§D4); key Sets by `indexPathKey`; ancestor dirs of a lossy path are cut from `pathBytes` at `0x2f`. **[superseded, R-981]**: ancestor keys are the key's own prefixes at `/` (Part 18a) |
 | `build-index-from-tree.ts` `donorByPath` (60) | `Map<FilePath, IndexEntry>` | keys (§D8) |
 | `materialize-tree.ts` `indexEntriesByPath`, `writtenEntriesByPath`, `filterByPaths`, `preserveOutOfScope` | `Map`/`Set<FilePath>` | keys (§D8) |
 | `apply-merge-to-worktree.ts:293` `buildUnmergedIndex` sort | `pathComparatorFor(combined)` | inherits §D4 |
@@ -351,7 +351,7 @@ export const withPath = (entry: IndexEntry, path: FilePath, pathBytes?: Uint8Arr
   `nameBytes` are `EF BB BF 61`. Today the BOM-stripped `a` misses it (part of G1).
 - These **component keys** (`latin1` of the component bytes for non-ASCII, the component itself
   for ASCII) are a different scheme from `IndexPathKey` (§D5.1), which keys whole paths. Both use
-  one shared `latin1` helper. **[superseded, ADR-981]**: `IndexPathKey` no longer uses `latin1`;
+  one shared `latin1` helper. **[superseded, R-981]**: `IndexPathKey` no longer uses `latin1`;
   `cache-tree.ts` is its only remaining user (`keyOfComponent`, `keyOfChild`, `componentKeysOf`).
   Whether component keys stay `latin1` or become escaped components is DC16 (Part 18b).
 - `Pending` becomes `ReadonlyArray<string>` of **keys** (not components). `groupByComponent` stops
@@ -384,7 +384,7 @@ export const withPath = (entry: IndexEntry, path: FilePath, pathBytes?: Uint8Arr
   and build entries through the §D5.3 helpers.
 - `apply-changeset.ts` builds the post-write entry from `relPath` (the fs-facing string). It takes
   `pathBytes` from the changeset entry when present. The file itself is written under the string
-  name. That residual is listed in §Out of scope. **[superseded by ADR-973, see §D13-§D14]**: the
+  name. That residual is listed in §Out of scope. **[superseded by R-973, see §D13-§D14]**: the
   view-named write corrupts the literal twin (`reset --hard` wrote `\xff.txt`'s blob into
   `�.txt`, pinned T2); a lossy entry is now never written.
 
@@ -431,11 +431,11 @@ module are internal. The snapshot `IndexEntryRow` (public, read-only) keeps `pat
 | `commit.buildTreeFromIndex`, `synthesizeTreeFromIndex` | read | U+FFFD tree names (G5) | §D7 |
 | `buildIndexFromTree`, `materializeTree`, `apply-changeset` | write | U+FFFD from walk path (G4) | §D8 |
 | `indexEntryFromStat` (add, refresh) | write | none: the path comes from the fs port (a UTF-8 string by construction); a lossy entry is never re-statted because a string cannot address it. **[falsified]**: `compareAndRefresh` stats `entry.path`, the view (status reported `\xff.txt` as `modified` against `�.txt`'s file, pin T1) | §D14 Part 16 |
-| merge engine (`mergedBlobEntries`/`stage0Entry`, `conflictsToIndexEntries`, `merge.ts:1902`) | write | U+FFFD from merge outcome paths | **not closed**: §Out of scope; an untouched lossy entry still survives through the carried index. **[falsified, pin T9]**: a three-way merge rebuilds the whole tree from `flattenTree` outcomes, so an *untouched* `\xff.txt` lands in the merge commit as `efbfbd2e747874` | §D19, ADR-977 (Parts 24-33) |
-| snapshot rows, `grep`, `blame`, `rev-parse :path`, status output | read | display only | — (U+FFFD view, ADR-249) |
+| merge engine (`mergedBlobEntries`/`stage0Entry`, `conflictsToIndexEntries`, `merge.ts:1902`) | write | U+FFFD from merge outcome paths | **not closed**: §Out of scope; an untouched lossy entry still survives through the carried index. **[falsified, pin T9]**: a three-way merge rebuilds the whole tree from `flattenTree` outcomes, so an *untouched* `\xff.txt` lands in the merge commit as `efbfbd2e747874` | §D19, R-977 (Parts 24-33) |
+| snapshot rows, `grep`, `blame`, `rev-parse :path`, status output | read | display only | — (U+FFFD view, R-249) |
 | hash width | — | none: `pathBytes` is independent of `digestLength`; the parser's offset arithmetic is unchanged | — |
 
-Revision 2 rows (each pinned in §D13; "absent" = the ADR-973 rule of §D14):
+Revision 2 rows (each pinned in §D13; "absent" = the R-973 rule of §D14):
 
 | Route | Touches disk for an entry? | Before revision 2 | Closed by |
 |---|---|---|---|
@@ -453,11 +453,11 @@ Revision 2 rows (each pinned in §D13; "absent" = the ADR-973 rule of §D14):
 | `mv` member match, cut, disk check, rename | rename | view match, unchecked cut, no member lstat | byte-prefix match, `validateIndexPath` on re-pathed entries, lossy member = bad source (Part 20) |
 | `verifyPath` HFS alias | — | view | git's picker over bytes (Part 22) |
 | write wave leading directories | mkdir -p | concurrent `mkdir -p` follows a symlink created by another group | §D18 (Part 23) |
-| merge engine tree synthesis + worktree writer | write | view (history rewrite, pin T9) | ADR-977 (Parts 24-33) |
+| merge engine tree synthesis + worktree writer | write | view (history rewrite, pin T9) | R-977 (Parts 24-33) |
 | merge engine keys (`FlatTree`, outcomes, conflicts), rename pairing, D/F `~label` names, marker labels, `MERGE_MSG` conflict list | read + write | view keys collapse twins (T12) and lose bytes everywhere downstream | escaped keys (§D19.2), exits at §D19.4 (Parts 24-33) |
 | merge-driven worktree I/O (`writeBlob`, `writeBytes`, `removeWorkingTreeFile`, would-overwrite `lstat`, stash untracked restore) | write + lstat | view-named I/O on the literal twin | skipped for escaped paths (§D19.5, Part 28) |
 
-Revision 4 rows (ADR-981):
+Revision 4 rows (R-981):
 
 | Route | Touches disk for an entry? | Before revision 4 | Closed by |
 |---|---|---|---|
@@ -515,9 +515,9 @@ symlink race, CRITICAL).
 Order and why:
 
 ```
-16 → 17                      ADR-973 readers, then writers (17 and 23 both edit apply-changeset.ts)
+16 → 17                      R-973 readers, then writers (17 and 23 both edit apply-changeset.ts)
 18                           escaped-path codec: 18a and every later part build on it
-18a                          indexPathKey returns the escaped path (ADR-981): one key scheme
+18a                          indexPathKey returns the escaped path (R-981): one key scheme
 18b                          cache-tree component keys escaped: only if DC16 is B
 18c                          caller path strings never equal a lossy key (DC17)
 19 → 19b → 20 → 21          pathspec view; 19b changes materializeTree's `paths` type, consumed by 21, 31
@@ -533,7 +533,7 @@ Parts 24-29 change functions that are the identity on a well-formed string, so `
 green while no escaped key exists yet; Parts 30-32 then switch the producers one consumer group at
 a time (§D19.6).
 
-**Part 16 — Lossy entries read as absent (ADR-973, readers).**
+**Part 16 — Lossy entries read as absent (R-973, readers).**
 Context: one predicate `isLossy(entry: IndexPath): boolean` (`entry.pathBytes !== undefined`) in
 `src/domain/git-index/index-path-key.ts`. Chokepoint `src/application/primitives/compare-working-tree-entry.ts`
 `compareAndRefresh` (line 255, `lstat` at 261): for a lossy entry, return exactly what it returns when
@@ -548,19 +548,19 @@ lossy entry and a file at its view, When <route>, Then the verdict is absent and
 call naming the view". Interop: S1 (status `.D`), S2/S3 (`add --all` removes lossy, already green,
 pin it), S4 (refusal, index bytes unchanged), S10 (stash worktree tree names), S16 (index stat untouched).
 
-**Part 17 — Lossy entries are never written or unlinked (ADR-973, writers).**
+**Part 17 — Lossy entries are never written or unlinked (R-973, writers).**
 Context: `src/application/primitives/apply-changeset.ts` `applyWriteEntry` (~307): a lossy changeset
 entry writes nothing and returns a zero-stat entry carrying `pathBytes` (reuse `zeroStatEntry`
 from `build-index-from-tree.ts:78`; move it to `primitives/internal/` if both import it);
 `applyDeleteEntry` (~295): return before the scan; `assertNoDirtyOverwrite` → `checkDirty`: a lossy
 entry is never dirty nor an untracked overwrite (it is absent). `rm.ts` unlink loop (~108): iterate
-`removedEntries` and skip lossy ones. Result reporting per ADR-975 (silent). Tests: `apply-changeset.test.ts`
+`removedEntries` and skip lossy ones. Result reporting per R-975 (silent). Tests: `apply-changeset.test.ts`
 ("Given L and U, When applied, Then U's file holds U's blob, no write names L's view, L's entry has
 zero stat and its bytes"), `rm.test.ts`. Interop: S1b/T2 (after tsgit `reset --hard`: worktree `z`,
 `�.txt` = U's bytes, no `d/`; `git status` shows ` D` for both lossy paths; `git ls-files -s -z`
 bytes unchanged), S8b, S12b, S13 (switch adds a lossy path: index carries `6efe`).
 
-**Part 18 — Escaped-path codec (ADR-980 view, §D19.2).**
+**Part 18 — Escaped-path codec (R-980 view, §D19.2).**
 Context: `src/domain/objects/encoding.ts` gains `decodeEscapingInvalid(bytes): string` (valid
 sequences decode as `decodePreservingBom` does; each byte of a sequence the WHATWG decoder rejects
 becomes `U+DC00 + byte`), `encodeEscaped(text): Uint8Array` (inverse: a lone `U+DC80`-`U+DCFF` code
@@ -579,7 +579,7 @@ Tests: `encoding.test.ts` (each invalid class of §Test strategy; U+FFFE/U+FFFF 
 their code-unit index), `index-path-key.test.ts` + property sibling (`indexPathOfEscaped(escapedPathOf(e))`
 round-trips `IndexPath`; `escapedPathOf` is injective over bytes). No interop row (no observable change).
 
-**Part 18a — The index key is the escaped path (ADR-981).**
+**Part 18a — The index key is the escaped path (R-981).**
 Context:
 - `src/domain/git-index/index-path-key.ts` `indexPathKey(entry: IndexPath): IndexPathKey`, today
   `entry.pathBytes === undefined ? entry.path : LOSSY_KEY_PREFIX + latin1(entry.pathBytes)`, becomes
@@ -633,12 +633,12 @@ does. `src/domain/git-index/index-path-key.ts`: delete `latin1` (no other `src/`
 `cache-tree.test.ts` (sibling subtrees `\xff` and `\xef\xbf\xbd`: a change under each invalidates
 only its own; BOM child; `namesEachSubtreeOnce` over the twins), `cache-tree.properties.test.ts:198-211`
 (selector `latin1` → `decodeEscapingInvalid`), `index-path-key.test.ts:169` (`latin1` describe
-removed). Perf: no bench covers `invalidateCacheTree`; re-run ADR-979's measurement (10k changed
+removed). Perf: no bench covers `invalidateCacheTree`; re-run R-979's measurement (10k changed
 UTF-8 paths) before and after and record both. The change removes one `NON_ASCII` regex test per
 component and per child; the gain is unmeasured until then.
 
 **Part 18c — Caller path strings never equal a lossy key (DC17).**
-Context: under ADR-981 a caller string holding a lone `U+DC80`-`U+DCFF` equals a lossy key (§D5.1).
+Context: under R-981 a caller string holding a lone `U+DC80`-`U+DCFF` equals a lossy key (§D5.1).
 Caller strings become keys or patterns at two intakes: `src/application/commands/internal/resolve-pathspec.ts`
 `resolvePathspec(patterns)` (line 56; serves `add`, `rm`, `checkout`, `grep`) and
 `src/application/commands/mv.ts` (source and destination, before `classifySource` at 231). Each
@@ -666,7 +666,7 @@ Tests: `matching-path.test.ts` + `matching-path.properties.test.ts` (UTF-8 entry
 injective over bytes; no literal compiled from a well-formed string matches a lossy entry; `*`
 matches every lossy entry under its directory). If a pathspec carrying a lone surrogate matches a
 lossy entry in that test, add a well-formedness refusal to `resolvePathspec`. **[superseded,
-ADR-981]**: it does match (an escaped key is the matching view and the index key), so the rule is
+R-981]**: it does match (an escaped key is the matching view and the index key), so the rule is
 no longer conditional: Part 18c applies DC17 in `resolvePathspec`, and `rm.test.ts` asserts that
 `rm('\uDCFF.txt')` never selects L. Interop: S5, S5b, S6,
 S7, S7b, S12, S12b (S8b lands with Part 32).
@@ -682,7 +682,7 @@ through Part 19's `matchesIndexPath`; `pathSet: Set<IndexPathKey>` at 390 and 41
 `materialize-tree.ts` `MaterializeTreeOpts.paths` (61) becomes `ReadonlySet<IndexPathKey>`,
 `filterByPaths` (114), `preserveOutOfScope` (136) and the use at 288 test `indexPathKey(e)`;
 `internal/pull-into-void.ts:47` maps `target.entries.keys()` through `keyOfPath` (a view key until
-Part 31 flips the flatten, an escaped key after; one scheme either way, ADR-981). No other
+Part 31 flips the flatten, an escaped key after; one scheme either way, R-981). No other
 `materializeTree` caller passes `paths`. Tests: `checkout.test.ts` (restore scoped to U leaves L's
 entry and bytes), `materialize-tree.test.ts` (`paths` holding U's key never drops or rewrites L),
 no `pull-into-void` unit suite exists (covered through `pull.test.ts`, which stays green). Interop: S12, S12b.
@@ -690,7 +690,7 @@ no `pull-into-void` unit suite exists (covered through `pull.test.ts`, which sta
 **Part 20 — mv: byte-prefix members, re-validation, absent lossy members.** *(user security review)*
 Context: `src/application/commands/mv.ts` `classifySource` (231-241): `exact` stays
 `byPath.get(keyOfPath(source))`, with `source` and the destination passed through DC17 first (Part 18c)
-(under ADR-981 a caller's `'\uDCFF'` would otherwise hit L's key exactly while `encode(source)`
+(under R-981 a caller's `'\uDCFF'` would otherwise hit L's key exactly while `encode(source)`
 selects U's members); members are entries where `pathBytesOf(entry)` starts with
 `encode(source)` followed by `0x2f` (new `hasBytePrefix(bytes, prefix)` next to `splitAtSlash` in
 `index-path-key.ts`). `movedPath` (322) then cuts at a real component boundary. `applyToIndex` (307)
@@ -710,7 +710,7 @@ L keeps its bytes, nothing written for L). Interop: S15 analogue (index bytes un
 
 **Part 22 — HFS alias verdict on raw bytes.**
 Context: `src/domain/path/verify-path.ts` `verifyPath(path, mode)` gains `pathBytes?: Uint8Array`
-(ADR-978: every caller holding bytes); `matchAliasPart` (73) and `matchGitmodulesAliasPart` (~160) take the HFS
+(R-978: every caller holding bytes); `matchAliasPart` (73) and `matchGitmodulesAliasPart` (~160) take the HFS
 candidate from a new pure `hfsCandidate(component, componentBytes?)` (§D17).
 `src/domain/git-index/path-validator.ts` `validateIndexPath` (line ~101) forwards bytes; callers
 holding an entry pass `entry.pathBytes`: `index-parser.ts:128`, `synthesize-tree-from-index.ts:90`,
@@ -720,7 +720,7 @@ property sibling (`verify-path.properties.test.ts`, extend or create): for compo
 HFS-ignorable code points followed by end or a rejected sequence. Interop: H rows with
 `core.protectHFS=true` (tsgit refuses where git prints `Ignoring path`).
 
-**Part 23 — Leading-symlink-safe write wave (ADR-974).** *(user security review)*
+**Part 23 — Leading-symlink-safe write wave (R-974).** *(user security review)*
 Context: §D18. `apply-changeset.ts` `applyWriteWave` (~470), `groupByCaseFoldedPath` (427),
 `applyWriteGroup`; `internal/symlinked-leading-path.ts` `PrefixShape` (gains `directory` vs `other`),
 new `ensureLeadingDirectories(path)` on `LeadingPathScanner`; `internal/write-working-tree-file.ts`
@@ -730,14 +730,14 @@ new `ensureLeadingDirectories(path)` on `LeadingPathScanner`; `internal/write-wo
 `symlinked-leading-path.test.ts` for `ensureLeadingDirectories`; interop R1/R2 on a case-insensitive
 filesystem (gated on `nodeFilenameProbe`, `src/adapters/node/node-filename-probe.ts`) and R4 everywhere.
 
-**Parts 24-33 — the merge engine carries raw path bytes (ADR-977, §D19).** Parts 24-29 change
+**Parts 24-33 — the merge engine carries raw path bytes (R-977, §D19).** Parts 24-29 change
 only functions that are the identity on a well-formed string; Parts 30-32 switch the engine's
 inputs to escaped keys, one consumer group per part; Part 33 brands the input.
 
 **Part 24 — Escape-aware path order and conflict-marker labels.**
 Context: `src/domain/diff/path-compare.ts` `comparePaths` (line 6) and `sortByPath` (10): encode
 through one `encodePath(p) = hasEscapedBytes(p) ? encodeEscaped(p) : pathEncoder.encode(p)` (Part 18),
-so an escaped key orders by its raw bytes (ADR-966). Every engine sort reaches this:
+so an escaped key orders by its raw bytes (R-966). Every engine sort reaches this:
 `three-way-tree.ts:728` `planTreeMerge`, `index-diff.ts:106/202/248`, `find-would-overwrite.ts`,
 `detect-similarity-renames.ts:376/1386`, `sortedRecordedPaths`. `src/domain/merge/conflict-markers.ts`
 `markerLine` (36-37): `encoder.encode(label line)` → `encodeEscaped`, so `side:\xff.txt` in a label
@@ -767,14 +767,14 @@ no key on a UTF-8 conflict), `merge.test.ts` `writeNestedTree` (escaped leaf and
 **Part 26 — Path validation of escaped paths.**
 Context: `src/domain/git-index/path-validator.ts` gains `validateTreePath(path: FilePath, mode)`:
 `indexPathOfEscaped(path)` then `validateIndexPath(view, NO_PARSER_OFFSET, mode, pathBytes)` (Part 22
-signature), so the HFS check reads the raw bytes (ADR-978). Callers switch from `validateIndexPath`
+signature), so the HFS check reads the raw bytes (R-978). Callers switch from `validateIndexPath`
 on an outcome/conflict path: `internal/validate-merge-write-paths.ts` (both loops),
 `apply-merge-to-worktree.ts` `removeChangedOutcome` (211) and `writeValidatedConflict` (247),
 `merge.ts:1794/1824`, `stash.ts:667` (`restoreUntracked` gate). Tests: `path-validator.test.ts`
 (`.git\uDCFF/x` escaped → `dotgit-hfs-alias`, §D13.3 row 1; `\uDCFF.txt` accepted),
 `validate-merge-write-paths.test.ts`.
 
-**Part 27 — Merge-driven worktree I/O skips escaped paths (ADR-973, ADR-975).**
+**Part 27 — Merge-driven worktree I/O skips escaped paths (R-973, R-975).**
 Context: one predicate, `hasEscapedBytes` (Part 18), at the four chokepoints every merge write goes
 through. `internal/write-converted-entry.ts` `createWorkingTreeWriter`: `writeBlob` (114) and
 `writeBytes` (138) return before the leading-path scan for an escaped path (serves
@@ -799,7 +799,7 @@ message. Tests: `merge-state.test.ts`, `rebase-state.test.ts` (an escaped confli
 the file; a message without escapes is byte-identical to `writeUtf8`'s output).
 
 **Part 29 — Public results report the view.**
-Context: every place an engine path leaves as data maps it through `viewOfEscaped` (ADR-968, ADR-980:
+Context: every place an engine path leaves as data maps it through `viewOfEscaped` (R-968, R-980:
 lone surrogates never reach the public surface; the bytes stay readable through `readIndex`, DC13):
 `internal/replay-sequence.ts:115` `toConflictList` (cherry-pick, revert), `rebase.ts:508/1262`,
 `stash.ts:798`, `merge.ts:1684` (`MergeConflictDescriptor`), and the error strings
@@ -835,7 +835,7 @@ out). `internal/octopus-merge.ts:139` `[...paths].sort()` (UTF-16 order) → `so
 `internal/pull-into-void.ts`: `checkoutFromEmptyTree` (38) flattens escaped; `assertNoStagedCollision`
 (58) looks up `escapedPathOf(entry)`; the `materializeTree` `paths` set (Part 19:
 `ReadonlySet<IndexPathKey>`) is built with `indexPathKey(indexPathOfEscaped(key))`.
-**[superseded, ADR-981]**: an escaped key is the index key; `pull-into-void.ts:47` already maps
+**[superseded, R-981]**: an escaped key is the index key; `pull-into-void.ts:47` already maps
 `target.entries.keys()` through `keyOfPath` since Part 19b, so Part 31 changes nothing there and
 needs no decode/encode round trip.
 `src/domain/merge/match-trees.ts` (85, 114): subtree prefixes from tree entries use
@@ -844,7 +844,7 @@ needs no decode/encode round trip.
 Tests: `merge.test.ts` (T9, T10, T11, T12, T16, T17), `octopus-merge.test.ts` (T20, T21),
 `match-trees.test.ts` (lossy subtree directory). Interop: T9 (merge commit tree keeps
 `ff2e747874`), T10/T11/T12/T16/T17 (tsgit index and HEAD tree = git merge-tree result; Linux git
-would match on disk too; macOS git refuses, ADR-975), T15 (`r.txt` marker bytes and stages), T18,
+would match on disk too; macOS git refuses, R-975), T15 (`r.txt` marker bytes and stages), T18,
 T20, T21.
 
 **Part 32 — HEAD-tree consumers on escaped keys: status, rm, clean check.**
@@ -884,11 +884,11 @@ name); (d) `rm.ts:109` removing a lossy entry by key (`rm --cached -r d` over `d
 `sut`; rename so `sut` is the system under test; (f) `walk-tree.ts` `walkResolved(…, lossyOnly:
 boolean)` (301) → a `ByteChannel = 'none' | 'lossy' | 'all'` field on the walk config;
 (g) `commit.ts:412` `componentKey` fabricates an `IndexPath` with `path: ''`: export
-`keyOfLossyBytes(bytes)` from `index-path-key.ts` and call it **[superseded, ADR-981: done in
+`keyOfLossyBytes(bytes)` from `index-path-key.ts` and call it **[superseded, R-981: done in
 Part 18a with `decodeEscapingInvalid(name)`]**; (h) `carry-extensions.ts:88`
 `uniqueByKey`: drop the `!byKey.has(key)` guard (an equal key means equal bytes, and `Map.set` keeps
 the first insertion position), per the equivalent-mutant policy. The cache-tree cost is accepted
-(ADR-979): no item.
+(R-979): no item.
 
 ### D13. Revision 2 pinned behaviour
 
@@ -936,7 +936,7 @@ Linux (source-read): `write_entry` opens the raw bytes; ext4/xfs accept every by
 git creates `\xff.txt`. Every row then behaves as for an ordinary name: status clean, `add -A` keeps
 the entries, `reset --hard` exits 0.
 
-#### D13.2 Leading symlink (ADR-974)
+#### D13.2 Leading symlink (R-974)
 
 Fixture: tree `A` → `<tmp>/outside` (120000) and `a/payload`; empty worktree.
 
@@ -1043,13 +1043,13 @@ collapse to one key, last in tree order wins (L), so the merge tree drops U and 
 `efbfbd2e747874`; T9/T10/T13/T14/T16/T17/T19b/T20 emit `efbfbd…` for every lossy name; T15's label
 carries `efbfbd`.
 
-### D14. ADR-973: lossy entries are absent on disk
+### D14. R-973: lossy entries are absent on disk
 
 **Rule.** A lossy entry behaves, for every reader, exactly like a tracked entry whose `lstat`
 returned `FILE_NOT_FOUND`: each route takes its existing missing-file branch, reached by the
 `isLossy` test with no fs call. For every writer the write or unlink is skipped, and so is the
 creation of its leading directories. This is the macOS outcome (S0: `lstat` → ENOENT) on every
-platform; it differs from Linux git, which can write the raw name (ADR-973 consequence).
+platform; it differs from Linux git, which can write the raw name (R-973 consequence).
 
 | Route | "Absent" means | git (macOS) | tsgit after |
 |---|---|---|---|
@@ -1065,10 +1065,10 @@ platform; it differs from Linux git, which can write the raw name (ADR-973 conse
 | sparse partition | `present: false` | — | same (Part 16) |
 | stash push worktree tree | recorded deleted | S10 | same (Part 16) |
 | mv directory member | `bad source` / skipped by `-k` | M1, S9c | same (Part 20) |
-| checkout / switch / reset `--hard` / read-tree rebuild / materialize / stash restore / sparse widen / `checkout -- <paths>` (all through `applyChangeset`) | write skipped; the index entry keeps its bytes with zero stat | S1b, S1c, S12b, S13 (errors) | skipped, no error (ADR-975) (Part 17) |
+| checkout / switch / reset `--hard` / read-tree rebuild / materialize / stash restore / sparse widen / `checkout -- <paths>` (all through `applyChangeset`) | write skipped; the index entry keeps its bytes with zero stat | S1b, S1c, S12b, S13 (errors) | skipped, no error (R-975) (Part 17) |
 | `applyChangeset` delete | skipped | — | Part 17 |
 | leading directories of a skipped write | not created | `d/` created empty before `open` fails (S1b) | not created: divergence on disk only, invisible to every git command (an empty directory is never listed) |
-| merge engine | see §D19 | T9-T23 | ADR-977, §D19.5 |
+| merge engine | see §D19 | T9-T23 | R-977, §D19.5 |
 
 Corollary: the S1b/T2 corruption (L's blob in U's file) and the security MEDIUM "L and U written to
 one on-disk name" (`apply-changeset.ts:314`) close with Part 17; the lossy-pair route of the
@@ -1133,7 +1133,7 @@ const hfsCandidate = (component: string, componentBytes?: Uint8Array): string =>
 - Fast path: the bytes arm runs only for a component that starts like an alias and carries a
   non-ASCII byte; UTF-8 paths without U+FFFE/U+FFFF pay one `indexOf` per such component.
 
-### D18. ADR-974: no write through a leading symlink
+### D18. R-974: no write through a leading symlink
 
 #### D18.1 Root cause
 
@@ -1181,7 +1181,7 @@ applyWriteWave(writes):
   `mkdir`, `rm`, `symlink`, `write`. An adapter without symlinks never takes phase 1's link arms.
 - The filter-process / unloadable-source path (`applyGroup` on the sorted list) is already
   sequential; it uses the same `ensureLeadingDirectories` so both paths share one behaviour.
-- Residual (no symlink, pre-existing, not ADR-974): regular `a` and regular `A/y` in different pool
+- Residual (no symlink, pre-existing, not R-974): regular `a` and regular `A/y` in different pool
   groups on a case-insensitive filesystem can fail nondeterministically (`EEXIST`/`ENOTDIR`); never
   an escape.
 
@@ -1210,7 +1210,7 @@ through the link. A mutant that drops the boundary clear must fail that test. Te
 real directory holding `payload` and no symlink (R1). Interop R1/R2 run on a real case-insensitive
 filesystem only (probe-gated); R4 runs everywhere.
 
-### D19. Merge engine over lossy names (ADR-977)
+### D19. Merge engine over lossy names (R-977)
 
 #### D19.1 Problem
 
@@ -1218,11 +1218,11 @@ Source-read: `applyMergeToWorktree` (`apply-merge-to-worktree.ts:445`) and `merg
 flatten every side with `flattenTree` (string-keyed `FlatTree`), and a clean merge rebuilds the
 **whole** tree through `synthesiseMergedTree` → `synthesizeTreeFromIndex` from those string paths.
 A lossy name is therefore emitted as its U+FFFD view even when the merge never touched it (T9), and
-`materializeTree` then sees a valid `�.txt` and writes L's blob there, which ADR-973 forbids. The
+`materializeTree` then sees a valid `�.txt` and writes L's blob there, which R-973 forbids. The
 same engine serves `merge` (with its own `writeNestedTree`), octopus, `stash apply`,
 `cherry-pick`/`revert` (`internal/replay-sequence.ts`) and `rebase` (`internal/rebase-merges-steps.ts`).
 DC3 placed the merge engine out of scope on the premise that untouched lossy entries survive; T9
-falsifies it, T12 adds the twin collapse. ADR-977 (user-ratified): carry the bytes.
+falsifies it, T12 adds the twin collapse. R-977 (user-ratified): carry the bytes.
 
 Goal, per §D13.5: an untouched lossy name survives every merge-engine consumer byte-exact; a lossy
 name the merge touches gets the engine column's index, tree and state-file outcome.
@@ -1230,7 +1230,7 @@ name the merge touches gets the engine column's index, tree and state-file outco
 #### D19.2 The key: the escaped path
 
 `FlatTree` keeps its type, `ReadonlyMap<FilePath, FlatTreeEntry>`. For the engine, a key is the
-**escaped path** (ADR-980's matching view, Part 18), not the U+FFFD view:
+**escaped path** (R-980's matching view, Part 18), not the U+FFFD view:
 
 ```ts
 // domain/objects/encoding.ts
@@ -1252,10 +1252,10 @@ viewOfEscaped(path: FilePath): FilePath          // the U+FFFD view, for public 
 | Byte order recoverable (`encodeEscaped`) | `comparePaths` / `sortByPath` order by raw bytes (Part 24) |
 | `encodeEscaped(key)` is the raw path | trees, index entries, marker labels and `MERGE_MSG` get the bytes (T15, T16) |
 
-The whole-path `IndexPathKey` (`'\0' + latin1(bytes)`, ADR-972) is injective too, but it is not
+The whole-path `IndexPathKey` (`'\0' + latin1(bytes)`, R-972) is injective too, but it is not
 structural: the key of `d/\xff` is `\0d/\xff`, whose directory part `\0d` is not the key `d` of the
 directory, so every directory, rename and D/F site would have to branch on lossiness (DC12).
-**[superseded, ADR-981]**: `IndexPathKey` is now the escaped path itself (Part 18a), so
+**[superseded, R-981]**: `IndexPathKey` is now the escaped path itself (Part 18a), so
 `indexPathKey(entry)` and `escapedPathOf(entry)` are the same string under two types (`IndexPathKey`
 for index maps, `FilePath` for `FlatTree` keys); `keyOfPath` moves an engine key into an index map.
 
@@ -1274,23 +1274,23 @@ imports `../git-index/index.js`. No module moves.
 | enter: subtree prefix | `domain/merge/match-trees.ts` (85, 114) | escaped names from `nameBytes` | 31 |
 | live: tree merge, rename pairing, directory renames, D/F, octopus per-path merge, trivial merge, renormalize attributes | `three-way-tree.ts`, `merge-renames.ts`, `directory-renames.ts`, `detect-merge-renames.ts`, `detect-similarity-renames.ts`, `merge-colliding-rename-sources.ts`, `shift-merge-side.ts`, `trivial-merge.ts`, `renormalize-attributes.ts` (`.gitattributes` is ASCII) | none: string-local on keys; similarity reads blobs by id | (tests in 30, 31) |
 | live: order | `domain/diff/path-compare.ts`; `octopus-merge.ts:139` `.sort()` | escape-aware encode; octopus sorts by bytes | 24, 31 |
-| live: attribute lookup (merge driver, binary, eol) | `build-content-merger.ts:176` `resolvePathMergeSpec(…, mergeCtx.path)` | none: the escaped path is ADR-980's matching view, so `*.txt` reaches `\uDCFF.txt` as git's glob reaches `\xff.txt` (T18) | (test in 30) |
+| live: attribute lookup (merge driver, binary, eol) | `build-content-merger.ts:176` `resolvePathMergeSpec(…, mergeCtx.path)` | none: the escaped path is R-980's matching view, so `*.txt` reaches `\uDCFF.txt` as git's glob reaches `\xff.txt` (T18) | (test in 30) |
 | leave: marker labels | `conflict-markers.ts` `markerLine` (36) via `build-content-merger.ts:42-44` `${label}:${path}` | `encodeEscaped` | 24 |
 | leave: index entries | `stage0Entry`; `index-diff.ts` `toIndexEntry` (205) | `indexPathOfEscaped` | 25 |
 | leave: trees (merge result, AUTO_MERGE, octopus, `merge.ts` `writeNestedTree`) | `synthesizeTreeFromIndex` (byte-aware, Part 3) via `stage0Entry`; `merge.ts:1491/1507/1517` | bytes; `treeEntry(mode, bytes, id)` | 25 |
-| leave: path validation | `validateMergeWritePaths`, `removeChangedOutcome`, `writeValidatedConflict`, `merge.ts:1794/1824`, `stash.ts:667` | `validateTreePath` (bytes to HFS, ADR-978) | 26 |
+| leave: path validation | `validateMergeWritePaths`, `removeChangedOutcome`, `writeValidatedConflict`, `merge.ts:1794/1824`, `stash.ts:667` | `validateTreePath` (bytes to HFS, R-978) | 26 |
 | leave: worktree I/O | writer `writeBlob`/`writeBytes`, `removeWorkingTreeFile`, `isUntrackedPresent`, stash `untrackedOverwrites` | skipped for an escaped path (§D19.5) | 27 |
 | leave: state file | `MERGE_MSG` `# Conflicts:` lines (`merge-state.ts:67`, `rebase-state.ts:154`) | `encodeEscaped` | 28 |
 | leave: public data | conflict descriptors, would-overwrite lists, error strings, status | `viewOfEscaped` (DC13) | 27, 29, 32 |
 | meet the index | `find-would-overwrite.ts` `stage0ByPath`, `merge.ts` `assertIndexMatches`, `pull-into-void.ts`, `clean-work-tree.ts`, `rm.ts` `isStaged`, `index-diff.ts` `stage0IndexMap` | look up `escapedPathOf(entry)`. After Part 18a a map already keyed by `indexPathKey(entry)` holds that string, so only the lookup side changes (`keyOfPath(enginePath)`) | 27, 31, 32 |
-| meet `IndexPathKey` maps | `pull-into-void.ts` → `materializeTree` `paths` (Part 19b) | `indexPathKey(indexPathOfEscaped(key))` **[superseded, ADR-981]**: `keyOfPath(key)` | 31 |
+| meet `IndexPathKey` maps | `pull-into-void.ts` → `materializeTree` `paths` (Part 19b) | `indexPathKey(indexPathOfEscaped(key))` **[superseded, R-981]**: `keyOfPath(key)` | 31 |
 
 Every one of the 38 files that name `FlatTree`/`flattenTree` is in this table, in §D19.7, or only
 mentions the name in a comment or cache budget (`adapters/*`, `index.*.ts`, `ports/context.ts`,
 `object-caches.ts`, `index-pack.ts`, `read-index.ts`, `walk-raw-subtree.ts`, `resolve-max-tree-depth.ts`,
 the barrels and `repository.ts`, which binds the public `flattenTree`).
 
-#### D19.5 ADR-973 inside the merge engine
+#### D19.5 R-973 inside the merge engine
 
 A merge outcome on an escaped path updates the index, the trees, the refs and the state files
 exactly as the engine column of §D13.5, and never touches the working tree:
@@ -1305,7 +1305,7 @@ exactly as the engine column of §D13.5, and never touches the working tree:
 | would-overwrite check | a lossy entry changed by the merge is neither dirty nor untracked (no `lstat`) | git's up-to-date check passes on ENOENT and then writes (T10) |
 | clean-tree check (rebase, T22) | refuses: the absent entry is an unstaged deletion (§D14) | same |
 
-This is ADR-973 (never written) and ADR-975 (silent, success) applied to the merge writers; the
+This is R-973 (never written) and R-975 (silent, success) applied to the merge writers; the
 divergence from macOS porcelain is the one those ADRs accept, and the index/tree outcome is Linux
 git's. No new choice.
 
@@ -1323,7 +1323,7 @@ the engine's inputs so `check:types` rejects a view-keyed tree from then on (DC1
 - The public `flattenTree` (`repository.ts:1002`) and the `FlatTree` it returns: twins still
   collapse there, as today; it is a read-only primitive (DC13).
 - `diff-trees.ts` copy sources (`topLevelEntries` 465, `flattenRawTree` 501/504): diff output is
-  display data (ADR-249) and walks names as views elsewhere; it calls `flattenRawTree` in `'view'` mode.
+  display data (R-249) and walks names as views elsewhere; it calls `flattenRawTree` in `'view'` mode.
 - `.gitattributes` / pathspec *patterns* that themselves hold non-UTF-8 bytes: the pattern file is
   decoded to a string first (§Out of scope).
 
@@ -1337,34 +1337,34 @@ the engine's inputs so `check:types` rejects a view-keyed tree from then on (DC1
 
 ## Decision candidates
 
-DC1-DC5 (first draft) were ratified as ADR-968 … ADR-972 and DC6-DC11 (revision 2) as ADR-975 …
-ADR-980; both are kept below as history. Revision 3 opened DC12-DC15, decided as ADR-981 … ADR-983
-(DC15 against this doc's recommendation). Revision 4 opens DC16-DC17 only: both follow from ADR-981.
+DC1-DC5 (first draft) were ratified as R-968 … R-972 and DC6-DC11 (revision 2) as R-975 …
+R-980; both are kept below as history. Revision 3 opened DC12-DC15, decided as R-981 … R-983
+(DC15 against this doc's recommendation). Revision 4 opens DC16-DC17 only: both follow from R-981.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC16 | Cache-tree **component** keys (`cache-tree.ts` `keyOfComponent` / `keyOfChild` / `componentKeysOf`, §D6) once whole-path keys are escaped | **A** keep `latin1` component keys (ASCII component = itself, else `latin1` of its bytes); `latin1` stays in `index-path-key.ts` for cache-tree alone. **B** escaped components: `indexPathKey(entry).split('/')` and `keyOfChild` = `child.path` or `decodeEscapingInvalid(nameBytes)` (Part 18b); `latin1` deleted. **C** B, deferred to a follow-up after this run | **B** | ADR-981's stated consequence is one scheme; component keys never leave `cache-tree.ts`, so A is correct but keeps a second encoding and a per-component `NON_ASCII` regex. B is a 5-file, behaviour-preserving change on landed, tested code, and its key is structural by the same argument as §D5.1. Its perf effect is unmeasured (no bench covers `invalidateCacheTree`); Part 18b records ADR-979's measurement before and after. C defers the same change for no gain |
-| DC17 | A caller string carrying a lone `U+DC80`-`U+DCFF` equals a lossy key under ADR-981 (`mv.ts:235` `byPath.get(keyOfPath(source))`; a literal pathspec matches the escaped view) (§D5.1, Part 18c) | **A** normalise at the two intakes (`resolvePathspec`, `mv` arguments): each lone surrogate becomes U+FFFD, the replacement `encode` already applies when tsgit writes that string (pinned: `efbfbd2e747874`). **B** refuse at the same intakes with a typed error. **C** accept: such a string addresses the lossy entry (the escape becomes a public input form; amends ADR-980 "internal only" and ADR-981's carried "a string lookup never addresses a lossy entry") | **A** | A keeps one rule for a caller string, the bytes `encode` gives it, at a per-argument cost and with no new error code. git has no counterpart (argv bytes cannot hold a lone surrogate), so neither A nor B diverges from observable git. B fails loudly on an input tsgit already accepts everywhere else. C leaks the internal encoding into the API |
+| DC16 | Cache-tree **component** keys (`cache-tree.ts` `keyOfComponent` / `keyOfChild` / `componentKeysOf`, §D6) once whole-path keys are escaped | **A** keep `latin1` component keys (ASCII component = itself, else `latin1` of its bytes); `latin1` stays in `index-path-key.ts` for cache-tree alone. **B** escaped components: `indexPathKey(entry).split('/')` and `keyOfChild` = `child.path` or `decodeEscapingInvalid(nameBytes)` (Part 18b); `latin1` deleted. **C** B, deferred to a follow-up after this run | **B** | R-981's stated consequence is one scheme; component keys never leave `cache-tree.ts`, so A is correct but keeps a second encoding and a per-component `NON_ASCII` regex. B is a 5-file, behaviour-preserving change on landed, tested code, and its key is structural by the same argument as §D5.1. Its perf effect is unmeasured (no bench covers `invalidateCacheTree`); Part 18b records R-979's measurement before and after. C defers the same change for no gain |
+| DC17 | A caller string carrying a lone `U+DC80`-`U+DCFF` equals a lossy key under R-981 (`mv.ts:235` `byPath.get(keyOfPath(source))`; a literal pathspec matches the escaped view) (§D5.1, Part 18c) | **A** normalise at the two intakes (`resolvePathspec`, `mv` arguments): each lone surrogate becomes U+FFFD, the replacement `encode` already applies when tsgit writes that string (pinned: `efbfbd2e747874`). **B** refuse at the same intakes with a typed error. **C** accept: such a string addresses the lossy entry (the escape becomes a public input form; amends R-980 "internal only" and R-981's carried "a string lookup never addresses a lossy entry") | **A** | A keeps one rule for a caller string, the bytes `encode` gives it, at a per-argument cost and with no new error code. git has no counterpart (argv bytes cannot hold a lone surrogate), so neither A nor B diverges from observable git. B fails loudly on an input tsgit already accepts everywhere else. C leaks the internal encoding into the API |
 
 Decided (revision 3):
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC12 | Key of a lossy path inside the merge engine (`FlatTree` keys, outcome and conflict paths) (§D19.2) | **A** the escaped path (`U+DC00 + byte` per invalid byte, ADR-980's view), typed `FilePath`; entries unchanged; bytes recovered with `encodeEscaped`. **B** the whole-path `IndexPathKey` (`'\0' + latin1(bytes)`) with entries carrying `{ path, pathBytes? }`. **C** A under a new brand (`EscapedPath`) threaded through `MergeOutcome` / `MergeConflict` / `SidePaths` | **Decided: ADR-981, A** | A is structural: `/` keeps its index, so the directory, rename, D/F and `~label` code (`directory-renames.ts:24/28`, `trivial-merge.ts:28`, `uniquePath`, `shift-merge-side.ts`) runs unchanged, and a UTF-8 key is the path itself (zero cost). B breaks the structure (`\0d/\xff` has directory `\0d`, not `d`) and a UTF-8 `~label` appended to a latin1 key decodes to the wrong bytes, so every such site needs a lossy branch. C gives compile-time exits but retypes public types (`MergeConflict`, `TreeMergeResult` are in `reports/api.json`): a breaking change; Part 33's phantom brand on the engine input gets most of C's safety without it |
-| DC13 | What the public surface shows for an engine path that is escaped | **A** the U+FFFD view everywhere public (conflict descriptors, would-overwrite lists, errors, status, the public `flattenTree`); the bytes stay readable through `readIndex` (`IndexEntry.pathBytes`). **B** A plus `pathBytes?` on `CherryPickConflict`, `RevertConflict`, `RebaseConflict`, `StashConflict`, `MergeConflictDescriptor` (additive public type). **C** expose the escaped string (amends ADR-968 and ADR-980) | **Decided: ADR-982, A** | ADR-968 keeps lone surrogates out of public `FilePath` and ADR-980 keeps the escape internal; ADR-975 set the precedent of no new result field when the index already carries the data. B is additive and can follow. C puts lone surrogates in consumer strings (`encodeURIComponent` throws on them) |
-| DC14 | How the key change lands (§D19.6) | **A** exits first (Parts 24-29, identity on well-formed strings), then an internal `flattenEscapedTree` adopted one consumer group per part (30-32), then a phantom `EscapedFlatTree` brand on `mergeTrees` / `detectMergeRenames` (33). **B** flip `flattenRawTree` for every caller in one commit (~15 source files, public `flattenTree` included). **C** A without the brand | **Decided: ADR-983, A** | Both views are `FilePath`, so the compiler cannot find a missed site; A keeps each commit green and single-concern, and the brand then makes "no view-keyed tree reaches the engine" a type fact. B is one unreviewable commit and changes the public primitive (DC13). C leaves the invariant to tests only |
-| DC15 | Two injective keys now coexist: `IndexPathKey` (index writers, ADR-972) and the escaped path (engine, pathspecs) | **A** keep both; convert at the two meeting points (`pull-into-void.ts`, `materializeTree` `paths`). **B** replace `IndexPathKey` by the escaped path everywhere (re-sweep Parts 2-15's sites and ADR-972). **C** replace the escaped path by `IndexPathKey` in the engine (DC12-B) | **Decided: ADR-981, B** (user-ratified; this doc had recommended A) | ADR-972 is implemented and green; B is a refactor of landed code with no observable gain, a candidate follow-up once this run ships. C is DC12-B. As decided, B needs no re-sweep: every site already calls `indexPathKey`, so Part 18a changes its body, the unstage ancestor keys and `commit.ts`'s `componentKey` |
+| DC12 | Key of a lossy path inside the merge engine (`FlatTree` keys, outcome and conflict paths) (§D19.2) | **A** the escaped path (`U+DC00 + byte` per invalid byte, R-980's view), typed `FilePath`; entries unchanged; bytes recovered with `encodeEscaped`. **B** the whole-path `IndexPathKey` (`'\0' + latin1(bytes)`) with entries carrying `{ path, pathBytes? }`. **C** A under a new brand (`EscapedPath`) threaded through `MergeOutcome` / `MergeConflict` / `SidePaths` | **Decided: R-981, A** | A is structural: `/` keeps its index, so the directory, rename, D/F and `~label` code (`directory-renames.ts:24/28`, `trivial-merge.ts:28`, `uniquePath`, `shift-merge-side.ts`) runs unchanged, and a UTF-8 key is the path itself (zero cost). B breaks the structure (`\0d/\xff` has directory `\0d`, not `d`) and a UTF-8 `~label` appended to a latin1 key decodes to the wrong bytes, so every such site needs a lossy branch. C gives compile-time exits but retypes public types (`MergeConflict`, `TreeMergeResult` are in `reports/api.json`): a breaking change; Part 33's phantom brand on the engine input gets most of C's safety without it |
+| DC13 | What the public surface shows for an engine path that is escaped | **A** the U+FFFD view everywhere public (conflict descriptors, would-overwrite lists, errors, status, the public `flattenTree`); the bytes stay readable through `readIndex` (`IndexEntry.pathBytes`). **B** A plus `pathBytes?` on `CherryPickConflict`, `RevertConflict`, `RebaseConflict`, `StashConflict`, `MergeConflictDescriptor` (additive public type). **C** expose the escaped string (amends R-968 and R-980) | **Decided: R-982, A** | R-968 keeps lone surrogates out of public `FilePath` and R-980 keeps the escape internal; R-975 set the precedent of no new result field when the index already carries the data. B is additive and can follow. C puts lone surrogates in consumer strings (`encodeURIComponent` throws on them) |
+| DC14 | How the key change lands (§D19.6) | **A** exits first (Parts 24-29, identity on well-formed strings), then an internal `flattenEscapedTree` adopted one consumer group per part (30-32), then a phantom `EscapedFlatTree` brand on `mergeTrees` / `detectMergeRenames` (33). **B** flip `flattenRawTree` for every caller in one commit (~15 source files, public `flattenTree` included). **C** A without the brand | **Decided: R-983, A** | Both views are `FilePath`, so the compiler cannot find a missed site; A keeps each commit green and single-concern, and the brand then makes "no view-keyed tree reaches the engine" a type fact. B is one unreviewable commit and changes the public primitive (DC13). C leaves the invariant to tests only |
+| DC15 | Two injective keys now coexist: `IndexPathKey` (index writers, R-972) and the escaped path (engine, pathspecs) | **A** keep both; convert at the two meeting points (`pull-into-void.ts`, `materializeTree` `paths`). **B** replace `IndexPathKey` by the escaped path everywhere (re-sweep Parts 2-15's sites and R-972). **C** replace the escaped path by `IndexPathKey` in the engine (DC12-B) | **Decided: R-981, B** (user-ratified; this doc had recommended A) | R-972 is implemented and green; B is a refactor of landed code with no observable gain, a candidate follow-up once this run ships. C is DC12-B. As decided, B needs no re-sweep: every site already calls `indexPathKey`, so Part 18a changes its body, the unstage ancestor keys and `commit.ts`'s `componentKey` |
 
 Decided (revision 2):
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC6 | Outcome of a command whose `applyChangeset` skipped a lossy write (reset `--hard`, checkout/switch, `checkout -- <paths>`, stash restore, sparse widen) | **A** succeed; nothing extra in the result; `status` reports the entries ` D`. **B** succeed and return a structured `absent: ReadonlyArray<IndexPath>` (raw bytes) on `ApplyChangesetResult` and each command result: an additive public type. **C** throw a typed error after writing the rest, as macOS git exits non-zero (S1b 128, S1c 1, S12b 255; S13 `switch` exits 0) | **Decided: ADR-975, A** | ADR-973 already accepts "without git's error line". Linux git exits 0 on the same commands, and macOS git is not even consistent (S13). Status already exposes the state as data (ADR-249). B is additive and can come later (YAGNI). C ties tsgit to one platform's failure and leaves half-applied state, as git does |
-| DC7 | When the write wave runs the sequential leading-directory phase (§D18) | **A** only when the changeset writes at least one symlink. **B** always. **C** keep a fully pooled wave and group each write with any symlink whose folded path is one of its leading prefixes | **Decided: ADR-976, A** | Without a symlink write, no tsgit task can create a link, and the scanner unlinks a pre-existing one before writing, so today's pool is safe. B adds a sequential `lstat`/`mkdir` pass per distinct directory to every checkout (hot path). C depends on reproducing the filesystem's fold (APFS case and normalisation, NTFS); one missed fold class reopens the escape |
-| DC8 | Merge engine over lossy names (§D19, T9) | **A** carry bytes through `FlatTree`, merge outcomes and tree synthesis (git-faithful; `FlatTree` has 37 consumer files). **B** refuse a merge-engine run (merge, stash apply, cherry-pick/revert, rebase-merges) whose base/ours/theirs holds a lossy name: a typed error before any ref, index or worktree write; needs a divergence ADR; A goes to the backlog. **C** document only; history keeps being rewritten | **Decided: ADR-977, A** (user-ratified; this doc had recommended B) | B stops a silent history rewrite and an ADR-973 violation with one check on the flattened sides. A is the faithful end state, but it reaches 37 files and the rename/attribute machinery. C leaves a proven data-loss route open. Your standing "fold gaps" preference argues for A in this run; B is the smaller safe step |
-| DC9 | Which `validateIndexPath` callers pass bytes to the HFS check (§D17) | **A** every caller that holds an entry, parse included. **B** write-side only (commit, synthesize, checkout, mv); parse keeps the view so tsgit can still read an index Linux git wrote with `.git\xff/x`. **C** gate all HFS rules on the platform like git's `core.protectHFS` default (Darwin only, `config.mak.uname:157`) | **Decided: ADR-978, A** | tsgit already applies the HFS rules on every platform and validates at parse (`.g‌it/x` is refused at parse today). A keeps one rule; B creates two verdicts for one path; C changes every existing HFS verdict and belongs in its own ADR |
-| DC10 | Cache-tree invalidation cost (perf review: `invalidateCacheTree` +13-27% on 10k changed UTF-8 paths, 40-110 ns/path, under 0.1% of a 100k-entry index write) | **A** accept. **B** precompute lighter component projections (gain unmeasured) | **Decided: ADR-979, A** | The cost is per *changed* path and invisible at command scale; B is an unproven optimisation |
-| DC11 | Pathspec matching for lossy entries (§D15) | **A** surrogate-escape matching view (`U+DC00 + byte` per invalid byte). **B** match the U+FFFD view and exclude lossy entries from literal matches only. **C** a byte-level matcher (compile pathspecs to bytes) | **Decided: ADR-980, A** | A gives git's answer for literals, `*`, `**`, directory prefixes, and `?` on invalid bytes, with zero cost for UTF-8 entries. B is wrong for `?` and classes (`\xe2\x80` is one U+FFFD for two bytes) and for globs carrying U+FFFD. C is the exact answer also for valid multibyte `?`, but it rewrites the pathspec engine for a pre-existing, separate gap |
+| DC6 | Outcome of a command whose `applyChangeset` skipped a lossy write (reset `--hard`, checkout/switch, `checkout -- <paths>`, stash restore, sparse widen) | **A** succeed; nothing extra in the result; `status` reports the entries ` D`. **B** succeed and return a structured `absent: ReadonlyArray<IndexPath>` (raw bytes) on `ApplyChangesetResult` and each command result: an additive public type. **C** throw a typed error after writing the rest, as macOS git exits non-zero (S1b 128, S1c 1, S12b 255; S13 `switch` exits 0) | **Decided: R-975, A** | R-973 already accepts "without git's error line". Linux git exits 0 on the same commands, and macOS git is not even consistent (S13). Status already exposes the state as data (R-249). B is additive and can come later (YAGNI). C ties tsgit to one platform's failure and leaves half-applied state, as git does |
+| DC7 | When the write wave runs the sequential leading-directory phase (§D18) | **A** only when the changeset writes at least one symlink. **B** always. **C** keep a fully pooled wave and group each write with any symlink whose folded path is one of its leading prefixes | **Decided: R-976, A** | Without a symlink write, no tsgit task can create a link, and the scanner unlinks a pre-existing one before writing, so today's pool is safe. B adds a sequential `lstat`/`mkdir` pass per distinct directory to every checkout (hot path). C depends on reproducing the filesystem's fold (APFS case and normalisation, NTFS); one missed fold class reopens the escape |
+| DC8 | Merge engine over lossy names (§D19, T9) | **A** carry bytes through `FlatTree`, merge outcomes and tree synthesis (git-faithful; `FlatTree` has 37 consumer files). **B** refuse a merge-engine run (merge, stash apply, cherry-pick/revert, rebase-merges) whose base/ours/theirs holds a lossy name: a typed error before any ref, index or worktree write; needs a divergence ADR; A goes to the backlog. **C** document only; history keeps being rewritten | **Decided: R-977, A** (user-ratified; this doc had recommended B) | B stops a silent history rewrite and an R-973 violation with one check on the flattened sides. A is the faithful end state, but it reaches 37 files and the rename/attribute machinery. C leaves a proven data-loss route open. Your standing "fold gaps" preference argues for A in this run; B is the smaller safe step |
+| DC9 | Which `validateIndexPath` callers pass bytes to the HFS check (§D17) | **A** every caller that holds an entry, parse included. **B** write-side only (commit, synthesize, checkout, mv); parse keeps the view so tsgit can still read an index Linux git wrote with `.git\xff/x`. **C** gate all HFS rules on the platform like git's `core.protectHFS` default (Darwin only, `config.mak.uname:157`) | **Decided: R-978, A** | tsgit already applies the HFS rules on every platform and validates at parse (`.g‌it/x` is refused at parse today). A keeps one rule; B creates two verdicts for one path; C changes every existing HFS verdict and belongs in its own ADR |
+| DC10 | Cache-tree invalidation cost (perf review: `invalidateCacheTree` +13-27% on 10k changed UTF-8 paths, 40-110 ns/path, under 0.1% of a 100k-entry index write) | **A** accept. **B** precompute lighter component projections (gain unmeasured) | **Decided: R-979, A** | The cost is per *changed* path and invisible at command scale; B is an unproven optimisation |
+| DC11 | Pathspec matching for lossy entries (§D15) | **A** surrogate-escape matching view (`U+DC00 + byte` per invalid byte). **B** match the U+FFFD view and exclude lossy entries from literal matches only. **C** a byte-level matcher (compile pathspecs to bytes) | **Decided: R-980, A** | A gives git's answer for literals, `*`, `**`, directory prefixes, and `?` on invalid bytes, with zero cost for UTF-8 entries. B is wrong for `?` and classes (`\xe2\x80` is one U+FFFD for two bytes) and for globs carrying U+FFFD. C is the exact answer also for valid multibyte `?`, but it rewrites the pathspec engine for a pre-existing, separate gap |
 
 History (first draft, ratified):
 
@@ -1403,7 +1403,7 @@ History (first draft, ratified):
   - key: `indexPathKey(a) === indexPathKey(b)` ⇔ `bytesEqual(bytesOf(a), bytesOf(b))`; from
     Part 18a also: a lossy key never equals `keyOfPath(s)` for a well-formed `s`,
     `encodeEscaped(key)` recovers the bytes, and the key cut before its k-th `/` is the key of the
-    bytes cut before their k-th `0x2F` (ADR-981);
+    bytes cut before their k-th `0x2F` (R-981);
   - invalidation: for raw changed paths, no cache-tree node on a changed path stays valid.
 - **Mutation**: the absent-key branches (`pathBytes === undefined ? … : …`) and the comparator tier
   selection each need an isolated test per branch (CLAUDE.md guard-clause rule).
@@ -1416,9 +1416,9 @@ History (first draft, ratified):
     rows that depend on APFS (S0-S17 git side, R1-R3) assert the tsgit outcome on every platform
     and compare with git only where the probe says the filesystem refuses non-UTF-8 names / folds
     case;
-  - ADR-973 unit tests use an fs double that records every call and assert no call names a lossy
+  - R-973 unit tests use an fs double that records every call and assert no call names a lossy
     entry's view;
-  - ADR-974 uses the §D18.3 interleaving double: deterministic, no repeat loop;
+  - R-974 uses the §D18.3 interleaving double: deterministic, no repeat loop;
   - property siblings: `matching-path.properties.test.ts` (Part 19), `verify-path.properties.test.ts`
     (Part 22), the commit lossy-directory property (Part 34a).
 - **Review test gaps folded into Part 34**: commit lossy directory with two children
@@ -1433,7 +1433,7 @@ History (first draft, ratified):
     (`@proves surface: merge, bucket: cross-tool-interop`): git builds the history with plumbing,
     tsgit runs the operation, the test asserts tsgit's `git ls-files -s -z` and `git ls-tree -r -z`
     bytes equal `git merge-tree --write-tree -z` on the same history, plus `git fsck` exit 0. The
-    macOS-porcelain column is not compared (ADR-975); T13, T15, T19b, T20, T22 compare porcelain
+    macOS-porcelain column is not compared (R-975); T13, T15, T19b, T20, T22 compare porcelain
     outcomes directly;
   - every merge-part unit test that writes uses the recording fs double and asserts no call path
     contains a lone surrogate or names a lossy entry's U+FFFD view;
@@ -1447,13 +1447,13 @@ History (first draft, ratified):
 
 - **Working-tree I/O of non-UTF-8 names**: the `FileSystem` port is string-pathed, so a checkout writes
   the U+FFFD name and status cannot stat a raw-byte file. It needs a byte-path port, which is its own
-  design. Today's behaviour is unchanged. **[revision 2]** ADR-973 replaces "unchanged": lossy entries
+  design. Today's behaviour is unchanged. **[revision 2]** R-973 replaces "unchanged": lossy entries
   are absent on disk (§D14). Materialising the raw name, as Linux git does, still needs the byte port.
 - **Pathspec addressing of non-UTF-8 entries** (`rm`, `add`, `checkout -- <path>` with a raw-byte
   name): a JS string cannot express the bytes. Directory and glob pathspecs still match through the
   U+FFFD view. **[revision 2]** Literals now never match a lossy entry and globs match through the
   §D15 view. A *literal* naming the raw bytes is still not expressible.
-- ~~**Merge engine**~~: in scope since revision 3 (ADR-977, §D19, Parts 24-33).
+- ~~**Merge engine**~~: in scope since revision 3 (R-977, §D19, Parts 24-33).
 - **Public `flattenTree` twins** (`repository.ts:1002`): the public primitive stays keyed by the
   U+FFFD view, so L and U still collapse in its result (DC13). Read-only; no write route uses it
   after Part 33.
@@ -1477,7 +1477,7 @@ History (first draft, ratified):
 - **rm of an untracked file at a lossy entry's view** (security review, OUT-OF-SCOPE note): closed by
   Part 17, since `rm` no longer unlinks for a lossy entry.
 - **Snapshot rows / display surfaces** (`IndexEntryRow`, `grep`, `blame`, `rev-parse :path`, archive,
-  diff/patch headers): they read the decoded view, as `TreeEntry.name` does today (ADR-249).
+  diff/patch headers): they read the decoded view, as `TreeEntry.name` does today (R-249).
 - **Cache-tree decode switch to `decodePreservingBom`**: not needed. Matching already keys on
   `nameBytes`, and a change would churn #317's tests for no observable gain. (Part 18b, if DC16 is
   B, changes only the *keys* derived from `nameBytes`, not the parse decode.)

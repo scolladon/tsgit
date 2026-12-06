@@ -10,7 +10,7 @@ project already enforces by hand:
 4. Ban `.toThrow(Class)` / `.toThrowError(Class)` without a data assertion.
 
 19.3 also promotes the **under-asserted unit** heuristic from 19.2 to gating —
-that promotion is the path 19.2 explicitly handed forward (§2, ADR-104). The
+that promotion is the path 19.2 explicitly handed forward (§2, R-104). The
 **over-mocked integration** heuristic stays report-only; its promotion ships
 with 19.4.
 
@@ -32,16 +32,16 @@ with 19.4.
   integration and e2e tiers keep their 19.2 treatment.
 - **No promotion of `overMockedIntegration` to gating.** That's 19.4's job
   (the BACKLOG explicitly partitions the two gates).
-- **No AST parser.** Per ADR-097 the project favours a regex/brace scanner;
+- **No AST parser.** Per R-097 the project favours a regex/brace scanner;
   the same line holds here. Switch to TypeScript's compiler API only if the
   heuristic catalogue grows past five distinct checks.
 - **No allowlist / suppression mechanism.** If a finding is wrong, fix the
   heuristic. If it's right, fix the test. Same posture as the doc-link
-  checker (ADR-095) and 19.2 (§5.3).
+  checker (R-095) and 19.2 (§5.3).
 - **No discovery of new vitest test forms.** `it`, `test`, plus `.skip`,
   `.todo`, `.fails`, `.each` modifiers — same set 19.2 already handles.
 - **No runtime / mutation-testing changes.** Scripts stay excluded from
-  Stryker per ADR-108.
+  Stryker per R-108.
 
 ## 3. Heuristic — GWT title format
 
@@ -296,7 +296,7 @@ focused on assertion counting).
 - `--report-only` flag forces exit `0`.
 
 Coverage target: 100% lines/branches/functions/statements on every new file
-under `tooling/test-pyramid/**`. Mutation: scripts excluded per ADR-108
+under `tooling/test-pyramid/**`. Mutation: scripts excluded per R-108
 (same posture as 19.2).
 
 ## 10. Repository cleanup (in this PR)
@@ -344,33 +344,33 @@ ratchet allowlist).
   finding type.
 - Repository cleanup commits land before the lint flips to gating in
   `validate` (i.e. tree is clean on green CI).
-- ADRs 109–113 recorded for each user-shaped choice (see §13).
+- R-109–R-113 recorded for each user-shaped choice (see §13).
 - README, CONTRIBUTING, and `docs/understand/testing.md` reference the new
   rules.
 - `docs/BACKLOG.md` 19.3 flipped `[ ]` → `[x]` inside this PR's commits.
 - Three review passes performed, harness green, mutants killed in the
-  application-bucket (script tooling excluded per ADR-108).
+  application-bucket (script tooling excluded per R-108).
 
 ## 13. ADRs to record
 
 Design-shaping decisions that warrant an ADR before implementation lands
-(same precedent as 19.2 ADRs 104–108 which captured design choices, not
+(same precedent as 19.2 R-104–R-108 which captured design choices, not
 verbatim user inputs):
 
-- **ADR-109** — gating posture: per-heuristic `gating` map, default-off,
+- **R-109** — gating posture: per-heuristic `gating` map, default-off,
   19.2's `underAssertedUnit` promoted to gating, `overMockedIntegration`
   stays report-only.
-- **ADR-110** — `sut` naming enforced via deny-list of four synonyms, not
+- **R-110** — `sut` naming enforced via deny-list of four synonyms, not
   an allow-list.
-- **ADR-111** — bare-class `toThrow` ban; PascalCase-identifier-only match
+- **R-111** — bare-class `toThrow` ban; PascalCase-identifier-only match
   to keep the rule specific.
-- **ADR-112** — AAA marker grammar (line-anchored `//`, `Arrange` and
+- **R-112** — AAA marker grammar (line-anchored `//`, `Arrange` and
   `Assert` required, `Act` optional, case-sensitive).
-- **ADR-113** — GWT title regex (comma-separated, three clauses, no
+- **R-113** — GWT title regex (comma-separated, three clauses, no
   property-test escape hatch; convert non-GWT titles in the same PR).
 
 Each ADR captures context, decision, alternatives considered, and
-consequences in the same shape as ADRs 104–108.
+consequences in the same shape as R-104–R-108.
 
 ## 14. Decisions deferred / out of scope
 

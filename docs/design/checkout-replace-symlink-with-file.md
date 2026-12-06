@@ -4,20 +4,20 @@
 > symlink with a regular file — it throws `PERMISSION_DENIED` where git succeeds. Mirror the merge-side
 > `rmIfExists`-then-write fix, pin the symlink→file branch switch against real git, and drop the now-redundant
 > `unlinkSync` test workarounds.
-> Status: draft → self-reviewed ×3 → accepted → **revised against ADR-340 / ADR-341** (scope deviated) → self-reviewed ×3
-> Decisions: [ADR-340](../adr/340-consolidate-mode-aware-working-tree-writers.md) (consolidate the four writers now),
-> [ADR-341](../adr/341-always-unlink-before-regular-working-tree-write.md) (always `rmIfExists` before a regular write).
+> Status: draft → self-reviewed ×3 → accepted → **revised against R-340 / R-341** (scope deviated) → self-reviewed ×3
+> Decisions: [R-340](../RULINGS.md) (consolidate the four writers now),
+> [R-341](../RULINGS.md) (always `rmIfExists` before a regular write).
 
-## Revision note (what ADR-340 / ADR-341 changed)
+## Revision note (what R-340 / R-341 changed)
 
 The original design recommended a **one-line local fix** to `writeFileEntry` and **deferred** consolidating the
 duplicated writers to the engine's refactor phase (Decision candidate 1 → recommendation (a)). The user **overrode**
 that in the ADR conversation:
 
-- **ADR-340** chose option (c): **consolidate all four mode-aware working-tree writers into one shared helper now**,
+- **R-340** chose option (c): **consolidate all four mode-aware working-tree writers into one shared helper now**,
   as part of 24.9p. The 24.9p bug and the `writeWorkingTreeEntry` twin gap are fixed as a *property of the single
   helper*, not as two separate one-liners.
-- **ADR-341** chose option (a) for the unlink rule: the shared writer **always** `rmIfExists` before a regular write
+- **R-341** chose option (a) for the unlink rule: the shared writer **always** `rmIfExists` before a regular write
   — no symlink guard.
 
 This revision rewrites **Design**, **Requirements**, **Test strategy**, **Out of scope**, and **Decision
@@ -48,7 +48,7 @@ This rejection is **node-adapter-specific**. The memory adapter's `write` (`src/
 L85-90) overwrites unconditionally and does not reject a symlink-occupied path — but it leaves the **stale
 `symlinks` entry** in place under the new `files` entry, so the path ends up dual-populated. The node bug scopes the
 failing-first reproduction (Test strategy); the memory dual-entry corruption is the cross-adapter consistency the
-fix also closes (ADR-341).
+fix also closes (R-341).
 
 ### Why consolidation, not a one-liner (the writer survey)
 
@@ -56,7 +56,7 @@ The merge side already solved the identical regular-write-over-symlink problem i
 (`merge.ts`'s local `writeWorkingTreeFile`, ≈ L666-682: `rmIfExists` then `write`, with the explanatory comment).
 The writer survey found **four** near-duplicate mode-aware working-tree writers, each handling the symlink-squat
 differently — the duplication is the root cause: the fix had to be re-derived per writer, and two writers still
-carry the unpinned gap. ADR-340 collapses them into one.
+carry the unpinned gap. R-340 collapses them into one.
 
 | Writer | File | Path arg | mkdir parent | SYMLINK branch | GITLINK branch | Regular branch |
 |---|---|---|---|---|---|---|
@@ -71,13 +71,13 @@ SYMLINK branch and `applyEntry`'s `delete` branch.
 
 Constraints that bind this change:
 
-- **ADR-226 (git-faithfulness prime directive):** replicate git's observable on-disk state byte-for-byte. The
+- **R-226 (git-faithfulness prime directive):** replicate git's observable on-disk state byte-for-byte. The
   symlink→file switch must leave a regular file with the committed content + mode and no leftover symlink, exactly
   as git does. Pinned empirically below.
-- **ADR-249 (structured data only):** the library emits no display string; faithfulness binds data and on-disk
+- **R-249 (structured data only):** the library emits no display string; faithfulness binds data and on-disk
   state. The interop test reconstructs git's view from structured probes (`lstat`/`readlink`/`readFile`/
   `ls-files --stage`), never from rendered stdout.
-- **ADR-340 / ADR-341 (this change):** one shared mode-aware writer; always `rmIfExists` before a regular write.
+- **R-340 / R-341 (this change):** one shared mode-aware writer; always `rmIfExists` before a regular write.
 - **CLAUDE.md coding style:** immutability, small functions (<20 lines), no smells, DRY. The consolidation
   *removes* surface (collapses four writers into one), it does not add an option or a public symbol — all four
   writers are internal.
@@ -93,13 +93,13 @@ When this ships:
    dangling symlink is removed and the regular file is written.
 3. The existing reverse direction (regular file → symlink) and the symlink → symlink retarget continue to work
    (the consolidated writer keeps the SYMLINK branch's `rmIfExists`).
-4. **All four mode-aware working-tree writers are collapsed into one shared helper** (ADR-340). Every working-tree
+4. **All four mode-aware working-tree writers are collapsed into one shared helper** (R-340). Every working-tree
    write site (`apply-changeset`/checkout, `merge`, `apply-merge-to-worktree`, `stash`) delegates to it. There is no
    longer a per-writer regular branch in which the unlink rule can be forgotten.
 5. **The consolidation is behaviour-preserving for every existing consumer except the 24.9p checkout path it fixes**
    (and the `writeWorkingTreeEntry` twin gap, which is now also closed because the regular branch always unlinks).
    The merge / cherry-pick / rebase / revert / stash on-disk behaviour is unchanged.
-6. The shared writer **always** calls `rmIfExists` before a regular-file write — no symlink guard (ADR-341). It is
+6. The shared writer **always** calls `rmIfExists` before a regular-file write — no symlink guard (R-341). It is
    `lstat`-probing, hence a no-op on an empty path and a remover of dangling symlinks.
 7. A cross-tool interop test pins the symlink→file switch (and the reverse + dangling-squat edges) against real
    `git`, asserting byte-for-byte parity of the resulting worktree state.
@@ -110,7 +110,7 @@ When this ships:
 
 ### Target shape of the shared helper
 
-ADR-340 fixes that consolidation happens now and leaves the precise shape to this design. Two shapes were possible:
+R-340 fixes that consolidation happens now and leaves the precise shape to this design. Two shapes were possible:
 
 - **(i) One mode-aware helper** all sites call — it dispatches SYMLINK / GITLINK / regular and applies the
   always-unlink rule in every branch.
@@ -122,7 +122,7 @@ two `writeWorkingTreeFile` copies and three of the merge/stash call sites pass *
 and never a symlink/gitlink mode. Forcing every regular-only caller to fabricate a `FILE_MODE.REGULAR` argument just
 to reach the one dispatch is feature envy. The layered pair gives each caller exactly the entry point its data
 shape needs, and there is still exactly **one** place that owns the unlink-before-regular-write rule (the low-level
-writer), which is what ADR-340/341 require.
+writer), which is what R-340/R-341 require.
 
 The consolidated module is `src/application/primitives/internal/write-working-tree-file.ts` (the existing home of
 `rmIfExists` / `parentDir` / `writeWorkingTreeEntry` / `writeWorkingTreeFile` / `removeWorkingTreeFile`). Target
@@ -134,7 +134,7 @@ parentDir(fullPath)                        // unchanged
 ensureParent(ctx, fullPath)                // (extracted) mkdir the parent when present
 joinPath(workDir, path)                    // trailing-slash-aware (lifted/shared from apply-changeset)
 
-// LOW-LEVEL regular writer — the single owner of the unlink-before-regular-write rule (ADR-341)
+// LOW-LEVEL regular writer — the single owner of the unlink-before-regular-write rule (R-341)
 writeRegularFile(ctx, fullPath, content, mode?)   // ensureParent → rmIfExists → write → (chmod if mode given)
 
 // MODE DISPATCHER — adds SYMLINK / GITLINK on top of the regular writer
@@ -219,10 +219,10 @@ which `joinPath` and bare concat differ beyond the trailing-slash case, surface 
 | Call site | Today calls | After | Behaviour-preserving? Why |
 |---|---|---|---|
 | `apply-changeset.ts` `applyEntry` (L180 blob, L182 gitlink empty) | `writeFileEntry(ctx, absPath, content, mode)` | `writeWorkingTreeEntry(ctx, entry.path, content, mode)` (drop the pre-join) | **The 24.9p fix.** Regular branch now `rmIfExists` first (was the gap); SYMLINK/GITLINK branches identical; path resolves identically (above). Pinned by the new checkout interop matrix. |
-| `write-distinct-types-sides.ts` (L20 ours, L25 theirs) | `writeWorkingTreeEntry(ctx, path, content, mode)` | unchanged call; dispatcher body now routes regular through `writeRegularFile` | **Yes — and closes the twin gap.** Regular branch previously did `write`+`chmod` with no rm; now always `rmIfExists` first (ADR-341). On-disk result identical except a symlink→file distinct-types write now self-heals instead of throwing on node. Guarded by `distinct-types-with-base-interop` + merge/cherry-pick/rebase/revert/stash interop. |
+| `write-distinct-types-sides.ts` (L20 ours, L25 theirs) | `writeWorkingTreeEntry(ctx, path, content, mode)` | unchanged call; dispatcher body now routes regular through `writeRegularFile` | **Yes — and closes the twin gap.** Regular branch previously did `write`+`chmod` with no rm; now always `rmIfExists` first (R-341). On-disk result identical except a symlink→file distinct-types write now self-heals instead of throwing on node. Guarded by `distinct-types-with-base-interop` + merge/cherry-pick/rebase/revert/stash interop. |
 | `merge.ts` `writeMarkedConflict` (L214) and `writeConflictToTree` (L630) | `writeWorkingTreeEntry(...)` | unchanged call | **Yes** — same as above; twin gap closed. Mode comes from `mergedMode ?? ourMode ?? theirMode`, never gitlink (rejected upstream). |
-| `merge.ts` `writeConflictWorktree` (L232/239) + `writeOutcomeToTree` (L600/607) | merge-local `writeWorkingTreeFile` (the private copy) | shared `writeWorkingTreeFile` (primitive) | **Yes** — the merge-local copy already did `rmIfExists`+`write`; the shared `writeWorkingTreeFile` now also does (it delegates to `writeRegularFile`, which always unlinks). **The merge-local copy is deleted** (DRY, ADR-340). Mkdir-parent behaviour identical. |
-| `apply-merge-to-worktree.ts` (L231/238) | primitive `writeWorkingTreeFile` (no rm today) | shared `writeWorkingTreeFile` (now rm-then-write) | **Behaviour-preserving in observable state.** Today's primitive `writeWorkingTreeFile` does **not** rm — for cherry-pick/rebase/revert/stash resolved outcomes this never hit a symlink-squat (no failing test), but adding the rm is safe (ADR-341: regular-over-regular is rm-then-rewrite to identical bytes; symlink-squat now self-heals instead of throwing). Guarded by cherry-pick / rebase / revert interop suites. |
+| `merge.ts` `writeConflictWorktree` (L232/239) + `writeOutcomeToTree` (L600/607) | merge-local `writeWorkingTreeFile` (the private copy) | shared `writeWorkingTreeFile` (primitive) | **Yes** — the merge-local copy already did `rmIfExists`+`write`; the shared `writeWorkingTreeFile` now also does (it delegates to `writeRegularFile`, which always unlinks). **The merge-local copy is deleted** (DRY, R-340). Mkdir-parent behaviour identical. |
+| `apply-merge-to-worktree.ts` (L231/238) | primitive `writeWorkingTreeFile` (no rm today) | shared `writeWorkingTreeFile` (now rm-then-write) | **Behaviour-preserving in observable state.** Today's primitive `writeWorkingTreeFile` does **not** rm — for cherry-pick/rebase/revert/stash resolved outcomes this never hit a symlink-squat (no failing test), but adding the rm is safe (R-341: regular-over-regular is rm-then-rewrite to identical bytes; symlink-squat now self-heals instead of throwing). Guarded by cherry-pick / rebase / revert interop suites. |
 | `apply-merge-to-worktree.ts` (L213) `writeWorkingTreeEntry` | `writeWorkingTreeEntry(...)` | unchanged call | **Yes** — twin gap closed as above. |
 | `stash.ts` (L379) | primitive `writeWorkingTreeFile` (no rm today) | shared `writeWorkingTreeFile` (now rm-then-write) | **Behaviour-preserving.** Same reasoning as apply-merge; guarded by `stash-interop`. |
 | `apply-merge-to-worktree.ts` (L227) / `stash.ts` (L319) `removeWorkingTreeFile` | `removeWorkingTreeFile(...)` | unchanged | No change. |
@@ -230,7 +230,7 @@ which `joinPath` and bare concat differ beyond the trailing-slash case, surface 
 Net source delta: **delete** `writeFileEntry` (apply-changeset) and the **merge-local** `writeWorkingTreeFile`;
 **extract** `writeRegularFile` + `ensureParent` in the internal module; route `writeWorkingTreeEntry`'s regular
 branch and `writeWorkingTreeFile` through `writeRegularFile`; migrate `applyEntry` to the dispatcher. No public
-surface change (every writer is internal — `repository`/command surfaces and `api.json` untouched; ADR-249
+surface change (every writer is internal — `repository`/command surfaces and `api.json` untouched; R-249
 unaffected).
 
 ### Pinned faithfulness matrix (empirical — git 2.54.0) — UNCHANGED by the scope expansion
@@ -270,16 +270,16 @@ those paths — their existing cross-tool interop suites are the authority and t
 These all build the same graph with real `git` and assert tsgit's worktree/index `=== peer`. If the consolidation
 broke any merge/stash on-disk state, one of these goes red — which is precisely the behaviour-preservation gate.
 
-## Decision candidates — now DECIDED (cite ADR-340 / ADR-341)
+## Decision candidates — now DECIDED (cite R-340 / R-341)
 
 | # | Choice | Alternatives (≤3) | Decision | Authority |
 |---|---|---|---|---|
-| 1 | **Scope of the fix** | (a) Local one-line fix to `writeFileEntry` only; pin + drop the 4 redundant test workarounds; note the twin gap for the refactor phase. (b) Same as (a) **plus** fix the twin gap in `writeWorkingTreeEntry`. (c) Consolidate all four mode-aware writers into one shared helper now. | **(c) — DECIDED by the user.** The original design recommended (a); the user overrode it. | **[ADR-340](../adr/340-consolidate-mode-aware-working-tree-writers.md).** Rationale: the duplication is the root cause (the fix had to be re-derived per writer; two writers still carry the unpinned gap); consolidating makes the 24.9p bug class unable to recur and closes the twin gap as a property of one helper. Negative (wider blast radius into merge/stash) mitigated by behaviour-preservation + the existing interop suites + the feature-scoped review pass. |
-| 2 | **Unconditional `rmIfExists` vs guard-on-symlink** | (a) Always `rmIfExists` before the regular write (verbatim merge-side precedent). (b) Only `rmIfExists` when an `lstat` shows a symlink occupies the path. | **(a) — DECIDED.** | **[ADR-341](../adr/341-always-unlink-before-regular-working-tree-write.md).** Rationale: matches the shipped, ADR-reviewed `merge.ts` idiom byte-for-byte; cross-adapter-correct (clears the memory adapter's stale `symlinks` entry so a symlink→file write leaves a single correct entry on node *and* memory); one uniform rule, no per-branch leaf-state assumptions; faithful to git, which rewrites unconditionally on a kind change. (b) buys nothing observable, adds a branch + an extra `lstat`, and leaves the memory dual-entry corruption unfixed. |
-| 3 | **Helper shape: single mode-aware helper vs layered pair** | (a) One mode-aware helper every site calls (regular-only callers fabricate a REGULAR mode). (b) Layered pair: low-level `writeRegularFile` (single owner of the unlink rule) + a mode dispatcher on top. | **(b) — designer-resolved within ADR-340's mandate.** | ADR-340 fixes *that* consolidation happens now and leaves the *shape* to this design. (b) avoids forcing regular-only callers (the two `writeWorkingTreeFile` consumers + 3 merge/stash sites) to fabricate a mode (feature envy), keeps exactly one owner of the always-unlink rule, and keeps small single-purpose functions (Object Calisthenics). Surfaced here so the ADR/plan phase can challenge it if desired; it is a structural, not a faithfulness, choice. |
+| 1 | **Scope of the fix** | (a) Local one-line fix to `writeFileEntry` only; pin + drop the 4 redundant test workarounds; note the twin gap for the refactor phase. (b) Same as (a) **plus** fix the twin gap in `writeWorkingTreeEntry`. (c) Consolidate all four mode-aware writers into one shared helper now. | **(c) — DECIDED by the user.** The original design recommended (a); the user overrode it. | **[R-340](../RULINGS.md).** Rationale: the duplication is the root cause (the fix had to be re-derived per writer; two writers still carry the unpinned gap); consolidating makes the 24.9p bug class unable to recur and closes the twin gap as a property of one helper. Negative (wider blast radius into merge/stash) mitigated by behaviour-preservation + the existing interop suites + the feature-scoped review pass. |
+| 2 | **Unconditional `rmIfExists` vs guard-on-symlink** | (a) Always `rmIfExists` before the regular write (verbatim merge-side precedent). (b) Only `rmIfExists` when an `lstat` shows a symlink occupies the path. | **(a) — DECIDED.** | **[R-341](../RULINGS.md).** Rationale: matches the shipped, ADR-reviewed `merge.ts` idiom byte-for-byte; cross-adapter-correct (clears the memory adapter's stale `symlinks` entry so a symlink→file write leaves a single correct entry on node *and* memory); one uniform rule, no per-branch leaf-state assumptions; faithful to git, which rewrites unconditionally on a kind change. (b) buys nothing observable, adds a branch + an extra `lstat`, and leaves the memory dual-entry corruption unfixed. |
+| 3 | **Helper shape: single mode-aware helper vs layered pair** | (a) One mode-aware helper every site calls (regular-only callers fabricate a REGULAR mode). (b) Layered pair: low-level `writeRegularFile` (single owner of the unlink rule) + a mode dispatcher on top. | **(b) — designer-resolved within R-340's mandate.** | R-340 fixes *that* consolidation happens now and leaves the *shape* to this design. (b) avoids forcing regular-only callers (the two `writeWorkingTreeFile` consumers + 3 merge/stash sites) to fabricate a mode (feature envy), keeps exactly one owner of the always-unlink rule, and keeps small single-purpose functions (Object Calisthenics). Surfaced here so the ADR/plan phase can challenge it if desired; it is a structural, not a faithfulness, choice. |
 
 No load-bearing choice remains open. Candidate 3 is a structure-only refinement the designer may resolve under
-ADR-340; if the user prefers shape (a), the plan flips one slice (dispatcher-only) without affecting faithfulness or
+R-340; if the user prefers shape (a), the plan flips one slice (dispatcher-only) without affecting faithfulness or
 the test matrix.
 
 ## Test strategy
@@ -291,7 +291,7 @@ the test matrix.
 heavy-interop convention; 60s timeout (per the interop-load flake note). `@proves` header in the established style
 (`surface: repo.checkout`, `bucket: cross-tool-interop`, `interopSurface: checkout`).
 
-Edge matrix (mirrors the pinned matrix; reconstruct git's view via structured probes, ADR-249):
+Edge matrix (mirrors the pinned matrix; reconstruct git's view via structured probes, R-249):
 
 1. **symlink → regular file (644)** branch switch — assert `p` is a regular file, content matches, mode 644,
    `!lstatSync(p).isSymbolicLink()`, `lsStage(ours) === lsStage(peer)`, status clean. (Matrix A)
@@ -306,7 +306,7 @@ Edge matrix (mirrors the pinned matrix; reconstruct git's view via structured pr
 ### Behaviour-preservation regression guard (the consolidation)
 
 The consolidation is behaviour-preserving, so the **existing merge / cherry-pick / rebase / revert / stash interop
-suites must stay green unchanged** — they are the regression guard for the wider blast radius (ADR-340 negative):
+suites must stay green unchanged** — they are the regression guard for the wider blast radius (R-340 negative):
 `merge-interop`, `merge-conflict-interop`, `merge-driver-interop`, `merge-abort-interop`,
 `conflict-marker-size-and-labels-interop`, `add-add-content-interop`, `distinct-types-with-base-interop`,
 `cherry-pick-interop`, `rebase-interop`, `revert-interop`, `stash-interop`. Plus the unit suite
@@ -328,7 +328,7 @@ self-heals (does not throw `PERMISSION_DENIED`, leaves a regular file). Either:
 
 The first option is preferred — it reuses the verified squat construction and proves the production path end-to-end.
 
-### Cross-adapter consistency (ADR-341)
+### Cross-adapter consistency (R-341)
 
 On the **memory** adapter, assert that after a symlink→file write, `lstat` reports a **regular file** (not a
 symlink) and there is **no stale `symlinks` entry** at the path — i.e. exactly one entry survives. This guards
@@ -422,7 +422,7 @@ The consolidation is a refactor + a bug fix. Suggested TDD slice order — each 
 4. **Migrate `apply-merge-to-worktree.ts` and `stash.ts`** to the shared regular writer (they gain the always-rm).
    cherry-pick / rebase / revert / stash interop suites are the guard (stay green). Behaviour-preserving.
 5. **Memory-adapter cross-adapter consistency** assert (symlink→file leaves one regular entry, no stale
-   `symlinks`) — guards ADR-341 and the `rmIfExists` mutant.
+   `symlinks`) — guards R-341 and the `rmIfExists` mutant.
 6. **Drop the four test workarounds** (214, 504, 662, 720) in `distinct-types-with-base-interop.test.ts`; suite
    stays green *because* tsgit self-heals (this slice is itself the self-heal assertion + the twin-gap end-to-end
    proof). Keep the `unlinkSync` import.
@@ -438,11 +438,11 @@ guard.
   symlink-retargeting mechanics); left untouched.
 - **Memory/browser adapter symlink *semantics*** beyond clearing the stale `symlinks` entry — the node bug is the
   'creation' containment; the shared writer is adapter-agnostic (`rmIfExists` is a port call) and changes no adapter
-  code. (The memory dual-entry *consistency* assert is **in** scope per ADR-341.)
+  code. (The memory dual-entry *consistency* assert is **in** scope per R-341.)
 - **GITLINK / submodule merge conflicts** — remain in `UNSUPPORTED_CONFLICT_TYPES` (rejected before any
   working-tree write); the consolidation does not change submodule conflict handling. The dispatcher keeps a GITLINK
   branch only because **checkout** materialises submodules through it.
 - **New empirical pins for the merge/stash paths** — not needed: those behaviours are already pinned by their own
   interop suites (named above), which serve as the behaviour-preservation guard.
 - **Any public surface / option change** — none; all four writers are internal, `api.json` and the command surfaces
-  are untouched (ADR-249 unaffected).
+  are untouched (R-249 unaffected).

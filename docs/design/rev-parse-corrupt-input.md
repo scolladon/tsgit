@@ -1,7 +1,7 @@
 # Design — rev-parse and commit-ish resolution against corrupt input
 
 > Brief: backlog 32.19. (1) `resolveCommitIsh` sweeps past a ref candidate whose object cannot be read or peeled and lands on a lower namespace; git takes the first candidate and refuses. (2) An unreadable `objects/<xx>` during the abbreviation check is rethrown; git logs `error: unable to open …` and carries on. Fix both on every route that reaches the changed code, pinned on git 2.56.0.
-> Status: draft → self-reviewed ×3 → revised against ADRs 1141–1147
+> Status: draft → self-reviewed ×3 → revised against R-1141–R-1147
 
 ## Context
 
@@ -20,14 +20,14 @@
 
 **ADRs that constrain this design:**
 
-- ADR-226 (prime directive) and ADR-249 (structured data, no rendered text).
-- ADR-199 (merge shares rev-parse's DWIM).
-- ADR-222 (`resolveOidPrefix`).
-- ADR-509 (per-session loose-oid cache equates git's per-process `odb_loose_cache` with `ctx.session`).
-- ADR-887 (an unreadable pack directory is an empty listing plus a logged fault, never a refusal; errors without a code thrown again).
-- ADR-1030 (no rendered refusal lines; the interop test rebuilds them).
-- ADR-233 (interactive rebase todo is a data list).
-- ADRs 1141–1147, ratified from this design's decision candidates (see "Decision candidates" for the trail).
+- R-226 (prime directive) and R-249 (structured data, no rendered text).
+- R-199 (merge shares rev-parse's DWIM).
+- R-222 (`resolveOidPrefix`).
+- R-509 (per-session loose-oid cache equates git's per-process `odb_loose_cache` with `ctx.session`).
+- R-887 (an unreadable pack directory is an empty listing plus a logged fault, never a refusal; errors without a code thrown again).
+- R-1030 (no rendered refusal lines; the interop test rebuilds them).
+- R-233 (interactive rebase todo is a data list).
+- R-1141–R-1147, ratified from this design's decision candidates (see "Decision candidates" for the trail).
 
 **Log pattern.** The existing log pattern is `rev-parse-ambiguity-interop.test.ts`: `logger.error` → `error: <message>`, `logger.warn` → `warning:`/`hint:`, plus structured context. It is pinned as "once per read git makes".
 
@@ -136,9 +136,9 @@ export const resolveCommitIsh = async (ctx: Context, target: string): Promise<Ob
   peelTags(ctx, await resolveCommitIshObject(ctx, target));   // via readRefCandidate's peel or a peel-chain helper
 ```
 
-`rebase` (todo `oid`) and `rebase-merges` (`lookupLabel`) keep `resolveCommitIsh`, so their refusal is the propagated read fault: the todo is a data list (ADR-233) and tsgit refuses before writing state (ADR-1141).
+`rebase` (todo `oid`) and `rebase-merges` (`lookupLabel`) keep `resolveCommitIsh`, so their refusal is the propagated read fault: the todo is a data list (R-233) and tsgit refuses before writing state (R-1141).
 
-`describe` does not propagate. It resolves the winner unpeeled, then peels it to a commit; a read or peel fault of that target refuses with a new `DESCRIBE_NEITHER_COMMIT_NOR_BLOB { revision }` on every corrupt variant (non-hex, truncated, absent, M). git: `builtin/describe.c:580` `die("%s is neither a commit nor blob")`, reached when `lookup_commit_reference_gently` fails and `odb_read_object_info` is not a blob (ADR-1141).
+`describe` does not propagate. It resolves the winner unpeeled, then peels it to a commit; a read or peel fault of that target refuses with a new `DESCRIBE_NEITHER_COMMIT_NOR_BLOB { revision }` on every corrupt variant (non-hex, truncated, absent, M). git: `builtin/describe.c:580` `die("%s is neither a commit nor blob")`, reached when `lookup_commit_reference_gently` fails and `odb_read_object_info` is not a blob (R-1141).
 
 The ambiguity warning now fires on all these routes as git's does, before the refusal, because the corrupt tag candidate now counts.
 
@@ -153,7 +153,7 @@ The ambiguity warning now fires on all these routes as git's does, before the re
 
 All of this runs before `openReplayRun` writes any state. The interop row asserts R6.
 
-`blame.ts` has two tiers (ADR-1141):
+`blame.ts` has two tiers (R-1141):
 
 | Condition | Variants | Refusal | git |
 |---|---|---|---|
@@ -196,7 +196,7 @@ The mechanism is DC-7. This fixes the `W×2` in `revParse x^{commit}` (absent, M
 |---|---|
 | `FILE_NOT_FOUND` | `[]`, silent (git's `ENOENT`) |
 | any other coded fault (`PERMISSION_DENIED`, `NOT_A_DIRECTORY`, …) | `[]` + one structured log (DC-2) |
-| no code | rethrown, as ADR-887 does |
+| no code | rethrown, as R-887 does |
 
 **Counts (DC-3):**
 
@@ -246,7 +246,7 @@ Each part is one atomic commit, RED → GREEN per function.
 - Tests: `test/unit/application/commands/internal/refname-ambiguity.test.ts`, `test/unit/application/commands/rev-parse-misspelt-name.test.ts`.
 - Interop: `x^{blob}` valid (`W` once), absent/M `x^{commit}` (`W` once), `x~5` (`W×2`), dangling-symref controls.
 
-**P3 — commit-ish ladder takes the first candidate; describe's refusal (D1, DC-1 → ADR-1141).**
+**P3 — commit-ish ladder takes the first candidate; describe's refusal (D1, DC-1 → R-1141).**
 
 - Files: `src/application/commands/internal/commit-ish.ts`: delete `peeledCandidate` and `isAbsentCandidate`, plus the `UNREADABLE_REF_CODES` and `errorDataCode` imports if they become unused; add `resolveCommitIshObject`. `src/application/primitives/resolve-ref.ts:14` doc comment (keep it accurate).
 - Peel helper: `readRefCandidate(..., { peel: true })` is no longer per-candidate. Use `peelChain(ctx, id, readObject, tagHop)` from `primitives/internal/peel-chain.ts` (as `merge.ts` `resolveMergeParent` does), or export `peelTags` from `primitives/resolve-ref.ts` (private today, line 247).
@@ -263,7 +263,7 @@ Each part is one atomic commit, RED → GREEN per function.
 - Tests: `test/unit/application/commands/internal/commit-ish.test.ts`; `test/unit/application/commands/describe.test.ts` (`DESCRIBE_NEITHER_COMMIT_NOR_BLOB { revision }` for each fault in isolation, the `W` logged before it, a peel error without a code rethrown, an unresolvable name still `REF_NOT_FOUND`).
 - Interop: describe and `describe --always` rows (non-hex, truncated, absent, M), rebuilt to `fatal: x is neither a commit nor blob` after `W`; the rebase todo `pick x` refuses before state (pin on tsgit in RED; it is unprobed today).
 
-**P4 — sequencer `BAD_OBJECT`, unpeeled type, second read (D2, D7, DC-1 → ADR-1141, DC-6 → ADR-1146).**
+**P4 — sequencer `BAD_OBJECT`, unpeeled type, second read (D2, D7, DC-1 → R-1141, DC-6 → R-1146).**
 
 - Files: `src/domain/commands/error.ts` (union + `badObject`), `src/domain/error.ts` (message case), `src/application/commands/internal/sequencer-revisions.ts` `addSeed(ctx, arg, seeds)` (line 93; its plain-name arm picks `resolveCommitIsh` at line 109), `assertPicksCommit(ctx, { name, id })` (line 87), `resolveSeeds` (line 79).
 - The `get_reference` read (D2 step 2) is a helper P5 reuses: `readNamedObject(ctx, id, revision): Promise<GitObject>` exported from `commit-ish.ts`. It reads the unpeeled winner with `readObject` and maps `INVALID_OBJECT_ID`, `OBJECT_NOT_FOUND` or another parse fault of that object to `badObject(revision)`; an error without a code is rethrown.
@@ -271,7 +271,7 @@ Each part is one atomic commit, RED → GREEN per function.
 - Interop: cherry-pick / revert rows for every variant, TT, the valid `W×2` controls, R6 state.
 - Also update the API report.
 
-**P5 — blame `BAD_OBJECT` and `BLAME_NON_COMMIT` (D2 blame tiers, DC-1 → ADR-1141).**
+**P5 — blame `BAD_OBJECT` and `BLAME_NON_COMMIT` (D2 blame tiers, DC-1 → R-1141).**
 
 - Files: `src/application/commands/blame.ts`. `blame(ctx, path, opts?) → Promise<BlameResult>` resolves `opts.rev ?? DEFAULT_REV` with `resolveCommitIsh` at line 193 and hands the id to `seed(sb, commit, path, rev, range)` (line 351). Replace that call with a private `resolveBlameTarget(ctx, revision: string): Promise<ObjectId>`:
 
@@ -310,13 +310,13 @@ Each row is now ratified; the `Outcome` column gives the ADR and how it was deci
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why | Outcome |
 |---|---|---|---|---|---|
-| DC-1 | Refusal for a corrupt commit-ish candidate | (a) propagate the underlying fault everywhere (`INVALID_OBJECT_ID {value}` / `OBJECT_NOT_FOUND {id}`); (b) git's two tiers on the routes where git names them: new `BAD_OBJECT {revision}` for the `get_reference` die (cherry-pick, revert, blame), the existing `CANNOT_PICK_NON_COMMIT {revision,type}` for parses-but-does-not-peel, the existing `REF_NOT_FOUND {name}` for merge; describe, blame-absent and the rebase todo propagate the fault; (c) (b) plus new git-named codes for `describe` (`neither a commit nor blob`) and `blame` (`Non commit`) | (b) | Rebuilds git's line on every route that already has a code, adds one code, and keeps describe/blame refusal parity without inventing two codes. With (a), cherry-pick `absent` would refuse with `OBJECT_NOT_FOUND` where git's condition is "not a commit". | ADR-1141: the user chose **(c)**, not the recommended (b). Adds `DESCRIBE_NEITHER_COMMIT_NOR_BLOB` and `BLAME_NON_COMMIT` (D1, D2, P3, P5). |
-| DC-2 | Log shape for an unreadable fanout directory | (a) `logger.error('unable to open <dir>', { path, code })`, git's words minus the errno text; (b) ADR-887 style `logger.warn('resolveOidPrefix: unreadable loose directory', { dir, ...faultContext })`; (c) keep refusing (status quo) | (a) | Matches the `error:` channel mapping that `rev-parse-ambiguity-interop` already rebuilds. The errno text is the consumer's to render. (c) contradicts git's exit 0. | ADR-1142: (a) adopted. |
-| DC-3 | Count parity for the fanout log | (a) per-session memo of failed directories + rescan on a `resolveOidPrefix` miss (git's `subdir_seen` + `odb_reprepare`); (b) stateless: log per scan + rescan on miss; (c) one log per resolution | (a) | Only (a) matches every pinned count (2, 3, 1, 3). (b) gives 4 for no-ref `rev-parse abcd` and for cherry-pick. (c) gives 1 where git gives 2. Cost: for a long-lived Context, counts on a later command run below git's per-process counts, the same equation ADR-509 already accepts. | ADR-1143: (a) adopted. |
-| DC-4 | Where the fault policy lives | (a) in `scanLooseIn`, which also covers `abbreviateObjectId`; (b) only in `resolveOidPrefix`'s call | (a) | Same function, same fault. Proven: git `rev-parse --short HEAD` → exit 0 + E×1, while tsgit `abbreviateObjectId` throws `PERMISSION_DENIED` (`<scratchpad>/pin-tsgit-2.log` "B/packed"). With the memo, a `log` over many commits logs once, as git does. | ADR-1144: (a) adopted. |
-| DC-5 | Fold `merge` (a separate resolver, `resolveMergeParent`) | (a) fold D5; (b) leave it out of the perimeter and report it as IMPACT | (a) | Same input, same "corrupt commit-ish" behaviour; pinned on both tools; a one-function change. | ADR-1145: (a) adopted. |
-| DC-6 | Sequencer's second `repo_get_oid` | (a) fold D2 step 3 (`W×2`, E×3, range sides too); (b) skip it | (a) | Without it, the absent-row stderr and the `valid` control (`W` once vs `W×2`) both diverge on the route this change rewrites, and so does B's E×3. | ADR-1146: (a) adopted. |
-| DC-7 | How the quiet read reaches the ladder | (a) thread a closed union `RevisionReadMode = 'reporting' \| 'quiet'` down to `resolveAmbiguousLadder` (as an options object, never a boolean parameter); (b) wrap `ctx.logger` with a filter during the reread | (a) | (b) cannot skip the abbreviation scan, which git also skips, so the reread's E count would be wrong. It also filters by message text. | ADR-1147: (a) adopted. |
+| DC-1 | Refusal for a corrupt commit-ish candidate | (a) propagate the underlying fault everywhere (`INVALID_OBJECT_ID {value}` / `OBJECT_NOT_FOUND {id}`); (b) git's two tiers on the routes where git names them: new `BAD_OBJECT {revision}` for the `get_reference` die (cherry-pick, revert, blame), the existing `CANNOT_PICK_NON_COMMIT {revision,type}` for parses-but-does-not-peel, the existing `REF_NOT_FOUND {name}` for merge; describe, blame-absent and the rebase todo propagate the fault; (c) (b) plus new git-named codes for `describe` (`neither a commit nor blob`) and `blame` (`Non commit`) | (b) | Rebuilds git's line on every route that already has a code, adds one code, and keeps describe/blame refusal parity without inventing two codes. With (a), cherry-pick `absent` would refuse with `OBJECT_NOT_FOUND` where git's condition is "not a commit". | R-1141: the user chose **(c)**, not the recommended (b). Adds `DESCRIBE_NEITHER_COMMIT_NOR_BLOB` and `BLAME_NON_COMMIT` (D1, D2, P3, P5). |
+| DC-2 | Log shape for an unreadable fanout directory | (a) `logger.error('unable to open <dir>', { path, code })`, git's words minus the errno text; (b) R-887 style `logger.warn('resolveOidPrefix: unreadable loose directory', { dir, ...faultContext })`; (c) keep refusing (status quo) | (a) | Matches the `error:` channel mapping that `rev-parse-ambiguity-interop` already rebuilds. The errno text is the consumer's to render. (c) contradicts git's exit 0. | R-1142: (a) adopted. |
+| DC-3 | Count parity for the fanout log | (a) per-session memo of failed directories + rescan on a `resolveOidPrefix` miss (git's `subdir_seen` + `odb_reprepare`); (b) stateless: log per scan + rescan on miss; (c) one log per resolution | (a) | Only (a) matches every pinned count (2, 3, 1, 3). (b) gives 4 for no-ref `rev-parse abcd` and for cherry-pick. (c) gives 1 where git gives 2. Cost: for a long-lived Context, counts on a later command run below git's per-process counts, the same equation R-509 already accepts. | R-1143: (a) adopted. |
+| DC-4 | Where the fault policy lives | (a) in `scanLooseIn`, which also covers `abbreviateObjectId`; (b) only in `resolveOidPrefix`'s call | (a) | Same function, same fault. Proven: git `rev-parse --short HEAD` → exit 0 + E×1, while tsgit `abbreviateObjectId` throws `PERMISSION_DENIED` (`<scratchpad>/pin-tsgit-2.log` "B/packed"). With the memo, a `log` over many commits logs once, as git does. | R-1144: (a) adopted. |
+| DC-5 | Fold `merge` (a separate resolver, `resolveMergeParent`) | (a) fold D5; (b) leave it out of the perimeter and report it as IMPACT | (a) | Same input, same "corrupt commit-ish" behaviour; pinned on both tools; a one-function change. | R-1145: (a) adopted. |
+| DC-6 | Sequencer's second `repo_get_oid` | (a) fold D2 step 3 (`W×2`, E×3, range sides too); (b) skip it | (a) | Without it, the absent-row stderr and the `valid` control (`W` once vs `W×2`) both diverge on the route this change rewrites, and so does B's E×3. | R-1146: (a) adopted. |
+| DC-7 | How the quiet read reaches the ladder | (a) thread a closed union `RevisionReadMode = 'reporting' \| 'quiet'` down to `resolveAmbiguousLadder` (as an options object, never a boolean parameter); (b) wrap `ctx.logger` with a filter during the reread | (a) | (b) cannot skip the abbreviation scan, which git also skips, so the reread's E count would be wrong. It also filters by message text. | R-1147: (a) adopted. |
 
 ## Test strategy
 
@@ -338,7 +338,7 @@ Each row is now ratified; the `Outcome` column gives the ADR and how it was deci
     | `REF_NOT_FOUND` on merge | `merge: ${name} - not something we can merge` |
     | rev-parse `OBJECT_NOT_FOUND` + `printed` | stdout + the `ambiguous argument` fatal, reusing `rev-parse-dwim-interop.test.ts`'s rebuild |
 
-  - Every describe and blame row rebuilds git's line from its refusal data, like the other routes. Only the rebase todo rows (propagated fault, ADR-1141 with ADR-233) assert refusal + code + R6.
+  - Every describe and blame row rebuilds git's line from its refusal data, like the other routes. Only the rebase todo rows (propagated fault, R-1141 with R-233) assert refusal + code + R6.
   - `state` is the presence of `CHERRY_PICK_HEAD`/`REVERT_HEAD`/`MERGE_HEAD`/`sequencer`, plus HEAD and `status --porcelain`.
 - **Extend `test/integration/rev-parse-dwim-interop.test.ts`** with the dangling-symref reread control (`d^{blob}`, `d~5`), so D4 provably keeps the twice-emitted `ignoring dangling symref`.
 - **New `test/integration/posix-only/rev-parse-unreadable-fanout-interop.test.ts`** for Fixture B: `chmod 000` dir, regular-file fanout, no-ref, packed clone, `warnAmbiguousRefs=false`. Routes: revParse (plain, `^{commit}`), cherry-pick, revert, blame, describe, merge, abbreviateObjectId. Each row compares the rebuilt `error: unable to open …` lines and their **count**.
@@ -371,6 +371,6 @@ Each row is now ratified; the `Outcome` column gives the ADR and how it was deci
 - `rev-parse --verify` / `Needed a single revision`: tsgit's `revParse` has no verify mode.
 - describe of a commit-ish that peels cleanly to a tree or a blob (git's `describe_blob` / the same `neither` die): unpinned. Proof to pin: `git describe <tag-of-tree>` vs `describe`.
 - blame's `DEFAULT_REV` sites over a corrupt `HEAD` commit: unpinned. Proof to pin: `git blame f` with `HEAD` on a missing commit vs `blame`.
-- The rebase todo's `invalid line` and kept `rebase-merge/` state model: ADR-233 makes the todo a data list. tsgit refuses before starting.
+- The rebase todo's `invalid line` and kept `rebase-merge/` state model: R-233 makes the todo a data list. tsgit refuses before starting.
 - Refusals that touch no ladder: `show`/`log`/`rev-list` of a bare corrupt name (`bad object x`) go through `resolve-rev` without a peel and are unchanged.
 - Parse codes other than `INVALID_OBJECT_ID` in `readHop` (D3): unpinned.

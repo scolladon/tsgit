@@ -5,7 +5,7 @@
  * against its first parent (root: against the empty tree). Merge commits are
  * excluded from the output but still traversed for reachability.
  *
- * Returns structured data only (ADR-249): each entry reuses `log`'s commit
+ * Returns structured data only (R-249): each entry reuses `log`'s commit
  * projection (`WhatchangedEntry extends LogEntry`) plus a `TreeDiff`. The `--raw`
  * line rendering, oid abbreviation, and date formatting are caller concerns.
  */

@@ -8,8 +8,8 @@ carries its entries; a blob carries its raw content.
 
 `repo.show(...)` returns **data only** — assembling `git show`'s display (the
 `commit`/`Merge` headers, dates, the unified patch, a combined diff for merges)
-from these fields is the caller's responsibility (see [ADR-249](../../adr/249-describe-structured-data-only.md) /
-[ADR-250](../../adr/250-cosmetic-output-sweep.md)).
+from these fields is the caller's responsibility (see [R-249](../../RULINGS.md) /
+[R-250](../../RULINGS.md)).
 
 ## Signature
 
@@ -98,7 +98,7 @@ if (merge.kind === 'commit') console.log(merge.perParent?.length); // parent cou
 - **A `blob` result's `content` is read through git's streaming tier**, like
   `cat-file`'s content route: a loose blob whose header lies about its size
   still serves its real bytes, never a refusal or a claim-length truncation
-  (see [`INVALID_OBJECT_HEADER`](../errors.md) / [ADR-907](../../adr/907-whole-object-loose-reads-bound-the-inflate-to-the-size-claim.md)).
+  (see [`INVALID_OBJECT_HEADER`](../errors.md) / [R-907](../../RULINGS.md)).
 - **Shallow boundary commits are masked**, as in git: `commit.parents` is `[]`
   and `patch` diffs against the empty tree (the root-commit shape). The masked
   `commit` no longer hashes to `id` — re-read through `readObject`/`catFile`
@@ -118,6 +118,6 @@ module is a worked example).
 
 - Related commands: [`log`](log.md), [`diff`](diff.md), [`cat-file`](cat-file.md)
 - Design: `docs/design/cosmetic-output-sweep.md` (sweep) · `docs/design/show-object-output.md` (v1 structure)
-- ADRs: 250 (`show` structured-only) · 252 (`withStat` counts) · 253 (merge
-  `perParent`) · 249 (structured-output rule) · 242 (rename detection) · 245
-  (`<rev>:<path>`) · 907 (streaming-tier blob reads)
+- Rulings: R-250 (`show` structured-only) · R-252 (`withStat` counts) · R-253 (merge
+  `perParent`) · R-249 (structured-output rule) · R-242 (rename detection) · R-245
+  (`<rev>:<path>`) · R-907 (streaming-tier blob reads)

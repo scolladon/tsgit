@@ -6,11 +6,11 @@ Add interactive editing to `repo.rebase.run` — the `pick` / `reword` / `edit` 
 `squash` / `fixup` / `drop` instruction set of `git rebase -i`. This is the
 final Phase 22 history-rewrite item and the v2.0 capstone: it lands on top of
 the non-interactive rebase (22.3, `design/rebase-non-interactive.md`) and reuses
-its detached-HEAD merge-backend model (ADR-228), its byte-faithful
-`.git/rebase-merge/` state (ADR-229), its namespace (ADR-230), and the shared
-`applyMergeToWorktree` replay primitive (ADR-215).
+its detached-HEAD merge-backend model (R-228), its byte-faithful
+`.git/rebase-merge/` state (R-229), its namespace (R-230), and the shared
+`applyMergeToWorktree` replay primitive (R-215).
 
-## Faithfulness is the prime directive (ADR-226)
+## Faithfulness is the prime directive (R-226)
 
 Every observable byte must match real `git rebase -i` (the merge backend, the
 only backend since 2.26). Verified against git 2.54 (`GIT_*` scrubbed, signing
@@ -24,7 +24,7 @@ Pinned by cross-tool interop (a tsgit `-i` stop finished by `git rebase
 The one necessary, ADR-gated divergence is structural, not behavioural: a library
 has **no `$EDITOR`**. git opens the editor twice — once on the todo, once per
 reword/squash message. tsgit receives the *post-edit* todo and messages as data
-(see ADR-233 / ADR-234). Everything git derives from that data afterward is
+(see R-233 / R-234). Everything git derives from that data afterward is
 reproduced faithfully.
 
 ## Verified behaviour (the model the implementation replicates)
@@ -87,7 +87,7 @@ Let `H` be the running detached HEAD, `C` the instruction's source commit.
 - **`fixup C`** — like `squash` but the combined message keeps the previous
   commit's message (no caller message). Reflog `rebase (fixup): <subject>`.
 
-  **Chains (≥2 consecutive squash/fixup) — fully faithful (ADR-237).** git
+  **Chains (≥2 consecutive squash/fixup) — fully faithful (R-237).** git
   commits *after each* group member with the *running* (still-templated,
   comment-prefixed) message and only **cleans** the message when the group ends,
   so a chain of length _n_ leaves _n_ intermediate commits and _n_ reflog
@@ -136,7 +136,7 @@ An interactive abort writes the same `rebase (abort): returning to <head-name>`
 on `HEAD`, leaves the branch untouched (the replay was detached), and clears the
 state dir + `REBASE_HEAD`. No change to `rebaseAbort`.
 
-## API surface (ADR-233, ADR-234)
+## API surface (R-233, R-234)
 
 `run` gains one optional field. Its presence selects the interactive engine;
 absence keeps the 22.3 non-interactive path byte-for-byte unchanged.
@@ -170,7 +170,7 @@ editor parse enforces — every instruction's `oid` must lie in the replayed ran
 the first non-drop instruction may not be `squash`/`fixup` (nothing to meld into),
 and an empty/all-drop list aborts.
 
-### Result type — the `edit` stop (ADR-236)
+### Result type — the `edit` stop (R-236)
 
 `edit` introduces a conflict-free stop. The existing `conflict` variant carries
 `conflicts: ReadonlyArray<...>`; a new variant keeps the two reasons distinct:
@@ -270,7 +270,7 @@ GWT describe/it split, AAA body, `sut`, 100% line/branch/function/statement,
 
 **Property** (`domain/rebase/todo.properties.test.ts` extended;
 `squash-message.properties.test.ts` new) — the six-verb todo grammar stays a
-`parse(serialize(x)) ≡ x` round-trip (ADR-134); the squash-message template +
+`parse(serialize(x)) ≡ x` round-trip (R-134); the squash-message template +
 strip is a `strip(build(msgs)) ≡ join(msgs)`-style invariant.
 
 **Interop** (`test/integration/rebase-interop.test.ts` extended, `@writes
@@ -284,16 +284,16 @@ surface: rebase`)
 
 ## ADRs this design raises
 
-- **ADR-233** — interactive todo is supplied as a `RebaseInstruction[]` data
+- **R-233** — interactive todo is supplied as a `RebaseInstruction[]` data
   list (the post-`$EDITOR` todo), not via an editor callback or an interactive
   stop-to-edit-todo loop.
-- **ADR-234** — reword/squash messages are supplied inline (reword required,
+- **R-234** — reword/squash messages are supplied inline (reword required,
   squash optional with the git-default combined template); no message-editing
   stop.
-- **ADR-235** — the fast-forward fold + per-instruction fast-forward are
+- **R-235** — the fast-forward fold + per-instruction fast-forward are
   replicated for byte-faithful reflogs and preserved oids (vs always
   re-creating commits).
-- **ADR-236** — `edit` is a new conflict-free `stopped` result variant resumed by
+- **R-236** — `edit` is a new conflict-free `stopped` result variant resumed by
   `continue`, distinguished from `conflict` by the `amend` state file.
-- **ADR-237** — squash/fixup chain fidelity: faithful intermediate
+- **R-237** — squash/fixup chain fidelity: faithful intermediate
   template-message commits vs final-state-only collapse.

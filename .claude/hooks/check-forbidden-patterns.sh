@@ -13,7 +13,7 @@
 #   - suppression directives: @ts-ignore, @ts-expect-error, eslint-disable,
 #     biome-ignore, v8 ignore, istanbul ignore, and `Stryker disable` lines
 #     that carry no `equivalent` rationale
-#   - provenance references: ADR-NNN, §N, Phase N, BACKLOG — design docs and
+#   - provenance references: R-NNN (ADR-NNN before the register), §N, Phase N, BACKLOG — design docs and
 #     PR bodies carry provenance; source and test code stay silent about it
 #
 # Only ADDED occurrences block: the baseline is the edit's old_string (Edit)
@@ -66,6 +66,8 @@ PATTERNS=(
   'v8 ignore'
   'istanbul ignore'
   'ADR-[0-9]+'
+  # Ruling ids of docs/RULINGS.md, the spelling that replaced ADR-NNN.
+  '(^|[^A-Za-z0-9])R-[0-9]{3,}'
   # Section refs: `§9` and `§D11` alike — the design doc's own headings are
   # lettered, so an unanchored digit class let the commonest form through.
   '§[A-Za-z]?[0-9]'
@@ -98,7 +100,7 @@ if [[ -n "$BLOCKED" ]]; then
   {
     echo "BLOCKED: forbidden pattern(s) introduced in $FILE_PATH:"
     echo -e "$BLOCKED"
-    echo "Suppression directives and phase/ADR/backlog provenance are banned in src/ and test/ (CLAUDE.md non-negotiables). Fix the code honestly or move the reference to the design doc / PR body."
+    echo "Suppression directives and phase/ruling/backlog provenance are banned in src/ and test/ (CLAUDE.md non-negotiables). Fix the code honestly or move the reference to the design doc / PR body."
   } >&2
   exit 2
 fi

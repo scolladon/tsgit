@@ -46,9 +46,9 @@ The structured surface today: `DiffOptions` (`commands/diff.ts:8`) →
 optionally `attachStats` (which calls `computeStatFields` → `diffLines`). The patch
 path runs `materialisePatchFiles` then the serializer's `buildEdits` → `diffLines`.
 
-### 1.1 ADR-249 — these are DATA modes, not cosmetic flags
+### 1.1 R-249 — these are DATA modes, not cosmetic flags
 
-ADR-249 forbids options whose only job is to steer rendered text (`--abbrev`,
+R-249 forbids options whose only job is to steer rendered text (`--abbrev`,
 `--color`, `--date`, `--pretty`). Whitespace modes are categorically different:
 they change **which lines are considered changed**, hence **which hunks exist**,
 **which files appear in the diff at all**, and **the numstat counts** (§3.4 pins a
@@ -65,8 +65,8 @@ mode — no pre-rendered line and no bespoke "suppressed" marker.
 
 | Source | Decision this design must implement |
 |---|---|
-| ADR-226 / CLAUDE.md | Replicate git's observable change-set + counts byte-for-byte; pin against real `git`, never from memory. |
-| ADR-249 | Whitespace modes are structured fields; the library emits no `-w`/`-b` text — the data outcome (dropped change, recounted numstat, reshaped hunks) IS the faithfulness target, reconstructed in the interop test. |
+| R-226 / CLAUDE.md | Replicate git's observable change-set + counts byte-for-byte; pin against real `git`, never from memory. |
+| R-249 | Whitespace modes are structured fields; the library emits no `-w`/`-b` text — the data outcome (dropped change, recounted numstat, reshaped hunks) IS the faithfulness target, reconstructed in the interop test. |
 | 24.12 (`diff-recursive-tree-diff`) | Recursive flattening already lands per-file full-path changes into the patch path; whitespace normalization composes on top, per file, unchanged. |
 | 24.13 (`similarity-rename-detection`) | The diffcore-rename similarity scorer (`estimateSimilarity`, spanhash) is its own pipeline. §4 pins that git's whitespace flags do NOT reach it. |
 
@@ -183,7 +183,7 @@ whitespace-only `modify` entries it left behind. A whitespace-only *rename* is p
 into a `rename` change before the drop, and the drop targets only `modify`, so a
 whitespace-only rename is never dropped (the two orderings are observationally
 equivalent for renames, since a same-path whitespace-only modify is not a rename
-candidate; running after keeps the change-set git-faithful and matches ADR-380). The
+candidate; running after keeps the change-set git-faithful and matches R-380). The
 drop is independent of `withStat` (it is faithful to the change-set, not the counts).
 
 **`ignoreBlankLines` ALONE is NOT a drop trigger (CORRECTED).** Pinned against real
@@ -285,7 +285,7 @@ fully-suppressed blank-only file (zero counts, mode unchanged) yet PRINTS
 `-\t-\tf.txt` for a binary file (`binary === true`) — exactly git's own omit logic.
 The library ships the underlying fields; the consumer applies the rule. We therefore
 do **not** add a `suppressed` boolean: it would be a redundant denormalization of
-data already present, and ADR-249 prefers shipping the fields over a derived marker.
+data already present, and R-249 prefers shipping the fields over a derived marker.
 
 So the suppressor's job is purely to make `added`/`deleted` and the emitted hunks
 faithful (drop blank-only change groups before counting/emitting); membership and
@@ -401,7 +401,7 @@ byte-unchanged.
 
 ### 5.1 Config consumption precedence and the `detectRenames` behavior-change audit
 
-ADR-382 ratified D5: `RepositoryConfig` gains the flat whitespace keys as
+R-382 ratified D5: `RepositoryConfig` gains the flat whitespace keys as
 **programmatic** facade defaults (like `parallelism` / `maxResponseBytes`), and the
 `diff` command resolves every field as **per-call option `??` config default `??`
 today's default**. The SAME wiring retires the dead `RepositoryConfig.detectRenames`
@@ -426,7 +426,7 @@ audit was run empirically (Serena `find_referencing_symbols` on
 `RepositoryConfig` / `config` literal carrying `detectRenames` → zero hits):
 
 - **Zero existing call sites set `config.detectRenames`** — in `src/` or in `test/`.
-  The field is BOTH unread AND unwritten today (consistent with ADR-373's
+  The field is BOTH unread AND unwritten today (consistent with R-373's
   declared-but-unconsumed finding). Wiring it is therefore behaviorally **inert** for
   every current consumer: nothing silently flips to rename detection.
 - The three internal callers that DO want renames pass `detectRenames: true` as a
@@ -450,7 +450,7 @@ symmetric whitespace precedence tests. If a future call site sets
 
 ## 6. Decision candidates
 
-ADRs 226 / 249 and backlog 24.12 / 24.13 fix faithfulness, the structured-data
+R-226 / R-249 and backlog 24.12 / 24.13 fix faithfulness, the structured-data
 rule, the recursive composition, and the similarity-pipeline boundary. The five
 load-bearing choices this feature introduces are now **RESOLVED** — each was
 ratified by an ADR (378–382), in several cases AGAINST the designer's original
@@ -459,11 +459,11 @@ alternatives are kept for the record.
 
 | # | Choice | Resolution (ADR) | Why |
 |---|---|---|---|
-| D1 | Whitespace surface shape on `DiffOptions`/`DiffTreesOptions`/`RepositoryConfig` | **RESOLVED — flat enum + inline toggles (ADR-378).** Three FLAT root fields: `ignoreWhitespace?: 'all' \| 'change' \| 'at-eol'` (the mutually-exclusive trio as one enum; absent ⇒ exact byte compare), `ignoreCrAtEol?: boolean`, `ignoreBlankLines?: boolean`. No `whitespace?: {...}` sub-object. (Original recommendation was (a) the sub-object; chosen was the flat enum — variant (c) in the original list.) | The enum makes the illegal `{all + change}` state unrepresentable and encodes `-w`'s dominance over `-b`/`--ignore-space-at-eol` at the type level (only one trio value selectable) — dominance is structural, not a runtime rule. Flat matches the existing options style (`detectRenames`/`recursive`/`withStat`). `ignoreCrAtEol`/`ignoreBlankLines` are orthogonal so they stay booleans. The resolved internal `LineKey` descriptor (§3.1) re-exports via `export type *`. |
-| D2 | `--ignore-blank-lines` in scope for 24.14? | **RESOLVED — IN scope now, as a hunk/numstat SUPPRESSOR (ADR-379).** All five modes ship. `--ignore-blank-lines` is a hunk-emission + numstat suppressor (§3.3a), NOT a line-key transform and NOT a file-drop: the `modify` STAYS in `TreeDiff.changes`; only its hunks + counts are suppressed. "Blank" = empty after the active line-key normalization. (Original recommendation was (b) defer; chosen was (a) in scope now.) | Ships git's whitespace family complete. The naive line-comparator hook (original (c)) is provably wrong — #BL2 shows blank suppression is per-change-group at emission, not per-line equality. The blank definition reads the active `LineKey`, so the two hook points compose. |
-| D3 | File-drop predicate for a line-key-empty change | **RESOLVED — drop via mode-normalized `diffLines` (ADR-380).** Drop a `modify` iff its line-key-normalized `diffLines` (after blank-line suppression) yields zero `ours-only`/`theirs-only` hunks; binary and type-changes never drop; `--ignore-blank-lines` ALONE never triggers the drop (it only empties the hunks/stat of a file that stays present). Reuse the one `diffLines` for drop + stat + patch. | #D1 proves git removes the file entirely, not as an empty modify (original (c) diverges). Reusing the same `diffLines` the patch/stat path runs makes the drop, the patch, and the counts mutually consistent (one line diff per file). The cheap bytes-equal pre-check (original (b)) is admissible later only as a behavior-preserving optimization. |
-| D4 | Where the mode threads through the primitive | **RESOLVED — carry on `DiffTreesOptions` (ADR-381).** `diffTrees` resolves the flat fields into the `LineKey` + blank flag and threads them into the drop pass and the stat/patch path; `diffLines` gains an optional trailing options arg defaulting to exact compare; `merge`/`blame`/`range-diff` pass no mode (byte-unchanged). | Leaf-only (original (b)) cannot express the file-drop (which lives in the primitive); computing the drop in the domain classifier (original (c)) violates the dependency rule (the drop needs blob I/O the pure classifier must never do). One channel feeds drop + stat + patch consistently; the three exact-byte callers are provably unchanged. |
-| D5 | `RepositoryConfig` config-driven default | **RESOLVED — config key AND wire BOTH (ADR-382).** Add the flat whitespace keys to `RepositoryConfig` as programmatic defaults; `diff` resolves each field as per-call option `??` config default `??` today's default. The SAME wiring retires the DEAD `RepositoryConfig.detectRenames`. `renameOptions` NOT added to config. `RepositoryConfig` is tsgit's PROGRAMMATIC facade config, not git's `.git/config` (§5.1). (Original recommendation was (a) option-surface only; chosen was config key + wire both.) | Leaves no dead config field (the inconsistency of wiring whitespace while `detectRenames` stays dead is the rejected option (2)). The behavior-change audit (§5.1) finds ZERO existing call sites set `config.detectRenames`, so the wiring is behaviorally inert today; the planner's audit slice is a precedence guard. |
+| D1 | Whitespace surface shape on `DiffOptions`/`DiffTreesOptions`/`RepositoryConfig` | **RESOLVED — flat enum + inline toggles (R-378).** Three FLAT root fields: `ignoreWhitespace?: 'all' \| 'change' \| 'at-eol'` (the mutually-exclusive trio as one enum; absent ⇒ exact byte compare), `ignoreCrAtEol?: boolean`, `ignoreBlankLines?: boolean`. No `whitespace?: {...}` sub-object. (Original recommendation was (a) the sub-object; chosen was the flat enum — variant (c) in the original list.) | The enum makes the illegal `{all + change}` state unrepresentable and encodes `-w`'s dominance over `-b`/`--ignore-space-at-eol` at the type level (only one trio value selectable) — dominance is structural, not a runtime rule. Flat matches the existing options style (`detectRenames`/`recursive`/`withStat`). `ignoreCrAtEol`/`ignoreBlankLines` are orthogonal so they stay booleans. The resolved internal `LineKey` descriptor (§3.1) re-exports via `export type *`. |
+| D2 | `--ignore-blank-lines` in scope for 24.14? | **RESOLVED — IN scope now, as a hunk/numstat SUPPRESSOR (R-379).** All five modes ship. `--ignore-blank-lines` is a hunk-emission + numstat suppressor (§3.3a), NOT a line-key transform and NOT a file-drop: the `modify` STAYS in `TreeDiff.changes`; only its hunks + counts are suppressed. "Blank" = empty after the active line-key normalization. (Original recommendation was (b) defer; chosen was (a) in scope now.) | Ships git's whitespace family complete. The naive line-comparator hook (original (c)) is provably wrong — #BL2 shows blank suppression is per-change-group at emission, not per-line equality. The blank definition reads the active `LineKey`, so the two hook points compose. |
+| D3 | File-drop predicate for a line-key-empty change | **RESOLVED — drop via mode-normalized `diffLines` (R-380).** Drop a `modify` iff its line-key-normalized `diffLines` (after blank-line suppression) yields zero `ours-only`/`theirs-only` hunks; binary and type-changes never drop; `--ignore-blank-lines` ALONE never triggers the drop (it only empties the hunks/stat of a file that stays present). Reuse the one `diffLines` for drop + stat + patch. | #D1 proves git removes the file entirely, not as an empty modify (original (c) diverges). Reusing the same `diffLines` the patch/stat path runs makes the drop, the patch, and the counts mutually consistent (one line diff per file). The cheap bytes-equal pre-check (original (b)) is admissible later only as a behavior-preserving optimization. |
+| D4 | Where the mode threads through the primitive | **RESOLVED — carry on `DiffTreesOptions` (R-381).** `diffTrees` resolves the flat fields into the `LineKey` + blank flag and threads them into the drop pass and the stat/patch path; `diffLines` gains an optional trailing options arg defaulting to exact compare; `merge`/`blame`/`range-diff` pass no mode (byte-unchanged). | Leaf-only (original (b)) cannot express the file-drop (which lives in the primitive); computing the drop in the domain classifier (original (c)) violates the dependency rule (the drop needs blob I/O the pure classifier must never do). One channel feeds drop + stat + patch consistently; the three exact-byte callers are provably unchanged. |
+| D5 | `RepositoryConfig` config-driven default | **RESOLVED — config key AND wire BOTH (R-382).** Add the flat whitespace keys to `RepositoryConfig` as programmatic defaults; `diff` resolves each field as per-call option `??` config default `??` today's default. The SAME wiring retires the DEAD `RepositoryConfig.detectRenames`. `renameOptions` NOT added to config. `RepositoryConfig` is tsgit's PROGRAMMATIC facade config, not git's `.git/config` (§5.1). (Original recommendation was (a) option-surface only; chosen was config key + wire both.) | Leaves no dead config field (the inconsistency of wiring whitespace while `detectRenames` stays dead is the rejected option (2)). The behavior-change audit (§5.1) finds ZERO existing call sites set `config.detectRenames`, so the wiring is behaviorally inert today; the planner's audit slice is a precedence guard. |
 
 ## 7. Test strategy
 
@@ -562,14 +562,14 @@ load→validate flake note).
 - **Whitespace-aware merge** (`merge -Xignore-all-space` family) — merge stays
   exact-byte; the merge strategy-option surface is its own backlog item.
 - **Reading whitespace/rename defaults from `.git/config`** — the `RepositoryConfig`
-  keys (D5/ADR-382) are PROGRAMMATIC facade defaults consumed by `diff` in this
+  keys (D5/R-382) are PROGRAMMATIC facade defaults consumed by `diff` in this
   change; the `.git/config` → facade mapping (and the fact git has no on-disk
   diff-ignore config to map, §5.1) remains a separate future concern. Explicitly NOT
   `core.whitespace` (a whitespace-error knob, not a diff-output knob).
 - **`renameOptions` on `RepositoryConfig`** — only `detectRenames` (boolean) is
-  wired from config (ADR-382); rename-detection fine-tuning stays per-call.
+  wired from config (R-382); rename-detection fine-tuning stays per-call.
 - **Whitespace *error/warning* detection** (`--check`, `diff.wsErrorHighlight`,
-  trailing-whitespace flagging) — that is a rendering/lint concern (ADR-249), a
+  trailing-whitespace flagging) — that is a rendering/lint concern (R-249), a
   different feature from ignore-on-compare.
 - **`--rename-empty` and whitespace-insensitive similarity** — pinned §4 as a
   non-divergence (git's similarity is already whitespace-agnostic); nothing to do.

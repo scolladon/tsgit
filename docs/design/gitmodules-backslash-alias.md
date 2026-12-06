@@ -26,8 +26,8 @@ fall-back grammar, but git's rule is generic.
 No API change, no new rejection reason. Every new refusal returns the existing
 `'gitmodules-not-regular'`.
 
-**Decision record:** governed by ADR-226 (git-faithfulness), ADR-763 (one byte-level
-alias matcher shared by fsck) and ADR-978 (the HFS arm reads raw path bytes; refusals
+**Decision record:** governed by R-226 (git-faithfulness), R-763 (one byte-level
+alias matcher shared by fsck) and R-978 (the HFS arm reads raw path bytes; refusals
 apply on every platform and at index read). No new ADR unless a decision candidate below
 is resolved against its recommendation.
 
@@ -127,7 +127,7 @@ Same setup. Trees were built with `mktree`. The index was written with
 
 The last row is a known tsgit divergence: `parseIndex` refuses such an entry at read,
 and git reads it without complaint. That is tsgit's existing posture (the
-`path-validator.ts` header, ADR-978 Consequences). This change applies it to the new
+`path-validator.ts` header, R-978 Consequences). This change applies it to the new
 classes; it does not create the posture (see D4).
 
 ## Design
@@ -168,7 +168,7 @@ faithful byte port of `is_ntfs_dot_generic`:
 
 - `isNtfsTail` (`:119`) fails on `/` and `\` for `gitmodules`;
 - `foldsToNtfsFallbackShortName` (`:154`) is the 8-character fall-back grammar;
-- fsck uses it today (ADR-763).
+- fsck uses it today (R-763).
 
 Given `end = path end`, it reproduces "rest of the whole path" exactly. That fixes A, B
 and C together:
@@ -303,18 +303,18 @@ scope.
 ## Faithful divergences (documented, not fixed here)
 
 - **Index read** — git reads an index holding a refused symlink path without error; tsgit
-  refuses it at `parseIndex`. This is pre-existing posture (ADR-978); D4 decides whether
+  refuses it at `parseIndex`. This is pre-existing posture (R-978); D4 decides whether
   the interop suite pins it.
 - **Platform gating** — git gates HFS on `core.protectHFS` (default on only on macOS)
   and NTFS on `core.protectNTFS` (default on). tsgit applies both unconditionally, as
-  ADR-978 records. The pinned rows here are NTFS rows, plus the ZWNJ-alias `/y`
+  R-978 records. The pinned rows here are NTFS rows, plus the ZWNJ-alias `/y`
   HFS row, which is refused on darwin.
 
 ## Decisions taken
 
-- D1 → all three classes (ADR-1003). D2/D3 → import `matchesNtfsDotgitAlias`, `encode(path)` when no bytes (ADR-1003).
-- D6 → **in scope**: `matchAliasComponent` skips the part before a component-leading `\` — i.e. it tests only parts after a backslash that is not the component's first byte (ADR-1004). P1 carries it; `isDotGitAlias` shares the fix, unobservable through `working-tree-path.ts`, which rejects `\` first.
-- D4 → interop row asserting the parsed-index divergence (ADR-1005). D5 → new interop file (ADR-1005).
+- D1 → all three classes (R-1003). D2/D3 → import `matchesNtfsDotgitAlias`, `encode(path)` when no bytes (R-1003).
+- D6 → **in scope**: `matchAliasComponent` skips the part before a component-leading `\` — i.e. it tests only parts after a backslash that is not the component's first byte (R-1004). P1 carries it; `isDotGitAlias` shares the fix, unobservable through `working-tree-path.ts`, which rejects `\` first.
+- D4 → interop row asserting the parsed-index divergence (R-1005). D5 → new interop file (R-1005).
 
 ## Non-goals
 
@@ -336,8 +336,8 @@ scope.
   `src/domain/path/dotgit-alias-bytes.ts` imported by both `verify-path.ts` and
   `tree-entry-bytes.ts`; (c) write a string port inside `verify-path.ts`.
   **Recommend (a):** domain → domain is allowed, `verify-path.ts` already imports
-  `domain/objects`, ADR-763 asks for a single implementation, and a smaller diff. (b) is
-  a cohesion refactor you can do later. (c) duplicates a byte grammar that ADR-763
+  `domain/objects`, R-763 asks for a single implementation, and a smaller diff. (b) is
+  a cohesion refactor you can do later. (c) duplicates a byte grammar that R-763
   centralised.
 - **D3 — Bytes when `pathBytes` is absent.** (a) `encode(path)`, only on the symlink
   branch; (b) a second, string-indexed (`charCodeAt`) variant of the matcher;
@@ -345,14 +345,14 @@ scope.
   submodule-context).
   **Recommend (a):** encoding is provably exact for an ASCII-only grammar, it allocates
   only for symlinks, and it avoids both a second matcher and a caller sweep. (c) is the
-  ADR-978 posture for the HFS arm, but this arm does not need it.
+  R-978 posture for the HFS arm, but this arm does not need it.
 - **D4 — Parsed-index interop arm.** git *admits* reading such an index; tsgit refuses at
   `parseIndex`. (a) cover it with unit tests only (`index-parser` /
   `path-validator.test.ts`, refuse at parse), with no interop row; (b) add an interop row
   that asserts the divergence (git `ls-files` is 0; tsgit `readIndex` throws
-  `INVALID_INDEX_ENTRY`) and cite ADR-978; (c) record a new ADR-scoped divergence item.
+  `INVALID_INDEX_ENTRY`) and cite R-978; (c) record a new ADR-scoped divergence item.
   **Recommend (b):** a pinned, named divergence is better than an unpinned one, and the
-  existing ADR-978 posture already justifies it, so no new ADR is needed.
+  existing R-978 posture already justifies it, so no new ADR is needed.
 - **D5 — Interop file placement.** (a) a new `gitmodules-symlink-alias-interop.test.ts`;
   (b) extend the `.gitmodules` mode-arm block in `git-parity-containment-interop.test.ts`.
   **Recommend (a):** the matrix has about 40 rows and three arms. The containment file's
@@ -394,7 +394,7 @@ scope.
 
 ### Why
 
-Part 2 (`ntfsParts`, ADR-1004) admits `\.git\hooks\post-checkout`, `\.git\config` and
+Part 2 (`ntfsParts`, R-1004) admits `\.git\hooks\post-checkout`, `\.git\config` and
 `x/\.git\hooks\…` at `100644`, as git does on POSIX. On Windows the node adapter resolves
 `\` as a separator (`joinPath` → `path.win32.resolve`), so a checkout writes
 `<worktree>\.git\hooks\post-checkout`. The fs containment wrapper allows it, because `.git`
@@ -430,9 +430,9 @@ Traced byte by byte:
 - `\` opening a component, or the whole path: the `inside:` block reads it as the first byte
   (`c = *path++`), and `is_dir_sep(c)` returns `PATH_INVALID`, whatever `protect_ntfs` says.
 - So with `core.protectNTFS` on (the default), **every** `\` is refused, for every mode.
-  tsgit applies the NTFS protections unconditionally (ADR-978), so the Windows rule is
+  tsgit applies the NTFS protections unconditionally (R-978), so the Windows rule is
   unconditional too. With `protectNTFS=false`, git for Windows admits a mid-component `\` as a
-  separator; tsgit does not model that switch (the existing ADR-978 posture).
+  separator; tsgit does not model that switch (the existing R-978 posture).
 
 Where git runs `verify_path` (source read, v2.55.0):
 
@@ -560,8 +560,8 @@ entry does not verify its path.
 git for Windows reads an index holding `a\b` without complaint (`read_index_from` does not
 verify paths). If tsgit refused every `\` at parse on Windows, it could not open a repository
 whose index was written on Linux with a backslash filename. That is a new over-refusal git
-does not have, and it stops every command, `status` included, not only writes. The ADR-978 /
-ADR-1005 read posture refuses aliases at parse; it does not refuse POSIX-legal bytes. So parse
+does not have, and it stops every command, `status` included, not only writes. The R-978 /
+R-1005 read posture refuses aliases at parse; it does not refuse POSIX-legal bytes. So parse
 and `synthesizeTreeFromIndex` keep the posix rules. The windows rule applies only where a path
 enters the index from a tree or the worktree, or is written to the worktree.
 

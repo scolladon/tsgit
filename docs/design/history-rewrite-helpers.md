@@ -61,7 +61,7 @@ only the declaration moves.
 The `commands/internal/` directory is the established home for helpers shared by
 sibling command modules (`current-identity.ts` — the cherry-pick/revert committer
 seam; `abort-sequencer-reset.ts` — the cherry-pick/revert `--abort` tail extracted
-by ADR-232 once it reached three consumers). This extraction is the exact same
+by R-232 once it reached three consumers). This extraction is the exact same
 shape: a shared seam pulled out once the duplication count justified it. It needs
 **no new ADR** — it follows the precedent those two files set, and the *decision
 to centralise* was already taken by 22.3's architecture pass and recorded in the

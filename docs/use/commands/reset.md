@@ -70,5 +70,5 @@ await repo.reset({ mode: 'hard', rev: 'ORIG_HEAD' });
 
 - Primitives: [`materializeTree`](../primitives/internals.md#materializetree), [`buildIndexFromTree`](../primitives/internals.md#buildindexfromtree), [`applyResetSkipWorktree`](../primitives/internals.md#applyresetskipworktree), [`recordRefUpdate`](../primitives/internals.md#recordrefupdate)
 - Related commands: [`checkout`](checkout.md), [`merge`](merge.md), [`revParse`](rev-parse.md)
-- ADRs: [021](../../adr/021-reset-mixed-stat-cache-donor.md), [022](../../adr/022-reset-mixed-pathspec-scope.md), [023](../../adr/023-reset-hard-index-stat-source.md), [075](../../adr/075-reset-sparse-integration.md), [1241](../../adr/1241-reset-mixed-keeps-the-read-bit-of-an-unchanged-entry.md), [1245](../../adr/1245-reset-mixed-carries-the-read-bit-of-every-rebuilt-stage-zero-entry.md)
+- Rulings: [R-021](../../RULINGS.md), [R-022](../../RULINGS.md), [R-023](../../RULINGS.md), [R-075](../../RULINGS.md), [R-1241](../../RULINGS.md), [R-1245](../../RULINGS.md)
 - Roadmap: Phase 22 — pathspec scoping for `reset --mixed/--hard`

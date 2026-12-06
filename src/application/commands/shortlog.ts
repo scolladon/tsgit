@@ -1,7 +1,7 @@
 /**
  * Tier-1 `shortlog` command — git's `git shortlog`: walk the commits reachable
  * from a revision and group them by author (or committer) identity. Returns
- * structured data only (ADR-249): per-author groups keyed by the identity name,
+ * structured data only (R-249): per-author groups keyed by the identity name,
  * each commit carrying `{ id, email, subject }` (git's cleaned shortlog oneline),
  * oldest first; groups byte-sorted by name. The `-e` / `-n` / `-s` renderings are
  * caller projections.

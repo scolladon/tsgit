@@ -36,9 +36,9 @@ Phase 17.3 delivers:
 ### Explicitly out of scope of 17.3 itself
 
 - **`reset --hard` / `reset --mixed` / `merge` sparse-awareness** was deferred
-  by 17.3 ([ADR-073](../adr/073-sparse-integration-scope.md)) and **delivered
+  by 17.3 ([R-073](../RULINGS.md)) and **delivered
   in 17.3a** — these commands now honour sparse patterns. See
-  `docs/design/sparse-reset-merge.md` and ADRs 075–076.
+  `docs/design/sparse-reset-merge.md` and R-075–R-076.
 - **The sparse-index optimization** — git's `.git/index` "sparse directory"
   entries that collapse an excluded subtree to a single tree entry. tsgit's
   index always holds one entry per file. Cone mode still gives the *visible*
@@ -79,7 +79,7 @@ for out-of-pattern paths.
 > *not* git-faithful and is actively dangerous: the very next `commit` would
 > serialise a tree missing those paths — silent history-wide data loss — and
 > `disable` could never restore them. The skip-worktree bit, hence index v3,
-> is mandatory ([ADR-069](../adr/069-skip-worktree-index-v3.md)).
+> is mandatory ([R-069](../RULINGS.md)).
 
 ## 3. Index v3 — skip-worktree extended flags
 
@@ -289,7 +289,7 @@ Example — `set src/app docs` (cone): `R = {src/app, docs}`,
 `/*` + `!/*/` header; a `/<d>/` line followed by `!/<d>/*/` ⇒ `d ∈ P`; a
 `/<d>/` line **not** so followed ⇒ `d ∈ R`. Any line outside the grammar ⇒
 return `undefined` ("not a cone file") and the caller falls back to non-cone
-matching of the same text ([ADR-070](../adr/070-cone-and-non-cone.md)) — this
+matching of the same text ([R-070](../RULINGS.md)) — this
 is exactly git's behaviour when a hand-edited cone file stops being
 cone-shaped.
 
@@ -326,7 +326,7 @@ whose regex matches `p` sets `result = !negated`; the default is `false`
 
 > A pattern like `/src/*` that names a wildcard last segment covers only
 > direct children, never the subtree — a deliberate, documented choice
-> ([ADR-070](../adr/070-cone-and-non-cone.md)). Users wanting the subtree
+> ([R-070](../RULINGS.md)). Users wanting the subtree
 > write `/src/` or `/src`. Cone mode (the default) sidesteps the question
 > entirely.
 
@@ -380,7 +380,7 @@ whole file once at init). Sparse checkout must flip `core.sparseCheckout` /
 `core.sparseCheckoutCone`, so a writer is required. A *full* INI
 read-modify-render risks dropping comments and reformatting unrelated
 sections; instead the writer does **targeted line surgery** on the `[core]`
-section ([ADR-074](../adr/074-minimal-config-writer.md)).
+section ([R-074](../RULINGS.md)).
 
 The pure core — exported for unit tests:
 
@@ -462,7 +462,7 @@ Flow (under `acquireIndexLock`, lock-first — read index inside the lock):
    present, hash-compare the file against the entry's `id` (the shared
    `isWorkingTreeDirty` helper, §9). A dirty file with `force` falsy ⇒
    **retained**: it is *not* deleted and its entry keeps `skipWorktree: false`
-   ([ADR-072](../adr/072-sparse-dirty-file-policy.md)). Clean, or `force` ⇒
+   ([R-072](../RULINGS.md)). Clean, or `force` ⇒
    removable.
 3. Build a `Changeset`: `delete` for each removable-excluded present file;
    `add` for each included entry whose file is absent; `noop` otherwise. Call
@@ -528,7 +528,7 @@ A branch switch that would put a **dirty** file out of pattern hits
 `checkout`'s existing whole-operation dirty guard — `applyChangeset` collects
 the `delete`'s dirty path and throws `CHECKOUT_OVERWRITE_DIRTY` (unless the
 caller passed `force`). This deliberately differs from `applySparseCheckout`'s
-*retain* policy ([ADR-072](../adr/072-sparse-dirty-file-policy.md)): each
+*retain* policy ([R-072](../RULINGS.md)): each
 command keeps the dirty semantics it already had — `checkout` refuses the
 whole operation, the `sparseCheckout` command retains and continues.
 
@@ -783,12 +783,12 @@ Guard clauses get isolated per-condition tests — the `extended` /
 
 | ADR | Decision |
 |-----|----------|
-| [069](../adr/069-skip-worktree-index-v3.md) | Sparse checkout is built on the **skip-worktree bit** via **index v3** extended flags. `IndexEntryFlags` drops the derived `extended` field and gains `skipWorktree` + `intentToAdd`; `serializeIndex` picks the minimum on-disk version. The "drop entries from the index" shortcut is rejected as non-faithful and data-loss-prone. |
-| [070](../adr/070-cone-and-non-cone.md) | Both **cone and non-cone** modes ship. Cone is an O(1) directory-membership test; non-cone is a `.gitignore`-style last-match-wins matcher. A non-cone-shaped cone file degrades to non-cone matching, as git does. `/dir/*`-style wildcard-last patterns cover direct children only. |
-| [071](../adr/071-sparse-command-shape.md) | `repo.sparseCheckout` exposes the **full git-parity** subcommand set — `list` / `set` / `add` / `reapply` / `disable` — as one discriminated-`action` tier-1 command. `set`/`add` inputs and `list` output are directories in cone mode, raw patterns in non-cone. |
-| [072](../adr/072-sparse-dirty-file-policy.md) | When narrowing would delete a file with **uncommitted local modifications**, the file is **retained** (left on disk, skip-worktree *not* set) and surfaced in `result.retained`; `force: true` overrides. Faithful to git; never silently discards work. |
-| [073](../adr/073-sparse-integration-scope.md) | 17.3 integrates sparse into **`checkout` / `status` / `add --all`**; **`reset` / `merge`** sparse-awareness was deferred to follow-up **17.3a** — since **delivered** (ADRs 075–076). `materializeTree` carried the `sparse` predicate so the follow-up was a wiring change, not a redesign. |
-| [074](../adr/074-minimal-config-writer.md) | `.git/config` writes use **targeted `[core]` line surgery**, not a full INI re-render — preserving comments, ordering and unrelated sections. A general config writer is explicitly *not* built in 17.3. |
+| [R-069](../RULINGS.md) | Sparse checkout is built on the **skip-worktree bit** via **index v3** extended flags. `IndexEntryFlags` drops the derived `extended` field and gains `skipWorktree` + `intentToAdd`; `serializeIndex` picks the minimum on-disk version. The "drop entries from the index" shortcut is rejected as non-faithful and data-loss-prone. |
+| [R-070](../RULINGS.md) | Both **cone and non-cone** modes ship. Cone is an O(1) directory-membership test; non-cone is a `.gitignore`-style last-match-wins matcher. A non-cone-shaped cone file degrades to non-cone matching, as git does. `/dir/*`-style wildcard-last patterns cover direct children only. |
+| [R-071](../RULINGS.md) | `repo.sparseCheckout` exposes the **full git-parity** subcommand set — `list` / `set` / `add` / `reapply` / `disable` — as one discriminated-`action` tier-1 command. `set`/`add` inputs and `list` output are directories in cone mode, raw patterns in non-cone. |
+| [R-072](../RULINGS.md) | When narrowing would delete a file with **uncommitted local modifications**, the file is **retained** (left on disk, skip-worktree *not* set) and surfaced in `result.retained`; `force: true` overrides. Faithful to git; never silently discards work. |
+| [R-073](../RULINGS.md) | 17.3 integrates sparse into **`checkout` / `status` / `add --all`**; **`reset` / `merge`** sparse-awareness was deferred to follow-up **17.3a** — since **delivered** (R-075–R-076). `materializeTree` carried the `sparse` predicate so the follow-up was a wiring change, not a redesign. |
+| [R-074](../RULINGS.md) | `.git/config` writes use **targeted `[core]` line surgery**, not a full INI re-render — preserving comments, ordering and unrelated sections. A general config writer is explicitly *not* built in 17.3. |
 
 ## 16. Risks & mitigations
 
@@ -798,13 +798,13 @@ Guard clauses get isolated per-condition tests — the `extended` /
   The parser only *adds* v3 acceptance; v2 parsing is untouched. Round-trip
   and interop tests pin both.
 - **Silent un-sparse via `reset --hard`.** Resolved in 17.3a — `reset` and
-  `merge` are now sparse-aware (ADRs 075–076,
+  `merge` are now sparse-aware (R-075–R-076,
   `docs/design/sparse-reset-merge.md`).
 - **Hand-edited cone file.** A user editing `.git/info/sparse-checkout` into a
-  non-cone shape is handled by the cone→non-cone fallback (ADR-070) with a
+  non-cone shape is handled by the cone→non-cone fallback (R-070) with a
   logged warning — never a crash, never a wrong materialization that looks
   right.
-- **Dirty-file data loss.** The dirty pre-scan (ADR-072) means narrowing never
+- **Dirty-file data loss.** The dirty pre-scan (R-072) means narrowing never
   deletes modified content without `force`. The pre-scan reuses the same
   hash-compare the `checkout` dirty guard already trusts.
 - **Config-cache staleness after a write.** `updateCoreConfig` invalidates the

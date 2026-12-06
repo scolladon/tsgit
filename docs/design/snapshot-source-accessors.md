@@ -2,13 +2,13 @@
 
 ## Goal
 
-Revisit the four first-class **source accessors** that ADR-260 deferred:
+Revisit the four first-class **source accessors** that R-260 deferred:
 
 ```
 repo.tree(rev)   repo.index   repo.workdir   repo.stash
 ```
 
-ADR-260 split the snapshot-surface work into *deliverable 1* (de-leak the wiring
+R-260 split the snapshot-surface work into *deliverable 1* (de-leak the wiring
 internals — **shipped** in 23.4a) and *deliverable 2* (the accessors —
 **deferred, not dropped**). The deferral rested on three frictions, two of which
 were "this preempts not-yet-designed items":
@@ -40,7 +40,7 @@ landed — and the way it converged is the decisive datum:
 > `resolveTreeish`), not through `repo.snapshot.*` and not through any new
 > `repo.tree(rev)` / `repo.index` / `repo.workdir` accessor.**
 
-ADR-272 says it in as many words: the convergence adds *"no new abstraction
+R-272 says it in as many words: the convergence adds *"no new abstraction
 layer, no new accessors."* So the abstraction we deferred to "prove out across
 the command set" was proven *unnecessary* for the internal consumers it was
 meant to serve. The only remaining argument for the accessors is **external
@@ -111,9 +111,9 @@ The case **against**:
 
 1. **Altitude inversion.** A `TreeSnapshot` is a power-tool (lazy, snapshot-
    isolation semantics) deliberately kept off the porcelain `repo.*` surface
-   (ADR-260: *"a power-tool surface, not everyday porcelain"*). `repo.tree(rev)`
+   (R-260: *"a power-tool surface, not everyday porcelain"*). `repo.tree(rev)`
    would hoist a power-tool up into porcelain space — the opposite of the
-   separation ADR-260 affirmed. `readFileAt` is *not* a counter-example: it
+   separation R-260 affirmed. `readFileAt` is *not* a counter-example: it
    returns **structured data** (`{id, mode, content}`), a porcelain read, not a
    lazy snapshot handle.
 2. **Name overload.** `repo.snapshot.tree(oid)` (tree-oid) and `repo.tree(rev)`
@@ -130,15 +130,15 @@ The case **against**:
 
 ## Recommendation
 
-**Decline all four top-level accessors (Option A).** Convert ADR-260's
+**Decline all four top-level accessors (Option A).** Convert R-260's
 *"deferred"* disposition into a settled *"weighed → declined"*, recorded in a new
-ADR that supersedes ADR-260's deliverable-2 half. The weigh — not code — is this
+ADR that supersedes R-260's deliverable-2 half. The weigh — not code — is this
 item's deliverable; closing it is completing the work, not skipping it.
 
 Rationale, in priority order:
 
 1. **The proof-out gate returned "not needed."** 23.4j converged the command set
-   onto Tier-2 primitives with *no* accessors (ADR-272). The abstraction we
+   onto Tier-2 primitives with *no* accessors (R-272). The abstraction we
    deferred to validate was validated as unnecessary.
 2. **Three of four are alias/collision, not capability** — `stash` collides,
    `index`/`workdir` are one-word aliases or amputated getters.
@@ -178,6 +178,6 @@ Rationale, in priority order:
 ## Out of scope
 
 - The de-leak (deliverable 1) — already shipped in 23.4a.
-- Any rename of `snapshot` — reaffirmed correct (ADR-260), untouched.
+- Any rename of `snapshot` — reaffirmed correct (R-260), untouched.
 - `readFileAt` (23.4c), `rev` vocabulary (23.4e), read-model convergence (23.4j)
   — the now-shipped items this weigh was gated behind.

@@ -62,7 +62,7 @@ Plumbing leak. Fails criteria **1, 3, 4**.
 
 - **No command is built from them (crit. 1).** Grep across `src/application`
   finds **zero** consumers outside their own modules + the namespace binding +
-  the barrel. ADR-164 (Phase 20.2) introduced them predicting downstream callers
+  the barrel. R-164 (Phase 20.2) introduced them predicting downstream callers
   — *"`stash pop` … `mv` … the surface every other consumer wants"*. That
   prediction **failed**: `stash`, `mv`, `cherry-pick`, `rebase` all mutate the
   index through `acquireIndexLock` + `applyChangeset` / `buildIndexFromTree`
@@ -84,7 +84,7 @@ Plumbing leak. Fails criteria **1, 3, 4**.
   surface) because nothing internal calls them — that would leave dead code,
   which the style rules forbid. So the coherent move is **delete** (module +
   tests + docs).
-- **Re-entry is cheap.** ADR-164 wrote the escape hatch itself: *"additive, no
+- **Re-entry is cheap.** R-164 wrote the escape hatch itself: *"additive, no
   breaking change"* if a real consumer appears. We invoke it in reverse —
   remove now in the breaking window; if a genuine consumer materialises later it
   returns additively, with a faithful stat contract designed against that real
@@ -93,7 +93,7 @@ Plumbing leak. Fails criteria **1, 3, 4**.
 > Counter (keep): *"a custom-porcelain author needs index-entry mutation and the
 > lock is internal."* Rebutted: building a commit needs no index
 > (`writeTree(entries)` + `createCommit` bypasses it); interleaving with
-> `status`/`add`/`commit` mid-flight is the niche the failed ADR-164 prediction
+> `status`/`add`/`commit` mid-flight is the niche the failed R-164 prediction
 > already over-served; and shipping a non-faithful entry writer is worse than
 > shipping none.
 
@@ -274,7 +274,7 @@ byte-identical":
 Mutation (Step 8) re-runs against the smaller shape. Deleting the three modules
 **reduces** the mutated surface; no new suppressions are introduced.
 
-## Decision summary (ratified — ADR-268)
+## Decision summary (ratified — R-268)
 
 Three load-bearing judgments, resolved toward "**blessed = composed-from, safe,
 faithful; everything else is gone from every public surface**":

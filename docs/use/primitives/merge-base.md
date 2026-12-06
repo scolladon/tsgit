@@ -12,7 +12,7 @@ only below that ceiling. Without a commit-graph, or with one serving corrected
 commit dates, the result is the same as git 2.55's; under a
 `commitGraph.generationVersion=1` graph it can be a higher-generation base where
 2.55 returned an older, newest-dated one
-([ADR-1114](../../adr/1114-merge-base-follows-git-2-56-s-paint-queue.md)). Two
+([R-1114](../../RULINGS.md)). Two
 flags extend it:
 
 - `{ all: true }` — every best common ancestor (`git merge-base --all`). In criss-cross histories there can be more than one.

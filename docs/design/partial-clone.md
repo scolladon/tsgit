@@ -6,7 +6,7 @@ Implement git **partial clone**: clone a repository while asking the server to
 omit a class of objects (`--filter=<spec>`), and transparently fetch the
 omitted objects on demand when a later read needs them ("lazy-fetch on read").
 
-Backlog item **17.4**. Scope decided with the user (ADR-078, ADR-079):
+Backlog item **17.4**. Scope decided with the user (R-078, R-079):
 
 - **Filter specs supported:** `blob:none`, `blob:limit=<n>`, `tree:<depth>`.
 - **Lazy-fetch:** automatic and transparent inside `readObject`, **plus** an
@@ -153,7 +153,7 @@ readonly promisor?: boolean;
 (there is no pack to vouch for).
 
 The receive path itself compares-and-completes each artefact at its
-content-addressed name (see ADR-804 as amended): an identical pack, `.idx`,
+content-addressed name (see R-804 as amended): an identical pack, `.idx`,
 `.rev` or sentinel already on disk is adopted; a differing one refuses with
 `PACK_ARTIFACT_MISMATCH` naming the artefact. The lazy-fetch caller (§8) has
 no separate tolerance of its own to add — the receive path's own posture
@@ -177,7 +177,7 @@ case-insensitively, as the existing `[core]` parser already does).
 
 ### 7.2 Writing — generalised `[section]` writer
 
-`update-config.ts` today writes only `[core]` (ADR-074). Partial clone must
+`update-config.ts` today writes only `[core]` (R-074). Partial clone must
 also write `[extensions]` and `[remote "origin"]`, so the line-surgery writer
 is generalised:
 
@@ -299,7 +299,7 @@ Algorithm (`fetchMissingInternal`):
 6. `fetchPack({ wants: missing, haves: [], capabilities, url, promisor: true,
    progressOp: 'fetch-missing:write-objects' })`. **No `filter`** (§8.4).
    An identical pack from a concurrent write at the same content-addressed
-   name is adopted by the receive path itself (ADR-804 as amended); a
+   name is adopted by the receive path itself (R-804 as amended); a
    differing one refuses with `PACK_ARTIFACT_MISMATCH`.
 7. Return.
 
@@ -348,7 +348,7 @@ Consequence for `tree:<depth>` clones: lazy-fetching a tree returns that tree
 tree). This is a correct super-set — the repository stays valid — but it
 over-fetches. For `blob:none` / `blob:limit` clones (the dominant case) there
 is no over-fetch: a blob has no reachable dependents. A tighter incremental
-tree fetch is deferred (ADR-080).
+tree fetch is deferred (R-080).
 
 ### 8.5 Partial-aware `fetch`
 
@@ -481,11 +481,11 @@ Equivalent mutants documented inline with `// equivalent-mutant:`.
 
 | # | Decision | ADR |
 |---|----------|-----|
-| 1 | Filter scope = `blob:none` + `blob:limit` + `tree:depth` | ADR-078 |
-| 2 | Lazy-fetch = automatic in `readObject` + explicit `fetchMissing` batch API | ADR-079 |
-| 3 | Lazy-fetch sends no filter; `tree:` clones over-fetch on tree reads | ADR-080 |
-| 4 | Lazy-fetch wired via a `PromisorRemote` port on `Context` | ADR-081 |
-| 5 | Generalise the `[core]`-only config writer to any `[section]` | ADR-082 |
+| 1 | Filter scope = `blob:none` + `blob:limit` + `tree:depth` | R-078 |
+| 2 | Lazy-fetch = automatic in `readObject` + explicit `fetchMissing` batch API | R-079 |
+| 3 | Lazy-fetch sends no filter; `tree:` clones over-fetch on tree reads | R-080 |
+| 4 | Lazy-fetch wired via a `PromisorRemote` port on `Context` | R-081 |
+| 5 | Generalise the `[core]`-only config writer to any `[section]` | R-082 |
 
 ## 14. Risks
 
@@ -496,9 +496,9 @@ Equivalent mutants documented inline with `// equivalent-mutant:`.
 - **Concurrent pack writes.** Two parallel lazy-fetches of the same object
   would write the same `pack-<sha>`. The in-flight map de-dupes within a
   `Context`; cross-`Context` collisions are absorbed by the receive path's
-  own compare-and-complete rule (ADR-804 as amended) — the SHA-named pack is
+  own compare-and-complete rule (R-804 as amended) — the SHA-named pack is
   content-identical, so both writers succeed.
-- **`tree:depth` over-fetch.** Accepted and documented (ADR-080); does not
+- **`tree:depth` over-fetch.** Accepted and documented (R-080); does not
   affect correctness, only transfer volume, and only for `tree:` clones.
 </content>
 </invoke>

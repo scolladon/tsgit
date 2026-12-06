@@ -37,7 +37,7 @@ Node 22.23.2, isomorphic-git 1.41.3). tsgit/iso, >1 means tsgit faster:
 | `src/application/primitives/pack-registry.ts` | `createPackRegistry`, `scanPacks`, `assertLoadable`, `refresh`, `dispose`, `RegisteredPack` |
 | `src/application/primitives/internal/pack-generation.ts` | `PackGeneration`, `emptyGeneration`, `resolveIndexes`, `NO_PACKS` |
 | `src/application/primitives/internal/midx-source.ts` | `loadMidxSet`, `probeFlat`, Tier-A/Tier-B classification (`tierOf`) |
-| `src/application/primitives/internal/loose-oid-cache.ts` | ADR-509 fanout set — `probeLooseOid` / `invalidateLooseOid` / `forgetLooseOidPrefix` |
+| `src/application/primitives/internal/loose-oid-cache.ts` | R-509 fanout set — `probeLooseOid` / `invalidateLooseOid` / `forgetLooseOidPrefix` |
 | `src/adapters/node/node-file-system.ts` | `loadRootSet` / `canonicalizeRoots` — root canonicalisation, paid on the first port call |
 | `src/repository/layout-roots.ts` | `layoutRootsOf` — the containment-minimised root set |
 | `src/index.node.ts` | `openRepository` shim, `resolveNodeLayout`, `canonicalize`, `nodeLayoutProbe` |
@@ -47,18 +47,18 @@ Node 22.23.2, isomorphic-git 1.41.3). tsgit/iso, >1 means tsgit faster:
 
 ### Prior decisions that constrain this design
 
-- **ADR-226 / CLAUDE.md prime directive** — replicate canonical git's observable behaviour
+- **R-226 / CLAUDE.md prime directive** — replicate canonical git's observable behaviour
   byte-for-byte unless an ADR diverges and says why.
-- **ADR-249** — the byte-for-byte binding is on data, on-disk state and refusal conditions, not
+- **R-249** — the byte-for-byte binding is on data, on-disk state and refusal conditions, not
   on human-readable stdout. tsgit's analogue of git's stderr diagnostics is a structured
   `ctx.logger.warn` call, not a rendered line.
-- **ADR-509** — loose-first object-store precedence is pinned; the per-object probe is the
+- **R-509** — loose-first object-store precedence is pinned; the per-object probe is the
   per-fanout-dir `readdir`-backed membership set. Pack-first reordering is foreclosed unless a
   future ADR revisits it. This design does **not** revisit it.
-- **ADR-510** — persistent per-pack `FileHandle`s; `refresh()`/`dispose()` own their lifecycle.
-- **ADR-483** — published benchmark numbers are hand-transcribed from a dated CI nightly
+- **R-510** — persistent per-pack `FileHandle`s; `refresh()`/`dispose()` own their lifecycle.
+- **R-483** — published benchmark numbers are hand-transcribed from a dated CI nightly
   artifact, never a local run.
-- **ADR-501 / ADR-505** — `docs/perf/hot-paths.json` is derived from nightly absolute timings
+- **R-501 / R-505** — `docs/perf/hot-paths.json` is derived from nightly absolute timings
   and re-derived per major version.
 - **`docs/design/checkcontainment-hot-path.md` Lever 5c** — the trusted-internal-path fast-path
   must arrive as its own security-reviewed proposal with an explicit trust boundary and user
@@ -93,7 +93,7 @@ When this ships:
    loose read, and **still emits its `packRegistry: discarding unusable multi-pack-index` warn on
    a loose hit** — git prints its Tier-B midx diagnostic on a loose read (Pin B rows A4/E3), so
    this warn must not become collateral damage of the deferral.
-4. Loose-first precedence (ADR-509) and the readdir-backed fanout membership set are unchanged.
+4. Loose-first precedence (R-509) and the readdir-backed fanout membership set are unchanged.
 5. `refresh()` invalidates both the store gate and the pack scan together; no read can pair one
    generation's midx with another generation's packs.
 6. `dispose()` still closes every persistent pack handle, and still opens nothing for a Context
@@ -124,7 +124,7 @@ Node 22.22.3). Syscall inventories come from a counting `fsOps` injected through
 each after warmup.
 
 > **These numbers are directional only and must never be published.** The citable source is the
-> CI nightly `bench.yml` artifact (ADR-483). They exist to locate cost and to be re-measured
+> CI nightly `bench.yml` artifact (R-483). They exist to locate cost and to be re-measured
 > `main`-vs-branch on the same machine after each change.
 
 #### §1.1 Phase breakdown (ms/iteration, n=600)
@@ -150,7 +150,7 @@ stat(<repo>/.git/objects/pack)                            ← scanPacks: ctx.fs.
 stat(<repo>/.git/objects/pack/multi-pack-index)           ← loadMidxSet: probeFlat
 readdir(<repo>/.git/objects/pack)                         ← scanPacks: ctx.fs.readdir
 stat(<repo>/.git/objects/pack/multi-pack-index.d/multi-pack-index-chain)  ← loadMidxSet: chain
-readdir(<repo>/.git/objects/c2)                           ← probeLooseOid  (ADR-509)
+readdir(<repo>/.git/objects/c2)                           ← probeLooseOid  (R-509)
 readFile(<repo>/.git/objects/c2/981a…)                    ← readLooseCompressed
 ```
 
@@ -177,7 +177,7 @@ replacing the single loose `read` — `stat` + `read` of the `.idx`, `readSlice`
 | `ctx.fs.stat(objects/pack/multi-pack-index)` (ENOENT) | 0.0211 | no — pinned, §2 |
 | `ctx.fs.stat(…/multi-pack-index.d/multi-pack-index-chain)` (ENOENT) | 0.0181 | no — pinned, §2 |
 | the four above, in the current sequencing | 0.0644 | |
-| `ctx.fs.readdir(objects/xx)` (fanout probe) | 0.0282 | no — ADR-509 |
+| `ctx.fs.readdir(objects/xx)` (fanout probe) | 0.0282 | no — R-509 |
 | `realpath(workDir)` — the production root | 0.0163 | **yes** — §4 |
 | `realpath(gitDir)` — a second root only on a linked worktree | 0.0173 | **yes** — §4 |
 | `ctx.fs.read(loose path)` direct | 0.0555 | no |
@@ -248,7 +248,7 @@ Two conclusions:
 
 1. **Only the midx load+parse is a gate.** Everything else about the pack store — the directory
    listing, candidate construction, `.idx` parsing, pack binding — is invisible to a successful
-   loose read's *outcome*. Git surfaces some of it as stderr diagnostics; under ADR-249 tsgit's
+   loose read's *outcome*. Git surfaces some of it as stderr diagnostics; under R-249 tsgit's
    analogue is a `ctx.logger.warn`, which is data, not stdout bytes.
    **Corollary for the seam:** git's *midx* diagnostics (rows A4/E3) DO appear on a loose read,
    while its *pack/`.idx`* diagnostics (rows C3/C5/C6/E1/E2) do not. The `packRegistry: discarding
@@ -265,7 +265,7 @@ Two conclusions:
 Rows C1/C2: git prints `error: non-monotonic index …` on a **loose** read; tsgit emits nothing,
 because `scanPacks` never forces `generation.indexed` (`.idx` parsing is memoised behind
 `indexed`, forced only by `lookup`/`all`/`health`). That divergence exists today, is a
-diagnostic-only difference under ADR-249, and is **unchanged** by this design — the deferral
+diagnostic-only difference under R-249, and is **unchanged** by this design — the deferral
 moves the readdir, not the `.idx` parse, which was already lazy.
 
 Row C5: tsgit warns `packRegistry: skipping pack index with no pack file` on a loose read where
@@ -345,9 +345,9 @@ covers it.**
 | **Tier-B is a recorded discard, with its warn** | `loadMidxSet` already folds Tier-B into `MidxLoadResult.faults`; the warn loop moves **into the gate** so it still fires on a loose hit, matching git (rows A4/E3). |
 | **Terminal disposal binds the gate too** | The gate mirrors `currentGeneration()`'s post-dispose rule: once `disposed`, never start a new gate load — a populated memo keeps returning its value (including a pending load whose rejection reaches these callers as it reaches pre-dispose joiners), an empty one resolves to an empty `MidxLoadResult`. Without this a post-dispose read through a raw `Context` would start fresh midx I/O against a torn-down adapter. |
 | **One generation never pairs one midx with another's packs** | The scan must capture the gate promise it awaited, and `refresh()` must clear **both** memos in one synchronous step. A scan in flight keeps its own captured `MidxLoadResult`; a scan started after `refresh()` gets a fresh gate. |
-| **ADR-509 loose-first precedence** | `resolveObjectBytes`'s body order is untouched: gate → empty-tree → `deltaCache` → `tryLoose` → `registry.lookup`. Only what the gate *costs* changes. |
-| **ADR-509 fanout membership set** | `probeLooseOid` / `invalidateLooseOid` / `forgetLooseOidPrefix` are untouched. |
-| **ADR-510 handle lifecycle** | Handles live on `RegisteredPack`, which lives on the scan generation. `dispose()` keeps peeking the **scan** memo only — the gate holds no handles, so a Context that never reached the pack store still disposes without listing `objects/pack`. This gets *strictly better*: today a loose-only Context always scanned. |
+| **R-509 loose-first precedence** | `resolveObjectBytes`'s body order is untouched: gate → empty-tree → `deltaCache` → `tryLoose` → `registry.lookup`. Only what the gate *costs* changes. |
+| **R-509 fanout membership set** | `probeLooseOid` / `invalidateLooseOid` / `forgetLooseOidPrefix` are untouched. |
+| **R-510 handle lifecycle** | Handles live on `RegisteredPack`, which lives on the scan generation. `dispose()` keeps peeking the **scan** memo only — the gate holds no handles, so a Context that never reached the pack store still disposes without listing `objects/pack`. This gets *strictly better*: today a loose-only Context always scanned. |
 | **`refresh()` closes outgoing handles** | Unchanged — it clears the scan memo and tracks the close batch; it additionally clears the gate. |
 | **`withLazyFetchRetry`** | Unchanged. A loose miss still reaches `registry.lookup`, which forces the scan; `OBJECT_NOT_FOUND` still triggers `promisor.fetch` + `registry.refresh()` + one retry. The retry now re-forces both memos, which is required: a lazily-fetched pack may ship a new midx. |
 | **`adoptPackRegistry`** | Unchanged — it aliases the whole registry facade, so both memos are shared by construction. |
@@ -361,7 +361,7 @@ Removed from a loose first read: `exists` (0.0110) + `readdir` (0.0300) = **0.04
 the seam is therefore **≈0.021 ms**, with a further ≈0.014 ms of JS-side saving (the generation
 object, the `fileNames` `Set`, two extra `createPromiseMemo`s, the candidate loop) that §9's
 original table credited at zero.
-Not removed: the two midx presence stats (pinned), the fanout readdir (ADR-509), the loose read.
+Not removed: the two midx presence stats (pinned), the fanout readdir (R-509), the loose read.
 
 **It does not help the secondary target — and it mildly hurts it.** `readBlob:cold-cache`
 (small pack) reads a **packed** object: the loose probe misses, `registry.lookup` forces the scan,
@@ -517,7 +517,7 @@ one either (row E7) — that shape reached the gate's own midx `stat` as `NOT_A_
 was not classified Tier-B and so propagated; it now is, because git prints
 `error: unable to open object pack directory: …: Not a directory` and still serves the object at
 exit 0. This is a **loosening**, and it is deliberate: git serves the object with exit 0 (row
-C4/E5), so today's refusal is a divergence in the stricter direction, which ADR-226 requires
+C4/E5), so today's refusal is a divergence in the stricter direction, which R-226 requires
 closing. An attacker who can make `objects/pack` unreadable cannot use that to make tsgit read
 the *wrong* bytes — the loose read is oid-addressed and hash-verified. The refusal returns the
 moment the read needs the pack store.
@@ -584,7 +584,7 @@ Exact edits, against the file as committed at `a4c924a7` (114 lines):
 |---|---|
 | 5–12 | **Delete** the "The table below predates the git-parity containment change" block quote entirely. |
 | 18 | **Replace** the provenance line with the new nightly's: `linux-x64`, AMD EPYC 7763, Node 22.23.2 · isomorphic-git 1.41.3 · captured 2026-08-14 (`bench.yml` run 31818556244). |
-| 20–34 | **Transcribe every row afresh** from that one run. The brief supplies 7 of the 13 (fresh repo 0.39×, small pack 0.74×, medium pack 25.51×, delta-chain cold 0.36×, status:clean small 0.63× / medium 0.59×, status:dirty 3.49×, log:walk medium 18.56×). The remaining rows (`clone:small-repo`, `log:walk` small, both `readBlob:warm-cache`, `delta-chain` warm) **must be read off the same artifact** — mixing two runs in one table is not citable under ADR-483. |
+| 20–34 | **Transcribe every row afresh** from that one run. The brief supplies 7 of the 13 (fresh repo 0.39×, small pack 0.74×, medium pack 25.51×, delta-chain cold 0.36×, status:clean small 0.63× / medium 0.59×, status:dirty 3.49×, log:walk medium 18.56×). The remaining rows (`clone:small-repo`, `log:walk` small, both `readBlob:warm-cache`, `delta-chain` warm) **must be read off the same artifact** — mixing two runs in one table is not citable under R-483. |
 | 49–55 | **Add** a methodology bullet stating the unit-of-work asymmetry: `readBlob:cold-cache` (fresh repo) compares a stateful `openRepository` + `readBlob` + `dispose` against isomorphic-git's stateless `git.readBlob({fs, dir, oid})`; the handle lifecycle is measured on the tsgit side only. Conditional on DC-4 choosing (b) or (c). |
 | 70–75 | **Rewrite** the "Why status:clean / readBlob:cold / delta-chain:cold trailed" section (see below). |
 | 96 | **Update** the Phase 26.4 target line, whose "(currently 0.60× small pack / 20.48× medium pack)" parenthetical is now stale. |
@@ -644,7 +644,7 @@ change, plus the CI nightly artifact for the citable number. Never a self-share 
 > **All seven ratified by the user on 2026-08-14, each as the recommended option:** DC-1 (a) split
 > `storeGate` + `scan`; DC-2 (a) adapter flag: roots are already resolved; DC-3 (a) keep the midx probes
 > sequential; DC-4 (c) companion scenario **and** methodology note; DC-5 (a) one ADR —
-> [ADR-635](../adr/635-object-store-gate-is-the-multi-pack-index-load.md), which also carries DC-2;
+> [R-635](../RULINGS.md), which also carries DC-2;
 > DC-6 (a) leave `openRepository` eager; DC-7 (b) leave the fresh-repo row ungated. No deviations,
 > so nothing folds back into the sections above.
 
@@ -654,9 +654,9 @@ change, plus the CI nightly artifact for the citable number. Never a self-share 
 | DC-2 | **Removing the duplicate root canonicalisation** (§4) — the lever for *both* target rows | (a) Internal, non-public `alreadyCanonical` construction flag on `NodeFileSystem`, set at exactly one call site (`src/index.node.ts`'s `openRepository`), skipping `canonicalizeRoots`. (b) Have the node shim pass its already-computed canonical roots down as a pre-resolved `RootSet`, so no flag is needed and the adapter simply has nothing left to resolve. (c) Do nothing — keep the duplicate realpath. | **(a)** — reversed on security evidence after (b) was first ratified | (b) reads like a data hand-off, but `loadRootSet` UNIONS the supplied prefixes into the containment set, making it an **additive confinement input**: `new NodeFileSystem(['/tmp/r1'], policy, undefined, ['/etc']).readUtf8('/etc/hosts')` returned content where the two-argument form denied it. (a) skips recomputing the SAME prefixes, so the union collapses to `raw ∪ raw = raw` and a wrongly-set flag can only narrow — the property is structural rather than argued. (c) leaves the only lever that touches the small-pack row on the table. See §4. |
 | DC-3 | **Sequencing of the two midx presence probes** — flat `stat` then chain `stat` (0.0392 ms sequential) | (a) Keep strictly sequential: probe flat, and only on absence probe the chain. (b) Issue both concurrently and discard the chain result whenever the flat file loads. (c) Derive flat-midx presence from the scan's `readdir` listing (as `.rev`/`.bitmap` presence already is) instead of a `stat`. | **(a)** | (a) preserves the precedence semantics literally — the chain is only consulted when the flat file is absent or discarded — at a cost of ~0.018 ms in the common no-midx case. (b) saves that but makes a repo with a healthy flat midx pay an extra speculative `stat`, and inverts the "flat wins if it *loads*" reading. (c) is cheaper on this fixture (one 0.0300 ms readdir beats two 0.0392 ms stats) but re-introduces the readdir the whole design is deferring, scales with pack count, and would silently change symlinked-midx handling (`readdir` presence is no-follow; `probeFlat`'s `stat` follows) — a behaviour change needing its own pin. |
 | DC-4 | **Benchmark-framing correction** (§7) | (a) Add a companion `benchScenario` to `test/bench/loose-read.bench.ts` that opens once and reads N times. (b) Document the asymmetry in `docs/understand/performance.md`'s methodology section only. (c) Both. | **(c)** | The methodology note explains the row to a reader; the companion scenario *measures* the shape real consumers use and puts a number on tsgit's advantage there (0.061–0.086 ms vs the peer's one-shot). Either alone leaves half the correction unmade. (a) alone adds a row nobody knows how to read; (b) alone asserts an advantage without measuring it. Cost: one new scenario appears in the nightly and the snapshot converter. |
-| DC-5 | **Whether this needs an ADR, and how many** | (a) One ADR recording the pinned git-2.55.0 matrix and the three divergences it closes (refused pack-dir listing; a regular file at `objects/pack`, row E7; orphan-`.idx` warn on a loose hit), refining ADR-226 and ADR-509. (b) No ADR — treat it as a pure performance change under the existing ADRs. (c) Two ADRs: one for the gate narrowing, one for DC-2's containment-adjacent change. | **(a)** | The change alters three observable fault behaviours; even though all three move *toward* git, ADR-226 wants the reasoning pinned and citable, and the matrix in §2 is the durable artifact. (b) leaves the next reader to re-derive Pin A the hard way and re-propose the reordering a third time. DC-2 did land as (a)-with-a-flag, which does not reopen this: the flag only suppresses recomputing prefixes the adapter would have derived anyway, so the containment surface still barely moves and one ADR carries both. |
+| DC-5 | **Whether this needs an ADR, and how many** | (a) One ADR recording the pinned git-2.55.0 matrix and the three divergences it closes (refused pack-dir listing; a regular file at `objects/pack`, row E7; orphan-`.idx` warn on a loose hit), refining R-226 and R-509. (b) No ADR — treat it as a pure performance change under the existing ADRs. (c) Two ADRs: one for the gate narrowing, one for DC-2's containment-adjacent change. | **(a)** | The change alters three observable fault behaviours; even though all three move *toward* git, R-226 wants the reasoning pinned and citable, and the matrix in §2 is the durable artifact. (b) leaves the next reader to re-derive Pin A the hard way and re-propose the reordering a third time. DC-2 did land as (a)-with-a-flag, which does not reopen this: the flag only suppresses recomputing prefixes the adapter would have derived anyway, so the containment surface still barely moves and one ADR carries both. |
 | DC-6 | **`openRepository`'s ~0.043 ms of eager construction** (§5) | (a) Leave it eager. (b) Lazy getters for the ~40 bound command closures on the frozen `Repository` facade. (c) Defer only the namespace binders (`branch`, `bundle`, `config`, `merge`, `notes`, `rebase`, `remote`, `cherryPick`). | **(a)** | 0.043 ms is ~10% of the scenario, but the facade is `Object.freeze`d, its shape is gated by `reports/api.json`, and every method carries a `guard()` closure — lazy getters change the public object's own shape for a fraction of a fraction. (c) is the cheap middle if the user wants movement; (b) is the largest surface risk in this design for the smallest measured return. |
-| DC-7 | **Gate the fresh-repo row?** `docs/perf/hot-paths.json` omits `loose-read`, so the primary target is ungated by `benchmark-compare` | (a) Add `loose-read` to `hotOperations`. (b) Leave it ungated; read the nightly by hand, as today. (c) Add it and re-derive the whole list per ADR-505's per-major-version rule. | **(b)** | ADR-501 derives the list from *absolute* nightly timings cross-checked against revealed optimisation effort — `loose-read` is a micro-scenario whose absolute time is tiny, so adding it on the strength of one PR's attention inverts the methodology. (a) also makes an advisory, same-runner-noisy check gate a scenario at the noise floor. (c) is the principled route but is a re-derivation exercise, not part of this change. **The user may reasonably prefer (a)** if the intent is to stop this row regressing silently. |
+| DC-7 | **Gate the fresh-repo row?** `docs/perf/hot-paths.json` omits `loose-read`, so the primary target is ungated by `benchmark-compare` | (a) Add `loose-read` to `hotOperations`. (b) Leave it ungated; read the nightly by hand, as today. (c) Add it and re-derive the whole list per R-505's per-major-version rule. | **(b)** | R-501 derives the list from *absolute* nightly timings cross-checked against revealed optimisation effort — `loose-read` is a micro-scenario whose absolute time is tiny, so adding it on the strength of one PR's attention inverts the methodology. (a) also makes an advisory, same-runner-noisy check gate a scenario at the noise floor. (c) is the principled route but is a re-derivation exercise, not part of this change. **The user may reasonably prefer (a)** if the intent is to stop this row regressing silently. |
 
 ---
 
@@ -760,13 +760,13 @@ two conditions proves neither.
   paid back one tick later on the loose miss; only §4's single realpath touches it. The §1 trace
   confirms the brief's expectation rather than contradicting it: nothing in the first-access
   inventory scales with chain depth. Not chased.
-- **Reordering loose-vs-pack precedence** — ADR-509 forecloses it; it has been proposed and
+- **Reordering loose-vs-pack precedence** — R-509 forecloses it; it has been proposed and
   rejected twice. Not revisited. The fanout `readdir` (0.0282 ms per cold prefix) is recorded in
   §1.3 as a known residual so its size is visible, not as a proposal.
 - **Making `ctx.layout` asynchronous** to defer repository discovery — evidence in §5; a
   whole-codebase change with no faithfulness payoff.
 - **The `.idx`-parse diagnostic gap** (Pin C, rows C1/C2: git prints `error: non-monotonic index`
-  on a loose read, tsgit is silent). Pre-existing, diagnostic-only under ADR-249, and unchanged
+  on a loose read, tsgit is silent). Pre-existing, diagnostic-only under R-249, and unchanged
   by this design. Worth its own decision later; not folded in here.
 - **`objects/info/packs`** — tsgit does not read it and git's use of it is confined to the dumb
   HTTP transport. Untouched.

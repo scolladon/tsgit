@@ -149,6 +149,7 @@
     "bundleable",
     "bunfig",
     "bytestream",
+    "bytewise",
     "bzero",
     "cacheinfo",
     "cachetextconv",

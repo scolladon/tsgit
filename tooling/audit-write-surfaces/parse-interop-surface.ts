@@ -1,7 +1,7 @@
 /**
  * `interopSurface:` key reader for the write-surfaces audit. Lives outside
  * 19.4's `parseProvesHeader` so the test-pyramid audit doesn't need to
- * learn interop semantics (ADR-140 §Composition).
+ * learn interop semantics (R-140 §Composition).
  *
  * Contract:
  *   - on a `@proves` block whose bucket is in `interopBuckets`,

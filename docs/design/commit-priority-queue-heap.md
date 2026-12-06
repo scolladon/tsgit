@@ -7,7 +7,7 @@
 > FIFO-stable variant so `bisect-midpoint.ts` can converge onto the shared
 > structure. Behaviour-preserving; pinned by the existing bisect interop
 > goldens; profile to confirm the win before committing the churn.
-> Status: draft → self-reviewed ×3 → decisions ratified (ADR-465, ADR-466, ADR-467) → revised against ADRs
+> Status: draft → self-reviewed ×3 → decisions ratified (R-465, R-466, R-467) → revised against ADRs
 
 ## Context
 
@@ -35,7 +35,7 @@ O(log N) → **O(N log N)** total.
 ### The consumers of the shared queue
 
 Three consumers use the shared date queue today (tabulated below); `bisect`
-becomes a fourth this PR by converging onto the shared heap (ADR-466, §below).
+becomes a fourth this PR by converging onto the shared heap (R-466, §below).
 
 | # | Consumer | File | enqueue site | pop site | Order-sensitivity of *output* |
 |---|----------|------|-------------|----------|-------------------------------|
@@ -54,10 +54,10 @@ A fourth consumer **joins** the shared queue this PR:
 - `application/primitives/bisect-midpoint.ts` — today runs its **own** local
   FIFO-stable sorted-array walk (`WalkEntry { id, date, ins }`,
   `entryPrecedes` = `date desc, ins asc`, `enqueueWalkEntry` splice,
-  `walkQueue.shift()`). ADR-430 kept it "intentionally not shared" only because
-  the shared queue baked in an **oid** tie-break; ADR-465's comparator-parameterised
+  `walkQueue.shift()`). R-430 kept it "intentionally not shared" only because
+  the shared queue baked in an **oid** tie-break; R-465's comparator-parameterised
   heap removes that reason, so **bisect converges onto the shared `BinaryHeap`**
-  this PR (decided — ADR-466, which amends ADR-430's "not shared" clause). It
+  this PR (decided — R-466, which amends R-430's "not shared" clause). It
   constructs the heap with its own `(date desc, ins asc)` comparator, keeping the
   `ins` counter as the equal-date tie-break key; the local `WalkEntry` /
   `entryPrecedes` / `enqueueWalkEntry` are deleted.
@@ -115,7 +115,7 @@ demonstrate the heap win** — they would show a wash (or a tiny heap-overhead
 regression from the extra sift bookkeeping). This finding is the *rationale* for
 why the profiling gate rests on the asymptotic argument rather than a new
 measurement: the existing suite shows a wash by construction, so it can only serve
-as a **no-regression** guard, not as a demonstration of the win (ADR-467).
+as a **no-regression** guard, not as a demonstration of the win (R-467).
 
 Frontier width, precisely: at any pop the queue holds the "open tips" of the
 reachability wavefront. For a repo with `B` long-lived concurrent branches
@@ -128,7 +128,7 @@ in-repo fixture.
 ## Approach (structure and API)
 
 The API **must** move off `Array.shift()` — a raw array cannot pop in O(log N).
-The chosen shape (ADR-465, decision A) is a generic `BinaryHeap<T>` in
+The chosen shape (R-465, decision A) is a generic `BinaryHeap<T>` in
 `src/domain/commit/`, parameterised by an injected `less(a, b)` comparator and
 exposing `push`/`pop`/`size` plus an unsorted `entries()` view; it stays internal
 (relative-import only, not re-exported through any barrel). Its core:
@@ -139,7 +139,7 @@ exposing `push`/`pop`/`size` plus an unsorted `entries()` view; it stays interna
   = precedes(a, b)` — a `true` means `a` outranks (pops before) `b`.
 - The backing array is **mutated in place** (sift swaps), exactly as today's
   `splice`/`shift` already mutate. This is a local, fully-encapsulated mutation
-  (ADR-465, decision E).
+  (R-465, decision E).
 
 ### API surface beyond push/pop — frontier iteration (load-bearing)
 
@@ -168,8 +168,8 @@ comparator**. The heap is comparator-parameterised, so "FIFO-stable" is not a
 second data structure — it is the same heap constructed with
 `entryPrecedes`-equivalent `less`. The `ins` monotonic counter stays the
 tie-break key (it is already unique and monotonic by construction). **Bisect
-adopts this and converges onto the shared heap this PR** (decided — ADR-466,
-amends ADR-430).
+adopts this and converges onto the shared heap this PR** (decided — R-466,
+amends R-430).
 
 ### What does NOT change
 
@@ -210,7 +210,7 @@ claim above).**
 - `blame` — suspects carry distinct `commit` oids per schedule and a finalized
   suspect is never re-enqueued → at most one entry per oid → strict total order →
   identical pop sequence.
-- `bisect` (converges onto the shared heap — ADR-466) — `(date desc, ins asc)`;
+- `bisect` (converges onto the shared heap — R-466) — `(date desc, ins asc)`;
   `ins` is `ins++` at each enqueue → **unique and monotonic**, no two entries
   share an `ins` → strict total order → identical pop sequence. The existing
   `equivalent-mutant` annotations in `bisect-midpoint.ts` already assert exactly
@@ -284,16 +284,16 @@ must stay green unchanged.
   - Tiered `numRuns`: 200 (cheap pop-order round-trip), 100 (invariants).
 - **Interop — unchanged, must stay green.** `bisect-midpoint-interop.test.ts`
   (all four diamond fixtures) is the faithfulness net. Bisect converges
-  (ADR-466), so these now exercise the shared FIFO heap's `(date desc, ins asc)`
+  (R-466), so these now exercise the shared FIFO heap's `(date desc, ins asc)`
   comparator directly — they remain the FIFO-order regression guard and must stay
   green unchanged.
 - **Regression — every consumer.** Existing unit + interop suites for log,
   describe, name-rev, shortlog, range-diff, whatchanged, merge-base, blame stay
   green unchanged (behaviour-preserving).
-- **No-regression bench guard (ADR-467).** The existing linear bench suite
+- **No-regression bench guard (R-467).** The existing linear bench suite
   (`log-scale.bench.ts`, `describe.bench.ts`, `name-rev.bench.ts`) must not
   regress beyond noise — this is the (b) half of the profiling gate. No net-new
-  wide-frontier bench fixture is built (ADR-467); the win rests on the asymptotic
+  wide-frontier bench fixture is built (R-467); the win rests on the asymptotic
   argument, not an in-repo measurement.
 - **Mutation.** Re-run Stryker on the heap module + touched consumers; target 0
   surviving killable mutants. The heap's sift-up/sift-down comparisons must be
@@ -302,13 +302,13 @@ must stay green unchanged.
   tie-break sub-expression, it is a genuine equivalent only if the strict-total-
   order argument holds for that consumer; document, don't suppress.
 
-## Profiling gate (decided — ADR-467, ships on the asymptotic argument)
+## Profiling gate (decided — R-467, ships on the asymptotic argument)
 
 The brief mandates "profile to confirm the win before committing the churn."
-**ADR-467 settles how that gate is discharged: on the asymptotic argument, with
+**R-467 settles how that gate is discharged: on the asymptotic argument, with
 no net-new wide-frontier benchmark fixture** (this deviates from an earlier draft
 recommendation to build a bushy-DAG micro-bench — the deviation is the substance
-of ADR-467). The gate is satisfied by two conditions, both required:
+of R-467). The gate is satisfied by two conditions, both required:
 
 - **(a) The complexity argument.** The migration reproduces git's `prio_queue`
   behaviour — O(log N) per put/get, O(N log N) over N commits — an established
@@ -323,7 +323,7 @@ of ADR-467). The gate is satisfied by two conditions, both required:
   structure serves linear histories overwhelmingly, so a net loss there sinks the
   change regardless of the argued wide-frontier win.
 
-**Deliberately NOT built (ADR-467).** The net-new wide-frontier micro-bench
+**Deliberately NOT built (R-467).** The net-new wide-frontier micro-bench
 fixture the earlier draft proposed — a bushy DAG with `B ∈ {8, 64, 512}`
 concurrent branches, `priority-queue-frontier.bench.ts` driven through
 `scaledScenario` — is **not** added in this change. No bench fixture or
@@ -334,10 +334,10 @@ this decision.
 ## Non-goals
 
 - No first-class rich collection API beyond `push`/`pop`/`size`/`entries()`
-  (ADR-465) — YAGNI; only the operations the consumers need (`entries()` is the
+  (R-465) — YAGNI; only the operations the consumers need (`entries()` is the
   unsorted frontier view the two frontier-scanning consumers require).
 - No change to `walk-commits.ts` (topo FIFO, not date-ordered) or to git's
-  randomised bisect `skip` reshuffling (stays the consumer's, per ADR-430).
+  randomised bisect `skip` reshuffling (stays the consumer's, per R-430).
 - No public-API surface change (`reports/api.json` untouched).
 - No date-monotonicity semantics change: `commitDateWalk` keeps its documented
   lazy, monotonic-date assumption (it does not enforce git's strict
@@ -352,10 +352,10 @@ this decision.
 Every load-bearing choice below is now **decided**. The alternatives and analytic
 content are retained (they remain load-bearing for the plan — the two-class
 pop-order proof and the FIFO-vs-oid empirical pin), each annotated with its
-ratified outcome and ADR reference. Candidates A, C, E → ADR-465; B → ADR-466
-(amends ADR-430); D → ADR-467.
+ratified outcome and ADR reference. Candidates A, C, E → R-465; B → R-466
+(amends R-430); D → R-467.
 
-### A. Heap structure / API shape — DECIDED (ADR-465): option 1, `BinaryHeap<T>`
+### A. Heap structure / API shape — DECIDED (R-465): option 1, `BinaryHeap<T>`
 
 The API must move off `Array.shift()` to encapsulated `push`/`pop`. Three shapes:
 
@@ -365,7 +365,7 @@ The API must move off `Array.shift()` to encapsulated `push`/`pop`. Three shapes
    *Consumer ripple:* every consumer swaps its `QueueEntry<T>[]` +
    `enqueue(...)` + `.shift()` for `heap.push(...)` + `heap.pop()` +
    `heap.size`; ~2 call-site edits + 1 construction each. **4 call sites** total
-   (bisect converges — ADR-466): the 3 shared-queue sites —
+   (bisect converges — R-466): the 3 shared-queue sites —
    `commit-date-walk.ts:126/86`, `merge-base.ts:62/67`, `blame.ts:357/235` —
    plus `bisect-midpoint.ts`.
 2. **A `CommitPriorityQueue` class baking in `precedes`, plus a separate
@@ -386,7 +386,7 @@ The API must move off `Array.shift()` to encapsulated `push`/`pop`. Three shapes
    add an `entries()` view for the two frontier consumers; option 3 gets it for
    free but at the cost of an unprotected invariant.
 
-**Decision (ADR-465): (1) generic `BinaryHeap<T>` with injected `less`.** It is the
+**Decision (R-465): (1) generic `BinaryHeap<T>` with injected `less`.** It is the
 single structure that serves both the oid and the FIFO comparators without
 duplicating the heap logic, encapsulates the backing array (killing the
 `.shift()`-corruption footgun of option 3), and stays FP-friendly (comparator is
@@ -397,21 +397,21 @@ real. Ratified as recommended; the heap exposes `push`/`pop`/`size` plus an
 unsorted `entries()` view, lives in `src/domain/commit/`, and stays internal
 (relative-import only, not re-exported through any barrel).
 
-### B. Does bisect converge onto the shared heap this PR? — DECIDED (ADR-466): option 1, converge now
+### B. Does bisect converge onto the shared heap this PR? — DECIDED (R-466): option 1, converge now
 
 1. **Converge now** — migrate `bisect-midpoint.ts` to the shared `BinaryHeap`
    constructed with `(date desc, ins asc)` `less`; delete the local
-   `WalkEntry`/`entryPrecedes`/`enqueueWalkEntry`. **Amends ADR-430** (the "not
+   `WalkEntry`/`entryPrecedes`/`enqueueWalkEntry`. **Amends R-430** (the "not
    shared" clause). Bisect gets the O(N log N) win too and the equal-date diamond
    goldens now guard the shared structure directly.
 2. **Heap becomes capable, bisect stays local this PR** — build the
    comparator-parameterised heap, migrate consumers 1–3, but leave bisect on its
-   local walk (still O(N²)) for a follow-up. Smaller blast radius; ADR-430 stays
+   local walk (still O(N²)) for a follow-up. Smaller blast radius; R-430 stays
    as-is.
 3. **Never converge** — keep bisect permanently separate on principle
-   (ADR-430 unchanged), heap serves only the oid-comparator consumers.
+   (R-430 unchanged), heap serves only the oid-comparator consumers.
 
-**Decision (ADR-466, amends ADR-430): (1) converge now.** The brief explicitly
+**Decision (R-466, amends R-430): (1) converge now.** The brief explicitly
 asks to "offer a FIFO-stable heap variant so bisect can converge," the pop-order
 identity proof holds for `(date desc, ins asc)` (unique monotonic `ins` → strict
 total order), the both-direction diamond goldens already exist as the exact
@@ -421,11 +421,11 @@ rule-of-two. `bisect-midpoint.ts`'s candidate walk moves to the shared
 `BinaryHeap<WalkEntry>` constructed with `a.date > b.date || (a.date === b.date
 && a.ins < b.ins)`; the local `WalkEntry` / `entryPrecedes` / `enqueueWalkEntry`
 are deleted, and the `ins` counter stays the equal-date tie-break key so the
-candidate-list order is unchanged. This amends ADR-430's "intentionally not
-shared" clause; ADR-430's tie-break *semantics* and the verbatim `find_bisection`
+candidate-list order is unchanged. This amends R-430's "intentionally not
+shared" clause; R-430's tie-break *semantics* and the verbatim `find_bisection`
 port stand.
 
-### C. Behaviour-preservation proof basis — DECIDED (ADR-465): option 1, plain non-stable heap
+### C. Behaviour-preservation proof basis — DECIDED (R-465): option 1, plain non-stable heap
 
 1. **Two-class argument, plain heap** (adopted in §Behaviour preservation):
    Class I consumers (`commitDateWalk`, `blame`, bisect) have a strict total order
@@ -438,14 +438,14 @@ port stand.
    Costs an extra per-entry sequence field + comparison, and buys nothing
    observable (merge-base's result is already order-invariant).
 
-**Decision (ADR-465): (1) two-class argument, plain heap.** Class I is a clean
+**Decision (R-465): (1) two-class argument, plain heap.** Class I is a clean
 strict total order; Class II's only ties (merge-base equal-oid duplicates) are
 absorbed by result-order-independence, which the module's existing Stryker
 annotations already assert and the mutation pass re-verifies. git's own
 `prio_queue` is non-stable, so a stable heap would over-engineer past
 faithfulness. Adopted as recommended; **no stable heap is implemented.**
 
-### D. Profiling gate — what evidence justifies the churn — DECIDED (ADR-467): option 3, ship on the asymptotic argument (DEVIATES from this doc's earlier recommendation)
+### D. Profiling gate — what evidence justifies the churn — DECIDED (R-467): option 3, ship on the asymptotic argument (DEVIATES from this doc's earlier recommendation)
 
 1. **Wide-frontier micro-bench + narrow-frontier regression check** (§Profiling
    gate): new bushy-DAG fixture, `B ∈ {8, 64, 512}`; justify iff ≥ 2× at `B=512`
@@ -460,7 +460,7 @@ faithfulness. Adopted as recommended; **no stable heap is implemented.**
 threshold — reasoning that the brief makes profiling a gate and the existing
 benches provably cannot show the win.
 
-**Decision (ADR-467): (3) ship on the asymptotic argument — DEVIATES from the
+**Decision (R-467): (3) ship on the asymptotic argument — DEVIATES from the
 recommendation above.** No net-new wide-frontier benchmark fixture is added. The
 profiling gate is discharged by the complexity argument (the migration reproduces
 git's `prio_queue` O(N log N), an established result) plus no regression on the
@@ -471,7 +471,7 @@ the wide-frontier fixture (`priority-queue-frontier.bench.ts`, bushy DAG,
 `B ∈ {8, 64, 512}`) is deliberately **not built**. A material narrow-frontier
 regression remains a blocker. See the revised §"Profiling gate" above.
 
-### E. Immutability vs in-place heap mutation — DECIDED (ADR-465): option 1, in-place encapsulated mutation
+### E. Immutability vs in-place heap mutation — DECIDED (R-465): option 1, in-place encapsulated mutation
 
 1. **In-place mutation, locally encapsulated** — the heap mutates its backing
    array (sift swaps), exactly as today's `splice`/`shift` already do. The
@@ -481,7 +481,7 @@ regression remains a blocker. See the revised §"Profiling gate" above.
    (structural sharing or copy). Pure, but allocates O(log N)–O(N) per operation,
    erasing much of the asymptotic win and adding GC pressure on the hot path.
 
-**Decision (ADR-465): (1) in-place, encapsulated.** The house style is "immutable
+**Decision (R-465): (1) in-place, encapsulated.** The house style is "immutable
 by default" with local encapsulated mutation explicitly acceptable for performance
 primitives (the hot-path perf precedent — the inflate decoder — mutates freely
 inside its boundary). The current sorted array already mutates in place; the heap

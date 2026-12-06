@@ -3,7 +3,7 @@
  * worktree may live anywhere (`../sibling`, an absolute path), so — unlike an
  * in-repo working-tree path — `..` is allowed and resolved here rather than
  * rejected. The result has no `.`/`..`/empty segments; the FS containment escape
- * (ADR-298) then re-roots at it. Pure POSIX path algebra.
+ * (R-298) then re-roots at it. Pure POSIX path algebra.
  */
 
 import { collapsePosixSegments } from '../path/collapse-posix-segments.js';

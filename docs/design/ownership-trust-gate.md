@@ -7,13 +7,13 @@
 > a `safe.bareRepository` equivalent, and place the gate so that no attacker-supplied
 > config value acts before trust is established. Pin the whole matrix against canonical git.
 > Status: **accepted** — thirteen load-bearing choices are settled: the eleven of ADRs
-> 669–679, plus DN-1 ([ADR-682](../adr/682-acceptance-refusals-attach-to-a-third-tier.md) —
+> 669–679, plus DN-1 ([R-682](../RULINGS.md) —
 > a third acceptance tier, ratified **against** this design's recommendation) and DN-2
-> ([ADR-684](../adr/684-dubious-ownership-carries-an-optional-foreign-path.md) —
+> ([R-684](../RULINGS.md) —
 > `foreignPath`). §Decisions records each; §§2–10 are the design. §1's pinned matrix is
 > unchanged evidence, extended with the rows this revision measured (§1d's
 > `extensions.refStorage` pair). **Two new candidates are open**, both consequences of
-> ADR-684 rather than reopenings of it: **DN-3**, the ADR-676 check *order* it made
+> R-684 rather than reopenings of it: **DN-3**, the R-676 check *order* it made
 > observable, and **DN-4**, how the foreign path travels from open time to the throw site.
 
 ## Context
@@ -42,8 +42,8 @@ config acts**: it extracts `core.bare`, `core.worktree` and `extensions.worktree
 
 ### The substrate already landed
 
-- **`LayoutProbe`** (`src/ports/layout-probe.ts`, ADR-535) is the narrow port discovery runs
-  on: `stat`, `readUtf8`, and an **optional** `readLink` (ADR-665). Its documented pattern
+- **`LayoutProbe`** (`src/ports/layout-probe.ts`, R-535) is the narrow port discovery runs
+  on: `stat`, `readUtf8`, and an **optional** `readLink` (R-665). Its documented pattern
   for a capability only some adapters can answer is exactly what an ownership predicate
   needs: optional member, omitted by sandboxed adapters, behaviour degrades to the
   sandbox-appropriate default.
@@ -58,7 +58,7 @@ config acts**: it extracts `core.bare`, `core.worktree` and `extensions.worktree
   and `src/adapters/browser/browser-file-system.ts:305` hardcode it. A predicate written as
   `stat.uid === processUid` would therefore declare **every** memory/browser repository
   foreign-owned for any non-root process. This is the single strongest argument against
-  widening `LayoutProbe.stat` with a `uid` field (ADR-669).
+  widening `LayoutProbe.stat` with a `uid` field (R-669).
 - **`syntheticFallbackLayout`** (`resolve-layout.ts:149-178`) already encodes the reasoning
   this gate generalises, verbatim: *"discovery judged that NO repository exists, so nothing
   on disk is trusted — in particular, a config inside a `.git` entry that failed validation
@@ -76,14 +76,14 @@ config acts**: it extracts `core.bare`, `core.worktree` and `extensions.worktree
   neither, which is what lets them bootstrap. Exactly two commands sit on the bare tier
   today — `config` (nine call sites) and `remote` (six) — and §1b measures git sparing only
   four of those fifteen.
-  [ADR-682](../adr/682-acceptance-refusals-attach-to-a-third-tier.md) closes that gap by
+  [R-682](../RULINGS.md) closes that gap by
   inserting a third tier, `assertAcceptedRepository`, between the two (§2).
 - **The write path does not read config through `readConfig`.** `configSet` and its four
   siblings reach the file through `readConfigText`
   (`src/application/primitives/update-config-sections.ts:222`), a raw text read that exists
   to preserve the file's formatting; `readConfig`
   (`src/application/primitives/config-read.ts:169`) is the *parsed* read. The two paths are
-  disjoint, which is why the ADR-679 guard on `readConfig` cannot by itself keep a write off
+  disjoint, which is why the R-679 guard on `readConfig` cannot by itself keep a write off
   an untrusted repository, and why §2's security argument has to separate what is structural
   from what is guarded.
 - **Documented mitigations today** — `hooks: false` (`src/repository.ts:115-123`),
@@ -123,11 +123,11 @@ the full `process.env` of the calling process — including any secrets it holds
 
 ### Binding constraints
 
-- **Prime directive** ([ADR-226](../adr/226-git-faithfulness-prime-directive.md)): every
+- **Prime directive** ([R-226](../RULINGS.md)): every
   behaviour in §1 is pinned against **git 2.55.0** in a `mktemp -d` throwaway with `env -i`,
   isolated `HOME`, `XDG_CONFIG_HOME` under it, `GIT_CONFIG_NOSYSTEM=1`, every `GIT_*`
   scrubbed, `commit.gpgsign=false`, `init.defaultBranch=main`. Never recalled.
-- **Structured output** ([ADR-249](../adr/249-describe-structured-data-only.md)): the
+- **Structured output** ([R-249](../RULINGS.md)): the
   refusal is data. The library emits no `fatal:` string; the interop test reconstructs
   git's stderr from the structured fields.
 - **No environment reading.** tsgit takes its configuration from arguments. This is why the
@@ -143,25 +143,25 @@ the full `process.env` of the calling process — including any secrets it holds
   no suppression directives.
 - **Three sibling designs, same PR.** `docs/design/repository-format-acceptance-gate.md`
   (the `core.repositoryformatversion` / `extensions.*` gate) lands **first**;
-  [ADR-666](../adr/666-repository-format-refusals-keep-gits-config-porcelain-tier.md) puts
+  [R-666](../RULINGS.md) puts
   its refusals on the **same tier** this design builds for the ownership refusal
-  ([ADR-679](../adr/679-an-untrusted-repository-reads-as-an-empty-config-scope.md)), and
-  [ADR-682](../adr/682-acceptance-refusals-attach-to-a-third-tier.md) names that tier
+  ([R-679](../RULINGS.md)), and
+  [R-682](../RULINGS.md) names that tier
   `assertAcceptedRepository` for both, so the two gates share one mechanism rather than each
-  maintaining its own (§2). ADR-682's required mitigation — the architecture-tier guard on
+  maintaining its own (§2). R-682's required mitigation — the architecture-tier guard on
   the weaker tier — is **specified in that sibling design**, once, for both gates; this
   design references it and states only what it means for the security argument here (§2).
   `docs/design/sha256-object-format.md` and `docs/design/reftable-ref-storage.md` are the
-  two subsystems [ADR-667](../adr/667-tsgit-accepts-every-extension-git-knows.md) pulled
+  two subsystems [R-667](../RULINGS.md) pulled
   into this PR when it ratified accepting every `extensions.*` git knows, and their scope is
   now itself ratified and larger than "make acceptance honest":
-  [ADR-681](../adr/681-sha256-reaches-full-write-parity.md) takes SHA-256 to full **write**
-  parity, [ADR-683](../adr/683-bundle-v3-is-implemented-now.md) adds bundle v3, and
-  [ADR-680](../adr/680-reftable-ships-as-a-complete-backend.md) ships reftable as a complete
+  [R-681](../RULINGS.md) takes SHA-256 to full **write**
+  parity, [R-683](../RULINGS.md) adds bundle v3, and
+  [R-680](../RULINGS.md) ships reftable as a complete
   read + write + compaction backend on all three adapters. All are designed separately; this
   design neither creates nor edits any of them. Only one of them touches the trust gate's
   reasoning at all, and only to confirm it: under
-  [ADR-687](../adr/687-the-ref-backend-reaches-context-through-the-layout.md) the ref backend
+  [R-687](../RULINGS.md) the ref backend
   is selected from a Stage-2 config read, so `extensions.refStorage` joins `core.bare` and
   `core.worktree` as a config-derived value that must not act before trust is established
   (§1d measures git agreeing; §2 and §9 state why the placement already covers it).
@@ -170,21 +170,21 @@ the full `process.env` of the calling process — including any secrets it holds
 
 R1. An ownership predicate exists as an **adapter capability**, not domain logic, and is
 absent-by-omission on adapters that cannot answer it
-([ADR-669](../adr/669-ownership-is-an-optional-layout-probe-capability.md)). Sandboxed
+([R-669](../RULINGS.md)). Sandboxed
 adapters (memory, browser) never report a foreign owner — and do so by omitting the
 capability, not by returning a fabricated uid (the `uid: 0` trap above). Windows omits it
 too, which is a named gap rather than an invented behaviour
-([ADR-670](../adr/670-the-ownership-gate-is-posix-only.md)).
+([R-670](../RULINGS.md)).
 
 R2. On node/POSIX, a repository whose metadata is owned by a uid other than the process's
 effective uid is **untrusted** unless the caller allowlists it, and the gate is **on by
-default** ([ADR-672](../adr/672-the-ownership-gate-is-on-by-default.md)). `uid === 0` on
+default** ([R-672](../RULINGS.md)). `uid === 0` on
 either side is an ordinary value: root-owned metadata read by a root process is trusted;
 root-owned metadata read as uid 501 is not.
 
 R2b. "The repository's metadata" is the **deduplicated union** of `gitDir`, `commonDir` and
 the discovery repository path — every one of them must be owned
-([ADR-676](../adr/676-the-ownership-predicate-checks-the-superset.md)). The refusal still
+([R-676](../RULINGS.md)). The refusal still
 names, and the allowlist still keys on, the single repository path git names (§1c/§1e); the
 widening applies to what is *checked*, never to what is *named* or *matched* (§3).
 
@@ -199,8 +199,8 @@ the containment root set, cannot fabricate a work tree, and cannot change the FS
 allowlist — the protection holds even before any command is issued.
 
 R5. The refusal surfaces at the tier git's does
-([ADR-679](../adr/679-an-untrusted-repository-reads-as-an-empty-config-scope.md)), which
-[ADR-682](../adr/682-acceptance-refusals-attach-to-a-third-tier.md) makes a **third named
+([R-679](../RULINGS.md)), which
+[R-682](../RULINGS.md) makes a **third named
 assert**, `assertAcceptedRepository`, sitting between the existing two. Measured
 (§1b): `init` still bootstraps in an alien-owned directory, existing repository or fresh;
 config **writes** refuse and leave the file byte-unchanged; config **reads** succeed and
@@ -224,7 +224,7 @@ can widen trust. Proven by a dedicated test, not by inspection.
 
 R7. Allowlist matching reproduces git's measured verdicts on every §1e/§1f row that has an
 argument-array analogue
-([ADR-673](../adr/673-the-allowlist-models-gits-grammar-minus-its-string-surface.md)): exact
+([R-673](../RULINGS.md)): exact
 match, trailing-slash insensitivity, the `*` wildcard, the `/*` any-depth prefix, physical
 (realpath) normalisation on adapters that expose it, case-sensitivity on this platform, and
 non-matching for a parent directory, a `/*`-suffixed self-prefix, or a `**` suffix. The three
@@ -233,12 +233,12 @@ normalising against cwd — are deliberately not modelled (§5).
 
 R8. Allowlist entries are the literal `'*'` or an absolute path; anything else — empty,
 relative, `.`, `./` — is **refused** with `INVALID_OPTION` at `validateOptions`, following
-[ADR-657](../adr/657-ceiling-dirs-are-absolute-only-and-refused-otherwise.md)'s precedent
+[R-657](../RULINGS.md)'s precedent
 for `ceilingDirs`, rather than silently warned-and-ignored as git's string surface does
-(ADR-673).
+(R-673).
 
 R9. `safe.bareRepository = explicit` is modelled **now**, as `bareRepositories`
-([ADR-675](../adr/675-safe-bare-repository-is-modelled-now.md)), on its **measured**
+([R-675](../RULINGS.md)), on its **measured**
 predicate, not its
 name: with it set, a repository whose gitdir was reached by the cwd-is-a-gitdir route under
 a basename other than `.git` refuses, regardless of whether it is bare; every other shape —
@@ -253,13 +253,13 @@ so the path can only come from the caller's own argument.
 R11. Public-surface additions are additive: `OpenRepositoryOptions` gains exactly three
 trust fields, `RepositoryLayout` gains two verdict flags, `RepositoryError` gains two codes
 — `DUBIOUS_OWNERSHIP { path, foreignPath? }` and `IMPLICIT_BARE_REPOSITORY { gitDir }`
-(§10, [ADR-684](../adr/684-dubious-ownership-carries-an-optional-foreign-path.md)). No
+(§10, [R-684](../RULINGS.md)). No
 existing field changes type, and nothing is added for the test harness' convenience
-([ADR-677](../adr/677-no-deny-by-default-trust-mode.md)).
+([R-677](../RULINGS.md)).
 
 R11b. `foreignPath` is **diagnostic, never faithfulness-bearing**: `path` keeps naming the
 single repository path git names (§1c), so the interop reconstruction of git's four-line
-fatal reads `path` alone and not one measured row moves (ADR-684). When more than one checked
+fatal reads `path` alone and not one measured row moves (R-684). When more than one checked
 path is foreign, `foreignPath` names the **first in the deduplicated check order** of §3 —
 one path, not a set — and it is omitted when it would repeat `path`.
 
@@ -277,15 +277,15 @@ R14. 100% line/branch/function/statement coverage on touched code inside the cov
 budget on every touched file; every pinned row in §1 that tsgit can express is backed by a
 unit truth-table row, and every row both tools can express **without a tsgit-side alien
 owner** is backed by an interop assertion. Rows that need one are gated on the stated skip
-predicate of Test strategy and never run vacuously (ADR-677).
+predicate of Test strategy and never run vacuously (R-677).
 
 R15. The set of verbs that survive on an untrusted repository is a **documented contract**
 — enumerated on the `openRepository` docs page, asserted verb-by-verb in the unit tier, and
-identical to the set the sibling format gate publishes, because ADR-666, ADR-679 and ADR-682
+identical to the set the sibling format gate publishes, because R-666, R-679 and R-682
 put both gates on one tier. Membership is load-bearing: a verb silently moving between tiers
 is a faithfulness regression with no other alarm.
 
-R16. Because ADR-682's tier **fails open** — a module that calls bare `assertRepository`
+R16. Because R-682's tier **fails open** — a module that calls bare `assertRepository`
 operates on a refused repository and nothing complains — the weaker tier is held by a
 **mechanical guard, not a convention**: no module may call `assertRepository` unless it is on
 an explicit allowlist of exactly the four surviving config read verbs, enforced at the
@@ -372,12 +372,12 @@ gates simply have nothing to read.
 **The surviving set, measured well enough to publish (R15).** Only `init`, the config
 **read** verbs and `var` exit 0 under ADO; every other repository-needing verb refuses with
 the §1a fatal. `remote` is the row worth stating loudly, because the shared-tier decision
-(ADR-666 with ADR-679) invites the opposite guess: `remote`, `remote -v`,
+(R-666 with R-679) invites the opposite guess: `remote`, `remote -v`,
 `remote get-url origin` and `remote show -n origin` all exit **128** under ADO, and the same
 battery exits **128** on a `repositoryformatversion = 99` repository with no ownership
 problem at all. The two gates *do* drop the repository config scope identically —
 `config --list` prints exactly the same non-repository keys in both cases, verified
-side-by-side — but neither of them spares `remote`. ADR-666's decision text names "the
+side-by-side — but neither of them spares `remote`. R-666's decision text names "the
 `config` and `remote` read verbs" as the surviving pair; the measurement says `config` only,
 on both gates. tsgit's `remote` porcelain therefore runs the operational tier alongside
 every other command, and §10 publishes the set accordingly.
@@ -421,7 +421,7 @@ Two independent ordering pins, both decisive for §2:
 The ownership refusal **shadows both** the layout-config refusal and the
 repository-format refusal — so the check precedes the config read git would otherwise die
 on. Neither shadowing is reproduced as a precedence *rule*: under
-[ADR-679](../adr/679-an-untrusted-repository-reads-as-an-empty-config-scope.md) an untrusted
+[R-679](../RULINGS.md) an untrusted
 repository's config scope reads empty, so the layout-config gate and the sibling
 repository-format gate both find nothing to refuse on (§2). The second row is the interlock
 with the sibling design, and one shared mechanism satisfies it — neither gate maintains an
@@ -440,7 +440,7 @@ A third pin shows the ordering is not merely about *messages* but about *effect*
 layout and only then honours the config — exactly the property that closes the root-set
 collapse of Observed exposure #2.
 
-A fourth pin, **measured in this revision**, because ADR-680 and ADR-687 add a third
+A fourth pin, **measured in this revision**, because R-680 and R-687 add a third
 config-derived value with teeth — the ref-storage backend:
 
 | fixture | without ADO | with ADO |
@@ -544,7 +544,7 @@ global, and its reset clears the earlier entry.
 
 An array argument *is* the final list, so the reset semantic has no representation and is
 not modelled (§5,
-[ADR-673](../adr/673-the-allowlist-models-gits-grammar-minus-its-string-surface.md)).
+[R-673](../RULINGS.md)).
 
 #### 1g. Config scope — where the allowlist may and may not come from
 
@@ -627,7 +627,7 @@ The two gates are independent, and this one fires first.
 above are byte-for-byte the behaviour §1b measures under ADO: empty repository scope, planted
 key invisible, `--local --list` refusing with its own fatal, writes refusing with
 `not in a git directory` and leaving the file untouched. So the mechanism
-[ADR-679](../adr/679-an-untrusted-repository-reads-as-an-empty-config-scope.md) ratifies for
+[R-679](../RULINGS.md) ratifies for
 ownership is the *same* mechanism this refusal needs — which has two consequences the design
 takes up in §2: the config-scope guard keys on **either** verdict, not on `untrusted` alone,
 and the whole empty-scope contract becomes provable against real git **with no alien owner
@@ -661,16 +661,16 @@ Two consequences, both load-bearing, and both settled rather than open:
    here.** ADO forces all of them to fail at once, so the only observables are (a) which
    single path is *named*, and (b) which single path the allowlist keys on — both fully
    pinned in §1c/§1e.
-   [ADR-676](../adr/676-the-ownership-predicate-checks-the-superset.md) converts that
+   [R-676](../RULINGS.md) converts that
    unmeasurable into a deliberate choice: check the superset, accept the over-refusal risk,
    record it (§9) — rather than infer git's choice from a measurement that cannot exist.
 2. **The interop suite cannot manufacture an alien owner on both sides.** It would need a
    real `chown` — root, or a container — because
-   [ADR-677](../adr/677-no-deny-by-default-trust-mode.md) declines to add a tsgit-side
+   [R-677](../RULINGS.md) declines to add a tsgit-side
    equivalent of ADO. **This table is the justification for the skip predicate**: the rows
    above are exactly why `ALIEN_OWNER_AVAILABLE` is false on this machine and on any CI job
    without root, and why the co-refusal group must *announce* its skip rather than quietly
-   pass. The full ownership truth table consequently lives in the unit tier over the ADR-669
+   pass. The full ownership truth table consequently lives in the unit tier over the R-669
    capability stub, and the uid comparison itself is proven only where a real alien owner
    exists — an accepted residual, stated in Test strategy and again in §9.
 
@@ -702,7 +702,7 @@ finishLayout(probe, outcome, pathPolicy, cwd, overrides, caps):
   … Stages 3 and 4 unchanged …
   return { …layout, ...(trusted ? {} : { untrusted: true, ...verdict.foreignPathField }),
                     ...(implicitBare ? { implicitBare: true } : {}) }
-                    # the foreign-path field is DN-4's; ADR-678's flags are unchanged
+                    # the foreign-path field is DN-4's; R-678's flags are unchanged
 ```
 
 Both verdicts are computed **above** the Stage-2 read and neither needs it: §1h's predicate
@@ -729,9 +729,9 @@ the gate then judges, and the gate judges the resolved target. git does the same
 measures a work tree admitting a gitdir elsewhere). Recorded in §9, not closed here.
 
 Skipping Stage 2 also skips the two refusals
-[ADR-664](../adr/664-layout-config-refusals-surface-at-open-time.md) moved to open time
+[R-664](../RULINGS.md) moved to open time
 (`CONFIG_BAD_BOOLEAN_VALUE` for a malformed `core.bare`, `CONFIG_MISSING_VALUE` for a
-valueless `core.worktree`). That is not a regression of ADR-664 but the faithful ordering:
+valueless `core.worktree`). That is not a regression of R-664 but the faithful ordering:
 §1d measures git's dubious-ownership fatal **shadowing** `bad boolean config value 'banana'`
 on the same fixture. An untrusted repository is refused on trust, never on the contents of a
 file the caller was told not to trust.
@@ -750,12 +750,12 @@ either, so `layout.bare` is the structural default (`bareCfg` unset is truthy �
 `resolve-layout.ts:210-212`): `false` on `DISCOVERED`, `true` on `BARE_DIR`. Since every
 command refuses, the only observable is `repo.layout` itself, which carries `untrusted: true`
 (or `implicitBare: true`) alongside it — a caller reading the layout of a refused repository
-is told why in the same object (ADR-678).
+is told why in the same object (R-678).
 
 **Where the refusal is thrown, and how the orderings fall out.** `openRepository` itself must
 resolve: §1b measures `git init` succeeding inside an alien-owned repository, and `init`
 runs no acceptance gate. That leaves two behaviours to place, and
-[ADR-679](../adr/679-an-untrusted-repository-reads-as-an-empty-config-scope.md) ratifies
+[R-679](../RULINGS.md) ratifies
 them as one mechanism, not two rules:
 
 1. **The repository config scope reads as empty when the layout carries either verdict** —
@@ -765,7 +765,7 @@ them as one mechanism, not two rules:
    nothing to read, which is exactly why git appears to check ownership "first".
 2. **Every verb outside the measured surviving set refuses**, with the two flags read
    synchronously off the frozen layout, on the tier
-   [ADR-682](../adr/682-acceptance-refusals-attach-to-a-third-tier.md) ratified.
+   [R-682](../RULINGS.md) ratified.
 
 **Where the empty scope is enforced — two sites, not one.** The measured rows split across
 tsgit's two config read paths, and a single guard reaches only one of them:
@@ -781,7 +781,7 @@ literal — the design that lands first specifies it, and this design consumes i
 adding a second.
 
 Placing the first guard at `loadConfigEntry` rather than on `readConfig`'s public wrapper is
-not tidiness, and it is **ADR-682 that makes it load-bearing**: under the ratified tier shape
+not tidiness, and it is **R-682 that makes it load-bearing**: under the ratified tier shape
 `assertDiscoveryBooleansValid` runs *before* the two refusals (it is inside the bare tier the
 accepted tier calls first), and it reaches the file through `findFirstInvalidBoolean` →
 `readConfigEntry().tokens`, never through `readConfig`. A `readConfig`-only guard would leave
@@ -790,7 +790,7 @@ measures the dubious-ownership fatal. One guard at the cache entry closes the pa
 every finder in the same place, which is what keeps the ordering a *consequence* rather than a
 rule under a tier order that no longer puts the refusals first.
 
-**The three tiers (ADR-682).**
+**The three tiers (R-682).**
 
 ```
 assertRepository(ctx):                          # UNCHANGED — the 4 surviving config reads
@@ -801,7 +801,7 @@ assertAcceptedRepository(ctx):                  # NEW — the 11 movers
   assertRepository(ctx)
   ctx.layout.implicitBare                → IMPLICIT_BARE_REPOSITORY   (§1h precedes ownership)
   ctx.layout.untrusted                   → DUBIOUS_OWNERSHIP { path, foreignPath? }
-  [the sibling repository-format gate]   → (ADR-666 + ADR-682 put it on this same tier;
+  [the sibling repository-format gate]   → (R-666 + R-682 put it on this same tier;
                                             structurally absent when untrusted, because the
                                             scan that would produce it never ran)
 
@@ -829,7 +829,7 @@ reports `NOT_A_REPOSITORY` on an untrusted layout — and it still does under th
 shape, because the accepted tier chains through the bare one. `implicitBare` precedes
 `untrusted`, the one explicit ordering §1h measures between the two. Everything
 config-derived — `assertDiscoveryBooleansValid` below them, the sibling format gate beside
-them, `assertEagerConfigValid`'s `[core]` validation one tier up, and the ADR-687 ref-backend
+them, `assertEagerConfigValid`'s `[core]` validation one tier up, and the R-687 ref-backend
 selection downstream of all three — needs no rule against them, because by then the scope is
 empty. Both refusals are synchronous reads of frozen fields: no I/O, no per-command cost (R12).
 
@@ -853,25 +853,25 @@ wrong name fail the build:*
 - **The write side specifically**, and this is the sharp edge: the five config writers do
   **not** read through `readConfig`. `updateConfigEntries` and its siblings reach the file
   through `readConfigText` (`update-config-sections.ts:222`), a raw text read that exists to
-  preserve formatting and is deliberately outside the parsed-read guard. So the ADR-679
+  preserve formatting and is deliberately outside the parsed-read guard. So the R-679
   mechanism does not stop `repo.config.set()` on an untrusted repository; **only tier
   membership does**. Left on the bare tier, `configSet` would read the attacker's config text
   and write a modified copy back, where §1b measures git refusing with the file
   byte-unchanged. This is the one place where "fails open" has a concrete victim, and it is
-  why ADR-682's guard is a condition of the option rather than hygiene.
+  why R-682's guard is a condition of the option rather than hygiene.
 
 The guard itself — an architecture-tier check that no module calls bare `assertRepository`
 unless it is one of exactly four allowlisted verbs — is **specified once, in
 `docs/design/repository-format-acceptance-gate.md` §2a**, and shared. This design does not
 restate its mechanism; it records the dependency: two of the claims above are true *because
-that check exists and is green*, and if it were dropped, ADR-682's own consequences say
+that check exists and is green*, and if it were dropped, R-682's own consequences say
 option 1 (invert the default) would be the correct choice instead. Under option 1 the same
 two claims would have been structural. That is the honest cost of the ratified shape, and
 the reason R16 exists.
 
 ### 3. The ownership predicate as a port capability
 
-`LayoutProbe` gains one optional member, in ADR-665's shape:
+`LayoutProbe` gains one optional member, in R-665's shape:
 
 ```ts
 /**
@@ -889,7 +889,7 @@ Node wires it from the raw probe (`src/index.node.ts:146`), beside `readLink`:
 ```ts
 isOwnedByCaller: async (p) => {
   const self = process.getuid?.();
-  if (self === undefined) return true;          // no POSIX owner model here (ADR-670)
+  if (self === undefined) return true;          // no POSIX owner model here (R-670)
   const s = await stat(p).catch(() => undefined);
   return s === undefined || s.uid === self;     // absent ⇒ nothing to distrust
 },
@@ -903,15 +903,15 @@ Three details are deliberate and each earns a test row:
   bootstrap into a directory that is not there yet.
 - **`process.getuid?.()` returning `undefined` yields `true`.** That is the Windows branch
   and it is a divergence, not an accident
-  ([ADR-670](../adr/670-the-ownership-gate-is-posix-only.md), §9).
+  ([R-670](../RULINGS.md), §9).
 
 `fileSystemLayoutProbe` (`file-system-layout-probe.ts:10`) does **not** gain the member: its
 `FileSystem` sources are the sandboxed adapters, which fabricate `uid: 0`
 (`memory-file-system.ts:472`, `browser-file-system.ts:305`). Deriving a predicate from that
 value would declare every memory/browser repository foreign-owned for any non-root process —
 the trap that makes "widen `LayoutProbe.stat` with `uid`" the wrong shape
-([ADR-669](../adr/669-ownership-is-an-optional-layout-probe-capability.md)). Omitting the
-member is the single place R13's "trusted in a sandbox" lives, and ADR-669 makes the omission
+([R-669](../RULINGS.md)). Omitting the
+member is the single place R13's "trusted in a sandbox" lives, and R-669 makes the omission
 a documented answer — *trusted* — rather than an unhandled case.
 
 **Composing the verdict — which paths are checked.** The capability answers about one path;
@@ -919,23 +919,23 @@ the gate asks about a set:
 
 ```
 trustVerdict(probe, outcome, commonDir, trustOpts, pathPolicy):
-  # returns TRUSTED, or UNTRUSTED carrying the first foreign path (ADR-684)
+  # returns TRUSTED, or UNTRUSTED carrying the first foreign path (R-684)
   if trustOpts.trust === 'always'                  → TRUSTED
   repoPath := outcome.route === 'DISCOVERED' ? outcome.origin : outcome.gitDir    # §5
   # repoPath and the entries are canonicalised per §5 (realpath on node, lexical in sandboxes)
   if isAllowlisted(repoPath, trustOpts.trustedDirectories)
                                                    → TRUSTED  # keys on ONE path (§1e)
-  if probe.isOwnedByCaller === undefined           → TRUSTED  # capability omitted (ADR-669)
-  checked := dedupe([outcome.gitDir, commonDir, repoPath])    # the ADR-676 superset,
+  if probe.isOwnedByCaller === undefined           → TRUSTED  # capability omitted (R-669)
+  checked := dedupe([outcome.gitDir, commonDir, repoPath])    # the R-676 superset,
                                                               # in this order — see DN-3
   firstForeign := the first entry of `checked` the capability reports unowned
   → firstForeign === none ? TRUSTED : UNTRUSTED(firstForeign)
 ```
 
-The verdict is a value, not a boolean, because ADR-684 gives the refusal a second field. The
+The verdict is a value, not a boolean, because R-684 gives the refusal a second field. The
 refusal is thrown at the acceptance tier, per command, off the **frozen** layout — R12 forbids
 re-running the predicate there — so the first foreign path has to survive from `finishLayout`
-to the throw site alongside `untrusted`. ADR-678 ratified the flag; how the path travels
+to the throw site alongside `untrusted`. R-678 ratified the flag; how the path travels
 beside it is not covered by any ADR and is **DN-4** in §Decisions. The rest of this document
 assumes DN-4's recommendation: one further present-only-when-present layout field, in the same
 idiom as the two flags, from which the acceptance tier builds
@@ -945,18 +945,18 @@ entry, `foreignPath` omitted when the two coincide (§6).
 Three properties, each measured or ratified, and each easy to blur together:
 
 - **What is *checked* is a set; what is *named* and what is *matched* stay one path.**
-  [ADR-676](../adr/676-the-ownership-predicate-checks-the-superset.md) widens the ownership
+  [R-676](../RULINGS.md) widens the ownership
   question only. `DUBIOUS_OWNERSHIP`'s `path` still carries the single §1c repository path,
   and `trustedDirectories` still keys on that same one path — both measured, neither changed
-  by the widening, and neither changed by ADR-684 either: `foreignPath` is a second field, not
+  by the widening, and neither changed by R-684 either: `foreignPath` is a second field, not
   a different `path`.
 - **The check order became observable, and nothing has chosen it.**
-  [ADR-684](../adr/684-dubious-ownership-carries-an-optional-foreign-path.md) settles the
+  [R-684](../RULINGS.md) settles the
   multi-foreign case as "the first in the deduplicated check order", which turns an ordering
-  ADR-676 never had to think about into part of the payload. Written as above —
+  R-676 never had to think about into part of the payload. Written as above —
   `[gitDir, commonDir, repoPath]` — the ordinary all-alien refusal reports
   `foreignPath = <repo>/.git`, i.e. the field is populated on the *common* case and names the
-  gitdir, while the case ADR-684 was written for (repository path owned, `gitDir` alien) looks
+  gitdir, while the case R-684 was written for (repository path owned, `gitDir` alien) looks
   identical from outside. That is **DN-3**, and it is a genuine choice, not a detail: the set,
   the short-circuit and the `stat` count are order-independent, so only the reported path
   moves.
@@ -965,7 +965,7 @@ Three properties, each measured or ratified, and each easy to blur together:
   `.git` file pointing at a gitdir elsewhere *under ADO* — that is, with every candidate path
   forced alien. The superset therefore only ever changes the case where **nothing matched the
   allowlist**, which is
-  precisely where ADR-676's accepted over-refusal risk lives (§9).
+  precisely where R-676's accepted over-refusal risk lives (§9).
 - **The dedup arithmetic is what bounds R12's cost**, and it collapses by layout shape:
 
 | shape | `gitDir` | `commonDir` | repository path | distinct ⇒ `stat`s |
@@ -1004,14 +1004,14 @@ readonly bareRepositories?: 'all' | 'explicit';
 ```
 
 That is the **whole** trust surface — three optional fields, no fourth
-([ADR-671](../adr/671-trust-options-are-named-for-what-they-do.md),
-[ADR-675](../adr/675-safe-bare-repository-is-modelled-now.md)). Each is named for what it
+([R-671](../RULINGS.md),
+[R-675](../RULINGS.md)). Each is named for what it
 does rather than after git's config key, and each sits at the top level of
 `OpenRepositoryOptions` beside `hooks`, `command` and `ceilingDirs` — the other trust-shaped
 knobs — never under `config`.
 
 Two defaults carry weight. `trust` defaults to `'ownership'`, so **the gate is on**
-([ADR-672](../adr/672-the-ownership-gate-is-on-by-default.md)): the library must not be less
+([R-672](../RULINGS.md)): the library must not be less
 safe by default than the `git` binary the same user already trusts on the same machine, and
 the blast radius is measurably narrower than git's because the explicit-`gitDir` route — the
 common programmatic shape — is ungated (§1c). It is nonetheless a breaking behavioural change
@@ -1021,7 +1021,7 @@ changes for existing callers there.
 
 **No deny-by-default mode ships.** A third `trust` value that ignored ownership and trusted
 only allowlisted directories was considered and rejected
-([ADR-677](../adr/677-no-deny-by-default-trust-mode.md)): its immediate motivation was making
+([R-677](../RULINGS.md)): its immediate motivation was making
 the interop suite always-on, and a public API mode is not the place to solve a test-harness
 problem. Test strategy carries the consequence.
 
@@ -1032,7 +1032,7 @@ literals, and every `trustedDirectories` entry must be non-empty and either the 
 mutation-resistance directives.
 
 This is the same divergence class as
-[ADR-657](../adr/657-ceiling-dirs-are-absolute-only-and-refused-otherwise.md): git parses a
+[R-657](../RULINGS.md): git parses a
 string it cannot validate, tsgit takes a typed argument it can. Its reasoning shape carries
 over unchanged — the pinned *semantics* (what is trusted) are faithful; only the *surface*
 (where the values come from, and that a bad entry refuses instead of warning) differs, and
@@ -1057,10 +1057,10 @@ isAllowlisted(repoPath: string, entries: ReadonlyArray<string>): boolean
      || (entry endsWith '/*' && isStrictlyBelow(repoPath, entry without the trailing '*')))
 ```
 
-The grammar is ADR-673's: every measured row with an array analogue, and none of the three
+The grammar is R-673's: every measured row with an array analogue, and none of the three
 string-surface artefacts (the table at the end of this section names each absence and why).
 
-`repoPath` is the **discovery repository path** — one path, not the ADR-676 checked set:
+`repoPath` is the **discovery repository path** — one path, not the R-676 checked set:
 
 ```
 repoPath = outcome.route === 'DISCOVERED' ? outcome.origin : outcome.gitDir
@@ -1080,7 +1080,7 @@ the `core.worktree` one anyway. The formula reproduces every §1c/§1e row: `$T/
 `$T/wt` and not the common dir; `$T/bare.git`, `$T/bare.git/refs`, `$T/normal/.git` and
 `$T/separate-git` all give the gitdir.
 
-Entry canonicalisation follows ADR-537's established split: **realpath'd on node**
+Entry canonicalisation follows R-537's established split: **realpath'd on node**
 (so §1e's symlink and `/tmp`-vs-`/private/tmp` rows hold), lexical on sandboxed adapters,
 which have no symlinks to resolve. Comparison is **case-sensitive** — measured (§1e), and
 notably so on a case-insensitive volume.
@@ -1089,7 +1089,7 @@ Rows deliberately not modelled, each with its reason:
 
 | git row | modelled? | why |
 |---|---|---|
-| relative entry ⇒ `warning: … not absolute`, no match | no — **refused** at `validateOptions` | R8, ADR-657 precedent |
+| relative entry ⇒ `warning: … not absolute`, no match | no — **refused** at `validateOptions` | R8, R-657 precedent |
 | the literal `.` normalising to cwd | no | a string-surface quirk with no array analogue; R8 refuses it |
 | empty-value reset | no | an array *is* the final list; there is no earlier scope to reset |
 | `%(prefix)/…` interpolation | no | a git-installation-path token with no meaning in a library |
@@ -1108,18 +1108,18 @@ and rendered by one `case` arm each in `extractDetail`
 
 | code | payload | condition | git's fatal (reconstructed in the interop test) |
 |---|---|---|---|
-| `DUBIOUS_OWNERSHIP` | `{ path, foreignPath? }` — `path` is the §5 discovery repository path; `foreignPath` is the first foreign member of §3's checked set, omitted when it equals `path` (ADR-684) | discovery route, capability present, a gated path not owned, not allowlisted | the 4-line block of §1a, reconstructed from **`path` alone** |
+| `DUBIOUS_OWNERSHIP` | `{ path, foreignPath? }` — `path` is the §5 discovery repository path; `foreignPath` is the first foreign member of §3's checked set, omitted when it equals `path` (R-684) | discovery route, capability present, a gated path not owned, not allowlisted | the 4-line block of §1a, reconstructed from **`path` alone** |
 | `IMPLICIT_BARE_REPOSITORY` | `{ gitDir }` | `route === 'BARE_DIR' && basename(gitDir) !== '.git' && bareRepositories === 'explicit'` (§1h) | the 1-line fatal of §1h |
 
 **`foreignPath` is diagnostic and interop-neutral, by construction.**
-[ADR-684](../adr/684-dubious-ownership-carries-an-optional-foreign-path.md) adds it because
-ADR-676 made it routine for a refusal to name a directory the caller **owns** — repository
+[R-684](../RULINGS.md) adds it because
+R-676 made it routine for a refusal to name a directory the caller **owns** — repository
 path owned, `gitDir` alien — leaving `{ path }` pointing at the one path that is fine. Three
 properties it must have, each of which is a test row:
 
 - **`path` never moves.** Every §1c/§1e named-path row and the interop reconstruction of
   git's four-line fatal read `path` and nothing else. A change that made the refusal name the
-  failing directory instead would be measurably wrong (ADR-684 option 3).
+  failing directory instead would be measurably wrong (R-684 option 3).
 - **It names one path, never a set.** When several checked paths are foreign it is the first
   in §3's deduplicated check order — the order itself being DN-3 — and `docs/use/errors.md`
   must say so in the row, so a caller does not read a single value as "the only one".
@@ -1128,19 +1128,19 @@ properties it must have, each of which is a test row:
   directory *other* than the one the message is about.
 
 Distinct codes rather than one code with a `reason` discriminant
-([ADR-674](../adr/674-two-trust-refusal-codes.md)): git has two conditions, two messages and
+([R-674](../RULINGS.md)): git has two conditions, two messages and
 a measured ordering between them (§1h), and distinct codes kill the `StringLiteral` mutants
-a shared code would survive. It follows the ADR-654 precedent — two work-tree refusal codes
+a shared code would survive. It follows the R-654 precedent — two work-tree refusal codes
 for two measured conditions. Payloads are asserted directly, never via
 `toThrow(ErrorClass)`.
 
 **The second code's name is deliberately imprecise, and that carries an obligation.**
-ADR-674 ratifies `IMPLICIT_BARE_REPOSITORY` because it follows git's
+R-674 ratifies `IMPLICIT_BARE_REPOSITORY` because it follows git's
 `cannot use bare repository` fatal, keeping the tie between the tsgit code and the line a
 user will search for; `IMPLICIT_GIT_DIR` would describe the predicate accurately and break
 that tie. The measured predicate has **nothing to do with bareness** — two byte-identical
 copies of one gitdir land on opposite verdicts on basename alone, and flipping `core.bare`
-changes neither verdict (§1h). Because the name is known to mislead, ADR-674 requires the
+changes neither verdict (§1h). Because the name is known to mislead, R-674 requires the
 predicate to be stated exactly wherever the code appears: in the code's JSDoc, in its row in
 `docs/use/errors.md`, and here.
 
@@ -1153,7 +1153,7 @@ Nothing downstream may infer bareness from the name: not a caller branching on t
 a docs sentence, not a test title. A test named "Then it refuses a bare repository" would be
 describing behaviour the design measured as absent.
 
-Per ADR-249 the library ships the code and the payload only. The hint line —
+Per R-249 the library ships the code and the payload only. The hint line —
 `git config --global --add safe.directory <path>` — is git's rendering of an action that
 does not exist in tsgit (there is no global config to write); the interop test reconstructs
 it from `data.path`, and the docs page states the tsgit-side equivalent
@@ -1169,8 +1169,8 @@ The write path must not regress, and §1b measures git's own answer:
 | `init` into an existing alien-owned repository | succeeds (re-uses the existing repository) | succeeds — `init` never calls `assertRepository` |
 | `clone` into a fresh directory | n/a (destination is created by the caller's uid) | unchanged |
 | `clone` **from** an alien local path | refuses | n/a — tsgit has no local-path transport |
-| a config **write** verb (`config user.name x`) | refuses, `fatal: not in a git directory`, file byte-unchanged | refuses — `repo.config.set` / `.unset` / `.unsetAll` / `.renameSection` / `.removeSection` move onto `assertAcceptedRepository` (ADR-682, §2). Tier membership is the **only** thing that refuses them: their read goes through `readConfigText`, outside the parsed-read guard |
-| a config **read** verb | exit 0, repository scope empty, planted key invisible | empty repository scope (ADR-679) — the file is not parsed at all, which is a strict improvement on git's own posture |
+| a config **write** verb (`config user.name x`) | refuses, `fatal: not in a git directory`, file byte-unchanged | refuses — `repo.config.set` / `.unset` / `.unsetAll` / `.renameSection` / `.removeSection` move onto `assertAcceptedRepository` (R-682, §2). Tier membership is the **only** thing that refuses them: their read goes through `readConfigText`, outside the parsed-read guard |
+| a config **read** verb | exit 0, repository scope empty, planted key invisible | empty repository scope (R-679) — the file is not parsed at all, which is a strict improvement on git's own posture |
 | a `remote` verb, read or write | refuses, 128, config file byte-unchanged (measured, §1b) | refuses — all six `repo.remote.*` verbs move onto `assertAcceptedRepository`; `remote` is **not** a surviving gentle-setup verb |
 | any other read/write command on an alien repository | refuses | refuses |
 
@@ -1212,10 +1212,10 @@ recorded this exposure as deferred; it does not restate it.
 | asset | exposure before | closed by |
 |---|---|---|
 | `hooks/` in the discovered common dir, spawned by the node `HookRunner` with the caller's full `process.env` including secrets | arbitrary code execution on the first hook-firing command against any planted repository the walk reaches | no command runs on an untrusted repository — the acceptance tier refuses before any hook resolution |
-| `merge.<d>.driver` — a shell command from the repository's own config | command execution through a merge on attacker-supplied content | the config file is **never parsed** — not at open (Stage 2 skipped, R4) and not at command time (R5b, ADR-679) — and no operational command runs |
+| `merge.<d>.driver` — a shell command from the repository's own config | command execution through a merge on attacker-supplied content | the config file is **never parsed** — not at open (Stage 2 skipped, R4) and not at command time (R5b, R-679) — and no operational command runs |
 | `core.excludesFile` / `core.attributesFile` — attacker-named file reads | reads outside the caller's intent, bounded only by the FS validator | same. git reaches the same *observable* (an empty repository scope, §1b); whether it declines to read the file or discards what it read is not observable from outside, and not-reading is the stricter of the two |
 | **`core.worktree` widening the containment root set, up to `/`** | a single planted line collapses the FS validator's allowlist to `[/]` (Observed exposure #2), vacating the mitigation the row above depends on | **structurally impossible when untrusted**: Stage 2 is skipped, so `core.worktree` never reaches `resolveWorkTree` and the root set contains only paths discovery produced. This is the one row the gate closes *before* any command, not merely at refusal time |
-| **`extensions.refStorage` selecting the ref backend** — new in this PR: with [ADR-680](../adr/680-reftable-ships-as-a-complete-backend.md) the reftable backend is real, and [ADR-687](../adr/687-the-ref-backend-reaches-context-through-the-layout.md) resolves it from the Stage-2 config read | a planted value steers every ref read and write into a different parser and a different on-disk protocol, chosen by the attacker's file. Measured on git: with the key planted, `git log` dies `your current branch appears to be broken` — the planted value **acted** (§1d) | **already covered, and this is the confirmation §2 owed**: the backend selector is a Stage-2 consumer, and §2's placement is *above* Stage 2, so an untrusted repository resolves with the structural default and never reads the key. §1d's second new row pins git agreeing, on a genuinely reftable-backed repository: under ADO `rev-parse --show-ref-format` refuses and `config --list` prints zero repository-scope keys. No new ordering rule, no new guard — the placement that was right for `core.worktree` is right for every later Stage-2 consumer, which is exactly the property a "check before the first config byte" rule buys |
+| **`extensions.refStorage` selecting the ref backend** — new in this PR: with [R-680](../RULINGS.md) the reftable backend is real, and [R-687](../RULINGS.md) resolves it from the Stage-2 config read | a planted value steers every ref read and write into a different parser and a different on-disk protocol, chosen by the attacker's file. Measured on git: with the key planted, `git log` dies `your current branch appears to be broken` — the planted value **acted** (§1d) | **already covered, and this is the confirmation §2 owed**: the backend selector is a Stage-2 consumer, and §2's placement is *above* Stage 2, so an untrusted repository resolves with the structural default and never reads the key. §1d's second new row pins git agreeing, on a genuinely reftable-backed repository: under ADO `rev-parse --show-ref-format` refuses and `config --list` prints zero repository-scope keys. No new ordering rule, no new guard — the placement that was right for `core.worktree` is right for every later Stage-2 consumer, which is exactly the property a "check before the first config byte" rule buys |
 | a repository directory planted inside a tree the caller clones (`node_modules/x/evil.git/`, an extracted archive), shadowing the real repository from any subdirectory | git added `safe.bareRepository` for exactly this; tsgit's `BARE_DIR` route made it reachable in #277 | `bareRepositories: 'explicit'` (§1h) — an opt-in the ownership gate does **not** subsume, because a repository planted inside your own clone **is owned by you** and so passes the ownership check. Its measured predicate (any gitdir basename other than `.git`) is precisely the "this was not put here by a normal checkout" heuristic |
 
 **What the gate does NOT close**
@@ -1223,23 +1223,23 @@ recorded this exposure as deferred; it does not restate it.
 | residual | why it stays |
 |---|---|
 | An attacker who can write inside a repository you **own** — a malicious clone you ran yourself, a shared checkout, a compromised dependency writing into `.git/` | the gate is an *ownership* gate, not a content gate. `hooks: false` + `command: false` remain the mitigations, and remain documented |
-| **A future verb placed on the bare `assertRepository` tier** — it would operate on a refused repository, and if it writes, into the attacker's file ([ADR-682](../adr/682-acceptance-refusals-attach-to-a-third-tier.md) fails open) | reduced from "silent" to "reviewable" by the architecture-tier allowlist guard ADR-682 requires (§2, R16; mechanism in the sibling design). What remains is a reviewer approving an allowlist edit — a visible act on a five-line file, not an omission. Under the recommended-but-not-ratified option 1 this row would not exist, which is the price the ratified shape pays for naming git's three tiers explicitly |
-| **A caller reading `repo.layout` on a refused repository and taking a config-derived field at face value** — `bare` reads structural, and with ADR-687 so does the ref backend, whatever `extensions.refStorage` says | by design, and the same rule ADR-678 already ratified for `core.bare` / `core.worktree`: an untrusted layout carries **only what discovery produced**. The verdict flags travel in the same object precisely so the fields can be read in their light; the docs page states that a layout carrying `untrusted` or `implicitBare` must be read as structural |
+| **A future verb placed on the bare `assertRepository` tier** — it would operate on a refused repository, and if it writes, into the attacker's file ([R-682](../RULINGS.md) fails open) | reduced from "silent" to "reviewable" by the architecture-tier allowlist guard R-682 requires (§2, R16; mechanism in the sibling design). What remains is a reviewer approving an allowlist edit — a visible act on a five-line file, not an omission. Under the recommended-but-not-ratified option 1 this row would not exist, which is the price the ratified shape pays for naming git's three tiers explicitly |
+| **A caller reading `repo.layout` on a refused repository and taking a config-derived field at face value** — `bare` reads structural, and with R-687 so does the ref backend, whatever `extensions.refStorage` says | by design, and the same rule R-678 already ratified for `core.bare` / `core.worktree`: an untrusted layout carries **only what discovery produced**. The verdict flags travel in the same object precisely so the fields can be read in their light; the docs page states that a layout carrying `untrusted` or `implicitBare` must be read as structural |
 | Same-uid attackers (another process running as you) | outside any uid-based model |
 | Callers passing `trust: 'always'`, `trustedDirectories: ['*']`, or a `/*` prefix that is too wide | the escape hatch is the feature; the option JSDoc must carry the same WARNING register as `hooks` / `command` / `unsafeRawAdapters` |
 | The explicit-`gitDir` route (§1c, faithful) — a caller who forwards an attacker-chosen path as `opts.gitDir` | faithful to git, and materially safer here: tsgit reads no environment, so there is no `GIT_DIR` an attacker can inject; the path must come from the caller's own code |
 | Pointer redirection resolved before the gate: an alien `.git` **file** or `commondir` chooses which directory is judged (§2, and §1e's measured row where a work tree admits a gitdir elsewhere) | faithful; the gate still judges the *resolved* target, so an alien target is caught. Only the case "alien pointer, owned target" slips through, and it slips through git too |
-| **Windows** — `process.getuid` is absent, the capability is omitted, every repository is trusted ([ADR-670](../adr/670-the-ownership-gate-is-posix-only.md)) | git-for-windows uses a security-descriptor owner check this design has **not measured** (no Windows host available). The divergence is documented rather than guessed, and ADR-672's on-by-default makes it a user-visible inconsistency across platforms. It matters: CI runs the unit matrix on `windows-latest`, where the omitted-capability path is what gets exercised. Closing it needs a measurement first, not a design |
+| **Windows** — `process.getuid` is absent, the capability is omitted, every repository is trusted ([R-670](../RULINGS.md)) | git-for-windows uses a security-descriptor owner check this design has **not measured** (no Windows host available). The divergence is documented rather than guessed, and R-672's on-by-default makes it a user-visible inconsistency across platforms. It matters: CI runs the unit matrix on `windows-latest`, where the omitted-capability path is what gets exercised. Closing it needs a measurement first, not a design |
 | Sandboxed adapters (memory, browser) | no foreign ownership exists; OPFS content is same-origin caller-controlled |
 | Group- or world-writable directories that you own | tsgit consults ownership only; permission bits are not part of the predicate |
 | TOCTOU between the open-time check and later reads | the verdict is computed once per `openRepository`, as git computes it once per process. A repository whose owner changes mid-session is not re-judged |
-| Which of gitfile / work tree / gitdir git itself `stat`s (§1j) | not measurable without root. [ADR-676](../adr/676-the-ownership-predicate-checks-the-superset.md) makes tsgit's choice explicit — check the superset — instead of inferring git's |
-| **Over-refusal**: tsgit may refuse a shape git permits — repository path owned, `gitDir` or `commonDir` alien, nothing allowlisted (ADR-676) | accepted deliberately, in the direction of over-refusing rather than under-refusing. It has **no observable in the interop suite**, for the same reason it was unmeasurable in the first place (§1j), so no test can catch a regression here — only this row and the ADR record it. The escape hatch is `trustedDirectories`, which short-circuits the whole set (§3) |
-| **The uid comparison itself is proven only where a real alien owner exists** ([ADR-677](../adr/677-no-deny-by-default-trust-mode.md)) | the ownership *semantics* are proven exhaustively in the unit tier over the ADR-669 capability stub, but a stub cannot prove that the node adapter reads a real `stat.uid` and compares it to a real process uid. That half runs only where `chown` to another uid succeeds — not on this machine, not on a CI job without root (§1j). ADR-677 accepts the residual rather than adding a public API mode to dissolve it; Test strategy makes the skip loud so a green suite is never mistaken for a covered one |
+| Which of gitfile / work tree / gitdir git itself `stat`s (§1j) | not measurable without root. [R-676](../RULINGS.md) makes tsgit's choice explicit — check the superset — instead of inferring git's |
+| **Over-refusal**: tsgit may refuse a shape git permits — repository path owned, `gitDir` or `commonDir` alien, nothing allowlisted (R-676) | accepted deliberately, in the direction of over-refusing rather than under-refusing. It has **no observable in the interop suite**, for the same reason it was unmeasurable in the first place (§1j), so no test can catch a regression here — only this row and the ADR record it. The escape hatch is `trustedDirectories`, which short-circuits the whole set (§3) |
+| **The uid comparison itself is proven only where a real alien owner exists** ([R-677](../RULINGS.md)) | the ownership *semantics* are proven exhaustively in the unit tier over the R-669 capability stub, but a stub cannot prove that the node adapter reads a real `stat.uid` and compares it to a real process uid. That half runs only where `chown` to another uid succeeds — not on this machine, not on a CI job without root (§1j). R-677 accepts the residual rather than adding a public API mode to dissolve it; Test strategy makes the skip loud so a green suite is never mistaken for a covered one |
 
 **What it costs**
 
-- One to three extra `stat` calls per `openRepository` — ADR-676 fixes the set and §3's
+- One to three extra `stat` calls per `openRepository` — R-676 fixes the set and §3's
   table fixes the count by shape; zero per command; zero when the capability is omitted, and
   zero again when the allowlist or `trust: 'always'` answers first (R12).
 - Callers who legitimately operate on repositories owned by another user — CI containers
@@ -1252,36 +1252,36 @@ recorded this exposure as deferred; it does not restate it.
 
 ### 10. Public surface
 
-**Three options**, all on `OpenRepositoryOptions` at the top level (ADR-671), each with a
+**Three options**, all on `OpenRepositoryOptions` at the top level (R-671), each with a
 WARNING-register JSDoc matching `hooks` / `command` / `unsafeRawAdapters`:
 
 | option | type | default | effect |
 |---|---|---|---|
-| `trust` | `'ownership' \| 'always'` | **`'ownership'`** (ADR-672) | `'always'` disables the ownership predicate on the discovery routes; it never affects `bareRepositories` |
-| `trustedDirectories` | `ReadonlyArray<string>` | `[]` | absolute paths or the literal `'*'` (ADR-673); a match short-circuits the ownership check (§3) and does **not** lift the `bareRepositories` refusal (§1h) |
-| `bareRepositories` | `'all' \| 'explicit'` | **`'all'`** (ADR-675) | `'explicit'` refuses the implicit-gitdir shape of §6's boxed predicate |
+| `trust` | `'ownership' \| 'always'` | **`'ownership'`** (R-672) | `'always'` disables the ownership predicate on the discovery routes; it never affects `bareRepositories` |
+| `trustedDirectories` | `ReadonlyArray<string>` | `[]` | absolute paths or the literal `'*'` (R-673); a match short-circuits the ownership check (§3) and does **not** lift the `bareRepositories` refusal (§1h) |
+| `bareRepositories` | `'all' \| 'explicit'` | **`'all'`** (R-675) | `'explicit'` refuses the implicit-gitdir shape of §6's boxed predicate |
 
 **Two error codes** on `RepositoryError`, each with a factory beside the others and one arm
-in `extractDetail` (ADR-674): `DUBIOUS_OWNERSHIP { path, foreignPath? }` (ADR-684) and
+in `extractDetail` (R-674): `DUBIOUS_OWNERSHIP { path, foreignPath? }` (R-684) and
 `IMPLICIT_BARE_REPOSITORY { gitDir }`. The second carries §6's predicate verbatim in its
 JSDoc, because its name does not describe it; the first carries §6's three `foreignPath`
 properties, because an optional field that is *usually* present and names a path other than
 the one in the message is exactly the shape a caller misreads.
 
-**Two layout flags** on `RepositoryLayout` / `RepositoryLayoutInput` (ADR-678):
+**Two layout flags** on `RepositoryLayout` / `RepositoryLayoutInput` (R-678):
 `untrusted?: true` and `implicitBare?: true`, following the existing
 `workTreeConfigBogus?: true` present-only-when-true idiom (`src/repository.ts:161-162`) —
 plus, under DN-4's recommendation, one further present-only-when-present field in the same
 idiom carrying the first foreign path from `finishLayout` to the throw site (§3).
-Additive; `repo.layout` (ADR-658) exposes them. Flags rather than a `route` field: `route` is
+Additive; `repo.layout` (R-658) exposes them. Flags rather than a `route` field: `route` is
 a resolution-time discriminant with no meaning to a consumer, while these two are verdicts a
 consumer acts on, and the idiom for "a layout-level verdict the acceptance tier reads
 synchronously" is already established one line above them. An untrusted layout carries only
-what discovery produced — no `core.bare`, no `core.worktree`, and no ADR-687 ref backend — so
+what discovery produced — no `core.bare`, no `core.worktree`, and no R-687 ref backend — so
 a caller reading it reads paths and defaults the attacker's config never touched, which the
 docs page must state alongside the flags rather than leave to be inferred.
 
-**The surviving-verb contract (R15), and the tier that produces it (ADR-682).** On an
+**The surviving-verb contract (R15), and the tier that produces it (R-682).** On an
 untrusted repository, exactly these succeed:
 
 | surface | tier | behaviour on an untrusted repository |
@@ -1294,18 +1294,18 @@ untrusted repository, exactly these succeed:
 
 That table is the contract, not a summary of one: it goes on the `openRepository` docs page
 verbatim, and the unit tier asserts it verb by verb. It is also identical to the set the
-sibling format gate publishes, because ADR-666, ADR-679 and ADR-682 put both gates on one
-tier. The tier column is published too — ADR-682 makes the three-tier shape itself a
+sibling format gate publishes, because R-666, R-679 and R-682 put both gates on one
+tier. The tier column is published too — R-682 makes the three-tier shape itself a
 documented contract, and the four names in the second row are the same four the architecture
 guard allowlists (R16).
 
 Supporting changes:
 
-- `LayoutProbe` gains an optional `isOwnedByCaller` (ADR-669); like the port itself
-  (ADR-535) it stays out of the public barrel.
+- `LayoutProbe` gains an optional `isOwnedByCaller` (R-669); like the port itself
+  (R-535) it stays out of the public barrel.
 - The config-scope guard lands at the two sites §2 names — `loadConfigEntry`
   (`src/application/primitives/config-read.ts:220`) and `config-scoped-read.ts`'s per-scope
-  reader (ADR-679) — keyed on either verdict; memoisation is unchanged, and the
+  reader (R-679) — keyed on either verdict; memoisation is unchanged, and the
   `CONFIG_SCOPE_NOT_AVAILABLE` `reason` literal is shared with the sibling gate rather than
   duplicated.
 - `assertAcceptedRepository` is added to `src/application/primitives/internal/repo-state.ts`
@@ -1316,12 +1316,12 @@ Supporting changes:
 - Docs: `docs/use/errors.md` (two codes — the first carrying the `foreignPath` row with its
   first-in-check-order rule stated explicitly, the second carrying §6's predicate),
   `docs/understand/security.md` (a `## Repository trust` section — the file's
-  `## What tsgit does NOT do` closing section needs the residuals of §9, ADR-670's Windows
+  `## What tsgit does NOT do` closing section needs the residuals of §9, R-670's Windows
   gap among them), `docs/understand/repository-layout.md` and `docs/get-started/node.md`
-  (the option table, the surviving-verb table, and the shared-repository recipe). ADR-672's
+  (the option table, the surviving-verb table, and the shared-repository recipe). R-672's
   default-on is a breaking behavioural change and belongs in the release notes too.
 
-## Decisions (settled — ADRs 669–679, 682, 684)
+## Decisions (settled — R-669–R-679, R-682, R-684)
 
 All thirteen decision candidates are resolved — the eleven of the first pass, plus the two
 this design surfaced when they were resolved (DN-1, DN-2). "ratified" = the user made the
@@ -1331,41 +1331,41 @@ because a design that hides where it was overruled is a design nobody can audit.
 
 | # | Choice | Settled choice | vs recommendation | ADR | What changed in this doc |
 |---|---|---|---|---|---|
-| D1 | Shape of the ownership capability | Optional `LayoutProbe.isOwnedByCaller?: (path) => Promise<boolean>`; **omission means trusted** | as recommended | [669](../adr/669-ownership-is-an-optional-layout-probe-capability.md) | §3 states omission-as-a-documented-answer rather than arguing for it; the `uid: 0` trap stops being a rejected-alternative argument and becomes the reason the sandbox shims wire nothing. R1 cites the ADR |
-| D2 | Windows | POSIX-only — wired only where `process.getuid` exists; Windows is trusted and the gap is **named** | as recommended | [670](../adr/670-the-ownership-gate-is-posix-only.md) | §3's third bullet and §9's Windows residual now state the closing condition (a Windows-hosted measurement of git-for-windows' owner predicate) rather than the option space. R1 carries it |
-| D3 | Trust-option surface | `trust` + `trustedDirectories` as sibling top-level options, named for what they do | as recommended | [671](../adr/671-trust-options-are-named-for-what-they-do.md) | §4 lost its "names are still open" parenthetical and now presents the surface as final; §10 tabulates it |
-| D4 | Default posture | **ON by default** — `trust` defaults to `'ownership'` | **ratified** by the user | [672](../adr/672-the-ownership-gate-is-on-by-default.md) | §4 states the default, the narrower-than-git blast radius, and the release-note obligation for a breaking behavioural change. R2 carries it |
-| D5 | Allowlist grammar | Exact + trailing-slash-insensitive + `*` + `/*` any-depth prefix, absolute-only, realpath'd on node / lexical in sandboxes | as recommended | [673](../adr/673-the-allowlist-models-gits-grammar-minus-its-string-surface.md) | §5 opens by naming the grammar as ADR-673's; R7 names the three string-surface artefacts that are deliberately absent, inline, so the absence reads as a decision |
-| D6 | Error taxonomy | Two codes; the second **named `IMPLICIT_BARE_REPOSITORY`** despite the predicate having nothing to do with bareness | **ratified** by the user | [674](../adr/674-two-trust-refusal-codes.md) | §6 gains the boxed predicate statement and the three-place obligation (JSDoc, `docs/use/errors.md`, here) the ADR attaches to keeping git's name. §10 repeats the obligation on the code row |
-| D7 | `safe.bareRepository` | Model it **now**, as `bareRepositories?: 'all' \| 'explicit'` | **ratified** by the user | [675](../adr/675-safe-bare-repository-is-modelled-now.md) | R9, §4 and §10 state it as shipping surface; Test strategy promotes it to the **anchor** of the interop suite, since it is the one part provable end-to-end against real git |
-| D8 | Which path(s) the predicate checks | The **superset**: deduplicated union of `gitDir`, `commonDir` and the discovery repository path | as recommended | [676](../adr/676-the-ownership-predicate-checks-the-superset.md) | The largest structural addition. §3 gains the `trustVerdict` composition, the allowlist short-circuit, and the dedup arithmetic table (1/2/3 `stat`s by shape); §5 spells out the check-set / named-path / allowlist-key asymmetry; R2b is new; §9 gains the over-refusal residual; R12's count is now derived rather than asserted |
-| D9 | How the interop suite obtains an alien owner on both sides | **No deny-by-default `trust` mode.** Skip-predicate-gated co-refusal; `GIT_TEST_ASSUME_DIFFERENT_OWNER` still pins git's own bytes; the ownership truth table moves to the unit tier over the ADR-669 stub | **against** the recommendation of shipping `trust: 'allowlist'` | [677](../adr/677-no-deny-by-default-trust-mode.md) | Test strategy is rebuilt: the unit tier carries the full truth table, the interop groups are re-cut into always-on and gated halves, and the skip predicate is written out with what it probes, what makes it skip and what it logs. §4 states that no third `trust` value ships; §9 gains the uid-coverage residual; §1j consequence 2 becomes the justification for the predicate rather than a pointer to an open question |
-| D10 | What an untrusted `repo.layout` exposes | Structural layout plus `untrusted: true`; `core.bare` / `core.worktree` not applied | as recommended | [678](../adr/678-an-untrusted-repository-still-exposes-its-structural-layout.md) | §10 states both flags and the discovery-only content as the ratified contract; §2's consequences paragraph is unchanged because this is what it already described |
-| D11 | Which tier throws | An untrusted repository reads as an **empty config scope**, and the refusals sit on a tier the config read verbs skip | as recommended, and reinforced by the user's ADR-666 choice for the sibling gate | [679](../adr/679-an-untrusted-repository-reads-as-an-empty-config-scope.md) | §2's two ordering pins are restated as a *consequence* of the shared mechanism, and §1d's interlock sentence with them; the sibling format gate now shares this tier rather than sequencing against it. Resolving it is also what surfaced **D12** |
+| D1 | Shape of the ownership capability | Optional `LayoutProbe.isOwnedByCaller?: (path) => Promise<boolean>`; **omission means trusted** | as recommended | [R-669](../RULINGS.md) | §3 states omission-as-a-documented-answer rather than arguing for it; the `uid: 0` trap stops being a rejected-alternative argument and becomes the reason the sandbox shims wire nothing. R1 cites the ADR |
+| D2 | Windows | POSIX-only — wired only where `process.getuid` exists; Windows is trusted and the gap is **named** | as recommended | [R-670](../RULINGS.md) | §3's third bullet and §9's Windows residual now state the closing condition (a Windows-hosted measurement of git-for-windows' owner predicate) rather than the option space. R1 carries it |
+| D3 | Trust-option surface | `trust` + `trustedDirectories` as sibling top-level options, named for what they do | as recommended | [R-671](../RULINGS.md) | §4 lost its "names are still open" parenthetical and now presents the surface as final; §10 tabulates it |
+| D4 | Default posture | **ON by default** — `trust` defaults to `'ownership'` | **ratified** by the user | [R-672](../RULINGS.md) | §4 states the default, the narrower-than-git blast radius, and the release-note obligation for a breaking behavioural change. R2 carries it |
+| D5 | Allowlist grammar | Exact + trailing-slash-insensitive + `*` + `/*` any-depth prefix, absolute-only, realpath'd on node / lexical in sandboxes | as recommended | [R-673](../RULINGS.md) | §5 opens by naming the grammar as R-673's; R7 names the three string-surface artefacts that are deliberately absent, inline, so the absence reads as a decision |
+| D6 | Error taxonomy | Two codes; the second **named `IMPLICIT_BARE_REPOSITORY`** despite the predicate having nothing to do with bareness | **ratified** by the user | [R-674](../RULINGS.md) | §6 gains the boxed predicate statement and the three-place obligation (JSDoc, `docs/use/errors.md`, here) the ADR attaches to keeping git's name. §10 repeats the obligation on the code row |
+| D7 | `safe.bareRepository` | Model it **now**, as `bareRepositories?: 'all' \| 'explicit'` | **ratified** by the user | [R-675](../RULINGS.md) | R9, §4 and §10 state it as shipping surface; Test strategy promotes it to the **anchor** of the interop suite, since it is the one part provable end-to-end against real git |
+| D8 | Which path(s) the predicate checks | The **superset**: deduplicated union of `gitDir`, `commonDir` and the discovery repository path | as recommended | [R-676](../RULINGS.md) | The largest structural addition. §3 gains the `trustVerdict` composition, the allowlist short-circuit, and the dedup arithmetic table (1/2/3 `stat`s by shape); §5 spells out the check-set / named-path / allowlist-key asymmetry; R2b is new; §9 gains the over-refusal residual; R12's count is now derived rather than asserted |
+| D9 | How the interop suite obtains an alien owner on both sides | **No deny-by-default `trust` mode.** Skip-predicate-gated co-refusal; `GIT_TEST_ASSUME_DIFFERENT_OWNER` still pins git's own bytes; the ownership truth table moves to the unit tier over the R-669 stub | **against** the recommendation of shipping `trust: 'allowlist'` | [R-677](../RULINGS.md) | Test strategy is rebuilt: the unit tier carries the full truth table, the interop groups are re-cut into always-on and gated halves, and the skip predicate is written out with what it probes, what makes it skip and what it logs. §4 states that no third `trust` value ships; §9 gains the uid-coverage residual; §1j consequence 2 becomes the justification for the predicate rather than a pointer to an open question |
+| D10 | What an untrusted `repo.layout` exposes | Structural layout plus `untrusted: true`; `core.bare` / `core.worktree` not applied | as recommended | [R-678](../RULINGS.md) | §10 states both flags and the discovery-only content as the ratified contract; §2's consequences paragraph is unchanged because this is what it already described |
+| D11 | Which tier throws | An untrusted repository reads as an **empty config scope**, and the refusals sit on a tier the config read verbs skip | as recommended, and reinforced by the user's R-666 choice for the sibling gate | [R-679](../RULINGS.md) | §2's two ordering pins are restated as a *consequence* of the shared mechanism, and §1d's interlock sentence with them; the sibling format gate now shares this tier rather than sequencing against it. Resolving it is also what surfaced **D12** |
 
-| D12 | **Where the acceptance refusals attach** (raised as DN-1) | **A third tier.** `assertRepository` keeps its meaning and its four surviving config read verbs; `assertAcceptedRepository` = `assertRepository` + the four acceptance refusals takes the eleven movers; `assertOperationalRepository` = `assertAcceptedRepository` + eager `[core]` | **against** the recommendation of inverting the default (option (a)) | [682](../adr/682-acceptance-refusals-attach-to-a-third-tier.md) | §2 is rebuilt around the three-tier box and the verified call-site table; the ordering paragraph now explains why discovery-first still holds when the accepted tier *chains through* the bare one; the config-scope guard moves from `readConfig` to `loadConfigEntry` **because** `assertDiscoveryBooleansValid` now runs ahead of the refusals and reaches the file through the token finders; and §2 gains the structural-vs-guarded split, since the ratified shape fails open and the write path (`readConfigText`) sits outside the parsed-read guard. R16 and §9's new residual row carry the guard dependency; §7 and §10 name the tier per verb |
-| D13 | **Whether `DUBIOUS_OWNERSHIP` surfaces which path failed** (raised as DN-2) | `{ path, foreignPath? }`. `path` stays the repository path git names; `foreignPath` names the first foreign member of §3's checked set, in deduplicated check order, omitted when it equals `path` | as recommended | [684](../adr/684-dubious-ownership-carries-an-optional-foreign-path.md) | §3's composition returns a verdict value rather than a boolean; §6 gains the payload row and the three properties `foreignPath` must have; R11b, §10 and the `docs/use/errors.md` obligation state the first-in-order rule so a single value is not read as a set. Two things the ADR does not settle fall out of it and are open below: the **order** it names (DN-3) and how the path reaches the throw site off a frozen layout (DN-4) |
+| D12 | **Where the acceptance refusals attach** (raised as DN-1) | **A third tier.** `assertRepository` keeps its meaning and its four surviving config read verbs; `assertAcceptedRepository` = `assertRepository` + the four acceptance refusals takes the eleven movers; `assertOperationalRepository` = `assertAcceptedRepository` + eager `[core]` | **against** the recommendation of inverting the default (option (a)) | [R-682](../RULINGS.md) | §2 is rebuilt around the three-tier box and the verified call-site table; the ordering paragraph now explains why discovery-first still holds when the accepted tier *chains through* the bare one; the config-scope guard moves from `readConfig` to `loadConfigEntry` **because** `assertDiscoveryBooleansValid` now runs ahead of the refusals and reaches the file through the token finders; and §2 gains the structural-vs-guarded split, since the ratified shape fails open and the write path (`readConfigText`) sits outside the parsed-read guard. R16 and §9's new residual row carry the guard dependency; §7 and §10 name the tier per verb |
+| D13 | **Whether `DUBIOUS_OWNERSHIP` surfaces which path failed** (raised as DN-2) | `{ path, foreignPath? }`. `path` stays the repository path git names; `foreignPath` names the first foreign member of §3's checked set, in deduplicated check order, omitted when it equals `path` | as recommended | [R-684](../RULINGS.md) | §3's composition returns a verdict value rather than a boolean; §6 gains the payload row and the three properties `foreignPath` must have; R11b, §10 and the `docs/use/errors.md` obligation state the first-in-order rule so a single value is not read as a set. Two things the ADR does not settle fall out of it and are open below: the **order** it names (DN-3) and how the path reaches the throw site off a frozen layout (DN-4) |
 
 ### New and unsettled — surfaced by this revision
 
 Two load-bearing choices no ADR covers. Both are consequences of
-[ADR-684](../adr/684-dubious-ownership-carries-an-optional-foreign-path.md) meeting decisions
-ratified before it, not reopenings of anything: ADR-684 fixed the *rule* ("the first in the
+[R-684](../RULINGS.md) meeting decisions
+ratified before it, not reopenings of anything: R-684 fixed the *rule* ("the first in the
 deduplicated check order") and the *payload*, and in doing so made an ordering observable that
-no ADR chose and required a value to travel where ADR-678 put only flags. Neither changes a
-measured row, and neither is a reason to revisit ADR-676, ADR-678 or ADR-684.
+no ADR chose and required a value to travel where R-678 put only flags. Neither changes a
+measured row, and neither is a reason to revisit R-676, R-678 or R-684.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DN-3 | **The order of §3's deduplicated checked set**, now that ADR-684 makes its first element part of a public payload. As written the order is `[gitDir, commonDir, repoPath]`, inherited from ADR-676 where nothing observed it | (a) **keep `[gitDir, commonDir, repoPath]`** — `foreignPath` is populated on nearly every real refusal (an all-alien repository fails at `gitDir` first) and names `<repo>/.git`; (b) **reorder to `[repoPath, gitDir, commonDir]`** — `foreignPath` is *absent* exactly when the repository path itself is foreign (the ordinary case, where `path` already says everything) and *present* exactly when it is not (the ADR-676-created confusion ADR-684 exists for); (c) keep (a)'s order but suppress `foreignPath` unless `path` is itself owned | **(b)** | All three report a true foreign path, so faithfulness is untouched and no interop row moves — the choice is entirely about whether the field means "here is something you did not already know". Under (a) it is populated on the common case and points at the gitdir *inside* the directory the message already names, which is noise, and the genuinely surprising case is indistinguishable from it. (b) gets the diagnostic ADR-684 asked for with **no extra rule**: ADR-684's "first in the deduplicated check order" and "omitted when it equals `path`" are kept verbatim, and the useful behaviour falls out of the order alone. (c) reaches the same observable by adding a conditional that has to be stated in the docs, tested in isolation and defended against a mutant — a guard where an array literal would do. Cost of (b) is one line in §3 and re-labelling the dedup table's rows; the set, the allowlist short-circuit and the 1/2/3 `stat` counts are order-independent, and the checked set is unchanged, so ADR-676 is untouched |
-| DN-4 | **How the first foreign path reaches the throw site.** The verdict is computed once in `finishLayout`; `DUBIOUS_OWNERSHIP` is built per command at `assertAcceptedRepository` off the **frozen** layout, and R12 forbids re-running the predicate there. ADR-678 ratified `untrusted?: true` as a flag, so today nothing carries a path | (a) **one further optional `RepositoryLayout` field** beside the two flags, present only when a foreign path was found, in the established `workTreeConfigBogus?: true` idiom; (b) **widen `untrusted` itself** from `true` to the foreign path (`untrusted?: FilePath`), so one field carries verdict and detail; (c) **keep it off the layout** and recompute the failing path at throw time | **(a)** | (c) is out on measurement, not taste: recomputing means `stat` calls per command, which contradicts R12's "zero per command" and the "verdict computed once per `openRepository`" contract §9 records as tsgit's TOCTOU posture. (b) is the smaller type but breaks the present-only-when-**true** idiom the layout's neighbouring flags established, silently changes `untrusted`'s type for any consumer already reading it as a boolean, and conflates "was it refused" with "which path failed" — two questions with different lifetimes. (a) is additive, keeps ADR-678's ratified flag exactly as ratified, costs one `api.json` regeneration, and has a side benefit worth naming: a consumer inspecting `repo.layout` of a refused repository sees the failing path without having to provoke an error. Its cost is that a third optional field appears on a public type for a diagnostic, which is why it is a decision and not a detail |
+| DN-3 | **The order of §3's deduplicated checked set**, now that R-684 makes its first element part of a public payload. As written the order is `[gitDir, commonDir, repoPath]`, inherited from R-676 where nothing observed it | (a) **keep `[gitDir, commonDir, repoPath]`** — `foreignPath` is populated on nearly every real refusal (an all-alien repository fails at `gitDir` first) and names `<repo>/.git`; (b) **reorder to `[repoPath, gitDir, commonDir]`** — `foreignPath` is *absent* exactly when the repository path itself is foreign (the ordinary case, where `path` already says everything) and *present* exactly when it is not (the R-676-created confusion R-684 exists for); (c) keep (a)'s order but suppress `foreignPath` unless `path` is itself owned | **(b)** | All three report a true foreign path, so faithfulness is untouched and no interop row moves — the choice is entirely about whether the field means "here is something you did not already know". Under (a) it is populated on the common case and points at the gitdir *inside* the directory the message already names, which is noise, and the genuinely surprising case is indistinguishable from it. (b) gets the diagnostic R-684 asked for with **no extra rule**: R-684's "first in the deduplicated check order" and "omitted when it equals `path`" are kept verbatim, and the useful behaviour falls out of the order alone. (c) reaches the same observable by adding a conditional that has to be stated in the docs, tested in isolation and defended against a mutant — a guard where an array literal would do. Cost of (b) is one line in §3 and re-labelling the dedup table's rows; the set, the allowlist short-circuit and the 1/2/3 `stat` counts are order-independent, and the checked set is unchanged, so R-676 is untouched |
+| DN-4 | **How the first foreign path reaches the throw site.** The verdict is computed once in `finishLayout`; `DUBIOUS_OWNERSHIP` is built per command at `assertAcceptedRepository` off the **frozen** layout, and R12 forbids re-running the predicate there. R-678 ratified `untrusted?: true` as a flag, so today nothing carries a path | (a) **one further optional `RepositoryLayout` field** beside the two flags, present only when a foreign path was found, in the established `workTreeConfigBogus?: true` idiom; (b) **widen `untrusted` itself** from `true` to the foreign path (`untrusted?: FilePath`), so one field carries verdict and detail; (c) **keep it off the layout** and recompute the failing path at throw time | **(a)** | (c) is out on measurement, not taste: recomputing means `stat` calls per command, which contradicts R12's "zero per command" and the "verdict computed once per `openRepository`" contract §9 records as tsgit's TOCTOU posture. (b) is the smaller type but breaks the present-only-when-**true** idiom the layout's neighbouring flags established, silently changes `untrusted`'s type for any consumer already reading it as a boolean, and conflates "was it refused" with "which path failed" — two questions with different lifetimes. (a) is additive, keeps R-678's ratified flag exactly as ratified, costs one `api.json` regeneration, and has a side benefit worth naming: a consumer inspecting `repo.layout` of a refused repository sees the failing path without having to provoke an error. Its cost is that a third optional field appears on a public type for a diagnostic, which is why it is a decision and not a detail |
 
 ## Test strategy
 
-[ADR-677](../adr/677-no-deny-by-default-trust-mode.md) fixes the division of labour, and it
+[R-677](../RULINGS.md) fixes the division of labour, and it
 is not the usual one. Because no deny-by-default mode ships, **the ownership semantics are
-proven in the unit tier** over the ADR-669 capability stub, not against real git. The interop
-tier proves the two halves that need no tsgit-side alien owner: ADR-675's `bareRepositories`
+proven in the unit tier** over the R-669 capability stub, not against real git. The interop
+tier proves the two halves that need no tsgit-side alien owner: R-675's `bareRepositories`
 matrix, which needs none at all, and git's own refusal bytes and exit codes under
 `GIT_TEST_ASSUME_DIFFERENT_OWNER`. The one thing neither reaches — that the node adapter reads
 a real `stat.uid` and compares it to a real process uid — runs only where the environment can
@@ -1412,7 +1412,7 @@ committed seeds.
 - **Identity** (lens 2): the empty entry array always yields `false` — 200 runs.
 - **Monotone extension** (lens 2): appending an entry never turns `true` into `false`; there
   is no negation in the array grammar (the reset semantic is explicitly not modelled,
-  ADR-673) — 200 runs.
+  R-673) — 200 runs.
 - **Wildcard absorption** (lens 2): an array containing `'*'` yields `true` for every path,
   whatever else it contains — 200 runs.
 - **Prefix soundness** (lens 3): for arbitrary `p` and `q`, `isAllowlisted(p, [q + '/*'])`
@@ -1422,7 +1422,7 @@ committed seeds.
 
 ### Unit — the gate in `finishLayout` (`test/unit/repository/resolve-layout.test.ts`, extended)
 
-**This is the home of the full ownership truth table (ADR-677), and it is load-bearing in a
+**This is the home of the full ownership truth table (R-677), and it is load-bearing in a
 way the other unit sections are not: no interop row re-proves any of it.** A stub
 `LayoutProbe` carrying a controllable, per-path `isOwnedByCaller` makes every cell reachable
 where CI cannot `chown`:
@@ -1434,11 +1434,11 @@ the `implicitBare` flag, **whether `readRepositoryFormat` ran at all** (a counti
 this is the R4 assertion and the only place the "config never participates" guarantee is
 mechanically enforced), and the resulting `layout.workDir` / `layout.bare`.
 
-The stub answers **per path**, not per repository, which is what makes ADR-676's checked set
+The stub answers **per path**, not per repository, which is what makes R-676's checked set
 testable. A recording stub captures the exact argument list, so each of these is a row:
 
 - **alien `gitDir`, owned repository path, nothing allowlisted** ⇒ untrusted. This is the
-  shape ADR-676 exists for, and the one a single-path predicate would admit.
+  shape R-676 exists for, and the one a single-path predicate would admit.
 - **alien `commonDir`, owned `gitDir` and repository path** (the linked-worktree shape) ⇒
   untrusted.
 - **owned everywhere** ⇒ trusted, with the recorded argument list asserted against §3's
@@ -1458,7 +1458,7 @@ Dedicated rows, each triggering exactly one guard:
 - untrusted + planted `core.worktree = /` ⇒ `layoutRootsOf(layout)` is **not** `['/']` —
   the Observed-exposure-#2 regression test, asserted on the root set itself.
 - untrusted + planted `core.bare = banana` ⇒ resolves without throwing, because Stage 2
-  never ran (the §1d ordering, expressed in tsgit's own terms — and the ADR-664 interaction
+  never ran (the §1d ordering, expressed in tsgit's own terms — and the R-664 interaction
   of §2).
 - untrusted + planted `extensions.refStorage` ⇒ the layout's ref backend is the **structural
   default**, and the counting stub shows Stage 2 did not run (§1d's fourth pin in tsgit's
@@ -1479,7 +1479,7 @@ Dedicated rows, each triggering exactly one guard:
 - The discovery-repository-path formula of §5, one row per §1c shape, asserting the `path`
   the refusal carries — including `$T/separate-work`-shaped gitfile discovery (origin, not the
   pointed-at gitdir) and linked-worktree discovery (worktree dir, not the common dir).
-- **`foreignPath`, three rows, isolated** (ADR-684, and they are the DN-3/DN-4 observables):
+- **`foreignPath`, three rows, isolated** (R-684, and they are the DN-3/DN-4 observables):
   exactly one checked path foreign and it is *not* the repository path ⇒ `foreignPath` names
   it and `path` still names the repository path; the repository path itself foreign ⇒
   `foreignPath` **absent**, asserted as absent rather than as equal to `path`; **two** checked
@@ -1499,17 +1499,17 @@ behaviour, and `assertOperationalRepository` gets one row proving it chains thro
 refuses. Plus:
 
 - a missing `HEAD` **and** `untrusted` ⇒ `NOT_A_REPOSITORY` (§1d's discovery-first row) —
-  and, under ADR-682's chaining, this now also proves the inner bare tier runs first;
+  and, under R-682's chaining, this now also proves the inner bare tier runs first;
 - `init` on an untrusted layout succeeding (R5, §7);
 - **a refused layout is not read from disk at all** — a counting `fs` stub asserts zero reads
   of `<commonDir>/config` across *both* read paths: `readConfig` (the parsed read) **and**
   `findFirstInvalidBoolean` (the token finder that `assertDiscoveryBooleansValid` uses). The
   second is not redundant: they share a cache entry today, so a guard placed one level too
   high passes the first assertion and fails the second. This is R5b, and it is the security
-  half of ADR-679, not merely its faithfulness half. Each is run for `untrusted` and
+  half of R-679, not merely its faithfulness half. Each is run for `untrusted` and
   `implicitBare` **separately**, because §1h measures both and one guard covering both is
   exactly the shape where a single test hides a missing disjunct;
-- **the tier-order regression test ADR-682 makes necessary**: `untrusted` **plus** a planted
+- **the tier-order regression test R-682 makes necessary**: `untrusted` **plus** a planted
   `core.bare = banana`, called through `assertAcceptedRepository` ⇒ `DUBIOUS_OWNERSHIP`, not
   `CONFIG_BAD_BOOLEAN_VALUE`. Under the ratified shape a config-derived check runs *ahead* of
   the refusal, so this row is what proves the empty scope — not an assert ordering — is
@@ -1525,7 +1525,7 @@ refuses. Plus:
 it is tested as one rather than sampled: the four survivors — `repo.config.get`, `.getAll`,
 `.getRegexp`, `.list` — each succeed with an empty repository scope, and every non-survivor
 refuses. The five config **writers** and all six `repo.remote` verbs get their own explicit
-rows, because they are the eleven ADR-682 repoints and a regression there is silent: the
+rows, because they are the eleven R-682 repoints and a regression there is silent: the
 writers would write into the attacker's file, and `remote` would answer from it. A
 representative operational command (`log`) covers the rest. These rows assert **behaviour,
 not tier membership** — which is what keeps them meaningful if a verb is ever moved, and why
@@ -1539,11 +1539,11 @@ tier membership itself is the guard's job (R16) rather than a test's.
 off), tmpdirs `realpath`-resolved, **one shared `beforeAll(fn, 60_000)` per scenario group**
 (the hook-timeout class), and a fresh `openRepository` after any git-side write.
 
-Three groups. **Two are always-on**, and between them they carry more than ADR-677 assumed:
+Three groups. **Two are always-on**, and between them they carry more than R-677 assumed:
 §1h's measurement that the `bareRepositories` refusal produces the *same* empty-config-scope
-posture as the ownership one means the whole ADR-679 mechanism can be co-refused against real
+posture as the ownership one means the whole R-679 mechanism can be co-refused against real
 git with no alien owner anywhere. The third group is gated, and its gate is written out in
-full below, because under ADR-677 it is not a convenience — it is the suite's honesty
+full below, because under R-677 it is not a convenience — it is the suite's honesty
 mechanism.
 
 **The predicates, evaluated once in module scope, before any `describe`:**
@@ -1558,7 +1558,7 @@ ALIEN_OWNER_AVAILABLE =
   probe:  mkdtemp() → fs.chown(dir, <any uid ≠ process.getuid()>, -1)
                     → fs.stat(dir) → rm -rf
   true  ⇔ the chown RESOLVES *and* the re-stat reports stat.uid !== process.getuid()
-  false ⇔ process.getuid is undefined                    (Windows, ADR-670)
+  false ⇔ process.getuid is undefined                    (Windows, R-670)
         ∨ the chown rejects                              (EPERM — this machine, and any
                                                           non-root POSIX job, §1j)
         ∨ the chown resolves but the re-stat still
@@ -1568,7 +1568,7 @@ ALIEN_OWNER_AVAILABLE =
 
 The re-stat is not defensive padding. Without it, a filesystem that silently ignores `chown`
 would run group C against a fixture the caller still owns, and every assertion in it would
-pass — for the wrong reason. That is precisely the vacuous green ADR-677 refuses, so the
+pass — for the wrong reason. That is precisely the vacuous green R-677 refuses, so the
 verdict is taken from what `stat` reports, never from the absence of a rejection.
 
 **What it logs when it skips.** A `false` verdict emits exactly one `console.warn` at module
@@ -1589,11 +1589,11 @@ the CI log carries it even when the warning scrolls away.
 
 | group | gate | scenarios |
 |---|---|---|
-| **A — the anchor: `bareRepositories`, both sides, always on** | `skipIf(!GIT_AVAILABLE)` | ADR-675 makes this the one part of the feature provable end-to-end against real git, on every platform, with no forcing and no escape hatch — so it carries the suite. **The predicate**, co-refusing with `git -c safe.bareRepository=explicit`: refuse on `cd bare.git`, `cd bare.git/refs`, `cd nb3.git` (non-bare, other name) and `cd wrap/.git-other`; **must not** refuse on `cd wrap/.git` (byte-identical to `.git-other`), `cd normal/.git`, `cd config-bare` (bare via `core.bare`), or any explicit-`gitDir` invocation; unchanged verdicts when `core.bare` is flipped on the `.git`-named and non-`.git`-named pair — the byte-identical rename pair is what pins the predicate rather than a plausible reading of it. **And the whole ADR-679 mechanism**, on the same fixtures, because §1h measures this refusal producing the identical empty-scope posture: with `user.name` planted locally, `git config user.name` and `repo.config.get` both report it absent; `git config --list` and `repo.config.list()` both omit the repository scope; a write refuses on both sides and leaves the value byte-unchanged; `remote` refuses on both sides. This is the group that makes the empty-config-scope contract a co-truth rather than a tsgit-side assertion. |
-| **B — git's own bytes, always on wherever the hatch exists** | `skipIf(!GIT_ASSUME_DIFFERENT_OWNER)` | Everything about git's side that needs no tsgit-side alien owner. The §1a refusal: exit 128, empty stdout, the four-line stderr byte-for-byte, single-quoted path on line 1 and unquoted on line 4 — asserted against tsgit's reconstruction of the same bytes from a synthesised `DUBIOUS_OWNERSHIP`, reading **`path` alone** — the reconstruction never touches `foreignPath`, which is what makes ADR-684 interop-neutral, and one row synthesises a payload *with* a `foreignPath` to prove the bytes do not move. This is how ADR-249 keeps the rendering out of the library and still pinned. The §1c named-path table, one row per route. The §1e value grammar as a **git-side golden table**, each row asserted against `isAllowlisted`'s verdict on the same inputs (§5), so the matcher and git agree row-for-row by construction rather than by eyeball. §1h's ordering rows (the bareRepository fatal precedes the ownership one; `safe.directory=*` does not lift it). §1g: a `safe.directory` written into the repository's **own** config admits neither tool (R6). What this group cannot do is refuse on tsgit's side for an ownership reason — that is group C, and no assertion here may be phrased as though it had. |
-| **C — the uid read itself, gated** | `skipIf(!ALIEN_OWNER_AVAILABLE)` | `chown` a fixture repository to another uid, then: unmodified `git` refuses and unmodified `openRepository(…).log()` refuses with `DUBIOUS_OWNERSHIP { path }` naming the same path; `trustedDirectories: [path]` admits both; `git init` and `repo.init()` both succeed on it (§7); and the ADR-676 superset row — `chown` the gitdir alone, leave the work tree owned, and assert tsgit refuses with `path` naming the work tree and **`foreignPath` naming the gitdir** (git's verdict here is *not* asserted, since ADR-676 accepted that it may differ and §9 records it). That last row is the only place ADR-684's field is exercised against a real alien owner rather than a stub, and it is also the exact shape ADR-684 was written for — which is worth stating, because it means the field's *usefulness*, unlike its semantics, is only demonstrated where group C runs. This is the only group that proves the predicate reads a real uid. It is **expected to skip** on developer machines and on any CI job without root, and the warning above is what makes that expectation visible rather than silent. |
+| **A — the anchor: `bareRepositories`, both sides, always on** | `skipIf(!GIT_AVAILABLE)` | R-675 makes this the one part of the feature provable end-to-end against real git, on every platform, with no forcing and no escape hatch — so it carries the suite. **The predicate**, co-refusing with `git -c safe.bareRepository=explicit`: refuse on `cd bare.git`, `cd bare.git/refs`, `cd nb3.git` (non-bare, other name) and `cd wrap/.git-other`; **must not** refuse on `cd wrap/.git` (byte-identical to `.git-other`), `cd normal/.git`, `cd config-bare` (bare via `core.bare`), or any explicit-`gitDir` invocation; unchanged verdicts when `core.bare` is flipped on the `.git`-named and non-`.git`-named pair — the byte-identical rename pair is what pins the predicate rather than a plausible reading of it. **And the whole R-679 mechanism**, on the same fixtures, because §1h measures this refusal producing the identical empty-scope posture: with `user.name` planted locally, `git config user.name` and `repo.config.get` both report it absent; `git config --list` and `repo.config.list()` both omit the repository scope; a write refuses on both sides and leaves the value byte-unchanged; `remote` refuses on both sides. This is the group that makes the empty-config-scope contract a co-truth rather than a tsgit-side assertion. |
+| **B — git's own bytes, always on wherever the hatch exists** | `skipIf(!GIT_ASSUME_DIFFERENT_OWNER)` | Everything about git's side that needs no tsgit-side alien owner. The §1a refusal: exit 128, empty stdout, the four-line stderr byte-for-byte, single-quoted path on line 1 and unquoted on line 4 — asserted against tsgit's reconstruction of the same bytes from a synthesised `DUBIOUS_OWNERSHIP`, reading **`path` alone** — the reconstruction never touches `foreignPath`, which is what makes R-684 interop-neutral, and one row synthesises a payload *with* a `foreignPath` to prove the bytes do not move. This is how R-249 keeps the rendering out of the library and still pinned. The §1c named-path table, one row per route. The §1e value grammar as a **git-side golden table**, each row asserted against `isAllowlisted`'s verdict on the same inputs (§5), so the matcher and git agree row-for-row by construction rather than by eyeball. §1h's ordering rows (the bareRepository fatal precedes the ownership one; `safe.directory=*` does not lift it). §1g: a `safe.directory` written into the repository's **own** config admits neither tool (R6). What this group cannot do is refuse on tsgit's side for an ownership reason — that is group C, and no assertion here may be phrased as though it had. |
+| **C — the uid read itself, gated** | `skipIf(!ALIEN_OWNER_AVAILABLE)` | `chown` a fixture repository to another uid, then: unmodified `git` refuses and unmodified `openRepository(…).log()` refuses with `DUBIOUS_OWNERSHIP { path }` naming the same path; `trustedDirectories: [path]` admits both; `git init` and `repo.init()` both succeed on it (§7); and the R-676 superset row — `chown` the gitdir alone, leave the work tree owned, and assert tsgit refuses with `path` naming the work tree and **`foreignPath` naming the gitdir** (git's verdict here is *not* asserted, since R-676 accepted that it may differ and §9 records it). That last row is the only place R-684's field is exercised against a real alien owner rather than a stub, and it is also the exact shape R-684 was written for — which is worth stating, because it means the field's *usefulness*, unlike its semantics, is only demonstrated where group C runs. This is the only group that proves the predicate reads a real uid. It is **expected to skip** on developer machines and on any CI job without root, and the warning above is what makes that expectation visible rather than silent. |
 
-The shape of this suite is a direct consequence of ADR-677, and the doc states the residual
+The shape of this suite is a direct consequence of R-677, and the doc states the residual
 plainly rather than letting a green run imply otherwise: **groups A and B prove everything
 except the uid comparison; the uid comparison is proven in the unit tier by construction and
 against a real alien owner only where one can exist.** No assertion in A or B may be worded
@@ -1611,13 +1611,13 @@ shims share `finishLayout`.
 Coverage per R14. App mutation budget on the new `domain/repository/` matcher, the touched
 `repository/resolve-layout.ts`, `repository/validate-options.ts`, `ports/layout-probe.ts`,
 `application/primitives/config-read.ts`, `application/primitives/config-scoped-read.ts`,
-`application/primitives/internal/repo-state.ts`, and both command files ADR-682 repoints
+`application/primitives/internal/repo-state.ts`, and both command files R-682 repoints
 (`commands/config.ts` and `commands/remote.ts`). `test-pyramid-budgets.json` updated for the
 new interop file; `check:write-surfaces` clean (`interopSurface: trust`); `reports/api.json`
 regenerated and committed.
 
 **And `check:architecture` green, which is a gate this design depends on but does not own.**
-ADR-682's allowlist guard is specified and built in the sibling format-gate design; here it is
+R-682's allowlist guard is specified and built in the sibling format-gate design; here it is
 a *precondition*, because §2's guarded claims and §9's fails-open residual are only true while
 it runs. Two consequences for this change: the four allowlisted verbs must be exactly the four
 of §10's contract table, and a PR that repoints a twelfth call site must fail the build rather
@@ -1627,29 +1627,29 @@ than a review.
 
 - **The `core.repositoryformatversion` / `extensions.*` acceptance gate** —
   `docs/design/repository-format-acceptance-gate.md`, in this PR but separately designed.
-  Shared surface, now three things rather than one: ADR-666 puts its refusals on the tier
-  ADR-679 builds here; ADR-682 names that tier `assertAcceptedRepository` for both, so the
+  Shared surface, now three things rather than one: R-666 puts its refusals on the tier
+  R-679 builds here; R-682 names that tier `assertAcceptedRepository` for both, so the
   eleven call sites move once, not twice; and the `CONFIG_SCOPE_NOT_AVAILABLE` `reason`
   literal the scoped-read guard needs is declared once and consumed by both. §1d's ordering
   pins are satisfied by the shared mechanism rather than by either gate sequencing against
   the other. This design neither creates nor edits that doc.
-- **ADR-682's architecture-tier allowlist guard** — required by this change, specified in the
+- **R-682's architecture-tier allowlist guard** — required by this change, specified in the
   sibling design (§2a there), consumed here. R16 and §2 state what it means for the security
   argument; the mechanism, its artefacts and its own tests belong to the doc that owns it, and
   duplicating the specification would create two descriptions of one audit.
 - **SHA-256 object format** (`docs/design/sha256-object-format.md`) and **reftable ref
   storage** (`docs/design/reftable-ref-storage.md`) — in this PR but separately designed.
-  ADR-667 pulled them in when it ratified accepting every `extensions.*` git knows, rather
+  R-667 pulled them in when it ratified accepting every `extensions.*` git knows, rather
   than accepting names tsgit would then misread, and their scope is now ratified well past
   that floor: full SHA-256 **write** parity
-  ([ADR-681](../adr/681-sha256-reaches-full-write-parity.md)) with bundle v3
-  ([ADR-683](../adr/683-bundle-v3-is-implemented-now.md)), and a complete reftable
+  ([R-681](../RULINGS.md)) with bundle v3
+  ([R-683](../RULINGS.md)), and a complete reftable
   read + write + compaction backend on all three adapters
-  ([ADR-680](../adr/680-reftable-ships-as-a-complete-backend.md)).
+  ([R-680](../RULINGS.md)).
   Neither interacts with the trust gate in either direction: both sit at the point of use,
   downstream of acceptance, and an untrusted repository never reaches them. The one contact
   point is confirmatory only —
-  [ADR-687](../adr/687-the-ref-backend-reaches-context-through-the-layout.md) resolves the
+  [R-687](../RULINGS.md) resolves the
   ref backend from the Stage-2 config read, which §2's placement already precedes and §1d now
   measures git precluding too.
 - **Reading `safe.directory` / `safe.bareRepository` from any config file** — global and
@@ -1658,10 +1658,10 @@ than a review.
 - **Environment-variable trust configuration** — no `GIT_TEST_ASSUME_DIFFERENT_OWNER`
   equivalent read from `process.env`, for the same no-environment rule that keeps
   `GIT_DIR` out (and which makes tsgit's explicit-route exemption safer than git's).
-- **A Windows owner check** — [ADR-670](../adr/670-the-ownership-gate-is-posix-only.md);
+- **A Windows owner check** — [R-670](../RULINGS.md);
   unmeasured, therefore undesigned. Closing it needs a Windows-hosted measurement of
   git-for-windows' refusal bytes and owner predicate first, not a design.
-- **A deny-by-default `trust` mode** — [ADR-677](../adr/677-no-deny-by-default-trust-mode.md)
+- **A deny-by-default `trust` mode** — [R-677](../RULINGS.md)
   rejected `trust: 'allowlist'`. The public surface is the three options of §4 and nothing
   added for the test harness; the consequence is the gated interop group of Test strategy and
   the residual in §9.
@@ -1675,6 +1675,6 @@ than a review.
 - **Local-path clone/fetch trust** — §1i measures git's asymmetry (`clone` from an alien
   local path refuses, `ls-remote` does not); tsgit has no local-path transport, so there is
   nothing to gate.
-- **Any rendered output** — the refusals are data (ADR-249). git's 4-line fatal and its
+- **Any rendered output** — the refusals are data (R-249). git's 4-line fatal and its
   `git config --global --add safe.directory` hint are reconstructed inside the interop test,
   never emitted by the library.

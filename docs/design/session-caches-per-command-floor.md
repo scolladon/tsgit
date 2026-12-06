@@ -12,13 +12,13 @@
 > expire`'s reachability rule, `branch.create`'s untyped start point), where a newly honoured
 > config key is refused the way git refuses it (`core.deltaBaseCacheLimit`), and where the tier
 > that refuses it takes `core.maxTreeDepth` with it — each recorded as a decision.
-> Status: revised against ADRs 850–860 and `docs/spike/config-validation-tier.md` → self-reviewed
-> ×3; ADRs 861–862 then folded in as bookkeeping (both settled as recommended). Three decisions went **against** an earlier draft's recommendation: the delta-base cache
-> honours `core.deltaBaseCacheLimit` at git's 96 MiB default on every adapter (ADR-852); the
-> `{ type, content }` cache value type lands **now**, as a major (ADR-854); and a malformed
+> Status: revised against R-850–R-860 and `docs/spike/config-validation-tier.md` → self-reviewed
+> ×3; R-861–R-862 then folded in as bookkeeping (both settled as recommended). Three decisions went **against** an earlier draft's recommendation: the delta-base cache
+> honours `core.deltaBaseCacheLimit` at git's 96 MiB default on every adapter (R-852); the
+> `{ type, content }` cache value type lands **now**, as a major (R-854); and a malformed
 > repo-settings key is refused at its own tier — the object-store read and write / index /
 > commit-graph boundaries plus git's own per-builtin calls — **not** at the eager operational gate
-> (ADR-859; the write entry by ADR-862), which also corrects this doc's own C2 pin (spike §5.3)
+> (R-859; the write entry by R-862), which also corrects this doc's own C2 pin (spike §5.3)
 > and moves `core.maxTreeDepth` off the gate.
 
 > **Post-review corrections (2026-09-14).** Implementation and two review cycles changed the
@@ -29,7 +29,7 @@
 >    miss the walk drops the bound, un-marks the leftover frontier and expands it to the root, so
 >    the verdict is exact full-ancestry reachability — as git's `unreachable()` does with
 >    `mark_limit = 0`. `HEAD` marks from every ref tip under `refs/`, never `HEAD` itself. A reflog
->    entry naming a never-written object is **kept**, as git's gentle lookup keeps it. ADR-857 was
+>    entry naming a never-written object is **kept**, as git's gentle lookup keeps it. R-857 was
 >    corrected to match; the R1–R7 matrix could not catch this because every case used `never`/`now`
 >    cutoffs or a parentless frontier commit.
 > 2. **The repo-settings verdict (D2-iii, D5).** A superseded verdict is detected by comparing the
@@ -94,52 +94,52 @@ pinned in this revision.
 | LRU | `src/domain/storage/lru-cache.ts` (142 lines) | `createLruCache(maxSizeBytes, maxEntries = ∞)` (no validation of `maxSizeBytes`; 0 is accepted and makes every `set` refuse); `set` throws on `byteSize <= 0` (`:93-95`) and **returns silently** on `byteSize > maxSizeBytes` (`:96-98`). `LruCache` is a **public** type (`domain/storage/index.ts:39`; `Context.deltaCache: LruCache<Uint8Array>`, `ports/context.ts:219`; 25 hits in `reports/api.json`). |
 | Loose-object cache value | `ports/context.ts:219, :281`; `object-resolver.ts:50` (`EMPTY_TREE_BYTES`), `:64-105` (`resolveObjectBytesWithDepth` returns `{ bytes, chainDepth }`), `:149-160` (`enforceCachedCap` scans for the NUL), `:246-262` (`verifyAndReturn` hashes the header-prefixed buffer), `:528-529` (`prependHeader`), `:533-545`, `:617-657` (`resolveBaseForRefDelta`), `:659-682` (`splitHeader`, `TextDecoder`), `:684-697` (`typeNameToPackType`), `:699-703` (`cacheEntry`, charges `bytes.length`) | `ctx.deltaCache` stores loose-format bytes (`<type> <size>\0content`). Seven creation sites type it `LruCache<Uint8Array>`: `adapters/{node,browser,memory}-adapter.ts:71/:38/:67`, `index.node.ts:115`, `index.browser.ts:94`, `index.default.ts:99`, `commands/fsck.ts:42` (`createNoDeltaCache`). Consumers: `read-object.ts:176` (`readRawObject` → `splitObject(resolved.bytes)`), `internal/blob-source.ts:89-92, :141, :153-162, :178-186` (cache arm + `verifyBufferedBytes` one-shot hash), `commands/internal/gc-pipeline.ts:1015` (`delete`), `repository.ts:729` (`clear`). `RawObject` (`primitives/types.ts:90-96`: `{ type, content, bytes }`) is **public** via `primitives/index.ts:96` `export type * from './types.js'` (4 hits in `reports/api.json`) — its own doc comment ("not re-exported from the primitives barrel") is stale. Nine `readRawObject` callers; eight use `type`/`content` only, one (`fsck/content-validation.ts:80`) hashes `raw.bytes`. |
 | Parsed-object memo | `src/application/primitives/internal/object-caches.ts` | Session-keyed `WeakMap` (`:47`); budget `deltaCache.maxSize × PARSED_OBJECT_MEMO_FRACTION (1/16)` (`:81, :99`) = 1 MiB at the default; entry cap 65 536 (`:92`) "never binds"; sizer adds `PARSED_OBJECT_FIXED_OVERHEAD_BYTES = 256` per entry (`:132, :149-171`) ⇒ ≤ 4 096 entries fit. Populated at `object-resolver.ts:121`. The module's own fraction sweep table (`:60-68`) was taken on the medium fixture — 5 000 commits, i.e. on the wrong side of the cliff. |
-| FlatTree cache | `src/application/primitives/read-head-tree.ts` | Session-keyed, `FLAT_TREE_CACHE_FRACTION = 1/16` (`:50, :68-71`), `flatTreeByteSize` = 48 + Σ(path + oid + 110) (`:112-118`) ≈ 164 B × entries ⇒ medium HEAD (20 000 files) = 3.3 MB > 1 MiB → `set` refused on every `status`/`rm`; break-even ≈ 6 400 tracked files. Key `(rootTreeOid, maxDepth)` (ADR-726, carried forward by ADR-851). Consumers: `status.ts:162`, `rm.ts:171`. |
-| Delta-base cache | `src/application/primitives/pack-registry.ts:187-199` (`DeltaBaseCacheEntry = { type, content, chainDepth }`), `:629` (`DELTA_BASE_CACHE_MAX_ENTRIES = 65_536`), `:631-643` (`createPackRegistry(ctx): PackRegistry`, **synchronous**, `createLruCache<DeltaBaseCacheEntry>(ctx.deltaCache.maxSize, 65_536)`), `:919, :961` (`clear` on refresh/dispose); `object-caches.ts:249-274` (`deltaBaseCacheEntrySize` = content + 200 B; `cacheDeltaBase` returns `void`); `object-resolver.ts:471-531` | Sized at `ctx.deltaCache.maxSize` — a **full additional** budget (ADR-736, now superseded on this point by ADR-852). Registry creation: `read-object.ts:39` `registryCache: WeakMap<Session, PackRegistry>`, `:47-53` `getPackRegistry(ctx)` **synchronous**, `:63-65` `refreshPackRegistry`, `:72-74` `disposePackRegistry`; 19 `getPackRegistry` call sites across 14 files (all inside `async` functions) plus one direct `createPackRegistry` in `commands/fetch-missing.ts:66`. None of `getPackRegistry` / `createPackRegistry` / `PackRegistry` / `DeltaBaseCacheEntry` is in `reports/api.json`. The registry reads **no** config today. The unwind loop `:504-519` inserts one full intermediate per level, nearest-the-base first. |
+| FlatTree cache | `src/application/primitives/read-head-tree.ts` | Session-keyed, `FLAT_TREE_CACHE_FRACTION = 1/16` (`:50, :68-71`), `flatTreeByteSize` = 48 + Σ(path + oid + 110) (`:112-118`) ≈ 164 B × entries ⇒ medium HEAD (20 000 files) = 3.3 MB > 1 MiB → `set` refused on every `status`/`rm`; break-even ≈ 6 400 tracked files. Key `(rootTreeOid, maxDepth)` (R-726, carried forward by R-851). Consumers: `status.ts:162`, `rm.ts:171`. |
+| Delta-base cache | `src/application/primitives/pack-registry.ts:187-199` (`DeltaBaseCacheEntry = { type, content, chainDepth }`), `:629` (`DELTA_BASE_CACHE_MAX_ENTRIES = 65_536`), `:631-643` (`createPackRegistry(ctx): PackRegistry`, **synchronous**, `createLruCache<DeltaBaseCacheEntry>(ctx.deltaCache.maxSize, 65_536)`), `:919, :961` (`clear` on refresh/dispose); `object-caches.ts:249-274` (`deltaBaseCacheEntrySize` = content + 200 B; `cacheDeltaBase` returns `void`); `object-resolver.ts:471-531` | Sized at `ctx.deltaCache.maxSize` — a **full additional** budget (R-736, now superseded on this point by R-852). Registry creation: `read-object.ts:39` `registryCache: WeakMap<Session, PackRegistry>`, `:47-53` `getPackRegistry(ctx)` **synchronous**, `:63-65` `refreshPackRegistry`, `:72-74` `disposePackRegistry`; 19 `getPackRegistry` call sites across 14 files (all inside `async` functions) plus one direct `createPackRegistry` in `commands/fetch-missing.ts:66`. None of `getPackRegistry` / `createPackRegistry` / `PackRegistry` / `DeltaBaseCacheEntry` is in `reports/api.json`. The registry reads **no** config today. The unwind loop `:504-519` inserts one full intermediate per level, nearest-the-base first. |
 | Config read | `src/application/primitives/config-read.ts` (1 737 lines) | Session-keyed `cache` (`:256`) validated by `coalescedMtimeKey` (`:228-248`, coalesces **concurrent** stats only) on every `readConfigEntry` (`:342-356`) — one `stat` per sequential `readConfig`. 48 call sites across 29 `src/` files. `ParsedConfig.core` (`:44-57`) is a typed record (`maxTreeDepth?: number` at `:57`) built by `mergeCore` (`:963-970`) → `applyCoreEntry` → per-key appliers (`applyMaxTreeDepthEntry:900-905`, lenient: an invalid value merges as absent) → `finalizeCore` (`:1450-1466`). Refusals live in separate finders over the cached tokens: `findLastInvalidMaxTreeDepth` (`:736-768`, last-wins, `parseGitInt` + C-int narrowing), `findFirstInvalidPackInt` (`:676-703`) whose `checkPackWindowMemoryBound` (`:1240-1245`) is git's **unsigned-long** grammar (`parseGitInt(value, GIT_UINT64_MAX)`, negative ⇒ `'invalid unit'`). `gateVerdictCache` (`:279`) is session-keyed and **not** mtime-keyed. Import closure of `config-read.ts` (depcruise, 78 modules): `config-scoped-read.ts`, `internal/config-key.ts`, `internal/config-scope.ts`, `path-layout.ts`, `internal/layout-verdict.ts` + domain/ports — **no** object-store module (`pack-registry`, `read-object`, `object-resolver`, `object-caches`, `blob-source`, `read-head-tree`). |
-| Gate | `src/application/primitives/internal/repo-state.ts` | `hasUsableHead` (`:130-144`): `lstat HEAD` → symlink ⇒ `readlink` + `isRefsLinkText`; else `readUtf8` + `isValidHeadContent`. Runs on **every** command (`assertOperationalRepository:320-325`, `assertRepository:98-103`) ahead of the session-memoised verdict (`computeGateVerdict:305-309` = `assertTrustedAndFormat` → `assertEagerConfigValid:211-244`). `assertEagerConfigValid` throws `core.maxTreeDepth` **first** (last-wins finder; the "first regardless of line order" pin was measured on `status`/`commit`, two of the 5 minority commands, and generalised — spike §6, superseded by ADR-859), then the lowest-line entry among five streaming classes (valueless string, compression, core boolean, `logAllRefUpdates`, `[diff "x"]` boolean). `readHeadRaw` (`:351-355`) already resolves HEAD **through the ref store** — it is not a third reader. |
+| Gate | `src/application/primitives/internal/repo-state.ts` | `hasUsableHead` (`:130-144`): `lstat HEAD` → symlink ⇒ `readlink` + `isRefsLinkText`; else `readUtf8` + `isValidHeadContent`. Runs on **every** command (`assertOperationalRepository:320-325`, `assertRepository:98-103`) ahead of the session-memoised verdict (`computeGateVerdict:305-309` = `assertTrustedAndFormat` → `assertEagerConfigValid:211-244`). `assertEagerConfigValid` throws `core.maxTreeDepth` **first** (last-wins finder; the "first regardless of line order" pin was measured on `status`/`commit`, two of the 5 minority commands, and generalised — spike §6, superseded by R-859), then the lowest-line entry among five streaming classes (valueless string, compression, core boolean, `logAllRefUpdates`, `[diff "x"]` boolean). `readHeadRaw` (`:351-355`) already resolves HEAD **through the ref store** — it is not a third reader. |
 | Ref store | `src/application/primitives/ref-store.ts` (913 lines) | Context-identity-keyed store (`:270-279`, deliberately not session-keyed — `:243-269`). `loadPackedRefs` (`:376-391`): `exists` (a `stat` on Node, `node-file-system.ts:719-730`) then `stat`, cache keyed `mtimeMs:size`. `readLooseContent` (`:393-401`) `readUtf8` follows symlinks. `resolveDirect` (`:403-415`) loose-then-packed. `collectCandidateNames` (`:532-542`) holds the packed **entries with oids**; `listRefs` (`:561-569`) still `resolveEntry`s every name serially. `packRefs` (`:875-898`): serial `exists` per packable (`:881-885`), pooled `buildPackedEntry`, serial `rm` (`:890-892`). `verifyIntegrity` (`:575-597`) serial too (fsck's; not in scope). |
 | Scoped config | `src/application/primitives/internal/config-scope.ts:52-76`, `config-scoped-read.ts:148-166` | `isWorktreeScopeActive` raw-reads + `parseIniSections` the local file **outside every cache**, reached from `resolveScopePath('worktree')`. `readSingleScope` (module-private) already caches local sections behind an mtime key. Import direction today: `config-scoped-read.ts → internal/config-scope.ts` (`:8`). |
 | Reflog append | `src/application/primitives/record-ref-update.ts` (66 lines), `src/adapters/node/node-file-system.ts:705-712` | `isLoggable` reads config (`:51`) and `resolveReflogIdentity` reads it again (`reflog-identity.ts:26`); `appendUtf8` runs `mkdir -p` before every append (`:709`). |
 | Loose enumeration | `ref-store.ts:561-569, :881-892`, `reflog.ts:234-241`, `list-worktrees.ts:202-205` | All `for … await` serial. `boundedMapFor(ctx, 'ioBound', items, worker)` (`internal/concurrency.ts:53-58`) preserves input order and propagates the first rejection. |
 | rev-parse sweep | `src/application/commands/rev-parse.ts:61-77`, `commands/internal/commit-ish.ts:22` | `refCandidates(base)` builds 6 strings eagerly; each miss throws `REF_NOT_FOUND` from `resolveDirectChain` (`resolve-ref.ts:51-53`) on top of the adapter's `FILE_NOT_FOUND`; the `catch {}` swallows **every** error. |
-| reflog expire | `src/application/commands/reflog.ts:156-241` | `collectReachable` walks **all** history from **every** ref tip (`:224-232`) on every `expire`; `keepEntry` (`:213-221`) = `timestamp >= (reachable(newId) ? expireCut : unreachableCut)`. ADR-064's "fully faithful" claim is superseded by ADR-857 (pins R1–R7). |
+| reflog expire | `src/application/commands/reflog.ts:156-241` | `collectReachable` walks **all** history from **every** ref tip (`:224-232`) on every `expire`; `keepEntry` (`:213-221`) = `timestamp >= (reachable(newId) ? expireCut : unreachableCut)`. R-064's "fully faithful" claim is superseded by R-857 (pins R1–R7). |
 | Options | `src/index.node.ts:49-53` (`deltaCacheMaxBytes`, `deltaCacheMaxEntries`), `index.browser.ts:42-43`, `index.default.ts:99` (bytes only), three adapters (`:27-28`, `:21-22`, `:21-22`) | `DEFAULT_DELTA_CACHE_BYTES = 16 MiB` in six places. `validateOptions` (`repository/validate-options.ts:37-56`, called from `index.node.ts:57`, `index.browser.ts:63`, `index.default.ts:47`, `repository.ts:554`) validates **neither** `deltaCacheMaxBytes` nor `deltaCacheMaxEntries` today — `ValidatableOptions` (`:9-20`) does not carry them. |
 | Harness | `test/bench/` | `rev-parse.bench` (HEAD only), `cat-file.bench`, `log.bench` (2 rows), `status.bench` (tiered), `delta-chain-read.bench` (3 rows incl. "8 tips sharing deep OFS ancestor levels"), `loose-read.bench`, `commit.bench`. **No** tag-list or branch-list bench. fs-count shim pattern: `fs-count.cjs` in `.claude/perf-31-1-closure-walks-prompt.md:107-113`; unit-level: `instrumentedContext` (`test/unit/application/primitives/fixtures.ts:343`). `tooling/bench-ab.ts` (`npm run bench:ab -- <base> [head] [rounds]`). |
 
 ### Constraints this design lives under
 
-- **ADR-226** git-faithfulness binds the data and on-disk state; **ADR-249** no rendering
+- **R-226** git-faithfulness binds the data and on-disk state; **R-249** no rendering
   options — nothing here adds a display knob. Cache budgets are library tuning, not output;
   `core.deltaBaseCacheLimit` is a config key git honours, so its parse grammar and its refusal
   are pinned (section C), not the resulting cache size.
-- **ADR-850** config is read once per command at the operational gate (D5). **ADR-851** derived
-  caches are entry-bound on explicit budgets, conservative defaults (D2). **ADR-852** the
+- **R-850** config is read once per command at the operational gate (D5). **R-851** derived
+  caches are entry-bound on explicit budgets, conservative defaults (D2). **R-852** the
   delta-base cache honours `core.deltaBaseCacheLimit`, git's 96 MiB default, every adapter (D2).
-  **ADR-853** `LruCache.set(): boolean` (D1). **ADR-854** `{ type, content }` in `ctx.deltaCache`
-  now, as a major (D3). **ADR-855** HEAD freshness is the gate's `lstat` identity, `ino === 0`
-  adapters re-read (D4). **ADR-856** the HEAD slot keys on Context identity (D4). **ADR-857**
-  `reflog expire` follows git's reachability rule (D8). **ADR-858** the explicit
+  **R-853** `LruCache.set(): boolean` (D1). **R-854** `{ type, content }` in `ctx.deltaCache`
+  now, as a major (D3). **R-855** HEAD freshness is the gate's `lstat` identity, `ino === 0`
+  adapters re-read (D4). **R-856** the HEAD slot keys on Context identity (D4). **R-857**
+  `reflog expire` follows git's reachability rule (D8). **R-858** the explicit
   `deltaBaseCacheMaxBytes` option suppresses the key — not read, not validated — as git's `-c`
-  does (D2-ii, D2-iii). **ADR-859** the repo-settings class `{ core.maxTreeDepth,
+  does (D2-ii, D2-iii). **R-859** the repo-settings class `{ core.maxTreeDepth,
   core.deltaBaseCacheLimit }` is validated by one `assertRepoSettingsValid(ctx)` at the
   object-store / index / commit-graph boundary plus explicit calls transcribing git's own
   per-builtin `prepare_repo_settings` sites; only the class moves, no verb moves between gates
-  (D2-iii). **ADR-860** `branch.create` verifies its start point peels to a commit (D12).
-  **ADR-861** that refusal reuses `UNEXPECTED_OBJECT_TYPE` with `expected: 'commit'` — no new
-  code (D12). **ADR-862** the object-write entry (`writeObject`) is a fourth repo-settings
+  (D2-iii). **R-860** `branch.create` verifies its start point peels to a commit (D12).
+  **R-861** that refusal reuses `UNEXPECTED_OBJECT_TYPE` with `expected: 'commit'` — no new
+  code (D12). **R-862** the object-write entry (`writeObject`) is a fourth repo-settings
   boundary, through the same session-memoised fast path; `notes.add`'s transcribed call is not
   written (D2-iii). These thirteen are settled; the [decision record](#decision-candidates)
   below restates each with its outcome.
-- **ADR-722** caches key on `ctx.session`; `deriveContext` mints a fresh token on gitDir /
+- **R-722** caches key on `ctx.session`; `deriveContext` mints a fresh token on gitDir /
   commonDir / fs-root-set / hash-algorithm change. The ref store is the documented exception
-  (Context identity, `ref-store.ts:243-269`); ADR-856 extends that exception to the HEAD slot.
-- **ADR-726 / 727 / 736 / 064** are superseded in scope (their carried-forward parts are named
-  in ADR-851/852/857): the `(rootTreeOid, maxDepth)` key, gitlink preservation and the floor-at-1
+  (Context identity, `ref-store.ts:243-269`); R-856 extends that exception to the HEAD slot.
+- **R-726 / 727 / 736 / 064** are superseded in scope (their carried-forward parts are named
+  in R-851/R-852/R-857): the `(rootTreeOid, maxDepth)` key, gitlink preservation and the floor-at-1
   sizer; the per-session memo and deep-readonly `CommitData`; the delta-base cache being
   **additive**, `DELTA_BASE_CACHE_MAX_ENTRIES` and the 200 B sizer term; the `reflog` command
-  shape. **ADR-788** the index-pass base cache has its own budget and is outside the family.
-- **ADR-637** is superseded in scope by ADR-859. Carried forward: `core.maxTreeDepth` is the
+  shape. **R-788** the index-pass base cache has its own budget and is outside the family.
+- **R-637** is superseded in scope by R-859. Carried forward: `core.maxTreeDepth` is the
   cap's identity, honoured unclamped with a 2048 default, the `slashCount > cap` predicate, one
   shared source per site, `CONFIG_BAD_NUMERIC_VALUE` with no new public surface, the local-only
   `readConfig` scope divergence, and the lazy twin `resolveMaxTreeDepth` at the tree-walk
@@ -148,14 +148,14 @@ pinned in this revision.
   the pattern the new key follows — spike §6 shows that shape already drifted on tier and on
   order; both keys now share one tier (D2-iii). The epoch changes *when* the key is stat'd, never
   what is resolved.
-- **ADR-351** one config cache, one invalidation point — the epoch is a bit on that cache.
-- **ADR-707** `packRefs` surface; **ADR-709/294** common-dir rule.
+- **R-351** one config cache, one invalidation point — the epoch is a bit on that cache.
+- **R-707** `packRefs` surface; **R-709/R-294** common-dir rule.
 - `.claude/workflow/surface-gates.md`: `LruCache`, `Context`, `RawObject`, `parseObject`,
   `OpenNodeRepositoryOptions` / `OpenRepositoryOptions` are public → `reports/api.json`
   regenerated in the slice that changes each; no new Tier-1 command; no new error code
   (`CONFIG_BAD_NUMERIC_VALUE`, `INVALID_OPTION` and `UNEXPECTED_OBJECT_TYPE` already exist —
-  D12's refusal reuses the last, ADR-861).
-- **Release line.** Phase 31 is scoped as the **v5** line (`docs/BACKLOG.md:572`). ADR-854's
+  D12's refusal reuses the last, R-861).
+- **Release line.** Phase 31 is scoped as the **v5** line (`docs/BACKLOG.md:572`). R-854's
   public value-type change is breaking; the commit that lands it carries the conventional-commit
   `!` marker so release-please cuts `5.0.0` — budgeted, not forced by this item alone.
 - Structure of 31.3: it owns the adapter I/O strategy (sync fast path, `tryLstat`/`tryReadUtf8`,
@@ -170,8 +170,8 @@ pinned in this revision.
    per-call resolutions are `walk-tree.ts:133`'s other 11 callers, each one `stat` per
    `walkTree` outside an epoch. (e) still covers them; the 10 010 is gone already.
 2. **"`pack-registry.ts:639-642` … comment says shared."** The call is `:640-643`; the comment
-   at `:633-639` already says *additive* (ADR-736 replaced the "shared budget" text). The
-   ~33 MiB provisioning was documented, not accidental — and is now moot: ADR-852 sizes the
+   at `:633-639` already says *additive* (R-736 replaced the "shared budget" text). The
+   ~33 MiB provisioning was documented, not accidental — and is now moot: R-852 sizes the
    cache from `core.deltaBaseCacheLimit`, not from `deltaCacheMaxBytes` at all.
 3. **"`record-ref-update.ts:39-53` two back-to-back `readConfig`."** One is `isLoggable`'s
    (`:51`); the other is inside `resolveReflogIdentity` (`reflog-identity.ts:26`). Folding
@@ -181,23 +181,23 @@ pinned in this revision.
    Additionally: for a **symlinked HEAD** `readLooseContent` follows the link and returns the
    branch's oid, so `resolveDirect('HEAD')` reports `direct` (detached) where git reports
    `symbolic` (Pin H1). A pre-existing divergence that (d)'s sole reader fixes by construction —
-   ADR-855 records it.
+   R-855 records it.
 5. **"one-slot cache keyed on the gate's `lstat` `(mtime,size,ino)`."** The memory adapter reports
    `ino: 0` for every file (`memory-file-system.ts:548`) and the browser adapter likewise
    (`browser-file-system.ts:330`), both with millisecond `mtimeMs`. A key of that shape is
    **degenerate** on two of three adapters. 187 raw `writeUtf8(…/HEAD)` calls across 66 unit-test
-   files rewrite HEAD between commands on the memory adapter. ADR-855.
+   files rewrite HEAD between commands on the memory adapter. R-855.
 6. **"`LruCache.set` reports a refusal."** `LruCache` is public (`Context.deltaCache`), so the
    return-type change regenerates `reports/api.json`; nine `set` call sites must each say what
-   they do with the verdict (D1 table). ADR-853.
+   they do with the verdict (D1 table). R-853.
 7. **"`runExpire` walks all history even when `expireCut === unreachableCut` makes reachability
    unobservable."** Git's no-walk condition is `expire_unreachable <= expire_total`, and git's
    keep rule is not tsgit's (Pins R1–R7). "Unobservable" is a property of git's rule, not of
-   `===`. ADR-857.
+   `===`. R-857.
 8. **"config freshness … next *read* → next *command*."** The verdict memo (`gateVerdictCache`)
    is already "per session until `invalidateConfigCache`" — a raw external edit that makes
    `[core]` malformed after the first command is **not** refused by later commands today. The
-   gate's single stat closes that gap (D5); ADR-850.
+   gate's single stat closes that gap (D5); R-850.
 9. **"`tag.list` with 2000 packed tags = 6005 fs calls."** Per packed-only name: `readUtf8`
    (ENOENT) + `exists` + `stat` = 3 × 2 000 = 6 000, plus the gate. After (d)+(e)+(f): ≈ 5.
 10. **"`isWorktreeScopeActive` … through `readSingleScope('local')`."** `readSingleScope` is
@@ -210,14 +210,14 @@ pinned in this revision.
     omits both; a `0` or a negative silently yields a dead cache — the failure mode this item
     exists to remove). D2 validates all five cache options at the facade boundary.
 12. **"store `{type, content}` and retire the `prependHeader`/`splitHeader` round trip."** The
-    first draft deferred this to 31.3; ADR-854 takes it now. `RawObject` is public despite its
+    first draft deferred this to 31.3; R-854 takes it now. `RawObject` is public despite its
     comment (correction in the table above), so `bytes` leaving it is part of the same major.
 13. **`core.deltaBaseCacheLimit` is not "async config at registry creation, wrong for a browser
-    tab" as the first draft argued** — ADR-852 weighed both and chose parity. What the draft did
+    tab" as the first draft argued** — R-852 weighed both and chose parity. What the draft did
     not check, and section C pins: git 2.55 parses the key with its unsigned-long grammar
     (`k`/`m`/`g` accepted, `0` accepted, negative and empty are `invalid unit`, oversize is `out
     of range`), resolves it **last-wins**, does **not** validate a file value a command-line `-c`
-    overrides (C5 → ADR-858), and dies on a malformed value in exactly the commands that reach
+    overrides (C5 → R-858), and dies on a malformed value in exactly the commands that reach
     `prepare_repo_settings` (`repo-settings.c:142`, the key's only library read site) — by
     touching the object store, the index or a derived structure, or through one of four builtins
     that call it in their own prologue — and nowhere else (spike §3). The previous revision read
@@ -225,7 +225,7 @@ pinned in this revision.
     the verbs tsgit would over-refuse; both were wrong (spike §5.2–5.3: the two rows are
     fixture-conditional — both die as soon as one note / one loose ref exists — and `remote.*`
     sits on the acceptance tier, which never ran the eager check). The refusal is therefore not a
-    placement to choose but a tier to transcribe: ADR-859, D2-iii.
+    placement to choose but a tier to transcribe: R-859, D2-iii.
 
 ---
 
@@ -233,12 +233,12 @@ pinned in this revision.
 
 | # | Requirement | Oracle |
 |---|---|---|
-| R1 | The two derived caches **engage on the medium fixture** under default options: the parsed memo retains all 5 000 walked commits (entry-bound, 32 768 default — ADR-851); `readHeadTree` on a 20 000-entry HEAD (3.3 MB against an 8 MiB budget) is a cache hit on the second call. A refused `set` is **observable** (`false`, ADR-853) so neither can go dead silently again; the valve-ordering invariant is a test, not a comment. | `object-caches.test`: 5 000 distinct entries → `entryCount === 5 000`; `read-head-tree.test`: second call issues zero object reads (`instrumentedContext`), `set` returned `true`; `bench:ab` `log()` medium ≈ 2× lower, `status()` medium not worse (local only until 31.4 — see D11). |
-| R2 | **Per-command floor** (Node, warm, ADR-850): `revParse('HEAD')` = 3 fs calls / 6 libuv hops (was 4 / 13); `catFile` = 2 calls / 2 hops (was 2 / 5 — the `readFile HEAD` becomes a `stat .git/config`); `branch.create` ≤ 13 + its new object read (was 16; exact before/after recorded — D12 adds one `readObject` of the start point, which git also performs); no command issues more than one `stat .git/config` and one `lstat HEAD` per gate; the pack registry's config read **and** the repo-settings check (D2-iii) inside a gated command issue **zero** stats, and the settled-verdict fast path adds no promise hop to `getPackRegistry` / `commitHeader` on a warm session. | `floor-oracle.mjs` under `fs-count.cjs` on `medium-v3` (recorded in the PR); unit: `instrumentedContext` over `assertOperationalRepository` + `resolveRef('HEAD')` sequences and over a first `readObject` / `readIndex` / `commitHeader` after a gate (no `stat` of `config`). `rev-parse.bench`/`cat-file.bench`/`log.bench` main-vs-branch. |
+| R1 | The two derived caches **engage on the medium fixture** under default options: the parsed memo retains all 5 000 walked commits (entry-bound, 32 768 default — R-851); `readHeadTree` on a 20 000-entry HEAD (3.3 MB against an 8 MiB budget) is a cache hit on the second call. A refused `set` is **observable** (`false`, R-853) so neither can go dead silently again; the valve-ordering invariant is a test, not a comment. | `object-caches.test`: 5 000 distinct entries → `entryCount === 5 000`; `read-head-tree.test`: second call issues zero object reads (`instrumentedContext`), `set` returned `true`; `bench:ab` `log()` medium ≈ 2× lower, `status()` medium not worse (local only until 31.4 — see D11). |
+| R2 | **Per-command floor** (Node, warm, R-850): `revParse('HEAD')` = 3 fs calls / 6 libuv hops (was 4 / 13); `catFile` = 2 calls / 2 hops (was 2 / 5 — the `readFile HEAD` becomes a `stat .git/config`); `branch.create` ≤ 13 + its new object read (was 16; exact before/after recorded — D12 adds one `readObject` of the start point, which git also performs); no command issues more than one `stat .git/config` and one `lstat HEAD` per gate; the pack registry's config read **and** the repo-settings check (D2-iii) inside a gated command issue **zero** stats, and the settled-verdict fast path adds no promise hop to `getPackRegistry` / `commitHeader` on a warm session. | `floor-oracle.mjs` under `fs-count.cjs` on `medium-v3` (recorded in the PR); unit: `instrumentedContext` over `assertOperationalRepository` + `resolveRef('HEAD')` sequences and over a first `readObject` / `readIndex` / `commitHeader` after a gate (no `stat` of `config`). `rev-parse.bench`/`cat-file.bench`/`log.bench` main-vs-branch. |
 | R3 | `tag.list` over N packed-only tags issues **O(1)** fs calls beyond the loose walk (was 3N); `branch.list` over N loose branches resolves through the `ioBound` pool. | New `tag-list.bench` (2 000 / 10 000 packed) and `branch-list.bench` (1 000 loose), `bench:ab` ≥ 4× lower on both; unit fs-count on `listRefs`. |
-| R4 | The config freshness contract is exactly ADR-850's, documented on `internals.md` (`readConfig`, `invalidateConfigCache`), with the set of tests that needed an explicit `invalidateConfigCache` enumerated in the PR. `core.deltaBaseCacheLimit` is read **once per pack registry** (per session) — ledger row L7. | `config-read.test` epoch matrix (D5); the unit suite's failing set when the epoch lands is the enumeration. |
-| R5 | **Observable behaviour unchanged** — object bytes, ref/reflog contents, refusal codes and messages — except the pinned faithfulness changes: symlinked HEAD resolves `symbolic` (Pin H1, ADR-855); `reflog expire` follows git's rule (Pins R1–R7, ADR-857); a malformed `core.deltaBaseCacheLimit` is refused `CONFIG_BAD_NUMERIC_VALUE` with git's `reason` (Pins C1–C4) at the repo-settings tier (ADR-859) and never when `deltaBaseCacheMaxBytes` is supplied (C5, ADR-858); `core.maxTreeDepth` moves to that tier — `branch.list`, `tag.list`, `branch.rename` now **run** on a malformed value, `notes.list` and `packRefs` run on the idle fixture and refuse otherwise, and when a streaming class is malformed on the same file the gate names it first in the 19 commands where git does (spike §6), leaving `status`, `commit`, `diff`, `bundle.create`, `rebase` (+ `maintenance` for the new key only) as the recorded ordering residual (D2-iii); the object-write entry refuses the class as well — `notes.add` on a ref-less repository writes nothing (N4) and Tier-2 `writeObject` / `writeTree` refuse where `hash-object -w` / `write-tree` die (H, ADR-862); `branch.create` refuses a non-commit start point — `UNEXPECTED_OBJECT_TYPE`, `expected: 'commit'` (ADR-861) — and lands an annotated tag on its peeled commit (Pins B1–B8, ADR-860). Every freshness window that changes is listed in the [ledger](#freshness-ledger-what-an-external-writer-can-observe). | Existing interop suites green — `max-tree-depth-config-interop` re-run **unchanged** (every row it pins holds under the new tier); new `head-symlink-interop`, `repo-settings-config-interop`, `branch-start-point-interop`; extended `reflog-interop` matrix and `config-interop` (correction 8); `packed-refs-interop`/`pack-refs-interop` unchanged. |
-| R6 | `npm run validate` green; `npm run check:architecture` green with the new edges `pack-registry → internal/resolve-delta-base-cache-limit → config-read` and `{ read-object, pack-registry, write-object, read-index, internal/read-commit-graph, the 9 transcribing command files } → internal/repo-settings-gate → config-read`; mutation budget intact (app ≥ 95); `reports/api.json` regenerated for `LruCache.set`, the five validated options, `Context.deltaCache`'s value type, `RawObject`, `parseObjectContent` (no error-code change — ADR-861); the breaking commit carries `!`; docs per [Docs consequences](#docs-consequences); backlog 31.2 ticked by the docs phase. | Bare gate runs into files (`echo $?`); `npm run docs:json` diff committed in the slice adding each public change. |
+| R4 | The config freshness contract is exactly R-850's, documented on `internals.md` (`readConfig`, `invalidateConfigCache`), with the set of tests that needed an explicit `invalidateConfigCache` enumerated in the PR. `core.deltaBaseCacheLimit` is read **once per pack registry** (per session) — ledger row L7. | `config-read.test` epoch matrix (D5); the unit suite's failing set when the epoch lands is the enumeration. |
+| R5 | **Observable behaviour unchanged** — object bytes, ref/reflog contents, refusal codes and messages — except the pinned faithfulness changes: symlinked HEAD resolves `symbolic` (Pin H1, R-855); `reflog expire` follows git's rule (Pins R1–R7, R-857); a malformed `core.deltaBaseCacheLimit` is refused `CONFIG_BAD_NUMERIC_VALUE` with git's `reason` (Pins C1–C4) at the repo-settings tier (R-859) and never when `deltaBaseCacheMaxBytes` is supplied (C5, R-858); `core.maxTreeDepth` moves to that tier — `branch.list`, `tag.list`, `branch.rename` now **run** on a malformed value, `notes.list` and `packRefs` run on the idle fixture and refuse otherwise, and when a streaming class is malformed on the same file the gate names it first in the 19 commands where git does (spike §6), leaving `status`, `commit`, `diff`, `bundle.create`, `rebase` (+ `maintenance` for the new key only) as the recorded ordering residual (D2-iii); the object-write entry refuses the class as well — `notes.add` on a ref-less repository writes nothing (N4) and Tier-2 `writeObject` / `writeTree` refuse where `hash-object -w` / `write-tree` die (H, R-862); `branch.create` refuses a non-commit start point — `UNEXPECTED_OBJECT_TYPE`, `expected: 'commit'` (R-861) — and lands an annotated tag on its peeled commit (Pins B1–B8, R-860). Every freshness window that changes is listed in the [ledger](#freshness-ledger-what-an-external-writer-can-observe). | Existing interop suites green — `max-tree-depth-config-interop` re-run **unchanged** (every row it pins holds under the new tier); new `head-symlink-interop`, `repo-settings-config-interop`, `branch-start-point-interop`; extended `reflog-interop` matrix and `config-interop` (correction 8); `packed-refs-interop`/`pack-refs-interop` unchanged. |
+| R6 | `npm run validate` green; `npm run check:architecture` green with the new edges `pack-registry → internal/resolve-delta-base-cache-limit → config-read` and `{ read-object, pack-registry, write-object, read-index, internal/read-commit-graph, the 9 transcribing command files } → internal/repo-settings-gate → config-read`; mutation budget intact (app ≥ 95); `reports/api.json` regenerated for `LruCache.set`, the five validated options, `Context.deltaCache`'s value type, `RawObject`, `parseObjectContent` (no error-code change — R-861); the breaking commit carries `!`; docs per [Docs consequences](#docs-consequences); backlog 31.2 ticked by the docs phase. | Bare gate runs into files (`echo $?`); `npm run docs:json` diff committed in the slice adding each public change. |
 
 ---
 
@@ -256,9 +256,9 @@ the tail. Fifteen work items (D1–D12, with D2 in three parts and D3 in two), p
 | P0 | D11 harness (benches + oracle script) | `test/bench/*`, no `src/` |
 | P1 | D1 `LruCache.set` verdict | `lru-cache.ts` (+ api.json) |
 | P2 | D2-i (a) memo entry-bound, (b-i) FlatTree budget, five validated options, `cacheBudgets` | `object-caches.ts`, `read-head-tree.ts`, seven entry/adapter files, `validate-options.ts`, `ports/context.ts` (+ api.json) |
-| P3 | D2-ii `core.deltaBaseCacheLimit`: lenient parse, budget resolver (option ⊳ key ⊳ 96 MiB — ADR-858), **async registry construction** | `config-read.ts` (parse only), new `internal/resolve-delta-base-cache-limit.ts`, `pack-registry.ts`, `read-object.ts`, 20 call sites |
-| P4 | D12 `branch.create` types its start point through the store (ADR-860) | `commands/branch.ts` (`resolveBranchTarget`), new `branch-start-point-interop.test.ts` |
-| P5 | D2-iii the repo-settings tier (ADR-859 + ADR-858 + ADR-862) *(2 commits: the tier with `core.maxTreeDepth` migrated; then `core.deltaBaseCacheLimit` joins the class with its finder + C-matrix)* | new `internal/repo-settings-gate.ts`, `config-read.ts` (second verdict memo + finder), `internal/repo-state.ts` (−1 finder), `read-object.ts` (`getPackRegistry`), `pack-registry.ts` (`createPackRegistry`), `write-object.ts` (`writeObject` — ADR-862), `read-index.ts`, `internal/read-commit-graph.ts`, 9 command files, new `repo-settings-config-interop.test.ts` |
+| P3 | D2-ii `core.deltaBaseCacheLimit`: lenient parse, budget resolver (option ⊳ key ⊳ 96 MiB — R-858), **async registry construction** | `config-read.ts` (parse only), new `internal/resolve-delta-base-cache-limit.ts`, `pack-registry.ts`, `read-object.ts`, 20 call sites |
+| P4 | D12 `branch.create` types its start point through the store (R-860) | `commands/branch.ts` (`resolveBranchTarget`), new `branch-start-point-interop.test.ts` |
+| P5 | D2-iii the repo-settings tier (R-859 + R-858 + R-862) *(2 commits: the tier with `core.maxTreeDepth` migrated; then `core.deltaBaseCacheLimit` joins the class with its finder + C-matrix)* | new `internal/repo-settings-gate.ts`, `config-read.ts` (second verdict memo + finder), `internal/repo-state.ts` (−1 finder), `read-object.ts` (`getPackRegistry`), `pack-registry.ts` (`createPackRegistry`), `write-object.ts` (`writeObject` — R-862), `read-index.ts`, `internal/read-commit-graph.ts`, 9 command files, new `repo-settings-config-interop.test.ts` |
 | P6 | D3-i (c-i) delta-base per-chain budget | `object-resolver.ts`, `object-caches.ts` |
 | P7 | D3-ii (c-iii) `{ type, content }` value type *(2 commits; the second is the breaking one)* | `domain/objects/git-object.ts`, `ports/context.ts`, seven creation sites, `object-resolver.ts`, `read-object.ts`, `primitives/types.ts`, `blob-source.ts`, `fsck/content-validation.ts` (+ api.json) |
 | P8 | D4 (d) HEAD reader + slot + symlink fix | new `internal/head-file.ts`, `repo-state.ts` (`hasUsableHead`), `ref-store.ts` (`resolveDirect`, HEAD writes), `bootstrap.ts:77` |
@@ -268,10 +268,10 @@ the tail. Fifteen work items (D1–D12, with D2 in three parts and D3 in two), p
 | P12 | D9 (h-iv) rev-parse sweep + D10 (h-iii) `appendUtf8` *(2 commits)* | `resolve-ref.ts`, `rev-parse.ts`, `commit-ish.ts`; `node-file-system.ts` |
 
 Every part is behaviour-preserving **except** P4 (a non-commit start point is refused and an
-annotated tag lands on its commit — Pins B1–B8, ADR-860), P5 (a malformed `core.deltaBaseCacheLimit`
+annotated tag lands on its commit — Pins B1–B8, R-860), P5 (a malformed `core.deltaBaseCacheLimit`
 is refused — Pins C1–C5; `core.maxTreeDepth` changes tier — three verbs newly run, two run on
-the idle fixture, the two-class order flips to git's majority — spike §5–6, ADR-859/858; Tier-2 object writes
-refuse the class — H, ADR-862), P7
+the idle fixture, the two-class order flips to git's majority — spike §5–6, R-859/R-858; Tier-2 object writes
+refuse the class — H, R-862), P7
 (public type change, no runtime-observable change), P8 (symlinked HEAD becomes `symbolic` — Pin
 H1), P9 (an externally-introduced malformed `[core]` value is refused by the **next** command
 instead of never — correction 8), and P11 (git's expire rule — Pins R1–R7); each is pinned by an
@@ -280,7 +280,7 @@ malformed key is *lenient* (absent → 96 MiB) — a branch-internal state, neve
 
 ---
 
-### D1 — (b-ii) `LruCache.set` reports its verdict (ADR-853, settled)
+### D1 — (b-ii) `LruCache.set` reports its verdict (R-853, settled)
 
 ```ts
 // src/domain/storage/lru-cache.ts — public type; api.json regenerates
@@ -306,19 +306,19 @@ ignore the value. What each of the nine call sites does with it:
 |---|---|---|
 | `read-head-tree.ts:136` | Returned to nobody at runtime; **unit test asserts `true`** for a 20 000-entry synthetic tree under the default 8 MiB budget, and `false` under a deliberately shrunk `flatTreeCacheMaxBytes` | An over-cap HEAD tree is legitimate (a 2 M-file monorepo) — not an error; the test is what makes a dead default loud |
 | `object-resolver.ts:121` (memo) | Ignored; unit test asserts `true` for a 64 KiB-message commit under the valve | A pathological message not being memoised is by design |
-| `object-resolver.ts:702` `cacheEntry` | Ignored | A > budget object is never cached; documented since ADR-720 |
+| `object-resolver.ts:702` `cacheEntry` | Ignored | A > budget object is never cached; documented since R-720 |
 | `object-caches.ts:273` `cacheDeltaBase` | **Returned** (D3-i charges the chain budget on `true`); D3-i's per-chain check (¼ of the cache — 24 MiB at the 96 MiB default) runs first and is strictly tighter than the whole-budget refusal for every positive limit, so `false` is unreachable there — re-derived in D3-i | — |
-| `index-pack.ts:363, :558` | Ignored (ADR-788: a cache miss changes latency, never results) | — |
+| `index-pack.ts:363, :558` | Ignored (R-788: a cache miss changes latency, never results) | — |
 | `load-reftable-stack.ts:276` | Ignored | Over-cap stack re-read next time, as today |
 | `bitmap-reconstruct.ts:88` | Ignored | — |
 | `node-file-system.ts:1115` `parentRealpathCache` | Ignored | Key-length sizer; cannot exceed |
 
-Rejected (ADR-853 records them so they are not re-proposed): throwing, a logger channel, a
+Rejected (R-853 records them so they are not re-proposed): throwing, a logger channel, a
 `refusedCount` counter, the typed `'stored' | 'refused'` verdict.
 
 ---
 
-### D2 — (a) memo bound by entries, (b-i) FlatTree on its own budget, (c-ii) the delta-base budget from `core.deltaBaseCacheLimit`, options, and the repo-settings tier (ADR-851 + ADR-852 + ADR-858 + ADR-859, settled)
+### D2 — (a) memo bound by entries, (b-i) FlatTree on its own budget, (c-ii) the delta-base budget from `core.deltaBaseCacheLimit`, options, and the repo-settings tier (R-851 + R-852 + R-858 + R-859, settled)
 
 **What goes wrong today.** Both derived caches take `1/16 × deltaCacheMaxBytes` and a 65 536
 entry cap that "never binds". For the memo the byte cap binds at ≤ 4 096 entries (256 B floor);
@@ -327,14 +327,14 @@ FlatTree, 1 MiB holds ≈ 6 400 tracked files; the medium HEAD is refused on eve
 delta-base cache is sized off `deltaCacheMaxBytes`, a knob git does not have, while the knob git
 *does* have for exactly this cache — `core.deltaBaseCacheLimit` — is read nowhere.
 
-**The design principle** (ADR-851): a cache's budget is expressed in the unit its consumer scales
+**The design principle** (R-851): a cache's budget is expressed in the unit its consumer scales
 with — **entries** for the memo (a walk of N commits needs N slots), **tracked files** for the
 FlatTree (one HEAD tree of F files needs 164 F bytes) — and the byte cap becomes a *valve* sized
 so it binds only for atypical entries, never for typical ones. That ordering is pinned by a unit
 test per cache, so a future retune that flips the binding constraint fails a test instead of
 shipping a dead cache.
 
-#### D2-i — memo and FlatTree (ADR-851)
+#### D2-i — memo and FlatTree (R-851)
 
 ```ts
 // object-caches.ts
@@ -355,7 +355,7 @@ const flatTreeMaxBytes = (ctx) => ctx.cacheBudgets?.flatTreeCacheMaxBytes ?? ctx
 ```
 
 Deriving the default entry count *from* the valve (rather than pinning 32 768 as a literal) is
-what keeps ADR-851's invariant structural at every dial value: a browser tab at
+what keeps R-851's invariant structural at every dial value: a browser tab at
 `deltaCacheMaxBytes = 4 MiB` gets a 4 MiB valve and 8 192 entries, still `entries × 512 ≤ valve`.
 The two invariant tests are literal at the default (`32_768 × 512 ≤ 16 MiB`;
 `164 × 50_000 ≤ 8 MiB`) and one more asserts the derivation at a non-default dial.
@@ -364,7 +364,7 @@ bound and tracks the valve at every dial value (a 64 MiB dial derives 131 072 en
 second, fixed cap would either never bind or silently re-create the cliff; the module's fraction-sweep table (`:55-79`) is replaced by the entry-bound
 rationale and a pointer to the medium-fixture A/B (D11).
 
-#### D2-ii — the delta-base budget honours `core.deltaBaseCacheLimit` (ADR-852)
+#### D2-ii — the delta-base budget honours `core.deltaBaseCacheLimit` (R-852)
 
 **Mechanism (git 2.55.0, pinned C1–C5 in the matrix).** The key is parsed with git's
 unsigned-long grammar: decimal / `0x` hex / leading-`0` octal, one optional `k`/`K`/`m`/`M`/`g`/`G`
@@ -375,7 +375,7 @@ lowercased in every such message; it is shown in canonical case throughout this 
 is `… out of range` (C1). It resolves **last-wins** — an invalid line followed by a valid one is
 fine, a valid line followed by an invalid one dies (C4), exactly `core.maxTreeDepth`'s model. A
 command-line `-c core.deltaBaseCacheLimit=1m` over a malformed file value runs: the overridden
-file value is never validated (C5 — ADR-858 makes `deltaBaseCacheMaxBytes` that `-c`). Git has
+file value is never validated (C5 — R-858 makes `deltaBaseCacheMaxBytes` that `-c`). Git has
 no die-set list: the key is read in one library function, `prepare_repo_settings`
 (`repo-settings.c:142`), and a command dies iff it reaches that function — by reading an object
 (loose or packed), reading the index, enumerating packs, loading the commit-graph / midx /
@@ -413,8 +413,8 @@ A value above `Number.MAX_SAFE_INTEGER` (git accepts up to 2⁶⁴−1) becomes 
 it is a comparison bound for `LruCache`, never arithmetic, so inexactness is harmless and stated.
 
 **Refusal — at the repo-settings tier, not here.** The class check is D2-iii's
-`assertRepoSettingsValid(ctx)` (ADR-859); it runs this key's finder — **skipped when
-`ctx.cacheBudgets?.deltaBaseCacheMaxBytes !== undefined`**, the transcription of C5 that ADR-858
+`assertRepoSettingsValid(ctx)` (R-859); it runs this key's finder — **skipped when
+`ctx.cacheBudgets?.deltaBaseCacheMaxBytes !== undefined`**, the transcription of C5 that R-858
 makes a pin rather than an optimisation — and is the first statement of `createPackRegistry`.
 So the budget resolver below never refuses: by the time it runs, a malformed key has already
 been thrown at the same call site, and a throw here would be unreachable code (mutation testing
@@ -425,7 +425,7 @@ boundary; this key's only consumer *is* the store boundary.
 ```ts
 // src/application/primitives/internal/resolve-delta-base-cache-limit.ts (new, P3)
 export const GIT_DEFAULT_DELTA_BASE_CACHE_LIMIT_BYTES = 96 * 1024 * 1024;
-/** ADR-858: the explicit option is tsgit's `-c` — when supplied the key is neither read nor
+/** R-858: the explicit option is tsgit's `-c` — when supplied the key is neither read nor
  *  validated (C5). Otherwise the last-wins parsed value, or git's default when absent. A
  *  malformed key never reaches this line once P5 lands: `assertRepoSettingsValid` precedes it
  *  at the same call site (until then — P3 alone — a malformed key is lenient, D0). */
@@ -435,7 +435,7 @@ export const deltaBaseCacheBudgetFor = async (ctx: Context): Promise<number> =>
   GIT_DEFAULT_DELTA_BASE_CACHE_LIMIT_BYTES;
 ```
 
-**Where the read sits — registry construction becomes async.** ADR-852 fixes the moment
+**Where the read sits — registry construction becomes async.** R-852 fixes the moment
 ("`createPackRegistry` performs a config read at construction time"); `createPackRegistry`
 (`pack-registry.ts:631`) is synchronous today, so:
 
@@ -446,7 +446,7 @@ export async function createPackRegistry(ctx: Context): Promise<PackRegistry> {
   const storeGate = createStoreGate(ctx);
   const deltaBaseCache = createLruCache<DeltaBaseCacheEntry>(
     await deltaBaseCacheBudgetFor(ctx),      // was ctx.deltaCache.maxSize
-    DELTA_BASE_CACHE_MAX_ENTRIES,            // 65 536, carried forward (ADR-852)
+    DELTA_BASE_CACHE_MAX_ENTRIES,            // 65 536, carried forward (R-852)
   );
   …
 }
@@ -470,7 +470,7 @@ functions and gain one `await`; none of these names is public. The registry is c
 (`read-object.ts:154,166,228`), `hasObject`, `resolveOidPrefix`, `enumerateObjects` and
 `blob-source.ts:86`'s `assertLoadable` call `getPackRegistry` **before** touching the store,
 loose or packed, which is exactly why D2-iii hangs the class check on it — so inside a Tier-1
-command it is always created **after** that command's gate: under ADR-850 the config entry is
+command it is always created **after** that command's gate: under R-850 the config entry is
 `trusted` and the read is a parse-cache hit — **zero stats** (R2's oracle). A primitive-only session pays one stat, which is
 that session's contract for every `readConfig` anyway. `fsck`'s audit Context shares the
 session, so it shares the registry; the budget is resolved from whichever Context constructs it,
@@ -494,7 +494,7 @@ into `object-caches.ts` (whose own import of `pack-registry.ts` is type-only); c
 dependencyTypesNot: ['type-only']`) is the gate oracle of P3 and P5.
 
 **Entry cap against a 96 MiB budget.** `DELTA_BASE_CACHE_MAX_ENTRIES = 65_536` is carried forward
-(ADR-852). The crossover is a **1 536 B mean entry** (96 MiB / 65 536; ≈ 1 336 B of content after
+(R-852). The crossover is a **1 536 B mean entry** (96 MiB / 65 536; ≈ 1 336 B of content after
 the 200 B term): chains of commit- and small-tree-shaped intermediates (300 B–1 KB) hit the entry
 cap first and retain ≈ 65 536 × (200 + mean) ≈ 32–75 MiB; blob-shaped chains hit the byte cap.
 Either way the retained set is 2–6× today's whole budget, so the cap is the right order of
@@ -522,14 +522,14 @@ compiling and behaves as a default-budget Context.
 | Dial | `ctx.deltaCache` | memo valve | FlatTree | delta-base | **Total** |
 |---|---|---|---|---|---|
 | defaults (`deltaCacheMaxBytes` 16 MiB, key absent) | 16 | 16 | 8 | 96 | **136 MiB** (was ~34) |
-| browser tab, `deltaCacheMaxBytes` 4 MiB, key absent | 4 | 4 | 2 | 96 | **106 MiB** — the delta-base row no longer scales with the dial (ADR-852's stated trade) |
+| browser tab, `deltaCacheMaxBytes` 4 MiB, key absent | 4 | 4 | 2 | 96 | **106 MiB** — the delta-base row no longer scales with the dial (R-852's stated trade) |
 | defaults + `core.deltaBaseCacheLimit = 16m` (or option 16 MiB) | 16 | 16 | 8 | 16 | **56 MiB** |
 
 `deltaCacheMaxBytes` scales the memo and the FlatTree; only the key or `deltaBaseCacheMaxBytes`
 scales the delta-base cache. `forgetParsedObjectMemo` unchanged. A sweep on the **large** fixture
 (50 k commits) is the honest follow-on and stays out of scope with its reason.
 
-#### D2-iii — the repo-settings tier: `{ core.maxTreeDepth, core.deltaBaseCacheLimit }` validated at the object-store (read and write), index and commit-graph boundaries (ADR-859 + ADR-858 + ADR-862, settled)
+#### D2-iii — the repo-settings tier: `{ core.maxTreeDepth, core.deltaBaseCacheLimit }` validated at the object-store (read and write), index and commit-graph boundaries (R-859 + R-858 + R-862, settled)
 
 **Mechanism (git, from source and probe — spike §3, §5, §6; sections C, N, O, W below).** Both
 keys are read in `prepare_repo_settings` (`repo-settings.c:103` and `:142`) and nowhere else;
@@ -556,7 +556,7 @@ measured `status`/`commit` — two of the 5 minority commands — and generalise
 never over-refused: it sits on `assertAcceptedRepository`, which runs no eager check (spike
 Table 1). The genuine over-refusal is exactly three verbs.
 
-**Change (ADR-859).** One validator for the class, memoised per session beside the gate verdict,
+**Change (R-859).** One validator for the class, memoised per session beside the gate verdict,
 called from every boundary git's die-set is a function of, plus explicit calls transcribing
 git's own per-builtin sites. Only the class moves; **no verb moves between gates** — every other
 refusal (discovery, ownership, format, the five streaming classes, work-tree,
@@ -572,7 +572,7 @@ import { findLastInvalidDeltaBaseCacheLimit, findLastInvalidMaxTreeDepth, memoiz
 const computeRepoSettingsVerdict = async (ctx: Context): Promise<void> => {
   const [maxTreeDepth, deltaBaseCacheLimit] = await Promise.all([
     findLastInvalidMaxTreeDepth(ctx),                                    // repo-settings.c:103
-    ctx.cacheBudgets?.deltaBaseCacheMaxBytes === undefined              // ADR-858 / C5: an option-overridden file value is never validated
+    ctx.cacheBudgets?.deltaBaseCacheMaxBytes === undefined              // R-858 / C5: an option-overridden file value is never validated
       ? findLastInvalidDeltaBaseCacheLimit(ctx)                          // repo-settings.c:142 (P5, commit 2)
       : undefined,
   ]);
@@ -606,7 +606,7 @@ nine command files (the placement inside each verb is pinned, not reasoned — O
 |---|---|---|---|
 | 1 | `read-object.ts` `getPackRegistry` | first statement, behind the `repoSettingsVerdictSettled` fast path (code in D2-ii) — every object read, loose or packed, passes here first | `odb_read_object` / `prepare_packed_git` (spike §3.2) |
 | 1′ | `pack-registry.ts` `createPackRegistry` | first statement | the store's own setup; covers `fetch-missing.ts:66`'s private construction, which never goes through `getPackRegistry` |
-| 1″ | `write-object.ts` `writeObject` (`:22`) | first statement, behind the `repoSettingsVerdictSettled` fast path — every object write, Tier-1 or Tier-2, passes here (`writeTree` → `writeObject`, `write-tree.ts:15`); ADR-862 | `hash-object -w` / `write-tree`: git's write path consults the packed store before writing (H) |
+| 1″ | `write-object.ts` `writeObject` (`:22`) | first statement, behind the `repoSettingsVerdictSettled` fast path — every object write, Tier-1 or Tier-2, passes here (`writeTree` → `writeObject`, `write-tree.ts:15`); R-862 | `hash-object -w` / `write-tree`: git's write path consults the packed store before writing (H) |
 | 2 | `read-index.ts` `readIndex` (`:169`) | first statement, **before** the `exists` probe — git's `repo_read_index` (`repository.c:449`) calls `prepare_repo_settings` unconditionally, an absent index included | `repo_read_index` |
 | 3 | `internal/read-commit-graph.ts` `commitHeader` (`:353`) and `correctedCommitDatesEnabled` (`:257`) | first statement of each, behind the fast path — **not** inside the memoised `loadGraph`: a later command whose walk is served entirely from `headerCache` (31.1's graph-first `readCommitMeta`) would otherwise re-touch no boundary at all (§5.4's caveat, taken one step further) | `commit-graph.c` ×3 |
 | 4 | `rev-parse.ts:36` `revParse` | right after `assertOperationalRepository` (O: even an unresolvable argument and `--git-dir` die on the class) | `rev-parse.c:782`, top of `cmd_rev_parse` |
@@ -618,14 +618,14 @@ nine command files (the placement inside each verb is pinned, not reasoned — O
 | 5 | `tag.ts:85-92` `tagCreate` | after the target resolves (`:91-92`) and before the annotated/lightweight split — the point where git types the target; V: `tag t3 nope` reports the unresolvable target **without** the class, `tag t2` dies on it | git types the target (`tag.c:658,:404`); tsgit's lightweight path is `resolveRef` + `updateRef` |
 | 5 | `tag.ts:210-216` `tagDelete` | after the `refExists` check, before `updateRef` — O: `tag -d nope` is "not found", exit 1, no class; `tag -d t1` dies on it | `was <abbrev>` (`tag.c:134`) |
 | 5 | `submodule.ts:221` `submoduleInit`, `:306` `syncLevel` | after the gate, **before** `requireWorkTree` (W1: bare `submodule init` dies on the class) and before `readWorktreeGitmodules` (O: no `.gitmodules` still dies) | `submodule--helper.c:237` reads the index before listing modules |
-| 5 | `notes.ts` `notesRead`, `notesRemove` (`:129,:177`) — **not** `notesAdd` (`:96`: it reaches boundary 1″ through its own `writeObject` at `:107` — ADR-862) and **not** `notesList` | right after the gate | N: with no notes ref git dies on `show`/`remove`/`add` (it parses the target and, for `add`, writes an object — `hash-object -w` dies too, H) and runs on `list`; tsgit's `read`/`remove` resolve the target as a ref/oid only and, with no notes ref, touch nothing before their own outcome — spike §5.4 listed them as agreeing, which holds only once a note exists (the same fixture-conditionality as §5.3); `add` writes the note blob before anything else, so the write boundary refuses it with nothing written (N4) |
+| 5 | `notes.ts` `notesRead`, `notesRemove` (`:129,:177`) — **not** `notesAdd` (`:96`: it reaches boundary 1″ through its own `writeObject` at `:107` — R-862) and **not** `notesList` | right after the gate | N: with no notes ref git dies on `show`/`remove`/`add` (it parses the target and, for `add`, writes an object — `hash-object -w` dies too, H) and runs on `list`; tsgit's `read`/`remove` resolve the target as a ref/oid only and, with no notes ref, touch nothing before their own outcome — spike §5.4 listed them as agreeing, which holds only once a note exists (the same fixture-conditionality as §5.3); `add` writes the note blob before anything else, so the write boundary refuses it with nothing written (N4) |
 
-The seven group-5 verbs ADR-859 ratified are all covered — six transcribed, `branch.create`
+The seven group-5 verbs R-859 ratified are all covered — six transcribed, `branch.create`
 structurally — and `notes.read` / `notes.remove` are additions under the same ratified rule,
 surfaced by N. Not transcribed, on purpose: `branch.create` — D12 types its start point through `readObject`,
-so it reaches boundary 1 for the same reason git does (ADR-860; ADR-859 drops the call rather
+so it reaches boundary 1 for the same reason git does (R-860; R-859 drops the call rather
 than keeping it as redundancy); `notes.add` — it writes the note blob first, so it reaches
-boundary 1″ for the same reason git's `notes add` does (ADR-862, the disposition ADR-860
+boundary 1″ for the same reason git's `notes add` does (R-862, the disposition R-860
 produced for `branch.create`); `notes.list`, `packRefs` — they read an object exactly when git
 does (`loadNotesTree` → `readObject`; `peelToNonTag`, `ref-store.ts:845-863`), so both fixtures
 come out right with no per-verb code (§5.3, N1); `branch.list`, `tag.list`, `branch.rename` —
@@ -636,7 +636,7 @@ history and object verbs through the store or the graph, `fetch` through `isEver
 through `assertPathFree` → `readIndex` before its clone (W3: git creates no child directory),
 `packRefs` through `peelToNonTag` before it writes `packed-refs`, annotated `tag.create` through
 `resolveObjectType` (`tag.ts:182`); and every verb that writes an object reaches boundary 1″
-inside `writeObject` itself (ADR-862), so no object write can precede the class check. Tier-2
+inside `writeObject` itself (R-862), so no object write can precede the class check. Tier-2
 `writeObject` / `writeTree` now refuse where `hash-object -w` / `write-tree` die (H); `updateRef`
 still touches no boundary and runs where `update-ref` dies (B11) — recorded, not fixed. The plan
 pins "first touch precedes first write" per `@writes`-tagged verb with a unit fs-count rather
@@ -652,7 +652,7 @@ rewritten to say what was measured and on which set). `assertEagerConfigValid` k
 streaming classes and their lowest-line pick, unchanged. `resolveMaxTreeDepth`
 (`internal/resolve-max-tree-depth.ts`, 9 call sites) keeps its refusal: its callers are tree
 walks that may resolve the cap before their first object read, so the redundancy is real there
-(ADR-859 carries it forward), unlike the delta key's (D2-ii).
+(R-859 carries it forward), unlike the delta key's (D2-ii).
 
 **Ordering, after.** Within a command the gate runs first (streaming classes, lowest line); the
 class throws at the first boundary touch or transcribed call — git's majority. The recorded
@@ -664,7 +664,7 @@ same line is also the one intra-class inversion (that key ahead of `core.maxTree
 so `maintenance` with both keys malformed names `core.maxTreeDepth` where git names the other.
 Under the eager gate those were 19 order mismatches plus three over-refusals; now they are 5 (+1
 cell for one key) and no over-refusal. No eager order could reach that (spike §6): the residual
-is the price of not carrying a per-builtin ordering table, and ADR-859 accepts it.
+is the price of not carrying a per-builtin ordering table, and R-859 accepts it.
 
 **Hot-path cost.** `getPackRegistry` runs once per object read and `commitHeader` once per
 walked commit; a plain `await` on the memoised verdict would add one microtask hop to each — on
@@ -674,14 +674,14 @@ against R1's 9.4–11.5 ms target, which is why both sites branch on the synchro
 first touch after an invalidation). `readIndex` and `createPackRegistry` await plainly — one hop
 beside two fs calls, or once per session. `writeObject` (boundary 1″) branches on the same
 settled predicate: one `WeakSet` probe per object write on a settled session, beside a hash, a
-deflate and a file write (ADR-862). The number is an estimate; `log.bench` main-vs-branch
+deflate and a file write (R-862). The number is an estimate; `log.bench` main-vs-branch
 is the oracle (D11).
 
 **Freshness.** The verdict memo lives with the parse cache and the gate verdict: dropped by
 `invalidateConfigCache` (P5) and, from P9, by the epoch on a changed `mtimeKey` — so an external
 edit that makes the class malformed between two commands is refused at the next command's first
 boundary touch, the same window as the gate's own classes (ledger L8). `cacheBudgets` is set
-only by the entry factories and never changes within a session, so the ADR-858 skip is a stable
+only by the entry factories and never changes within a session, so the R-858 skip is a stable
 input to a session-keyed memo.
 
 **Tests that change** (moves and rewrites enumerated so the planner does not rediscover them):
@@ -706,13 +706,13 @@ the cells agree; the test proves it on tsgit's surface).
 
 ---
 
-### D3 — (c) delta-base cache: per-chain insert budget; `{ type, content }` in the loose-object cache (ADR-854, settled)
+### D3 — (c) delta-base cache: per-chain insert budget; `{ type, content }` in the loose-object cache (R-854, settled)
 
 #### D3-i — (c-i) per-chain budget at the 96 MiB default
 
 Today one deep read inserts every level (`object-resolver.ts:504-519`): the review's example —
 a depth-43 chain over a 400 KB target, ≈ 17 MB of intermediates — flushed a 16 MiB LRU. At
-ADR-852's default it no longer does: **the chain budget is ¼ of the configured limit, 24 MiB at
+R-852's default it no longer does: **the chain budget is ¼ of the configured limit, 24 MiB at
 96 MiB**, and that example fits entirely. The budget now binds only for chains whose
 intermediates exceed 24 MiB (a 2 MB target at depth ≥ 13, 500 KB at git's default depth 50) —
 and it is kept as a **fraction**, not an absolute, so a user who lowers the key to `16m` gets a
@@ -751,7 +751,7 @@ every inserted level; no runtime path branches on `false`. `chainDepth` accounti
 
 #### D3-ii — (c-iii) the loose-object cache stores `{ type, content }` — now, as a major
 
-**What changes and why now** (ADR-854). `ctx.deltaCache` holds `<type> <size>\0content` so that
+**What changes and why now** (R-854). `ctx.deltaCache` holds `<type> <size>\0content` so that
 `parseObject` (`git-object.ts:37`), `RawObject.bytes` and `verifyAndReturn` can consume one
 shape; every pack-resolved read pays `prependHeader` (a content-sized copy, ≈ 20–40 µs at
 400 KB, ≈ 0.1 µs at a 300 B commit) and every REF-delta base pays `splitHeader` (NUL scan +
@@ -790,7 +790,7 @@ export type RawObject = ObjectContent;                     // `bytes` is gone; t
   `update(content)` → `digestHex()`; replaces `verifyAndReturn` (`:246-262`) on every arm. On Node
   the incremental hash costs the same as one-shot; an adapter whose hasher cannot stream
   (SubtleCrypto) concatenates at digest — the copy **moves to the verify path**, which is off by
-  default (ADR-718), rather than sitting on every read. Hashing the **canonical** header is git's own
+  default (R-718), rather than sitting on every read. Hashing the **canonical** header is git's own
   `check_object_signature` (`hash_object_file(type, buf, size)`); a loose object stored with a
   non-canonical header never reaches a hash in git — it is refused at header parse (Pin V1) — so
   the arm change is unobservable on any object git accepts (whether tsgit's `parseHeader` admits
@@ -838,7 +838,7 @@ cache), `:671`/`:676` (drop with `splitHeader`).
 
 ---
 
-### D4 — (d) One HEAD reader, one slot, validated by the gate (ADR-855 + ADR-856, settled)
+### D4 — (d) One HEAD reader, one slot, validated by the gate (R-855 + R-856, settled)
 
 **Mechanism (git).** `files_read_raw_ref` (`refs/files-backend.c`): `lstat`; a symlink mode ⇒
 `readlink`, and if the text starts with `refs/` and passes `check_refname_format` it is a
@@ -862,7 +862,7 @@ interface HeadSlot {
   readonly head: HeadFile;
   trusted: boolean;                        // set by the gate's validation, cleared by the next gate, by our own HEAD write, by a mismatch
 }
-const slots = new WeakMap<Context, HeadSlot>();    // ADR-856: Context identity, like the ref store
+const slots = new WeakMap<Context, HeadSlot>();    // R-856: Context identity, like the ref store
 
 /** The gate's read: ALWAYS lstat (1 hop); on identity match reuse the slot; else read once.
  *  Marks the slot trusted for the rest of this command. */
@@ -879,12 +879,12 @@ Read path on a slot miss, in git's order: `lstat` → symlink ⇒ `readlink` (2 
 the link's own lstat) · directory ⇒ `unusable` · regular ⇒ **the `lstat`'s `ino` picks the
 reader**. `ino !== 0` (Node): `openWithNoFollow(path, 'read')` → `handle.stat()` (identity from
 the **same** open file, so the bytes and the identity can never disagree — the brief's "collapse
-`lstat`+`readUtf8` into the port's `openWithNoFollow`", ADR-855) → `read` → `close` = 4 hops,
+`lstat`+`readUtf8` into the port's `openWithNoFollow`", R-855) → `read` → `close` = 4 hops,
 the same count as `readUtf8`'s open/fstat/read/close. `ino === 0` (memory, browser): `readUtf8`
 — identity is never trusted there, and the browser adapter's `openWithNoFollow` throws
 `UNSUPPORTED_OPERATION` (`browser-file-system.ts:205-207`), so the discriminator that decides
 *trust* also decides *reader*; nothing branches on `ctx.runtime`. Warm path on Node: **1 hop**
-(`lstat`) per command. Hop accounting (HEAD only; ADR-850's config stat is counted in R2):
+(`lstat`) per command. Hop accounting (HEAD only; R-850's config stat is counted in R2):
 
 | | Today | After (Node, warm) | After (memory/browser: `ino === 0`) |
 |---|---|---|---|
@@ -923,7 +923,7 @@ HEAD by lock-and-rename, so a rewrite mints a new inode).
   HEAD_NAME` after `atomicWriteRef`; `bootstrap.ts:77` (the one raw HEAD writer in `src/`)
   likewise. Reflog-only updates never touch HEAD's file.
 - `list-worktrees.ts` per-worktree Contexts (`deriveWorktreeContext`) get their own slot (miss
-  once per listing, as today's one read — ADR-856's accepted cost).
+  once per listing, as today's one read — R-856's accepted cost).
 
 **Window that changes (ledger row L1).** Within one command, after the gate validated HEAD, an
 external rewrite of HEAD is not observed by that command's later `resolveDirect('HEAD')` calls
@@ -937,7 +937,7 @@ out of scope — noted), `hasUsableHead`'s "collapse every failure to false" con
 
 ---
 
-### D5 — (e) Config epoch at the gate; (h-i) worktree-scope check through the cache; (h-ii) one config read per ref update (ADR-850, settled)
+### D5 — (e) Config epoch at the gate; (h-i) worktree-scope check through the cache; (h-ii) one config read per ref update (R-850, settled)
 
 **(e) Epoch.** The config cache entry gains a `trusted` bit; the operational gate is the one
 place that sets it.
@@ -975,7 +975,7 @@ which keeps its own per-call stat — out of scope). Nested gates re-stat: harml
 Cost accounting: a command that reads config pays the same one stat as today (moved from its
 first `readConfig` to the gate); a command that never reads config (`catFile`, `readBlob`,
 `revParse`) pays **one more** stat than today — the price of closing correction 8's verdict gap
-(ADR-850 option 1, chosen over the lazy variant).
+(R-850 option 1, chosen over the lazy variant).
 
 **Contract (documented on `internals.md`).** A config file changed by tsgit's own writers is
 seen on the next read (unchanged — they call `invalidateConfigCache`, which drops the trusted
@@ -1067,7 +1067,7 @@ pool as under the loop.
 
 ---
 
-### D8 — (h-v) `reflog expire`: git's reachability rule, bounded walk (ADR-857, settled)
+### D8 — (h-v) `reflog expire`: git's reachability rule, bounded walk (R-857, settled)
 
 **Mechanism (git, `reflog.c` v2.55.0)** — pinned R1–R7:
 
@@ -1087,7 +1087,7 @@ pool as under the loop.
   not be found` (R6′ — tsgit's `hasReflog` file probe answers differently; pre-existing, noted).
 
 ```ts
-// reflog.ts — runExpire (ADR-857). tsgit's cutoffs are already git-shaped for this comparison:
+// reflog.ts — runExpire (R-857). tsgit's cutoffs are already git-shaped for this comparison:
 // `resolveExpiryCutoff` maps never → −∞ and all/now → +∞ (git: 0 and TIME_MAX), so
 // `never <= anything` and `now <= never` behave exactly as git's `expire_unreachable <= expire_total`.
 type ExpireKind = { readonly kind: 'always' } | { readonly kind: 'walk'; readonly tips: ReadonlyArray<ObjectId> };
@@ -1116,8 +1116,8 @@ tips, another pre-existing gap the rewrite closes. The per-ref walk replaces one
 walk per `expire` with a walk from one tip bounded at `expire_total` — on the default clocks
 (`90.days.ago`) that is the last 90 days of one branch, not the repository.
 
-**Observable change (R1–R7 all flip to git's answers).** Recorded in ADR-857 with the interop
-matrix as its pin; ADR-064's "fully faithful" paragraph is superseded. Unit tests
+**Observable change (R1–R7 all flip to git's answers).** Recorded in R-857 with the interop
+matrix as its pin; R-064's "fully faithful" paragraph is superseded. Unit tests
 `reflog.test.ts:742-960` encode today's rule and are rewritten to the matrix.
 
 ---
@@ -1190,7 +1190,7 @@ propagates without `mkdir`.
 | (c-i) per-chain budget | **none** — `delta-chain-read.bench`'s chains total far below the 24 MiB chain budget, so it never binds on any existing fixture; unit invariant only (D3-i). A fixture whose intermediates exceed 24 MiB would make it measurable and is not built here (cost: a new generated fixture family) | **no honest bench today** |
 | (c-ii) `core.deltaBaseCacheLimit` + the D2-iii tier | correctness (`repo-settings-config-interop`, both keys); fs-count: the registry's config read **and** the class check inside a gated command issue zero `stat` of `config` (unit, `instrumentedContext`); `log.bench` both rows (D2-iii's fast-path claim — a hop per `commitHeader` would show here) and `delta-chain-read.bench` warm rows non-regression | pinned + unit + existing bench |
 | D12 `branch.create` typing | correctness (`branch-start-point-interop`); the R2 fs-count on `branch.create` gains the one `readObject` git also pays | pinned; no bench by nature |
-| (c-iii) `{ type, content }` | `delta-chain-read.bench` (all three rows — every pack-resolved read loses one `prependHeader`) and `loose-read.bench` (loose arm unchanged in cost: `splitObject` is a view) `bench:ab`; the ≤ 40 µs/400 KB number is ADR-854's, from the review, not re-measured | exists (non-regression) |
+| (c-iii) `{ type, content }` | `delta-chain-read.bench` (all three rows — every pack-resolved read loses one `prependHeader`) and `loose-read.bench` (loose arm unchanged in cost: `splitObject` is a view) `bench:ab`; the ≤ 40 µs/400 KB number is R-854's, from the review, not re-measured | exists (non-regression) |
 | (d) HEAD | fs-count oracle (`floor-oracle.mjs` below) on `revParse('HEAD')` (4 → 2 calls) and `catFile` (2 → 1); `rev-parse.bench`, `cat-file.bench` `bench:ab` | exists |
 | (e) epoch | fs-count on `branch.create` (16 → ≤ 12, exact recorded) and on a `commit` of one file (`stat .git/config` per `writeObject` → 1 per command); `commit.bench` `bench:ab` | exists |
 | (f) packed-refs | new `tag-list.bench` 2 000 / 10 000 packed; fs-count on `tag.list` 2 000 (6 005 → ≈ 4) | **new** |
@@ -1206,7 +1206,7 @@ propagates without `mkdir`.
 `fixture-scratch.ts`'s `removeSync` teardown):
 
 - `test/bench/tag-list.bench.ts`: `setupSmallRepo()` base (`test/bench/fixtures.ts:50`), N
-  lightweight tags via `updateRef` in a `boundedMapFor` loop, then `repo.packRefs()` (ADR-707) so
+  lightweight tags via `updateRef` in a `boundedMapFor` loop, then `repo.packRefs()` (R-707) so
   every tag is packed-only; rows `When tag.list() lists 2000 packed tags, Then measure tsgit`
   and `… 10000 …`. Assert in the fixture builder that `refs/tags/` is empty after packing.
 - `test/bench/branch-list.bench.ts`: 1 000 loose branches via `updateRef`; row `When
@@ -1233,7 +1233,7 @@ both sides, alternating rounds; published numbers only from the nightly artifact
 
 ---
 
-### D12 — `branch.create` verifies its start point is a commit (ADR-860 + ADR-861, settled)
+### D12 — `branch.create` verifies its start point is a commit (R-860 + R-861, settled)
 
 **Mechanism (git 2.55.0, Pins B1–B11).** `git branch <new> [<start>]` validates the name,
 refuses an existing branch (unless `-f`) **before** resolving the start point (B10), resolves
@@ -1262,8 +1262,8 @@ const name = validateRefName(`${HEADS_PREFIX}${input.name}`);                   
 if (input.force !== true && (await refExists(ctx, name))) throw branchExists(name);   // B10: before the start point resolves; the CAS on updateRef stays as the race guard
 const startPoint = input.startPoint ?? 'HEAD';
 const id = await resolveBranchTarget(ctx, startPoint);                               // unchanged ladder (oid | refs/heads/<x> | <x> | HEAD) → BRANCH_NOT_FOUND (B7); resolveRef(…, { peel: true }) — B4
-const object = await readObject(ctx, id);                                            // THE store touch — ADR-859's boundary 1, which is why D2-iii transcribes no call here; a full oid that does not exist → OBJECT_NOT_FOUND (B7, oid form)
-if (object.type !== 'commit') throw unexpectedObjectType('commit', object.type, id);  // ADR-861: the existing code, no new one; git's `error:` line is `object <id> is a <actual>, not a <expected>`
+const object = await readObject(ctx, id);                                            // THE store touch — R-859's boundary 1, which is why D2-iii transcribes no call here; a full oid that does not exist → OBJECT_NOT_FOUND (B7, oid form)
+if (object.type !== 'commit') throw unexpectedObjectType('commit', object.type, id);  // R-861: the existing code, no new one; git's `error:` line is `object <id> is a <actual>, not a <expected>`
 … updateRef(ctx, name, id, …) as today → { name, id }                                 // id = the PEELED commit (B4)
 ```
 
@@ -1272,19 +1272,19 @@ or `HEAD` — and gains `{ peel: true }` on its `resolveRef` calls (`peelChain` 
 objects, another store touch). `force: true` skips the exists check (B10′: `branch -f side nope`
 resolves the start point first) and keeps today's overwrite semantics. The exists check moving
 ahead of resolution is an intra-verb order change to two refusals that already exist; it is
-pinned (B10) and moves toward git, inside the verb ADR-860 already opens.
+pinned (B10) and moves toward git, inside the verb R-860 already opens.
 
-**Error shape (ADR-861).** The refusal is `UNEXPECTED_OBJECT_TYPE` `{ expected: 'commit',
+**Error shape (R-861).** The refusal is `UNEXPECTED_OBJECT_TYPE` `{ expected: 'commit',
 actual: <resolved type>, id: <resolved oid> }` — no new code, so no error-union,
 exhaustiveness, barrel-surface or `api.json` change. Git's `error: object <id> is a <actual>,
 not a commit` reconstructs 1:1 from the data; `fatal: not a valid branch point: '<start>'`
-is composed by the caller from the start point it passed (ADR-249) — the errors page states
+is composed by the caller from the start point it passed (R-249) — the errors page states
 that composition so it is documented, not inferred.
 
 **Not changed, recorded (out of scope):** the ladder does not DWIM `refs/tags/<x>` /
 `refs/remotes/<x>` and does not accept an abbreviated oid where git's `get_oid` does (B5/B6 by
 tag *name*, B8) — a pre-existing gap of the start-point grammar, not of its typing; the same
-tag-name gap exists for the target of `notes.*` and lightweight `tag.create` (ADR-860's
+tag-name gap exists for the target of `notes.*` and lightweight `tag.create` (R-860's
 "family not audited").
 
 **Tests.** `branch.test.ts` (`:452-490`'s two oid cases stay): tree oid, blob oid, lightweight
@@ -1293,13 +1293,13 @@ tag → tree, annotated tag → tree each refuse with `UNEXPECTED_OBJECT_TYPE` `
 creates the branch at the **commit** oid; existing name + unresolvable start point →
 `BRANCH_EXISTS`; `force` + unresolvable → `BRANCH_NOT_FOUND`; a nonexistent full oid →
 `OBJECT_NOT_FOUND`. Unit tests elsewhere that used `branch.create` to point a branch at a
-non-commit as a fixture shortcut are enumerated by running the suite (ADR-860): `grep -rn
+non-commit as a fixture shortcut are enumerated by running the suite (R-860): `grep -rn
 "startPoint:" test/unit` finds 11 uses, all commit oids or `HEAD`/branch names, so the expected
 set is empty — the run is the proof. New `test/integration/branch-start-point-interop.test.ts`
 (`@proves … bucket: cross-tool-interop, interopSurface: branch`; `makePeerPair` +
 `initBothRepos` from `interop-helpers.ts`): B1–B11 against real git — exit code, the `error:` /
 `fatal:` lines reconstructed from `{ id, expected, actual }` plus the caller's own `startPoint`
-(ADR-249, ADR-861),
+(R-249, R-861),
 and for B4 the branch oid equal to `git rev-parse <tag>^{commit}`.
 
 ---
@@ -1314,12 +1314,12 @@ verified against the current code.
 |---|---|---|---|---|
 | L1 | `${gitDir}/HEAD` content | read on every `resolveDirect('HEAD')` and at every gate | Node: `lstat`-identity check at every gate; trusted gate to gate. Memory/browser (`ino === 0`): re-read at every gate, reused until the next gate | **Gate to gate**, on every adapter: trusted from a gate until the next gate, tsgit's own `HEAD` write, or an `lstat` failure at a gate — including primitive reads between commands, not only within one command. Same-identity rewrite (same `mtimeNs`, `ctimeNs`, `ino`, `size`) on Node — requires an in-place write within one ns tick; git-style lock-and-rename always changes `ino` |
 | L2 | `.git/config` for `readConfig` consumers | `stat` on every sequential read (same-ms same-size rewrites undetectable) | one `stat` at every operational gate; trusted within the command; per-read `stat` when no gate ran (primitive-only sessions) | **Within one command** after its gate |
-| L3 | `.git/config` for the **gate verdict** (discovery booleans, ownership, format, the five streaming classes) | session-memoised; external edits never re-validated until `invalidateConfigCache` | re-validated by the gate's `stat` every command (ADR-850) | **Improves** (closes correction 8) |
+| L3 | `.git/config` for the **gate verdict** (discovery booleans, ownership, format, the five streaming classes) | session-memoised; external edits never re-validated until `invalidateConfigCache` | re-validated by the gate's `stat` every command (R-850) | **Improves** (closes correction 8) |
 | L4 | `packed-refs` | `exists` + `stat` per load, `mtimeMs:size` key | one `stat` per load, same key | none |
 | L5 | scoped config (`config` porcelain) | `stat` per `readSingleScope`; worktree flag raw-read per call | `stat` per `readSingleScope`; worktree flag from the cached local read | none (the raw read had no cache to be staler than) |
 | L6 | parsed memo / FlatTree / delta-base | immutable-object caches; gc `forget`s | same, larger | none |
 | L7 | `core.deltaBaseCacheLimit` → delta-base cache **size** | not read | read once when the session's pack registry is constructed (first object read); neither `invalidateConfigCache` nor `refreshPackRegistry` re-sizes an existing registry; a fresh `openRepository` (new session) sees the new value. The **refusal** of a malformed value follows L8, not this row | **Per session**, like git's per-process read — new window, stated |
-| L8 | `.git/config` for the **repo-settings verdict** (`core.maxTreeDepth`, `core.deltaBaseCacheLimit` — D2-iii) | `core.maxTreeDepth`: session-memoised inside the gate verdict (L3's gap); `core.deltaBaseCacheLimit`: not read | one session-memoised verdict beside the gate's, consulted at every store read / object write / index / graph entry and transcribed prologue; dropped by `invalidateConfigCache` (P5) and by the epoch's changed key (P9) — an external edit is refused at the **next command's first boundary touch**. In a **primitive-only session** (no gate ever ran) the verdict is computed at the first boundary touch and memoised per session — no epoch runs without a gate, `invalidateConfigCache` drops it; object writes validate the class whether or not a gate has run (ADR-862), object reads already did (ADR-859) | **Improves** for `core.maxTreeDepth` (correction 8 closed for it too); the new key inherits the same window. Within one command: unchanged — git reads the class once per process as well. Primitive-only: Tier-2 `writeObject` / `writeTree` now refuse on a malformed class where they ran before — a contract narrowing, not a freshness change (ADR-862) |
+| L8 | `.git/config` for the **repo-settings verdict** (`core.maxTreeDepth`, `core.deltaBaseCacheLimit` — D2-iii) | `core.maxTreeDepth`: session-memoised inside the gate verdict (L3's gap); `core.deltaBaseCacheLimit`: not read | one session-memoised verdict beside the gate's, consulted at every store read / object write / index / graph entry and transcribed prologue; dropped by `invalidateConfigCache` (P5) and by the epoch's changed key (P9) — an external edit is refused at the **next command's first boundary touch**. In a **primitive-only session** (no gate ever ran) the verdict is computed at the first boundary touch and memoised per session — no epoch runs without a gate, `invalidateConfigCache` drops it; object writes validate the class whether or not a gate has run (R-862), object reads already did (R-859) | **Improves** for `core.maxTreeDepth` (correction 8 closed for it too); the new key inherits the same window. Within one command: unchanged — git reads the class once per process as well. Primitive-only: Tier-2 `writeObject` / `writeTree` now refuse on a malformed class where they ran before — a contract narrowing, not a freshness change (R-862) |
 
 ---
 
@@ -1332,7 +1332,7 @@ verified against the current code.
 | `config-read.ts` `ParsedConfig.core` / `mergeCore` (P3); `findLastInvalidDeltaBaseCacheLimit`, `repoSettingsVerdictCache`, `settledRepoSettings`, `memoizeSessionVerdict` (P5) | D2-ii, D2-iii | D5 (P9) adds the `trusted` bit to `CachedConfigEntry` and re-keys **both** verdict slots — different functions, same file, ordered P3 → P5 → P9 |
 | `internal/repo-settings-gate.ts` (new) | D2-iii (P5) — `assertRepoSettingsValid`; commit 1 with one finder, commit 2 adds the second | every boundary and prologue below calls it; nothing else edits it |
 | `pack-registry.ts` `createPackRegistry` | D2-ii (P3) — async, budget from `deltaBaseCacheBudgetFor`; D2-iii (P5) — the class check as its first statement | D3-i reads `registry.deltaBaseCache.maxSize` (P6) |
-| `write-object.ts` `writeObject` | D2-iii (P5) — the class check as its first statement, fast-pathed (ADR-862); `writeTree` inherits through its call at `write-tree.ts:15` | D5 (P9) makes its `readConfig` stat-free inside a gate — a different statement, no edit |
+| `write-object.ts` `writeObject` | D2-iii (P5) — the class check as its first statement, fast-pathed (R-862); `writeTree` inherits through its call at `write-tree.ts:15` | D5 (P9) makes its `readConfig` stat-free inside a gate — a different statement, no edit |
 | `read-object.ts` `getPackRegistry` (+ 19 callers) | D2-ii (P3) — `Promise<PackRegistry>` via memo; D2-iii (P5) — the settled fast path + check | D3-ii (P7) edits `readRawObject`'s body only |
 | `read-index.ts` `readIndex` | D2-iii (P5) — first statement | — |
 | `internal/read-commit-graph.ts` `commitHeader` / `correctedCommitDatesEnabled` | D2-iii (P5) — first statement, fast-pathed | D8 (P11) reads through `readCommitMeta`, which inherits |
@@ -1388,7 +1388,7 @@ from the `v2.55.0` tag (`reflog.c`, `refs/files-backend.c`, `setup.c`).
 | C5 `-c` override | file `= -1`; `git -c core.deltaBaseCacheLimit=1m rev-parse HEAD` → exit 0; `-c …=abc` over a valid or invalid file → `… for 'core.deltaBaseCacheLimit': invalid unit` (no `in file` suffix) | an overridden file value is never validated; a malformed override is |
 | V1 loose header (for D3-ii's verify path) | a loose blob rewritten on disk with a non-canonical header — `blob 07\0`, `blob  7\0`, `blob 7 \0` — under its canonical id | `cat-file -p`/`-s`: `error: unable to parse <id> header`, exit 128; `fsck`: `object corrupt or missing` — git never hashes a non-canonical stored header, it refuses to parse it |
 
-#### B — `branch <new> <start>` start-point typing (ADR-860; one-commit repo, `tag-to-commit` = annotated tag → commit, `tag-to-tree` = annotated tag → tree, `light-to-tree` = lightweight tag → tree)
+#### B — `branch <new> <start>` start-point typing (R-860; one-commit repo, `tag-to-commit` = annotated tag → commit, `tag-to-tree` = annotated tag → tree, `light-to-tree` = lightweight tag → tree)
 
 | Probe | Command | Result |
 |---|---|---|
@@ -1441,7 +1441,7 @@ from the `v2.55.0` tag (`reflog.c`, `refs/files-backend.c`, `setup.c`).
 | O7 | `submodule init` / `submodule sync` with no `.gitmodules` | the class |
 | O8 | `worktree remove nope`, `worktree move nope elsewhere` | the class (before the path is looked up) |
 | O9 | `stash drop` on an empty stack; `sparse-checkout list` with no sparse config | the class |
-| H (Tier 2) | `hash-object -w --stdin`, `write-tree` | the class — git's write path consults the packed store before writing; tsgit's `writeObject` / `writeTree` refuse likewise through boundary 1″ (ADR-862) |
+| H (Tier 2) | `hash-object -w --stdin`, `write-tree` | the class — git's write path consults the packed store before writing; tsgit's `writeObject` / `writeTree` refuse likewise through boundary 1″ (R-862) |
 
 #### R — `reflog expire` (history: A(…000) → B(…100) on `main`; `side` = B → C(…200); `main` reset to A, so `main`'s log is `0→A`, `A→B`, `B→A`; B reachable only from `side`; later D(…200) committed on main then reset away — D unreachable from every tip)
 
@@ -1476,26 +1476,26 @@ unreachable(cb, new_commit, new)) return 1; } }`. `unreachable` — null oid ⇒
 ## Decision candidates
 
 Settled record. Every candidate this design raised — seven in the first draft, two more when
-ADR-852 was folded through (NDC-1, NDC-2), one surfaced by the spike (DC-8), two more when
-ADRs 858–860 were folded through (NDC-3, NDC-4) — has been ratified; three went against the
+R-852 was folded through (NDC-1, NDC-2), one surfaced by the spike (DC-8), two more when
+R-858–R-860 were folded through (NDC-3, NDC-4) — has been ratified; three went against the
 recommendation in force at the time (DC-2's delta-base row, DC-4, NDC-2), the last two exactly
 as recommended. Each row names its ADR — the ADR is the binding text, this table is the map.
 
 | # | Choice | Ratified outcome | Recommended at the time | ADR |
 |---|---|---|---|---|
-| DC-1 | Config freshness contract | **Gate-armed epoch** — one `stat` in `assertOperationalRepository`, entry trusted for the command, verdict memo re-keyed on the stat; primitive-only sessions keep per-read stats; a raw external write is seen at the next command or `invalidateConfigCache`; **qualified by ADR-862** for one class — object writes validate the repo-settings class whether or not a gate ran (ledger L8) | same | [ADR-850](../adr/850-config-is-read-once-per-command-at-the-operational-gate.md) |
-| DC-2 | Cache budgets — memo and FlatTree | **Entry-first bounds, explicit options, conservative defaults**: memo 32 768 entries + 16 MiB valve, FlatTree 8 MiB; the valve-ordering invariant is a test | same (a′) | [ADR-851](../adr/851-derived-object-caches-are-bound-by-entries-with-explicit-budgets.md) |
-| DC-2 | Cache budgets — delta-base | **Honour `core.deltaBaseCacheLimit`, git's 96 MiB default, on every adapter, no adapter gate**; `createPackRegistry` reads config at construction; family total ≈ 136 MiB at defaults | **against** — the draft recommended `deltaBaseCacheMaxBytes = deltaCacheMaxBytes` (16 MiB) and rejected the key over "an async config read at registry creation and a 96 MiB default wrong for a browser tab"; both were weighed and overruled | [ADR-852](../adr/852-the-delta-base-cache-honours-core-delta-base-cache-limit.md) |
-| DC-3 | What "`LruCache.set` reports a refusal" means | **`set(): boolean`**, refusal = `false`; loudness lives in tests, no runtime channel | same (a) — ADR-853's text attributes the typed-verdict option to the draft; the draft's table recommended (a) | [ADR-853](../adr/853-lru-cache-set-reports-an-over-cap-refusal-as-a-boolean.md) |
-| DC-4 | `{ type, content }` in `ctx.deltaCache` | **Change the public value type now**, major release; `prependHeader`/`splitHeader` retired; a caller needing a header-prefixed buffer synthesises it at the point of need | **against** — the draft recommended deferring to 31.3 and taking only the `TextDecoder` trim | [ADR-854](../adr/854-the-loose-object-cache-stores-type-and-content.md) |
-| DC-5 | HEAD slot identity | **`lstat` identity `(mtimeNs\|mtimeMs, ctimeNs\|ctimeMs, ino, size)` trusted across commands only when `ino !== 0`**; `ino === 0` adapters re-read at each gate and share within the command; the miss-path read on Node goes through `openWithNoFollow` so bytes and identity come from one handle; symlinked HEAD resolves `symbolic` | same (a) | [ADR-855](../adr/855-head-freshness-is-the-gate-lstat-identity.md) |
-| DC-6 | HEAD slot keying | **`WeakMap<Context, HeadSlot>`** — state read through a Context's own `fs` keys on the Context, not the session (refines ADR-722) | same (a) | [ADR-856](../adr/856-the-head-slot-is-keyed-on-context-identity.md) |
-| DC-7 | `reflog expire` reachability rule | **Git's model in-PR**: `UE_ALWAYS`/`UE_HEAD`/`UE_NORMAL`, `timestamp < expire` unconditional, old + new checked, walk bounded at `expire_total`; ADR-064 superseded in scope; Pins R1–R7 as interop tests | same (a) | [ADR-857](../adr/857-reflog-expire-follows-git-reachability-rule.md) |
-| NDC-1 | Precedence between the explicit `deltaBaseCacheMaxBytes` option and `core.deltaBaseCacheLimit` | **The option wins and suppresses the key** — when supplied, the key is neither read nor validated (git's `-c`, Pin C5); the D2-iii skip condition is a pin, not an optimisation | same (a) | [ADR-858](../adr/858-the-explicit-delta-base-budget-option-suppresses-the-config-key.md) |
-| NDC-2 | Where a malformed `core.deltaBaseCacheLimit` is refused, and in which order against the other `[core]` classes | **A repo-settings class validated at its own tier** (spike M2): `assertRepoSettingsValid(ctx)` in `internal/repo-settings-gate.ts`, memoised beside the gate verdict, called at the object-store entry (inside the async registry construction), `readIndex`, the commit-graph loader, and from explicit calls transcribing git's four whole-command `prepare_repo_settings` sites plus the verbs where git reaches the store for a check tsgit performs differently; **`core.maxTreeDepth` moves to the class** (ADR-637 superseded in scope, its ordering tests rewritten against the probed majority); the three over-refused verbs now run; the residual is the ordering split (5 commands, + `gc` for the new key) | **against** — this doc recommended (a), eager at the operational gate plus a lazy twin, and counted five over-refused verbs; the spike showed the eager shape already drifted for `core.maxTreeDepth` on tier and on order, that two of the five were fixture artefacts and one (`remote.*`) never over-refused, and that only a boundary placement reproduces git's die-set *and* its majority ordering without a table | [ADR-859](../adr/859-repo-settings-are-validated-at-their-own-tier.md) · [spike](../spike/config-validation-tier.md) |
-| DC-8 (spike DC-C) | `branch.create`'s untyped start point, surfaced while tracing which verbs reach the store | **Fix it in this change**: resolve through the store, refuse a non-commit, pin by interop; its transcribed group-5 call is dropped because the verb now reaches the boundary naturally | fix now (spike: "raise it with the session rather than filing it silently") | [ADR-860](../adr/860-branch-create-verifies-its-start-point-is-a-commit.md) |
-| NDC-3 | The error code for D12's non-commit refusal | **Reuse `UNEXPECTED_OBJECT_TYPE`** with `expected: 'commit'`, `actual` the resolved type, `id` the resolved object id — no new code, so no error-union, exhaustiveness, barrel-surface or `api.json` change; git's `error:` line reconstructs 1:1 and the caller composes `fatal: not a valid branch point: '<start>'` from the start point it passed (ADR-249); the errors page states the composition | same (a) — adopted as recommended, no user judgment | [ADR-861](../adr/861-the-non-commit-branch-point-refusal-reuses-unexpected-object-type.md) |
-| NDC-4 | Whether Tier-2 `writeObject` joins the repo-settings boundaries | **It does**: `assertRepoSettingsValid(ctx)` is `writeObject`'s first statement, through the same session-memoised fast path (one probe per object write on a settled session); `hash-object -w` / `write-tree` parity on Tier 2; every Tier-1 object write covered structurally; `notes.add`'s transcribed call is **not written** (the disposition ADR-860 produced for `branch.create`); a Tier-2 primitive can now refuse on the class — a deliberate contract narrowing, documented on the primitives page; the "first touch precedes first write" audit shrinks to ref and working-tree writes; `updateRef` stays recorded and unfixed (B11) | same (a) — user-ratified | [ADR-862](../adr/862-the-object-write-entry-is-a-repo-settings-boundary.md) |
+| DC-1 | Config freshness contract | **Gate-armed epoch** — one `stat` in `assertOperationalRepository`, entry trusted for the command, verdict memo re-keyed on the stat; primitive-only sessions keep per-read stats; a raw external write is seen at the next command or `invalidateConfigCache`; **qualified by R-862** for one class — object writes validate the repo-settings class whether or not a gate ran (ledger L8) | same | [R-850](../RULINGS.md) |
+| DC-2 | Cache budgets — memo and FlatTree | **Entry-first bounds, explicit options, conservative defaults**: memo 32 768 entries + 16 MiB valve, FlatTree 8 MiB; the valve-ordering invariant is a test | same (a′) | [R-851](../RULINGS.md) |
+| DC-2 | Cache budgets — delta-base | **Honour `core.deltaBaseCacheLimit`, git's 96 MiB default, on every adapter, no adapter gate**; `createPackRegistry` reads config at construction; family total ≈ 136 MiB at defaults | **against** — the draft recommended `deltaBaseCacheMaxBytes = deltaCacheMaxBytes` (16 MiB) and rejected the key over "an async config read at registry creation and a 96 MiB default wrong for a browser tab"; both were weighed and overruled | [R-852](../RULINGS.md) |
+| DC-3 | What "`LruCache.set` reports a refusal" means | **`set(): boolean`**, refusal = `false`; loudness lives in tests, no runtime channel | same (a) — R-853's text attributes the typed-verdict option to the draft; the draft's table recommended (a) | [R-853](../RULINGS.md) |
+| DC-4 | `{ type, content }` in `ctx.deltaCache` | **Change the public value type now**, major release; `prependHeader`/`splitHeader` retired; a caller needing a header-prefixed buffer synthesises it at the point of need | **against** — the draft recommended deferring to 31.3 and taking only the `TextDecoder` trim | [R-854](../RULINGS.md) |
+| DC-5 | HEAD slot identity | **`lstat` identity `(mtimeNs\|mtimeMs, ctimeNs\|ctimeMs, ino, size)` trusted across commands only when `ino !== 0`**; `ino === 0` adapters re-read at each gate and share within the command; the miss-path read on Node goes through `openWithNoFollow` so bytes and identity come from one handle; symlinked HEAD resolves `symbolic` | same (a) | [R-855](../RULINGS.md) |
+| DC-6 | HEAD slot keying | **`WeakMap<Context, HeadSlot>`** — state read through a Context's own `fs` keys on the Context, not the session (refines R-722) | same (a) | [R-856](../RULINGS.md) |
+| DC-7 | `reflog expire` reachability rule | **Git's model in-PR**: `UE_ALWAYS`/`UE_HEAD`/`UE_NORMAL`, `timestamp < expire` unconditional, old + new checked, walk bounded at `expire_total`; R-064 superseded in scope; Pins R1–R7 as interop tests | same (a) | [R-857](../RULINGS.md) |
+| NDC-1 | Precedence between the explicit `deltaBaseCacheMaxBytes` option and `core.deltaBaseCacheLimit` | **The option wins and suppresses the key** — when supplied, the key is neither read nor validated (git's `-c`, Pin C5); the D2-iii skip condition is a pin, not an optimisation | same (a) | [R-858](../RULINGS.md) |
+| NDC-2 | Where a malformed `core.deltaBaseCacheLimit` is refused, and in which order against the other `[core]` classes | **A repo-settings class validated at its own tier** (spike M2): `assertRepoSettingsValid(ctx)` in `internal/repo-settings-gate.ts`, memoised beside the gate verdict, called at the object-store entry (inside the async registry construction), `readIndex`, the commit-graph loader, and from explicit calls transcribing git's four whole-command `prepare_repo_settings` sites plus the verbs where git reaches the store for a check tsgit performs differently; **`core.maxTreeDepth` moves to the class** (R-637 superseded in scope, its ordering tests rewritten against the probed majority); the three over-refused verbs now run; the residual is the ordering split (5 commands, + `gc` for the new key) | **against** — this doc recommended (a), eager at the operational gate plus a lazy twin, and counted five over-refused verbs; the spike showed the eager shape already drifted for `core.maxTreeDepth` on tier and on order, that two of the five were fixture artefacts and one (`remote.*`) never over-refused, and that only a boundary placement reproduces git's die-set *and* its majority ordering without a table | [R-859](../RULINGS.md) · [spike](../spike/config-validation-tier.md) |
+| DC-8 (spike DC-C) | `branch.create`'s untyped start point, surfaced while tracing which verbs reach the store | **Fix it in this change**: resolve through the store, refuse a non-commit, pin by interop; its transcribed group-5 call is dropped because the verb now reaches the boundary naturally | fix now (spike: "raise it with the session rather than filing it silently") | [R-860](../RULINGS.md) |
+| NDC-3 | The error code for D12's non-commit refusal | **Reuse `UNEXPECTED_OBJECT_TYPE`** with `expected: 'commit'`, `actual` the resolved type, `id` the resolved object id — no new code, so no error-union, exhaustiveness, barrel-surface or `api.json` change; git's `error:` line reconstructs 1:1 and the caller composes `fatal: not a valid branch point: '<start>'` from the start point it passed (R-249); the errors page states the composition | same (a) — adopted as recommended, no user judgment | [R-861](../RULINGS.md) |
+| NDC-4 | Whether Tier-2 `writeObject` joins the repo-settings boundaries | **It does**: `assertRepoSettingsValid(ctx)` is `writeObject`'s first statement, through the same session-memoised fast path (one probe per object write on a settled session); `hash-object -w` / `write-tree` parity on Tier 2; every Tier-1 object write covered structurally; `notes.add`'s transcribed call is **not written** (the disposition R-860 produced for `branch.create`); a Tier-2 primitive can now refuse on the class — a deliberate contract narrowing, documented on the primitives page; the "first touch precedes first write" audit shrinks to ref and working-tree writes; `updateRef` stays recorded and unfixed (B11) | same (a) — user-ratified | [R-862](../RULINGS.md) |
 
 **Rejected candidates — not decisions** (carried from the first draft, plus two this revision
 adds):
@@ -1514,12 +1514,12 @@ adds):
 - *Pool bucket for loose enumeration* — `ioBound`, the bucket `packRefs` already uses.
 - *`refCandidates` order* — unchanged (git's `ref_rev_parse_rules`); only laziness added.
 - *`appendUtf8` retry count* — one `mkdir` + one retry; a second ENOENT is a real fault.
-- *Honouring `gc.reflogExpire*` config in `expire`* — pre-existing gap; out of scope (ADR-857).
+- *Honouring `gc.reflogExpire*` config in `expire`* — pre-existing gap; out of scope (R-857).
 - *A lazily-sized delta-base cache inside a still-synchronous registry* (new) — resolve the
   budget on the first `assertLoadable()` and hold `deltaBaseCache` in a mutable slot. Rejected:
   it adds an "only defined after the store gate" invariant that `probeDeltaBaseCache` (sync, on
   the hot path) would have to tolerate or assert, and the two `clear()` sites would have to guard
-  it; ADR-852 fixes the moment as construction, and an async constructor behind a single-flight
+  it; R-852 fixes the moment as construction, and an async constructor behind a single-flight
   memo is the plain reading with 20 mechanical `await`s and no public change.
 - *A 200 B sizer term for the loose-object cache, mirroring `DELTA_BASE_CACHE_ENTRY_OVERHEAD_BYTES`*
   (new) — rejected in D3-ii: it would shrink what a public dial retains by ≈ 40 % for small
@@ -1538,7 +1538,7 @@ adds):
 
 ## New decision candidates
 
-**None.** The two this revision raised — NDC-3 and NDC-4 — were ratified as ADR-861 and ADR-862
+**None.** The two this revision raised — NDC-3 and NDC-4 — were ratified as R-861 and R-862
 and are folded into the [settled record](#decision-candidates) above; this section is empty.
 
 ---
@@ -1563,14 +1563,14 @@ enum of outcomes — a parameterised sweep, not a property. The expire predicate
 | D2-i FlatTree | `read-head-tree.test.ts`: 20 000-entry synthetic tree at defaults → second call zero object reads (`instrumentedContext`), `set` verdict `true`; the over-cap case (`:171`) re-pinned under a shrunk `flatTreeCacheMaxBytes`; the "multiplied share" case (`:395`) rewritten for the new sizing; `164 × 50_000 ≤ 8 MiB` literal | Budget mutants via the 20 000-entry hit |
 | D2-i options | `validate-options.test`, `index.node.test`/`index.browser.test`/`memory-adapter.test`: each of the five options refused when non-integer or negative (`INVALID_OPTION`), `0` accepted, defaulted when absent, reaching `ctx.cacheBudgets` when present | Each option's absence/presence isolated; boundary triples |
 | D2-ii parse (P3) + finder (P5) | `config-read.test.ts` (+ `config-read.properties` untouched): `ParsedConfig.core.deltaBaseCacheLimit` for `96m`/`1K`/`0x6000000`/`0` (values 100 663 296 / 1 024 / 100 663 296 / 0), absent for `-1`/`abc`/`1.5m`; `findLastInvalidDeltaBaseCacheLimit` over the C1 matrix → `{ key, source, value, reason }` (`key` is the lowercased qualified name, built exactly as `findLastInvalidMaxTreeDepth` builds `core.maxtreedepth`) — each of `invalid unit` / `out of range` / valueless `''` isolated; last-wins (C4 both orders). **Nothing in `repo-state.test.ts` for this key** — the gate never sees it | Reason-literal and comparison mutants via the matrix |
-| D2-ii budget + registry (P3) | new `resolve-delta-base-cache-limit.test.ts`: absent key → 100 663 296; present → value; `deltaBaseCacheBudgetFor` option-over-key, and **no config read at all** when the option is set (ADR-858 — a `readConfig` spy); `pack-registry.test.ts`: `createPackRegistry` resolves; `deltaBaseCache.maxSize` equals the key's value / the option / 96 MiB; `readConfig` spy: one read per session, none on `refreshPackRegistry`; `read-object.test.ts`: two concurrent first `readObject`s construct one registry (`createPackRegistry` spy `toHaveBeenCalledTimes(1)`); a first `readObject` after `assertOperationalRepository` issues zero `stat` of `config` (`instrumentedContext`; lands with P9, see partition) | Default-constant mutants; precedence mutants; single-flight via the spy count |
-| D2-iii gate (P5) | new `test/unit/application/primitives/internal/repo-settings-gate.test.ts`: the four moved `core.maxTreeDepth` cases (`invalid unit`, `out of range`, invalid-then-valid, valid-then-invalid — D2-iii's table) re-homed on `assertRepoSettingsValid`; the C1/C4 rows for `core.deltaBaseCacheLimit` (commit 2); both keys malformed → `core.maxtreedepth` named (in-function order); **ADR-858's skip, observably**: malformed key + `cacheBudgets.deltaBaseCacheMaxBytes` → resolves, the same config without the option → throws; memo: two concurrent calls run the finders once (spy), a rejection is not cached (a second call re-runs and re-throws), `invalidateConfigCache` drops it (malformed → throws; file fixed + invalidate → resolves; file broken **without** invalidate → still resolves until P9 — the per-session contract, asserted as such and rewritten in P9); `repoSettingsVerdictSettled` false before, true after resolution, false after invalidate and after a rejection; `repo-state.test.ts`: the two rewritten ordering cases + the inverse case (`assertOperationalRepository` resolves on a malformed class alone) | Order mutants via the both-malformed case; the skip via option presence; memo mutants via spy counts and the settled predicate; the dropped `findLastInvalidMaxTreeDepth` call in `assertEagerConfigValid` via the inverse case |
-| D2-iii boundaries (P5) | `read-object.test.ts`: a first `readObject` (loose fixture **and** packed fixture) on a malformed class throws `CONFIG_BAD_NUMERIC_VALUE` with `data`; a session whose registry already exists + `invalidateConfigCache` + malformed rewrite → the next `readObject` refuses (the `getPackRegistry` per-call check) and, once valid again + invalidate, reads (the registry memo cleared by the rejection is rebuilt); `pack-registry.test.ts`: `createPackRegistry` alone refuses; `fetch-missing.test.ts`: its private construction refuses; `read-index.test.ts`: `readIndex` refuses **with no index file present** (git's unconditional `repo_read_index` order); `internal/read-commit-graph.test.ts`: `commitHeader` and `correctedCommitDatesEnabled` refuse before probing the graph file (`exists` spy not called), `graphCache` holds no rejection, `isGraphKnownAbsent` stays false; a header-cache hit after `invalidateConfigCache` + malformed rewrite still refuses (the check precedes the cache lookup); `write-object.test.ts`: `writeObject` on a malformed class throws `CONFIG_BAD_NUMERIC_VALUE` with `data` **with no gate having run** (a bare `Context` — the Tier-2 contract narrowing, ADR-862) and writes no loose file (`exists` false afterwards); `write-tree.test.ts`: `writeTree` refuses through it; a second write on the settled session calls no finder | Each boundary's call isolated by fixture; the fast path via a finder spy (zero calls on a settled session); the `commitHeader` placement via the header-cache-hit case; the `writeObject` placement via the no-file-written assertion |
-| D2-iii transcribed calls (P5) | one case per statement, in the verb's own test file, asserting `data` and — where O pins it — the order against the verb's own errors: `rev-parse.test.ts` (the ref form refuses); `worktree.test.ts` (`list`, forced `remove`, `move` refuse); `sparse-checkout.test.ts` (`list` refuses; a bare-layout Context: the class before `WORK_TREE_REQUIRED` — W1); `stash.test.ts` (`list`, `drop` on an empty stack refuse; bare-layout: `WORK_TREE_REQUIRED` before the class — W1); `reflog.test.ts` (`show`, `delete`, `expire` refuse; **`exists` succeeds** — O5); `branch.test.ts` (`delete` of a missing branch refuses on the class, not `BRANCH_NOT_FOUND` — O1; `list` and `rename` **succeed** on a malformed class); `tag.test.ts` (lightweight `create` refuses, but an unresolvable target reports `REF_NOT_FOUND` first — O3; `delete` of a missing tag reports `TAG_NOT_FOUND`, of an existing one the class — O2; `list` succeeds); `submodule.test.ts` (`init`/`sync` with no `.gitmodules` refuse; bare-layout: the class before the work tree — W1); `notes.test.ts` (`read`/`remove` with no notes ref refuse; `add` with no notes ref refuses **through the `writeObject` boundary** — no transcribed call, ADR-862 — and writes nothing; `list` with no notes ref succeeds, with one note refuses — N); `pack-refs.test.ts` (idle → succeeds; one loose ref → refuses) | Removing any one call flips exactly one test; the not-transcribed verbs' success cases kill an over-eager call — except a redundant call in `notesAdd`, which the memo would make behaviourally invisible: its absence is a review fact, not a test |
+| D2-ii budget + registry (P3) | new `resolve-delta-base-cache-limit.test.ts`: absent key → 100 663 296; present → value; `deltaBaseCacheBudgetFor` option-over-key, and **no config read at all** when the option is set (R-858 — a `readConfig` spy); `pack-registry.test.ts`: `createPackRegistry` resolves; `deltaBaseCache.maxSize` equals the key's value / the option / 96 MiB; `readConfig` spy: one read per session, none on `refreshPackRegistry`; `read-object.test.ts`: two concurrent first `readObject`s construct one registry (`createPackRegistry` spy `toHaveBeenCalledTimes(1)`); a first `readObject` after `assertOperationalRepository` issues zero `stat` of `config` (`instrumentedContext`; lands with P9, see partition) | Default-constant mutants; precedence mutants; single-flight via the spy count |
+| D2-iii gate (P5) | new `test/unit/application/primitives/internal/repo-settings-gate.test.ts`: the four moved `core.maxTreeDepth` cases (`invalid unit`, `out of range`, invalid-then-valid, valid-then-invalid — D2-iii's table) re-homed on `assertRepoSettingsValid`; the C1/C4 rows for `core.deltaBaseCacheLimit` (commit 2); both keys malformed → `core.maxtreedepth` named (in-function order); **R-858's skip, observably**: malformed key + `cacheBudgets.deltaBaseCacheMaxBytes` → resolves, the same config without the option → throws; memo: two concurrent calls run the finders once (spy), a rejection is not cached (a second call re-runs and re-throws), `invalidateConfigCache` drops it (malformed → throws; file fixed + invalidate → resolves; file broken **without** invalidate → still resolves until P9 — the per-session contract, asserted as such and rewritten in P9); `repoSettingsVerdictSettled` false before, true after resolution, false after invalidate and after a rejection; `repo-state.test.ts`: the two rewritten ordering cases + the inverse case (`assertOperationalRepository` resolves on a malformed class alone) | Order mutants via the both-malformed case; the skip via option presence; memo mutants via spy counts and the settled predicate; the dropped `findLastInvalidMaxTreeDepth` call in `assertEagerConfigValid` via the inverse case |
+| D2-iii boundaries (P5) | `read-object.test.ts`: a first `readObject` (loose fixture **and** packed fixture) on a malformed class throws `CONFIG_BAD_NUMERIC_VALUE` with `data`; a session whose registry already exists + `invalidateConfigCache` + malformed rewrite → the next `readObject` refuses (the `getPackRegistry` per-call check) and, once valid again + invalidate, reads (the registry memo cleared by the rejection is rebuilt); `pack-registry.test.ts`: `createPackRegistry` alone refuses; `fetch-missing.test.ts`: its private construction refuses; `read-index.test.ts`: `readIndex` refuses **with no index file present** (git's unconditional `repo_read_index` order); `internal/read-commit-graph.test.ts`: `commitHeader` and `correctedCommitDatesEnabled` refuse before probing the graph file (`exists` spy not called), `graphCache` holds no rejection, `isGraphKnownAbsent` stays false; a header-cache hit after `invalidateConfigCache` + malformed rewrite still refuses (the check precedes the cache lookup); `write-object.test.ts`: `writeObject` on a malformed class throws `CONFIG_BAD_NUMERIC_VALUE` with `data` **with no gate having run** (a bare `Context` — the Tier-2 contract narrowing, R-862) and writes no loose file (`exists` false afterwards); `write-tree.test.ts`: `writeTree` refuses through it; a second write on the settled session calls no finder | Each boundary's call isolated by fixture; the fast path via a finder spy (zero calls on a settled session); the `commitHeader` placement via the header-cache-hit case; the `writeObject` placement via the no-file-written assertion |
+| D2-iii transcribed calls (P5) | one case per statement, in the verb's own test file, asserting `data` and — where O pins it — the order against the verb's own errors: `rev-parse.test.ts` (the ref form refuses); `worktree.test.ts` (`list`, forced `remove`, `move` refuse); `sparse-checkout.test.ts` (`list` refuses; a bare-layout Context: the class before `WORK_TREE_REQUIRED` — W1); `stash.test.ts` (`list`, `drop` on an empty stack refuse; bare-layout: `WORK_TREE_REQUIRED` before the class — W1); `reflog.test.ts` (`show`, `delete`, `expire` refuse; **`exists` succeeds** — O5); `branch.test.ts` (`delete` of a missing branch refuses on the class, not `BRANCH_NOT_FOUND` — O1; `list` and `rename` **succeed** on a malformed class); `tag.test.ts` (lightweight `create` refuses, but an unresolvable target reports `REF_NOT_FOUND` first — O3; `delete` of a missing tag reports `TAG_NOT_FOUND`, of an existing one the class — O2; `list` succeeds); `submodule.test.ts` (`init`/`sync` with no `.gitmodules` refuse; bare-layout: the class before the work tree — W1); `notes.test.ts` (`read`/`remove` with no notes ref refuse; `add` with no notes ref refuses **through the `writeObject` boundary** — no transcribed call, R-862 — and writes nothing; `list` with no notes ref succeeds, with one note refuses — N); `pack-refs.test.ts` (idle → succeeds; one loose ref → refuses) | Removing any one call flips exactly one test; the not-transcribed verbs' success cases kill an over-eager call — except a redundant call in `notesAdd`, which the memo would make behaviourally invisible: its absence is a review fact, not a test |
 | D12 (P4) | `branch.test.ts` as listed in D12; `unexpectedObjectType` data (`id`, `expected`, `actual`) asserted field by field; nothing written after a refusal | Type-literal mutants via the tree/blob pair; the peel via the annotated-tag → commit oid; the exists-order via `side` + unresolvable |
 | D3-i | `object-resolver.test.ts` (`:1606-1900` chain suites): a chain whose levels exceed ¼ of a small `deltaBaseCacheMaxBytes` inserts the base-nearest levels only (`entryCount`, `has(key)` per level), bytes returned identical; the base insert is itself subject to the budget (a base larger than ¼ is skipped, its levels still cached if they fit); `cacheDeltaBase` returns `true` at every inserted level; `chainDepth` on a later probe hit unchanged (existing `:1670` suite) | `continue` → insertion mutants via `has(key)`; fraction mutants via the boundary level; the base arm isolated |
 | D3-ii | `git-object.test.ts`: `parseObjectContent` per type; `parseObject ≡ parseObjectContent ∘ splitObject`; `object-resolver.test.ts`: the four `deltaCache.set(id, rawBytes, …)` seeds (`:828, :860, :889, :920`) become `{ type, content }`; the five poisoned-cache suites (`:2536, :2572, :3156, :3195, :3237`) deleted (unreachable by type); `verifyHash: true` on a cache hit / pack read hashes header ‖ content (a hasher double records two `update`s); sizer charges `content.byteLength + 32`; `read-object.test.ts`: `readRawObject` returns `{ type, content }` with no `bytes` key; `blob-source.test.ts` (`:79, :100` seeds); `pack-registry.test.ts:4172`, `fsck.test.ts:6057` seeds; `content-validation.test.ts`: packed-object hash pass hashes `serializeHeader` ‖ body (mismatch still reported); the 15 trivial `set('a', one, 1)` seeds in the adapter/entry-point/repository tests become `{ type: 'blob', content: one }`; six explicit `LruCache<Uint8Array>` generics in tests → `LruCache<ObjectContent>` | Sizer constant via `currentSize` after one insert; hasher-order mutants via the recorded `update` sequence; `typeNameToPackType` exhaustive switch via one case per type |
-| D4 | `repo-state.test.ts` matrix (`:202-340`) unchanged + new: second gate on an unchanged HEAD issues `lstat` only (a `ctx.fs` proxy whose `lstat` reports Node-shaped fields with `ino !== 0` — the memory adapter reports 0, so the identity path is reachable only through a proxy; ADR-856's Context keying makes the proxied Context's slot its own) and its miss path goes `openWithNoFollow` → `handle.stat` → `read` → `close`; the plain memory adapter (`ino === 0`) re-reads through `readUtf8` and never opens a handle; rewritten HEAD (new ino) re-read; `ref-store.test.ts`: `resolveDirect('HEAD')` after a gate issues **no** `readUtf8`; the two existing call-list assertions naming `readUtf8` on `/HEAD` re-pinned; symlinked HEAD → `{ kind: 'symbolic', target: 'refs/heads/main' }` (memory adapter `symlink`); own `setSymbolic('HEAD')` invalidates; `bootstrap` write invalidates; primitive-only sequence re-validates by `lstat` each call; `unusable` with an EACCES cause rethrows `PERMISSION_DENIED` from `resolveDirect` | Trust-bit mutants: a stale slot served after a rewrite; identity-field mutants via the proxy varying one field at a time (mtime, ctime, ino, size); reader-selection mutant via the `ino === 0` adapter never calling `openWithNoFollow`; cause-filter mutant via the EACCES case |
+| D4 | `repo-state.test.ts` matrix (`:202-340`) unchanged + new: second gate on an unchanged HEAD issues `lstat` only (a `ctx.fs` proxy whose `lstat` reports Node-shaped fields with `ino !== 0` — the memory adapter reports 0, so the identity path is reachable only through a proxy; R-856's Context keying makes the proxied Context's slot its own) and its miss path goes `openWithNoFollow` → `handle.stat` → `read` → `close`; the plain memory adapter (`ino === 0`) re-reads through `readUtf8` and never opens a handle; rewritten HEAD (new ino) re-read; `ref-store.test.ts`: `resolveDirect('HEAD')` after a gate issues **no** `readUtf8`; the two existing call-list assertions naming `readUtf8` on `/HEAD` re-pinned; symlinked HEAD → `{ kind: 'symbolic', target: 'refs/heads/main' }` (memory adapter `symlink`); own `setSymbolic('HEAD')` invalidates; `bootstrap` write invalidates; primitive-only sequence re-validates by `lstat` each call; `unusable` with an EACCES cause rethrows `PERMISSION_DENIED` from `resolveDirect` | Trust-bit mutants: a stale slot served after a rewrite; identity-field mutants via the proxy varying one field at a time (mtime, ctime, ino, size); reader-selection mutant via the `ino === 0` adapter never calling `openWithNoFollow`; cause-filter mutant via the EACCES case |
 | D5 | `config-read.test.ts`: gate → `readConfig`×3 = one `stat`; raw rewrite inside the epoch unseen, seen at the next gate; `invalidateConfigCache` clears `trusted`; no gate → `stat` per read (today's tests hold); both verdict memos re-run on key change (raw rewrite to a malformed `core.sparseCheckout` between two commands → the second's gate refuses; to a malformed `core.deltaBaseCacheLimit` / `core.maxTreeDepth` → the second's gate passes and its first boundary touch refuses; today's `:110/:130` tests kept); `config-scoped-read.test.ts`: unscoped `config.get` → one local read; `record-ref-update.test.ts`: `readConfig` spy called once | Bit mutants via stat counts; memo-key mutants via the malformed-rewrite refusal |
 | D6 | `ref-store.test.ts`: absent `packed-refs` → one `stat`, zero `exists`; packed-only names in `listRefs` → zero `readUtf8` under the prefix; loose-overrides-packed, unparseable-loose-excluded (`:633`, `:885`, `:955` suites) unchanged; a directory at `packed-refs` throws the adapter's mapped error as today | Split mutants via read counts |
 | D7 | `ref-store.test.ts`: `listRefs` over 64 loose names — an `fs` double that records max in-flight `readUtf8` > 1 and asserts sorted output; `packRefs` prune probe pooled; `list-worktrees.test.ts` order + in-flight; `reflog.test.ts` `resolveTips` dedup | Serial-vs-pooled via in-flight counter (a `boundedMapFor` → `for…await` mutant reads 1) |
@@ -1590,7 +1590,7 @@ Rules as 31.1: one shared repo per `describe` in `beforeAll`, 60 s timeout, `GIT
 | `packed-refs-interop.test.ts` / `pack-refs-interop.test.ts` | unchanged — re-run (D6/D7 must not move a byte) |
 | `max-tree-depth-config-interop.test.ts` | unchanged — re-run (every row it pins holds under the new tier; D2-iii) |
 | `config-interop.test.ts` (extend) | the correction-8 case (external edit making `core.sparseCheckout` malformed between two tsgit commands is refused by the second) |
-| new `repo-settings-config-interop.test.ts` (`@proves … bucket: cross-tool-interop`; `interopSurface` lists only the `@writes`-declared names it exercises — `tooling/audit-write-surfaces.ts` warns on undeclared ones) | parameterised over `core.maxTreeDepth = abc` and `core.deltaBaseCacheLimit = -1` (spike §5.1: identical cells): **C1** grammar rows for the new key (tsgit's `reason` equals git's `invalid unit` / `out of range` suffix; accepted values run); **C4** last-wins both orders; **C5** the option over a malformed file value runs where `git -c` runs (ADR-858); **the three newly-running verbs** (`branch.list`, `tag.list`, `branch.rename`: git exit 0, tsgit succeeds); **the fixture-conditional pairs** (`notes.list` / `packRefs`: run idle, refuse with one note / one loose ref — N1, §5.3); **the transcribed verbs on their boundary-free paths** (`revParse` ref form; `reflog` show, and `exists` runs; `worktree.list`; `sparseCheckout.list`; `stash.list`/`drop`; `branch.delete`; lightweight `tag.create`; `tag.delete`; `submodule.init`/`sync`; `notes.read`/`remove` on a ref-less repo); **the object-write boundary** (`notes.add` on a ref-less repo refuses with zero loose objects written — N4; Tier-2 `writeObject` / `writeTree` refuse where `hash-object -w` / `write-tree` die — H, ADR-862); **O's intra-verb orders** (O1–O3, O5) and **W1** (bare `stash list` vs `sparse-checkout list`); **the two-class ordering split** — `log` names the streaming class first in both tools, `status` names the class first in git and the streaming class in tsgit, pinned **as the recorded residual** (the test title says so; `commit`, `diff`, `bundle.create`, `rebase` listed in the comment, `maintenance` for the new key only) |
+| new `repo-settings-config-interop.test.ts` (`@proves … bucket: cross-tool-interop`; `interopSurface` lists only the `@writes`-declared names it exercises — `tooling/audit-write-surfaces.ts` warns on undeclared ones) | parameterised over `core.maxTreeDepth = abc` and `core.deltaBaseCacheLimit = -1` (spike §5.1: identical cells): **C1** grammar rows for the new key (tsgit's `reason` equals git's `invalid unit` / `out of range` suffix; accepted values run); **C4** last-wins both orders; **C5** the option over a malformed file value runs where `git -c` runs (R-858); **the three newly-running verbs** (`branch.list`, `tag.list`, `branch.rename`: git exit 0, tsgit succeeds); **the fixture-conditional pairs** (`notes.list` / `packRefs`: run idle, refuse with one note / one loose ref — N1, §5.3); **the transcribed verbs on their boundary-free paths** (`revParse` ref form; `reflog` show, and `exists` runs; `worktree.list`; `sparseCheckout.list`; `stash.list`/`drop`; `branch.delete`; lightweight `tag.create`; `tag.delete`; `submodule.init`/`sync`; `notes.read`/`remove` on a ref-less repo); **the object-write boundary** (`notes.add` on a ref-less repo refuses with zero loose objects written — N4; Tier-2 `writeObject` / `writeTree` refuse where `hash-object -w` / `write-tree` die — H, R-862); **O's intra-verb orders** (O1–O3, O5) and **W1** (bare `stash list` vs `sparse-checkout list`); **the two-class ordering split** — `log` names the streaming class first in both tools, `status` names the class first in git and the streaming class in tsgit, pinned **as the recorded residual** (the test title says so; `commit`, `diff`, `bundle.create`, `rebase` listed in the comment, `maintenance` for the new key only) |
 | new `branch-start-point-interop.test.ts` (`interopSurface: branch`) | B1–B11 (D12) |
 
 ### fs-count oracles
@@ -1631,33 +1631,33 @@ kill tests; ranges from `git diff main` (working-tree-inclusive).
 ### Docs consequences
 
 For the docs phase: `docs/use/primitives/internals.md` — `readConfig` / `invalidateConfigCache`
-(`:61`: ADR-850's contract with ADR-862's qualification — object writes validate the class with
+(`:61`: R-850's contract with R-862's qualification — object writes validate the class with
 no gate — the gate's stat, **both** verdict memos re-keyed, L7 for the registry's one-time read,
 L8 for the class), a new `repo-settings-gate.ts` paragraph (the class, its four boundaries —
 object read, object write, index, commit graph — and the transcribed prologues, the memo beside
-the gate verdict, the settled fast path, the 5-command ordering residual — ADR-859, ADR-862),
+the gate verdict, the settled fast path, the 5-command ordering residual — R-859, R-862),
 the `pack-registry.ts` paragraph at `:35` and the `read-index.ts` paragraph at `:64` each
 gaining "validates the repo-settings class first", `docs/use/primitives/write-object.md` (and
 `write-tree.md`, which routes through it): **the primitive validates the repo-settings class
 first and can refuse `CONFIG_BAD_NUMERIC_VALUE` on a malformed `core.maxTreeDepth` /
 `core.deltaBaseCacheLimit` whether or not a Tier-1 gate has run — the one class a
-primitive-only session does not skip; reads unchanged — ADR-862**, `parsedObjectMemoFor …` and `readHeadTree` (entry-bound sizing, the five options,
+primitive-only session does not skip; reads unchanged — R-862**, `parsedObjectMemoFor …` and `readHeadTree` (entry-bound sizing, the five options,
 the **136 MiB** family total replacing "~34 MiB" at `:82`, `core.deltaBaseCacheLimit` + the
-option precedence (ADR-858), `LruCache.set` verdict; `readHeadTree`'s `core.maxTreeDepth`
+option precedence (R-858), `LruCache.set` verdict; `readHeadTree`'s `core.maxTreeDepth`
 sentence at `:91` unchanged — the key's *identity* is not what moved), the
 `PackRegistry.deltaBaseCache` sentence at `:37` (sized from the key, async construction),
 `RefStore · getRefStore` (single stat, packed-only from snapshot, pooled `listRefs`, HEAD read
 through the slot, symlinked HEAD symbolic), `recordRefUpdate` (one config read), `listWorktrees`
 (pooled); `docs/understand/performance.md:59` (the ~34 MiB sentence → 136 MiB, the key);
 `docs/use/primitives/read-object.md` (`RawObject` is `{ type, content }`);
-`docs/use/commands/reflog.md` Behaviour (ADR-857's rule verbatim); `docs/use/commands/branch.md`
+`docs/use/commands/reflog.md` Behaviour (R-857's rule verbatim); `docs/use/commands/branch.md`
 Behaviour (`create`: the start point must peel to a commit, an annotated tag lands on its
-commit, an existing name is refused before the start point resolves — ADR-860);
+commit, an existing name is refused before the start point resolves — R-860);
 `docs/use/errors.md` (`UNEXPECTED_OBJECT_TYPE` row gains `branch.create` as a thrower with
 `expected: 'commit'`, `actual` the resolved type, `id` the resolved oid, and states that git's
 `fatal: not a valid branch point: '<start>'` line is composed by the caller from the start
-point it passed — ADR-861; the `CONFIG_BAD_NUMERIC_VALUE` row names the tier and lists
-`writeObject` / `writeTree` among the throwers — ADR-862); `docs/use/commands/rev-parse.md`
+point it passed — R-861; the `CONFIG_BAD_NUMERIC_VALUE` row names the tier and lists
+`writeObject` / `writeTree` among the throwers — R-862); `docs/use/commands/rev-parse.md`
 (no change in behaviour; none needed); the three new options
 documented wherever `deltaCacheMaxEntries` is today (`docs/understand/architecture.md` is the
 only non-design hit; the docs phase decides between extending it and adding an `openRepository`
@@ -1674,7 +1674,7 @@ suffix only.
   `FILE_NOT_FOUND` construction on every rev-parse miss and loose-ref miss), `readFile`/inflate
   views, the pack-first cold order, `blob-source` populating `deltaCache`. Each is named in its
   D-section where this design stops short of it. (The `{ type, content }` shape is **in** scope —
-  ADR-854 — and 31.3 inherits it.)
+  R-854 — and 31.3 inherits it.)
 - **31.4** — the `status` refresh write-back (the CI `status` row is not this item's oracle),
   `write`/`writeExclusive` `mkdir`-first shape (only `appendUtf8` here), the memory adapter's
   stat identity.
@@ -1685,27 +1685,27 @@ suffix only.
   the general case needs its own pin matrix.
 - **`gc.reflogExpire` / `gc.reflogExpireUnreachable` / per-ref patterns** and the single-ref
   expire refusal on an unresolvable ref (R6′) — pre-existing gaps in `expire`, not part of the
-  reachability rule (ADR-857).
+  reachability rule (R-857).
 - **The scoped config reader's per-call stat** (`config` porcelain) — not on the operational
   gate; its parse is already cached; (h-i) removes the only uncached read.
 - **A large-fixture (50 k commits) memo sweep** — no bench row on `large-v1` exists; the medium
-  A/B and the entry-bound invariant are the oracle (ADR-851).
+  A/B and the entry-bound invariant are the oracle (R-851).
 - **A fixture that makes the per-chain budget measurable** — intermediates > 24 MiB per chain;
   a new generated fixture family (D11).
 - **The two-class ordering residual** — `status`, `commit`, `diff`, `bundle.create`, `rebase`
   (and `maintenance` for `core.deltaBaseCacheLimit`) name the repo-settings class first in git
   and the streaming class first in tsgit; matching it would mean a per-builtin ordering table,
-  which ADR-859 declines. Pinned as the residual, not fixed. (Matching git's per-command
+  which R-859 declines. Pinned as the residual, not fixed. (Matching git's per-command
   die-set itself is **in** scope — D2-iii is that mechanism; the previous revision's note that
   it was out of scope is withdrawn.)
 - **`updateRef` and the repo-settings class** — `updateRef` runs where git's `update-ref`
   dies (it types `refs/heads/*` through the store — B11, spike §5.5) and stays as today,
   recorded so the ref-write boundary question starts from a record. (`writeObject` /
-  `writeTree` are **in** scope — ADR-862, boundary 1″.)
+  `writeTree` are **in** scope — R-862, boundary 1″.)
 - **The start-point / target grammar of `branch.create`, lightweight `tag.create` and
   `notes.*`** — no `refs/tags/` / `refs/remotes/` DWIM and no abbreviated oid where git's
   `get_oid` accepts both (B5/B6 by tag name, B8); lightweight `tag.create` does not type its
-  target where git does (ADR-860's recorded family gap).
+  target where git does (R-860's recorded family gap).
 - **Pre-existing intra-verb refusal orders surfaced by O** — `tag.create` validates the name
   before its target where git types the target first (O3); not moved here. `reflog show
   <unknown>` no longer returns an empty log: it parses its argument as a revision first and
@@ -1750,7 +1750,7 @@ commit is the breaking one and carries the `!` marker.
   with `sampleCount > 0`; the tag fixture asserts `refs/tags/` is empty after packing.
 - **Gate:** vitest bench smoke + spelling. Independent commit.
 
-### P1 — `LruCache.set` verdict (D1; ADR-853)
+### P1 — `LruCache.set` verdict (D1; R-853)
 
 - **Files:** `src/domain/storage/lru-cache.ts` (`set` at `:92-118` → `boolean`), `reports/api.json`
   (`npm run docs:json`).
@@ -1758,7 +1758,7 @@ commit is the breaking one and carries the `!` marker.
   block `:498-575` invariant).
 - **Gate:** domain tests + api.json regen in-slice (prepush gate). Independent commit.
 
-### P2 — Memo and FlatTree budgets, five validated options, `cacheBudgets` (D2-i; ADR-851)
+### P2 — Memo and FlatTree budgets, five validated options, `cacheBudgets` (D2-i; R-851)
 
 - **Files:** `object-caches.ts` (`PARSED_OBJECT_MEMO_FRACTION:81` → `PARSED_OBJECT_TYPICAL_ENTRY_BYTES`; `PARSED_OBJECT_MEMO_MAX_ENTRIES:92` removed;
   `memoByteValve`/`memoMaxEntries`, `budgetsFor`; `parsedObjectMemoFor:94-104`), `read-head-tree.ts`
@@ -1780,7 +1780,7 @@ commit is the breaking one and carries the `!` marker.
   delta-base row is P3's).
 - **Gate:** those test files + api.json regen. Depends on P1 (the invariant tests read `set`'s verdict).
 
-### P3 — `core.deltaBaseCacheLimit` budget and the async registry (D2-ii; ADR-852, ADR-858)
+### P3 — `core.deltaBaseCacheLimit` budget and the async registry (D2-ii; R-852, R-858)
 
 - **Files:** `config-read.ts` (`ParsedConfig.core:44-57` + `deltaBaseCacheLimit?`;
   `MutableCore:855-870`; new `applyDeltaBaseCacheLimitEntry` beside `applyMaxTreeDepthEntry:900-905`
@@ -1799,7 +1799,7 @@ commit is the breaking one and carries the `!` marker.
   rejection clears the slot (`:24-31`), which P5's class refusal relies on.
 - **Tests:** `config-read.test.ts` (the lenient-parse rows of C1), new
   `resolve-delta-base-cache-limit.test.ts` (default / key / option precedence; a `readConfig` spy
-  proving **no read** when the option is set — ADR-858), `pack-registry.test.ts` (`:2570-2596` +
+  proving **no read** when the option is set — R-858), `pack-registry.test.ts` (`:2570-2596` +
   `maxSize` from key/option/default; one config read per session), `read-object.test.ts`
   (single-flight), every test that stubs or calls `getPackRegistry` synchronously (grep
   `getPackRegistry(` under `test/`).
@@ -1808,14 +1808,14 @@ commit is the breaking one and carries the `!` marker.
 - **Gate:** those files + `npm run check:architecture` (the new inward edge; `no-circular`).
   Depends on P2 (`cacheBudgets`). Must precede P5.
 
-### P4 — `branch.create` types its start point (D12; ADR-860, ADR-861)
+### P4 — `branch.create` types its start point (D12; R-860, R-861)
 
 - **Files:** `src/application/commands/branch.ts` (`branchCreate:118-140` — the exists check
   ahead of resolution, `readObject` + the type check after it; `resolveBranchTarget:227-241` —
   `{ peel: true }` on both `resolveRef` calls); imports `readObject`
   (`../primitives/read-object.js`) and `unexpectedObjectType` (`domain/objects/error.ts:81`,
   `{ code: 'UNEXPECTED_OBJECT_TYPE', expected, actual, id }`) — the existing code, called as
-  `unexpectedObjectType('commit', object.type, id)` (ADR-861); no error-union, exhaustiveness,
+  `unexpectedObjectType('commit', object.type, id)` (R-861); no error-union, exhaustiveness,
   barrel-surface or `api.json` change.
 - **Signatures changing:** none public; `resolveBranchTarget(ctx, startPoint: string):
   Promise<ObjectId>` keeps its shape.
@@ -1831,7 +1831,7 @@ commit is the breaking one and carries the `!` marker.
 - **Gate:** those two files (interop git-spawning: 60 s timeout, shared `beforeAll`).
   Independent of P1–P3 in code; placed here so P5's interop pins the verb on the store.
 
-### P5 — The repo-settings tier (D2-iii; ADR-859, ADR-858, ADR-862) *(2 commits)*
+### P5 — The repo-settings tier (D2-iii; R-859, R-858, R-862) *(2 commits)*
 
 - **Commit 1 — the tier, with `core.maxTreeDepth` migrated.**
   - **Files:** new `src/application/primitives/internal/repo-settings-gate.ts`
@@ -1845,7 +1845,7 @@ commit is the breaking one and carries the `!` marker.
     (`:213`, the `:221-228` throw, the import at `:39`); docblock `:195-210` rewritten (what was
     measured, on which set, where the class now lives). Boundaries: `read-object.ts`
     `getPackRegistry` (fast path + check), `pack-registry.ts` `createPackRegistry` (first
-    statement), `write-object.ts` `writeObject:22` (first statement, fast-pathed — ADR-862;
+    statement), `write-object.ts` `writeObject:22` (first statement, fast-pathed — R-862;
     `writeTree` inherits through `write-tree.ts:15`), `read-index.ts` `readIndex:169` (first
     statement, before `exists`), `internal/read-commit-graph.ts` `commitHeader:353` and
     `correctedCommitDatesEnabled:257` (first statement, fast-pathed). Prologues, placements per O/W (D2-iii table):
@@ -1856,7 +1856,7 @@ commit is the breaking one and carries the `!` marker.
     `branchDelete` (right after the gate); `tag.ts:85-92` `tagCreate` (after the target
     resolves) and `:210-216` `tagDelete` (after `refExists`); `submodule.ts:221` and `:306`
     (class before `requireWorkTree`); `notes.ts:129,177` (right after the gate; **not** `:96` —
-    `notesAdd` reaches the `writeObject` boundary through its own write at `:107`, ADR-862 —
+    `notesAdd` reaches the `writeObject` boundary through its own write at `:107`, R-862 —
     and **not** `:150`).
   - **Signatures changing:** none public. `memoizeGateVerdict(ctx, compute)` keeps its call
     shape; `getPackRegistry` stays `Promise<PackRegistry>`; `commitHeader`,
@@ -1886,7 +1886,7 @@ commit is the breaking one and carries the `!` marker.
 - **Commit 2 — `core.deltaBaseCacheLimit` joins the class.**
   - **Files:** `config-read.ts` (`findLastInvalidDeltaBaseCacheLimit` after
     `findLastInvalidMaxTreeDepth:736-768`, sharing `InvalidNumericEntry`'s shape),
-    `repo-settings-gate.ts` (the second finder behind the ADR-858 skip).
+    `repo-settings-gate.ts` (the second finder behind the R-858 skip).
   - **Tests:** `config-read.test.ts` (C1 finder rows, C4), `repo-settings-gate.test.ts` (C1 /
     C4 / the C5 skip, the both-malformed order), `repo-settings-config-interop.test.ts` (the
     second key's parameter; C1 / C4 / C5 rows).
@@ -1901,7 +1901,7 @@ commit is the breaking one and carries the `!` marker.
 - **Tests:** `object-resolver.test.ts` chain suites (`:1606-1900`), `object-caches.test.ts`.
 - **Gate:** those two files. Depends on P1 (verdict) and P3 (the registry's `maxSize` is the key's).
 
-### P7 — `{ type, content }` in the loose-object cache (D3-ii; ADR-854) *(2 commits; the second is breaking)*
+### P7 — `{ type, content }` in the loose-object cache (D3-ii; R-854) *(2 commits; the second is breaking)*
 
 - **Commit 1 (additive, domain):** `src/domain/objects/git-object.ts` (`ObjectContent`,
   `parseObjectContent` extracted from `parseObject:37-51`'s switch; `parseObject` delegates),
@@ -1933,7 +1933,7 @@ commit is the breaking one and carries the `!` marker.
 - **Gate:** commit 1 domain tests + api.json; commit 2 the files above + api.json +
   `check:types` across the repo (the type flip is the compile gate). Depends on P6 (same loop tail).
 
-### P8 — HEAD reader and slot (D4; ADR-855, ADR-856)
+### P8 — HEAD reader and slot (D4; R-855, R-856)
 
 - **Files:** new `src/application/primitives/internal/head-file.ts`; `internal/repo-state.ts`
   (`hasUsableHead:130-144` → `validateHead`; `isRefsLinkText`/`isValidHeadContent` stay);
@@ -1952,7 +1952,7 @@ commit is the breaking one and carries the `!` marker.
   `test/integration/head-symlink-interop.test.ts` (twin-repo helpers from `interop-helpers.ts`).
 - **Gate:** those files + the interop test. Depends on P5 (`repo-state.ts`). Must precede P9.
 
-### P9 — Config epoch, worktree-scope check, one config read per ref update (D5; ADR-850)
+### P9 — Config epoch, worktree-scope check, one config read per ref update (D5; R-850)
 
 - **Files:** `config-read.ts` (`CachedConfigEntry:177-180` + `trusted`; both verdict slots —
   `memoizeSessionVerdict` gains the `mtimeKey` parameter, `openConfigEpoch` drops both slots and
@@ -1987,7 +1987,7 @@ commit is the breaking one and carries the `!` marker.
   the fs-count oracle; commit 2 (D7) the in-flight oracle. Independent of P8/P9 in code; ordered
   after them only because `listRefs`'s HEAD candidate reads through the slot.
 
-### P11 — `reflog expire` rule (D8; ADR-857)
+### P11 — `reflog expire` rule (D8; R-857)
 
 - **Files:** `commands/reflog.ts` (`runExpire:156-200`, `keepEntry:213-221`,
   `collectReachable:224-232`, `resolveTips` from P10; the P5 prologue call stays where it is);
@@ -2010,10 +2010,10 @@ commit is the breaking one and carries the `!` marker.
 
 **Shared-commit guidance.** P1, P2, P3 and P7 each regenerate `reports/api.json` (four regens;
 `ParsedConfig` is public — 5 hits — so P3's new `core.deltaBaseCacheLimit` field is a report
-change too; P4 adds none — ADR-861 reuses an existing code); P5's two commits share the gate module and
+change too; P4 adds none — R-861 reuses an existing code); P5's two commits share the gate module and
 the interop file but not a key; P7's two commits share a seam but only the second is breaking;
 P10's two commits share files and a gate but not an oracle; P12's two commits share nothing but
 size. Every other part is independent by gate and by file, in the order above. **Thirteen
-parts, seventeen commits.** ADRs 861–862 moved no part boundary and no commit: `writeObject`'s
+parts, seventeen commits.** R-861–R-862 moved no part boundary and no commit: `writeObject`'s
 check lands in P5 commit 1 beside the other boundaries, `notes.ts:96` loses one statement P5
 was going to write, and P4 keeps the error code it already imported.

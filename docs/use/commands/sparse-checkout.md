@@ -31,7 +31,7 @@ interface SparseCheckoutNamespace {
 repo.sparseCheckout: SparseCheckoutNamespace;
 ```
 
-The four mutating methods share `SparseCheckoutAppliedResult`; `list` returns the pattern view. No discriminator to narrow on at the call site (ADR-181, ADR-192).
+The four mutating methods share `SparseCheckoutAppliedResult`; `list` returns the pattern view. No discriminator to narrow on at the call site (R-181, R-192).
 
 ## Methods
 
@@ -96,4 +96,4 @@ await repo.sparseCheckout.disable();
 
 - Primitives: [`loadSparseMatcher`](../primitives/internals.md#loadsparsematcher), [`readSparsePatternText`](../primitives/internals.md#readsparsepatterntext), [`writeSparsePatternText`](../primitives/internals.md#writesparsepatterntext), [`materializeTree`](../primitives/internals.md#materializetree)
 - Related commands: [`checkout`](checkout.md), [`reset`](reset.md), [`status`](status.md)
-- ADRs: [181](../../adr/181-nested-namespace-porcelain.md), [192](../../adr/192-crud-namespace-per-verb-results.md), [193](../../adr/193-no-transition-shim-hard-remove-callable.md) (namespace shape) · [069](../../adr/069-skip-worktree-index-v3.md), [070](../../adr/070-cone-and-non-cone.md), [071](../../adr/071-sparse-command-shape.md), [072](../../adr/072-sparse-dirty-file-policy.md), [073](../../adr/073-sparse-integration-scope.md), [074](../../adr/074-minimal-config-writer.md) (superseded for the target file by 1188), [077](../../adr/077-linear-glob-matcher.md) · [1184](../../adr/1184-sparse-keys-are-read-from-the-worktree-config-layer.md), [1185](../../adr/1185-the-worktree-sparse-boolean-check-runs-after-the-local-gate.md), [1186](../../adr/1186-the-gate-checks-only-the-sparse-keys-in-the-worktree-file.md), [1187](../../adr/1187-a-scoped-config-write-keeps-the-key-casing.md), [1188](../../adr/1188-sparse-checkout-writes-its-keys-to-the-worktree-config.md), [1189](../../adr/1189-a-non-cone-pattern-file-ends-each-pattern-with-a-newline.md), [1190](../../adr/1190-sparse-checkout-list-refuses-a-worktree-that-is-not-sparse.md)
+- Rulings: [R-181](../../RULINGS.md), [R-192](../../RULINGS.md), [R-193](../../RULINGS.md) (namespace shape) · [R-069](../../RULINGS.md), [R-070](../../RULINGS.md), [R-071](../../RULINGS.md), [R-072](../../RULINGS.md), [R-073](../../RULINGS.md), [R-074](../../RULINGS.md) (superseded for the target file by 1188), [R-077](../../RULINGS.md) · [R-1184](../../RULINGS.md), [R-1185](../../RULINGS.md), [R-1186](../../RULINGS.md), [R-1187](../../RULINGS.md), [R-1188](../../RULINGS.md), [R-1189](../../RULINGS.md), [R-1190](../../RULINGS.md)

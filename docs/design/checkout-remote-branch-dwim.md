@@ -17,7 +17,7 @@
 > - `assertBranchCreatable`'s order: git checks the new branch name before the `--detach`
 >   conflict (rows B1, B2, H1d).
 >
-> Status: accepted (ADRs 1281–1287) · implemented · review folds recorded in "What review folded"
+> Status: accepted (R-1281–R-1287) · implemented · review folds recorded in "What review folded"
 
 ## Context
 
@@ -208,8 +208,8 @@ branch reflog `branch: Created from refs/remotes/origin/feat`, HEAD reflog
 | Gap | Rows | Verdict |
 |---|---|---|
 | G-a: no guess at all | R1–R3z, R10*, R11–R17, R20, R22, R25–R28, C2–C4 | The subject of this change. |
-| G-b: `checkout.guess` is never read or validated | R4, R24b–e, R26, R29, C1, O1 | Folded. tsgit has to read the key to gate the guess, and faithfulness covers how it reads it (ADR-1170: "faithfulness is unchanged for new work"). |
-| G-c: `--detach <x>` refusal (ledger 32.1 A22) | A22a, A22c | Folded by ADR-1170's way back plus D-5: its locus is `unresolvedSwitch`, the arm this change rewrites. The ledger row is removed. |
+| G-b: `checkout.guess` is never read or validated | R4, R24b–e, R26, R29, C1, O1 | Folded. tsgit has to read the key to gate the guess, and faithfulness covers how it reads it (R-1170: "faithfulness is unchanged for new work"). |
+| G-c: `--detach <x>` refusal (ledger 32.1 A22) | A22a, A22c | Folded by R-1170's way back plus D-5: its locus is `unresolvedSwitch`, the arm this change rewrites. The ledger row is removed. |
 | G-d: a switch argument naming tracked paths is never restored | P1–P3, P5, P7 | Folded by D-5. On main, `unresolvedSwitch` reports `PATHSPEC_NO_MATCH` without evaluating the pathspec. The guess's miss path *is* that line. |
 | G-e: forced fall-through on an unmerged path | U2 | tsgit has no forced path restore. The extent of the fold is DC-5. |
 | G-f: `checkout --track <remote>/<name>` without a name | R9j | Feature gap below the filing bar: the explicit `createBranch` form writes the same bytes. Ledger. |
@@ -237,10 +237,10 @@ branch reflog `branch: Created from refs/remotes/origin/feat`, HEAD reflog
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (prime directive), ADR-249 (structured output: the result carries data, never `Switched to a new branch` or the advice text).
-- ADR-1170 (filing bar, net-zero cap, the way back for ledger rows a change touches).
-- ADR-1257 / D-6 (fixes that only change verdicts or returned values are not breaking), D-3, D-4 (copy git's destructive arms: P1 overwrites local changes and R17 strands a branch, both as git does), D-5 (fold divergences in an edited seam: G-c, G-d), D-7 (perf gates, §6).
-- ADR-1037 (`PATHSPEC_NO_MATCH` carries every unmatched pattern), ADR-1199 (the previous rewrite of this arm: unborn-HEAD codes, `rev` made optional).
+- R-226 (prime directive), R-249 (structured output: the result carries data, never `Switched to a new branch` or the advice text).
+- R-1170 (filing bar, net-zero cap, the way back for ledger rows a change touches).
+- R-1257 / D-6 (fixes that only change verdicts or returned values are not breaking), D-3, D-4 (copy git's destructive arms: P1 overwrites local changes and R17 strands a branch, both as git does), D-5 (fold divergences in an edited seam: G-c, G-d), D-7 (perf gates, §6).
+- R-1037 (`PATHSPEC_NO_MATCH` carries every unmatched pattern), R-1199 (the previous rewrite of this arm: unborn-HEAD codes, `rev` made optional).
 
 ## Requirements
 
@@ -365,7 +365,7 @@ used for control flow.
 The restore runs where git runs `checkout_paths`: after `parse_branchname_arg`, under the
 index lock, with the `post-checkout` file flag. That is `pathRestore`'s existing contract, so
 U1 (`path is unmerged`) and P7 (unborn) come for free. `PATHSPEC_NO_MATCH` now comes from a
-real pathspec evaluation (ADR-1037 shape), so R4, R10b, R10d, R10e, R13, R16 and R19 keep
+real pathspec evaluation (R-1037 shape), so R4, R10b, R10d, R10e, R13, R16 and R19 keep
 their data byte for byte.
 
 ### 4. S1: `checkout.guess` validated on every checkout (DC-4)
@@ -395,7 +395,7 @@ export interface CheckoutResult {
 This is enough to rebuild git's two lines:
 
 - `branch 'feat' set up to track 'origin/feat'.` comes from `upstream.remote` + `upstream.merges[0]`
-  (the interop test rebuilds it, ADR-249).
+  (the interop test rebuilds it, R-249).
 - `Switched to a new branch 'feat'` comes from `createdBranch !== undefined`.
 
 `createRequestedBranch` returns the `BranchCreateResult` instead of `.name`.
@@ -414,7 +414,7 @@ This is enough to rebuild git's two lines:
 
 - Turning a throw into a success (G-a, G-d) and replacing one refusal with another (G-c) are
   verdict changes: D-6, `fix(checkout):`, no `!`.
-- New error codes (DC-3) extend the error-data union. ADR-1196 and ADR-1199 shipped new codes
+- New error codes (DC-3) extend the error-data union. R-1196 and R-1199 shipped new codes
   on existing calls as fixes.
 - The `guess` option and the `createdBranch` field are additive optional members. Their
   classification is DC-7.
@@ -436,32 +436,32 @@ The new module, three error factories, the S12 arm and the S1 merge add an estim
 - `docs/spike/faithfulness-triage-2026-10.md` rows A22/A23: append "closed by <PR>".
 - The checkout API docs: `guess`, `createdBranch`, the new codes, and "a `rev` that names
   tracked paths restores them".
-- Filing (ADR-1170): this change closes A23 and files **0** backlog entries. G-f, and U2 if
+- Filing (R-1170): this change closes A23 and files **0** backlog entries. G-f, and U2 if
   DC-5 is B, go to the ledger.
 
 ## Decision candidates
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-1 | Per-call counterpart of `--[no-]guess` | A: `guess?: boolean` on `CheckoutSwitchOptions` (`false` = `--no-guess`, `true` overrides `checkout.guess=false`, omitted = config) · B: none, config only · C: `noGuess?: true`, styled like `createBranch.noTrack` | A | R5/R5b are observable git behaviour, and without A they cannot be expressed per call (ADR-1170 bar 2). A is the only shape that also expresses R5b. C cannot. B forces a config write to say `--no-guess`. There is no `--` counterpart: the R6 refusal is answered by `guess: false` or by an explicit `createBranch` with `rev: 'origin/<n>'` |
-| DC-2 | Report the created branch | A: `createdBranch?: BranchCreateResult`, set by `createBranch` **and** the guess · B: no field (the caller compares `branch` with what it asked) · C: `guessedFrom?: RefName` for the guess only | A | git reports the creation and the upstream. Without A, a guessed switch and a plain switch return identical results, so the caller cannot tell a branch was created or what it tracks (ADR-249: ship the fields). A reuses an existing type, and `-b` gains the same fact. Cost: `-b` unit tests that `toEqual` the whole result gain the field. C leaves `-b` without it and adds a second shape |
-| DC-3 | Error shapes for the new refusals | A: new codes: `CHECKOUT_REMOTE_BRANCH_AMBIGUOUS { name, remotes }`, `CHECKOUT_PATH_OR_TRACKING_BRANCH { name }`, `CHECKOUT_DETACH_PATH_ARGUMENT { argument }`; the guessed `--detach` (R9c) reuses `INVALID_OPTION { option: 'createBranch', reason: 'cannot be combined with detach' }` · B: as A, but R9c gets `INVALID_OPTION { option: 'detach', … }` · C: `INVALID_OPTION` with the argument in `reason` for all three, `TRACKING_AMBIGUOUS` for S11 | A | Each git message carries an argument that has to survive as data (R8, ADR-249). `TRACKING_AMBIGUOUS` is git's *other* refusal (R17, `not tracking: ambiguous information`), so reusing it would merge two distinct conditions. R9c prints git's `-b` message word for word, and A keeps the one code that already rebuilds that message (X9c). B splits one git message across two codes |
-| DC-4 | S1 line order between `checkout.guess` and the eager keys | A: merge the command key into the eager race (the lowest line wins: O1/O2), through an `assertOperationalRepository` variant that takes command keys · B: validate `checkout.guess` after the eager gate (wrong only when two bad keys coexist; ledger row) · C: validate before the gate | A | O1/O2 are pinned. B leaves a pinned row red on new work, and ADR-1170 does not relax faithfulness for new work. C also over-refuses ahead of setup's refusals. Cost: the memoized verdict has to expose the winner's line instead of only throwing |
+| DC-1 | Per-call counterpart of `--[no-]guess` | A: `guess?: boolean` on `CheckoutSwitchOptions` (`false` = `--no-guess`, `true` overrides `checkout.guess=false`, omitted = config) · B: none, config only · C: `noGuess?: true`, styled like `createBranch.noTrack` | A | R5/R5b are observable git behaviour, and without A they cannot be expressed per call (R-1170 bar 2). A is the only shape that also expresses R5b. C cannot. B forces a config write to say `--no-guess`. There is no `--` counterpart: the R6 refusal is answered by `guess: false` or by an explicit `createBranch` with `rev: 'origin/<n>'` |
+| DC-2 | Report the created branch | A: `createdBranch?: BranchCreateResult`, set by `createBranch` **and** the guess · B: no field (the caller compares `branch` with what it asked) · C: `guessedFrom?: RefName` for the guess only | A | git reports the creation and the upstream. Without A, a guessed switch and a plain switch return identical results, so the caller cannot tell a branch was created or what it tracks (R-249: ship the fields). A reuses an existing type, and `-b` gains the same fact. Cost: `-b` unit tests that `toEqual` the whole result gain the field. C leaves `-b` without it and adds a second shape |
+| DC-3 | Error shapes for the new refusals | A: new codes: `CHECKOUT_REMOTE_BRANCH_AMBIGUOUS { name, remotes }`, `CHECKOUT_PATH_OR_TRACKING_BRANCH { name }`, `CHECKOUT_DETACH_PATH_ARGUMENT { argument }`; the guessed `--detach` (R9c) reuses `INVALID_OPTION { option: 'createBranch', reason: 'cannot be combined with detach' }` · B: as A, but R9c gets `INVALID_OPTION { option: 'detach', … }` · C: `INVALID_OPTION` with the argument in `reason` for all three, `TRACKING_AMBIGUOUS` for S11 | A | Each git message carries an argument that has to survive as data (R8, R-249). `TRACKING_AMBIGUOUS` is git's *other* refusal (R17, `not tracking: ambiguous information`), so reusing it would merge two distinct conditions. R9c prints git's `-b` message word for word, and A keeps the one code that already rebuilds that message (X9c). B splits one git message across two codes |
+| DC-4 | S1 line order between `checkout.guess` and the eager keys | A: merge the command key into the eager race (the lowest line wins: O1/O2), through an `assertOperationalRepository` variant that takes command keys · B: validate `checkout.guess` after the eager gate (wrong only when two bad keys coexist; ledger row) · C: validate before the gate | A | O1/O2 are pinned. B leaves a pinned row red on new work, and R-1170 does not relax faithfulness for new work. C also over-refuses ahead of setup's refusals. Cost: the memoized verdict has to expose the winner's line instead of only throwing |
 | DC-5 | How far the fall-through fold goes (G-d, G-e) | A: plain and forced: `force` restores with git's ignore-unmerged arm (warn and skip, U2) · B: route `force` to the plain restore (identical except on unmerged paths, where it refuses as U1 does; U2 goes to the ledger) · C: fold none of G-d; ledger it as "the API separates rev and paths" | B | D-5 makes G-d a fold, and the P rows are pinned. Only the `force` variant needs machinery tsgit's path mode lacks entirely (`checkout -f -- p` is not expressible today either), so A grows the change into a forced path restore with no caller. C contradicts D-5 |
 | DC-6 | Perf gate for the hit path | A: none beyond `bench:ab` on `checkout.bench.ts` (the addition is one in-memory scan of cached config tokens per command) · B: a D-7 bench pair: a switch with a 200-entry config against a floor twin, gate measured | A | D-7 targets per-item hot-path work (a hash per entry, an `lstat` per probe). This is one constant-size scan per command, with no I/O. B can be added if `bench:ab` shows a delta |
-| DC-7 | Commit classification of `guess` and `createdBranch` | A: `feat(checkout):` without `!` (additive optional members break no caller; semver minor), with the guess itself in `fix(checkout):` · B: `!` per ADR-1257's "signature or type change" wording · C: everything in one `fix(checkout):` | A | No caller compiled against the current types fails, so ADR-1257's purpose (warn the callers it breaks) is not engaged. C hides a new option inside a fix. If B is chosen, the D-6 wording should say whether additive members count |
+| DC-7 | Commit classification of `guess` and `createdBranch` | A: `feat(checkout):` without `!` (additive optional members break no caller; semver minor), with the guess itself in `fix(checkout):` · B: `!` per R-1257's "signature or type change" wording · C: everything in one `fix(checkout):` | A | No caller compiled against the current types fails, so R-1257's purpose (warn the callers it breaks) is not engaged. C hides a new option inside a fix. If B is chosen, the D-6 wording should say whether additive members count |
 
 ### Settled by doctrine, not candidates
 
 | Point | Settled by |
 |---|---|
-| Fold `checkout.guess` validation and reading (G-b) | ADR-1170: faithfulness unchanged for new work. The key is read by this change |
-| Fold ledger row A22 (G-c) | ADR-1170 way back, D-5 (locus: `unresolvedSwitch`) |
+| Fold `checkout.guess` validation and reading (G-b) | R-1170: faithfulness unchanged for new work. The key is read by this change |
+| Fold ledger row A22 (G-c) | R-1170 way back, D-5 (locus: `unresolvedSwitch`) |
 | Fold the plain fall-through (G-d) | D-5. Its extent is DC-5 |
 | Reorder `assertBranchCreatable` (G-g), for `-b` too | D-2 (a row the change makes reachable inherits a divergence the shared check has on main) |
 | Copy P1's overwrite of local changes and R17's stranded branch | D-4. R17 is already tsgit's behaviour (X17) |
-| `fix(checkout):` for G-a, G-c, G-d | D-6, ADR-1196/1199 precedent for new codes |
-| `checkout --track origin/feat` without a name (G-f), `switch` | ADR-1170: below the bar (expressible), and no `switch` command → ledger / out |
+| `fix(checkout):` for G-a, G-c, G-d | D-6, R-1196/R-1199 precedent for new codes |
+| `checkout --track origin/feat` without a name (G-f), `switch` | R-1170: below the bar (expressible), and no `switch` command → ledger / out |
 | Size cap raise | Memory "always raise size caps": a `chore(size)` commit, not a question |
 
 ## Test strategy
@@ -493,7 +493,7 @@ The new module, three error factories, the S12 arm and the S1 merge add an estim
   - R17 at the unit level: `TRACKING_AMBIGUOUS`, the branch written, HEAD unchanged.
 - `checkout-switch-target.test.ts`: the fall-through rows. `{rev:'g.txt'}` restores from the
   index and returns the path-restore result. A glob restores all matches. Unmerged refuses
-  `path is unmerged`. Nothing matched → PNM with ADR-1037's `patterns`. `-` keeps the caller's spelling.
+  `path is unmerged`. Nothing matched → PNM with R-1037's `patterns`. `-` keeps the caller's spelling.
 - `checkout.test.ts`: S1. A bad `checkout.guess` refuses `{rev}` and `{paths}`. `guess: false`
   does not skip the check. Line order against `branch.autoSetupMerge` both ways.
 - `checkout-create-branch.test.ts`: `createdBranch` on `-b` (DC-2 A) and on `-b --track`.
@@ -515,7 +515,7 @@ The layout follows `switch-and-tag-target-dwim-interop.test.ts`:
 Comparisons per row: exit code against thrown `.data`. For the success rows: `.git/HEAD`,
 `git config --get-regexp '^branch\.<n>\.'`, the branch reflog subject, the HEAD reflog subject,
 `for-each-ref refs/heads`, and `status --porcelain`. git's display lines are rebuilt from the
-result fields (ADR-249).
+result fields (R-249).
 
 | Row | tsgit call | Asserts |
 |---|---|---|

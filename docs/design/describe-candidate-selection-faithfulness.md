@@ -85,7 +85,7 @@ The fix is to reproduce git's three observable facts:
    winner alone (git's `finish_depth_computation`).
 
 This is a localised change to `selectNearest` in `describe.ts`. It keeps the
-23.4l consolidation (ADR-275): `describe` still consumes the shared
+23.4l consolidation (R-275): `describe` still consumes the shared
 `commitDateWalk` core, and `commitDateWalk` / `walkCommitsByDate` /
 `WalkCommitsByDateOptions` / `reports/api.json` are **unchanged**.
 
@@ -111,7 +111,7 @@ and report `ay-2`; tsgit, walking all 6 commits and even collecting `old`, also
 reports `ay-2` (`old` is farther, never wins). Reconstructing cond 2 would
 require enriching the shared core with frontier-emptiness visibility for **zero**
 observable gain — rejected under YAGNI/KISS. This is *not* a faithfulness
-divergence under ADR-226: ADR-226 binds **observable** behaviour, and cond 2 has
+divergence under R-226: R-226 binds **observable** behaviour, and cond 2 has
 none. It is pinned by the convergence interop scenario so a future regression
 that *does* change the output is caught.
 
@@ -269,7 +269,7 @@ suppression.
   history doesn't walk all of history) is deferred to **26.4a** (Option B) per the
   ADR — pure perf, output already identical.
 - The debug `traversed` / `gave up search` counters — git stderr diagnostics with
-  no structured-data analogue (ADR-249).
+  no structured-data analogue (R-249).
 - 23.4m (`UnmergedEntry` worktree mode) — unrelated deferred item.
 
 ## Implementation outcome
@@ -289,5 +289,5 @@ suppression.
   set is idempotent), worsening the mutation surface for a one-line saving. Kept
   the two explicit branches. No cross-module duplication: the reach/depth
   scoreboard is wholly describe-specific; the shared traversal substrate is
-  already extracted (ADRs 259/261/275).
+  already extracted (R-259/R-261/R-275).
 - 100% mutation on `describe.ts` (0 survivors); `npm run validate` green.

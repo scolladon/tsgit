@@ -9,7 +9,7 @@
 > handle, answering midx presence from the listing, loading `.idx` files lazily per pack, and
 > caching pack windows. Adapter constant factors (error construction on expected misses, buffer
 > copies, the limiter queue, adler32, browser handle walks) come along with it.
-> Status: draft → self-reviewed ×3 (converged) → revised against ADR-879…892 (every decision
+> Status: draft → self-reviewed ×3 (converged) → revised against R-879…892 (every decision
 > candidate settled) → ready for planning.
 
 ## Context
@@ -40,12 +40,12 @@ serial primitives.
 31.3 makes the calls that remain cheaper and removes the ones on the cold packed path. The two
 changes compound.
 
-### Pre-decided (user, 2026-09-10) — ratified as ADR-879, not re-opened
+### Pre-decided (user, 2026-09-10) — ratified as R-879, not re-opened
 
 **Option (a).** The sync fast path is **default-on** for the cheap serial primitives: stat, lstat,
 exists, readlink, size-gated small reads (about 64 KiB) and pread on a held handle. It runs under
 a per-event-loop-turn budget (about 1 ms of synchronous work, then one `setImmediate` yield).
-`openRepository` gets an opt-out for network or cold filesystems (`io: 'threadpool'`, ADR-881).
+`openRepository` gets an opt-out for network or cold filesystems (`io: 'threadpool'`, R-881).
 Bulk independent reads stay on the threadpool pools, where async measured faster. **The port
 stays Promise-returning**: this is an adapter-level policy behind `openRepository`, and
 application code never sees a sync call.
@@ -118,7 +118,7 @@ Micro-costs on this machine (Apple M3 Pro, Node 22.22.3), used to size the budge
 
 - **Node adapter.** `src/adapters/node/node-file-system.ts` `NodeFileSystem` routes every port
   method through `this.fsOps` (`FsOperations`, a `Pick<typeof fsPromises, …>` injected by
-  constructor, ADR-047). Read methods share one shape:
+  constructor, R-047). Read methods share one shape:
   `const { all } = this.resolvedRootSet ?? (await this.loadRootSet()); const real = this.resolveRead(path, all); return runFs(() => this.fsOps.X(real), path)`.
   `runFs`/`mapErrno` turn errno into `TsgitError`. `isPresent(path, 'stat' | 'lstat')` backs
   `exists`/`lexists`. `wrapNodeHandle` adapts `fsPromises.FileHandle` to the port `FileHandle`.
@@ -130,8 +130,8 @@ Micro-costs on this machine (Apple M3 Pro, Node 22.22.3), used to size the budge
   `NodeFileSystem` instances. `src/adapters/node/node-adapter.ts` `createNodeContext` is the
   sync factory twin.
 - **Port.** `src/ports/file-system.ts` `FileSystem`: every method returns a Promise. Optional
-  capabilities already follow one shape: `lexists` (ADR-873, the non-throwing no-follow presence
-  probe) and `atomicRename` (ADR-705/823). `src/repository/wrap-fs-validator.ts` forwards an
+  capabilities already follow one shape: `lexists` (R-873, the non-throwing no-follow presence
+  probe) and `atomicRename` (R-705/R-823). `src/repository/wrap-fs-validator.ts` forwards an
   optional method only when the adapter has it. `src/ports/layout-probe.ts` `LayoutProbe` is the
   narrower internal discovery surface.
 - **Object read.** `src/application/primitives/object-resolver.ts`
@@ -159,33 +159,33 @@ Micro-costs on this machine (Apple M3 Pro, Node 22.22.3), used to size the budge
 
 ### Constraints this design lives under
 
-- **CLAUDE.md prime directive (ADR-226).** Object bytes, refusals and state files stay
+- **CLAUDE.md prime directive (R-226).** Object bytes, refusals and state files stay
   byte-identical with git, unless an ADR records a divergence. Every change below is classified
   in the faithfulness ledger (D11).
 - **Hexagonal layering.** Sync calls live **only** in `src/adapters/node/` and in the Node entry
   `src/index.node.ts`. Application code keeps calling the Promise-returning port. The budget and
   yield are adapter state.
-- **ADR-047** (`FsOperations` injection), **superseded for the constructor signature by
-  ADR-883**: injected test doubles must keep working, now passed as `{ fsOps }` in one options
+- **R-047** (`FsOperations` injection), **superseded for the constructor signature by
+  R-883**: injected test doubles must keep working, now passed as `{ fsOps }` in one options
   object. The sync surface is an optional capability, and the async path stays the fallback.
-- **ADR-879…892** (this slice's decisions) bind every section below; the Decision candidates
+- **R-879…892** (this slice's decisions) bind every section below; the Decision candidates
   section maps each candidate to its ADR.
-- **ADR-873 / ADR-705** (optional-capability shape): a new port method is optional, its absence
+- **R-873 / R-705** (optional-capability shape): a new port method is optional, its absence
   changes cost and never the answer, and `wrapFsValidator` forwards it only when present.
-- **ADR-721** (first-party read containment is single-authority): every sync arm resolves through
+- **R-721** (first-party read containment is single-authority): every sync arm resolves through
   the same `resolveRead` as its async twin. No new read path bypasses it.
-- **ADR-811–825** (adapter refusal-code parity): a sync arm refuses with exactly the code its
+- **R-811–R-825** (adapter refusal-code parity): a sync arm refuses with exactly the code its
   async arm raises, on every platform the contract suite runs on (ubuntu, macOS, windows-latest).
-- **ADR-735** (event-loop stall, not throughput, justifies a size gate): the precedent for the
+- **R-735** (event-loop stall, not throughput, justifies a size gate): the precedent for the
   budget and the size gate.
-- **ADR-719** (concurrency limits derive from the limiting resource): the pools that stay async
+- **R-719** (concurrency limits derive from the limiting resource): the pools that stay async
   keep their derived widths.
-- **ADR-720** (lazy, `.rev`-first successor), **ADR-782** (index-pack pass 2 through
-  `readSlice`), **ADR-736/852/858** (delta-base cache budget and its config key), **ADR-773**
+- **R-720** (lazy, `.rev`-first successor), **R-782** (index-pack pass 2 through
+  `readSlice`), **R-736/R-852/R-858** (delta-base cache budget and its config key), **R-773**
   (pack config naming: git's key names, git's grammar, `unsigned long` bound for a byte
-  quantity), **ADR-850/851/859/862/869** (config read once at the gate; derived caches bound by
+  quantity), **R-850/R-851/R-859/R-862/R-869** (config read once at the gate; derived caches bound by
   explicit budgets; repo-settings validated at their own tier; byte valves width-aware),
-  **ADR-722** (caches key on the session token).
+  **R-722** (caches key on the session token).
 - **Memory findings that bind:** `return await` in async adapter paths (workerd reports a
   handler-less rejection; run `test:parity:workers|deno|bun` when adapters change); classify
   cross-module-graph errors on `data.code` (`errorDataCode`), never `instanceof`; never merge
@@ -208,7 +208,7 @@ Micro-costs on this machine (Apple M3 Pro, Node 22.22.3), used to size the budge
 | `node-file-system.ts:634` copy | `read` `:637` | Moved, still copies. |
 | `node-compressor.ts:168,196,277` | `:168` `inflate`, `:196` `streamInflate`, `:277` `createInflateStream` | `:196` sits inside `streamInflate`, which **31.6** replaces with `inflateSync({info:true})`. It is out of 31.3 to avoid a collision. |
 | `stat .git` twice | — | The second is `evaluateTrust`'s ownership stat (uid), not discovery. It is batchable, not removable. |
-| (new) | open trace | `read-repository-format.ts` reads `.git/config` at open. The first command then re-stats and re-reads it, so the open-time read seeds nothing. Left as is (ADR-891). |
+| (new) | open trace | `read-repository-format.ts` reads `.git/config` at open. The first command then re-stats and re-reads it, so the open-time read seeds nothing. Left as is (R-891). |
 | (new) | — | Pack-first puts the `objects/pack` listing in front of **every** loose read. An unreadable `objects/pack` then decides loose reads; pinned in D5 (rows D1–D3). |
 | `has-object.ts:15-17` | unchanged | Already pack-first. Only the `exists` → membership-cache change remains. |
 | `read-gitattributes.ts` promise memo | — | Backlog places it in **31.5**; not here. |
@@ -218,12 +218,12 @@ Micro-costs on this machine (Apple M3 Pro, Node 22.22.3), used to size the budge
 R1. **Port unchanged for callers.** No existing `FileSystem` method changes signature or
 semantics. The only port additions are optional methods (`tryLstat`, `tryReadUtf8`), and
 omitting them changes cost, never answers. The Node adapter's constructor is not a port: it
-becomes `new NodeFileSystem(rootDir, options?)` (ADR-883), and a bare `new NodeFileSystem(root)`
+becomes `new NodeFileSystem(rootDir, options?)` (R-883), and a bare `new NodeFileSystem(root)`
 keeps compiling.
 
 R2. **Default-on, opt-out exact.** `openRepository` (node) and `createNodeContext` serve the
 primitives in R3 synchronously by default (`io?: 'sync-fast-path' | 'threadpool'`, default
-`'sync-fast-path'`, ADR-881). With `io: 'threadpool'`, the ordered fs trace of every
+`'sync-fast-path'`, R-881). With `io: 'threadpool'`, the ordered fs trace of every
 bench workload matches `main`'s call for call, apart from the changes of D5–D8 (pack-first,
 shared listing, held-handle header, lazy `.idx`, windows, the lstat-first discovery probe and the
 skipped realpath), which hold in both modes.
@@ -235,7 +235,7 @@ size ≤ the size gate; `readSlice` with `length` ≤ the size gate on a regular
 open, `LayoutProbe.stat` / `readUtf8` / `readLink` plus `realpath` canonicalisation. Everything
 else (all writes, `readdir`, `rmRecursive`, `open` itself, `close`, and reads above the gate)
 stays on the async path unchanged. "`open` itself" means the `open` behind
-`openWithNoFollow`, which keeps its `fsPromises.FileHandle` (ADR-885). The `openSync` inside the
+`openWithNoFollow`, which keeps its `fsPromises.FileHandle` (R-885). The `openSync` inside the
 small-read arms is part of those arms and is closed before they return.
 
 R4. **Loop budget holds.** With the sync path on, no single unbroken run of synchronous
@@ -268,7 +268,7 @@ once per unreadable `.idx` per generation.
 R10. **Delta chain windows.** The 43-deep leaf issues ≤ ⌈chain span / window⌉ + 1 pack reads
 instead of 44. Windows default to 64 KiB, under a 16 MiB registry-wide limit.
 `core.packedGitWindowSize` / `core.packedGitLimit` only lower those defaults, and a malformed
-value refuses every command at the eager tier, as git does (ADR-882).
+value refuses every command at the eager tier, as git does (R-882).
 
 R11. **Benches, main vs branch, absolute.** `bench:ab` rows listed in D10 are reported both sides.
 No row regresses beyond `bench-check` noise. The headline rows (open, `revParse`, `catFile`, cold
@@ -282,7 +282,7 @@ for any new parser (none expected).
 R13. **The strategy is documented.** `docs/get-started/node.md` and
 `docs/understand/performance.md` describe the two `io` modes and when to pick `'threadpool'`
 (network or cold filesystems), and the `openRepository` reference (`reports/api.json`) carries
-the new option (ADR-881).
+the new option (R-881).
 
 ## Design
 
@@ -320,9 +320,9 @@ registry chain: P6 → P7 → P8
 riders:         P9
 ```
 
-P1 lands before any sync arm (ADR-883). P2 shares no file with P1 and may run beside it. P3–P5
+P1 lands before any sync arm (R-883). P2 shares no file with P1 and may run beside it. P3–P5
 share `node-file-system.ts`, P4 edits the constructor sites P1 migrated, and P10 follows P5
-because both edit `browser-file-system.ts`. P8 adds no public option (ADR-882), so the registry
+because both edit `browser-file-system.ts`. P8 adds no public option (R-882), so the registry
 chain shares no file with the adapter chain. P9 is independent. Parts are listed with context
 blocks after D12.
 
@@ -361,14 +361,14 @@ Semantics:
   the hot path). Otherwise it returns the shared `nextTurn` promise, and N concurrent callers
   share one yield.
 - `charge(startedAt)` adds `clock() − startedAt`. One clock read before and one after each op
-  cost 0.13 µs against a 1.1–1.4 µs op (about 10 %). A cheaper count-based budget was rejected (ADR-880).
+  cost 0.13 µs against a 1.1–1.4 µs op (about 10 %). A cheaper count-based budget was rejected (R-880).
 - Measured yield cost is 13 µs. At a 1 ms budget, a long sweep pays about 1.3 % for the yields.
-- Scope is **per repository** (ADR-890): `openRepository` creates one `SyncIoPolicy` and shares
+- Scope is **per repository** (R-890): `openRepository` creates one `SyncIoPolicy` and shares
   it among the layout probe, the main adapter and every `makeWorktreeFs` instance.
   `createNodeContext` creates one per context. No module-level budget exists.
-- The policy is built from the public option (ADR-881): `io` absent or `'sync-fast-path'` →
+- The policy is built from the public option (R-881): `io` absent or `'sync-fast-path'` →
   `createSyncIoPolicy()` (1 ms budget, 64 KiB gate, `realSyncFsOps`; internal constants per
-  ADR-880, not options); `io: 'threadpool'` → no policy at all (`undefined`), so every adapter the
+  R-880, not options); `io: 'threadpool'` → no policy at all (`undefined`), so every adapter the
   repository builds runs today's async path. `SyncIoPolicy` is an internal name; only `io` is
   public.
 
@@ -391,7 +391,7 @@ turns errno into `mapErrno(err, path)`, and rethrows non-errno errors untouched.
 `async`, so a throw becomes a rejection; callers never see a synchronous throw. The shared tail is
 extracted so no arm exceeds 20 lines.
 
-### D2 — `SyncFsOperations` and the constructor options object (ADR-883)
+### D2 — `SyncFsOperations` and the constructor options object (R-883)
 
 `src/adapters/node/fs-operations.ts` gains a second injectable surface:
 
@@ -403,7 +403,7 @@ export type SyncFsOperations = Pick<typeof fs,
 export const realSyncFsOps: SyncFsOperations = fs;
 ```
 
-`NodeFileSystem`'s constructor becomes `(rootDir, options?)` (ADR-883, superseding ADR-047's
+`NodeFileSystem`'s constructor becomes `(rootDir, options?)` (R-883, superseding R-047's
 positional signature):
 
 ```ts
@@ -423,8 +423,8 @@ sync arm; P1 introduces the object without `syncIo`, and P3 adds the member. Whe
 absent, **every method runs today's code path**. Existing doubles (`fakeFsOps` in
 `node-fs-fakes.ts`) are passed as `{ fsOps }` and keep the async path. New tests pass a fake
 `SyncFsOperations` built the same way as `fakeFsOps`. The internal helpers that take an `fsOps`
-argument (`realpathNearestExisting(absolute, policy, fsOps)`) keep their signatures (ADR-883
-carries them forward from ADR-047).
+argument (`realpathNearestExisting(absolute, policy, fsOps)`) keep their signatures (R-883
+carries them forward from R-047).
 
 `realpathSync.native` is used, not `realpathSync`, because `fs.promises.realpath` is the native
 `realpath(3)` while the JS `realpathSync` walks segments with its own cache. On Windows the two
@@ -445,9 +445,9 @@ modes.
 
 Invariants:
 
-- **Containment unchanged.** Every arm calls `resolveRead` first (ADR-721). `openWithNoFollow`
+- **Containment unchanged.** Every arm calls `resolveRead` first (R-721). `openWithNoFollow`
   keeps its `isSymlinkLeaf` pre-check and discriminator.
-- **The open of a held handle stays async** (ADR-885). The `fsPromises.FileHandle` object keeps its
+- **The open of a held handle stays async** (R-885). The `fsPromises.FileHandle` object keeps its
   GC-close safety net, and only its reads and fstat use `handle.fd`. A `close` cannot race a sync
   read: the read completes inside one JS turn, and `RegisteredPack.close` already drains
   `inFlight`.
@@ -471,14 +471,14 @@ Invariants:
   `undefined` for `ENOENT` **only**; `ENOTDIR` still throws and maps to `NOT_A_DIRECTORY`, exactly
   as the async arm does.
 
-What stays pooled, and why: `readdir` (ADR-886: its entries count is unbounded, and after D5 the
+What stays pooled, and why: `readdir` (R-886: its entries count is unbounded, and after D5 the
 cold path has one or two), all writes (not in the decision), `read` above the gate (bulk: blobs,
 large `.idx`, packs), and `rmRecursive`/`rename` (compound, write-side). The `boundedMapFor` pools
-keep their ADR-719 widths. A sync-eligible call issued through a pool (the 20k `lstat` sweep of
+keep their R-719 widths. A sync-eligible call issued through a pool (the 20k `lstat` sweep of
 `status`) runs synchronously inside the pool's slot. The pool then serialises cheaply, and the
 budget yields every ≈ 1 ms (≈ 700 lstats at 1.4 µs).
 
-### D4 — `tryLstat` / `tryReadUtf8` (optional port methods, ADR-873 shape; ADR-884)
+### D4 — `tryLstat` / `tryReadUtf8` (optional port methods, R-873 shape; R-884)
 
 ```ts
 /** OPTIONAL. Resolves `undefined` exactly where `lstat` refuses FILE_NOT_FOUND; otherwise as `lstat`. */
@@ -490,7 +490,7 @@ readonly tryReadUtf8?: (path: string) => Promise<string | undefined>;
 - Node: the sync arm answers a miss with no error object at all (`throwIfNoEntry: false`,
   1.13 µs against 3.41 µs for a caught throw). The async arm catches `ENOENT` **before**
   `mapErrno`, the way `isPresent` does, so no `TsgitError` stack is captured (2.1 µs today).
-- Memory: the existing `lstat`/`readUtf8` resolution (ancestor symlink walk included, ADR-872),
+- Memory: the existing `lstat`/`readUtf8` resolution (ancestor symlink walk included, R-872),
   returning `undefined` on its not-found arm instead of constructing a refusal. Browser: the
   existing handle walk, likewise.
 - `wrap-fs-validator.ts` forwards both only when present, guarded as read surfaces and invoked on
@@ -504,7 +504,7 @@ readonly tryReadUtf8?: (path: string) => Promise<string | undefined>;
   `FILE_NOT_FOUND` catch sites are cold and stay as they are; the PR lists them.
 - Loose-ref misses go through `openWithNoFollow` (`ref-store.ts` `leafKind`), not
   `readUtf8`/`lstat`. They are **not** covered by these two methods, and a `tryOpenWithNoFollow`
-  is out of scope (ADR-884).
+  is out of scope (R-884).
 
 ### D5 — Pack-first buffered reads (faithfulness-positive) and the shared pack-dir listing
 
@@ -573,7 +573,7 @@ memo per generation feeds both, and `refresh()` clears it with the gate:
 
 tsgit today: `isMissingPackDir` folds `FILE_NOT_FOUND` and `NOT_A_DIRECTORY` (D3, already
 faithful). `PERMISSION_DENIED` propagates, but only to `all()`/`lookup()`, so a loose read
-survives D1 by accident of the order. Pack-first would make D1 refuse. **ADR-887 decides:** the
+survives D1 by accident of the order. Pack-first would make D1 refuse. **R-887 decides:** the
 registry folds every fault of the `objects/pack` listing (`FILE_NOT_FOUND` and `NOT_A_DIRECTORY`
 as today, `PERMISSION_DENIED` and any other errno newly) into an empty listing, and reports it
 once per generation through `ctx.logger?.warn` with the fault attached (no logger → silent, never
@@ -620,7 +620,7 @@ where git dies). It is recorded here and not changed.
   lookup of any object. git warns on its own lazy `open_pack_index`. This is closer, and
   `logger` output is not a git-faithfulness surface.
 
-### D7 — Pack window cache (git's `use_pack`, ADR-882)
+### D7 — Pack window cache (git's `use_pack`, R-882)
 
 A per-`RegisteredPack` window LRU sits under `RegisteredPack.readSlice`, in the application
 layer, so it is platform-neutral:
@@ -639,8 +639,8 @@ layer, so it is platform-neutral:
   window based at `floor(offset / PAGE) × PAGE` (PAGE = 4 KiB), git's "window starting at the
   offset" rule. A request with `len > W` bypasses the cache (one direct read, today's shape).
 - Budget: windows are charged to one registry-wide byte limit with LRU eviction across packs,
-  git's `packed_git_limit` shape. Defaults (ADR-882): **64 KiB window, 16 MiB limit**, internal
-  named constants in `pack-window-cache.ts`; no programmatic option exists (ADR-882 keeps one
+  git's `packed_git_limit` shape. Defaults (R-882): **64 KiB window, 16 MiB limit**, internal
+  named constants in `pack-window-cache.ts`; no programmatic option exists (R-882 keeps one
   additive for later). The effective values are `min(default, key)` for
   `core.packedGitWindowSize` / `core.packedGitLimit`: a key can only **lower** a default, and a
   value above it is clamped to it. The 64 KiB window is confirmed or replaced by P8's
@@ -665,20 +665,20 @@ malformed value (`cat-file`, `rev-parse`, `status` all refuse identically):
 | `abc`, `-1`, `''`, valueless | `fatal: bad numeric config value '<v>' for '<key>' in file .git/config: invalid unit`, with `<key>` printed all-lowercase |
 | `18446744073709551616` | `… : out of range` |
 
-The bound is `unsigned long`, with the grammar and reasons of `pack.windowMemory` (ADR-773).
+The bound is `unsigned long`, with the grammar and reasons of `pack.windowMemory` (R-773).
 Documented defaults (`git help config`): window 1 GiB on 64-bit (32 MiB on 32-bit, 1 MiB with
 `NO_MMAP`); limit 32 TiB on 64-bit (256 MiB on 32-bit). **git's numbers are mmap reservations**,
 paged lazily, while tsgit's window is an eager heap read. A literal 1 GiB window would read the
-whole pack on the first access. ADR-882 therefore separates "honour the key" (as an upper
+whole pack on the first access. R-882 therefore separates "honour the key" (as an upper
 bound) from "use git's default value" (tsgit keeps heap-sized defaults).
 
 Today tsgit **ignores** both keys and so accepts a malformed value that git refuses. That is a
-pre-existing faithfulness gap. ADR-882 closes it: a malformed value refuses through
+pre-existing faithfulness gap. R-882 closes it: a malformed value refuses through
 `configBadNumericValue` from `assertEagerConfigValid`
 (`src/application/primitives/internal/repo-state.ts`) on every command, as a **sixth candidate**
 beside the five finders it already runs under one `Promise.all`, in lowest-line ordering
 (`pickLowerLine`) with the other eager keys. The finder reuses the grammar and reasons of the
-`pack.windowMemory` unsigned-long finder (`findFirstInvalidPackInt`, `config-read.ts`). This is the **eager** tier, not ADR-859's
+`pack.windowMemory` unsigned-long finder (`findFirstInvalidPackInt`, `config-read.ts`). This is the **eager** tier, not R-859's
 repo-settings tier, because git reads these keys in `git_default_core_config`, which the pin shows
 dying in `rev-parse` and `status`.
 
@@ -715,7 +715,7 @@ falls:
 | Rider | Change | Guard |
 |---|---|---|
 | `internal/concurrency-limiter.ts` `createConcurrencyLimiter` | `queue.shift()` → head cursor with compaction once `head > 1024 && head > queue.length / 2` (40k tasks: 498 → 21 ms measured) | FIFO order property: release order equals admit order |
-| `internal/blob-source.ts` buffered arms | populate `ctx.deltaCache` on the buffered base and loose arms with `{ type, content }` (ADR-854 value type) when `declaredSize === content.byteLength`, mirroring `resolveObjectContentWithDepth`'s `cacheEntry` rule | a size-lying header (ADR-863) is never cached |
+| `internal/blob-source.ts` buffered arms | populate `ctx.deltaCache` on the buffered base and loose arms with `{ type, content }` (R-854 value type) when `declaredSize === content.byteLength`, mirroring `resolveObjectContentWithDepth`'s `cacheEntry` rule | a size-lying header (R-863) is never cached |
 | `adapters/adler32.ts` `adler32` | NMAX = 5552 deferred-modulo loop, indexed `for` (111 → 1177 MiB/s, bit-identical) | `adler32.properties.test.ts`: equals the reference one-byte loop over arbitrary bytes and lengths spanning NMAX boundaries |
 | `adapters/inflate.ts` `GrowableBuffer` | initial capacity `min(maxOutputBytes, INITIAL_CAPACITY_CEILING)` when the caller passed an explicit `maxOutputBytes` (the declared entry size on pack paths); default constructor unchanged | inflate property suite unchanged; one row asserts no regrowth for an exact-size member |
 | `node/node-compressor.ts` `inflate` (`:168`), `createInflateStream` (`:277`) | view instead of copy when `out.byteOffset === 0 && out.byteLength === out.buffer.byteLength`; copy otherwise (≤ 16 KiB outputs alias zlib's `_outBuffer`) | a row that inflates two ≤ 16 KiB members back to back and asserts the first is not overwritten |
@@ -723,7 +723,7 @@ falls:
 | `browser/browser-hash-service.ts` hex + streaming | 256-entry hex lookup table; the streaming hasher concatenates once into a preallocated buffer (one copy, not two) | hash-service contract suite, browser interop spec |
 
 `createSyncAccessHandle` (worker-only, exclusive lock per file) is **out** of this slice
-(ADR-888).
+(R-888).
 
 ### D10 — Harness and measurement plan (one probe per part)
 
@@ -754,7 +754,7 @@ run `strace -c -f` over the open + one-blob probe on `ubuntu-latest` through a t
 branch with a push-triggered workflow (the rename-probe pattern from 2026-09-06). Record syscall
 counts both modes. The branch is deleted after.
 
-**`profile` workloads (ADR-892).** `pack-read` (8000 fresh opens) is really an `openRepository`
+**`profile` workloads (R-892).** `pack-read` (8000 fresh opens) is really an `openRepository`
 profile. Add an explicit `open` workload that measures `openRepository` alone (open + dispose, no
 read). `pack-read` keeps its name and is made to profile the packed read on an already-open
 repository (open once outside the measured loop), so the name finally matches the workload; its
@@ -771,11 +771,11 @@ writes stay async, but they share the adapter.
 | Sync arms, budget, `io` option | neutral (git is synchronous; no data or refusal change) | contract suite both modes (R5) |
 | Pack-first buffered resolver | **positive** (O1 buffered, O2, O3, P1, P3) | new `test/integration/object-precedence-interop.test.ts` |
 | `openBlobSource` stays loose-first | faithful (O1 streamed rows) | same test, streamed rows |
-| Unreadable `objects/pack` fold (ADR-887) | **positive** (D1–D3) | same test, posix-only, skipped as root |
+| Unreadable `objects/pack` fold (R-887) | **positive** (D1–D3) | same test, posix-only, skipped as root |
 | midx presence from listing | neutral (symlink/dir entries fall through to `stat`; D4) | `midx-interop.test.ts` gains the symlinked-midx row |
 | Header/size through the held handle | neutral | unit |
 | Lazy `.idx` | neutral (same pack order, same first hit) | unit + `packfile-interop` unchanged |
-| Window knobs (ADR-882) | **positive** (malformed keys refused as git does) | `config-interop` / new rows in `repo-settings-config-interop.test.ts`-style file, eager tier |
+| Window knobs (R-882) | **positive** (malformed keys refused as git does) | `config-interop` / new rows in `repo-settings-config-interop.test.ts`-style file, eager tier |
 | Open batching / realpath skip | neutral (same decisions, same order) | `find-layout.test.ts`, trust tests |
 | Riders | neutral (bit-identical outputs) | property + unit |
 | midx-as-directory (D5 row) | pre-existing divergence, unchanged | recorded only |
@@ -786,10 +786,10 @@ writes stay async, but they share the adapter.
 Each part is one TDD cycle with atomic commits and ends with its probe (memory hint: one
 measurement per part; review has caught regressions a green validate missed).
 
-#### P1 — `NodeFileSystem` takes one options object (mechanical migration, ADR-883)
+#### P1 — `NodeFileSystem` takes one options object (mechanical migration, R-883)
 
 - **Behaviour:** none. Every construction site keeps its meaning; only the argument shape
-  changes. Lands before any sync arm (ADR-883), as one commit.
+  changes. Lands before any sync arm (R-883), as one commit.
 - **Files:** `src/adapters/node/node-file-system.ts` (`NodeFileSystem` `constructor`, new exported
   `NodeFileSystemOptions`; `src/adapters/node/index.ts` re-exports the type next to the class);
   every construction site passing a second argument; `reports/api.json` regenerated.
@@ -803,7 +803,7 @@ measurement per part; review has caught regressions a green validate missed).
   argument (`realpathNearestExisting(absolute, policy = nativePolicy, fsOps = realFsOps)`,
   called from `loadRootSet` `:592` and `resolveWrite`'s creation arm `:1192` with
   `this.pathPolicy, this.fsOps`).
-- **Site clusters** (176 code sites in 12 files; ADR-883's 214 also counts doc mentions; 16
+- **Site clusters** (176 code sites in 12 files; R-883's 214 also counts doc mentions; 16
   single-argument sites stay as they are):
 
   | File | Sites | Shape today → after |
@@ -830,11 +830,11 @@ measurement per part; review has caught regressions a green validate missed).
 #### P2 — `TurnBudget`, `SyncIoPolicy`, `SyncFsOperations`
 
 - **Files:** new `src/adapters/node/sync-io-budget.ts` (`TurnBudget`, `SyncIoPolicy`,
-  `createTurnBudget`, `createSyncIoPolicy`, the 1 ms / 64 KiB constants of ADR-880);
+  `createTurnBudget`, `createSyncIoPolicy`, the 1 ms / 64 KiB constants of R-880);
   `src/adapters/node/fs-operations.ts` (add `SyncFsOperations`, `realSyncFsOps`).
 - **Signatures:** D1 and D2's `SyncFsOperations` verbatim. `createTurnBudget(budgetMs, clock?,
   scheduleTurnEnd?)`; `createSyncIoPolicy(): SyncIoPolicy` (no parameters: the values are
-  internal constants, ADR-880/881).
+  internal constants, R-880/R-881).
 - **Tests:** new `test/unit/adapters/node/sync-io-budget.test.ts` with an injected clock and
   `scheduleTurnEnd` (collect callbacks, fire manually). Rows: under budget → `admit()` is
   `undefined`; at/over budget → the same promise for N callers; marker fires → spent resets and
@@ -865,7 +865,7 @@ measurement per part; review has caught regressions a green validate missed).
 
 #### P4 — Option plumbing and the open path
 
-- **Public option (ADR-881):** `readonly io?: 'sync-fast-path' | 'threadpool'` on
+- **Public option (R-881):** `readonly io?: 'sync-fast-path' | 'threadpool'` on
   `OpenNodeRepositoryOptions` (`src/index.node.ts`) and `NodeAdapterOptions`
   (`src/adapters/node/node-adapter.ts`), default `'sync-fast-path'`. `openRepository` strips it
   before forwarding to the core (the existing `const { cwd: _cwd, allowInsecureHttp: _a, … }`
@@ -907,7 +907,7 @@ measurement per part; review has caught regressions a green validate missed).
   `FILE_NOT_FOUND` catches); `reports/api.json` regenerated.
 - **Tests:** `test/unit/ports/file-system.contract.ts`: rows that `tryX` equals the
   `X`-with-catch fallback on absent, present, dangling link, `ENOTDIR` ancestor and
-  permission-denied (posix-only). The ADR-873 equivalence becomes a contract row. Callers get one
+  permission-denied (posix-only). The R-873 equivalence becomes a contract row. Callers get one
   row with the method removed (fallback path) and one with it present.
 - **Probe:** `status.bench` `bench:ab`; unit count of `TsgitError` constructions in a 200-directory
   status (spy on the error factory): 200 → 0.
@@ -916,7 +916,7 @@ measurement per part; review has caught regressions a green validate missed).
 
 - **Files:** `src/application/primitives/object-resolver.ts` (`resolveObjectContentWithDepth`
   `:68-131`, arms swapped; `tryLoose` unchanged); `pack-registry.ts` (`createStoreGate`,
-  `scanPacks`, `isMissingPackDir` → fold per ADR-887: every listing fault becomes an empty
+  `scanPacks`, `isMissingPackDir` → fold per R-887: every listing fault becomes an empty
   listing plus one `ctx.logger?.warn` per generation carrying the fault; new `packDirListing`
   memo cleared in `refresh()`); `internal/midx-source.ts` (`loadMidxSet(ctx, packsDir, listing)`, `probeFlat`,
   `readChainManifest`); `internal/loose-oid-cache.ts` (doc); `has-object.ts`;
@@ -946,7 +946,7 @@ measurement per part; review has caught regressions a green validate missed).
   order equal candidate order under a deliberately reversed completion order (injected delays).
 - **Probe:** trace shim R9 on `many-pack-no-midx-v3`; `midx-lookup.bench` no-midx rows.
 
-#### P8 — Window cache and git's window keys (ADR-882)
+#### P8 — Window cache and git's window keys (R-882)
 
 - **Files:** new `src/application/primitives/internal/pack-window-cache.ts` (`createPackWindowCache
   ({ windowBytes, limitBytes })` → `read(pack, offset, length, load)` + `clear()`; named
@@ -957,7 +957,7 @@ measurement per part; review has caught regressions a green validate missed).
   unsigned-long grammar of `findFirstInvalidPackInt`); `internal/repo-state.ts`
   `assertEagerConfigValid` (sixth candidate, `configBadNumericValue`, lowest-line ordering via
   `pickLowerLine`). No public option: `index.node.ts`, `node-adapter.ts` and `context.ts` are
-  untouched (ADR-882).
+  untouched (R-882).
 - **Tests:** unit cache rows (contained request → view without load; crossing request → one
   page-aligned load; `len > W` → bypass; LRU eviction across two packs at the limit; `clear()`
   empties; a replaced pack after `refresh()` never serves stale bytes); clamp rows (a key below a
@@ -983,7 +983,7 @@ measurement per part; review has caught regressions a green validate missed).
 
 - **Files:** `browser/browser-file-system.ts`; `browser/browser-hash-service.ts`;
   `tooling/profile-registry.ts` (new `open` workload; `pack-read` re-pointed at the packed read
-  on an already-open repository, ADR-892); `docs/perf/baseline.*` regenerated.
+  on an already-open repository, R-892); `docs/perf/baseline.*` regenerated.
 - **Tests:** browser contract suite (`npm run test:e2e`, chromium + firefox locally; WebKit
   per the 1.62.1 note); a Playwright row counting `getFile()` calls for a depth-10 chain read.
 - **Probe:** Playwright timing of the depth-10 chain before and after (local, recorded
@@ -1001,43 +1001,43 @@ measurement per part; review has caught regressions a green validate missed).
   "honour key" from "default"), and that the knobs are an **eager**-tier class, not a
   repo-settings one. It confirmed that the window cache's Node win is small under sync and argued
   its scope from the opt-out and browser paths.
-- **Revision (decisions phase, ADR-879…892)** renamed the public option to `io?: 'sync-fast-path'
-  | 'threadpool'` (ADR-881), moved `NodeFileSystem` to one options object with the site migration
-  as a new mechanical P1 (ADR-883; parts 9 → 10, old P1–P9 → P2–P10), fixed the window defaults,
-  clamp and eager refusal (ADR-882, no public window option, so P8 no longer waits on P4), named
-  `ctx.logger?.warn` for the pack-directory fold (ADR-887), re-pointed `pack-read` (ADR-892),
+- **Revision (decisions phase, R-879…892)** renamed the public option to `io?: 'sync-fast-path'
+  | 'threadpool'` (R-881), moved `NodeFileSystem` to one options object with the site migration
+  as a new mechanical P1 (R-883; parts 9 → 10, old P1–P9 → P2–P10), fixed the window defaults,
+  clamp and eager refusal (R-882, no public window option, so P8 no longer waits on P4), named
+  `ctx.logger?.warn` for the pack-directory fold (R-887), re-pointed `pack-read` (R-892),
   made P10 follow P5 (both edit `browser-file-system.ts`), and settled every decision candidate.
 
 ## Decision candidates
 
 The sync fast path itself is **decided** (option (a), 2026-09-10) and is ratified as
-**ADR-879**, not listed here. Every candidate below is now settled by ADR-880…892; the
+**R-879**, not listed here. Every candidate below is now settled by R-880…892; the
 "Recommendation" and "Why" columns are kept as the design-time record, and the "Settled" column
 is binding. Two outcomes deviate from the recommendation (DC-1b, DC-3) and this revision carries
 them through D0–D12. **No open decision candidates remain.**
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why | Settled |
 |---|---|---|---|---|---|
-| DC-1 | Budget value, size gate, budget mechanism | (a) 1 ms time-based budget, 64 KiB gate; (b) 2 ms / 128 KiB; (c) op-count budget (≈ 700 ops/turn), 64 KiB | **(a)** | The review's measured shape. The clock costs 0.13 µs per op against 1.1–1.4 µs ops. A count budget mis-sizes on slow disks, which is exactly where the bound matters. 64 KiB covers HEAD, refs, config, packed-refs, small `.idx`, `.rev` on small packs. | ADR-880 — (a), adopted as recommended |
-| DC-1b | Public option name and shape | (a) `syncIo?: boolean` (default `true`) on `OpenNodeRepositoryOptions` and `NodeAdapterOptions`, values internal constants; (b) `io?: 'sync-fast-path' \| 'threadpool'`; (c) `syncIo?: false \| { budgetMs?: number; maxReadBytes?: number }` | **(a)** | Matches the house `hooks?: boolean` / `command?: boolean` shape. Exposing the tuning numbers (c) is YAGNI until a user reports a filesystem where the constants are wrong. (c) stays additive later. | ADR-881 — **(b)**, user judgment (deviates): `io?: 'sync-fast-path' \| 'threadpool'` |
-| DC-2 | Window cache knobs and values | (a) tsgit-only options (`packWindowBytes`, `packWindowCacheMaxBytes`), git keys ignored as today; (b) honour `core.packedGitWindowSize` / `core.packedGitLimit` as **upper bounds** clamped by tsgit defaults (64 KiB window, 16 MiB limit), plus the eager refusal class; (c) (b) + explicit options that suppress the keys (ADR-858 precedent) | **(b)** | Git's key names and grammar (ADR-773 precedent) close a pre-existing refusal gap (pinned: every command dies on a malformed value). git's defaults are mmap figures, so tsgit keeps heap-sized defaults and only lets a user shrink them. An option override (c) has no requester. The 64 KiB vs 256 KiB window is settled by P8's probe on the spread row before merge. | ADR-882 — (b), user judgment, as recommended |
-| DC-3 | `FsOperations` widening (ADR-047) | (a) separate `SyncFsOperations` type + optional sixth constructor parameter `syncIo?: SyncIoPolicy`; (b) same type, but convert the four trailing positional parameters into one options object; (c) add sync members to `FsOperations` itself as optional properties | **(a)** | Absent → today's path, so every existing double works unchanged. Keeps `FsOperations` a pure `Pick<typeof fsPromises>`. (b) is cleaner, but it churns 176 `new NodeFileSystem(` sites (mostly tests) for no behaviour. (c) mixes two modules in one `Pick` and makes "has sync" a per-method question. | ADR-883 — **(b)**, user judgment (deviates): options object, migration as P1 |
-| DC-4 | Expected-miss cost | (a) optional `tryLstat` / `tryReadUtf8` port methods, ADR-873 shape, fallback in callers; (b) cheap stack-free `FILE_NOT_FOUND` construction inside the adapters (no port change); (c) both | **(a)** | The miss answer becomes data rather than an error, and stacks stay intact for real faults. (b) silently drops stacks on every not-found, including unexpected ones. Loose-ref misses (`openWithNoFollow`) stay uncovered; a `tryOpenWithNoFollow` is a follow-up if P5's probe shows ref misses matter. | ADR-884 — (a), adopted as recommended |
-| DC-5 | Held-handle open | (a) async `open` (keeps `FileHandle`'s GC close), sync `read`/`fstat` via `handle.fd`; (b) fully sync raw fd (`openSync`), wrapped in the port `FileHandle`; (c) async everything on handles | **(a)** | The review's measured patch was (a): pread was the cost, open is one hop per pack/HEAD. (b) saves one hop per open but turns a forgotten `close` into a silent fd leak (no GC close hook). This repo has already paid for the FileHandle leak class once. | ADR-885 — (a), adopted as recommended |
-| DC-6 | `readdir` sync arm | (a) out, stays pooled; (b) in, gated by an entry-count probe; (c) in, unconditionally | **(a)** | Not in the decided set. Its entry count is unbounded (a 256-dir fanout, `objects/pack` with thousands of packs). After P6 the cold path does 1–2 `readdir` calls. Revisit only if a trace shows serial `readdir` calls dominating. | ADR-886 — (a), adopted as recommended |
-| DC-7 | Unusable `objects/pack` under pack-first | (a) fold every listing fault into an empty listing + logger `warn` carrying the fault (loose served, packed → `OBJECT_NOT_FOUND`); (b) catch on the pack-first arm, try loose, rethrow the listing fault if loose misses (keeps today's `PERMISSION_DENIED` for packed objects); (c) propagate (loose reads start refusing) | **(a)** | git's pinned shape on D1–D3 (error line, loose served, packed "not a valid object name"). (c) is a regression. (b) keeps a tsgit-only refusal code for no git reason. | ADR-887 — (a), adopted as recommended |
-| DC-8 | Browser scope | (a) directory-handle LRU + hex table + single-copy streaming hasher, no `createSyncAccessHandle`; (b) (a) + memoised sync access handle per pack in dedicated workers; (c) defer all browser items | **(a)** | (a) is pure call-count/CPU work, testable in Playwright. Sync access handles exist only in dedicated workers and take an exclusive lock per file (a second tab or reader fails). That is a new failure surface that needs its own ADR and a real-browser host this slice does not have. | ADR-888 — (a), adopted as recommended |
-| DC-9 | adler32 / `GrowableBuffer` rider | (a) in (P9, isolated, bit-identical, property-pinned); (b) defer to 31.6 with the compressor work | **(a)** | No file overlap with 31.6 (`adler32.ts`, `GrowableBuffer`). The measured 55 % self time of the bundled decoder is independent of the Node I/O work, and the property test proves identity. | ADR-889 — (a), adopted as recommended |
-| DC-10 | Budget scope | (a) one budget per repository, shared by its layout probe and all its adapters; (b) one process-wide module singleton; (c) one per `NodeFileSystem` instance | **(a)** | (b) is mutable module state shared across unrelated repositories and test files. (c) lets a repository's worktree adapter and main adapter each take a full budget. (a) bounds the stall at 1 ms × concurrently active repositories, which is documented. | ADR-890 — (a), adopted as recommended |
-| DC-11 | Seed the session config cache from the open-time `.git/config` read | (a) seed (the first command's gate stat then matches and skips the `readFile`); (b) leave, record as follow-up | **(b)** | It saves one `readFile` per open, but it crosses ADR-850's epoch contract and 31.2's cache ownership. It deserves its own small design rather than a rider. | ADR-891 — (b), adopted as recommended |
-| DC-12 | `profile` workload for open | (a) add an explicit `open` workload, keep `pack-read`; (b) rename `pack-read` → `open-read`; (c) leave | **(a)** | Keeps the `pack-read` baseline series continuous and gives open its own honest profile. | ADR-892 — (a), adopted as recommended |
+| DC-1 | Budget value, size gate, budget mechanism | (a) 1 ms time-based budget, 64 KiB gate; (b) 2 ms / 128 KiB; (c) op-count budget (≈ 700 ops/turn), 64 KiB | **(a)** | The review's measured shape. The clock costs 0.13 µs per op against 1.1–1.4 µs ops. A count budget mis-sizes on slow disks, which is exactly where the bound matters. 64 KiB covers HEAD, refs, config, packed-refs, small `.idx`, `.rev` on small packs. | R-880 — (a), adopted as recommended |
+| DC-1b | Public option name and shape | (a) `syncIo?: boolean` (default `true`) on `OpenNodeRepositoryOptions` and `NodeAdapterOptions`, values internal constants; (b) `io?: 'sync-fast-path' \| 'threadpool'`; (c) `syncIo?: false \| { budgetMs?: number; maxReadBytes?: number }` | **(a)** | Matches the house `hooks?: boolean` / `command?: boolean` shape. Exposing the tuning numbers (c) is YAGNI until a user reports a filesystem where the constants are wrong. (c) stays additive later. | R-881 — **(b)**, user judgment (deviates): `io?: 'sync-fast-path' \| 'threadpool'` |
+| DC-2 | Window cache knobs and values | (a) tsgit-only options (`packWindowBytes`, `packWindowCacheMaxBytes`), git keys ignored as today; (b) honour `core.packedGitWindowSize` / `core.packedGitLimit` as **upper bounds** clamped by tsgit defaults (64 KiB window, 16 MiB limit), plus the eager refusal class; (c) (b) + explicit options that suppress the keys (R-858 precedent) | **(b)** | Git's key names and grammar (R-773 precedent) close a pre-existing refusal gap (pinned: every command dies on a malformed value). git's defaults are mmap figures, so tsgit keeps heap-sized defaults and only lets a user shrink them. An option override (c) has no requester. The 64 KiB vs 256 KiB window is settled by P8's probe on the spread row before merge. | R-882 — (b), user judgment, as recommended |
+| DC-3 | `FsOperations` widening (R-047) | (a) separate `SyncFsOperations` type + optional sixth constructor parameter `syncIo?: SyncIoPolicy`; (b) same type, but convert the four trailing positional parameters into one options object; (c) add sync members to `FsOperations` itself as optional properties | **(a)** | Absent → today's path, so every existing double works unchanged. Keeps `FsOperations` a pure `Pick<typeof fsPromises>`. (b) is cleaner, but it churns 176 `new NodeFileSystem(` sites (mostly tests) for no behaviour. (c) mixes two modules in one `Pick` and makes "has sync" a per-method question. | R-883 — **(b)**, user judgment (deviates): options object, migration as P1 |
+| DC-4 | Expected-miss cost | (a) optional `tryLstat` / `tryReadUtf8` port methods, R-873 shape, fallback in callers; (b) cheap stack-free `FILE_NOT_FOUND` construction inside the adapters (no port change); (c) both | **(a)** | The miss answer becomes data rather than an error, and stacks stay intact for real faults. (b) silently drops stacks on every not-found, including unexpected ones. Loose-ref misses (`openWithNoFollow`) stay uncovered; a `tryOpenWithNoFollow` is a follow-up if P5's probe shows ref misses matter. | R-884 — (a), adopted as recommended |
+| DC-5 | Held-handle open | (a) async `open` (keeps `FileHandle`'s GC close), sync `read`/`fstat` via `handle.fd`; (b) fully sync raw fd (`openSync`), wrapped in the port `FileHandle`; (c) async everything on handles | **(a)** | The review's measured patch was (a): pread was the cost, open is one hop per pack/HEAD. (b) saves one hop per open but turns a forgotten `close` into a silent fd leak (no GC close hook). This repo has already paid for the FileHandle leak class once. | R-885 — (a), adopted as recommended |
+| DC-6 | `readdir` sync arm | (a) out, stays pooled; (b) in, gated by an entry-count probe; (c) in, unconditionally | **(a)** | Not in the decided set. Its entry count is unbounded (a 256-dir fanout, `objects/pack` with thousands of packs). After P6 the cold path does 1–2 `readdir` calls. Revisit only if a trace shows serial `readdir` calls dominating. | R-886 — (a), adopted as recommended |
+| DC-7 | Unusable `objects/pack` under pack-first | (a) fold every listing fault into an empty listing + logger `warn` carrying the fault (loose served, packed → `OBJECT_NOT_FOUND`); (b) catch on the pack-first arm, try loose, rethrow the listing fault if loose misses (keeps today's `PERMISSION_DENIED` for packed objects); (c) propagate (loose reads start refusing) | **(a)** | git's pinned shape on D1–D3 (error line, loose served, packed "not a valid object name"). (c) is a regression. (b) keeps a tsgit-only refusal code for no git reason. | R-887 — (a), adopted as recommended |
+| DC-8 | Browser scope | (a) directory-handle LRU + hex table + single-copy streaming hasher, no `createSyncAccessHandle`; (b) (a) + memoised sync access handle per pack in dedicated workers; (c) defer all browser items | **(a)** | (a) is pure call-count/CPU work, testable in Playwright. Sync access handles exist only in dedicated workers and take an exclusive lock per file (a second tab or reader fails). That is a new failure surface that needs its own ADR and a real-browser host this slice does not have. | R-888 — (a), adopted as recommended |
+| DC-9 | adler32 / `GrowableBuffer` rider | (a) in (P9, isolated, bit-identical, property-pinned); (b) defer to 31.6 with the compressor work | **(a)** | No file overlap with 31.6 (`adler32.ts`, `GrowableBuffer`). The measured 55 % self time of the bundled decoder is independent of the Node I/O work, and the property test proves identity. | R-889 — (a), adopted as recommended |
+| DC-10 | Budget scope | (a) one budget per repository, shared by its layout probe and all its adapters; (b) one process-wide module singleton; (c) one per `NodeFileSystem` instance | **(a)** | (b) is mutable module state shared across unrelated repositories and test files. (c) lets a repository's worktree adapter and main adapter each take a full budget. (a) bounds the stall at 1 ms × concurrently active repositories, which is documented. | R-890 — (a), adopted as recommended |
+| DC-11 | Seed the session config cache from the open-time `.git/config` read | (a) seed (the first command's gate stat then matches and skips the `readFile`); (b) leave, record as follow-up | **(b)** | It saves one `readFile` per open, but it crosses R-850's epoch contract and 31.2's cache ownership. It deserves its own small design rather than a rider. | R-891 — (b), adopted as recommended |
+| DC-12 | `profile` workload for open | (a) add an explicit `open` workload, keep `pack-read`; (b) rename `pack-read` → `open-read`; (c) leave | **(a)** | Keeps the `pack-read` baseline series continuous and gives open its own honest profile. | R-892 — (a), adopted as recommended |
 
 ## Test strategy
 
 - **Contract, both modes (R5).** `fileSystemContractTests` runs twice for Node, policy absent
   (`io: 'threadpool'`) and policy present (`'sync-fast-path'`), on every CI OS (windows-latest included). New `tryLstat`/`tryReadUtf8`
-  equivalence rows run for all three adapters. ADR-812/824 rows stay exact-code.
-- **Injected unit (ADR-047, ADR-883).** `node-file-system-injected.test.ts` + `fakeSyncFsOps`,
+  equivalence rows run for all three adapters. R-812/R-824 rows stay exact-code.
+- **Injected unit (R-047, R-883).** `node-file-system-injected.test.ts` + `fakeSyncFsOps`,
   passed as `{ fsOps, syncIo }`: one describe
   per arm × {sync taken, budget wait, errno table, non-regular fallback, above-gate fallback,
   growth fallback}. Every guard gets an isolated row for each operand (mutation pattern:
@@ -1068,16 +1068,16 @@ them through D0–D12. **No open decision candidates remain.**
 ## Out of scope
 
 - **Writes on the sync path.** Not in the decided set; writes are rare and not serial-hot.
-- **`readdir` sync arm.** ADR-886; unbounded entry counts.
-- **`createSyncAccessHandle`.** ADR-888; worker-only, exclusive-lock failure surface, no real-browser
+- **`readdir` sync arm.** R-886; unbounded entry counts.
+- **`createSyncAccessHandle`.** R-888; worker-only, exclusive-lock failure surface, no real-browser
   host here.
 - **`streamInflate` per-entry cost and `crc32` port method.** 31.6 owns `node-compressor.ts:174-214`
   and the `Compressor` port change.
 - **`.gitattributes` promise memo.** 31.5 per the backlog.
-- **Config-cache seeding from the open-time read.** ADR-891; a backlog follow-up with its own design.
+- **Config-cache seeding from the open-time read.** R-891; a backlog follow-up with its own design.
 - **Pack re-scan on a miss.** A pre-existing divergence (git re-scans the pack directory before
   failing a lookup; tsgit re-scans only after a lazy fetch). Not pinned here; recorded.
 - **midx-as-directory.** A pre-existing divergence (git dies, tsgit discards), pinned in D5 and
   unchanged.
-- **`tryOpenWithNoFollow` for loose-ref misses.** ADR-884 follow-up, only if P5's probe shows it.
+- **`tryOpenWithNoFollow` for loose-ref misses.** R-884 follow-up, only if P5's probe shows it.
 - **`status` refresh write-back, index extensions.** 31.4.

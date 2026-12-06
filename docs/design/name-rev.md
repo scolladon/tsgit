@@ -4,7 +4,7 @@
 > nearest ref that **contains** it (a descendant-or-self ref), expressed as a
 > path down from that ref via git's `~`/`^` notation (`v2.0~3^2~1`). The inverse
 > of `describe`'s nearest-*ancestor*-tag walk. Returns **structured data only**
-> (ADR-249): the chosen ref (full name), whether it is an annotated tag (the `^0`
+> (R-249): the chosen ref (full name), whether it is an annotated tag (the `^0`
 > peel), and the ordered navigation `steps` — the library renders no `name`
 > string and abbreviates no oid. `describe({ contains: true })` delegates to it.
 
@@ -66,7 +66,7 @@ git abbreviates the chosen ref for display, and the rule is **flag-dependent**:
   the rev-parse "shortest unambiguous" form — `refs/tags/v1.0 → v1.0`.
 
 Because the abbreviation is a display layout that depends on the *invocation*,
-it is a **caller** concern (ADR-249). The library returns the **full** `ref`
+it is a **caller** concern (R-249). The library returns the **full** `ref`
 (`RefName`); the interop test applies whichever strip rule the compared git
 command uses. The library never emits the short name.
 
@@ -368,7 +368,7 @@ A small linear+merge history asserting the same `NameRevResult` on node / memory
   git 2.54's observed behaviour, **not** the stale in-tree comment.
 - Refusal conditions (`describe --contains` `--no-undefined`) co-refuse with git.
 - The library renders no name and never abbreviates: faithfulness is a property
-  of the **data** (`ref`, `tagDeref`, `steps`), per ADR-249. The cutoff (perf
+  of the **data** (`ref`, `tagDeref`, `steps`), per R-249. The cutoff (perf
   only) is deferred without changing output.
 
 ## 9. Surface gates (Tier-1 checklist)
@@ -389,7 +389,7 @@ A small linear+merge history asserting the same `NameRevResult` on node / memory
 
 1. **`name-rev` output shape** — structured `{ ref, tagDeref, steps }` (caller
    renders `v2.0~3^2~1`) vs a pre-rendered `name` string. _Recommend structured_
-   (ADR-249: no pre-rendered lines; `~n`/`^n` are counts, i.e. data).
+   (R-249: no pre-rendered lines; `~n`/`^n` are counts, i.e. data).
 2. **`describe --contains` surface** — overloaded `repo.describe` returning
    `NameRevResult` in contains mode vs a separate field on `DescribeResult` vs
    not adding `contains` (name-rev only). _Recommend the overload_ (mirrors git:

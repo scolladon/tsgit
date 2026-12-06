@@ -12,9 +12,9 @@
 // non-backtracking program. Before it runs, git's three fast paths answer
 // what they can from the pattern text alone: a pure literal, a leading `*`
 // followed by plain text (ENDSWITH), and a literal prefix every match must
-// carry. See docs/design/compile-glob-redos.md and docs/adr/077-linear-glob-matcher.md.
+// carry. See docs/design/compile-glob-redos.md and R-077.
 //
-// See docs/adr/040-extracted-compile-glob.md.
+// See R-040.
 
 import {
   LEADING_DIRECTORIES,

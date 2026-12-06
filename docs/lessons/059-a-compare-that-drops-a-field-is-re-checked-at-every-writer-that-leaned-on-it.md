@@ -9,7 +9,7 @@ trigger: a fix removes a field or a precision from the stat compare every index 
 evidence:
   - src/application/commands/mv.ts:361
   - test/integration/whole-second-stat-match-interop.test.ts:851
-  - docs/adr/1268-a-moved-entry-is-refreshed-and-stays-a-smudge-candidate.md
+  - docs/RULINGS.md:1274
 source: { run: whole-second-stat-match, phase: review, date: 2026-11-25 }
 status: active
 supersedes: []
@@ -49,7 +49,7 @@ compared at its new path, and only an unchanged one is handed to the index write
 `test/integration/whole-second-stat-match-interop.test.ts:851` — "a file edited at the same size
 in the second it was staged is moved", under both policies and both `core.ignorecase` values; red
 before the fix.
-`docs/adr/1268-a-moved-entry-is-refreshed-and-stays-a-smudge-candidate.md` — the rule and git's
+`R-1268` — the rule and git's
 routine.
 
 <!-- cspell:ignore trustctime checkstat -->

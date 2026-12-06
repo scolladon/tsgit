@@ -17,7 +17,7 @@ const here = path.dirname(url.fileURLToPath(import.meta.url));
  * inside a Worker.
  *
  * Memory adapter only — `workerd` has no filesystem; the Node adapter
- * cannot load there. See ADR-143.
+ * cannot load there. See R-143.
  */
 export default defineConfig({
   plugins: [

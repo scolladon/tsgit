@@ -151,7 +151,7 @@ export const wrapFsValidator = (
   { guardReads = true }: WrapFsValidatorOptions = {},
 ): FileSystem => {
   // A path is permitted when it is contained in ANY root (a worktree Context is
-  // confined to its worktree path PLUS the common dir — ADR-298). A single
+  // confined to its worktree path PLUS the common dir — R-298). A single
   // string is the one-root case. Roots get the same sanitisation as the
   // allowlist: an empty-string root contains every path (its prefix check is
   // vacuous) and a `..`-bearing one defeats the prefix comparison — either way

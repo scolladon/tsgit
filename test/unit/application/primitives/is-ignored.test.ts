@@ -165,7 +165,7 @@ describe('isIgnored', () => {
 
   describe('Given a negated rule that re-includes a previously ignored path', () => {
     describe('When isIgnored is called', () => {
-      it('Then ignored is false with no source (per ADR-163)', async () => {
+      it('Then ignored is false with no source (per R-163)', async () => {
         // Arrange
         const ctx = await seedRepo();
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitignore`, '*.log\n!keep.log\n');

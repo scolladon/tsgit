@@ -33,8 +33,8 @@ The object **read** path (`src/application/primitives/object-resolver.ts` → `c
 
 ### Governing invariants
 
-- **Git-faithfulness prime directive (ADR-226):** the three adapters must be observationally identical. `bytesConsumed` from browser/memory must equal Node's `bytesWritten` byte-for-byte for every member.
-- **Structured output (ADR-249):** the port returns data (`{ output, bytesConsumed }`), never rendered text. Unaffected here — this is already structured — but noted so the fix stays data-only.
+- **Git-faithfulness prime directive (R-226):** the three adapters must be observationally identical. `bytesConsumed` from browser/memory must equal Node's `bytesWritten` byte-for-byte for every member.
+- **Structured output (R-249):** the port returns data (`{ output, bytesConsumed }`), never rendered text. Unaffected here — this is already structured — but noted so the fix stays data-only.
 - **Zero runtime dependencies** — README flagship pitch ("Zero runtime dependencies — no transitive surface"); `package.json` keyword `zero-dependency`, empty `dependencies`. Any option adding a runtime dep trades away a documented north-star.
 - **Hexagonal layering:** ports → adapters; domain stays platform-free. A shared decompression helper is an *adapter* concern (like `adler32.ts`), not a domain concern.
 - **Size budgets** (`.size-limit.json`, gzip): Browser adapter 10 kB, Memory adapter 10 kB, Full library 335 kB.
@@ -134,7 +134,7 @@ If DC-1 = (b): a dedicated ADR must (i) justify overturning the zero-dep pitch (
 ## Test strategy
 
 - **Unit — decoder (`src/adapters/inflate.ts`):** example tests for each block type (stored, fixed Huffman, dynamic Huffman), empty payload, back-references spanning the 32 KiB window, multi-member concat boundary, corrupt header (bad FCHECK), FDICT rejection, adler32-mismatch rejection. Error assertions on `.data.code === 'DECOMPRESS_FAILED'` (specific, mutation-resistant), guard clauses tested in isolation.
-- **Property (`inflate.properties.test.ts` + shared `arbitraries.ts`):** round-trip lens (ADR-134…136 case 1) — `inflateZlibMember(deflate(x)) ≡ { output: x, bytesConsumed: deflate(x).length }` over arbitrary byte payloads, with `deflate` produced by Node/`DecompressionStream` as the independent oracle. `numRuns` 200 (cheap round-trip). Also a concat invariant: decoding member *i* of `concat(deflate(x₀..xₙ))` at its offset yields `xᵢ` and advances by exactly `deflate(xᵢ).length`.
+- **Property (`inflate.properties.test.ts` + shared `arbitraries.ts`):** round-trip lens (R-134…136 case 1) — `inflateZlibMember(deflate(x)) ≡ { output: x, bytesConsumed: deflate(x).length }` over arbitrary byte payloads, with `deflate` produced by Node/`DecompressionStream` as the independent oracle. `numRuns` 200 (cheap round-trip). Also a concat invariant: decoding member *i* of `concat(deflate(x₀..xₙ))` at its offset yields `xᵢ` and advances by exactly `deflate(xᵢ).length`.
 - **Adapter parity (`compressor.contract.ts`):** extend the existing `streamInflate` case with a >64 KiB-compressed member; assert identical `{ output, bytesConsumed }` across memory/node (unit) and browser (parity/e2e). Add a memory/browser case proving the old cap is gone (large member no longer throws).
 - **Faithfulness interop (`test/integration/*-interop.test.ts`):** clone/index a pack carrying a >64 KiB-compressed blob; assert resulting object SHAs equal real `git`'s on the browser and memory adapters. Fixture must include a large, poorly-compressible blob so its *compressed* form clears 64 KiB.
 - **Regression:** all existing `compressor.contract.ts` cases stay green unchanged on every adapter.
@@ -145,4 +145,4 @@ If DC-1 = (b): a dedicated ADR must (i) justify overturning the zero-dep pitch (
 - The object **read** path (`object-resolver.ts`) — uses index-bounded whole-buffer `inflate`, never `streamInflate`; already works at any size.
 - `createInflateStream` (TransformStream port method) — no `bytesConsumed` need; large loose-object streaming already works via `DecompressionStream`.
 - `deflate` / `deflateRaw` (compression direction) — unaffected; loose disk bytes are equivalence-under-readback, outside the byte-faithfulness contract.
-- Structured-output rendering (ADR-249) — the port is already data-only; nothing to sweep.
+- Structured-output rendering (R-249) — the port is already data-only; nothing to sweep.

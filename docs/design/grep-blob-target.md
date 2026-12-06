@@ -44,7 +44,7 @@ Re-pinned on main `f307051d` before design (lesson 033): the brief's symbols
    blob's bytes. The grammar covers a bare or abbreviated oid, `rev:path`, `:path`,
    `:0:path`, `<oid>^{blob}`, an annotated tag of a blob, a tag of a tag of a blob, a
    lightweight tag of a blob, and `tag^{}`.
-2. The blob result carries no path. Under ADR-249 the caller rebuilds git's label from the
+2. The blob result carries no path. Under R-249 the caller rebuilds git's label from the
    rev it passed. For a blob target the label is the rev string with no path component.
    For a tree target it stays `<rev>:<in-tree path>`, unchanged.
 3. The mode filter (`isSearchableMode`) does not apply to a blob target. A symlink's blob
@@ -118,7 +118,7 @@ HEAD:nope -- ../outside     fatal: unable to resolve revision: HEAD:nope 128    
 <commit, missing tree> -- ../outside … is outside repository        128       PATHSPEC_OUTSIDE_REPO (review c2)
 <tag, missing target> -- ../outside  … is outside repository        128       PATHSPEC_OUTSIDE_REPO (review c2)
 <tree>:gl (gitlink)         fatal: unable to parse object: <tree>:gl   128       OBJECT_NOT_FOUND{id:'<tree>:gl'} (review c2)
--c HEAD:twice.bin           HEAD:twice.bin:2 (bin\0NEEDLE\nNEEDLE\n)   0         binaryMatchCount 2 (review, ADR-1176)
+-c HEAD:twice.bin           HEAD:twice.bin:2 (bin\0NEEDLE\nNEEDLE\n)   0         binaryMatchCount 2 (review, R-1176)
 ```
 
 Tree targets and refusals (no change; pinned as controls):
@@ -281,7 +281,7 @@ replaces one window probe with an early-exit line loop over the same 64 KiB.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| 1 | Result shape for a blob target (ADR-249: no rendered label) | **a** add optional `GrepResult.blob?: GrepBlobResult` (`{hits, binaryMatch}`), `GrepPathResult extends GrepBlobResult`; `paths: []` for a blob · **b** make `GrepPathResult.path` optional (`path?: FilePath`), the blob as one path-less entry · **c** discriminated `GrepResult = {kind:'paths', paths} \| {kind:'blob', match?}` | **a** | Additive, so a is a non-breaking `fix`; b and c are breaking (`fix!`, major). b widens a field every consumer reads to `FilePath \| undefined`, which breaks strict TS callers. c is the most type-honest but forces a major for a bug fix. The label needs no datum: the caller holds the rev (git labels by the rev as typed, not the oid). |
+| 1 | Result shape for a blob target (R-249: no rendered label) | **a** add optional `GrepResult.blob?: GrepBlobResult` (`{hits, binaryMatch}`), `GrepPathResult extends GrepBlobResult`; `paths: []` for a blob · **b** make `GrepPathResult.path` optional (`path?: FilePath`), the blob as one path-less entry · **c** discriminated `GrepResult = {kind:'paths', paths} \| {kind:'blob', match?}` | **a** | Additive, so a is a non-breaking `fix`; b and c are breaking (`fix!`, major). b widens a field every consumer reads to `FilePath \| undefined`, which breaks strict TS callers. c is the most type-honest but forces a major for a bug fix. The label needs no datum: the caller holds the rev (git labels by the rev as typed, not the oid). |
 | 2 | Pathspec with a blob target | **a** resolve and validate as today (refusals kept), never apply it · **b** apply it to the rev's `:path` component when there is one · **c** skip resolution for a blob target | **a** | Pinned: `HEAD:f1 -- nomatch` still matches, and `HEAD:f1 -- ../outside` refuses 128. b diverges, and c drops a refusal git makes. |
 | 3 | Where the tree-or-blob dispatch lives | **a** `peelToTreeOrBlob` in `peel.ts` sharing `peel`'s walk + `resolveTreeOrBlob` in `resolve-rev.ts` replacing `resolveTreeish` · **b** `grep.ts` resolves the rev and inspects the object type itself · **c** widen `peel`'s `target` to a set of kinds (`peel(ctx, t, id, ['tree','blob'])`) | **a** | Keeps the peel policy in the one peel module and the command thin (tiers respected). b duplicates the tag/commit hop policy in a command. c changes a signature shared by `rev-parse`, `archive`, `write-commit-graph` and `diff`, all of which want one exact kind. |
 | 4 | Binary verdict under `invert` / anchors (proven defect in the shared `scanBlob`, inherited by the blob target) | **a** fold: line-wise verdict over the 64 KiB window with the invert-aware matcher, drop `binaryProbeMatcher`, fix `grep.test.ts:438` and the doc · **b** fold invert only (line-wise only under `invert`), anchor row recorded in the ledger · **c** don't fold: blob target ships with today's binary branch; both defects go to the ledger / backlog at the user's call | **a** | The CLAUDE.md fold rule applies: same file and same scan path, exposed by this change's own probes, and the cost is small. b leaves a second proven gap in the same 10 lines. c ships a new target whose `-v` binary row is wrong on day one. Scope call for the user. |

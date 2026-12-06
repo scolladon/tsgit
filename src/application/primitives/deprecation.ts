@@ -13,7 +13,7 @@ const isSuppressed = (): boolean => {
  * log when the same deprecated path is hit thousands of times.
  *
  * Output is suppressed entirely when the `TSGIT_SUPPRESS_DEPRECATIONS=1`
- * environment variable is set (per ADR-160). Defensive against browser
+ * environment variable is set (per R-160). Defensive against browser
  * contexts where `process` is undefined — the lookup never throws.
  *
  * See `docs/use/snapshots.md` for the deprecation policy that drives

@@ -194,7 +194,7 @@ A separate code for path-checkout misses:
 }
 ```
 
-## 4. Atomicity model (see ADR-018)
+## 4. Atomicity model (see R-018)
 
 - **Per file**: `fs.write` is atomic on POSIX (we already write via
   tmp + rename in `acquireIndexLock`'s `commit`). For working-tree

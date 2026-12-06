@@ -1,7 +1,7 @@
-# Filing bar — impact-triage context (ADR-1170)
+# Filing bar — impact-triage context (R-1170)
 
 A deferred impact that reproduces gets a `backlog:*` verdict only when it is at or above the
-bar. Below the bar its verdict is `reject`, rationale `below filing bar (ADR-1170): <class>`,
+bar. Below the bar its verdict is `reject`, rationale `below filing bar (R-1170): <class>`,
 and the session appends the drafted entry, proof included, under that class's heading in
 `docs/known-divergences.md` in the same `docs(<slug>): file triaged impacts` commit.
 
@@ -45,4 +45,4 @@ bench. An attached part counts as a filed entry for the net-zero cap below.
 
 Count the backlog ids this run ships (ticked `[x]`). If the `backlog:*` verdicts outnumber
 them, keep the highest-ranked ones (rank rule in `docs/BACKLOG.md` § Release order) and
-re-verdict the rest `reject`, rationale `over net-zero cap (ADR-1170)`, ledger row included.
+re-verdict the rest `reject`, rationale `over net-zero cap (R-1170)`, ledger row included.

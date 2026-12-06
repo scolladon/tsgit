@@ -464,7 +464,7 @@ describe('serializePackedRefs', () => {
         // Assert
         const headerLine = result.split('\n')[0];
         // Canonical git emits a trailing space after the trait list; tsgit
-        // matches that for byte-identical interop (ADR-140).
+        // matches that for byte-identical interop (R-140).
         expect(headerLine).toBe('# pack-refs with: peeled fully-peeled ');
       });
     });

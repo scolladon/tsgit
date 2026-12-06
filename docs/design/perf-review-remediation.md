@@ -5,12 +5,12 @@
 > cadence) and seven measured work items (stale perf baseline, `ObjectId.from` hex validation,
 > `status` GC churn, commit-graph header-cache bound, fsck object-cache bound + bench-memory
 > coverage, `tsc` incremental + CI cache, vitest pool/prepush pilot).
-> Status: draft → self-reviewed ×3 → accepted → **revised against ADR-640 … ADR-652**
+> Status: draft → self-reviewed ×3 → accepted → **revised against R-640 … R-652**
 >
-> All 14 decision candidates are settled (ADR-640 … ADR-652; D1 and D5 fold into ADR-640).
+> All 14 decision candidates are settled (R-640 … R-652; D1 and D5 fold into R-640).
 > Two ratifications deviate from the design's recommendation and add work: the per-command
-> export surface is **built in this change** (ADR-640, **W9**), and the two heavy PR jobs are
-> **label-gated** (ADR-641 + ADR-651, **W10**). `benchmark-snapshot` is untouched (ADR-642).
+> export surface is **built in this change** (R-640, **W9**), and the two heavy PR jobs are
+> **label-gated** (R-641 + R-651, **W10**). `benchmark-snapshot` is untouched (R-642).
 
 ---
 
@@ -27,7 +27,7 @@ This is a **remediation** change, not a feature: it touches four source files, t
 files (`bench-memory.ts`, `verify-tarball.sh`), five config files (`tsconfig.typecheck.json`,
 `package.json`, `rollup.config.ts`, `.size-limit.json`, `.github/workflows/ci.yml`) and one
 committed artifact. There is no new public command, no new error code, no new on-disk format.
-After ADR-640 there **is** a new published export surface — 49 per-command subpaths plus the
+After R-640 there **is** a new published export surface — 49 per-command subpaths plus the
 `./commands` barrel — but no new *symbol*: every entry is an existing module already re-exported
 through the built barrel. The run has no backlog id (the input is a spec file), so no
 `docs/BACKLOG.md` tick is owed.
@@ -47,21 +47,21 @@ ADR phase added two more, W9 and W10:
 | W6 | `tsc` incremental + CI cache |
 | W7 | bench-memory coverage for both cache bounds *(item 5, second half)* |
 | W8 | vitest pool / prepush pilot |
-| **W9** | **build the per-command export surface** — ADR-640 (+ folded D5), ADR-643, ADR-644 |
-| **W10** | **label-gate the two heavy PR jobs** — ADR-641, ADR-651 |
+| **W9** | **build the per-command export surface** — R-640 (+ folded D5), R-643, R-644 |
+| **W10** | **label-gate the two heavy PR jobs** — R-641, R-651 |
 
 ### What constrains it
 
 | Constraint | Source | Effect on this design |
 |---|---|---|
-| Git-faithfulness is the prime directive | `CLAUDE.md`, ADR-226 | The `ObjectId.from` rewrite must keep the accept/reject set and the `invalidObjectId` error data **byte-identical**. No other item touches a refusal path. |
+| Git-faithfulness is the prime directive | `CLAUDE.md`, R-226 | The `ObjectId.from` rewrite must keep the accept/reject set and the `invalidObjectId` error data **byte-identical**. No other item touches a refusal path. |
 | Coverage 100 % on `src/domain/**`, `src/ports/**`, `src/adapters/{node,memory}/**`, `src/operators/**` | `vitest.config.ts:80-98` | Only `src/domain/objects/object-id.ts` falls inside the gated set. The three application-layer edits are outside coverage but inside Stryker. |
 | Mutation budgets | `mutation-budgets.json` | `domain` bucket: break **99**, low/high **100**. `application` bucket: break **95**, low **98**. The new validator lands in `domain` — the strictest bucket. |
 | Equivalent-mutant proofs are structure-specific | prior-run learning | `ignore-evaluator.ts` and `object-cache.ts` carry `// Stryker disable next-line … equivalent` proofs written against the **current** data structures. Any rewrite invalidates them; they must be re-proven against the new shape or removed, never carried forward. |
 | No suppression directives | `CLAUDE.md` | No `v8 ignore` / `stryker-disable` / `biome-ignore` added. Existing proven-equivalent Stryker directives may be *revised or removed*, not extended without a fresh proof. |
 | Size budgets | `.size-limit.json` | Full library 335 kB gzip (at 186.6 kB today, **284.35 kB after W9's split** — see W9); browser no-build bundle **160 kB gzip and currently 156.04 kB — 97.5 % consumed**. Any byte added to a module reachable from `src/index.browser.ts` spends from a ~3.96 kB reserve. W9 does **not** spend from it: the bundle is byte-identical before and after the split (pinned in W9). |
-| Tarball cap | `tooling/verify-tarball.sh` `SIZE_CAP` | 750 KiB compressed, "tight by choice". The published 3.3.0 pack is 736 732 B — **95.9 % consumed**. W9 pushes the pack past it; W9 moves the cap with measured justification. This constraint was not engaged before ADR-640. |
-| Structured output, not cosmetics | ADR-249 | Not engaged. W9 publishes new *paths* to existing functions, not new options or rendered text. |
+| Tarball cap | `tooling/verify-tarball.sh` `SIZE_CAP` | 750 KiB compressed, "tight by choice". The published 3.3.0 pack is 736 732 B — **95.9 % consumed**. W9 pushes the pack past it; W9 moves the cap with measured justification. This constraint was not engaged before R-640. |
+| Structured output, not cosmetics | R-249 | Not engaged. W9 publishes new *paths* to existing functions, not new options or rendered text. |
 | `check:types` wireit fan-in | `package.json` wireit block | `check:types` is a declared dependency of `build:js`, `test`, `test:unit`, `test:integration`, `test:posix-integration`, `test:win-integration`, `test:parity`, `test:coverage`, `test:mutation`, `test:mutation:pr`, `test:mutation:local`, `test:bench`, `test:perf` — 13 downstream tasks. Anything that speeds `tsc` speeds all of them. |
 | CI workflow edits are outside `npm run validate` | — | `validate` never parses `.github/workflows/**`. Verification for those edits (W6's cache steps, W10's label gates) is named in **Verification of CI-only edits** under W6 and restated for W10. |
 | The `main` ruleset requires exactly one status check | `gh api repos/scolladon/tsgit/rulesets/16502004` | `required_status_checks` names `build` only, with `strict_required_status_checks_policy: true`. Neither `mutation` nor `benchmark-compare` is a required check, so W10's label gate cannot block a merge. |
@@ -112,7 +112,7 @@ statements — all must hold when this ships.
 - **R7** `tooling/bench-memory.ts` gains at least one workload that exercises the commit-graph
   header cache and at least one that exercises the fsck object cache. *Amended in review:* the
   fsck bound is nightly-measured; the above-cap header-cache eviction reading is a LOCAL-ONLY
-  measurement (the 70k-commit fixture cannot fit the nightly budget), recorded in ADR-645's
+  measurement (the 70k-commit fixture cannot fit the nightly budget), recorded in R-645's
   amendment, with the eviction logic itself covered by the `insertBounded` unit tests.
 
 **Performance (each with an oracle, below)**
@@ -125,14 +125,14 @@ statements — all must hold when this ships.
 - **R9** The `status` GC tick share on the profiled `status` workload is strictly lower than
   its pre-change value on the same machine/fixture/iterations, **and** the change is attributed
   to a single named construct by an allocation profile captured *before* any code edit, whose
-  top site accounts for **≥10 % of allocated bytes** (ADR-650). If no site clears 10 %, the
+  top site accounts for **≥10 % of allocated bytes** (R-650). If no site clears 10 %, the
   requirement is discharged by the recorded finding and no code change — that is a pass, not a
   miss.
 - **R10** Peak memory for the fsck memory workload added in R7 is bounded independently of
   total repository blob bytes — *amended in review:* on this Node/V8 the observing metric is
   `rss` (typed-array backing stores are off-heap; `heapUsed` barely tracks blob bytes), and the
   bound is on the RETAINED peak (a transient O(largest blob) spike remains during the build
-  pass, see ADR-646's scope note). Demonstrated by two fixture sizes whose blob content
+  pass, see R-646's scope note). Demonstrated by two fixture sizes whose blob content
   differs by ≥4× showing sub-linear peak growth.
 - **R11** A warm `npm run check:types` (unchanged sources) completes in under half its cold
   time on the measurement host, and a cold run is not slower than today's.
@@ -162,7 +162,7 @@ statements — all must hold when this ships.
 
 - **R16** Every subpath the `exports` map publishes resolves in a packed tarball — the 49
   `./commands/<name>` specifiers, `./commands`, and the pre-existing `./commands/index` — and
-  `tooling/verify-tarball.sh` fails if any one of them does not (ADR-644). Verified by the guard
+  `tooling/verify-tarball.sh` fails if any one of them does not (R-644). Verified by the guard
   itself plus an out-of-tree resolution probe on the packed artifact.
 - **R17** `check:exports` (attw, `--profile node16`) reports every published entry green for
   `node16` (from CJS **and** from ESM) and `bundler`. A wildcard-only entry reports `(wildcard)`
@@ -176,7 +176,7 @@ statements — all must hold when this ships.
   **neither** the `mutation` nor the `benchmark-compare` job (both render as `skipping`), and a
   PR carrying a label runs the corresponding job. Verified on this PR itself by applying the
   labels and reading `gh pr checks` in both states. Push-to-`main` behaviour is unchanged, and
-  `benchmark-snapshot` is untouched (ADR-642).
+  `benchmark-snapshot` is untouched (R-642).
 
 ---
 
@@ -209,7 +209,7 @@ ordered, and the order is forced rather than chosen:
 
 - the rollup entries must exist before the `exports` keys name them, or every added key
   resolves to nothing;
-- the `exports` keys must exist before ADR-644's `verify-tarball` guard can pass, because the
+- the `exports` keys must exist before R-644's `verify-tarball` guard can pass, because the
   guard's whole job is to fail on a subpath that resolves to nothing — landing the guard first
   reddens `check:tarball` for exactly as long as the entries are missing;
 - the `.size-limit.json` rows must land with the entries, because `check:size`'s `Full library`
@@ -269,7 +269,7 @@ inline.
 profiled children. It is a long single-shot command; it must not run concurrently with any
 other CPU-heavy task in the same session or the shares are noise.
 
-**No staleness guard is added (ADR-652).** A profile frame name is not required to be a live
+**No staleness guard is added (R-652).** A profile frame name is not required to be a live
 symbol — V8 emits `<anonymous>`, minifier artefacts and pattern-keyed regular-expression
 entries — so a "every named symbol still exists in `src/`" check would false-positive and get
 muted, and a regenerate-and-diff job cannot work because shares are machine-dependent. The
@@ -430,7 +430,7 @@ the mutant killed honestly. The same applies to `is-ignored.ts:46-50` if the hel
 iterations, before vs after — plus the allocation profile's own top-site bytes for the
 attributed construct. Both reported as absolute numbers.
 
-**Exit criterion (ADR-650) — top site, at 10 % of allocated bytes.** The allocation profile is
+**Exit criterion (R-650) — top site, at 10 % of allocated bytes.** The allocation profile is
 captured first, on the unmodified tree. If its **top** site accounts for **≥10 % of allocated
 bytes** on the `status` workload, that one site — and only that one — is fixed and re-measured.
 Below 10 %, the churn is diffuse: the outcome is a recorded finding and **no code change**.
@@ -481,7 +481,7 @@ assignable to the cache's `string` key without a cast.
 `createLruCache(maxSizeBytes, maxEntries)` supports entry-count sizing directly: `evict()`
 (`lru-cache.ts:56-63`) loops while `currentSize > maxSizeBytes || map.size > maxEntries`.
 
-**Sizing, settled (ADR-645): entry-count, cap 65 536.**
+**Sizing, settled (R-645): entry-count, cap 65 536.**
 `createLruCache<CommitHeader>(Number.POSITIVE_INFINITY, 65_536)` with `set(id, header, 1)`. Both
 of `set`'s guards are satisfied (`byteSize <= 0` throws; `byteSize > maxSizeBytes` silently
 drops). `currentSize` degenerates into an insert counter and `maxSize` reports `Infinity`;
@@ -545,7 +545,7 @@ traced:
 Content validation reads raw bytes on its own (`content-validation.ts`
 `tryGetRawObjectBody`), never through this cache. **Blob content is retained and never read.**
 
-That makes a *structural projection* — not an LRU — the fix, and ADR-646 settles it as one:
+That makes a *structural projection* — not an LRU — the fix, and R-646 settles it as one:
 replace
 `CachedGitObject = GitObject | null` with a projection carrying `{ type }` plus the out-edge
 data each type actually contributes, and `null` for unreadable. Peak drops from O(repo content)
@@ -559,7 +559,7 @@ deliberately carries `NO_DELTA_CACHE` (`fsck.ts:39-50`, `:64`) — so every evic
 re-pays full delta-chain resolution. The audit walk touches each object at least twice (in-edge
 scan, then reachability walk), so eviction thrash is not hypothetical.
 
-ADR-646 also declines the further step of folding `buildBlobFilenameMap` into the build pass so
+R-646 also declines the further step of folding `buildBlobFilenameMap` into the build pass so
 tree-entry *names* are never retained either: it moves fsck's special-filename knowledge into
 the cache builder, and is worth doing only if W7's oracle shows tree names are material.
 
@@ -635,12 +635,12 @@ Setting `incremental: true` in `tsconfig.json` and `incremental: false` in
 directly. The zero-blast-radius shape is therefore a dedicated `tsconfig.typecheck.json`
 extending `tsconfig.json`, carrying only `incremental` + `tsBuildInfoFile`, with `check:types`
 becoming `tsc --noEmit -p tsconfig.typecheck.json` and the new file added to that task's
-wireit `files`. **ADR-647 settles exactly that shape**; no other consumer's input changes.
+wireit `files`. **R-647 settles exactly that shape**; no other consumer's input changes.
 
 **wireit interaction — the trap that would silently void the win.** `check:types` declares
 `output: []` today. wireit's default `clean: true` **deletes declared outputs before running a
 task**: declaring the `.tsbuildinfo` as an output without `clean: false` would delete the cache
-on every run and leave `tsc` permanently cold. **ADR-648 leaves it undeclared**: `output: []`
+on every run and leave `tsc` permanently cold. **R-648 leaves it undeclared**: `output: []`
 stays, wireit keeps caching task *success* exactly as today, and the cache file simply persists
 on disk under its already-gitignored name, invisible to wireit. Declaring it with
 `clean: false` would additionally survive branch switches through `.wireit/cache` — a secondary
@@ -650,7 +650,7 @@ The two caches compose rather than compete: wireit skips `check:types` entirely 
 hashes are unchanged; the TypeScript cache only pays off on the runs wireit *does* execute —
 which is exactly the changed-source case that hurts today.
 
-**CI cache shape (ADR-649).** `actions/cache@v6` (floating major, per constraint) around the
+**CI cache shape (R-649).** `actions/cache@v6` (floating major, per constraint) around the
 `.tsbuildinfo`, restored before and saved after the type-consuming step, keyed
 `${{ runner.os }}-${{ node-version }}-${{ hashFiles('tsconfig*.json','package-lock.json') }}`
 plus a source-hash suffix, with a `restore-keys` prefix so a source-only change reuses a
@@ -658,7 +658,7 @@ near-miss. `runner.os` in the key is mandatory — a Linux cache file is not val
 and it also makes cross-OS reuse impossible by construction, which is why an Ubuntu-only cache
 would buy nothing this key does not already provide.
 
-**Clean-run authority (ADR-649).** Exactly one job must remain the cold authority so a stale or
+**Clean-run authority (R-649).** Exactly one job must remain the cold authority so a stale or
 poisoned cache file can never mask a type error. That job is `typecheck`: it is the only job
 whose sole purpose is `tsc`, it already gates `build` and `unit-tests` through `needs`, and
 running it cold costs ~37 s in CI. It **skips the cache entirely** — never restores, never saves
@@ -781,8 +781,8 @@ from genuinely cold task runs, not cache hits.
 
 ### W9 — Build the per-command export surface
 
-**Decisions this implements.** ADR-640 (build ~49 per-command entries, **in this change** —
-folding candidate D5), ADR-643 (add the missing `./commands` barrel key), ADR-644 (extend
+**Decisions this implements.** R-640 (build ~49 per-command entries, **in this change** —
+folding candidate D5), R-643 (add the missing `./commands` barrel key), R-644 (extend
 `verify-tarball.sh` to resolve every `exports` subpath). The defect this repairs is pinned under
 **D1 evidence** below and is unchanged by the revision: `@scolladon/tsgit/commands/add` throws
 `ERR_MODULE_NOT_FOUND` and `@scolladon/tsgit/commands` throws `ERR_PACKAGE_PATH_NOT_EXPORTED` on
@@ -828,7 +828,7 @@ two builds, `sha256 a1aac9bb5b39096c502a6660351b6a3c55168f95c8cf0f7fb6bdb87a3114
 `size-limit` reports 156.04 kB gzip on both. Per-command entries relieve **bundler-using**
 consumers; they do not shrink the CDN bundle by one byte.
 
-That corrects a premise the brief carried into ADR-640's context — "this decision also
+That corrects a premise the brief carried into R-640's context — "this decision also
 structurally caps the browser bundle, which is the only real answer to it sitting at 97.5 % of
 budget". It does not. The no-build bundle is one inlined file built from `src/index.browser.ts`,
 and nothing about per-command entries reaches it. The 97.5 %-of-budget problem is untouched by
@@ -927,12 +927,12 @@ bundler:           (wildcard)
 
 — it enumerates `exports` **keys** literally and validates nothing behind a pattern. That is
 true before and after the split, and it is why the broken wildcard shipped past a green
-`check:exports` in the first place. ADR-640 requires attw coverage for the new entries, so the
+`check:exports` in the first place. R-640 requires attw coverage for the new entries, so the
 map carries explicit keys:
 
 - 49 `"./commands/<name>"` keys, each with the same `import`/`require` × `types`/`default`
   shape as the existing subpath entries;
-- `"./commands"` → `dist/*/commands/index.*` (ADR-643);
+- `"./commands"` → `dist/*/commands/index.*` (R-643);
 - `"./commands/*"` **retained** as the catch-all, which is what keeps `./commands/index` — the
   one specifier that resolves on 3.3.0 — working, so nothing is retracted and the semver note
   under D1 evidence is moot.
@@ -1001,14 +1001,14 @@ fires the guard for a considered review rather than an automatic bump". It fires
 
 The probe packs 2.3 % heavier than the registry tarball (npm/gzip version skew, tar metadata),
 so the honest projection for the real split pack is 864 106 × (736 732 / 753 783) ≈ **844 500 B
-≈ 825 KiB** — still ~10 % over. The cap must move for ADR-640 to ship. Applying the script's own
+≈ 825 KiB** — still ~10 % over. The cap must move for R-640 to ship. Applying the script's own
 convention (cap ≈ 14 % above the honest floor, which is what produced 750 from 656) gives
 **940 KiB**; the comment block must be rewritten with the new floor, its composition (dual
 runtime + dual declarations, now across 60 entries and 143 chunks) and these measurements, so the
 next reader sees why it moved. This is the considered review the guard exists to force, and it is
 the one W9 side effect that loosens an existing repo-wide guard rather than tightening one.
 
-#### `verify-tarball.sh` — the resolution guard (ADR-644)
+#### `verify-tarball.sh` — the resolution guard (R-644)
 
 The guard enumerates the `exports` map inside the packed tarball, expands any wildcard against
 the packed `dist/`, resolves every concrete specifier and fails on a miss. Two mechanics matter.
@@ -1036,11 +1036,11 @@ the guard first would redden `check:tarball` until the entries exist.
 
 ### W10 — Label-gate the two heavy PR jobs
 
-**Decisions this implements.** ADR-641 (`mutation` runs only on a PR carrying a `mutation`
-label) and ADR-651 (`benchmark-compare` runs only on a PR carrying a `bench` label). The two
-labels are deliberately distinct so each heavy job toggles independently. ADR-641 chose the label
+**Decisions this implements.** R-641 (`mutation` runs only on a PR carrying a `mutation`
+label) and R-651 (`benchmark-compare` runs only on a PR carrying a `bench` label). The two
+labels are deliberately distinct so each heavy job toggles independently. R-641 chose the label
 gate **instead of** the `timeout-minutes` guard this design originally recommended, so no timeout
-is added. ADR-642 leaves `benchmark-snapshot` alone; the D3 evidence below stays as record.
+is added. R-642 leaves `benchmark-snapshot` alone; the D3 evidence below stays as record.
 
 **Anchors (verified).**
 
@@ -1150,7 +1150,7 @@ and post-merge run timings.
 
 ### The three decision-gated items — pinned evidence
 
-All three are now decided (ADR-640/643/644, ADR-641/651, ADR-642). The evidence that grounded
+All three are now decided (R-640/R-643/R-644, R-641/R-651, R-642). The evidence that grounded
 the ADR conversation is kept verbatim below as the record behind those decisions — including the
 D3 measurements, which argued for a cadence change the user declined.
 
@@ -1179,18 +1179,18 @@ Sizing for the "build it" branch: `src/application/commands/*.ts` is **50 files*
 `index.ts`), so roughly 49 new rollup entries, 49 `.size-limit.json` rows, and 49 more entry
 pairs for `attw --pack . --profile node16`. `tooling/dts-entries.ts:1-9` already expands
 wildcard subpaths against the files present under `dist/`, so the truthful-`.d.ts` audit picks a
-split up automatically — that piece is pre-built. ADR-640 took that branch; W9 carries the
+split up automatically — that piece is pre-built. R-640 took that branch; W9 carries the
 measured version of every one of these estimates, and corrects two of them (attw covers explicit
 keys only, and the entry count is 60 rather than 49+11 because the barrel joins them).
 
 `check:exports` (attw) does **not** currently catch either failure: it validates the entries it
-can resolve and says nothing about a wildcard with no matching files. ADR-644 adds the guard that
+can resolve and says nothing about a wildcard with no matching files. R-644 adds the guard that
 does (W9).
 
 **Semver note.** Removing `"./commands/*"` from `exports` would also remove the one specifier
 under it that resolves today, `@scolladon/tsgit/commands/index` — undocumented, but working on
 3.3.0, so a retraction would be a breaking change to the published surface under a strict reading
-of semver. ADR-640 builds instead of retracting and ADR-643 adds `"./commands"`, and W9 keeps the
+of semver. R-640 builds instead of retracting and R-643 adds `"./commands"`, and W9 keeps the
 wildcard alongside the explicit keys, so nothing that resolves today stops resolving: the note is
 recorded as the hazard that was avoided, not one that is live.
 
@@ -1240,9 +1240,9 @@ One incidental observation from the same data: on run 31945837471 `mutation` too
 **How this decided.** The refutation held, and the user still gated the job — for a different
 reason than the brief's: the repo's merge policy already treats `mutation` as informational (the
 local diff-scoped Stryker run plus triage is the real gate), so on most PRs the job spends a
-runner for tens of minutes on a signal nobody waits for (ADR-641). The incidental
+runner for tens of minutes on a signal nobody waits for (R-641). The incidental
 `benchmark-compare` observation was pulled into scope by the same conversation and gated the same
-way (ADR-651). Both are implemented in W10; no `timeout-minutes` guard is added.
+way (R-651). Both are implemented in W10; no `timeout-minutes` guard is added.
 
 #### D3 evidence — benchmark-snapshot cadence
 
@@ -1261,12 +1261,12 @@ trade the brief names still stands: a nightly cadence costs per-merge granularit
 `gh-pages` data branch — which is benchmark data, not a website, and whose deletion would break
 this job — and `benchmark-compare` already gives PR-time signal.
 
-**How this decided.** The user kept the per-merge cadence (ADR-642): one bisectable trend point
+**How this decided.** The user kept the per-merge cadence (R-642): one bisectable trend point
 per merge is worth the 12-18 minute tail, and the two observed failures stay visible rather than
 being silenced by `continue-on-error`. **Nothing in this change edits `benchmark-snapshot`** —
 no cadence change, no job move, no `bench.yml` fold-in. The measurements above are kept as the
 record of what that granularity costs, so the next reader does not re-measure it. Note the
-interaction with W10: after ADR-651, `benchmark-compare` no longer runs on an unlabelled PR, so
+interaction with W10: after R-651, `benchmark-compare` no longer runs on an unlabelled PR, so
 on those PRs the *only* benchmark signal on the merge path is this per-merge snapshot — which is
 part of why keeping it matters more now than it did when the evidence was taken.
 
@@ -1276,26 +1276,26 @@ part of why keeping it matters more now than it did when the evidence was taken.
 
 **D1-D3 were the brief's own three user decisions; D4-D14 were further load-bearing choices
 uncovered while designing. Every one is now decided and recorded as an ADR** — thirteen ADRs for
-fourteen candidates, because D5 (own run vs this PR) is folded into ADR-640's ratification. The
+fourteen candidates, because D5 (own run vs this PR) is folded into R-640's ratification. The
 table below is kept as the record of what was on the table; the **Outcome** column is what binds
 this design, and it wins over the Recommendation column wherever the two disagree.
 
 | # | Outcome | ADR |
 |---|---|---|
-| D1 | Build ~49 per-command entries — **deviates** from the recommendation to retract | [ADR-640](../adr/640-per-command-export-surface-is-built-in-this-change.md) |
-| D2 | Gate the PR `mutation` job behind a `mutation` label — **deviates** from "keep as-is + timeout guard" | [ADR-641](../adr/641-pr-mutation-job-is-label-gated.md) |
-| D3 | `benchmark-snapshot` stays per-merge — **deviates** from the recommendation to go nightly | [ADR-642](../adr/642-benchmark-snapshot-stays-per-merge.md) |
-| D4 | Add the `"./commands"` barrel subpath — as recommended | [ADR-643](../adr/643-commands-barrel-subpath-is-exported.md) |
-| D5 | The split rides **this** PR — folded into D1's ratification, **deviates** from "own run" | [ADR-640](../adr/640-per-command-export-surface-is-built-in-this-change.md) |
-| D6 | `verify-tarball.sh` resolves every `exports` subpath — as recommended | [ADR-644](../adr/644-verify-tarball-resolves-every-exports-subpath.md) |
-| D7 | Header cache entry-capped at 65 536 — as recommended | [ADR-645](../adr/645-commit-graph-header-cache-is-entry-capped.md) |
-| D8 | fsck cache stores a structural projection — as recommended | [ADR-646](../adr/646-fsck-object-cache-stores-a-structural-projection.md) |
-| D9 | Dedicated `tsconfig.typecheck.json` — as recommended | [ADR-647](../adr/647-typecheck-owns-a-dedicated-incremental-tsconfig.md) |
-| D10 | `.tsbuildinfo` stays an undeclared wireit output — as recommended | [ADR-648](../adr/648-tsbuildinfo-is-not-a-declared-wireit-output.md) |
-| D11 | Cache key + `typecheck` skips the cache entirely — as recommended | [ADR-649](../adr/649-ci-tsbuildinfo-cache-keying-and-cold-authority.md) |
-| D12 | Top allocation site only, at a **10 %** threshold — recommendation adopted, threshold set by the user | [ADR-650](../adr/650-status-churn-fix-gate-is-top-site-at-ten-percent.md) |
-| D13 | `benchmark-compare` label-gated behind `bench` — **deviates** from "out of scope, record only" | [ADR-651](../adr/651-benchmark-compare-is-label-gated.md) |
-| D14 | No staleness guard for the perf baseline — as recommended | [ADR-652](../adr/652-no-staleness-guard-for-the-perf-baseline.md) |
+| D1 | Build ~49 per-command entries — **deviates** from the recommendation to retract | [R-640](../RULINGS.md) |
+| D2 | Gate the PR `mutation` job behind a `mutation` label — **deviates** from "keep as-is + timeout guard" | [R-641](../RULINGS.md) |
+| D3 | `benchmark-snapshot` stays per-merge — **deviates** from the recommendation to go nightly | [R-642](../RULINGS.md) |
+| D4 | Add the `"./commands"` barrel subpath — as recommended | [R-643](../RULINGS.md) |
+| D5 | The split rides **this** PR — folded into D1's ratification, **deviates** from "own run" | [R-640](../RULINGS.md) |
+| D6 | `verify-tarball.sh` resolves every `exports` subpath — as recommended | [R-644](../RULINGS.md) |
+| D7 | Header cache entry-capped at 65 536 — as recommended | [R-645](../RULINGS.md) |
+| D8 | fsck cache stores a structural projection — as recommended | [R-646](../RULINGS.md) |
+| D9 | Dedicated `tsconfig.typecheck.json` — as recommended | [R-647](../RULINGS.md) |
+| D10 | `.tsbuildinfo` stays an undeclared wireit output — as recommended | [R-648](../RULINGS.md) |
+| D11 | Cache key + `typecheck` skips the cache entirely — as recommended | [R-649](../RULINGS.md) |
+| D12 | Top allocation site only, at a **10 %** threshold — recommendation adopted, threshold set by the user | [R-650](../RULINGS.md) |
+| D13 | `benchmark-compare` label-gated behind `bench` — **deviates** from "out of scope, record only" | [R-651](../RULINGS.md) |
+| D14 | No staleness guard for the perf baseline — as recommended | [R-652](../RULINGS.md) |
 
 Four ratifications deviate from the design's recommendation (D1/D5, D2, D3, D13). Three of them
 add work — **W9** (D1, D5, D4, D6) and **W10** (D2, D13) — and one removes it: D3 means
@@ -1481,17 +1481,17 @@ Verbatim from the brief's own out-of-scope list — reviewed healthy, do not tou
 
 Added by this design, and re-scoped by the ADRs:
 
-- **`benchmark-snapshot`, in every respect** — cadence, placement, `continue-on-error`. ADR-642
+- **`benchmark-snapshot`, in every respect** — cadence, placement, `continue-on-error`. R-642
   keeps it per-merge; no line of that job changes. Its measured 12-18 minute solo tail stays as
   recorded evidence.
-- **A `timeout-minutes` guard on `mutation`** — ADR-641 chose the label gate *instead*, so no
+- **A `timeout-minutes` guard on `mutation`** — R-641 chose the label gate *instead*, so no
   timeout is added. Reopening it would need a runaway run the label gate did not prevent.
 - **Adding `labeled` to the workflow's `pull_request` `types:`** — W10 records why (the
   cancel-in-progress concurrency group would restart the whole matrix on a label event) and
   accepts the two-step instead.
 - **Any change to the `gh-pages` branch** — it is the benchmark data branch, not a website, and
-  after ADR-642 nothing in this change writes to it differently.
-- **Folding `buildBlobFilenameMap` into fsck's cache build pass** — ADR-646 declines it unless
+  after R-642 nothing in this change writes to it differently.
+- **Folding `buildBlobFilenameMap` into fsck's cache build pass** — R-646 declines it unless
   W7's oracle shows tree-entry names are material.
 - **Re-exporting the 10 leaked declaration types from a public entry** — W9 measures and names
   them; whether to publish them is a public-API question with an `api.json` consequence, and it
@@ -1504,4 +1504,4 @@ Added by this design, and re-scoped by the ADRs:
   converting them would be churn without an oracle.
 
 **No longer out of scope** (both were, in the accepted draft): the per-command split is **in**
-(ADR-640 → W9), and `benchmark-compare`'s 23-minute PR tail is **in** (ADR-651 → W10).
+(R-640 → W9), and `benchmark-compare`'s 23-minute PR tail is **in** (R-651 → W10).

@@ -4,7 +4,7 @@
 > (`STASH_APPLY_WOULD_OVERWRITE`, "1 local change(s) would be overwritten") on a clean tree where git 2.55 applies it.
 > Pin the dir↔file / dir↔symlink matrix for `stash apply`, `apply --index`, `pop`, `pop --index` against git 2.55,
 > fix the refusal git-faithfully, and fold every in-perimeter gap the matrix proves on the same stash path.
-> Status: draft → self-reviewed ×3 → revised against ADRs 1101–1102 → self-reviewed ×3
+> Status: draft → self-reviewed ×3 → revised against R-1101–R-1102 → self-reviewed ×3
 
 ## Context
 
@@ -38,20 +38,20 @@
   - `stashPop` (`:1105-1116`) delegates to `stashApply` and drops only on `applied`. `applyAutostash`
     (`:979-994`) shares `applyStashCommit` (merge/rebase autostash; never has a U parent: `createAutostash`
     `:600-604` passes no `includeUntracked`).
-- `stash push` after #332: `stashPush` (`:575-586`) opens with `refreshAndWriteIndex` (ADR-1092,
-  `commands/internal/refresh-index.ts:35-46`), has no pending-operation gate (ADR-1095), runs `stashAndReset`
-  (`:609-632`) and `finishStashReset` (ADR-1093/1094). `createStashCommits` (`:741-757`) writes the U commit only
+- `stash push` after #332: `stashPush` (`:575-586`) opens with `refreshAndWriteIndex` (R-1092,
+  `commands/internal/refresh-index.ts:35-46`), has no pending-operation gate (R-1095), runs `stashAndReset`
+  (`:609-632`) and `finishStashReset` (R-1093/R-1094). `createStashCommits` (`:741-757`) writes the U commit only
   when an untracked path was found (`:750-753`). `resetAfterPush` (`:823-844`) resets, commits the index, THEN
   removes each stashed untracked path (`:841-843`, `removeWorkingTreeFile`
   `primitives/internal/write-working-tree-file.ts:350-354`).
 - The shared 3-way apply `applyMergeToWorktree` (`primitives/apply-merge-to-worktree.ts:492-560`) always writes
   `AUTO_MERGE` on a clean merge (`:551`).
-- Constraints: ADR-226 (faithful data and on-disk state), ADR-249 (structured data, no rendering), ADR-211 (stash
-  v1 surface: `includeUntracked`, `keepIndex`, `restoreIndex`), ADR-212 (merge refusal is atomic, conflict is a
-  result kind, pop keeps the stash on conflict), ADR-343 (`lstat` presence probe), ADR-1092 (push refresh), ADR-1095
+- Constraints: R-226 (faithful data and on-disk state), R-249 (structured data, no rendering), R-211 (stash
+  v1 surface: `includeUntracked`, `keepIndex`, `restoreIndex`), R-212 (merge refusal is atomic, conflict is a
+  result kind, pop keeps the stash on conflict), R-343 (`lstat` presence probe), R-1092 (push refresh), R-1095
   (push has no pending-operation gate). No ADR decides the pre-merge untracked check or the U-commit omission.
 - Revision (HEAD 0589e7c5, P1–P8 shipped on the branch): the review proved two more gaps on the same functions,
-  folded by ADR-1101 (`--index` index-side conflict) and ADR-1102 (`push -u` empty directories). Today
+  folded by R-1101 (`--index` index-side conflict) and R-1102 (`push -u` empty directories). Today
   `applyUnderLock` (`stash.ts:1120-1134`) merges W first and judges the index side last, inside
   `settleCleanIndex` (`:1162-1177`) → `reinstateIndex` (`:1014-1037`), whose `if (merged.kind !== 'clean') return;`
   (`:1030`) skips the reinstatement silently. On the push side `listUntracked` (`:543-555`) keeps the walker's
@@ -99,7 +99,7 @@
   vs untr-du).
 - R11 Every Appendix A row SAME today stays SAME (the DL/DLa push refusals, the DFa/FDa/LDa/LF/FL index outcomes);
   every DIFF row covered by R1–R10 becomes SAME.
-- R12 (ADR-1101) `stash apply` / `pop` with `restoreIndex`, when the stashed index tree differs from both its base
+- R12 (R-1101) `stash apply` / `pop` with `restoreIndex`, when the stashed index tree differs from both its base
   and the current index (git's `has_index`), judge the index side before the work-tree merge, as git's
   `do_apply_stash` runs `diff-tree --binary <w>^2^..<w>^2 | apply --cached` before `merge-ort`'s non-recursive entry point. A
   side that does not apply refuses `STASH_INDEX_CONFLICT { paths }` (index order). Nothing is written beyond the
@@ -109,7 +109,7 @@
   offset-mid). `iTree` equal to `bTree` or `cTree` runs no judge (A.7 i-is-b, i-is-c). The shapes where git's patch
   judge and a three-way merge disagree (A.7 adjacent, same-change, non-overlap × `--keep-index`, add-same, offset-top) follow DC6;
   the current-index-differs-from-HEAD shapes (A.7 staged-non-overlap, staged-other, w-is-b-staged) follow DC7.
-- R13 (ADR-1102) `stash push --include-untracked` removes what git's `clean --force --quiet -d :/` removes before
+- R13 (R-1102) `stash push --include-untracked` removes what git's `clean --force --quiet -d :/` removes before
   its reset: the stashed untracked files, every untracked directory with no file under it (`readdir` empty, or
   holding only such directories), and every parent those removals leave empty, deepest first. Kept: a tracked
   directory (any ancestor of an index path), a directory still holding an ignored file or an ignored directory,
@@ -168,10 +168,10 @@ state files.
 | F11 | `stash apply` / `pop` refuse `OPERATION_IN_PROGRESS` while `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` or `REBASE_HEAD` stands; git applies and keeps the marker | A.5 P1–P5 | DC5 |
 | F12 | `STASH_APPLY_WOULD_OVERWRITE { paths }` merges git's two refusal classes into one list | A.2 DFa × dirty-dx vs untr-du | DC3 |
 | — | Merge and cherry-pick of a dir→file branch (clean, untracked `d/u`, dirty `d/x`) match git on main | A.6 M1–M6 | not a gap |
-| F13 | `--index` with an index side that does not apply: git refuses `conflicts in index. Try without --index.` before any write and keeps the stash; tsgit merges W, skips the reinstatement silently, returns `applied` (or the W merge's `conflict`), and `pop` drops the stash on `applied` | A.7 H2, delete, add-add | in (R12, ADR-1101) |
+| F13 | `--index` with an index side that does not apply: git refuses `conflicts in index. Try without --index.` before any write and keeps the stash; tsgit merges W, skips the reinstatement silently, returns `applied` (or the W merge's `conflict`), and `pop` drops the stash on `applied` | A.7 H2, delete, add-add | in (R12, R-1101) |
 | F14 | git's patch judge (`apply --cached`: exact context, no three-way fallback, a creation needs an absent path) refuses where tsgit's three-way index-side merge is clean | A.7 adjacent, same-change, non-overlap × `--keep-index`, add-same, offset-top | DC6 |
 | F15 | `--index` with a current index that differs from HEAD: git's `reset_head` leaves the index at HEAD, then `merge-ort`'s non-recursive entry point's `unclean()` refuses "local changes would be overwritten" for every path where HEAD and C differ; tsgit applies | A.7 staged-non-overlap, staged-other; i-is-b-staged (no `has_index`: both apply) | DC7 |
-| F16 | `stash push -u` leaves untracked directories holding no file, which git's `clean -d` removes | A.8 empty-dir, nest, file-and-empty, reviewer, tracked-parent, tracked-sibling, mixed, two-empty, change-only, type-empty × `--keep-index` | in (R13, ADR-1102) |
+| F16 | `stash push -u` leaves untracked directories holding no file, which git's `clean -d` removes | A.8 empty-dir, nest, file-and-empty, reviewer, tracked-parent, tracked-sibling, mixed, two-empty, change-only, type-empty × `--keep-index` | in (R13, R-1102) |
 
 ### Root causes (main 23ff6c1e)
 
@@ -187,14 +187,14 @@ state files.
   `NOT_A_DIRECTORY`. git's `checkout-index` without `--force` dies on such a component with
   `fatal: cannot create directory at '<component>': File exists` and leaves it in place (A.3 file-m, link-m,
   linked-dir-m, dangling-m).
-- RC4 (F7) — `stashApply` (`:966-973`) has no opening refresh; ADR-1092 added it to `stashPush` only.
+- RC4 (F7) — `stashApply` (`:966-973`) has no opening refresh; R-1092 added it to `stashPush` only.
 - RC5 (F8) — `mergeStash` calls `applyMergeToWorktree` unconditionally; that primitive writes `AUTO_MERGE` on every
   clean merge (`apply-merge-to-worktree.ts:551`). git's stash goes through the non-recursive `merge-ort` entry point, which returns
   early when base equals theirs.
 - RC6 (F9) — `resetAfterPush` (`stash.ts:823-844`) removes the untracked paths after the reset (`:841-843`); by then
   the reset has re-created `d/` (DF) or the file `f` (FD), so `rmIfExists('d')` / `rmIfExists('f/y')` fails.
 - RC7 (F10) — `createStashCommits` (`:750-753`) skips the U commit when no untracked path was found.
-- RC8 (F11) — `assertNoPendingOperation` (`:971`), present since #98, no ADR (ADR-1095 removed its push twin).
+- RC8 (F11) — `assertNoPendingOperation` (`:971`), present since #98, no ADR (R-1095 removed its push twin).
 - RC9 (F12) — `mergeStash` (`:1096-1097`) concatenates `localChanges` and `untracked`.
 
 Revision root causes (HEAD 0589e7c5):
@@ -237,7 +237,7 @@ export const stashApply = async (ctx, input = {}) => {
 };
 ```
 
-- Reuses ADR-1092's `refreshAndWriteIndex` as-is: refresh, unconditional write, then `MERGE_HAS_CONFLICTS` for an
+- Reuses R-1092's `refreshAndWriteIndex` as-is: refresh, unconditional write, then `MERGE_HAS_CONFLICTS` for an
   unmerged index (A.5 U1: git stdout `f: needs merge`, stderr `error: could not write index`, index rewritten, `keep`
   fresh).
 - `applyUnderLock`'s own `rejectUnmergedIndex` stays: `applyAutostash` enters `applyStashCommit` without
@@ -272,12 +272,12 @@ const applyUnderLock = async (ctx, lock, app: StashApplication): Promise<StashAp
 - `reportApply`: a would-overwrite merge throws `STASH_APPLY_WOULD_OVERWRITE` (DC3 shape); a conflict returns
   `kind: 'conflict'`; a clean merge with a failed restore throws the DC1 error; else `applied`. What a failed
   restore adds to a refusal or a conflict is DC2.
-- ADR-212 stays true for the tracked merge (its refusal still writes no tracked path). The stash's untracked files
+- R-212 stays true for the tracked merge (its refusal still writes no tracked path). The stash's untracked files
   are restored after it, as git does.
 - Pop: `stashPop` drops only on `applied`, so every failure keeps the stash (A.1 LD-u × `pop`, A.3 rows).
 - `applyAutostash` gets the same flow; it never carries a U parent, so only the merge half applies to it.
 - Context block: `stash.ts:934-964` (`hasStagedChanges`, `reinstateIndex`), `:1007-1098`;
-  `primitives/apply-merge-to-worktree.ts:106-124` (`ApplyMergeResult`); ADR-212.
+  `primitives/apply-merge-to-worktree.ts:106-124` (`ApplyMergeResult`); R-212.
 
 **P4 — git's `checkout-index` restore (F4, F5, F6, RC3, R3, R4)** — `restoreUntracked` returns what it could not
 restore instead of throwing or displacing:
@@ -357,15 +357,15 @@ Context block: `stash.ts:1079-1098`; `primitives/apply-merge-to-worktree.ts:106-
 - DC2 = (a): the refusal error and the `conflict` result carry an optional `untrackedNotRestored: UntrackedRestore`
   when P4 reports something.
 - DC5 = (a): `assertNoPendingOperation` and its import go from `stashApply`. Before removing it, the implementer pins
-  one real resolved cherry-pick and one stopped rebase (`rebase-merge/` present) against git 2.55, as ADR-1095
+  one real resolved cherry-pick and one stopped rebase (`rebase-merge/` present) against git 2.55, as R-1095
   required for push; a disagreement stops the part.
 - Context block: `domain/commands/error.ts:440-460`, `:1380-1397`; `domain/error.ts:700-745`; `reports/api.json`
   (`StashApplyResult`, `StashPopResult`, the error-data union); `stash.ts:80-90` (imports), `:966-973`.
 
-Revision parts (ADRs 1101–1102), on top of P1–P8 as shipped at 0589e7c5. P9 and P10 are independent of each other.
+Revision parts (R-1101–R-1102), on top of P1–P8 as shipped at 0589e7c5. P9 and P10 are independent of each other.
 P11 exists only if DC6 = (a), P12 only if DC7 = (a); both build on P9. Line numbers below are HEAD 0589e7c5's.
 
-**P9 — the index side is judged before the work-tree merge (F13, RC10, R12, ADR-1101)** — git's order in
+**P9 — the index side is judged before the work-tree merge (F13, RC10, R12, R-1101)** — git's order in
 `do_apply_stash`: refresh → `c_tree` → `has_index` judge (`apply_cached`, refusal returns here) → merge →
 reinstatement (`reset_tree(index_tree)`) → `restore_untracked`. The judge moves into `applyUnderLock`, after
 `rejectUnmergedIndex` and `cTree`, before `mergeStash`; its clean tree rides to the reinstatement, so the index-side
@@ -411,7 +411,7 @@ const settled = await settleIndex(ctx, lock, merged, { ...app, cTree, currentInd
   at `:1410-1415`; message case in `domain/error.ts:741` (wording only, e.g. `` `cannot apply stash: conflicts in
   index (${data.paths.length} path(s)); try without restoreIndex` ``); `test/unit/domain/exhaustiveness.ts:239`;
   `reports/api.json` regenerated with `npm run docs:json` in the same part (prepush gate).
-- ADR-211's carve-out now reads as ADR-1101 states; the doc comment on `reinstateIndex` and `hasStagedChanges` keep
+- R-211's carve-out now reads as R-1101 states; the doc comment on `reinstateIndex` and `hasStagedChanges` keep
   git's names.
 - Context block: `stash.ts:1003-1037` (`hasStagedChanges`, `reinstateIndex` — current signature
   `reinstateIndex(ctx, lock, { bTree, cTree, iTree, writtenIndex })`), `:1081-1177` (`applyStashCommit`,
@@ -425,7 +425,7 @@ const settled = await settleIndex(ctx, lock, merged, { ...app, cTree, currentInd
   (`:87`), `commitFile` (`:66`), `write` (`:60`); interop `stash-apply-index-interop.test.ts` (`seed` `:41`, `put` `:36`,
   the `git` helper, `zeroStatPaths` `:80`).
 
-**P10 — `stash push -u` removes the untracked directories git's `clean -d` removes (F16, RC13, R13, ADR-1102)**:
+**P10 — `stash push -u` removes the untracked directories git's `clean -d` removes (F16, RC13, R13, R-1102)**:
 
 - The walker reports an entered directory whose `readdir` is empty. "Entered" already means: not ignored
   (`ignore(path, true)` is asked first), not an embedded repository, below the root. In `walkWorkingTree`'s loop
@@ -560,29 +560,29 @@ changes in P9 (new code) and in P10 only under DC8 = (a).
 ## Decision candidates
 
 Settled by matching git, so not candidates: the untracked restore after the merge in every outcome (R2), the
-`checkout-index` verdicts (R3), the refresh and its order (R5, ADR-1092's step reused), the W = base early return
-(R6), the push's clean-before-reset order (R7), `pop` keeping the stash on any failure (ADR-212).
+`checkout-index` verdicts (R3), the refresh and its order (R5, R-1092's step reused), the W = base early return
+(R6), the push's clean-before-reset order (R7), `pop` keeping the stash on any failure (R-212).
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC1 | Error when a clean merge applied but an untracked path was not restored (F4–F6) | (a) new code `STASH_UNTRACKED_NOT_RESTORED { existing, blockedAt? }` (b) reuse `STASH_APPLY_WOULD_OVERWRITE { paths }`, thrown after the merge (c) `kind: 'applied'` result with an `untrackedNotRestored` field, no throw | (a) | git exits 1 after writing the merge (A.3 UP untr-u): a refusal code that means "nothing was written" (ADR-212) would mislead a caller under (b); (c) makes `pop` drop a stash git keeps. `blockedAt` vs `existing` lets a caller rebuild both git messages (ADR-249). Against (a): a new error code, an additive `api.json` change. |
+| DC1 | Error when a clean merge applied but an untracked path was not restored (F4–F6) | (a) new code `STASH_UNTRACKED_NOT_RESTORED { existing, blockedAt? }` (b) reuse `STASH_APPLY_WOULD_OVERWRITE { paths }`, thrown after the merge (c) `kind: 'applied'` result with an `untrackedNotRestored` field, no throw | (a) | git exits 1 after writing the merge (A.3 UP untr-u): a refusal code that means "nothing was written" (R-212) would mislead a caller under (b); (c) makes `pop` drop a stash git keeps. `blockedAt` vs `existing` lets a caller rebuild both git messages (R-249). Against (a): a new error code, an additive `api.json` change. |
 | DC2 | What a merge refusal or a conflict reports when the untracked restore also failed (A.3 FU dirty-f-untr-u, conflict-f-untr-u) | (a) optional `untrackedNotRestored` on the refusal's data and on the `conflict` result (b) report the merge outcome only; the untracked failure is visible on disk only (c) the untracked error wins, the merge outcome is dropped | (a) | git prints both and exits 1; (a) keeps both in structured data. (b) loses data a caller needs to rebuild git's stderr; (c) hides conflicts the caller must resolve. Against (a): one optional field on a public result type. |
 | DC3 | F12: `STASH_APPLY_WOULD_OVERWRITE` loses git's local-changes vs untracked split | (a) add `localChanges` and `untracked` beside `paths` (b) leave as is, IMPACT line | (a) | Same refusal path P3 restructures. git prints two different messages (A.2 DFa dirty-dx vs untr-du), and `findWouldOverwrite` already returns both lists. Against (a): additive `api.json` change; `paths` becomes redundant. |
 | DC4 | F10: `stash push -u` with no untracked file writes git's empty-tree U commit | (a) fold into P6 (b) keep out, IMPACT line with A.4 E1/E2 | (a) | Proven on the same function the probes exercised, so the fold rule applies; the change is one condition. Against (a): a push behaviour, not an apply one; W gains a third parent for `-u` users, which a consumer reading parents sees. |
-| DC5 | F11: drop `stash apply` / `pop`'s pending-operation gate | (a) drop it (git applies and keeps every marker) (b) keep it after P2's refresh, IMPACT line with A.5 | (a) | Proven on the function P2 edits; ADR-1095 removed the push twin for the same reason. The implementer first pins a real resolved cherry-pick and a stopped rebase (lesson 017). Against (a): removes a refusal shipped since #98, and a caller relying on it loses a guard. |
+| DC5 | F11: drop `stash apply` / `pop`'s pending-operation gate | (a) drop it (git applies and keeps every marker) (b) keep it after P2's refresh, IMPACT line with A.5 | (a) | Proven on the function P2 edits; R-1095 removed the push twin for the same reason. The implementer first pins a real resolved cherry-pick and a stopped rebase (lesson 017). Against (a): removes a refusal shipped since #98, and a caller relying on it loses a guard. |
 
-Revision (ADRs 1101–1102). Settled by ADR-1101 or by matching git, so not candidates: the code name and its single
-`paths` field (ADR-1101); where the judge runs (under the lock, after `cTree`, before the W merge: git's
+Revision (R-1101–R-1102). Settled by R-1101 or by matching git, so not candidates: the code name and its single
+`paths` field (R-1101); where the judge runs (under the lock, after `cTree`, before the W merge: git's
 `do_apply_stash` order, A.7 H2 writes nothing); a refused index side restores no untracked file (A.7 H2 × `-u`); the
 clean tree carried to the reinstatement (one merge, same result as today's second merge); the removal set, order and
-kept directories of P10 (ADR-1102, A.8); the tracked-path filter on empty directories (A.8 gitlink-dir); empty directories
+kept directories of P10 (R-1102, A.8); the tracked-path filter on empty directories (A.8 gitlink-dir); empty directories
 never counting as a local change (A.8 only-empty).
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC6 | F14: what decides "the index side applies" — ADR-1101 asks the design to record the shapes where git's patch judge and a three-way merge disagree; it does not ratify a divergence | (a) P11: port git's `apply --cached` rule (B→I hunks, exact context, offsets, anchoring, creation/deletion/binary rules) (b) keep `mergeTreesToTree` and write an ADR recording A.7 adjacent, same-change, non-overlap × `--keep-index`, add-same and offset-top as accepted divergence (tsgit reinstates, git refuses) (c) the three-way merge plus "refuse when C's entry for a staged path differs from B's" | (a) | ADR-226: faithful refusal conditions unless an ADR diverges. The divergence is not a corner: `stash push --keep-index`, commit the kept index, then `stash pop --index` (git-stash's "Testing partial commits" example, popped with `--index`) is refused by git (A.7 non-overlap × `--keep-index`) while (b) pops and drops. (c) is wrong both ways: it refuses A.7 non-overlap and offset-mid, which git applies. Against (a): +1.2–2.0 kB gzip and a new domain module with its own property suite; the result tree becomes git's `index_tree` (C patched), not a merge. |
-| DC7 | F15: `--index` that reinstates on a current index differing from HEAD — git resets the index to HEAD, then refuses "local changes would be overwritten" for every path where HEAD and C differ (A.7 staged-non-overlap, staged-other, w-is-b-staged); the user's staging is left unstaged, the work tree untouched | (a) P12: replicate (mixed reset to HEAD, `STASH_APPLY_WOULD_OVERWRITE { localChanges }`, untracked restored, stash kept) (b) out of this change: IMPACT line with the A.7 rows, backlog only on the user's word (c) refuse as git does but keep the current index (ADR recording the divergence on the index state) | (a) | Same function and same `--index` step P9 rewrites, so the fold rule applies; ADR-226 binds refusal conditions and on-disk index state, and every file's content survives in the work tree (only the staging is lost, as in git). Against (a): tsgit reproduces a git behaviour that discards a user's staging; not covered by ADR-1101, so it needs the user's word either way. (c) protects the staging at the price of a recorded divergence. |
-| DC8 | Where the walker's empty-directory report lives (ADR-1102: "exposes … to callers that ask for them") | (a) public: a new `WalkWorkingTreeOptions` field (e.g. `onEmptyDirectory?: (directory: FilePath) => void`), additive `api.json`, reachable through `repo.walkWorkingTree` (b) internal: the same hook on a non-barrelled entry point in `walk-working-tree.ts` that `walkWorkingTree` wraps with the hook unset; public surface unchanged (c) a second, stash-local walk listing empty directories | (b) | The stash is the only caller; YAGNI keeps the public surface to what a consumer needs, and the hook adds no per-entry cost to `status`. (a) follows the `isNestedRepository` precedent but publishes an option no consumer asked for; it can be promoted later without a break. (c) duplicates the walker's ignore, `.git`, embedded-repository and depth rules and pays a second full-tree `readdir`. Against (b): one more internal export of the walker module. |
+| DC6 | F14: what decides "the index side applies" — R-1101 asks the design to record the shapes where git's patch judge and a three-way merge disagree; it does not ratify a divergence | (a) P11: port git's `apply --cached` rule (B→I hunks, exact context, offsets, anchoring, creation/deletion/binary rules) (b) keep `mergeTreesToTree` and write an ADR recording A.7 adjacent, same-change, non-overlap × `--keep-index`, add-same and offset-top as accepted divergence (tsgit reinstates, git refuses) (c) the three-way merge plus "refuse when C's entry for a staged path differs from B's" | (a) | R-226: faithful refusal conditions unless an ADR diverges. The divergence is not a corner: `stash push --keep-index`, commit the kept index, then `stash pop --index` (git-stash's "Testing partial commits" example, popped with `--index`) is refused by git (A.7 non-overlap × `--keep-index`) while (b) pops and drops. (c) is wrong both ways: it refuses A.7 non-overlap and offset-mid, which git applies. Against (a): +1.2–2.0 kB gzip and a new domain module with its own property suite; the result tree becomes git's `index_tree` (C patched), not a merge. |
+| DC7 | F15: `--index` that reinstates on a current index differing from HEAD — git resets the index to HEAD, then refuses "local changes would be overwritten" for every path where HEAD and C differ (A.7 staged-non-overlap, staged-other, w-is-b-staged); the user's staging is left unstaged, the work tree untouched | (a) P12: replicate (mixed reset to HEAD, `STASH_APPLY_WOULD_OVERWRITE { localChanges }`, untracked restored, stash kept) (b) out of this change: IMPACT line with the A.7 rows, backlog only on the user's word (c) refuse as git does but keep the current index (ADR recording the divergence on the index state) | (a) | Same function and same `--index` step P9 rewrites, so the fold rule applies; R-226 binds refusal conditions and on-disk index state, and every file's content survives in the work tree (only the staging is lost, as in git). Against (a): tsgit reproduces a git behaviour that discards a user's staging; not covered by R-1101, so it needs the user's word either way. (c) protects the staging at the price of a recorded divergence. |
+| DC8 | Where the walker's empty-directory report lives (R-1102: "exposes … to callers that ask for them") | (a) public: a new `WalkWorkingTreeOptions` field (e.g. `onEmptyDirectory?: (directory: FilePath) => void`), additive `api.json`, reachable through `repo.walkWorkingTree` (b) internal: the same hook on a non-barrelled entry point in `walk-working-tree.ts` that `walkWorkingTree` wraps with the hook unset; public surface unchanged (c) a second, stash-local walk listing empty directories | (b) | The stash is the only caller; YAGNI keeps the public surface to what a consumer needs, and the hook adds no per-entry cost to `status`. (a) follows the `isNestedRepository` precedent but publishes an option no consumer asked for; it can be promoted later without a break. (c) duplicates the walker's ignore, `.git`, embedded-repository and depth rules and pays a second full-tree `readdir`. Against (b): one more internal export of the walker module. |
 
 ## Test strategy
 
@@ -715,9 +715,9 @@ new modules and branches.
 ## Out of scope
 
 - The autostash refresh hunch (above): unproven.
-- `stash push -- <pathspec>`, `stash -p`, `--index` reinstatement of a conflicted index side: not exposed (ADR-211).
+- `stash push -- <pathspec>`, `stash -p`, `--index` reinstatement of a conflicted index side: not exposed (R-211).
 - git's rendered output (`Already up to date.`, the status block `stash apply` prints, `Index was not unstashed.`):
-  rendering, rebuilt by the caller (ADR-249).
+  rendering, rebuilt by the caller (R-249).
 
 ## Appendix A — pinned matrix (git 2.55.0 vs tsgit 23ff6c1e)
 

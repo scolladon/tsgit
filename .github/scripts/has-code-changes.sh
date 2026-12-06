@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Emit `code=true` or `code=false` to $GITHUB_OUTPUT based on whether the
-# PR diff touches any code-relevant path (ADR-103).
+# PR diff touches any code-relevant path (R-103).
 #
 # Usage:
 #   has-code-changes.sh [BASE_SHA] [HEAD_SHA]

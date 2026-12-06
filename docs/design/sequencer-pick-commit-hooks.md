@@ -8,7 +8,7 @@
 > (`src/application/commands/internal/rebase-merges-steps.ts`) run no hook, so a caller's hook
 > runs 0 times where git runs it 4 times (plain) or 5 times (`-r`).
 >
-> Status: accepted. DC-1..DC-5 ratified by the user as recommended (A each); ADRs 1324–1329.
+> Status: accepted. DC-1..DC-5 ratified by the user as recommended (A each); R-1324–R-1329.
 
 ## Context
 
@@ -66,7 +66,7 @@ as recorders.
 
 | Row | Todo (line 2 changed) | git 2.56.1 hook log | tsgit main |
 |---|---|---|---|
-| I1 | `reword c2` | `pcm message`/`post-commit` for c1, then for c2's pick step, then the amend's `pre-commit`, `pcm … commit HEAD`, `commit-msg`, `post-commit` (ADR-1319), then the pair for y, c3 | only the amend's four (T5) |
+| I1 | `reword c2` | `pcm message`/`post-commit` for c1, then for c2's pick step, then the amend's `pre-commit`, `pcm … commit HEAD`, `commit-msg`, `post-commit` (R-1319), then the pair for y, c3 | only the amend's four (T5) |
 | I2 | `edit c2`, then `--continue` with nothing changed | run: the pair for c1 and c2 (the edit's pick), then stop; continue: the pair for y and c3 | nothing (T6) |
 | I3 | `fixup c2` | the pair ×4: c1, the fixup meld, y, c3 | nothing (T4) |
 | I4 | `squash c2` | the pair ×4: c1, the squash meld, y, c3 | — |
@@ -126,7 +126,7 @@ The hook stages a new file `z` on its first call only (`echo z > z && git add z`
 | S4 | `post-commit`, `-r` | as S2 |
 
 git does not run its staged-change check after these two hooks (unlike after an octopus's
-`pre-merge-commit`, ADR-1323): the change rides into the next commit.
+`pre-merge-commit`, R-1323): the change rides into the next commit.
 
 ### Pinned matrix T — tsgit main on F
 
@@ -140,7 +140,7 @@ git does not run its staged-change check after these two hooks (unlike after an 
 | T6 | `interactive`, line 2 `edit` | `stopped`, no hook log |
 | T7 | M7's fixture, `commit.cleanup=strip`, plain | the pick keeps `c4\n\n# kept comment\n`; git writes `c4\n` |
 
-Hook file arguments are absolute in tsgit (ADR-067); the interop log helper basenames them.
+Hook file arguments are absolute in tsgit (R-067); the interop log helper basenames them.
 
 ### Gaps (verdicts under doctrine)
 
@@ -148,13 +148,13 @@ Hook file arguments are absolute in tsgit (ADR-067); the interop log helper base
 |---|---|---|---|
 | G-1 A pick fires no `prepare-commit-msg` / `post-commit` | P1–P3, I1, I2 vs T1–T6 | `rebase.ts` `commitPick` (flat runner), `produceOnto` (interactive `pick`, `edit`, `reword` step one) | **Fold** (the brief; D-9: a pick recreates a commit) |
 | G-2 The two-parent `merge -C` fires neither | P2 vs T2 | `rebase-merges-steps.ts` `recreateTwoHead` → `commitMerge` | **Fold** (the brief; D-9) |
-| G-3 A refusing `prepare-commit-msg` on a pick or `merge -C` | R1–R4 | the same sites, `advanceFlat` / `replayStep` `hook-refused` arms | **Fold** (D-9 pins the failing blocking hook; ADR-1320 shapes it). DC-3 |
+| G-3 A refusing `prepare-commit-msg` on a pick or `merge -C` | R1–R4 | the same sites, `advanceFlat` / `replayStep` `hook-refused` arms | **Fold** (D-9 pins the failing blocking hook; R-1320 shapes it). DC-3 |
 | G-4 `COMMIT_EDITMSG` written only when the pick's hook exists; always on `merge -C` | E1–E6, P7 | `commit-hooks.ts` `applyCommitMessageHooks` (writes whenever a runner is wired) | **Fold** with G-1, else every pick writes a file git does not. DC-2 |
 | G-5 The pick and `merge -C` honour `commit.cleanup` | M1–M7 vs T7 | `commitPick`, `commitMerge` | M7 predates this change, but the locus is the message `commitPick` and `commitMerge` commit, which this change edits: **D-5**. DC-1 |
 | G-6 `fixup`/`squash` melds fire the pair | I3, I4, M10, M11 vs T4 | `rebase.ts` `meldGroupMember` | Same behaviour, sibling function. DC-5 |
 | G-7 A hook-staged change rides into the next commit, no refusal | S1–S4 | `mergeTreesUnderLock` (keeps staged paths), `refuseDirtyIndexBeforePick` / `stagedRefusal` (armed by octopus only) | **Requirement, pinned in interop.** The gate stays unarmed for these hooks (lesson 072: git does not check after them) |
 
-**Filing bar (ADR-1170).** The run closes 32.106 and files nothing under the recommended DCs. DC-1 B
+**Filing bar (R-1170).** The run closes 32.106 and files nothing under the recommended DCs. DC-1 B
 leaves a ledger row in place of G-5. DC-5 B needs the user's go-ahead to file the meld item.
 
 ### Code map (names, not line numbers)
@@ -174,7 +174,7 @@ leaves a ledger row in place of G-5. DC-5 B needs the user's go-ahead to file th
 | same | `produceOnto(ctx, inst, cData, head, reflog: string, onEmpty): Promise<Produced>`; `stepPick`, `stepEdit`, `stepReword`; `Produced`, `Step` unions | `reflog` becomes a subject → line builder (the subject comes from the hooked message, M9); `Produced` gains `hook-refused` |
 | same | `replayStep` (`step.kind === 'hook-refused'` → `stopOnHookRefusal`: reword amend shape, HEAD = the pick); `stopOnStepConflict(ctx, line, replay, conflicts)` | a pick-step refusal takes a new arm: `stopOnStepConflict`'s shape with the plain message, plus `CHERRY_PICK_HEAD` (R3, R4) |
 | same | `meldGroupMember` (`commitAndAdvance` with the joined message) | DC-5 |
-| same | `commitResolutionMessage` (`cleanup: 'strip'`), `commitStoppedResolution` | unchanged: `continue` after R1/R2 already fires the pair (R5, R6; ADR-1321) |
+| same | `commitResolutionMessage` (`cleanup: 'strip'`), `commitStoppedResolution` | unchanged: `continue` after R1/R2 already fires the pair (R5, R6; R-1321) |
 | `src/application/commands/internal/rebase-merges-steps.ts` | `recreateTwoHead(ctx, step)`; `commitMerge(ctx, step, tree, merged, reflog: string, message?)`; `twoHeadReflog(step)`; `persistMergeStop(ctx, theirs, message)`; `MergeStepOutcome` (already has `hook-refused`) | the two-head arm runs the pair; a refusal writes `persistMergeStop` and returns `hook-refused`; the reflog subject comes from the hooked message |
 | `src/domain/reflog/reflog-messages.ts` | `rebasePickReflog(subject, action)`, `rebaseMergeReflog(subject, action)`, `rebaseEditReflog`, `rebaseRewordReflog` | unchanged; `sanitizeReflogMessage` already trims the empty-subject space (M8) |
 
@@ -191,14 +191,14 @@ Tests to extend: `test/unit/application/commands/internal/commit-hooks.test.ts`,
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (commits, reflogs, state files byte for byte); ADR-249 (no rendered output involved;
+- R-226 (commits, reflogs, state files byte for byte); R-249 (no rendered output involved;
   the `RebaseResult` shape does not change).
-- ADR-067: hook file arguments are absolute. ADR-300: no new hook name (`prepare-commit-msg` and
-  `post-commit` exist). ADR-301: `post-commit`'s exit code is ignored (P6).
-- ADR-1319: the group re-commit and the reword amend already fire; the pick path was deferred
-  here. ADR-1320: a hook refusal in the sequencer writes git's stop, then throws `HOOK_FAILED`.
-  ADR-1321: `continue` fires the pair for every stop kind (R5, R6 need no new code). ADR-1322:
-  `COMMIT_EDITMSG` holds the message without git's editor template. ADR-1323: the staged-change
+- R-067: hook file arguments are absolute. R-300: no new hook name (`prepare-commit-msg` and
+  `post-commit` exist). R-301: `post-commit`'s exit code is ignored (P6).
+- R-1319: the group re-commit and the reword amend already fire; the pick path was deferred
+  here. R-1320: a hook refusal in the sequencer writes git's stop, then throws `HOOK_FAILED`.
+  R-1321: `continue` fires the pair for every stop kind (R5, R6 need no new code). R-1322:
+  `COMMIT_EDITMSG` holds the message without git's editor template. R-1323: the staged-change
   gate after an octopus.
 - D-3 (a refusing hook turns returning calls into throwing ones: `!`), D-5 (G-5), D-6, D-7
   (the per-pick hook lookup is work git does and main skips), D-9 (picks and `merge -C` fire
@@ -232,12 +232,12 @@ Tests to extend: `test/unit/application/commands/internal/commit-hooks.test.ts`,
 - **R6** (R1, R3, R4) A refusing `prepare-commit-msg` on a pick: no commit, HEAD stays, no
   `post-commit`; the stop is R1's (conflict-shaped, `message` and `MERGE_MSG` = the original
   message, `CHERRY_PICK_HEAD`, `AUTO_MERGE` kept, no `amend`), then `HOOK_FAILED` is thrown
-  (ADR-1320).
+  (R-1320).
 - **R7** (R2) A refusing hook on the two-parent `merge -C`: `MERGE_HEAD` (no `\n`), `MERGE_MODE`
   `no-ff`, `MERGE_MSG` = the original message, the stop with `[merge, HEAD]` recorded in
   `rewritten-list`, no `CHERRY_PICK_HEAD`, then `HOOK_FAILED`.
 - **R8** (R5, R6) `continue` after R6/R7 commits the staged resolution through the existing
-  continue pair (ADR-1321); `skip` and `abort` work as on a conflict stop.
+  continue pair (R-1321); `skip` and `abort` work as on a conflict stop.
 - **R9** (S1–S4) A change a hook stages is not in the commit it ran for, is carried into the next
   commit, and refuses nothing.
 - **R10** Hooks run as in git with no runner change: `createNodeContext({ hooks: false })` and the
@@ -358,7 +358,7 @@ const commitPick = async (ctx, tree, cData, ourId, reflogAction): Promise<Object
 `recreateTwoHead`'s clean branch: `applyEditorMessageHook(…)`, cleanup,
 `commitMerge(ctx, step, tree, [theirs.id], rebaseMergeReflog(subjectLine(message), …), message)`,
 then `post-commit`. `twoHeadReflog(step)` takes the message instead of the step. The octopus arm
-is untouched (its hooks are ADR-1317's).
+is untouched (its hooks are R-1317's).
 
 ### 5. Interactive runner
 
@@ -427,18 +427,18 @@ where they returned. That is D-3's case (DC-4).
   Un-cut `resumeHooks` (drop the slice at the next pick `q`; `fired` gains q's pair),
   `mergeCommitHooks` (drop "a pick after the merge is out of the comparison") and the
   `octopusWindow` / `mergeHooks` slices where they only cut pick lines. The editor-template
-  filter (comment lines, sizes) stays (ADR-1322).
+  filter (comment lines, sizes) stays (R-1322).
 - `test/integration/rebase-interop.test.ts`: `recommitWindow` (K2) compares the whole log.
 
 ## Decisions settled by doctrine or earlier ADRs, not candidates
 
 | Point | Settled by |
 |---|---|
-| Picks and the two-parent `merge -C` fire `prepare-commit-msg … message` and `post-commit`, no `pre-commit`, no `commit-msg` | D-9 (P1–P4); recorded as ADR-1324, adopted |
-| A refusal writes git's stop, then throws `HOOK_FAILED` | ADR-1320 |
-| `continue` after the stop fires the pair | ADR-1321 (R5, R6) |
-| `post-commit`'s exit code ignored | ADR-301 (P6) |
-| Hook arguments absolute | ADR-067 |
+| Picks and the two-parent `merge -C` fire `prepare-commit-msg … message` and `post-commit`, no `pre-commit`, no `commit-msg` | D-9 (P1–P4); recorded as R-1324, adopted |
+| A refusal writes git's stop, then throws `HOOK_FAILED` | R-1320 |
+| `continue` after the stop fires the pair | R-1321 (R5, R6) |
+| `post-commit`'s exit code ignored | R-301 (P6) |
+| Hook arguments absolute | R-067 |
 | The staged-change gate stays unarmed for these hooks | S1–S4 + lesson 072 |
 | A bench pair with a same-process floor twin | D-7 (§ 7) |
 | Folding G-5 rather than deferring it | D-5 (the option left open is how, DC-1) |
@@ -450,8 +450,8 @@ where they returned. That is D-3's case (DC-4).
 | DC-1 | Cleanup of the pick's and `merge -C`'s hooked message (M1–M8, T7) | **A** read `commit.cleanup`: `strip` ⇒ strip comments + stripspace, `whitespace`/`scissors` ⇒ stripspace, anything else ⇒ verbatim, on both paths · **B** verbatim always, one `docs/known-divergences.md` row for `commit.cleanup` · **C** reuse `commitResolutionMessage` (`strip`) | A | M1–M7 pin all three modes and the fallback; D-5 folds T7 because its locus is the message these two functions now build. B is faithful only while `commit.cleanup` is unset. C rewrites M1's verbatim bytes, the default case, so it is wrong for every hook that adds a `#` line or trailing blanks. Cost of A: one parsed-config field and a pure mapper |
 | DC-2 | How a pick avoids writing `COMMIT_EDITMSG` when no `prepare-commit-msg` exists (E1–E4) | **A** optional `HookRunner.find` + `hookExists` primitive; a runner without `find` is treated as having the hook · **B** required `HookRunner.find` · **C** write, run, then restore the previous file (or unlink it) when the runner reports `skipped` | A | Only the runner knows what "runnable" means (exec bits, Windows, the memory double's map); the app layer cannot `stat` for it. A is additive (D-6). B breaks every caller's own runner for a write only `prepare-commit-msg` needs. C costs a read and a second write per pick, leaves a window where the file is wrong, and changes the file's mtime |
 | DC-3 | Stop shape for a refused pick (R1, R3, R4) | **A** a pick-refusal stop shared by both runners: the conflict stop with the plain message (no `# Conflicts:`), `MERGE_MSG`, `CHERRY_PICK_HEAD`, no `amend` (the empty-pick stop's writer, `persistStop` + `writeCherryPickHead`) · **B** reuse `stopOnConflict(…, [])` as the flat runner does for the octopus, adding `CHERRY_PICK_HEAD` · **C** a dedicated writer per runner | A | B writes `c2\n\n# Conflicts:\n` (`conflictMergeMsg` with no paths) where git writes `c2\n`. The empty-pick stop already writes R1's files in both runners, so A reuses it. C duplicates it. The merge refusal (R2) keeps `stopOnConflict`'s merge arm, which already matches R2 |
-| DC-4 | Breaking classification | **A** `fix(rebase)!:` with a `BREAKING CHANGE` note naming `rebase.run`/`continue`/`skip`, `pull` with `rebase`, and `HOOK_FAILED` · **B** plain `fix(rebase):` (D-6: only hooks now run) | A | D-3: with a refusing `prepare-commit-msg`, methods that returned now throw. #363 (ADR-1320) classified the same kind of change `!`. The `HookRunner.find` addition alone would be D-6-additive |
-| DC-5 | `fixup`/`squash` melds fire the pair too (I3, I4, M10, M11; tsgit T4: none) | **A** fold: `meldGroupMember` runs § 2 (`applyPickMessageHook`) on the joined message, then `post-commit`; the squash's last member cleans as its editor path does (M11), fixup verbatim (M10); planning pins the meld refusal shape and the message bytes in interop · **B** out of scope: reported to the user as IMPACT, filed only with the user's go-ahead (ADR-1170 cap) · **C** fold the hook pair only, with the message cleanup unchanged | A | Same behaviour (a sequencer commit fires the pair), same file, and I3 shows it on every `rebase -i` with a meld. Folding it now saves a second `rebase.ts` run. C leaves M10/M11 wrong. Cost: one more interop block (I3/I4, M10/M11, a refusal) and a re-pin of the meld's refusal stop, which is not pinned here (lesson 069) |
+| DC-4 | Breaking classification | **A** `fix(rebase)!:` with a `BREAKING CHANGE` note naming `rebase.run`/`continue`/`skip`, `pull` with `rebase`, and `HOOK_FAILED` · **B** plain `fix(rebase):` (D-6: only hooks now run) | A | D-3: with a refusing `prepare-commit-msg`, methods that returned now throw. #363 (R-1320) classified the same kind of change `!`. The `HookRunner.find` addition alone would be D-6-additive |
+| DC-5 | `fixup`/`squash` melds fire the pair too (I3, I4, M10, M11; tsgit T4: none) | **A** fold: `meldGroupMember` runs § 2 (`applyPickMessageHook`) on the joined message, then `post-commit`; the squash's last member cleans as its editor path does (M11), fixup verbatim (M10); planning pins the meld refusal shape and the message bytes in interop · **B** out of scope: reported to the user as IMPACT, filed only with the user's go-ahead (R-1170 cap) · **C** fold the hook pair only, with the message cleanup unchanged | A | Same behaviour (a sequencer commit fires the pair), same file, and I3 shows it on every `rebase -i` with a meld. Folding it now saves a second `rebase.ts` run. C leaves M10/M11 wrong. Cost: one more interop block (I3/I4, M10/M11, a refusal) and a re-pin of the meld's refusal stop, which is not pinned here (lesson 069) |
 
 ### ADRs
 
@@ -490,7 +490,7 @@ where they returned. That is D-3's case (DC-4).
 Peer pairs on `forked()` (and F's shell twin where `side` is off `c2`), `DATED_ENV`, recorder
 hooks from `installHookLog`, flags from `setHookFlag`. **`state()` first gains
 `CHERRY_PICK_HEAD`, `COMMIT_EDITMSG` and `git ls-files -s`** (lesson 073), then the whole suite
-runs: a new red is a finding. Rows that touch ADR-1322's editor paths compare `COMMIT_EDITMSG`
+runs: a new red is a finding. Rows that touch R-1322's editor paths compare `COMMIT_EDITMSG`
 message-only, with the reason in the row.
 
 | Row | Pins | Suite | Assert (both tools) |
@@ -538,4 +538,4 @@ of the refusal arm, `writeCherryPickHead` on the pick stop only.
   only: run `git cherry-pick A..B` with a recorder `prepare-commit-msg` against tsgit's
   `cherryPick` on the same range and compare the logs.
 - git's stderr lines (`error: 'prepare-commit-msg' hook failed`, `Could not apply …`): display
-  text (ADR-249); `HOOK_FAILED` carries the hook's own stderr.
+  text (R-249); `HOOK_FAILED` carries the hook's own stderr.

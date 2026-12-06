@@ -19,8 +19,8 @@
 
 | # | Symptom (pinned in §3) | Where |
 |---|---|---|
-| 1 | The loose arm inflates the whole body before it checks the header claim. A blob that claims 6 bytes passes the rename size gate (ADR-902 reads the claim) and is then inflated in full: 20 × 200 MB takes **8.4 s / 579 MB** in tsgit, while git dies in **0.01 s**. On every buffered read route git refuses a body that runs past the claim. tsgit serves it on every route. | `resolveLooseArm` / `tryLoose` (`object-resolver.ts:173`, `:313`), `assertLooseSizeConsistent` (`git-object.ts:38`) |
-| 2 | `diffLines` is a minimal Myers diff that gives up at edit distance 10 000 (ADR-563) and emits a whole-file replace. git's xdiff never gives up. It also has two heuristics that tsgit lacks: it discards multi-match lines (`xdl_cleanup_records`) and it slides change groups (`xdl_change_compact` plus the indent heuristic). As a result tsgit's numstat and patch differ from git's on inputs as small as 12 lines (L4) and 13 lines (L5). | `computeMyersTrace` / `diffPresplitLinesWithBound` (`line-diff.ts:124`, `:383`) |
+| 1 | The loose arm inflates the whole body before it checks the header claim. A blob that claims 6 bytes passes the rename size gate (R-902 reads the claim) and is then inflated in full: 20 × 200 MB takes **8.4 s / 579 MB** in tsgit, while git dies in **0.01 s**. On every buffered read route git refuses a body that runs past the claim. tsgit serves it on every route. | `resolveLooseArm` / `tryLoose` (`object-resolver.ts:173`, `:313`), `assertLooseSizeConsistent` (`git-object.ts:38`) |
+| 2 | `diffLines` is a minimal Myers diff that gives up at edit distance 10 000 (R-563) and emits a whole-file replace. git's xdiff never gives up. It also has two heuristics that tsgit lacks: it discards multi-match lines (`xdl_cleanup_records`) and it slides change groups (`xdl_change_compact` plus the indent heuristic). As a result tsgit's numstat and patch differ from git's on inputs as small as 12 lines (L4) and 13 lines (L5). | `computeMyersTrace` / `diffPresplitLinesWithBound` (`line-diff.ts:124`, `:383`) |
 | 3 | Fingerprints are `Map<number, number>` and scoring does one `Map.get` per source bucket. git keeps a sorted `spanhash` array and merge-scans two of them. Reading `hash_chars` also turned up two output bugs in `buildChunkMap`: S1 (the bucket hash does not wrap to uint32) and S2 (the CR of a CRLF pair is not skipped). | `similarity.ts` (`buildChunkMap`, `countSrcCopied`, `estimateSimilarityFromMaps`), `detect-similarity-renames.ts:79` (`BlobFingerprint`) |
 
 ### 1.2 Constraining decisions
@@ -167,7 +167,7 @@ The boundary is pinned (claim 6, header `blob 6\0` = 7 bytes):
 
 A1 therefore covers exactly `headerLen + body ≤ 32`.
 
-**ADR-863's rationale, restated.** ADR-863 chose to serve the real bytes on every tsgit read for
+**R-863's rationale, restated.** R-863 chose to serve the real bytes on every tsgit read for
 two reasons. The first was to remove tsgit's own `streamBlob`/`readObject` disagreement. The
 second was that transcribing git's buffered tier means *allocating from the claim*, and the
 claim is attacker-chosen: a 12-byte blob claiming 100 MB made `git repack` write a 100 MB
@@ -175,7 +175,7 @@ object. That argument holds for the **under-run** (zero-pad) branch only.
 
 For an **overrun**, git's buffered tier allocates `min(claim, …)` and stops inflating at the
 claim. Serving the real bytes is what lets an attacker force an **unbounded** inflate
-(200 MB behind a 6-byte claim). So ADR-863's choice creates the amplification that item 1
+(200 MB behind a 6-byte claim). So R-863's choice creates the amplification that item 1
 reports. Its threat model argues for the opposite choice on the overrun branch.
 
 ### 3.2 Item 2: line counts and hunks
@@ -194,10 +194,10 @@ Patch rows compare git's hunk body with `computeHunks(a, b, 3)`.
 | **L4** | **smallest non-minimal row:** `a` = `f`×4; `b` = `u1 u2 u3 u4 f u5 u6 u7` | **8 / 4** | 7 / 3 | **7 / 3** | `xdl_cleanup_records`: in `b`, `f` has 4 matches ≥ `mlim = bogosqrt(8) = 4`, so it is `INVESTIGATE`. With 7 discards around it, `2·4 < 2 + 7`, so it is discarded. With 3 `f`s (below `mlim`) or 6 discards, git is minimal again. |
 | L4' | random mixes (`search.py`, seeds 1, 2, 3, 5, 6, 7, 10; 300–6000 lines) | e.g. 752, 2757, 3296 | 748, 2735, 3259 | equals `--minimal` | cleanup and split heuristics |
 | **L5** | **smallest patch row:** `a` = `a b c d e`, `b` = `a b c X d c d e` | `+X +d +c` then context `d` | same | `+X`, context `d`, `+c +d` | `xdl_change_compact`: the `{c,d}` group slides up and merges with `{X}` |
-| L5' | inserted C function block (`int b() {…}` between `a()` and `c()`) | hunk body equal | n/a | ✓ body. The `@@` func-name suffix is display text (ADR-249) | none |
+| L5' | inserted C function block (`int b() {…}` between `a()` and `c()`) | hunk body equal | n/a | ✓ body. The `@@` func-name suffix is display text (R-249) | none |
 
 **Root cause of L1.** tsgit's `computeMyersTrace` stops at `d > MAX_DIFF_EDIT_DISTANCE`
-(ADR-563) and returns `wholeFileFallback`, so every line counts as changed. git never stops.
+(R-563) and returns `wholeFileFallback`, so every line counts as changed. git never stops.
 Its `xdl_split` cost cap (`mxcost = max(bogosqrt(ndiags), 256)`) and snake heuristic turn an
 expensive search into a valid but non-minimal split, found in linear space. On these inputs
 git's non-minimal script still keeps 322 639 lines per file in common, and the whole-file
@@ -244,7 +244,7 @@ The loose arm takes one of two **read modes**, named by a string union rather th
   classify(type, claim, body):
       equal                         → honest; cache as today
       blob, body > claim (window)   → truncate to claim (git A1); do not cache
-      blob, body < claim            → serve body (ADR-863 residual: git zero-pads); do not cache
+      blob, body < claim            → serve body (R-863 residual: git zero-pads); do not cache
       commit/tree/tag, any mismatch → refuse (unchanged)
   ```
 
@@ -272,9 +272,9 @@ no 200 MB buffer.
 **Consequences.**
 - Rows A-diff, A-M and A-ar match git for A1 and A2.
 - A-s, A-p, A-show and A-co keep matching.
-- A3 keeps ADR-863's recorded residual.
+- A3 keeps R-863's recorded residual.
 - A-fsck stays divergent (follow-up F1, §10).
-- ADR-863 is **superseded in part**: its blob-serving list shrinks to the streaming tier. Its
+- R-863 is **superseded in part**: its blob-serving list shrinks to the streaming tier. Its
   DC-A2 (`catFile` reports the claim), its commit, tree and tag refusal, and its no-claim-sized
   allocation invariant all stay.
 
@@ -303,7 +303,7 @@ and `diffPresplitLinesWithBound` (test-only seams for the cap) are deleted along
 flag stays inside the module (`XdiffFlags`), so the property oracle can run with `need_min`
 and compare against the minimal edit distance.
 
-**Worst case replaces ADR-563's bound.** Memory is linear: class ids plus `changed` plus
+**Worst case replaces R-563's bound.** Memory is linear: class ids plus `changed` plus
 `kvd`, about 17 bytes per line per side. CPU is bounded by `mxcost` per split, just as in git.
 L1 (4.2 M lines per side) is the calibration row: its target is ≤ 3× git's wall time, with RSS
 below today's 1.8 GB. Part B2 measures it. A fully different pair stops being a "whole-file
@@ -377,7 +377,7 @@ line changed, and `xdl_recs_cmp` returns on `off1 == lim1`.
 | Overrun blob through `catFile` | Real bytes and the claim size (A-p). Unchanged |
 | `readObject { verifyHash }` on an honest blob | Unchanged. On an overrun blob it now refuses before hashing |
 | xdiff on an empty side, or both sides empty | `xdl_trim_ends` / `recs_cmp` early exits. The `M === 0 && N === 0` guard stays |
-| Lines longer than 64 KiB | No cap (ADR-558). Classification hashes them in full |
+| Lines longer than 64 KiB | No cap (R-558). Classification hashes them in full |
 | CR alone, or CR at end of buffer | git's `sz && *buf == '\n'` guard: a lone CR or a trailing CR is hashed |
 | Blob with NUL in the first 8000 bytes | Binary: CRs kept, as in git |
 | 32-bit count overflow in `counts` | Impossible: a blob is capped at 2 GiB by the compressor |
@@ -418,7 +418,7 @@ git.
   holds `diff`, `merge` or `blame`).
 - Item 3 replaces the `Map` code with typed code of similar size.
 
-The browser bundle has about 0.2 kB of headroom. Items 1 and 2 are git-mandated, so ADR-904's
+The browser bundle has about 0.2 kB of headroom. Items 1 and 2 are git-mandated, so R-904's
 bump rule applies in the crossing commit. Item 3's hash and CRLF fixes are git-mandated. Its
 typed rewrite is **not** git-mandated, which is decision candidate H7. Every part runs
 `npm run size` and records the measured figure in the commit.
@@ -502,7 +502,7 @@ Commit: `fix(objects)!: refuse loose blobs whose body overruns the header claim 
     `INVALID_OBJECT_HEADER`). Its existing A-p, A-co and A-s rows stay green unchanged.
 - Docs: the errors page row for `INVALID_OBJECT_HEADER`, and `docs/use/primitives/read-object.md`
   (overrun refuses; `catFile`/`streamBlob` serve).
-- ADR: supersede ADR-863 in part (H1).
+- ADR: supersede R-863 in part (H1).
 
 ### Part B1: `xdl_change_compact` and the indent heuristic over the current script (H4)
 
@@ -554,7 +554,7 @@ Commit: `fix(diff)!: diff lines with git's xdiff heuristics instead of bailing a
     in `merge-interop`.
 - Bench: `diff.bench.ts`, `diff-whitespace.bench.ts` and `blame.bench.ts` through `bench:ab`.
   The L1 wall time and RSS go in the commit message.
-- ADR: supersede ADR-563 (H3).
+- ADR: supersede R-563 (H3).
 - Docs: `docs/use/commands/diff.md`: drop the "degrades above …" statement if present; grep
   `docs/` for `10 000` / `MAX_DIFF_EDIT_DISTANCE`.
 
@@ -616,7 +616,7 @@ Commit: `perf(diff): fingerprint blobs into sorted typed arrays and merge-scan t
 ## 9. Test strategy (summary)
 
 - Interop rows are the only proof of faithfulness (§3 → §8). Each row reconstructs git's text
-  from structured fields (ADR-249).
+  from structured fields (R-249).
 - Properties:
   - `inflateHead` ≡ a prefix of `inflate`;
   - the xdiff script is valid, count ≥ minimal, and `need_min` gives exactly the minimal count;
@@ -633,22 +633,22 @@ Commit: `perf(diff): fingerprint blobs into sorted typed arrays and merge-scan t
 - **F1:** `fsck` does not report size liars (A-fsck). git reports `hash-path mismatch` or
   `corrupt loose object`. tsgit's fsck has no loose-content re-hash at the claimed size. This is
   a separate change to fsck's findings model.
-- **F2:** A3 under-run blobs are served instead of zero-padded (ADR-863 residual, kept). An
+- **F2:** A3 under-run blobs are served instead of zero-padded (R-863 residual, kept). An
   under-running commit still refuses where `git log` accepts it.
 - **F3:** the `diff`/`binary` attribute for the CRLF `is_text` decision, if C2 finds it is not
   plumbed through.
 - **F4:** `diff.indentHeuristic=false`, `--minimal`, and `diff.algorithm=patience|histogram` as
   config and options (H4).
-- Not in scope: git's `--no-index` surface, and function-name `@@` suffixes (display, ADR-249).
+- Not in scope: git's `--no-index` surface, and function-name `@@` suffixes (display, R-249).
 
 ## 11. Decision candidates
 
 | # | Choice | Options | Recommendation |
 |---|---|---|---|
-| **H1** | What a loose read does with a blob whose body does not match its header claim (item 1 scope; revisits ADR-863) | **(a)** Transcribe git's tiers. Buffered reads (`readObject`, `readBlob`, diff, rename/break, archive, blame, grep, merge) inflate at most `headerLen + claim`: overrun beyond the 32-byte window refuses, overrun inside it truncates to the claim. Streaming-tier routes (`catFile` content, `show` blob, `streamBlob`, checkout) keep serving the real bytes. Under-run keeps ADR-863's residual (serve the body). Supersede ADR-863 in part. · **(b)** Bound and refuse every overrun on every route, `catFile`/`show`/`streamBlob`/checkout included: one rule. · **(c)** Bound only rename/break hydration and leave ADR-863 elsewhere. | **(a).** It matches every pinned A1/A2 row except fsck (F1) and removes the amplification on every buffered route. ADR-863's own threat model (no allocation from the claim) holds, because an overrun allocates at most the claim. (b) diverges on A-p, A-show and A-co, git's most common blob reads, which tsgit matches today. (c) leaves A-diff and A-ar divergent, and leaves the same unbounded inflate reachable through `diff` without `-M`. |
-| **H2** | How the loose arm learns the claim before inflating | **(a)** Port change: `inflate(data, maxOutputBytes?)` plus a truncating `inflateHead(data, max)`. A 33-byte head, then a capped one-shot. Measured +1.3 µs per loose read on node. · **(b)** No port change: read the header through `createInflateStream` (as `readLooseHeader` does), then `streamInflate(…, headerLen + claim)`. Measured 55 µs against 2 µs per object. · **(c)** Bound only where the claim is already known (hydration after the ADR-902 header read). | **(a).** It is the only option that bounds every buffered route without a 25× regression on the loose hot path. (b) is simpler but is measured as a hot-path regression. (c) cannot deliver H1 (a). |
-| **H3** | Line-diff engine; supersedes ADR-563's `MAX_DIFF_EDIT_DISTANCE` bail | **(a)** Transcribe xdiff's Myers pipeline (classify, `trim_ends`, `cleanup_records`, `recs_cmp`/`split` with both heuristics) as the single engine behind every `diffLines` consumer (numstat, patch, blame, merge, range-diff, patch-id). Supersede ADR-563: linear memory and git's `mxcost` bound replace the bail. · **(b)** Same engine, but only for the diff stat and patch surfaces. Blame, merge and range-diff keep the bounded minimal Myers. · **(c)** Only lift the cap: a linear-space minimal Myers with no bail. | **(a).** Only (a) fixes L1–L5 on every surface. git runs one engine for diff, blame and merge, so (b) creates two tsgit engines that disagree with each other and leaves blame and merge divergent on L4-class input. (c) fixes L1–L3 but leaves L4 (numstat) and L5 (patch) wrong, and a minimal diff on L1 costs git's `--minimal` time, which git itself avoids by default. Risk: blame and merge rows are unpinned (§5); B1/B2 pin them first. |
+| **H1** | What a loose read does with a blob whose body does not match its header claim (item 1 scope; revisits R-863) | **(a)** Transcribe git's tiers. Buffered reads (`readObject`, `readBlob`, diff, rename/break, archive, blame, grep, merge) inflate at most `headerLen + claim`: overrun beyond the 32-byte window refuses, overrun inside it truncates to the claim. Streaming-tier routes (`catFile` content, `show` blob, `streamBlob`, checkout) keep serving the real bytes. Under-run keeps R-863's residual (serve the body). Supersede R-863 in part. · **(b)** Bound and refuse every overrun on every route, `catFile`/`show`/`streamBlob`/checkout included: one rule. · **(c)** Bound only rename/break hydration and leave R-863 elsewhere. | **(a).** It matches every pinned A1/A2 row except fsck (F1) and removes the amplification on every buffered route. R-863's own threat model (no allocation from the claim) holds, because an overrun allocates at most the claim. (b) diverges on A-p, A-show and A-co, git's most common blob reads, which tsgit matches today. (c) leaves A-diff and A-ar divergent, and leaves the same unbounded inflate reachable through `diff` without `-M`. |
+| **H2** | How the loose arm learns the claim before inflating | **(a)** Port change: `inflate(data, maxOutputBytes?)` plus a truncating `inflateHead(data, max)`. A 33-byte head, then a capped one-shot. Measured +1.3 µs per loose read on node. · **(b)** No port change: read the header through `createInflateStream` (as `readLooseHeader` does), then `streamInflate(…, headerLen + claim)`. Measured 55 µs against 2 µs per object. · **(c)** Bound only where the claim is already known (hydration after the R-902 header read). | **(a).** It is the only option that bounds every buffered route without a 25× regression on the loose hot path. (b) is simpler but is measured as a hot-path regression. (c) cannot deliver H1 (a). |
+| **H3** | Line-diff engine; supersedes R-563's `MAX_DIFF_EDIT_DISTANCE` bail | **(a)** Transcribe xdiff's Myers pipeline (classify, `trim_ends`, `cleanup_records`, `recs_cmp`/`split` with both heuristics) as the single engine behind every `diffLines` consumer (numstat, patch, blame, merge, range-diff, patch-id). Supersede R-563: linear memory and git's `mxcost` bound replace the bail. · **(b)** Same engine, but only for the diff stat and patch surfaces. Blame, merge and range-diff keep the bounded minimal Myers. · **(c)** Only lift the cap: a linear-space minimal Myers with no bail. | **(a).** Only (a) fixes L1–L5 on every surface. git runs one engine for diff, blame and merge, so (b) creates two tsgit engines that disagree with each other and leaves blame and merge divergent on L4-class input. (c) fixes L1–L3 but leaves L4 (numstat) and L5 (patch) wrong, and a minimal diff on L1 costs git's `--minimal` time, which git itself avoids by default. Risk: blame and merge rows are unpinned (§5); B1/B2 pin them first. |
 | **H4** | Indent heuristic and its configuration | **(a)** Always on (git's default). `diff.indentHeuristic`, `--minimal` and the algorithm options become follow-up F4. · **(b)** Honour `diff.indentHeuristic` now: a config read on diff, blame and merge, and a new option. · **(c)** Compaction without the indent heuristic. | **(a).** Default-config parity is what the interop suite pins. (b) widens the public surface and the config plumbing of three commands in a PR that is already large. (c) diverges from git's default on L5' and similar inputs. |
 | **H5** | The two `hash_chars` bugs found while designing item 3 (S1 bucket hash not wrapped to uint32; S2 CR of CRLF not skipped) | **(a)** Fold both in as `fix(diff)` commits C1 and C2 before the typed rewrite, so the rewrite's oracle is the faithful Map. · **(b)** Fold in S1 only and defer S2, which needs `isText` plumbing and possibly attributes. · **(c)** Defer both, keeping C3 output-identical to today. | **(a).** Both are pinned rename and break divergences in the function C3 rewrites. Folding them in first costs one property oracle. Deferring them means the rewrite freezes known-wrong output behind a property test. |
 | **H6** | Fingerprint build strategy | **(a)** Hybrid: packed-sort below `HASHBASE` bytes, dense `Uint32Array(HASHBASE)` bucket accumulator above. Fastest on both ends; transient memory bounded (≤ 4 × size, or a fixed 862 kB). · **(b)** Packed-sort only: smallest code, but transient memory is up to 4 × blob size (128 MiB for a 32 MiB all-LF blob). · **(c)** Transcribe git's open-addressing `spanhash_top` then sort: bounded at 2 MiB, but builds 1.8× slower than packed (822 ms against 462 ms for 100 × 1 MiB). | **(a).** Measured best on small (17 ms against a 45 ms dense-only build) and large inputs, with bounded memory. (b) trades a hostile-input memory spike for a few hundred bytes. (c) is faithful in shape only; the output is identical under every option. |
-| **H7** | Bundle growth from item 3's typed rewrite (not git-mandated; the browser bundle has about 0.2 kB of headroom) | **(a)** C3 must be size-neutral on every size-limit entry. If it is over, trim (for example, share the fold loop between pack and dense). Only git-mandated commits (A1, A2, B1, B2, C1, C2) bump under ADR-904. · **(b)** A new ADR extends ADR-904 to measured performance growth, bumping at measured + 0.25 kB with the `bench:ab` figure in the commit. · **(c)** Take H6 (b) to minimise code and accept its memory profile. | **(a).** It keeps ADR-904's rule intact. The typed code replaces Map code of similar size, so neutrality is plausible and is measured in C3. If C3 cannot reach it, escalate with the measured delta instead of pre-authorizing growth (b). |
+| **H7** | Bundle growth from item 3's typed rewrite (not git-mandated; the browser bundle has about 0.2 kB of headroom) | **(a)** C3 must be size-neutral on every size-limit entry. If it is over, trim (for example, share the fold loop between pack and dense). Only git-mandated commits (A1, A2, B1, B2, C1, C2) bump under R-904. · **(b)** A new ADR extends R-904 to measured performance growth, bumping at measured + 0.25 kB with the `bench:ab` figure in the commit. · **(c)** Take H6 (b) to minimise code and accept its memory profile. | **(a).** It keeps R-904's rule intact. The typed code replaces Map code of similar size, so neutrality is plausible and is measured in C3. If C3 cannot reach it, escalate with the measured delta instead of pre-authorizing growth (b). |

@@ -87,4 +87,4 @@ await repo.commit({ message: 'resolve conflict' });
 
 - Primitives: [`createCommit`](../primitives/create-commit.md), [`writeTree`](../primitives/write-tree.md), [`recordRefUpdate`](../primitives/internals.md#recordrefupdate), [`runHook`](../primitives/run-hook.md)
 - Related commands: [`add`](add.md), [`merge`](merge.md), [`reset`](reset.md)
-- ADRs: [065](../../adr/065-hook-runner-port.md), [066](../../adr/066-hooks-default-on.md), [067](../../adr/067-commit-msg-editmsg-roundtrip.md), [068](../../adr/068-windows-hook-execution.md), [442](../../adr/442-reuse-command-runner-for-signing.md), [445](../../adr/445-narrow-commit-signature-injection-guard.md), [446](../../adr/446-signing-success-exit-and-armor.md), [447](../../adr/447-off-node-signing-hard-refuse.md), [627](../../adr/627-boolean-config-values-are-refused-as-git-refuses-them.md)
+- Rulings: [R-065](../../RULINGS.md), [R-066](../../RULINGS.md), [R-067](../../RULINGS.md), [R-068](../../RULINGS.md), [R-442](../../RULINGS.md), [R-445](../../RULINGS.md), [R-446](../../RULINGS.md), [R-447](../../RULINGS.md), [R-1346](../../RULINGS.md)

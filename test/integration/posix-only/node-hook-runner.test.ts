@@ -4,7 +4,7 @@
  * integration behaves as the unit test's fake assumes — exhaustive branch
  * coverage lives in `test/unit/adapters/node/node-hook-runner.test.ts`.
  *
- * Shell-script hooks are POSIX-bound (Windows needs a shell on PATH — ADR-068),
+ * Shell-script hooks are POSIX-bound (Windows needs a shell on PATH — R-068),
  * so this lives in `posix-only/` rather than the unit suite.
  *
  * @proves

@@ -10,9 +10,9 @@
 > Add the tracked-dirty guard to `merge`'s conflict write path (conflict-wide,
 > not distinct-types-specific) + pin refusal parity with interop.
 >
-> Status: draft → self-reviewed ×3 → accepted → revised against ADRs 342–345
+> Status: draft → self-reviewed ×3 → accepted → revised against R-342–R-345
 >
-> All four decisions are now **resolved** (ADRs 342/343/344/345). Decisions 1, 2, 4
+> All four decisions are now **resolved** (R-342/R-343/R-344/R-345). Decisions 1, 2, 4
 > landed **as recommended**; **Decision 3 deviated** — the user chose to discriminate
 > the refusal by class, and the accepted shape is **two class-keyed arrays**
 > `WORKING_TREE_DIRTY { localChanges, untracked }`, not the `reason` enum the
@@ -75,7 +75,7 @@ When this ships:
 1. A `repo.merge.run` that would materialise a conflict overwriting a **tracked,
    locally-modified** working file refuses with
    `WORKING_TREE_DIRTY { localChanges, untracked }` carrying the offending path in
-   `localChanges` (ADR-344) **before any disk write** — working tree, index, and
+   `localChanges` (R-344) **before any disk write** — working tree, index, and
    HEAD untouched, no `MERGE_HEAD`/`MERGE_MSG`/`ORIG_HEAD` written, no `index.lock`
    leaked.
 2. The guard is **conflict-wide**: it covers every path the conflicting merge
@@ -84,7 +84,7 @@ When this ships:
    targets.
 3. The existing **untracked**-overwrite refusal (distinct-types rename target,
    S7) keeps refusing — now carrying the offending path in the `untracked` array
-   of `WORKING_TREE_DIRTY { localChanges, untracked }` (ADR-344), through the
+   of `WORKING_TREE_DIRTY { localChanges, untracked }` (R-344), through the
    unified pass.
 4. A tracked-dirty path the merge does **not** touch (unchanged on both sides)
    does **not** refuse; the merge proceeds and the dirty file survives.
@@ -92,12 +92,12 @@ When this ships:
    the worktree, **does** refuse (its path in `localChanges`) even though that
    path alone would not conflict.
 6. Each class array is sorted **ascending** with the existing path comparator, and
-   `localChanges` is the block reported before `untracked` (ADR-345). A path that
+   `localChanges` is the block reported before `untracked` (R-345). A path that
    is **both** classes resolves to `localChanges` only (ORD2) — never present in
    both arrays.
 7. Refusal parity is pinned against real `git` in
    `test/integration/*-interop.test.ts`, reconstructing git's two prose blocks
-   from the two structured arrays per ADR-249.
+   from the two structured arrays per R-249.
 8. No regression to the clean/fast-forward dirty refusal or the apply consumers —
    both updated to the two-array shape and kept green.
 
@@ -152,7 +152,7 @@ Derived rules:
   by merge:` + `Please commit your changes or stash them before you merge.`;
   untracked → `The following untracked working tree files would be overwritten by
   merge:` + `Please move or remove them before you merge.`. **Both are exit 2.**
-  Per **Decision 3 (resolved, ADR-344)** the two conditions are **discriminated**
+  Per **Decision 3 (resolved, R-344)** the two conditions are **discriminated**
   into two class-keyed arrays on a single code:
   `WORKING_TREE_DIRTY { localChanges, untracked }`. A refusal is raised when
   either array is non-empty; a consumer reconstructs git's prose blocks straight
@@ -164,7 +164,7 @@ Derived rules:
 - **R5 — ordering: tracked-dirty (local changes) is reported before untracked.**
   When both classes are present git prints the local-changes block first (ORD1),
   and when they overlap on the same logical operation the local-changes refusal
-  short-circuits the untracked probe (ORD2). Per **Decision 4 (resolved, ADR-345)**
+  short-circuits the untracked probe (ORD2). Per **Decision 4 (resolved, R-345)**
   each class array is sorted ascending and `localChanges` is the first-reported
   block; an ORD2 path lands in `localChanges` only and never in `untracked`. The
   unified pass therefore runs tracked-dirty collection before untracked, and the
@@ -178,7 +178,7 @@ Derived rules:
   which probed `ctx.fs.exists` — a `realpath`-following call on the node adapter
   (`node-file-system.ts:451`) that returns **false** for a dangling link. A naive
   fold leaving that probe as `ctx.fs.exists` would have **regressed the
-  dangling-symlink case**. **Decision 2 (resolved, ADR-343) mandates switching the
+  dangling-symlink case**. **Decision 2 (resolved, R-343) mandates switching the
   unified check's untracked-presence probe to `lstat`**, so DG1 is preserved on the
   merge path and **fixed** on the apply consumers (where it was an unpinned
   divergence).
@@ -221,7 +221,7 @@ Derived rules:
     untracked-present (`byPath.get === undefined` then `ctx.fs.exists`, the
     `untracked` class); **private const**; takes `(ctx, paths: Set<FilePath>,
     currentIndex: GitIndex)`; **today returns** flat `ReadonlyArray<FilePath>`.
-    Under ADRs 342/343/344 it is **promoted** and its return becomes
+    Under R-342/R-343/R-344 it is **promoted** and its return becomes
     `{ localChanges, untracked }` with the untracked branch probing `ctx.fs.lstat`.
     The `WorktreeMergeResult` `would-overwrite` arm (`:69`) likewise carries the two
     arrays instead of `paths`.
@@ -239,7 +239,7 @@ Derived rules:
 
 - `src/domain/commands/error.ts` — **today** `WORKING_TREE_DIRTY { paths }`
   (`:8` union member, `:213` `workingTreeDirty()` factory), the unified merge-family
-  would-overwrite code with no discriminator. **ADR-344 changes it to**
+  would-overwrite code with no discriminator. **R-344 changes it to**
   `WORKING_TREE_DIRTY { localChanges: ReadonlyArray<FilePath>, untracked: ReadonlyArray<FilePath> }`.
   Its current consumers (all migrate to the two-array shape — see Consumers):
   `asMergeDirtyError` (`merge.ts:213`), the merge untracked-blockers refusal
@@ -277,7 +277,7 @@ Derived rules:
 
 A conflict-wide would-overwrite pre-flight is added to the merge conflict path,
 refusing with `workingTreeDirty({ localChanges, untracked })` before any write
-(Decision 3 resolved, ADR-344). The path set is **`changedPaths`** (clean outcomes
+(Decision 3 resolved, R-344). The path set is **`changedPaths`** (clean outcomes
 that change ours + every conflict's `recordedPaths`) — the same set the apply
 primitive uses. The dirty predicate is **`findWouldOverwrite`**, now returning the
 two classes **separately**: a changed path that is tracked and working-tree-modified
@@ -285,19 +285,19 @@ two classes **separately**: a changed path that is tracked and working-tree-modi
 to `localChanges`; a changed path **not** in the stage-0 index but present on disk
 (the `byPath.get(path) === undefined` branch) goes to `untracked`. The untracked
 branch's presence probe switches from `ctx.fs.exists` to `ctx.fs.lstat` (Decision 2
-resolved, ADR-343) so a dangling-symlink squat still refuses (R8/DG1). The existing
+resolved, R-343) so a dangling-symlink squat still refuses (R8/DG1). The existing
 untracked pre-flight `collectUntrackedRenameBlockers` is **removed** — its
 distinct-types rename targets are in `changedPaths`'s `recordedPaths` and are now
 flagged by the unified pass's `untracked` branch.
 
 The shared check **promotes `changedPaths` + `findWouldOverwrite` to a shared
-internal primitive** (Decision 1 resolved, ADR-342) that both
+internal primitive** (Decision 1 resolved, R-342) that both
 `apply-merge-to-worktree.ts` and `merge.ts` call. Both surfaces already compute the
 *same* logical set and run the *same* dirty predicate; the only reason it was
 duplicated is that `findWouldOverwrite` was born private to the apply primitive. The
 promoted predicate returns a `{ localChanges: ReadonlyArray<FilePath>, untracked:
 ReadonlyArray<FilePath> }` shape (each class array, before sorting); the sort is
-applied at the refusal-construction boundary (ADR-345).
+applied at the refusal-construction boundary (R-345).
 
 Inputs the shared check needs, and whether `merge` has them at the pre-flight
 point:
@@ -322,29 +322,29 @@ Inside the merge conflict path, before any write and before
 2. Compute `changedPaths(outcomes, conflicts, ours)`.
 3. Run the **single unified `findWouldOverwrite` pass** over that set, collecting
    tracked-dirty paths into `localChanges` and untracked-present paths into
-   `untracked` (the `lstat` probe, ADR-343). A path that is both is recorded in
+   `untracked` (the `lstat` probe, R-343). A path that is both is recorded in
    `localChanges` only (ORD2 de-dup).
-4. If either class is non-empty → sort each ascending (ADR-345) and
+4. If either class is non-empty → sort each ascending (R-345) and
    `throw workingTreeDirty({ localChanges, untracked })`.
 
 This **subsumes** `collectUntrackedRenameBlockers` (Decision 2 resolved,
-ADR-343): the unified `findWouldOverwrite` flags untracked-but-present paths (the
+R-343): the unified `findWouldOverwrite` flags untracked-but-present paths (the
 `byPath.get(path) === undefined` branch), and the distinct-types rename targets are
 in `recordedPaths`. The fold is faithful **only** because the unified check's
 untracked-presence probe is switched to `ctx.fs.lstat` — matching
 `collectUntrackedRenameBlockers`'s prior `lstat` semantics and git's `lstat`-based
 probe, so a *dangling* untracked symlink squat still refuses (R8/DG1). The earlier
 draft flagged that a naive fold leaving the probe as `ctx.fs.exists` would regress
-DG1; ADR-343 mandates the `lstat` switch, closing that gap. `collectUntrackedRename
+DG1; R-343 mandates the `lstat` switch, closing that gap. `collectUntrackedRename
 Blockers` is then removed.
 
-### Error structured shape (R4, ADR-249, ADR-344) — RESOLVED, two class arrays
+### Error structured shape (R4, R-249, R-344) — RESOLVED, two class arrays
 
 git emits two textually distinct refusals (local-changes vs untracked), both
-exit 2. Per ADR-249 the library emits **structured data**, not the rendered string,
+exit 2. Per R-249 the library emits **structured data**, not the rendered string,
 but the structured shape must let a consumer reconstruct what git printed.
 
-**Decision 3 is resolved (ADR-344) and deviated from the draft recommendation.**
+**Decision 3 is resolved (R-344) and deviated from the draft recommendation.**
 The draft recommended keeping the single `WORKING_TREE_DIRTY { paths }`; the user
 chose to **discriminate by class**. The accepted shape is **two class-keyed
 arrays** — *not* a `reason` enum:
@@ -360,7 +360,7 @@ A refusal is raised when **either** array is non-empty. The `reason` enum form w
 **rejected** because a single per-error `reason` cannot represent **ORD1** — git
 prints **both** a local-changes block **and** an untracked block in one refusal when
 both classes are present non-overlapping — and choosing it would force a divergence
-from git's dual-block output. Each array is sorted ascending (ADR-345);
+from git's dual-block output. Each array is sorted ascending (R-345);
 `localChanges` is the block git prints first; an ORD2 path (both classes) resolves
 to `localChanges` only.
 
@@ -446,7 +446,7 @@ to `localChanges` only.
   `working tree has uncommitted changes: ${data.paths.length} files`. Becomes
   `${data.localChanges.length + data.untracked.length} files` (the count is the sum
   of both classes; the message stays a count summary, not git's prose, per
-  ADR-249).
+  R-249).
 
 ### Sparse (R6)
 
@@ -463,13 +463,13 @@ widened.
 the already-covered cases — they call `findWouldOverwrite` via
 `applyMergeToWorktree`. The accepted ADRs ripple into them as follows:
 
-- **ADR-342** — the apply primitive is refactored to call the promoted shared check;
+- **R-342** — the apply primitive is refactored to call the promoted shared check;
   behaviour identical for the existing example/interop set.
-- **ADR-343** — the untracked-presence probe changes `fs.exists`→`lstat`, which
+- **R-343** — the untracked-presence probe changes `fs.exists`→`lstat`, which
   **fixes** the apply consumers' currently-uncovered dangling-symlink-squat edge to
   match git (DG1) — a faithfulness improvement, not a regression, re-verified by a
   new apply/stash dangling-symlink check (existing tests use regular files only).
-- **ADR-344** — the `would-overwrite` arm now returns `{ localChanges, untracked }`,
+- **R-344** — the `would-overwrite` arm now returns `{ localChanges, untracked }`,
   so the five `would-overwrite` call sites pass both classes through to
   `workingTreeDirty({ localChanges, untracked })`; `assertCleanWorkTree` moves to
   `{ localChanges: [...dirty], untracked: [] }`; and stash flattens both classes
@@ -488,10 +488,10 @@ All four decisions are **resolved**. The analysis is retained below; the
 
 | # | Choice | Alternatives (≤3) | Original recommendation | Resolution |
 |---|---|---|---|---|
-| 1 | Reuse vs extract the guard | (a) **Promote `changedPaths` + `findWouldOverwrite` to a shared primitive** both `merge` and `apply-merge-to-worktree` call; (b) duplicate the logic inline in `merge` (copy the two functions); (c) call `applyMergeToWorktree` from `merge`'s conflict path wholesale | **(a)** — the two surfaces compute the identical set and run the identical dirty predicate; the only reason it is private is birthplace. Promotion is a clean DRY lift. (c) is wrong — `merge` owns its own index/tree/MERGE_MSG ceremony and cannot delegate the whole write path; (b) re-introduces the divergence this item exists to close | **RESOLVED → (a), as recommended ([ADR-342](../adr/342-promote-would-overwrite-guard-to-shared-primitive.md)).** The apply primitive is refactored to call the promotion; its observable behaviour stays byte-identical for the existing suites |
-| 2 | Fold `collectUntrackedRenameBlockers` into the unified check, or keep both | (a) **Fold into one ordered `findWouldOverwrite` pass, switching its untracked-presence probe from `fs.exists` to `lstat`** (so a dangling symlink squat still refuses, R8/DG1); (b) keep `collectUntrackedRenameBlockers` as-is and add the tracked-dirty guard as a separate pass before it; (c) fold but leave the probe as `fs.exists` | **(a)** — one ordered pass naturally reports local-changes before untracked (ORD1), de-dupes the overlap (ORD2), and removes duplicated logic, but only after the mandatory `lstat` switch. (c) **rejected** — regresses DG1. (b) safe fallback if the probe switch ripples unexpectedly | **RESOLVED → (a), as recommended ([ADR-343](../adr/343-fold-untracked-guard-lstat-presence-probe.md)).** One ordered pass; untracked probe switched to `lstat`; `collectUntrackedRenameBlockers` removed (its rename targets are in `recordedPaths`). The apply consumers' `fs.exists`→`lstat` switch is re-verified by a new dangling-symlink check |
-| 3 | Error structured shape: discriminate the two refusal conditions or not | (a) **Keep single `WORKING_TREE_DIRTY { paths }`** (consumer reconstructs prose from context); (b) add `reason: 'local-changes' \| 'untracked'`; (c) split into two path arrays (`localChanges`, `untracked`) | **(a)** — ADR-249 binds data + exit, not prose; exit is 2 for both and `paths` carries the offenders, so a discriminator looked like an isolated untested split | **RESOLVED → DEVIATED. The user chose to discriminate; the accepted form is (c) two class-keyed arrays `{ localChanges, untracked }` ([ADR-344](../adr/344-discriminate-would-overwrite-refusal-by-class.md)).** Option (b)'s `reason` enum was **rejected** — a single per-error `reason` cannot represent **ORD1** (git prints both blocks in one refusal), forcing a divergence from git. The two-array shape is the only one faithful to ORD1. See *Error structured shape* for the full ripple |
-| 4 | Path ordering / first-guard semantics | (a) **Sort ascending** (git lists ascending within a block) and report local-changes before untracked so a path that is both appears once as local-changes; (b) preserve discovery (`Set`) order; (c) match git's cross-block order within a flat array | **(a)** — git lists ascending within each block (M1) and reports local-changes first (ORD1/ORD2); `sortedRecordedPaths`/`comparePaths` already exist. (b) non-deterministic | **RESOLVED → (a), as recommended ([ADR-345](../adr/345-sort-would-overwrite-paths-local-changes-first.md)).** Each class array sorted ascending; `localChanges` reported before `untracked`; an ORD2 path lands in `localChanges` only. Sorting applied at the refusal-construction boundary; the internal `changedPaths` set stays order-agnostic |
+| 1 | Reuse vs extract the guard | (a) **Promote `changedPaths` + `findWouldOverwrite` to a shared primitive** both `merge` and `apply-merge-to-worktree` call; (b) duplicate the logic inline in `merge` (copy the two functions); (c) call `applyMergeToWorktree` from `merge`'s conflict path wholesale | **(a)** — the two surfaces compute the identical set and run the identical dirty predicate; the only reason it is private is birthplace. Promotion is a clean DRY lift. (c) is wrong — `merge` owns its own index/tree/MERGE_MSG ceremony and cannot delegate the whole write path; (b) re-introduces the divergence this item exists to close | **RESOLVED → (a), as recommended ([R-342](../RULINGS.md)).** The apply primitive is refactored to call the promotion; its observable behaviour stays byte-identical for the existing suites |
+| 2 | Fold `collectUntrackedRenameBlockers` into the unified check, or keep both | (a) **Fold into one ordered `findWouldOverwrite` pass, switching its untracked-presence probe from `fs.exists` to `lstat`** (so a dangling symlink squat still refuses, R8/DG1); (b) keep `collectUntrackedRenameBlockers` as-is and add the tracked-dirty guard as a separate pass before it; (c) fold but leave the probe as `fs.exists` | **(a)** — one ordered pass naturally reports local-changes before untracked (ORD1), de-dupes the overlap (ORD2), and removes duplicated logic, but only after the mandatory `lstat` switch. (c) **rejected** — regresses DG1. (b) safe fallback if the probe switch ripples unexpectedly | **RESOLVED → (a), as recommended ([R-343](../RULINGS.md)).** One ordered pass; untracked probe switched to `lstat`; `collectUntrackedRenameBlockers` removed (its rename targets are in `recordedPaths`). The apply consumers' `fs.exists`→`lstat` switch is re-verified by a new dangling-symlink check |
+| 3 | Error structured shape: discriminate the two refusal conditions or not | (a) **Keep single `WORKING_TREE_DIRTY { paths }`** (consumer reconstructs prose from context); (b) add `reason: 'local-changes' \| 'untracked'`; (c) split into two path arrays (`localChanges`, `untracked`) | **(a)** — R-249 binds data + exit, not prose; exit is 2 for both and `paths` carries the offenders, so a discriminator looked like an isolated untested split | **RESOLVED → DEVIATED. The user chose to discriminate; the accepted form is (c) two class-keyed arrays `{ localChanges, untracked }` ([R-344](../RULINGS.md)).** Option (b)'s `reason` enum was **rejected** — a single per-error `reason` cannot represent **ORD1** (git prints both blocks in one refusal), forcing a divergence from git. The two-array shape is the only one faithful to ORD1. See *Error structured shape* for the full ripple |
+| 4 | Path ordering / first-guard semantics | (a) **Sort ascending** (git lists ascending within a block) and report local-changes before untracked so a path that is both appears once as local-changes; (b) preserve discovery (`Set`) order; (c) match git's cross-block order within a flat array | **(a)** — git lists ascending within each block (M1) and reports local-changes first (ORD1/ORD2); `sortedRecordedPaths`/`comparePaths` already exist. (b) non-deterministic | **RESOLVED → (a), as recommended ([R-345](../RULINGS.md)).** Each class array sorted ascending; `localChanges` reported before `untracked`; an ORD2 path lands in `localChanges` only. Sorting applied at the refusal-construction boundary; the internal `changedPaths` set stays order-agnostic |
 
 ## Test strategy
 
@@ -503,7 +503,7 @@ twin git-peer / tsgit harness per `merge-conflict-interop.test.ts`
 `-c merge.conflictStyle=merge`). One slice per in-scope evidence row,
 reconstructing git's two prose blocks from the structured
 `WORKING_TREE_DIRTY { localChanges, untracked }` + the captured peer exit/stderr
-(ADR-249) — local-changes paths from `localChanges`, untracked paths from
+(R-249) — local-changes paths from `localChanges`, untracked paths from
 `untracked`, each rendered ascending, local-changes block first:
 
 - **S13** — single tracked-dirty content-conflict path: both tools refuse; tsgit
@@ -521,7 +521,7 @@ reconstructing git's two prose blocks from the structured
   `conflict.path` in `localChanges` (the dirty guard reaches distinct-types).
 - **S7 / S7b** — untracked-add and distinct-types untracked rename-target squat:
   both refuse with the path in `untracked`, `localChanges` = `[]`; re-pins that the
-  existing untracked refusal is unchanged after folding (ADR-343) — and that it now
+  existing untracked refusal is unchanged after folding (R-343) — and that it now
   routes through the unified pass's `untracked` branch.
 - **ORD1** — tracked-dirty conflict path **and** non-overlapping untracked squat:
   both tools refuse; assert tsgit's `localChanges` carries the tracked-dirty
@@ -534,7 +534,7 @@ reconstructing git's two prose blocks from the structured
   short-circuit; the overlapping path appears once, in `localChanges`).
 - **DG1** — untracked **dangling** symlink squatting a distinct-types rename
   target: both refuse with the dangling-link path in `untracked` — pins the
-  `lstat` probe (ADR-343), distinguishing it from the old `fs.exists` behaviour
+  `lstat` probe (R-343), distinguishing it from the old `fs.exists` behaviour
   that would not have refused.
 - **SP1** — sparse-excluded conflict path: no refusal, conflict materialised,
   `MERGE_HEAD` written (the guard's `absent` predicate exempts it).
@@ -560,13 +560,13 @@ reconstructing git's two prose blocks from the structured
   `{ localChanges, untracked }` shape; `checkoutOverwriteDirty` factory test
   (`:545`) updates if `CHECKOUT_OVERWRITE_DIRTY` is enriched with the two classes;
   the `WORKING_TREE_DIRTY` renderer test asserts the summed count.
-- The promoted shared primitive (ADR-342) gets its own
+- The promoted shared primitive (R-342) gets its own
   `find-would-overwrite.test.ts` (or stays in the apply primitive's test) —
   tracked-dirty → `localChanges`, untracked-present → `untracked`,
   clean-changes-ours superset, per-class ascending sort, ORD2 de-dup
   (a both-classes path lands in `localChanges` only); the existing apply/stash
   interop proves the refactor is behaviour-preserving.
-- **Apply/stash dangling-symlink check (ADR-343).** The `fs.exists`→`lstat` switch
+- **Apply/stash dangling-symlink check (R-343).** The `fs.exists`→`lstat` switch
   changes the apply consumers' untracked-present branch for dangling symlinks;
   existing apply/stash tests use regular files only. Add a unit/interop check (e.g.
   in the stash or cherry-pick apply suite) where an untracked **dangling** symlink
@@ -586,7 +586,7 @@ Touch the four lenses against the changed code:
    untracked-present changed path makes `untracked` non-empty; adding only
    untouched/clean-unchanged paths adds to neither; and a path counted in
    `localChanges` is never also in `untracked` (ORD2 de-dup invariant). Ships as a
-   `*.properties.test.ts` sibling **iff** the promoted primitive (ADR-342) is
+   `*.properties.test.ts` sibling **iff** the promoted primitive (R-342) is
    exported for direct testing and the oracle is not a verbatim copy of the
    production loop; otherwise the example sweep above covers it. Recommended only if
    the export lands.
@@ -600,29 +600,29 @@ Touch the four lenses against the changed code:
 `distinct-types-with-base-interop` (S7 row), `cherry-pick`/`revert`/`rebase`/
 `stash` interop — all must stay byte-identical on the **refusal-condition / which-
 paths-refuse** axis (the apply consumers' behaviour is unchanged for regular-file
-cases; the guard's home moves to the promoted primitive, ADR-342). Any assertion
+cases; the guard's home moves to the promoted primitive, R-342). Any assertion
 that reads the structured `WORKING_TREE_DIRTY` payload (or stash's flattened
-`STASH_APPLY_WOULD_OVERWRITE`) updates to the two-array shape (ADR-344).
+`STASH_APPLY_WOULD_OVERWRITE`) updates to the two-array shape (R-344).
 
 ## Out of scope
 
 - **Display strings** — `Your local changes…` / `The following untracked…` and
-  their suffixes are the consumer's job per ADR-249; the structured
+  their suffixes are the consumer's job per R-249; the structured
   `WORKING_TREE_DIRTY { localChanges, untracked }` (each class sorted, local-changes
   first) + exit semantics suffice to reconstruct both blocks in the interop test.
 - **Clean / fast-forward dirty refusal** — already shipped via
   `CHECKOUT_OVERWRITE_DIRTY` → `asMergeDirtyError`
   (`merge.test.ts:375`/`:417`); untouched here.
 - **The apply consumers' refusal *conditions*** — already correct; the guard's
-  code location moves to the promoted primitive (ADR-342) and the
-  dangling-symlink edge is now faithful (ADR-343). Their **error shape** does
-  change to the two-array `WORKING_TREE_DIRTY` (ADR-344) — in scope, covered above
+  code location moves to the promoted primitive (R-342) and the
+  dangling-symlink edge is now faithful (R-343). Their **error shape** does
+  change to the two-array `WORKING_TREE_DIRTY` (R-344) — in scope, covered above
   — but **which paths refuse** is otherwise unchanged for regular-file cases.
 - **`MERGE_HAS_CONFLICTS` / resolvable-conflict reporting** — unrelated;
   refusal happens before any conflict is persisted.
 - **`merge --no-overwrite-ignore` / `.gitignore`-aware untracked nuances** — git
   has subtler untracked-overwrite rules for ignored files; tsgit's untracked
-  predicate is presence-based (now `lstat`, ADR-343) and matches the pinned rows;
+  predicate is presence-based (now `lstat`, R-343) and matches the pinned rows;
   ignored vs tracked-vs-untracked edge nuances beyond S7/S7b/DG1 are deliberately
   unpinned and out of scope.
 - **Recursive / inner merges** (`call_depth > 0`) — tsgit v1 has no recursive

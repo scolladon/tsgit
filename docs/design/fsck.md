@@ -2,7 +2,7 @@
 
 > Brief: Ship the Tier-1 `fsck` command — git's `git fsck`: verify the connectivity
 > and validity of every object in the store, returning the findings as structured
-> data only (ADR-249). The library emits typed findings (`missing` / `dangling` /
+> data only (R-249). The library emits typed findings (`missing` / `dangling` /
 > `unreachable` / `broken-link` / `bad-object` / `hash-mismatch` / `bad-ref` /
 > `root` / `tagged`); reconstructing git's `dangling commit <sha>` / `missing blob
 > <sha>` lines, their stdout/stderr stream routing, and the exit-code bitmask is
@@ -10,7 +10,7 @@
 > validation against git's named msg-id catalogue (with `--strict` WARN→ERROR
 > upgrades), connectivity/reachability, and the `git refs verify` ref-content pass
 > (`badRefContent`, refs-pass exit-bit 8; composite exit 10).
-> Status: draft → self-reviewed ×3 → accepted → scope-fold revision (ADRs 411–414)
+> Status: draft → self-reviewed ×3 → accepted → scope-fold revision (R-411–R-414)
 
 ## Context
 
@@ -21,11 +21,11 @@ reachability closure** — neither exists today.
 
 Constraints it inherits:
 
-- **Prime directive (ADR-226):** replicate git's observable DATA and on-disk
+- **Prime directive (R-226):** replicate git's observable DATA and on-disk
   behaviour byte-for-byte. fsck reads only; its faithfulness surface is *which
   findings it computes* + *the exit-code class* + *the refusal conditions*, pinned
   empirically below and frozen by an interop test.
-- **Structured-output (ADR-249):** the command returns typed findings, never a
+- **Structured-output (R-249):** the command returns typed findings, never a
   rendered line and never a `bytes`. git routes findings across stdout
   (reachability taxonomy) and stderr (integrity faults); both are **caller
   rendering** — the library ships the fields and lets the consumer place them. No
@@ -43,7 +43,7 @@ Prior structured-inspection commands set the shape: `whatchanged`
 one readonly options object, a `Promise` of a structured result, no rendered
 strings. fsck diverges on the repository gate alone: it uses `assertRepository`
 (repo exists), not `assertOperationalRepository`, because it must run on the
-broken repo it is meant to diagnose (ADR-414).
+broken repo it is meant to diagnose (R-414).
 
 ### Pre-chewed substrate (exact paths / symbols / signatures)
 
@@ -65,7 +65,7 @@ broken repo it is meant to diagnose (ADR-414).
   `ctx.fs.exists(looseObjectPath(...))`; pack existence is `PackRegistry.lookup(id)`.
 
 **Object-DB enumeration** — *NONE today; `enumerateObjects` is the net-new public
-Tier-2 primitive (ADR-413, D6).* Building blocks: `objectsDir(gitDir, prefix)` /
+Tier-2 primitive (R-413, D6).* Building blocks: `objectsDir(gitDir, prefix)` /
 `looseObjectPath(gitDir, id)` (`src/application/primitives/path-layout.ts`),
 `PackRegistry.all()` (`src/application/primitives/pack-registry.ts`), and
 `PackIndex.objectCount` + the sorted SHA table at `IDX_SHA_TABLE_OFFSET=1032`
@@ -78,7 +78,7 @@ i * IDX_SHA_LENGTH, IDX_SHA_TABLE_OFFSET + (i + 1) * IDX_SHA_LENGTH)) as ObjectI
 wanted). Export it (e.g. `allObjectIds(index)`) alongside the existing
 `entryOffsets`/`lookupPackIndex`.
 
-**Object-content validation** — *net-new `domain/fsck/` validator module (ADR-412,
+**Object-content validation** — *net-new `domain/fsck/` validator module (R-412,
 D2).* tsgit's parsers (`src/domain/objects/{header,git-object,commit,tree,tag,
 identity}.ts`) already throw on the structural faults (`INVALID_OBJECT_HEADER`,
 `INVALID_COMMIT`, `INVALID_TREE_ENTRY`, `INVALID_TAG`, `INVALID_IDENTITY`,
@@ -132,14 +132,14 @@ When this ships:
 4. Reachability roots match git's default head set: all refs, HEAD, **reflog
    entries** (old + new oids), and the **index** (`--cache` head). The reflog and
    index root classes are independently togglable via the `reflogRoots` /
-   `indexRoot` data-scope options (ADR-411).
+   `indexRoot` data-scope options (R-411).
 5. A corrupt/missing/mistyped object encountered anywhere (object scan, ref
    target, or graph edge) is **caught and reported as a finding**, never thrown
    out of the command — fsck's whole job is to not crash on a broken repo.
 6. Refusal conditions match git: fsck refuses **only** outside a repository (git's
    "not a git repository"). The in-repo gate is `assertRepository` (a repository
    exists — `${gitDir}/HEAD` present), **not** `assertOperationalRepository`
-   (ADR-414): fsck must run on the broken repo it diagnoses, so a broken `[core]`
+   (R-414): fsck must run on the broken repo it diagnoses, so a broken `[core]`
    config and an unborn/dangling symref (HEAD → unborn branch) are tolerated, not
    faults (clean, exit 0).
 
@@ -152,7 +152,7 @@ Every probe ran in a `mktemp` throwaway with `env -i`, isolated `HOME`,
 literal 40-hex; surrounding text byte-exact.
 
 **Stream discipline (load-bearing).** git splits findings across two streams; both
-are caller rendering (ADR-249) but the routing must be reconstructable from the
+are caller rendering (R-249) but the routing must be reconstructable from the
 fields:
 
 - **stdout — reachability taxonomy:** `dangling <type> <sha>`, `unreachable <type>
@@ -215,7 +215,7 @@ from` + 2 spaces + `<type> <sha>\n`; line 2 = 14 spaces + `to` + 2 spaces + `<ty
   dangling / unreachable / content-INFO-WARN; 1 = generic fsck error
   (`--strict` upgrade, content-ERROR, hash-path mismatch); 2 = missing / broken
   link / ref→absent-sha; 3 = corrupt/undecodable loose object; **8 = `git refs
-  verify` ref-content failure** (the refs-verify pass, IN v1 per ADR-412 D1).
+  verify` ref-content failure** (the refs-verify pass, IN v1 per R-412 D1).
   Composite faults OR: `9b` (malformed ref content) = `2 | 8 = 10` — the
   badRefContent line contributes bit 8, the synthesised zero-oid pointer
   contributes bit 2. Pinned against real git 2.54.0: `9a` exit **2**, `9b` exit
@@ -223,7 +223,7 @@ from` + 2 spaces + `<type> <sha>\n`; line 2 = 14 spaces + `to` + 2 spaces + `<ty
 
   **git 2.56 exit bits.** Only bits 1 (content / corrupt / hash, and every pack,
   `.idx`, `.rev`, bitmap and midx fault), 2 (missing / unresolved link), 8 (refs) and
-  16 (commit-graph) exist; the pack-scan bits 4, 32, 64 and 128 are gone (ADR-1107).
+  16 (commit-graph) exist; the pack-scan bits 4, 32, 64 and 128 are gone (R-1107).
   Pack, rev-index, bitmap and midx verification runs per mode:
 
   | corruption (local source) | default | `--connectivity-only` | `--no-full` |
@@ -238,11 +238,11 @@ from` + 2 spaces + `<type> <sha>\n`; line 2 = 14 spaces + `to` + 2 spaces + `<ty
   `--no-full` skips `verify_pack` but still checks rev-index, bitmap and midx;
   `--connectivity-only` skips all four.
 
-**Flag classification — three classes (ADR-411 D4 fixed):** **projection** (the
+**Flag classification — three classes (R-411 D4 fixed):** **projection** (the
 maximal taxonomy is always computed; the flag is a caller-side filter of the
 returned `findings`, so it is **not** a library option), **data-scope option**
 (changes *what is computed/examined* or *the verdict* — kept as a `FsckOptions`
-toggle), and **rendering / side-effect** (ADR-249-dropped, never on the surface).
+toggle), and **rendering / side-effect** (R-249-dropped, never on the surface).
 
 | flag | meaning | class |
 |---|---|---|
@@ -264,12 +264,12 @@ toggle), and **rendering / side-effect** (ADR-249-dropped, never on the surface)
 The maximal taxonomy (`dangling` ∪ `unreachable` ∪ `root` ∪ `tagged` ∪ all
 integrity faults) is computed unconditionally; a caller reproducing `git fsck`
 default output filters to `dangling` + integrity faults, `--unreachable` is the
-same data unfiltered — no library code path differs (ADR-411). The six kept
+same data unfiltered — no library code path differs (R-411). The six kept
 options are the genuine computation/verdict knobs.
 
 ### Object-content msg-id catalogue (pinned against real `git` 2.54.0)
 
-ADR-412 D2 puts git's **full** named fsck msg-id catalogue in v1. The catalogue
+R-412 D2 puts git's **full** named fsck msg-id catalogue in v1. The catalogue
 and each id's default severity are pinned from git 2.54.0's shipped
 `fsck-msgids.adoc` and cross-checked behaviourally (the `zeroPaddedFilemode` /
 `treeNotSorted` / `missingSpaceBeforeEmail` rows below were triggered against the
@@ -350,7 +350,7 @@ completeness but route through the `bad-ref` finding, not `bad-object`.
 | `zeroPaddedDate` | commit, tag | ERROR | — |
 | `zeroPaddedFilemode` | tree | WARN | → ERROR |
 
-**Refs-pass catalogue (routed through `bad-ref`, ADR-412 D1 — the `git refs
+**Refs-pass catalogue (routed through `bad-ref`, R-412 D1 — the `git refs
 verify` pass):**
 
 | msgId | default severity | exit bit | note |
@@ -402,7 +402,7 @@ working tree, with the git dir standing in for a bare repository — the two rul
 `core.hooksPath` already follows. The zero-OID pointer synthesised for an unreadable
 ref is reported outside the catalogue, so `fsck.badRefOid` does not reach it.
 
-### Configuration read order (ADR-877)
+### Configuration read order (R-877)
 
 git reads `[fsck]` ONCE and acts on each entry as its config walk reaches it: a severity
 word is graded against the msg-id catalogue on the spot, and a `fsck.skipList` path is
@@ -439,14 +439,14 @@ default and strict; `zeroPaddedFilemode` flips WARN→ERROR).
 ### Architecture
 
 Hexagonal, Tier-1 command composed from existing read primitives, one net-new
-public Tier-2 primitive (`enumerateObjects`, ADR-413), one net-new `domain/fsck/`
-validator module (the msg-id catalogue, ADR-412), and an inline closure. The
+public Tier-2 primitive (`enumerateObjects`, R-413), one net-new `domain/fsck/`
+validator module (the msg-id catalogue, R-412), and an inline closure. The
 command never throws on a broken repo — every primitive call that can fault is
 wrapped to a finding.
 
 **Pipeline (`fsck(ctx, opts)`):**
 
-1. `assertRepository(ctx)` — refuse **only** outside a repository (ADR-414); a
+1. `assertRepository(ctx)` — refuse **only** outside a repository (R-414); a
    broken `[core]` config and an unborn/dangling HEAD symref are tolerated (matrix
    #9c). Not `assertOperationalRepository`.
 2. **Enumerate all objects** via the `enumerateObjects` primitive — loose (walk
@@ -468,12 +468,12 @@ wrapped to a finding.
    bit 2); malformed ref content → `bad-ref` (`badRefContent`, exit bit 8) — the
    two compose to exit 10 (matrix #9b). `checkReferences:false` skips the
    ref-content verification.
-5. **Reachability closure** (inline, ADR-413) from `R`: BFS following
+5. **Reachability closure** (inline, R-413) from `R`: BFS following
    commit→tree+parents, tree→sub-trees+blobs (`walkTree`, gitlinks not descended),
    tag→object. An edge to an absent oid → `missing` (+ a `broken-link` finding
    carrying the referrer+referent, matrix #7b); an edge to a mistyped object →
    `bad-object`. Yields the reachable set `Reach`.
-6. **Classify** against `A` (the maximal taxonomy, always computed — ADR-411):
+6. **Classify** against `A` (the maximal taxonomy, always computed — R-411):
    `unreachable` = `A − Reach`; `dangling` = the unreachable objects with no
    in-edge from another present object (the subgraph tips); `root` and `tagged`
    projections. All are emitted as findings; the caller filters for git-CLI parity
@@ -486,23 +486,23 @@ wrapped to a finding.
 - **Reuse:** `readObject`, `enumerateRefs`, `resolveRef`/`getRefStore`,
   `readReflog`, `walkTree`, `Tag`/`Commit`/`Tree` parsers, `path-layout` helpers,
   `getPackRegistry`.
-- **Net-new (ADR-412 / ADR-413):**
+- **Net-new (R-412 / R-413):**
   - **`enumerateObjects`** — a public Tier-2 primitive in `application/primitives/`
     (loose scan ∪ pack-index all-oid iterator), reusable by future
-    `gc`/`prune`/`repack`/`bundle` (ADR-413 D6). Requires the small all-oid
+    `gc`/`prune`/`repack`/`bundle` (R-413 D6). Requires the small all-oid
     iterator addition to `domain/storage/pack-index.ts`.
   - **`domain/fsck/` validator module** — git's named msg-id catalogue per object
-    kind + the severity table + the strict-upgrade map (ADR-412 D2). This is the
+    kind + the severity table + the strict-upgrade map (R-412 D2). This is the
     bulk of the implementation weight.
   - **Reachability closure + dangling/unreachable classification** — stays
     **inline** in `commands/fsck.ts` (an internal helper module if needed); it is
     fsck-specific verdict logic, promoted to a primitive only when a real second
-    consumer lands (ADR-413 D6, YAGNI). Computed by set-difference: `unreachable =
-    A − Reach`, `dangling` = unreachable objects with no in-edge (ADR-413 D5).
+    consumer lands (R-413 D6, YAGNI). Computed by set-difference: `unreachable =
+    A − Reach`, `dangling` = unreachable objects with no in-edge (R-413 D5).
 
 ### Public surface
 
-`FsckOptions` is **fixed by ADR-411 (D4)** to exactly the six genuine
+`FsckOptions` is **fixed by R-411 (D4)** to exactly the six genuine
 computation/verdict toggles. The maximal finding taxonomy is always computed; the
 projection flags (`--unreachable`, `--dangling`, `--root`, `--tags`) are NOT
 options — the caller filters the returned `findings`.
@@ -525,7 +525,7 @@ interface FsckResult {
 }
 ```
 
-`FsckFinding` is a flat `readonly` discriminated union on `type` (ADR-411 D3),
+`FsckFinding` is a flat `readonly` discriminated union on `type` (R-411 D3),
 mirroring `domain/diff/diff-change.ts` — one interface per variant, each
 self-describing, branded `ObjectId`/`RefName` fields:
 
@@ -554,11 +554,11 @@ Branded types reused from `src/domain/objects/object-id.ts` (`ObjectId`,
 `RefName`). The union discriminates on `type` (object/diff-graph precedent), not
 `kind` (state-union precedent). Stream routing (stdout taxonomy vs stderr faults)
 is reconstructed from the variant at render time, never encoded as two arrays
-(ADR-411).
+(R-411).
 
 ### Refusal & error semantics
 
-- **Non-repository is the only refusal:** `assertRepository(ctx)` (ADR-414) —
+- **Non-repository is the only refusal:** `assertRepository(ctx)` (R-414) —
   asserts `${gitDir}/HEAD` exists, throws `notARepository` outside a repo. Unlike
   `log`, fsck does **not** gate on `assertOperationalRepository`: a broken `[core]`
   config and an unborn/dangling HEAD symref are tolerated, because fsck must run on
@@ -575,7 +575,7 @@ is reconstructed from the variant at render time, never encoded as two arrays
   it does **not** reject. (git exits non-zero but still prints all findings; the
   structured analogue is a populated `findings` + composite `exitCode`.)
 
-## Decisions (ratified — ADRs 411–414)
+## Decisions (ratified — R-411–R-414)
 
 All seven design decisions are resolved by the ADR set. D3/D4 adopted the
 designer recommendation; D1/D2 ratified the **fuller** scope (overriding the
@@ -604,7 +604,7 @@ designer's deferral); D5 adopted-as-recommended; D6/D7 user-ratified.
   vs `reflogRoots:false`; index root vs `indexRoot`; `connectivityOnly` suppresses
   content faults; `root`/`tagged` projections; packed-only dangling object (#10);
   unborn-HEAD-symref is clean (#9c); broken-`[core]`-config repo is **not** refused
-  (ADR-414); non-repository refuses (`notARepository`).
+  (R-414); non-repository refuses (`notARepository`).
   - **msg-id catalogue** (per-msgId cases over the `domain/fsck/` validator):
     `treeNotSorted` (ERROR), `zeroPaddedFilemode` (WARN), `missingSpaceBeforeEmail`
     (ERROR), plus a representative case per object kind from the pinned table; each
@@ -659,10 +659,10 @@ designer's deferral); D5 adopted-as-recommended; D6/D7 user-ratified.
   `docs/use/commands/README.md` (doc-coverage gate, `tooling/check-doc-coverage.ts`).
 - `README.md` (~line 46): bump the Tier-1 command count `39` → `40`.
 - `src/application/primitives/enumerate-objects.ts` (new public Tier-2 primitive,
-  ADR-413) + barrel export in `src/application/primitives/index.ts` → public via
+  R-413) + barrel export in `src/application/primitives/index.ts` → public via
   `src/index.ts`. It enters `reports/api.json` and the Tier-2 primitive list
   alongside `fsck`. (The reachability closure stays inline in `commands/fsck.ts` —
-  not a public surface entry, ADR-413 D6.)
+  not a public surface entry, R-413 D6.)
 - `reports/api.json`: regenerate (new public `fsck` + `FsckOptions` /
   `FsckResult` / `FsckFinding`, **and** `enumerateObjects` + its options/return
   types) — prepush `check:doc-typedoc` gate; large typedoc-id churn is expected.
@@ -670,21 +670,21 @@ designer's deferral); D5 adopted-as-recommended; D6/D7 user-ratified.
 
 ## Out of scope
 
-Per ADR-412, v1 covers git's **full** finding space (object-content msg-id
+Per R-412, v1 covers git's **full** finding space (object-content msg-id
 catalogue + `--strict`, connectivity, and the refs-verify pass); out of scope
 narrows to:
 
 - **`--lost-found` write side** — materialising orphans under `.git/lost-found/**`
   is a write surface; fsck stays read-only. (git-faithful divergence: we report the
   same orphans, we don't write them.)
-- **`--name-objects` / `--verbose` / `--progress`** — pure rendering (ADR-249);
+- **`--name-objects` / `--verbose` / `--progress`** — pure rendering (R-249);
   the library exposes the underlying path/name *field*, not the `(…)` suffix or
   trace text.
 - **Alternates** — not a non-goal: `fsck` audits every object source the way git does
   (loose content, every pack, midx, rev-index and bitmap), attributing donor findings
-  through `objectsDir`. [ADR-919](../adr/919-fsck-audits-every-object-source.md)
+  through `objectsDir`. [R-919](../RULINGS.md)
   supersedes the alternates bullet of
-  [ADR-412](../adr/412-fsck-v1-check-scope-and-validation-depth.md).
+  [R-412](../RULINGS.md).
 - **Gitlink (submodule) target verification** — `walkTree` does not descend mode
   160000; submodule object integrity belongs to the submodule's own repo (matches
   git, which does not follow gitlinks in fsck).

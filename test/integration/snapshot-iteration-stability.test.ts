@@ -113,7 +113,7 @@ describe('Given a repository whose .git/index has 3 entries', () => {
 
   describe('When a fresh snapshot uses bypassCache after an external write', () => {
     it('Then it yields the post-mutation rows (bypassCache forces re-parse)', async () => {
-      // Arrange — ADR-150: external writes (no emit) are caught
+      // Arrange — R-150: external writes (no emit) are caught
       // lazily on the next generation bump or via bypassCache=true.
       const repo = await openRepository({ cwd: '/repo' }, makeFallback());
       try {

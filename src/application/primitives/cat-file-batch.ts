@@ -2,10 +2,10 @@
  * Streaming git-`cat-file --batch` equivalent — yields one entry per input
  * id, in input order, sequentially. A missing object becomes
  * `{ ok: false, reason: 'missing' }` so the stream survives misses
- * (ADR-088). Partial-clone lazy-fetch is transparent: it is handled by
+ * (R-088). Partial-clone lazy-fetch is transparent: it is handled by
  * `readObject`. Other resolver errors propagate unchanged.
  *
- * See `docs/design/cat-file-batch.md` and ADRs 087–090.
+ * See `docs/design/cat-file-batch.md` and R-087–R-090.
  */
 import { operationAborted } from '../../domain/error.js';
 import { isObjectNotFound, objectTooLarge } from '../../domain/objects/error.js';

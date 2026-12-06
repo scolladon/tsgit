@@ -1,5 +1,5 @@
 # Lychee config — markdown link checker for the doc-maintenance harness (18.3).
-# See ADR-095 for the tool-choice rationale.
+# See R-095 for the tool-choice rationale.
 
 # Skip non-web, non-file schemes (mailto, tel, irc, …). Local file links
 # (resolved as `file://`) and remote web links are both checked.
@@ -24,7 +24,7 @@ no_progress = true
 
 # Historical snapshots — frozen at land time, reference files that no
 # longer exist (DESIGN.md, MIGRATION.md, legacy error-code names).
-# Rewriting them would be lying about history (see ADR-093, 18.2 design).
+# Rewriting them would be lying about history (see R-093, 18.2 design).
 exclude_path = [
   "docs/plan",
   "docs/spike",

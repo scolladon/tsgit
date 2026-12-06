@@ -1,7 +1,7 @@
 /**
  * Materialise a freshly-cloned (or otherwise populated) gitdir's `HEAD` tree
  * into its working tree, writing the matching index. The clone→worktree half of
- * the submodule substrate (ADR-289): tsgit's `clone` propagates refs + objects
+ * the submodule substrate (R-289): tsgit's `clone` propagates refs + objects
  * but never checks out a working tree, so the submodule verbs run this straight
  * after a child-context clone.
  *

@@ -122,7 +122,7 @@ differs.
 | L1 | `.gitignore`: `AB/` | `ab/c` | false: exit 1 · true: `.gitignore:1:AB/` | not ignored (both) | NO under `true` |
 | N1 | `.gitignore`: `a/b/` ; `a/.gitignore`: `!b/` | `a/b/c` | exit 1 | not ignored | yes |
 | O1 | `.gitignore`: `a/` ; `a/.gitignore`: `!b/`, `!b/c` | `a/b/c` | `.gitignore:1:a/` | not ignored | NO |
-| P1 | `.gitignore`: `ab/*`, `!ab/c` | `ab/c` | `.gitignore:2:!ab/c` (exit 0, verbose prints the negation) | not ignored | yes (ADR-163: a negation is "not ignored", no `source`) |
+| P1 | `.gitignore`: `ab/*`, `!ab/c` | `ab/c` | `.gitignore:2:!ab/c` (exit 0, verbose prints the negation) | not ignored | yes (R-163: a negation is "not ignored", no `source`) |
 | P2 | | `ab/d` | `.gitignore:1:ab/*` | `gitignore '' 1 ab/*` | yes |
 | Q1 | `.gitignore`: `ab/` ; a FILE at `ab` | `ab/c` | `.gitignore:1:ab/` | not ignored | NO |
 | Q2 | | `ab` | exit 1 | not ignored | yes |
@@ -212,7 +212,7 @@ values.
 | X5 | mode 000, `ab` not excluded | exit 1, `warning: unable to access 'ab/.gitignore': Permission denied` | throws `PERMISSION_DENIED` | exit 1, the same warning, refuses | throws `PERMISSION_DENIED` |
 
 X1 to X3 are in scope: once the walk stops at `ab`, `ab/.gitignore` is never opened and all
-three rows agree. X4 is ADR-036's bounded read, a recorded divergence that this change leaves alone. X5 is
+three rows agree. X4 is R-036's bounded read, a recorded divergence that this change leaves alone. X5 is
 out of scope (§Out of scope, DC-5).
 
 #### Matrix F — `rebase --abort` restoring `ab/c` over an untracked occupant
@@ -230,7 +230,7 @@ out of scope (§Out of scope, DC-5).
 #### Unaffected, pinned
 
 `git sparse-checkout disable` re-materialising a tracked `ab/c` over an untracked `ab/c`, with
-no rule, `ab/` or `ab/c`: both tools exit 0 and keep `mine` (a present file is kept, ADR-1236
+no rule, `ab/` or `ab/c`: both tools exit 0 and keep `mine` (a present file is kept, R-1236
 family). The ignore probe does not decide this path.
 
 ### Consumers of the full-path judgement (code map, names not line numbers)
@@ -288,12 +288,12 @@ The cost is §6.
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-163: the `isIgnored` result shape. `source` only when `ignored`, and a negation collapses
+- R-163: the `isIgnored` result shape. `source` only when `ignored`, and a negation collapses
   to "not ignored" (row P1).
-- ADR-249: structured data only. The interop test rebuilds git's `-v` line from `source`.
-- ADR-226: prime directive.
-- ADR-036: the 1 MiB `.gitignore` cap (row X4 stays).
-- ADR-1170: the filing bar. This run closes 32.92 and may file at most one entry.
+- R-249: structured data only. The interop test rebuilds git's `-v` line from `source`.
+- R-226: prime directive.
+- R-036: the 1 MiB `.gitignore` cap (row X4 stays).
+- R-1170: the filing bar. This run closes 32.92 and may file at most one entry.
 - DOCTRINE:
   - D-2: fold the shared half, with unit rows for it and an interop pin per consumer.
   - D-4: copy git's deletion (V1, T5).
@@ -600,7 +600,7 @@ The growth is the query parse in `isIgnored` and the standard-excludes split in 
 - `docs/BACKLOG.md`: tick 32.92, correct its "only the public per-path primitive" sentence, and
   update the Release order table.
 
-### 10. What implementation measured, and what it changed (ADR-1278)
+### 10. What implementation measured, and what it changed (R-1278)
 
 §1 and §2 above describe the session as first landed. The measurements below replaced its
 shape; the rule, the requirements and every matrix are unchanged.
@@ -781,13 +781,13 @@ changed ranges of the three source files.
   type-checks. A `.gitignore` that exists and holds no rule pushes an empty level, as the
   root file already did.
 
-### 13. What impact triage folded (ADR-1279)
+### 13. What impact triage folded (R-1279)
 
 Three observations were deferred with proofs and re-verified by the triage against git 2.56.1,
 on the branch and on main, both `core.ignorecase` values. Two are below the filing bar and are
 rows of `docs/known-divergences.md`: an unreadable `.gitignore` in a directory no rule excludes
-(ADR-1277), and a `core.excludesFile` outside the repository (the lexical read posture of
-ADR-625). The third is folded here.
+(R-1277), and a `core.excludesFile` outside the repository (the lexical read posture of
+R-625). The third is folded here.
 
 **The row.** `link` is a symbolic link to a directory that holds `.gitignore`: `secret`.
 
@@ -824,7 +824,7 @@ names the refused path), and the error's `.data` (`code`, `path`). Interop, both
 `core.ignorecase` values, git's exit code and message as the expectation: the outside link, the
 inside link, a link with no `.gitignore` behind it, and the link queried as itself.
 
-**What the review of the fold changed (ADR-1279 amended, ADR-1280).** Two reviewers read the
+**What the review of the fold changed (R-1279 amended, R-1280).** Two reviewers read the
 fold commit and proved four things against git 2.56.1:
 
 | finding | git | the fold as first written |
@@ -861,7 +861,7 @@ link and outside the repository, both argument orders, the three oversized files
 mode-000 directory (POSIX-only), each against git under both `core.ignorecase` values.
 
 The second review round found nothing in the fix. Its probes pinned three more inputs of the
-same parse, folded with it (ADR-1280): an empty query (git refuses it before any other
+same parse, folded with it (R-1280): an empty query (git refuses it before any other
 argument), an absolute query (the normalization had dropped its leading slash; git refuses
 one outside the work tree), and a query that normalizes to the empty path. For the last one
 git matches only the rules holding no slash at all (`match_pathname` returns early when the
@@ -895,7 +895,7 @@ both, three runs at each of two depths, ratios between 0.991 and 1.008.
 | DC-2 | Walk callers (`status`, `add`, `stash push -u`) | A: share the session predicate, with the D-7 bench pair · B: keep today's full-path predicate as a separate walk predicate, justified by root-first pruning · C: share, and seed the directory memo from the walk's own directory question (no second match per directory) | A | Verdicts are identical either way (Context proof). A costs one match per directory, as git pays. B leaves two predicates that agree only while every walk caller prunes root-first. Nothing enforces that, and a future caller asking un-pruned would silently diverge. C saves that match through a perf-only branch: lesson 011 equivalent survivors, plus a memo keyed on a caller's `isDirectory` claim |
 | DC-3 | Stack shape | A: keep the shared append-only stack and gate pushes by the per-directory memo · B: build a per-query chain (base + the levels of the path's non-excluded leading directories) from a per-directory level memo | A | A is the minimal diff, and its order independence is proven (§2). B is order-independent by construction and makes `matchInStack` O(depth) instead of O(levels in the session), which is a perf change this fix does not need. Revisit only if the D-7 bench shows the shared stack's scan dominating |
 | DC-4 | Interop file layout | A: `test/integration/is-ignored-leading-directory-interop.test.ts` (Matrices A and E, `check-ignore`) + `test/integration/ignored-leading-directory-occupant-interop.test.ts` (Matrices B, C, D, F, one `describe.each` per command) · B: Matrix A rows appended to `glob-double-star-interop.test.ts`, occupant rows to `checkout-occupant-displacement-interop.test.ts` · C: one file for everything | A | Each `@proves` surface names one judgement (per-path primitive vs overwrite pre-flight). The existing files' surfaces are glob dialect and occupant displacement, and these rows test neither. The posix-only X2 row goes under `test/integration/posix-only/` |
-| DC-5 | Row X5: an unreadable `.gitignore` in a *non-excluded* directory. git warns `unable to access` and reads no rules from it. tsgit throws `PERMISSION_DENIED` (every ignore consumer) | A: ledger row in `docs/known-divergences.md` ("corrupt, forged or unreadable input", beside 32.71's attributes twin) · B: file a backlog entry (the run's one slot) · C: fold here: treat as no rules and surface a structured warning | A | Below the ADR-1170 bar: unreadable input, not a well-formed repository. It is not in the edited seam: the refusal is in `loadCappedUtf8`, which this change does not touch. C needs a warning surface that the ignore path does not have (a new public shape). The one backlog slot is better unused |
+| DC-5 | Row X5: an unreadable `.gitignore` in a *non-excluded* directory. git warns `unable to access` and reads no rules from it. tsgit throws `PERMISSION_DENIED` (every ignore consumer) | A: ledger row in `docs/known-divergences.md` ("corrupt, forged or unreadable input", beside 32.71's attributes twin) · B: file a backlog entry (the run's one slot) · C: fold here: treat as no rules and surface a structured warning | A | Below the R-1170 bar: unreadable input, not a well-formed repository. It is not in the edited seam: the refusal is in `loadCappedUtf8`, which this change does not touch. C needs a warning surface that the ignore path does not have (a new public shape). The one backlog slot is better unused |
 
 ### Settled by doctrine, not candidates
 
@@ -906,9 +906,9 @@ both, three runs at each of two depths, ratios between 0.991 and 1.008.
 | X1 to X3: never read, never throw | D-5 (edited seam) + R4 follows from git's rule |
 | Commit type `fix(ignore): …`, no `!` | D-6 (values and verdicts only; throwing calls now return) |
 | Bench pair + same-process floor twin, ratio measured first | D-7 |
-| `source` shape unchanged; the negation in P1 stays "not ignored" | ADR-163 |
-| The interop test rebuilds `-v` lines; no display string in the library | ADR-249 |
-| X4 (1 MiB cap) untouched | ADR-036 |
+| `source` shape unchanged; the negation in P1 stays "not ignored" | R-163 |
+| The interop test rebuilds `-v` lines; no display string in the library | R-249 |
+| X4 (1 MiB cap) untouched | R-036 |
 
 ## Test strategy
 
@@ -1006,11 +1006,11 @@ both, three runs at each of two depths, ratios between 0.991 and 1.008.
 ## Out of scope
 
 - **X4.** A `.gitignore` over 1 MiB in a non-excluded directory throws where git reads it. This
-  is ADR-036's deliberate cap, unchanged. Proof: Matrix E row X4.
+  is R-036's deliberate cap, unchanged. Proof: Matrix E row X4.
 - **X5.** An unreadable `.gitignore` in a non-excluded directory throws where git warns and
   continues (DC-5). Proof: Matrix E row X5, both values, run twice.
 - **`git check-ignore` without `--no-index`.** It reports a tracked path as not ignored.
-  `isIgnored` has no index consult by ADR-163, and the interop keeps `--no-index` as the
+  `isIgnored` has no index consult by R-163, and the interop keeps `--no-index` as the
   existing suites do. Not a defect of this change.
 - **Linux and Windows.** Every matrix ran on macOS only. CI runs the interop files on all three.
   A platform-only red is triaged when it appears.

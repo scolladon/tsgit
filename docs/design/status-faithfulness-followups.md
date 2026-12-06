@@ -1,7 +1,7 @@
 # Design — `status` faithfulness follow-ups (type-change / mode-only + unmerged)
 
 > Two faithfulness gaps left open by the staged-column work, both logged as
-> follow-ups on that design's §7 and ADR-254:
+> follow-ups on that design's §7 and R-254:
 >
 > 1. **Type-change (`T`) and mode-only changes** are collapsed to `modified` in
 >    **both** columns today — the working-tree side in `compareWorkingTreeEntry`,
@@ -84,8 +84,8 @@ export type ChangeKind =
 ```
 
 `type-changed` reconstructs git's `T`; `mode-changed` reconstructs `M` (same as
-`modified`) but preserves the blob-unchanged/mode-changed fact. ADR-255 records
-this and supersedes ADR-254, which deliberately deferred exactly this enrichment
+`modified`) but preserves the blob-unchanged/mode-changed fact. R-255 records
+this and supersedes R-254, which deliberately deferred exactly this enrichment
 "across both columns together".
 
 **Staged projection** (`toStagedChange`, pure mapping over `DiffChange`):
@@ -191,7 +191,7 @@ conflict-aware command.
 entries (`undefined` where a stage is absent) — **lossless** against both
 porcelain v1 (`kind` → XY) and porcelain v2 (`u`-line modes + oids). The blobs
 are already in hand from `groupUnmergedEntries`, so surfacing them is nearly free
-and avoids a future breaking widening of `UnmergedEntry` (ADR-256, shape B).
+and avoids a future breaking widening of `UnmergedEntry` (R-256, shape B).
 
 ### 3.4 `clean`
 
@@ -226,7 +226,7 @@ New cross-tool cases (byte-equal vs `git status --porcelain --no-renames`):
 
 - Staged + worktree **type change** (file → symlink): now `T` /` T` — the
   existing structural-only case is promoted to full byte-equal (no longer the
-  ADR-254 `T`→`M` carve-out).
+  R-254 `T`→`M` carve-out).
 - Staged + worktree **mode change** (exec bit, `core.fileMode=true`): `M` /` M`.
 - **Unmerged**: a real conflicted merge exercising the reachable states
   (`UU`/`AA`/`UD`/`DU`), asserting byte-equal porcelain and `clean === false`.
@@ -275,11 +275,11 @@ Candidates, executed in-PR unless feature-sized:
 ## 7. Follow-ups (logged only if feature-sized)
 
 None. The per-stage `{id, mode}` that an earlier draft deferred for porcelain v2
-is built in now (ADR-256, shape B). No feature-sized residual.
+is built in now (R-256, shape B). No feature-sized residual.
 
 ## 8. Non-goals
 
 - No rename/copy detection in `status` (unchanged).
 - No submodule (`gitlink`) working-tree semantics beyond the existing kind check.
-- No cosmetic/rendering surface — `status` stays structured-data-only (ADR-249);
+- No cosmetic/rendering surface — `status` stays structured-data-only (R-249);
   XY/conflict letters are reconstructed in the interop test, never emitted.

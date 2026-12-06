@@ -11,7 +11,7 @@ BACKLOG §14.2 acceptance:
 > Pathspec globs (`*.ts`, `src/**`) across `add`, `rm`, `checkout`,
 > `status` filters.
 
-**Status of `status` is deferred** ([ADR-039](../adr/039-defer-status-pathspec.md)).
+**Status of `status` is deferred** ([R-039](../RULINGS.md)).
 `status` is a read-only summary already returning every working-tree
 change; callers wanting a filtered view can filter the result array
 themselves. Wiring pathspec into the walk would couple the (already
@@ -25,10 +25,10 @@ Scope is deliberately narrow:
   in v1 — both deferred. The existing `parseGitignore` compiler does
   not honour character classes either (a literal `[` in a `.gitignore`
   is escaped through to the regex), so this preserves source parity.
-- **Auto-detection** ([ADR-037](../adr/037-pathspec-auto-detect.md)):
+- **Auto-detection** ([R-037](../RULINGS.md)):
   a pattern containing `*`, `?`, or `[` is interpreted as a glob; any
   other string is a literal path. No explicit prefix is required.
-- **Exclusions** ([ADR-038](../adr/038-pathspec-exclusion.md)): a
+- **Exclusions** ([R-038](../RULINGS.md)): a
   pattern beginning with `!` excludes matches that preceding
   patterns selected. Last-match-wins, mirroring `.gitignore` and the
   `matches` helper from `domain/ignore`.
@@ -373,10 +373,10 @@ matching index entry has always been an error in this codebase.
 
 ## 9. ADRs
 
-- ADR-037 — Pathspec auto-detection (glob vs literal).
-- ADR-038 — `!` exclusion semantics (last-match-wins).
-- ADR-039 — Defer `status` pathspec filtering.
-- ADR-040 — Extracted `compileGlob` shared between `parse-gitignore`
+- R-037 — Pathspec auto-detection (glob vs literal).
+- R-038 — `!` exclusion semantics (last-match-wins).
+- R-039 — Defer `status` pathspec filtering.
+- R-040 — Extracted `compileGlob` shared between `parse-gitignore`
   and `compile-pathspec`.
 
 ## 10. Acceptance checklist

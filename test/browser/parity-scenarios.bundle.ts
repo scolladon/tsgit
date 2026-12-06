@@ -5,7 +5,7 @@
  * them as a name-keyed registry on `window.__tsgitParity`. The browser
  * parity spec (`test/browser/parity.spec.ts`) reads the registry inside
  * `page.evaluate(...)` — by name, never by passing function references
- * across the boundary (see ADR-127).
+ * across the boundary (see R-127).
  *
  * Bundled by `tooling/build-parity-bundle.ts` into
  * `test/browser/parity-scenarios.bundle.js`, which `test/browser/index.html`

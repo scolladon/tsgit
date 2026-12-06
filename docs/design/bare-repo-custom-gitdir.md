@@ -68,7 +68,7 @@ independent).
 
 - **Discovery walk** — `findLayout` / `layoutFromGitfile` / `layoutFor` /
   `resolveCommonDir` / `isGitDirectory` over the narrow `LayoutProbe` port
-  (`src/ports/layout-probe.ts`, ADR-535), adapted by
+  (`src/ports/layout-probe.ts`, R-535), adapted by
   `src/repository/file-system-layout-probe.ts`; node backs it with raw
   `node:fs/promises`. `isGitDirectory` already checks `HEAD` at the gitDir and
   `objects`/`refs` at the **commonDir** — exactly git's shape (§1b).
@@ -77,10 +77,10 @@ independent).
   (`src/repository/portable-posix-policy.ts`).
 - **Containment** — `layoutRootsOf(layout)` (`src/repository/layout-roots.ts`) computes
   the containment-minimised root set `[workDir, gitDir, commonDir]`; `wrapFsValidator`
-  takes a root array (ADR-298); `NodeFileSystem` takes a realpath-gated root **set**
-  (ADR-541).
+  takes a root array (R-298); `NodeFileSystem` takes a realpath-gated root **set**
+  (R-541).
 - **Canonicalisation** — node realpaths `cwd`, `gitDir` and `commonDir`; sandboxed
-  adapters stay lexical (ADR-537).
+  adapters stay lexical (R-537).
 - **Config** — `readConfig(ctx)` (`src/application/primitives/config-read.ts:168`) parses
   `<commonDir>/config` **only** (never global/system — the FS port cannot reach them),
   memoised in a `WeakMap<Context, …>` single-flight cache (`config-read.ts:151-201`).
@@ -90,7 +90,7 @@ independent).
 - **Two-tier config gates** — `assertDiscoveryBooleansValid` (`repo-state.ts:62-78`)
   refuses a malformed `core.bare` / `extensions.worktreeConfig` on **every** command
   including the `config` porcelain; `assertEagerConfigValid` (`repo-state.ts:160-193`,
-  ADR-639) is the operational `[core]` gate.
+  R-639) is the operational `[core]` gate.
 - **Bare-aware plumbing already in place** — `readIndex` returns an empty index when the
   file is absent (`src/application/primitives/read-index.ts:20-24`), so a bare repo's
   missing `index` is already handled on the read side; `init`/`clone` already accept
@@ -143,11 +143,11 @@ failing in production: `core.bare` is `true`, a work tree exists, so
 
 ### Binding constraints
 
-- **Prime directive** ([ADR-226](../adr/226-git-faithfulness-prime-directive.md)): match
+- **Prime directive** ([R-226](../RULINGS.md)): match
   canonical git's observable data and on-disk state byte-for-byte. Every behaviour in §1
   is pinned against **git 2.55.0** in a `mktemp -d` throwaway with `env -i`, isolated
   `HOME`, `GIT_CONFIG_NOSYSTEM=1`, every `GIT_*` scrubbed, signing off — never recalled.
-- **Structured output** ([ADR-249](../adr/249-describe-structured-data-only.md)): the
+- **Structured output** ([R-249](../RULINGS.md)): the
   layout and every refusal are **data**. No rendered message string, no
   relative-vs-absolute path formatting; the interop test reconstructs git's `rev-parse`
   lines and `fatal:` messages from the structured fields.
@@ -248,8 +248,8 @@ and `--git-dir` rows do not (§1g).
 
 Two checks happen at each directory `D`, **in this order**:
 
-1. `D/.git` — a *file* is a commitment (resolve the pointer or hard-stop, ADR-533); a
-   *directory* is a candidate (skip and climb if it fails validation, ADR-534).
+1. `D/.git` — a *file* is a commitment (resolve the pointer or hard-stop, R-533); a
+   *directory* is a candidate (skip and climb if it fails validation, R-534).
 2. `D` **itself** — if `is_git_directory(D)` (§1b), the git dir is `D` and there is **no
    work tree** from discovery.
 
@@ -313,13 +313,13 @@ NOT qualify, measured: git climbs past `ref:\u00A0refs/…`), the next token beg
 `refs/`.
 
 tsgit today implements a **narrower** predicate — `HEAD` exists and is a regular file via a
-following `stat`, content never parsed (`find-layout.ts:162-174`, ADR-534). Two measured
+following `stat`, content never parsed (`find-layout.ts:162-174`, R-534). Two measured
 deltas that this feature makes materially more important, because *any* directory is now a
 candidate: (i) tsgit accepts `HEAD` = `"garbage"` where git climbs past, so a directory with
 three innocuous entries named `HEAD`, `objects/`, `refs/` would shadow an enclosing
 repository in tsgit but not in git; (ii) originally, tsgit rejected a `HEAD` symlink whose target does not exist, where git
 accepts by checking the *link text* — closed later via the optional `LayoutProbe.readLink`
-(ADR-665); OPFS, which has no symlinks, keeps the content fallback. See D7.
+(R-665); OPFS, which has no symlinks, keeps the content fallback. See D7.
 
 Also pinned: `core.repositoryformatversion = 99` ⇒ `fatal: Expected git repo version <= 1,
 found 99`, exit 128, on every command — the existing `assertDiscoveryBooleansValid` tier is
@@ -546,7 +546,7 @@ against this table.
 `--git-dir` prints the **stored string**, not a canonical path: `.` when the gitdir is the
 cwd, `.git` when it is `cwd/.git`, the caller's literal argument when explicit, an absolute
 resolved path otherwise. `--git-common-dir` is *made relative against cwd against cwd* when it can be
-(`../../.git`). Both are **display concerns** — per ADR-249 tsgit ships resolved absolute
+(`../../.git`). Both are **display concerns** — per R-249 tsgit ships resolved absolute
 paths and the interop test compares against
 `git rev-parse --path-format=absolute --git-dir --git-common-dir`, which is unambiguous in
 every row above, then reconstructs the relative forms from `layout` + `ctx.cwd`.
@@ -634,7 +634,7 @@ resolveLayout(probe, opts, cwd, policy, readRepoFormat) -> ResolvedLayout
   commonDir := resolveCommonDir(probe, gitDir, policy)             # unchanged
   # NOTE: the EXPLICIT route does NOT validate `gitDir` here (§1c explicit-edge row 3).
   # `assertRepository` refuses at first command; `init`/`clone` bootstrap into it.
-  # The walk routes keep today's semantics (skip-and-climb / hard-stop, ADR-533/534).
+  # The walk routes keep today's semantics (skip-and-climb / hard-stop, R-533/R-534).
 
   # ── Stage 2: read the repository format keys from THIS gitDir ────────────
   fmt := readRepoFormat(probe, commonDir)      # <commonDir>/config, no includes,
@@ -704,7 +704,7 @@ an accepted 2-vs-1 asymmetry; collapsing it needs an `lstat`-shaped probe capabi
 deliberately not taken now.
 
 **Ceiling stop.** `longestStrictAncestor` compares through the same `PathPolicy` the walk
-uses (drive-letter / UNC aware, ADR-495) and requires a **strict** ancestor: equality is a
+uses (drive-letter / UNC aware, R-495) and requires a **strict** ancestor: equality is a
 no-op (§1h). It is computed once, before the loop, not per level. Because it is strict, it
 can never equal the initial `current`, so **cwd is always examined** — the `current ===
 ceilStop` test at the loop head can only fire on a later iteration. That is what makes the
@@ -825,7 +825,7 @@ has `bare?: boolean`; it gains `gitDir?` / `workDir?` with the same meaning, thr
 through `resolveFixedEntryLayout`, whose signature changes from a positional
 `bare: boolean` to the resolved-layout shape so both shims share one Stage 3.
 `ceilingDirs` lives on the core `OpenRepositoryOptions` and is validated there, but the
-browser never walks (ADR-538) so it has no effect on that runtime; it is **not** added to
+browser never walks (R-538) so it has no effect on that runtime; it is **not** added to
 `OpenBrowserRepositoryOptions`, which is a distinct interface — the browser shim strips its
 own fields and forwards the rest (`index.browser.ts:72-77`), so an unused core field costs
 nothing and an option that silently does nothing is never surfaced to browser callers.
@@ -905,7 +905,7 @@ git's per-command gate is `setup_work_tree()`, which refuses in two shapes (§1f
 | relative `core.worktree` whose physical resolution fails — target missing OR a non-directory (git cannot `chdir` into a file; both measured) | `fatal: cannot chdir to '<value>': …` (128), at setup, on every command | `WORK_TREE_UNRESOLVABLE { value, gitDir }` at `openRepository` on adapters with realpath; lexical (accepting) on sandboxed adapters, the established canonicalisation split |
 | `submodule <verb>` with no work tree | `fatal: … cannot be used without a working tree.` (**exit 1**) | `WORK_TREE_REQUIRED { operation }` — the differing exit code is git's shell-wrapper artefact, not a distinct condition |
 
-Per ADR-249 the **conditions and their discriminants** are what must match; the message
+Per R-249 the **conditions and their discriminants** are what must match; the message
 bytes are reconstructed in the interop test.
 
 The gate is one helper replacing `assertNotBare`, and it **narrows the type** so the
@@ -996,13 +996,13 @@ export interface Repository {
 ```
 
 The reconstruction table — what a caller (and the interop test) computes from
-`repo.layout` + `repo.ctx.cwd`, never from a library-rendered string (ADR-249):
+`repo.layout` + `repo.ctx.cwd`, never from a library-rendered string (R-249):
 
 | git query | reconstructed from |
 |---|---|
 | `--path-format=absolute --git-dir` | `layout.gitDir` — asserted **directly**, the unambiguous oracle |
 | `--path-format=absolute --git-common-dir` | `layout.commonDir ?? layout.gitDir` |
-| `--absolute-git-dir` | `layout.gitDir` (already realpath'd on node, ADR-537) |
+| `--absolute-git-dir` | `layout.gitDir` (already realpath'd on node, R-537) |
 | `--git-dir` (display form) | `.` when `cwd === gitDir`; `.git` when `gitDir === cwd + '/.git'`; the caller's `opts.gitDir` verbatim when supplied; else `gitDir` |
 | `--is-bare-repository` | `layout.bare` |
 | `--show-toplevel` | `layout.workDir`, refusing with `WORK_TREE_REQUIRED` when absent |
@@ -1036,7 +1036,7 @@ list starts at `gitDir` and minimisation is unchanged. Consequences:
 
 - bare repo: `[gitDir]` — one root, one prefix comparison per FS call, no regression;
 - explicit `workDir` outside `gitDir`: `[workDir, gitDir]` — exactly the two subtrees, never
-  their common ancestor (the ADR-541 rule; a common-ancestor rooting of `--git-dir=/srv/r.git
+  their common ancestor (the R-541 rule; a common-ancestor rooting of `--git-dir=/srv/r.git
   --work-tree=/home/u/w` would admit `/`);
 - normal repo: `[workDir]` — bit-identical to today (R12).
 
@@ -1044,7 +1044,7 @@ list starts at `gitDir` and minimisation is unchanged. Consequences:
 `new NodeFileSystem([layout.workDir, ...worktreePaths], nativePolicy)`) drops the absent
 `workDir` from its root list the same way.
 
-**Canonicalisation (ADR-537).** The node shim realpaths `cwd`, `gitDir` and `commonDir`
+**Canonicalisation (R-537).** The node shim realpaths `cwd`, `gitDir` and `commonDir`
 today; it additionally realpaths a resolved `workDir` — required, not cosmetic, because git
 resolves `core.worktree` **physically** (§1c) and `NodeFileSystem` compares realpaths, so a
 lexical `workDir` under a symlinked ancestor yields a spurious `PERMISSION_DENIED` (the
@@ -1064,9 +1064,9 @@ only when neither a `.git` entry nor a cwd-is-gitdir was found, which is exactly
 
 **Memory.** `src/index.default.ts:58-62` runs the same shared resolution. Layouts must stay
 inside `rootDir`; a `gitDir` / `workDir` / ceiling outside it reads as "absent" through the
-`LayoutProbe` contract (ADR-535), so resolution fails cleanly rather than escaping (R13).
+`LayoutProbe` contract (R-535), so resolution fails cleanly rather than escaping (R13).
 
-**Browser.** No walk (ADR-538). `resolveFixedEntryLayout`
+**Browser.** No walk (R-538). `resolveFixedEntryLayout`
 (`src/repository/fixed-entry-layout.ts`) keeps resolving the fixed `/{gitDirName}` entry,
 then runs the **same Stage 2 + Stage 3** so `core.bare` / `core.worktree` behave
 identically. `ROOT_WORK_DIR = '/'` means a browser bare repo has `gitDir === '/'`; the
@@ -1132,7 +1132,7 @@ directories that qualify as bait.
   `repo.ctx.layout.workDir` as a `string` — called out in the docs page and the release
   notes; it is the change that makes the bug uncatchable-by-hand into a compiler error.
 - `readRepositoryFormat` and the relocated config tokeniser stay internal (not added to any
-  barrel), like `LayoutProbe` (ADR-535).
+  barrel), like `LayoutProbe` (R-535).
 - `reports/api.json` must be regenerated and committed — a pre-push gate, and a cached-green
   `validate` can precede a red prepush.
 - Docs: `docs/get-started/node.md` (bare + custom gitdir recipes),
@@ -1148,9 +1148,9 @@ directories that qualify as bait.
 | D3 | Where the Stage-2 config tokeniser lives (§5) | (a) relocate the pure tokeniser (`tokenizeConfig` / `parseIniSectionsFromTokens`) to `src/domain/config/`, imported by both `src/repository/` and the primitives tier; (b) leave it in `application/primitives/internal/` and let `src/repository/` import it; (c) hand-roll a minimal three-key parser inside `src/repository/` | **(a)** | (b) inverts the dependency rule (`repository → … → domain`, never `repository → application`) — the exact violation `find-layout.ts` was careful to avoid. (c) means two config grammars, and §1e's refusals (`bare = banana`, valueless `worktree`) then have to agree between them by inspection rather than by construction; the char-wise parser cost a whole design to get right. The functions are already pure (string in, tokens out, no `Context`), so (a) is a relocation with no behaviour change. |
 | D4 | Scope of the work-tree gate sweep (§6) | (a) full sweep — repoint all 28 `assertNotBare` sites **and** add the 9 missing-or-conditional gate rows, in this PR; (b) repoint the existing 28 only, leave the ungated commands as-is; (c) gate at the facade (refuse every work-tree-touching command centrally on a static list) | **(a)** | (b) ships a library whose `status` and `stash list` operate on a work tree git says does not exist — the fabricated-work-tree defect, merely relocated; it also leaves the measured linked-worktree-of-bare inconsistency half-fixed (`add` corrected, `status` still ungated). (c) cannot express the conditional rows (`grep --cached`, `blame` in a bare repo, `describe --broken`, `reset --soft`, `diff --cached`), each of which is measured to *work* in git; a static list would refuse them all. The per-command gate is a one-line synchronous call at sites that already have a guard line. |
 | D5 | `ceilingDirs` semantics (§1h, §8) | (a) `ReadonlyArray<string>`, absolute-only (refuse otherwise), realpath'd on node / lexical elsewhere, strict-ancestor rule; (b) same but silently ignore non-absolute entries, as git does; (c) accept a colon-joined string and replicate the `:`-prefix symlink toggle | **(a)** | (b) matches git byte-for-byte but only because git is parsing a *string* it cannot validate; an array argument can, and a silently-ignored argument is a bug report waiting to happen — a refusal at `validateOptions` is strictly more informative and cannot break a faithful caller. (c) imports env-string artefacts (colon splitting, the empty-entry symlink toggle) into an API that has no environment; per-entry control, if ever wanted, belongs in a richer entry type, not in punctuation. |
-| D6 | Shape of the layout read surface (§7) | (a) `readonly layout: RepositoryLayout` on the facade (same frozen object as `ctx.layout`); (b) extend `revParse` with structural queries returning a union; (c) both | **(a)** | `revParse` is `(ctx, expression: string) => Promise<ObjectId>` with no options type — (b) forces a union return on every existing caller of a hot single-purpose resolver to expose data that is already synchronously available, and re-introduces the display-form question (`.` vs `.git` vs absolute) that ADR-249 says the caller owns. (c) is (b)'s cost with (a)'s benefit already paid. (a) also makes the reconstruction table testable without a Promise, and `ctx.layout` already carries the data so there is no second source of truth. |
-| D7 | `is_git_directory`'s `HEAD` predicate now that any directory is a candidate (§1b) | (a) parse `HEAD`'s **content** — hex oid of either width, or `ref:` + a token beginning `refs/` — keeping today's following-`stat` for the symlink case; (b) keep today's narrowed "HEAD is a regular file" check (ADR-534); (c) full `validate_headref`, adding `readLink` to the `LayoutProbe` port so a symlink's *link text* is checked without following it | **(a)** | Refines ADR-534, whose reasoning ("a malformed HEAD is rejected later by the primitives tier") held when the `.git` *name* was required — the bait had to be deliberate. Now a directory holding three entries named `HEAD`, `objects`, `refs` shadows an enclosing repository (§1a), so (b) is both a faithfulness gap and a threat-model widening (§9). (a) is a pure parse needing no ref store, closes the security-relevant half (`HEAD` = `"garbage"` no longer qualifies), and gets the SHA-256 width for free (§1b 64-hex row) — the hash-width genericity check for this feature. It left **one** measured delta — a dangling `HEAD` symlink accepted by git, rejected by tsgit — which the user later pulled back in: ADR-665 widens `LayoutProbe` with an optional `readLink` and the walk now judges link text first, exactly option (c)'s mechanism. Cost of (a) on the walk: on a level that holds a `HEAD` file the probe reads it instead of only stat'ing it — bounded by the existing 64 KiB cap, and unreached on levels without one. |
-| D8 | Relative `core.worktree` resolution (§1c) | (a) physical — resolve against the gitDir, then canonicalise (realpath on node, lexical elsewhere), matching git's chdir/getcwd; (b) lexical `resolve(join(gitDir, value))` everywhere; (c) resolve against `cwd` | **(a)** | (c) is measurably wrong: `core.worktree = ../wt` with gitDir `$T/normal/.git` fails in git (`cannot chdir to '../wt'`) precisely because `$T/wt` — the cwd-relative answer — is *not* what git computes. (b) diverges on symlinked work trees (`core.worktree = ../../wt-link` yields the realpath `$T/wt2`) and reintroduces the ADR-537 mismatch where the adapter compares realpaths. (a) is ADR-537's established split applied to one more path. |
+| D6 | Shape of the layout read surface (§7) | (a) `readonly layout: RepositoryLayout` on the facade (same frozen object as `ctx.layout`); (b) extend `revParse` with structural queries returning a union; (c) both | **(a)** | `revParse` is `(ctx, expression: string) => Promise<ObjectId>` with no options type — (b) forces a union return on every existing caller of a hot single-purpose resolver to expose data that is already synchronously available, and re-introduces the display-form question (`.` vs `.git` vs absolute) that R-249 says the caller owns. (c) is (b)'s cost with (a)'s benefit already paid. (a) also makes the reconstruction table testable without a Promise, and `ctx.layout` already carries the data so there is no second source of truth. |
+| D7 | `is_git_directory`'s `HEAD` predicate now that any directory is a candidate (§1b) | (a) parse `HEAD`'s **content** — hex oid of either width, or `ref:` + a token beginning `refs/` — keeping today's following-`stat` for the symlink case; (b) keep today's narrowed "HEAD is a regular file" check (R-534); (c) full `validate_headref`, adding `readLink` to the `LayoutProbe` port so a symlink's *link text* is checked without following it | **(a)** | Refines R-534, whose reasoning ("a malformed HEAD is rejected later by the primitives tier") held when the `.git` *name* was required — the bait had to be deliberate. Now a directory holding three entries named `HEAD`, `objects`, `refs` shadows an enclosing repository (§1a), so (b) is both a faithfulness gap and a threat-model widening (§9). (a) is a pure parse needing no ref store, closes the security-relevant half (`HEAD` = `"garbage"` no longer qualifies), and gets the SHA-256 width for free (§1b 64-hex row) — the hash-width genericity check for this feature. It left **one** measured delta — a dangling `HEAD` symlink accepted by git, rejected by tsgit — which the user later pulled back in: R-665 widens `LayoutProbe` with an optional `readLink` and the walk now judges link text first, exactly option (c)'s mechanism. Cost of (a) on the walk: on a level that holds a `HEAD` file the probe reads it instead of only stat'ing it — bounded by the existing 64 KiB cap, and unreached on levels without one. |
+| D8 | Relative `core.worktree` resolution (§1c) | (a) physical — resolve against the gitDir, then canonicalise (realpath on node, lexical elsewhere), matching git's chdir/getcwd; (b) lexical `resolve(join(gitDir, value))` everywhere; (c) resolve against `cwd` | **(a)** | (c) is measurably wrong: `core.worktree = ../wt` with gitDir `$T/normal/.git` fails in git (`cannot chdir to '../wt'`) precisely because `$T/wt` — the cwd-relative answer — is *not* what git computes. (b) diverges on symlinked work trees (`core.worktree = ../../wt-link` yields the realpath `$T/wt2`) and reintroduces the R-537 mismatch where the adapter compares realpaths. (a) is R-537's established split applied to one more path. |
 | D9 | Which config file(s) Stage 2 reads (§1e, §5) | (a) `<commonDir>/config` only; (b) `<commonDir>/config` **plus** `<gitDir>/config.worktree` when `extensions.worktreeConfig` is true; (c) reuse the command-tier `readConfig` pipeline once a provisional Context exists | **(b)** | Measured: with the extension on, git honours **both** `core.worktree` and `core.bare` from `config.worktree`, so (a) is a real divergence for a repo `git worktree` itself can produce. (b) costs one conditional second read of a file that usually does not exist. (c) is circular — the Context needs the layout the read is supposed to produce — and would couple `openRepository`'s failure modes to the per-Context config cache. Note (b) does **not** pull in the rest of `extensions.worktreeConfig` semantics (Out of scope). |
 | D10 | Whether `init`/`clone` with `bare: true` relocate their own gitDir (§8, R10) | (a) no — they keep writing at `ctx.layout.gitDir`; the caller opens with `gitDir`/`bare` to get a bare-shaped Context (today's contract, now reachable); (b) yes — `init({ bare: true })` writes at `workDir` and returns a layout with `gitDir === workDir`; (c) refuse `init({ bare: true })` when the Context's layout is not already bare | **(a)** | (b) makes a command silently rewrite the layout its Context was built with, which is the one thing every other command is forbidden to do, and leaves `repo.layout` stale on the handle that just ran it. (a) keeps the layout decision in exactly one place (`openRepository`) and already produces byte-identical output to `git init --bare` (§1i) once the Context is constructible. (c) is a refusal for a shape that (a) makes legal and useful — `init({bare:true})` into a fresh directory opened non-bare is how you bootstrap before anything exists. |
 | D11 | `opts.bare`'s relationship to `core.bare` (§2 Stage 3, §4) | (a) `opts.bare` overrides `core.bare` entirely (`true` ⇒ no default work tree, `false` ⇒ config value ignored); (b) `opts.bare` is a floor — `true` forces bare, `false` defers to `core.bare`; (c) refuse `opts.bare` together with a conflicting `core.bare` | **(a)** | git has no `--bare` setup flag to copy, so this is genuinely undetermined by the pin and the user must choose. (a) reads as "the argument tier wins over the config tier", which is the precedence every other row of §1c already follows (`opts.workDir` beats `core.worktree` and `core.bare`), and matches the browser shim's existing caller-supplied `bare`. (b) makes `bare: false` a no-op, which is an option that silently does nothing. (c) turns a caller override into an error and gives no way to open a `core.bare=true` repo non-barely without also passing `workDir`. |
@@ -1314,7 +1314,7 @@ matches `@writes`-tagged modules against; `reports/api.json` regenerated (§10).
 - **`git worktree` verbs against a bare main repo beyond what already works** — §1d row 4
   and scenario N fix the `bare` flag on the main entry (the linked-worktree design's last
   deferred bullet); `worktree lock`/`unlock`/`prune` stay deferred by
-  [ADR-297](../adr/297-worktree-lock-read-only-verbs-deferred.md).
+  [R-297](../RULINGS.md).
 - **`clone --bare` / `--mirror` ref layout** — a bare clone's ref-writer policy is still
   the non-bare one (`clone.ts:219-253`); §1i pins git's actual shape (everything in
   `packed-refs`, no `fetch` refspec) but converging on it is the pre-existing
@@ -1325,9 +1325,9 @@ matches `@writes`-tagged modules against; `reports/api.json` regenerated (§10).
   in scenario N's read direction; the write-surface implications are already covered by
   the linked-worktree sweep.
 - **Any rendered output** — the layout, the refusals and every `rev-parse` display form
-  are data (ADR-249); reconstruction lives in the interop test, never in the library.
+  are data (R-249); reconstruction lives in the interop test, never in the library.
 - **Cross-volume (Windows multi-drive) `gitDir`/`workDir` pairs** — the documented
-  ADR-495 limitation; §8's root set fails closed there rather than widening.
+  R-495 limitation; §8's root set fails closed there rather than widening.
 - **Refusal-shape residuals — CLOSED in this change** (were deferred, pulled back in at
   the user's direction): a RELATIVE `commondir` pointer with a missing INTERMEDIATE
   component now refuses hard on every route (git's `fatal: Invalid path`; an absolute
@@ -1337,6 +1337,6 @@ matches `@writes`-tagged modules against; `reports/api.json` regenerated (§10).
   (`assertRepository` validates `HEAD` content, not just presence — `init` still
   bootstraps, it never runs the gate); and a `HEAD` symlink is judged by its LINK TEXT
   on adapters exposing the new optional `LayoutProbe.readLink` (node), dangling targets
-  included — closing ADR-659's residual there and narrowing the divergence to sandboxed
+  included — closing R-659's residual there and narrowing the divergence to sandboxed
   adapters, which cannot express symlinked `HEAD`s at all. The walk's miss-level cost
   becomes one extra `stat` plus, on `readLink`-capable adapters, one `readlink`.

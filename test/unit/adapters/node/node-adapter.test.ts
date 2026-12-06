@@ -304,7 +304,7 @@ describe('createNodeContext', () => {
         // Arrange / Act
         const sut = createNodeContext({ workDir: '/tmp/tsgit-hooks-on' });
 
-        // Assert — hooks run by default, like git (ADR-066).
+        // Assert — hooks run by default, like git (R-066).
         expect(sut.hooks).toBeInstanceOf(NodeHookRunner);
       });
     });

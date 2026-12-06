@@ -178,4 +178,4 @@ await repo.pull({ remote: 'upstream', ref: 'main' });
 
 - Composed from: [`fetch`](fetch.md) + [`merge`](merge.md).
 - Conflict resolution: [`merge.continue` / `merge.abort`](merge.md#state-machine--mergecontinue-and-mergeabort).
-- ADRs: [196](../../adr/196-pull-strict-upstream-clone-writes-tracking.md), [197](../../adr/197-pull-oid-passthrough-merge-reflog-label.md), [198](../../adr/198-pull-omit-rebase-until-22-3.md), [199](../../adr/199-merge-resolve-target-gitrevisions-dwim.md), [456](../../adr/456-branch-remote-resolution-primitives.md), [457](../../adr/457-fetch-default-remote-canonical-git.md)
+- Rulings: [R-196](../../RULINGS.md), [R-197](../../RULINGS.md), [R-198](../../RULINGS.md), [R-199](../../RULINGS.md), [R-456](../../RULINGS.md), [R-457](../../RULINGS.md)

@@ -9,7 +9,7 @@ evidence:
   - src/domain/pathspec/compile-glob.ts:99-118
   - test/perf/domain/pathspec/compile-glob.perf.test.ts:160
   - test/perf/domain/pathspec/compile-glob.perf.test.ts:199
-  - docs/adr/1260-a-fixed-tail-refuses-a-path-and-two-paths-are-remembered.md
+  - docs/RULINGS.md:1266
 source: { run: wildmatch-bracket-class, phase: review, date: 2026-11-24 }
 status: active
 supersedes: []
@@ -41,4 +41,4 @@ Add one perf row per order of calls: the alternating row is the one a single ent
 
 `src/domain/pathspec/compile-glob.ts:99-118` — `remembering`, two slots, used for the fold and for the byte encoding.
 `test/perf/domain/pathspec/compile-glob.perf.test.ts:160` and `:199` — the rows where rules alternate between the path and its basename.
-`docs/adr/1260-a-fixed-tail-refuses-a-path-and-two-paths-are-remembered.md` — the decision that superseded the single entry, with the measurements.
+`R-1260` — the decision that superseded the single entry, with the measurements.

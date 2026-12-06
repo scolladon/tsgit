@@ -1,11 +1,11 @@
 # Design — forced-checkout-same-commit
 
 > Brief: backlog 32.27 — `checkout -f HEAD` with a populated index leaves a symlinked parent `a` in place where git
-> 2.55 replaces the link with a directory (tracked `a/payload`). Root cause known (ADR-1080): the forced switch never
+> 2.55 replaces the link with a directory (tracked `a/payload`). Root cause known (R-1080): the forced switch never
 > reaches the apply because every unchanged path classifies `noop`. Fix the classification as git's one-way reset
 > does, reuse the displacement shipped in #331, and fold every in-perimeter caller of the same classification, plus
-> the refusal, reflog and stat-refresh gaps the matrix proved on the same call sites (ADRs 1087–1091).
-> Status: draft → self-reviewed ×3 → revised against ADRs 1087–1091 → self-reviewed ×2
+> the refusal, reflog and stat-refresh gaps the matrix proved on the same call sites (R-1087–R-1091).
+> Status: draft → self-reviewed ×3 → revised against R-1087–R-1091 → self-reviewed ×2
 
 ## Context
 
@@ -20,7 +20,7 @@
   becomes `update`). `splitWaves` drops `noop` entries before the apply. `mergeNewIndexEntries` (`:218-235`) takes a
   written entry (post-write `lstat`, `STAGE0_FLAGS`, via `indexEntryFromStat`
   `internal/index-entry-from-stat.ts:38-58`) over the donor entry; a `noop` keeps the donor entry, stat included.
-- `forceRewriteAll: true` callers (ADR-023 introduced it for `reset --hard`):
+- `forceRewriteAll: true` callers (R-023 introduced it for `reset --hard`):
 
 | caller | git counterpart |
 |---|---|
@@ -32,7 +32,7 @@
 | `commands/internal/reset-worktree.ts:72-80` (`attemptProtectedResetWorktreeToCommit`) | `rebase --abort` / `--skip`, rebase-merges `reset` |
 
 - `materializeTree`, `MaterializeTreeOpts` and `forceRewriteAll` are public (`src/application/primitives/index.ts:64-65`,
-  `reports/api.json` `MaterializeTreeOpts.forceRewriteAll`). ADR-1087 keeps the name and redefines it.
+  `reports/api.json` `MaterializeTreeOpts.forceRewriteAll`). R-1087 keeps the name and redefines it.
 - Stat judgement already in the tree, git's `ie_match_stat` as `verify_uptodate` uses it:
   `matchesCachedStat` (`internal/occupant-clash.ts:156-166`, private): mode (`deriveWorkingMode`) + `matchesContentStat`
   (`internal/is-entry-stat-clean.ts:76-82`: mtime, ctime, uid, gid, ino, size; `dev` excluded), then for a racy entry
@@ -61,10 +61,10 @@
 - Bounded fan-out: `boundedMapFor(ctx, 'ioBound')` (`internal/concurrency.ts`), used by `scan-tracked-entries.ts`.
 - `GitIndex.indexMtime` (`domain/git-index/index-entry.ts:95`) is filled by `readIndex`; every caller above reads the
   index under its lock just before `materializeTree`.
-- Constraints: ADR-226 (byte-faithful work tree, index, reflog, refusals), ADR-249 (structured data), ADR-023 (the
-  `forceRewriteAll` contract, refined by ADR-1087), ADR-1075 (displacement before the write wave, reused as-is),
-  ADR-1080 (this fix kept separate), ADR-1087 (keep the name, stale-only rule, ships as `fix`), ADR-1088 (judge home),
-  ADR-1089 (merge rewind keeps `unmergedPaths` hidden), ADR-1090 (unforced refresh folded), ADR-1091 (F10–F12 folded).
+- Constraints: R-226 (byte-faithful work tree, index, reflog, refusals), R-249 (structured data), R-023 (the
+  `forceRewriteAll` contract, refined by R-1087), R-1075 (displacement before the write wave, reused as-is),
+  R-1080 (this fix kept separate), R-1087 (keep the name, stale-only rule, ships as `fix`), R-1088 (judge home),
+  R-1089 (merge rewind keeps `unmergedPaths` hidden), R-1090 (unforced refresh folded), R-1091 (F10–F12 folded).
 
 ## Requirements
 
@@ -81,26 +81,26 @@
 - R3 A rewritten up-to-date-by-id entry keeps the prior entry's `assumeValid` flag (git keeps `h`).
 - R4 Every `forceRewriteAll` caller (table above) follows R1–R3 instead of rewriting every path: `reset --hard`,
   path restore, `stash push`, rebase abort/skip, the merge rewind. Clean files are not rewritten. The option keeps
-  its name (ADR-1087); its TSDoc states the stale-only rule.
+  its name (R-1087); its TSDoc states the stale-only rule.
 - R5 A forced switch and `reset --hard` reset an unmerged path to the target: a conflicted path absent from the target
-  is removed from the work tree and the index (UMn rows). The merge rewind keeps `unmergedPaths` hidden (ADR-1089).
+  is removed from the work tree and the index (UMn rows). The merge rewind keeps `unmergedPaths` hidden (R-1089).
 - R6 `checkout HEAD` / `checkout @` (forced or not, attached or detached, no `--detach`, no `-b`) moves no ref and
   writes no reflog entry; HEAD stays attached to its branch. Branch state (`MERGE_HEAD`, `CHERRY_PICK_HEAD`,
   `MERGE_MSG`, `MERGE_MODE`) is still removed and `post-checkout` still fires. `HEAD~0`, `--detach HEAD`, `-b x HEAD`
   keep today's (already faithful) behaviour.
-- R7 (ADR-1090) An unforced switch that succeeds writes the index with every stage-0 entry git's `refresh_index`
+- R7 (R-1090) An unforced switch that succeeds writes the index with every stage-0 entry git's `refresh_index`
   refreshes: not assume-unchanged, not skip-worktree, not a gitlink, stat drifted, content equal — kept and untouched
   entries alike (A.4 `all`, `same`). A content-dirty, assume-unchanged or skip-worktree entry stays stale. A refused
   switch writes nothing (A.4 `refuse`).
-- R8 (ADR-1091, F10) A path restore from the index (`checkout -- <pathspec>`) whose pathspec matches an unmerged
+- R8 (R-1091, F10) A path restore from the index (`checkout -- <pathspec>`) whose pathspec matches an unmerged
   path refuses with `MERGE_HAS_CONFLICTS { count, paths }` naming every matched unmerged path once, in index order;
   index, work tree and hooks untouched (no `post-checkout`). An unmatched pathspec refuses first
   (`PATHSPEC_NO_MATCH`). A pathspec that matches no unmerged path proceeds. A restore from a tree (`checkout <rev> --
   <pathspec>`) never refuses for an unmerged path (A.3 F10e, F10f, F10l).
-- R9 (ADR-1091, F12) `stash push` (any of `includeUntracked`, `keepIndex`) on an index holding an unmerged entry
+- R9 (R-1091, F12) `stash push` (any of `includeUntracked`, `keepIndex`) on an index holding an unmerged entry
   refuses with `MERGE_HAS_CONFLICTS { count, paths }` before writing any object, ref, reflog or index; work tree
   untouched. The refusal precedes the pending-operation gate, so a conflicted merge refuses as git does (A.3 M1).
-- R10 (ADR-1091, F11) A `stash push` that saves a stash then writes, after its reset, git's `reset --hard` ref tail:
+- R10 (R-1091, F11) A `stash push` that saves a stash then writes, after its reset, git's `reset --hard` ref tail:
   HEAD reflog `reset: moving to HEAD` (old = new = HEAD) when HEAD is attached, no entry when detached, the branch's
   own reflog untouched (A.3 F11a–F11e). Further tail effects hang on DC6.
 - R11 (DC5 dependent) `stash push` opens with git's index refresh: stat-dirty, content-clean entries are refreshed
@@ -164,16 +164,16 @@ Findings, each with the rows that prove it (Appendix A):
 |---|---|---|---|
 | F1 | Forced switch rewrites nothing; git rewrites every stale entry and displaces the occupant | E, T, M, Dw, AU, S3a, S3g, S1, S2, S2e, S3b, LF, S3f, S3c, S3d, LR, GLf × 5 spellings | in (32.27) |
 | F2 | git leaves an up-to-date entry alone even beyond a symlinked leading directory | S3i (both tools keep the link); GL, SW, C; GLp (git only) | regression guard |
-| F3 | `reset --hard`, path restore, `stash push` rewrite every file; git only stale ones | C, T, Dw, SA, U … (`rewritten` column); RB (`rebase --abort`) | in (R4, ADR-1087) |
+| F3 | `reset --hard`, path restore, `stash push` rewrite every file; git only stale ones | C, T, Dw, SA, U … (`rewritten` column); RB (`rebase --abort`) | in (R4, R-1087) |
 | F4 | `reset --hard` drops the assume-unchanged flag; path restore too | AU × `reset --hard`, `checkout -- f`, `checkout HEAD -- f` | in (R3) |
 | F5 | `reset --hard` rewrites a skip-worktree entry and drops its flag | SW × `reset --hard` | in (R2) |
 | F6 | `reset --hard` replaces a link git keeps (stat through it matches) | S3i × `reset --hard` | in (R2) |
 | F7 | Forced switch and `reset --hard` keep the work file of an unmerged path absent from the target | UMn × set 1 | in (R5) |
 | F8 | `checkout HEAD` / `@` detaches and logs; git stays and logs nothing | every `-f HEAD`, `checkout HEAD`, `@` row | in (R6) |
-| F9 | Unforced switch leaves a touched entry's stat stale; git refreshes every refreshable entry | T × `checkout HEAD`, `checkout main`, `checkout t`, `--detach main`; A.4 | in (R7, ADR-1090) |
-| F10 | `checkout -- f` on an unmerged `f`: git exits 1 `error: path 'f' is unmerged`, nothing written; tsgit succeeds, drops every stage of `f` (no stage-0 entry left: `D  f` + `?? f`), restores the other paths, fires `post-checkout` | A.3 F10a–F10k vs T10a–T10k | in (R8, ADR-1091) |
-| F11 | `stash push` writes no HEAD `reset: moving to HEAD` reflog entry | A.3 F11a–F11d vs T11a, T11c | in (R10, ADR-1091) |
-| F12 | `stash push` on an unmerged index: git exits 1 (stdout `f: needs merge`, stderr `error: could not write index`), after refreshing stage-0 entries and rewriting the index; no object, ref or reflog is written; tsgit stashes and resets | A.3 F12a–F12e vs T12a, T12d; M1 vs TM1 | in (R9, ADR-1091) |
+| F9 | Unforced switch leaves a touched entry's stat stale; git refreshes every refreshable entry | T × `checkout HEAD`, `checkout main`, `checkout t`, `--detach main`; A.4 | in (R7, R-1090) |
+| F10 | `checkout -- f` on an unmerged `f`: git exits 1 `error: path 'f' is unmerged`, nothing written; tsgit succeeds, drops every stage of `f` (no stage-0 entry left: `D  f` + `?? f`), restores the other paths, fires `post-checkout` | A.3 F10a–F10k vs T10a–T10k | in (R8, R-1091) |
+| F11 | `stash push` writes no HEAD `reset: moving to HEAD` reflog entry | A.3 F11a–F11d vs T11a, T11c | in (R10, R-1091) |
+| F12 | `stash push` on an unmerged index: git exits 1 (stdout `f: needs merge`, stderr `error: could not write index`), after refreshing stage-0 entries and rewriting the index; no object, ref or reflog is written; tsgit stashes and resets | A.3 F12a–F12e vs T12a, T12d; M1 vs TM1 | in (R9, R-1091) |
 | F13 | `stash push` does not refresh the index first; git refreshes it (even with nothing to stash) | A.2 T × `stash push` | DC5 |
 | F14 | `stash push --keep-index` fires no `post-checkout`; git fires `<head> <head> 0` | A.3 F11c, F11d vs T11c | DC7 |
 | F15 | `stash push` refuses `OPERATION_IN_PROGRESS` while `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` or `REBASE_HEAD` stands; git stashes, resets and clears branch state | A.3 M2, K rows vs TM1 | DC8 | F15: drop `stash push`'s pending-operation gate (`stash.ts:575`) | (a) drop it: git stashes, resets and clears `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` (keeps `REBASE_HEAD`) (b) keep it, warn-and-ask with M2 and the K rows | (a) | Proven (M2 is a real resolved merge; K rows), same function, so the fold rule applies; P8's `removeBranchState` already gives the clearing. Before folding, the implementer pins one real resolved cherry-pick and one real stopped rebase (`rebase-merge/` present) against git 2.55 (lesson 017). Against (a): it removes a refusal shipped since #98 and widens `stash push` to every pending operation; P7 already makes the common case (a conflicted merge) faithful. |
@@ -184,7 +184,7 @@ Findings, each with the rows that prove it (Appendix A):
 - RC1 (F1) — `checkout.ts:285-294` passes no rewrite option; `materialize-tree.ts:493-494` leaves every `noop`, and
   `splitWaves` drops it.
 - RC2 (F3, F5, F6) — `upgradeNoopsToUpdates` (`materialize-tree.ts:290-299`) upgrades every `noop` without asking the
-  work tree; ADR-023 assumed git's `reset --hard` rewrites every path. git's `oneway_merge` (and `checkout_entry` for
+  work tree; R-023 assumed git's `reset --hard` rewrites every path. git's `oneway_merge` (and `checkout_entry` for
   path restore) skips an entry whose stat is up to date and never touches a skip-worktree entry.
 - RC3 (F4) — the written entry for an upgraded `noop` is `indexEntryFromStat(...)` with `STAGE0_FLAGS`; git copies the
   old entry (`copy_cache_entry`) and keeps `CE_VALID`.
@@ -211,7 +211,7 @@ Parts P1–P8. Each part's context block is the minimal reading list an implemen
 
 **P1 — the stale-entry pass (RC1, RC2)** — new internal module
 `src/application/primitives/internal/stale-entries.ts`, consumed by `materializeTree` in place of
-`upgradeNoopsToUpdates` when `forceRewriteAll === true` (ADR-1087: same option, git's stale-only rule):
+`upgradeNoopsToUpdates` when `forceRewriteAll === true` (R-1087: same option, git's stale-only rule):
 
 ```ts
 /** git's oneway_merge: a `noop` whose work-tree path is not up to date becomes an `update`. */
@@ -233,16 +233,16 @@ const isUpToDate = async (ctx, entry: IndexEntry, workdir, indexMtime): Promise<
 };
 ```
 
-- ADR-1088: `matchesCachedStat` and `lstatBeyondLink` move out of `occupant-clash.ts` into
+- R-1088: `matchesCachedStat` and `lstatBeyondLink` move out of `occupant-clash.ts` into
   `internal/is-entry-stat-clean.ts`, exported; `occupant-clash.ts` imports them back: one `ie_match_stat`, two
   consumers. The racy branch builds its checkin attribute provider lazily, once per pass (today it builds one per call).
-- The upgraded entry keeps `previousId`/`previousMode` = the index's, so the apply's displacement (ADR-1075) runs
+- The upgraded entry keeps `previousId`/`previousMode` = the index's, so the apply's displacement (R-1075) runs
   unchanged: S1, S3c, S3d need P1 of #331, the rest are plain writes.
 - `materializeTree` order: `computeChangeset` → `projectUnmergedPaths` (when `reset`) → stale pass (when
   `forceRewriteAll`) → apply. The stale pass only touches `noop` entries, all stage-0, so it never meets a conflict stage.
 - Sparse: `plan.indexForDiff` already lacks skip-worktree entries under a matcher; without a matcher, a manually set
   skip-worktree entry stays `noop` (R2).
-- `MaterializeTreeResult.written` now counts rewrites only (ADR-1087). `reset.ts:200`'s
+- `MaterializeTreeResult.written` now counts rewrites only (R-1087). `reset.ts:200`'s
   `written > 0 || deleted > 0 || matcher !== undefined` guard stays correct: every index change the reset makes is an
   `add`/`update`/`delete`; an all-up-to-date tree leaves the index as it was. The comment at `checkout.ts:498-503`
   ("`written` is always `pathSet.size`") becomes false and is reworded; the commit there is already unconditional.
@@ -259,7 +259,7 @@ never reach a write (P1). An `update` whose id changed keeps today's fresh flags
 Context block: `materialize-tree.ts:209-235`; `domain/git-index/index-entry.ts` (`IndexEntryFlags`, `STAGE0_FLAGS`);
 `internal/index-entry-from-stat.ts:38-58`.
 
-**P3 — callers (RC1, RC2, RC4)** — ADR-1087: no rename, no `api.json` change, ships as `fix`.
+**P3 — callers (RC1, RC2, RC4)** — R-1087: no rename, no `api.json` change, ships as `fix`.
 
 | caller | today | after |
 |---|---|---|
@@ -267,7 +267,7 @@ Context block: `materialize-tree.ts:209-235`; `domain/git-index/index-entry.ts` 
 | `reset.ts:179` | `force`, `forceRewriteAll` | unchanged option, + `unmergedPaths: 'reset'` |
 | `checkout.ts:472`, `:495` path restore | `forceRewriteAll` | unchanged (new meaning) |
 | `stash.ts:815` | `forceRewriteAll` | unchanged (new meaning) |
-| `commands/internal/reset-worktree.ts:55` merge rewind | `forceRewriteAll` | unchanged (new meaning); `unmergedPaths` stays hidden (ADR-1089) |
+| `commands/internal/reset-worktree.ts:55` merge rewind | `forceRewriteAll` | unchanged (new meaning); `unmergedPaths` stays hidden (R-1089) |
 | `commands/internal/reset-worktree.ts:72-80` protected reset | `forceRewriteAll`, `unmergedPaths: 'reset'` | unchanged |
 
 The unforced switch does not get the option: git's two-way merge keeps an entry HEAD, the index and the target agree
@@ -276,9 +276,9 @@ on without writing it (T, E, S3a × unforced rows rewrite nothing).
 Rewritten to state git's rule: the `forceRewriteAll` TSDoc (`materialize-tree.ts:84-95`, "every entry whose
 work-tree stat is not up to date"), the stat-source contract (`:14-28`, its "`reset --hard` therefore MUST set
 `forceRewriteAll: true` so every noop" line), `reset-worktree.ts`'s module doc (`:1-4`) and `ResetMode` pick
-(`:27-29`), the comments at `reset.ts:183-186`, `checkout.ts:466-471`, `:490-494`, `:498-503`. ADR-023's "every path
-is written" consequence is refined by ADR-1087.
-Context block: the five call sites above; `commands/internal/reset-worktree.ts:1-80`; ADR-1087, ADR-1089.
+(`:27-29`), the comments at `reset.ts:183-186`, `checkout.ts:466-471`, `:490-494`, `:498-503`. R-023's "every path
+is written" consequence is refined by R-1087.
+Context block: the five call sites above; `commands/internal/reset-worktree.ts:1-80`; R-1087, R-1089.
 
 **P4 — a bare `HEAD` stays (RC5)** — in `switchBranch`:
 
@@ -295,7 +295,7 @@ same forced/unforced materialisation as any switch. The unforced `checkout HEAD`
 Context block: `checkout.ts:110-246` (types, `resolveSwitch`, `moveHead`, `headTreeOption`), `:248-322`;
 `test/unit/application/commands/checkout.test.ts`.
 
-**P5 — unforced refresh (RC6, ADR-1090)** — the unforced switch refreshes the index it hands `materializeTree`, so
+**P5 — unforced refresh (RC6, R-1090)** — the unforced switch refreshes the index it hands `materializeTree`, so
 kept and untouched entries leave with fresh stats and a refused switch writes nothing, as git does (A.4):
 
 ```ts
@@ -327,7 +327,7 @@ await lock.commit(materializeResult.newIndexEntries, 'replace', verified ? { ver
   `internal/scan-tracked-entries.ts:95-118`; `internal/index-lock.ts:60-66` (`CommitOptions.verified`), `:302-310`,
   `:430-445`; `compare-working-tree-entry.ts:295-349`.
 
-**P6 — path restore refuses an unmerged match (RC7, ADR-1091, F10)** — in `restoreUnderIndexLock`, after
+**P6 — path restore refuses an unmerged match (RC7, R-1091, F10)** — in `restoreUnderIndexLock`, after
 `refuseUnmatched(unmatched)` (`checkout.ts:394`) and only when `source === undefined`:
 
 ```ts
@@ -336,7 +336,7 @@ if (source === undefined) rejectUnmergedIndex(currentIndex.entries.filter((e) =>
 ```
 
 - Reuses `rejectUnmergedIndex` → `MERGE_HAS_CONFLICTS { count, paths }`: one path per unmerged path (stages collapse
-  through its `Set`), index order (A.3 F10d: `f` then `g`). ADR-249: no `path '<p>' is unmerged` text.
+  through its `Set`), index order (A.3 F10d: `f` then `g`). R-249: no `path '<p>' is unmerged` text.
 - Order pinned: `PATHSPEC_NO_MATCH` first (F10k), then the unmerged refusal (F10a–d, F10g, F10i). The lock is
   released without a commit (git's index hash unchanged, F10a), and `pathRestore` never reaches `post-checkout`
   (`checkout.ts:369`) because the throw leaves before it.
@@ -347,7 +347,7 @@ if (source === undefined) rejectUnmergedIndex(currentIndex.entries.filter((e) =>
 - Context block: `checkout.ts:356-401`, `:519-…` (`enumerateSourcePaths`); `commands/internal/unmerged-index.ts`;
   `domain/commands/error.ts:700-721`; `domain/git-index/index-path-key.ts` (`escapedPathOf`).
 
-**P7 — `stash push` opens with git's refresh (RC9, ADR-1091 F12; F13 per DC5)** — `stashPush` gains a locked
+**P7 — `stash push` opens with git's refresh (RC9, R-1091 F12; F13 per DC5)** — `stashPush` gains a locked
 opening pass before the pending-operation gate:
 
 ```ts
@@ -374,7 +374,7 @@ export const stashPush = async (ctx, opts = {}) => {
 - Context block: `stash.ts:563-617`, `:803-824`; `commands/internal/write-index-cache-tree.ts:20-87`;
   `commands/internal/unmerged-index.ts`; `test/unit/application/commands/stash-unmerged-index.test.ts`.
 
-**P8 — `stash push`'s reset ref tail (RC8, ADR-1091 F11; F16 per DC6; F14 per DC7)** — extract `reset.ts:95-99`
+**P8 — `stash push`'s reset ref tail (RC8, R-1091 F11; F16 per DC6; F14 per DC7)** — extract `reset.ts:95-99`
 into `commands/internal/reset-refs.ts`:
 
 ```ts
@@ -420,7 +420,7 @@ Bench plan, `npm run bench:ab` against main:
 - `test/bench/checkout.bench.ts`: the forced alternation (pays P1's `lstat` pass on shared paths), the unforced
   alternation `'When checkout() alternates tip and root without force'` (pays P5), plus three new scenarios:
   `checkout({ rev: 'HEAD', force: true })`, `checkout({ rev: <current branch> })` unforced on the clean fixture (P5
-  alone: N `lstat`, no hash, no write wave — the ADR-1090 row), and `reset({ mode: 'hard', rev: 'HEAD' })` (expected:
+  alone: N `lstat`, no hash, no write wave — the R-1090 row), and `reset({ mode: 'hard', rev: 'HEAD' })` (expected:
   drops by the cost of N writes).
 - `test/bench/stash.bench.ts`: the existing push scenario (pays P1's narrowing and P7's scan).
 
@@ -436,7 +436,7 @@ does not, that row is the proof of an adapter defect, fixed in the same part.
 P1 ~250–400 B gzip (new module, lazy provider, bounded map), P2 ~40–80 B, P4 ~60–100 B, P5 ~80–150 B (reuses
 `scanTrackedEntries`), P6 ~30–50 B, P7 ~80–120 B, P8 ~40–80 B (an extraction plus a call). Headroom is under 100 B, so
 caps are re-measured from a clean build (`rm -rf dist .wireit`) and raised in the same change. `api.json` is
-unchanged (ADR-1087); no public type or option moves.
+unchanged (R-1087); no public type or option moves.
 
 ### Out of perimeter
 
@@ -452,23 +452,23 @@ Settled:
 
 | # | Choice | Settled by |
 |---|---|---|
-| DC1 | `forceRewriteAll` keeps its name, means git's stale-only rule; no `api.json` change; ships as `fix` | ADR-1087 (user-ratified) |
-| DC2 | The shared `ie_match_stat` judge lives in `internal/is-entry-stat-clean.ts` | ADR-1088 |
-| DC3 | The merge rewind keeps `unmergedPaths` hidden | ADR-1089 |
-| DC4 | Fold F9: the unforced switch refreshes the index (P5) | ADR-1090 |
-| — | Fold F10, F11, F12 (P6, P7's refusal, P8's reflog) | ADR-1091 |
+| DC1 | `forceRewriteAll` keeps its name, means git's stale-only rule; no `api.json` change; ships as `fix` | R-1087 (user-ratified) |
+| DC2 | The shared `ie_match_stat` judge lives in `internal/is-entry-stat-clean.ts` | R-1088 |
+| DC3 | The merge rewind keeps `unmergedPaths` hidden | R-1089 |
+| DC4 | Fold F9: the unforced switch refreshes the index (P5) | R-1090 |
+| — | Fold F10, F11, F12 (P6, P7's refusal, P8's reflog) | R-1091 |
 
 Also settled by matching git, so not candidates: the up-to-date rule (R2), the skip-worktree exemption (SW), the flag
 carry (AU), the bare-`HEAD` stay and its spellings (sets 3, 4), the UMn reset for the forced switch and `reset --hard`
 (F7), folding R4 into every `forceRewriteAll` caller (F3–F6), the refresh set of P5 (A.4), the refusal codes
 (`MERGE_HAS_CONFLICTS` is the house code for every unmerged-index refusal, and the refusal order is pinned).
 
-New, raised by the ADR-1090/1091 folds — settled: DC5 → ADR-1092, DC6 → ADR-1093, DC7 → ADR-1094, DC8 → ADR-1095 (each option (a); DC8 conditional on the real cherry-pick and stopped-rebase pins):
+New, raised by the R-1090/R-1091 folds — settled: DC5 → R-1092, DC6 → R-1093, DC7 → R-1094, DC8 → R-1095 (each option (a); DC8 conditional on the real cherry-pick and stopped-rebase pins):
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
 | DC5 | F13: does P7 implement git's whole opening `refresh_and_write_cache` (refusal + stat refresh + write) or only the unmerged refusal? | (a) whole step (b) refusal only | (a) | F12's refusal IS that step's failure mode; (b) keeps the T × `stash push` row stale, and on a touched-plus-edited tree the stale-only reset (P1) would rewrite the touched file git refreshed first. Against (a): one extra N-`lstat` scan and an index write per push. |
-| DC6 | F16: does P8 run git's whole `reset --hard` ref tail (ORIG_HEAD, HEAD reflog, branch-state removal) or only the reflog line ADR-1091 names? | (a) whole tail via the extracted `recordResetRefs` (b) reflog only | (a) | git writes ORIG_HEAD = HEAD on every push (O1, O4); same child `reset`, same three lines tsgit's `reset` already runs. (b) leaves a proven ORIG_HEAD gap on the call site P8 edits. Against (a): ORIG_HEAD is not named in ADR-1091. |
+| DC6 | F16: does P8 run git's whole `reset --hard` ref tail (ORIG_HEAD, HEAD reflog, branch-state removal) or only the reflog line R-1091 names? | (a) whole tail via the extracted `recordResetRefs` (b) reflog only | (a) | git writes ORIG_HEAD = HEAD on every push (O1, O4); same child `reset`, same three lines tsgit's `reset` already runs. (b) leaves a proven ORIG_HEAD gap on the call site P8 edits. Against (a): ORIG_HEAD is not named in R-1091. |
 | DC7 | F14: `stash push --keep-index` fires `post-checkout <head> <head> 0` | (a) fold into P8 (b) keep out, warn-and-ask with F11c/T11c | (a) | Same function (`stashPush` tail), proven both sides, one call. Against (a): a hook is a new side effect for a caller that never saw one from `stash.push`. |
 | DC8 | F15: drop `stash push`'s pending-operation gate (`stash.ts:575`) | (a) drop it: git stashes, resets and clears `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` (keeps `REBASE_HEAD`) (b) keep it, warn-and-ask with M2 and the K rows | (a) | Proven (M2 is a real resolved merge; K rows), same function, so the fold rule applies; P8's `removeBranchState` already gives the clearing. Before folding, the implementer pins one real resolved cherry-pick and one real stopped rebase (`rebase-merge/` present) against git 2.55 (lesson 017). Against (a): it removes a refusal shipped since #98 and widens `stash push` to every pending operation; P7 already makes the common case (a conflicted merge) faithful. |
 
@@ -669,7 +669,7 @@ hook log all equal before and after. stdout/stderr are git's bytes, each line `\
 | F11c | + `keep` staged → `stash push -q --keep-index` | as F11a, plus hook `post-checkout <h> <h> 0`; index keeps staged `keep`, tree `keep=s` | no HEAD reflog entry, no hook; index and tree same |
 | F11d | `-u --keep-index` | as F11c | not run; same code path as F11c |
 | F11e | detached HEAD → `stash push -q` | exit 0, no HEAD reflog entry, ORIG_HEAD = HEAD (O4), `WIP on (no branch): …` | no entry (same), no ORIG_HEAD |
-| F11f | `stash push` (not quiet) | stdout `Saved working directory and index state WIP on main: 03f5ad2 base`, reflog as F11a | (rendering, ADR-249) |
+| F11f | `stash push` (not quiet) | stdout `Saved working directory and index state WIP on main: 03f5ad2 base`, reflog as F11a | (rendering, R-249) |
 | F11g | second push | two `reset: moving to HEAD` entries | none |
 | F11h | `core.logAllRefUpdates=false`, HEAD log exists | entry still appended | (not probed) |
 | R2 / R1 | `f` edited → `reset -q --hard HEAD` | HEAD log `reset: moving to HEAD`, `main` log untouched, ORIG_HEAD = HEAD | same |

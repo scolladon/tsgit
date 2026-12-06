@@ -9,9 +9,9 @@
  * neither covered nor allowlisted exit non-zero.
  *
  * Source of truth: src/repository.ts (parsed by the same regex pair as
- * tooling/check-doc-coverage.ts — see ADR-130 for the coverage
- * definition, ADR-131 for the allowlist shape, ADR-132 for the
- * blocking-gate posture, ADR-133 for the opening exemptions).
+ * tooling/check-doc-coverage.ts — see R-130 for the coverage
+ * definition, R-131 for the allowlist shape, R-132 for the
+ * blocking-gate posture, R-133 for the opening exemptions).
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';

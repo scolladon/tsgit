@@ -2,7 +2,7 @@
  * Sut-binds-result detector (Axis 1, forward enforcement).
  *
  * Flags the seeding anti-pattern `const sut = <bareCall>(…)` where `sut`
- * binds a *call result* rather than the unit under test (ADR-506 Decision F).
+ * binds a *call result* rather than the unit under test (R-506 Decision F).
  * Allows `const sut = new X(…)` (object-under-test construction), a bare
  * reference `const sut = obj.method` (no invocation), and any call whose
  * callee is in the manifest's factory allowlist — `this`-carrying factories
@@ -10,7 +10,7 @@
  * `filter`, `take`, …) that legitimately return the object under test.
  *
  * Best-effort and heuristic by design: a dotted/member call (`a.b(…)`) is
- * out of scope for this bare-call check — see ADR-506 §"Harness extension".
+ * out of scope for this bare-call check — see R-506 §"Harness extension".
  * Two further best-effort false-negatives (also out of scope, same reason):
  * a generic-call `const sut = compute<T>(x)` and a paren-wrapped
  * `const sut = (compute(x))` are not flagged.

@@ -48,7 +48,7 @@ const COMMIT_REF_FILES = [MERGE_HEAD, CHERRY_PICK_HEAD, REVERT_HEAD, FETCH_HEAD]
 /**
  * Build a lazy `TreeSnapshot` whose root tree is resolved on first
  * iteration. The construction is purely synchronous — no I/O happens
- * until the consumer iterates (ADR-149).
+ * until the consumer iterates (R-149).
  */
 const lazyTree = (deps: SnapshotFactoryDeps, treeId: ObjectId): TreeSnapshot =>
   createTreeSnapshot({ ctx: deps.ctx, treeResolver: deps.treeResolver }, treeId);

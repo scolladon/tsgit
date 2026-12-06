@@ -7,7 +7,7 @@ parent, and lines that differ from **all** parents (or reach a root commit) are
 blamed there. The result is **structured data** — the library renders no
 `^abc1234 (Author …)` or `--porcelain` text. Assembling that display from the
 per-line fields is the caller's job, per the
-[structured-output rule](../../adr/249-describe-structured-data-only.md).
+[structured-output rule (R-249)](../../RULINGS.md).
 
 ## Signature
 
@@ -57,14 +57,14 @@ type BlameLine = CommittedBlameLine | UncommittedBlameLine;
 
 - **Committed content (default):** blames `rev` (default `HEAD`); on a clean tree
   this equals `git blame -- <path>`. Omitting `rev` keeps the committed-rev
-  semantics ([ADR-258](../../adr/258-blame-targets-committed-rev.md)) — it does
+  semantics ([R-258](../../RULINGS.md)) — it does
   **not** silently switch to the worktree.
 - **Working tree (`worktree: true`):** git's bare `git blame <path>`
-  ([ADR-270](../../adr/270-blame-worktree-explicit-opt-in.md)). Lines matching the
+  ([R-270](../../RULINGS.md)). Lines matching the
   committed history blame to their real commits; **uncommitted** lines (modified,
   or in a staged-but-never-committed file) blame to git's zero-oid "Not Committed
   Yet" pseudo-commit, reported as `committed: false`
-  ([ADR-271](../../adr/271-blame-uncommitted-line-discriminated-union.md)). The
+  ([R-271](../../RULINGS.md)). The
   library emits none of git's fabricated `00000000` / `Not Committed Yet` /
   current-time / `Version of <p> from <p>` — reconstruct them from `committed:
   false` (see the example). Mutually exclusive with `rev` (`INVALID_OPTION`).
@@ -84,7 +84,7 @@ type BlameLine = CommittedBlameLine | UncommittedBlameLine;
 - **Denormalized per line:** each `BlameLine` carries its blamed commit's
   author / committer / summary / boundary / previous inline; the renderer dedups
   per-commit headers (`--porcelain`) from the per-line fields
-  ([ADR-257](../../adr/257-blame-denormalized-per-line-records.md)).
+  ([R-257](../../RULINGS.md)).
 - **Merges:** a line is blamed to the parent it is unchanged from; only lines
   differing from **every** parent stay on the merge.
 - **Unparsable parents:** as git's `pass_blame` does, a parent that cannot be read (`Could not read <id>`) or is not a commit (`Object <id> not a commit`) is skipped with a `ctx.logger` warning carrying `{ id }`, and its lines stay with the child; any other failure refuses. Equally-dated suspects are processed in the order they were scheduled.
@@ -143,5 +143,5 @@ await repo.blame('src/index.ts', { worktree: true });                // bare `gi
 
 - Primitives: [`readObject`](../primitives/read-object.md), [`readBlob`](../primitives/read-blob.md), [`diffTrees`](../primitives/diff-trees.md)
 - Related commands: [`log`](log.md), [`show`](show.md), [`diff`](diff.md)
-- ADRs: [257](../../adr/257-blame-denormalized-per-line-records.md), [258](../../adr/258-blame-targets-committed-rev.md), [950](../../adr/950-conversion-extends-the-clean-smudge-pipeline.md)
+- Rulings: [R-257](../../RULINGS.md), [R-258](../../RULINGS.md), [R-950](../../RULINGS.md)
 - Roadmap: Phase 23 — Inspection (v3)

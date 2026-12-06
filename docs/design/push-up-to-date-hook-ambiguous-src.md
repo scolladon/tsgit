@@ -215,10 +215,10 @@ Other files:
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (faithfulness), ADR-249 (structured output: refusals are codes plus data, and git's
+- R-226 (faithfulness), R-249 (structured output: refusals are codes plus data, and git's
   lines are rebuilt in the interop test; the `ctx.logger.error` lines follow the existing
   `logUnmatched` convention).
-- ADR-1170 (filing bar, net-zero cap).
+- R-1170 (filing bar, net-zero cap).
 - D-2, D-3, D-5 (fold), D-6 (commit type).
 - Lesson 033 (re-pin above), lesson 011 (no call-count spies: assert on the hook runner's
   recorded requests and on peer state, not on spy counts).
@@ -405,7 +405,7 @@ D-7 is not triggered, because nothing is added per object or per ref beyond what
 | Source pass before connecting; source errors suppress every destination error | B14–B17 |
 | One-level refs excluded on the local side only | B6b, B6g, B20 vs B19 |
 | `HOOK_FAILED` reused unchanged for the up-to-date hook | existing `hookFailed` |
-| `fix(push)!:` | D-3; ADR-1190 precedent (a call that returned for an input now refuses it) |
+| `fix(push)!:` | D-3; R-1190 precedent (a call that returned for an input now refuses it) |
 | No bench row | §5; D-7 not triggered |
 | `:` matching refspec, expression sources, "not a full refname" destination | out of scope (below) |
 

@@ -166,7 +166,7 @@ const linkedEntry = async (
   const resolved = await resolveHead(deriveWorktreeContext(ctx, id, path), mainCtx);
   const locked = await readLocked(ctx, adminDir);
   // The worktree dir lives outside workDir, so probe it through the worktree fs
-  // (confined to the worktree path + common dir; ADR-298).
+  // (confined to the worktree path + common dir; R-298).
   const worktreeFs = worktreeScopedFs(ctx, path);
   const prunable = (await worktreeFs.exists(gitdirPointer))
     ? undefined

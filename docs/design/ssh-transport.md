@@ -50,24 +50,24 @@ URL handling is HTTP-only:
 
 Constraints this design binds to:
 
-- **Git-faithfulness prime directive** (CLAUDE.md, ADR-226): observable behaviour —
+- **Git-faithfulness prime directive** (CLAUDE.md, R-226): observable behaviour —
   object SHAs, refs, reflogs, on-disk state, refusal conditions — byte-for-byte vs
   canonical `git` unless an ADR diverges. Pinned empirically below; each pin becomes
   a `test/integration/*-interop.test.ts` case.
-- **Structured output** (ADR-249): the library returns structured data; no
+- **Structured output** (R-249): the library returns structured data; no
   rendered-text options. (Transport returns bytes/streams — already compliant.)
-- **Hexagonal** (ADR-001): `repository → commands → primitives → domain`; ports are
+- **Hexagonal** (R-001): `repository → commands → primitives → domain`; ports are
   interfaces only; adapters per platform. A new SSH transport = a new port + a node
   adapter; browser/memory stay inert.
 - **Zero runtime dependencies**: no SSH library may be added. SSH is achieved by
   spawning the **system `ssh` binary** and speaking pkt-line over its stdio — the
   same delegation model canonical git uses.
-- **Protocol version** (ADR-005): tsgit ships smart v1 (v0 advertisement-first),
+- **Protocol version** (R-005): tsgit ships smart v1 (v0 advertisement-first),
   not v2. 25.3 owns v2. SSH follows the same choice.
 
 Prior art in this repo for "optional, absent on browser" ports: `CommandRunner`
 (`src/ports/command-runner.ts` — buffered, one-shot, `run() => {exitCode, stdout}`;
-absent on browser/memory) and `HookRunner` (ADR-133: browser has no runner, the
+absent on browser/memory) and `HookRunner` (R-133: browser has no runner, the
 primitive refuses). SSH follows that idiom but **cannot reuse `CommandRunner`**: SSH
 needs a bidirectional streaming duplex (read the advertisement, then write the
 request while still reading the response), whereas `CommandRunner` buffers all
@@ -133,7 +133,7 @@ receive-pack (push):
 
 - `-o SendEnv=GIT_PROTOCOL` appears **only** for upload-pack, because git 2.55
   requests protocol v2 by exporting `GIT_PROTOCOL=version=2`. Push uses v0 and does
-  **not** send it. tsgit targets v0/v1 (ADR-005), so it sets **no** `GIT_PROTOCOL`
+  **not** send it. tsgit targets v0/v1 (R-005), so it sets **no** `GIT_PROTOCOL`
   and omits the `SendEnv` option in both directions — this is the documented v1
   choice, not a divergence in git wire bytes (omitting `GIT_PROTOCOL` yields exactly
   the v0 advertisement-first stream tsgit's parser already consumes).
@@ -316,7 +316,7 @@ apply; the dash-guard is the SSH analog and lives in the pure URL parser.
 
 ### Faithfulness scope note
 
-Per ADR-249, faithfulness binds the git **wire bytes and on-disk state**, not the
+Per R-249, faithfulness binds the git **wire bytes and on-disk state**, not the
 `ssh` subprocess argv, which is a delegation implementation detail. Nonetheless the
 argv/quoting/resolution matrix is pinned and interop-tested because a wrong argv
 changes *which repository* is contacted and *what the server-side shell executes* —
@@ -329,9 +329,9 @@ i.e. it is security- and correctness-load-bearing even if not a git wire artifac
 | 1 | Transport-seam abstraction that lets SSH "compose with the v0/v1 client" | (A) Introduce a stateful `GitServiceSession` seam; HTTP + SSH both implement it; clone/fetch/push call it uniformly. (B) Parallel SSH client path reusing only the pure domain primitives; HTTP path untouched; scheme dispatch inline in each command. (C) Force-fit SSH into the `HttpTransport` request/response shape. | **A** | Best matches the brief ("composes with the existing client") and leaves a clean seam for 25.3 v2; HTTP's concrete bytes stay identical (its impl wraps today's helpers). B duplicates orchestration across three commands; C mismodels a duplex as req/resp. |
 | 2 | SSH port shape | (A) Thin duplex spawner `SshTransport.open({command,args,env}) => SshChannel`; argv/quoting/resolution stay pure. (B) Rich git-aware port taking parsed connection + service; adapter builds argv. (C) Reuse/extend `CommandRunner`. | **A** | Keeps faithfulness logic pure + tested once; adapter is a dumb process bridge. B scatters faithful argv into per-platform adapters. C impossible — `CommandRunner` buffers stdout and is one-shot, no interleaved duplex. |
 | 3 | Duplex data shape across the port | (A) Web streams (`ReadableStream`/`WritableStream<Uint8Array>`). (B) `AsyncIterable` out + sink callback in. (C) Node stream objects. | **A** | Consistent with `HttpResponse.body`; `readableStreamToAsyncIterable` already bridges to the pkt codec; portable. C leaks node types into a port. |
-| 4 | Browser "inert" mechanism | (A) `ctx.ssh` absent (optional field); the command refuses when a resolved remote is ssh and `ctx.ssh` is undefined. (B) A browser `SshTransport` whose `open()` always rejects. (C) Runtime-sniff (`isBrowser`) inside commands. | **A** | Matches `CommandRunner`/`HookRunner` + ADR-133 (browser omits the runner; the consumer refuses); zero browser bundle weight; no runtime sniffing in domain-adjacent code. |
+| 4 | Browser "inert" mechanism | (A) `ctx.ssh` absent (optional field); the command refuses when a resolved remote is ssh and `ctx.ssh` is undefined. (B) A browser `SshTransport` whose `open()` always rejects. (C) Runtime-sniff (`isBrowser`) inside commands. | **A** | Matches `CommandRunner`/`HookRunner` + R-133 (browser omits the runner; the consumer refuses); zero browser bundle weight; no runtime sniffing in domain-adjacent code. |
 | 5 | Refusal error taxonomy (inert browser + bad host/path) | (A) Reuse `unsupportedOperation('ssh-transport', reason)` (`UNSUPPORTED_OPERATION`). (B) New `SSH_UNSUPPORTED` command error code. (C) `ADAPTER_UNAVAILABLE(runtime:'browser', reason)` for the browser case; dash-guard reuses `INVALID_URL`. | **C** | `ADAPTER_UNAVAILABLE` already means "this adapter can't do this" and carries `runtime`; `INVALID_URL` already covers malformed remotes incl. the dash-guard. Avoids inventing a code (structured-data faithfulness). A is the fallback if a non-browser "no ssh wired" case needs distinguishing. |
-| 6 | Protocol version over SSH | (A) v0/v1 only; never set `GIT_PROTOCOL`; consume the v0 advertisement-first stream. (B) Request v2 (`-o SendEnv=GIT_PROTOCOL` + env) and parse a v2 advertisement. | **A** | Consistent with ADR-005 and with git's own push (v0); 25.3 owns v2. Pinned: omitting `GIT_PROTOCOL` yields the exact v0 stream the existing parser handles. |
+| 6 | Protocol version over SSH | (A) v0/v1 only; never set `GIT_PROTOCOL`; consume the v0 advertisement-first stream. (B) Request v2 (`-o SendEnv=GIT_PROTOCOL` + env) and parse a v2 advertisement. | **A** | Consistent with R-005 and with git's own push (v0); 25.3 owns v2. Pinned: omitting `GIT_PROTOCOL` yields the exact v0 stream the existing parser handles. |
 | 7 | URL parsing + SSRF story for ssh | (A) New pure `parseRemoteUrl` classifying http/ssh/scp with control-char + dash guards; `validateUrl` (DNS/SSRF) stays HTTP-only; ssh bypasses DNS (delegated to ssh). (B) Extend `validateUrl` to also accept ssh. | **A** | DNS pinning + IP blocklist are meaningless when ssh owns resolution; scp-like isn't a WHATWG URL so it can't go through `new URL()`. The dash-guard is the SSH analog of the SSRF guard. |
 | 8 | ssh variant handling | (A) OpenSSH-style argv only (`-p` for port); document plink/tortoiseplink (`-P`) + variant auto-detection as a follow-up. (B) Replicate git's variant auto-detection (`ssh -G` probe + basename table, `simple`/`plink`/`tortoiseplink`/`putty`). | **A** | OpenSSH is the overwhelming default on every target platform; git's variant table is heavy and mostly Windows-PuTTY. A ships the 95% faithfully; B is a large surface better sized as its own backlog item. |
 
@@ -368,8 +368,8 @@ i.e. it is security- and correctness-load-bearing even if not a git wire artifac
     over the same bridge into the same source ⇒ identical object store + refs.
   - dash-guard refusal parity (host and path, both syntaxes).
 - **Browser (playwright surface):** an ssh remote raises the inert refusal; extend
-  the browser-surface audit (ADR-131/132) — clone/fetch/push are already allowlisted
-  (ADR-133); add the ssh-inert assertion so the refusal is observed, not merely
+  the browser-surface audit (R-131/R-132) — clone/fetch/push are already allowlisted
+  (R-133); add the ssh-inert assertion so the refusal is observed, not merely
   untested.
 
 ## Out of scope
@@ -380,9 +380,9 @@ i.e. it is security- and correctness-load-bearing even if not a git wire artifac
 - **Non-OpenSSH variants** (plink/tortoiseplink `-P`) and git's `ssh -G` variant
   auto-detection — candidate 8; follow-up backlog item.
 - **Browser SSH** — structurally impossible (no process spawn in-browser); inert by
-  design, mirroring ADR-133's `runHook`.
+  design, mirroring R-133's `runHook`.
 - **Key/agent/known_hosts management** — fully delegated to the spawned `ssh` per the
   brief; tsgit parses none of it.
-- **Server-side hooks** — ADR-299 (out of scope project-wide).
+- **Server-side hooks** — R-299 (out of scope project-wide).
 - **ssh connection multiplexing / reuse across operations** — each operation opens
   one channel; pooling is a later optimisation.

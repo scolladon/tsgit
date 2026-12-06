@@ -79,16 +79,16 @@ registry; see the last section.)
 
 ### Constraining prior decisions
 
-- **ADR-510** (persistent per-pack `FileHandle`s owned by the pack registry) — the registry
+- **R-510** (persistent per-pack `FileHandle`s owned by the pack registry) — the registry
   owns one lazily-opened handle per pack, "closed by `dispose()`"; fd lifetime is bounded by
   repo lifetime. This change does not revisit that decision; it repairs the one path where
   the ownership claim is false.
-- **ADR-050** (cache-invalidation policy) — a cache whose entry can go stale gets
+- **R-050** (cache-invalidation policy) — a cache whose entry can go stale gets
   event-driven invalidation; a cache whose value is provably stable never invalidates. The
   pack scan is the event-driven kind (`refresh()` is its event).
-- **ADR-042** (canonical-root lazy realpath) — the adapter-side precedent for a promise-memo
+- **R-042** (canonical-root lazy realpath) — the adapter-side precedent for a promise-memo
   that clears itself on rejection.
-- **ADR-359 / 360** (exact-slice pack reads via next-offset) — `offsetTable`'s consumers;
+- **R-359 / 360** (exact-slice pack reads via next-offset) — `offsetTable`'s consumers;
   unchanged here.
 - **CLAUDE.md — structured output / git-faithfulness** — neither is engaged; see §8.
 
@@ -179,7 +179,7 @@ Verifiable at ship time. "Cold" = the memo has never been populated. K ≥ 2.
 
 **Boundary of requirement 9.** That reachability argument holds while the registry itself is
 reachable. A consumer that drops a live `Repository` **without** calling `dispose()` still
-hands its open handles to the GC — inherent to ADR-510's persistent-handle decision, not
+hands its open handles to the GC — inherent to R-510's persistent-handle decision, not
 something single-flight can address, and unchanged by this design. The reported crash is not
 that case (the consumer awaits `dispose()` in a `finally`); the mitigation for it is
 `Symbol.asyncDispose`, already recorded as deferred in `docs/design/repository-facade.md:604`.
@@ -209,7 +209,7 @@ promise-memo makes the in-flight state a first-class, synchronously-readable val
 **P3/P4 are load-bearing and diverge from the house pattern.** With `refresh()` able to null
 the slot mid-flight, an unguarded clear-on-reject can erase a *successor* memo — and that
 successor's packs are then unreachable from `refresh()`/`dispose()`, reproducing the exact
-leak in a narrower window. The identity guard is mandatory here even though ADR-042's and
+leak in a narrower window. The identity guard is mandatory here even though R-042's and
 `read-commit-graph`'s memos omit it.
 
 ### §2 — `loadAll` becomes single-flight
@@ -425,7 +425,7 @@ benchmark is a separate piece of work (see the last section).
 
 **Untouched.** This is pure lifecycle correctness inside a caching layer. The change alters
 no object id, ref, reflog, on-disk state file (`sequencer/`, `MERGE_HEAD`, …), refusal
-condition, or structured result field — the surfaces ADR-226 binds. ADR-249 is not engaged
+condition, or structured result field — the surfaces R-226 binds. R-249 is not engaged
 either: nothing rendered, nothing formatted.
 
 No public shape moves. Verified: `pack-registry.ts` is re-exported from neither
@@ -596,7 +596,7 @@ budget is reviewed at the mutation phase rather than pre-declared here.
   only calls `lookup`, which never reaches `readSlice`, so no handle is ever opened. It does
   pay a second pack-directory scan outside the per-`Context` cache — a separate efficiency
   question, not a leak.
-- **An idle-close timer for persistent handles.** ADR-510 anticipated one and required it be
+- **An idle-close timer for persistent handles.** R-510 anticipated one and required it be
   `unref()`'d; fd lifetime remains bounded by repo lifetime here.
 - **A concurrency benchmark** (`test/bench` drives sequential workloads; measuring the K-way
   win needs a new scenario shape, and per the repo's measurement discipline any published

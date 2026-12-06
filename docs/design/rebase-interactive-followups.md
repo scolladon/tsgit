@@ -12,7 +12,7 @@ the public surface.
    upstream"). Canonical `git rebase <unrelated>` *succeeds* — an empty
    merge-base replays the whole branch onto the upstream, exactly as `merge`
    treats unrelated histories as an add-add merge against the empty tree. The
-   refusal is a prime-directive divergence (ADR-226), pre-existing since 22.3,
+   refusal is a prime-directive divergence (R-226), pre-existing since 22.3,
    undocumented.
 2. **Empty reword/squash message rejected mid-replay.** An inline `reword` /
    `squash` message that cleans to empty currently throws `EMPTY_COMMIT_MESSAGE`
@@ -21,7 +21,7 @@ the public surface.
    reword-without-message case is already rejected upfront in `planInteractive`;
    the empty-message case must join it.
 
-## Faithfulness is the prime directive (ADR-226)
+## Faithfulness is the prime directive (R-226)
 
 Verified against real `git` (`GIT_*` scrubbed, `commit.gpgsign=false`) on an
 orphan-branch repo:

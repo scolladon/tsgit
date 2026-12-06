@@ -10,18 +10,18 @@
 > instance/async churn, and **4.4 %** is `NodeError` construction — all of which the
 > profile traces to a single line. Replace the streaming pipeline with a buffered
 > read + a synchronous line-digest scan below a size gate; keep streaming above it.
-> Status: **revision 2 — decisions DC-1 … DC-14 all settled** as ADR-548 … ADR-561
-> (§Settled decisions). ADR-554 pulled the two pre-existing faithfulness divergences Pin C
+> Status: **revision 2 — decisions DC-1 … DC-14 all settled** as R-548 … R-561
+> (§Settled decisions). R-554 pulled the two pre-existing faithfulness divergences Pin C
 > uncovered into this PR as ordered follow-on commits; §Pin E widened the matrix and found
 > three more (C6, C7, C8). All five are now in scope.
 >
 > Two of the five latest decisions went **against** the previous revision's recommendation and
 > reshape the design:
-> - **ADR-558** replaces per-line buffering with an **incremental O(1) digest fold**. No line
+> - **R-558** replaces per-line buffering with an **incremental O(1) digest fold**. No line
 >   is ever held on either arm; `MAX_LINE_BYTES`/`MAX_LINES` stop deciding the verdict and no
->   replacement bound is needed. §D1 is rewritten around it; ADR-551's "bodies move verbatim"
->   clause and three of ADR-552's five proofs lose their subject.
-> - **ADR-561** puts the same caps' removal from `isBinary` in scope (C8), which drags
+>   replacement bound is needed. §D1 is rewritten around it; R-551's "bodies move verbatim"
+>   clause and three of R-552's five proofs lose their subject.
+> - **R-561** puts the same caps' removal from `isBinary` in scope (C8), which drags
 >   `MAX_DIFF_LINES` in behind it. §D9 designs it against a fresh empirical sweep of all five
 >   `isBinary` consumers (§Pin F) and a measured Myers cost matrix (§Pin G).
 >
@@ -35,20 +35,20 @@
 
 | Part | File / symbol | Tier |
 |------|---------------|------|
-| P1a | `src/domain/diff/whitespace.ts` → the four digest folders (`digestVerbatim`, `digestDropAllWs`, `digestCollapseRuns`, `digestDropTrailingWs`) + `digestContentEnd` + `commitRun` replaced by **one incremental fold** (ADR-558); `digestNormalizedLine` re-expressed over it (DC-15) | domain |
+| P1a | `src/domain/diff/whitespace.ts` → the four digest folders (`digestVerbatim`, `digestDropAllWs`, `digestCollapseRuns`, `digestDropTrailingWs`) + `digestContentEnd` + `commitRun` replaced by **one incremental fold** (R-558); `digestNormalizedLine` re-expressed over it (DC-15) | domain |
 | P1b | **new** `src/domain/diff/line-digest-scanner.ts` → the synchronous chunk-fed line/digest state machine driving the P1a fold (today's `LineSourceState`, `scanForNul`, `nextLine`, `nextSignificantDigest` lifted out of the application layer; `concatBytes`, `takeLine`, `trackLineCaps` **deleted**) | domain |
 | P2 | **new** internal blob-source seam (working name `src/application/primitives/internal/blob-source.ts`) → `openBlobSource(ctx, id, maxBufferedBytes)` returning `{ kind: 'bytes' } \| { kind: 'stream' }`; `src/application/primitives/stream-blob.ts` → `streamBlob` re-expressed over it, public contract unchanged | primitive |
 | P3 | `src/application/primitives/internal/whitespace-drop-predicate.ts` → `isWhitespaceOnlyModify(ctx, change: ModifyChange, lineKey: LineKey, ignoreBlankLines: boolean): Promise<boolean>` — two arms (sync buffered / async streamed) over the P1b scanner | primitive |
-| P4 | `src/adapters/browser/browser-compressor.ts`, `src/adapters/memory/memory-compressor.ts` → `inflate` (conditional, ADR-555) | adapter |
+| P4 | `src/adapters/browser/browser-compressor.ts`, `src/adapters/memory/memory-compressor.ts` → `inflate` (conditional, R-555) | adapter |
 | P5 | `test/bench/diff-whitespace.bench.ts` (+ a new many-small-modified-pairs fixture) — the current bench does not reach the code being changed (§Pin D-3) | bench |
-| P6 | **C4 fix** (§D6, ADR-557) — `src/domain/diff/whitespace.ts` → `normalizeLine` + the fold's terminator rule; `src/domain/diff/patch-serializer.ts` → `trailingNoNewline` | domain |
-| P7a | **C5 fix, predicate arm** (§D7, ADR-558) — `line-digest-scanner.ts` → delete the `capsExceeded` observation scaffold; `whitespace-drop-predicate.ts` → stop reading it | domain + primitive |
-| P7b | **C5/C7 fix, stat arm** (§D7, ADR-560) — `src/application/primitives/diff-trees.ts` → `applyStatPass`/`materialisedShouldDrop` verdict source moves onto the shared scanner | primitive |
-| P8 | **C6 fix** (§D8, ADR-559) — `src/domain/diff/whitespace.ts` → `applyCrRule` + the fold's CR rule | domain |
-| P9a | **C8 fix, the caps** (§D9, ADR-561) — `src/domain/diff/line-diff.ts` → `isBinary` becomes NUL-only, `exceedsLineCaps` deleted | domain |
+| P6 | **C4 fix** (§D6, R-557) — `src/domain/diff/whitespace.ts` → `normalizeLine` + the fold's terminator rule; `src/domain/diff/patch-serializer.ts` → `trailingNoNewline` | domain |
+| P7a | **C5 fix, predicate arm** (§D7, R-558) — `line-digest-scanner.ts` → delete the `capsExceeded` observation scaffold; `whitespace-drop-predicate.ts` → stop reading it | domain + primitive |
+| P7b | **C5/C7 fix, stat arm** (§D7, R-560) — `src/application/primitives/diff-trees.ts` → `applyStatPass`/`materialisedShouldDrop` verdict source moves onto the shared scanner | primitive |
+| P8 | **C6 fix** (§D8, R-559) — `src/domain/diff/whitespace.ts` → `applyCrRule` + the fold's CR rule | domain |
+| P9a | **C8 fix, the caps** (§D9, R-561) — `src/domain/diff/line-diff.ts` → `isBinary` becomes NUL-only, `exceedsLineCaps` deleted | domain |
 | P9b | **C8 fix, `MAX_DIFF_LINES`** (§D9, DC-16) — `src/domain/diff/line-diff.ts` → `diffLines`/`computeMyersTrace` refusal bound | domain |
 
-P6–P9 are the ADR-554/561 follow-on commits, landing **after** the perf slice. Everything in
+P6–P9 are the R-554/R-561 follow-on commits, landing **after** the perf slice. Everything in
 P1–P5 is a **read path**. `diff-trees.ts` needs no change for batching: the
 drop pass is *already* `boundedMap(diff.changes, MAX_CONCURRENT_OBJECT_LOADS = 32, …)`
 (§Pin D-1).
@@ -57,15 +57,15 @@ drop pass is *already* `boundedMap(diff.changes, MAX_CONCURRENT_OBJECT_LOADS = 3
 
 | ADR | What it binds | How this design stands to it |
 |---|---|---|
-| **ADR-383** | `streamBlob` is a sibling of `readBlob`; size-tiered auto-escalation *inside `readBlob`* was rejected | respected — `readBlob` untouched |
-| **ADR-385** | "`streamBlob` always streams. No streaming decision is ever keyed off … any size threshold." Its closing note: *"If escalation is ever wanted, it lives inside `streamBlob`, not in `readBlob`."* | **was the load-bearing tension.** ADR-548 keeps the decision text literally true: the seam sits *below* `streamBlob`, whose contract is byte-for-byte unchanged, and the Neutral note is honoured by the shared implementation |
-| **ADR-386** | a deltified blob is reconstructed **in full** then streamed, `materialised: true` | exploited — that arm is already a buffer; the gate is a no-op there |
-| **ADR-387** | streaming inflate reuses `Compressor.createInflateStream` as-is; no port change | respected — and the profile shows this is the exact cost centre for small blobs |
-| **ADR-388** | the loose arm reads the **whole compressed file** (`ctx.fs.read`) before inflating | exploited — on the loose arm the compressed length is known *for free*, so the gate costs no extra I/O |
-| **ADR-392** | no full-blob **working-tree materialisation** is left buffered | not in scope: this is a read-and-scan, not a worktree write. The memory posture for genuinely large blobs is preserved by the gate (ADR-550) |
-| **ADR-513** | the drop-pass predicate streams both blobs and folds a per-line rolling digest; the `withStat` path interns lines for Myers; the two verdicts must stay provably consistent | **the consistency clause is honoured harder; the "digest primitives untouched" premise no longer holds.** ADR-558 rewrites the four digest folders into one incremental fold (§D1), with a bit-identity proof (§D1.5) and a property test standing in for "untouched". ADR-560 moves the `withStat` arm's *verdict* onto that same fold, so consistency becomes structural rather than asserted — §Pin E-2's C7 shows the asserted form had already failed on `main` |
-| **ADR-249** | structured data, no rendered output | unaffected |
-| **ADR-226** | git-faithfulness prime directive | this change must not move any verdict (§Requirements 1); §Pin C records two *pre-existing* divergences it uncovered |
+| **R-383** | `streamBlob` is a sibling of `readBlob`; size-tiered auto-escalation *inside `readBlob`* was rejected | respected — `readBlob` untouched |
+| **R-385** | "`streamBlob` always streams. No streaming decision is ever keyed off … any size threshold." Its closing note: *"If escalation is ever wanted, it lives inside `streamBlob`, not in `readBlob`."* | **was the load-bearing tension.** R-548 keeps the decision text literally true: the seam sits *below* `streamBlob`, whose contract is byte-for-byte unchanged, and the Neutral note is honoured by the shared implementation |
+| **R-386** | a deltified blob is reconstructed **in full** then streamed, `materialised: true` | exploited — that arm is already a buffer; the gate is a no-op there |
+| **R-387** | streaming inflate reuses `Compressor.createInflateStream` as-is; no port change | respected — and the profile shows this is the exact cost centre for small blobs |
+| **R-388** | the loose arm reads the **whole compressed file** (`ctx.fs.read`) before inflating | exploited — on the loose arm the compressed length is known *for free*, so the gate costs no extra I/O |
+| **R-392** | no full-blob **working-tree materialisation** is left buffered | not in scope: this is a read-and-scan, not a worktree write. The memory posture for genuinely large blobs is preserved by the gate (R-550) |
+| **R-513** | the drop-pass predicate streams both blobs and folds a per-line rolling digest; the `withStat` path interns lines for Myers; the two verdicts must stay provably consistent | **the consistency clause is honoured harder; the "digest primitives untouched" premise no longer holds.** R-558 rewrites the four digest folders into one incremental fold (§D1), with a bit-identity proof (§D1.5) and a property test standing in for "untouched". R-560 moves the `withStat` arm's *verdict* onto that same fold, so consistency becomes structural rather than asserted — §Pin E-2's C7 shows the asserted form had already failed on `main` |
+| **R-249** | structured data, no rendered output | unaffected |
+| **R-226** | git-faithfulness prime directive | this change must not move any verdict (§Requirements 1); §Pin C records two *pre-existing* divergences it uncovered |
 
 ### Settled decisions (were DC-1 … DC-14)
 
@@ -75,20 +75,20 @@ that reshape the design.
 
 | was | Decision | ADR |
 |---|---|---|
-| DC-1 | The buffered/streamed choice lives in a shared internal `openBlobSource` seam **below** `streamBlob`; `streamBlob` = `openBlobSource(ctx, id, 0, options)` + a wrap tail, contract byte-for-byte unchanged | [548](../adr/548-blob-source-seam-below-stream-blob.md) |
-| DC-2 | The gate is **64 KiB of compressed/on-disk bytes**, uniform on every arm; the amplification residual is explicitly accepted | [549](../adr/549-buffered-blob-gate-compressed-64-kib.md) |
-| DC-3 | The predicate **keeps a gated streaming arm**; above the gate both sides still stream | [550](../adr/550-predicate-keeps-a-gated-streaming-arm.md) |
-| DC-4 | One **synchronous chunk-fed scanner** in `src/domain/diff/line-digest-scanner.ts`, `push`/`end`/`next` — *refined by ADR-558: the decision stands, the "bodies move verbatim" clause does not* | [551](../adr/551-synchronous-line-digest-scanner-in-domain.md) |
-| DC-5 | All five equivalent-mutant proofs are **re-proved against the new structure**, never carried — *refined by ADR-558: a proof whose construct is deleted is deleted, not re-anchored* | [552](../adr/552-equivalent-mutant-proofs-re-proved-not-carried.md) |
-| DC-6 | Drop-pass concurrency **unchanged** — `boundedMap(changes, 32)` | [553](../adr/553-drop-pass-concurrency-unchanged.md) |
-| DC-7 | **Perf slice first**, reproducing today's verdicts exactly; then C4 and C5 as separate **ordered commits in this same PR**, each with its own ADR and interop case | [554](../adr/554-perf-slice-precedes-the-faithfulness-fixes.md) |
-| DC-8 | Browser/memory `inflate` is **reimplemented over `inflateZlibMember`, gated on a large-input bench** against native `DecompressionStream`; if the bench is not clearly better, fall back to accepting a Node-only win | [555](../adr/555-adapter-buffered-inflate-bench-gated.md) |
-| DC-9 | Chunk-boundary cases move to **synchronous scanner tests**; the `streamBlob` module spy is deleted | [556](../adr/556-chunk-boundary-tests-move-to-the-scanner.md) |
-| DC-10 | The C4 terminator rule lives in `normalizeLine`, mirrored in the digest, plus the `trailingNoNewline` postimage fix | [557](../adr/557-terminator-rule-lives-in-normalize-line.md) |
-| DC-11 ⚑ | An **incremental O(1) digest fold** replaces per-line buffering; no line is ever buffered on either arm, the caps stop deciding the verdict, **no replacement bound is needed**. Lands **inside** the scanner part | [558](../adr/558-incremental-o1-digest-fold-replaces-the-line-caps.md) |
-| DC-12 | The C6 incomplete-line CR fix is **its own ordered commit** | [559](../adr/559-cr-at-eol-incomplete-line-fix-as-its-own-commit.md) |
-| DC-13 | The `withStat` arm's **drop verdict** comes off the shared scanner; C7 retires as a side effect | [560](../adr/560-stat-arm-drop-verdict-off-the-shared-scanner.md) |
-| DC-14 ⚑ | **C8 is fixed in this PR**: the line caps leave `isBinary` too. Every consumer is verified against real git, and `MAX_DIFF_LINES` is settled **once, coherently** | [561](../adr/561-line-caps-leave-is-binary-in-this-change.md) |
+| DC-1 | The buffered/streamed choice lives in a shared internal `openBlobSource` seam **below** `streamBlob`; `streamBlob` = `openBlobSource(ctx, id, 0, options)` + a wrap tail, contract byte-for-byte unchanged | [R-548](../RULINGS.md) |
+| DC-2 | The gate is **64 KiB of compressed/on-disk bytes**, uniform on every arm; the amplification residual is explicitly accepted | [R-549](../RULINGS.md) |
+| DC-3 | The predicate **keeps a gated streaming arm**; above the gate both sides still stream | [R-550](../RULINGS.md) |
+| DC-4 | One **synchronous chunk-fed scanner** in `src/domain/diff/line-digest-scanner.ts`, `push`/`end`/`next` — *refined by R-558: the decision stands, the "bodies move verbatim" clause does not* | [R-551](../RULINGS.md) |
+| DC-5 | All five equivalent-mutant proofs are **re-proved against the new structure**, never carried — *refined by R-558: a proof whose construct is deleted is deleted, not re-anchored* | [R-552](../RULINGS.md) |
+| DC-6 | Drop-pass concurrency **unchanged** — `boundedMap(changes, 32)` | [R-553](../RULINGS.md) |
+| DC-7 | **Perf slice first**, reproducing today's verdicts exactly; then C4 and C5 as separate **ordered commits in this same PR**, each with its own ADR and interop case | [R-554](../RULINGS.md) |
+| DC-8 | Browser/memory `inflate` is **reimplemented over `inflateZlibMember`, gated on a large-input bench** against native `DecompressionStream`; if the bench is not clearly better, fall back to accepting a Node-only win | [R-555](../RULINGS.md) |
+| DC-9 | Chunk-boundary cases move to **synchronous scanner tests**; the `streamBlob` module spy is deleted | [R-556](../RULINGS.md) |
+| DC-10 | The C4 terminator rule lives in `normalizeLine`, mirrored in the digest, plus the `trailingNoNewline` postimage fix | [R-557](../RULINGS.md) |
+| DC-11 ⚑ | An **incremental O(1) digest fold** replaces per-line buffering; no line is ever buffered on either arm, the caps stop deciding the verdict, **no replacement bound is needed**. Lands **inside** the scanner part | [R-558](../RULINGS.md) |
+| DC-12 | The C6 incomplete-line CR fix is **its own ordered commit** | [R-559](../RULINGS.md) |
+| DC-13 | The `withStat` arm's **drop verdict** comes off the shared scanner; C7 retires as a side effect | [R-560](../RULINGS.md) |
+| DC-14 ⚑ | **C8 is fixed in this PR**: the line caps leave `isBinary` too. Every consumer is verified against real git, and `MAX_DIFF_LINES` is settled **once, coherently** | [R-561](../RULINGS.md) |
 
 `docs/design/raw-tree-cursor-diff.md` §Out of scope already names this work: *"The
 whitespace-mode per-modify-pair stream setup. A separate lever; re-profile after this
@@ -101,9 +101,9 @@ independent pipelines:
 
 ```
 streamBlob(ctx, id)
-  └─ looseCompressedBytes → ctx.fs.read(whole compressed file)      [ADR-388]
+  └─ looseCompressedBytes → ctx.fs.read(whole compressed file)      [R-388]
      └─ inflateOneShot: new ReadableStream (1 enqueue + close)
-        └─ .pipeThrough(ctx.compressor.createInflateStream())        [ADR-387]
+        └─ .pipeThrough(ctx.compressor.createInflateStream())        [R-387]
            └─ NodeCompressor: new createInflate()  → Zlib instance
               → 'data' → controller.enqueue         (async processChunk)
               → 'end'  → controller.terminate()     ← the NodeError site
@@ -203,7 +203,7 @@ exercise uncovered — neither is caused by, nor fixed by, the perf work.**
   never dropped. git's text/binary heuristic is NUL-in-the-first-8000-bytes only; it has
   no line-length cap here.
 
-ADR-554 settled what happens to them: the perf slice reproduces both verdicts exactly, then
+R-554 settled what happens to them: the perf slice reproduces both verdicts exactly, then
 ordered fix commits in this PR correct them. §Pin E is the matrix those fixes are designed
 against — a wider re-pin that confirms C4 and C5 and adds C6, C7 and C8.
 
@@ -279,14 +279,14 @@ is significant. Under `-w`/`-b`/`--ignore-space-at-eol` the same CR *is* dropped
 there it is ordinary trailing whitespace, and both tools agree. tsgit's `applyCrRule` /
 `digestContentEnd` strip a trailing CR regardless of termination, so tsgit is stricter than
 git under the three whitespace modes (no observable difference) and **looser** under
-`--ignore-cr-at-eol` alone (an observable wrong drop). §D8, ADR-559.
+`--ignore-cr-at-eol` alone (an observable wrong drop). §D8, R-559.
 
 **C4 is also a numstat divergence, not only a drop-verdict one.** For
 `ctx-gain` (`a\nb` → `A\nb\n`) and `ctx-loss` (`a\nb\n` → `A\nb`) — a real change on line 1
 plus a terminator change on the common last line — git reports `1 1` under `-w`; tsgit
 reports **`2 2`** on both, because the interned last line pair never matches. The
 prime directive binds `added`/`deleted` as structured data, so the fix cannot be scoped to
-the drop verdict alone without leaving this in place (ADR-557).
+the drop verdict alone without leaving this in place (R-557).
 
 **And a patch-bytes rule the fix must satisfy.** Once the last line pair becomes *common*,
 the `\ No newline at end of file` marker has to follow git. Pinned from `git diff-tree -r -w -p`:
@@ -307,7 +307,7 @@ becomes reachable the moment C4 lands. §D6 step 3.
 
 All fixtures are whitespace-only changes. `tsgit` cells are `predicate / withStat`.
 
-| fixture | shape | disk (compressed) | arm under ADR-549 | git `-w` | tsgit `-w` |
+| fixture | shape | disk (compressed) | arm under R-549 | git `-w` | tsgit `-w` |
 |---|---|---|---|---|---|
 | `len-65535` | one line, 65 535 B → 65 536 B incl. LF | 100 B | buffered | **d** | k / k ✗ |
 | `len-65536` | one line, 65 536 B → 65 537 B | 100 B | buffered | **d** | k / k ✗ |
@@ -325,7 +325,7 @@ exactly as Pin C recorded. tsgit's cliffs are at **65 536 bytes** for one line (
 counted **including** the LF, on **either** side — `len-65535`'s *modified* side is 65 536 B,
 which is why it already trips) and at **100 000 lines** (`>= MAX_LINES`).
 
-`tail-ws` (345 B on disk) and `rand-1line` (80 045 B on disk) straddle ADR-549's 64 KiB
+`tail-ws` (345 B on disk) and `rand-1line` (80 045 B on disk) straddle R-549's 64 KiB
 compressed gate: after the perf slice the first case takes the **buffered** arm and the
 second the **streaming** arm. Both must be fixed, and each is the interop fixture that
 proves its arm.
@@ -337,23 +337,23 @@ not the caps: 99 999 lines is under `MAX_LINES`, so `isBinary` is false, but
 (`degraded: true`) with `added = deleted = 99 999`, so `shouldDrop`'s `added === 0` test
 fails. This reproduces on `main` today under `-w`, `-b` and `-w --ignore-blank-lines`, for
 any whitespace-only change to a file whose two sides total more than 50 000 lines. It is a
-live violation of ADR-513's "the two verdicts must stay provably consistent" and of the
+live violation of R-513's "the two verdicts must stay provably consistent" and of the
 invariant `diff-whitespace-modes-interop.test.ts` exists to assert — the suite is green only
-because its fixtures are two lines long. ADR-560 retires it as a side effect of the C5 fix
+because its fixtures are two lines long. R-560 retires it as a side effect of the C5 fix
 (§D7 step 4).
 
-**C8 — the residual, now in scope (ADR-561).** tsgit reports `- -` (binary) on `--numstat` for
+**C8 — the residual, now in scope (R-561).** tsgit reports `- -` (binary) on `--numstat` for
 `tail-ws`, `rand-1line`, `len-*` and `lines-100000` where git reports real counts —
 **under plain diff, with no whitespace flag involved**. That divergence is `isBinary`'s, not
 the drop pass's; fixing it means changing `isBinary`, which also feeds `three-way-content`,
 `grep`, `patch-id`, `range-diff` and the patch `Binary files … differ` surface, and it
-collides with `MAX_DIFF_LINES`. ADR-561 ratified fixing it here. §Pin F sweeps all five
+collides with `MAX_DIFF_LINES`. R-561 ratified fixing it here. §Pin F sweeps all five
 consumers against real git; §Pin G measures what `MAX_DIFF_LINES` actually costs and buys;
 §D9 designs the fix.
 
 ### Pin F — the C8 consumer sweep (git 2.55.0, pinned 2026-07-30)
 
-ADR-561's binding requirement: *"each [consumer] needs its faithfulness checked against real
+R-561's binding requirement: *"each [consumer] needs its faithfulness checked against real
 git rather than assumed unchanged"*. Pinned in two `mktemp -d` throwaways (isolated `HOME`,
 `GIT_CONFIG_NOSYSTEM=1`, every `GIT_*` scrubbed, `commit.gpgsign=false`, `core.autocrlf=false`,
 `merge.conflictStyle=merge`, `.gitattributes` = `* -text`). Two fixtures, both **NUL-free**:
@@ -442,7 +442,7 @@ is a breaking export removal. Every option below is scored against that.
 | D-2 | *"the early-exit/teardown path (stream abort / premature-close) … manufactures NodeErrors"* | **FALSE.** There is no abort/destroy anywhere on this path; the predicate abandons its iterators silently. Measured: a content-change workload (predicate exits after the *first* line pair, both streams abandoned) costs **259–268 ms** — indistinguishable from the fully-drained whitespace-only workload (258–271 ms). Pin A traces 100 % of `NodeError` self-time to `controller.terminate()` on the **success** path. "Early exit without exceptions" is a **no-op fix**. A `return()`-on-the-iterator hygiene fix is still worth landing (it releases the reader and the `createInflate` instance instead of leaking them until GC) — as *resource* hygiene, not as a perf lever. |
 | D-3 | implicit: `test/bench/diff-whitespace.bench.ts` measures this | **FALSE.** `MEDIUM_FIXTURE` uses the `multi` strategy — every commit writes 4 *new* paths (`d{i/512}/f{i}.dat`). `HEAD~1..HEAD` recursive therefore yields 4 **add** changes, and `changeShouldDrop` returns at `change.type !== 'modify'` **before** `isWhitespaceOnlyModify` is ever called. The existing bench never executes the code this design changes. |
 | D-4 | *"whether the `Compressor` port can express a sync inflate at all"* | **No port change is forced.** The port already has `inflate(data): Promise<Uint8Array>`, and `NodeCompressor.inflate` **is** `inflateSync` — the Promise is pre-resolved, no thread-pool hop, no `Zlib` instance churn. The cost the brief attributes to zlib comes entirely from the *other* verb, `createInflateStream()` → `createInflate()`. The fast path simply stops calling it. |
-| D-5 | implicit: the win is adapter-neutral | **FALSE.** `BrowserCompressor.inflate` builds `Blob → DecompressionStream → Response`; `MemoryCompressor.inflate` builds a `DecompressionStream` per call. On those adapters buffered inflate is **not** cheaper than streaming inflate, so the fast path is (at best) a wash there. Both, however, already ship a **synchronous zero-dependency whole-member decoder** — `inflateZlibMember` in `src/adapters/inflate.ts`, used by their `streamInflate`. ADR-555 takes that route, gated on a large-input bench. |
+| D-5 | implicit: the win is adapter-neutral | **FALSE.** `BrowserCompressor.inflate` builds `Blob → DecompressionStream → Response`; `MemoryCompressor.inflate` builds a `DecompressionStream` per call. On those adapters buffered inflate is **not** cheaper than streaming inflate, so the fast path is (at best) a wash there. Both, however, already ship a **synchronous zero-dependency whole-member decoder** — `inflateZlibMember` in `src/adapters/inflate.ts`, used by their `streamInflate`. R-555 takes that route, gated on a large-input bench. |
 | D-6 | *"already materialized in the delta cache"* | **Correct, and stronger than stated.** `streamBlob` never reads `ctx.deltaCache`; `resolveObjectBytes` checks it first. Routing through the buffered path both *hits* and *populates* it (Pin B: 87.6 ms → 6.9 ms). |
 
 ## Requirements
@@ -451,12 +451,12 @@ is a breaking export removal. Every option below is scored against that.
    the buffered arm and the streaming arm return the **same** boolean as today's
    implementation — including the binary rules (NUL in the first `BINARY_DETECTION_BYTES`
    of the *concatenated* stream, `MAX_LINE_BYTES`, `MAX_LINES`), the unterminated-final-line
-   case, and `ignoreBlankLines` skipping. Per ADR-554 the perf slice reproduces **every**
+   case, and `ignoreBlankLines` skipping. Per R-554 the perf slice reproduces **every**
    divergence in §Pin C and §Pin E exactly as it is today — C4, C5, C6, C7, C8 included. The
    perf commit's own diff must show **zero** verdict movement; P6–P9 then move them, one
-   family per commit. Because ADR-558's fold has no caps at all, the perf slice carries them
+   family per commit. Because R-558's fold has no caps at all, the perf slice carries them
    as a **named one-commit observation scaffold** (`capsExceeded`, §D1) that P7a deletes —
-   this is the only mechanism by which a capless scanner can honour ADR-554 (DC-17).
+   this is the only mechanism by which a capless scanner can honour R-554 (DC-17).
 
    **1a — digest identity, the property everything else rests on.** The incremental fold
    produces **bit-identical `LineDigest` values** — `length`, `terminated` **and** `hash` — to
@@ -471,12 +471,12 @@ is a breaking export removal. Every option below is scored against that.
    `UNEXPECTED_OBJECT_TYPE`, `OBJECT_HASH_MISMATCH`, `OPERATION_ABORTED`) from **both**
    arms, with the same `.data`.
 3. **Bounded peak memory above the gate — stated honestly.** A blob whose *gated* size
-   exceeds the threshold is still streamed (ADR-550). Under ADR-549 the gated quantity is the
+   exceeds the threshold is still streamed (R-550). Under R-549 the gated quantity is the
    **compressed** size, so a sub-threshold object that inflates large *is* newly
    materialised where today it would have streamed; that residual is bounded only by the
    adapter's `MAX_INFLATED_OBJECT_BYTES` (2 GiB), which is exactly `readBlob`'s existing
-   posture for every loose object in the library. ADR-549 accepted that trade explicitly and
-   §Blind-spot 1 is the review hook; the pack-delta arm is excepted outright (ADR-386 already
+   posture for every loose object in the library. R-549 accepted that trade explicitly and
+   §Blind-spot 1 is the review hook; the pack-delta arm is excepted outright (R-386 already
    materialises it).
 4. **No public API change.** `streamBlob`, `BlobStream`, `readBlob`, `DiffChange`,
    `TreeDiff`, `DiffOptions`, `repo.primitives.*` and `reports/api.json` are untouched.
@@ -485,7 +485,7 @@ is a breaking export removal. Every option below is scored against that.
    test is a check on that, not the only guarantee.
 6. **Every equivalent-mutant proof is re-argued against the new structure** — none carried
    forward unexamined, and a proof whose construct is **deleted** is deleted, not re-anchored
-   (ADR-552 as refined by ADR-558; §D4).
+   (R-552 as refined by R-558; §D4).
 7. **Measured, not asserted.** A bench that actually reaches the predicate (Pin D-3),
    before(`main`)/after(branch), absolute wall-clock, on one host, ≥2 runs, in the PR body;
    the nightly `bench.yml` artifact is the published authority.
@@ -493,7 +493,7 @@ is a breaking export removal. Every option below is scored against that.
    (§Test strategy) — today no `test/parity` scenario exercises `ignoreWhitespace` at all.
 9. **The two arms agree, always.** For every fixture in §Pin E, `repo.diff({…})` and
    `repo.diff({…, withStat: true})` return the same survivor set, and both equal live git's.
-   This is ADR-513's consistency invariant made executable over inputs that actually reach
+   This is R-513's consistency invariant made executable over inputs that actually reach
    the disagreeing code (C7), not over two-line fixtures.
 10. **Each fix commit flips only its own assertions.** P6, P7, P8 and P9 each turn exactly one
     family of §Pin E / §Pin F rows from "documented divergence" into "agrees with git", and
@@ -511,9 +511,9 @@ is a breaking export removal. Every option below is scored against that.
     over-cap NUL-free content. Both are documented in their ADRs. `MAX_LINES` becomes
     export-only (no internal consumer) — kept at 100 000 with its doc rewritten, not removed.
     `digestNormalizedLine`, `digestsEqual`, `digestIsBlank` and `LineDigest` are **internal**
-    (verified: not in `src/domain/diff/index.ts` nor `src/public-types.ts`), so ADR-558 may
+    (verified: not in `src/domain/diff/index.ts` nor `src/public-types.ts`), so R-558 may
     restructure them freely.
-12. **Every `isBinary` consumer verified, not assumed** (ADR-561). `three-way-content`'s merge
+12. **Every `isBinary` consumer verified, not assumed** (R-561). `three-way-content`'s merge
     refusal, `grep`'s binary skip, `patch-id`, `range-diff` and the patch
     `Binary files … differ` surface each have their post-fix behaviour pinned against live git
     (§Pin F) and an interop case in the suite that already owns them.
@@ -522,8 +522,8 @@ is a breaking export removal. Every option below is scored against that.
 
 ### D1 — the incremental O(1) digest fold, and the scanner that drives it
 
-ADR-558 replaces the previous revision's design. The scanner still exists, is still
-synchronous, still lives in `src/domain/diff/`, and still drives both arms (ADR-551 stands).
+R-558 replaces the previous revision's design. The scanner still exists, is still
+synchronous, still lives in `src/domain/diff/`, and still drives both arms (R-551 stands).
 What changes is that **no line is ever buffered**: bytes are folded into a digest as they
 arrive, and the only per-side state is a fixed number of scalars.
 
@@ -659,11 +659,11 @@ the three transitions above.
 
 #### D1.4 — the terminator and the CR rule, in a fold that never holds the line
 
-This is the C4/C6 obligation (ADR-557, ADR-559) expressed against a fold whose problem is that
+This is the C4/C6 obligation (R-557, R-559) expressed against a fold whose problem is that
 the terminator arrives **last**, after the hash is already committed.
 
 **The terminator (C4).** Under an **active** key (`lineKeyIsActive(key)`, i.e.
-`mode !== 'none' || ignoreCrAtEol`) ADR-557 makes the terminator insignificant: the emitted
+`mode !== 'none' || ignoreCrAtEol`) R-557 makes the terminator insignificant: the emitted
 digest carries `terminated: false` **and the LF is never folded into the hash**. So under an
 active key the fold simply *never sees* the LF as content — it is the line delimiter and nothing
 else. Under an **inactive** key the LF is folded on sight, at the moment it arrives, and
@@ -671,7 +671,7 @@ else. Under an **inactive** key the LF is folded on sight, at the moment it arri
 needs no lookahead, so **the terminator was never the hard part** — the tail grammar was.
 Equivalently: the LF is a *hard* byte under an inactive key and a *non-byte* under an active one.
 
-**The CR rule (C6).** ADR-559: `crApplies = key.mode !== 'none' || (key.ignoreCrAtEol &&
+**The CR rule (C6).** R-559: `crApplies = key.mode !== 'none' || (key.ignoreCrAtEol &&
 terminated)`. Under `mode: 'none' + ignoreCrAtEol` the trailing CR is droppable **only if the
 line is terminated** — and termination, again, is known only at the end. The tentative pair
 answers this for free: the CR is classified soft on sight, and the *choice of which pair to emit*
@@ -767,7 +767,7 @@ export interface LineDigestScanner {
   /** NUL in the first BINARY_DETECTION_BYTES — the ONLY binary rule. Once set, `next()`
    *  answers `exhausted`, exactly as `nextSignificantDigest` returns `undefined` today. */
   readonly binary: boolean;
-  /** ADR-554 scaffold, deleted in P7a (§D1.7, DC-17). Deliberately does NOT stop `next()`:
+  /** R-554 scaffold, deleted in P7a (§D1.7, DC-17). Deliberately does NOT stop `next()`:
    *  the predicate reads it before comparing digests, which §D1.7 proves is equivalent. */
   readonly capsExceeded: boolean;
 }
@@ -783,7 +783,7 @@ type ScanStep =
 `createLineDigestScanner(key: LineKey, ignoreBlankLines: boolean): LineDigestScanner`.
 There is **no `overflow` step** — the previous revision's fourth `ScanStep` kind, the
 materialised-comparison escalation it triggered and the entire second code route die with
-ADR-558. `next()` advances the fold from `cursor` until it consumes an LF (⇒ `digest`,
+R-558. `next()` advances the fold from `cursor` until it consumes an LF (⇒ `digest`,
 terminated), exhausts the chunk (⇒ `needs-input`, or after `end()` a final unterminated
 `digest` when `lineHasBytes`), or finds nothing left (⇒ `exhausted`). Blank skipping
 (`digestIsBlank`, unchanged) loops inside `next()` exactly as `nextSignificantDigest` does today.
@@ -792,7 +792,7 @@ Field-by-field disposition of today's `LineSourceState`:
 
 | field | fate | why |
 |---|---|---|
-| `iterator` | **gone** | ADR-551: the scanner is push-fed, not pull-fed |
+| `iterator` | **gone** | R-551: the scanner is push-fed, not pull-fed |
 | `buffer` | **gone** — replaced by `chunk: Uint8Array` + `cursor: number` | nothing is ever accumulated; the scanner borrows the caller's chunk and walks it |
 | `exhausted` | **stays** (set by `end()`) | still distinguishes `needs-input` from `exhausted` |
 | `nulScanOffset` | **stays** | NUL detection is unchanged and is now the *whole* binary rule |
@@ -824,8 +824,8 @@ go/no-go micro-measurement in §Measurement protocol rather than claimed here.
 
 #### D1.7 — the `capsExceeded` scaffold, and why it exists for exactly one commit
 
-ADR-554 requires the perf commit to show **zero** verdict movement, and blind-spot 9 makes that
-a mechanical check. ADR-558 requires the scanner to have no caps. Those collide: a capless
+R-554 requires the perf commit to show **zero** verdict movement, and blind-spot 9 makes that
+a mechanical check. R-558 requires the scanner to have no caps. Those collide: a capless
 scanner wired into the predicate would *silently fix C5* inside the perf commit.
 
 The resolution keeps both, at the cost of a named 6-line scaffold. The scanner carries two
@@ -856,12 +856,12 @@ Verified against all six over-cap shapes in §Pin E-2 — `len-65535`, `len-6553
 `rand-1line`, `lines-99999`, `lines-100000` — every one of which keeps today's verdict under
 the scaffold (`lines-99999` is *under* `MAX_LINES` and is dropped by the predicate today; the
 scaffold does not change that, which is why C7 stays a P7b fix and not a P3 accident). **This is
-the only mechanism found that satisfies ADR-554 and ADR-558 simultaneously without
+the only mechanism found that satisfies R-554 and R-558 simultaneously without
 reintroducing buffering; DC-17 records the alternative.**
 
 Home: `src/domain/diff/`, beside `line-diff.ts` whose `hasNulInWindow` / `splitLines` this
 scanner mirrors, and beside `whitespace.ts` whose fold it drives. Zero platform dependency, so
-it belongs in domain (ADR-551).
+it belongs in domain (R-551).
 
 #### D1.8 — the digest is a difference filter, not proof of equality (post-acceptance)
 
@@ -908,9 +908,9 @@ free proxy for it — is already in hand:
 | storage form | what the resolution already knows, before inflating | cost of learning it |
 |---|---|---|
 | `ctx.deltaCache` hit | the full loose-format buffer | zero — it *is* the buffer |
-| loose | `compressed.length`, from the `ctx.fs.read` **both** designs must perform (ADR-388) | zero |
+| loose | `compressed.length`, from the `ctx.fs.read` **both** designs must perform (R-388) | zero |
 | pack **base** entry | `header.size` (declared inflated size) **and** `nextOffset - offset` (exact compressed slice), from `readEntryHeaderWithChunk`, which `streamBlob` already calls | zero |
-| pack **delta** entry | nothing pre-inflate — but ADR-386 already reconstructs it in full | n/a: always the buffered arm |
+| pack **delta** entry | nothing pre-inflate — but R-386 already reconstructs it in full | n/a: always the buffered arm |
 
 So a size gate placed in the source resolution **costs no I/O at all**. The brief's
 objection ("a gate that costs a full read to decide not to read is not a gate") does not
@@ -938,7 +938,7 @@ loose-format instead would mean an extra whole-blob copy on the hottest arm.
 Resolution order, gated:
 
 0. **`ctx.deltaCache.get(id)` is consulted only when `maxBufferedBytes > 0`.** This is
-   load-bearing for ADR-548: `streamBlob` passes `0`, so it keeps today's exact
+   load-bearing for R-548: `streamBlob` passes `0`, so it keeps today's exact
    loose-first-then-pack precedence and never turns a cache hit into a `materialised: true`
    stream where it returns `materialised: false` today. A cache hit *above* the threshold
    is still returned as `bytes` — the buffer is already resident, so streaming it would
@@ -1015,19 +1015,19 @@ worth **0 ms**; it is landed as resource hygiene and is *not* the fix.
 
 ### D4 — the equivalent-mutant proof dispositions, re-derived against the incremental fold
 
-The previous revision's table was written against a structure that ADR-558 deleted. Re-derived
+The previous revision's table was written against a structure that R-558 deleted. Re-derived
 here from scratch. **A proof whose construct no longer exists is deleted, not re-anchored**
-(ADR-552 as refined by ADR-558) — and re-derivation means arguing against the *new* structure's
+(R-552 as refined by R-558) — and re-derivation means arguing against the *new* structure's
 distinguishing path, never re-reading the old argument. This repository has already shipped one
 proof falsified exactly that way.
 
 | # | today's location | the proof's load-bearing premise | disposition under the fold |
 |---|---|---|---|
-| M1 | `concatBytes` — `if (a.length === 0) return b` (ConditionalExpression `false` variant) | `out.set(a, 0)` is a no-op when `a` is empty | **DELETED with its construct.** The fold never joins two byte ranges — it borrows the caller's chunk and walks it (§D1.6) — so `concatBytes` has no caller and is removed. There is no mutant left to prove equivalent. ADR-552 option 2's stated objection to deleting it (*"`concatBytes(EMPTY, wholeBlob)` would copy the whole blob on every buffered read"*) is **moot**: no copy happens at all. |
+| M1 | `concatBytes` — `if (a.length === 0) return b` (ConditionalExpression `false` variant) | `out.set(a, 0)` is a no-op when `a` is empty | **DELETED with its construct.** The fold never joins two byte ranges — it borrows the caller's chunk and walks it (§D1.6) — so `concatBytes` has no caller and is removed. There is no mutant left to prove equivalent. R-552 option 2's stated objection to deleting it (*"`concatBytes(EMPTY, wholeBlob)` would copy the whole blob on every buffered read"*) is **moot**: no copy happens at all. |
 | M2 | `scanForNul` — `nulScanOffset < BINARY_DETECTION_BYTES` (`true` variant, `<=` variant) | once `nulScanOffset ≥ 8 000`, `end ≤ 0`, so the scan loop never runs | **SURVIVES — re-derived, not re-read.** The distinguishing path in the *new* structure: `scanForNul` moves from `nextLine` (called lazily, on the chunk that a stalled line needed) to `push` (called eagerly, once per chunk). The premise never mentioned *when* it is called, only the accumulated offset, and `nulScanOffset += chunk.length` is unchanged — so the arithmetic is untouched. The adversarial input that would distinguish the mutant is *"a chunk arriving after 8 000 bytes have been seen and containing a NUL"*, and under both original and mutant `end = min(chunk.length, ≤0) ≤ 0` still skips the loop. Stays **unannotated** for the original reason: the opposite-direction variants (`false`, `>=`) are real killed mutants on the same line, and a `next-line` disable binds by `(mutator, line)`. |
 | M3 | `trackLineCaps` — `if (terminated) currentLineBytes = 0` (`true` variant) | this is the last `trackLineCaps` call for the line; `currentLineBytes` is never read again | **DELETED with its construct**, in P7a. During P3 the reset lives on in the `capsExceeded` scaffold (§D1.7) — but there its premise is **false**: the scaffold's counter resets on *every* terminated line and is read again on the next one, so `true`-forcing it lets short lines accumulate and is a **real, killable mutant**. No proof, no directive; a multi-short-line fixture kills it. Then P7a deletes the counter outright. |
-| M4 | `nextLine` — the pending-bytes cap, `Stryker disable next-line ArithmeticOperator,BlockStatement` | `buffer.length` only grows until the line completes, so the short-circuit only fires the cap early | **DELETED with its construct.** There is no `buffer`, so there is no pending-bytes short-circuit and no directive. ADR-552 singled this one out as *"the one re-verified by hand"* and required an executable test that many short lines in one whole-blob push do not trip `MAX_LINE_BYTES`; ADR-558 dissolves the question — a whole-blob push allocates nothing, so there is nothing that could trip. The executable test is still worth keeping in a *different* form (§Test strategy: peak-state assertion), because it is the memory claim, not the mutant, that the reviewer should be able to check. |
-| M5 | `nextLine` exhausted branch — `terminated: false`, `Stryker disable next-line BooleanLiteral` | the argument only feeds `trackLineCaps`' reset branch; that call is always the last line returned, so `currentLineBytes` is never read again | **DELETED — and the mutant becomes LIVE.** This is the row that a re-read would have got wrong. With `trackLineCaps` gone, `terminated` is no longer an argument to an unobserved side effect: it is the fold's `sawLf`, which decides (a) whether the LF is folded into the hash under an inactive key and (b) under `mode:'none' + ignoreCrAtEol`, whether the trailing CR is content (§D1.4, C6). Both are observable through `digestsEqual`. Forcing it to `true` is therefore a **real defect**, and P1b must ship a kill test — **and the obvious test does not work.** Under any *active* key ADR-557 pins `terminated` to `false` regardless, so an `ignoreWhitespace:'all'` fixture leaves the mutant alive; and before P8 lands, the `mode:'none' + ignoreCrAtEol` C6 shape does not distinguish either (the CR is dropped unconditionally on both sides). Two tests are needed: **(i) from P1b**, construct the scanner with `NONE_KEY` — its API takes any `LineKey`, even though the drop pass only ever passes active ones — over `"a\nb"` vs `"a\nb\n"`, where the unterminated final line must digest differently; **(ii) from P8**, the C6 shape `"x y\r"` vs `"x y\r\n"` under `{ mode:'none', ignoreCrAtEol:true }`, which kills it on the *active*-key path the predicate actually uses. Shipping only (ii) leaves a window; shipping only (i) leaves the active path unproven. |
+| M4 | `nextLine` — the pending-bytes cap, `Stryker disable next-line ArithmeticOperator,BlockStatement` | `buffer.length` only grows until the line completes, so the short-circuit only fires the cap early | **DELETED with its construct.** There is no `buffer`, so there is no pending-bytes short-circuit and no directive. R-552 singled this one out as *"the one re-verified by hand"* and required an executable test that many short lines in one whole-blob push do not trip `MAX_LINE_BYTES`; R-558 dissolves the question — a whole-blob push allocates nothing, so there is nothing that could trip. The executable test is still worth keeping in a *different* form (§Test strategy: peak-state assertion), because it is the memory claim, not the mutant, that the reviewer should be able to check. |
+| M5 | `nextLine` exhausted branch — `terminated: false`, `Stryker disable next-line BooleanLiteral` | the argument only feeds `trackLineCaps`' reset branch; that call is always the last line returned, so `currentLineBytes` is never read again | **DELETED — and the mutant becomes LIVE.** This is the row that a re-read would have got wrong. With `trackLineCaps` gone, `terminated` is no longer an argument to an unobserved side effect: it is the fold's `sawLf`, which decides (a) whether the LF is folded into the hash under an inactive key and (b) under `mode:'none' + ignoreCrAtEol`, whether the trailing CR is content (§D1.4, C6). Both are observable through `digestsEqual`. Forcing it to `true` is therefore a **real defect**, and P1b must ship a kill test — **and the obvious test does not work.** Under any *active* key R-557 pins `terminated` to `false` regardless, so an `ignoreWhitespace:'all'` fixture leaves the mutant alive; and before P8 lands, the `mode:'none' + ignoreCrAtEol` C6 shape does not distinguish either (the CR is dropped unconditionally on both sides). Two tests are needed: **(i) from P1b**, construct the scanner with `NONE_KEY` — its API takes any `LineKey`, even though the drop pass only ever passes active ones — over `"a\nb"` vs `"a\nb\n"`, where the unterminated final line must digest differently; **(ii) from P8**, the C6 shape `"x y\r"` vs `"x y\r\n"` under `{ mode:'none', ignoreCrAtEol:true }`, which kills it on the *active*-key path the predicate actually uses. Shipping only (ii) leaves a window; shipping only (i) leaves the active path unproven. |
 
 **New proof obligations the fold creates: none claimed.** Every branch in §D1.3's three
 transitions is reachable and distinguishable by one of the §D1.2 tail cases, so the design takes
@@ -1038,8 +1038,8 @@ silently unbinds the directive — a known trap in this repository).
 
 **Elsewhere in the touched files.** `whitespace.ts` carries seven further proofs on `lfIndex`,
 `collapseRuns`, `dropTrailingWs` (×3), `dropTrailingCr` (×2) and `digestContentEnd`. The first
-six belong to `normalizeLine`'s allocating helpers, which ADR-558 does **not** touch and whose
-internal behaviour ADR-557 does not change (the terminator strip is applied *after* the mode
+six belong to `normalizeLine`'s allocating helpers, which R-558 does **not** touch and whose
+internal behaviour R-557 does not change (the terminator strip is applied *after* the mode
 switch, §D6) — they survive, unexamined-but-unaffected, and the plan states that explicitly
 rather than silently. `digestContentEnd`'s NOTE **dies with the function** under DC-15→A/C.
 `patch-serializer.ts::trailingNoNewline`'s two directives die in P6 (§D6 step 3, blind-spot 10).
@@ -1081,7 +1081,7 @@ that also sees `end()`), so `terminated` can differ on no other index. That boun
 radius of the change to the final line of a file and is the argument that no mid-file alignment
 moves.
 
-**Where it lands — three sites, one commit** (ADR-557, adopted as recommended): the rule lives
+**Where it lands — three sites, one commit** (R-557, adopted as recommended): the rule lives
 in `normalizeLine` and is mirrored in the digest, so both consumers inherit it.
 
 1. **`src/domain/diff/whitespace.ts` → `normalizeLine`** (the allocating form, the `withStat`
@@ -1101,7 +1101,7 @@ in `normalizeLine` and is mirrored in the digest, so both consumers inherit it.
    pair now interns to one id and Myers marks it *common*. For a file whose **only** difference
    is the terminator (`lf-gain`), `computeStatFields` then returns `added = deleted = 0` and
    `shouldDrop` fires — the stat arm reaches the predicate arm's verdict **through its own code
-   path**, which is what ADR-513 requires. For a file that also carries a real change
+   path**, which is what R-513 requires. For a file that also carries a real change
    (`ctx-gain`), the counts fall from `2 2` to `1 1`, correcting the numstat divergence
    §Pin E-1 pinned; the file still survives on both tools.
 2. **`src/domain/diff/whitespace.ts` → the incremental fold's emit step** (the allocation-free
@@ -1131,7 +1131,7 @@ in `normalizeLine` and is mirrored in the digest, so both consumers inherit it.
    proofs rest on the premise *"a byte-identical context match forces equal trailing-newline
    state"*, which is exactly what C4 stops being true. They must be **deleted**, not re-anchored:
    after the change the OR is gone, so there is nothing left to prove equivalent. This is the
-   same failure mode ADR-552 guards against inside the perf slice, recurring in a file the perf
+   same failure mode R-552 guards against inside the perf slice, recurring in a file the perf
    slice does not touch — §Blind-spot 10.
 
 **What else consumes the pair.** `LineDigest.terminated` has **no** reader outside
@@ -1165,7 +1165,7 @@ Larger than "flip an assertion", but a single coherent commit. It is **not** a b
 
 ### D7 — the C5 fix: there is nothing left for the caps to protect
 
-**The threat argument, restated under ADR-558.** The previous revision's answer to "what do the
+**The threat argument, restated under R-558.** The previous revision's answer to "what do the
 caps protect?" was *"`MAX_LINE_BYTES` bounds the per-line buffer on the streaming arm"* — and it
 was correct **about a design that no longer exists**. `state.buffer` is gone (§D1.6): the fold
 consumes each byte into a fixed set of scalars and never accumulates. So:
@@ -1177,11 +1177,11 @@ consumes each byte into a fixed set of scalars and never accumulates. So:
 
 So the fix is not "delete the caps and accept a risk", and it is not "keep a bound where it still
 buys something". It is: **the caps stop deciding the verdict, and there is no replacement bound
-because there is nothing left to bound** (ADR-558). What the previous revision proposed as an
+because there is nothing left to bound** (R-558). What the previous revision proposed as an
 `overflow` `ScanStep`, a materialised-comparison escalation, an extra `readBlob` per pathological
 pair and a second code route — **all of it is deleted, unbuilt.**
 
-**The design (ADR-558 + ADR-560).**
+**The design (R-558 + R-560).**
 
 1. **Both caps leave the drop path entirely, in P7a.** The `capsExceeded` scaffold (§D1.7) — two
    counters and one derived boolean, carried through P3 solely so the perf commit shows zero
@@ -1189,20 +1189,20 @@ pair and a second code route — **all of it is deleted, unbuilt.**
    meant NUL-only from P1b, so nothing changes meaning; something stops being consulted. This
    retires `len-65535`, `len-65536`, `tail-ws`, `rand-1line` and `lines-100000` on the predicate
    arm in one diff.
-2. **Both ADR-549 arms are covered by construction**, not by per-arm configuration. There is no
+2. **Both R-549 arms are covered by construction**, not by per-arm configuration. There is no
    "bound armed / bound disarmed" distinction any more: the same capless scanner runs on the
    buffered arm (one `push` of the whole content) and the streaming arm (one `push` per inflate
    chunk), and §D1.5 step 1 proves those are the same computation. `tail-ws` (345 B on disk →
    buffered) and `rand-1line` (80 045 B on disk → streaming) still both go in the interop suite —
    not because the arms could diverge, but because that claim is the one worth having an
    executable witness for.
-3. **The memory claim gets an executable witness, not a prose one.** ADR-552 asked for a test
+3. **The memory claim gets an executable witness, not a prose one.** R-552 asked for a test
    proving many short lines in one whole-blob push do not trip `MAX_LINE_BYTES`; that question
    dissolves, but the *underlying* claim — the scanner's footprint is independent of line length
    and line count — is now the load-bearing one. §Test strategy pins it directly: feed a
    single-line blob far over `MAX_LINE_BYTES` in many chunks and assert the scanner retains no
    reference beyond the current chunk.
-4. **The `withStat` twin — the stat arm's verdict source (ADR-560).** `applyStatPass`
+4. **The `withStat` twin — the stat arm's verdict source (R-560).** `applyStatPass`
    and `materialisedShouldDrop` derive the drop verdict from `computeStatFields`, whose
    `binary` flag is `isBinary(old) || isBinary(next)` — line caps included — and whose
    `added`/`deleted` come from `diffLines`, which independently refuses `M + N > MAX_DIFF_LINES`.
@@ -1216,13 +1216,13 @@ pair and a second code route — **all of it is deleted, unbuilt.**
    ```
    `stats` keeps being computed exactly as today and keeps populating the `withStat` surface;
    only the *keep/drop* decision moves off it. Consistency then holds **by construction** —
-   the same statement ADR-551 makes about the perf slice's two arms, extended to the third —
-   and the stat arm inherits ADR-558's O(1) fold for free (ADR-560's own consequence note).
+   the same statement R-551 makes about the perf slice's two arms, extended to the third —
+   and the stat arm inherits R-558's O(1) fold for free (R-560's own consequence note).
    The `.gitattributes` overrides keep their meaning (`-diff` ⇒ forced binary ⇒ never dropped),
    which `diff-whitespace-modes-interop.test.ts`'s attribute suite already pins.
    **`hasNulInWindow` must be exported from `line-diff.ts`** for this call site (it is currently
    module-private); it stays out of `src/domain/diff/index.ts`, so no public surface moves.
-5. **`line-diff.ts`'s own use of the caps is no longer "deliberately divergent" — ADR-561
+5. **`line-diff.ts`'s own use of the caps is no longer "deliberately divergent" — R-561
    settles it in the same PR.** The previous revision argued the drop path and the diff path
    could legitimately diverge (*"the drop decision asks 'does any significant line differ',
    which is O(bytes); the diff asks 'produce an alignment', which is O((M+N)·D)"*). The argument
@@ -1230,10 +1230,10 @@ pair and a second code route — **all of it is deleted, unbuilt.**
    verdict* divergence, and §Pin F shows none of `isBinary`'s five consumers wants the cap. C8
    is therefore §D9's, in P9, not left standing.
 
-**Interaction with ADR-549's compressed gate — both arms, one code path.** A 70 000-byte
+**Interaction with R-549's compressed gate — both arms, one code path.** A 70 000-byte
 line of repeated bytes is 345 B on disk (§Pin E-2) and takes the **buffered** arm; an
 80 003-byte incompressible line is 80 045 B on disk and takes the **streaming** arm. Under
-ADR-558 the arms differ only in how many times `push` is called, and §D1.5 step 1 proves that is
+R-558 the arms differ only in how many times `push` is called, and §D1.5 step 1 proves that is
 not observable. Both fixtures still land in the interop suite — the previous revision needed
 them because a compressible-only fixture set would have left an *escalation path* unproven;
 there is no escalation path now, so they are there as witnesses to the chunk-invariance claim
@@ -1253,9 +1253,9 @@ No `whitespace.test.ts` case flips.
 operands, one scaffold test block. P7b is real surgery on `applyStatPass` plus a
 `hasNulInWindow` export — ~35 lines of `src`. Keeping them as separate commits is what makes
 P7a's diff read as "the caps stopped deciding" and P7b's as "the second arm joined"; collapsing
-them does not violate ADR-554 (still one verdict family, still after P6).
+them does not violate R-554 (still one verdict family, still after P6).
 
-### D8 — the C6 fix (ADR-559)
+### D8 — the C6 fix (R-559)
 
 `--ignore-cr-at-eol` ignores a CR **only immediately before a real newline**. tsgit's
 `applyCrRule` (`whitespace.ts:100`) and its allocation-free twin `digestContentEnd`
@@ -1273,14 +1273,14 @@ const crApplies = key.mode !== 'none' || (key.ignoreCrAtEol && terminated);
 `applyCrRule` currently does not know `terminated`; it is `lfIndex(bytes) < bytes.length`,
 already computed by `lfIndex` inside `dropTrailingCr`. On the digest side, §D1.4 already shows
 where it goes: `useTentative = pendingCr && key.mode === 'none' && !sawLf` — a single boolean
-read at the line's emit step, no second pass, no lookahead. ADR-559 sequences this as its own
+read at the line's emit step, no second pass, no lookahead. R-559 sequences this as its own
 commit, immediately after P6, because it touches functions P6 just changed and rebases cheapest
 there; it carries **no** dependency on the cap work and could be swapped with P7 at the cost of
 rebase noise only. `test/unit/domain/diff/whitespace.test.ts:698` ("Given ignoreCrAtEol true
 with mode none, When digesting a CR-terminated line") stays green (that line *is* terminated);
 the flipping cases are the unterminated-CR rows at lines 312–325. ~4 lines of `src`.
 
-**This commit is also where M5's killed proof pays off** (§D4). The `sawLf` bit that ADR-559
+**This commit is also where M5's killed proof pays off** (§D4). The `sawLf` bit that R-559
 makes load-bearing is exactly the argument the deleted `Stryker disable next-line BooleanLiteral`
 used to claim was unobservable. P8's own fixture — `"x y\r"` vs `"x y\r\n"` under
 `{ mode: 'none', ignoreCrAtEol: true }` — is the kill test M5 now requires, so the obligation and
@@ -1288,7 +1288,7 @@ its discharge land in the same suite even though the directive dies in P1.
 
 ### D9 — the C8 fix: git's NUL window is the whole binary rule
 
-ADR-561 put `isBinary`'s line caps in scope, with the blast radius stated: five consumers, and
+R-561 put `isBinary`'s line caps in scope, with the blast radius stated: five consumers, and
 a fix that *"does not complete on its own"*. §Pin F swept all five against live git; §Pin G
 measured the second half. This section is the design that follows from those two matrices.
 
@@ -1310,7 +1310,7 @@ measured the second half. This section is the design that follows from those two
 > `hasNulInWindow` already implements exactly that, so **the surviving rule needs no change at
 > all** — only the disjunct beside it goes.
 
-**The memory and performance consequences, on the diff path** (ADR-561 confines the question
+**The memory and performance consequences, on the diff path** (R-561 confines the question
 there; §D1 already removed the predicate's dependence on the caps):
 
 - **`MAX_LINE_BYTES`: zero cost, measured.** §Pin G-6 — a 70 000-byte line through `diffLines`
@@ -1334,8 +1334,8 @@ there; §D1 already removed the predicate's dependence on the caps):
 
 #### D9.2 — `MAX_DIFF_LINES`, settled once
 
-ADR-561 requires one coherent answer, because the constant has two independent reasons to move:
-ADR-560 retires it as C7's cause, and §D9.1 needs it re-examined for faithful counts. §Pin G
+R-561 requires one coherent answer, because the constant has two independent reasons to move:
+R-560 retires it as C7's cause, and §D9.1 needs it re-examined for faithful counts. §Pin G
 supplies the facts:
 
 - The **input-size** pre-check buys nothing for the shape that matters — a 50 000-line pair with
@@ -1408,22 +1408,22 @@ priority over the content sniff on every surface — `numstatBinaryOverride` /
 ## Decision candidates
 
 **All decision candidates are settled.** DC-1 … DC-14 are recorded in §Settled decisions and
-ADRs 548–561. The three below were raised by ADR-558's rewrite of §D1 and ADR-561's
+R-548–R-561. The three below were raised by R-558's rewrite of §D1 and R-561's
 `MAX_DIFF_LINES` requirement, and are now settled too — each **as recommended**:
 
 | # | outcome | record |
 |---|---|---|
-| DC-15 | **A** — the fold lives in `whitespace.ts`; `digestNormalizedLine` re-expressed as a thin whole-line driver, signature unchanged | ADR-562 |
-| DC-16 | **B** — delete the input-size pre-check; activate `MAX_DIFF_EDIT_DISTANCE` at its existing 10 000; `MAX_DIFF_LINES` stays exported, export-only | ADR-563 |
-| DC-17 | **A** — the `capsExceeded` observation scaffold, deleted by the cap-fix commit | ADR-564 |
+| DC-15 | **A** — the fold lives in `whitespace.ts`; `digestNormalizedLine` re-expressed as a thin whole-line driver, signature unchanged | R-562 |
+| DC-16 | **B** — delete the input-size pre-check; activate `MAX_DIFF_EDIT_DISTANCE` at its existing 10 000; `MAX_DIFF_LINES` stays exported, export-only | R-563 |
+| DC-17 | **A** — the `capsExceeded` observation scaffold, deleted by the cap-fix commit | R-564 |
 
 The table below is retained as the reasoning behind those three outcomes.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-15 | Where the incremental fold lives, and what happens to `digestNormalizedLine` | **A** the fold lives in `whitespace.ts` as `createLineDigestFold(key)` (push-byte / end-line); `digestNormalizedLine(bytes, key)` is re-expressed as a thin whole-line driver of it, keeping its signature; the scanner drives the same fold directly · **B** the fold lives in `line-digest-scanner.ts`; `whitespace.ts` keeps today's four whole-line folders as the reference implementation · **C** the fold lives in `line-digest-scanner.ts` and `digestNormalizedLine` + the four folders + `digestContentEnd` are **deleted** (their only consumer is the drop predicate) | **A** | **A is one rule with one implementation**, which is ADR-551's whole argument applied one layer down, and it keeps the test oracle genuinely independent for free: `whitespace.test.ts`'s `expectedDigest` derives the expected digest from **`normalizeLine`'s output** (allocate the normalized array, FNV over it) — a separate implementation, not a copy of the SUT — so §Requirements 1a's bit-identity property has a real oracle without anyone writing one. A also keeps all ~40 existing `digestNormalizedLine` rows passing **unchanged**, which is the regression net for the rewrite. Verified precondition: `digestNormalizedLine`, `digestsEqual`, `digestIsBlank` and `LineDigest` are **internal** — absent from both `src/domain/diff/index.ts` and `src/public-types.ts` — so none of the three options touches public surface. **B is the two-implementations option**: the whole-line folders and the incremental fold encode the same rule and can drift, caught only by the property test; that is precisely the failure mode ADR-551 exists to prevent, and ADR-557/559 would then have to be applied twice, in two commits' worth of sites. **C is the smallest end state** — one fold, no wrapper — but it relocates ~40 pinned digest rows out of `whitespace.test.ts` in the same commit that rewrites the thing they pin, which is the worst possible moment to move a regression net, and it spreads the domain's digest rule across two files. **USER DECISION** — this is the "exact tentative/committed shape" question ADR-558 left open; A and C differ in whether a public-adjacent internal function survives. |
-| DC-16 | `MAX_DIFF_LINES`'s fate — settled **once**, for both its reasons (ADR-560 retires it as C7's cause; ADR-561 needs it faithful) | **A** keep the `M + N > MAX_DIFF_LINES` input-size pre-check at 50 000, unchanged · **B** delete the input-size pre-check and activate the already-exported, currently-inert `MAX_DIFF_EDIT_DISTANCE = 10 000` as a live **edit-distance** bail in `computeMyersTrace`, re-basing `iterationBudget` on an absolute constant instead of `(M+N) × MAX_DIFF_ITERATION_FACTOR`; `MAX_DIFF_LINES` stays exported at 50 000, export-only · **C** raise `MAX_DIFF_LINES` to a large constant (e.g. 1 000 000), keeping the pre-check's shape | **B** | **A leaves C8 half-fixed and merge arguably worse.** §Pin F: every over-`MAX_LINES` file is over `MAX_DIFF_LINES` too, so P9a alone converts "wrongly binary" into "wrongly degraded" on five of six surfaces, and on merge that means a whole-file conflict region where git auto-merges **clean** (§Pin F-4). **B is faithful where it matters and worst-case-neutral where it does not.** §Pin G-3: a 50 000-line pair with a one-line edit already costs **3.6 ms / 7.8 MB**, so the input-size cliff protects nothing for the common shape; §Pin G-5: the real worst case is `d`-driven, **769 MB / 958 ms**, and *reachable today under the cap*; today's bail at the cap is `d ≈ 10 000`, so activating `MAX_DIFF_EDIT_DISTANCE` at its existing value **reproduces today's ceiling exactly** while removing its dependence on input size. Cost of B: `internLines` and the `2(M+N)+1` `v` array are now paid on arbitrarily large inputs — both O(M+N), the same order `splitLines` already pays, measured at 0.3 ms / ~3 MB for the 200 002-line pair (§Pin G-7). **C is B's memory profile without B's safety**: it re-values a public constant whose *literal value is its type* (§Pin G — `api.json` churn plus a public type change), moves the cliff instead of removing it, and because the iteration budget is proportional to `M+N` it multiplies worst-case trace memory ~20× (→ ~15 GB extrapolated). **USER DECISION** — B's 769 MB worst case is inherited, not introduced, but it is inherited *deliberately*; a reviewer may want that constant tightened, which is a pure behaviour change (more pairs degrade) and belongs in this decision, not after it. |
-| DC-17 | How the perf commit keeps ADR-554's **zero verdict movement** now that ADR-558's scanner has no caps | **A** the `capsExceeded` observation scaffold (§D1.7): the scanner carries two counters and one derived boolean through P3; the **predicate** applies today's cap rule; P7a deletes all of it · **B** relax ADR-554 for the cap family — let P3 land the perf change and the C5 verdict change together, and drop blind-spot 9's mechanical check for those rows · **C** fix C5 first, on today's async predicate, before building the scanner — then P3 is verdict-neutral against an already-fixed baseline | **A** | ADR-554 is settled and blind-spot 9 makes "P3's diff touches no `tsgitDivergence` entry" a mechanical check; A is the only mechanism found that honours it **and** ADR-558 without reintroducing buffering. Its cost is ~6 lines of scaffold that exist for exactly one commit and are deleted by a diff that reads as *"the caps stopped deciding"* — arguably the clearest possible statement of the change. §D1.7 proves the scaffold is verdict-identical despite firing at line-emit rather than at the pending-bytes short-circuit, against all six §Pin E-2 shapes. **B is honest and cheaper** but forfeits the property that made the perf slice safe to review at all — "the oracle did not move" — on exactly the family where the oracle is most contested. **C is the worst of the three**: fixing C5 on today's buffering predicate means deleting the pending-bytes bail while `state.buffer` still exists, i.e. committing a known unbounded-buffering window, even if only for the span of one in-branch commit. **USER DECISION** — B trades a settled ADR's guarantee for ~6 lines. |
+| DC-15 | Where the incremental fold lives, and what happens to `digestNormalizedLine` | **A** the fold lives in `whitespace.ts` as `createLineDigestFold(key)` (push-byte / end-line); `digestNormalizedLine(bytes, key)` is re-expressed as a thin whole-line driver of it, keeping its signature; the scanner drives the same fold directly · **B** the fold lives in `line-digest-scanner.ts`; `whitespace.ts` keeps today's four whole-line folders as the reference implementation · **C** the fold lives in `line-digest-scanner.ts` and `digestNormalizedLine` + the four folders + `digestContentEnd` are **deleted** (their only consumer is the drop predicate) | **A** | **A is one rule with one implementation**, which is R-551's whole argument applied one layer down, and it keeps the test oracle genuinely independent for free: `whitespace.test.ts`'s `expectedDigest` derives the expected digest from **`normalizeLine`'s output** (allocate the normalized array, FNV over it) — a separate implementation, not a copy of the SUT — so §Requirements 1a's bit-identity property has a real oracle without anyone writing one. A also keeps all ~40 existing `digestNormalizedLine` rows passing **unchanged**, which is the regression net for the rewrite. Verified precondition: `digestNormalizedLine`, `digestsEqual`, `digestIsBlank` and `LineDigest` are **internal** — absent from both `src/domain/diff/index.ts` and `src/public-types.ts` — so none of the three options touches public surface. **B is the two-implementations option**: the whole-line folders and the incremental fold encode the same rule and can drift, caught only by the property test; that is precisely the failure mode R-551 exists to prevent, and R-557/R-559 would then have to be applied twice, in two commits' worth of sites. **C is the smallest end state** — one fold, no wrapper — but it relocates ~40 pinned digest rows out of `whitespace.test.ts` in the same commit that rewrites the thing they pin, which is the worst possible moment to move a regression net, and it spreads the domain's digest rule across two files. **USER DECISION** — this is the "exact tentative/committed shape" question R-558 left open; A and C differ in whether a public-adjacent internal function survives. |
+| DC-16 | `MAX_DIFF_LINES`'s fate — settled **once**, for both its reasons (R-560 retires it as C7's cause; R-561 needs it faithful) | **A** keep the `M + N > MAX_DIFF_LINES` input-size pre-check at 50 000, unchanged · **B** delete the input-size pre-check and activate the already-exported, currently-inert `MAX_DIFF_EDIT_DISTANCE = 10 000` as a live **edit-distance** bail in `computeMyersTrace`, re-basing `iterationBudget` on an absolute constant instead of `(M+N) × MAX_DIFF_ITERATION_FACTOR`; `MAX_DIFF_LINES` stays exported at 50 000, export-only · **C** raise `MAX_DIFF_LINES` to a large constant (e.g. 1 000 000), keeping the pre-check's shape | **B** | **A leaves C8 half-fixed and merge arguably worse.** §Pin F: every over-`MAX_LINES` file is over `MAX_DIFF_LINES` too, so P9a alone converts "wrongly binary" into "wrongly degraded" on five of six surfaces, and on merge that means a whole-file conflict region where git auto-merges **clean** (§Pin F-4). **B is faithful where it matters and worst-case-neutral where it does not.** §Pin G-3: a 50 000-line pair with a one-line edit already costs **3.6 ms / 7.8 MB**, so the input-size cliff protects nothing for the common shape; §Pin G-5: the real worst case is `d`-driven, **769 MB / 958 ms**, and *reachable today under the cap*; today's bail at the cap is `d ≈ 10 000`, so activating `MAX_DIFF_EDIT_DISTANCE` at its existing value **reproduces today's ceiling exactly** while removing its dependence on input size. Cost of B: `internLines` and the `2(M+N)+1` `v` array are now paid on arbitrarily large inputs — both O(M+N), the same order `splitLines` already pays, measured at 0.3 ms / ~3 MB for the 200 002-line pair (§Pin G-7). **C is B's memory profile without B's safety**: it re-values a public constant whose *literal value is its type* (§Pin G — `api.json` churn plus a public type change), moves the cliff instead of removing it, and because the iteration budget is proportional to `M+N` it multiplies worst-case trace memory ~20× (→ ~15 GB extrapolated). **USER DECISION** — B's 769 MB worst case is inherited, not introduced, but it is inherited *deliberately*; a reviewer may want that constant tightened, which is a pure behaviour change (more pairs degrade) and belongs in this decision, not after it. |
+| DC-17 | How the perf commit keeps R-554's **zero verdict movement** now that R-558's scanner has no caps | **A** the `capsExceeded` observation scaffold (§D1.7): the scanner carries two counters and one derived boolean through P3; the **predicate** applies today's cap rule; P7a deletes all of it · **B** relax R-554 for the cap family — let P3 land the perf change and the C5 verdict change together, and drop blind-spot 9's mechanical check for those rows · **C** fix C5 first, on today's async predicate, before building the scanner — then P3 is verdict-neutral against an already-fixed baseline | **A** | R-554 is settled and blind-spot 9 makes "P3's diff touches no `tsgitDivergence` entry" a mechanical check; A is the only mechanism found that honours it **and** R-558 without reintroducing buffering. Its cost is ~6 lines of scaffold that exist for exactly one commit and are deleted by a diff that reads as *"the caps stopped deciding"* — arguably the clearest possible statement of the change. §D1.7 proves the scaffold is verdict-identical despite firing at line-emit rather than at the pending-bytes short-circuit, against all six §Pin E-2 shapes. **B is honest and cheaper** but forfeits the property that made the perf slice safe to review at all — "the oracle did not move" — on exactly the family where the oracle is most contested. **C is the worst of the three**: fixing C5 on today's buffering predicate means deleting the pending-bytes bail while `state.buffer` still exists, i.e. committing a known unbounded-buffering window, even if only for the span of one in-branch commit. **USER DECISION** — B trades a settled ADR's guarantee for ~6 lines. |
 
 ## Test strategy
 
@@ -1462,7 +1462,7 @@ The table below is retained as the reasoning behind those three outcomes.
   Generators live in a shared `test/unit/domain/diff/arbitraries.ts`; no seed committed.
 - **P1b scanner (unit, `test/unit/domain/diff/line-digest-scanner.test.ts`).** Every case
   today's `whitespace-drop-predicate.test.ts` drives through `chunkedStream` moves here and
-  becomes synchronous (ADR-556): LF at a chunk boundary; a line split across three pushes; a
+  becomes synchronous (R-556): LF at a chunk boundary; a line split across three pushes; a
   chunk boundary **inside a whitespace run**, **between a CR and its LF**, and **between the
   last content byte and the LF** (the three positions §D1.3 identifies as the only ones where a
   boundary could have mattered); NUL in the first 8 000 bytes vs at byte 8 000 vs straddling a
@@ -1476,14 +1476,14 @@ The table below is retained as the reasoning behind those three outcomes.
   - the **memory** block — feed a single line far over `MAX_LINE_BYTES` in many chunks and
     assert the scanner holds no reference beyond the current chunk and no accumulated buffer
     (e.g. by pushing detached views and asserting retained state is scalar-only). This is
-    ADR-552's M4 obligation in the form that survives ADR-558, and **it does not move in P7a**.
+    R-552's M4 obligation in the form that survives R-558, and **it does not move in P7a**.
 - **M5's kill tests — two of them, and the obvious one is not enough (§D4/M5).** The deleted
   `Stryker disable next-line BooleanLiteral` becomes a **live** mutant on the scanner's `sawLf`.
   **(i) P1b:** construct the scanner with `NONE_KEY` (an inactive key — the API accepts one even
   though the drop pass never passes one) over `"a\nb"` vs `"a\nb\n"`; the unterminated final
   line must digest differently. **(ii) P8:** `{ mode: 'none', ignoreCrAtEol: true }` over
   `"x y\r"` vs `"x y\r\n"`, which kills it on the active-key path the predicate actually uses.
-  Neither alone suffices: under an active key ADR-557 pins `terminated` to `false`, so a
+  Neither alone suffices: under an active key R-557 pins `terminated` to `false`, so a
   whitespace-mode fixture cannot see the bit at all, and before P8 the C6 shape drops the CR on
   both sides. Write (i) in P1b and (ii) in P8, and say so in both commits.
 - **P3 predicate (unit).** Arm selection: a sub-threshold pair takes the buffered arm and
@@ -1531,12 +1531,12 @@ The table below is retained as the reasoning behind those three outcomes.
     for `ctx-loss`, absent for `ctx-gain` — §Pin E-1).
   - **C5 (P7a):** `tail-ws` (345 B on disk → **buffered** arm) and `rand-1line` (80 045 B on
     disk → **streaming** arm), plus `len-65536` and `lines-100000`; `long-line-txt` as the
-    control that must keep surviving. Both arms stay mandatory — under ADR-558 they are one
+    control that must keep surviving. Both arms stay mandatory — under R-558 they are one
     code path, so these rows are the executable witness to that claim rather than coverage of a
     second route.
-  - **C7 (P7b, via ADR-560):** `lines-99999`, the one row whose divergence is *arm-specific*
+  - **C7 (P7b, via R-560):** `lines-99999`, the one row whose divergence is *arm-specific*
     (predicate drops, stat keeps). It is what makes §Requirements 9 executable.
-  - **C6 (P8, ADR-559):** `cr-no-eol` under `--ignore-cr-at-eol`, with its
+  - **C6 (P8, R-559):** `cr-no-eol` under `--ignore-cr-at-eol`, with its
     `-w`/`-b`/`--ignore-space-at-eol` rows as controls that must not move.
   - **C8 (P9):** `longline` and `manylines` (§Pin F) on the **plain** path — no whitespace flag
     — asserting `--numstat` counts and reconstructed patch bytes against git. The NUL-boundary
@@ -1572,7 +1572,7 @@ The table below is retained as the reasoning behind those three outcomes.
   whitespace-only modified pair and assert the surviving paths — this is what catches an
   adapter whose `Compressor.inflate` behaves differently (and it is the suite that catches
   the workerd `return`-without-`await` class of failure; `test:parity:workers|deno|bun` are
-  **not** in `npm run validate` and must be run explicitly, since P4/ADR-555 touch adapters).
+  **not** in `npm run validate` and must be run explicitly, since P4/R-555 touch adapters).
 - **Mutation.** The gate comparison (`<=` vs `<`), the arm-selection branch, and the fold's
   three transitions are mutation-dense; each boundary gets an explicit test rather than a
   documented equivalence. §D4's dispositions are re-derived, not carried: **four of the five
@@ -1609,7 +1609,7 @@ The table below is retained as the reasoning behind those three outcomes.
    wall-clock, both variants, recorded in the PR body. Target: loose ≤ 130 ms, packed
    ≤ 100 ms cold (from 258 / 165 ms), no regression on `diff.bench.ts`,
    `diff-recursive.bench.ts`, `pack-read.bench.ts`, `loose-read.bench.ts`.
-2a. **New — the fold's own micro-measurement (P1a go/no-go).** ADR-558 replaces
+2a. **New — the fold's own micro-measurement (P1a go/no-go).** R-558 replaces
    `indexOf(LF)` (a native scan) + a JS fold pass with a single JS pass that also tests for LF,
    and removes every per-line allocation (`subarray` ×2, `concatBytes`). §D1.6 **expects** a win
    and deliberately does not assert one. Measure `digestNormalizedLine` before/after over the
@@ -1637,20 +1637,20 @@ no dependency on one another and can be implemented in parallel.
 | wave | part | what lands | depends on |
 |---|---|---|---|
 | 1 | **P1a** | `src/domain/diff/whitespace.ts` — the incremental fold (§D1.1–D1.4), `digestNormalizedLine` re-expressed over it (DC-15). Existing digest rows pass **unchanged**; new tail-grammar rows; `whitespace.properties.test.ts` **extended** with the four §Requirements-1a properties (that file and `test/unit/domain/diff/arbitraries.ts` already exist — extend, do not replace). **Digest-identical by construction — no verdict moves.** | — |
-| 1 | **P2** | `src/application/primitives/internal/blob-source.ts` — `openBlobSource`; `stream-blob.ts` re-expressed over it. `stream-blob.test.ts` passes **unmodified** (ADR-548). | — |
+| 1 | **P2** | `src/application/primitives/internal/blob-source.ts` — `openBlobSource`; `stream-blob.ts` re-expressed over it. `stream-blob.test.ts` passes **unmodified** (R-548). | — |
 | 1 | **P5a** | `test/bench/diff-whitespace.bench.ts` — the many-small-modified-pairs fixture, loose + packed variants; existing add-shaped scenario relabelled (Pin D-3). Runnable on `main` to capture the before-number. | — |
-| 1 | **P4a** | ADR-555's bench only: `inflateZlibMember` vs native `DecompressionStream` on large inputs, browser + memory. Produces the **recorded decision**, changes no adapter. | — |
+| 1 | **P4a** | R-555's bench only: `inflateZlibMember` vs native `DecompressionStream` on large inputs, browser + memory. Produces the **recorded decision**, changes no adapter. | — |
 | 2 | **P1b** | `src/domain/diff/line-digest-scanner.ts` — the sync `push`/`end`/`next` scanner over the P1a fold, plus the `capsExceeded` scaffold (§D1.7, DC-17). `concatBytes`/`takeLine` never written. §D4's dispositions land here: four proofs deleted, M2 re-derived, M5's kill test added. **No caller yet.** | ⇢ P1a |
 | 2 | **P1m** | The P1a fold micro-measurement (§Measurement protocol 2a). Number in the PR body; a regression is a design signal, not a tuning task. | ⇢ P1a |
-| 3 | **P3** | `whitespace-drop-predicate.ts` — the two arms, `compareBuffered` / `compareStreamed`, `iterator.return?.()` hygiene, the two `capsExceeded` reads. **This is the commit whose diff must show zero verdict movement** (ADR-554, blind-spot 9). | ⇢ P1b, P2 |
+| 3 | **P3** | `whitespace-drop-predicate.ts` — the two arms, `compareBuffered` / `compareStreamed`, `iterator.return?.()` hygiene, the two `capsExceeded` reads. **This is the commit whose diff must show zero verdict movement** (R-554, blind-spot 9). | ⇢ P1b, P2 |
 | 4 | **P5b** | Go/no-go: before(`main`)/after(branch), both variants, ≥2 runs, PR body. Re-profile. | ⇢ P3, P5a |
 | 4 | **P3t** | Interop threshold-forced second pass (both arms pinned against git); the `tsgitDivergence` ledger seeded with every §Pin C/§Pin E/§Pin F row **at today's verdicts**; parity scenario for `ignoreWhitespace`. | ⇢ P3 |
-| 4 | **P4b** | ADR-555's conditional branch: reimplement browser/memory `inflate`, or record "bench said no, option A taken". If taken, run `test:parity:workers\|deno\|bun` explicitly — they are not in `npm run validate`. | ⇢ P4a |
-| 5 | **P6** | **C4 fix** (§D6, ADR-557). Deletes the C4 `tsgitDivergence` entries and `trailingNoNewline`'s two falsified directives. | ⇢ P3t |
-| 6 | **P8** | **C6 fix** (§D8, ADR-559). Slotted here because it touches the sites P6 just changed, so it rebases cheapest immediately after; it carries no dependency on the cap work. | ⇢ P6 |
-| 7 | **P7a** | **C5 fix, predicate arm** (§D7 steps 1–3, ADR-558): the `capsExceeded` scaffold and its two predicate reads **deleted**; the scaffold test block deleted, the memory block untouched. Deletes the C5 ledger entries for the predicate arm. | ⇢ P6 |
-| 8 | **P7b** | **C5/C7 fix, stat arm** (§D7 step 4, ADR-560): `dropVerdict` off `computeStatFields`; `hasNulInWindow` exported from `line-diff.ts` (module-internal only). Deletes the remaining C5 entries **and** the C7 entry. | ⇢ P7a |
-| 9 | **P9a** | **C8 fix, the caps** (§D9.1, ADR-561): `isBinary` becomes `hasNulInWindow` alone; `exceedsLineCaps` deleted; `MAX_LINE_BYTES`/`MAX_LINES` kept exported at today's values with rewritten docs. Flips `line-diff.test.ts`'s four cap rows; adds the six §Pin F consumer interop cases. | ⇢ P7b |
+| 4 | **P4b** | R-555's conditional branch: reimplement browser/memory `inflate`, or record "bench said no, option A taken". If taken, run `test:parity:workers\|deno\|bun` explicitly — they are not in `npm run validate`. | ⇢ P4a |
+| 5 | **P6** | **C4 fix** (§D6, R-557). Deletes the C4 `tsgitDivergence` entries and `trailingNoNewline`'s two falsified directives. | ⇢ P3t |
+| 6 | **P8** | **C6 fix** (§D8, R-559). Slotted here because it touches the sites P6 just changed, so it rebases cheapest immediately after; it carries no dependency on the cap work. | ⇢ P6 |
+| 7 | **P7a** | **C5 fix, predicate arm** (§D7 steps 1–3, R-558): the `capsExceeded` scaffold and its two predicate reads **deleted**; the scaffold test block deleted, the memory block untouched. Deletes the C5 ledger entries for the predicate arm. | ⇢ P6 |
+| 8 | **P7b** | **C5/C7 fix, stat arm** (§D7 step 4, R-560): `dropVerdict` off `computeStatFields`; `hasNulInWindow` exported from `line-diff.ts` (module-internal only). Deletes the remaining C5 entries **and** the C7 entry. | ⇢ P7a |
+| 9 | **P9a** | **C8 fix, the caps** (§D9.1, R-561): `isBinary` becomes `hasNulInWindow` alone; `exceedsLineCaps` deleted; `MAX_LINE_BYTES`/`MAX_LINES` kept exported at today's values with rewritten docs. Flips `line-diff.test.ts`'s four cap rows; adds the six §Pin F consumer interop cases. | ⇢ P7b |
 | 10 | **P9b** | **C8 fix, `MAX_DIFF_LINES`** (§D9.2, DC-16) + ADR. Deletes the C8 ledger entries for the `manylines` family. **Not optional** — P9a alone leaves five of six surfaces wrongly degraded and merge arguably worse. | ⇢ P9a |
 
 Notes the planner needs:
@@ -1662,10 +1662,10 @@ Notes the planner needs:
   restructure with a *provable* no-op on every digest (§D1.5) and can be reviewed as such; P1b
   is new machinery with a new API. Reviewing them as one commit would hide the one claim that
   the entire design rests on inside a file of new code. **This split is not optional.**
-- **P6 must precede P7** (ADR-554 names that order) and both must follow the whole perf slice
+- **P6 must precede P7** (R-554 names that order) and both must follow the whole perf slice
   including P3t — the ledger has to exist before a commit can delete rows from it.
 - **P8 and P7a are independent** of each other (different sites, same predecessor P6); the order
-  shown is the cheapest rebase, and swapping them costs only rebase noise (ADR-559 says so
+  shown is the cheapest rebase, and swapping them costs only rebase noise (R-559 says so
   explicitly). **P7a/P7b may collapse** into one commit; it stays a split because P7a is a pure
   deletion and P7b is surgery on `applyStatPass`. Collapsing violates no ADR.
 - **P9a and P9b must not be reordered or separated.** §D9.1: P9a alone converts "wrongly binary"
@@ -1687,7 +1687,7 @@ Notes the planner needs:
 
 ## Blind-spot checklist — what a reviewer should attack
 
-1. **Zip-bomb amplification through the gate (ADR-549).** A 64 KiB compressed loose object can
+1. **Zip-bomb amplification through the gate (R-549).** A 64 KiB compressed loose object can
    inflate to gigabytes; the fast path materialises it where the streaming path would not.
    Attack: is the "every other read path already does this" argument actually true for the
    *concurrent* case (32 pairs × 2 sides in flight)? Peak is now 64 × inflated-size, not
@@ -1723,13 +1723,13 @@ Notes the planner needs:
    `ctx.signal.aborted`; the buffered arm checks only at the resolution boundary. Confirm
    the gate keeps abort granularity acceptable — the sub-threshold case is bounded by the
    threshold, so this is only a question above it.
-8. **Workerd / Deno / Bun.** P4 and ADR-555 touch adapters, and the parity suites are **not**
+8. **Workerd / Deno / Bun.** P4 and R-555 touch adapters, and the parity suites are **not**
    in `npm run validate`. The recurring failure class on this repo is `return <promise>`
    without `await` in an `async` function → a workerd unhandled rejection while every test
    passes. Concrete site here: `isWhitespaceOnlyModify`'s streamed arm
    (`return await compareStreamed(…)`, §D3) and every arm of `openBlobSource` that tails
    into an inner async call.
-9. **ADR-554 ordering.** Verify the perf commit (P3) shows *zero* verdict change on its own —
+9. **R-554 ordering.** Verify the perf commit (P3) shows *zero* verdict change on its own —
    the whole safety argument for the perf slice is "the oracle did not move". The mechanical
    check: P3's diff touches no `tsgitDivergence` entry.
 10. **P6's falsified proofs.** `patch-serializer.ts::trailingNoNewline` carries two
@@ -1744,7 +1744,7 @@ Notes the planner needs:
     `survivorPaths(predicateResult) === survivorPaths(statResult)` on the C4 rows: a
     read-path-only fix turns that assertion red rather than passing quietly.
 12. **C5's threat argument, restated.** The previous revision claimed `MAX_LINE_BYTES` bounded
-    the streaming arm's per-line buffer; ADR-558 answers by deleting the buffer. **Verify that
+    the streaming arm's per-line buffer; R-558 answers by deleting the buffer. **Verify that
     claim rather than accepting it**: walk §D1.6's field table and confirm nothing in the
     scanner retains a reference across a `push` except the current chunk, and that
     `compareStreamed` does not keep the chunks it fed. The memory test (§D7 step 3) is the
@@ -1755,7 +1755,7 @@ Notes the planner needs:
     `true` needs both sides exhausted; `MAX_LINES` already fired at completion). Attack each.
     And confirm it really is deleted in P7a — a scaffold that survives its commit is worse than
     one that was never written.
-14. **The stat arm's counts after ADR-560.** `stats` is still computed by `computeStatFields`
+14. **The stat arm's counts after R-560.** `stats` is still computed by `computeStatFields`
     and still populates `withStat`. Confirm a change that is *dropped* by the new `dropVerdict`
     can never surface counts (it is filtered out), and that a change that survives carries
     exactly today's counts — the fix moves the verdict, not the numbers.
@@ -1786,14 +1786,14 @@ Notes the planner needs:
   absent entirely on packed repos.
 - **The `.gitattributes` per-path resolution in `changeShouldDrop`.** `loadDir` caches per
   directory, so it is O(distinct directories), not O(changes); it did not surface in Pin A.
-- **`core.bigFileThreshold`.** ADR-385 established tsgit does not honour it anywhere; this
+- **`core.bigFileThreshold`.** R-385 established tsgit does not honour it anywhere; this
   design's threshold is an internal memory bound, deliberately not that knob, and not
   user-configurable (adding an option would be a public-surface change — §Requirements 4).
 - **The `withStat` / `materialisePatchFiles` path, *for performance*.** Untouched by the perf
   slice: it already materialises both sides by construction and intern-Myers is a different
-  cost profile (ADR-513). P6 and P7b do change its **verdict** — that is the point of the
+  cost profile (R-513). P6 and P7b do change its **verdict** — that is the point of the
   write-path twin, not a scope creep.
-- ~~C8 and `MAX_DIFF_LINES`~~ — **both are now in scope** (ADR-561, §D9, DC-16). Left listed
+- ~~C8 and `MAX_DIFF_LINES`~~ — **both are now in scope** (R-561, §D9, DC-16). Left listed
   here struck through so the scope change is visible in the diff rather than silent.
 - **`patch-id`'s `binaryKey` mechanism.** tsgit appends `oidsOf` for binary files; git hashes a
   binary file's `diff --git`/`index` header lines instead (§Pin F-5 control). Both are stable
@@ -1807,7 +1807,7 @@ Notes the planner needs:
   all) is genuinely out of scope here.
 - **`streamInflate` and `fetch-pack`.** Different verb, different contract
   (`bytesConsumed`), untouched.
-- **Raising `MAX_CONCURRENT_OBJECT_LOADS`** (ADR-553) — a measurement to run *after* the arm
+- **Raising `MAX_CONCURRENT_OBJECT_LOADS`** (R-553) — a measurement to run *after* the arm
   cost changes, not a design decision to take now.
 
 ## Results (measured)

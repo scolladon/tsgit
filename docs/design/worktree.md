@@ -51,7 +51,7 @@ split is the core of the work; the four verbs sit on top of it.
 function returning a per-verb concrete result (no discriminator), bound through
 `internal/worktree-namespace.ts` exactly like `repo.submodule.*`.
 
-Per the structured-output directive (ADR-249), `list` returns **fields**, not a
+Per the structured-output directive (R-249), `list` returns **fields**, not a
 rendered table; the porcelain layout (`worktree <path>` / `HEAD <oid>` /
 `branch …` / `detached` / `locked`) is the caller's to render.
 
@@ -159,7 +159,7 @@ Context needs to behave like a real linked worktree.
 - `add`'s materialise (objects ← commonDir, index → admin, files → worktree),
 - `remove`'s dirty-check (`status(child)`).
 
-### FS containment escape (ADR-298)
+### FS containment escape (R-298)
 
 A linked worktree lives **outside** `workDir`, but tsgit confines all I/O to
 `workDir` (`wrapFsValidator` / memory root). Worktree paths are dynamic, and a
@@ -173,7 +173,7 @@ I/O — materialise, the `.git` gitfile, `move`/`remove`, `list`'s prunable prob
 through `ctx.worktreeFs?.(path) ?? ctx.fs`; admin/ref/object I/O stays on
 `ctx.fs`. `deriveWorktreeContext`'s child fs is `ctx.worktreeFs?.(path) ?? ctx.fs`.
 When unset (memory/browser sandboxes) worktrees are confined under the adapter
-root. See ADR-298.
+root. See R-298.
 
 ## Faithful on-disk behaviour (verified against git 2.54.0)
 

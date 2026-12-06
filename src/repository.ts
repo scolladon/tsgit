@@ -306,7 +306,7 @@ export interface RuntimeFallback {
   /**
    * Build a raw (adapter-level) `FileSystem` able to reach `worktreePaths`
    * (which may lie outside `workDir`) as well as the repository itself — for the
-   * worktree containment escape (ADR-298). The node shim roots a fresh adapter
+   * worktree containment escape (R-298). The node shim roots a fresh adapter
    * at the workDir plus exactly the paths asked for; sandboxed
    * runtimes (memory/browser) omit it and fall back to the repo-rooted fs.
    */
@@ -345,7 +345,7 @@ export interface Repository {
   readonly cherryPick: commands.CherryPickNamespace;
   readonly clone: BindCtx<typeof commands.clone>;
   readonly commit: BindCtx<typeof commands.commit>;
-  /** Nested `repo.config.{get,set,unset,unsetAll,getAll,getRegexp,list,renameSection,removeSection}` (ADR-181). */
+  /** Nested `repo.config.{get,set,unset,unsetAll,getAll,getRegexp,list,renameSection,removeSection}` (R-181). */
   readonly config: commands.ConfigNamespace;
   // `describe` is overloaded on `contains` (which returns a `NameRevResult`);
   // `BindCtx` only captures the last overload, so the binding is hand-written.
@@ -460,7 +460,7 @@ export interface Repository {
    * Lazy snapshot factory wired to the cached resolver stack. Each method
    * returns a `Snapshot` handle that performs no I/O until iterated;
    * in-flight iterations are isolated from concurrent writes by the
-   * iteration-stability invariant (ADR-150).
+   * iteration-stability invariant (R-150).
    */
   readonly snapshot: SnapshotFactory;
 
@@ -496,7 +496,7 @@ export interface Repository {
  * tier-1 fast path in `CachingIndexResolver` is permanently inactive.
  * Behaviour remains correct: cache hits are still validated via tier-2
  * (stat) and tier-3 (SHA-trailer) on every call. Wave 2 will activate
- * the zero-syscall fast path described in ADR-150.
+ * the zero-syscall fast path described in R-150.
  */
 const buildSnapshotFactory = (ctx: Context): SnapshotFactory => {
   const view = createCounterGenerationView();
@@ -649,7 +649,7 @@ export const openRepository = async (
           }),
           transport: wrapTransportValidator(detected.transport, opts.config),
         };
-  // ADR-298: a linked worktree lives outside workDir and a worktree Context must
+  // R-298: a linked worktree lives outside workDir and a worktree Context must
   // reach BOTH the worktree path and the layout roots (workDir/gitDir/commonDir).
   // `worktreeFs` asks the runtime for a raw fs wide enough to reach the worktree
   // paths (the node shim roots a fresh adapter at exactly those roots), then

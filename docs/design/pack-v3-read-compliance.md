@@ -7,11 +7,11 @@
 > guard to `2 | 3`, validate the 12-byte header when the pack registry first opens a local
 > `.pack`, keep generating v2, and pin both directions with twin git/tsgit interop tests.
 >
-> **Revision against ADRs 572–578.** ADR-575 ratified DC-4 as option **(c)**, deviating from
+> **Revision against R-572–R-578.** R-575 ratified DC-4 as option **(c)**, deviating from
 > this document's recommendation (b): **full per-pack registry degradation** is now first-class
 > scope, not a deferral. A `.idx` that cannot be read or parsed excludes *that pack* from the
 > generation instead of rejecting the whole memoised scan; a `.pack` that cannot be opened for
-> the header probe skips at lookup; and ADR-577 adds the header's `objectCount` cross-check
+> the header probe skips at lookup; and R-577 adds the header's `objectCount` cross-check
 > against the paired index. The widened arm has its own empirical pins (§Pin H, §Pin I) —
 > Pin H's tsgit column was previously read off the code, and its git column is now executed
 > row by row because those rows became requirements.
@@ -23,7 +23,7 @@
 
 The first two are recorded in `docs/spike/pack-v3-read-compliance.md` and **re-pinned from
 scratch for this document** against git 2.55.0 (§Pinned matrices). They point in opposite
-directions; the third was pulled into scope by ADR-575 and is pinned in §Pin H / §Pin I:
+directions; the third was pulled into scope by R-575 and is pinned in §Pin H / §Pin I:
 
 1. **Ingest too strict.** `parsePackHeader` (`src/domain/storage/pack-entry.ts:69-72`) throws
    `INVALID_PACK_HEADER` for anything but version 2. Real git indexes a v3-stamped pack
@@ -36,7 +36,7 @@ directions; the third was pulled into scope by ADR-575 and is pinned in §Pin H 
 3. **Registry degradation is all-or-nothing.** `scanPacks` (`pack-registry.ts:209-219`) has no
    fault arm: one unreadable or unparseable `.idx` rejects the whole memoised scan, so **every**
    read through that `Context` fails — loose objects included. git degrades per pack: that pack
-   leaves the pack set, everything else is served, exit 0 (Pin H6, H7). ADR-575 makes closing
+   leaves the pack set, everything else is served, exit 0 (Pin H6, H7). R-575 makes closing
    this part of the same change, because it is the same "treat this pack as absent" arm the
    version gate needs, one layer up.
 
@@ -55,7 +55,7 @@ must be one set, and it is: both paths call the same `parsePackHeader` (requirem
 |---|---|---|
 | B-1 | *"its only production caller is the network-ingest path (`fetch-pack.ts:307`)"* | **incomplete.** `parsePackHeader` is called once, in `inflateAllEntries` (`fetch-pack.ts:307`), which is reached from **two** production entry points: `fetchPack` (`fetch-pack.ts:163`, clone/fetch/pull) **and** the exported `walkPackEntries` (`fetch-pack.ts:286`), whose other caller is `bundleVerify` (`bundle-verify.ts:46`). So widening the guard also widens **bundle** ingest — and git accepts a v3-carrying bundle (Pin G). The interop matrix must cover it. |
 | B-2 | *"`readSlice(offset, length)` exists on the handle (`pack-registry.ts:131`)"* | correct. It is the **only** byte-level pack reader; `object-resolver.ts:411` (`readEntryHeaderWithChunk`) is its single production caller, reached from `resolvePackChain` and from `blob-source.ts:104`. |
-| B-3 | implicit: the registry is the single choke point for local pack reads | correct. Every local pack read starts at `PackRegistry.lookup` — `object-resolver.ts:73`, `blob-source.ts:99`, `fetch-missing.ts:57`. `enumerateObjects` (`enumerate-objects.ts:42-45`) is the one consumer that reads `registry.all()` **without** a lookup, and it touches only `pack.index`, never the `.pack` file. That asymmetry is load-bearing for ADR-572 (lookup-layer gate, ungated `all()`) and for ADR-575's *other* layer, which excludes an idx-fault pack from `all()` too. |
+| B-3 | implicit: the registry is the single choke point for local pack reads | correct. Every local pack read starts at `PackRegistry.lookup` — `object-resolver.ts:73`, `blob-source.ts:99`, `fetch-missing.ts:57`. `enumerateObjects` (`enumerate-objects.ts:42-45`) is the one consumer that reads `registry.all()` **without** a lookup, and it touches only `pack.index`, never the `.pack` file. That asymmetry is load-bearing for R-572 (lookup-layer gate, ungated `all()`) and for R-575's *other* layer, which excludes an idx-fault pack from `all()` too. |
 | B-4 | *"keep generating v2 … confirm and state why"* | confirmed empirically, not from memory: Pin F. |
 | B-5 | implicit: the pack subsystem is hash-generic | **false, pre-existing.** `IDX_SHA_LENGTH = 20` is hard-coded in **both** the idx reader (`pack-index.ts:10`, used at `:46`, `:52`, `:86-88`, `:176-188`) and the idx writer (`pack-writer.ts:63`). tsgit's pack subsystem is SHA-1-only today. This bounds the test matrix (§D5) and is out of scope. |
 
@@ -65,28 +65,28 @@ must be one set, and it is: both paths call the same `parsePackHeader` (requirem
 |------|---------------|------|
 | P1 | `src/domain/storage/pack-entry.ts` → `parsePackHeader`'s version guard; `SUPPORTED_PACK_VERSIONS` + `GENERATED_PACK_VERSION` added, `PACK_HEADER_SIZE` (`:56`) promoted to an `export` — **none added to `src/domain/storage/index.ts`** (§D1) | domain |
 | P2 | `src/domain/storage/pack-writer.ts` → `serializePackfile`'s literal `2` (`:45`) becomes `GENERATED_PACK_VERSION` (zero byte change; §D4) | domain |
-| P3 | `src/application/primitives/pack-registry.ts` → new memoised `RegisteredPack.header()` in `loadPack` (header validation + ADR-577's `objectCount` cross-check); the lookup-layer gate + `isSkippablePackFault`; **the scan-layer skip + `isSkippableIdxFault` inside `scanPacks`** (ADR-575); deep-imports `parsePackHeader` / `PACK_HEADER_SIZE` from `../../domain/storage/pack-entry.js` and widens the existing `../../domain/storage/error.js` import (`:7`) to `invalidPackHeader` | primitive |
+| P3 | `src/application/primitives/pack-registry.ts` → new memoised `RegisteredPack.header()` in `loadPack` (header validation + R-577's `objectCount` cross-check); the lookup-layer gate + `isSkippablePackFault`; **the scan-layer skip + `isSkippableIdxFault` inside `scanPacks`** (R-575); deep-imports `parsePackHeader` / `PACK_HEADER_SIZE` from `../../domain/storage/pack-entry.js` and widens the existing `../../domain/storage/error.js` import (`:7`) to `invalidPackHeader` | primitive |
 | P4 | `test/unit/domain/storage/pack-entry.test.ts` → the existing *"an unsupported version (3)"* refusal row **inverts** (`:54-58`); version sweep added | test |
 | P5 | `test/unit/application/primitives/pack-registry.test.ts` → skip/serve matrix over synthetic packs; **two existing reject-the-scan tests invert** (`:121-169` oversized `.idx`, `:220-262` TOCTOU) | test |
-| P6 | **new** `test/integration/pack-version-interop.test.ts` → the twin git/tsgit pins, including the idx-fault rows ADR-575 pulls into scope | test |
+| P6 | **new** `test/integration/pack-version-interop.test.ts` → the twin git/tsgit pins, including the idx-fault rows R-575 pulls into scope | test |
 
 ### Constraining prior decisions
 
 | ADR / rule | What it binds | How this design stands to it |
 |---|---|---|
-| **ADR-226** (git-faithfulness prime directive) | observable behaviour byte-for-byte unless an ADR diverges | this change *is* the prime directive applied to a read gate; every accept/refuse cell comes from §Pinned matrices, none from memory |
-| **ADR-249** (structured data, not cosmetics) | refusal *conditions* must match git; the rendered wording is ours | git's `error: packfile … is version 99 …` is stderr text tsgit never emits. What binds is: which objects become resolvable, and with which structured error. §D6 |
-| **ADR-510** (persistent per-pack `FileHandle`s owned by the registry) | the registry owns one lazily-opened handle per pack | the header gate deliberately sits **outside** the handle lifecycle (§D7) |
-| **ADR-566 … ADR-571** (pack-registry single-flight, PR #263) | every lazy initializer that crosses an `await` is a `createPromiseMemo`; no handle may become unreachable; `dispose()` is terminal | the new `header()` is another `createPromiseMemo`, and it opens **no** disposable — so it adds no orphaning surface. Requirement 9 |
-| **ADR-359** (exact-slice pack reads via next-offset) + **ADR-360** (remove pack slice hint) | `offsetTable` / `readSlice` consumer contract | unchanged — the header probe is a fixed `[0, 12)` slice, not an entry read |
-| **ADR-050** (cache-invalidation policy) | event-driven invalidation for caches that can go stale | the header memo is scoped to a `RegisteredPack`, so `refresh()` discards it with the pack — no separate invalidation. The scan-layer skip is likewise generation-scoped: a repaired `.idx` re-enters on the next `refresh()`, and nothing remembers it as bad (§D9.8) |
+| **R-226** (git-faithfulness prime directive) | observable behaviour byte-for-byte unless an ADR diverges | this change *is* the prime directive applied to a read gate; every accept/refuse cell comes from §Pinned matrices, none from memory |
+| **R-249** (structured data, not cosmetics) | refusal *conditions* must match git; the rendered wording is ours | git's `error: packfile … is version 99 …` is stderr text tsgit never emits. What binds is: which objects become resolvable, and with which structured error. §D6 |
+| **R-510** (persistent per-pack `FileHandle`s owned by the registry) | the registry owns one lazily-opened handle per pack | the header gate deliberately sits **outside** the handle lifecycle (§D7) |
+| **R-566 … R-571** (pack-registry single-flight, PR #263) | every lazy initializer that crosses an `await` is a `createPromiseMemo`; no handle may become unreachable; `dispose()` is terminal | the new `header()` is another `createPromiseMemo`, and it opens **no** disposable — so it adds no orphaning surface. Requirement 9 |
+| **R-359** (exact-slice pack reads via next-offset) + **R-360** (remove pack slice hint) | `offsetTable` / `readSlice` consumer contract | unchanged — the header probe is a fixed `[0, 12)` slice, not an entry read |
+| **R-050** (cache-invalidation policy) | event-driven invalidation for caches that can go stale | the header memo is scoped to a `RegisteredPack`, so `refresh()` discards it with the pack — no separate invalidation. The scan-layer skip is likewise generation-scoped: a repaired `.idx` re-enters on the next `refresh()`, and nothing remembers it as bad (§D9.8) |
 
 ### House patterns this must follow
 
 - **Promise-memo, clear-on-reject** — `src/application/primitives/internal/promise-memo.ts`
   (`get` / `peek` / `clear`). Already used twice inside `loadPack` (`offsetTable`, `handleMemo`).
 - **Bounded read before parse** — `readBoundedIdx` (`pack-registry.ts:80-93`) stats, then reads,
-  then re-checks. The header read needs no bound: it is a fixed 12 bytes. ADR-575 changes the
+  then re-checks. The header read needs no bound: it is a fixed 12 bytes. R-575 changes the
   *disposition* of that guard's refusal, never its order or its thresholds (§D8 T-7).
 - **`ctx.logger?.warn?.(message, context)` for a skipped-but-not-fatal condition** — precedents
   `fetch.ts:445` (*"fetch.prune: skipping unsafe ref name"*), `fetch.ts:461`,
@@ -190,7 +190,7 @@ is not special to `index-pack` — which is why B-1 matters.
 
 ### Pin H — per-pack degradation: **which layer drops a pack** (all rows executed)
 
-ADR-575 pulled this family into scope, so every cell is executed, not read off the code. Method
+R-575 pulled this family into scope, so every cell is executed, not read off the code. Method
 as above; each row is a fresh repo holding one loose blob (present only loose) and one packed
 blob (present only in the probe pack), with the named mutation applied under
 `.git/objects/pack/`. `count-objects -v` is used as git's *observable pack-set size*.
@@ -239,7 +239,7 @@ membership.**
 
 Every row produced the identical **observable** outcome — H6 exactly: that pack's objects
 `missing`, `packs: 0`, loose objects and sibling packs served, exit 0 on `--batch-check` and
-`count-objects`. Only the stderr wording differs, and per ADR-249 wording is presentation.
+`count-objects`. Only the stderr wording differs, and per R-249 wording is presentation.
 
 Two details the wording exposes. Full-length random bytes report *non-monotonic* rather than a
 magic failure because git falls back to **idx v1** when the v2 magic is absent, and v1 begins
@@ -264,13 +264,13 @@ Verifiable at ship time.
    **3a — one accept-set.** The version set honoured at ingest and the version set honoured at
    local open are the *same set*, structurally (one `parsePackHeader`). A pack tsgit fetches is
    a pack tsgit can subsequently read, because `materializePack` writes the received bytes
-   verbatim. This is not a nicety: under ADR-573's pack-scoped skip a divergence between the two
+   verbatim. This is not a nicety: under R-573's pack-scoped skip a divergence between the two
    sets would not raise — it would make every object in a just-fetched pack report as **missing**,
    which is the worst available failure mode. I-8 is the test that forbids it.
 4. **Local-open parity with Pin B and Pin C.** A v3 pack in `.git/objects/pack/` reads
    normally. A v99 pack yields git's observable outcome for every row of Pin C: C1 (untouched,
    silent, succeeds), C2 (the good pack serves it), C3/C4 (the object is *missing*, not a
-   corrupt-store failure), C5 (no negative cache), per ADR-573.
+   corrupt-store failure), C5 (no negative cache), per R-573.
 5. **A refused pack never poisons an unrelated read.** Loose objects, other packs, refs, index
    and worktree operations are unaffected — for **every** recognised fault, not only the version
    one: bad header, count disagreement, unopenable `.pack`, missing `.pack`, unreadable or
@@ -283,16 +283,16 @@ Verifiable at ship time.
    subsystem's pre-existing SHA-1-only limit (B-5) is neither widened nor narrowed.
 8. **No unintended public API change.** `PackHeader`, `parsePackHeader`, `serializePackHeader`
    and `serializePackfile` are public exports recorded in `reports/api.json`; the only permitted
-   movement is none — ADR-576 keeps `version` at `number` — so `api.json` is byte-identical.
+   movement is none — R-576 keeps `version` at `number` — so `api.json` is byte-identical.
 9. **The #263 handle lifecycle is untouched.** After `dispose()`, opened-minus-closed handles
    stay 0 for every row of that design's lifecycle matrix; the header gate opens no disposable
    (§D7); `refresh()` and `dispose()` keep their current semantics.
 10. **Structured data only.** Nothing in this change returns or composes a rendered line. git's
-    stderr text is reconstructed *inside the interop test* from structured fields, per ADR-249.
-11. **No swallowed reason.** Wherever the design declines to propagate an error (ADR-573), the
+    stderr text is reconstructed *inside the interop test* from structured fields, per R-249.
+11. **No swallowed reason.** Wherever the design declines to propagate an error (R-573), the
     reason reaches `ctx.logger?.warn?.` with the pack name — a decision to not fail, not a
     decision to not know. This binds both layers: the lookup-layer skip and the scan-layer skip.
-12. **Per-pack degradation is total** (ADR-575). Every *recognised* pack fault removes exactly
+12. **Per-pack degradation is total** (R-575). Every *recognised* pack fault removes exactly
     that pack from service and nothing else: bad signature, short pack, version outside `2|3`,
     header/index `objectCount` disagreement, a `.pack` that cannot be opened, and a `.idx` that
     cannot be read or parsed. Every *unrecognised* fault still propagates unchanged — the
@@ -303,13 +303,13 @@ Verifiable at ship time.
     `in-pack: 0` (H6, H7). A **pack-open-layer** fault leaves the pack listed by `all()` with its
     index intact but unable to serve, matching git's `packs: 1` / `in-pack: 5` (H2–H4).
     **H5** (`.idx` present, `.pack` missing at scan) is covered at the **scan layer** per
-    ADR-579: `scanPacks` registers a pack only when a sibling `<name>.pack` appears in the
+    R-579: `scanPacks` registers a pack only when a sibling `<name>.pack` appears in the
     directory listing it already holds — git's own `prepare_packed_git` rule at zero extra
-    I/O — and the exclusion warns once per generation per ADR-580. `all()` therefore never
+    I/O — and the exclusion warns once per generation per R-580. `all()` therefore never
     lists an orphaned `.idx`, matching git's `packs: 0` / `garbage: 1`. The lookup-layer
-    `FILE_NOT_FOUND` arm (ADR-575) remains for the `.pack` deleted *after* the scan — the
+    `FILE_NOT_FOUND` arm (R-575) remains for the `.pack` deleted *after* the scan — the
     concurrent-repack race.
-14. **The local gate cross-checks `objectCount`** (ADR-577). The header's count must equal the
+14. **The local gate cross-checks `objectCount`** (R-577). The header's count must equal the
     paired `PackIndex.objectCount`; a disagreement is a skippable pack fault under requirement
     12, reproducing H3. The comparison happens in the registry, never inside `parsePackHeader` —
     the domain parser has no index to compare against and stays context-free.
@@ -361,14 +361,14 @@ a lie.
 Everything else in `parsePackHeader` is unchanged, including the `< PACK_HEADER_SIZE` truncation
 guard, whose reason (`truncated: pack header requires 12 bytes`) already corresponds to git's
 *far too short to be a packfile*, and the magic guard, which corresponds to *is not a GIT
-packfile* (Pin D). ADR-577's `objectCount` cross-check is deliberately **not** added here: the
+packfile* (Pin D). R-577's `objectCount` cross-check is deliberately **not** added here: the
 domain parser is handed 12 bytes and no index, so the comparison belongs to the registry, which
 holds both (§D2). Keeping it out also leaves the ingest path's contract untouched — git's
 `index-pack` builds the index *from* the pack and has nothing to disagree with.
 
 ### §D2 — the two skip layers
 
-git degrades per pack at **two** layers (Pin H), and ADR-572 + ADR-575 place tsgit's arms at the
+git degrades per pack at **two** layers (Pin H), and R-572 + R-575 place tsgit's arms at the
 same two. Both must exist; neither subsumes the other:
 
 | layer | tsgit site | recognises | effect | git counterpart |
@@ -376,9 +376,9 @@ same two. Both must exist; neither subsumes the other:
 | **scan** | `scanPacks`, around `loadPack` | `isSkippableIdxFault` — `INVALID_PACK_INDEX`, `FILE_NOT_FOUND`, `PERMISSION_DENIED` | the pack never becomes a `RegisteredPack`; excluded from the generation | H6, H7: `packs: 0`, `in-pack: 0` |
 | **lookup** | `createPackRegistry().lookup`, around `pack.header()` | `isSkippablePackFault` — `INVALID_PACK_HEADER`, `FILE_NOT_FOUND`, `PERMISSION_DENIED` | the pack stays listed by `all()` with its index intact, but never serves | H2–H4: `packs: 1`, `in-pack: 5` |
 
-H5 (`.idx` present, `.pack` missing at scan) sits at the **scan layer** like git: ADR-579's
+H5 (`.idx` present, `.pack` missing at scan) sits at the **scan layer** like git: R-579's
 sibling-`.pack` check excludes an orphaned `.idx` from the generation (`packs: 0`,
-`garbage: 1`), warning once per generation (ADR-580). ADR-575's lookup-layer `FILE_NOT_FOUND`
+`garbage: 1`), warning once per generation (R-580). R-575's lookup-layer `FILE_NOT_FOUND`
 arm now covers only the between-generations race (`.pack` deleted after the scan).
 
 #### §D2.1 — the lookup layer (the version gate)
@@ -398,7 +398,7 @@ async lookup(id: ObjectId): Promise<PackLookupHit | undefined> {
     } catch (err) {
       if (!isSkippablePackFault(err)) throw err; // ← allow-list, NOT a blanket catch
       ctx.logger?.warn?.('packRegistry: skipping unusable pack', { pack: pack.name, … });
-      continue;                                  // ← ADR-573
+      continue;                                  // ← R-573
     }
     return { pack, offset };
   }
@@ -431,7 +431,7 @@ built inside `loadPack` as a third `createPromiseMemo`, beside `offsetTable` and
 ```ts
 const headerMemo = createPromiseMemo(async () => {
   const header = parsePackHeader(await ctx.fs.readSlice(packPath, 0, PACK_HEADER_SIZE));
-  if (header.objectCount !== index.objectCount) {          // ← ADR-577, git's next check (H3)
+  if (header.objectCount !== index.objectCount) {          // ← R-577, git's next check (H3)
     throw invalidPackHeader(
       `object count disagrees with index: pack ${header.objectCount}, index ${index.objectCount}`,
     );
@@ -443,7 +443,7 @@ const headerMemo = createPromiseMemo(async () => {
 `ctx.fs.readSlice` — **not** the pack's own `readSlice` — is deliberate; §D7. A short file
 returns fewer than 12 bytes and `parsePackHeader`'s existing truncation guard fires, so Pin D's
 third row needs no extra code. The count check reuses `INVALID_PACK_HEADER` rather than
-`INVALID_PACK_INDEX`: ADR-574 settled that the gate's refusals get **one** condition with one
+`INVALID_PACK_INDEX`: R-574 settled that the gate's refusals get **one** condition with one
 representation, and the disagreeing party this gate observes is the header (`index.objectCount`
 parsed clean; the pack claims otherwise). The reason string names both counts so the log line is
 diagnosable without a second field.
@@ -485,7 +485,7 @@ What neither recognises, by construction:
 Both are re-thrown, so the swallowed-error guardrail is not broken by the very shape it exists to
 prevent.
 
-#### §D2.2 — the scan layer (ADR-575's fold)
+#### §D2.2 — the scan layer (R-575's fold)
 
 `scanPacks` today has no arm at all: one `loadPack` rejection rejects the whole memoised scan, so
 one bad `.idx` fails **every** read through that `Context` (Pin H6's tsgit column, before). The
@@ -533,7 +533,7 @@ free, which is precisely git's `packs: 0` / `in-pack: 0` on H6 and H7 (requireme
 
 ### §D3 — refusal propagation
 
-Under ADR-573, `lookup` catches the header rejection, logs, and continues; under ADR-575,
+Under R-573, `lookup` catches the header rejection, logs, and continues; under R-575,
 `scanPacks` does the same for an idx rejection. That is the `fetch.prune` pattern
 (`fetch.ts:445`): a condition that must be *known* but must not *fail*. Neither is a swallowed
 error (requirement 11) — the structured reason is handed to the Logger port, which sanitises it
@@ -569,7 +569,7 @@ Six interactions to state rather than discover:
   idx-fault pack is gone from `all()`, exactly git's `packs: 0` / `in-pack: 0` (H6, H7); a
   version-, count- or open-refused pack is still listed with its index, exactly git's `packs: 1` /
   `in-pack: 5` (H2–H4) — git counts a v99 pack's objects off the readable `.idx` too. That is a
-  narrower residue than ADR-572 had to assume when it deferred the gap: with ADR-579's
+  narrower residue than R-572 had to assume when it deferred the gap: with R-579's
   scan-time orphan exclusion the enumeration axis is faithful on every Pin H row, and
   everything left over is *integrity reporting* —
   tsgit's `fsck` has no equivalent of git's `packfile … cannot be accessed` + exit bit 4 (Pin B).
@@ -583,8 +583,8 @@ Six interactions to state rather than discover:
   `pack.index` *is* the lookup key — so the warn fires **once per generation**, whether or not
   any lookup would have consulted that pack. No data row differs: the pack contributes nothing
   either way, loose objects and siblings are served either way, and `all()` agrees with git's
-  `packs:` count in both directions. Only the logger channel differs, which ADR-249 puts outside
-  the faithfulness boundary. Named because it is the honest cost of ADR-575's scan-layer
+  `packs:` count in both directions. Only the logger channel differs, which R-249 puts outside
+  the faithfulness boundary. Named because it is the honest cost of R-575's scan-layer
   placement, not an oversight.
 - **The scan memo now resolves where it used to reject.** A repo whose every `.idx` is corrupt
   produced a rejecting, self-clearing memo (so each `all()` re-scanned and re-threw); it now
@@ -617,7 +617,7 @@ Six interactions to state rather than discover:
 
 ### §D6 — error semantics
 
-| input, local path | structured outcome (ADR-573/575) | git's observable outcome |
+| input, local path | structured outcome (R-573/R-575) | git's observable outcome |
 |---|---|---|
 | pack v2 / v3, object present | object returned | object returned (Pin B) |
 | pack v99, object also elsewhere | object returned from the other source; one logger warn | object returned, one `error:` line (Pin C2) |
@@ -640,7 +640,7 @@ Six interactions to state rather than discover:
 | bad signature | `INVALID_PACK_HEADER { reason: 'invalid magic: …' }` (unchanged) | `is not a GIT packfile` (Pin D) |
 | < 12 bytes | `INVALID_PACK_HEADER { reason: 'truncated: …' }` (unchanged) | `far too short to be a packfile` (Pin D) |
 
-Per ADR-249 the *wording* is ours and the *condition* is git's. The interop tests assert the
+Per R-249 the *wording* is ours and the *condition* is git's. The interop tests assert the
 condition on both sides and reconstruct git's line from the structured fields where a
 transcript comparison is wanted.
 
@@ -654,14 +654,14 @@ pays, and the `O(n log n)` offset sort `offsetTable` pays, it is noise.
 The gate adds one `await` to `lookup`, which is already `async` and already awaits `allPacks()`.
 It adds **nothing** to `readSlice`, so the delta-chain walk — the hot loop
 `readEntryHeaderWithChunk` drives — is byte-for-byte the same code path as today. That is the
-reason the gate lives in `lookup` rather than wrapping `readSlice` (ADR-572's rejected option 3).
+reason the gate lives in `lookup` rather than wrapping `readSlice` (R-572's rejected option 3).
 The residual is one extra microtask per object lookup on a settled memo; if a bench ever
 attributes anything to it, the mitigation is a synchronous `validated` flag consulted before the
 `await` — deliberately not designed in now, because it trades a measurable nothing for mutable
 state on a hot path.
 
 **The scan layer costs nothing at all.** `scanPacks` already reads and parses every `.idx` in the
-directory; ADR-575 wraps that existing work in a `try`/`catch` and, on the failing arm, does
+directory; R-575 wraps that existing work in a `try`/`catch` and, on the failing arm, does
 *less* than today — it skips a `RegisteredPack` allocation and its two promise memos. The happy
 path is byte-for-byte unchanged: one `try` block entered per pack, which V8 does not penalise
 when nothing throws.
@@ -669,7 +669,7 @@ when nothing throws.
 **Why `ctx.fs.readSlice` and not `pack.readSlice`.** Routing the header read through the pack's
 own `readSlice` would open (and thereby memoise) the persistent `FileHandle` as a side effect of
 a lookup, so a lookup that never reads an entry — `fetch-missing.ts:57` does exactly that — would
-leave a handle open until `dispose()`. ADR-566…571 bought "no handle exists that nothing will
+leave a handle open until `dispose()`. R-566…571 bought "no handle exists that nothing will
 close"; the cheapest way to keep that is for the 12-byte probe to own no handle at all. It also
 keeps `header()` independent of the `retired` / `inFlight` / `close()` state machine, which the
 brief explicitly asks not to disturb, and avoids a recursive definition (`readSlice` awaiting
@@ -679,7 +679,7 @@ brief explicitly asks not to disturb, and avoids a recursive definition (`readSl
 
 The subject is a parser gate over bytes an attacker may fully control: a pack delivered by a
 remote over fetch/clone, a bundle handed to `bundleVerify`, or a `.pack` — **or `.idx`** — written
-into `.git/objects/pack/` by anything with write access to the repo. ADR-575 brings the second
+into `.git/objects/pack/` by anything with write access to the repo. R-575 brings the second
 parser (`parsePackIndex`) inside a `catch`, so T-7 states precisely what that does and does not
 change.
 
@@ -687,20 +687,20 @@ change.
 |---|---|---|
 | T-1 | Widening 2 → 3 admits packs previously refused | **No new parsing surface.** v3 is format-identical to v2 and *no* entry parser branches on version (requirement 1), so the same bytes reach the same `parsePackEntryHeader` / inflate / trailer-verify code that already handles them under version 2. The widening relabels, it does not unlock. Existing ingest bounds are untouched: `maxObjectsPerPack` (`fetch-pack.ts:308-315`), `maxResponseBytes`, `MAX_SIZE_EXTENSION_BYTES`, `MAX_OFS_DISTANCE_BYTES`, `MAX_DELTA_CHAIN_DEPTH`, the compressor's `maxOutputLength`. |
 | T-2 | The local gate is a *hardening* | Today a pack stamped with any version is parsed as v2. The value of the gate is exactly the case that does not exist yet: a future real format sharing the `PACK` signature would be **mis-parsed** as v2 rather than refused. Closing that is the security content of this change. |
-| T-3 | The gate itself parses hostile bytes | Fixed 12-byte read, fixed-offset `DataView` reads, no allocation keyed off content, no loop. `objectCount` is read but, on the local path, never used to size anything — the `.idx` drives every allocation. ADR-577 compares it against `index.objectCount`: a comparison of two already-parsed integers, still no allocation. |
+| T-3 | The gate itself parses hostile bytes | Fixed 12-byte read, fixed-offset `DataView` reads, no allocation keyed off content, no loop. `objectCount` is read but, on the local path, never used to size anything — the `.idx` drives every allocation. R-577 compares it against `index.objectCount`: a comparison of two already-parsed integers, still no allocation. |
 | T-4 | Skipping a pack is a denial vector | An attacker who can flip one byte in a pack header — or in an `.idx` — makes that pack's objects invisible. They could equally corrupt the pack body, and git has the identical property (Pin C3, H6). No new exposure; the logger warn is what keeps it diagnosable. What the fold *removes* is a denial vector pointing the other way: today one corrupt `.idx` denies **every** object in the repository, loose ones included, because the whole scan rejects. Per-pack degradation strictly narrows the blast radius. |
 | T-5 | Log injection via the pack name | `RegisteredPack.name` is already constrained by `isSafePackName` (no `/`, `\`, `..`) and the Logger wrapper sanitises every string it forwards (`wrapLoggerSanitizer`). |
 | T-6 | Symlinked `.pack` | Unchanged: the persistent-handle path uses `openWithNoFollow`; the 12-byte probe uses `ctx.fs.readSlice`, whose node adapter enforces the same root containment as every other read. No new path is constructed — `packPath` is the existing derived value. |
-| T-7 | **The idx parser now runs inside a `catch`** | The `.idx` is attacker-controllable bytes, and ADR-575 moves its parse failure from fatal to skippable. What does **not** change: `readBoundedIdx`'s pre-`read` stat bound and post-`read` length bound still run, in that order, before any large allocation and before `parsePackIndex` sees a byte; `parsePackIndex`'s own guards (magic, version, fanout monotonicity, large-offset range, safe-integer offsets) are untouched; no additional bytes are parsed and no bound is widened. What *does* change is only the **disposition** of a refusal — this pack is dropped instead of the whole store failing. Two second-order effects, both named rather than assumed: (a) a refusal is now reported on a channel a caller may not be listening to (`ctx.logger?.warn?.`) instead of as a thrown error, so a corrupt `.idx` is quieter — mitigated by requirement 11 and by the fact that git is equally quiet on H7 and reports H6 only on stderr; (b) the catch is an **allow-list keyed on `INVALID_PACK_INDEX` / `FILE_NOT_FOUND` / `PERMISSION_DENIED`**, so a resource fault (`EMFILE` → `UNSUPPORTED_OPERATION`) or a programming fault still propagates and cannot be laundered into "this repository has fewer packs than it does" (§D2.1). |
+| T-7 | **The idx parser now runs inside a `catch`** | The `.idx` is attacker-controllable bytes, and R-575 moves its parse failure from fatal to skippable. What does **not** change: `readBoundedIdx`'s pre-`read` stat bound and post-`read` length bound still run, in that order, before any large allocation and before `parsePackIndex` sees a byte; `parsePackIndex`'s own guards (magic, version, fanout monotonicity, large-offset range, safe-integer offsets) are untouched; no additional bytes are parsed and no bound is widened. What *does* change is only the **disposition** of a refusal — this pack is dropped instead of the whole store failing. Two second-order effects, both named rather than assumed: (a) a refusal is now reported on a channel a caller may not be listening to (`ctx.logger?.warn?.`) instead of as a thrown error, so a corrupt `.idx` is quieter — mitigated by requirement 11 and by the fact that git is equally quiet on H7 and reports H6 only on stderr; (b) the catch is an **allow-list keyed on `INVALID_PACK_INDEX` / `FILE_NOT_FOUND` / `PERMISSION_DENIED`**, so a resource fault (`EMFILE` → `UNSUPPORTED_OPERATION`) or a programming fault still propagates and cannot be laundered into "this repository has fewer packs than it does" (§D2.1). |
 | T-8 | A degraded pack set feeding a destructive computation | The classic hazard of "treat an unreadable pack as absent" is a reachability walk concluding objects are unreferenced and deleting them. tsgit has no `gc` / `repack` / `prune` surface, and the one artefact-producing consumer, `buildPack`, fails closed with `OBJECT_NOT_FOUND` (§D4). So the hazard is *structurally* absent today, not merely unobserved — and it becomes a design constraint on any future pruning surface, which must consult a non-degraded view (or refuse) exactly as `git gc` does. |
 
 ### §D9 — blind spots, named
 
-1. **`registry.all()` consumers bypass the lookup gate** (§D3). Deliberate under ADR-572, and
+1. **`registry.all()` consumers bypass the lookup gate** (§D3). Deliberate under R-572, and
    after the fold the enumeration axis is faithful on every Pin H row — H5 included, since
-   ADR-579 excludes an orphaned `.idx` at scan exactly as git does. Two residues: tsgit's
+   R-579 excludes an orphaned `.idx` at scan exactly as git does. Two residues: tsgit's
    `fsck` lacking git's `packfile … cannot be accessed` + exit bit 4, an integrity-reporting
-   gap deferred by ADR-572; and a **symlinked `.pack`**, which git registers — its sibling test is `stat` +
+   gap deferred by R-572; and a **symlinked `.pack`**, which git registers — its sibling test is `stat` +
    `S_ISREG` on the *resolved* target, so a symlink to a regular `.pack` passes while a
    dangling or non-regular target still yields `packs: 0` — but tsgit's lstat-based
    regular-files-only listing drops at scan; a deliberate extension of the existing
@@ -715,7 +715,7 @@ change.
 4. **The inverted tests — three of them, not one.** `pack-entry.test.ts:54-58` currently asserts
    that version 3 is refused; it must flip, not be deleted, and the same table gains rows 1 and 4
    so the widened guard is pinned on both sides. `pack-registry.test.ts:121-169` and `:220-262`
-   currently assert that an oversized / TOCTOU-growing `.idx` makes `all()` **throw**; ADR-575
+   currently assert that an oversized / TOCTOU-growing `.idx` makes `all()` **throw**; R-575
    turns both into per-pack skips. Inverting them carelessly would delete the anti-DoS pin they
    really carry — see §Test strategy for the exact assertions that must survive the inversion.
 5. **Probe order differs from git's.** tsgit checks the delta cache, then loose, then packs
@@ -723,14 +723,14 @@ change.
    observable outcome is the same, but a unit test that "proves laziness" by reading a loose
    object would prove nothing about the gate — it would never reach the registry. §Test strategy
    arranges around this.
-6. **The gate's completeness rests on an unenforced invariant.** Under ADR-572 the gate covers
+6. **The gate's completeness rests on an unenforced invariant.** Under R-572 the gate covers
    every pack-byte read *because* every such read passes through `lookup` first — verified
    today: `offsetTable()` and `readSlice()` are only ever reached from a `PackLookupHit`
    (`object-resolver.ts:265`, `:411`; `blob-source.ts:102`, `:104`; REF_DELTA bases recurse back
    through `resolveObjectBytes` → `lookup`). Nothing *forces* that to stay true. The cheap
    durability measure is a doc-comment on `RegisteredPack.readSlice` / `offsetTable` stating
    that callers must hold a hit from `lookup`. Ship the doc-comment; the structural alternative
-   was considered and rejected in ADR-572.
+   was considered and rejected in R-572.
 7. **Eager idx parse vs git's lazy one** (§D3). tsgit warns once per generation for a corrupt
    `.idx` even when no lookup would have consulted that pack; git warns per consultation and not
    at all when a sibling answers first (Pin H). Data-identical, log-divergent. It is not
@@ -739,7 +739,7 @@ change.
 8. **The scan memo now resolves instead of rejecting.** A generation whose packs all fail is
    indistinguishable from a repo with no packs until `refresh()`. That matches git's `packs: 0`,
    but it means a caller can no longer learn "the store is damaged" by catching a read error —
-   only by listening to the logger. Requirement 11 is the mitigation; ADR-575 records the
+   only by listening to the logger. Requirement 11 is the mitigation; R-575 records the
    consequence that registry-scan failure is no longer a store-integrity signal.
 9. **The two allow-lists will drift if they are ever merged.** They deliberately differ by one
    code each (`INVALID_PACK_HEADER` vs `INVALID_PACK_INDEX`); a well-meaning DRY pass that unions
@@ -764,27 +764,27 @@ design describes *how*, the ADR says *why that option*.
 
 | # | Question | Outcome | ADR |
 |---|---|---|---|
-| DC-1 | Where the local-open gate sits; is `all()` gated too? | **(a)** In `lookup()`, between the idx hit and the returned hit; `all()` stays ungated. The `fsck --full` reporting gap is documented and deferred | [ADR-572](../adr/572-local-pack-gate-sits-in-lookup.md) |
-| DC-2 | How a refused pack propagates | **(a)** Pack-scoped skip → `OBJECT_NOT_FOUND` + one `ctx.logger?.warn?.` | [ADR-573](../adr/573-refused-pack-degrades-per-pack.md) |
-| DC-3 | Error shape for the local refusal | **(a)** Reuse `INVALID_PACK_HEADER { reason }` verbatim; zero public-surface delta | [ADR-574](../adr/574-local-refusal-reuses-invalid-pack-header.md) |
-| DC-4 | How wide the skip arm is | **(c) FULL per-pack degradation — user-ratified deviation** from this design's recommendation (b). Header faults *and* unopenable `.pack` *and* unreadable/unparseable `.idx`; the idx arm sits at the scan layer and excludes the pack from the generation | [ADR-575](../adr/575-full-per-pack-registry-degradation.md) |
-| DC-5 | `PackHeader.version`'s type | **(a)** Stays `number`, returned verbatim (a v3 pack reports `3`) | [ADR-576](../adr/576-pack-header-version-stays-number.md) |
-| DC-6 | Does the gate cross-check `objectCount`? | **(b)** Yes — header count vs `PackIndex.objectCount`; a mismatch is a skippable pack fault. Trailer checksum stays out | [ADR-577](../adr/577-local-gate-cross-checks-object-count.md) |
-| DC-7 | Provenance of the v3 / v99 fixtures | **(a)** Crafted in-test, per tier, digest length from the context's hash config | [ADR-578](../adr/578-pack-version-fixtures-crafted-in-test.md) |
+| DC-1 | Where the local-open gate sits; is `all()` gated too? | **(a)** In `lookup()`, between the idx hit and the returned hit; `all()` stays ungated. The `fsck --full` reporting gap is documented and deferred | [R-572](../RULINGS.md) |
+| DC-2 | How a refused pack propagates | **(a)** Pack-scoped skip → `OBJECT_NOT_FOUND` + one `ctx.logger?.warn?.` | [R-573](../RULINGS.md) |
+| DC-3 | Error shape for the local refusal | **(a)** Reuse `INVALID_PACK_HEADER { reason }` verbatim; zero public-surface delta | [R-574](../RULINGS.md) |
+| DC-4 | How wide the skip arm is | **(c) FULL per-pack degradation — user-ratified deviation** from this design's recommendation (b). Header faults *and* unopenable `.pack` *and* unreadable/unparseable `.idx`; the idx arm sits at the scan layer and excludes the pack from the generation | [R-575](../RULINGS.md) |
+| DC-5 | `PackHeader.version`'s type | **(a)** Stays `number`, returned verbatim (a v3 pack reports `3`) | [R-576](../RULINGS.md) |
+| DC-6 | Does the gate cross-check `objectCount`? | **(b)** Yes — header count vs `PackIndex.objectCount`; a mismatch is a skippable pack fault. Trailer checksum stays out | [R-577](../RULINGS.md) |
+| DC-7 | Provenance of the v3 / v99 fixtures | **(a)** Crafted in-test, per tier, digest length from the context's hash config | [R-578](../RULINGS.md) |
 
 **What DC-4(c) changed in this document.** It is the only deviation, and it is not a footnote:
 the widened arm added a second skip layer (§D2.2), inverted a currently-fatal condition
 (§D3 before/after table), pulled Pin H's rows from *context* into *requirements* — hence Pin H and
 the new Pin I are executed rather than read off the code — added requirements 12–15, two
 threat-model rows (T-7, T-8), five blind spots, two inverted unit tests and six interop rows, and
-surfaced exactly one new question (DC-8). Everything already consistent with ADRs 572–574 and
-576–578 is unchanged.
+surfaced exactly one new question (DC-8). Everything already consistent with R-572–R-574 and
+R-576–R-578 is unchanged.
 
 Two questions the fold raises are settled by the ratified text rather than left open, and are
 recorded here so the reader can see they were asked. *Which error code the `objectCount` mismatch
-throws* — `INVALID_PACK_HEADER`, because ADR-574 fixed one representation for the gate's refusals
-and ADR-577 declares the mismatch a skippable pack fault under ADR-575 (§D2.1). *Whether the
-scan-layer allow-list covers I/O faults as well as parse faults* — yes: ADR-575 says "a `.idx`
+throws* — `INVALID_PACK_HEADER`, because R-574 fixed one representation for the gate's refusals
+and R-577 declares the mismatch a skippable pack fault under R-575 (§D2.1). *Whether the
+scan-layer allow-list covers I/O faults as well as parse faults* — yes: R-575 says "a `.idx`
 that fails to **read or** parse", and git skips an unreadable `.idx` exactly as it skips a corrupt
 one (H6 vs H7), while the house rule in `isUnsupportedOperation` keeps `EMFILE`-class faults out
 of the list.
@@ -793,11 +793,11 @@ of the list.
 
 The fold surfaced two further choices, both since ratified:
 
-- **DC-8 → ADR-579** (user-ratified, option (c)): `scanPacks` registers a pack only when a
+- **DC-8 → R-579** (user-ratified, option (c)): `scanPacks` registers a pack only when a
   sibling `<name>.pack` entry appears in the `readdir` listing it already holds — git's own
   scan-time rule at zero extra I/O. The lookup-layer `FILE_NOT_FOUND` skip stays for the
   `.pack` deleted after the scan.
-- **DC-9 → ADR-580** (adopted-as-recommended): the orphan exclusion emits one structured
+- **DC-9 → R-580** (adopted-as-recommended): the orphan exclusion emits one structured
   `ctx.logger?.warn?.` per generation — the anomaly git surfaces via `count-objects`'s
   `warning: no corresponding .pack` stays diagnosable without a faithfulness cost.
 
@@ -845,9 +845,9 @@ everywhere rather than loose — otherwise the test passes without the gate exis
 | memoisation, positive | v2 pack, two lookups | **one** header probe — the memo held |
 | bad signature | `PACX` | same skip path; warn reason contains `magic` |
 | short pack | pack truncated to 8 bytes | same skip path; warn reason contains `truncated` |
-| H3 count mismatch | v2 pack whose header count is `index.objectCount + 1`, trailer re-stamped | same skip path; warn reason names **both** counts. Its **own** `it`, per the isolated-guard rule — a test that also breaks the version would not prove the count check exists (ADR-577's consequence) |
+| H3 count mismatch | v2 pack whose header count is `index.objectCount + 1`, trailer re-stamped | same skip path; warn reason names **both** counts. Its **own** `it`, per the isolated-guard rule — a test that also breaks the version would not prove the count check exists (R-577's consequence) |
 | H4 `.pack` unopenable | valid `.idx`; `ctx.fs.readSlice` on the `.pack` rejects with `PERMISSION_DENIED` | skip; `OBJECT_NOT_FOUND`; one warn |
-| H5 orphan at scan | valid `.idx` written, `.pack` never present | excluded from the generation (ADR-579); `all()` omits it; one warn per generation (ADR-580) |
+| H5 orphan at scan | valid `.idx` written, `.pack` never present | excluded from the generation (R-579); `all()` omits it; one warn per generation (R-580) |
 | H5 race at lookup | `.idx` scanned with its `.pack` present; the `.pack` vanishes before the probe (`FILE_NOT_FOUND`) | skip; `OBJECT_NOT_FOUND`; one warn. Kills the "ENOENT is not skippable" mutant on `isSkippableIoFault` |
 | unrecognised lookup fault | probe rejects with `UNSUPPORTED_OPERATION { operation: 'filesystem' }` | **propagates** — `lookup` rejects with that exact `.data`. The negative half of the allow-list; without it, widening `isSkippablePackFault` to `catch {}` survives |
 | handle ledger | any of the above | opened-minus-closed handles after `dispose()` is 0 (requirement 9) |
@@ -858,7 +858,7 @@ pin that order — name the packs so the bad one sorts first *and* assert the ob
 the arrangement, rather than assuming the adapter sorts. A C2 that silently degrades into "the
 good pack answered first" passes with the gate deleted.
 
-#### The scan layer (ADR-575) — new rows, and two inversions
+#### The scan layer (R-575) — new rows, and two inversions
 
 New `it`s, `sut` = the registry:
 
@@ -879,7 +879,7 @@ The two **inversions**, spelled out because inverting them carelessly deletes th
   without issuing a read"*. New shape: `all()` **resolves**, the oversized pack is **absent** from
   the result, and one warn carries `reason: REASON_PACK_IDX_EXCEEDS_MAX`. The assertion that must
   survive verbatim is `expect(reads).toEqual([])` — the whole point of that test is that the
-  stat guard fires *before* a multi-GiB allocation, and that property is unchanged by ADR-575.
+  stat guard fires *before* a multi-GiB allocation, and that property is unchanged by R-575.
   The exact-reason assertion also survives, moved from the thrown error to the warn context;
   without it the pre-read guard is indistinguishable from `parsePackIndex` rejecting bad magic.
 - `:220-262` (TOCTOU: stat lies small, `read` returns oversized bytes). Same inversion: `all()`
@@ -921,7 +921,7 @@ prove the version is the **only** thing wrong.
 | I-1 | ingest v3 | `git index-pack -o out.idx v3.pack` exits 0 | `walkPackEntries` / `fetchPack` accept the same bytes and report the same object count |
 | I-2 | ingest v99 | exits 128, `pack version 99 unsupported` | `INVALID_PACK_HEADER` with the version in `reason` |
 | I-3 | local read v3 | `git cat-file -p` returns the payload | `readObject` returns the identical bytes |
-| I-4 | local read v99, object nowhere else | `cat-file --batch-check` → `missing`, exit 0 | `OBJECT_NOT_FOUND` (ADR-573) |
+| I-4 | local read v99, object nowhere else | `cat-file --batch-check` → `missing`, exit 0 | `OBJECT_NOT_FOUND` (R-573) |
 | I-5 | local read v99 **+ good pack**, object in both | `cat-file -p` returns the payload, exit 0 | `readObject` returns the identical bytes |
 | I-6 | v99 pack present, object in a **second good pack** and absent from the bad pack's index | `cat-file -p` succeeds with **no** stderr at all (Pin C1) | `readObject` succeeds. The "bad pack never opened" half of C1 is proved in the unit tier, where a ledger exists; here the assertion is the git-side silence plus tsgit's success |
 | I-7 | bundle carrying a v3 pack | `git bundle verify` → `is okay`, exit 0 | `bundleVerify` accepts (B-1's surface) |
@@ -929,11 +929,11 @@ prove the version is the **only** thing wrong.
 | I-9 | **corrupt `.idx`, object nowhere else** (H6) | `cat-file --batch-check` → `missing`, exit 0; `count-objects -v` → `packs: 0`, `in-pack: 0` | `readObject` → `OBJECT_NOT_FOUND`; `registry.all()` is empty — the pack-set assertion is the tsgit-side mirror of `packs: 0` |
 | I-10 | **corrupt `.idx` + loose object** (H6) | `cat-file -p <loose>` → payload, **exit 0** | `readObject` returns the identical bytes. The row that proves one bad idx no longer fails the store |
 | I-11 | **corrupt `.idx` + good sibling pack** (H6) | `cat-file -p <oid in sibling>` → payload, exit 0 | `readObject` returns the identical bytes; `all()` lists exactly one pack |
-| I-12 | **`.idx` with no `.pack`** (H5) | `cat-file --batch-check` → `missing`, exit 0; `count-objects -v` → `packs: 0`, `garbage: 1`, `warning: no corresponding .pack` | `readObject` → `OBJECT_NOT_FOUND`; `all()` is empty (ADR-579's scan-time exclusion — the tsgit mirror of `packs: 0`); loose + sibling reads unaffected |
+| I-12 | **`.idx` with no `.pack`** (H5) | `cat-file --batch-check` → `missing`, exit 0; `count-objects -v` → `packs: 0`, `garbage: 1`, `warning: no corresponding .pack` | `readObject` → `OBJECT_NOT_FOUND`; `all()` is empty (R-579's scan-time exclusion — the tsgit mirror of `packs: 0`); loose + sibling reads unaffected |
 | I-13 | **pack/idx `objectCount` disagreement** (H3) | `cat-file --batch-check` → `missing`, exit 0, stderr `claims to have N objects while index indicates M objects`; `count-objects -v` → `packs: 1`, `in-pack: M` | `readObject` → `OBJECT_NOT_FOUND`; `all()` **still lists** the pack — the layer assertion (requirement 13) |
 | I-14 | **enumeration parity across the two layers** | `count-objects -v` on the v99 repo (`packs: 1`, `in-pack: 5`) vs the corrupt-idx repo (`packs: 0`, `in-pack: 0`) | `all()` / `enumerateObjects` reproduce both counts. The single row that would fail if the two skip layers were collapsed into one |
 
-I-4 and I-5 are the pair that makes ADR-573 falsifiable: had it chosen propagation, I-5 fails.
+I-4 and I-5 are the pair that makes R-573 falsifiable: had it chosen propagation, I-5 fails.
 I-13 and I-14 are the pair that makes the **layer** placement falsifiable: move the idx arm to
 `lookup` and I-9's `all()` assertion fails; move the header arm to `scanPacks` and I-13's does.
 
@@ -947,12 +947,12 @@ untouched, so the fixture carries no manipulation at all.
 ### Parity — cross-adapter
 
 One scenario under `test/parity/scenarios`: read an object through a v3 pack on node, memory and
-browser adapters and compare. Per ADR-226 this proves adapter agreement, **not** faithfulness —
+browser adapters and compare. Per R-226 this proves adapter agreement, **not** faithfulness —
 the interop table above is the only faithfulness authority. It exists because the header read is
 the registry's first use of `ctx.fs.readSlice` on a path that previously never ran on the browser
 arm for this purpose.
 
-A second scenario earns its place with ADR-575, for a different reason: both discriminators key
+A second scenario earns its place with R-575, for a different reason: both discriminators key
 on `FILE_NOT_FOUND` / `PERMISSION_DENIED`, which are **port-level** codes each adapter produces
 independently — node via `mapErrno`, memory via an explicit `fileNotFound` throw
 (`memory-file-system.ts:75`), browser via `resolveFileHandle`. A corrupt-`.idx` repo read on all
@@ -978,14 +978,14 @@ test's plain `Error` (which must propagate). The scan-layer `continue`-after-war
 `continue` to mutate — the loop body simply ends — so its equivalent mutants are the warn call
 itself; the "warn cardinality" row and the "corrupt idx, good sibling" row (which asserts the
 *surviving* pack is still pushed) are what stop `BlockStatement -> {}` on the catch from
-surviving. ADR-577's count check is one `EqualityOperator`: its dedicated `it` is mandatory,
+surviving. R-577's count check is one `EqualityOperator`: its dedicated `it` is mandatory,
 because a test that mutates the version too would pass with the comparison deleted.
 
 ### Gates
 
 `npm run validate`. `reports/api.json` is expected to be **unchanged** — the two new constants
 are module exports that never reach `src/domain/storage/index.ts` (§D1), so neither typedoc nor
-`check:doc-coverage` sees them, and ADR-576 keeps `PackHeader.version` at `number`, so no public
+`check:doc-coverage` sees them, and R-576 keeps `PackHeader.version` at `number`, so no public
 type moves. `tooling/audit-write-surfaces.ts` must stay green with **no** annotation or allowlist
 edit (requirement 6).
 
@@ -993,20 +993,20 @@ edit (requirement 6).
 
 - **Generating v3 packs.** Pin F: git never does. §D4.
 - **Reading `.idx` version 1**, multi-pack-index, and reverse indexes — none of which tsgit reads
-  today. ADR-575 *softens* the v1 case (a legacy v1 index now skips its pack instead of failing
+  today. R-575 *softens* the v1 case (a legacy v1 index now skips its pack instead of failing
   every read, §D9.10) without closing it: git reads v1 and serves those objects, tsgit does not.
 - **SHA-256 pack support.** `IDX_SHA_LENGTH = 20` is hard-coded in the idx reader and writer
   (B-5), so the whole pack subsystem is SHA-1-only. Pin E constrains this design (never branch on
   hash) but widening the subsystem is a separate backlog item.
 - **The pack-vs-index trailer-checksum comparison** — the last check in git's
-  `open_packed_git_1`. ADR-577 took the `objectCount` cross-check and explicitly left this one
+  `open_packed_git_1`. R-577 took the `objectCount` cross-check and explicitly left this one
   out: it costs a second `digestLength`-byte read plus an accessor `PackIndex` does not expose.
 - **`fsck`-grade integrity reporting.** git's `fsck` distinguishes an inaccessible pack
   (`packfile … cannot be accessed`, exit bit 4) and an unopenable index (`index not opened`,
   exit 68) from a healthy repo; tsgit's degraded pack set is silent to `fsck` beyond the objects
-  going missing. Deferred by ADR-572 and re-confirmed by ADR-575's consequence note — it is now
+  going missing. Deferred by R-572 and re-confirmed by R-575's consequence note — it is now
   the *only* residual divergence in this family (§D3).
 - **A `verifyPack` command surface.** tsgit has no analogue of `git verify-pack`; Pin A records
   its behaviour only to show that all three of git's ingest surfaces agree on 2\|3.
-- **Stderr transcript parity.** Per ADR-249, git's `error: packfile … is version 99 …` line is
+- **Stderr transcript parity.** Per R-249, git's `error: packfile … is version 99 …` line is
   presentation. tsgit emits no such line and is not expected to.

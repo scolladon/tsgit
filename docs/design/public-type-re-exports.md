@@ -5,7 +5,7 @@
 
 ## Context
 
-tsgit's contract **is its types**: ADR-249 makes the library emit structured data, never rendered text, so a consumer can only use a result if it can *name* the type. Today the three runtime entries — `src/index.node.ts`, `src/index.browser.ts`, `src/index.default.ts` (resolved by the `package.json` `exports` `node` / `browser` / `default` conditions, the last also at `tsgit/auto/memory`) — end with an **identical** tail block that re-exports only:
+tsgit's contract **is its types**: R-249 makes the library emit structured data, never rendered text, so a consumer can only use a result if it can *name* the type. Today the three runtime entries — `src/index.node.ts`, `src/index.browser.ts`, `src/index.default.ts` (resolved by the `package.json` `exports` `node` / `browser` / `default` conditions, the last also at `tsgit/auto/memory`) — end with an **identical** tail block that re-exports only:
 
 ```
 export type { AdapterSet } from './adapter-detect.js';
@@ -26,15 +26,15 @@ This inconsistency is itself a defect: the same `import 'tsgit'` resolves to dif
 Subpath exports (`tsgit/primitives`, `tsgit/commands/*`, `tsgit/operators`, `tsgit/transport`, `tsgit/adapters/{node,browser,memory}`) are unaffected and out of scope.
 
 Constraining prior art:
-- **ADR-249** (structured data, not cosmetics) — `docs/adr/249-describe-structured-data-only.md`. The contract is the data shape; the type must be nameable.
-- **ADR-226** (git-faithfulness prime directive) — `docs/adr/226-git-faithfulness-prime-directive.md`. See *Faithfulness* below: this change is faithfulness-trivial.
+- **R-249** (structured data, not cosmetics) — `R-249`. The contract is the data shape; the type must be nameable.
+- **R-226** (git-faithfulness prime directive) — `R-226`. See *Faithfulness* below: this change is faithfulness-trivial.
 - The public-surface gate map — `.claude/workflow/surface-gates.md`.
 
 This is a **types-only / public-surface** change. The two-`.`-surfaces inconsistency above is a real consumer-facing inconsistency the design must resolve (decision 4), not merely "noted".
 
 ### Faithfulness
 
-This change introduces **no new runtime behaviour and no git-observable behaviour**. It adds `export type` lines to barrels; no object SHA, ref, reflog, on-disk state file, refusal condition, or message format changes. Re-exported types are erased at compile time (`export type`), so even the emitted JS is unchanged for the type-only additions. The byte-for-byte faithfulness directive (ADR-226) is therefore satisfied **trivially** — there is nothing observable to pin against real `git`, and no `test/integration/*-interop.test.ts` slice is warranted. The empirical pinning in this doc is confined to the **TypeScript export surface and its tooling gates** (below), which is where the only risk lives.
+This change introduces **no new runtime behaviour and no git-observable behaviour**. It adds `export type` lines to barrels; no object SHA, ref, reflog, on-disk state file, refusal condition, or message format changes. Re-exported types are erased at compile time (`export type`), so even the emitted JS is unchanged for the type-only additions. The byte-for-byte faithfulness directive (R-226) is therefore satisfied **trivially** — there is nothing observable to pin against real `git`, and no `test/integration/*-interop.test.ts` slice is warranted. The empirical pinning in this doc is confined to the **TypeScript export surface and its tooling gates** (below), which is where the only risk lives.
 
 ## Requirements
 
@@ -130,7 +130,7 @@ All of `src/application/commands/index.ts` is transitively reachable through `Re
 
 **Orphans confirmed (referenced by a facade-reachable public signature, re-exported by NO barrel):** `MergeBaseOptions`, `Pathspec`, and — caught in the review phase, not this initial audit — `CommandRunner` (named by `OpenRepositoryOptions.command`, but absent from the ports barrel). These three need a *new* barrel re-export at their declaring tier in addition to being surfaced at the entry (`CommandRunner` and `MergeBaseOptions` were added to their barrels; `Pathspec` already rode its declaring-tier barrel); every other type already lives in some barrel and only needs to be threaded to the runtime entries. Decision 2 governs whether the inclusion bar reaches these (the recommendation says yes — they are facade-reachable).
 
-> Brief vs reality: the brief's example `PatchResult` **does not exist** in the codebase. The patch machinery is `PatchFile` / `PatchOptions` / `OutputHunk` / `BodyLine` / `PatchPathPrefix` in `src/domain/diff/patch-serializer.ts`, and `show`'s result carries `patch?: D` where `D` is `TreeDiff` | `StatTreeDiff` (no distinct `PatchResult`). The patch-serializer types are **not** facade-reachable (the facade returns structured diff, not a rendered patch — consistent with ADR-249), so they are out of scope under the recommended inclusion bar. Treated as an illustrative "…" placeholder, not a literal requirement.
+> Brief vs reality: the brief's example `PatchResult` **does not exist** in the codebase. The patch machinery is `PatchFile` / `PatchOptions` / `OutputHunk` / `BodyLine` / `PatchPathPrefix` in `src/domain/diff/patch-serializer.ts`, and `show`'s result carries `patch?: D` where `D` is `TreeDiff` | `StatTreeDiff` (no distinct `PatchResult`). The patch-serializer types are **not** facade-reachable (the facade returns structured diff, not a rendered patch — consistent with R-249), so they are out of scope under the recommended inclusion bar. Treated as an illustrative "…" placeholder, not a literal requirement.
 
 ### The re-export surface
 
@@ -179,6 +179,6 @@ The new-Tier-1-command gate cluster in `.claude/workflow/surface-gates.md` (barr
 
 - New runtime behaviour, new commands, new primitives, new error codes — none; this is purely the type export surface.
 - Subpath exports (`tsgit/primitives`, `tsgit/commands/*`, `tsgit/operators`, `tsgit/transport`, `tsgit/adapters/*`) — already expose their own barrels; not touched.
-- Patch-serializer types (`PatchFile`, `PatchOptions`, `OutputHunk`, …) — not facade-reachable (the facade returns structured diff, not rendered patch, per ADR-249); excluded under the decision-2(a) bar. The brief's `PatchResult` does not exist.
+- Patch-serializer types (`PatchFile`, `PatchOptions`, `OutputHunk`, …) — not facade-reachable (the facade returns structured diff, not rendered patch, per R-249); excluded under the decision-2(a) bar. The brief's `PatchResult` does not exist.
 - Renaming, reshaping, or documenting individual types — re-export only; the types themselves are unchanged.
 - `docs/use/*` prose pages and typedoc category copy — the regenerated `reports/api.json` is in scope (gate), curated prose is a docs-phase concern, not this design.

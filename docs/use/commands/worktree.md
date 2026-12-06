@@ -86,7 +86,7 @@ interface WorktreeRemoveResult { readonly path: FilePath; readonly id: string; }
 - **Worktrees outside the repo** — a worktree path may be a sibling or any
   absolute location; the library reaches it through a containment-confined
   filesystem capability (the worktree path + the common dir only) so the
-  workDir guard is not dropped (ADR-298). Sandboxed adapters (memory/browser)
+  workDir guard is not dropped (R-298). Sandboxed adapters (memory/browser)
   confine worktrees under their root.
 - **Caller projection — `git worktree list`.** Reconstruct each porcelain block
   from the fields: `worktree <path>` / `HEAD <head>` / (`branch <branch>` |
@@ -124,7 +124,7 @@ await repo.worktree.remove('../feature-2', { force: true });
 ## Non-goals (v1)
 
 `lock` / `unlock` / `prune` / `repair` verbs (lock state is read-only here;
-deferred by [ADR-297](../../adr/297-worktree-lock-read-only-verbs-deferred.md)),
+deferred by [R-297](../../RULINGS.md)),
 `add` flags beyond the four modes above (`--track`/`--orphan`/`--no-checkout`),
 and sparse-checkout inheritance on `add`.
 

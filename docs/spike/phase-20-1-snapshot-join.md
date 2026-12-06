@@ -835,7 +835,7 @@ internally consistent.
 
 | Wave | Commit topic | Scope |
 |---|---|---|
-| 0 | `chore(harness): wire doc-links into validate` (mutation-budgets stays CI-only; ADR-161 amended) | Bring existing scripts into the `npm run validate` chain. Adds ADR M. No code changes to snapshot path. |
+| 0 | `chore(harness): wire doc-links into validate` (mutation-budgets stays CI-only; R-161 amended) | Bring existing scripts into the `npm run validate` chain. Adds ADR M. No code changes to snapshot path. |
 | 1 | `feat(snapshot): introduce snapshot+join primitive` | Ports (`IndexResolver`, `TreeResolver`, `WorkdirEnumerator`, `WriteEventEmitter`, `WriteEventStream`, `GenerationView`), domain rows, application entries, snapshot factories, `join`, `innerJoin`, operators, `requireSnapshot` helper, `StashSnapshot`, resolvers, wiring in `repository.ts`. Tests + property tests. **No consumer migrated yet.** Old walkers untouched, still authoritative. |
 | 2 | `refactor(status): use snapshot+join` | Migrate `commands/status.ts`. Delete `walkWorkingTree` calls from this file. Other walkers unchanged. |
 | 3 | `refactor(diff): use snapshot+join` | Migrate `commands/diff.ts` + any diff helpers. |
@@ -1033,7 +1033,7 @@ Still open, to settle during implementation:
 ### 14.3 Full `npm run validate` cross-check
 
 Wave 0 wires `check:doc-links` into the `validate` chain. `check:mutation-budgets`
-does NOT join `validate` (ADR-161 amended) — it requires a Stryker mutation
+does NOT join `validate` (R-161 amended) — it requires a Stryker mutation
 report, and Stryker is too slow for local `validate` (30+ min); the budget
 gate stays in the dedicated mutation CI workflow. The design must pass every
 locally-wired check without suppressions or ignore directives.
@@ -1058,7 +1058,7 @@ locally-wired check without suppressions or ignore directives.
 | `check:doc-typedoc` | wired | `reports/api.json` regenerated; diff reviewed |
 | `check:parity-fixtures` | wired | Existing parity scenarios still pass after each wave |
 | `check:doc-links` | **wired by Wave 0** | All cross-references resolve (script exists at `package.json:197`; not in validate today) |
-| `check:mutation-budgets` | **CI workflow only, not validate** (ADR-161 amended) | Budgets file updated with entries for `join.ts`, `caching-*-resolver.ts`, `generation-view.ts`, every snapshot impl, every operator. Target: 0 surviving mutants; equivalent mutants inline-documented with `// equivalent-mutant: <why>`. Enforced by the dedicated mutation CI workflow (runs after `test:mutation`); local `validate` does NOT invoke it |
+| `check:mutation-budgets` | **CI workflow only, not validate** (R-161 amended) | Budgets file updated with entries for `join.ts`, `caching-*-resolver.ts`, `generation-view.ts`, every snapshot impl, every operator. Target: 0 surviving mutants; equivalent mutants inline-documented with `// equivalent-mutant: <why>`. Enforced by the dedicated mutation CI workflow (runs after `test:mutation`); local `validate` does NOT invoke it |
 | `test:coverage` | wired | 100% line/branch/function/statement on new code |
 | `test:integration` | wired | New integration tests for caching + invalidation + migration parity |
 | `test:parity` | wired | Memory + Node + browser adapters all pass |
@@ -1109,6 +1109,6 @@ Fourteen decisions are user-shaping and need ADRs per CLAUDE.md §3:
 | L | `TSGIT_SUPPRESS_DEPRECATIONS` env var to silence deprecated-walker warnings; warn-once per call-site | §11 |
 | M | Wave-0 harness extension: wire `check:doc-links` into `validate`. `check:mutation-budgets` stays as a CI-workflow-only gate (amended — incompatible with local `validate` latency). | §11, §14.3 |
 
-Each ADR uses `docs/adr/000-template.md`, status `Accepted (at <main-sha>)`,
+Each ADR uses `R-000`, status `Accepted (at <main-sha>)`,
 sequentially numbered from the next available slot. Land as one commit:
 `docs(adr): NNN..NNN+13 snapshot-and-join foundation` (14 ADRs).

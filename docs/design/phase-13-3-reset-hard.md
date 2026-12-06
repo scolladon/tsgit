@@ -16,9 +16,9 @@ So the work is **composition**, not new primitives. We already have:
 
 - `materializeTree(ctx, { targetTree, currentIndex, force })` —
   writes / deletes / chmods every file in the working tree, with
-  per-path progress (Phase 13.1, ADR-018).
+  per-path progress (Phase 13.1, R-018).
 - `buildIndexFromTree` — projects a target tree onto an
-  IndexEntry list (Phase 13.2, ADR-021).
+  IndexEntry list (Phase 13.2, R-021).
 
 For `reset --hard`, `materializeTree` is the right primitive: the
 working tree gets rewritten, and the primitive's `newIndexEntries`
@@ -31,7 +31,7 @@ been rewritten, so donor stats would be stale.
 
 > **Update during implementation:** the work is _almost_ wiring-only. A
 > small primitive surface addition was needed: a new `forceRewriteAll`
-> option on `materializeTree` (see §3.1 step 5 and ADR-023). Without it,
+> option on `materializeTree` (see §3.1 step 5 and R-023). Without it,
 > a locally-modified working-tree file whose index still records the
 > committed `id` would survive `reset --hard` — `materializeTree`'s
 > index→target diff classifies it `noop` and skips the write.
@@ -90,7 +90,7 @@ Phase 13.3 is wiring only. The existing primitives compose cleanly.
        index says the path already matches the target. The
        index→target diff cannot see uncommitted local modifications
        (the index records the committed `id`); without this flag
-       those paths would skip the write. See ADR-023's
+       those paths would skip the write. See R-023's
        `forceRewriteAll` section.
    - Returns `{ newIndexEntries, written, deleted }`.
    - `lock.commit(newIndexEntries)` — atomic temp-write + rename
@@ -126,7 +126,7 @@ unchanged. Only `'hard'` gains side effects.
 
 Same answer as Phase 13.2 — pathspec for `reset --hard <commit> --
 <pathspec>` is deferred to Phase 14.2 alongside the other pathspec
-work. No `paths` option in this PR. (ADR-022 covers the reasoning
+work. No `paths` option in this PR. (R-022 covers the reasoning
 for `--mixed`; the same logic applies here.)
 
 ### 3.5 Atomicity model
@@ -208,7 +208,7 @@ finalisation.
 
 - **Q1: Should `reset --hard` use `materializeTree`'s post-write
   index entries, or `buildIndexFromTree`'s donor-strategy
-  entries?** → `materializeTree`'s. See ADR-023. Donor stats are
+  entries?** → `materializeTree`'s. See R-023. Donor stats are
   stale after a working-tree rewrite; the fresh lstat-derived
   fields are correct.
 - **Q2: Lock ordering.** Lock-around-everything (Phase 13.2's
@@ -244,7 +244,7 @@ finalisation.
   `buildIndexFromTree` to populate the index. Killed: that gives
   the wrong stat cache (donor stats are stale after a working-
   tree rewrite). Re-routed to `materializeTree`'s `newIndexEntries`
-  output. Captured the rationale as ADR-023 so a future reader
+  output. Captured the rationale as R-023 so a future reader
   doesn't try to "harmonise" the mixed and hard paths.
 - Clarified Q2's lock-ordering trade-off explicitly. The
   inconsistency with Phase 13.1's checkout is intentional — this

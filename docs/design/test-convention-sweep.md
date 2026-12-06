@@ -62,7 +62,7 @@ atomic, reviewable commits.
 
 **No `src/` change.** Production code, object SHAs, ref/reflog contents, on-disk
 state files, refusal conditions and message formats are untouched, so the
-git-faithfulness prime directive (ADR-226) is unaffected **by construction**. No
+git-faithfulness prime directive (R-226) is unaffected **by construction**. No
 new git behaviour is pinned here, so the empirical-pinning procedure
 (`.claude/workflow/faithfulness.md`) does not apply.
 
@@ -81,7 +81,7 @@ therefore a *sufficient* behaviour-preservation proof.
 
 ## 2. What the machine gate does — and does NOT — enforce
 
-> **UPDATE (ADR-506 Decisions E/F, user-requested):** the gaps this section documents
+> **UPDATE (R-506 Decisions E/F, user-requested):** the gaps this section documents
 > (axis-1 un-gated; only the unit tier gated) are **closed by the harness extension** —
 > see §10. The description below is the *pre-extension* gate; the sweep conforms against it,
 > then §10 extends it so all three axes are enforced on **every** tier going forward.
@@ -210,7 +210,7 @@ tests share a zone **iff** their Given context and When action are genuinely
 identical — same set-up class, same invocation. If the Arrange differs (a
 different fixture, a different pre-condition) the Given differs → separate zone.
 If the invocation differs (a different SUT or a materially different call shape)
-the When differs → separate zone. This mirrors ADR-498's "one accurate
+the When differs → separate zone. This mirrors R-498's "one accurate
 `Given`+`When`" boundary. Regrouping **moves** `it` leaves between describe
 blocks; it never merges two leaves and never changes a leaf's body beyond the
 axis-1/axis-2 edits.
@@ -218,13 +218,13 @@ axis-1/axis-2 edits.
 **RESOLVED — Decision C (user): collapse to `it.each`, lossless, NO DELETE.**
 Zone regrouping clusters leaves into zones; within a zone, `it.each` parameterisation
 of same-act/same-oracle/different-input leaves is **applied** where 3+ siblings qualify
-(reusing ADR-498's KEEP/COLLAPSE guard-rails: matrix = union of inputs, no oracle
+(reusing R-498's KEEP/COLLAPSE guard-rails: matrix = union of inputs, no oracle
 weakened, one row per guard/boundary, no shared mutable state). Collapse is **lossless
 restructuring** — the number of cases *executed* is unchanged (each row runs); only the
 `it()`-block count drops, making the file lighter and clearer ("improved structure =
-improved meaning"). ADR-498's strict-subset **DELETE is excluded** — the user constraint
+improved meaning"). R-498's strict-subset **DELETE is excluded** — the user constraint
 "do not remove, change, add tests" forbids dropping any case, so every distinguishing
-input survives as a KEEP leaf or a COLLAPSE row; no case is added. See ADR-506.
+input survives as a KEEP leaf or a COLLAPSE row; no case is added. See R-506.
 
 ## 4. Exclusions the criteria MUST protect (do NOT rewrite)
 
@@ -239,7 +239,7 @@ input survives as a KEEP leaf or a COLLAPSE row; no case is added. See ADR-506.
 - **`*.properties.test.ts` (fast-check).** Conform the *structure* (GWT/AAA/`sut`
   naming of the outer scaffolding) and keep the **property body intact** — the
   arbitraries and the `fc.assert(fc.property(…))` invariant are byte-preserved.
-  Never delete or weaken a property (ADR-134/136: properties are additive and
+  Never delete or weaken a property (R-134/R-136: properties are additive and
   non-substitutable).
 - **`.skip` / `.todo` / `.fails` blocks** — bodies often empty; left verbatim
   (the detectors exempt them).
@@ -316,7 +316,7 @@ edit (advisory — ground truth is `check:types`/`validate`).
 per giant file** (a file that is itself a subsystem), each part = one atomic
 commit `test(<tier>): conform <subtree-or-file> to sut/AAA/GWT convention` that
 independently passes the part gate. Dedicated single-file parts (the >1.5k-LOC
-giants, same set ADR-498 identified): `application/primitives/config-read`,
+giants, same set R-498 identified): `application/primitives/config-read`,
 `application/primitives/update-config`,
 `application/primitives/detect-similarity-renames`, `domain/fsck/validate-object`,
 `application/commands/merge`, `adapters/node/node-file-system-injected`,
@@ -350,26 +350,26 @@ giants, same set ADR-498 identified): `application/primitives/config-read`,
 
 ## 8. Decision candidates (for the ADR conversation)
 
-**RESOLVED (ADR-506, 2026-07-25).** 0 → **(A) new ADR-506**. A → **(B) drop `sut`** for
+**RESOLVED (R-506, 2026-07-25).** 0 → **(A) new R-506**. A → **(B) drop `sut`** for
 pure functions & `this`-free static factories (bind outcome to `result`; objects keep
 `sut`) — *user judgment, deviates from the design recommendation*. B → **(A-equivalent)**
-folds into A's drop-`sut` rule. C → **(B) collapse to `it.each`**, lossless, under ADR-498
+folds into A's drop-`sut` rule. C → **(B) collapse to `it.each`**, lossless, under R-498
 guard-rails, **DELETE excluded** — *user judgment, deviates from the design recommendation*.
 D → **(A) per-subsystem-dir + giants, gated tiers first**. The bodies below are retained as
 the rationale of record.
 
 ### Decision 0 — standing ADR for the conformance-sweep methodology (top decision)
 
-- **(A) New standing ADR — `ADR-506`** "Test-convention conformance-sweep
+- **(A) New standing ADR — `R-506`** "Test-convention conformance-sweep
   methodology": the three axes + precise criteria, the exclusions, the per-file
   procedure, the behaviour-preservation invariant (assertions unchanged; green
   `validate`), the machine-gate map (axis-1 un-gated → review-proven), and the
-  all-tiers scope. Complements ADR-110 (`sut` naming), ADR-112/114–116 (AAA
-  markers), and ADR-498/499/500 (Phase-27 minimisation). **← recommended** —
+  all-tiers scope. Complements R-110 (`sut` naming), R-112/R-114–R-116 (AAA
+  markers), and R-498/R-499/R-500 (Phase-27 minimisation). **← recommended** —
   Phase-27 rework sub-item, load-bearing and reusable.
 - **(B) Doc-only** (this design doc, no ADR). Cons: the axis-1-un-gated /
   review-proven contract has no durable home; future convention work re-derives it.
-- **(C) Fold into ADR-498.** Cons: 498 is about *minimisation* (count-reducing);
+- **(C) Fold into R-498.** Cons: 498 is about *minimisation* (count-reducing);
   this is *conformance* (count-preserving) — different invariant, dilutes both.
 - **ADR number:** propose **506** (501–505 are consumed by 27.4's bench work; the
   brief's "503" is stale — verified against `docs/adr/`). Re-confirm at ADR time.
@@ -405,7 +405,7 @@ For `const sut = ObjectId.from(hex); expect(sut).toBe(hex)`:
 ### Decision C — parameterisation policy (does the sweep change test count?)
 
 - **(A) Regroup only; preserve every `it` leaf. `it.each` collapse permitted but
-  not required, and only under ADR-498's guard-rails.** **← recommended** — keeps
+  not required, and only under R-498's guard-rails.** **← recommended** — keeps
   the diff a pure naming/structure change, cleanly reviewable and clearly
   distinct from the 27.1/27.2 *minimisation* work; avoids re-litigating
   count-reduction the minimisation ADRs already settled per tier.
@@ -422,7 +422,7 @@ For `const sut = ObjectId.from(hex); expect(sut).toBe(hex)`:
   tiers (domain → operators/ports/adapters → small non-gated unit → application)
   first, then un-gated non-unit tiers (integration → parity/runtime-parity/perf)
   last.** **← recommended** — balances atomic-commit reviewability against part
-  count; sequences the pyramid-gated backstop first, mirroring ADR-498's ordering.
+  count; sequences the pyramid-gated backstop first, mirroring R-498's ordering.
 - **(B) Per-tier mega-parts (one commit per tier).** Cons: giant, un-reviewable
   diffs; a regression is hard to localise; a mid-part `validate` failure blocks a
   huge blast radius.
@@ -441,12 +441,12 @@ For `const sut = ObjectId.from(hex); expect(sut).toBe(hex)`:
 - **No property-body edits** — `*.properties.test.ts` structure conforms; the
   `fc.property(…)` invariant and arbitraries are byte-preserved (§4).
 - **No threshold/budget change** — `mutation-budgets.json` and the pyramid *count*
-  budgets in `test-pyramid-budgets.json` are untouched. **Exception (ADR-506 E/F, §10):**
+  budgets in `test-pyramid-budgets.json` are untouched. **Exception (R-506 E/F, §10):**
   the harness *extension* deliberately changes the pyramid detectors' tier reach, adds one
   heuristic (`sutBindsResult`), and extends the `gating` set — this is the user-requested
   lock-in, landed after all conformance parts, not a count/threshold move.
 
-## 10. Harness extension — enforce the three axes on every tier (ADR-506 E/F)
+## 10. Harness extension — enforce the three axes on every tier (R-506 E/F)
 
 The user asked for the structure to be enforced in future for **every kind of test**. This
 closes §2's gaps by extending `check:test-pyramid` (`tooling/test-pyramid/*`,

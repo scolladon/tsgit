@@ -6,7 +6,7 @@
 > that was already renamed. Git consumes a deleted source once under `-M`. Fix the exact
 > pass so tsgit pairs the same way git does, and pin it against real git.
 > Part B (basename tie-break in the similarity pass `sortTriples`) is out of scope (§10).
-> Status: revised against the ratified ADRs 893–898 (§9)
+> Status: revised against the ratified R-893–R-898 (§9)
 
 ## 1. Context
 
@@ -38,15 +38,15 @@ diffTrees (primitives/diff-trees.ts:91)
   └─ detectSimilarityRenames (primitives/detect-similarity-renames.ts:818)
        ├─ runBreakPass                       (-B, optional)
        ├─ detectRenames(workingDiff, { ...options, limit: MAX_SAFE_INTEGER })   ← exact pass (domain)
-       ├─ partitionLeftovers (:347)          gitlinks → other (ADR-405)
-       ├─ limit gate  num_create·num_src > limit²  → skip inexact (ADR-370)
+       ├─ partitionLeftovers (:347)          gitlinks → other (R-405)
+       ├─ limit gate  num_create·num_src > limit²  → skip inexact (R-370)
        └─ runInexactPass → buildAllTriples → sortTriples (:260) → greedySelect
 ```
 
-- The exact pass always runs with an unlimited `limit` (ADR-370). The one exact-pass cap
+- The exact pass always runs with an unlimited `limit` (R-370). The one exact-pass cap
   that applies today is the public option `maxSameIdDeletes` (default 100). It **prunes**
   any id group larger than the cap, so the adds for that id get no exact pairing at all.
-  ADR-894 removes the option (§4.2).
+  R-894 removes the option (§4.2).
 - When an id group has two or more deletes, the `length !== 1` guard leaves it unpaired
   and it falls through to the similarity pass. There, identical blobs score `MAX_SCORE`
   and `sortTriples`' stable sort picks the **first delete in path order**. This has no
@@ -112,7 +112,7 @@ Points that bear on this design:
    among the first 100 (probes #15–#17). The 100th candidate is still examined; the 101st
    is not (probes #16a, #16b).
 6. **Not limited.** The exact pass runs before and regardless of `diff.renameLimit`
-   (probes #8, #17). This matches ADR-370.
+   (probes #8, #17). This matches R-370.
 7. **Copies (`-C`) differ.** Used sources stay eligible at score 0. Each extra
    destination is recorded against the same source, and `diff.c:6699`
    (`--p->one->rename_used > 0 ? COPIED : RENAMED`) turns every pairing except the last
@@ -170,7 +170,7 @@ Reading the table:
   diff rows. It leaves #4, #7, #8, #12, #17 and #18 wrong. On those rows git's exact pass
   resolves a multi-delete group (basename preference, mode rule, never limited), while
   tsgit hands the group to the similarity pass, which has no basename preference and is
-  subject to the limit. #8 and #17 also violate ADR-370 ("exact pairing is never
+  subject to the limit. #8 and #17 also violate R-370 ("exact pairing is never
   limited"), because a multi-delete group only pairs when the inexact pass runs.
 - **(b) matches git on every `-M` row except #11.** #11 stays wrong under both options:
   (b) refuses the symlink→file exact pair, but the similarity pass then scores the two
@@ -184,7 +184,7 @@ Reading the table:
   (`renamedSource`, `blame.ts:519`) runs full-tree rename detection and looks for a
   `rename` whose `newPath` is the blamed path. Today it relies on the fan-out bug. Git
   blame uses `single_follow` (§2.9), so every copy follows back. The fix must ship with
-  single-follow blame (ADR-895), or `blame b/Baz.meta` stops following a rename that git
+  single-follow blame (R-895), or `blame b/Baz.meta` stops following a rename that git
   follows.
 
 Reproduction: the probe script and the tsgit runner live outside the repo (scratchpad).
@@ -192,7 +192,7 @@ Each row is re-expressed as an interop case (§6 Part 4), which is the durable c
 
 ## 4. Design
 
-### 4.1 Exact pass (ADR-893, ADR-894)
+### 4.1 Exact pass (R-893, R-894)
 
 `detectRenames` transcribes `find_identical_files` for `-M`:
 
@@ -226,13 +226,13 @@ leftover deletes = deletes not consumed
   same-id group. Typical k = 1, which reduces to today's single lookup. Worst case
   O(adds · min(k, 100)) scan. No gate at all: the `adds × deletes > limit` guard is
   removed from `detectRenames` (ratified in review), which now takes no options, so the
-  public function matches ADR-370 ("exact pairing is never limited") for direct callers
+  public function matches R-370 ("exact pairing is never limited") for direct callers
   too, not only inside `diffTrees`.
 - **Output order** stays `sortByPath(merged, primaryPath)`. Pinned: git's `--name-status`
   order equals `primaryPath` order on every row in §3 (a rename sits at its destination
   path).
 
-### 4.2 `maxSameIdDeletes` is removed (ADR-894)
+### 4.2 `maxSameIdDeletes` is removed (R-894)
 
 The option's meaning ("prune the whole id group above N") contradicts git: rows #15–#17
 pair in git. The option leaves the public `RenameDetectOptions` type. Git's bound is not
@@ -254,7 +254,7 @@ const EXACT_CANDIDATE_CAP = 100;
   Part 1 ships as a breaking commit (`feat!` or `fix!`) whose subject names the removal,
   so release-please lists it under BREAKING CHANGES.
 
-### 4.3 Blame follows a single destination (ADR-895)
+### 4.3 Blame follows a single destination (R-895)
 
 `renamedSource` (`blame.ts:519`) must detect renames with **only the blamed path** as a
 destination, as git's `single_follow` does. Shape: blame asks
@@ -270,24 +270,24 @@ blame lookup over the rename limit, while git's `num_create` is 1.
 - The inexact pass (`detect-similarity-renames.ts`), apart from the blame caller.
 - `RenameChange` / `CopyChange` shapes. The only public type change is the removal of
   `RenameDetectOptions.maxSameIdDeletes` (§4.2); the other option fields are unchanged.
-- ADR-405 gitlink behaviour. Same-oid, same-mode gitlinks still pair exactly, and the
+- R-405 gitlink behaviour. Same-oid, same-mode gitlinks still pair exactly, and the
   mode rule keeps them from pairing with anything else.
 
 ## 5. Edge cases
 
-| Case | Behaviour after the fix (ADR-893, ADR-895) | Pin |
+| Case | Behaviour after the fix (R-893, R-895) | Pin |
 |---|---|---|
 | 1 source, N identical adds | first add in path order gets R100; the rest stay `A` | #1, #6 |
 | basename-matching add is not first | path order wins over basename | #2 |
 | N identical sources, 1 add | basename-matching source if any, else first in path order | #3, #4, #18 |
 | N×M identical | per add in order: best unused source | #5, #7 |
 | 644 ↔ 755 | regular files pair across the exec bit | #13 |
-| symlink/gitlink/tree | pairs only with an identical mode | #12, D1, ADR-405 |
+| symlink/gitlink/tree | pairs only with an identical mode | #12, D1, R-405 |
 | empty blob | pairs exactly | #14 |
 | > 100 identical sources | best among the first 100 examined; the 100th is examined, the 101st is not | #15, #16, #16a, #16b |
 | rename limit exceeded | exact pairing unaffected | #8, #17 |
-| `-C` / `-C -C` fan-out | **unchanged divergence** (follow-up, ADR-893 consequences) | #9, #10 |
-| symlink ↔ regular, identical blob | **unchanged divergence** (similarity pass, ADR-898) | #11 |
+| `-C` / `-C -C` fan-out | **unchanged divergence** (follow-up, R-893 consequences) | #9, #10 |
+| symlink ↔ regular, identical blob | **unchanged divergence** (similarity pass, R-898) | #11 |
 | `-B` broken delete halves | unchanged: tsgit does not seed git's `rename_used` for `broken_pair && !score` | — |
 | blame of a fan-out copy | follows to the original source | B1 |
 
@@ -346,7 +346,7 @@ blame lookup over the rename limit, while git's `num_create` is 1.
   `:331`, `:795`, `:822`, `:869`). Add "Given a file copied to two paths alongside the
   delete" → both paths blame to the source.
 
-### Part 3 — property sibling (ADR-897)
+### Part 3 — property sibling (R-897)
 
 - New `test/unit/domain/diff/rename-detect.properties.test.ts`, with generators added to
   `test/unit/domain/diff/arbitraries.ts`: small id and path pools to force collisions,
@@ -358,9 +358,9 @@ blame lookup over the rename limit, while git's `num_create` is 1.
   `oldId === newId` and exact-mode-compatible modes. (iv) Non-add/delete changes pass
   through unchanged. (v) Idempotence. None of these re-implements the selection loop, so
   there is no tautology oracle. The two inline example "properties" (`:303`, `:324`)
-  stay; properties are additive per ADR-136.
+  stay; properties are additive per R-136.
 
-### Part 4 — interop pins (ADR-896)
+### Part 4 — interop pins (R-896)
 
 - New `test/integration/rename-exact-interop.test.ts`, modelled on
   `diff-type-change-interop.test.ts`: git builds one repo per row, tsgit opens the same
@@ -399,22 +399,22 @@ Every decision candidate of the draft is settled. No open candidate remains.
 
 | # | Choice | Outcome | ADR |
 |---|---|---|---|
-| D1 | Scope of the exact-pass fix | (b) faithful `-M` port of `find_identical_files`: per add in path order, best unused mode-compatible same-id delete, score `1 + basenameSame`, first wins, 100-candidate cap, never limited. User-ratified | [ADR-893](../adr/893-the-exact-rename-pass-transcribes-git-find-identical-files.md) |
-| D2 | Fate of `RenameDetectOptions.maxSameIdDeletes` | (c) removed from the public type (breaking; the release is already a major). The pass keeps a private `EXACT_CANDIDATE_CAP = 100`, equal to git's hard-coded cap. User-ratified; **this is the one departure from the draft's recommendation** (which was (a), redefining the option as the cap) | [ADR-894](../adr/894-rename-detect-drops-max-same-id-deletes.md) |
-| D3 | Blame's rename lookup after the fix | (b) blame-local single-follow: raw diff, keep every delete plus the add at the blamed path, then `detectSimilarityRenames`. Adopted as recommended | [ADR-895](../adr/895-blame-detects-renames-with-the-blamed-path-as-sole-destination.md) |
-| D4 | Where the regression pins live | (a) unit rows + new `test/integration/rename-exact-interop.test.ts` + a B1 row in `blame-interop.test.ts`. Adopted as recommended | [ADR-896](../adr/896-exact-rename-pass-pinned-by-a-dedicated-interop-suite.md) |
-| D5 | Property-test sibling | (a) new `rename-detect.properties.test.ts`. Adopted as recommended | [ADR-897](../adr/897-rename-detect-gains-a-property-sibling.md) |
-| D6 | Row #11 (symlink ↔ regular via the similarity pass) | (a) deferred to a follow-up that extends ADR-405's gitlink exclusion to every non-regular mode. Adopted as recommended | [ADR-898](../adr/898-non-regular-inexact-pairing-deferred.md) |
+| D1 | Scope of the exact-pass fix | (b) faithful `-M` port of `find_identical_files`: per add in path order, best unused mode-compatible same-id delete, score `1 + basenameSame`, first wins, 100-candidate cap, never limited. User-ratified | [R-893](../RULINGS.md) |
+| D2 | Fate of `RenameDetectOptions.maxSameIdDeletes` | (c) removed from the public type (breaking; the release is already a major). The pass keeps a private `EXACT_CANDIDATE_CAP = 100`, equal to git's hard-coded cap. User-ratified; **this is the one departure from the draft's recommendation** (which was (a), redefining the option as the cap) | [R-894](../RULINGS.md) |
+| D3 | Blame's rename lookup after the fix | (b) blame-local single-follow: raw diff, keep every delete plus the add at the blamed path, then `detectSimilarityRenames`. Adopted as recommended | [R-895](../RULINGS.md) |
+| D4 | Where the regression pins live | (a) unit rows + new `test/integration/rename-exact-interop.test.ts` + a B1 row in `blame-interop.test.ts`. Adopted as recommended | [R-896](../RULINGS.md) |
+| D5 | Property-test sibling | (a) new `rename-detect.properties.test.ts`. Adopted as recommended | [R-897](../RULINGS.md) |
+| D6 | Row #11 (symlink ↔ regular via the similarity pass) | (a) deferred to a follow-up that extends R-405's gitlink exclusion to every non-regular mode. Adopted as recommended | [R-898](../RULINGS.md) |
 
 ## 10. Non-goals and follow-ups
 
 - **Issue #300 part B:** a basename tie-break in the similarity pass (`sortTriples`,
   `detect-similarity-renames.ts:260`). Git's `score_compare` breaks equal scores on
   `name_score = basename_same`, and git ≥ 2.33 also runs `find_basename_matches` before
-  the matrix. Under ADR-893, the exact-content rows no longer reach the similarity pass, so
+  the matrix. Under R-893, the exact-content rows no longer reach the similarity pass, so
   part B only concerns *inexact* ties.
-- **Copy-aware exact pairing** (`-C` rows #9/#10): D1 option (c), rejected for this change by ADR-893; follow-up.
-- **Non-regular files in the inexact pools** (row #11): follow-up (ADR-898).
+- **Copy-aware exact pairing** (`-C` rows #9/#10): D1 option (c), rejected for this change by R-893; follow-up.
+- **Non-regular files in the inexact pools** (row #11): follow-up (R-898).
 - **`-B` `rename_used` seeding** for broken delete halves (`diffcore-rename.c:1443`):
   unchanged, not pinned here.
-- git's stderr rename-limit warning: rendering (ADR-249/370).
+- git's stderr rename-limit warning: rendering (R-249/R-370).

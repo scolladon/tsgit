@@ -8,11 +8,11 @@ comparison, `stash apply` 4-way comparison, and the downstream porcelain in
 Phase 21–22.
 
 The rationale, alternatives, and trade-offs live in the spike at
-`docs/spike/phase-20-1-snapshot-join.md` and ADRs 148–161. This document is
+`docs/spike/phase-20-1-snapshot-join.md` and R-148–R-161. This document is
 the engineering contract — every signature, every module, every export, every
 test gate. We code from this.
 
-> **Update — superseded walker disposition ([ADR-239](../adr/239-keep-walkers-public-snapshot-additive.md)).**
+> **Update — superseded walker disposition ([R-239](../RULINGS.md)).**
 > The walker disposition below (§1 goal 5 "deprecation cycle", §2 "public
 > removal … 3.0.0", §17 Wave 8) did **not** ship. Investigation showed the
 > snapshot does not subsume the walkers (no subtree enumeration; reduced
@@ -47,7 +47,7 @@ Ship a snapshot-and-join primitive that:
   generation + stat is sufficient for v2.0.0; watchers are a later optimization.
 - WASM/Edge-runtime variants of `loadBlob` — same code; not benchmarked here.
 - Public removal of `repo.primitives.walkTree` / `walkWorkingTree` — that's
-  3.0.0 (per ADR-152).
+  3.0.0 (per R-152).
 - Cross-source pathspec on `join` itself — push filtering to snapshots.
 - A type-level `OrderedAsyncIterable<T>` brand — runtime invariant check is
   enough for v2.0.0; brand if review surfaces accidental misuse.
@@ -118,7 +118,7 @@ src/
 │   │   │   ├── count.ts                             # count<T> — terminal
 │   │   │   ├── to-array.ts                          # toArray<T> — terminal
 │   │   │   └── first.ts                             # first<T> — terminal
-│   │   ├── deprecation.ts                           # NEW — warnDeprecated helper (ADR-160)
+│   │   ├── deprecation.ts                           # NEW — warnDeprecated helper (R-160)
 │   │   └── ...existing files...
 │   └── commands/
 │       └── ...existing files (migrated Wave 2–7)...
@@ -220,7 +220,7 @@ export interface WorkdirEnumerator {
 }
 ```
 
-### 5.4 `WriteScope` (shared type, ADR-157)
+### 5.4 `WriteScope` (shared type, R-157)
 
 ```typescript
 // src/ports/write-scope.ts
@@ -232,7 +232,7 @@ export interface WorkdirEnumerator {
 export type WriteScope = 'index' | 'refs' | 'objects'
 ```
 
-### 5.5 `WriteEventEmitter` (command side, ADR-157)
+### 5.5 `WriteEventEmitter` (command side, R-157)
 
 ```typescript
 // src/ports/write-event-emitter.ts
@@ -248,7 +248,7 @@ export interface WriteEventEmitter {
 }
 ```
 
-### 5.6 `WriteEventStream` (subscribe side, ADR-157)
+### 5.6 `WriteEventStream` (subscribe side, R-157)
 
 ```typescript
 // src/ports/write-event-stream.ts
@@ -267,7 +267,7 @@ export interface WriteEventStream {
 }
 ```
 
-### 5.7 `GenerationView` (query side, ADR-157)
+### 5.7 `GenerationView` (query side, R-157)
 
 ```typescript
 // src/ports/generation-view.ts
@@ -414,7 +414,7 @@ export const classifyWorkdirVsIndex = (
 ## 7. Application entries (rows + I/O)
 
 `src/application/primitives/snapshot/` wraps each domain row with its async
-I/O surface (per ADR-154). Entries are what `snapshot.entries()` yields.
+I/O surface (per R-154). Entries are what `snapshot.entries()` yields.
 
 ### 7.1 `TreeEntry`
 
@@ -451,7 +451,7 @@ export interface WorkdirEntry extends WorkdirEntryRow {
 }
 ```
 
-Entry methods name their I/O (per ADR-154). Sync fields are inherited from
+Entry methods name their I/O (per R-154). Sync fields are inherited from
 the corresponding row; I/O methods are new.
 
 ## 8. Snapshot interface
@@ -470,7 +470,7 @@ export type IndexSnapshot   = Snapshot<IndexEntry>
 export type WorkdirSnapshot = Snapshot<WorkdirEntry>
 ```
 
-**Single type parameter** (per ADR-155's type discipline carried through
+**Single type parameter** (per R-155's type discipline carried through
 review pass 2). Kind is exposed as a runtime discriminator on the snapshot;
 entries carry their own `source` discriminator inherited from the row.
 
@@ -505,7 +505,7 @@ rows; a fresh snapshot opened after the mutation yields post-mutation rows.
 
 ```typescript
 export interface SnapshotOptions {
-  /** Pathspec inclusion filter; reuses src/domain/pathspec/ (ADR-148). */
+  /** Pathspec inclusion filter; reuses src/domain/pathspec/ (R-148). */
   readonly paths?: Pathspec
 
   /** Default: true. Set to false for shallow tree enumeration. */
@@ -535,7 +535,7 @@ export interface SnapshotOptions {
 ```typescript
 export interface WorkdirSnapshotOptions extends SnapshotOptions {
   /**
-   * `.gitignore`-style exclusion predicate (ADR-158). Composes with
+   * `.gitignore`-style exclusion predicate (R-158). Composes with
    * `paths` via logical AND. Reuses src/domain/ignore/ (14.3); build one
    * with `repo.ignoreMatcher()`.
    */
@@ -544,7 +544,7 @@ export interface WorkdirSnapshotOptions extends SnapshotOptions {
   /**
    * Default: 'eager' — single lstat per row, race-aware via verify().
    * 'verified' — two-pass materialize + re-verify on access.
-   * See ADR-153.
+   * See R-153.
    */
   readonly consistency?: 'eager' | 'verified'
 }
@@ -575,18 +575,18 @@ enumerator output, re-stat each on consumption); ignores `bypassCache` and
 ```typescript
 // src/application/primitives/snapshot/snapshot-factory.ts
 export interface SnapshotFactory {
-  // ---- Immutable sources (truly atomic; ADR-149)
+  // ---- Immutable sources (truly atomic; R-149)
   head(opts?: SnapshotOptions): TreeSnapshot
   commit(oid: ObjectId, opts?: SnapshotOptions): TreeSnapshot
   tree(oid: ObjectId, opts?: SnapshotOptions): TreeSnapshot
 
-  // ---- Mutable source (atomic via cache + generation; ADR-150)
+  // ---- Mutable source (atomic via cache + generation; R-150)
   index(opts?: SnapshotOptions): IndexSnapshot
 
-  // ---- Best-effort source (ADR-153)
+  // ---- Best-effort source (R-153)
   workdir(opts?: WorkdirSnapshotOptions): WorkdirSnapshot
 
-  // ---- Compound state heads (may not exist; ADR-149)
+  // ---- Compound state heads (may not exist; R-149)
   mergeHead(opts?: SnapshotOptions): Promise<TreeSnapshot | null>
   cherryPickHead(opts?: SnapshotOptions): Promise<TreeSnapshot | null>
   revertHead(opts?: SnapshotOptions): Promise<TreeSnapshot | null>
@@ -597,7 +597,7 @@ export interface SnapshotFactory {
 }
 ```
 
-**Construction discipline (ADR-149):** Every immutable / mutable / best-effort
+**Construction discipline (R-149):** Every immutable / mutable / best-effort
 factory above (the sync ones) does ZERO I/O. The synchronous return type is
 the static signal — no `await` needed, no parse triggered.
 
@@ -768,7 +768,7 @@ export const createCachingIndexResolver = (
 
 `statMatches` compares `(mtimeMs, mtimeNs?, size, ino?)`. `needsRacyCheck`
 returns true when `stat-mtime ≥ observed-mtime` (the racy-stat window per
-git's rules; see ADR-150).
+git's rules; see R-150).
 
 ### 10.5 `CachingTreeResolver`
 
@@ -793,7 +793,7 @@ Wraps the existing `walkWorkingTree` logic from
 1. Yields `WorkdirEntryRow` (with `stat` populated) instead of the legacy
    `{ path, stat }` shape.
 2. Accepts both `paths: Pathspec` and `excludes: WalkIgnorePredicate`,
-   composed per ADR-158.
+   composed per R-158.
 
 ### 10.7 `InMemoryWriteEventBus`
 
@@ -908,7 +908,7 @@ Passing `Promise<TreeSnapshot | null>` directly into `join` fails type-checking
 ### 11.2 Concurrency
 
 `join`/`innerJoin` themselves do no bounded fan-out — there is no
-`JoinOptions.concurrency` to set (ADR-719: a declared-but-never-read
+`JoinOptions.concurrency` to set (R-719: a declared-but-never-read
 option is wired or removed, never left as dead surface). Downstream
 operator stages (`hashWorkdir`, `loadBlob`) resolve their own bound from
 the concurrency policy independently — see the concurrency-policy design.
@@ -1074,7 +1074,7 @@ throws immediately, preventing silent corruption downstream. Operators ship
 with a paired unit test that demonstrates the helper fires.
 
 `JoinError<S>` preserves slot-name narrowing through the catch boundary
-(ADR-155). Concrete catch sites can `if (e.source === 'workdir')` and TS
+(R-155). Concrete catch sites can `if (e.source === 'workdir')` and TS
 narrows accordingly.
 
 ## 14. Public API surface
@@ -1214,7 +1214,7 @@ existing project convention (no central catalogue per project memory).
 ### 15.6 Validation harness
 
 Every check listed in spike §14.3 must pass on every wave commit. Wave 0
-extends `validate` to include `check:doc-links` (ADR-161, amended).
+extends `validate` to include `check:doc-links` (R-161, amended).
 `check:mutation-budgets` does NOT join `validate` — it stays as a dedicated
 CI workflow gate (runs after Stryker in the per-PR mutation workflow),
 incompatible with keeping local `validate` fast.
@@ -1249,7 +1249,7 @@ open questions.
    }
 ```
 
-`check:mutation-budgets` is intentionally absent from the diff — see ADR-161
+`check:mutation-budgets` is intentionally absent from the diff — see R-161
 (amended) and §15.6 for the Stryker-dependency rationale.
 
 ## 16. Documentation deliverables
@@ -1283,7 +1283,7 @@ build sequence.
 Short summary:
 
 - **Wave 0:** `chore(harness): wire doc-links into validate`
-  (ADR-161 amended; mutation-budgets stays CI-only; ships before any snapshot code).
+  (R-161 amended; mutation-budgets stays CI-only; ships before any snapshot code).
 - **Wave 1:** `feat(snapshot): introduce snapshot+join primitive` (ports,
   domain rows, application entries, factory, join, operators, resolvers,
   tests). **No consumer migrated.**
@@ -1294,7 +1294,7 @@ Short summary:
   Facades over the new API; runtime warning gated by env var; jscpd
   allowlist updated.
 
-Single PR per ADR-151. PR splits at the last green wave if a later wave
+Single PR per R-151. PR splits at the last green wave if a later wave
 stalls; Waves 2–7 are individually splittable.
 
 ### 17.1 Wave 1 build order (TDD-DAG)
@@ -1423,7 +1423,7 @@ suppressions, no ignore directives. Coverage 100% L/B/F/S on every new
 file. Stryker mutation budget 0 survivors on every new file (with equivalent
 mutants inline-documented). doc-links gate green from Wave 0 onward via
 `validate`; mutation-budgets gate green via the dedicated CI mutation
-workflow (per ADR-161 amended).
+workflow (per R-161 amended).
 
 After Wave 8, the codebase has:
 - `repo.snapshot.*` as the primary multi-source primitive.

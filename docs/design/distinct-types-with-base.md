@@ -19,7 +19,7 @@ diverged:
 
 1. **Sides of different kinds (file vs symlink), base present** — git renames
    the regular side to `<path>~<label>` and records each side at its own path
-   (the with-base sibling of ADR-311). tsgit keeps ours at `path`, emits
+   (the with-base sibling of R-311). tsgit keeps ours at `path`, emits
    stages 1/2/3 all at `path`, performs no rename, and skips the
    untracked-rename-target refusal.
 2. **Sides of the same regular kind, base of a different kind** — git runs the
@@ -53,7 +53,7 @@ a branch commit; merge is `git merge --no-ff -m m B`. Index via
 | S4 | mirror — ours=file; theirs=symlink `theirs-target` | Index: `120000 <base> 1 p`, `120000 <theirs> 3 p`, `100644 <ours> 2 p~HEAD`. Worktree: `p` → theirs' symlink, `p~HEAD` file. Status `DU p`, `AU p~HEAD` |
 | S5 | trivial — ours did NOT change `p`; theirs=symlink (and mirror) | clean merge, exit 0; changed side taken (`mode change 100644 => 120000 p`) |
 | S6 | S1 via `cherry-pick` | same conflict; rename suffix is the **regular side's** label — ours regular ⇒ `p~HEAD` even under cherry-pick; MERGE_MSG = source subject + `# Conflicts:` block listing `p`, `p~HEAD` |
-| P5 | via `revert` where theirs (the reverted-to parent) is the regular side | rename target = `p~parent of 9eddd19 (make p a symlink)` — the ADR-307 theirs label **verbatim**, spaces and parens included, only `/` flattened |
+| P5 | via `revert` where theirs (the reverted-to parent) is the regular side | rename target = `p~parent of 9eddd19 (make p a symlink)` — the R-307 theirs label **verbatim**, spaces and parens included, only `/` flattened |
 | S7 | untracked file squats `p~HEAD` | refusal, exit 2: `error: The following untracked working tree files would be overwritten by merge:\n\tp~HEAD` — nothing written, HEAD/index untouched |
 | S8 | tracked `p~HEAD` exists | rename probes to `p~HEAD_0` (stages 1+2 there) |
 | P1 | tracked `p~HEAD` **and** `p~HEAD_0` exist | rename probes to **`p~HEAD_1`** — git resets to the stem and re-appends `_<n>`; it does not append cumulatively |
@@ -76,7 +76,7 @@ Derived rules:
   present and changed, kinds differ, no gitlink ⇒ `distinct-types` conflict:
   the **regular** side's recorded path is `<path>~<flatten(label)>` made
   unique; the symlink keeps `path`. Labels, flattening, probing, single
-  per-side stage entries, untracked-target refusal: all identical to ADR-311.
+  per-side stage entries, untracked-target refusal: all identical to R-311.
   Content is irrelevant (Q3).
 - **R2 — the base stage travels with the kind-matching side.** The stage-1
   entry is recorded at the recorded path of the side whose kind equals the
@@ -106,7 +106,7 @@ Derived rules:
 - **R7 — `# Conflicts:` lists recorded paths.** The sequencer MERGE_MSG block
   (cherry-pick / revert / rebase) names each conflict's **recorded** paths,
   sorted (S6: `p`, `p~HEAD`) — not `conflict.path`. `merge`'s MERGE_MSG keeps
-  no trailer per ADR-028.
+  no trailer per R-028.
 - **R8 — gitlink-involved pairs stay out of scope.** git renames per S10/S11
   (including the rename-both shape that drops the base stage and deletes
   `path`); tsgit keeps today's bare take-ours `type-change` for them —
@@ -126,7 +126,7 @@ Derived rules:
   `resolveContentMerge` always passes the real base into the
   `ContentMergeContext`.
 - `src/domain/merge/merge-types.ts` — `MergeConflict` has
-  `ourPath`/`theirPath` (ADR-311) but nothing records where stage 1 lives.
+  `ourPath`/`theirPath` (R-311) but nothing records where stage 1 lives.
 - `src/domain/diff/index-diff.ts` — `distinctTypesEmissions` emits stage 2 at
   `ourPath` / stage 3 at `theirPath` and **ignores the base**;
   `recordedPaths` (module-private) already returns the per-side paths.
@@ -164,7 +164,7 @@ readonly basePath?: FilePath;
 
 A with-base `distinct-types` conflict carries `baseId`/`baseMode` (already
 optional) + `basePath` per R2. No-base conflicts are unchanged — `baseId`
-absence keeps discriminating the add/add shape (ADR-310 spirit).
+absence keeps discriminating the add/add shape (R-310 spirit).
 
 ### Classification (`domain/merge/three-way-tree.ts`)
 
@@ -176,7 +176,7 @@ disjunction with:
 |---|---|---|---|
 | regular | symlink (either order) | any non-gitlink | `distinct-types` with base fields (R1+R2) |
 | differs from theirs | — | — (gitlink anywhere in the pair) | `type-change` as today (R8) |
-| symlink | symlink | any | bare take-ours `content` conflict, no merger call (R5, ADR-319) |
+| symlink | symlink | any | bare take-ours `content` conflict, no merger call (R5, R-319) |
 | regular | regular | kind differs | `resolveContentMerge` with a **base-less context** but base-ful conflict/stage fields (R4) |
 | regular | regular | regular | existing route, untouched |
 | gitlink | gitlink | gitlink | `gitlinkConflict`, untouched |
@@ -198,12 +198,12 @@ disjunction with:
   when content is clean); differing side modes ⇒ conflict even on clean
   content, `contentVerdict: 'clean'`-style merged bytes in `conflictContent`.
 - R5 builds a bare conflict (no `conflictContent`, no `contentVerdict`) with
-  all three stage fields, typed **`'content'`** (ADR-319) — matching git's
+  all three stage fields, typed **`'content'`** (R-319) — matching git's
   `CONFLICT (content)`/`UU` family. Consumers reconstructing displays must
   handle the bare (no-`conflictContent`) `content` shape.
 
 R4's clean-content/mode-conflict case carries **`contentVerdict: 'clean'`**
-on its `'content'`-typed conflict per ADR-320, which amends ADR-310's
+on its `'content'`-typed conflict per R-320, which amends R-310's
 "add-add only" clause (symmetry with 24.9f, cheap display reconstruction).
 
 ### Stage emission (`domain/diff/index-diff.ts`)
@@ -223,7 +223,7 @@ duplicate-path uniqueness keys are unchanged.
 - Distinct-types conflicts (now also with-base) keep routing to
   `writeDistinctTypesSides` — dual recorded paths, symlink-aware, base never
   written. No change to the writer.
-- Conflict writes become **mode-aware repo-wide** (ADR-321): in both
+- Conflict writes become **mode-aware repo-wide** (R-321): in both
   `writeConflictToTree` (merge) and `writeMarkedConflict` (apply), `useMode`
   becomes `conflict.ourMode !== undefined` — for every conflict type, bare or
   `conflictContent`-bearing.
@@ -259,13 +259,13 @@ Export a recorded-paths mapper (promote `index-diff.ts`'s private
 `conflictMergeMsg(draft, conflicts.map((c) => c.path))` call sites
 (cherry-pick ×1, revert ×1, rebase ×3) to the sorted recorded paths. This
 retroactively fixes the same gap for 24.9f's no-base distinct types.
-`merge.ts` stays trailer-less per ADR-028.
+`merge.ts` stays trailer-less per R-028.
 
 ### Consumers
 
 `cherry-pick` / `revert` / `rebase` / `stash` inherit everything through
 `applyMergeToWorktree` + `buildContentMerger`; labels are already threaded
-(ADR-307). S6/P5 pin the inherited suffixes. `mergeTreesToTree`
+(R-307). S6/P5 pin the inherited suffixes. `mergeTreesToTree`
 (stash `--index`) keeps returning `conflict` without reinstating the index —
 no change.
 
@@ -280,9 +280,9 @@ no change.
 - **Merge-command tracked-dirty refusal** (S13) — pre-existing gap for every
   conflict type; backlog follow-up, not part of this change.
 - **Display strings** (`CONFLICT (distinct types)`, `Auto-merging`, refusal
-  prose) — consumer's job per ADR-249; the structured fields (`type`,
+  prose) — consumer's job per R-249; the structured fields (`type`,
   recorded paths, stages, `conflictContent`) suffice to reconstruct them.
-- **`merge` MERGE_MSG trailer** — ADR-028 divergence stands.
+- **`merge` MERGE_MSG trailer** — R-028 divergence stands.
 - **Recursive/inner merges** (`call_depth > 0` takes the base version in ort)
   — tsgit v1 has no recursive merge; nothing to mirror.
 
@@ -292,25 +292,25 @@ Ratified:
 
 1. **Conflict type for with-base distinct types** — reuse `'distinct-types'`
    with optional base fields; `baseId` discriminates the with-base shape
-   (ADR-318).
+   (R-318).
 2. **`basePath` as an explicit field** — classification computes the
    kind-match placement once; stage emission and consumers read it directly
-   (ADR-318).
+   (R-318).
 3. **R5 symlink-pair conflict type** — **`'content'`**, matching git's
    display family; `content` conflicts may now be bare (no `conflictContent`)
-   (ADR-319).
+   (R-319).
 4. **R5 reach** — **both base kinds** (S9b and P3); one guard, removes the
-   symlink-target content-merge divergence in the same change (ADR-319).
+   symlink-target content-merge divergence in the same change (R-319).
 5. **`contentVerdict` on R4's `'content'` conflicts** — carry `'clean'` for
-   the clean-content/mode-conflict case; amends ADR-310's "add-add only"
-   clause (ADR-320).
+   the clean-content/mode-conflict case; amends R-310's "add-add only"
+   clause (R-320).
 6. **Mode-aware conflict writes repo-wide** — `useMode` is "ours' mode
    whenever defined" for every conflict write, bare or marker-bytes; fixes
    the symlink-bytes-as-file bug **and** the pre-existing exec-bit gap in one
-   rule (ADR-321).
+   rule (R-321).
 
-ADR-311 (rename mechanics, labels, refusal), ADR-307 (labels), ADR-028
-(MERGE_MSG), ADR-249 (structured output) bind the rest as cited inline.
+R-311 (rename mechanics, labels, refusal), R-307 (labels), R-028
+(MERGE_MSG), R-249 (structured output) bind the rest as cited inline.
 
 ## Tests
 
@@ -321,7 +321,7 @@ ADR-311 (rename mechanics, labels, refusal), ADR-307 (labels), ADR-028
   cherry-pick + P5 revert suffixes, S7 untracked refusal (nothing written),
   S8/P1 probing (`_0`, then `_1` on double collision), S9 base-less markers,
   P2 union clean, Q1/Q2 mode conflicts (worktree **bytes + modes** + stages,
-  per ADR-321) and the Q4 exec-bit control (755 marker file on a plain
+  per R-321) and the Q4 exec-bit control (755 marker file on a plain
   content conflict), S9b/P3 symlink pairs (ours' symlink in the worktree,
   three stages), S12 flattening. Stage bytes compared via `lsStage`; worktree
   via `lstat`/`readlink` + content.
@@ -337,7 +337,7 @@ ADR-311 (rename mechanics, labels, refusal), ADR-307 (labels), ADR-028
 - **Unit (`index-diff.test.ts`)** — stage-1 emission at `basePath`;
   two-stage runs at one recorded path sort 1-before-2; re-derived comparator
   expectations.
-- **Unit (materialisers)** — generalised `useMode` (ADR-321): bare conflicts
+- **Unit (materialisers)** — generalised `useMode` (R-321): bare conflicts
   with symlink ours write a symlink (both writers); `conflictContent`-bearing
   conflicts write with ours'/resolved mode (exec bit preserved);
   `writeDistinctTypesSides` untouched (existing tests stand).

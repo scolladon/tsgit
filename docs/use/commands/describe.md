@@ -5,7 +5,7 @@ target is peeled to a commit; the closest tag and the number of commits between
 them are returned as **structured data** — the library renders no `git describe`
 line and abbreviates no oid. Assembling `<name>-<distance>-g<abbrev>` (or applying
 `--abbrev` / `--long` cosmetics) is the caller's job, per the
-[structured-output rule](../../adr/249-describe-structured-data-only.md).
+[structured-output rule (R-249)](../../RULINGS.md).
 
 ## Signature
 
@@ -109,5 +109,5 @@ const { dirty } = await repo.describe(undefined, { dirty: true });
 
 - Primitives: [`readObject`](../primitives/read-object.md), [`resolveRef`](../primitives/resolve-ref.md), [`walkCommits`](../primitives/walk-commits.md)
 - Related commands: [`tag`](tag.md), [`show`](show.md), [`log`](log.md)
-- ADRs: [249](../../adr/249-describe-structured-data-only.md), [276](../../adr/276-describe-early-termination-output-only.md), [460](../../adr/460-describe-early-termination-frontier-step.md)
+- Rulings: [R-249](../../RULINGS.md), [R-276](../../RULINGS.md), [R-460](../../RULINGS.md)
 - Roadmap: Phase 23 — Inspection (v3)

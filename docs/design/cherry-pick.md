@@ -89,7 +89,7 @@ line (§4) so the persisted draft is exactly what `continue` commits.
 
 ## 3. API surface — nested namespace `repo.cherryPick.*`
 
-Frozen, non-callable nested namespace (ADR-193) + ADR-210 stash precedent. Run
+Frozen, non-callable nested namespace (R-193) + R-210 stash precedent. Run
 verb = `run` (per ADR). Four verbs:
 
 ```ts
@@ -447,7 +447,7 @@ remaining commits. This is exactly git's `git commit` → `git cherry-pick
 ## 12. Key design decisions (→ ADRs)
 
 1. **Namespace `repo.cherryPick.{run,continue,abort,skip}`**, run verb `run`
-   (ADR-193/210 lineage).
+   (R-193/R-210 lineage).
 2. **git-byte-faithful, bidirectionally cross-tool-resumable sequencer**
    (`head`/`todo`/`abort-safety`/`opts`, full-oid todo, no `done`); requires the
    `resolveOidPrefix` primitive for the git→tsgit direction.

@@ -9,7 +9,7 @@ evidence:
   - src/application/primitives/is-ignored.ts
   - test/integration/is-ignored-leading-directory-interop.test.ts
   - docs/design/is-ignored-leading-directory.md
-  - docs/adr/1280-is-ignored-judges-the-normalized-spelling-of-a-query.md
+  - docs/RULINGS.md:1286
 source: { run: is-ignored-leading-directory, phase: review, date: 2026-11-26 }
 status: active
 supersedes: []
@@ -52,6 +52,6 @@ spellings, the two refusals and their order, the oversized exclude files, the em
 root path under four rules.
 `docs/design/is-ignored-leading-directory.md` — "What the review of the fold changed" and the
 paragraph after it: what each round found.
-`docs/adr/1280-is-ignored-judges-the-normalized-spelling-of-a-query.md` — the ruling the rounds
+`R-1280` — the ruling the rounds
 led to.
 `docs/design/checkout-remote-branch-dwim.md` — "What review folded": the checkout guess listed seventeen steps of `parse_branchname_arg` and the functions it calls, and review still found four outside that list — `check_filename` run eagerly, `parse_pathspec` before the `-b` and `--detach` refusals, `setup_work_tree` in `run_builtin` before the config callback, and `for_each_remote` reading every remote key through `remote.c`'s `handle_config`.

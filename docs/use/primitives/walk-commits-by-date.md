@@ -18,7 +18,7 @@ interface WalkCommitsByDateOptions {
   readonly until?: ReadonlyArray<ObjectId> | ReadonlySet<ObjectId>; // excluded boundaries
   readonly shallow?: ReadonlySet<ObjectId>;   // yielded, but parents not walked
   readonly ignoreMissing?: boolean;           // skip a missing object instead of throwing
-  readonly verifyHash?: boolean;              // default false (ADR-718)
+  readonly verifyHash?: boolean;              // default false (R-718)
 }
 ```
 
@@ -47,7 +47,7 @@ along parent edges — i.e. every history built by normal git operations (a pare
 object predates the child that references it). It does **not** enforce git's
 strict all-children-before-parent rule for *forged* reverse-causal committer
 dates (a parent dated newer than a child); that edge case is traded for
-streaming composition. See ADR-261.
+streaming composition. See R-261.
 
 ## Example
 

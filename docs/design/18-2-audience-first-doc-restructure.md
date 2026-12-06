@@ -84,7 +84,7 @@ Each funnel maps to one Diátaxis quadrant collapsed with a sibling:
 | `use/` | reference + task-oriented how-to | "I'm building with tsgit" |
 | `understand/` | explanation | "I want to know why" |
 
-Rationale for collapsing vs strict 4-quadrant Diátaxis: a v1 library doesn't have enough material to justify separate "tutorial" + "how-to" folders. Collapse now; if `get-started/` outgrows itself we split. ADR-092 captures this trade-off.
+Rationale for collapsing vs strict 4-quadrant Diátaxis: a v1 library doesn't have enough material to justify separate "tutorial" + "how-to" folders. Collapse now; if `get-started/` outgrows itself we split. R-092 captures this trade-off.
 
 ## 4. Content moves — old file → new home
 
@@ -113,7 +113,7 @@ Rationale for collapsing vs strict 4-quadrant Diátaxis: a v1 library doesn't ha
 | `DESIGN.md` §Subsystems | `docs/understand/architecture.md` (appendix) | |
 | `MIGRATION.md` (entire file) | `docs/get-started/migrate-from-isomorphic-git.md` | Voice unchanged; references updated |
 
-Root files **deleted** (no redirect stubs, ADR-093):
+Root files **deleted** (no redirect stubs, R-093):
 
 - `DESIGN.md` — all references are internal (workflow rules, historical plan docs); no external link discovery
 - `MIGRATION.md` — same
@@ -123,7 +123,7 @@ Workflow file edits (one-liner per file):
 - `CLAUDE.md` step 8 — replace `DESIGN.md` reference with `docs/understand/*`
 - `CONTRIBUTING.md` "Update docs" — same
 
-## 5. README — content and honesty boundaries (ADR-094)
+## 5. README — content and honesty boundaries (R-094)
 
 The new README is **≤ 90 lines** and contains nine sections, in order:
 
@@ -170,7 +170,7 @@ These rules are advisory at land time; **18.3** harness will enforce structural 
 
 | Failure | Mitigation |
 |---|---|
-| External inbound links to `/blob/main/DESIGN.md` break | Internal-only references confirmed by grep audit (Section 3, ADR-093). Risk is bookmarks; npm `homepage` and README never linked to `DESIGN.md`. |
+| External inbound links to `/blob/main/DESIGN.md` break | Internal-only references confirmed by grep audit (Section 3, R-093). Risk is bookmarks; npm `homepage` and README never linked to `DESIGN.md`. |
 | Doc-rot under the new structure (more files = more places to forget) | **18.3** harness as immediate follow-up PR. Until then, `CLAUDE.md` workflow step 8 enforces by-hand. |
 | Voice drift across 12 new files | Section 6 conventions; checkpoint-mode review with user catches voice drift early. |
 | Newcomer hits `docs/use/api-commands.md` and finds it stale vs source | **18.3** API drift check (`scripts/check-doc-coverage.ts`) catches this in CI from then on. Pre-18.3 we rely on workflow discipline. |
@@ -190,6 +190,6 @@ See `docs/plan/18-2-audience-first-doc-restructure.md` (next).
 
 ## 10. ADRs landed with this design
 
-- ADR-092 — Audience-first documentation structure (3-funnel choice over Diátaxis-strict or surface-first)
-- ADR-093 — Drop `DESIGN.md` and `MIGRATION.md` without redirect stubs
-- ADR-094 — README honesty boundaries (no untested runtime claims; no competitor rows; size-limit-enforced bundle bound)
+- R-092 — Audience-first documentation structure (3-funnel choice over Diátaxis-strict or surface-first)
+- R-093 — Drop `DESIGN.md` and `MIGRATION.md` without redirect stubs
+- R-094 — README honesty boundaries (no untested runtime claims; no competitor rows; size-limit-enforced bundle bound)

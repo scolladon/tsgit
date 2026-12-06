@@ -23,7 +23,7 @@ The staged column literally computes a full `DiffChange` (with `oldId`/`newId`/
 caller holding a `ChangeEntry` cannot read the blobs that form the diff without
 re-resolving HEAD's tree, the index, and the working file from scratch.
 
-23.2c (ADR-256) already made the **unmerged** column self-describing — each
+23.2c (R-256) already made the **unmerged** column self-describing — each
 `UnmergedEntry` carries its per-stage `base`/`ours`/`theirs` `{ id, mode }`
 blobs, lossless against `git status --porcelain=v2`'s `u` line. **23.4h finishes
 the job for the staged and working-tree columns:** every changed path becomes a
@@ -32,7 +32,7 @@ mirroring porcelain v2's ordinary changed-entry line.
 
 This is an **ergonomics + correlation** pass, not new git behaviour: no SHA, ref,
 reflog, on-disk state, or refusal changes. It restructures the public
-`StatusResult` shape (breaking — allowed in the 23.4 window, ADR-260's
+`StatusResult` shape (breaking — allowed in the 23.4 window, R-260's
 no-release-bundling note) and stops discarding data already in hand.
 
 ## Faithfulness anchor (git)
@@ -51,16 +51,16 @@ no-release-bundling note) and stops discarding data already in hand.
   blob is **not** hashed by git (the file may not be in the object store), so
   there is no `hW` — git prints only `mW`.
 - Untracked paths are a separate `? <path>` line (no mode, no oid).
-- Unmerged paths are a separate `u` line (out of scope here — owned by ADR-256).
+- Unmerged paths are a separate `u` line (out of scope here — owned by R-256).
 
 `ChangedPath` is the structured form of that ordinary line: `staged`/`unstaged`
 are the X/Y kinds; `head`/`index` carry `{ id, mode }`; `worktree` carries
 `{ mode }` only (no oid — faithful to git's missing `hW`). The library renders no
 status string; the interop test reconstructs both `--porcelain` (v1) and
 `--porcelain=v2` from the structured fields and asserts byte-equality with real
-`git` (ADR-249 — structured output, not cosmetics).
+`git` (R-249 — structured output, not cosmetics).
 
-## Decisions (ADR-269)
+## Decisions (R-269)
 
 Two load-bearing choices, settled with the user:
 
@@ -70,7 +70,7 @@ Two load-bearing choices, settled with the user:
    states for a path live on **one** record — directly closing M3's
    "staged vs unstaged" cross-column stitch — and the endpoints make the hunks
    one `readBlob` away. `unmerged` stays a separate field (git models conflicts
-   as a distinct category; ADR-256), and **untracked** becomes its own
+   as a distinct category; R-256), and **untracked** becomes its own
    `untracked: ReadonlyArray<FilePath>` field (git's separate `?` lines; keeps a
    path that is both staged-deleted and on-disk — `rm --cached` — as two clean
    sources instead of one overloaded record).
@@ -262,13 +262,13 @@ the public primitive barrel.
 
 ## Non-goals / out of scope
 
-- **No `withHunks`** — endpoints only (ADR-269 decision 2).
+- **No `withHunks`** — endpoints only (R-269 decision 2).
 - **No rename detection** — `status` stays `--no-renames`-faithful (the staged
   diff never emits renames; the working pass is per-entry). No porcelain v2 `2`
   rename lines.
 - **No submodule state** in records — the `sub` field of git's `1`/`2` lines is
   always `N...` for the non-submodule paths tsgit's status models; not surfaced.
-- **`unmerged` unchanged** — already self-describing (ADR-256). Adding the
+- **`unmerged` unchanged** — already self-describing (R-256). Adding the
   conflict-path **worktree mode** (`mW` of the `u` line) so `UnmergedEntry` can
   reconstruct the full v2 `u` line is a logged follow-up (**23.4m**), not this PR.
 - **Read-model convergence** (commands as projections over a unified read model)

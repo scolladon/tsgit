@@ -1,12 +1,12 @@
 # Design — a dedicated module owns the one working-tree-write `joinPath`
 
-> Brief: 24.9p (ADR-340) consolidated the working-tree-write path join into ONE shared, trailing-slash-collapsing
+> Brief: 24.9p (R-340) consolidated the working-tree-write path join into ONE shared, trailing-slash-collapsing
 > `joinPath` in `primitives/internal/write-working-tree-file.ts`. `commands/internal/apply-sparse-checkout.ts` still
 > keeps its OWN private workdir-join helper that DELIBERATELY tolerates a doubled separator (no collapse), and the same
 > shared file inlines a fourth non-collapsing copy in `removeWorkingTreeFile`. Reach the "exactly ONE `joinPath`" north
 > star — after confirming the collapse difference is harmless for sparse-checkout.
-> Status: draft → self-reviewed ×3 → ADR conversation done → **revised against ADR-357** → ready for the planner.
-> Decision: ADR-357 chose to **extract** the helper into its own dedicated module and **fold the fourth copy now** (see
+> Status: draft → self-reviewed ×3 → ADR conversation done → **revised against R-357** → ready for the planner.
+> Decision: R-357 chose to **extract** the helper into its own dedicated module and **fold the fourth copy now** (see
 > Decision candidates — D1/D2 DECIDED).
 > Scope: behaviour-preserving internal refactor — no new git surface, no public-API change, no on-disk-state change.
 
@@ -26,7 +26,7 @@ Its comment claims the doubled `//` (when `workdir` ends with `/`) is "harmless 
 - L84-86 — `ctx.fs.exists(absPath)` then `isWorkingTreeDirty(ctx, absPath, entry.id)` (partition step);
 - L140 — `ctx.fs.exists(joinPath(workdir, entry.path))` (changeset-build step).
 
-24.9p (ADR-340) created the canonical join in `primitives/internal/write-working-tree-file.ts` (L35):
+24.9p (R-340) created the canonical join in `primitives/internal/write-working-tree-file.ts` (L35):
 
 ```
 export const joinPath = (workDir: string, path: FilePath): string =>
@@ -42,7 +42,7 @@ inline non-collapsing copy** in the same shared file: `removeWorkingTreeFile` (L
 helper with bare `` `${ctx.layout.workDir}/${path}` ``.
 
 > **Pre-chewed-context correction (recorded per the verify-independently mandate).** The brief framed the shared
-> `joinPath` as living in `apply-changeset.ts`. It does NOT: 24.9p/ADR-340 already **moved** it into
+> `joinPath` as living in `apply-changeset.ts`. It does NOT: 24.9p/R-340 already **moved** it into
 > `write-working-tree-file.ts:35`, and `apply-changeset.ts` now merely *imports* it from there. The "third copy" this
 > item unifies is the sparse one; the inline one inside `removeWorkingTreeFile` is effectively a **fourth** copy in
 > the same file (see D2). Three other `joinPath` definitions exist in the tree — `walk-submodules.ts:106`,
@@ -52,13 +52,13 @@ helper with bare `` `${ctx.layout.workDir}/${path}` ``.
 
 ### Constraints that bind this change
 
-- **ADR-226 (git-faithfulness prime directive):** replicate git's observable behaviour byte-for-byte. This is a
+- **R-226 (git-faithfulness prime directive):** replicate git's observable behaviour byte-for-byte. This is a
   behaviour-preserving refactor — no new git behaviour to pin. The faithfulness obligation is the **inverse**: prove
   the change is observationally byte-identical (no SHA / ref / reflog / state-file / refusal / structured-output
   change, no working-tree path difference), so the existing sparse-checkout + interop suites remain the regression
   authority. The harmlessness proof below discharges it.
-- **ADR-249 (structured data only):** unaffected — no rendering, no display string, no public surface touched.
-- **ADR-340 (one shared mode-aware writer / one join):** the north star this item closes for the sparse path.
+- **R-249 (structured data only):** unaffected — no rendering, no display string, no public surface touched.
+- **R-340 (one shared mode-aware writer / one join):** the north star this item closes for the sparse path.
 - **Hexagonal dependency rule:** `commands → primitives` is legal. `apply-sparse-checkout` (commands/internal)
   already imports from `primitives/` (`apply-changeset`, `read-index`), and several `commands/internal` peers already
   import from `primitives/internal/` (`repo-state.ts`, `index-update.ts`, `build-ignore-evaluator.ts`). Importing the
@@ -135,20 +135,20 @@ When this ships:
    `removeWorkingTreeFile`'s inline `` `${ctx.layout.workDir}/${path}` ``) are gone; every working-tree-write join site
    — `write-working-tree-file.ts` (`writeWorkingTreeFile` / `writeWorkingTreeEntry` / `removeWorkingTreeFile`),
    `apply-changeset.ts`, and `apply-sparse-checkout.ts` — imports the shared collapsing `joinPath` from the new module.
-   (The "exactly ONE working-tree-write `joinPath`" north star ADR-340 opened is closed.)
+   (The "exactly ONE working-tree-write `joinPath`" north star R-340 opened is closed.)
 2. `write-working-tree-file.ts` does **not** re-export `joinPath` — no indirection; its sole external consumer
    (`apply-changeset.ts`) is repointed onto the new module directly. (Confirmed: `apply-changeset.ts` is the only
    external importer and no barrel re-exports it.)
 3. The sparse-checkout and merge/stash behaviour is **unchanged**: same files materialised / removed / retained, same
    index skip-worktree bits, same `status` truthfulness — under cone AND non-cone, on memory AND node.
-4. No public surface / option change; `api.json`, command surfaces, refusal conditions, reflogs, and ADR-249 untouched.
+4. No public surface / option change; `api.json`, command surfaces, refusal conditions, reflogs, and R-249 untouched.
 5. The existing sparse-checkout unit + interop suites and the helper-home + merge/stash suites stay green **unchanged**
    (they are the behaviour-preservation guard), and touched code keeps 100% line/branch coverage + 0 surviving
    mutants — including the relocated `joinPath` (Stryker mutates the new file; see Test strategy).
 
 ## Design
 
-ADR-357 fixes the shape: the single `joinPath` moves into its **own dedicated module**, and **all four** former join
+R-357 fixes the shape: the single `joinPath` moves into its **own dedicated module**, and **all four** former join
 sites converge on it now (the fourth — `removeWorkingTreeFile`'s inline — folded in this change). The verbatim symbol
 moves; no logic changes.
 
@@ -226,11 +226,11 @@ unreachable-or-equivalent (harmlessness proof above).
 
 | # | Choice | Alternatives (≤3) | Outcome | Why |
 |---|---|---|---|---|
-| **D1 — where the unified `joinPath` lives** | The sparse path needs the one shared collapsing join; which module owns it. | **(a)** Import the existing shared `joinPath` from `primitives/internal/write-working-tree-file.ts` as-is. **(b)** Extract `joinPath` into a new dedicated module (`primitives/internal/join-working-tree-path.ts`) that every working-tree-write join site imports. **(c)** No-op — keep the private copy. | **DECIDED → (b)** (ADR-357) | The user chose extraction over import-as-is, against the prior draft's recommendation of (a). Harmlessness being proven rules out (c). The dedicated module gives the path util a self-naming home rather than cementing it as a member of a file named for working-tree *writing*; a future call site has one obvious place to import from. Cost — repointing the two existing importers' import lines — is accepted as a naming-correctness improvement (pure import churn, no logic moves). Folded into the Design above as settled. |
-| **D2 — fold `removeWorkingTreeFile`'s inline 4th copy?** | `removeWorkingTreeFile` (`write-working-tree-file.ts:96`) inlines a non-collapsing `` `${ctx.layout.workDir}/${path}` `` instead of calling the shared `joinPath`. | **(a)** Fold it now (one-liner, same file, same north star, same harmlessness proof). **(b)** Leave it; record a follow-up. **(c)** Leave it, no follow-up. | **DECIDED → (a)** (ADR-357) | The user chose to fold the fourth copy in this change. Identical harmlessness argument (`removeWorkingTreeFile`'s path only reaches `rmIfExists` → `lstat`/`rm`, pure FS, never a matcher; both adapters `//`-normalise; `ctx.layout.workDir` never ends in `/`); already-covered call site (`write-working-tree-file.test.ts:357,373`). After the fold the canonical helper's own file no longer bypasses it — internally self-consistent. Folded into the Design above as settled. |
+| **D1 — where the unified `joinPath` lives** | The sparse path needs the one shared collapsing join; which module owns it. | **(a)** Import the existing shared `joinPath` from `primitives/internal/write-working-tree-file.ts` as-is. **(b)** Extract `joinPath` into a new dedicated module (`primitives/internal/join-working-tree-path.ts`) that every working-tree-write join site imports. **(c)** No-op — keep the private copy. | **DECIDED → (b)** (R-357) | The user chose extraction over import-as-is, against the prior draft's recommendation of (a). Harmlessness being proven rules out (c). The dedicated module gives the path util a self-naming home rather than cementing it as a member of a file named for working-tree *writing*; a future call site has one obvious place to import from. Cost — repointing the two existing importers' import lines — is accepted as a naming-correctness improvement (pure import churn, no logic moves). Folded into the Design above as settled. |
+| **D2 — fold `removeWorkingTreeFile`'s inline 4th copy?** | `removeWorkingTreeFile` (`write-working-tree-file.ts:96`) inlines a non-collapsing `` `${ctx.layout.workDir}/${path}` `` instead of calling the shared `joinPath`. | **(a)** Fold it now (one-liner, same file, same north star, same harmlessness proof). **(b)** Leave it; record a follow-up. **(c)** Leave it, no follow-up. | **DECIDED → (a)** (R-357) | The user chose to fold the fourth copy in this change. Identical harmlessness argument (`removeWorkingTreeFile`'s path only reaches `rmIfExists` → `lstat`/`rm`, pure FS, never a matcher; both adapters `//`-normalise; `ctx.layout.workDir` never ends in `/`); already-covered call site (`write-working-tree-file.test.ts:357,373`). After the fold the canonical helper's own file no longer bypasses it — internally self-consistent. Folded into the Design above as settled. |
 | **D4 — does the new standalone module get its own unit test?** | Extracting `joinPath` into a file with no co-located test raises a *new* question: where do its mutants get killed? | **(a)** No dedicated test — the moved `joinPath` stays covered transitively by the existing tests that already exercise both branches across the import graph: `write-working-tree-file.test.ts` (non-slash `workDir` via the writers) + `apply-sparse-checkout.test.ts:376-398` (trailing-slash). **(b)** Add a dedicated `join-working-tree-path.test.ts` asserting both branches (slash + non-slash) directly. **(c)** (a) now, add a dedicated test only if the scoped mutation gate surfaces a survivor. | **RESOLVED → (a)** (test-strategy detail; not user-facing) | This is a genuinely-new sub-question the extraction raises, but it is a test-strategy detail, so it is resolved here, not deferred. Three verified facts decide it: **(1)** the moved `joinPath` is byte-identical code — relocating a symbol does not change which tests cover it, since Stryker resolves mutants through the import graph, not file co-location. **(2)** Both branches are already exercised: `write-working-tree-file.test.ts` only ever uses the non-slash `DEFAULT_WORK_DIR = '/repo'` (kills the `endsWith==false` arm and the `${workDir}/${path}` template mutant); `apply-sparse-checkout.test.ts:392` hand-builds a trailing-slash `Context` (kills the `endsWith==true` arm and the `${workDir}${path}` template mutant). After the move these tests drive the *same* symbol through `import`. **(3)** application-layer files are outside the line-coverage denominator (coverage gates domain/adapters only), but Stryker mutates **all** `src` including the new file (`mutate: ["src/**/*.ts", "!src/**/index.ts", …]`) — so the mutants must be killed, and per (1)+(2) they are, by the two existing tests. A dedicated test would duplicate that coverage for zero new kills (DRY / "no contrived tests"). **(b)** is rejected as redundant; **(c)** is the safety net the slice gate already encodes — if the scoped mutation run shows a survivor on the new file, the plan adds the targeted test then. Net: ship with no dedicated test; the slice gate empirically confirms it. |
 
-D1 and D2 are DECIDED by ADR-357 and folded into the design as settled. D4 is a resolved test-strategy detail (not a
+D1 and D2 are DECIDED by R-357 and folded into the design as settled. D4 is a resolved test-strategy detail (not a
 user decision). No remaining load-bearing choice is left open for the user.
 
 ## Test strategy
@@ -333,7 +333,7 @@ End-state after this change: **exactly one** working-tree-write `joinPath`, in i
   (path-segment → repo-relative `FilePath` for tree-walk prefixing), not the workdir-onto-relative absolute-path join.
   Not part of the "one working-tree-write `joinPath`" north star; untouched.
 - **Any public surface / option / on-disk-state change** — none. This is a pure internal de-duplication; `api.json`,
-  command surfaces, refusal conditions, reflogs, and structured output are untouched (ADR-249/226 unaffected).
+  command surfaces, refusal conditions, reflogs, and structured output are untouched (R-249/R-226 unaffected).
 - **A re-export of `joinPath` from `write-working-tree-file.ts`** — explicitly NOT done; the one external importer
   (`apply-changeset.ts`) is repointed onto the new module directly, so no indirection is introduced.
 - **New empirical git pins** — not needed; no git behaviour changes (the harmlessness proof + unchanged green suites
@@ -638,7 +638,7 @@ When this expansion ships, in addition to the family-A requirements above:
    same status/add/stash/blame/submodule on-disk + index outcomes, same hooks dir resolution, same gitignore/gitattributes
    loads, same child-submodule contexts (Part 1); same submodule walk paths, working-tree walk paths, and `mv` index+tree
    readback (Part 2). No SHA / ref / reflog / state-file / refusal / structured-output change; no public surface / option
-   / `api.json` change (ADR-249/226 unaffected).
+   / `api.json` change (R-249/R-226 unaffected).
 6. The existing suites stay green **unchanged** (they are the regression authority); touched code keeps its coverage
    posture and **0 surviving mutants** — including the widened `joinPath` (both branches) and the new `joinPathSegment`
    (both branches) (Stryker mutates all `src`). The one **pre-existing** `Stryker disable` on `read-gitignore.ts`'s
@@ -800,7 +800,7 @@ appears).
   the empty branch is left exactly as-is.
 - **Any behaviour change, public surface, option, or on-disk-state change** — none. Pure internal de-duplication +
   signature widening; `api.json`, command surfaces, refusal conditions, reflogs, structured output untouched
-  (ADR-249/226 unaffected).
+  (R-249/R-226 unaffected).
 
 ## Erratum — the browser workDir is `/`, not slash-free (corrected post-integration)
 

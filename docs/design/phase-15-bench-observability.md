@@ -30,7 +30,7 @@ visible over time** — but they are otherwise independent slices.
   **disabled** (comment block in `ci.yml` Stage 7) — `github-action-benchmark@v1`
   rejects the vitest output shape.
 - **Mutation:** `stryker.config.json` (vitest runner, mutates `src/**`);
-  `ci.yml` `mutation` job runs `runs-on: ubuntu-latest` only. ADR-044 explicitly
+  `ci.yml` `mutation` job runs `runs-on: ubuntu-latest` only. R-044 explicitly
   deferred per-OS mutation to "Phase 15.4".
 - **Coverage scope:** `vitest.config.ts` `coverage.include` is `src/**` only.
   Everything Phase 15 adds lives in `scripts/`, `test/bench/`, or
@@ -138,7 +138,7 @@ same code against a bigger cached repo.
 every CI run is prohibitive, so `TSGIT_BENCH_LARGE` is set only for local
 scale checks and manual `workflow_dispatch`. The medium fixture runs in the
 nightly `bench.yml`, with the cache directory restored via `actions/cache`
-keyed on `FIXTURE_GENERATOR_VERSION`. See ADR-054.
+keyed on `FIXTURE_GENERATOR_VERSION`. See R-054.
 
 ### 2.3 Profiling driver (15.3)
 
@@ -160,7 +160,7 @@ message and exits non-zero so the developer knows to install `git`.
 
 ### 2.4 Per-OS mutation CI (15.4)
 
-ADR-044 deferred per-OS mutation to 15.4. The decision (ADR-055): a **nightly**
+R-044 deferred per-OS mutation to 15.4. The decision (R-055): a **nightly**
 cron workflow, **not** a per-PR job.
 
 - New `.github/workflows/mutation-os.yml`: `schedule` cron + `workflow_dispatch`,
@@ -315,11 +315,11 @@ New `package.json` scripts: `bench:fixture` (15.1/15.2), `profile` (15.3).
 
 ## 5. Key decisions → ADRs
 
-- **ADR-054** — Bench fixture generation & caching: `git fast-import` +
+- **R-054** — Bench fixture generation & caching: `git fast-import` +
   `~/.cache/tsgit-bench` version-keyed cache; large fixture opt-in
   (`TSGIT_BENCH_LARGE`), medium fixture in nightly CI via `actions/cache`.
-- **ADR-055** — Per-OS mutation runs nightly, not per-PR (extends ADR-044).
-- **ADR-056** — Benchmark-snapshot converter: median-ms metric,
+- **R-055** — Per-OS mutation runs nightly, not per-PR (extends R-044).
+- **R-056** — Benchmark-snapshot converter: median-ms metric,
   `customSmallerIsBetter`, stable `<scenario> > <bench>` naming.
 
 Profiling output location (15.3) and the bench DSL shape (15.5) are

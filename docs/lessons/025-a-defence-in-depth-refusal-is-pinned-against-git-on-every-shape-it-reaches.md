@@ -6,7 +6,7 @@ phases: [review]
 kind: anti-pattern
 trigger: a review fix that adds a refusal "to be safe" beside the faithful fix
 evidence:
-  - docs/adr/1137-the-ref-walk-skips-an-unreadable-refs-root-as-git-does.md
+  - docs/RULINGS.md:1143
   - test/integration/ref-listing-interop.test.ts:552
 source: { run: fsck-broken-ref-chain-unreadable, phase: review, date: 2026-10-31 }
 status: active
@@ -38,7 +38,7 @@ If a route git refuses still reaches the guard, fix that route instead of the gu
 
 ## Evidence
 
-- `docs/adr/1137-the-ref-walk-skips-an-unreadable-refs-root-as-git-does.md` — the reversal and its
+- `R-1137` — the reversal and its
   pins.
 - `test/integration/ref-listing-interop.test.ts:552` — the linked-worktree own-root rows (000, 0300)
   the extra refusal broke.

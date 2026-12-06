@@ -38,23 +38,23 @@ cache with the parsed one.
 
 ### Prior decisions that constrain this design
 
-- **ADR-226 — git-faithfulness prime directive.** Refusal conditions are part of
+- **R-226 — git-faithfulness prime directive.** Refusal conditions are part of
   the observable surface. DC-1 below is precisely a refusal-surface question, so it
   needs an ADR either way; §"Empirically pinned matrices" is the evidence base.
-- **ADR-514 — `diffTrees`-local byte comparison, not a global oid representation
-  change.** This design is the *completion* of ADR-514's Option 1: 514 moved the
+- **R-514 — `diffTrees`-local byte comparison, not a global oid representation
+  change.** This design is the *completion* of R-514's Option 1: 514 moved the
   comparison to bytes but left `parseTreeContent` materialising every entry
   upstream of it. The end-to-end `Uint8Array` `ObjectId` remains **foreclosed**;
   `ObjectId` stays a branded hex string and `ObjectId.fromRaw`'s trusted path stays
   the only hex-conversion route.
-- **ADR-515 — `flattenTree` is the bulk traversal path.** P5 optimises exactly the
+- **R-515 — `flattenTree` is the bulk traversal path.** P5 optimises exactly the
   path 515 blessed; `walkTree` keeps its per-entry streaming shape untouched.
-- **ADR-243 / `design/diff-recursive-tree-diff.md`.** `recursive` is a public
+- **R-243 / `design/diff-recursive-tree-diff.md`.** `recursive` is a public
   `DiffOptions` flag; `format: 'patch'` always recurses. P4 optimises that path's
   hot loop and must not reshape it.
-- **ADR-249 — structured data, not cosmetics.** The raw walk emits the same
+- **R-249 — structured data, not cosmetics.** The raw walk emits the same
   `DiffChange` shapes as today. No new option, no rendered string, no API reshape.
-- **ADR-505 / `docs/perf/hot-paths.json`.** `pack-read` and `blame` are registered
+- **R-505 / `docs/perf/hot-paths.json`.** `pack-read` and `blame` are registered
   hot operations that both traverse trees; P5 lifts them alongside the diff.
 
 ### Current code shape (the tax being removed)
@@ -174,7 +174,7 @@ the empirical ground for `compareCursorNames`' virtual `/`.
    by construction — that is the whole of DC-1, and Pin B shows today's behaviour is
    already divergent there. This requirement deliberately does not extend to them.
 2. **No public API reshape.** `DiffChange`, `TreeDiff`, `DiffOptions`, `FlatTree`
-   are untouched (ADR-249).
+   are untouched (R-249).
 3. **Zero string allocation for TREESAME entries.** No `bytesToHex`, no
    `TextDecoder`, no `Set<string>`, no `TreeEntry` object on the unchanged path.
 4. **Zero per-entry allocation in the merge-join.** Two cursors per level, advanced
@@ -274,7 +274,7 @@ what `parseTreeContent` produces today (`{ entries: [] }`).
 **Mutability is the point and is deliberately scoped.** The house rule is
 immutable-by-default; this struct is the documented exception, justified by
 requirement 4 and precedented in-tree by `walk-tree.ts`'s `interface Counter {
-value: number }` and the commit priority-queue heap (ADR-465–467). The struct is
+value: number }` and the commit priority-queue heap (R-465–R-467). The struct is
 module-private in effect: it never escapes `diffRawTrees`/`flattenTree`, and every
 value that *does* escape (`DiffChange`, `FlatTreeEntry`) is a fresh immutable
 object literal built by an emit helper. No caller can observe a mutated cursor.
@@ -349,7 +349,7 @@ the existing, independently-tested `treeEntryCompare` as a differential oracle.
 
 - `cursorName(c)` → `decode(buf.subarray(nameStart, nameEnd))`
 - `cursorOid(c)` → `ObjectId.fromRaw(buf.subarray(oidStart, oidStart + digestLength))`
-  (ADR-514's trusted no-regex path)
+  (R-514's trusted no-regex path)
 - `cursorMode(c)` → a **byte-level mode matcher** in `file-mode.ts`:
   a length + byte switch over the five `FILE_MODE` values plus `040000`, returning
   the interned constant with zero allocation; an unrecognised mode decodes *only on
@@ -487,7 +487,7 @@ per-entry walker, `walkRawSubtree`, which preserves duplicate-name entries
 feeds worktree materialisation, so `''`/`.`/`..`/embedded `/` stay refused there.
 The cost is nil — every non-directory entry is emitted anyway, so its name is
 decoded regardless; validation is one scan of an already-materialised string.
-`walkTree` itself is untouched (ADR-515).
+`walkTree` itself is untouched (R-515).
 
 ### Bounded subtree prefetch
 
@@ -563,7 +563,7 @@ diff / show / patch-id / rebase / blame / range-diff        (commands)
         │ recursive: true
         ▼
 diff-trees primitive ── readRawTree ─┐        flatten-tree primitive
-   diffRecursiveLevel                │             │  (bulk path, ADR-515)
+   diffRecursiveLevel                │             │  (bulk path, R-515)
         │                            ▼             ▼
         │                    read-object: readRawObject / readObject
         │                            │
@@ -729,7 +729,7 @@ be handed a `Tree`.
 
 1. **A permanent differential property test (recommended).** `diffRawTrees(
    serializeTreeContent(a), serializeTreeContent(b), SHA1_CONFIG) ≡ diffTrees(a, b)`
-   over arbitrary name-deduplicated trees (ADR-134 lens 2; `serializeTreeContent`
+   over arbitrary name-deduplicated trees (R-134 lens 2; `serializeTreeContent`
    canonicalises the order, and the `diffTrees` oracle re-sorts, so the two sides
    are comparable by construction — reuse `tree.properties.test.ts`'s existing
    `dedupeByName` helper), plus `compareCursorNames ≡ treeEntryCompare` (lens 1/3).
@@ -765,7 +765,7 @@ be handed a `Tree`.
   returns the interned constant for all six accepted forms and throws
   `INVALID_FILE_MODE` carrying the decoded string for an unknown mode.
 - **P2/P3 (property — `tree-cursor.properties.test.ts`, `raw-tree-diff.properties.test.ts`).**
-  Per DC-7 and ADR-134/136: (lens 1, `numRuns: 200`) cursor-walk over
+  Per DC-7 and R-134/R-136: (lens 1, `numRuns: 200`) cursor-walk over
   `serializeTreeContent(t)` yields the same `(mode, name, oid)` sequence as
   `parseTreeContent`; (lens 1/3, 200) `sign(compareCursorNames(a, b)) ===
   sign(treeEntryCompare(a, b))` for arbitrary entries, including shared-prefix and
@@ -794,7 +794,7 @@ be handed a `Tree`.
   -t tree -w --stdin --literally` in the harness's isolated repo, run real `git
   diff-tree -r` via `gitAsync` (scrubbed `GIT_*`, isolated `HOME`, signing off) and
   assert tsgit either reproduces git's change list *from the structured fields*
-  (ADR-249: the test reconstructs git's raw line, the library emits none) or
+  (R-249: the test reconstructs git's raw line, the library emits none) or
   refuses with the documented code — per whatever DC-1 settles. Pin C's five mode
   rows and Pin D's ordering get cases in the same file. Reuse the shared
   `beforeAll` repo + 60 s timeout convention (heavy git-spawning interop under
@@ -822,7 +822,7 @@ be handed a `Tree`.
   after this lands (its share will move once the walk is 4–5× cheaper).
 - **`bytesToHex` micro-optimisation.** The calls are *eliminated* on the TREESAME
   path, not accelerated; the ~3k emitted entries keep the existing `HEX_TABLE` join.
-- **The end-to-end `Uint8Array` `ObjectId`.** Foreclosed by ADR-514; reopening it
+- **The end-to-end `Uint8Array` `ObjectId`.** Foreclosed by R-514; reopening it
   needs its own ADR and its own project.
 - **`normalizeFileMode`'s `canon_mode` divergence** (Pin C: `100664`, `40644`,
   `0100644` refused where git canonicalises). Pre-existing, untouched here, and
@@ -837,5 +837,5 @@ be handed a `Tree`.
   parsed path is the divergent one. Closing it is a three-line change (drop the sort
   in `entriesOf`) with a merge/stash blast radius; flagged here so the decision is
   taken knowingly rather than discovered later.
-- **`walkTree`'s per-entry streaming shape.** ADR-515 settled it; `flattenTree` is
+- **`walkTree`'s per-entry streaming shape.** R-515 settled it; `flattenTree` is
   the bulk path and the only one reworked.

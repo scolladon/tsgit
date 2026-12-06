@@ -5,7 +5,7 @@ Read a file's **bytes as of a revision** — the structured equivalent of
 resolve → peel → descend → read dance into one call and guarantees the addressed
 object is a **blob**, returning the file's content plus its tree-entry metadata
 (oid + mode). The library renders nothing; the caller owns any display
-([ADR-262](../../adr/262-read-file-at-command-surface.md)).
+([R-262](../../RULINGS.md)).
 
 ## Signature
 
@@ -68,5 +68,5 @@ if (link.mode === '120000') {
 
 - Primitives: [`readBlob`](../primitives/read-blob.md), [`readTree`](../primitives/read-tree.md), [`readObject`](../primitives/read-object.md)
 - Related commands: [`show`](show.md), [`catFile`](cat-file.md), [`revParse`](rev-parse.md)
-- ADRs: [262](../../adr/262-read-file-at-command-surface.md), [249](../../adr/249-describe-structured-data-only.md)
+- Rulings: [R-262](../../RULINGS.md), [R-249](../../RULINGS.md)
 - Roadmap: Phase 23 — Inspection (v3)

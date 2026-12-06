@@ -4,12 +4,12 @@
 > `renameInWorkingTree` moves a directory leaf by leaf and the index is written only afterwards. git
 > `rename(2)`s the directory in one step. Move a directory in one `fs.rename` wherever the adapter
 > can. Keep a hardened leaf-by-leaf path for adapters that cannot (OPFS) behind a port capability.
-> Status: draft → self-reviewed ×3 → accepted → revised against ADR-1217..1222 (D4 deviates:
+> Status: draft → self-reviewed ×3 → accepted → revised against R-1217..R-1222 (D4 deviates:
 > `skipErrors` copies git's data-destroying `-k` arms; ledger row 32.72 is folded) → revised
-> against ADR-1223 (N1: a refused rename is a `skipped` entry, `'rename-failed'`) and ADR-1224
+> against R-1223 (N1: a refused rename is a `skipped` entry, `'rename-failed'`) and R-1224
 > (N2 deviates: under `skipErrors` a partial entry-by-entry move is removed from the destination)
-> → revised against ADR-1226 (a destination beyond a symbolic link: R15–R17, § 8, rows Y1–Y20)
-> → revised against ADR-1227 (an existing destination reached through a link and git's index
+> → revised against R-1226 (a destination beyond a symbolic link: R15–R17, § 8, rows Y1–Y20)
+> → revised against R-1227 (an existing destination reached through a link and git's index
 > replacement: R18, § 9, rows Z1–Z21; an absent untracked source: R19, § 10, rows U1–U12)
 
 ## Context
@@ -37,7 +37,7 @@ function has four more defects:
 The original mv design (`docs/design/mv-atomic-rename.md`, § Index reparent / Working-tree rename)
 specified "a single `fs.rename(source, target)`" for a directory. The leaf loop was introduced with
 the command (#92, 2026-05-29), when the memory adapter could not rename directories. No ADR chose
-it. Since ADR-815..825 the memory adapter renames directories natively. The doc comment on
+it. Since R-815..R-825 the memory adapter renames directories natively. The doc comment on
 `renameInWorkingTree` ("the memory and OPFS adapters are file-oriented") is stale for memory.
 
 ### Code map (names, not line numbers)
@@ -45,7 +45,7 @@ it. Since ADR-815..825 the memory adapter renames directories natively. The doc 
 | Where | Symbol | Role today |
 |---|---|---|
 | `src/application/commands/internal/working-tree.ts` | `renameInWorkingTree(ctx: Context, rawFrom: string, rawTo: string): Promise<void>` | validates both ends, then `moveNode` |
-| same | `moveNode(ctx, from: MoveEnd, to: MoveEnd)`, `moveLeaf(ctx, fromAbs, to: MoveEnd)`, `MoveEnd { abs, rel }`, `childOf` | `lstat` → directory: `readdir` + recurse + `rmRecursive(src)`; leaf: `mkdir(dirname(dst))` + `rename`. `moveLeaf` relabels `PATH_TOO_LONG` to `pathTooLong(to.rel)` (ADR-1194) |
+| same | `moveNode(ctx, from: MoveEnd, to: MoveEnd)`, `moveLeaf(ctx, fromAbs, to: MoveEnd)`, `MoveEnd { abs, rel }`, `childOf` | `lstat` → directory: `readdir` + recurse + `rmRecursive(src)`; leaf: `mkdir(dirname(dst))` + `rename`. `moveLeaf` relabels `PATH_TOO_LONG` to `pathTooLong(to.rel)` (R-1194) |
 | `src/application/commands/mv.ts` | `mv` | under the index lock: plan → `applyToIndex` (in memory) → `renameInWorkingTree` per plan item → `lock.commit`. A throw releases the lock without a commit |
 | same | `PlanItem { source, target, entries }`, `Plan { planned, skipped }`, `buildPlan`, `applyToIndex(pathRules, byPath, planned)` (validates each repathed path with `validateIndexPath`, then `delete` + `set`), `plannedMoves`, `classifySource`, `refusal`, `MvSkipReason` | `skipErrors` today only collects planning refusals into `skipped`; an execution-time refusal throws whatever the flag. `Verdict.skip` and `refusal(reason: MvSkipReason, …)` share the public union. `lstatOrUndefined(ctx, path)` maps every `lstat` failure to `undefined` |
 | `src/application/commands/internal/working-tree.ts` | `removeDirectory(ctx, rawPath)`, `repoPath`, `validateWorkingTreePathOn` | `removeDirectory` refuses a missing or non-directory path with `CHECKOUT_OVERWRITE_DIRTY`, then `rmRecursive` |
@@ -60,33 +60,33 @@ it. Since ADR-815..825 the memory adapter renames directories natively. The doc 
 
 ### Constraining ADRs
 
-- ADR-226 (prime directive), ADR-249 (structured data only; interop rebuilds git's view from fields).
-- ADR-200 / 201 / 202 (mv API, options, granular `MV_*` codes), ADR-205 (porcelain interop scope).
-- ADR-705 (optional `atomicRename`: the absence of a capability is a documented answer), ADR-873
-  (an optional port member with a fallback that gives the same answer). Both are precedents for ADR-1217.
-- ADR-815..825: the rename kind rules. ADR-817: a directory renamed into itself refuses before the
-  kind check. ADR-823: atomic only where the platform renames in one step.
-- ADR-1194: `mv` relabels `PATH_TOO_LONG` from the rename to the repo-relative destination. This
+- R-226 (prime directive), R-249 (structured data only; interop rebuilds git's view from fields).
+- R-200 / 201 / 202 (mv API, options, granular `MV_*` codes), R-205 (porcelain interop scope).
+- R-705 (optional `atomicRename`: the absence of a capability is a documented answer), R-873
+  (an optional port member with a fallback that gives the same answer). Both are precedents for R-1217.
+- R-815..R-825: the rename kind rules. R-817: a directory renamed into itself refuses before the
+  kind check. R-823: atomic only where the platform renames in one step.
+- R-1194: `mv` relabels `PATH_TOO_LONG` from the rename to the repo-relative destination. This
   design extends the relabel to the one-step directory rename. Its consequence "a too-long source
   descendant of a directory move keeps naming itself" becomes leaf-path only (§ Design 3).
-- ADR-1048 (removing a refusal git does not make ships as `fix`), ADR-1190 + DOCTRINE D-3 (a new
+- R-1048 (removing a refusal git does not make ships as `fix`), R-1190 + DOCTRINE D-3 (a new
   refusal in an edited function is folded and marked breaking), DOCTRINE D-2.
-- DOCTRINE D-4 + ADR-936 / ADR-937: faithfulness binds git's data-destroying arms on skip and error
+- DOCTRINE D-4 + R-936 / R-937: faithfulness binds git's data-destroying arms on skip and error
   paths.
-- This change's own ADRs: ADR-1217 (port capability), ADR-1218 (entry-by-entry path), ADR-1219
-  (refusal surface), **ADR-1220** (`skipErrors` copies git's `-k` outcome, data loss included, and
-  folds ledger row 32.72), ADR-1221 (case-only rename under `core.ignorecase`), ADR-1222 (`fix(mv)!:`),
-  **ADR-1223** (a refused rename under `skipErrors` is reported as `skipped`,
-  `reason: 'rename-failed'`), **ADR-1224** (under `skipErrors` a failed entry-by-entry move ends in
-  git's state: what it created at the destination is removed; without `skipErrors` ADR-1218 stands).
-- **ADR-1226**: `mv` refuses a destination beyond a symbolic link as git does; under `skipErrors`
+- This change's own ADRs: R-1217 (port capability), R-1218 (entry-by-entry path), R-1219
+  (refusal surface), **R-1220** (`skipErrors` copies git's `-k` outcome, data loss included, and
+  folds ledger row 32.72), R-1221 (case-only rename under `core.ignorecase`), R-1222 (`fix(mv)!:`),
+  **R-1223** (a refused rename under `skipErrors` is reported as `skipped`,
+  `reason: 'rename-failed'`), **R-1224** (under `skipErrors` a failed entry-by-entry move ends in
+  git's state: what it created at the destination is removed; without `skipErrors` R-1218 stands).
+- **R-1226**: `mv` refuses a destination beyond a symbolic link as git does; under `skipErrors`
   each refused member is skipped in the index while the directory itself is still renamed through
   the link (§ 8).
-- **ADR-1227**: two pinned refusal mismatches in `validateMove` are folded (DOCTRINE D-3): an
+- **R-1227**: two pinned refusal mismatches in `validateMove` are folded (DOCTRINE D-3): an
   existing destination reached through a symbolic link, with git's index replacement under
-  `force` (§ 9), and an absent untracked source (§ 10). Both ride ADR-1222's `!`.
-- ADR-1170 (filing bar). Ledger row **32.72** (`mv -k` throws on a file rename the host refuses,
-  where git skips) leaves `docs/known-divergences.md` (ADR-1220, D-2).
+  `force` (§ 9), and an absent untracked source (§ 10). Both ride R-1222's `!`.
+- R-1170 (filing bar). Ledger row **32.72** (`mv -k` throws on a file rename the host refuses,
+  where git skips) leaves `docs/known-divergences.md` (R-1220, D-2).
 
 ## Requirements
 
@@ -100,7 +100,7 @@ it. Since ADR-815..825 the memory adapter renames directories natively. The doc 
   a linked worktree.
 - **R3 — all or nothing for the directory (node, memory), without `skipErrors`.** If the directory's
   own rename is refused, then the index is not written, nothing under the source has moved, and the
-  command throws (ADR-1219). Earlier pairs of a multi-source call keep git's documented state (moved
+  command throws (R-1219). Earlier pairs of a multi-source call keep git's documented state (moved
   on disk, index unwritten; mv design, § Execution order); a failure on the first pair moves nothing
   (row J).
 - **R4 — case-only directory rename (row 5), without `skipErrors`.** `mv d D` on a case-insensitive
@@ -110,15 +110,15 @@ it. Since ADR-815..825 the memory adapter renames directories natively. The doc 
   returns. The working-tree rename is skipped; every planned index entry of that directory is still
   repathed to the destination; after **every** pair's rename has run, the source directory is
   deleted recursively — untracked files, empty subdirectories and nested trees included — when no
-  index entry remains under it. The deletion is deliberate (ADR-1220, D-4) and happens on every
+  index entry remains under it. The deletion is deliberate (R-1220, D-4) and happens on every
   adapter, whatever the `TsgitError` refusal (`EINVAL` alias, `PATH_TOO_LONG`, any other adapter
-  refusal; R7). `skipped` holds `{ source: <the directory>, reason: 'rename-failed' }` (ADR-1223);
+  refusal; R7). `skipped` holds `{ source: <the directory>, reason: 'rename-failed' }` (R-1223);
   its members stay in `moved`, which is the index truth.
 - **R12 — `skipErrors`, a file whose rename fails (rows F, I; ledger 32.72).** The call returns. That
   pair is skipped: its index entry stays at the source, the file stays on disk, and the other pairs
   proceed. The file is absent from `moved` and `skipped` holds `{ source, reason: 'rename-failed' }`
-  (ADR-1223).
-- **R14 — `skipErrors`, a partial entry-by-entry move (ADR-1224).** When a directory's move fails
+  (R-1223).
+- **R14 — `skipErrors`, a partial entry-by-entry move (R-1224).** When a directory's move fails
   after it created entries at the destination (the leaf path, R6), the destination path is removed
   with everything beneath it, so the disk ends as git's (index repathed, source deleted by R11,
   nothing at the destination). The removal happens only when all three hold: the destination was
@@ -126,7 +126,7 @@ it. Since ADR-815..825 the memory adapter renames directories natively. The doc 
   source is abandoned (no lossy member keeps it, N3). The first guard is load-bearing: planning
   proves the destination absent, but an earlier pair of the same call can make it exist through a
   case alias (row L), and then it holds that pair's content. Without `skipErrors` nothing is
-  removed: ADR-1218's partial move stands.
+  removed: R-1218's partial move stands.
 - **R13 — index validation still precedes the first rename.** Every repathed index entry is checked
   against the index-path rules before any working-tree rename, as today, so an `INVALID_INDEX_ENTRY`
   refusal still leaves disk untouched.
@@ -139,19 +139,19 @@ it. Since ADR-815..825 the memory adapter renames directories natively. The doc 
   documented (non-atomic, like the browser's own `rename`). The leaf path neither cleans up nor
   reports progress. R11's source deletion and R14's destination removal are `mv`'s `skipErrors`
   arm, separate steps after the move has failed, not part of the move.
-- **R7 — error data (ADR-249).** A refused one-step directory rename surfaces unchanged (ADR-1219). Any
-  `PATH_TOO_LONG` raised by the rename names the repo-relative destination (ADR-1194). The
+- **R7 — error data (R-249).** A refused one-step directory rename surfaces unchanged (R-1219). Any
+  `PATH_TOO_LONG` raised by the rename names the repo-relative destination (R-1194). The
   absolute-source `PATH_TOO_LONG` of rows 1–3 can no longer arise, because no descendant is read.
   Every other adapter refusal passes through unchanged, carrying the adapter's own `path` as a file
   rename's refusal does today. That surface is outside this change. Under `skipErrors` a
   `TsgitError` raised by a pair's working-tree rename is consumed into R11/R12's outcome (git's
   `if (ignore_errors) continue;` covers every `rename(2)` failure) and surfaces as the
-  `'rename-failed'` skip reason, without the error itself (ADR-1223; git prints nothing either);
+  `'rename-failed'` skip reason, without the error itself (R-1223; git prints nothing either);
   anything that is not a `TsgitError` is a defect and still propagates, index unwritten.
 - **R8 — wrappers.** Every `FileSystem` wrapper forwards the new capability when the inner adapter
   has it, and omits it when the inner adapter lacks it. `wrapFsValidator` is the only one; it guards
   both paths as writes.
-- **R9 — case-only file rename (row 6, ADR-1221).** With `core.ignorecase=true`, `mv f F`,
+- **R9 — case-only file rename (row 6, R-1221).** With `core.ignorecase=true`, `mv f F`,
   `mv d/g d/G` and `mv a/g A` (`A` aliasing `a`) succeed as git does. With `false`, they refuse
   `MV_DESTINATION_EXISTS` unless `force` is set, as today. The escape is a **file-source** escape:
   a directory source whose destination exists by case alias (`mv a/d A`) refuses
@@ -159,7 +159,7 @@ it. Since ADR-815..825 the memory adapter renames directories natively. The doc 
   destination absent at planning, the precondition R14 starts from.
 - **R10 — no hard-coded host limits.** Deep fixtures derive their depth from `getconf PATH_MAX <root>`.
   The case-insensitive rows probe the host instead of trusting `process.platform`.
-- **R15 — refuse a destination beyond a symbolic link (rows Y1, Y2, Y6, Y8, Y10, Y13, ADR-1226), without
+- **R15 — refuse a destination beyond a symbolic link (rows Y1, Y2, Y6, Y8, Y10, Y13, R-1226), without
   `skipErrors`.** When a pair's destination is absent on disk and one of its leading components
   (never the destination itself) is a symbolic link, `mv` refuses at planning, before anything is
   written, `dryRun` included: `MV_DESTINATION_BEYOND_SYMLINK { source, destination }`. A file
@@ -172,7 +172,7 @@ it. Since ADR-815..825 the memory adapter renames directories natively. The doc 
   destination that exists on disk, the link itself (row Y16) or an entry reached through it (rows
   Y17, Y18), is not this refusal (§ 8; R18). A regular file in a leading component is not a link
   (row Y19).
-- **R16 — `skipErrors` arms (rows Y3–Y5, Y7, Y11, Y13, ADR-1226).** A file pair beyond a link is
+- **R16 — `skipErrors` arms (rows Y3–Y5, Y7, Y11, Y13, R-1226).** A file pair beyond a link is
   skipped and writes nothing: `skipped` holds `{ source, reason: 'destination-beyond-symlink' }`.
   A directory pair is still renamed on disk, through the link, while every member's index entry
   stays under the source: no member is in `moved`, `skipped` holds one
@@ -188,7 +188,7 @@ it. Since ADR-815..825 the memory adapter renames directories natively. The doc 
   Y12). Without the slash, a link is not a directory (row Y9: two sources into `inner` refuse
   `MV_DESTINATION_NOT_DIRECTORY`, as today).
 - **R18 — an existing destination reached through a link, and git's index replacement (rows
-  Z1–Z21, ADR-1227).** When the destination exists on disk and its parent is a symbolic link to a
+  Z1–Z21, R-1227).** When the destination exists on disk and its parent is a symbolic link to a
   directory (at any depth), planning treats it as any existing destination: a file source refuses
   `MV_DESTINATION_EXISTS { source, destination }` (Z1, Z8), a directory source refuses the same
   code whatever `force` (Z10), `skipErrors` collects it as `'destination-exists'` (Z5), and
@@ -200,7 +200,7 @@ it. Since ADR-815..825 the memory adapter renames directories natively. The doc 
   holds, stays with its old blob). `moved` is unchanged: it lists the moves, not the entries
   the replacement removed (N7). `MV_DESTINATION_DIRECTORY_MISSING` stays for a parent that does
   not resolve to a directory.
-- **R19 — an absent untracked source is a bad source (rows U1–U12, ADR-1227).** A source with no
+- **R19 — an absent untracked source is a bad source (rows U1–U12, R-1227).** A source with no
   index entry, exact or as a directory prefix, and no working-tree entry under `lstat` refuses
   `MV_BAD_SOURCE { source, destination }`, before any destination check (U3) and under `dryRun`
   (U4); `skipErrors` collects it as `'bad-source'` (U10, U12). A source present on disk under
@@ -255,7 +255,7 @@ any refusal non-destructive, but the code is unknown. No row asserts it.
 
 The revision re-pinned 5-k with a nested tracked `d/s/t`, a nested untracked `d/s/u` and an empty
 `d/emp`, and pinned 5-k′, C, H, K, J, F and I (same isolation; `-v` added only to observe the list
-order; every `-k` row 2/2). The tsgit column of C is dist built from 314c5bc7, 2/2. The ADR-1224
+order; every `-k` row 2/2). The tsgit column of C is dist built from 314c5bc7, 2/2. The R-1224
 revision pinned 6-f, 6-d and L (same isolation, same host) to check R14's precondition, and 6-d
 again on a case-sensitive APFS scratch volume with a distinct pre-existing `A/d` (empty, and
 holding `A/d/x`), `core.ignorecase=true` and `false`: exit 128 `destination already exists` each
@@ -280,14 +280,14 @@ So a directory whose rename failed still has its members repathed (they are sepa
 entries that never call `rename(2)`), and the cleanup, keyed on the index alone, deletes it. The
 cleanup runs after **every** rename (row C: `e` is renamed into the aliased `d` and is lost with it).
 A file source's index work sits behind its own `rename(2)`, so a refused file pair moves nothing
-(rows F, I). Without `-k` the first failure dies before the index is written (row J). ADR-1220 copies
+(rows F, I). Without `-k` the first failure dies before the index is written (row J). R-1220 copies
 this outcome (§ 4).
 
 tsgit's index-path rules accept the `S300/…` entries row 5-k′ needs: today's 5-k′ and
 `pathspec-length-interop` row M2 both throw from the rename, i.e. after `applyToIndex` validated the
 repathed paths in memory.
 
-### Pinned matrix — destination beyond a symbolic link (ADR-1226)
+### Pinned matrix — destination beyond a symbolic link (R-1226)
 
 git 2.56.0, macOS APFS, same isolation (`env -i`, isolated `HOME`, `GIT_CONFIG_NOSYSTEM=1`, a
 user-only config, `commit.gpgsign=false`), a fresh `mktemp -d` repository per command. Run 2/2:
@@ -335,7 +335,7 @@ member (Y3, Y7). The `-v` line for the directory is printed by the rename loop; 
 entry prints nothing (Y4, Y5). Y18 shows the `-f` branch never reaching the link check: the
 destination exists, so the chain stops there.
 
-### Pinned matrix — an existing destination through a link, and the index replacement (ADR-1227)
+### Pinned matrix — an existing destination through a link, and the index replacement (R-1227)
 
 git 2.56.0, macOS APFS, same isolation, a fresh `mktemp -d` repository per command, **every row
 2/2** with identical output. Fixture A: tracked `f dir/a sub/other`, tracked links `inner -> sub`
@@ -382,7 +382,7 @@ file/directory conflict check), which `rename_index_entry_at` goes through; the 
 inferred from the rows, not from the source. tsgit's `add` already implements the rule with
 `entriesAtLeadingDirectories` and `entriesBeneath` (src/domain/git-index/directory-file-conflict.ts).
 
-### Pinned matrix — an absent untracked source (ADR-1227)
+### Pinned matrix — an absent untracked source (R-1227)
 
 Fixture B of the matrix above, same isolation, every row 2/2 (git and tsgit). U12 uses the long
 fixtures of test/integration/pathspec-length-interop.test.ts on an index holding only `base`:
@@ -410,7 +410,7 @@ control` (U5, U6) or `source directory is empty` (U9). tsgit classifies against 
 so an absent untracked path never reaches its `lstat`.
 
 
-### 1. Port — an optional directory-rename capability (ADR-1217)
+### 1. Port — an optional directory-rename capability (R-1217)
 
 ```ts
 // src/ports/file-system.ts, next to atomicRename
@@ -450,7 +450,7 @@ export const renameInWorkingTree = async (ctx, rawFrom, rawTo) => {
 ```
 
 - `renameNamingDestination` replaces `moveLeaf`. It is `mkdir(dirname(to.abs))` when that is not
-  `''`, then `op.call(ctx.fs, from.abs, to.abs)`, with ADR-1194's catch:
+  `''`, then `op.call(ctx.fs, from.abs, to.abs)`, with R-1194's catch:
   `isPathTooLong(err) → pathTooLong(to.rel)`, everything else rethrown unchanged. The comment
   "can only mean the destination" now holds. The source was `lstat`ed a moment earlier, so it is not
   too long, and `rename(2)` never resolves descendants. The `mkdir` is kept for parity with today's
@@ -462,19 +462,19 @@ export const renameInWorkingTree = async (ctx, rawFrom, rawTo) => {
   extracted. The name avoids a clash with the private `isRealDirectory` in `empty-directories.ts`.
 - The function stays under 20 lines. `MoveEnd`/`childOf` stay for the leaf path.
 
-### 3. The leaf path — `moveTreeEntryByEntry` (ADR-1218)
+### 3. The leaf path — `moveTreeEntryByEntry` (R-1218)
 
 Three phases, so that no read fault can strand a partial move (R6):
 
 ```
 collect(from)  -> { dirs: MoveEnd[] (pre-order, from included), leaves: MoveEnd[] }   // lstat + readdir only
 for dir of dirs:   mkdir(mapTo(dir).abs)                                             // R5: empties survive
-for leaf of leaves: rename(leaf.abs, mapTo(leaf).abs)  with ADR-1194's relabel to mapTo(leaf).rel
+for leaf of leaves: rename(leaf.abs, mapTo(leaf).abs)  with R-1194's relabel to mapTo(leaf).rel
 removeEmptyDirectoryTree(ctx, from.abs)                                               // never deletes content
 ```
 
 - `collect` is a pure walk returning immutable arrays. Reads that fault propagate before anything
-  moves. A `PATH_TOO_LONG` from a source descendant keeps the adapter's error (ADR-1194's consequence,
+  moves. A `PATH_TOO_LONG` from a source descendant keeps the adapter's error (R-1194's consequence,
   now leaf-path only). The memory and browser adapters never raise it.
 - Cleanup through `removeEmptyDirectoryTree` (already shared by the ref store and the reflog writer)
   replaces `rmRecursive`. Suppose a destination aliases into the source on some third-party
@@ -484,8 +484,8 @@ removeEmptyDirectoryTree(ctx, from.abs)                                         
 - A write fault after the first rename propagates. Without `skipErrors`, `mv` does not commit the
   index, so the work tree is partially moved and the index is unchanged. This is the browser
   `rename`'s documented degradation, restated in the `renameInWorkingTree` doc comment. No rollback
-  (ADR-1218). Under `skipErrors`, `mv` consumes that fault like any other directory refusal and
-  removes what the move created at the destination (§ 4, R14, ADR-1224).
+  (R-1218). Under `skipErrors`, `mv` consumes that fault like any other directory refusal and
+  removes what the move created at the destination (§ 4, R14, R-1224).
 - The leaf path does **not** clean up and does not report how far it got. It stays a command that
   either completes or throws (CQS). Everything it writes lies under `to.abs`: the `mkdir` of
   `mapTo(from)` (= `to.abs`) comes first, its parent exists (`MV_DESTINATION_DIRECTORY_MISSING` at
@@ -501,7 +501,7 @@ the `finally` releases the lock uncommitted, and R3 holds. Multi-source ordering
 earlier pairs have moved on disk and the index is unwritten (mv design, § Execution order; row J is
 the first-pair case).
 
-**The execution step is reordered so a skipped rename can keep git's index result (ADR-1220).**
+**The execution step is reordered so a skipped rename can keep git's index result (R-1220).**
 Today `applyToIndex` moves every planned entry in memory *before* the renames, so a skipped file
 pair would still move in the index. The step becomes:
 
@@ -516,7 +516,7 @@ const executePlan = async (ctx, lock, byPath, { planned, skipped }: Plan, opts):
   applyToIndex(byPath, indexed);
   await removeAbandonedSources(ctx, byPath, executed);                              // after EVERY rename (row C)
   await lock.commit(Array.from(byPath.values()), 'update');
-  return { moved: movesOf(indexed), skipped: [...skipped, ...renameSkipsOf(executed)] }; // ADR-1223
+  return { moved: movesOf(indexed), skipped: [...skipped, ...renameSkipsOf(executed)] }; // R-1223
 };
 ```
 
@@ -564,9 +564,9 @@ const executePlan = async (ctx, lock, byPath, { planned, skipped }: Plan, opts):
   };
   ```
 
-  Without `skipErrors` the path is `renameOrThrow`: no extra `lstat`, no removal, ADR-1218's
+  Without `skipErrors` the path is `renameOrThrow`: no extra `lstat`, no removal, R-1218's
   partial move stands. The refusal is not lost under `skipErrors`: it becomes the skipped outcome,
-  reported as `'rename-failed'` (ADR-1223).
+  reported as `'rename-failed'` (R-1223).
 - **Why the removal lives in `mv.ts`, not in the leaf path.** The leaf path cannot tell a
   `skipErrors` call from a plain one without a flag, and a flag is a boolean parameter. `mv` can
   observe the only fact it needs (was `target` absent before, is it present now) with two reads,
@@ -629,7 +629,7 @@ const executePlan = async (ctx, lock, byPath, { planned, skipped }: Plan, opts):
   `destDir` inside that source, and then that source's own target is inside itself, so
   `MV_INTO_SELF` skipped it at planning.
 - `mv` shrinks to orchestration (it is over 20 lines today); `executePlan` holds the execution.
-- **Row 6 (ADR-1221):** `destinationFree` gains git's `ignore_case` escape. git's `lstat(dst) == 0 &&
+- **Row 6 (R-1221):** `destinationFree` gains git's `ignore_case` escape. git's `lstat(dst) == 0 &&
   (!ignore_case || strcasecmp(src, dst))` reads "exists" only when the names differ beyond ASCII
   case:
 
@@ -650,7 +650,7 @@ const executePlan = async (ctx, lock, byPath, { planned, skipped }: Plan, opts):
   `force: boolean`; folding `force` and `ignoreCase` into one `DestinationPolicy` record removes the
   boolean-parameter smell in the touched function. `byPath.has` stays case-exact: the index holds
   `f`, not `F`, and git's check here is the `lstat` alone.
-- **`MvSkipReason` (ADR-1223).** The exported union gains `'rename-failed'`. The planning reasons
+- **`MvSkipReason` (R-1223).** The exported union gains `'rename-failed'`. The planning reasons
   get an internal alias, so `Verdict.skip`, `buildPlan` and `refusal()` cannot carry the new
   member and `refusal()`'s `switch` stays exhaustive without a dead arm:
 
@@ -669,9 +669,9 @@ const executePlan = async (ctx, lock, byPath, { planned, skipped }: Plan, opts):
   literal and no new name (no forgotten-export entry in `reports/api.json`). `MvSkipped`'s shape is
   unchanged: `{ source, reason }`.
 
-### 5. Error data shapes (ADR-249)
+### 5. Error data shapes (R-249)
 
-No new error code (ADR-1219):
+No new error code (R-1219):
 
 | Row | tsgit after |
 |---|---|
@@ -682,10 +682,10 @@ No new error code (ADR-1219):
 | F, I | returns. The refused file is absent from `moved`; `skipped` holds `{ source: <file>, reason: 'rename-failed' }`; index and disk keep it (R12) |
 | L | returns. `moved` lists `x/d/f → T/d/f` and `y/D/g`, `y/D/u` → `T/D/…`; `skipped` holds `{ source: 'y/D', reason: 'rename-failed' }`; `y/D` deleted, `T/d/f` kept (R14 guard 1) |
 | leaf path, write fault after the first leaf, `skipErrors` | returns as 5-k: `skipped` `rename-failed`, index repathed, source and destination both gone (R11 + R14) |
-| leaf path, same fault, no `skipErrors` | rejects with the adapter's fault; index unchanged; moved leaves stay at the destination (ADR-1218) |
+| leaf path, same fault, no `skipErrors` | rejects with the adapter's fault; index unchanged; moved leaves stay at the destination (R-1218) |
 | 6-d | `MV_DESTINATION_EXISTS { source: 'a/d', destination: 'A/d' }` under both `core.ignorecase` values (unchanged) |
 | 5-n | the plan (unchanged) |
-| one-step rename too long | `PATH_TOO_LONG { path: <repo-relative destination> }` (ADR-1194) |
+| one-step rename too long | `PATH_TOO_LONG { path: <repo-relative destination> }` (R-1194) |
 | Y1, Y6 (directory), Y10 (directory) | `MV_DESTINATION_BEYOND_SYMLINK { source: 'dir/a', destination: 'lnk/hooks/x/a' }` (first member, index order). Nothing changed |
 | Y2, Y6, Y8, Y10 (file) | `MV_DESTINATION_BEYOND_SYMLINK { source: 'f', destination: 'lnk/hooks/pre-commit' }`, `force` included. Nothing changed |
 | Y3, Y5, Y7, Y11 (directory, `skipErrors`) | returns. `moved` has no member of `dir`; `skipped` holds `{ source: 'dir/a' }`, `{ source: 'dir/b' }`, `{ source: 'dir/s/t' }` with `reason: 'destination-beyond-symlink'` (N4), after the planning skips of earlier sources; disk: `dir` renamed through the link |
@@ -705,7 +705,7 @@ The message, rebuilt by `src/domain/error.ts` from the fields as the other `MV_*
 `destination is beyond a symbolic link, source=<source>, destination=<destination>` (N5).
 
 `reports/api.json` changes: one optional member on `FileSystem`, and one literal
-(`'rename-failed'`) in `MvSkipReason` (ADR-1223). ADR-1226 adds one literal
+(`'rename-failed'`) in `MvSkipReason` (R-1223). R-1226 adds one literal
 (`'destination-beyond-symlink'`) to `MvSkipReason`, one `TsgitErrorData` variant and one
 exported factory `mvDestinationBeyondSymlink` (N5 = A).
 
@@ -713,28 +713,28 @@ exported factory `mvDestinationBeyondSymlink` (N5 = A).
 
 | Change | Public effect | Class |
 |---|---|---|
-| `FileSystem.renameDirectory?` | additive optional port member. Third-party adapters keep compiling and get the hardened leaf path | non-breaking (ADR-705 / ADR-873 shape) |
-| rows 1–3, E, 6 | a refusal or wrong result git does not make is removed | `fix` (ADR-1048) |
-| row 5 | `mv` that returned OK (destroying data) now throws | a new refusal from a returning call → breaking (ADR-1190, D-3) |
+| `FileSystem.renameDirectory?` | additive optional port member. Third-party adapters keep compiling and get the hardened leaf path | non-breaking (R-705 / R-873 shape) |
+| rows 1–3, E, 6 | a refusal or wrong result git does not make is removed | `fix` (R-1048) |
+| row 5 | `mv` that returned OK (destroying data) now throws | a new refusal from a returning call → breaking (R-1190, D-3) |
 | leaf path | same success results; fewer deletions on faults | non-breaking |
-| 5-k′ (directory) and F / I (file, ledger 32.72) under `skipErrors` | threw `PATH_TOO_LONG`, now returns with git's index and disk | refusal git does not make removed → `fix` (ADR-1048) |
+| 5-k′ (directory) and F / I (file, ledger 32.72) under `skipErrors` | threw `PATH_TOO_LONG`, now returns with git's index and disk | refusal git does not make removed → `fix` (R-1048) |
 | 5-k under `skipErrors` | returned and still returns the same `moved`, index and (emptied) disk; on main by accident of the leaf loop, now by R11 on every adapter | no change in outcome |
-| C under `skipErrors` | returned and still returns the same index; the work tree now also loses what was renamed into the abandoned source, as git's does | wrong result → `fix`; data-destroying by design (ADR-1220) |
-| `MvSkipReason` gains `'rename-failed'` (ADR-1223) | `skipped` gains entries for execution-time refusals; the union widens | a consumer's exhaustive `switch` over `MvSkipReason` stops compiling → breaking, covered by the same `!` |
-| leaf path under `skipErrors` (ADR-1224) | threw the adapter's write fault with a partial move on disk; now returns, and the partial move is removed with the source | refusal git does not make removed; data-destroying by design (D-4) → `fix` |
+| C under `skipErrors` | returned and still returns the same index; the work tree now also loses what was renamed into the abandoned source, as git's does | wrong result → `fix`; data-destroying by design (R-1220) |
+| `MvSkipReason` gains `'rename-failed'` (R-1223) | `skipped` gains entries for execution-time refusals; the union widens | a consumer's exhaustive `switch` over `MvSkipReason` stops compiling → breaking, covered by the same `!` |
+| leaf path under `skipErrors` (R-1224) | threw the adapter's write fault with a partial move on disk; now returns, and the partial move is removed with the source | refusal git does not make removed; data-destroying by design (D-4) → `fix` |
 | row 6-d | refuses today, still refuses: the `ignore_case` escape is scoped to file sources | no change |
-| Y1, Y2 (ADR-1226) | returned after writing through the link; now throws `MV_DESTINATION_BEYOND_SYMLINK` | a new refusal from a returning call → breaking (ADR-1190, D-3), under the same `!` |
+| Y1, Y2 (R-1226) | returned after writing through the link; now throws `MV_DESTINATION_BEYOND_SYMLINK` | a new refusal from a returning call → breaking (R-1190, D-3), under the same `!` |
 | Y6, Y8, Y10 | threw `MV_DESTINATION_DIRECTORY_MISSING`; now throw `MV_DESTINATION_BEYOND_SYMLINK` | a consumer matching the old code stops matching → breaking, same `!` |
-| Y3, Y5 under `skipErrors` | returned with the index repathed through the link; now return with the index unchanged and per-member `skipped` entries | wrong result → `fix`; the disk outcome (directory renamed through the link) is git's, by design (ADR-1226, D-4) |
+| Y3, Y5 under `skipErrors` | returned with the index repathed through the link; now return with the index unchanged and per-member `skipped` entries | wrong result → `fix`; the disk outcome (directory renamed through the link) is git's, by design (R-1226, D-4) |
 | Y4 under `skipErrors` | returned after writing through the link; now returns having written nothing | wrong result → `fix` |
-| Y7, Y11 under `skipErrors` | threw `MV_DESTINATION_DIRECTORY_MISSING`; now return | refusal git does not make removed → `fix` (ADR-1048) |
-| Y17, Z1, Z8, Z10, Z11, Z21 (ADR-1227) | threw `MV_DESTINATION_DIRECTORY_MISSING`; now throw `MV_DESTINATION_EXISTS` | a consumer matching the old code stops matching → breaking, same `!` |
-| Y18, Z2–Z4, Z6, Z7, Z9, Z12, Z13; Z5 under `skipErrors` | threw; now return as git does | refusal git does not make removed → `fix` (ADR-1048); Z21 writes through a link into the administrative directory, as git does (N9) |
+| Y7, Y11 under `skipErrors` | threw `MV_DESTINATION_DIRECTORY_MISSING`; now return | refusal git does not make removed → `fix` (R-1048) |
+| Y17, Z1, Z8, Z10, Z11, Z21 (R-1227) | threw `MV_DESTINATION_DIRECTORY_MISSING`; now throw `MV_DESTINATION_EXISTS` | a consumer matching the old code stops matching → breaking, same `!` |
+| Y18, Z2–Z4, Z6, Z7, Z9, Z12, Z13; Z5 under `skipErrors` | threw; now return as git does | refusal git does not make removed → `fix` (R-1048); Z21 writes through a link into the administrative directory, as git does (N9) |
 | Z16, Z18–Z20 | returned with an index holding a path and an entry beneath it; now return with git's index | wrong result → `fix`; the removed entries are index-only, the disk is untouched |
-| U1–U4, U12 (ADR-1227) | threw `MV_SOURCE_NOT_TRACKED`; now throw `MV_BAD_SOURCE`; under `skipErrors` the reason changes from `'source-not-tracked'` to `'bad-source'` | a consumer matching the old code or reason stops matching → breaking, same `!` |
+| U1–U4, U12 (R-1227) | threw `MV_SOURCE_NOT_TRACKED`; now throw `MV_BAD_SOURCE`; under `skipErrors` the reason changes from `'source-not-tracked'` to `'bad-source'` | a consumer matching the old code or reason stops matching → breaking, same `!` |
 | `MvSkipReason` gains `'destination-beyond-symlink'`; `TsgitErrorData` gains `MV_DESTINATION_BEYOND_SYMLINK` | the unions widen | an exhaustive `switch` stops compiling → breaking, same `!` |
 
-So the change is `fix(mv)!:` (ADR-1222). The `-k` arms add no throw to a returning call.
+So the change is `fix(mv)!:` (R-1222). The `-k` arms add no throw to a returning call.
 
 ### 7. Docs
 
@@ -742,7 +742,7 @@ So the change is `fix(mv)!:` (ADR-1222). The `-k` arms add no throw to a returni
   It should describe one rename where the port can, and the three-phase degraded path otherwise.
 - `docs/use/commands/mv.md`: one paragraph. A directory moves in one step on node and memory, so a
   refusal leaves it untouched. On the browser adapter a directory moves entry by entry, and a failure
-  midway can leave it partially moved. A sentence on `core.ignorecase` case-only renames (ADR-1221).
+  midway can leave it partially moved. A sentence on `core.ignorecase` case-only renames (R-1221).
 - `docs/use/commands/mv.md`, `skipErrors`: the options-table row says it also skips a pair whose
   working-tree rename the file system refuses. A new **"Skipping errors deletes data as git does"**
   section states, with the 5-k example: a refused *file* rename leaves that file where it is, in the
@@ -761,7 +761,7 @@ destination (the lossy-member paragraph gains this). The
   always throw. The `MvResult` block's `reason` comment lists the five reasons.
 - `docs/use/commands/mv.md`, case-only renames: the `core.ignorecase` sentence says it applies to a
   file source only; a directory whose destination exists by case refuses whatever the setting.
-- `docs/use/commands/mv.md`, destination beyond a symbolic link (ADR-1226): the `MvSkipReason`
+- `docs/use/commands/mv.md`, destination beyond a symbolic link (R-1226): the `MvSkipReason`
   signature line gains `'destination-beyond-symlink'`; the Throws list gains
   `MV_DESTINATION_BEYOND_SYMLINK` (a leading directory of the destination is a symbolic link,
   wherever it points); the "Skipping errors deletes data as git does" section gains: a directory
@@ -770,7 +770,7 @@ destination (the lossy-member paragraph gains this). The
   lacks them, as git's does; a file is skipped and nothing is written. The closing sentence's
   "first four" planning refusals become five. A destination ending in `/` that names a link to a
   directory is a directory destination.
-- `docs/use/commands/mv.md`, ADR-1227: the `force` option row says a forced move onto an
+- `docs/use/commands/mv.md`, R-1227: the `force` option row says a forced move onto an
   existing file reached through a symbolic link renames through the link, as git does, and the
   Throws entry of `MV_DESTINATION_DIRECTORY_MISSING` no longer covers a parent that is a link to a
   directory. A short "Index replacement" paragraph: writing a moved path removes any index entry
@@ -780,10 +780,10 @@ destination (the lossy-member paragraph gains this). The
 - `docs/use/errors.md`: no row change (`UNSUPPORTED_OPERATION` already covers row 5; the `MV_*`
   codes are documented on the command page, not there).
 - `docs/design/mv-atomic-rename.md`: untouched (history). This doc supersedes its leaf-loop drift.
-- `docs/known-divergences.md`: **remove row 32.72** and its code block (folded, ADR-1220).
+- `docs/known-divergences.md`: **remove row 32.72** and its code block (folded, R-1220).
 - `docs/BACKLOG.md`: tick 32.67 and strike it from the release-order table.
 
-### 8. Destination beyond a symbolic link (ADR-1226)
+### 8. Destination beyond a symbolic link (R-1226)
 
 **Where it lives.** One planning check in `validateMove`, after `into-self` and before the
 destination-directory check, so the order of rows Y6, Y8, Y14 and Y15 holds:
@@ -867,7 +867,7 @@ operand stays: `stat` never reports a link, so it remains the documented equival
 `lstat(target) === undefined` keeps R15 from refusing them as `beyond`, and § 9 lets the parent
 check pass a parent that resolves to a directory, so `destinationFree` answers as git does.
 
-### 9. An existing destination through a link, and the index replacement (ADR-1227, R18)
+### 9. An existing destination through a link, and the index replacement (R-1227, R18)
 
 **Planning — the parent check follows the parent's own link.** After Part 12, `validateMove` runs
 the beyond-symlink gate before the parent check. The gate refuses every absent target that has a
@@ -943,7 +943,7 @@ const conflictsWith = (byPath, remaining, path: FilePath): ReadonlyArray<IndexEn
 - Z21 is git's data-destroying arm (D-4): with `force`, `mv` writes through a tracked link into
   the administrative directory. The design copies it (N9 = A).
 
-### 10. An absent untracked source is a bad source (ADR-1227, R19)
+### 10. An absent untracked source is a bad source (R-1227, R19)
 
 **Where it lives.** `validateMove`'s first line. An `untracked` classification asks the disk
 before it answers:
@@ -974,44 +974,44 @@ const untrackedVerdictOf = async (ctx: Context, source: FilePath): Promise<PlanS
 
 ## Decision candidates
 
-Settled by ADR-1217 (D1: optional `renameDirectory?`), ADR-1218 (D2: read-first entry-by-entry
-path), ADR-1219 (D3: the adapter's refusal surfaces unchanged), ADR-1220 (D4: `skipErrors` copies
-git's `-k` outcome, data loss included; ledger 32.72 folded), ADR-1221 (D5: case-only rename under
-`core.ignorecase`), ADR-1222 (D6: `fix(mv)!:`).
+Settled by R-1217 (D1: optional `renameDirectory?`), R-1218 (D2: read-first entry-by-entry
+path), R-1219 (D3: the adapter's refusal surfaces unchanged), R-1220 (D4: `skipErrors` copies
+git's `-k` outcome, data loss included; ledger 32.72 folded), R-1221 (D5: case-only rename under
+`core.ignorecase`), R-1222 (D6: `fix(mv)!:`).
 
-N1, N2: Settled by ADR-1223, ADR-1224. (N1: a `skipped` entry `{ source, reason:
+N1, N2: Settled by R-1223, R-1224. (N1: a `skipped` entry `{ source, reason:
 'rename-failed' }`, `refusal()` typed on the planning reasons. N2: under `skipErrors` a partial
 entry-by-entry move is a refused directory rename and what it created at the destination is
-removed; without `skipErrors` ADR-1218 stands.)
+removed; without `skipErrors` R-1218 stands.)
 
-New candidate raised by the ADR-1224 revision:
-
-| # | Choice | Alternatives (≤3) | Recommendation | Why |
-|---|---|---|---|---|
-| N3 | Under `skipErrors`, a partial entry-by-entry move of a directory that keeps its source because a lossy member stays in the index. git has no such state: it moves every member's index entry and deletes the source. The state comes from tsgit's own lossy-member rule (`validateMove` drops lossy members under `skipErrors`; `docs/use/commands/mv.md`: lossy entries are never touched on disk), which keeps the entry under the source, so R11 keeps the source. ADR-1224's "remove what the move created" assumed the source is deleted too; here the leaves already moved exist **only** at the destination | **A** remove the destination anyway: the leaves already moved are deleted while their source directory survives, a loss neither git nor the no-fault path produces. **B** do not remove the destination when the source is kept: the moved leaves stay at the destination, the rest in the source, nothing is lost (ADR-1218's degradation, restricted to this arm). **C** move the moved leaves back into the source, then let R11 decide: reaches git's state, but it is a rollback ADR-1218 rejected, and the move back can fault in turn | **B** | D-4 binds git's data-destroying arms; it does not license destroying data git keeps, which A does. C is the only exact match, but it adds a second fault surface and a rollback path for an arm that needs a lossy (non-UTF-8) index entry, an adapter without `renameDirectory` (OPFS cannot hold such a name) and a write fault mid-move, none pinned. B costs one guard operand (`item.retained.length === 0`) and stays inside ADR-1224's stated premise (index repathed, source deleted, nothing at the destination), which holds exactly when no lossy member keeps the source. The design is written for B; A drops `abandonsSource`'s second operand and the `retained` field, C adds a reverse-move step in `renameOrSkip` |
-
-New candidates raised by the ADR-1226 revision:
+New candidate raised by the R-1224 revision:
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| N4 | How `skipped` reports a directory whose members lie beyond a link under `skipErrors` (Y3, Y7). git drops each member entry and still renames the directory | **A** one entry per addressable member, `{ source: 'dir/a', reason: 'destination-beyond-symlink' }`, in index order. **B** one entry for the pair, `{ source: 'dir', reason }`. **C** no entry | **A** | A is git's granularity: the refusal is per member and git's message names the member. It keeps both arrays literal: `moved` is the index truth (nothing moved), `skipped` lists exactly the paths whose index entry stayed, and the directory, which **was** renamed, is in neither. The `-v` rebuild then needs no reason-specific rule (the directory's line is printed because `dir` is not a skipped source). B reports as skipped a directory that was renamed, the inverse of `'rename-failed'` (ADR-1223), where the directory was not renamed and its members did move. C leaves a caller unable to tell from the result that the work tree now lacks every member. Cost of A: `skipped.source` can name a path that is not an argv source; the docs say so |
-| N5 | The error for R15. ADR-1226's Consequences name `PATHSPEC_BEYOND_SYMLINK` "naming the member's source and destination", but that code's data is `{ path }` only (src/domain/commands/error.ts) | **A** a new `MV_DESTINATION_BEYOND_SYMLINK { source, destination }`, factory `mvDestinationBeyondSymlink(source, destination)`, beside the other `MV_*` codes; ADR-1226's Consequences amended to name it. **B** reuse `PATHSPEC_BEYOND_SYMLINK { path: <destination> }`: no new code, the source is lost from the data (an interop test must re-derive the member from the destination). **C** widen `PATHSPEC_BEYOND_SYMLINK` with an optional `source`: one code, two shapes, and its message builder must branch | **A** | ADR-202 gives `mv` granular `MV_*` codes, and every one of git's `bad` reasons carries `{ source, destination }` (ADR-249: the fields rebuild git's `source=…, destination=…` line). A is the only option that satisfies ADR-1226's "naming the member's source and destination" as written. Its cost is one extra plan part (the code, its message, the exhaustiveness switch and `api.json`, plan Part 11), because the six-file ceiling cannot hold it with the behaviour. B collapses Parts 11 and 12 into one |
-| N6 | Rows Y17, Y18: an existing destination reached through a link. Before and after this change tsgit refuses `MV_DESTINATION_DIRECTORY_MISSING` where git refuses `destination exists` (Y17) or, with `-f`, succeeds through the link and replaces the link's index entry (Y18) | **A** fold now: the parent check follows a final link, and `mv` gains git's index directory/file replacement on add (drop `inner` when adding `inner/keep`). **B** record both rows in `docs/known-divergences.md` under the filing bar (ADR-1170) and keep this revision to the refusal. **C** schedule a backlog item | **A**, as its own part after Part 13, re-pinned first | Same function, same refusal family, and the gate in § 8 was shaped around it, so it is inside the change's perimeter by the fold rule. It is not part of Parts 11–13 because it is new behaviour (an index replacement rule `mv` lacks, Y18 deletes a tracked link's entry), and the index outcome of a replacement under a directory member is unpinned. B is the lighter path if the user scopes the run to ADR-1226 |
+| N3 | Under `skipErrors`, a partial entry-by-entry move of a directory that keeps its source because a lossy member stays in the index. git has no such state: it moves every member's index entry and deletes the source. The state comes from tsgit's own lossy-member rule (`validateMove` drops lossy members under `skipErrors`; `docs/use/commands/mv.md`: lossy entries are never touched on disk), which keeps the entry under the source, so R11 keeps the source. R-1224's "remove what the move created" assumed the source is deleted too; here the leaves already moved exist **only** at the destination | **A** remove the destination anyway: the leaves already moved are deleted while their source directory survives, a loss neither git nor the no-fault path produces. **B** do not remove the destination when the source is kept: the moved leaves stay at the destination, the rest in the source, nothing is lost (R-1218's degradation, restricted to this arm). **C** move the moved leaves back into the source, then let R11 decide: reaches git's state, but it is a rollback R-1218 rejected, and the move back can fault in turn | **B** | D-4 binds git's data-destroying arms; it does not license destroying data git keeps, which A does. C is the only exact match, but it adds a second fault surface and a rollback path for an arm that needs a lossy (non-UTF-8) index entry, an adapter without `renameDirectory` (OPFS cannot hold such a name) and a write fault mid-move, none pinned. B costs one guard operand (`item.retained.length === 0`) and stays inside R-1224's stated premise (index repathed, source deleted, nothing at the destination), which holds exactly when no lossy member keeps the source. The design is written for B; A drops `abandonsSource`'s second operand and the `retained` field, C adds a reverse-move step in `renameOrSkip` |
 
-N6: Settled by ADR-1227 (option A, fold; the absent untracked source of Y14 is folded with it).
+New candidates raised by the R-1226 revision:
 
-New candidates raised by the ADR-1227 revision:
+| # | Choice | Alternatives (≤3) | Recommendation | Why |
+|---|---|---|---|---|
+| N4 | How `skipped` reports a directory whose members lie beyond a link under `skipErrors` (Y3, Y7). git drops each member entry and still renames the directory | **A** one entry per addressable member, `{ source: 'dir/a', reason: 'destination-beyond-symlink' }`, in index order. **B** one entry for the pair, `{ source: 'dir', reason }`. **C** no entry | **A** | A is git's granularity: the refusal is per member and git's message names the member. It keeps both arrays literal: `moved` is the index truth (nothing moved), `skipped` lists exactly the paths whose index entry stayed, and the directory, which **was** renamed, is in neither. The `-v` rebuild then needs no reason-specific rule (the directory's line is printed because `dir` is not a skipped source). B reports as skipped a directory that was renamed, the inverse of `'rename-failed'` (R-1223), where the directory was not renamed and its members did move. C leaves a caller unable to tell from the result that the work tree now lacks every member. Cost of A: `skipped.source` can name a path that is not an argv source; the docs say so |
+| N5 | The error for R15. R-1226's Consequences name `PATHSPEC_BEYOND_SYMLINK` "naming the member's source and destination", but that code's data is `{ path }` only (src/domain/commands/error.ts) | **A** a new `MV_DESTINATION_BEYOND_SYMLINK { source, destination }`, factory `mvDestinationBeyondSymlink(source, destination)`, beside the other `MV_*` codes; R-1226's Consequences amended to name it. **B** reuse `PATHSPEC_BEYOND_SYMLINK { path: <destination> }`: no new code, the source is lost from the data (an interop test must re-derive the member from the destination). **C** widen `PATHSPEC_BEYOND_SYMLINK` with an optional `source`: one code, two shapes, and its message builder must branch | **A** | R-202 gives `mv` granular `MV_*` codes, and every one of git's `bad` reasons carries `{ source, destination }` (R-249: the fields rebuild git's `source=…, destination=…` line). A is the only option that satisfies R-1226's "naming the member's source and destination" as written. Its cost is one extra plan part (the code, its message, the exhaustiveness switch and `api.json`, plan Part 11), because the six-file ceiling cannot hold it with the behaviour. B collapses Parts 11 and 12 into one |
+| N6 | Rows Y17, Y18: an existing destination reached through a link. Before and after this change tsgit refuses `MV_DESTINATION_DIRECTORY_MISSING` where git refuses `destination exists` (Y17) or, with `-f`, succeeds through the link and replaces the link's index entry (Y18) | **A** fold now: the parent check follows a final link, and `mv` gains git's index directory/file replacement on add (drop `inner` when adding `inner/keep`). **B** record both rows in `docs/known-divergences.md` under the filing bar (R-1170) and keep this revision to the refusal. **C** schedule a backlog item | **A**, as its own part after Part 13, re-pinned first | Same function, same refusal family, and the gate in § 8 was shaped around it, so it is inside the change's perimeter by the fold rule. It is not part of Parts 11–13 because it is new behaviour (an index replacement rule `mv` lacks, Y18 deletes a tracked link's entry), and the index outcome of a replacement under a directory member is unpinned. B is the lighter path if the user scopes the run to R-1226 |
+
+N6: Settled by R-1227 (option A, fold; the absent untracked source of Y14 is folded with it).
+
+New candidates raised by the R-1227 revision:
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
 | N7 | Whether `MvResult` reports the index entries the replacement rule removes (`inner` in Z2, `x/y` in Z16, `t` in Z18–Z20) | **A** no: `moved` keeps listing the moves only; the docs say replaced entries are not listed. **B** a new `replaced: ReadonlyArray<FilePath>` field, in index order. **C** report them in `skipped` | **A** | git reports nothing for them (`-v` in Z2, Z7: one `Renaming` line), and the caller can read the index back. B widens `MvResult` and `api.json` for data no pinned consumer needs (YAGNI); it stays additive if one appears. C is wrong: nothing was skipped |
-| N8 | Rows U9, U11: a present directory with no tracked member (untracked files only, or empty). git refuses `source directory is empty`; tsgit refuses `MV_SOURCE_NOT_TRACKED`. Pinned 2/2, same function, outside ADR-1227's two folds | **A** fold as a later part: a new `MV_SOURCE_DIRECTORY_EMPTY { source, destination }` and skip reason `'source-directory-empty'` (error code, message, exhaustiveness, `api.json`, unit + interop rows). **B** record a row in `docs/known-divergences.md` under the filing bar (ADR-1170). **C** reuse `MV_BAD_SOURCE` | **A**, as a Part 16 planned after this revision is accepted | Same refusal chain and same `validateMove` line R19 edits, so the fold rule (DOCTRINE D-3) points at A. It is not folded silently because it adds a public code and a public skip reason beyond what ADR-1227 decided. C carries git's wrong reason, which ADR-249's rebuilt message would expose |
-| N9 | Row Z21: with `force`, `mv f lnk/description` (`lnk -> .git`) overwrites `.git/description` through the link and records `lnk/description`, as git does. R18 copies it | **A** copy git (DOCTRINE D-4; ADR-1226 ratified the same choice for the `-k` arm that renames into `.git`). **B** refuse `MV_DESTINATION_BEYOND_SYMLINK` when the resolved destination lies inside the git directory, a documented divergence. **C** refuse every forced move through a link | **A** | The behaviour is git's on a call the user forced; ADR-1226's ratification covers the same write surface under `-k`. B needs a realpath of the destination (a new port read) and an ADR; C diverges on every Z2-shaped row. The interop row pins A against git |
+| N8 | Rows U9, U11: a present directory with no tracked member (untracked files only, or empty). git refuses `source directory is empty`; tsgit refuses `MV_SOURCE_NOT_TRACKED`. Pinned 2/2, same function, outside R-1227's two folds | **A** fold as a later part: a new `MV_SOURCE_DIRECTORY_EMPTY { source, destination }` and skip reason `'source-directory-empty'` (error code, message, exhaustiveness, `api.json`, unit + interop rows). **B** record a row in `docs/known-divergences.md` under the filing bar (R-1170). **C** reuse `MV_BAD_SOURCE` | **A**, as a Part 16 planned after this revision is accepted | Same refusal chain and same `validateMove` line R19 edits, so the fold rule (DOCTRINE D-3) points at A. It is not folded silently because it adds a public code and a public skip reason beyond what R-1227 decided. C carries git's wrong reason, which R-249's rebuilt message would expose |
+| N9 | Row Z21: with `force`, `mv f lnk/description` (`lnk -> .git`) overwrites `.git/description` through the link and records `lnk/description`, as git does. R18 copies it | **A** copy git (DOCTRINE D-4; R-1226 ratified the same choice for the `-k` arm that renames into `.git`). **B** refuse `MV_DESTINATION_BEYOND_SYMLINK` when the resolved destination lies inside the git directory, a documented divergence. **C** refuse every forced move through a link | **A** | The behaviour is git's on a call the user forced; R-1226's ratification covers the same write surface under `-k`. B needs a realpath of the destination (a new port read) and an ADR; C diverges on every Z2-shaped row. The interop row pins A against git |
 
 Pre-decided by existing ADRs, not candidates: the `PATH_TOO_LONG` relabel to the repo-relative
-destination (ADR-1194); refusing before writing the index without `skipErrors` (mv design +
-ADR-202); `-n` returning the
-plan (ADR-201, row 5-n parity).
+destination (R-1194); refusing before writing the index without `skipErrors` (mv design +
+R-202); `-n` returning the
+plan (R-201, row 5-n parity).
 
 ## Parts (implementation order, TDD per part)
 
@@ -1063,12 +1063,12 @@ plan (ADR-201, row 5-n parity).
     (stub `removeEmptyDirectoryTree`'s `rmdir` to refuse `DIRECTORY_NOT_EMPTY`; the source file is
     still readable).
   - Leaf path, a `rename` fault on the second leaf: rejects with that very fault; the first leaf is
-    under `new`, the second still under `old`, and nothing is removed on either side (ADR-1218, no
+    under `new`, the second still under `old`, and nothing is removed on either side (R-1218, no
     cleanup in the primitive). The same call log asserts every `mkdir` / `rename` destination
     starts with `<root>/new/` or equals `<root>/new`: the "everything written lies under `to.abs`"
     invariant R14's removal relies on.
   - `PATH_TOO_LONG` relabel on the one-step path names `to.rel`; a `PERMISSION_DENIED` from it is
-    rethrown as the same object (isolated guard tests, ADR-1194 shape).
+    rethrown as the same object (isolated guard tests, R-1194 shape).
 - `test/unit/application/commands/mv.test.ts`, `describe('mv — a move the file system refuses')`:
   - "Given a directory move whose leaf rename the file system refuses as too long" now stubs
     `renameDirectory` (memory has it). It expects `{ code: 'PATH_TOO_LONG', path: 'e' }`. Add the
@@ -1083,7 +1083,7 @@ plan (ADR-201, row 5-n parity).
 - Context: `failingRename` stubs only `rename`, and directory rows must stub `renameDirectory` too.
   `seedAndStage`, `indexEntry`, `exists`, `work`, `expectError` are the file's own helpers.
 
-### P3 — `skipErrors` copies git when a rename fails (ADR-1220; folds ledger 32.72)
+### P3 — `skipErrors` copies git when a rename fails (R-1220; folds ledger 32.72)
 
 Depends on P2 (the directory arm needs the one-step refusal to be reachable).
 
@@ -1094,7 +1094,7 @@ Depends on P2 (the directory arm needs the one-step refusal to be reachable).
   `applyToIndex` loses its validation (moved into `repathItem`); `mv` calls `executePlan` after the
   dry-run return. `MvSkipReason` gains `'rename-failed'`; `type PlanSkipReason =
   Exclude<MvSkipReason, 'rename-failed'>` (unexported) types `Verdict.skip` and `refusal(reason)`
-  (ADR-1223). The `MvSkipReason` doc comment says the fifth reason is collected at execution.
+  (R-1223). The `MvSkipReason` doc comment says the fifth reason is collected at execution.
   `src/application/commands/internal/working-tree.ts` — `discardDirectory` beside
   `removeDirectory`, reusing the module's `repoPath` and `validateWorkingTreePathOn`.
 - Tests, `test/unit/application/commands/mv.test.ts`, a new
@@ -1121,7 +1121,7 @@ Depends on P2 (the directory arm needs the one-step refusal to be reachable).
     rejects with that very error, index unchanged (kills the `skipErrors === true` ternary);
     `skipErrors` on + a plain `Error` → rejects with it, index unchanged (kills `instanceof`).
 - Tests, same file, a new `describe('mv — skipErrors and a partial entry-by-entry move')` (R14,
-  ADR-1224). Fixture: memory adapter with the capability stripped by the omission idiom (P2), wrapped
+  R-1224). Fixture: memory adapter with the capability stripped by the omission idiom (P2), wrapped
   by a local `faultOnRename(ctx, { at, fault })` that delegates every member to the inner fs and
   makes the `at`-th `rename` call (1-based) throw `fault` (`permissionDenied`-style `TsgitError`),
   so the leaf path has moved `at - 1` leaves when it fails. One row per guard:
@@ -1148,7 +1148,7 @@ Depends on P2 (the directory arm needs the one-step refusal to be reachable).
     other under `d`, the lossy entry stays in the index under `d/`, `d` exists. Kills
     `retained.length === 0`.
   - **Without `skipErrors`.** Same fixture as "removal happens", no option → rejects with the
-    injected fault; index unchanged; the first leaf is under `e`, the rest under `d` (ADR-1218
+    injected fault; index unchanged; the first leaf is under `e`, the rest under `d` (R-1218
     stands). Kills a removal leaking into the throw path.
   - `movesIndex`: the file row above kills `outcome === 'renamed'`; the directory row kills
     `kind === 'directory'`.
@@ -1167,7 +1167,7 @@ Depends on P2 (the directory arm needs the one-step refusal to be reachable).
   empty directory; a missing path resolves without error; an invalid path (`../x`) refuses as the
   module's other writers do.
 
-### P4 — case-only file rename (ADR-1221)
+### P4 — case-only file rename (R-1221)
 
 - File: `src/application/commands/mv.ts`: `mv` reads `ignoreCase`; `buildPlan` → `validateMove` →
   `destinationFree` take a `DestinationPolicy { force, ignoreCase }` (replaces the `force: boolean`
@@ -1227,7 +1227,7 @@ raises `PATH_TOO_LONG` past `PATH_MAX` (long-pathspec-refusals X2, out of scope)
   `snapshotOf`'s `status` is **not** compared here: git prints `File name too long` warnings for
   `S300/…` (pinned), tsgit's walk is out of scope. M9: `mv -k base S300`, git exit 0, tsgit returns;
   `snapshotOf` and `filesOf` equal to before in both (row F; replaces the ledger's code block).
-- Rows 6, 6′, 6-f, 6-d (ADR-1221) — same host probe and `describe.each` over `core.ignorecase`;
+- Rows 6, 6′, 6-f, 6-d (R-1221) — same host probe and `describe.each` over `core.ignorecase`;
   assert the `ls-files -s` parity and the refusal parity (6-d: git exit 128 under both values,
   tsgit `MV_DESTINATION_EXISTS`; with `-k` / `skipErrors`, exit 0 and
   `skipped` `[{ source: 'a/d', reason: 'destination-exists' }]`, nothing changed in either twin).
@@ -1240,7 +1240,7 @@ raises `PATH_TOO_LONG` past `PATH_MAX` (long-pathspec-refusals X2, out of scope)
   parity (`T/D/g T/D/u T/d/f T/keep`), disk parity (`T/d/f T/keep`, `y/D` gone), tsgit `skipped`
   `[{ source: 'y/D', reason: 'rename-failed' }]`. This is R14's guard 1 on node: the one-step
   rename refuses, `T/D` is present after (it is `T/d`), so only guard 1 keeps the first pair's file.
-- **Rebuilding git's view of a refused rename (ADR-249, ADR-1223).** git `-k` prints nothing for a
+- **Rebuilding git's view of a refused rename (R-249, R-1223).** git `-k` prints nothing for a
   refused `rename(2)` (rows 5-k, F: no stderr), so its only observable signals are the index and
   the disk, which every row above compares. Rows 5-k, C, H, L, M8 and M9 also run git with `-v`
   and rebuild its `Renaming X to Y` lines from tsgit's fields: one line per argv source (`source`
@@ -1256,7 +1256,7 @@ raises `PATH_TOO_LONG` past `PATH_MAX` (long-pathspec-refusals X2, out of scope)
 
 As § Design 7, including the removal of ledger row 32.72.
 
-### P7 — destination beyond a symbolic link (ADR-1226)
+### P7 — destination beyond a symbolic link (R-1226)
 
 - The error code (N5 = A): `MV_DESTINATION_BEYOND_SYMLINK` in the `TsgitErrorData` union and
   `mvDestinationBeyondSymlink` in src/domain/commands/error.ts, its message in src/domain/error.ts,
@@ -1276,7 +1276,7 @@ from `data.source`/`data.destination`, and, for the `-k -v` rows, git's stdout w
 `mvVerboseLines`, which learns to drop a source that `skipped` names with a planning reason (git
 prints nothing for it, Y4, Y5). Docs as § 7.
 
-### P9 — an existing destination through a link, and the index replacement (ADR-1227, R18)
+### P9 — an existing destination through a link, and the index replacement (R-1227, R18)
 
 `mv.ts` as § 9: `isDirectoryOnDisk` reads with `stat`; `applyToIndex` deletes every
 `from` first and sweeps `conflictsWith` per `to`. Unit rows on the memory adapter (links by
@@ -1284,7 +1284,7 @@ prints nothing for it, Y4, Y5). Docs as § 7.
 rows for Y17, Y18 and the Z rows the plan's Part 14 lists (Z21, the `.git` write, included) in
 test/integration/mv-interop.test.ts. Docs as § 7.
 
-### P10 — an absent untracked source (ADR-1227, R19)
+### P10 — an absent untracked source (R-1227, R19)
 
 `mv.ts` as § 10: `untrackedVerdictOf`. Every existing row asserting `MV_SOURCE_NOT_TRACKED` or
 `'source-not-tracked'` for an absent path flips to `MV_BAD_SOURCE` / `'bad-source'`, or gains the
@@ -1310,8 +1310,8 @@ Ship `test/unit/application/commands/internal/working-tree.properties.test.ts`. 
 tree (an `arbitraries.ts` sibling generating 0–4 levels, 0–5 entries per directory, empty
 directories included, names from `[a-z]{1,8}`), seed two memory adapters identically. Move with the
 capability on one and with it removed on the other, then compare the full `readdir`-recursive
-listings and file bytes. `numRuns` 100 (composition / invariant tier, ADR-135). The example rows of
-P2 stay (ADR-136).
+listings and file bytes. `numRuns` 100 (composition / invariant tier, R-135). The example rows of
+P2 stay (R-136).
 
 § 9's replacement adds no property sibling: it composes `entriesAtLeadingDirectories` and
 `entriesBeneath`, whose grammar is covered by
@@ -1325,7 +1325,7 @@ module-private orchestration; its rows are examples (Z16, Z18–Z20).
   memory: it must go through `rename`, not `renameDirectory` (assert which spy was called).
 - The read-before-write ordering in the leaf path is killed by the call-log row (P2). The
   `removeEmptyDirectoryTree` swap is killed by the "entry that cannot be removed stays" row.
-- `destinationFree` (ADR-1221): isolated rows for `ignoreCase` false + case-equal, true + case-equal,
+- `destinationFree` (R-1221): isolated rows for `ignoreCase` false + case-equal, true + case-equal,
   true + case-different, and true + case-equal with a directory source (row 6-d, P4). Four rows
   kill the three `&&` operands and the `asciiLower` call.
 - `skipErrors` execution (P3): the strategy ternary and `renameOrSkip`'s `instanceof` guard,
@@ -1370,8 +1370,8 @@ module-private orchestration; its rows are examples (Z16, Z18–Z20).
   (a directory renamed onto a non-empty case alias) is likewise not run on Windows, where
   `NodeFileSystem.rename` takes its directory-replace arm.
 - **A partial non-atomic *file* rename under `skipErrors`** (the browser's read/write/rm `rename`
-  failing after the write): R14 is scoped to directory items, as ADR-1224 is; the file pair keeps
-  ADR-1220's R12 outcome and the browser `rename`'s documented non-atomicity. The P3 file-pair row
+  failing after the write): R14 is scoped to directory items, as R-1224 is; the file pair keeps
+  R-1220's R12 outcome and the browser `rename`'s documented non-atomicity. The P3 file-pair row
   pins that the removal does not reach it.
 - **A present directory with no tracked member** (U9, U11): git's `source directory is empty`,
   tsgit's `MV_SOURCE_NOT_TRACKED`. Candidate N8; not changed by R19.
@@ -1384,5 +1384,5 @@ module-private orchestration; its rows are examples (Z16, Z18–Z20).
   the link before `destinationFree`, so it would refuse `MV_DESTINATION_BEYOND_SYMLINK`.
 - **Windows**: the P8 rows need tracked links and are skipped there.
 - **The leaf path's descendant `PATH_TOO_LONG` naming an absolute path**: unreachable on the
-  first-party adapters without the capability (browser: no `PATH_MAX`). It keeps ADR-1194's
+  first-party adapters without the capability (browser: no `PATH_MAX`). It keeps R-1194's
   "names itself" consequence.

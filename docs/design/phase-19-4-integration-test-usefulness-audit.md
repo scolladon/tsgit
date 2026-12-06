@@ -34,11 +34,11 @@ headers so 19.5a (browser surface-parity audit) can consume it.
 - **No new integration tests.** This phase audits and documents; it does not
   add coverage. Net-new tests for gaps surfaced by the audit are 19.5/19.5a
   (browser surface parity) or follow-up tickets.
-- **No CI gate at land time.** Per [ADR-125](../adr/125-integration-audit-gating-posture.md)
+- **No CI gate at land time.** Per [R-125](../RULINGS.md)
   the new `integrationProof` heuristic ships in `report-only` until one merge
-  cycle confirms the sweep stays clean. Same pattern as ADR-099 / ADR-104 /
-  ADR-114.
-- **No unit-test changes.** The audit's classification (per ADR-105) already
+  cycle confirms the sweep stays clean. Same pattern as R-099 / R-104 /
+  R-114.
+- **No unit-test changes.** The audit's classification (per R-105) already
   separates units from integrations by directory; this phase doesn't touch the
   unit tier.
 - **No deletion of "duplicate" files.** If the audit flags an overlap, the
@@ -51,7 +51,7 @@ headers so 19.5a (browser surface-parity audit) can consume it.
 
 ## 3. The `@proves` header — grammar
 
-Per [ADR-121](../adr/121-integration-proves-header-grammar.md), every file
+Per [R-121](../RULINGS.md), every file
 under the integration glob carries a top-of-file JSDoc block with **exactly
 one** `@proves` directive followed by three required keys (no extras). The
 block may include any amount of free-form prose before or after the directive.
@@ -84,7 +84,7 @@ travel together in code review; nobody opens a separate file to check the
 
 ## 4. Bucket taxonomy
 
-Per [ADR-122](../adr/122-integration-bucket-taxonomy.md), every integration
+Per [R-122](../RULINGS.md), every integration
 file MUST justify its existence by claiming exactly one of these buckets:
 
 | Bucket | What it proves | Example |
@@ -112,7 +112,7 @@ disjoint for duplicate detection (§5.2).
 
 ## 5. Audit heuristic
 
-Per [ADR-124](../adr/124-integration-usefulness-heuristic-shape.md), the new
+Per [R-124](../RULINGS.md), the new
 heuristic key `integrationProof` produces three classes of finding, returned
 as separate counters in `reports/test-pyramid.json` so a reviewer can act on
 each independently.
@@ -130,7 +130,7 @@ For every file matching the integration glob (mainline + `posix-only` +
 
 ### 5.2 Duplicate proof (`duplicate`)
 
-Per [ADR-123](../adr/123-integration-duplicate-detection.md), for every
+Per [R-123](../RULINGS.md), for every
 `(surface, bucket)` pair claimed by two or more files:
 
 - If at least one of the files is in a platform-only directory
@@ -224,7 +224,7 @@ browser-tier coverage" — that's the gap report it owes.
 ```
 
 `gating.integrationProof` defaults to `false` for the sweep PR. A follow-up
-PR (after one observation cycle, per ADR-125) flips it to `true`.
+PR (after one observation cycle, per R-125) flips it to `true`.
 
 The schema (`tooling/test-pyramid-budgets-schema.json`) gains the
 `integrationProof` definition and adds it to the required `heuristics` keys.
@@ -263,7 +263,7 @@ export const parseProvesHeader = (
 ): ProvesResult => ...;
 ```
 
-Implementation: pure-string parser (no AST), in the spirit of ADR-097. Steps:
+Implementation: pure-string parser (no AST), in the spirit of R-097. Steps:
 
 1. Normalise line endings (`\r\n` → `\n`) before tokenising so the parser
    behaves identically on Windows-checkout runners.
@@ -325,7 +325,7 @@ field in JSON.
 
 ## 10. Sweep — retrofitting the 21 existing files
 
-Per [ADR-126](../adr/126-integration-proves-sweep-policy.md), the sweep
+Per [R-126](../RULINGS.md), the sweep
 amends each file's existing JSDoc block (a pre-flight `head -n 1` confirmed
 that all 21 current integration files already open with `/**`):
 
@@ -398,7 +398,7 @@ AAA bodies, `sut` variable, branded errors.
 
 ## 12. Manifest gating posture
 
-Per [ADR-125](../adr/125-integration-audit-gating-posture.md):
+Per [R-125](../RULINGS.md):
 
 - **Sweep PR** lands the header on all 21 files, the audit heuristic, the
   schema, the sidecar JSON, and `gating.integrationProof: false`.
@@ -406,8 +406,8 @@ Per [ADR-125](../adr/125-integration-audit-gating-posture.md):
   `gating.integrationProof: true` once the sweep has stayed clean across
   ≥ 1 merge cycle.
 
-Same posture pattern the project used for ADR-099 (docs PR gate), ADR-104
-(pyramid audit), ADR-114 (AAA semantic audit). The pattern works; no need
+Same posture pattern the project used for R-099 (docs PR gate), R-104
+(pyramid audit), R-114 (AAA semantic audit). The pattern works; no need
 to invent a new posture for 19.4.
 
 ## 13. Risks and trade-offs
@@ -420,7 +420,7 @@ to invent a new posture for 19.4.
 - **Buckets may not map cleanly to a future test that exists for two
   reasons.** E.g. a future test could be both `real-http` and
   `cross-tool-interop`. The current rule (exactly one bucket) forces the
-  author to pick the primary justification. If this becomes painful, ADR-122
+  author to pick the primary justification. If this becomes painful, R-122
   can be revised in a follow-up phase; the audit will keep working because
   the bucket enum is data-driven.
 - **`submodules.test.ts` is the only `real-fs` resident at root.** Documented

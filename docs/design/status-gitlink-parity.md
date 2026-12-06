@@ -57,14 +57,14 @@
 
 ### Binding decisions
 
-- ADR-226: be git-faithful (data, on-disk state, refusals). ADR-249: structured data only; the
+- R-226: be git-faithful (data, on-disk state, refusals). R-249: structured data only; the
   interop test rebuilds git's porcelain from the fields.
-- ADR-255: `type-changed` is a kind change (`file` ↔ `symlink` ↔ `gitlink`) in both columns.
+- R-255: `type-changed` is a kind change (`file` ↔ `symlink` ↔ `gitlink`) in both columns.
   A gitlink replaced by a file or a symlink is `T` (pins ST17, ST18).
-- ADR-1049: a gitlink's HEAD is read through `<path>/.git` (directory, symlink, gitfile), never
+- R-1049: a gitlink's HEAD is read through `<path>/.git` (directory, symlink, gitfile), never
   through the `.gitmodules` name. The status pins agree: ST5, ST6 and ST4 (no `<path>/.git`,
   module directory present, even moved) are clean.
-- ADR-1050: a `.git` that leads to no repository refuses `NOT_A_REPOSITORY { path }`, with `path`
+- R-1050: a `.git` that leads to no repository refuses `NOT_A_REPOSITORY { path }`, with `path`
   as git prints it. `status` refuses on the same shapes, but only in its dirty check, never in
   the HEAD comparison (SF rows).
 
@@ -294,7 +294,7 @@ not run): tsgit reads no ignore key, so every directory-backed row is the ST1 ar
 | CO28 | SF2 | `rm sub` | 128 · `fatal: too large to be a .git file: 'sub/.git'` | `RM_LOCAL_MODIFICATIONS` | fold |
 | CO29 | moved | `rm --cached sub` | 0 · `D  sub`, `?? sub/`, `.gitmodules` untouched | ok | ok |
 | CO30 | moved | `rm -f sub` | 0 · `sub` removed, `M  .gitmodules`, `D  sub`, `.git/modules/sub` kept | `CHECKOUT_OVERWRITE_DIRTY { localChanges: ['sub'] }` from `working-tree.ts:97` | fold |
-| CO31 | F1, working `.gitmodules` with an unstaged comment appended (×3) | `rm sub` | 128 · `fatal: please stage your changes to .gitmodules or stash them to proceed`; nothing removed, ` M .gitmodules` | `RM_LOCAL_MODIFICATIONS` (valve first) | fold → `GITMODULES_NOT_STAGED` (ADR-1071) |
+| CO31 | F1, working `.gitmodules` with an unstaged comment appended (×3) | `rm sub` | 128 · `fatal: please stage your changes to .gitmodules or stash them to proceed`; nothing removed, ` M .gitmodules` | `RM_LOCAL_MODIFICATIONS` (valve first) | fold → `GITMODULES_NOT_STAGED` (R-1071) |
 | CO32 | as CO31 | `rm --cached sub` | 128 · same message; index untouched | `D  sub` (no check) | fold |
 | CO33 | as CO31 | `rm -f sub` | 128 · same message | `CHECKOUT_OVERWRITE_DIRTY` | fold |
 | CO34 | `.gitmodules` edited then `git add .gitmodules` | `rm sub` | 0 · `M  .gitmodules`, `D  sub`; `.gitmodules` ends empty, staged blob empty | `RM_LOCAL_MODIFICATIONS` | fold (CO21 arm) |
@@ -309,7 +309,7 @@ CO14's exit 0 holds only when nothing is to replay (F2: `side` is cut from `main
 | CO40 | CO39 then `git add sub` (index `100644 <blob> sub`) | `stash push` | 0 · saved; afterwards status clean, `sub` an empty directory, `stash@{0}^2:sub` = `stash@{0}:sub` = the file blob | stash saved, then `FILE_EXISTS` at `mkdir sub` restoring the gitlink over the file (pre-existing write-path gap, also reachable by `checkout`) | fold (Part 19) |
 
 | CO41 | tracked `f` deleted from disk (also `dd/f` with `dd` gone) (×3) | `rm f` | 0 · `rm 'f'`, status `D  f` (git's "rm F; git rm F" novice path) | `CHECKOUT_OVERWRITE_DIRTY { localChanges: ['f'] }` from `removeFile`'s lstat catch; `test/unit/application/commands/rm.test.ts:675` pins the refusal | fold (Part 22) — the pinned row is re-pinned to git |
-| CO42 | embedded `.git` directory at `sub`, NO `.gitmodules` section (main worktree and a linked one alike) | `rm sub` | 128 · `fatal: could not lookup name for submodule 'sub'`; nothing written | Part 14 migrates to `.git/modules/sub` using the path as the name, then removes | fold (Part 23) → `SUBMODULE_NAME_NOT_FOUND { path: 'sub' }` (ADR-1073) |
+| CO42 | embedded `.git` directory at `sub`, NO `.gitmodules` section (main worktree and a linked one alike) | `rm sub` | 128 · `fatal: could not lookup name for submodule 'sub'`; nothing written | Part 14 migrates to `.git/modules/sub` using the path as the name, then removes | fold (Part 23) → `SUBMODULE_NAME_NOT_FOUND { path: 'sub' }` (R-1073) |
 | CO43 | `.gitmodules` section present, embedded `.git` directory at `sub`, `rm sub` run INSIDE a linked worktree `wt` | `rm sub` | 0 · `Migrating git directory of 'sub' from '<wt>/sub/.git' to '<super>/.git/worktrees/wt/modules/sub'`; that module's `config` gets `\tworktree = ../../../../../../wt/sub`; `M  .gitmodules`, `D  sub` | Part 14 migrates to `layout.gitDir/modules/sub` (= the worktree's admin dir, as git) but writes `core.worktree = ../../../sub` (the name-and-path helper assumes the main layout) | fold (Part 23): compute the value from the module directory to the working-tree path; the migration target was a refuted hunch, tsgit's is right |
 
 | CO44 | populated gitlink (gitfile `sub/.git`, and again with an embedded `.git` directory), branch `file-sub` where `sub` is a committed regular file (×3 each) | `checkout file-sub` | 0 · `Switched to branch 'file-sub'`; `sub` is the regular file, index `100644 <blob> 0 sub`, status clean, `.git/modules/sub` survives (`checkout_entry`'s `remove_subtree` on a non-gitlink entry over a directory) | `DIRECTORY_NOT_EMPTY: sub` from `rmIfExists` in `writeStreamedBlob` (the regular-file write arm) | fold (Part 19b) |
@@ -352,7 +352,7 @@ same procedure as the CO rows.
 What the pins say: git's files backend `lstat`s the loose path; an errno other than `ENOENT`
 leaves `packed-refs` unread and `refs_resolve_ref_unsafe` returns NULL. `status` then takes
 `s->branch = NULL` (`branch.head (unknown)`) and `is_initial = 1`; `log` and `rev-parse` refuse.
-An unborn branch (`ENOENT`) keeps its name. The user ratified folding this (ADR-1072). The unknown-HEAD state also closes the residual `test/integration/head-symlink-interop.test.ts` recorded: a HEAD that is a symlink leaving the repository to a file holding no ref now reads `(unknown)` + initial in both tools (git exit 0, "No commits yet"; pinned ×2 in Part 17) instead of tsgit refusing `INVALID_REF`.
+An unborn branch (`ENOENT`) keeps its name. The user ratified folding this (R-1072). The unknown-HEAD state also closes the residual `test/integration/head-symlink-interop.test.ts` recorded: a HEAD that is a symlink leaving the repository to a file holding no ref now reads `(unknown)` + initial in both tools (git exit 0, "No commits yet"; pinned ×2 in Part 17) instead of tsgit refusing `INVALID_REF`.
 
 ### What the pins say git does
 
@@ -504,7 +504,7 @@ there is folded in the same part.
   `path` matches and is staged (CO21: the file ends empty). `--cached` changes the index only
   (CO29).
 
-### Part g — a loose path too long resolves as unreadable; `status` reports a broken HEAD as unknown (LH rows; ADR-1072)
+### Part g — a loose path too long resolves as unreadable; `status` reports a broken HEAD as unknown (LH rows; R-1072)
 
 - `src/adapters/node/node-file-system.ts` `mapErrno`: `ENAMETOOLONG` → a new `AdapterError`
   member `PATH_TOO_LONG { path }` (constructor `pathTooLong` in `src/domain/error.ts`, message
@@ -546,8 +546,8 @@ never-refresh rule. No ADR, backlog or phase reference goes into source or test.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| 1 | How much of git's submodule awareness `status` gains | A. HEAD comparison + dirty check (child status, recursion, child index write, dying reader) + ignore configuration (Parts a–d). B. A without the ignore configuration (an ADR records the divergence on n1–n4, p-rows). C. HEAD comparison only; `status` behaves as git's `--ignore-submodules=dirty` (an ADR diverges; SF1–SF10 and ST11–ST16 go from accidental match to divergence; hypothesis d is not met) | A | ADR-226. C makes six rows that match today diverge (fold-dirty). B leaves a proven, config-driven divergence. A is the only option with no ADR divergence |
-| 2 | Structured surface for git's `S<c><m><u>` | A. `ChangedPath.submodule?: { commitChanged, trackedChanges, untrackedChanges }`, present only on gitlink rows (additive, optional). B. No new field: the flags fold into `unstaged: 'modified'`, and porcelain v1 can be rebuilt but v2's sub field cannot. C. A, with the field also on `UnmergedEntry` | A | ADR-249: the v2 sub field is data git reports. B loses it. Gitlinks were never unmerged in the pins, so C is speculative. A adds a field in a `fix:` run; the commit type is the user's call |
+| 1 | How much of git's submodule awareness `status` gains | A. HEAD comparison + dirty check (child status, recursion, child index write, dying reader) + ignore configuration (Parts a–d). B. A without the ignore configuration (an ADR records the divergence on n1–n4, p-rows). C. HEAD comparison only; `status` behaves as git's `--ignore-submodules=dirty` (an ADR diverges; SF1–SF10 and ST11–ST16 go from accidental match to divergence; hypothesis d is not met) | A | R-226. C makes six rows that match today diverge (fold-dirty). B leaves a proven, config-driven divergence. A is the only option with no ADR divergence |
+| 2 | Structured surface for git's `S<c><m><u>` | A. `ChangedPath.submodule?: { commitChanged, trackedChanges, untrackedChanges }`, present only on gitlink rows (additive, optional). B. No new field: the flags fold into `unstaged: 'modified'`, and porcelain v1 can be rebuilt but v2's sub field cannot. C. A, with the field also on `UnmergedEntry` | A | R-249: the v2 sub field is data git reports. B loses it. Gitlinks were never unmerged in the pins, so C is speculative. A adds a field in a `fix:` run; the commit type is the user's call |
 | 3 | Where the gitlink reader lives so a primitive can use it | A. Move `gitlink-head.ts` to `src/application/primitives/internal/` unchanged, rewrite 2 importers. B. Inject a `gitlinkHead` reader through `ComparisonScope` from each command. C. Duplicate a minimal reader in the primitive | A | It already depends only on primitives and domain. B makes every consumer wire a reader, and a consumer that forgets keeps the defect. C forks lesson-008 bounds that #326 pinned |
 | 4 | `rm` removal of a clean gitlink | A. Full: remove the directory, migrate a `.git` directory into `.git/modules/<name>` (CO23), remove and stage the `.gitmodules` section. B. A without the migration: a `.git`-directory submodule refuses (ADR divergence on CO23). C. Valve parity only: a clean gitlink still fails at `removeFile` (`CHECKOUT_OVERWRITE_DIRTY`, CO30) | A | C trades one wrong refusal for another. B is a proven divergence. A is git 2.55's pinned behaviour. Size cost: the migration writes `core.worktree` and a gitfile, so it is the largest piece; flag it for the plan |
 | 5 | Cost of the symlinked-leading-path check on the `status` hot path | A. One `createLeadingPathScanner` per scan (it memoizes directory verdicts), passed through `ComparisonScope`. B. A fresh scanner per `compareAndRefresh` call. C. Check only when `lstat` succeeds and the parent chain contains a known symlink from the untracked walk | A | B repeats `lstat`s per sibling. C couples the tracked scan to the walk's order. A is the shape apply-changeset already uses; bench with `npm run bench:ab` after the commit |
@@ -597,7 +597,7 @@ never-refresh rule. No ADR, backlog or phase reference goes into source or test.
   the gitlink comparison.
 - A `--ignore-submodules` option on `status`: git's CLI flag has no tsgit counterpart today, and
   R6 covers the configuration. Adding the option is new surface, not a fix.
-- `status.submoduleSummary` (p12): no data change, display only (ADR-249).
+- `status.submoduleSummary` (p12): no data change, display only (R-249).
 
 ## Review-round folds (git 2.55 pins)
 
@@ -631,7 +631,7 @@ The review round found behaviour the implementation had not pinned. Each row bel
 | RV24 | `merge <branch>` fast-forward, a change staged on a path the fast-forward leaves alone | exit 0, the staged entry and its file kept (`M  s`) | kept through `materializeTree`'s two-way `headTree` rule (was: index and file reset to the target) |
 | RV25 | `merge <branch>` (true merge), staged gitlink move under a `.gitmodules` `ignore = all` | exit 0; the merge commit records the staged gitlink (`HEAD:sub` = the staged id) | the hidden gitlink is carried past the pre-check and projected into the commit tree (was: merged with the original id) |
 | RV26 | `merge <branch>` (true merge) refused over a staged gitlink move, no ignore mode | exit 2 as RV23; then `restore_state` resets the index through a stash round trip that carries no gitlink, so git ends with the move unstaged (` .M sub`) while HEAD stays | residual: tsgit refuses identically but keeps the staged entry (`M. sub`); the interop twin compares the refusal, HEAD and the absent merge state only — emulating the stash round trip's gitlink omission is a decision for the user |
-| RV27 | `rm sub` / `rm -f sub`, `sub/.git` a symbolic link to a repository outside the superproject (relative or absolute) | exit 0 `Migrating git directory of 'sub' from '<target>' to '.git/modules/s'`: `real_pathdup` resolves the link, `relocate_gitdir` renames the TARGET, then `connect_work_tree_and_git_dir` writes the gitfile through the now-dangling link, so a `gitdir: ../.git/modules/s` file appears at the link's old target; `sub` is then removed | the repository the link leads to moves under `modules/<name>`, the link is replaced by the gitfile in place, nothing is written past the checkout (ADR-1074); was: the link itself was renamed into `modules/<name>` and the checkout left half-migrated |
+| RV27 | `rm sub` / `rm -f sub`, `sub/.git` a symbolic link to a repository outside the superproject (relative or absolute) | exit 0 `Migrating git directory of 'sub' from '<target>' to '.git/modules/s'`: `real_pathdup` resolves the link, `relocate_gitdir` renames the TARGET, then `connect_work_tree_and_git_dir` writes the gitfile through the now-dangling link, so a `gitdir: ../.git/modules/s` file appears at the link's old target; `sub` is then removed | the repository the link leads to moves under `modules/<name>`, the link is replaced by the gitfile in place, nothing is written past the checkout (R-1074); was: the link itself was renamed into `modules/<name>` and the checkout left half-migrated |
 | RV28 | `rm sub`, `sub/.git` a symbolic link to `../.git/modules/s` (already inside the common dir) | exit 1 local modifications; `rm -f` exit 0 removing `sub` and keeping `modules/s`; `rm --cached` exit 0; nothing is relocated (`real_sub_git_dir` starts with the real common dir) | `RM_LOCAL_MODIFICATIONS` (a link to a directory is no gitfile), `-f` removes and keeps the module, nothing moves; was: `PERMISSION_DENIED` on the rename |
 | RV29 | `rm sub` / `rm -f sub`, absorbed `sub` whose checkout records a gitlink behind a symbolic link (`a -> c`, gitlink `a/n`) or a gitlink that is itself a link | exit 128 `expected 'a' in submodule path 'a/n' not to be a symbolic link` / `expected submodule path 'a/n' not to be a symbolic link` + `fatal: could not recurse into submodule 'sub'` (`foreach` validates every gitlink first, so `submodule_uses_gitfile` fails and the recursive absorb dies); `rm --cached sub` exit 0 | `SUBMODULE_PATH_IS_SYMLINK { path: 'a/n', component: 'a' }` / `{ path: 'a/n' }` raised inside the checkout, nothing removed; `cached` drops the entry (the checkout counts as modified without a child status); was: `-f` deleted `sub`, `--cached` refused the leaf case |
 | RV30 | `rm sub`, absorbed `sub` whose checkout records a gitlink no `.gitmodules` row names, the gitlink unpopulated (no directory, or an empty one) | exit 1 local modifications (`foreach` dies `No url found for submodule path` before asking whether the path is populated); `rm -f` exit 0 | `RM_LOCAL_MODIFICATIONS` without a child status; was: clean, `sub` removed |

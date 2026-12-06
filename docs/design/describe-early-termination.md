@@ -6,7 +6,7 @@
 away: `selectNearest` collects candidates and finalises the winner's depth by
 exhausting `commitDateWalk`. Canonical git stops early via two traversal breaks
 that are **output-inert** — they change only how many commits are read, never
-the printed result. ADR-276 implemented the output-affecting logic exhaustively
+the printed result. R-276 implemented the output-affecting logic exhaustively
 and deferred the two inert breaks to this item as pure perf work.
 
 Verified against `builtin/describe.c` at git v2.54.0 (identical in v2.55.0, the
@@ -101,7 +101,7 @@ fires when the popped commit is winner-covered and the frontier contains no
 uncovered commit. The observable behaviour (which commits are read from the
 object store) is identical; only in-process bookkeeping differs.
 
-## Why both breaks are output-inert (recap of ADR-276)
+## Why both breaks are output-inert (recap of R-276)
 
 - Break 1 fires only when every minimum-depth candidate already covers the
   single remaining path: all deeper commits would either bump all minimum-depth
@@ -122,7 +122,7 @@ Output equivalence is pinned by the existing byte-identical
   pre-push break saves. `frontierEmpty` sampled after the pop and before the
   yield is exactly git's `lazy_queue_empty(&queue)` at the cond-2 check point.
 - `walkCommitsByDate` (Tier-2, public) — thin projection over the core;
-  its public shape must not change (ADR-275).
+  its public shape must not change (R-275).
 - `selectNearest` (`src/application/commands/describe.ts`) — single walk that
   collects candidates, freezes at `maxCandidates`/`totalNames` into a winner
   (`pickNearest`), then finalises via `finishWinner` (winner-only depth bumps
@@ -189,7 +189,7 @@ its push loop.
   - single chain, annotated tag k commits below tip → walk reads k+1 commits
     then stops (cond 2), not the full chain;
   - cond-2 must NOT fire while any minimum-depth candidate does not cover the
-    popped commit (branchy counter-example from ADR-276's `ay-2` scenario);
+    popped commit (branchy counter-example from R-276's `ay-2` scenario);
   - cond-2 must NOT fire when only lightweight candidates exist
     (`annotatedCount === 0`, `--tags` mode) — walk continues;
   - merge topology where the winner covers the popped commit but a side branch
@@ -226,10 +226,10 @@ its push loop.
 ## Non-goals
 
 - No change to candidate selection, freeze, or winner ordering semantics
-  (23.4n / ADR-276 territory — already pinned).
+  (23.4n / R-276 territory — already pinned).
 - No public API change (`walkCommitsByDate`, `repo.describe` signatures
   untouched; no `api.json` churn).
-- No `--debug` stream (rendering is the caller's job, ADR-249; cond-2's
+- No `--debug` stream (rendering is the caller's job, R-249; cond-2's
   "finished search at" line is stdout-cosmetic).
 
 ## Decision candidates

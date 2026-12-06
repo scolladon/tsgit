@@ -10,7 +10,7 @@ evidence:
   - src/application/commands/mv.ts:248
   - test/integration/whole-second-stat-match-interop.test.ts:881
   - test/integration/whole-second-stat-match-interop.test.ts:909
-  - docs/adr/1270-mv-writes-the-index-only-when-an-entry-moved.md
+  - docs/RULINGS.md:1276
 source: { run: whole-second-stat-match, phase: validation, date: 2026-11-25 }
 status: active
 supersedes: []
@@ -48,6 +48,6 @@ Apply a reviewer-predicted static mutant by hand: Stryker's `ignoreStatic` never
 `src/application/commands/mv.ts:248` — the lock is committed only when an entry moved.
 `test/integration/whole-second-stat-match-interop.test.ts:881` and `:909` — the two rows, under
 both `core.ignorecase` values, red before the fix.
-`docs/adr/1270-mv-writes-the-index-only-when-an-entry-moved.md` — git's source line and the
+`R-1270` — git's source line and the
 three probed shapes. `add` of an unchanged path, `checkout` of another path and both no-op
 resets were probed the same way and match git.

@@ -6,14 +6,14 @@
 > baseline that the findings-driven hot-path work (26.4) and the CI regression
 > gate (26.5) build on.
 > Status: draft → self-reviewed ×3 → decision candidates opened → **ADR
-> conversation settled**. The load-bearing choices are ratified in **ADR-475**
+> conversation settled**. The load-bearing choices are ratified in **R-475**
 > (committed baseline = normalised hot-function self-shares in `docs/perf/`),
-> **ADR-476** (registry = read-only **plus one-shot write** commands — the
+> **R-476** (registry = read-only **plus one-shot write** commands — the
 > deviation from this doc's original read-only-only recommendation), and
-> **ADR-477** (extend `tooling/profile.ts` in place; tooling-only). This
+> **R-477** (extend `tooling/profile.ts` in place; tooling-only). This
 > revision folds those decisions into the design body; the "Decision candidates"
 > section now records each as ratified, and adds the write-command harness detail
-> ADR-476 requires before planning.
+> R-476 requires before planning.
 
 ## Context
 
@@ -91,7 +91,7 @@ touched by this item):
   target dir and pushes it to a `tmpdirs[]` array; **all** dirs are `rm`'d in
   bulk in an `afterAll` "so cleanup time does not enter the sampled distribution",
   and the `http.Server` boots once (not per iter — "per-iter server boot would
-  dominate the measurement"). This is exactly the setup-pollution shape ADR-476
+  dominate the measurement"). This is exactly the setup-pollution shape R-476
   names, solved by keeping teardown off the sampled path.
 - **`test/bench/describe.bench.ts` / `name-rev.bench.ts`** — the **read-command
   preamble precedent**. `describe` needs a tag ten commits below HEAD
@@ -146,11 +146,11 @@ history and the same-runner compare are both non-blocking and off-tree by design
 ### Constraining prior art / invariants
 
 - **`.gitignore`**: `reports/*` is excluded with a single exception
-  `!reports/api.json`. ADR-475 places the committed baseline **outside**
+  `!reports/api.json`. R-475 places the committed baseline **outside**
   `reports/` (`docs/perf/`), so **no `.gitignore` change is needed** — the
   `docs/` tree is fully tracked.
-- **CLAUDE.md — structured output (ADR-249)** and **git-faithfulness (ADR-226)**:
-  both bind the *library*. This item is **tooling-only** (ADR-477 confirms it):
+- **CLAUDE.md — structured output (R-249)** and **git-faithfulness (R-226)**:
+  both bind the *library*. This item is **tooling-only** (R-477 confirms it):
   the profiler consumes the existing structured `openRepository` API; it adds
   **no** command-surface option and asserts **no** git-observable behaviour. So
   no faithfulness matrix is pinned here. The one empirical pin below is a
@@ -172,7 +172,7 @@ history and the same-runner compare are both non-blocking and off-tree by design
 
 ## The crux — the empirical pin behind the committed-baseline form
 
-`reports/profiles/*.txt` (V8 CPU digests) and `reports/benchmarks/{summary.md,memory.{json,md},snapshot.json}` are all **git-ignored and host-specific**. Committing any of them raw fails the "portable + diffable" bar. ADR-475 ratifies **what portable form the committed baseline takes and where it lives** — normalised hot-function self-shares in `docs/perf/`. This section pins the evidence the ADR rests on; the decision itself is recorded under DC-1 as ratified.
+`reports/profiles/*.txt` (V8 CPU digests) and `reports/benchmarks/{summary.md,memory.{json,md},snapshot.json}` are all **git-ignored and host-specific**. Committing any of them raw fails the "portable + diffable" bar. R-475 ratifies **what portable form the committed baseline takes and where it lives** — normalised hot-function self-shares in `docs/perf/`. This section pins the evidence the ADR rests on; the decision itself is recorded under DC-1 as ratified.
 
 ### Empirical pin — the `--prof-process` digest is irreducibly host-specific
 
@@ -208,7 +208,7 @@ Load-bearing readings:
   dir) are machine-specific — a committed digest would carry a developer's home
   path into the repo.
 
-Conclusion the crux rests on (ratified as ADR-475): **a committed baseline
+Conclusion the crux rests on (ratified as R-475): **a committed baseline
 cannot be a raw `--prof-process` digest, a raw `bench-summarize` table, or a raw
 `snapshot.json` with absolute ms.** It is a *normalised, deterministic,
 structured extract* — self-relative hot-function shares — with a machine banner
@@ -224,30 +224,30 @@ When this ships:
 1. `npm run profile <cmd>` profiles a **single named command** against the
    scaled fixture, replacing the hardcoded triple's *only* entry points with a
    name→workload resolution. The bare `npm run profile` (no arg) profiles the
-   whole registry (ADR-476).
+   whole registry (R-476).
 2. The profilable-command set is **explicit and documented** — an unknown or
    unprofilable `<cmd>` fails fast with a clear message listing the valid set,
-   never silently no-ops (ADR-476).
+   never silently no-ops (R-476).
 3. A **portable, in-repo, diffable** per-command baseline is committed as
    normalised hot-function self-shares in `docs/perf/baseline.json` + a sibling
    `docs/perf/baseline.md`, in a form that survives a machine change (shares, not
-   absolute), consumable by 26.4 (findings) and 26.5 (±N% gate) (ADR-475).
+   absolute), consumable by 26.4 (findings) and 26.5 (±N% gate) (R-475).
 4. The baseline lives at a path **actually tracked by git** — `docs/perf/`,
-   outside `reports/`, needing no `.gitignore` surgery (ADR-475).
+   outside `reports/`, needing no `.gitignore` surgery (R-475).
 5. The profiler reuses the existing fixture / `dist`-import / graceful-degrade
    machinery — **no** duplicated fixture generation, no second copy of the
-   strip-only `dist`-import dance (ADR-477).
+   strip-only `dist`-import dance (R-477).
 6. The registry covers **read-only commands *and* one-shot write commands**
-   (ADR-476). Read-only commands loop in place; write commands run against a
+   (R-476). Read-only commands loop in place; write commands run against a
    **fresh scratch repo built and torn down per iteration**, with the
    command-under-measurement separated from its fresh-repo setup so a write
    command's committed shares are its own, not its setup's.
 7. The captured metric per command is **stable enough to commit and diff** under
    a ±N% gate — determinism is asserted in *shape* (frame set + share ordering),
-   not in absolute value (ADR-475).
+   not in absolute value (R-475).
 8. **No library surface change.** No command gains a rendering/perf option; the
-   profiler drives the existing structured API only (ADR-249/226 unaffected —
-   ADR-477).
+   profiler drives the existing structured API only (R-249/R-226 unaffected —
+   R-477).
 9. Graceful degrade unchanged: `git` absent → clear message + non-zero exit;
    Stryker sandbox / missing fixture handled as today. The one new
    `git`-spawning surface (the read-command `setup` preamble) is env-isolated
@@ -258,15 +258,15 @@ When this ships:
 
 ## Design
 
-The sections below describe the **ratified** shape for each area (ADR-475/476/477).
+The sections below describe the **ratified** shape for each area (R-475/R-476/R-477).
 The write-command harness (D2) is the main new design work the deviation
-(ADR-476 option 2) requires.
+(R-476 option 2) requires.
 
-### D1 — Command→workload resolution and arg parsing (ADR-476)
+### D1 — Command→workload resolution and arg parsing (R-476)
 
 Replace the hardcoded `HOT_PATHS` triple with an **explicit registry** mapping a
 profilable command name to a *workload descriptor*. The descriptor distinguishes
-the two loop regimes ADR-476 ratifies — in-place read loop vs fresh-scratch-repo
+the two loop regimes R-476 ratifies — in-place read loop vs fresh-scratch-repo
 write loop:
 
 ```
@@ -311,7 +311,7 @@ const WORKLOADS: Record<string, ProfileWorkload> = { log, status, 'pack-read', c
   `ReadWorkload.setup(fixtureCwd)` supplies it, reusing the bench preambles
   verbatim in intent — `describe` → `git tag -f -a <name> HEAD~10`; `name-rev` →
   `git commit-tree` + `git tag -f -a` with pinned dates (returning the target
-  oid). Two obligations the planner must honour (ratified by ADR-476/477):
+  oid). Two obligations the planner must honour (ratified by R-476/R-477):
   (1) any preamble that spawns `git` is a **new git-invocation surface** and MUST
   be env-isolated exactly as `benchEnv()` is (scrub `GIT_*`, pin
   author/committer identity + date, `GIT_CONFIG_NOSYSTEM=1`); (2) preambles
@@ -327,15 +327,15 @@ const WORKLOADS: Record<string, ProfileWorkload> = { log, status, 'pack-read', c
   write commands use a **smaller default** (see D2). This keeps a single knob per
   workload rather than a magic constant.
 
-### D2 — The write-command harness (the ADR-476 deviation — main new work)
+### D2 — The write-command harness (the R-476 deviation — main new work)
 
-ADR-476 option 2 adds one-shot write commands to the registry. A write command
+R-476 option 2 adds one-shot write commands to the registry. A write command
 cannot loop in place — each `commit`/`add`/`merge` mutates repo state — so each
 iteration runs against a **fresh scratch repo** built and torn down per
 iteration. Two problems this section solves concretely: (a) how the scratch repo
 is built + disposed reusing existing machinery, not reinvented; (b) how the
 command's own hot shares are separated from the per-iteration setup frames that
-sit on the sampled path (the pollution ADR-476 names).
+sit on the sampled path (the pollution R-476 names).
 
 #### The scratch-repo factory
 
@@ -360,7 +360,7 @@ Reused machinery (no reinvention):
   `rm(cwd, { recursive: true, force: true })`. The profiler already imports
   `mkdtemp`/`rm` from `node:fs/promises` — no new dependency.
 - **Repo construction via the library's own structured API** (the `dist`-import,
-  `openRepository`, unchanged from ADR-477): `openRepository({ cwd })` →
+  `openRepository`, unchanged from R-477): `openRepository({ cwd })` →
   `repo.init()` (the exact fresh-repo idiom `add-add-content-interop.test.ts`
   uses), then the descriptor's preamble stages/branches as needed. Working-tree
   files are written with `writeFile` from `node:fs/promises`. Facade write
@@ -390,7 +390,7 @@ not the 5k-commit `MEDIUM_FIXTURE`.
 
 #### The measurement-pollution mechanism (ratified concretely here)
 
-ADR-476 requires that a write command's own hot shares be separated from its
+R-476 requires that a write command's own hot shares be separated from its
 per-iteration setup frames. **Chosen mechanism: measure only the command
 closure, keep setup and teardown off the sampled path, and additionally filter
 setup frames in the digest parser.** Concretely, three layers, in priority
@@ -433,7 +433,7 @@ order:
    `hotShares` and the **setup partition** as a sibling `setupShares` block, so:
    - the hot-path work (26.4) reads a **clean command signal** (setup frames are
      quarantined, not silently mixed in);
-   - the setup contribution is **documented, not hidden** — ADR-476 explicitly
+   - the setup contribution is **documented, not hidden** — R-476 explicitly
      wants "the baseline documents which frames are setup vs the command proper".
 
    Where a frame is genuinely shared (e.g. `writeObject` is used by both the
@@ -449,7 +449,7 @@ setup-subtracted number, and it keeps the raw shares honest while giving 26.4 a
 clean per-command view. The alternative of "documenting the setup contribution
 in the baseline only" (no parser partition) was considered and rejected as
 insufficient — it leaves 26.4 to eyeball which top frames are setup, which is
-exactly the ambiguity ADR-476 asked to remove.
+exactly the ambiguity R-476 asked to remove.
 
 #### Which write commands ship (and which are omitted)
 
@@ -471,7 +471,7 @@ one-shot form** against a tiny scratch repo:
 **Omitted from the initial registry, with reasons:**
 
 - **`clone` / `fetch` / `push`** — need a live remote / network; not
-  deterministically loopable. ADR-476 keeps them out (they belong to the
+  deterministically loopable. R-476 keeps them out (they belong to the
   `clone-small-repo` bench's server-backed shape, not this CPU-share harness).
 - **`checkout` / `reset` / `stash` / `rebase` / `cherry-pick` / `revert`** — each
   has a representative one-shot form in principle, but each needs a bespoke
@@ -509,7 +509,7 @@ still applies for the read preambles' `git` spawns. Idempotency: read preambles
 never grow the shared cache (`tag -f` / deterministic `commit-tree`); write
 scratches live in `mktemp` dirs and are `rm`'d, touching nothing shared.
 
-### D3 — What is captured and its determinism (ADR-475)
+### D3 — What is captured and its determinism (R-475)
 
 The committed baseline is **CPU hot-function self-shares** — from the existing
 `--prof` / `--prof-process` path, **parsed** into a structured `{ frame → self% }`
@@ -525,16 +525,16 @@ bottom-up / summary sections, keeps tsgit frames, drops the noise floor, and —
 write workloads — partitions into `command` vs `setup` per the D2 denylist. A
 trivially fast command whose digest shows no tsgit frame above the noise floor
 records an empty/short `hotShares` **with a warning**, never fabricated shares —
-a signal the command may not belong in the registry (ADR-475 consequence).
+a signal the command may not belong in the registry (R-475 consequence).
 
-### D4 — Where the tool lives (ADR-477)
+### D4 — Where the tool lives (R-477)
 
 **Extend `tooling/profile.ts` in place.** It already owns the
 `--prof`/`--prof-process` capture (`captureProfile`, `processProfile`,
 `spawnToCompletion`), the parent/child spawn, the `dist`-import (`DIST_ENTRY`),
 and the fixture graceful-degrade. The per-command generalisation is a **registry
 swap + a digest parser + a baseline writer + the scratch factory** — not a new
-machine. Per ADR-477's many-small-files note, the substantial additions are
+machine. Per R-477's many-small-files note, the substantial additions are
 extracted into small sibling modules under `tooling/`:
 
 - `tooling/profile-registry.ts` — the `WORKLOADS` map + descriptor types + arg
@@ -554,7 +554,7 @@ CPU hot-shares are a different signal — the 26.6 precedent kept `bench-memory.
 separate for exactly this reason). Fixture reuse: `ensureScaledFixture` + the
 `FixtureSpec` values are imported unchanged; no fixture generation is duplicated.
 
-### D5 — Where the committed baseline lives and its shape (ADR-475)
+### D5 — Where the committed baseline lives and its shape (R-475)
 
 The committed artifact is a **structured JSON** (`docs/perf/baseline.json`,
 machine-diffable) with a sibling human-readable markdown
@@ -595,7 +595,7 @@ optimisation targets and ignores `setupShares`.
   script and threshold are **26.5's** to design; 26.3 only guarantees the
   baseline is (a) committed in-tree (`docs/perf/`), (b) in a diffable structured
   shape, (c) normalised so a CI machine's capture is comparable to the committed
-  one. The gate keys on `hotShares` (per ADR-475).
+  one. The gate keys on `hotShares` (per R-475).
 - **CI regeneration cadence** is out of scope here (26.5 decides whether the
   gate regenerates on a fixed runner or compares committed-vs-fresh); 26.3 only
   produces the artifact and the `npm run profile <cmd>` regeneration path.
@@ -622,17 +622,17 @@ optimisation targets and ignores `setupShares`.
   A write scratch that fails to build fails the iteration loudly; partially-built
   scratch dirs are still `rm`'d in the deferred teardown.
 - **Digest with no tsgit frames above the noise floor** → the parser records an
-  empty/short `hotShares` with a warning, rather than fabricating shares (ADR-475).
+  empty/short `hotShares` with a warning, rather than fabricating shares (R-475).
 
 ## Decision candidates
 
 Every load-bearing choice is recorded below. **DC-1, DC-3, DC-4, DC-5 are
-ratified** by ADRs 475/477 as originally recommended; **DC-2 is ratified as the
-deviation** (ADR-476 option 2, broader than this doc first recommended). No fork
+ratified** by R-475/R-477 as originally recommended; **DC-2 is ratified as the
+deviation** (R-476 option 2, broader than this doc first recommended). No fork
 below is open. One genuinely-new sub-choice surfaced by the write-command design
 is recorded as DC-6, with a recommendation, for the planning conversation.
 
-### DC-1 — Committed-baseline form & location (the crux) — **RATIFIED (ADR-475)**
+### DC-1 — Committed-baseline form & location (the crux) — **RATIFIED (R-475)**
 
 **Question:** What portable form does the committed per-command baseline take,
 and where does it live, given raw digests/summaries are host-specific and
@@ -644,13 +644,13 @@ git-ignored?
   new `!reports/…` `.gitignore` exception.
 - (c) Self-relative hot-function shares (%) only, narrowest portable artifact.
 
-**Ratified: (a)** (ADR-475, adopted as the design recommended). Shares are the
+**Ratified: (a)** (R-475, adopted as the design recommended). Shares are the
 portable signal the empirical pin identified and are exactly what 26.4 consumes;
 `docs/perf/` avoids `.gitignore` surgery and signals intent. The write-command
 partition (`setupShares` alongside `hotShares`) refines (a) without changing its
 form.
 
-### DC-2 — `profile <cmd>` command selection & no-arg behaviour — **RATIFIED as the deviation (ADR-476)**
+### DC-2 — `profile <cmd>` command selection & no-arg behaviour — **RATIFIED as the deviation (R-476)**
 
 **Question:** Which commands are profilable, how does `<cmd>` resolve to a
 workload, and what does `npm run profile` (no arg) / an unknown `<cmd>` do?
@@ -662,14 +662,14 @@ workload, and what does `npm run profile` (no arg) / an unknown `<cmd>` do?
   the sampled path.
 - (c) Keep the legacy triple as the no-arg default; `<cmd>` opts into a wider set.
 
-**Ratified: (b)** (ADR-476 — user-chosen, **over this doc's original (a)
+**Ratified: (b)** (R-476 — user-chosen, **over this doc's original (a)
 recommendation**, so the hot-path work can baseline write paths, not just read
 paths). This drove the design revision: the write-command harness (D2) — scratch
 factory, deferred teardown, setup-frame partition — is the concrete realisation
 of (b). No-arg profiles the whole registry (read + write); `<cmd>` narrows to
 one; unknown/unprofilable → usage + exit 1.
 
-### DC-3 — Where the tool lives — **RATIFIED (ADR-477)**
+### DC-3 — Where the tool lives — **RATIFIED (R-477)**
 
 **Question:** Is per-command profile capture a new tool, an extension of
 `profile.ts`, or folded into `bench-summarize.ts`?
@@ -682,11 +682,11 @@ one; unknown/unprofilable → usage + exit 1.
 - (c) Fold into `bench-summarize.ts` — rejected (wall-clock-only, keys on
   `tsgit`/`isomorphic-git` names).
 
-**Ratified: (a)** (ADR-477, adopted as recommended). Smallest surface, zero
+**Ratified: (a)** (R-477, adopted as recommended). Smallest surface, zero
 duplication, reuses every proven idiom; the many-small-files extraction (D4) is
 the natural refinement, still within (a).
 
-### DC-4 — Metric captured & its determinism — **RATIFIED (ADR-475)**
+### DC-4 — Metric captured & its determinism — **RATIFIED (R-475)**
 
 **Question:** What does the committed baseline measure, and what makes it stable
 to commit and diff under a ±N% gate?
@@ -696,12 +696,12 @@ to commit and diff under a ±N% gate?
 - (b) Normalised wall-clock ratio — coarser, carries ±20% runner variance.
 - (c) Both — doubles the artifact and the gate's metric choice.
 
-**Ratified: (a)** (ADR-475, adopted as recommended), with the machine banner as
+**Ratified: (a)** (R-475, adopted as recommended), with the machine banner as
 metadata. Most machine-portable signal; precisely the "findings" 26.4 acts on.
 Determinism is asserted in *shape* (frame set + share ordering), not absolute
 value.
 
-### DC-5 — Faithfulness / structured-output (ADR-249/226) confirmation — **RATIFIED (ADR-477)**
+### DC-5 — Faithfulness / structured-output (R-249/R-226) confirmation — **RATIFIED (R-477)**
 
 **Question:** Does any part of this touch the library's command surface or
 git-observable behaviour?
@@ -710,7 +710,7 @@ git-observable behaviour?
   profiler consumes the existing structured `openRepository` API; no git
   behaviour is asserted, so no faithfulness matrix / interop test is pinned.
 
-**Ratified: (a)** (ADR-477). ADR-249/226 confirmed unaffected. The only
+**Ratified: (a)** (R-477). R-249/R-226 confirmed unaffected. The only
 `git`-invocation surface is the read-command `setup` preamble (the write scratch
 factory drives the **library**, not `git`), carrying an **env-isolation**
 obligation (scrub `GIT_*`, pinned identity/date, `GIT_CONFIG_NOSYSTEM=1`,
@@ -719,7 +719,7 @@ output.
 
 ### DC-6 — Write-command setup/command frame separation mechanism — **NEW; recommendation below**
 
-**Question:** ADR-476 states write-command baselines "name the setup contribution
+**Question:** R-476 states write-command baselines "name the setup contribution
 explicitly (via the frame filter and/or a documented caveat) so the setup frames
 are not mistaken for the command's own hot shares", but does not fix *which*
 mechanism. `--prof` samples the whole child process, so per-iteration
@@ -735,20 +735,20 @@ command's own shares in the committed baseline?
   recommendation — realised in D2/D3/D5)*
 - (b) Documented caveat only — commit the raw combined `hotShares` and note in
   the markdown which top frames are setup. Simplest, but leaves 26.4 to eyeball
-  the split — exactly the ambiguity ADR-476 asked to remove.
+  the split — exactly the ambiguity R-476 asked to remove.
 - (c) Separate setup-only calibration pass — run the scratch build *without* the
   command under `--prof`, subtract its shares from the combined run. Most
   "accurate" in principle, but subtraction across two noisy low-sample runs is
   not stable (the pin: absolute ticks vary run-to-run), and it fabricates a
   derived number rather than reporting honest shares.
 
-**Recommendation: (a).** It is the least-magic option that satisfies ADR-476's
+**Recommendation: (a).** It is the least-magic option that satisfies R-476's
 "documents which frames are setup vs the command proper": no attempt to make
 `--prof` sample a sub-region (impossible), no fabricated subtraction (c), and it
 keeps the raw shares honest while giving 26.4 a clean command view (b's gap).
 The denylist is a small reviewed constant in `tooling/profile-digest.ts`, not a
 heuristic; shared frames resolve conservatively to `command`. This is un-settled
-by ADR-476's text (which named the *goal*, not the *mechanism*), so it is
+by R-476's text (which named the *goal*, not the *mechanism*), so it is
 surfaced here for the planner rather than decided unilaterally.
 
 ## Test / faithfulness plan
@@ -756,7 +756,7 @@ surfaced here for the planner rather than decided unilaterally.
 - **No faithfulness matrix, no interop test.** This item asserts no
   git-observable behaviour (it measures tsgit's own CPU profile) — per the
   faithfulness stance, only behaviour-asserting changes get an interop pin.
-  ADR-249/226 confirmed unaffected (ADR-477 / DC-5).
+  R-249/R-226 confirmed unaffected (R-477 / DC-5).
 - **Env-isolation of every new `git`/write surface** (DC-2/DC-5). The
   read-command `setup(fixtureCwd)` preamble that spawns `git` (as
   `describe`/`name-rev` require) MUST scrub `GIT_*`, pin author/committer
@@ -836,7 +836,7 @@ tsgit's own hot functions per command*, not as absolute cost. Known limitations 
 - **The 26.4 hot-path optimisations themselves** — 26.3 produces the findings
   (the committed baseline); acting on them (no speculative work) is 26.4.
 - **Network-command profiling** (`clone`/`fetch`/`push`) — they need a live
-  remote and are not deterministically loopable; ADR-476 keeps them out of this
+  remote and are not deterministically loopable; R-476 keeps them out of this
   registry (they live in the server-backed `clone-small-repo` bench shape).
 - **Further write commands** (`checkout`/`reset`/`stash`/`rebase`/
   `cherry-pick`/`revert`) — the harness is built to take them (registry edit +
@@ -847,7 +847,7 @@ tsgit's own hot functions per command*, not as absolute cost. Known limitations 
   RSS/heap probe (`bench-memory.ts`); a general per-command allocation harness is
   not part of 26.3 (CPU is the 26.3 signal) and would be its own item.
 - **Merging the profile baseline into `bench-summarize.ts` / the snapshot /
-  `gh-pages` pipeline** — the committed baseline is its own artifact (ADR-475),
+  `gh-pages` pipeline** — the committed baseline is its own artifact (R-475),
   kept separate from the non-committed timing summary and `gh-pages` trend
   history, mirroring 26.6's separation of `memory.*` from `summary.md`.
 - **Competitor comparison (26.7)** — the per-command numbers feed it later; the

@@ -18,7 +18,7 @@ Three self-review passes were applied to this draft. Each pass tightened the des
 
 - SSRF guards (`validateUrl` from `internal/url-validate.ts`) MUST run BEFORE the bootstrap step. The current `clone.ts` already enforces this; the new flow keeps the order: validate → bootstrap → discovery → fetch-pack → write objects → update refs. A malformed URL must not create a `.git` skeleton.
 - The pack body is consumed via `parseUploadPackResponse(..., { sideBand: true })`. Side-band channel-1 carries the pack; channel-2 emits progress lines (sanitized by `progress.ts` before reaching the reporter); channel-3 is fatal-by-protocol and surfaces as `SIDEBAND_FATAL`. No new sanitization is needed — the existing pipeline is reused.
-- The pack body is **buffered in memory** before validation (see ADR-007). The buffer is bounded by `config.maxResponseBytes` (already in `RepositoryConfig`) with a default of 512 MiB. Beyond that, `PACK_TOO_LARGE` is raised. This matches the existing pack-size cap and avoids unbounded heap growth from a malicious server.
+- The pack body is **buffered in memory** before validation (see R-007). The buffer is bounded by `config.maxResponseBytes` (already in `RepositoryConfig`) with a default of 512 MiB. Beyond that, `PACK_TOO_LARGE` is raised. This matches the existing pack-size cap and avoids unbounded heap growth from a malicious server.
 - SHA-1 verification on every received base object: we write the `.pack` + `.idx` to disk, then probe each declared ref via `readObject(verifyHash: true)`. This catches a pack whose entries individually parse but whose object content does not hash to the advertised ref oids. Cheap — only the refs are verified (typically ≤ 30 entries for a small clone), and the loose-vs-pack code path under `readObject` is already integration-tested.
 - The pack's own SHA-1 trailer (last 20 bytes of the `.pack` file) is verified before write: the in-memory buffer's last 20 bytes must equal `hash.hashBytes(buffer[0..-20])`. A trailer mismatch throws `INVALID_PACK_HEADER` with a `trailer mismatch` reason (no new error code; reuses the existing storage variant).
 
@@ -238,7 +238,7 @@ The intersection of server-advertised and tsgit-supported capabilities:
 | `no-progress` | NOT requested. We want the channel-2 progress lines for the reporter. |
 | `include-tag` | Requested when advertised so the server includes peeled tag objects. |
 | `thin-pack` | NOT requested. Thin packs require post-fetch fix-up (write missing bases) which adds scope. v1.0 takes the bandwidth penalty. |
-| `shallow` / `deepen-*` | NOT requested in Phase 12.1 (see ADR-008). |
+| `shallow` / `deepen-*` | NOT requested in Phase 12.1 (see R-008). |
 
 ### 3.7 Ref layout after a successful clone
 
@@ -384,10 +384,10 @@ Specific mutant-resistant patterns:
 
 The four user-facing choices are settled in dedicated ADRs:
 
-- **ADR-005** — Smart-HTTP v1 (not v2). Keeps Phase 12.1 scoped; defers v2 to a later optimization.
-- **ADR-006** — Keep received packs as-is (`.pack` + `.idx`) instead of unpacking to loose. Matches real git and the existing `pack-registry`.
-- **ADR-007** — Restart on mid-stream failure via the existing `withRetry` middleware. No Range-resume. Pack body is buffered in memory bounded by `config.maxResponseBytes`.
-- **ADR-008** — Defer `depth: N` (shallow clone) to Phase 12.2. The `CloneOptions.depth` field is preserved on the type but throws `UNSUPPORTED_OPERATION` in Phase 12.1.
+- **R-005** — Smart-HTTP v1 (not v2). Keeps Phase 12.1 scoped; defers v2 to a later optimization.
+- **R-006** — Keep received packs as-is (`.pack` + `.idx`) instead of unpacking to loose. Matches real git and the existing `pack-registry`.
+- **R-007** — Restart on mid-stream failure via the existing `withRetry` middleware. No Range-resume. Pack body is buffered in memory bounded by `config.maxResponseBytes`.
+- **R-008** — Defer `depth: N` (shallow clone) to Phase 12.2. The `CloneOptions.depth` field is preserved on the type but throws `UNSUPPORTED_OPERATION` in Phase 12.1.
 
 Each ADR lives under `docs/adr/` and is committed before the implementation begins, per the CLAUDE.md rule.
 
@@ -419,9 +419,9 @@ The pack walker uses existing helpers (`parsePackEntryHeader`, `applyDelta`, `se
 ## 9. Out of scope (explicitly deferred)
 
 - **Working-tree checkout** after clone — Phase 13.1.
-- **Shallow clone** (`depth: N`) — Phase 12.2 (see ADR-008).
-- **Smart-HTTP v2** — future optimization (see ADR-005).
-- **Range-resume on mid-stream failure** — see ADR-007.
+- **Shallow clone** (`depth: N`) — Phase 12.2 (see R-008).
+- **Smart-HTTP v2** — future optimization (see R-005).
+- **Range-resume on mid-stream failure** — see R-007.
 - **`--mirror` and `--single-branch` ref layouts** — out of scope; default layout only.
 - **`--filter=blob:none` (partial clone)** — Phase 17.4 (v2.0).
 - **`--recurse-submodules`** — Phase 17.5 (v2.0).

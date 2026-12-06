@@ -15,10 +15,10 @@ that store:
 - **`remove`** — drop the note for an object, committing the smaller tree.
 
 In scope for this slice: the notes ref selection rule (explicit `ref` →
-`GIT_NOTES_REF` → `core.notesRef` → default `refs/notes/commits`, ADR-433, §10),
+`GIT_NOTES_REF` → `core.notesRef` → default `refs/notes/commits`, R-433, §10),
 the **full faithful fanout** of the notes tree — byte-for-byte identical tree /
 commit / ref at **all N**, **reading and writing**, across add/remove/force
-sequences (ADR-432, §11) — the notes **commit** mechanics (fixed messages,
+sequences (R-432, §11) — the notes **commit** mechanics (fixed messages,
 parent chaining, identity), the **reflog** entries, the **refusal** conditions,
 and the empty-tree-on-last-remove behaviour — all pinned byte-for-byte against
 real `git` in §4.
@@ -26,18 +26,18 @@ real `git` in §4.
 Out of scope (call-outs in §14): the porcelain message-normalisation `git notes`
 applies to `-m`/`-F`/editor input (trailing-newline insertion, multi-`-m`
 blank-line join, `stripspace`, empty-input-means-remove) — that is the caller's,
-per ADR-249 (§5); `notes copy`/`append`/`edit`/`merge`/`prune`/`get-ref`, the
+per R-249 (§5); `notes copy`/`append`/`edit`/`merge`/`prune`/`get-ref`, the
 `notes.rewriteRef` rewrite-on-amend integration, and the
 `notes.displayRef`/`log --notes` display integration.
 
 This design obeys two project directives verbatim:
 
-- **Git-faithfulness (prime directive, ADR-226).** The notes-commit messages,
+- **Git-faithfulness (prime directive, R-226).** The notes-commit messages,
   the tree shape and entry encoding (including the full fanout, §11), the
   ref/reflog contents, the empty-tree oid, and the refusal conditions are pinned
   against real `git` 2.54.0 in §4 and become cross-tool interop tests (§12).
   Nothing here is described from memory.
-- **Structured output, not cosmetics (ADR-249).** The library returns structured
+- **Structured output, not cosmetics (R-249).** The library returns structured
   data (oids, note bytes, object/note pairs); it emits no rendered line and bakes
   in no message normalisation. The note blob is stored **verbatim** from the
   caller's bytes (§5); the human-readable `git notes` stdout/stderr is
@@ -90,7 +90,7 @@ refs/notes/<name>   ──▶  commit ──▶ tree ──▶ entries
 ```
 
 - **Default ref** `refs/notes/commits`; selected per call by precedence
-  explicit `ref` → `GIT_NOTES_REF` → `core.notesRef` → default (ADR-433, §10).
+  explicit `ref` → `GIT_NOTES_REF` → `core.notesRef` → default (R-433, §10).
 - The notes **tree** maps an annotated object's oid → its note blob. git keeps
   the tree **flat** (one entry `100644 <full-hex> <note-blob>`) until a
   distribution-dependent point, then reorganizes it into a recursive **one-byte
@@ -108,7 +108,7 @@ All facts below were produced in a `mktemp -d` throwaway repo (never the
 worktree). These are the faithfulness goldens; each becomes an interop assertion
 (§12). Faithfulness binds the **data and on-disk state** (oids, tree bytes, ref,
 reflog, commit messages, refusal conditions) — the rendered stdout/stderr is
-reconstructed *in the interop test* from the structured fields (ADR-249).
+reconstructed *in the interop test* from the structured fields (R-249).
 
 ### 4.1 Storage & commit (the byte-identity surface)
 
@@ -169,7 +169,7 @@ remove the LAST note:         tree becomes the empty tree 4b825dc642cb6eb9a060e5
 > (overwrite); `git notes remove --ignore-missing` would suppress the second
 > refusal but is out of scope.
 
-### 4.5 Ref selection (ADR-433)
+### 4.5 Ref selection (R-433)
 
 `GIT_NOTES_REF=refs/notes/custom git notes add …` writes `refs/notes/custom`;
 `git config core.notesRef refs/notes/via-config` then `git notes add …` writes
@@ -219,28 +219,28 @@ The flip is git's in-memory 16-way nibble-trie + `determine_fanout` heuristic in
 - `-m ""` (empty after `stripspace`) is treated by git as a **removal** (`exit 0`,
   stderr `Removing note for object <oid>`), not as an empty-blob note.
 
-These are git porcelain message-normalisation steps. Under ADR-249 they are the
+These are git porcelain message-normalisation steps. Under R-249 they are the
 **caller's** responsibility; the library stores the bytes it is given (§5).
 
-## 5. Note blob bytes — verbatim, caller owns normalisation (ADR-249, ADR-431)
+## 5. Note blob bytes — verbatim, caller owns normalisation (R-249, R-431)
 
 The library's note `content` is a `Uint8Array` written to the blob **verbatim**.
 The trailing-newline insertion, the multi-`-m` blank-line join, the `stripspace`
 pass, and the empty-input-means-remove rule git's *porcelain* performs are all
-display/normalisation choices ADR-249 assigns to the consumer (exactly as
+display/normalisation choices R-249 assigns to the consumer (exactly as
 `bisect` left the `Bisecting: …` line and `archive` left tar/zip framing choices
 to the caller). The library owns the **mechanics** — the tree/commit/ref/reflog
 encoding, which *is* the byte-identity surface — not the cosmetics of how note
 text was assembled. Consequence: `add({ content: new Uint8Array(0) })` stores an
 empty blob faithfully; it does **not** reinterpret empty content as a remove (that
 is the caller's normalisation), and that single, principled divergence from the
-`git notes add -m ""` *porcelain* is recorded as a non-goal (§14, ADR-431).
+`git notes add -m ""` *porcelain* is recorded as a non-goal (§14, R-431).
 
-## 6. Structured data shapes (ADR-249-clean, ADR-431 surface)
+## 6. Structured data shapes (R-249-clean, R-431 surface)
 
 All oids are `ObjectId`; the notes-ref name is a `RefName`; note bytes are
 `Uint8Array`. No rendered strings, no message normalisation, no pre-formatted
-lines. The result shapes are exactly those ratified in ADR-431.
+lines. The result shapes are exactly those ratified in R-431.
 
 ```ts
 const DEFAULT_NOTES_REF = 'refs/notes/commits' as RefName;
@@ -249,7 +249,7 @@ interface NotesAddInput {
   readonly object: string;        // commit-ish / oid to annotate (resolved like tagCreate's target)
   readonly content: Uint8Array;   // note bytes, stored verbatim (§5)
   readonly force?: boolean;       // overwrite an existing note (git notes -f)
-  readonly ref?: string;          // notes-ref override; selection rule §10 / ADR-433
+  readonly ref?: string;          // notes-ref override; selection rule §10 / R-433
 }
 interface NotesAddResult {
   readonly notesCommit: ObjectId; // new notes-ref commit oid
@@ -260,17 +260,17 @@ interface NotesReadInput {
   readonly object: string;
   readonly ref?: string;
 }
-// null when the object has no note (ADR-431)
+// null when the object has no note (R-431)
 type NotesReadResult = {
   readonly object: ObjectId;
   readonly note: ObjectId;        // note blob oid
-  readonly content: Uint8Array;   // note bytes inline (ADR-431)
+  readonly content: Uint8Array;   // note bytes inline (R-431)
 } | null;
 
 interface NotesListInput {
   readonly ref?: string;
 }
-// bare array, git tree order (ADR-431)
+// bare array, git tree order (R-431)
 type NotesListResult = ReadonlyArray<{ readonly object: ObjectId; readonly note: ObjectId }>;
 
 interface NotesRemoveInput {
@@ -326,7 +326,7 @@ notes tree into the trie, unpacking lazy subtrees on demand via `readObject`) an
 
 **`read`**
 1. Resolve `object`; resolve + load the notes ref (absent → `null`).
-2. Fanout-aware lookup of the entry for `object`; absent → `null` (ADR-431).
+2. Fanout-aware lookup of the entry for `object`; absent → `null` (R-431).
 3. `readBlob(noteOid)` → `{ object, note: noteOid, content }`.
 
 **`list`**
@@ -387,7 +387,7 @@ count and surface snapshot.
   invoking `add`/`read`/`list`/`remove`, projecting to oids/counts (no rendered
   strings), runnable on node/memory/browser.
 
-**Port gates (new env capability, ADR-433 / §10):**
+**Port gates (new env capability, R-433 / §10):**
 
 - **Port** `src/ports/env-reader.ts` — a narrow interface (single named-var read,
   returns `string | undefined`); export its type from `src/ports/index.ts`
@@ -406,7 +406,7 @@ count and surface snapshot.
   var present → its value; absent → `undefined`), reused by each adapter's unit
   test (node returns real env; browser/memory return `undefined`).
 
-**Fanout trie gates (new domain module, ADR-432 / §11):**
+**Fanout trie gates (new domain module, R-432 / §11):**
 
 - **Domain module** `src/domain/notes/` (pure, zero platform deps) — the trie
   type, insert/remove/consolidate, `determineFanout`, `constructPathWithFanout`,
@@ -433,7 +433,7 @@ Mapping notes:
   refusal is raised explicitly rather than caught from `updateRef`. (Unlike `tag`,
   the conflict is on a tree entry, not a CAS ref write — the notes ref itself is
   not CAS-guarded by git.)
-- `read` on an absent note is **not** an error — it returns `null` (ADR-431),
+- `read` on an absent note is **not** an error — it returns `null` (R-431),
   mirroring the structured-absence precedent (`bisect` returns `undefined` for "no
   midpoint"). The caller reconstructs git's `error: no note found …` if it wants
   the porcelain.
@@ -446,9 +446,9 @@ Mapping notes:
   `core.notesRef` values can.
 
 There is **no** fanout-related error: the fanout is reproduced faithfully on
-write (ADR-432), so there is no boundary to refuse.
+write (R-432), so there is no boundary to refuse.
 
-## 10. Notes-ref selection & the environment capability (ADR-433)
+## 10. Notes-ref selection & the environment capability (R-433)
 
 **Precedence (pinned §4.5, byte-for-byte git):**
 
@@ -476,7 +476,7 @@ not a tsgit choice:
 The refusal in steps 2–3 reproduces git's
 `fatal: refusing to <subcommand> notes in <ref> (outside of refs/notes/)`
 (exit 128) — surfaced as the structured `NOTES_REF_OUTSIDE` code carrying the raw
-ref (§9); the per-verb subcommand word is the caller's to render (ADR-249). The
+ref (§9); the per-verb subcommand word is the caller's to render (R-249). The
 expanded/verbatim value is then validated as a `RefName`; a malformed (but
 inside-`refs/notes/`) value still refuses with the existing ref-name validation
 error (§9). "Present" for the env var means **defined** (`string | undefined`): an
@@ -485,7 +485,7 @@ the environment has no such variable.
 
 **The environment capability (a new port).** `Context` exposes **no** process-env
 accessor today, and tsgit is portable (browser/memory have no `process.env`).
-ADR-433 introduces a **minimal** environment-read capability — a narrow accessor
+R-433 introduces a **minimal** environment-read capability — a narrow accessor
 returning a single named variable or `undefined`, scoped to exactly what notes-ref
 selection needs (not a general env bag). It follows the established
 `command?: CommandRunner` optional-capability pattern (§2):
@@ -501,9 +501,9 @@ selection needs (not a general env bag). It follows the established
 
 The full port surface (port type, three adapter implementations, contract test,
 barrel + `Context` wiring) is enumerated in the §8.2 port gates. The architecture
-pass should sanity-check the capability for minimality (ADR-433 flags this).
+pass should sanity-check the capability for minimality (R-433 flags this).
 
-## 11. The full faithful fanout algorithm (ADR-432)
+## 11. The full faithful fanout algorithm (R-432)
 
 git keeps a notes tree **flat** until a distribution-dependent point, then
 reorganizes it into a recursive one-byte fanout; the flip is **sticky** (§4.7).
@@ -631,7 +631,7 @@ oid is wrapped in the notes commit (§7).
   the emit stream and persists trees bottom-up via `writeTree` (and the note blob
   via `writeObject` in the verb).
 
-### 11.11 Licensing boundary (hard constraint, ADR-432)
+### 11.11 Licensing boundary (hard constraint, R-432)
 
 tsgit is MIT; git is GPL-2.0. This is an **original TypeScript reimplementation
 of the observed behaviour** — git's `notes.c` was read only to understand the
@@ -686,7 +686,7 @@ sequence** in both tools — order matters because the fanout is history-depende
    - **force-overwrite** inside a fanned tree;
    - **a preserved non-note tree entry** — a non-note entry committed into the
      notes tree survives every mutation unchanged (§11.3).
-9. **ref selection** (ADR-433, §10) — `ref: 'refs/notes/custom'` targets that ref;
+9. **ref selection** (R-433, §10) — `ref: 'refs/notes/custom'` targets that ref;
    `GIT_NOTES_REF` (node adapter, via a fixture env) and `core.notesRef` (config)
    each select the right ref, and explicit `ref` overrides both — matching §4.5
    precedence. On browser/memory the env source is always-unset (precedence falls
@@ -723,11 +723,11 @@ existing `tree`/`object` serializers carry their own.
 - **Porcelain note normalisation** — trailing-newline insertion, multi-`-m`
   blank-line join, `stripspace`, and **empty-input-means-remove** (§4.8). The
   library stores caller bytes verbatim (§5); the one principled divergence from
-  `git notes add -m ""` is intentional (ADR-249/ADR-431).
+  `git notes add -m ""` is intentional (R-249/R-431).
 - **Other `git notes` subcommands** — `append`, `copy`, `edit`, `merge`,
   `prune`, `get-ref`, and `notes.rewriteRef` rewrite-on-amend integration.
 - **Notes display integration** — `log --notes`, `notes.displayRef`,
-  `--show-notes`; pure rendering, the caller's (ADR-249).
+  `--show-notes`; pure rendering, the caller's (R-249).
 - **`remove --ignore-missing` / batch remove (`--stdin`)** — the refusal is
   faithful as-is; ignore-missing is a later flag.
 
@@ -739,12 +739,12 @@ open forks remain.
 
 | Was a candidate | Resolution | ADR |
 | --- | --- | --- |
-| Public surface (verb naming, `read`-absent `null`, `read` inline bytes, `force` boolean, `content: Uint8Array`, error codes) | Ratified as designed (§6/§8/§9) | ADR-431 |
-| Fanout scope on write | **Full faithful fanout** at all N, reading and writing (§11) — supersedes the earlier flat-write + cap + `NOTES_FANOUT_UNSUPPORTED` refusal | ADR-432 |
-| Notes-ref selection | **Honour `GIT_NOTES_REF`** via a new minimal `Context` env capability; precedence explicit → env → config → default (§10) | ADR-433 |
+| Public surface (verb naming, `read`-absent `null`, `read` inline bytes, `force` boolean, `content: Uint8Array`, error codes) | Ratified as designed (§6/§8/§9) | R-431 |
+| Fanout scope on write | **Full faithful fanout** at all N, reading and writing (§11) — supersedes the earlier flat-write + cap + `NOTES_FANOUT_UNSUPPORTED` refusal | R-432 |
+| Notes-ref selection | **Honour `GIT_NOTES_REF`** via a new minimal `Context` env capability; precedence explicit → env → config → default (§10) | R-433 |
 
 No new load-bearing question surfaced during this revision.
 
 ---
 
-_Provenance: backlog 24.7; revised against ADR-431, ADR-432, ADR-433._
+_Provenance: backlog 24.7; revised against R-431, R-432, R-433._

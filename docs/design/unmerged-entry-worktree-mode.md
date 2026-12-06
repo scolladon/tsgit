@@ -9,7 +9,7 @@ field they do **not** carry is `mW` — the conflicted file's **on-disk worktree
 mode**. So a `u` line is the single porcelain shape that still cannot be
 reconstructed from the structured `StatusResult`.
 
-23.4h (ADR-269) finished this exact job for the ordinary changed-entry line: it
+23.4h (R-269) finished this exact job for the ordinary changed-entry line: it
 added a `worktree?: WorktreeSide` (`{ mode }`, git's `mW`, no `hW`) to
 `ChangedPath`. This pass closes the symmetric gap on `UnmergedEntry`, adding the
 same `worktree` endpoint so the full v2 `u` line reconstructs byte-for-byte.
@@ -18,12 +18,12 @@ Small and additive: no breaking change (a new optional field), no SHA / ref /
 reflog / on-disk state / refusal change. Pure ergonomics — surface data git
 already computes and `status` currently never reads for conflicted paths.
 
-**Decision record:** no new ADR. Every choice here is governed by **ADR-269**
+**Decision record:** no new ADR. Every choice here is governed by **R-269**
 (worktree mode = `lstat`-derived `mode`, no `hW`, omitted when absent) extended
-symmetrically from `ChangedPath` to `UnmergedEntry`, plus **ADR-256**
+symmetrically from `ChangedPath` to `UnmergedEntry`, plus **R-256**
 (`UnmergedEntry` stage shape) and the git-faithfulness prime directive (`mW` is
 the on-disk mode, no content hash). This pass is an additive completion of
-ADR-269; ADR-269 is the governing decision of record.
+R-269; R-269 is the governing decision of record.
 
 ## Faithfulness anchor (git)
 
@@ -61,7 +61,7 @@ content; git does **no** content hash for it. Removing the file from disk flips
 ## The shape
 
 `WorktreeSide` (mode only, no oid) and the omit-when-absent convention already
-exist from ADR-269. Reuse both — `UnmergedEntry` gains one optional field,
+exist from R-269. Reuse both — `UnmergedEntry` gains one optional field,
 symmetric with `ChangedPath.worktree`:
 
 ```ts
@@ -175,16 +175,16 @@ No `describe.ts` change (its dirty check reads `changes`/`unmerged` lengths only
   interop is the oracle.
 - **Parity / browser** — no change. The clean-repo status parity scenario carries
   no unmerged entries; cross-adapter mode derivation is already exercised by the
-  ordinary-line `worktree` field (ADR-269) and `deriveWorkingMode`'s own tests.
+  ordinary-line `worktree` field (R-269) and `deriveWorkingMode`'s own tests.
 
 ## Non-goals / out of scope
 
 - **No `hW`** — git never hashes the worktree file; `worktree` is mode-only,
-  faithful to git's missing `hW` (ADR-269 established this for `ChangedPath`).
+  faithful to git's missing `hW` (R-269 established this for `ChangedPath`).
 - **No content comparison** for `mW` — purely the `lstat`-derived mode, matching
   git's `u`-line behaviour.
 - **No rename detection**, **no submodule `sub` state** — same scope boundary as
-  ADR-269.
+  R-269.
 
 ## Architecture pass
 

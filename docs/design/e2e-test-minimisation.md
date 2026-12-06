@@ -10,9 +10,9 @@ Reduce the **E2E tier** to **one Playwright flow per distinct user journey /
 browser capability** without losing a single asserted journey, a single
 browser-engine probe, or touching a single parity golden. This is the E2E-tier
 analog of the shipped 27.1 unit-tier (`docs/design/unit-test-minimisation.md`,
-ratified as [ADR-498](../adr/498-unit-test-minimisation-methodology.md)) and 27.2
+ratified as [R-498](../RULINGS.md)) and 27.2
 integration-tier (`docs/design/integration-test-minimisation.md`, ratified as
-[ADR-499](../adr/499-integration-test-minimisation-tier-deltas.md)). The same two
+[R-499](../RULINGS.md)). The same two
 mechanical moves do the reduction:
 
 - **Collapse** flows that assert the *same journey with different inputs* into one
@@ -22,7 +22,7 @@ mechanical moves do the reduction:
 
 Everything else is **kept verbatim**. Because this is the same methodology, this
 doc **does not re-derive** the classification/proof reasoning — it *refines* it
-for the E2E tier, as ADR-499 did for integration. ADR-498 already names 27.3 as
+for the E2E tier, as R-499 did for integration. R-498 already names 27.3 as
 an inheritor. The load-bearing differences from 27.1/27.2 are five, each
 addressed below:
 
@@ -74,7 +74,7 @@ of SCENARIOS)` loop is the in-repo exemplar of the Playwright collapse idiom
 
 The backlog draws this line itself. 27.2's entry says, verbatim, that the parity
 cross-products *"(Node × Memory × Browser × Deno × Bun × Workers) are **NOT
-overlap** — they prove cross-adapter equivalence and stay distinct."* ADR-499
+overlap** — they prove cross-adapter equivalence and stay distinct."* R-499
 restated it as a non-negotiable: `test/parity/**`, `test/runtime-parity/**`, and
 `test/browser/**` are *"never … counted as a retained test that could make [a]
 test a strict subset."* 27.3's brief carries the identical clause forward:
@@ -84,7 +84,7 @@ Two proofs live in `test/browser/**` and must not be confused:
 
 - **The cross-adapter parity DRIVER (the carve-out, never touched).**
   `parity.spec.ts` looks each scenario up by name in the browser bundle
-  (`window.__tsgitParity`, ADR-127), runs it against an OPFS-backed `Repository`,
+  (`window.__tsgitParity`, R-127), runs it against an OPFS-backed `Repository`,
   and asserts the result equals the scenario's shared `expected` golden. The Node
   driver (`test/parity/node.test.ts`) and Memory driver
   (`test/parity/memory.test.ts`) assert the **same** golden — divergence is a
@@ -101,7 +101,7 @@ Two proofs live in `test/browser/**` and must not be confused:
 
 **The boundary is the driver mechanism, not the filename.** `surface-parity.spec.ts`,
 despite its name, is **not** the cross-adapter driver — it is 6 bespoke
-single-command journeys and is **in** the audit. This mirrors ADR-499's inverse
+single-command journeys and is **in** the audit. This mirrors R-499's inverse
 note ("`-parity`-named files *inside* `test/integration/**` are cross-tool interop
 and in scope; the carve-out is by directory, not filename"): here the carve-out is
 the SCENARIOS-driving mechanism (`parity.spec.ts`), not anything named "parity".
@@ -111,7 +111,7 @@ the SCENARIOS-driving mechanism (`parity.spec.ts`), not anything named "parity".
 **No `src/` change.** This is a pure test-suite refactor. Production code, object
 SHAs, ref/reflog contents, on-disk state files, refusal conditions and message
 formats are untouched, so the git-faithfulness prime directive
-([ADR-226](../adr/226-git-faithfulness-prime-directive.md)) is unaffected by
+([R-226](../RULINGS.md)) is unaffected by
 construction. No new git behaviour is pinned here: every bespoke flow already
 encodes an *observed* browser-adapter behaviour, and every parity golden already
 encodes an *observed* cross-adapter result; minimisation only re-groups or drops
@@ -184,7 +184,7 @@ construction promoted to the primary backstop — is Decision 2.
 
 ## 1. Operational classification — KEEP / COLLAPSE / DELETE
 
-Reuse ADR-498's procedure, with "act/oracle" reinterpreted for E2E. Define, for a
+Reuse R-498's procedure, with "act/oracle" reinterpreted for E2E. Define, for a
 bespoke flow `T`:
 
 - its **journey** — the sequence of user-facing repo operations (or the engine
@@ -237,7 +237,7 @@ Journeys are read off the actual assertions; the parity-overlap column names the
 `SCENARIOS` entry (if any) that asserts the same journey on the browser adapter.
 The two verdict columns are the pivotal interpretation (Decision 1): **Reading A**
 counts the browser parity run as covering a journey; **Reading B** excludes parity
-from the audit entirely (the recommended reading, per the backlog/ADR-499
+from the audit entirely (the recommended reading, per the backlog/R-499
 precedent that parity is "NOT overlap … stay distinct").
 
 | # | Flow (file · case) | Journey asserted | Engine(s) | Parity-scenario asserting same journey on browser | Verdict — Reading A | Verdict — Reading B |
@@ -262,7 +262,7 @@ counterpart seeds `FILES.helloA` = `'hello a\n'` — and T1 further differs on t
 commit message, T11 on the note text. So each bespoke flow exercises a concrete
 input its parity scenario never runs; the resulting SHAs differ (which is exactly
 why the bespoke flows assert a 40-hex *regex*, not the golden). Under the strict
-ADR-498 definition, DELETE requires input-containment, which **fails** here — the
+R-498 definition, DELETE requires input-containment, which **fails** here — the
 strict methodology deletes nothing. Reading A's three deletes therefore rest
 *entirely* on treating seed content / message / note-text as a **non-distinguishing
 input for the journey** (the journey shape is input-independent). That is a
@@ -329,7 +329,7 @@ to nothing.
 
 ## 3. Invariant-preservation proof obligation (per part)
 
-### 3.1 Journey preservation — by construction (primary, unchanged from ADR-498)
+### 3.1 Journey preservation — by construction (primary, unchanged from R-498)
 
 A journey is proven by the E2E tier **iff at least one flow asserts it on at least
 one engine**. The two moves preserve every `(journey, engine)` pair:
@@ -359,8 +359,8 @@ compare. A collapse/delete is **illegal** (revert to KEEP) if any holds:
   flow.
 - **It weakens a typed-refusal / error assertion.** T5's `data.code ===
   'DECOMPRESS_FAILED'` and T12's `ADAPTER_UNAVAILABLE` keep their exact `data`
-  fields; never collapse to a bare `caught === true`. (Mirrors ADR-226 +
-  ADR-498's error-data rule.)
+  fields; never collapse to a bare `caught === true`. (Mirrors R-226 +
+  R-498's error-data rule.)
 - **It counts the parity DRIVER as a cover.** Under the recommended reading the
   parity browser run is never the retained `R` (§"The parity carve-out"); the
   Reading-A verdicts in §1.1 are the *only* place parity-as-cover appears, and
@@ -417,7 +417,7 @@ construction + §3.2 engine preservation + §3.3 green + §3.4 goldens-unchanged
   could make a bespoke flow a subset. They prove cross-adapter equivalence, which
   is destroyed by collapsing across adapters/engines.
 - **`*.properties.test.ts` do not exist in this tier** (Playwright specs are
-  `*.spec.ts`); the ADR-134/136 property carve-out is vacuous here but the rule
+  `*.spec.ts`); the R-134/R-136 property carve-out is vacuous here but the rule
   stands.
 - **`test.skip(browserName === 'webkit', …)` guards and the `readyPage` /
   `seedRepo` fixtures** are left verbatim — the engine-skip gating is preserved
@@ -429,7 +429,7 @@ Keyed to the chosen reading (Decision 1):
 
 - **Under Reading B (recommended): zero test parts.** The audit finds no
   cross-bespoke overlap, so no spec file is touched. The PR is the design doc +
-  ADR-500 + the backlog tick; the implementation phase is an honest **no-op**,
+  R-500 + the backlog tick; the implementation phase is an honest **no-op**,
   precedented by 27.2's "files with no real collapse candidate are not touched and
   get no part" applied to the whole tier. The final gate `npm run test:e2e` (+
   `npm run validate`) confirms the tier is green and unchanged.
@@ -450,7 +450,7 @@ budget still tolerates the count (it removes no *distinct capability*, since the
 journey survives in parity). Under Reading B no file changes. **Never commit on a
 red gate.**
 
-## 6. Decision candidates (for the ADR conversation → ADR-500)
+## 6. Decision candidates (for the ADR conversation → R-500)
 
 ### Decision 1 — does the browser parity run "cover" a bespoke journey? (pivotal, load-bearing)
 
@@ -465,7 +465,7 @@ T11↔`notes`). "Parity cross-products excluded from the overlap audit" cuts two
   `opfs-roundtrip.spec.ts` and the branch/notes blocks of
   `surface-parity.spec.ts`. / cons: they are **not literal strict subsets** (each
   seeds a different input), so this requires *loosening* "distinguishing input"
-  beyond what 27.1/27.2 did; contradicts the backlog clause and ADR-499's
+  beyond what 27.1/27.2 did; contradicts the backlog clause and R-499's
   precedent that parity is "NOT overlap … stay distinct" and "never counted as a
   retained test"; strands the bespoke browser-engine smoke path (per-`test.step`
   localisation, input-independence) behind a golden-locked cross-adapter test
@@ -476,7 +476,7 @@ T11↔`notes`). "Parity cross-products excluded from the overlap audit" cuts two
   Consequence: the bespoke set has zero cross-overlap → the E2E tier is already
   minimal → 27.3 is a confirming audit that deletes no tests. / Directly honours
   the backlog's own definition ("Parity cross-products … are NOT overlap") and
-  ADR-499's non-negotiable ("never … counted as a retained test that could make a
+  R-499's non-negotiable ("never … counted as a retained test that could make a
   test a strict subset"); preserves the tier's independent browser-engine
   guarantee. / cons: 27.3 lands as a (near-)empty implementation PR — legitimate
   but unusual for a minimisation item.
@@ -484,13 +484,13 @@ T11↔`notes`). "Parity cross-products excluded from the overlap audit" cuts two
   strict subset of a parity scenario (same inputs, contained assertions).** Because
   every bespoke flow seeds `'hello browser\n'` while its parity counterpart seeds
   `'hello a\n'` (§1.1), **no** flow is a literal subset → (C) deletes nothing. So
-  the *strict* ADR-498 methodology, applied without loosening "distinguishing
+  the *strict* R-498 methodology, applied without loosening "distinguishing
   input", already yields Reading B's outcome — only the *looser* Reading A (seed
   content is non-distinguishing) deletes anything. / cons: reaches B's result by a
   narrower argument; offered only to show the strict methodology and B agree.
 
 **Recommendation: (B).** The backlog wording carried verbatim from 27.2, and
-ADR-499's restated non-negotiable, both classify cross-adapter parity as a
+R-499's restated non-negotiable, both classify cross-adapter parity as a
 distinct axis that is *never* a retained comparand. Extending that precedent, the
 E2E cross-adapter **driver** (`parity.spec.ts`) is the carve-out; the bespoke
 flows each assert a distinct journey/capability no *other bespoke* flow asserts,
@@ -527,12 +527,12 @@ Coverage/mutation/pyramid are all zero-signal for E2E (§4):
   verbatim** *(recommended)*: `test.step` is a flow's error-localisation contract,
   not overlap; minimisation never flattens a kept flow's steps. / (B) flatten to
   one assertion block — cons: degrades failure diagnostics for no coverage gain.
-- **3c. Does ADR-500 refine ADR-498/499, or stand alone?** **(A) Refine —
-  record only the E2E-tier deltas** *(recommended)*: ADR-498 names 27.3 an
-  inheritor; ADR-500 inherits KEEP/COLLAPSE/DELETE + guard-rails + construction
+- **3c. Does R-500 refine R-498/R-499, or stand alone?** **(A) Refine —
+  record only the E2E-tier deltas** *(recommended)*: R-498 names 27.3 an
+  inheritor; R-500 inherits KEEP/COLLAPSE/DELETE + guard-rails + construction
   proof and records only the deltas (engine axis; `for…of` idiom; parity-driver
   carve-out by mechanism; all-signals-dark backstop). / (B) restate standalone —
-  cons: duplicates ADR-498/499, they drift. / (C) extend ADR-499 in place — cons:
+  cons: duplicates R-498/R-499, they drift. / (C) extend R-499 in place — cons:
   muddies a ratified run-specific ADR.
 
 ### Decision 4 — whole tier in one PR?

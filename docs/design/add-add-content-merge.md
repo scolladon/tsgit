@@ -61,22 +61,22 @@ Derived rules:
   carries `conflictContent` = the clean merged bytes and
   `contentVerdict: 'clean'`.
 - **R4 — conflicting content ⇒ `add-add` conflict with `conflictContent` +
-  `contentVerdict`** (ADR-310). Type stays `'add-add'`; `contentVerdict` is
+  `contentVerdict`** (R-310). Type stays `'add-add'`; `contentVerdict` is
   `'content'` (marked bytes) or `'binary'` (take-ours bytes); the
   materialisers write `conflictContent`.
 - **R5 — stage entries for same-kind pairs are unchanged.**
   `conflictStageEmissions` already emits stages 2/3 only when `baseId` is
   absent; current stage parity is preserved bit-for-bit.
 - **R6 — kind routing.** Regular vs regular → content merge (R1–R4). Regular
-  vs symlink → **distinct-types rename** (R7, ADR-311). Symlink vs symlink,
+  vs symlink → **distinct-types rename** (R7, R-311). Symlink vs symlink,
   or any pair involving a gitlink → today's bare `add-add` conflict (take
   ours in the worktree, no `contentVerdict`).
-- **R7 — distinct-types rename** (ADR-311). New conflict type
+- **R7 — distinct-types rename** (R-311). New conflict type
   `'distinct-types'` with `ourPath`/`theirPath`: the regular side's recorded
   path is `<path>~<flatten(label)>` made unique against the union path set of
   the three trees plus previously generated renames (`_0`, `_1`, …); the
   symlink side keeps `path`. Labels are the operation's existing
-  `MergeLabels` (ADR-307) — `mergeTrees` gains them as a parameter. Stage 2
+  `MergeLabels` (R-307) — `mergeTrees` gains them as a parameter. Stage 2
   is emitted at `ourPath`, stage 3 at `theirPath`; the worktree gets both
   (symlink-aware write). The overwrite guard covers both recorded paths,
   reproducing git's refusal.
@@ -88,7 +88,7 @@ No Tier-1 API change, no new port, no new module.
 1. **`domain/merge/merge-types.ts`**
    - `ConflictType` gains `'distinct-types'`.
    - `MergeConflict` gains `contentVerdict?: 'clean' | 'content' | 'binary'`
-     (ADR-310) and `ourPath?`/`theirPath?` (ADR-311, populated only on
+     (R-310) and `ourPath?`/`theirPath?` (R-311, populated only on
      `distinct-types`).
 
 2. **`domain/merge/three-way-tree.ts`**
@@ -138,15 +138,15 @@ No Tier-1 API change, no new port, no new module.
 - **Worktree file mode on conflict writes** (chmod of a marker file when ours
   is executable) — pre-existing behaviour, untouched.
 - Display strings (`CONFLICT (add/add)`, `CONFLICT (distinct types)`,
-  `Auto-merging`, binary warning) — consumer's job per ADR-249; the structured
+  `Auto-merging`, binary warning) — consumer's job per R-249; the structured
   fields suffice to reconstruct them.
 
 ## Decisions
 
-- **ADR-310** — conflict `type` stays `'add-add'`; the content-level verdict
+- **R-310** — conflict `type` stays `'add-add'`; the content-level verdict
   rides a new optional `contentVerdict` field.
-- **ADR-311** — distinct-types rename implemented now (not deferred); scope
-  regular-vs-symlink; labels reuse ADR-307's `MergeLabels`.
+- **R-311** — distinct-types rename implemented now (not deferred); scope
+  regular-vs-symlink; labels reuse R-307's `MergeLabels`.
 
 ## Tests
 

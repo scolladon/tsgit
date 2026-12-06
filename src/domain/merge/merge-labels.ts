@@ -15,7 +15,7 @@ export interface MergeLabels {
 const HEAD = 'HEAD';
 const ABBREV_LENGTH = 7;
 
-/** git's fixed 7-char abbreviation (ADR-169 — no object-DB walk to auto-extend). */
+/** git's fixed 7-char abbreviation (R-169 — no object-DB walk to auto-extend). */
 export const abbreviateOid = (oid: ObjectId): string => oid.slice(0, ABBREV_LENGTH);
 
 /** git's `<abbrev> (<subject>)` — `find_commit_subject` joined to the short oid. */

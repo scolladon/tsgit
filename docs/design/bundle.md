@@ -1,10 +1,10 @@
 # Design — `bundle` (create / verify / list-heads)
 
-> This design was revised after the decisions conversation. ADRs 420–428 ratify
+> This design was revised after the decisions conversation. R-420–R-428 ratify
 > its load-bearing choices: three were **user deviations** from the original
-> recommendations — the full rev-selection grammar for `create` (ADR-421), a full
-> embedded-pack parse for `verify` (ADR-427), and path-based read ops the library
-> opens itself (ADR-428) — and the rest were **adopted as recommended**. The
+> recommendations — the full rev-selection grammar for `create` (R-421), a full
+> embedded-pack parse for `verify` (R-427), and path-based read ops the library
+> opens itself (R-428) — and the rest were **adopted as recommended**. The
 > Decision-candidates section (§11) records each outcome.
 
 ## 1. Problem & scope
@@ -28,7 +28,7 @@ operations of the `git bundle` family:
 
 In scope for this slice: bundle **version 2** (the git default for a SHA-1
 repository), the three operations above, the **full rev-selection grammar** for
-`create` (ADR-421 — named refs, `--all`/`--branches`/`--tags`, two-dot `A..B`,
+`create` (R-421 — named refs, `--all`/`--branches`/`--tags`, two-dot `A..B`,
 three-dot `A...B`, and `^`-exclusion), the include/exclude object closure, the
 prerequisite (boundary) computation, and every refusal condition canonical git
 raises. Out of scope (call-outs in §11): bundle **version 3** and its capability
@@ -38,10 +38,10 @@ lines (`@object-format=…`, `@filter=…`), SHA-256 repositories, incremental
 **not** import).
 
 **Through-line:** tsgit bundle is **producer-returns-bytes / readers-take-a-path**.
-`create` is the producer of record (ADR-422): it returns the bundle bytes plus
+`create` is the producer of record (R-422): it returns the bundle bytes plus
 structured metadata, and the caller writes those bytes wherever it likes — exactly
 as `archive` leaves tar/zip bytes for the caller to write. `verify`/`listHeads`
-are consumers (ADR-428): they take a `{ path }`, and the library opens and reads
+are consumers (R-428): they take a `{ path }`, and the library opens and reads
 the file itself through `Context.fs`, emitting git's faithful
 `could not open '<path>'` refusal when it cannot. This split is **deliberately
 asymmetric** — its justification, against both faithfulness and the codebase's
@@ -58,7 +58,7 @@ This design obeys two project directives verbatim:
   counts, oids). The human-readable lines `git bundle verify` / `list-heads`
   print are reconstructed *inside the interop test* from those fields, never
   emitted by the library. The two nuances bundle forces — a write op produces a
-  binary file (§7), a read op owns the file path (§7, ADR-428) — are resolved
+  binary file (§7), a read op owns the file path (§7, R-428) — are resolved
   without smuggling rendered text across the boundary.
 
 ## 2. Precedents already in the codebase
@@ -72,12 +72,12 @@ Studied before designing; every reuse below was verified against current code
 | "objects reachable from wants but not haves" closure | `enumeratePushObjects(ctx, { wants, haves, maxObjects }) → AsyncIterable<ObjectId>` | `src/application/primitives/enumerate-push-objects.ts` |
 | Commit walk with `until` boundary (engine for ranges / `^`-exclusion) | `walkCommits(ctx, { from, until, … })`; `walkCommitClosure` | `src/application/primitives/walk-commits.ts`, `enumerate-push-objects.ts` |
 | Merge-base frontier (engine for three-dot `A...B`) | `mergeBase`, `mergeBasesMany(read, one, twos)`, `octopusMergeBases` | `src/application/primitives/merge-base.ts` |
-| **Full** pack parse — walk **and inflate** every entry (verify, ADR-427) | `walkPackEntries(ctx, packBytes)`, `inflateAllEntries(ctx, packBytes)`, `resolveAllEntries`, `verifyPackTrailer` | `src/application/primitives/fetch-pack.ts` |
+| **Full** pack parse — walk **and inflate** every entry (verify, R-427) | `walkPackEntries(ctx, packBytes)`, `inflateAllEntries(ctx, packBytes)`, `resolveAllEntries`, `verifyPackTrailer` | `src/application/primitives/fetch-pack.ts` |
 | Ref enumeration (HEAD + loose + packed) | `enumerateRefs(ctx) → ReadonlyArray<RefName>` | `src/application/primitives/enumerate-refs.ts` |
 | Single-rev resolution (errors `REVPARSE_AMBIGUOUS` / `REVPARSE_UNRESOLVED`) | `revParse(ctx, expression) → ObjectId` | `src/application/commands/rev-parse.ts` |
 | Negative-rev exclusion in a command input (precedent for `^`-exclusion) | `LogOptions.excluding: ReadonlyArray<string>` | `src/application/commands/log.ts` |
 | Structured base/tip range input (no rev-string parser) | `RangeDiffRange`, `rangeDiff` | `src/application/commands/range-diff.ts` |
-| Whole-file read by path (read ops, ADR-428) | `ctx.fs.read(path) → Promise<Uint8Array>` | `src/ports/file-system.ts` |
+| Whole-file read by path (read ops, R-428) | `ctx.fs.read(path) → Promise<Uint8Array>` | `src/ports/file-system.ts` |
 | Structured-result producer that returns bytes, no path-write | `archive(ctx, opts) → ArchiveResult`; `tarArchive`/`zipArchive` | `src/application/commands/archive.ts`, `src/domain/archive/` |
 | Sub-operation namespace facade | `BranchNamespace` + `bindBranchNamespace(ctx, guard)` | `src/repository.ts`, `src/application/commands/internal/cherry-pick-namespace.ts` |
 | Boundary-subject formatting (first message line) | `foldSubject` | `src/domain/objects/commit-message.ts` |
@@ -86,8 +86,8 @@ The `archive` command is the canonical precedent for the structured-output
 directive, the serializer split (§7), and the **producer-returns-bytes** stance
 (it returns a structured result and offers no path-write). The
 `cherry-pick`/`branch`/`config` namespaces are the canonical precedent for a
-one-command-three-subcommands facade (§8, ADR-420). `buildPack` is the pack
-writer — **do not hand-roll a second one**. The full rev grammar (ADR-421) is
+one-command-three-subcommands facade (§8, R-420). `buildPack` is the pack
+writer — **do not hand-roll a second one**. The full rev grammar (R-421) is
 realised by **composing `revParse` + `walkCommits` + `mergeBase` + the
 boundary-collecting walk** — *no new rev-string parser* is introduced.
 
@@ -106,7 +106,7 @@ PACK……                                (raw v2 packfile: signature, version 2
 
 - The magic line is exactly `# v2 git bundle` + LF. v3 would be `# v3 git
   bundle` followed by `@`-prefixed capability lines; v3 is out of scope to emit
-  and refused on read (§11-D, ADR-423).
+  and refused on read (§11-D, R-423).
 - Prerequisite lines are prefixed with `-`, carry the boundary commit's oid and
   its **subject** (first line of the commit message), separated by one space,
   and are **emitted sorted by oid ascending** — pinned in §4.1b against two
@@ -193,9 +193,9 @@ Pinned facts:
   prerequisite, same `refs/heads/main` ref line). Confirms `A..B ≡ ^A B` — both
   desugar to `wants=[B]`, `haves=[A]`.
 
-### 4.1b `create` — three-dot / merge-base goldens (ADR-421)
+### 4.1b `create` — three-dot / merge-base goldens (R-421)
 
-The full grammar (ADR-421) adds three-dot symmetric difference, whose boundary is
+The full grammar (R-421) adds three-dot symmetric difference, whose boundary is
 the merge-base frontier. Pinned in a repo `first→{second-on-main, feature}` that
 diverges at `first`:
 
@@ -239,7 +239,7 @@ The same repo with **explicit excludes** `git bundle create me.bundle main ^X
 c88a879799f3f48c21e06bac75396273bf8a8e1a refs/heads/main
 ```
 
-Pinned fact (load-bearing for ADR-424): `git merge-base --all tipA tipB` reports
+Pinned fact (load-bearing for R-424): `git merge-base --all tipA tipB` reports
 the bases in order `X, Y` (`c87006d…`, `a91442e…`), and `^X ^side` lists them in
 argument order — yet **both bundles emit the prerequisite lines as `Y` then `X`,
 i.e. sorted by oid ascending** (`a914… < c870…`). The bundle writer sorts the
@@ -307,7 +307,7 @@ Pinned wording/pluralisation:
   bundle header here. This is a display detail; the structured data carries only
   the oid (§6), and the interop test reconstructs the trailing-space line.
 
-**Pack-validation depth (ADR-427 — user deviation).** `git bundle verify` does
+**Pack-validation depth (R-427 — user deviation).** `git bundle verify` does
 not stop at the header: it hands the embedded packfile to its index-pack/rev-list
 machinery to confirm the pack is intact and usable. The user ratified the
 **maximal** option: tsgit's `verify` performs a **full pack parse** — it walks and
@@ -334,7 +334,7 @@ point. When all prerequisites are present the full pack parse runs with the
 resolver backed by `readObject`. Non-thin callers (`fetchPack`, complete-history
 bundles) pass no resolver, so their behaviour is byte-identical to before.
 
-Refusals (the open/read refusals are now **owned by the library** — ADR-428):
+Refusals (the open/read refusals are now **owned by the library** — R-428):
 
 | Trigger | git stderr | exit | tsgit owner |
 | --- | --- | --- | --- |
@@ -342,7 +342,7 @@ Refusals (the open/read refusals are now **owned by the library** — ADR-428):
 | File opens but is not a bundle (plain text, **or a directory**) | `error: '<path>' does not look like a v2 or v3 bundle file` | 1 | library (`BUNDLE_BAD_HEADER`) |
 | Repository lacks a prerequisite | `error: Repository lacks these prerequisite commits:` then `error: <sha> ` per missing prereq | 1 | query result (`missingPrerequisites`) |
 
-Pinned facts (new, ADR-428):
+Pinned facts (new, R-428):
 - git renders **both** a missing file **and** a permission-denied file as
   `error: could not open '<path>'`, exit 1 — so the library's open-failure code
   spans not-found and not-readable.
@@ -356,7 +356,7 @@ Pinned facts (new, ADR-428):
   This requires the read failure to surface its errno kind (the Node/memory/OPFS
   adapters carry `.code`); the command inspects it rather than collapsing all
   read failures to one code.
-- **Known divergence (ADR-423):** real `git` 2.54.0 *successfully reads* a
+- **Known divergence (R-423):** real `git` 2.54.0 *successfully reads* a
   hand-forced `# v3 git bundle` + `@object-format=sha1` file (`<file> is okay`,
   "contains these 0 refs", "complete history", "sha1"). tsgit deliberately
   **refuses** any v3 magic with `BUNDLE_UNSUPPORTED_VERSION` — the one sanctioned
@@ -364,7 +364,7 @@ Pinned facts (new, ADR-428):
   producer and v3-read is not on the backlog.
 
 `verify` never imports the pack into the repository; it validates the header,
-fully parses the pack (ADR-427), and checks prerequisite presence.
+fully parses the pack (R-427), and checks prerequisite presence.
 
 ### 4.4 `list-heads` — output, filtering, refusal
 
@@ -385,7 +385,7 @@ Unlike `verify`, `list-heads` is **header-only** — it does not parse the pack.
 
 ## 4.3a. Runtime limitation — `verify` unsupported on Cloudflare Workers
 
-`verify`'s full per-entry pack walk (ADR-427) uses `streamInflate`'s
+`verify`'s full per-entry pack walk (R-427) uses `streamInflate`'s
 progressive-prefix scan, which feeds `DecompressionStream` truncated deflate
 prefixes by design. Cloudflare's workerd runtime throws an internal exception that
 cannot be caught (`Called close() on a decompression stream with incomplete data`)
@@ -408,7 +408,7 @@ output that real git consumes. git itself produces non-deterministic pack bytes
 non-thin, non-delta v2 pack; the faithfulness obligation for the pack is
 behavioural: **real `git clone`/`git bundle verify`/`git index-pack` accepts a
 tsgit-produced bundle**, and a tsgit reader accepts a real-git-produced bundle.
-ADR-427's full parse on the read side strengthens this: a tsgit reader inflates
+R-427's full parse on the read side strengthens this: a tsgit reader inflates
 every entry of a real-git pack, so corruption is caught, not trusted. This is
 consistent with the structured-output directive (the contract binds data and the
 on-disk *header* state; the pack is a faithful binary artifact whose *content* —
@@ -433,7 +433,7 @@ interface BundlePrerequisite {
   readonly comment: string;                   // subject stored in the header (create-time)
 }
 
-// create input — the FULL rev-selection grammar (ADR-421), expressed
+// create input — the FULL rev-selection grammar (R-421), expressed
 // structurally with NO rev-string parser. An ordered list of typed rev args
 // mirrors git's positional <rev-list-args>; each positive endpoint that names a
 // ref (or HEAD) contributes a ref line in list order.
@@ -450,7 +450,7 @@ interface BundleCreateOptions {
   readonly tags?: boolean;                                // --tags     → refs/tags/*, sorted
 }
 
-// create — returns metadata AND the bytes (ADR-422; see §7)
+// create — returns metadata AND the bytes (R-422; see §7)
 interface BundleCreateResult {
   readonly version: BundleVersion;
   readonly bytes: Uint8Array;                 // header + packfile, ready to write
@@ -460,7 +460,7 @@ interface BundleCreateResult {
   readonly packSha: string;                   // pack trailer hex
 }
 
-// Read ops take a PATH (ADR-428); the library opens it via Context.fs and emits
+// Read ops take a PATH (R-428); the library opens it via Context.fs and emits
 // git's `could not open` refusal itself.
 interface BundleVerifyInput {
   readonly path: string;
@@ -470,7 +470,7 @@ interface BundleListHeadsInput {
   readonly names?: ReadonlyArray<RefName>;    // exact-full-name filter (§4.4)
 }
 
-// verify — a CQS query (ADR-425): well-formed-but-missing-prereqs is a normal
+// verify — a CQS query (R-425): well-formed-but-missing-prereqs is a normal
 // result, not a thrown error (a malformed header/pack, or an unopenable path,
 // does throw — §9)
 interface BundleVerifyResult {
@@ -499,10 +499,10 @@ is emitted by tsgit.
 ## 7. The producer/reader split: create returns bytes, readers take a path
 
 `create` returns bytes; `verify`/`listHeads` take a path. The split is
-deliberate and was the substance of the decisions conversation (ADR-422,
-ADR-428). It is reconciled here.
+deliberate and was the substance of the decisions conversation (R-422,
+R-428). It is reconciled here.
 
-### 7.1 Why `create` returns bytes plus a header round-trip pair (ADR-422)
+### 7.1 Why `create` returns bytes plus a header round-trip pair (R-422)
 
 `archive` returns a structured `ArchiveResult` and a **separate pure-domain
 serializer** (`tarArchive`/`zipArchive`) turns it into bytes, because tar/zip
@@ -527,13 +527,13 @@ object's bytes to the caller — i.e. re-implementing `buildPack`. So:
 
 The bytes are a faithful binary artifact (a header is byte-pinned; a packfile is
 the same artifact `buildPack` already returns from `push`/`clone`), not a
-cosmetic rendering — fully within the structured-output directive (ADR-249). The
+cosmetic rendering — fully within the structured-output directive (R-249). The
 structured fields ride *alongside* the bytes so a caller can inspect/report
 without re-parsing.
 
-### 7.2 Why readers take a path, and why the asymmetry stands (ADR-428, Decision-J)
+### 7.2 Why readers take a path, and why the asymmetry stands (R-428, Decision-J)
 
-ADR-428 (user deviation) makes `verify`/`listHeads` take `{ path }`: the library
+R-428 (user deviation) makes `verify`/`listHeads` take `{ path }`: the library
 opens and reads the file through `Context.fs` and emits git's faithful
 `error: could not open '<path>'` itself (§4.3). This is faithfulness-bearing —
 git owns that exact message and exit code on its read commands, so owning the read
@@ -548,8 +548,8 @@ producer-returns-bytes / readers-take-a-path split is the intended final shape;
 
 - **Faithfulness does not pull `create` toward owning the write.** Faithfulness
   binds data and on-disk state and the git-specific *messages* a command owns
-  (ADR-226/249). The reader's `could not open` is a git-owned message tsgit must
-  reproduce — hence ADR-428. `git bundle create`'s write failures, by contrast,
+  (R-226/R-249). The reader's `could not open` is a git-owned message tsgit must
+  reproduce — hence R-428. `git bundle create`'s write failures, by contrast,
   are generic OS errors with no git-specific wording tsgit must pin; the *act* of
   writing the buffer carries no SHA/ref/state that is git-specific. So there is
   no faithfulness obligation that a path-write convenience would discharge.
@@ -571,7 +571,7 @@ producer-returns-bytes / readers-take-a-path split is the intended final shape;
 
 ## 8. Command surface, object enumeration, prerequisite computation
 
-### 8.1 Surface — one `bundle` namespace, three methods (ADR-420)
+### 8.1 Surface — one `bundle` namespace, three methods (R-420)
 
 git's CLI is `git bundle <subcommand>`. The faithful and idiomatic tsgit shape
 mirrors `branch`/`cherryPick`/`config`: **one Tier-1 namespace** `repo.bundle`
@@ -589,9 +589,9 @@ interface BundleNamespace {
 }
 ```
 
-### 8.2 `create` input — the full rev grammar, structured (ADR-421)
+### 8.2 `create` input — the full rev grammar, structured (R-421)
 
-tsgit does not parse git's rev-list mini-language as a raw string. ADR-421
+tsgit does not parse git's rev-list mini-language as a raw string. R-421
 (user deviation) chose **maximal CLI fidelity**: `create` accepts the **full**
 rev-selection grammar by **composing the existing rev infrastructure**, not a
 hand-rolled include/exclude subset and not a new parser. The structured input
@@ -626,22 +626,22 @@ An unknown `tip`/`exclude`/range endpoint propagates `revParse`'s
 `REVPARSE_UNRESOLVED` / `REVPARSE_AMBIGUOUS` (matches git's `fatal: ambiguous
 argument …`, §4.2).
 
-### 8.3 Object enumeration & prerequisite (boundary) computation (ADR-424)
+### 8.3 Object enumeration & prerequisite (boundary) computation (R-424)
 
 - **Object closure:** `enumeratePushObjects(ctx, { wants, haves })` with `wants`
   = the resolved positive-endpoint oids (tags unwrapped to commits internally
   there) and `haves` = the resolved exclude/merge-base commit oids. This is the
   verified "reachable from wants but not haves" walk; its output feeds
   `buildPack`.
-- **Prerequisites = boundary commits (ADR-424, now load-bearing).** git records
+- **Prerequisites = boundary commits (R-424, now load-bearing).** git records
   `rev-list --boundary` of the excluded side: the excluded commits that are
   immediate parents of an included commit. `walkCommits`/`walkCommitClosure`
   already *drop* parents that fall in `until`/`haves` (confirmed in
-  `walk-commits.ts`) but do not *expose* them. ADR-421's full grammar makes a
+  `walk-commits.ts`) but do not *expose* them. R-421's full grammar makes a
   **boundary-collecting commit walk** load-bearing rather than optional, because
   for three-dot/merge-base the boundary is **not** a literal exclude tip (e.g.
   `main...feature` → merge-base "first"; criss-cross → the merge-base set, §4.1b).
-  ADR-424 adopts that primitive: a walk layered on the same `walkCommits` engine,
+  R-424 adopts that primitive: a walk layered on the same `walkCommits` engine,
   fed `from`=wants / `until`=haves, that **records each parent skipped because it
   is in `haves`** as a boundary commit, computing the packed object set and the
   prerequisites in **one** traversal (rejecting both "use exclude tips directly"
@@ -663,20 +663,20 @@ argument …`, §4.2).
   in `docs/use/commands/README.md`.
 - **`audit-browser-surface`** — add a `test/parity/scenarios/bundle.scenario.ts`
   invoking `repo.bundle.create`, then **writing the returned bytes to a temp path
-  and calling** `verify`/`listHeads` **on that path** (ADR-428), projecting to
+  and calling** `verify`/`listHeads` **on that path** (R-428), projecting to
   counts and booleans (no oids in assertions), runnable on Node/memory/browser.
 - **Count + api.json** — bump `README.md` "41 Tier-1 commands" → 42 and
   regenerate `reports/api.json` via `npm run docs:json` (prepush gate).
 - **New error codes** — add the four bundle codes (§9) to the command-error union
   and wire exhaustiveness switches + the barrel-surface test in the same slice.
 
-## 9. Error codes & refusal mapping (ADR-426 + ADR-428)
+## 9. Error codes & refusal mapping (R-426 + R-428)
 
 New members of the command-error union (`src/domain/commands/error.ts`), mapping
 each pinned refusal (§4) to structured data — never a pre-rendered git line.
-ADR-426 ratified the discriminated empty/header/version set; **ADR-428's
+R-426 ratified the discriminated empty/header/version set; **R-428's
 library-owned path read adds the fourth code** (`BUNDLE_READ_FAILED`) — a
-refusal ADR-426 did not contemplate because it predated the path-read decision.
+refusal R-426 did not contemplate because it predated the path-read decision.
 Read-op codes now carry `{ path }` so the interop test can reconstruct git's
 path-bearing messages.
 
@@ -694,13 +694,13 @@ Mapping rules:
   `BUNDLE_BAD_HEADER` (git `does not look like…`); a `# v3 git bundle` magic →
   `BUNDLE_UNSUPPORTED_VERSION` (§4.3). The command inspects the read-failure kind
   (errno `.code`) rather than collapsing all read failures to one code.
-- A truncated/corrupt **pack** (caught by ADR-427's full parse, §4.3) → a verify
+- A truncated/corrupt **pack** (caught by R-427's full parse, §4.3) → a verify
   failure surfaced as a thrown malformation, distinct from a malformed *header*.
 
 Not new codes (reused):
 - Unknown include ref → propagated `REVPARSE_UNRESOLVED` / `REVPARSE_AMBIGUOUS`
   from `revParse` (matches `fatal: ambiguous argument …`).
-- **Missing prerequisites is NOT an error** (ADR-425) — `verify` is a CQS query
+- **Missing prerequisites is NOT an error** (R-425) — `verify` is a CQS query
   and returns `{ prerequisitesPresent: false, missingPrerequisites: [...] }`. The
   caller decides whether absence is fatal; the interop test reconstructs the
   `error: Repository lacks these prerequisite commits:` display from the
@@ -718,7 +718,7 @@ off, 60s timeout. Pinned assertions:
    header for the same repo: magic line, sorted ref lines, `HEAD` last, blank
    line. Repeat for `{ revs: [{ tip: 'refs/heads/main' }] }`, `{ branches: true }`,
    `{ tags: true }`, a two-dot range (`{ revs: [{ range: ['main~2', 'main'] }] }`),
-   and — **new for ADR-421** — a three-dot range
+   and — **new for R-421** — a three-dot range
    (`{ revs: [{ symmetricRange: ['main', 'feature'] }] }`) and a `^`-exclusion
    (`{ revs: [{ tip: 'main' }, { exclude: 'main~2' }] }`), each header carrying the
    oid-sorted `-<sha> <subject>` prerequisite(s).
@@ -732,15 +732,15 @@ off, 60s timeout. Pinned assertions:
    `git bundle verify` and `git clone` against it; both succeed and the clone's
    refs/objects match.
 5. **real git → tsgit reads** — `bundle.verify`/`listHeads` on a real-git-produced
-   bundle (passed by **path**, ADR-428) return refs/prerequisites/hashAlgorithm
+   bundle (passed by **path**, R-428) return refs/prerequisites/hashAlgorithm
    matching git's `list-heads`/`verify` output (reconstruct git's stdout from the
    structured fields and diff).
-6. **verify full-pack parse (ADR-427)** — a bundle whose pack body is corrupted
+6. **verify full-pack parse (R-427)** — a bundle whose pack body is corrupted
    *after the trailer-covered region* (a flipped inflated byte) makes tsgit
    `verify` fail, proving it inflates entries rather than trusting the trailer.
 7. **refusal parity** — empty rev-list, bare-rev-only tip, unknown ref (create);
    **missing file and unreadable file → `BUNDLE_READ_FAILED` reconstructing
-   `could not open`** (ADR-428); non-bundle/directory → `BUNDLE_BAD_HEADER`
+   `could not open`** (R-428); non-bundle/directory → `BUNDLE_BAD_HEADER`
    reconstructing `does not look like…`; forced-v3 → `BUNDLE_UNSUPPORTED_VERSION`
    (documenting the divergence from git's v3-sha1 read); missing prerequisite
    (verify, in an empty repo) → reconstructed from the structured
@@ -767,15 +767,15 @@ git bytes; the property proves the grammar.
 
 ## 11. Decision-candidates — ratified outcomes
 
-Each was a load-bearing choice for the decisions conversation. ADRs 420–428
+Each was a load-bearing choice for the decisions conversation. R-420–R-428
 record the outcomes: **three user deviations** (B/H/I) and the rest **adopted as
 recommended**. A new reconciliation (K) was added by this revision.
 
 **A. Command shape — one namespace vs three flat commands.** → **ADOPTED
-(ADR-420).** One `repo.bundle` namespace with `create`/`verify`/`listHeads`
+(R-420).** One `repo.bundle` namespace with `create`/`verify`/`listHeads`
 (mirrors `git bundle <sub>` and the `branch`/`config` facade; one Tier-1 count).
 
-**B. `create` include grammar reach.** → **USER-RATIFIED DEVIATION (ADR-421).**
+**B. `create` include grammar reach.** → **USER-RATIFIED DEVIATION (R-421).**
 The designer recommended B2 (named refs + `--all/--branches/--tags` + two-dot +
 `^`-exclusion). The user chose the **full** grammar — adding three-dot symmetric
 difference (`A...B`, merge-base frontier) — for maximal CLI fidelity, realised by
@@ -784,51 +784,51 @@ rev-string parser, no minimal include/exclude subset). This makes Decision-E's
 boundary walk load-bearing.
 
 **C. `create` return — bytes + metadata vs structured-only.** → **ADOPTED
-(ADR-422).** `BundleCreateResult` carries `bytes` **and** structured fields; the
+(R-422).** `BundleCreateResult` carries `bytes` **and** structured fields; the
 pure-domain serializer is header-only (§7.1). Structured-only is infeasible (the
 pack needs `ctx` I/O).
 
-**D. Bundle version / capability scope.** → **ADOPTED (ADR-423).** Emit v2 only;
+**D. Bundle version / capability scope.** → **ADOPTED (R-423).** Emit v2 only;
 refuse to *read* v3 with `BUNDLE_UNSUPPORTED_VERSION`. Pinned divergence: real git
 2.54.0 reads a forced v3-sha1 bundle; tsgit refuses, because it has no faithful v3
 producer and v3-read is not on the backlog.
 
-**E. Prerequisite (boundary) computation primitive.** → **ADOPTED (ADR-424).** A
+**E. Prerequisite (boundary) computation primitive.** → **ADOPTED (R-424).** A
 boundary-collecting commit walk implementing `rev-list --boundary`; the only
-option correct for merge-base/three-dot boundaries (ADR-421 makes it
+option correct for merge-base/three-dot boundaries (R-421 makes it
 load-bearing). Rejected: exclude-tips-as-prerequisites (wrong for merge-base),
 post-hoc closure diff (two traversals).
 
 **F. `verify` on missing prerequisites — query vs throw.** → **ADOPTED
-(ADR-425).** Return `prerequisitesPresent: false` + `missingPrerequisites` (CQS
+(R-425).** Return `prerequisitesPresent: false` + `missingPrerequisites` (CQS
 query, mirrors the `fsck` structured-finding precedent); malformed header/pack and
 unopenable path still throw (§9).
 
-**G. New error-code granularity.** → **ADOPTED (ADR-426), extended by ADR-428.**
+**G. New error-code granularity.** → **ADOPTED (R-426), extended by R-428.**
 Discriminated set `BUNDLE_EMPTY { reason }`, `BUNDLE_BAD_HEADER`,
-`BUNDLE_UNSUPPORTED_VERSION`. The library-owned path read (I/ADR-428) adds a
+`BUNDLE_UNSUPPORTED_VERSION`. The library-owned path read (I/R-428) adds a
 **fourth** code `BUNDLE_READ_FAILED { path }`; read-op codes carry `{ path }` so
 the interop test reconstructs git's path-bearing messages (§9).
 
-**H. `verify` pack-validation depth.** → **USER-RATIFIED DEVIATION (ADR-427).**
+**H. `verify` pack-validation depth.** → **USER-RATIFIED DEVIATION (R-427).**
 The designer recommended H2 (header + pack-**trailer** check). The user chose H3 —
 a **full pack parse**: walk and inflate every embedded entry via `walkPackEntries`
 + `inflateAllEntries`, catching body corruption, not just truncation, at the cost
 of a full-pack inflate per `verify` (§4.3, §5). Closest to what `git bundle verify`
 exercises.
 
-**I. Read-op input — bytes vs path.** → **USER-RATIFIED DEVIATION (ADR-428).** The
+**I. Read-op input — bytes vs path.** → **USER-RATIFIED DEVIATION (R-428).** The
 designer recommended I1 (`{ bytes }`, symmetric with `create`). The user chose I2
 — `verify`/`listHeads` take `{ path }`, the library opens it via `Context.fs` and
 emits git's faithful `could not open` refusal itself (§4.3, §7.2). Streaming (I3)
 remains a later concern.
 
-**J. Reconcile the create/read asymmetry (added by this revision).** ADR-428's
-path-read leaves `create` returning bytes while readers take a path; ADR-428 asks
+**J. Reconcile the create/read asymmetry (added by this revision).** R-428's
+path-read leaves `create` returning bytes while readers take a path; R-428 asks
 the revision to decide whether `create` also gains a path-write convenience. →
 **RECOMMENDATION: keep the asymmetry — producer-returns-bytes / readers-take-a-
 path is the intended final shape; `create` gains no path-write convenience.**
 Justified in §7.2 against faithfulness (no git-owned write message obliges
 `create` to own the write; the reader's `could not open` *is* git-owned, hence
-ADR-428) and the codebase's producer convention (`archive` returns a structured
+R-428) and the codebase's producer convention (`archive` returns a structured
 result and writes no path).

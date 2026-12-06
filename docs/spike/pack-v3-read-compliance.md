@@ -79,7 +79,7 @@ Generation is already faithful (v2 only); no write-side change.
 - Error-shape parity for the local-open refusal (git degrades per-pack with an
   `error:` and fails object lookup; tsgit will surface a typed
   `INVALID_PACK_HEADER` — refusal condition matches, transcript wording is
-  ours per ADR-249's data-not-rendering split).
+  ours per R-249's data-not-rendering split).
 
 ## Repro
 

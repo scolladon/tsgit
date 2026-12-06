@@ -7,14 +7,14 @@
 > worktree's view, reads each body by name instead of at the walked path, and crashes on
 > another worktree's garbage HEAD. Bring the ref-content pass to git's store-by-store walk.
 > Pinned on git 2.56.0. The read side of 32.49 (`main-worktree/` and `worktrees/<id>/` names
-> in the shared resolver) folds in (ADR-1158), so this change ticks backlog rows 32.48 and
-> 32.49. The write side folds in too (ADR-1164).
-> Status: draft → self-reviewed ×3 → revised against ADRs 1150–1162 (self-reviewed ×3) →
-> revised against ADR-1164
+> in the shared resolver) folds in (R-1158), so this change ticks backlog rows 32.48 and
+> 32.49. The write side folds in too (R-1164).
+> Status: draft → self-reviewed ×3 → revised against R-1150–R-1162 (self-reviewed ×3) →
+> revised against R-1164
 >
-> **Revision** (2026-11-08): folds ADR-1164. Writes through `main-worktree/<per-worktree
+> **Revision** (2026-11-08): folds R-1164. Writes through `main-worktree/<per-worktree
 > name>` and `worktrees/<id>/<per-worktree name>` go to the store the prefix selects, through
-> the one locator reads already use. ADR-1163's second locator (`resolveDirectForWrite`) is
+> the one locator reads already use. R-1163's second locator (`resolveDirectForWrite`) is
 > retired. The write side is pinned in rows W1–W59 ("Write-side matrix"), against git's
 > source for the refusals. Requirement 13 is replaced, and requirements 14–17 are new. DC-9 and
 > DC-14 are superseded. The pins leave five decision candidates (DC-15 to DC-19). The largest
@@ -23,8 +23,8 @@
 
 ## Context
 
-- **Prime directive** (CLAUDE.md, ADR-226): match git's data, refusal conditions and exit
-  status byte for byte. **Structured output** (ADR-249): tsgit returns findings, and the
+- **Prime directive** (CLAUDE.md, R-226): match git's data, refusal conditions and exit
+  status byte for byte. **Structured output** (R-249): tsgit returns findings, and the
   interop test rebuilds git's stderr lines from them.
 - **git's model** (v2.56.0 sources, cited by symbol):
   - `builtin/fsck.c` `fsck_refs` runs `git refs verify` as a child. A non-zero child exit
@@ -70,7 +70,7 @@
       looked up at `<common>/main-worktree/refs/heads/main` and misses.
     - `read_ref_internal` falls back to `packed-refs` on a loose `ENOENT`, under the **full**
       name.
-  - **The write side** (ADR-1164). The sources are `refs.c` and `refs/files-backend.c`,
+  - **The write side** (R-1164). The sources are `refs.c` and `refs/files-backend.c`,
     `refs/reftable-backend.c` at v2.56.0, byte-identical to the copies the read side was
     pinned on:
     - `files_reflog_path` (files-backend.c L239) routes the log the same way as the ref:
@@ -169,7 +169,7 @@
       and the `worktrees/` half of B14/C3 already match.
     - The reftable backend locates names with `perWorktreeRefDir` too
       (reftable-ref-store.ts L166).
-  - **The write side at f36503d0** (Parts 1–9 landed, with ADR-1163's guard in place):
+  - **The write side at f36503d0** (Parts 1–9 landed, with R-1163's guard in place):
     - `ref-store.ts` keeps two locators: `writeLocation` (L1079, today's `refDir` path) and
       `readLocation` (L1090, `mainWorktreeBareName` → `<common>/<bare>`).
       `resolveDirectForWrite` (L1100) reads at `writeLocation`. It serves `checkExpected`
@@ -212,7 +212,7 @@
     A6, B12 and B13: git strips the cwd's gitdir.
   - `docs/use/commands/fsck.md`: `checkReferences` L131, `bad-ref` L163,
     `refs-walk-failed` L180, exit table L270.
-  - ADRs 226, 249, 294 (`commonDir` layout and the per-worktree-ref rule), 1121–1140,
+  - R-226, R-249, R-294 (`commonDir` layout and the per-worktree-ref rule), 1121–1140,
     1137/1138 (unreadable refs root). Lesson 026 (git reads the OS order) and lesson 030
     (derived-context sessions).
 
@@ -313,13 +313,13 @@ findings as `type ref msgId severity` (`bad-ref` is implied when the type is omi
 | H ×2 | wt admin dir mode 0300, nothing else | w | — (no line; `git refs verify` exits 255) | 8 | ✗ 0 | bit 8 with no git line (DC-5) |
 | P11 | A2 shape, `--no-references` | w | — | 0 | n/a | every store-walk finding dropped |
 | P12 | A2 shape, `-c fsck.badRefContent=warn` | w | `warning: worktrees/wt/refs/bisect/bad: badRefContent: garbage` | 0 | n/a | severity re-typed, no bit |
-| A25 | `refs/heads/x` = `ref: main-worktree/HEAD` | w, wt | `warning: refs/heads/x: symrefTargetIsNotARef: points to non-ref target 'main-worktree/HEAD'` | 0 | ✗ + `badRefOid` zero, 2 | `refs/heads/x symrefTargetIsNotARef info` only, exit 0: the chain resolves at `<common>/HEAD` (ADR-1158) |
-| B8 | `refs/heads/x` = `ref: main-worktree/refs/bisect/bad` | w, wt | the same warning, that target | 0 | ✗ + `badRefOid` zero, 2 | that finding only, exit 0: the chain resolves at `<common>/refs/bisect/bad` (ADR-1158) |
+| A25 | `refs/heads/x` = `ref: main-worktree/HEAD` | w, wt | `warning: refs/heads/x: symrefTargetIsNotARef: points to non-ref target 'main-worktree/HEAD'` | 0 | ✗ + `badRefOid` zero, 2 | `refs/heads/x symrefTargetIsNotARef info` only, exit 0: the chain resolves at `<common>/HEAD` (R-1158) |
+| B8 | `refs/heads/x` = `ref: main-worktree/refs/bisect/bad` | w, wt | the same warning, that target | 0 | ✗ + `badRefOid` zero, 2 | that finding only, exit 0: the chain resolves at `<common>/refs/bisect/bad` (R-1158) |
 | A26/A27 | `ref: worktrees/wt/HEAD`, `ref: worktrees/wt/refs/bisect/bad` | w, wt | — | 0 | ✓ (the path `<common>/worktrees/wt/…` exists, which matches git's `REF_WORKTREE_OTHER` path) | — |
-| B14/C3 | `rev-parse --verify`: `main-worktree/HEAD`, `worktrees/wt/HEAD`, `worktrees/wt/refs/bisect/bad` resolve; `main-worktree/refs/heads/main`, `worktrees/wt/refs/heads/side`, `worktrees/nope/HEAD` → `fatal: Needed a single revision` 128 | w, wt | — | — | ✗ `main-worktree/HEAD` throws `OBJECT_NOT_FOUND`; the rest ✓ | the three resolve to git's oid from both working directories; the three refused throw `OBJECT_NOT_FOUND` (ADR-1158) |
-| B15 | MAIN loose `refs/bisect/bad`; `packed-refs` holds `refs/bisect/packed` and `main-worktree/refs/bisect/fullname`; `rev-parse --verify` of `main-worktree/refs/bisect/bad`, `…/packed`, `…/fullname`, `main-worktree/ORIG_HEAD` (absent), `worktrees/wt` | w, wt | — ; `bad` and `fullname` resolve; `packed`, `ORIG_HEAD` and `worktrees/wt` → `fatal: Needed a single revision` 128: the packed fallback uses the full name | — | ✗ `bad` throws `OBJECT_NOT_FOUND`; the rest ✓ | `bad` resolves; the rest as today (ADR-1158) |
+| B14/C3 | `rev-parse --verify`: `main-worktree/HEAD`, `worktrees/wt/HEAD`, `worktrees/wt/refs/bisect/bad` resolve; `main-worktree/refs/heads/main`, `worktrees/wt/refs/heads/side`, `worktrees/nope/HEAD` → `fatal: Needed a single revision` 128 | w, wt | — | — | ✗ `main-worktree/HEAD` throws `OBJECT_NOT_FOUND`; the rest ✓ | the three resolve to git's oid from both working directories; the three refused throw `OBJECT_NOT_FOUND` (R-1158) |
+| B15 | MAIN loose `refs/bisect/bad`; `packed-refs` holds `refs/bisect/packed` and `main-worktree/refs/bisect/fullname`; `rev-parse --verify` of `main-worktree/refs/bisect/bad`, `…/packed`, `…/fullname`, `main-worktree/ORIG_HEAD` (absent), `worktrees/wt` | w, wt | — ; `bad` and `fullname` resolve; `packed`, `ORIG_HEAD` and `worktrees/wt` → `fatal: Needed a single revision` 128: the packed fallback uses the full name | — | ✗ `bad` throws `OBJECT_NOT_FOUND`; the rest ✓ | `bad` resolves; the rest as today (R-1158) |
 | E1 | MAIN `refs/heads/a..b` = oid | w | `for-each-ref` and `branch`: `warning: ignoring ref with broken name refs/heads/a..b`, name omitted | 0 | ✗ `listRefs` includes it | out of perimeter (listing consumers) |
-| W14 | `update-ref <name> <older oid>` for `main-worktree/HEAD`, `main-worktree/refs/bisect/x`, `worktrees/wt/refs/bisect/y` (write side, git and tsgit each on a fresh throwaway) | wt | — ; git moves `refs/heads/main` through the main HEAD, writes `<common>/refs/bisect/x`, writes `<common>/worktrees/wt/refs/bisect/y` | 0 | ✗ the first two write the stray files `<common>/main-worktree/HEAD` and `<common>/main-worktree/refs/bisect/x`; the third ✓ | superseded by ADR-1164: re-pinned as W2, W6 and W8 in the write-side matrix, whose required column governs |
+| W14 | `update-ref <name> <older oid>` for `main-worktree/HEAD`, `main-worktree/refs/bisect/x`, `worktrees/wt/refs/bisect/y` (write side, git and tsgit each on a fresh throwaway) | wt | — ; git moves `refs/heads/main` through the main HEAD, writes `<common>/refs/bisect/x`, writes `<common>/worktrees/wt/refs/bisect/y` | 0 | ✗ the first two write the stray files `<common>/main-worktree/HEAD` and `<common>/main-worktree/refs/bisect/x`; the third ✓ | superseded by R-1164: re-pinned as W2, W6 and W8 in the write-side matrix, whose required column governs |
 | X1 | linked admin dir renamed to `w:t` (its work tree's `.git` file rewritten) holding `refs/bisect/good`, `ORIG_HEAD`, `BISECT_HEAD`, all valid ids | w, wt | `error: worktrees/w:t/refs/bisect/good: badRefName: invalid refname format` and `error: worktrees/w:t/BISECT_HEAD: badRefName: invalid refname format` (`ORIG_HEAD` unreported: the per-store root-ref check stops at its first error, `BISECT_HEAD` listed first) | 8 | ✗ no name fact on a root ref | `badRefName` on the prefixed name of a linked store's root ref, before its body facts; the main store's bare root names are exempt |
 | X2 | `mkfifo worktrees/wt/refs/bisect/bad` | w, wt | `error: worktrees/wt/refs/bisect/bad: badRefFiletype: unexpected file type` (never opened; name and content checks do not run) | 8 | ✗ opens it, hangs | `worktrees/wt/refs/bisect/bad badRefFiletype error`, never read, never listed |
 | X3 | `mkfifo BISECT_HEAD` in the main gitdir and in `worktrees/wt` | w, wt | — | 0 | ✗ opens it, hangs | nothing: a root ref that is not a regular file is passed over |
@@ -348,7 +348,7 @@ absolute path it opened):
   - a linked store's **root-ref** paths are the absolute realpath, because they are built
     from the store's common-dir spelling (P1).
 
-### Write-side matrix (ADR-1164)
+### Write-side matrix (R-1164)
 
 These rows were pinned on 2026-11-08, with git 2.56.0 and tsgit at f36503d0, under the same
 isolation as above.
@@ -490,7 +490,7 @@ isolation; W50 adds `-c core.logAllRefUpdates=false` to `git worktree add`, W53 
      unpinned.
    - not a directory by `lstat` (a file or a symlink) → `refs-walk-failed` with
      `reason: 'NOT_A_DIRECTORY'` and no `unreadable-ref-path` (B6, P10, S9).
-   - unreadable → as ADR-1138 (A11).
+   - unreadable → as R-1138 (A11).
    - an unreadable subdirectory warns only (A13).
    - a store gitdir that cannot be listed for its root refs adds bit 8 and prints no line
      (H; shape DC-5).
@@ -523,7 +523,7 @@ isolation; W50 adds `-c core.logAllRefUpdates=false` to `git worktree add`, W53 
     nothing there and does not throw (B6 from `vt`). The rows DC-11 governs are listed there.
 11. A reftable repository's fsck walk behaves as today. Its write and read namespace follows
     requirement 17.
-12. **Read-side worktree ref namespace** (ADR-1158). On the files backend, every read through
+12. **Read-side worktree ref namespace** (R-1158). On the files backend, every read through
     `RefStore.resolveDirect` locates `main-worktree/<bare>` with a per-worktree `<bare>`
     (`isPerWorktreeRef`) at `<common>/<bare>`. A loose miss there falls back to `packed-refs`
     under the full name, as git's does (B15). `worktrees/<id>/<bare>` keeps today's
@@ -536,9 +536,9 @@ isolation; W50 adds `-c core.logAllRefUpdates=false` to `git worktree add`, W53 
       `worktrees/nope/HEAD` stay unresolved (B14, C3).
     - A symref chain through `ref: main-worktree/<per-worktree name>` resolves, so fsck's
       snapshot adds no pointer (A25, B8).
-13. *Superseded by ADR-1164* (it read "write side unchanged", DC-14). Requirements 14–17
+13. *Superseded by R-1164* (it read "write side unchanged", DC-14). Requirements 14–17
     replace it.
-14. **Write-side worktree ref namespace** (ADR-1164). On the files backend, one locator, git's
+14. **Write-side worktree ref namespace** (R-1164). On the files backend, one locator, git's
     `files_ref_path`, serves every read and every write route. It places the loose file, its
     lock, the compare-and-swap and presence reads, and each write-chain hop. A second
     function, git's `files_reflog_path`, places the log. So:
@@ -590,7 +590,7 @@ refs-verify.ts runRefsVerifyPass
 
 resolve-ref.ts resolveDirectChain ─┐
 ref-write-chain.ts, checkExpected,  ├─ RefStore.resolveDirect(name)
-refIsPresent, every write path     ─┘   one locator: refLocation(ctx, name)   (ADR-1164)
+refIsPresent, every write path     ─┘   one locator: refLocation(ctx, name)   (R-1164)
                                           { dir, loose } = git's files_ref_path
                                           over parseWorktreeRef(name)
 record-ref-update.ts, reflog-store.ts ── refReflogPath(ctx, name) = files_reflog_path,
@@ -662,7 +662,7 @@ predicates in a new `src/domain/refs/loose-entry-name.ts`.
 - **`roots.ts`:** `worktreeContexts` builds on `linkedWorktreeAdmins`, so the reflog pass,
   the index pass, `rev-list`'s other-HEAD tips and the snapshot all take OS order (DC-8).
 
-### Read-side worktree ref namespace (ADR-1158)
+### Read-side worktree ref namespace (R-1158)
 
 The domain gets git's `REF_WORKTREE_MAIN` arm of `parse_worktree_ref`:
 
@@ -696,11 +696,11 @@ readLocation(name)  = mainWorktreeBareName(name) === undefined
   unit and interop rows pin the path. That holds for the loose path only. The log path does differ:
   git's is `<common>/worktrees/<id>/logs/<bare>`, today's is `<common>/logs/worktrees/<id>/<bare>`
   (W9, W11). So Part 10's `parseWorktreeRef` carries an `other` arm.
-- **Writes: the guard** (DC-14 option (a), ADR-1163) is *superseded by ADR-1164*. That guard
+- **Writes: the guard** (DC-14 option (a), R-1163) is *superseded by R-1164*. That guard
   added `resolveDirectForWrite`, which read at today's `writeLocation`. It served
   `checkExpected`, `refIsPresent`, `walkSymbolicChain`, `resolveWithoutDeref` and
-  `readReferentValue`. ADR-1163's inventory of those readers stands: each now reads through
-  `resolveDirect`, on the one locator of "Write-side worktree ref namespace (ADR-1164)"
+  `readReferentValue`. R-1163's inventory of those readers stands: each now reads through
+  `resolveDirect`, on the one locator of "Write-side worktree ref namespace (R-1164)"
   below. `stillHoldsPackedValue`, `update-ref.ts`'s `HEAD` read (`resolveHeadForCoupling`)
   and `branch.ts`'s `refs/heads/*` reads were already on `resolveDirect`.
 - **fsck and rev-parse need no code.** fsck's `targetOf` → `resolveRef`, and `revParse` →
@@ -711,9 +711,9 @@ readLocation(name)  = mainWorktreeBareName(name) === undefined
   rule, so the value is the same. No row pins a symlinked main HEAD read through the
   namespace.
 
-### Write-side worktree ref namespace (ADR-1164)
+### Write-side worktree ref namespace (R-1164)
 
-The write rows and every read row share one locator. The two-locator guard of ADR-1163 goes,
+The write rows and every read row share one locator. The two-locator guard of R-1163 goes,
 and the write-route readers it listed read through `resolveDirect`.
 
 **Domain.** git's whole `parse_worktree_ref` replaces `mainWorktreeBareName`:
@@ -928,7 +928,7 @@ existing codes, and `reports/api.json` carries none of the internal symbols belo
 | | |
 |---|---|
 | Files | `src/application/primitives/ref-store.ts`; `src/application/primitives/resolve-ref.ts`; `src/application/primitives/internal/ref-write-chain.ts` |
-| Decision | DC-14 (a), ratified as ADR-1163, *superseded by ADR-1164*. The rows below describe what landed. Part 10 retires `resolveDirectForWrite`, `writeLocation` and the write view |
+| Decision | DC-14 (a), ratified as R-1163, *superseded by R-1164*. The rows below describe what landed. Part 10 retires `resolveDirectForWrite`, `writeLocation` and the write view |
 | Change | In `createFilesRefStore` (L797): add `writeLocation`/`readLocation` (see "Read-side worktree ref namespace"); today's `resolveDirect` (L1018) body becomes `resolveDirectAt(name, location)`; `resolveDirect` uses `readLocation`; new `resolveDirectForWrite` uses `writeLocation`; `checkExpected` (L1533) and `refIsPresent` (L2132) call `resolveDirectForWrite`; `stillHoldsPackedValue` (L2377) stays on `resolveDirect` (walked names only). `RefStore` (L93) gains `resolveDirectForWrite(name: RefName): Promise<ResolveDirectResult>`; `withPseudoRefFiles` (L694) routes it as it routes `resolveDirect`; `createReftableRefStore` returns `resolveDirectForWrite: resolveDirect`. `resolveDirectChain(refStore: Pick<RefStore, 'resolveDirect'>, …)` (resolve-ref.ts L205). `ref-write-chain.ts`: `walkSymbolicChain` (L49) and `resolveWithoutDeref` (L106) call `store.resolveDirectForWrite`; `readReferentValue` (L88) passes `{ resolveDirect: store.resolveDirectForWrite }`. No change in `rev-parse.ts`, `refs-verify.ts` or `path-layout.ts` |
 | Keep | `refDir`/`perWorktreeRefDir` and every write path builder unchanged (requirement 13); `resolveHeadDirect` for `HEAD` |
 | Tests | `test/unit/application/primitives/commondir-refs.test.ts` (main and child Contexts: `main-worktree/HEAD`, `main-worktree/refs/bisect/bad` loose; B15's packed pair: `main-worktree/refs/bisect/packed` missing although `refs/bisect/packed` is packed, `main-worktree/refs/bisect/fullname` found under its full packed name; `main-worktree/refs/heads/main` missing even when `refs/heads/main` exists, `worktrees/wt/HEAD`, `worktrees/wt/refs/bisect/bad`, `worktrees/wt/refs/heads/side` and `worktrees/nope/HEAD` missing); `resolve-ref.test.ts` (`resolveRef` through `refs/heads/x` = `ref: main-worktree/HEAD` → main HEAD → `refs/heads/main`; `readRefCandidate('main-worktree/HEAD')` found from both Contexts); `ref-write-chain.test.ts` (the guard: a fake `RefStore` whose `resolveDirect` and `resolveDirectForWrite` answer differently; `walkSymbolicChain`, `resolveWithoutDeref` and `readReferentValue` consume only `resolveDirectForWrite`); `ref-store-transaction-prepare.test.ts` (one characterization row per store-internal write reader, `checkExpected` and `refIsPresent`, on a mapped name: it reads at `writeLocation`, as today. The write-side change flips these rows); `fsck-broken-ref-chain.test.ts` (A25, B8: `symrefTargetIsNotARef` only, no `badRefOid`, exit 0); `rev-parse.test.ts` (C3 from both Contexts) |
@@ -948,12 +948,12 @@ existing codes, and `reports/api.json` carries none of the internal symbols belo
 |---|---|
 | Files | `docs/use/commands/fsck.md` (L131, L163, L180, L270, new arm row); `docs/design/fsck.md` msg-id table (`badRefName`, `badHeadTarget` now emitted); `docs/design/fsck-broken-ref-chain-unreadable.md` L616 (replace the unpinned assumption with a pointer to this design's A1/B12/B13); `docs/use/commands/rev-parse.md` (`main-worktree/<per-worktree ref>` and `worktrees/<id>/<per-worktree ref>` resolve; other names under those prefixes do not); `docs/BACKLOG.md` ticks rows 32.48 and 32.49 (the documentation phase does the tick) |
 
-**Part 10 — one locator for reads, writes and logs (ADR-1164, files backend).**
+**Part 10 — one locator for reads, writes and logs (R-1164, files backend).**
 
 | | |
 |---|---|
 | Files | `src/domain/refs/per-worktree-ref.ts`; `src/domain/refs/ref-validation.ts`; `src/application/primitives/path-layout.ts`; `ref-store.ts`; `record-ref-update.ts`; `reflog-store.ts`; `internal/ref-write-chain.ts`; `internal/ref-transaction-logging.ts`; `update-ref.ts`; `write-symbolic-ref.ts` |
-| Change | See "Write-side worktree ref namespace (ADR-1164)" and its API table. It undoes Part 7's `resolveDirectForWrite`, `writeLocation` and write view. Part 7's read locator becomes `location`. |
+| Change | See "Write-side worktree ref namespace (R-1164)" and its API table. It undoes Part 7's `resolveDirectForWrite`, `writeLocation` and write view. Part 7's read locator becomes `location`. |
 | Order | (1) `parseWorktreeRef` + `isRefnameSafe` (domain); (2) `refLocation` (path-layout); (3) the store on `location`, with `resolveDirectForWrite` retired and the `HEAD` slot rule; (4) the reflog writer and store on `.reflog`; (5) the write chain on `resolveDirect` with the file-key walk; (6) `update-ref.ts`/`write-symbolic-ref.ts` refusals. Each step is green on its own. |
 | Tests | `per-worktree-ref.test.ts` (one row per arm: `current`, `shared`, `main`, `other`; `worktrees/wt` with no slash → `other` with an empty bare name; `worktrees/wt/refs/heads/x`, `main-worktree/refs/heads/main` → `shared`). `per-worktree-ref.properties.test.ts`: the round-trip and totality properties move from `mainWorktreeBareName` to `parseWorktreeRef` (`main-worktree/` + per-worktree `n` → `{ main, n }`; `worktrees/<id>/` + per-worktree `n` → `{ other, id, n }`; a shared `n` under either prefix → `shared`). `ref-validation.test.ts` + a property: `isRefnameSafe` true on `refs/` names `validateRefName` accepts and on `[A-Z_]+`, false on `-`, lowercase and digits outside `refs/`. `path-layout.test.ts` (each arm's three paths, main and linked Context). `commondir-refs.test.ts` write rows W2–W13, W15, W17 (paths and logs, both Contexts). `ref-write-chain.test.ts`: the guard's fake-store test is replaced by "every reader goes through `resolveDirect`", plus W18's file-key refusal and a same-name cycle that stays `REF_CYCLE_DETECTED`. `update-ref.test.ts`: W1, W10, W16 (`REF_LOCKED` data, nothing written, and the compare-and-swap refusal first when `expected` mismatches); W24–W28, W34 (`INVALID_REF`, nothing touched); W13, W15 not refused. `write-symbolic-ref.test.ts`: W29, W30. `ref-store-transaction-prepare.test.ts`: Part 7's characterization rows flip to the mapped location. The `HEAD` slot: a `revParse('HEAD')` after W3 or W11 returns B. |
 
@@ -971,7 +971,7 @@ existing codes, and `reports/api.json` carries none of the internal symbols belo
 |---|---|
 | Files | new `test/integration/worktree-ref-namespace-write-interop.test.ts`; `docs/use/commands/rev-parse.md`; `docs/use/primitives/update-ref.md`; `docs/use/errors.md` (`REF_LOCKED`, `INVALID_REF` cases) |
 | Rows | Every W row except W23, W31–W33 and W43, which have no tsgit surface or are out of perimeter, from each cwd and `HEAD` shape it was pinned on. Files rows compare the before/after listing of `<common>` outside `objects/` against git's on the same fixture: ref values, and the log lines with the timestamp dropped. Reftable rows compare record names per stack through the reftable reader. Refusals rebuild git's line from the structured data: `REF_LOCKED { name }` gives `fatal: update_ref failed for ref '<name>': cannot lock ref '<name>': Unable to create '<lock of the colliding file>': File exists.`, the path coming from `refLocation` in the test; `INVALID_REF` gives `error: refusing to update ref with bad name '<name>'`. Exit 128 and 1. Each `HEAD` shape runs ×3 on fresh fixtures. |
-| Docs | `rev-parse.md` L51 stops stating that writes through these names are unchanged, and that reftable looks up the full name, as ADR-1164 says. `update-ref.md` gains the two refusals and the store routing. `docs/BACKLOG.md`: row 32.56 is not filed (ADR-1164). |
+| Docs | `rev-parse.md` L51 stops stating that writes through these names are unchanged, and that reftable looks up the full name, as R-1164 says. `update-ref.md` gains the two refusals and the store routing. `docs/BACKLOG.md`: row 32.56 is not filed (R-1164). |
 
 ## Decisions
 
@@ -980,24 +980,24 @@ earlier alternatives, which live in each ADR.
 
 | # | Choice | ADR | Outcome | Settled as |
 |---|---|---|---|---|
-| DC-1 | Walk scope and store enumeration | ADR-1150 | adopted as recommended | every store from any cwd, through `linkedWorktreeAdmins` (id, admin dir, OS order, `gitdir` skip rule), which `worktreeContexts` also builds on |
-| DC-2 | Where the store loop lives | ADR-1151 | adopted as recommended | inside `verifyIntegrity()`, no signature change, one `IntegrityRun` across stores |
-| DC-3 | Display names | ADR-1152 | ratified by the user | `worktrees/<id>/` + bare name in `ref` for every linked store, the current one included; bare for the main store; `badRefOid` keeps the current view's bare names; P2's `ref` becomes `HEAD`; breaking data change named in the changelog |
-| DC-4 | A store root that is not a directory | ADR-1153 | adopted as recommended | `refs-walk-failed` with `reason: 'NOT_A_DIRECTORY'`, no `unreadable-ref-path` |
-| DC-5 | A store gitdir whose root refs cannot be listed | ADR-1154 | adopted as recommended | integrity finding `rootRefsUnreadable` → arm `{ type: 'unreadable-root-refs'; path; reason: 'PERMISSION_DENIED' }`, bit 8, gated by `checkReferences`, rendered as no line |
-| DC-6 | Source of an unreadable HEAD's `cannotReadRef` | ADR-1155 | adopted as recommended | the store walk's root-ref step; `UnreadableHead`, `WorktreeHeadSnapshot.unreadable` and `unreadableHeadFinding` are retired |
-| DC-7 | Garbage HEAD in the snapshot | ADR-1156 | adopted as recommended | `headOf` treats `INVALID_OBJECT_ID` as "names nothing"; the shared HEAD reader is unchanged |
-| DC-8 | Worktree order | ADR-1157 | adopted as recommended | OS `readdir` order in `linkedWorktreeAdmins`, inherited by every `worktreeContexts` caller |
-| DC-9 | 32.49 (`main-worktree/` resolution) | ADR-1158 | ratified by the user **against** the recommendation; write-side clause *superseded by ADR-1164* | the read side folds in: requirement 12, Part 7, the A25/B8/B14/B15/C3 rows. ADR-1164 (ratified by the user against the impact triage's recommendation) folds the write side too: requirements 14–17, Parts 10–12, rows W1–W44 |
-| DC-10 | `badHeadTarget` | ADR-1159 | adopted as recommended | one fact on every store's `HEAD`, graded by `fsck.badHeadTarget`; when error it shadows `badReferentName` and `symrefTargetIsNotARef` |
-| DC-11 | `.lock` and dot-led names | ADR-1160 | ratified by the user | both halves: `isSkippedByRefsVerify` in the integrity walk, `isSkippedByLooseIterator` in `walkRefDir` |
-| DC-12 | `badRefName` | ADR-1161 | adopted as recommended | the content fact on the prefixed name with `isSafeRefName`, plus a zero pointer in `snapshotTargets` for a listed name failing it |
-| DC-13 | Interop layout | ADR-1162 | adopted as recommended | new suite `test/integration/fsck-worktree-private-refs-interop.test.ts` with a multi-worktree seeder; the old suite drops `shownRef` and fixes `printedPath` |
-| DC-14 | Keeping the write side off the read mapping | ADR-1163 | adopted as recommended; *superseded by ADR-1164* | was: two locators, `resolveDirectForWrite` at today's `writeLocation`. Now: one locator (`refLocation`) for every reader and writer, Part 10. ADR-1163's inventory of write-route readers carries forward as the list of call sites Part 10 moves to `resolveDirect` |
+| DC-1 | Walk scope and store enumeration | R-1150 | adopted as recommended | every store from any cwd, through `linkedWorktreeAdmins` (id, admin dir, OS order, `gitdir` skip rule), which `worktreeContexts` also builds on |
+| DC-2 | Where the store loop lives | R-1151 | adopted as recommended | inside `verifyIntegrity()`, no signature change, one `IntegrityRun` across stores |
+| DC-3 | Display names | R-1152 | ratified by the user | `worktrees/<id>/` + bare name in `ref` for every linked store, the current one included; bare for the main store; `badRefOid` keeps the current view's bare names; P2's `ref` becomes `HEAD`; breaking data change named in the changelog |
+| DC-4 | A store root that is not a directory | R-1153 | adopted as recommended | `refs-walk-failed` with `reason: 'NOT_A_DIRECTORY'`, no `unreadable-ref-path` |
+| DC-5 | A store gitdir whose root refs cannot be listed | R-1154 | adopted as recommended | integrity finding `rootRefsUnreadable` → arm `{ type: 'unreadable-root-refs'; path; reason: 'PERMISSION_DENIED' }`, bit 8, gated by `checkReferences`, rendered as no line |
+| DC-6 | Source of an unreadable HEAD's `cannotReadRef` | R-1155 | adopted as recommended | the store walk's root-ref step; `UnreadableHead`, `WorktreeHeadSnapshot.unreadable` and `unreadableHeadFinding` are retired |
+| DC-7 | Garbage HEAD in the snapshot | R-1156 | adopted as recommended | `headOf` treats `INVALID_OBJECT_ID` as "names nothing"; the shared HEAD reader is unchanged |
+| DC-8 | Worktree order | R-1157 | adopted as recommended | OS `readdir` order in `linkedWorktreeAdmins`, inherited by every `worktreeContexts` caller |
+| DC-9 | 32.49 (`main-worktree/` resolution) | R-1158 | ratified by the user **against** the recommendation; write-side clause *superseded by R-1164* | the read side folds in: requirement 12, Part 7, the A25/B8/B14/B15/C3 rows. R-1164 (ratified by the user against the impact triage's recommendation) folds the write side too: requirements 14–17, Parts 10–12, rows W1–W44 |
+| DC-10 | `badHeadTarget` | R-1159 | adopted as recommended | one fact on every store's `HEAD`, graded by `fsck.badHeadTarget`; when error it shadows `badReferentName` and `symrefTargetIsNotARef` |
+| DC-11 | `.lock` and dot-led names | R-1160 | ratified by the user | both halves: `isSkippedByRefsVerify` in the integrity walk, `isSkippedByLooseIterator` in `walkRefDir` |
+| DC-12 | `badRefName` | R-1161 | adopted as recommended | the content fact on the prefixed name with `isSafeRefName`, plus a zero pointer in `snapshotTargets` for a listed name failing it |
+| DC-13 | Interop layout | R-1162 | adopted as recommended | new suite `test/integration/fsck-worktree-private-refs-interop.test.ts` with a multi-worktree seeder; the old suite drops `shownRef` and fixes `printedPath` |
+| DC-14 | Keeping the write side off the read mapping | R-1163 | adopted as recommended; *superseded by R-1164* | was: two locators, `resolveDirectForWrite` at today's `writeLocation`. Now: one locator (`refLocation`) for every reader and writer, Part 10. R-1163's inventory of write-route readers carries forward as the list of call sites Part 10 moves to `resolveDirect` |
 
 ## Decision candidates
 
-ADR-1158's read-side candidates are settled, and DC-14 sits in the table above. Two read-side
+R-1158's read-side candidates are settled, and DC-14 sits in the table above. Two read-side
 facts were pinned and leave nothing to choose:
 
 - From the main worktree, `main-worktree/<pw>` is located at `<common>/<pw>`, its own gitdir
@@ -1006,15 +1006,15 @@ facts were pinned and leave nothing to choose:
   stays unresolved (B14 `worktrees/nope/HEAD`). `worktrees/<id>` with no slash is unresolved
   too (B15).
 
-ADR-1164's fold, pinned on W1–W44, leaves five choices:
+R-1164's fold, pinned on W1–W44, leaves five choices:
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-15 | The reftable backend (W37–W44) | (a) git's shape: the stack follows `backend_for`; reads and the symref walk use the bare name; ref and log records are keyed by the **full** prefixed name; no shared-lock refusal; a hop whose bare name is `HEAD` adds no coupled `HEAD` entry; (b) ADR-1164's letter: the selected stack with bare-name record keys, a divergence from git's records that needs its own ADR; (c) keep requirement 11 as written ("behaves as today") and leave the reftable gaps open | **(a)** | git's own reftable writes are the oracle for the data: W38's detached write leaves a `main-worktree/HEAD` record and an unchanged `HEAD`; W40 puts the record in `wt`'s stack. ADR-1164 was ruled on files-backend rows only, and its "on every backend" clause speaks of the store the prefix selects, which (a) honours. Only the record key differs from its letter, so the user rules on it. (b) writes records git never writes. (c) keeps W37 (`main` unmoved), W40 (wrong stack) and W41 (`side` unmoved) as silent divergences. Cost: Part 11. |
+| DC-15 | The reftable backend (W37–W44) | (a) git's shape: the stack follows `backend_for`; reads and the symref walk use the bare name; ref and log records are keyed by the **full** prefixed name; no shared-lock refusal; a hop whose bare name is `HEAD` adds no coupled `HEAD` entry; (b) R-1164's letter: the selected stack with bare-name record keys, a divergence from git's records that needs its own ADR; (c) keep requirement 11 as written ("behaves as today") and leave the reftable gaps open | **(a)** | git's own reftable writes are the oracle for the data: W38's detached write leaves a `main-worktree/HEAD` record and an unchanged `HEAD`; W40 puts the record in `wt`'s stack. R-1164 was ruled on files-backend rows only, and its "on every backend" clause speaks of the store the prefix selects, which (a) honours. Only the record key differs from its letter, so the user rules on it. (b) writes records git never writes. (c) keeps W37 (`main` unmoved), W40 (wrong stack) and W41 (`side` unmoved) as silent divergences. Cost: Part 11. |
 | DC-16 | Breadth of the delete and symbolic-ref gate (requirement 16) | (a) git's whole `refname_is_safe` on every delete and symbolic write: it refuses every prefixed name, and also W28's `foo/bar`; (b) only the names `parseWorktreeRef` maps (`main`, `other`), leaving W28's delete accepted | **(a)** | git refuses W24–W30 and W28 through one function, `transaction_refname_valid` (refs.c L1368), so W28 sits on the refusal path this change adds and the fold rule takes it in. (b) needs a second predicate that git does not have. Risk: an internal caller that deletes a lowercase name outside `refs/` would start refusing. See Risks for the proof route. |
 | DC-17 | Where the shared-lock key comes from (requirement 15) | (a) a field in the backend table, `TransactionLogging.sharedLooseFile`, with the key `refLocation(ctx, name).loose` computed in `update-ref.ts` and `ref-write-chain.ts`, and no port change; (b) a port method `RefStore.lockIdentity(name)` that each backend answers | **(a)** | The backend table is where the house already keeps per-backend transaction shapes (`noOpDeleteLogs`, `headOldThroughLink`, …), and `viaHeadName` joins it for DC-15. With `resolveDirectForWrite` gone, (a) leaves the port one method smaller. (b) adds a method whose reftable answer never collides. The store-level batch stays permissive under both (W31–W33): no surface queues two caller names in one write. |
-| DC-18 | Reflog reads through a prefix (W35, W36) | (a) fold: every reflog path of the store and of `reflog-store.ts` takes `refLocation(...).reflog`, so `readReflog('main-worktree/HEAD')` reads `<common>/logs/HEAD` as git's `reflog` does; (b) writes only: a second reflog locator keeps reads at today's path | **(a)** | With (a), W2 appends to `<common>/logs/HEAD` and the same name reads it back. (b) brings back, for logs, the read/write split ADR-1164 removed for refs: a write lands in a log its own name cannot read. The reflog path builders are shared, so (a) is no extra code, and (b) is the extra code. |
-| DC-19 | The shared-lock refusal's data | (a) the existing `REF_LOCKED { name }`, with `name` the caller's name (git's `ref_update_original_update_refname`); (b) a new arm carrying the colliding file's path too | **(a)** | `REF_LOCKED` is already tsgit's "cannot lock ref" refusal for a held `.lock`, which is the same git text. The path follows from `refLocation` of the walked names, so the interop rebuilds git's `Unable to create '<path>.lock'` from data it already has (ADR-249). (b) widens the public error union for one display field. |
+| DC-18 | Reflog reads through a prefix (W35, W36) | (a) fold: every reflog path of the store and of `reflog-store.ts` takes `refLocation(...).reflog`, so `readReflog('main-worktree/HEAD')` reads `<common>/logs/HEAD` as git's `reflog` does; (b) writes only: a second reflog locator keeps reads at today's path | **(a)** | With (a), W2 appends to `<common>/logs/HEAD` and the same name reads it back. (b) brings back, for logs, the read/write split R-1164 removed for refs: a write lands in a log its own name cannot read. The reflog path builders are shared, so (a) is no extra code, and (b) is the extra code. |
+| DC-19 | The shared-lock refusal's data | (a) the existing `REF_LOCKED { name }`, with `name` the caller's name (git's `ref_update_original_update_refname`); (b) a new arm carrying the colliding file's path too | **(a)** | `REF_LOCKED` is already tsgit's "cannot lock ref" refusal for a held `.lock`, which is the same git text. The path follows from `refLocation` of the walked names, so the interop rebuilds git's `Unable to create '<path>.lock'` from data it already has (R-249). (b) widens the public error union for one display field. |
 
 Pinned, no choice left:
 
@@ -1056,7 +1056,7 @@ Pinned, no choice left:
 - **Interop** (Parts 8 and 12). Every row of the matrix that is not n/a or out of scope (E1;
   W14 is replayed as W2, W6 and W8; W23, W31–W33, W43),
   from each cwd it was pinned from. That includes the `rev-parse --verify` rows (B14, B15,
-  C3), rebuilt from `revParse`'s structured result. Git's lines are the oracle; tsgit's are rebuilt from structured fields (ADR-249).
+  C3), rebuilt from `revParse`'s structured result. Git's lines are the oracle; tsgit's are rebuilt from structured fields (R-249).
   OS-order rows derive their expectation from git's output on the same throwaway, and run on
   fresh fixtures several times per lesson 022/023 (the suite's `it` repeats the arrange; no
   hard-coded order).
@@ -1090,7 +1090,7 @@ Pinned, no choice left:
 - **Cost.** One `readdir` of `.git/worktrees`, one `gitdir` read per entry, and one walk per
   linked store's `refs`. Linked stores hold few refs; the main-store walk is unchanged. The
   read locator adds one `startsWith` per `resolveDirect` call that misses the prefix.
-- **Breaking behaviour for direct `updateRef` callers** (ADR-1164). Some writes that
+- **Breaking behaviour for direct `updateRef` callers** (R-1164). Some writes that
   succeeded now refuse: W1, W10, W16, W18, and the deletes W24–W28. Two of those deletes
   removed the wrong ref: W25 removed `wt`'s `refs/bisect/t` and W27 removed
   `refs/heads/side`. Some writes now land elsewhere: W2–W6, W9, W11–W13, W15, W17. The
@@ -1124,7 +1124,7 @@ Pinned, no choice left:
 ## Out of scope
 
 - Writes through `main-worktree/<pw>` and `worktrees/<id>/<pw>` left this list with
-  ADR-1164 (requirements 14–17).
+  R-1164 (requirements 14–17).
 - The reftable namespace and reflog reads through a prefix are in scope, governed by
   DC-15 and DC-18. A `@{n}` revision through a prefix (`main-worktree/HEAD@{0}`) reaches
   them through `readReflog` and has no row of its own.

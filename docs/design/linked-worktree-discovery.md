@@ -27,7 +27,7 @@ file)"*. The browser and memory shims do not discover at all — they hardcode
 
 ### The substrate already landed
 
-[ADR-294](../adr/294-common-dir-layout-and-per-worktree-ref-rule.md) added
+[R-294](../RULINGS.md) added
 `RepositoryLayout.commonDir?: string` plus two resolvers in
 `src/application/primitives/path-layout.ts`:
 
@@ -38,19 +38,19 @@ export const perWorktreeRefDir = (ctx: Context, name: RefName): string =>
 ```
 
 `isPerWorktreeRef` (`src/domain/refs/per-worktree-ref.ts`) ports git's
-`is_per_worktree_ref` + pseudoref set. ADR-294 threaded `commonGitDir` through
+`is_per_worktree_ref` + pseudoref set. R-294 threaded `commonGitDir` through
 the **read** layer only (objects, packed-refs, config read, `info/exclude`,
 `info/attributes`, commit-graph, ref-store lookup, loose-oid cache) — because the
 only consumer at the time was the *child* Context that `worktree add` /
 `worktree remove` build internally, which is read-mostly.
 
-[ADR-296](../adr/296-worktree-verbs-from-main-context-discovery-deferred.md)
+[R-296](../RULINGS.md)
 explicitly deferred this feature and named it: *"`openRepository(<linked-worktree-path>)`
 discovers the `.git` gitfile → admin dir → `commondir` at construction time."*
-[ADR-298](../adr/298-worktree-fs-containment-escape.md) generalised
+[R-298](../RULINGS.md) generalised
 `wrapFsValidator` to accept an **array** of containment roots and added
 `RuntimeFallback.makeWorktreeFs` — the machinery this design reuses.
-[ADR-495](../adr/495-common-ancestor-cross-platform-path-model.md) made
+[R-495](../RULINGS.md) made
 `commonAncestor(paths, policy)` drive-letter/separator aware.
 
 The writer side of the pointer files already exists in
@@ -79,10 +79,10 @@ repository with no error.
 
 ### Binding constraints
 
-- **Prime directive** ([ADR-226](../adr/226-git-faithfulness-prime-directive.md)):
+- **Prime directive** ([R-226](../RULINGS.md)):
   match canonical git's observable data and on-disk state byte-for-byte. Every
   behaviour below is pinned against real `git` (§1), never recalled.
-- **Structured output** ([ADR-249](../adr/249-describe-structured-data-only.md)):
+- **Structured output** ([R-249](../RULINGS.md)):
   no rendered strings; the layout is data.
 - **Hexagonal dependency rule**: `repository → commands → primitives → domain`;
   `src/repository/` may `import type` from `adapters/node/path-policy.js` only
@@ -123,7 +123,7 @@ worktree, `layout.commonDir` is **absent**, the containment root set collapses t
 `[workDir]`, and every resolved path is unchanged.
 
 R8. Filesystem containment is preserved: the adapter is widened to the
-containment-minimised set of `{ workDir, gitDir, commonDir }` (ADR-298's
+containment-minimised set of `{ workDir, gitDir, commonDir }` (R-298's
 multi-root validator), never to the whole filesystem.
 
 R9. Discovery has one implementation shared by every runtime shim that runs it —
@@ -387,7 +387,7 @@ flows to `Context.layout` untouched.
 
 ```ts
 // The facade opens a main/normal repo (linked-worktree discovery is deferred,
-// ADR-296), so its common dir is the gitDir.
+// R-296), so its common dir is the gitDir.
 const commonDir = fallback.layout.gitDir;
 ```
 
@@ -395,7 +395,7 @@ becomes `fallback.layout.commonDir ?? fallback.layout.gitDir` (comment retired).
 
 **Containment (L383–394)** — the single-root wrap
 `wrapFsValidator(detected.fs, fallback.layout.workDir, …)` becomes a multi-root
-wrap over `layoutRoots = [workDir, gitDir, commonDir]`. ADR-298 already
+wrap over `layoutRoots = [workDir, gitDir, commonDir]`. R-298 already
 generalised `wrapFsValidator` to `roots: string | ReadonlyArray<string>` with
 "contained in **any** root".
 
@@ -414,7 +414,7 @@ The same `layoutRoots` is appended to the facade's `worktreeFs` roots
 Context reaches the admin dir even in that unrelated-subtree case.
 
 **`src/index.node.ts`** — the primary adapter root generalises to a **root
-set** (ADR-541, revised during review from an earlier common-ancestor rooting):
+set** (R-541, revised during review from an earlier common-ancestor rooting):
 
 ```ts
 const fs = new NodeFileSystem(layout.workDir);                                  // L62
@@ -433,7 +433,7 @@ such as macOS `/tmp` — through this adapter). For a normal repo the set
 collapses to `[workDir]` — unchanged.
 `makeWorktreeFs` (L89–93) passes its full root list the same way.
 
-ADR-495's cross-volume limitation no longer applies to the adapter root: with
+R-495's cross-volume limitation no longer applies to the adapter root: with
 a root set, each volume's root stands on its own and admits its own subtree
 (`commonAncestor` no longer participates in production rooting).
 
@@ -443,7 +443,7 @@ bounded FS" property that its comment already documents).
 
 ### 4. Per-worktree vs shared conformance — the write surface
 
-ADR-294 threaded the read layer. With a Context whose `commonDir !== gitDir` now
+R-294 threaded the read layer. With a Context whose `commonDir !== gitDir` now
 reachable through the public facade, every remaining `ctx.layout.gitDir` site
 becomes observable. Audited against §1c/§1d; `⇒ C` = must become
 `commonGitDir(ctx)`, `⇒ P` = must become `perWorktreeRefDir(ctx, name)`.
@@ -470,7 +470,7 @@ becomes observable. Audited against §1c/§1d; `⇒ C` = must become
 | `primitives/reflog-store.ts:55` | `logsDir(ctx.layout.gitDir)` (`listReflogs`) | union of `logsDir(gitDir)` + `logsDir(commonDir)`, deduped when equal |
 | `primitives/list-worktrees.ts:59` | `ctx.layout.workDir` as the main entry's path | derive from `commonDir` (§1h); `main` flag follows |
 | `repository.ts:403` | `const commonDir = fallback.layout.gitDir` | `commonDir ?? gitDir`; `layoutRoots` feeds both the facade validator (L388–392) and `worktreeFs` (L406) |
-| `index.node.ts:62` | `new NodeFileSystem(layout.workDir)` | root SET `layoutRootsOf(layout)` (§3, ADR-541); L89–93 `makeWorktreeFs` passes its root list the same way |
+| `index.node.ts:62` | `new NodeFileSystem(layout.workDir)` | root SET `layoutRootsOf(layout)` (§3, R-541); L89–93 `makeWorktreeFs` passes its root list the same way |
 
 Already correct, **no change** (each pinned per-worktree in §1c): `read-index.ts:21`,
 `internal/index-lock.ts:48,49`, `caching-index-resolver.ts:142`,
@@ -492,7 +492,7 @@ building a nested repo. No change, documented here so the audit is complete.
 
 ### 5. Error semantics
 
-git's messages are stdout/stderr rendering; per ADR-249 tsgit ships structured
+git's messages are stdout/stderr rendering; per R-249 tsgit ships structured
 data and the interop test reconstructs git's line. The refusal **conditions** and
 exit-equivalence are what must match.
 
@@ -516,7 +516,7 @@ New codes live in `src/domain/worktree/error.ts` next to the existing
   reaches any FS call. `wrapFsValidator`'s `hasDotDotSegment` rejects `..`
   outright, so `gitdir: ../main/.git/worktrees/wt` **must** be collapsed at
   resolution time or every subsequent read fails. `policy.resolve` does this and
-  is drive-letter/UNC aware (ADR-495).
+  is drive-letter/UNC aware (R-495).
 - git additionally passes the common dir through `real_path`. The node adapter
   confines by realpath and `index.node.ts` already realpaths `cwd` (L52), so the
   node shim realpaths `gitDir` and `commonDir` too; sandboxed adapters (no
@@ -537,7 +537,7 @@ and never discovers. Running the shared `findLayout` there lets parity fixtures
 seed a worktree-shaped tree and open it — the layout must stay **inside**
 `rootDir` (`/repo`), so a memory-adapter worktree lives at e.g. `/repo/wt` with
 its admin dir at `/repo/.git/worktrees/wt`. A pointer resolving outside `/repo`
-reads as "absent" through the `LayoutProbe` contract (§2, ADR-535), so
+reads as "absent" through the `LayoutProbe` contract (§2, R-535), so
 discovery hard-stops with `NOT_A_REPOSITORY` naming the worktree dir — never a
 walk-up. Post-open operations through the bounded adapter surface its own
 `PERMISSION_DENIED` as before; the two layers answer at different times by
@@ -547,7 +547,7 @@ design.
 meaningless (`dirname('/') === '/'` terminates immediately) and `gitDirName` is
 configurable. The browser shim therefore does **not** walk: it resolves
 `/{gitDirName}` and, when that entry is a *file*, applies the same pointer +
-`commondir` resolution. `worktreeFs` is absent there (ADR-298), so worktrees stay
+`commondir` resolution. `worktreeFs` is absent there (R-298), so worktrees stay
 under the OPFS root.
 
 ### 8. Public surface
@@ -635,7 +635,7 @@ separate-git-dir shapes) and `enumerateRefs` / `listReflogs` union + dedup when
 
 Open at a worktree created by tsgit's own `repo.worktree.add`; assert
 `ctx.layout.{workDir,gitDir,commonDir}` and that the raw adapter root is the
-common ancestor (the existing raw-adapter-root probe pattern from ADR-495).
+common ancestor (the existing raw-adapter-root probe pattern from R-495).
 
 ### Interop — `test/integration/linked-worktree-discovery-interop.test.ts` (new)
 
@@ -679,7 +679,7 @@ whose `@writes` surface changes must keep a named interop proof;
 ## Out of scope
 
 - `worktree lock` / `unlock` / `prune` verbs — still deferred by
-  [ADR-297](../adr/297-worktree-lock-read-only-verbs-deferred.md).
+  [R-297](../RULINGS.md).
 - `GIT_DIR` / `GIT_WORK_TREE` / `GIT_COMMON_DIR` / `GIT_CEILING_DIRECTORIES`
   environment overrides — tsgit takes its layout from arguments, and adding an
   env-driven layout is a separate surface with its own security posture.
@@ -688,10 +688,10 @@ whose `@writes` surface changes must keep a named interop proof;
   changing that is orthogonal to the pointer-file gap.
 - `extensions.worktreeConfig` semantics beyond the already-correct
   `config.worktree` scope path (`internal/config-scope.ts:77`).
-- Cross-volume (Windows multi-drive) worktrees — the documented ADR-495
+- Cross-volume (Windows multi-drive) worktrees — the documented R-495
   limitation; this design fails closed there rather than widening it.
-- Sparse-checkout inheritance on `worktree add` — deferred with ADR-296/297.
-- Any rendered output: the layout is data (ADR-249); reconstructing git's
+- Sparse-checkout inheritance on `worktree add` — deferred with R-296/R-297.
+- Any rendered output: the layout is data (R-249); reconstructing git's
   `rev-parse` lines happens inside the interop test, never in the library.
 - An ownership/trust gate on discovered layouts (git's `safe.directory`):
   following `.git` pointer files inherits git's ownership-check requirement —
@@ -703,7 +703,7 @@ whose `@writes` surface changes must keep a named interop proof;
   worktree of a bare repo: deriving it needs `core.bare` from the common
   config, which the first bullet's config-driven-layout exclusion already
   covers. The main entry's *path* is derived correctly in every shape
-  (ADR-540); only the flag stays layout-driven.
+  (R-540); only the flag stays layout-driven.
 - Closing the node adapter's per-parent realpath-cache TOCTOU: the
   `parentRealpathCache` memoises a parent's realpath and containment verdict
   (invalidated by `rename`/`rmRecursive`), trading an unbounded

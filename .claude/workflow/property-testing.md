@@ -2,9 +2,9 @@
 
 Read this when the work touches a parser, decoder, matcher or serializer.
 Referenced from [`CLAUDE.md`](../../CLAUDE.md) §Test Conventions; decisions pinned in
-[ADR-134](../../docs/adr/134-property-tests-as-sibling-files.md),
-[ADR-135](../../docs/adr/135-tiered-numruns-budget.md),
-[ADR-136](../../docs/adr/136-properties-additive-not-replacing-examples.md).
+[R-134](../../docs/RULINGS.md),
+[R-135](../../docs/RULINGS.md),
+[R-136](../../docs/RULINGS.md).
 
 Example tests prove specific inputs round-trip; property tests prove the *grammar* round-trips. They are not interchangeable — example tests document literal Git on-disk encodings, property tests catch grammar-level bugs the examples can't enumerate.
 
@@ -22,7 +22,7 @@ Example tests prove specific inputs round-trip; property tests prove the *gramma
 - I/O wrappers, transport middleware, command facades — these belong in integration / parity tests, not property tests.
 - A property that requires re-implementing the production loop as the oracle. If the oracle is a verbatim copy of the SUT, you have a tautology, not a property. Rewrite as invariants (case 2 above) or delegate to an *independently tested* sibling function.
 
-**Layout and budget** (per ADRs 134–136):
+**Layout and budget** (per R-134–R-136):
 
 - Property tests live in `<parser>.properties.test.ts` next to the example file, never mixed in. Per-family generators live in a shared `arbitraries.ts` in the same directory.
 - Tiered `numRuns`: **200** for cheap round-trip properties, **100** (default) for composition / invariant properties, **50** for filter-heavy negative properties.

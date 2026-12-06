@@ -49,4 +49,4 @@ for await (const entry of repo.primitives.walkSubmodules({ recursive: true })) {
 
 - Tier-1: [`submodule.list`](../commands/submodule.md)
 - Related primitives: [`readObject`](read-object.md), [`walkTree`](walk-tree.md)
-- ADRs: [083](../../adr/083-submodule-api-surface.md), [085](../../adr/085-nested-submodule-recursion.md)
+- Rulings: [R-083](../../RULINGS.md), [R-085](../../RULINGS.md)

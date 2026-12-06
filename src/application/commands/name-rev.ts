@@ -1,7 +1,7 @@
 /**
  * Tier-1 `name-rev` command — git's `git name-rev`: name a commit by the nearest
  * ref that **contains** it (a descendant-or-self ref), via a reverse-reachability
- * flood down from every qualifying ref (ADRs 283–285). Returns structured data
+ * flood down from every qualifying ref (R-283–R-285). Returns structured data
  * only: the chosen ref (full name), whether it is an annotated tag (the `^0`
  * peel), and the ordered `~`/`^` navigation steps. The library renders no name
  * string and abbreviates no ref — assembling `tags/v2.0~3^2~1` is the caller's.

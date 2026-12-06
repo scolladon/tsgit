@@ -131,9 +131,9 @@ See [errors](../use/errors.md) for the refusal codes a missing or misconfigured 
 |---|---|---|
 | `deltaCacheMaxBytes` | 16 MiB | The loose/packed-object byte cache (`Context.deltaCache`). `0` disables this **and** the parsed-object memo, the FlatTree cache, and delta-base caching as a family — every one of them is gated off entirely when this is `0`. |
 | `deltaCacheMaxEntries` | 65 536 | Entry cap on the same cache. |
-| `parsedObjectMemoMaxEntries` | derived from `deltaCacheMaxBytes` (32 768 at the default) | Entry cap on the parsed-commit/tag memo — the binding constraint since [ADR-869](../adr/869-cache-byte-valves-are-width-aware-and-charged-at-measured-cost.md); overriding this does not change the memo's byte valve, only how many entries it will hold before the valve itself binds. |
+| `parsedObjectMemoMaxEntries` | derived from `deltaCacheMaxBytes` (32 768 at the default) | Entry cap on the parsed-commit/tag memo — the binding constraint since [R-869](../RULINGS.md); overriding this does not change the memo's byte valve, only how many entries it will hold before the valve itself binds. |
 | `flatTreeCacheMaxBytes` | half of `deltaCacheMaxBytes`, plus a hash-width surcharge (8 MiB at the sha1 default, 9 588 608 B at sha256) | The FlatTree cache HEAD reads memoise behind ([`readHeadTree`](../use/primitives/internals.md#readheadtree)). An explicit value is taken verbatim — it gets no surcharge. |
-| `deltaBaseCacheMaxBytes` | `core.deltaBaseCacheLimit`, or git's own `96 MiB` default when the key is absent | The delta-base cache of reconstructed pack intermediates. Supplying this option **suppresses `core.deltaBaseCacheLimit` entirely** — the key is neither read nor validated, transcribing git's own `-c` override precedence ([ADR-858](../adr/858-the-explicit-delta-base-budget-option-suppresses-the-config-key.md)). |
+| `deltaBaseCacheMaxBytes` | `core.deltaBaseCacheLimit`, or git's own `96 MiB` default when the key is absent | The delta-base cache of reconstructed pack intermediates. Supplying this option **suppresses `core.deltaBaseCacheLimit` entirely** — the key is neither read nor validated, transcribing git's own `-c` override precedence ([R-858](../RULINGS.md)). |
 
 ```ts
 // A browser-tab-sized budget across the whole cache family
@@ -205,7 +205,7 @@ Note the explicit `timestamp` and `timezoneOffset`. tsgit refuses to call `new D
 
 `clone` / `fetch` / `pull` / `push` accept `ssh://[user@]host[:port]/path` and scp-like `[user@]host:path` remotes alongside `https://`. Node wires an `SshTransport` by default and spawns the system `ssh` binary — key resolution, agent forwarding, and `known_hosts` are entirely delegated to it; tsgit never reads a private key.
 
-Command resolution follows git's order: `GIT_SSH_COMMAND` → `core.sshCommand` → `GIT_SSH` → `ssh` on `PATH`. Argv is built OpenSSH-style only (`-p <port>` for a non-default port); other SSH clients get the same OpenSSH-shaped flags until variant detection lands ([ADR-441](../adr/441-openssh-only-argv-variant-detection-deferred.md)).
+Command resolution follows git's order: `GIT_SSH_COMMAND` → `core.sshCommand` → `GIT_SSH` → `ssh` on `PATH`. Argv is built OpenSSH-style only (`-p <port>` for a non-default port); other SSH clients get the same OpenSSH-shaped flags until variant detection lands ([R-441](../RULINGS.md)).
 
 There's no per-call opt-out on `openRepository` — SSH is always wired. The lower-level `createNodeContext` (`@scolladon/tsgit/adapters/node`) accepts `{ ssh: false }` to build a context without it.
 

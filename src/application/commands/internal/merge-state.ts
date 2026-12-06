@@ -7,7 +7,7 @@
  * MERGE_MODE) for the parents; `branch-state.ts` removes them.
  *
  * Symmetric with `repo-state.ts` which reads these markers via
- * `assertNoPendingOperation`. See `docs/adr/027-merge-conflict-write-order.md`
+ * `assertNoPendingOperation`. See `R-027`
  * for the load-bearing write order.
  *
  * @writes

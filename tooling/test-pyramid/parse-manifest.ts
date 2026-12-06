@@ -39,7 +39,7 @@ export interface GwtTitleHeuristic {
   readonly describeCombined: string;
   readonly itThen: string;
   readonly legacyItGwt: string;
-  // Compiled stateless RegExps (no `g` flag per ADR-113).
+  // Compiled stateless RegExps (no `g` flag per R-113).
   readonly describeGivenRe: RegExp;
   readonly describeWhenRe: RegExp;
   readonly describeCombinedRe: RegExp;

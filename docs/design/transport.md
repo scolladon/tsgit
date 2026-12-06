@@ -104,7 +104,7 @@ parsing).
   version=2` opt-in header, `ls-refs` discovery, the `fetch` command's
   `acknowledgments`/`packfile` sections), falling back to the v1 wire
   described below when the server doesn't advertise `version 2` — shipped in
-  a later backlog slice ([ADR-450](../adr/450-fetch-protocol-v2-with-v1-fallback.md),
+  a later backlog slice ([R-450](../RULINGS.md),
   superseding this section's original v1-only stance; see §6.8 for the v2
   summary and §11 for phase ownership).
 - HTTPS only at the adapter layer (already enforced by `NodeHttpTransport`'s
@@ -841,10 +841,10 @@ The **response** body is streamed (HTTP responses always are in our
 
 ### 6.8 Smart HTTP v2 (primary negotiation, v1 retained as fallback)
 
-Superseding this section's original v1-only stance (ADR-005), tsgit opts
+Superseding this section's original v1-only stance (R-005), tsgit opts
 into protocol v2 on every HTTP discovery GET and exchange POST via a
 `Git-Protocol: version=2` request header (SSH sessions never set it, so SSH
-stays on the v1 wire above — ADR-450). Version detection is response-driven,
+stays on the v1 wire above — R-450). Version detection is response-driven,
 not request-driven: the authoritative signal is the advertisement's first
 data pkt-line (`version 2` vs. a v1 ref line), so a server that ignores the
 header still gets a correct v1 fallback.
@@ -856,7 +856,7 @@ header still gets a correct v1 fallback.
   `acknowledgments` section (`ack`/`ready`/`done`) and a `packfile` section
   (side-band, reusing the same `parseSideBand` as v1).
 - **Fallback** — a server that does not advertise `version 2` gets the
-  corrected v1 wire above (ADR-451's no-flush-before-`done` fix +
+  corrected v1 wire above (R-451's no-flush-before-`done` fix +
   `multi_ack_detailed`), and so does every SSH remote (v2 is HTTP-only).
 
 **Deliberate minimal v2 request arg set.** tsgit's v2 requests carry a
@@ -870,9 +870,9 @@ wire divergence rather than an oversight. See "Deliberate minimalism in the
 v2 request arg set" in `design/incremental-fetch-negotiation.md` for the
 per-argument rationale, and that same doc for the pinned request/response
 wire matrices (not duplicated here). Cross-linked ADRs:
-[450](../adr/450-fetch-protocol-v2-with-v1-fallback.md) (v2 primary + v1
-fallback), [451](../adr/451-fetch-v1-fallback-framing-and-multi-ack.md) (v1
-framing fix), [452](../adr/452-empty-pack-suppression-and-everything-local.md)
+[R-450](../RULINGS.md) (v2 primary + v1
+fallback), [R-451](../RULINGS.md) (v1
+framing fix), [R-452](../RULINGS.md)
 (empty-pack suppression + the `everything_local` no-op short-circuit,
 protocol-agnostic across v1 and v2).
 
@@ -1270,7 +1270,7 @@ Helpers shared across middleware tests:
 | Streaming pack consumption (no full-pack buffering)     | 9 (consumer of §6.3) | integration test with fixture pack |
 | Cancellation propagation through middleware             | 8           | `withRetry` cancellation tests             |
 | `Authorization` header redaction in all logs            | 8           | `withLogging` test asserts default + custom |
-| Smart HTTP v2 support (primary, v1 fallback retained)   | delivered   | `design/incremental-fetch-negotiation.md`, ADRs 450–452 |
+| Smart HTTP v2 support (primary, v1 fallback retained)   | delivered   | `design/incremental-fetch-negotiation.md`, R-450–R-452 |
 | SSH transport                                           | V2 (post-1.0) | non-goal in PRD §3                         |
 | Streaming **request** bodies (push of huge repos)       | V2          | requires streaming pack writer              |
 

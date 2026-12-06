@@ -30,7 +30,7 @@ as 19.3 itself (implementation → cleanup → gate-flip).
 3. **Gate forward.** Flip `gating.emptyAaaSection` to `true` in the same
    PR so future regressions fail CI.
 4. **Reuse the existing scanner.** Compose on `scanItBlocks`; no new
-   parser, no AST switch (ADR-097 line holds).
+   parser, no AST switch (R-097 line holds).
 5. **Single manifest.** Extend `test-pyramid-budgets.json` and its schema;
    no second budget file.
 6. **No suppressions.** Same posture as 19.2 §5.3 / 19.3 §2: violations
@@ -41,11 +41,11 @@ as 19.3 itself (implementation → cleanup → gate-flip).
 - **No retirement of `aaaBody`.** Empty-section is a *semantic* check;
   `aaaBody` stays as the *presence* check. Two independent heuristics, two
   independent gates.
-- **No reordering enforcement.** Per ADR-112 the project does not check
+- **No reordering enforcement.** Per R-112 the project does not check
   marker order; this phase doesn't either.
 - **No new tier or scope expansion.** Same `test/unit/**` scope.
 - **No allowlist / suppression mechanism.** Same line as 19.3 §2.
-- **No AST parser.** Stays regex/brace per ADR-097. Seven checks
+- **No AST parser.** Stays regex/brace per R-097. Seven checks
   (six from 19.3 + one from 19.3a) is still well within the ceiling we
   agreed to revisit at.
 - **No `scanItBlocks` change.** 19.3b owns `skipIf` / `runIf` support;
@@ -67,9 +67,9 @@ comments, or the test's closing punctuation is an empty section.
 ### 3.2 Why "marker that IS present"
 
 `aaaBody` already enforces which markers are *required* (Arrange + Assert
-by default, ADR-112). `emptyAaaSection` only inspects what's present. If
+by default, R-112). `emptyAaaSection` only inspects what's present. If
 `// Act` is absent, no Act-section emptiness check fires — Act-folded-into-
-assertion (ADR-112 §Decision) remains idiomatic.
+assertion (R-112 §Decision) remains idiomatic.
 
 Conversely, if `// Act` IS written but the section is empty, that's a
 finding — the author put the marker there on purpose, so it should have
@@ -88,7 +88,7 @@ content.
   rare and the desired fix is the same: add a statement or drop the
   marker.)
 - **Marker inside a string literal**. Same false-negative posture as
-  ADR-112 — the line-anchored regex doesn't see string-internal `//`
+  R-112 — the line-anchored regex doesn't see string-internal `//`
   unless it's at line start (which would be extraordinarily contrived).
 - **Compound markers** (`// Arrange + Act`). The line matches *both*
   markers per `detect-missing-aaa`. For section accounting, treat the
@@ -237,7 +237,7 @@ expect(sut).toBe('boom');
 ```
 
 **Fix:** drop the `// Act` marker. The SUT extraction belongs under
-Arrange when there's no separate setup; ADR-112 says Act is optional.
+Arrange when there's no separate setup; R-112 says Act is optional.
 ```ts
 // Arrange
 const sut = describeError(new Error('boom'));
@@ -248,7 +248,7 @@ expect(sut).toBe('boom');
 
 **Rationale:** the Act marker added no signal — it sat on an empty
 section. Removing it leaves a clean Arrange / Assert pair, which is the
-project's dominant idiom (per ADR-112 motivation).
+project's dominant idiom (per R-112 motivation).
 
 ### 6.3 Pattern C — multi-statement after Assert
 
@@ -325,7 +325,7 @@ Unit tests at `tooling/test/unit/test-pyramid/detect-empty-aaa-section.test.ts`:
 - `--report-only` forces exit 0.
 
 Coverage target: 100% lines/branches/functions/statements on the new
-detector. Mutation: scripts excluded per ADR-108 (same posture as 19.3).
+detector. Mutation: scripts excluded per R-108 (same posture as 19.3).
 
 ## 8. Repository cleanup (in this PR)
 
@@ -370,8 +370,8 @@ time.
 - Cleanup commits land before the gate flip; tree is clean on green CI
   at every commit.
 - Three review passes performed, harness green, mutants killed in the
-  application-bucket (script tooling excluded per ADR-108).
-- ADRs 114–116 recorded for the user-shaped choices (see §11).
+  application-bucket (script tooling excluded per R-108).
+- R-114–R-116 recorded for the user-shaped choices (see §11).
 - `CONTRIBUTING.md` (the "Gating" subsection of "Testing-pyramid audit")
   mentions the new rule alongside the other five expressiveness heuristics.
   No README change (README does not yet enumerate the lints). No
@@ -382,16 +382,16 @@ time.
 ## 11. ADRs to record
 
 Design-shaping decisions that warrant an ADR before implementation lands
-(same precedent as 19.3 ADRs 109–113):
+(same precedent as 19.3 R-109–R-113):
 
-- **ADR-114** — hybrid posture: detect *and* sweep in the same PR (option
+- **R-114** — hybrid posture: detect *and* sweep in the same PR (option
   (a) + option (b) from the BACKLOG, not one or the other). Captures why
   the BACKLOG's `or` resolves to `and` in practice.
-- **ADR-115** — empty-section grammar: "statement-bearing line" definition
+- **R-115** — empty-section grammar: "statement-bearing line" definition
   (non-empty, first non-whitespace not `//`, not closing bracket), only
   markers present are checked, compound markers treated as a single
   marker line.
-- **ADR-116** — sweep policy: extract `sut` for Pattern A and C, drop
+- **R-116** — sweep policy: extract `sut` for Pattern A and C, drop
   `// Act` for Pattern B. Document the alternative (delete markers) and
   why it was rejected.
 
@@ -400,7 +400,7 @@ Design-shaping decisions that warrant an ADR before implementation lands
 - **Codemod tooling for the sweep.** Helpful but not required; if a
   reviewer prefers manual fixes per commit, that's fine. Either way the
   diff per commit is small and reviewed.
-- **Reordering enforcement.** Same as ADR-112: out of scope without true
+- **Reordering enforcement.** Same as R-112: out of scope without true
   control-flow analysis.
 - **`scanItBlocks` two-stage call support** (`skipIf` / `runIf`) — owned
   by 19.3b.

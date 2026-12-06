@@ -4,19 +4,19 @@
 
 Backlog: **20.8** — _"Migrate CRUD-family porcelain (`repo.remote`,
 `repo.branch`, `repo.tag`, `repo.sparseCheckout`) from action-discriminator
-(ADR-175) to nested namespace (ADR-181). Mechanical: each
+(R-175) to nested namespace (R-181). Mechanical: each
 `repo.X({ kind: 'verb', ... })` becomes `repo.X.verb({ ... })`. Touches
-porcelain dispatchers + every call site + docs. Marks ADR-175 Deprecated
+porcelain dispatchers + every call site + docs. Marks R-175 Deprecated
 when shipped."_
 
 Pre-deciding ADRs (accepted at `ab51e0a`):
 
-- **ADR-181** — nested-namespace porcelain for CRUD families. Supersedes
-  ADR-175. Explicitly scopes 20.8 to migrate the four families "to match"
+- **R-181** — nested-namespace porcelain for CRUD families. Supersedes
+  R-175. Explicitly scopes 20.8 to migrate the four families "to match"
   the `repo.config` shape landed in 20.6. The chosen shape is a **plain
   namespace object literal (no callable parent)**: `repo.remote.add(...)`,
   `repo.branch.create(...)`, etc. — `repo.remote` is NOT callable.
-- **ADR-175** — the action-discriminator shape this migration retires.
+- **R-175** — the action-discriminator shape this migration retires.
   Marked Deprecated when 20.8 ships.
 
 ## 1. Goal & Non-goals
@@ -27,7 +27,7 @@ Replace the action-discriminated facade methods `repo.remote`,
 `repo.branch`, `repo.tag`, `repo.sparseCheckout` with nested-namespace
 objects, exactly mirroring the `repo.config` structure shipped in 20.6:
 
-| Family | Before (ADR-175) | After (ADR-181) |
+| Family | Before (R-175) | After (R-181) |
 |---|---|---|
 | remote | `repo.remote({ kind: 'add', name, url })` | `repo.remote.add({ name, url })` |
 | branch | `repo.branch({ kind: 'create', name })` | `repo.branch.create({ name })` |
@@ -49,7 +49,7 @@ git-faithful edge case is preserved byte-for-byte. The only change is the
 
 - **No behaviour change.** Same writes, same errors, same results.
 - **No new verbs.** Verb sets are frozen; new actions are out of scope.
-- **`reflog` and `submodules` stay on the discriminator.** ADR-181 names
+- **`reflog` and `submodules` stay on the discriminator.** R-181 names
   exactly four families; `reflog` (read-mostly, sub-action shape) and
   `submodules` (different family) are explicitly out of scope.
 - **No transition shim.** `repo.remote` becomes non-callable; the old
@@ -58,13 +58,13 @@ git-faithful edge case is preserved byte-for-byte. The only change is the
 
 ## 2. The shape decision (recommendation)
 
-ADR-181 says the four families migrate "to match" `repo.config`.
+R-181 says the four families migrate "to match" `repo.config`.
 `repo.config` has two defining traits:
 
 1. **Per-action concrete input types, no `kind` discriminator**
    (`ConfigGetInput`, `ConfigSetInput`, …).
 2. **Per-action concrete result types, no `kind` discriminator**
-   (`ConfigGetResult`, `ConfigSetResult`, …) — ADR-181 lists this as a
+   (`ConfigGetResult`, `ConfigSetResult`, …) — R-181 lists this as a
    first-class Positive ("Result types stay per-action … no
    discriminated-union narrowing needed at the call site").
 
@@ -279,11 +279,11 @@ shape.
 ### Decision 1 — strip `kind` from results (RECOMMENDED) vs keep it
 
 - **A (recommended):** per-verb concrete result types, no `kind`. Exact
-  `repo.config` parity; honours ADR-181's stated Positive. Wider breaking
+  `repo.config` parity; honours R-181's stated Positive. Wider breaking
   change (result objects lose `kind`).
 - **B:** keep `kind` on results; namespace methods return
   `Extract<OldResult, { kind: 'verb' }>`. Smaller diff (result objects
-  unchanged) but retains the discriminated union ADR-181 rejected, and
+  unchanged) but retains the discriminated union R-181 rejected, and
   leaves a statically-redundant `kind` field on every result.
 
 → ADR (see §8). Recommend A.
@@ -301,13 +301,13 @@ shape.
 
 ### Decision 3 — non-callable namespace (no transition shim)
 
-`repo.remote` becomes a plain object (ADR-181: "no callable parent"). The
+`repo.remote` becomes a plain object (R-181: "no callable parent"). The
 old `repo.remote({ kind })` call form is **removed**, not deprecated at
 runtime — keeping it callable would require the `function & { add, … }`
-intersection ADR-181 explicitly rejected. ADR-175 is marked Deprecated
+intersection R-181 explicitly rejected. R-175 is marked Deprecated
 (doc status). v2 pre-release ⇒ a hard call-shape break is in-contract.
 
-→ ADR (see §8). This is the conservative reading of ADR-181; surfaced for
+→ ADR (see §8). This is the conservative reading of R-181; surfaced for
 confirmation rather than as an open trade-off.
 
 ### Decision 4 — audit coverage for namespaced commands
@@ -416,7 +416,7 @@ Mechanical rewrites, `{ kind: 'verb', ...rest }` → `.verb({ ...rest })`
    parity) [recommended] vs keep `kind` (thin-wrapper, smaller diff).
    Couples Decisions 1 + 2.
 2. **Transition shim** — hard remove the callable form [recommended,
-   conservative ADR-181 reading] vs keep `repo.remote({ kind })` working
+   conservative R-181 reading] vs keep `repo.remote({ kind })` working
    with a runtime deprecation warning (requires the rejected callable
    intersection).
 3. **Audit coverage** — follow the `config` precedent (namespaces invisible
@@ -425,5 +425,5 @@ Mechanical rewrites, `{ kind: 'verb', ...rest }` → `.verb({ ...rest })`
 
 ## 9. Backlog
 
-Flip `docs/BACKLOG.md` **20.8** `[ ]` → `[x]` inside this PR. Mark ADR-175
+Flip `docs/BACKLOG.md` **20.8** `[ ]` → `[x]` inside this PR. Mark R-175
 `Status: Deprecated`. Append the new ADRs (192+) to the index.

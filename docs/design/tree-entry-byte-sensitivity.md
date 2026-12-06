@@ -6,9 +6,9 @@
 > refuses and accepts exactly what git accepts — never by weakening the byte-level
 > cursor path.
 > Status: **decided**. All ten load-bearing choices were ruled in the decisions phase and
-> are recorded as [ADR-748](../adr/748-tree-byte-sensitivity-spans-every-decoding-read-path.md)
-> … [ADR-757](../adr/757-file-path-stays-a-string-and-the-sibling-collapse-is-asserted.md);
-> [ADR-723](../adr/723-cursor-descent-keeps-the-duplicate-name-refusal.md) is superseded in
+> are recorded as [R-748](../RULINGS.md)
+> … [R-757](../RULINGS.md);
+> [R-723](../RULINGS.md) is superseded in
 > part. This revision rewrites the body against what was ratified — three rulings went
 > against the original recommendation (the `TreeEntry` shape, the duplicate refusal, the
 > name-shape refusals) and one published measurement was wrong and is corrected (§3).
@@ -25,7 +25,7 @@
 | 1 | `src/domain/objects/tree.ts` | `parseTreeContent` | 31–73 | **decoded string** (`decode()`) | defective |
 | 2 | `src/application/primitives/internal/flatten-raw.ts` | `validatedName` | 194–200 | **decoded string** (`cursorName()`) | defective — the same bug, copied |
 | 3 | `src/domain/fsck/validate-tree.ts` | `parseTreeEntriesTolerant` + `checkNameFaults` + `treeEntrySortKey` | 52–129, 90–98 | **decoded string** (module-scope `DECODER`) | defective — the same bug, four consequences |
-| 4 | `src/application/primitives/internal/resolve-tree-path.ts` | `isInvalidEntryNameBytes` | 222–250 | **raw bytes** | correct *about bytes* — the model the other three were to unify on. ADRs 752/753 then removed the question it answers, so the function is **deleted** rather than promoted (§3a) |
+| 4 | `src/application/primitives/internal/resolve-tree-path.ts` | `isInvalidEntryNameBytes` | 222–250 | **raw bytes** | correct *about bytes* — the model the other three were to unify on. R-752/R-753 then removed the question it answers, so the function is **deleted** rather than promoted (§3a) |
 
 Site 4 is the only one that never decodes before deciding. Its doc comment already
 names itself the "byte-cursor counterpart to `parseTreeContent`'s
@@ -35,7 +35,7 @@ duplication is documented, just never reconciled.
 
 Note that `validate-tree.ts` declares its **own** local `interface TreeEntry`
 (L30–35, `{ mode: string; name: string; sha; offset }`), unrelated to the published
-`domain/objects` `TreeEntry`. Two types, one name; ADR-749 is about the published one,
+`domain/objects` `TreeEntry`. Two types, one name; R-749 is about the published one,
 and the fsck-local one changes regardless (it must carry raw spans instead of decoded
 strings — §5d).
 
@@ -95,35 +95,35 @@ The same collapse hits the **empty name**: git refuses it at the parse tier
 
 | ADR | Binds |
 |---|---|
-| [748](../adr/748-tree-byte-sensitivity-spans-every-decoding-read-path.md) | scope — all four sites, byte predicate extracted from site 4 |
-| [749](../adr/749-tree-entry-is-branded-and-minted-only-through-its-factory.md) | `TreeEntry` is branded, carries `nameBytes`, minted only through its factory |
-| [750](../adr/750-entry-name-byte-faults-are-one-classifier-consumers-map.md) | one byte classifier, each consumer maps the fault to its own outcome |
-| [751](../adr/751-byte-keys-are-built-from-char-codes-not-a-text-decoder.md) | byte keys from char codes, never a `TextDecoder` |
-| [752](../adr/752-tree-read-paths-accept-duplicate-entry-names.md) | read paths accept duplicate names; descent first-wins, materialisation last-wins, fsck detects |
-| [753](../adr/753-name-shape-refusals-move-to-worktree-materialisation.md) | `.`/`..` refused at materialisation, not parse; the separator refusal is dropped |
-| [754](../adr/754-tree-parse-tier-separates-malformed-from-bad.md) | parse tier (`malformed mode`, `empty filename` → `badTree`) before check tier (`badFilemode`) |
-| [755](../adr/755-the-empty-name-fsck-message-id-is-removed.md) | `emptyName` msg-id and its severity row are deleted |
-| [756](../adr/756-tree-byte-parity-pins-live-in-one-interop-suite.md) | one new interop suite carries the whole matrix, claiming `tree` |
-| [757](../adr/757-file-path-stays-a-string-and-the-sibling-collapse-is-asserted.md) | `FilePath` stays a string; the sibling collapse is asserted at the `FlatTree` level |
+| [R-748](../RULINGS.md) | scope — all four sites, byte predicate extracted from site 4 |
+| [R-749](../RULINGS.md) | `TreeEntry` is branded, carries `nameBytes`, minted only through its factory |
+| [R-750](../RULINGS.md) | one byte classifier, each consumer maps the fault to its own outcome |
+| [R-751](../RULINGS.md) | byte keys from char codes, never a `TextDecoder` |
+| [R-752](../RULINGS.md) | read paths accept duplicate names; descent first-wins, materialisation last-wins, fsck detects |
+| [R-753](../RULINGS.md) | `.`/`..` refused at materialisation, not parse; the separator refusal is dropped |
+| [R-754](../RULINGS.md) | parse tier (`malformed mode`, `empty filename` → `badTree`) before check tier (`badFilemode`) |
+| [R-755](../RULINGS.md) | `emptyName` msg-id and its severity row are deleted |
+| [R-756](../RULINGS.md) | one new interop suite carries the whole matrix, claiming `tree` |
+| [R-757](../RULINGS.md) | `FilePath` stays a string; the sibling collapse is asserted at the `FlatTree` level |
 
-- **ADR-226 / prime directive** — observable behaviour byte-for-byte unless an ADR
+- **R-226 / prime directive** — observable behaviour byte-for-byte unless an ADR
   diverges. Here that binds *which trees are refused*, *the refusal class and data*,
   *the fsck msg-id and severity*, and *the bytes `serializeTreeContent` re-emits*.
-- **ADR-249 / structured data only** — no rendered `ls-tree` line leaves the library.
+- **R-249 / structured data only** — no rendered `ls-tree` line leaves the library.
   Display parity is proven by reconstructing git's output from structured fields
   inside the interop test.
-- **[ADR-723](../adr/723-cursor-descent-keeps-the-duplicate-name-refusal.md) is now
-  superseded in part.** ADR-752 takes over the duplicate-entry-name refusal on read
-  paths and the unpinned premise it rested on. What ADR-723 still governs, and what
+- **[R-723](../RULINGS.md) is now
+  superseded in part.** R-752 takes over the duplicate-entry-name refusal on read
+  paths and the unpinned premise it rested on. What R-723 still governs, and what
   this design therefore still obeys: (i) the cursor's own unconditional scan stays
   minimal — putting a name check inside it regressed `raw-tree-diff.ts` against real
   git, pinned by `test/integration/tree-diff-corrupt-interop.test.ts`'s embedded-`/`
   row; (ii) name validation is re-implemented per consumer rather than inside
   `TreeCursor`; (iii) the raw merge-join deliberately carries neither check; (iv) the
-  whole mode-tier addendum, which ADR-754 *acts on* rather than reverses. Every
-  citation of ADR-723 in this document is scoped to (i)–(iv).
-- **[ADR-747](../adr/747-reflog-rewrite-channel-is-byte-faithful.md)** was the shape
-  precedent argued in the decisions phase; ADR-749 took it further than reflogs did —
+  whole mode-tier addendum, which R-754 *acts on* rather than reverses. Every
+  citation of R-723 in this document is scoped to (i)–(iv).
+- **[R-747](../RULINGS.md)** was the shape
+  precedent argued in the decisions phase; R-749 took it further than reflogs did —
   the byte view is not an optional second field but the authoritative one, and the
   type is branded so the pair cannot be built inconsistently.
 - **`TreeEntry` is published API.** It is re-exported through
@@ -139,11 +139,11 @@ The same collapse hits the **empty name**: git refuses it at the parse tier
   consumers through `domain/objects/index.ts` and the `writeTree`/`readTree` signatures.
 - **`serializeTreeContent` carries a `@writes surface: tree / kind:
   equivalent-under-readback / format: git-tree-object` header** (tree.ts L1–10), and
-  `test/integration/tree-interop.test.ts` claims `interopSurface: tree`. ADR-749 makes
+  `test/integration/tree-interop.test.ts` claims `interopSurface: tree`. R-749 makes
   that header honest for entry-name bytes; the sort normalisation keeps it
   `equivalent-under-readback` (see Out of scope).
-- Prior art: [ADR-518](../adr/518-raw-merge-join-git-parity-validation.md) (the raw
-  merge-join's refusal surface), [ADR-520](../adr/520-tree-cursor-home-domain-objects.md)
+- Prior art: [R-518](../RULINGS.md) (the raw
+  merge-join's refusal surface), [R-520](../RULINGS.md)
   (`parseTreeContent` is the cursor's differential oracle),
   `docs/design/perf-remediation-2026-08.md` (DC-11).
 
@@ -158,44 +158,44 @@ When this ships:
 1. Every tree read path decides refusals from **raw name bytes**. No refusal, no
    duplicate key, no sort key and no length count is derived from a decoded string.
    Verified structurally: no `decode`/`TextDecoder` result feeds a comparison in any of
-   the four sites (ADR-748).
+   the four sites (R-748).
 2. For every class in the §1b matrix, each tsgit read surface agrees with the git
    surface it corresponds to — or the disagreement is a **ratified decision** with a
-   live assertion of the difference, never a silence. After ADRs 752 and 753 the only
+   live assertion of the difference, never a silence. After R-752 and R-753 the only
    surviving read-path divergences are the pre-existing `INVALID_FILE_MODE` one
-   (octal-but-unrecognised modes) and the `FilePath` collapse (ADR-757).
+   (octal-but-unrecognised modes) and the `FilePath` collapse (R-757).
 3. `parseTreeContent` no longer changes the bytes it read:
    `serializeTreeContent(parseTreeContent(b), hash)` equals `b` for any `b` whose
    entries are already in git sort order — including entries whose names carry a BOM
    or invalid UTF-8. `TreeEntry.nameBytes` is what serialisation, sorting and
-   comparison read (ADR-749); nothing reads `name` to make a decision.
+   comparison read (R-749); nothing reads `name` to make a decision.
 4. No two distinct on-disk names ever collapse into one parsed entry, one duplicate
    finding, or one sort key. This requirement stops at the **tree-object layer** — it
-   does *not* extend to `FlatTree` / `FilePath` keys, whose string nature is ADR-757's
+   does *not* extend to `FlatTree` / `FilePath` keys, whose string nature is R-757's
    explicitly-bounded and asserted limit.
 5. The parse tier runs first and matches git's on every site: an empty or non-octal
    mode, and an empty name, are **parse-tier** faults; an octal-but-unrecognised mode
    is a **check-tier** fault. fsck classifies the first two as `badTree` and the third
    as `badFilemode`. `parseTreeContent` and `openTreeCursor` emit identical error data
-   for every parse-tier fault (ADR-754).
+   for every parse-tier fault (R-754).
 6. The object-parse layer refuses **no name shape and no duplicate** — not `.`, not
    `..`, not an embedded separator, not a repeated name. (The empty name is not a
    shape: it stays a parse-tier structural refusal, per requirement 5.) `.` and `..`
    are refused where git refuses them, at worktree materialisation and index
    construction; the embedded separator is refused nowhere outside fsck
-   (ADRs 752, 753).
+   (R-752, R-753).
 7. Path descent resolves a duplicated name **first**-wins; worktree materialisation and
    index construction keep **last**-wins. Both tie-breaks are asserted against git, per
-   surface (ADR-752).
+   surface (R-752).
 8. fsck's `largePathname` counts **raw** name bytes (measured boundary: 4096 accepted,
    4097 refused, §1b), and `treeNotSorted` compares **raw** name bytes with the virtual
    trailing slash for directories.
 9. `TreeCursor`'s scan verdicts, `matchFileModeBytes` and `raw-tree-diff.ts` are
-   unchanged. ADR-723's pins in `tree-diff-corrupt-interop.test.ts` stay green without
+   unchanged. R-723's pins in `tree-diff-corrupt-interop.test.ts` stay green without
    edits. The two mechanical edits the cursor module does take are named in §6.
 10. Every row of §1b is pinned by one case in
     `test/integration/tree-entry-bytes-interop.test.ts`, spawning real git with `GIT_*`
-    scrubbed and signing off (ADR-756).
+    scrubbed and signing off (R-756).
 11. `npm run validate` green: 100 % line/branch/function/statement coverage on the
     touched domain code, 0 killable mutants, `reports/api.json` regenerated, and the
     landing commit and PR title carrying the conventional `!` breaking marker.
@@ -303,11 +303,11 @@ Two consequences the ratified decisions rest on, stated plainly:
 - **A duplicate name is not a refusal on any read surface.** `ls-tree` lists both,
   `rev-parse`/`cat-file` resolve the **first**, `read-tree` keeps the **last**,
   `diff-tree` emits both. Only `fsck` (and write-side fsck) reports it. Rows 14–15 are
-  therefore **first-wins / last-wins parity rows**, not co-refusal rows (ADR-752).
+  therefore **first-wins / last-wins parity rows**, not co-refusal rows (R-752).
 - **`.` and `..` are refused at materialisation, `a/b` is not refused at all.** Rows
   9–10 are **materialisation-refusal** rows — the refusal exists, one layer down, and
   git names the full path (`sub/.`), not the bare segment. Row 11 is an **accepted**
-  row on every surface except fsck (ADR-753).
+  row on every surface except fsck (R-753).
 
 **Recursion**: `ls-tree -r` descends into a subtree carrying any of these names and
 emits `sub/<name>` verbatim. `read-tree --prefix=x/` refuses the `.`/`..` classes with
@@ -334,8 +334,8 @@ Run against this worktree's source through `jiti`, same fixtures, SHA-1.
 | `a` + BOM + `a` | throws `duplicate entry name: a` at offset 29 | accepted, two entries | false refusal |
 | mode `10064a` | throws `INVALID_FILE_MODE {value:"10064a"}` | parse tier: `malformed mode` | right refusal, **wrong class and tier** |
 | empty mode | throws `INVALID_FILE_MODE {value:""}` | parse tier: `malformed mode` | right refusal, wrong class; a **third** shape (the cursor says `INVALID_TREE_ENTRY 'malformed mode'`) |
-| name `.` / `..` / `a/b` / duplicate `a,a` | refuses | every read surface accepts | refusal-set divergence — **removed** by ADR-753 (shapes) and ADR-752 (duplicates) |
-| empty name | refuses `invalid entry name: ` | `ls-tree` exits 128 `empty filename in tree entry` | right refusal, wrong reason string — ADR-754 renames it `'empty filename'` |
+| name `.` / `..` / `a/b` / duplicate `a,a` | refuses | every read surface accepts | refusal-set divergence — **removed** by R-753 (shapes) and R-752 (duplicates) |
+| empty name | refuses `invalid entry name: ` | `ls-tree` exits 128 `empty filename in tree entry` | right refusal, wrong reason string — R-754 renames it `'empty filename'` |
 
 `validateTree(bytes, strict, 20)`:
 
@@ -386,7 +386,7 @@ string*, which is exactly the defect class.
 So for a BOM-name tree that real git reports clean, tsgit reports `emptyName` from one pass and
 treats the tree as unreadable in the other. Fixing site 1 without site 3 leaves the
 disagreement; fixing site 3 without site 1 leaves it too. This is the strongest
-argument for ADR-748's all-four scope.
+argument for R-748's all-four scope.
 
 #### 1e. Blast radius
 
@@ -414,30 +414,30 @@ argument for ADR-748's all-four scope.
   (`validateChangesetEntry` — the checkout tree→index boundary, gating every
   `add`/`update` write), `build-index-from-tree.ts:114` (`projectLeaf`, per walked
   leaf), `synthesize-tree-from-index.ts:87`, `stash.ts:393` and `add.ts:571`. This is
-  load-bearing for ADR-753: the refusal it moves *down* is, for those surfaces,
+  load-bearing for R-753: the refusal it moves *down* is, for those surfaces,
   **already there**.
 
 ### 2. The scope correction — the backlog entry is incomplete
 
 Backlog **30.3** names `tree.ts` and "the cursor descent". That is wrong in two
-directions; ADR-748 ratified the correction, and it stays a first-class part of this
+directions; R-748 ratified the correction, and it stays a first-class part of this
 design:
 
 - **`flatten-raw.ts` is in scope.** Its `validatedName` is the same decoded-string
   predicate, by its own admission, and §1c measures it producing a *different* wrong
   answer from site 1 on the bare-BOM class. Fixing only `tree.ts` would leave
-  `flatten` as the new outlier — the precise situation ADR-723 left behind.
+  `flatten` as the new outlier — the precise situation R-723 left behind.
 - **`validate-tree.ts` is in scope** (found after this design's brief was written).
   It is the worst site: the same decoder defect produces four distinct wrong verdicts
   (`checkNameFaults`, `MAX_NAME_BYTES`, `seenNames`, `treeEntrySortKey`) plus the mode
   tier collapse, and §1d shows it disagreeing with site 1 inside one command.
-- **The cursor's scan is *not* in scope.** ADR-723 already ruled it, twice, with a
+- **The cursor's scan is *not* in scope.** R-723 already ruled it, twice, with a
   regression pinned in `tree-diff-corrupt-interop.test.ts`. §6 restates what stays
   untouched and names the two mechanical edits the cursor *module* does take.
 
-#### 2a. A second scope correction — ADR-753's subject list under-enumerates the sites
+#### 2a. A second scope correction — R-753's subject list under-enumerates the sites
 
-ADR-753 lists `materialize-tree.ts` and `build-index-from-tree.ts` as the sites that
+R-753 lists `materialize-tree.ts` and `build-index-from-tree.ts` as the sites that
 "gain a refusal they did not carry". Read against the code (§1e), that is only half
 right, and the half that is wrong is the one that matters:
 
@@ -457,7 +457,7 @@ right, and the half that is wrong is the one that matters:
   (`writeConflictWorktree`, `writeMarkedConflict`), and `merge.ts:715` does the same
   for its conflicts. Neither path calls `validateIndexPath`. Today `flatten-raw.ts`'s
   `validatedName` refuses `.`/`..` before those writers ever see the path; after
-  ADR-753 removes it, a `.`-named entry in a merged tree reaches a working-tree write
+  R-753 removes it, a `.`-named entry in a merged tree reaches a working-tree write
   with no refusal in front of it. **That is a new hole opened by this change**, and it
   is what DC-C rules.
 
@@ -467,8 +467,8 @@ The other flatten consumers are safe by inspection: `read-head-tree.ts` and
 
 ### 3. The shared byte module, re-derived from the ratified decisions
 
-ADR-750 ratified "one classifier the consumers map", and the design that argued it had
-four consumers in mind. ADRs 752 and 753 then removed the reason three of those four had
+R-750 ratified "one classifier the consumers map", and the design that argued it had
+four consumers in mind. R-752 and R-753 then removed the reason three of those four had
 to ask the question at all. The fault set has to be re-derived from the ADRs, not
 trimmed from the old one — and the honest re-derivation says the *classifier* no longer
 earns its keep, while two smaller byte helpers do.
@@ -481,7 +481,7 @@ earns its keep, while two smaller byte helpers do.
 | `flatten-raw.ts` | **none** (753) | none (already) | cursor's, unchanged | cursor's, unchanged |
 | `resolve-tree-path.ts` | **none** (753) | **none** (752) | cursor's, unchanged | cursor's, unchanged |
 | `validate-tree.ts` (fsck) | **yes** — `hasDot`, `hasDotdot`, `hasDotgit`, `fullPathname`, `largePathname` | **yes** — `duplicateEntries` | yes — parse tier (754) | yes — parse tier (754) |
-| `tree-cursor.ts` | none (ADR-723) | none (ADR-723) | yes — already owns `hasNonOctalByte` | yes — already owns it |
+| `tree-cursor.ts` | none (R-723) | none (R-723) | yes — already owns `hasNonOctalByte` | yes — already owns it |
 
 Read down the columns:
 
@@ -492,13 +492,13 @@ Read down the columns:
   serve its single consumer.
 - **The duplicate key has exactly one consumer left: fsck** — for both
   `duplicateEntries` and `treeNotSorted`. `parseTreeContent`'s `names` Set and
-  `resolve-tree-path.ts`'s `seenNames`/`NameSpan` list are both deleted by ADR-752.
+  `resolve-tree-path.ts`'s `seenNames`/`NameSpan` list are both deleted by R-752.
 - **`hasNonOctalByte` has three consumers**: `tree-cursor.ts` (owns it today, L77–83),
   `parseTreeContent` and `validate-tree.ts`'s tolerant parser. That one is genuinely
-  shared, across two domain directories, and is the only export ADR-754 actually
+  shared, across two domain directories, and is the only export R-754 actually
   requires to move.
 
-So the module ADR-750 describes shrinks to **one shared function plus, at most, one
+So the module R-750 describes shrinks to **one shared function plus, at most, one
 byte-key helper**. That is smaller than a module's worth of content, which is why the
 shape is put back to the user as **DC-A** rather than quietly kept.
 
@@ -509,11 +509,11 @@ survives with a deliberately small surface, and fsck's name-fault policy moves *
 fsck where its only consumer lives.
 
 ```ts
-/** Parse-tier mode scan, moved out of tree-cursor.ts (ADR-754). */
+/** Parse-tier mode scan, moved out of tree-cursor.ts (R-754). */
 export function hasNonOctalByte(buf: Uint8Array, start: number, end: number): boolean;
 
 /**
- * Lossless byte→string key for fsck's duplicate set and sort keys (ADR-751).
+ * Lossless byte→string key for fsck's duplicate set and sort keys (R-751).
  * One code unit per byte, accumulated in bounded chunks.
  */
 export function entryNameKey(buf: Uint8Array, start: number, end: number): string;
@@ -525,11 +525,11 @@ There is deliberately **no** name-shape classifier export: after 752 and 753 its
 caller is `validate-tree.ts`, so the byte comparisons for `.`, `..`, `.git`,
 `/` and the 4096-byte bound are private to that file.
 
-**This is a helper the consumers call, not a check inside `TreeCursor`.** ADR-723's
+**This is a helper the consumers call, not a check inside `TreeCursor`.** R-723's
 regression came from making a check unconditional inside the cursor's own scan, which
 forced it onto `raw-tree-diff.ts`. `hasNonOctalByte` moving *out* of `tree-cursor.ts`
 and being imported back is a relocation of code the cursor already runs, at the same
-point in the same order — no verdict on any path changes, and every ADR-723 pin stays
+point in the same order — no verdict on any path changes, and every R-723 pin stays
 green.
 
 #### 3c. The `TextDecoder('latin1')` correction
@@ -549,7 +549,7 @@ worktree):
 The WHATWG encoding standard aliases `latin1`/`iso-8859-1` to windows-1252, so the map
 is not the identity — but it *is* injective, so it would in fact have worked as a
 duplicate key. It is rejected because it is **not reversible to the original byte**,
-which makes any later use of the key as a name silently wrong. ADR-751 already states
+which makes any later use of the key as a name silently wrong. R-751 already states
 it this way; this section now agrees with the ADR.
 
 #### 3d. One invariant the tier ordering buys
@@ -563,7 +563,7 @@ decode survives the change on purpose, and a reviewer would otherwise read it as
 missed site.
 
 The `Stryker disable next-line EqualityOperator` comment on `isInvalidEntryNameBytes`
-(resolve-tree-path.ts L243) does not need re-proving: ADR-753 deletes the function it
+(resolve-tree-path.ts L243) does not need re-proving: R-753 deletes the function it
 annotates. It must be **removed with the function**, never relocated onto a surviving
 loop — its proof cites that loop's bound and that covering set, and neither survives.
 
@@ -579,7 +579,7 @@ the ADR that rules it.
 | BOM + `a` | rows 2, 7 | accept; `nameBytes` = `EF BB BF 61`, `name` = `"﻿a"` (749) | accept; path carries the BOM (§4c) | accept; matches only a BOM-prefixed query | no finding |
 | bare BOM | row 3 | **accept** (today: refuse) | accept; the path segment *is* the BOM (today: an empty final segment) | accept | **no finding** (today: `emptyName`) |
 | BOM + `.` / `..` | rows 5, 6 | **accept** | **accept** (today: refuse) | **accept** | **no finding** (today: `hasDot`/`hasDotdot`) |
-| `FE` and `FF` in one tree | row 4 | **accept, two entries** with distinct `nameBytes` (today: false duplicate) | accept; the two paths still collapse to one `FlatTree` key — ADR-757, asserted | accept | **no finding** (today: `duplicateEntries`) |
+| `FE` and `FF` in one tree | row 4 | **accept, two entries** with distinct `nameBytes` (today: false duplicate) | accept; the two paths still collapse to one `FlatTree` key — R-757, asserted | accept | **no finding** (today: `duplicateEntries`) |
 | `a` and BOM + `a` | row 7 | **accept, two entries** | accept, two distinct paths | accept; `:a` matches only `a` | **no finding** |
 | name `.` / `..` | rows 9, 10 | **accept** (753; today: refuse) | **accept** (753) | **accept** (753) | `hasDot` / `hasDotdot`, warn→error under strict |
 | name `a/b`, `/a`, `a/`, `/`, `a//b` | rows 11, 12 | **accept** (753) | **accept**; `joinPath` yields a two-segment path, which is what git's index stores | **accept**, but see §4e — git *resolves* `<tree>:a/b` against such an entry and tsgit's segment-split descent does not | `fullPathname`, warn→error |
@@ -600,10 +600,10 @@ Two whole checks disappear from three files rather than moving byte-level:
   `cursorName(cursor)` directly.
 - `resolve-tree-path.ts` loses `isInvalidEntryNameBytes`, its `Stryker disable`
   comment, the `NameSpan` type and the `seenNames` array. `scanEntry` reduces to:
-  read the mode (eager, per ADR-723's carried-forward ruling), compare the name bytes
+  read the mode (eager, per R-723's carried-forward ruling), compare the name bytes
   to the target, return the entry on a match.
 
-#### 4b. Duplicate tie-breaks — the two lines that implement ADR-752
+#### 4b. Duplicate tie-breaks — the two lines that implement R-752
 
 Neither tie-break is free; each is one line, and each is observable.
 
@@ -615,14 +615,14 @@ Neither tie-break is free; each is one line, and each is observable.
   **The loop still runs to the end of the directory.** Breaking out on the first match
   would be faster, but `scanEntry` calls `cursorMode` on every visited entry, so an
   early break would silently stop raising `INVALID_FILE_MODE` for a malformed mode
-  *after* the match — a refusal-set change ADR-723's carried-forward ruling ("mode
+  *after* the match — a refusal-set change R-723's carried-forward ruling ("mode
   validation stays eager per visited entry") does not permit. If that eager refusal
   is ever revisited, it is its own decision with its own probe.
 - **Root level, byte comparison.** `findTreeEntry` does
   `rootTree.entries.find(c => c.name === segments[0])` — a *string* compare, where every
   deeper level uses `cursorNameEquals(cursor, encode(name))` on bytes. `Array.find` is
   already first-wins, so the tie-break is right; the *comparison* is not. It becomes a
-  byte comparison against `entry.nameBytes` (ADR-749 makes those available on the parsed
+  byte comparison against `entry.nameBytes` (R-749 makes those available on the parsed
   entry), otherwise `<tree>:<U+FFFD>` resolves against an `FF`-named entry where git
   resolves against nothing.
 - **Materialisation, last-wins** needs no code: `state.entries.set(path, …)` in
@@ -638,18 +638,18 @@ BOM-stripping `decode()`:
 
 | helper | file | consumed by | change |
 |---|---|---|---|
-| `parseTreeContent`'s `decode(name bytes)` | tree.ts L48 | `TreeEntry.name` | the `treeEntry` factory owns the encode/decode pair (ADR-749); the parse path hands it the raw slice |
+| `parseTreeContent`'s `decode(name bytes)` | tree.ts L48 | `TreeEntry.name` | the `treeEntry` factory owns the encode/decode pair (R-749); the parse path hands it the raw slice |
 | `cursorName(c)` | tree-cursor.ts L197–199 | `flatten`'s path, `resolve-tree-path`'s returned entry name, every refusal message | switch to `decodePreservingBom` |
 | `validate-tree.ts`'s `DECODER.decode` | validate-tree.ts L37, 76–77 | every fsck name check | remove for names entirely — the checks go byte-level; the *mode* decode stays (§3d) |
 
-**Changing `cursorName`'s decoder is not the change ADR-723 forbids.** ADR-723 forbids
+**Changing `cursorName`'s decoder is not the change R-723 forbids.** R-723 forbids
 adding a *check* to the cursor's unconditional scan, because that would force it onto
 `raw-tree-diff.ts`. `cursorName` is an emit helper, called only when a consumer wants a
 string; the merge-join never calls it (it compares through `compareCursorNames` /
 `cursorNameEquals`, both already byte-level). Swapping its decoder changes no verdict on
-any path and leaves every ADR-723 pin green.
+any path and leaves every R-723 pin green.
 
-#### 4d. The `TreeEntry` shape and its construction sites (ADR-749)
+#### 4d. The `TreeEntry` shape and its construction sites (R-749)
 
 ```ts
 export type TreeEntry = {
@@ -691,11 +691,11 @@ caller can no longer *build* the array from literals. The published example beco
 | `{ ...existing, id: newId }` | **compiles** — spread copies `__brand` |
 | `{ ...existing, name: 'other' }` | **compiles** — and `nameBytes` is now stale |
 
-So ADR-749's "an inconsistent `name`/`nameBytes` pair is a compile error" holds for
+So R-749's "an inconsistent `name`/`nameBytes` pair is a compile error" holds for
 **object literals**, which is every construction site in the repo, and does **not** hold
 for spread-derived entries. TypeScript's structural spread copies every known property
 including the brand, and no property-based brand can defeat that. The residual is
-**DC-B**; note it is not a byte-fidelity hole, because ADR-749 also rules that nothing
+**DC-B**; note it is not a byte-fidelity hole, because R-749 also rules that nothing
 reads `name` to make a decision — a spread that overrode `name` would produce a wrong
 *display* string, never wrong on-disk bytes.
 
@@ -734,7 +734,7 @@ arbitrary and joined by a byte-oriented sibling, §Test strategy), and
 names") is now false and whose dedupe stays only because a *generated* tree should still
 be canonical.
 
-#### 4e. A divergence ADR-753 exposes and does not rule — descent over an embedded separator
+#### 4e. A divergence R-753 exposes and does not rule — descent over an embedded separator
 
 Measured 2026-08-30: `git rev-parse <tree>:a/b`, on a tree whose **sole entry is
 literally named `a/b`**, resolves to that entry's blob (exit 0, `5626abf0…`), and
@@ -747,8 +747,8 @@ tsgit's descent splits first: `findTreeEntry` does `path.split('/')` and looks f
 which does not exist, so it returns `undefined` → `PATH_NOT_IN_TREE`.
 
 The divergence is not *created* by this change — today the same query throws
-`invalid entry name: a/b` while scanning the directory — but ADR-753 changes its shape
-from "refuses" to "reports not-found", and the probe that ADR-753 rests on did not cover
+`invalid entry name: a/b` while scanning the directory — but R-753 changes its shape
+from "refuses" to "reports not-found", and the probe that R-753 rests on did not cover
 the descent surface for this class. It is unruled, so it is **DC-E**.
 
 For the other two shapes there is no gap: `<tree>:.` and `<tree>:..` both resolve under
@@ -765,7 +765,7 @@ one at its new home:
 
 Both `invalid entry name: <name>` and `duplicate entry name: <name>` disappear from the
 codebase entirely — not relocated, deleted. Their only emitters are the three lines
-ADRs 752 and 753 remove:
+R-752 and R-753 remove:
 
 | reason | emitter | fate |
 |---|---|---|
@@ -790,10 +790,10 @@ fault (a non-octal mode) to keep exercising the recovery path they exist for.
 #### 5b. `INVALID_TREE_ENTRY` at the parse tier
 
 - `parseTreeContent` gains two reasons — `'malformed mode'` and `'empty filename'` —
-  both matching the cursor's existing strings exactly (ADR-754). After the change
+  both matching the cursor's existing strings exactly (R-754). After the change
   `parseTreeContent` and `openTreeCursor` produce **identical error data for every
   parse-tier fault**, which is what lets `parseTreeContent` keep serving as the cursor's
-  differential oracle (ADR-520).
+  differential oracle (R-520).
 - `INVALID_FILE_MODE` stops being raised by `parseTreeContent` for unparseable modes.
   It is still raised for octal-but-unrecognised modes (`777777`, `100664`, `40644`) —
   the pre-existing, already-pinned divergence from git's `canon_mode`
@@ -816,7 +816,7 @@ fault (a non-octal mode) to keep exercising the recovery path they exist for.
 
 #### 5c. `INVALID_INDEX_ENTRY` at the materialisation tier
 
-The `.`/`..` refusal ADR-753 moves down lands on the existing `verifyPath` vocabulary,
+The `.`/`..` refusal R-753 moves down lands on the existing `verifyPath` vocabulary,
 not a new one:
 
 | surface | site | error |
@@ -827,7 +827,7 @@ not a new one:
 
 Neither of the first two needs new code; both need a test proving the branch is now
 reachable (§Test strategy). The class differs from git's `error: invalid path '.'`
-message text, which ADR-249 leaves to the caller — what binds is that the operation
+message text, which R-249 leaves to the caller — what binds is that the operation
 refuses, at the same layer, for the same input. `offset` is `NO_PARSER_OFFSET` (`-1`)
 because the path was not sourced from a parsed index buffer.
 
@@ -857,13 +857,13 @@ can escape it.
   finding for six byte classes (§1c). Severity follows the msg-id, so `badTree`'s
   `error` replaces `emptyName`'s `warning`, which changes fsck's **exit code** from 0 to
   1 on an empty-name tree without `--strict`, matching §1b row 13.
-- `duplicateEntries` and `treeNotSorted` **stay**, re-keyed on raw bytes (ADR-752 leaves
+- `duplicateEntries` and `treeNotSorted` **stay**, re-keyed on raw bytes (R-752 leaves
   fsck as the sole detector). Their tolerant parser keeps name **spans** instead of
   decoded strings, so `validate-tree.ts`'s local `interface TreeEntry`
   (`{ mode: string; name: string; sha; offset }`) becomes
   `{ mode: string; nameStart: number; nameEnd: number; sha; offset }` over the shared
   buffer. The `mode` string survives, per §3d.
-- ADR-755 deletes `MSG_EMPTY_NAME`. Three referents go with it:
+- R-755 deletes `MSG_EMPTY_NAME`. Three referents go with it:
   `msg-ids.ts:12` (the constant), `severity.ts:74` (the `DEFAULT_SEVERITY` row) and
   `severity.ts:143` (its membership in `STRICT_UPGRADE_SET`). The tests at
   `validate-object.test.ts` L361–398 assert the id at both severities and are rewritten
@@ -880,7 +880,7 @@ can escape it.
 
 - **`src/domain/objects/tree-cursor.ts`'s scan verdicts.** No new check in
   `scanEntryAt`, `scanMode`, `scanName`, `scanOid`, `computeIsDir`,
-  `compareCursorNames` or `cursorNameEquals`. ADR-723's carried-forward ruling is the
+  `compareCursorNames` or `cursorNameEquals`. R-723's carried-forward ruling is the
   reason and its interop pins are the enforcement. The module does take exactly two
   mechanical edits, neither of which changes a verdict: `cursorName` swaps
   `decode` → `decodePreservingBom` (§4c), and `hasNonOctalByte` moves out to be
@@ -900,9 +900,9 @@ can escape it.
   stays byte-level and stays the emit-time refusal.
 - **`src/application/primitives/internal/raw-tree-diff.ts`** — the merge-join keeps
   carrying neither the name-shape nor the duplicate check, matching `git diff-tree`.
-  ADR-752 changes nothing here: the merge-join already accepted duplicates.
+  R-752 changes nothing here: the merge-join already accepted duplicates.
 - **`src/domain/path/verify-path.ts`** — untouched. It already implements the `.`/`..`
-  refusal ADR-753 relies on, plus the `.git`/`.gitmodules` alias families that the
+  refusal R-753 relies on, plus the `.git`/`.gitmodules` alias families that the
   Out-of-scope entry keeps out of fsck.
 - The three Stryker equivalence suppressions in `encoding.ts` and the two in
   `tree-cursor.ts` are untouched. The one in `resolve-tree-path.ts` is **deleted with
@@ -917,16 +917,16 @@ here so a reader can get from a section back to the ruling that binds it.
 
 | was | Choice | Ruling | ADR |
 |---|---|---|---|
-| D1 | Scope — which sites change | all four; the byte predicate extracted from site 4 | [748](../adr/748-tree-byte-sensitivity-spans-every-decoding-read-path.md) |
-| D2 | `TreeEntry` fidelity | **against the recommendation** — branded type + exported factory, not an optional `nameBytes?` | [749](../adr/749-tree-entry-is-branded-and-minted-only-through-its-factory.md) |
-| D3 | Shape/home of the shared predicate | one classifier the consumers map — *re-derived in §3, see DC-A* | [750](../adr/750-entry-name-byte-faults-are-one-classifier-consumers-map.md) |
-| D4 | Duplicate/sort key representation | char-code keys; `TextDecoder('latin1')` rejected for **non-reversibility, not collision** (§3c) | [751](../adr/751-byte-keys-are-built-from-char-codes-not-a-text-decoder.md) |
-| D5 | Duplicate-name refusal set | **against the recommendation** — dropped from the read paths; descent first-wins, materialisation last-wins, fsck detects | [752](../adr/752-tree-read-paths-accept-duplicate-entry-names.md) |
-| D6 | Name-shape refusal set | **against the recommendation** — `.`/`..` move to materialisation, the separator refusal is dropped outright | [753](../adr/753-name-shape-refusals-move-to-worktree-materialisation.md) |
-| D7 | The parse tier | adopted on both sites, for mode bytes **and** the empty name | [754](../adr/754-tree-parse-tier-separates-malformed-from-bad.md) |
-| D8 | The orphaned `emptyName` msg-id | deleted, with its severity row and its strict-upgrade membership | [755](../adr/755-the-empty-name-fsck-message-id-is-removed.md) |
-| D9 | Where the interop pins live | one new suite claiming the `tree` surface | [756](../adr/756-tree-byte-parity-pins-live-in-one-interop-suite.md) |
-| D10 | The `FilePath` collapse | `FilePath` stays a string; the collapse is asserted at the `FlatTree` level | [757](../adr/757-file-path-stays-a-string-and-the-sibling-collapse-is-asserted.md) |
+| D1 | Scope — which sites change | all four; the byte predicate extracted from site 4 | [R-748](../RULINGS.md) |
+| D2 | `TreeEntry` fidelity | **against the recommendation** — branded type + exported factory, not an optional `nameBytes?` | [R-749](../RULINGS.md) |
+| D3 | Shape/home of the shared predicate | one classifier the consumers map — *re-derived in §3, see DC-A* | [R-750](../RULINGS.md) |
+| D4 | Duplicate/sort key representation | char-code keys; `TextDecoder('latin1')` rejected for **non-reversibility, not collision** (§3c) | [R-751](../RULINGS.md) |
+| D5 | Duplicate-name refusal set | **against the recommendation** — dropped from the read paths; descent first-wins, materialisation last-wins, fsck detects | [R-752](../RULINGS.md) |
+| D6 | Name-shape refusal set | **against the recommendation** — `.`/`..` move to materialisation, the separator refusal is dropped outright | [R-753](../RULINGS.md) |
+| D7 | The parse tier | adopted on both sites, for mode bytes **and** the empty name | [R-754](../RULINGS.md) |
+| D8 | The orphaned `emptyName` msg-id | deleted, with its severity row and its strict-upgrade membership | [R-755](../RULINGS.md) |
+| D9 | Where the interop pins live | one new suite claiming the `tree` surface | [R-756](../RULINGS.md) |
+| D10 | The `FilePath` collapse | `FilePath` stays a string; the collapse is asserted at the `FlatTree` level | [R-757](../RULINGS.md) |
 
 ## Decision candidates
 
@@ -934,11 +934,11 @@ Five choices the revision surfaced that no ADR rules. None is a re-litigation.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| **DC-A** | **The shape of the shared byte module, now that ADRs 752 and 753 removed three of its four consumers.** ADR-750 ratified "one classifier the consumers map"; §3a measures that name-shape classification and the duplicate key now have exactly **one** consumer each (fsck), while only `hasNonOctalByte` has three. | (a) Keep `src/domain/objects/tree-entry-bytes.ts` with the shrunken surface — `hasNonOctalByte` + `entryNameKey` — and move the name-shape byte comparisons *into* `validate-tree.ts`, where their only consumer lives. (b) No new module at all: `hasNonOctalByte` stays exported from `tree-cursor.ts` and `tree.ts` / `validate-tree.ts` import it from there; `entryNameKey` and the shape comparisons are private to `validate-tree.ts`. (c) Keep ADR-750's full classifier (`EntryNameFault` union, grown to include `dotgit` and `large`) even though fsck is its sole consumer. | **(a)** | (c) is a shared abstraction with one consumer, and the union would have to grow two members to serve it — that is fsck's own policy wearing a module boundary, and the repo's 100 % branch gate would then have to cover arms only one caller can reach. (b) is the smallest diff and defensible, but it makes `domain/fsck` import `tree-cursor.ts` for a five-line octal scan, dragging the cursor module into fsck's graph for a predicate that has nothing to do with cursors. (a) keeps one home for the byte primitives that genuinely have several callers, and puts fsck's policy in fsck. **Whichever is ruled, ADR-750's text needs a follow-up note**, because "the four consumers map it" is no longer true of any surviving export. |
-| **DC-B** | **The residual spread hole in ADR-749's brand.** Measured (§4d): the brand makes an inconsistent object *literal* a compile error, and does **not** stop `{ ...entry, name: 'x' }`, because TypeScript's spread copies the brand property. | (a) Accept it: the brand closes the literal hole (every construction site in the repo), and ADR-749's "nothing reads `name` to make a decision" rule means a stale `name` is a wrong display string, never wrong on-disk bytes. Record the limit next to the type. (b) Forbid the pattern mechanically — a lint rule or a review-checklist item against spreading a `TreeEntry`. (c) Remove `name` from the type entirely and expose a derived accessor, so there is no inconsistent pair to build. | **(a)** | No property-based brand in a structurally-typed language can defeat spread, so (a) is not a compromise so much as the honest boundary of what ADR-749 bought. The repo has exactly two `TreeEntry` spreads, both in `test/bench/diff-recursive.bench.ts`, both overriding `id` only, both safe. (b) buys a rule with no current violation and a maintenance cost. (c) is ADR-749's rejected option 1 arriving by the back door and would re-open a settled decision. |
-| **DC-C** | **Where the newly-reachable `.`/`..` refusal lands on the merge worktree-write path.** §2a measures the gap: `apply-merge-to-worktree.ts` and `merge.ts` flatten trees and write to the working tree with no `verifyPath` in front, and today only `flatten-raw.ts`'s `validatedName` — which ADR-753 deletes — stands between a `.`-named entry and that write. | (a) Mirror `applyChangeset`'s existing shape: call `validateIndexPath(path, NO_PARSER_OFFSET, mode)` in the merge worktree writers, before the first write. (b) Push the check into the shared low-level writers (`writeWorkingTreeFile` / `writeWorkingTreeEntry`) so every worktree write is covered at one choke point. (c) Leave it — treat a merge input tree as already-validated and accept that the refusal exists only on the checkout and index paths. | **(a)** | (a) is the smallest diff, reuses the vocabulary the checkout path already produces for the identical fault, and keeps the check off the per-file write path. (b) is tempting as a single choke point but would double-validate every checkout write (`applyChangeset` already validates) and puts a path split + per-segment scan on the hottest write loop in the library. (c) is the option that has to be ruled explicitly rather than defaulted into: the input to a merge can be a tree from a hostile remote, and `.`/`..` is precisely the path-traversal shape the refusal exists to stop — ADR-753's "the guarantee moves layer, it does not weaken" is only true if this site gets it. |
-| **DC-D** | **Whether the `treeEntry` factory copies its `Uint8Array` input.** ADR-749 says the factory owns the encode; it does not say whether `nameBytes` may alias the caller's array or, on the parse path, the object body. `nameBytes` is published, so this is an API-semantics choice, not an implementation detail. | (a) The factory always copies. `nameBytes` is private to the entry; the caller's array and the object body are both free to be reused or mutated afterwards. (b) The factory never copies; `nameBytes` may be a view, documented as read-only, and the caller is responsible for not mutating what it passed in. (c) Copy only a caller-supplied array; let `parseTreeContent` pass a view into the object body it already owns. | **(a)** | (b) and (c) both hand user code a mutable window into a buffer the library caches: `fsck`'s `CachedGitObject` holds parsed trees, and a consumer writing through `entry.nameBytes` would corrupt a shared cached object with no way to detect it. The cost of (a) is one small `Uint8Array` per entry on the parse path — the same order as the `name` string that path already allocates per entry, and a fraction of what the removed duplicate `Set` cost. (c) is the perf-optimal safe-ish middle, but it makes the aliasing guarantee depend on which overload was used, which is exactly the kind of rule that does not survive contact with a future caller. If the hot path measures badly, the honest reversal is (b) plus a documented read-only contract — not a per-overload rule. |
-| **DC-E** | **Whether the path descent learns git's whole-remaining-path match, now that an embedded-separator name is accepted.** §4e measures it: `git rev-parse <tree>:a/b` resolves an entry literally named `a/b`; tsgit's `path.split('/')` descent reports not-found. ADR-753 removed the refusal and did not probe the descent surface for this class. | (a) Record and assert the divergence: tsgit's descent reports `PATH_NOT_IN_TREE` where git resolves; one interop row pins the difference. No code change. (b) Match git: at each level, accept an entry whose name equals the **whole remaining path**, else one that equals a prefix followed by `/` and descend — which is `find_tree_entry`'s own loop, and subsumes segment-splitting. (c) Keep a refusal for embedded-separator names on the descent only. | **(b)** | The prime directive and the repo's standing "always choose the git-faithful fix" both point at (b), and the probe that would have justified anything else has now been run and says git resolves. The cost is contained: `findTreeEntry` / `descendOneLevel` carry the remaining path instead of one segment, and the byte comparison they already do (`cursorNameEquals`) becomes a prefix comparison plus a `/` test — no new decode, no new allocation per entry. (a) is honest and cheap, and is the right answer only if the descent rewrite is judged too much surface for this change; it must then ship as an asserted divergence, never a silence. (c) contradicts ADR-753 on the same evidence ADR-753 was decided on, and is listed only to make the shape of the choice complete. |
+| **DC-A** | **The shape of the shared byte module, now that R-752 and R-753 removed three of its four consumers.** R-750 ratified "one classifier the consumers map"; §3a measures that name-shape classification and the duplicate key now have exactly **one** consumer each (fsck), while only `hasNonOctalByte` has three. | (a) Keep `src/domain/objects/tree-entry-bytes.ts` with the shrunken surface — `hasNonOctalByte` + `entryNameKey` — and move the name-shape byte comparisons *into* `validate-tree.ts`, where their only consumer lives. (b) No new module at all: `hasNonOctalByte` stays exported from `tree-cursor.ts` and `tree.ts` / `validate-tree.ts` import it from there; `entryNameKey` and the shape comparisons are private to `validate-tree.ts`. (c) Keep R-750's full classifier (`EntryNameFault` union, grown to include `dotgit` and `large`) even though fsck is its sole consumer. | **(a)** | (c) is a shared abstraction with one consumer, and the union would have to grow two members to serve it — that is fsck's own policy wearing a module boundary, and the repo's 100 % branch gate would then have to cover arms only one caller can reach. (b) is the smallest diff and defensible, but it makes `domain/fsck` import `tree-cursor.ts` for a five-line octal scan, dragging the cursor module into fsck's graph for a predicate that has nothing to do with cursors. (a) keeps one home for the byte primitives that genuinely have several callers, and puts fsck's policy in fsck. **Whichever is ruled, R-750's text needs a follow-up note**, because "the four consumers map it" is no longer true of any surviving export. |
+| **DC-B** | **The residual spread hole in R-749's brand.** Measured (§4d): the brand makes an inconsistent object *literal* a compile error, and does **not** stop `{ ...entry, name: 'x' }`, because TypeScript's spread copies the brand property. | (a) Accept it: the brand closes the literal hole (every construction site in the repo), and R-749's "nothing reads `name` to make a decision" rule means a stale `name` is a wrong display string, never wrong on-disk bytes. Record the limit next to the type. (b) Forbid the pattern mechanically — a lint rule or a review-checklist item against spreading a `TreeEntry`. (c) Remove `name` from the type entirely and expose a derived accessor, so there is no inconsistent pair to build. | **(a)** | No property-based brand in a structurally-typed language can defeat spread, so (a) is not a compromise so much as the honest boundary of what R-749 bought. The repo has exactly two `TreeEntry` spreads, both in `test/bench/diff-recursive.bench.ts`, both overriding `id` only, both safe. (b) buys a rule with no current violation and a maintenance cost. (c) is R-749's rejected option 1 arriving by the back door and would re-open a settled decision. |
+| **DC-C** | **Where the newly-reachable `.`/`..` refusal lands on the merge worktree-write path.** §2a measures the gap: `apply-merge-to-worktree.ts` and `merge.ts` flatten trees and write to the working tree with no `verifyPath` in front, and today only `flatten-raw.ts`'s `validatedName` — which R-753 deletes — stands between a `.`-named entry and that write. | (a) Mirror `applyChangeset`'s existing shape: call `validateIndexPath(path, NO_PARSER_OFFSET, mode)` in the merge worktree writers, before the first write. (b) Push the check into the shared low-level writers (`writeWorkingTreeFile` / `writeWorkingTreeEntry`) so every worktree write is covered at one choke point. (c) Leave it — treat a merge input tree as already-validated and accept that the refusal exists only on the checkout and index paths. | **(a)** | (a) is the smallest diff, reuses the vocabulary the checkout path already produces for the identical fault, and keeps the check off the per-file write path. (b) is tempting as a single choke point but would double-validate every checkout write (`applyChangeset` already validates) and puts a path split + per-segment scan on the hottest write loop in the library. (c) is the option that has to be ruled explicitly rather than defaulted into: the input to a merge can be a tree from a hostile remote, and `.`/`..` is precisely the path-traversal shape the refusal exists to stop — R-753's "the guarantee moves layer, it does not weaken" is only true if this site gets it. |
+| **DC-D** | **Whether the `treeEntry` factory copies its `Uint8Array` input.** R-749 says the factory owns the encode; it does not say whether `nameBytes` may alias the caller's array or, on the parse path, the object body. `nameBytes` is published, so this is an API-semantics choice, not an implementation detail. | (a) The factory always copies. `nameBytes` is private to the entry; the caller's array and the object body are both free to be reused or mutated afterwards. (b) The factory never copies; `nameBytes` may be a view, documented as read-only, and the caller is responsible for not mutating what it passed in. (c) Copy only a caller-supplied array; let `parseTreeContent` pass a view into the object body it already owns. | **(a)** | (b) and (c) both hand user code a mutable window into a buffer the library caches: `fsck`'s `CachedGitObject` holds parsed trees, and a consumer writing through `entry.nameBytes` would corrupt a shared cached object with no way to detect it. The cost of (a) is one small `Uint8Array` per entry on the parse path — the same order as the `name` string that path already allocates per entry, and a fraction of what the removed duplicate `Set` cost. (c) is the perf-optimal safe-ish middle, but it makes the aliasing guarantee depend on which overload was used, which is exactly the kind of rule that does not survive contact with a future caller. If the hot path measures badly, the honest reversal is (b) plus a documented read-only contract — not a per-overload rule. |
+| **DC-E** | **Whether the path descent learns git's whole-remaining-path match, now that an embedded-separator name is accepted.** §4e measures it: `git rev-parse <tree>:a/b` resolves an entry literally named `a/b`; tsgit's `path.split('/')` descent reports not-found. R-753 removed the refusal and did not probe the descent surface for this class. | (a) Record and assert the divergence: tsgit's descent reports `PATH_NOT_IN_TREE` where git resolves; one interop row pins the difference. No code change. (b) Match git: at each level, accept an entry whose name equals the **whole remaining path**, else one that equals a prefix followed by `/` and descend — which is `find_tree_entry`'s own loop, and subsumes segment-splitting. (c) Keep a refusal for embedded-separator names on the descent only. | **(b)** | The prime directive and the repo's standing "always choose the git-faithful fix" both point at (b), and the probe that would have justified anything else has now been run and says git resolves. The cost is contained: `findTreeEntry` / `descendOneLevel` carry the remaining path instead of one segment, and the byte comparison they already do (`cursorNameEquals`) becomes a prefix comparison plus a `/` test — no new decode, no new allocation per entry. (a) is honest and cheap, and is the right answer only if the descent rewrite is judged too much surface for this change; it must then ship as an asserted divergence, never a silence. (c) contradicts R-753 on the same evidence R-753 was decided on, and is listed only to make the shape of the choice complete. |
 
 ---
 
@@ -946,7 +946,7 @@ Five choices the revision surfaced that no ADR rules. None is a re-litigation.
 
 **This ships as a major: 3.6.0 → 4.0.0.**
 
-ADR-749 is a breaking public API change on both halves of the tree surface: `TreeEntry`
+R-749 is a breaking public API change on both halves of the tree surface: `TreeEntry`
 is published (through `src/domain/objects/index.ts`, and named in `readTree`'s return
 and `writeTree`'s parameter), and consumers can no longer construct one from a literal.
 Section 5a adds a second, smaller break: two `INVALID_TREE_ENTRY` `data.reason` values
@@ -1061,7 +1061,7 @@ relying on `name` round-tripping non-UTF-8 bytes, in which case read `nameBytes`
   4096/4097 raw-byte boundary in **both** encodings (rows 21–24), the four sort orders
   (rows 25–28) asserting `treeNotSorted` present in two and absent in two, the
   `badTree`-vs-`badFilemode` split (rows 18–20), and the empty-name class now landing on
-  `badTree`. Both `strict` values, since ADRs 754/755 move severities.
+  `badTree`. Both `strict` values, since R-754/R-755 move severities.
   `validate-object.test.ts` L361–398 is rewritten from `emptyName` to `badTree`.
 - **`test/unit/application/primitives/flatten-tree.test.ts`** — the bare-BOM row is a
   **regression** test with a failing baseline (today it yields a path with an empty final
@@ -1071,11 +1071,11 @@ relying on `name` round-tripping non-UTF-8 bytes, in which case read `nameBytes`
   at L482+ stays and gains row 14 as its named oracle.
 - **`test/unit/application/primitives/internal/resolve-tree-path.test.ts`** — L454/L494
   (shape refusals) and L559 (duplicate refusal) invert to acceptance, and the duplicate
-  case gains the **first**-wins assertion that pins ADR-752's descent tie-break.
+  case gains the **first**-wins assertion that pins R-752's descent tie-break.
 - **Newly-reachable refusals get their own tests** (§5c): `build-index-from-tree` over a
   tree with a `.`-named entry throws `INVALID_INDEX_ENTRY` with reason
   `"'.' segment rejected"`, and the same through `materializeTree` →
-  `applyChangeset`. Without these two the ADR-753 refusal is *asserted nowhere* —
+  `applyChangeset`. Without these two the R-753 refusal is *asserted nowhere* —
   the parse-layer tests that used to cover it were just inverted.
 - **Round trip** — a tree parsed from BOM-bearing and invalid-UTF-8-bearing bytes
   re-serializes to the **same bytes** (`toEqual` on the `Uint8Array`), which is the only
@@ -1092,11 +1092,11 @@ better than they did, one fits worse, and one now does not fit at all.
   `test/unit/domain/objects/arbitraries.ts::arbTreeEntryAnyMode` generates
   `fc.string()` filtered on `\0`, `/`, `.` and `..` — that arbitrary **cannot generate
   the defect**. It gains a byte-oriented sibling (`arbTreeEntryRawName`) emitting BOMs,
-  lone `0x80`–`0xFF` bytes and multi-byte sequences. Under ADR-749 this property is
+  lone `0x80`–`0xFF` bytes and multi-byte sequences. Under R-749 this property is
   total: there is no excluded class to document. `numRuns: 200`.
 - **Lens 4 — counting invariant. Fits, and got *stronger*.** The old formulation was
   "`entries.length` equals the record count **whenever no name is byte-duplicated**".
-  ADR-752 removes the caveat: every record becomes an entry, unconditionally, for any
+  R-752 removes the caveat: every record becomes an entry, unconditionally, for any
   input free of parse-tier faults. The invariant is now `entries.length === recordCount`
   with the count coming from the arbitrary's own generation, so it still does not
   re-implement the parse loop. `numRuns: 100`.
@@ -1106,13 +1106,13 @@ better than they did, one fits worse, and one now does not fit at all.
   but it is a guard rail, not a discovery property.
 - **Lens 2 — compositional matcher / aggregator. No longer fits, and it is worth saying
   so plainly.** In the pre-ADR design this lens covered `classifyEntryNameBytes` as a
-  fault aggregator over a name. ADR-753 deletes the aggregation: three of the four sites
+  fault aggregator over a name. R-753 deletes the aggregation: three of the four sites
   ask nothing, and fsck's remaining checks are independent single-predicate findings with
   no composition between them (no negation, no identity element, no append semantics).
   Writing a property over them would restate the implementation. **No lens-2 property is
   written**, and the four fsck predicates are covered by the isolated example tests above.
 - **`tree-cursor.properties.test.ts`** already asserts the cursor and `parseTreeContent`
-  yield the same `(mode, name, oid)` sequence. Under ADR-749 that property must widen to
+  yield the same `(mode, name, oid)` sequence. Under R-749 that property must widen to
   name **bytes**, or it silently stops being a differential oracle for exactly the field
   this change is about.
 - **`resolve-tree-path.properties.test.ts` L125** currently generates a duplicate name to
@@ -1124,7 +1124,7 @@ No property is written for the mode tiers — a mode is a small enum plus a
 non-octal-byte scan, and a parameterised example sweep is clearer (CLAUDE.md's
 "small enum" exclusion).
 
-### Interop — `test/integration/tree-entry-bytes-interop.test.ts` (new, per ADR-756)
+### Interop — `test/integration/tree-entry-bytes-interop.test.ts` (new, per R-756)
 
 Header: `@proves surface: tree · bucket: cross-tool-interop · interopSurface: tree ·
 unique: exotic entry-name bytes and mode tiers match canonical git across every tsgit
@@ -1137,7 +1137,7 @@ One shared `beforeAll` builds the base repo (**60 s timeout** — the 10 s defau
 under full-`validate` concurrency), and each case builds a fresh `Context` **after** its
 own git-external writes, for the stale-fanout-cache reason
 `tree-diff-corrupt-interop.test.ts`'s header documents. Copy `rawEntry` /
-`buildLiteralTree` / `concatBytes` from there (ADR-756 rules copying over sharing, so
+`buildLiteralTree` / `concatBytes` from there (R-756 rules copying over sharing, so
 that suite's declared `diff` surface stays what it says).
 
 Cases, one per pinned group:
@@ -1151,10 +1151,10 @@ Cases, one per pinned group:
 2. **Byte-class acceptance** — rows 2–7. For each, `git ls-tree -z` (raw bytes, no octal
    quoting) and tsgit agree on the entry set. Display parity is proven by reconstructing
    git's `<mode> <type> <oid>\t<name>` line from the structured fields inside the test
-   (ADR-249). Row 4 through `readTree` must yield **two** `Tree.entries`, which is the
+   (R-249). Row 4 through `readTree` must yield **two** `Tree.entries`, which is the
    assertion that kills a key-collapse mutant.
 3. **Round-trip bytes** — for rows 2, 3, 4, 7: read the tree with tsgit, re-serialize,
-   and compare to the on-disk object body **byte for byte**. This is ADR-749's only
+   and compare to the on-disk object body **byte for byte**. This is R-749's only
    direct oracle.
 4. **Name-shape parity, on both layers** — the case that changed most.
    - *Read layer, now parity:* `.`, `..` and `a/b` are **accepted** by `git ls-tree`,
@@ -1185,12 +1185,12 @@ Cases, one per pinned group:
 7. **The fsck two-pass agreement** (§1d) — one BOM-name tree, one `fsck` run: git reports
    nothing and exits 0, and tsgit reports **no finding at all**, neither from the content
    pass nor as an unreadable object from the cache pass.
-8. **The `FilePath` limit (ADR-757)** — row 4 through `flattenTree`: git's index carries
+8. **The `FilePath` limit (R-757)** — row 4 through `flattenTree`: git's index carries
    **two** entries (`git ls-files -s -z`), tsgit's `FlatTree` carries **one**. Asserted
    as a divergence at the `FlatTree` level, never by comparing worktree contents —
    `checkout-index` itself fails on those names on APFS (row 4), so a worktree comparison
    would pass for the wrong reason on macOS and fail on Linux.
-9. **The check-order row (ADR-754's rider)** — one fixture faulty twice over: a non-octal
+9. **The check-order row (R-754's rider)** — one fixture faulty twice over: a non-octal
    mode *and* a name of `.`. Both git and tsgit must report the **mode** fault. (The
    second rider from the pre-ADR design — name-fault-before-duplicate — is gone: neither
    is a fault any more, so there is no ordering left to observe.)
@@ -1218,7 +1218,7 @@ Scoped Stryker over `src/domain/objects/tree.ts`, the DC-A module (if any),
   separates `>` from `>=`.
 - **the `entryNameKey` chunk loop** — an off-by-one there produces a key that is still
   unique for short names, so only a long-name test (≥ 4097 bytes) kills it.
-- **ADR-754's reordering** — a mutant restoring the old check order is invisible to any
+- **R-754's reordering** — a mutant restoring the old check order is invisible to any
   test that triggers one fault at a time; the doubly-malformed fixture (non-octal mode
   *and* name `.`) is its only killer.
 - **the deleted suppression.** `resolve-tree-path.ts`'s `Stryker disable next-line
@@ -1266,7 +1266,7 @@ Scoped Stryker over `src/domain/objects/tree.ts`, the DC-A module (if any),
   per msg-id; `verifyPath` returns one first-component-wins rejection).
 
   **Recorded as measured and excluded; no fix is designed here.** The exclusion, and the
-  regression it carries, was put to the user alongside ADR-748 and stands. The
+  regression it carries, was put to the user alongside R-748 and stands. The
   implementation must still land a test asserting the *new* (narrower) behaviour with a
   comment naming this paragraph, so the narrowing is pinned rather than discovered later.
 - **`badFilemode`'s severity *label*.** git prints `warning in tree …: badFilemode`;
@@ -1284,12 +1284,12 @@ Scoped Stryker over `src/domain/objects/tree.ts`, the DC-A module (if any),
   pre-existing, already-pinned divergence
   (`tree-diff-corrupt-interop.test.ts`, "git accepts it silently but tsgit throws
   INVALID_FILE_MODE"). Unchanged, and its test is untouched.
-- **`TreeCursor`'s scan and `raw-tree-diff.ts`** — ADR-723's carried-forward ruling, §6.
+- **`TreeCursor`'s scan and `raw-tree-diff.ts`** — R-723's carried-forward ruling, §6.
   Not re-litigated.
 - **`serializeTreeContent`'s sort normalisation.** A tree parsed from on-disk-unsorted
   bytes re-serializes in canonical order and gets a different oid, so the `@writes
   kind: equivalent-under-readback` header stays `equivalent-under-readback` regardless
-  of ADR-749. ADR-749 makes the header honest about *name bytes*; the sort is a separate,
+  of R-749. R-749 makes the header honest about *name bytes*; the sort is a separate,
   pre-existing question with its own oracle (`tree-diff-corrupt-interop.test.ts`
   already pins the parsed path's re-sort as "a known, out-of-scope asymmetry").
 - **`git fsck`'s `broken links` / `dangling` reporting** around a malformed tree. Rows

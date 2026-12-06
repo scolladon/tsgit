@@ -8,15 +8,15 @@
 > for repositories without an alternates file. Issue #302 (sfdx-git-delta discussion #1457:
 > `ParameterIsNotGitSHA` on a Bamboo cached checkout).
 >
-> Status: draft → decisions ratified (ADR-914 … ADR-924) → revised against them (scope folded:
+> Status: draft → decisions ratified (R-914 … R-924) → revised against them (scope folded:
 > full git freshen on write, every acceleration file per source) → DC-13 … DC-16 ratified
-> (ADR-925 … ADR-928) → **revision #2** (scope folded: git's stream-open order for streamed
-> blob reads, §D4.1, Pin M5 widened) → DC-17 … DC-19 ratified (ADR-929 … ADR-931) →
+> (R-925 … R-928) → **revision #2** (scope folded: git's stream-open order for streamed
+> blob reads, §D4.1, Pin M5 widened) → DC-17 … DC-19 ratified (R-929 … R-931) →
 > **revision #3** (scope folded: every git streaming reader — `cat-file --batch`, `show`,
 > `archive`, `pack-objects` — §D4.2; git's worktree residue of a refused streamed write and
 > the every-source gate where git refuses before writing, §D4.3/§D4.4; Pin M5 widened with
-> M5n … M5ac) → DC-20 ratified (ADR-932) → **revision #4** (scope folded: `archive` honours
-> `export-ignore` and `export-subst`, ADR-933, §D14/§D15; `merge` writes `ORIG_HEAD` where git
+> M5n … M5ac) → DC-20 ratified (R-932) → **revision #4** (scope folded: `archive` honours
+> `export-ignore` and `export-subst`, R-933, §D14/§D15; `merge` writes `ORIG_HEAD` where git
 > does, §D16; the delta search skips objects above `core.bigFileThreshold`, §D17; Pins E, S, OH,
 > BT) → self-reviewed ×3 → 2 new decision candidates (§Decisions, DC-21, DC-22).
 >
@@ -40,12 +40,12 @@
 >    W1/W2/WP1/WP2) and writes a local copy only when no source could be freshened (W2b/W3/WP2b).
 >    tsgit has no mtime-setting port operation today, and the write path has no existence probe
 >    at all (it relies on `writeExclusive`'s `FILE_EXISTS`), so it already writes a duplicate
->    loose copy of any object the **primary** holds packed. ADR-922 adopts git's freshen (§D6, §D11).
+>    loose copy of any object the **primary** holds packed. R-922 adopts git's freshen (§D6, §D11).
 >
 > A fourth finding came out of the revision's pins: tsgit's commit-graph loader treats a chain
 > with a missing layer, and a corrupt single-file graph, as **absent**; git uses the chain's
 > loadable **prefix** (CG4) and, for a corrupt single file, falls through to the chain and then
-> to the next source (CG6). ADR-921 ("git's failure handling") makes the source-aware loader
+> to the next source (CG6). R-921 ("git's failure handling") makes the source-aware loader
 > adopt both — a behaviour change for repositories without alternates too (speed only, never
 > answers).
 
@@ -78,9 +78,9 @@ Nothing in `src/` reads `objects/info/alternates`. Every object path is derived 
 | gc / prune | `commands/internal/gc-pipeline.ts` (`owned` from `enumerateObjects(ctx,{includePacks:false})` + `registry.all()`; `toNormalPackInputs`; `packedAnywhere`; `pruneLooseFiles`) | primary only |
 | fsck | `commands/fsck.ts` (universe = `enumerateObjects`), `internal/fsck/{object-cache,content-validation,pack-health,rev-index-health,midx-health,bitmap-health,object-presence,refs-verify}.ts` | primary only; **no commit-graph verification pass exists** |
 
-### Containment today (ADR-625, ADR-721, ADR-298)
+### Containment today (R-625, R-721, R-298)
 
-ADR-625 made **reads lexical-only** against the layout root set (`workDir`, `gitDir`, `commonDir`)
+R-625 made **reads lexical-only** against the layout root set (`workDir`, `gitDir`, `commonDir`)
 — zero syscalls, but *"a lexically-outside path still throws `PERMISSION_DENIED` on every
 surface"*. The containment design's R6/pin D ("alternates to a donor outside → read-not-refused")
 removed the *realpath* gate, not the lexical one; no test ever exercised it (`grep -rn alternates
@@ -91,7 +91,7 @@ test/` → zero hits). So a donor at `/opt/cache/repo.git/objects` is today refu
 - **Browser/OPFS** — `splitPath` maps every absolute path into the OPFS root and refuses only
   `..`; an absolute alternate path is *readable* if that OPFS sub-tree exists.
 
-The one existing escape hatch is ADR-298's `ctx.worktreeFs(paths)`: the facade asks the runtime
+The one existing escape hatch is R-298's `ctx.worktreeFs(paths)`: the facade asks the runtime
 hook `fallback.makeWorktreeFs(roots)` (Node only, `src/index.node.ts:175`) for an adapter rooted
 at `roots`, wraps it with `wrapFsValidator` for writes, memoises by root set; memory/browser
 omit the hook and fall back to the repo-rooted fs.
@@ -100,21 +100,21 @@ omit the hook and fall back to the repo-rooted fs.
 
 | ADR / doc | constraint |
 |---|---|
-| ADR-226 | byte-faithful data + on-disk state; divergence only by ADR |
-| ADR-249 | structured data only — no rendered stderr; warnings must be data |
-| ADR-914 … ADR-933 | this feature's ratified decisions — mapping in §Decisions |
-| ADR-415 / ADR-416 / ADR-418 | `archive` emits a structured entry stream (`ArchiveEntry.content` = the bytes git writes); serializers are pure and take only rendering inputs — export-subst output is entry **content**, not a rendering input (ADR-933) |
-| ADR-765 | `archive` refuses what `git archive` refuses — extended by the two `export-subst` refusals (`%(count)`, `%(total)`, Pin S) |
-| ADR-412 | fsck scope bullet *"alternate object stores (tsgit has no alternates)"* — superseded by ADR-919 |
-| ADR-138 / ADR-140 | `@writes` tag grammar and the three comparison kinds — the freshen write surface (§D11) |
-| ADR-509 | loose-first precedence + loose oid cache (`hasObject` arm, in-core blob order) — the streamed open's per-source arms are git's instead (ADR-928, §D4.1) |
-| ADR-584 | a pack finding carries the pack **base name** — refined by ADR-920 (`objectsDir`) |
-| ADR-592/593 | midx authoritative for its packs; Tier-A die / Tier-B discard — per source (Pin M) |
-| ADR-597 | usable midx defers `.idx` loading — per source |
-| ADR-601 | fsck reports midx findings — git runs `multi-pack-index verify --object-dir <source>` **per source** (`builtin/fsck.c` L1173) |
-| ADR-625 / ADR-721 / ADR-298 | read containment lexical, single authority in first-party adapters; widened fs via runtime hook |
-| `docs/design/midx-read-support.md` L6 / item 7 | midx-in-an-alternate to be re-decided once alternates land — decided by ADR-921 |
-| `docs/design/fsck.md` L238, L500, L666 | `full` documented as "alternates out of scope" — amended per ADR-919 |
+| R-226 | byte-faithful data + on-disk state; divergence only by ADR |
+| R-249 | structured data only — no rendered stderr; warnings must be data |
+| R-914 … R-933 | this feature's ratified decisions — mapping in §Decisions |
+| R-415 / R-416 / R-418 | `archive` emits a structured entry stream (`ArchiveEntry.content` = the bytes git writes); serializers are pure and take only rendering inputs — export-subst output is entry **content**, not a rendering input (R-933) |
+| R-765 | `archive` refuses what `git archive` refuses — extended by the two `export-subst` refusals (`%(count)`, `%(total)`, Pin S) |
+| R-412 | fsck scope bullet *"alternate object stores (tsgit has no alternates)"* — superseded by R-919 |
+| R-138 / R-140 | `@writes` tag grammar and the three comparison kinds — the freshen write surface (§D11) |
+| R-509 | loose-first precedence + loose oid cache (`hasObject` arm, in-core blob order) — the streamed open's per-source arms are git's instead (R-928, §D4.1) |
+| R-584 | a pack finding carries the pack **base name** — refined by R-920 (`objectsDir`) |
+| R-592/R-593 | midx authoritative for its packs; Tier-A die / Tier-B discard — per source (Pin M) |
+| R-597 | usable midx defers `.idx` loading — per source |
+| R-601 | fsck reports midx findings — git runs `multi-pack-index verify --object-dir <source>` **per source** (`builtin/fsck.c` L1173) |
+| R-625 / R-721 / R-298 | read containment lexical, single authority in first-party adapters; widened fs via runtime hook |
+| `docs/design/midx-read-support.md` L6 / item 7 | midx-in-an-alternate to be re-decided once alternates land — decided by R-921 |
+| `docs/design/fsck.md` L238, L500, L666 | `full` documented as "alternates out of scope" — amended per R-919 |
 
 ### House patterns this must follow
 
@@ -135,7 +135,7 @@ omit the hook and fall back to the repo-rooted fs.
   (buffered reads: packs, midx-gated, then loose — git's `odb_source_files_read_object_info`).
   A source is never consulted before every earlier source has missed (Pin M2/M3).
 - **R1b** A streamed open (the reads git serves through `odb/streaming.c:istream_source`) follows
-  git's stream-open order across sources, fall-through included, then the in-core read (ADR-928,
+  git's stream-open order across sources, fall-through included, then the in-core read (R-928,
   §D4.1, Pin M5); every other blob read keeps R1's in-core order.
 - **R2** `parseAlternatesFile` reproduces `odb.c:parse_alternates` + `quote.c:unquote_c_style`
   byte-for-byte on every row of Pin matrix P (comments, blanks, quoting, NUL, CR, trailing
@@ -145,19 +145,19 @@ omit the hook and fall back to the repo-rooted fs.
   trimmed; self and duplicates skipped silently (by realpath); depth-first; a source at depth 5
   with ≥1 normalised entry stops with *nesting too deep*; cycle-safe.
 - **R4** An unusable alternate never fails a read: it is skipped and reported as a structured
-  diagnostic (ADR-914), classified like git's three messages (Pin U).
+  diagnostic (R-914), classified like git's three messages (Pin U).
 - **R5** A full miss re-prepares **every** source's pack registry and forgets the missed id's loose
   prefix in **every** source; the alternates file itself is re-read only on `refresh()`
-  (git's `odb_reprepare`), add-only (ADR-924).
+  (git's `odb_reprepare`), add-only (R-924).
 - **R6** Writes land only in the primary. Before deflate, `writeObject` runs git's
   `odb_freshen_object` over every source (cruft packs excluded); a successful freshen of the
   holding loose file or `.pack` skips the write; otherwise the object is written locally
-  (ADR-922, Pin W).
+  (R-922, Pin W).
 - **R7** `gc` packs, crufts and prunes **local** objects only; its reachability walk reads through
   alternates; its "already packed" sweep (`packedAnywhere`) counts alternate packs (Pins G1–G5).
-- **R8** `fsck` audits every source as git does (Pins F1–F5, M1); ADR-919 supersedes ADR-412's bullet.
+- **R8** `fsck` audits every source as git does (Pins F1–F5, M1); R-919 supersedes R-412's bullet.
 - **R9** All alternate I/O goes through the `FileSystem` port; no `node:` import outside
-  `src/adapters/`; behaviour on memory/browser defined (ADR-916).
+  `src/adapters/`; behaviour on memory/browser defined (R-916).
 - **R10** A repository without `objects/info/alternates` pays one extra `read` per session
   (FILE_NOT_FOUND), issued concurrently with the primary registry construction, and nothing per
   object **read** beyond iterating a one-element source array; the write path pays a pack lookup
@@ -166,14 +166,14 @@ omit the hook and fall back to the repo-rooted fs.
   regression.
 - **R11** 100 % coverage, zero surviving non-equivalent mutants, interop pins for every row below.
 - **R12** Every acceleration file is honoured per source with git's search order and failure
-  handling (ADR-921): midx (Pin M), commit-graph single file and split chain (Pin CG), pack and
+  handling (R-921): midx (Pin M), commit-graph single file and split chain (Pin CG), pack and
   midx bitmaps (Pin BM). fsck covers each source's acceleration files to the extent tsgit's fsck
   verifies that class today: midx and bitmaps yes; commit-graph — tsgit's fsck has no
   commit-graph pass, so nothing is added (git's per-source `commit-graph verify` stays out, as it
   is for the primary today).
 - **R13** The `FileSystem` port gains an **optional** `utimeNow(path)` (§D11); node and memory
-  implement it, the browser adapter omits it (ADR-925); an alternate's capability carries it,
-  confined to that alternate's objects dir (ADR-915).
+  implement it, the browser adapter omits it (R-925); an alternate's capability carries it,
+  confined to that alternate's objects dir (R-915).
 - **R14** `archive` omits every entry whose `export-ignore` attribute is **set** (`ATTR_TRUE`;
   `export-ignore=true` is a string value and does not count), resolved from the **archived
   tree's** `.gitattributes` plus `info/attributes` and `core.attributesFile` — never the
@@ -181,13 +181,13 @@ omit the hook and fall back to the repo-rooted fs.
   (directory-only patterns match it) and an ignored directory drops its whole subtree; a
   directory entry is emitted only once a non-directory descendant reaches the export-ignore
   check, so an empty subtree, or a directory whose children are all ignored directories, is not
-  emitted (ADR-933, Pin E, §D14).
+  emitted (R-933, Pin E, §D14).
 - **R15** For a regular-file entry whose `export-subst` attribute is set, when the tree-ish
   peels to a commit, `archive` emits git's `format_subst` expansion of the blob: every
   `$Format:<fmt>$` replaced by `repo_format_commit_message(<fmt>)` under archive's context
   (`DATE_NORMAL`, `DEFAULT_ABBREV`, colour never, one `%(describe)` per archive, no rev, no
   reflog, no notes), byte-for-byte on every row of Pin S; `%(count)` / `%(total)` refuse as git
-  dies; such an entry is never streamed (ADR-930's `!export-subst` conjunct) (ADR-933, §D15).
+  dies; such an entry is never streamed (R-930's `!export-subst` conjunct) (R-933, §D15).
 - **R16** Attribute patterns ending in `/` match directories only (`attr.c:path_matches`,
   `PATTERN_FLAG_MUSTBEDIR`) for every attribute caller — today `resolveAttribute` ignores
   `AttributeRule.directoryOnly`, so `foo/ text` wrongly applies to a file `foo` (Pin E9, §D14).
@@ -314,7 +314,7 @@ mtimes back-dated with `touch -t 200101010000`; immutability via `chflags uchg` 
 | W2b | W2 with the donor `.pack` immutable | freshen fails → local loose copy written; donor files unchanged |
 | W3 | donor loose X immutable | freshen fails → local loose copy written; donor mtime unchanged |
 | W4 | borrower `commit` whose tree is the donor's tree | only the new commit is written locally |
-| W5 | donor midx signature smashed; borrower `hash-object -w` a **new** object | `fatal: multi-pack-index signature 0x58585858 does not match signature 0x4d494458`, 128, nothing written — the freshen probe prepares every source's pack store (ADR-593 Tier A fires there, as M3) |
+| W5 | donor midx signature smashed; borrower `hash-object -w` a **new** object | `fatal: multi-pack-index signature 0x58585858 does not match signature 0x4d494458`, 128, nothing written — the freshen probe prepares every source's pack store (R-593 Tier A fires there, as M3) |
 | WP1 | **primary** holds Y loose (2001); `hash-object -w` Y | loose file mtime → now |
 | WP2 | primary holds Y packed (2001) | `.pack` → now; `.idx`/`.rev` untouched; **no loose copy** (tsgit writes one today) |
 | WP2b | WP2 with the `.pack` immutable | loose copy written; pack files unchanged |
@@ -362,11 +362,11 @@ for `verify_pack`; midx/commit-graph verify children per source (L1158–1189).
 |---|---|---|
 | M1 | donor `repack -ad` + `multi-pack-index write`; `clone --shared` | borrower reads donor objects through the donor's midx |
 | M2 | donor midx signature smashed (`XXXX`); borrower reads a **local** loose object | exit 0 — the alternate's midx is never loaded |
-| M3 | same; borrower reads a **donor** object | `fatal: multi-pack-index signature 0x58585858 does not match signature 0x4d494458`, 128 — ADR-593's Tier A fires **when the lookup reaches that source** |
+| M3 | same; borrower reads a **donor** object | `fatal: multi-pack-index signature 0x58585858 does not match signature 0x4d494458`, 128 — R-593's Tier A fires **when the lookup reaches that source** |
 | M4 | same; borrower `fsck` | same fatal, 128 |
 | M5 | same; the borrower holds blob B **packed locally**, B below `core.bigFileThreshold` | `cat-file -t B` exit 0; **`cat-file blob B` dies with the M3 fatal**, 128 — full matrix below |
 
-#### Pin M5 — the streamed open across sources (ADR-928)
+#### Pin M5 — the streamed open across sources (R-928)
 
 Source (git 2.55.0). `odb/streaming.c:istream_source` (called by `odb_read_stream_open`):
 
@@ -379,7 +379,7 @@ return open_istream_incore(odb, oid)               // odb_read_object_info_exten
 
 - Per source, `odb/source-files.c:odb_source_files_read_object_stream`: **pack arm, then loose arm**.
 - Pack arm, `packfile.c:packfile_store_read_object_stream` → `find_pack_entry` (runs
-  `packfile_store_prepare` — the source's pack dir listing **and its midx load**, where ADR-593's
+  `packfile_store_prepare` — the source's pack dir listing **and its midx load**, where R-593's
   Tier A dies, M3 — then midx entry, then non-midx packs; `fill_pack_entry` also proves the pack
   opens) → `packfile_read_object_stream`: reads the entry header, then **declines when
   `bigFileThreshold >= size`** (`size` = the entry header's size — for a delta, the delta's), then
@@ -453,7 +453,7 @@ Script: scratchpad `alt-probe-m5{,b,c}.sh`.
 | M5h | `update-ref refs/tags/tc HEAD` | exit 0 — `parse_object` reads a commit in-core |
 | M5i | `rm f; checkout -- f` | fatal; **`f` left as an empty file** (the output is opened before the stream; `die` skips the unlink), no `index.lock` — widened in M5x … M5ad |
 | M5j | `rm lnk; checkout -- lnk` | exit 0 — a symlink is read in-core |
-| M5k | `diff --stat -w HEAD~1 HEAD` | exit 0 — diff reads in-core. (`diff` with a patch or `--raw` dies, through the every-source oid **abbreviation** scan of Pin X, not through a read — tsgit renders no abbreviation, ADR-249) |
+| M5k | `diff --stat -w HEAD~1 HEAD` | exit 0 — diff reads in-core. (`diff` with a patch or `--raw` dies, through the every-source oid **abbreviation** scan of Pin X, not through a read — tsgit renders no abbreviation, R-249) |
 | M5l | B **also loose** in the primary (file copied in; `hash-object -w` would freshen the pack instead, WP2) | `cat-file blob B`, `checkout -- f` exit 0 — the primary's loose arm streams it |
 | M5m | `archive HEAD` | exit 0 — archive streams only blobs above the threshold |
 
@@ -495,7 +495,7 @@ before the loose arm; §D4.1).
 M2/M3 are only consistent with git's **per-source** order (primary packs → primary loose →
 alternate packs → …). A "all packs of all sources, then all loose" order would load the
 alternate's midx before the primary's loose arm and die on M2. This rules out a merged registry
-(ADR-918 option 3).
+(R-918 option 3).
 
 #### Pin X — abbreviation across stores
 
@@ -508,7 +508,7 @@ Two blobs sharing the 7-hex prefix `bdd46a6`: X in the donor, Y in the borrower.
 | X3 | `rev-parse bdd46a611cee` / `cat-file -p bdd46a611cee` | resolves to the donor object / prints it |
 
 Outside `archive`'s `export-subst` content (§D15, `abbreviateObjectId`) tsgit renders no
-abbreviation (ADR-249); the interop test reconstructs X1 from `resolveOidPrefix`'s ambiguity
+abbreviation (R-249); the interop test reconstructs X1 from `resolveOidPrefix`'s ambiguity
 data.
 
 #### Pin CG — commit-graph in an alternate
@@ -746,7 +746,7 @@ export type AlternateDiagnosticReason =
   | 'not-a-directory'       // U2 — git: "object directory <path> does not exist; …"
   | 'unreadable-list'       // U3 — git: "unable to access '<file>': <error text>"
   | 'nesting-too-deep'      // N1 — git: "<path>: ignoring alternate object stores, nesting too deep"
-  | 'unreachable';          // tsgit-only: the adapter refused the path (ADR-916)
+  | 'unreachable';          // tsgit-only: the adapter refused the path (R-916)
 
 export interface AlternateDiagnostic {
   readonly reason: AlternateDiagnosticReason;
@@ -796,7 +796,7 @@ alternate levels reachable, matching N1/N2.
 `normalise(entry, base)`: absolute → entry; else `realpath(base) + '/' + entry`; then
 `realpathAllowingMissingLeaf(joined)` — git's `strbuf_realpath(…, die_on_error=0)` resolves every
 component and tolerates only a missing **last** component (R3 vs R4); then trim trailing `/`.
-Realpath is emulated through the port (ADR-917) with `AlternatePathProbe`. The depth check placement reproduces N3/N4 exactly
+Realpath is emulated through the port (R-917) with `AlternatePathProbe`. The depth check placement reproduces N3/N4 exactly
 (`sources.nr` counts only normalised entries).
 
 Path syntax follows the git build the filesystem belongs to (`internal/git-path-syntax.ts`,
@@ -830,7 +830,7 @@ export type ObjectSourceReader = Pick<
 >;
 /** A source's whole I/O capability: its reads plus git's one foreign write, the freshen. */
 export type ObjectSourceAccess = ObjectSourceReader & Pick<FileSystem, 'utimeNow'>;
-/** Metadata-only probe for the realpath walk (ADR-915, ADR-917) — opens no file content. */
+/** Metadata-only probe for the realpath walk (R-915, R-917) — opens no file content. */
 export type AlternatePathProbe = Pick<FileSystem, 'lstat' | 'readlink' | 'stat'>;
 
 // src/application/primitives/internal/source-location.ts
@@ -843,7 +843,7 @@ export interface SourceLocation {
 // src/application/primitives/object-store.ts
 export interface ObjectSource extends SourceLocation {
   readonly local: boolean;
-  readonly registry: PackRegistry;      // per-source; midx gate per source (ADR-592/593 per source)
+  readonly registry: PackRegistry;      // per-source; midx gate per source (R-592/R-593 per source)
 }
 export interface ObjectStore {
   readonly sources: ReadonlyArray<ObjectSource>;     // [primary, ...alternates]
@@ -856,10 +856,10 @@ export interface ObjectStore {
 }
 export const getObjectStore: (ctx: Context) => Promise<ObjectStore>;
 export const peekObjectStore: (ctx: Context) => ObjectStore | undefined; // repoSettingsVerdictSettled-gated
-export const objectSources: (ctx: Context) => Promise<ObjectSourcesView>;  // public, ADR-914
+export const objectSources: (ctx: Context) => Promise<ObjectSourcesView>;  // public, R-914
 ```
 
-- **Capability construction (ADR-915).** The primary's `fs` is `ctx.fs` (already guarded). An
+- **Capability construction (R-915).** The primary's `fs` is `ctx.fs` (already guarded). An
   alternate's `fs` is built by `Context.objectSourceAccess?.(objectsDir)`, which the facade
   (`src/repository.ts`, beside `worktreeFs` L610) derives from a new runtime hook
   `RuntimeFallback.makeConfinedFs?: (roots: ReadonlyArray<string>) => FileSystem` (Node:
@@ -875,7 +875,7 @@ export const objectSources: (ctx: Context) => Promise<ObjectSourcesView>;  // pu
   fs). The realpath walk uses `Context.alternatePathProbe?.(path)`: the same hook rooted at the path's filesystem root
   (`/`, a drive root, or a UNC share), narrowed to `AlternatePathProbe`. Absent hook (memory,
   browser, a user `opts.fs` without it): both fall back to narrowing `ctx.fs` itself — memory
-  refuses an out-of-root path and the alternate is skipped as `unreachable` (ADR-916); OPFS
+  refuses an out-of-root path and the alternate is skipped as `unreachable` (R-916); OPFS
   resolves it in its sandbox.
 - `getPackRegistry`/`peekPackRegistry`/`refreshPackRegistry` keep their signatures and
   return/act on the **primary** source's registry, so every local-only consumer (gc,
@@ -905,7 +905,7 @@ export const objectSources: (ctx: Context) => Promise<ObjectSourcesView>;  // pu
 
 ### D4 — Read paths
 
-`resolveObjectContentWithDepth`: primary `assertLoadable()` stays first (ADR-593 for the
+`resolveObjectContentWithDepth`: primary `assertLoadable()` stays first (R-593 for the
 primary); then `for (const source of store.sources)`: `await source.registry.assertLoadable()`
 **only when reaching an alternate** (M2/M3), `tryResolveViaSource` (packs, then loose of that
 source). Full miss → `retryOnceAfterRescan(ctx, store, id, …)` whose rescan is
@@ -916,7 +916,7 @@ source registry** (on-disk packs carry their bases; unchanged semantics).
 
 Same per-source loop in: `readObjectMetadataWithContent`, `readDeclaredObjectSize`
 (`resolveDeclaredSize`, generalised to `resolveDeclaredHeader`, §D4.1), `openBlobSource` in its
-`'in-core'` order (loose-first per ADR-509 **per source**; the `'stream'` order is §D4.1),
+`'in-core'` order (loose-first per R-509 **per source**; the `'stream'` order is §D4.1),
 `hasObject`'s `probeOnce`, fsck `objectIsPresent`/`hasPackCopy`/
 `collectUnreadablePackMemberIds`, fsck `refs-verify.ts:isKnownOid` (via `objectIsPresent`), and
 `fetch-missing.ts:objectExistsLocally` (the promisor missing-set must not re-fetch an object an
@@ -934,7 +934,7 @@ source throws `PERMISSION_DENIED` in tsgit; when no later source holds the objec
 This divergence predates the feature (it already applies to the primary) and is recorded here,
 not widened; the interop rows U4/U5 assert "read fails" on both tools.
 
-### D4.1 — Streamed blob open: git's stream order (ADR-928, Pin M5)
+### D4.1 — Streamed blob open: git's stream order (R-928, Pin M5)
 
 **Today.** `openBlobSource(ctx, id, maxBufferedBytes, options?)` (`internal/blob-source.ts`):
 primary `registry.assertLoadable()` → delta-cache fast path (`tryDeltaCacheHit`, skipped at
@@ -980,7 +980,7 @@ locateStream(ctx, store, id):                             // odb/streaming.c:ist
     if compressed → return { source, arm: 'loose', compressed }   // loose stream arm: any type, any size
   return firstHeld                                        // open_istream_incore: first holder
 
-locateInCore(ctx, store, id):                             // R1, ADR-509, unchanged per source
+locateInCore(ctx, store, id):                             // R1, R-509, unchanged per source
   for source of store.sources:
     if source !== store.primary: await source.registry.assertLoadable()
     loose first (cached probe), then pack lookup → first hit
@@ -989,7 +989,7 @@ locateInCore(ctx, store, id):                             // R1, ADR-509, unchan
 Why `firstHeld` is git's in-core answer: git's in-core read walks sources from the primary, packs
 then loose, and returns the first holder. Every source before `firstHeld`'s missed both arms in
 the stream pass, and `firstHeld`'s own source missed its loose arm there too (else the loose arm
-had answered) — so the in-core read lands on exactly that pack entry, and ADR-509's loose-before-
+had answered) — so the in-core read lands on exactly that pack entry, and R-509's loose-before-
 pack precedence of the in-core read is preserved by construction. Reusing the entry avoids a second
 lookup and header read. The retry re-runs `locate` after `store.reprepare()`: git's stream pass
 has no retry, its in-core fallback's `SECOND_READ` re-prepares every source; both reach every
@@ -1001,13 +1001,13 @@ source and serve the same bytes, differing only under a concurrent repack.
 |---|---|---|
 | `streamBlob` (`stream-blob.ts`) — public | `cat-file blob` | `'stream'` |
 | the regular-file worktree writers `apply-changeset.ts:258`, `apply-merge-to-worktree.ts:198`, `commands/merge.ts:711`, `commands/stash.ts:413` — through `writeStreamedBlob` (§D4.3) | `entry.c:streaming_write_entry` | `'stream'`, split locate / serve |
-| `verifyStoredObject` (`blob-source.ts`, via `ref-target.ts:assertRefTargetValid` ← `update-ref.ts`, `clone.ts`) | `object.c:parse_object_with_flags`: `odb_read_object_info` type probe; blob → stream, else in-core | type probe `readDeclaredObjectHeader`, then `'stream'` for a blob, `'in-core'` otherwise (ADR-929) |
+| `verifyStoredObject` (`blob-source.ts`, via `ref-target.ts:assertRefTargetValid` ← `update-ref.ts`, `clone.ts`) | `object.c:parse_object_with_flags`: `odb_read_object_info` type probe; blob → stream, else in-core | type probe `readDeclaredObjectHeader`, then `'stream'` for a blob, `'in-core'` otherwise (R-929) |
 | whitespace-drop predicate (`whitespace-drop-predicate.ts:121–122`) | `diff.c:diff_populate_filespec` | `'in-core'` |
 | `readBlob` for a symlink or a smudge filter (`apply-changeset.ts:226, 236`) | `entry.c:read_blob_entry`, in-core filter class | unchanged (buffered read, R1) |
-| `catFileBatch` blob contents, `show` of a blob (direct or a tag's target) | `print_object_or_die`; `show_blob_object` | type first, then `'stream'` for a blob (ADR-930, §D4.2) |
-| `archive` regular-file entries above the threshold; `buildPack` blob contents above the threshold | `write_archive_entry`; `write_no_reuse_object` | `'stream'` under git's condition (ADR-930, §D4.2) |
+| `catFileBatch` blob contents, `show` of a blob (direct or a tag's target) | `print_object_or_die`; `show_blob_object` | type first, then `'stream'` for a blob (R-930, §D4.2) |
+| `archive` regular-file entries above the threshold; `buildPack` blob contents above the threshold | `write_archive_entry`; `write_no_reuse_object` | `'stream'` under git's condition (R-930, §D4.2) |
 
-A refused streamed worktree write leaves git's empty file (ADR-931, §D4.3).
+A refused streamed worktree write leaves git's empty file (R-931, §D4.3).
 
 `readDeclaredObjectHeader(ctx, id): Promise<{ type; declaredSize }>` (`read-object.ts`) is
 `resolveDeclaredSize` generalised — pack: `readPackedMetadata` (header, delta-base type walk);
@@ -1017,7 +1017,7 @@ fetch; `readDeclaredObjectSize` maps its `declaredSize`. It is git's `odb_read_o
 
 **Pre-existing postures kept (recorded, not widened).** git's loose stream arm *declines* a
 loose file whose header does not unpack and moves on; tsgit's loose arm throws (as the primary
-does today, ADR-509). git's pack arm marks an `OBJ_BAD` entry bad and declines; tsgit's
+does today, R-509). git's pack arm marks an `OBJ_BAD` entry bad and declines; tsgit's
 `readEntryHeaderWithChunk` throws. Both differ only for a corrupt store.
 
 **Edge — a non-blob id given to `streamBlob`.** `cat-file blob`/`-p` probe the type first
@@ -1055,7 +1055,7 @@ the `locate` pass and its rescan; `undefined` = absent everywhere) and `serveLoc
 located, maxBufferedBytes, options)` → `BlobSource`. `openBlobSource` becomes their composition
 (`undefined` → `objectNotFound`), so every other caller is unchanged.
 
-### D4.2 — Every git streaming reader (ADR-930, Pin M5n … M5w)
+### D4.2 — Every git streaming reader (R-930, Pin M5n … M5w)
 
 One internal helper serves the three readers that need bytes in hand:
 `readBlobContentInStreamOrder(ctx, id)` → `Promise<Uint8Array>`, in `internal/blob-source.ts` —
@@ -1073,11 +1073,11 @@ One internal helper serves the three readers that need bytes in hand:
 `archive` keeps its lazy `AsyncIterable` shape: a refusal rejects the iteration **at the refused
 entry**, after every earlier entry was yielded — git's tar/zip writer likewise died after
 emitting the earlier members (M5q: zip had 62 bytes out; tar's 0 bytes is its 10 KiB block
-buffering, a serialiser artefact ADR-249 leaves to the caller). The `!export-subst` conjunct of
+buffering, a serialiser artefact R-249 leaves to the caller). The `!export-subst` conjunct of
 git's condition is the attribute itself (`args->convert`), resolved from the archived tree
-(§D14, ADR-933) — a tree-id archive, which expands nothing, still reads such a file in-core.
+(§D14, R-933) — a tree-id archive, which expands nothing, still reads such a file in-core.
 
-`buildPack` (2) is what ADR-930 adopts; the pins show its **observable** effect is narrower than
+`buildPack` (2) is what R-930 adopts; the pins show its **observable** effect is narrower than
 the ADR's context assumed. Once (1) has prepared every source, the stream order can no longer
 reach a source the in-core order would not; it changes only *which copy* serves a large blob
 (the source's non-delta pack copy before its loose copy) — visible only for a corrupt copy. git
@@ -1087,7 +1087,7 @@ read set is git's `--no-reuse-object` read set and the condition is "blob above 
 with no reuse term. The metadata pass reads a loose object's content before (2) can route it
 (corrupt-store edge, recorded with the postures of §D4.1).
 
-### D4.3 — The refused streamed worktree write (ADR-931, Pin M5i, M5x … M5ab)
+### D4.3 — The refused streamed worktree write (R-931, Pin M5i, M5x … M5ab)
 
 All four regular-file writers call one new helper in `internal/write-working-tree-file.ts`,
 replacing their `streamBlob` + `write*Stream` pairs:
@@ -1119,7 +1119,7 @@ writeStreamedBlob(ctx, fullPath, id, mode?):              // entry.c:streaming_w
   }
 ```
 
-This is ADR-932, *create on refusal*: the empty file appears after the locate refuses rather
+This is R-932, *create on refusal*: the empty file appears after the locate refuses rather
 than before it (git creates it first), with git's end state and git's first error in every
 single-fault case, at no cost on the success path. `createEmptyOutput` = `ctx.fs.write(fullPath, EMPTY)` then, when `mode` is given, `chmod` to
 `0o755`/`0o644` (git's `create_file` mode less umask: M5y `0755`, M5x `0644`). A writer called
@@ -1168,7 +1168,7 @@ in-core retry after its unlink may also serve another copy where tsgit refuses (
 - `everySourceLoadable(ctx): Promise<boolean>` — the same, settled (§D4.3).
 
 `assertEverySourceLoadable` reproduces the refusal point of git's every-source reach where that
-reach precedes a write. tsgit computes no display abbreviation (ADR-249), so it calls the gate
+reach precedes a write. tsgit computes no display abbreviation (R-249), so it calls the gate
 where git abbreviates (the one abbreviation tsgit does compute — `export-subst` content, §D15 —
 reaches every source itself, as git's does):
 
@@ -1192,7 +1192,7 @@ fault both tools leave `ORIG_HEAD` = old HEAD.
 Not gated (git reaches the streamed write first, M5x … M5ab): `checkout` with paths, `restore`,
 branch switch from an attached HEAD, `reset --hard`, `stash apply`. Abbreviations git prints
 **after** its writes (`commit`'s summary, `reset`'s `HEAD is now at`) change only git's exit
-status, never on-disk state — the M5k precedent (ADR-249): tsgit succeeds, recorded.
+status, never on-disk state — the M5k precedent (R-249): tsgit succeeds, recorded.
 
 ### D5 — Enumeration and abbreviation
 
@@ -1205,7 +1205,7 @@ status, never on-disk state — the M5k precedent (ADR-249): tsgit succeeds, rec
   `enumerateObjects`, `hasObject`, `resolveOidPrefix` and every reader now see alternate objects.
   Repositories without an alternates file are unaffected.
 
-### D6 — Write path: git's freshen (ADR-922)
+### D6 — Write path: git's freshen (R-922)
 
 `writeObject` (`write-object.ts`) gains one step **after hashing and before deflate**:
 
@@ -1232,12 +1232,12 @@ for source of store.sources:                            // primary first, then g
     else if freshenedPacks.has(hit.pack) → return true  // git's p->freshened, per pack instance
     else if await touch(source, `${packsDirIn(source.objectsDir)}/${hit.pack.name}.pack`)
       freshenedPacks.add(hit.pack); return true
-  if await probeLooseOid(ctx, id, source)               // cached fanout listing (ADR-926)
+  if await probeLooseOid(ctx, id, source)               // cached fanout listing (R-926)
      and await touch(source, looseObjectPathIn(source.objectsDir, id)) → return true
 return false
 
 touch(source, path):
-  if source.fs.utimeNow === undefined → false           // browser / user fs without it (ADR-925)
+  if source.fs.utimeNow === undefined → false           // browser / user fs without it (R-925)
   try { await source.fs.utimeNow(path); return true }
   catch (e) { if errorDataCode(e) === undefined → rethrow       // not an adapter refusal
               ctx.logger?.debug?.('objectStore: freshen refused', { path, code }); return false }
@@ -1252,13 +1252,13 @@ touch(source, path):
   loose file another writer created after the fanout cache was loaded) additionally runs
   `touch(primary, path)` — the freshen git's `access(F_OK)` would have performed — and returns the
   id either way (git's `finalize_object_file` treats `EEXIST` as success).
-- **Adapter without `utimeNow` (ADR-925: browser/OPFS, or a user `opts.fs` that omits it).**
+- **Adapter without `utimeNow` (R-925: browser/OPFS, or a user `opts.fs` that omits it).**
   Every `touch` is `false`, so `freshenObject` is `false` for every object and the local write
   runs — git's path when `utime` fails. Object already **loose** in the primary:
   `writeExclusive` reports `FILE_EXISTS`, the `touch` there is `false` too, the id is returned
   and the file is not rewritten. Object held only **packed** (any source): a duplicate loose copy
   is written in the primary — today's browser behaviour, unchanged.
-- **Stale loose listing (ADR-926).** The loose arm trusts the cached fanout listing; a loose copy
+- **Stale loose listing (R-926).** The loose arm trusts the cached fanout listing; a loose copy
   another process wrote into an **alternate** after this session listed that fanout dir is
   missed, so a local duplicate is written where git would freshen the donor's copy. Bytes and
   every read answer unchanged. (In the primary the same race ends in `FILE_EXISTS` → `touch`.)
@@ -1273,7 +1273,7 @@ touch(source, path):
 Symlinked directories inside a store: the Node write guard refuses a path whose ancestor is a
 symbolic link resolving outside the root, so an alternate whose `pack/` or fanout dir is a link
 leaving its objects dir gets a local copy where git bumps through the link (reads still work —
-ADR-625 reads are lexical). Narrow; recorded, not widened.
+R-625 reads are lexical). Narrow; recorded, not widened.
 
 Permission semantics: git's `utime(fn, NULL)` needs ownership **or** write permission; Node's
 `fs.utimes` with explicit times needs ownership. They differ only for a file that is writable
@@ -1294,7 +1294,7 @@ both reduce to "owner only" (WP8). Recorded, not an ADR-level divergence.
   bitmaps for its own pack (`pack-objects` disables them when not packing to stdout); the
   per-source bitmap search (§D13) therefore never runs under gc.
 
-### D8 — fsck (ADR-919, ADR-920, ADR-921)
+### D8 — fsck (R-919, R-920, R-921)
 
 - Universe: `enumerateObjects(ctx, { scope: 'all', includePacks: full, accessiblePacksOnly })`.
 - Content validation (`content-validation.ts:378`, `object-cache.ts:274`) reads loose bytes from
@@ -1305,10 +1305,10 @@ both reduce to "owner only" (WP8). Recorded, not an ADR-level divergence.
   `verify_bitmap_files` = every source's midx bitmap, then every source's pack bitmaps).
 - Commit-graph: git runs `commit-graph verify --object-dir <source>` per source
   (`builtin/fsck.c:1155`); tsgit's fsck has no commit-graph pass for the primary, so none is
-  added for alternates (ADR-921: "to the extent tsgit's fsck verifies that class today").
+  added for alternates (R-921: "to the extent tsgit's fsck verifies that class today").
 - A Tier-A midx fault in an alternate rejects the run (M4), as for the primary.
 - Store diagnostics are not fsck findings in git (they are stderr preamble); F5's exit 10 comes
-  from the missing objects. tsgit surfaces them through the ADR-914 channel.
+  from the missing objects. tsgit surfaces them through the R-914 channel.
 
 ### D8.1 — verify_pack parity
 
@@ -1371,10 +1371,10 @@ tsgit mapping:
   no content-reading member. No other file shape is ever opened.
 - **Threat**: a hostile repository author can point alternates anywhere the process can read.
   Disclosure is limited to files that parse as git objects/packs at object-shaped paths and are
-  then served as object content — identical to git (ADR-625 §7.2: read escapes are git's model;
+  then served as object content — identical to git (R-625 §7.2: read escapes are git's model;
   git cannot both support alternates and refuse outside reads). Loose reads do not verify the
   hash by default — same as git; fsck does.
-- **Write surface added outside the repository (ADR-922) — needs the security review's sign-off.**
+- **Write surface added outside the repository (R-922) — needs the security review's sign-off.**
   Exactly one operation, `utimeNow`, on exactly two path shapes inside an alternate's realpath'd
   objects dir: `<alt>/<2 hex>/<38 hex>` (the loose file of the id being written) and
   `<alt>/pack/pack-<hex>.pack` (the pack the lookup returned for that id). It is issued only
@@ -1393,17 +1393,17 @@ tsgit mapping:
 - **DoS**: depth capped at 6 levels, dedupe makes cycles terminate; the list file is read whole
   (git reads it whole, no cap) — a hostile multi-GB list is the same exposure git has.
 - **Containment**: alternates do not widen the main adapter's root set or its write guard; each
-  alternate's capability is confined to its own objects dir (ADR-915). Windows: `git-path-syntax.ts` covers drive/UNC forms; `\\?\` long paths pass through the
+  alternate's capability is confined to its own objects dir (R-915). Windows: `git-path-syntax.ts` covers drive/UNC forms; `\\?\` long paths pass through the
   Node adapter unchanged.
 
-### D10 — Diagnostics (ADR-914)
+### D10 — Diagnostics (R-914)
 
 Adopted: emitted once per resolution via `ctx.logger?.warn?.('objectStore: unusable
 alternate', { reason, path, listedIn })` (house precedent) **and** exposed as data by
 `objectSources(ctx)` → `{ sources: [{ objectsDir, local }], unusable: AlternateDiagnostic[] }`.
 The view is also the interop oracle for O1 (`count-objects -v` `alternate:` lines).
 
-### D11 — The `utimeNow` port operation (ADR-922, ADR-915)
+### D11 — The `utimeNow` port operation (R-922, R-915)
 
 ```ts
 // src/ports/file-system.ts — FileSystem, next to `chmod`
@@ -1428,10 +1428,10 @@ precedent: adding a required member to the public port would break every user-su
 |---|---|
 | Node (`node-file-system.ts`) | `chmod`'s template (L1543): `resolveWrite(path)` → `assertLeafSafeToWrite(real, path)` → `runFs(() => this.fsOps.utimes(real, now, now), path)` with `now = new Date()`; `FsOperations` (`fs-operations.ts` L24) gains `'utimes'` |
 | Memory (`memory-file-system.ts`) | `chmod`'s template (L425): `walk(path, 'no-follow')`; symlink leaf → `permissionDenied`; unoccupied → `fileNotFound`; else the private `touch(normalized)` (L617), which already sets `ctimeMs`/`mtimeMs` to `Date.now()` (a real `utime` moves ctime too) |
-| Browser (`browser-file-system.ts`) | **omitted** — OPFS exposes `File.lastModified` read-only; the only way to move it is to rewrite the file (ADR-925) |
+| Browser (`browser-file-system.ts`) | **omitted** — OPFS exposes `File.lastModified` read-only; the only way to move it is to rewrite the file (R-925) |
 | `wrapFsValidator` (`src/repository/wrap-fs-validator.ts`) | `guardedUtimeNow`, modelled on `guardedAtomicRename` (L96–110): forwarded only when present, behind the **write** guard |
 
-Write-surface audit (`tooling/audit-write-surfaces.ts`, ADR-140 grammar): the new module
+Write-surface audit (`tooling/audit-write-surfaces.ts`, R-140 grammar): the new module
 `src/application/primitives/internal/freshen-object.ts` opens with
 
 ```
@@ -1450,7 +1450,7 @@ bytes, so `byte-identical` cannot apply; what the interop proves is the readback
 local object set equals git's peer (no duplicate copy) and `git fsck` accepts it — plus the set
 of files whose mtime moved. `write-object.ts` keeps its own `looseObject` block unchanged.
 
-### D12 — Commit-graph per source (ADR-921, Pin CG)
+### D12 — Commit-graph per source (R-921, Pin CG)
 
 `internal/read-commit-graph.ts`, `loadGraphUncached` (L203) becomes:
 
@@ -1489,9 +1489,9 @@ loadChain(holder):                                       // load_commit_graph_ch
   tsgit writes no split chain, so a borrower's write is git's non-split `--reachable`).
 - Behaviour change without alternates: a chain with a missing **non-base** layer now serves its
   prefix (today: absent), and a corrupt single file no longer hides a valid chain. Speed only.
-- The warning goes to the logger only (ADR-927); tests assert it through an injected logger.
+- The warning goes to the logger only (R-927); tests assert it through an injected logger.
 
-### D13 — Bitmaps per source (ADR-921, Pin BM)
+### D13 — Bitmaps per source (R-921, Pin BM)
 
 `internal/closure-engine.ts`, `tryBitmapClosure` (L333):
 
@@ -1515,7 +1515,7 @@ decline keeps today's semantics (the next candidate, then the walk; BM5). Caller
 artefact answered is not public data, so BM2–BM4 are unit-pinned; BM1/BM5/BM6 are interop rows
 (result set + `tier`, or the refusal).
 
-### D14 — `archive` attributes and `export-ignore` (ADR-933, Pin E)
+### D14 — `archive` attributes and `export-ignore` (R-933, Pin E)
 
 **Attribute source = the archived tree.** `internal/read-gitattributes.ts` splits today's
 `buildAttributeProvider(ctx)` into a source-agnostic core and two directory readers:
@@ -1571,7 +1571,7 @@ invalid tree object inside an ignored subtree refuses at the walk, mid-stream �
 `unpack_trees`, before any output (the lazy-stream posture of F7, pre-existing for every walk
 failure).
 
-### D15 — `export-subst`: git's user-format expander (ADR-933, Pin S)
+### D15 — `export-subst`: git's user-format expander (R-933, Pin S)
 
 **Where it runs.** `entryFor` (§D14) for a regular file (`100644`/`100755`, S5) with
 `export-subst` set:
@@ -1662,7 +1662,7 @@ three formats through `ctx.command` (the `CommandRunner` port; OpenPGP: `gpg.pro
 --status-fd=1 --verify <sig-file> -`, status lines parsed as `parse_gpg_output`; SSH:
 `ssh-keygen -Y find-principals`/`-Y verify` with `gpg.ssh.allowedSignersFile` and
 `gpg.ssh.revocationFile`; X.509: `gpgsm`). The signature is written to a transient file under
-the git dir (`<gitDir>/.git_vtag_tmpXXXXXX` (git's own temp-file name, created exclusively), beside the SSH-signing buffer `.git_signing_buffer_tmpXXXXXX` in `sign-payload.ts`; declared in a `@writes` block, ADR-138) (git uses `$TMPDIR`; tsgit has no temp
+the git dir (`<gitDir>/.git_vtag_tmpXXXXXX` (git's own temp-file name, created exclusively), beside the SSH-signing buffer `.git_signing_buffer_tmpXXXXXX` in `sign-payload.ts`; declared in a `@writes` block, R-138) (git uses `$TMPDIR`; tsgit has no temp
 port), removed in `finally`. Without a `CommandRunner` (browser) or when the program cannot be
 spawned, the result is git's cannot-exec outcome: `N`, empty fields, `undefined` trust (S14).
 
@@ -1685,7 +1685,7 @@ is DC-21.
 tables (Unicode widths, encoders). ~2,400 lines of `src/` and ~4,400 of tests — about as large
 as the rest of this feature combined (Parts 17a–21).
 
-### D16 — `merge` writes `ORIG_HEAD` where git does (ADR-226, Pin OH)
+### D16 — `merge` writes `ORIG_HEAD` where git does (R-226, Pin OH)
 
 `commands/merge.ts` `computeMerge` (L163–200): the `ourId === theirId` short-circuit (L178)
 goes — git computes the base for that case too (its Stryker note already records the
@@ -1698,7 +1698,7 @@ MERGE_MSG → index`. Its "refuse before any write" guarantee now excludes `ORIG
 so M5ac compares `ORIG_HEAD` too. `pull` and `submodule update` (merge mode) inherit it, as git's
 `pull` runs `merge`. No reflog (OH1–OH9), unchanged.
 
-### D17 — the delta search skips objects above `core.bigFileThreshold` (ADR-226, Pin BT)
+### D17 — the delta search skips objects above `core.bigFileThreshold` (R-226, Pin BT)
 
 `domain/storage/delta-policy.ts`: `DeltaPolicy` gains `bigFileThreshold: number` and
 `resolveDeltaPolicy(config, bigFileThreshold)` takes it; a new pure
@@ -1747,7 +1747,7 @@ above the threshold (512 MiB default).
 - **Write path (freshen).** Writing a **new** object: per source one memoised `assertLoadable`,
   one `registry.lookup` (fanout binary search per pack/midx, in memory), one cached loose probe —
   the first probe of a fanout prefix in a session costs one `readdir` of that fanout dir per
-  source (ADR-926) — then today's deflate + `writeExclusive`. Writing an object that **already
+  source (R-926) — then today's deflate + `writeExclusive`. Writing an object that **already
   exists**: one `utimeNow` (for a pack, at most once per pack per session) and **no** deflate,
   no write — cheaper than today, which deflates and fails `writeExclusive` on a loose hit and
   writes a duplicate on a packed hit. New fixed cost: the first `writeObject` of a session now
@@ -1840,8 +1840,8 @@ and 6d need Part 6b; 6c and 6d are independent of each other.
 - Gate: the existing suites unchanged and green (no expectation edits); mutation on touched lines.
 
 **Part 4 — chain resolution (`internal/alternate-chain.ts`)** · src ~220 / tests ~450
-- `resolveObjectSources(ctx, io: AlternateChainIo)` + realpath walk (ADR-917) over
-  `io.probe` + diagnostics (ADR-914, ADR-916) + comparator honouring `core.ignoreCase`.
+- `resolveObjectSources(ctx, io: AlternateChainIo)` + realpath walk (R-917) over
+  `io.probe` + diagnostics (R-914, R-916) + comparator honouring `core.ignoreCase`.
 - Unit tests on the memory adapter (symlinks supported there): Pins R, N, D, U rows; property:
   resolution terminates and yields distinct `objectsDir`s for an arbitrary directed graph of
   alternates (lens 2, 100).
@@ -1850,7 +1850,7 @@ and 6d need Part 6b; 6c and 6d are independent of each other.
 - New `object-store.ts` (`getObjectStore`, `peekObjectStore`, `objectSources`); re-point
   `read-object.ts` `getPackRegistry`/`peekPackRegistry`/`refreshPackRegistry` at
   `store.primary.registry`; `disposePackRegistry` → `store.dispose()`.
-- Capability (§D3, ADR-915/916): `src/repository.ts` `RuntimeFallback` (L301, add
+- Capability (§D3, R-915/R-916): `src/repository.ts` `RuntimeFallback` (L301, add
   `makeConfinedFs`), the facade beside `worktreeFs` (L595–625: narrowing + per-`objectsDir`
   memo), `src/index.node.ts` (beside `makeWorktreeFs` L175), `src/ports/context.ts` (`Context`
   gains optional `objectSourceAccess` and `alternatePathProbe`, beside `worktreeFs` L328),
@@ -1884,7 +1884,7 @@ and 6d need Part 6b; 6c and 6d are independent of each other.
 - Tests: memory-adapter Contexts with a hand-written alternates file; M2/M3 ordering; miss
   retry discovers a pack added to an alternate after first scan.
 
-**Part 6b — streamed blob open in git's stream order (§D4.1, ADR-928, ADR-929)** · src ~190 / tests ~420
+**Part 6b — streamed blob open in git's stream order (§D4.1, R-928, R-929)** · src ~190 / tests ~420
 - Context to pre-load:
   - `src/application/primitives/internal/blob-source.ts`: `openBlobSource(ctx, id,
     maxBufferedBytes, options?: OpenBlobSourceOptions)` (L96) — `OpenBlobSourceOptions`
@@ -1894,7 +1894,7 @@ and 6d need Part 6b; 6c and 6d are independent of each other.
     returning a `LocatedBlob` (`{ source, arm: 'loose', compressed } | { source, arm: 'pack',
     hit, entry }`) and `serveLocated` (the existing `resolveLoose` L308, `resolvePackBase`,
     `resolvePackDelta` — the latter takes `located.source.registry`); `verifyStoredObject`
-    (L214) / `hashStoredObject` (L225): type probe, then the order by type (ADR-929). Export
+    (L214) / `hashStoredObject` (L225): type probe, then the order by type (R-929). Export
     `locateBlob` / `serveLocatedBlob` (the two halves, §D4.1 end) and keep `openBlobSource` as
     their composition.
   - `src/application/primitives/stream-blob.ts` `streamBlob` (L14): passes `{ ...options, order:
@@ -1932,7 +1932,7 @@ and 6d need Part 6b; 6c and 6d are independent of each other.
   (no throw); `serveLocatedBlob` of a located loose / pack-base / pack-delta entry serves today's
   bytes; `openBlobSource` = composition (a miss → `objectNotFound`).
 
-**Part 6c — every streaming reader + the every-source gate (§D4.2, §D4.4 functions and `buildPack`/`push`, ADR-930)** · src ~165 / tests ~450
+**Part 6c — every streaming reader + the every-source gate (§D4.2, §D4.4 functions and `buildPack`/`push`, R-930)** · src ~165 / tests ~450
 - Context to pre-load:
   - `src/application/primitives/object-store.ts` (Part 5): add `assertEverySourceLoadable(ctx)`
     and `everySourceLoadable(ctx)` over `store.sources` (`source.registry.assertLoadable()`,
@@ -1982,7 +1982,7 @@ and 6d need Part 6b; 6c and 6d are independent of each other.
 - Mutation focus: the strict `>` in archive and deltify, the regular-mode conjunct, gate before the
   first read in `buildPack`, `maxBytes` before the open.
 
-**Part 6d — git's residue of a refused streamed write + the pre-write gates (§D4.3, §D4.4 call sites, ADR-931)** · src ~130 / tests ~450
+**Part 6d — git's residue of a refused streamed write + the pre-write gates (§D4.3, §D4.4 call sites, R-931)** · src ~130 / tests ~450
 - Context to pre-load:
   - `src/application/primitives/internal/write-working-tree-file.ts`: new `writeStreamedBlob(ctx,
     fullPath, id, mode?)` and private `createEmptyOutput`; `writeRegularFileStream` (L129) and the
@@ -2036,9 +2036,9 @@ and 6d need Part 6b; 6c and 6d are independent of each other.
   exit — primary loose hit (mtime advanced, no write); primary pack hit (`.pack` advanced,
   `.idx`/`.rev` not, no loose file); cruft-only (written; cruft files untouched); same pack twice
   in a session (one `utimeNow` — spy); `utimeNow` refused (written); `utimeNow` absent (written;
-  ADR-925) and absent with the object already loose in the primary (`FILE_EXISTS`, id returned,
+  R-925) and absent with the object already loose in the primary (`FILE_EXISTS`, id returned,
   file not rewritten); a loose copy added to an alternate after its fanout listing was cached
-  (local copy written — ADR-926);
+  (local copy written — R-926);
   alternate loose / alternate pack hit; refusal in the primary then alternate hit (WP4); a
   non-adapter error propagates; `FILE_EXISTS` → `touch` called; Tier-A midx in an alternate
   rejects the write (W5). Any existing write-object row asserting a loose file for an
@@ -2082,8 +2082,8 @@ and 6d need Part 6b; 6c and 6d are independent of each other.
 **Part 12 — fsck** · src ~200 / tests ~400
 - `commands/fsck.ts` L90 universe; `internal/fsck/{object-cache,content-validation,object-presence,
   pack-health,rev-index-health,midx-health,bitmap-health,refs-verify}.ts` per source (bitmap
-  order per `verify_bitmap_files`); finding attribution per ADR-920 (`internal/fsck/types.ts`
-  pack-class variants L60–93); `docs/design/fsck.md` L238/L500/L666 per ADR-919.
+  order per `verify_bitmap_files`); finding attribution per R-920 (`internal/fsck/types.ts`
+  pack-class variants L60–93); `docs/design/fsck.md` L238/L500/L666 per R-919.
 
 **Part 13 — lookup interop** · interop ~500 + ~650
 - Two new files: `test/integration/alternates-interop.test.ts` (every row below except M5) and
@@ -2110,7 +2110,7 @@ and 6d need Part 6b; 6c and 6d are independent of each other.
   | M5c / M5d | threshold 5 → 0 / 6 → 128 | `streamBlob(B)` bytes `small\n` / refusal |
   | M5e / M5f | threshold 1: `delt` 0 / `base` 128 | `streamBlob(delt)` bytes / `streamBlob(base)` refusal |
   | M5g / M5h | `update-ref refs/tags/tb B` 128 / `… tc HEAD` 0 | `updateRef` to B refusal, ref absent / to HEAD succeeds |
-  | M5i | `checkout -- f` 128 | `checkout({ paths: ['f'] })` refusal; `f` exists, size 0 (ADR-931) |
+  | M5i | `checkout -- f` 128 | `checkout({ paths: ['f'] })` refusal; `f` exists, size 0 (R-931) |
   | M5j | `checkout -- lnk` 0 | `checkout({ paths: ['lnk'] })` restores the link |
   | M5k | `diff --stat -w HEAD~1 HEAD` 0 | `diff` with `ignoreWhitespace: 'all'` succeeds, same changed paths |
   | M5l | B also loose (copied in with `writeLooseObject`): `cat-file blob B` 0, `checkout -- f` 0 | `streamBlob(B)` bytes; checkout restores `f` |
@@ -2139,7 +2139,7 @@ and 6d need Part 6b; 6c and 6d are independent of each other.
 **Part 14 — gc/fsck interop, parity, bench, docs** · interop ~350 / other ~200
 - `test/integration/alternates-gc-fsck-interop.test.ts`: G1–G5, F1–F5.
 - `test/parity/scenarios/`: extend Part 5's scenario — one cross-adapter row (memory + node)
-  with an in-root alternate; one memory row for an out-of-root alternate (ADR-916).
+  with an in-root alternate; one memory row for an out-of-root alternate (R-916).
 - `test/bench/`: the `bench:ab` rows of §Perf (`cat-file`, `log`, `status`, `add`).
 
 **Revision #4 parts (Parts 15–23).** Dependency order: Parts 6c and 15 → 16 → 21; Part 17a → 17b, 17c,
@@ -2297,39 +2297,39 @@ DC-21); Part 21 needs 6c, 16, 17a–c, 18a–b, 19a–b, 20. Part 22 depends on 
 
 ## Decisions
 
-### Ratified (ADR-914 … ADR-933)
+### Ratified (R-914 … R-933)
 
 | DC | ADR | outcome |
 |---|---|---|
-| DC-1 | ADR-914 | unusable alternates: `logger.warn` + structured `objectSources(ctx)` view; never throw |
-| DC-2 | ADR-915 | one capability per alternate, confined to its objects dir: confined reader + confined `utimeNow`; metadata-only probe for the realpath walk (user-ratified) |
-| DC-3 | ADR-916 | an adapter-refused alternate is skipped as `unreachable`; OPFS resolves absolute paths in its sandbox |
-| DC-4 | ADR-917 | realpath emulated through the port (`lstat`+`readlink` walk, missing leaf tolerated) |
-| DC-5 | ADR-918 | explicit `ObjectSource`/`SourceLocation`; `ObjectStore` memo; `getPackRegistry` stays primary |
-| DC-6, DC-7 | ADR-919 | fsck audits every source; supersedes ADR-412's alternates bullet |
-| DC-8 | ADR-920 | pack-class fsck findings carry an optional `objectsDir` |
-| DC-9 | ADR-921 | **every acceleration file per source, exactly as git** (user-ratified; deviates from the draft's recommendation) — §D12, §D13 |
-| DC-10 | ADR-922 | **full git freshen on write, primary included** (user-ratified; deviates from the draft's recommendation) — §D6, §D11 |
-| DC-11 | ADR-923 | `GIT_ALTERNATE_OBJECT_DIRECTORIES` unsupported |
-| DC-12 | ADR-924 | chain resolved lazily, once per session; `refresh()` re-reads add-only (user-ratified) |
-| DC-13 | ADR-925 | browser/OPFS omits `utimeNow`; every freshen there fails and the local write runs; an already-loose object is found present by the exclusive write (§D6, §D11) |
-| DC-14 | ADR-926 | the freshen's loose arm consults the cached fanout listing and calls `utimeNow` only on a hit; a stale listing yields a harmless local duplicate (§D6) |
-| DC-15 | ADR-927 | commit-graph missing-layer warning → `logger.warn` only, no structured surface (§D12) |
-| DC-16 | ADR-928 | **streamed blob open follows git's per-source stream order, fall-through and refusal included** (user-ratified; deviates from the draft's recommendation) — §D4.1, Pin M5 |
-| DC-17 | ADR-929 | `verifyStoredObject`: header-only type probe, then `'stream'` for a blob, `'in-core'` otherwise — git's `parse_object` sequence (adopted as recommended) — §D4.1 |
-| DC-18 | ADR-930 | **every git streaming reader follows the stream order**: `cat-file --batch` blob contents and `show <blob>` always, `archive` / `pack-objects` above `core.bigFileThreshold` under git's condition (user-ratified; deviates from the draft's recommendation) — §D4.2 |
-| DC-19 | ADR-931 | **a refused streamed checkout leaves git's empty file** (user-ratified; deviates from the draft's recommendation) — §D4.3 |
-| DC-20 | ADR-932 | the refused streamed write creates the empty file **on refusal** (locate first; create + rethrow on a locate refusal) — adopted as recommended (option b) — §D4.3 |
-| — | ADR-933 | **`archive` honours `export-ignore` and `export-subst`** (user-ratified; folded into this feature) — §D14, §D15 |
+| DC-1 | R-914 | unusable alternates: `logger.warn` + structured `objectSources(ctx)` view; never throw |
+| DC-2 | R-915 | one capability per alternate, confined to its objects dir: confined reader + confined `utimeNow`; metadata-only probe for the realpath walk (user-ratified) |
+| DC-3 | R-916 | an adapter-refused alternate is skipped as `unreachable`; OPFS resolves absolute paths in its sandbox |
+| DC-4 | R-917 | realpath emulated through the port (`lstat`+`readlink` walk, missing leaf tolerated) |
+| DC-5 | R-918 | explicit `ObjectSource`/`SourceLocation`; `ObjectStore` memo; `getPackRegistry` stays primary |
+| DC-6, DC-7 | R-919 | fsck audits every source; supersedes R-412's alternates bullet |
+| DC-8 | R-920 | pack-class fsck findings carry an optional `objectsDir` |
+| DC-9 | R-921 | **every acceleration file per source, exactly as git** (user-ratified; deviates from the draft's recommendation) — §D12, §D13 |
+| DC-10 | R-922 | **full git freshen on write, primary included** (user-ratified; deviates from the draft's recommendation) — §D6, §D11 |
+| DC-11 | R-923 | `GIT_ALTERNATE_OBJECT_DIRECTORIES` unsupported |
+| DC-12 | R-924 | chain resolved lazily, once per session; `refresh()` re-reads add-only (user-ratified) |
+| DC-13 | R-925 | browser/OPFS omits `utimeNow`; every freshen there fails and the local write runs; an already-loose object is found present by the exclusive write (§D6, §D11) |
+| DC-14 | R-926 | the freshen's loose arm consults the cached fanout listing and calls `utimeNow` only on a hit; a stale listing yields a harmless local duplicate (§D6) |
+| DC-15 | R-927 | commit-graph missing-layer warning → `logger.warn` only, no structured surface (§D12) |
+| DC-16 | R-928 | **streamed blob open follows git's per-source stream order, fall-through and refusal included** (user-ratified; deviates from the draft's recommendation) — §D4.1, Pin M5 |
+| DC-17 | R-929 | `verifyStoredObject`: header-only type probe, then `'stream'` for a blob, `'in-core'` otherwise — git's `parse_object` sequence (adopted as recommended) — §D4.1 |
+| DC-18 | R-930 | **every git streaming reader follows the stream order**: `cat-file --batch` blob contents and `show <blob>` always, `archive` / `pack-objects` above `core.bigFileThreshold` under git's condition (user-ratified; deviates from the draft's recommendation) — §D4.2 |
+| DC-19 | R-931 | **a refused streamed checkout leaves git's empty file** (user-ratified; deviates from the draft's recommendation) — §D4.3 |
+| DC-20 | R-932 | the refused streamed write creates the empty file **on refusal** (locate first; create + rethrow on a locate refusal) — adopted as recommended (option b) — §D4.3 |
+| — | R-933 | **`archive` honours `export-ignore` and `export-subst`** (user-ratified; folded into this feature) — §D14, §D15 |
 
-### Adopted under ADR-226 (faithful) — revision #3
+### Adopted under R-226 (faithful) — revision #3
 
-Each sub-choice below surfaced while folding ADR-930/931 and reduced to "reproduce git" vs
+Each sub-choice below surfaced while folding R-930/R-931 and reduced to "reproduce git" vs
 "diverge"; the faithful option is designed, none is a candidate.
 
 | # | sub-choice | adopted (pin) |
 |---|---|---|
-| F1 | ADR-930's `pack-objects` premise: git dies at start-up on any unloadable source, before streaming (`prepare_in_pack_by_idx`) | `buildPack` gates every source before any read — covers `packObjects`, `bundleCreate`, `gc`, and `push` when it needs pack data (M5u–M5w, M5af); the stream routing of ADR-930 is kept and changes only the copy served (§D4.2) |
+| F1 | R-930's `pack-objects` premise: git dies at start-up on any unloadable source, before streaming (`prepare_in_pack_by_idx`) | `buildPack` gates every source before any read — covers `packObjects`, `bundleCreate`, `gc`, and `push` when it needs pack data (M5u–M5w, M5af); the stream routing of R-930 is kept and changes only the copy served (§D4.2) |
 | F2 | Writers that git refuses **before** writing, through an every-source abbreviation tsgit never computes | the every-source gate at git's point: `merge`, `cherry-pick`, `revert`, `rebase`, `checkout` from a detached HEAD (M5ac, M5ad; §D4.4) |
 | F3 | Residue under `applyChangeset`'s concurrent wave (arbitrary subset) vs git's index-order prefix | sequential wave in changeset order when any source is unloadable; concurrent otherwise (M5aa; §D4.3) |
 | F4 | A streamed write whose blob is absent everywhere | occupant removed first, no file left (git: unlink, create, NULL stream, unlink, in-core failure) |
@@ -2340,9 +2340,9 @@ Each sub-choice below surfaced while folding ADR-930/931 and reduced to "reprodu
 | F9 | `buildPack` routing condition | "blob above the threshold", no reuse term — tsgit always re-encodes, i.e. reads git's `--no-reuse-object` set (§D4.2) |
 | F10 | A delete-only `push` would hit F1's gate through its empty pack; git sends no pack for it | `push` skips `buildPack` and the packfile when no command needs pack data (M5ae, M5af; §D4.4) |
 
-### Adopted under ADR-226 (faithful) — revision #4
+### Adopted under R-226 (faithful) — revision #4
 
-Each sub-choice below surfaced while folding ADR-933 and the two pre-existing gaps, and reduced
+Each sub-choice below surfaced while folding R-933 and the two pre-existing gaps, and reduced
 to "reproduce git" vs "diverge"; the faithful option is designed, none is a candidate.
 
 | # | sub-choice | adopted (pin) |
@@ -2371,8 +2371,8 @@ to "reproduce git" vs "diverge"; the faithful option is designed, none is a cand
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-21 | How `export-subst` transcodes for a commit whose `encoding` header is not UTF-8 (G19). git uses `iconv`; tsgit has no dependency and only the platform's WHATWG `TextDecoder` (decode-only, a smaller label set than `iconv`) | (a) **WHATWG-backed**: decode with `TextDecoder(label, { fatal: true })`; encoders derived from the decoder and memoised per label — single-byte labels by 256 decodes, the CJK labels (Shift_JIS, EUC-JP, EUC-KR, GBK, Big5) by one pass over their 65 536 two-byte sequences; forms outside that pass (`gb18030` four-byte, EUC-JP three-byte), labels WHATWG lacks and any failure behave as git's failed `iconv` (buffer unconverted) — the residual is recorded in the ADR; (b) **byte-transparent**: never transcode — exact for every UTF-8 commit and for non-UTF-8 commits whose files and inserted text are ASCII; diverges on the S16c/S16d shapes; (c) **refuse** expansion for a non-UTF-8 commit — a refusal git does not have | **(a)** | (a) matches git on every label both stacks know, including S16c/S16d, at ~150 `src` lines and a one-off table build only when such a commit is archived; (b) costs nothing but ships known-wrong bytes for any non-UTF-8 commit whose expansion touches the header and whose file holds non-ASCII text before it; (c) adds a divergence (ADR-226) to avoid one |
-| DC-22 | Where signature verification puts the detached signature `gpg`/`ssh-keygen` read from a file (git: a `$TMPDIR` temp file; tsgit's `FileSystem` is repo-rooted and has no temp port) | (a) **transient file under the git dir** (`<gitDir>/.git_vtag_tmpXXXXXX` (git's own temp-file name, created exclusively)), removed in `finally` — the `sign-payload.ts` SSH-signing precedent; `archive` gains a `@writes` entry (ADR-138) for a read-only command; (b) **adapter-owned temp file**: `CommandRunner` gains an optional "stage these bytes as a file argument" capability, the Node adapter writing under `os.tmpdir()` — git's location, a port change on one adapter; (c) **no verification**: `%G*` always renders the unsigned outcome — a divergence for signed commits | **(a)** | (a) reuses the existing signing mechanism and confines the write to the git dir; the transient file is the only observable difference from git and exists only while the process runs. (b) matches git's location at the cost of a port extension used by one caller. (c) ships wrong `%G?` bytes for every signed commit |
+| DC-21 | How `export-subst` transcodes for a commit whose `encoding` header is not UTF-8 (G19). git uses `iconv`; tsgit has no dependency and only the platform's WHATWG `TextDecoder` (decode-only, a smaller label set than `iconv`) | (a) **WHATWG-backed**: decode with `TextDecoder(label, { fatal: true })`; encoders derived from the decoder and memoised per label — single-byte labels by 256 decodes, the CJK labels (Shift_JIS, EUC-JP, EUC-KR, GBK, Big5) by one pass over their 65 536 two-byte sequences; forms outside that pass (`gb18030` four-byte, EUC-JP three-byte), labels WHATWG lacks and any failure behave as git's failed `iconv` (buffer unconverted) — the residual is recorded in the ADR; (b) **byte-transparent**: never transcode — exact for every UTF-8 commit and for non-UTF-8 commits whose files and inserted text are ASCII; diverges on the S16c/S16d shapes; (c) **refuse** expansion for a non-UTF-8 commit — a refusal git does not have | **(a)** | (a) matches git on every label both stacks know, including S16c/S16d, at ~150 `src` lines and a one-off table build only when such a commit is archived; (b) costs nothing but ships known-wrong bytes for any non-UTF-8 commit whose expansion touches the header and whose file holds non-ASCII text before it; (c) adds a divergence (R-226) to avoid one |
+| DC-22 | Where signature verification puts the detached signature `gpg`/`ssh-keygen` read from a file (git: a `$TMPDIR` temp file; tsgit's `FileSystem` is repo-rooted and has no temp port) | (a) **transient file under the git dir** (`<gitDir>/.git_vtag_tmpXXXXXX` (git's own temp-file name, created exclusively)), removed in `finally` — the `sign-payload.ts` SSH-signing precedent; `archive` gains a `@writes` entry (R-138) for a read-only command; (b) **adapter-owned temp file**: `CommandRunner` gains an optional "stage these bytes as a file argument" capability, the Node adapter writing under `os.tmpdir()` — git's location, a port change on one adapter; (c) **no verification**: `%G*` always renders the unsigned outcome — a divergence for signed commits | **(a)** | (a) reuses the existing signing mechanism and confines the write to the git dir; the transient file is the only observable difference from git and exists only while the process runs. (b) matches git's location at the cost of a port extension used by one caller. (c) ships wrong `%G?` bytes for every signed commit |
 
 ## Test strategy
 
@@ -2409,7 +2409,7 @@ to "reproduce git" vs "diverge"; the faithful option is designed, none is a cand
   `object-freshen-interop.test.ts` (Part 8, `interopSurface: objectFreshen`),
   `alternates-acceleration-interop.test.ts` (Parts 9–10), `alternates-gc-fsck-interop.test.ts`
   (Part 14). Reconstruct X1 from `ambiguousOidPrefix` data and O1 from `objectSources()`; fsck rows
-  compare structured findings + exit bits to git's (ADR-249). Immutable-file rows are darwin-only
+  compare structured findings + exit bits to git's (R-249). Immutable-file rows are darwin-only
   (`chflags uchg`). Revision #4 adds `archive-export-interop.test.ts` (Parts 16, 21) and rows in
   `merge-interop.test.ts` (Part 22) and `delta-pack-interop.test.ts` (Part 23).
 - **Archive attributes** (Parts 15–16): attribute-resolution unit rows for directory-only
@@ -2434,7 +2434,7 @@ to "reproduce git" vs "diverge"; the faithful option is designed, none is a cand
 
 ## Out of scope
 
-- `GIT_ALTERNATE_OBJECT_DIRECTORIES` — ADR-923.
+- `GIT_ALTERNATE_OBJECT_DIRECTORIES` — R-923.
 - `objects/info/http-alternates`, dumb HTTP — fenced.
 - Producing borrowers: `clone --reference/--shared/--dissociate` options — fenced.
 - `repack -a -d` dissociation; a `local` option on tsgit's `packObjects` (git's default includes
@@ -2445,12 +2445,12 @@ to "reproduce git" vs "diverge"; the faithful option is designed, none is a cand
   — fetch negotiation optimisation; FE1's "already have" holds without it.
 - A rendered `count-objects` command — not needed; `objectSources()` carries the data.
 - Commit-graph **verification** in fsck — tsgit's fsck has no commit-graph pass for the primary;
-  ADR-921 scopes fsck coverage to the classes tsgit verifies today.
+  R-921 scopes fsck coverage to the classes tsgit verifies today.
 - Commit-graph **writing** as a split chain on top of an alternate's layers (CG3's write half) —
   tsgit writes single-file graphs only; unchanged.
 - Abbreviations git prints **after** its writes (`commit`'s summary line, `reset`'s `HEAD is now
   at`): git exits 128 with the on-disk change made; tsgit succeeds — exit status only, the M5k /
-  ADR-249 precedent.
+  R-249 precedent.
 - `worktree add` in a borrower with an unloadable alternate: not pinned; tsgit's writes go through
   `applyChangeset` and inherit §D4.3.
 - Observed, not changed here (discuss before scheduling): tsgit's chain-file grammar

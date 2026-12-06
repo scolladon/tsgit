@@ -459,4 +459,4 @@ process.exit(result.exitCode);
 
 - Primitives: [`readObject`](../primitives/read-object.md), [`enumerateObjects`](../primitives/internals.md#enumerateobjects), [`walkCommits`](../primitives/walk-commits.md)
 - Related commands: [`catFile`](cat-file.md), [`revParse`](rev-parse.md)
-- ADRs: [627](../../adr/627-boolean-config-values-are-refused-as-git-refuses-them.md), [907](../../adr/907-whole-object-loose-reads-bound-the-inflate-to-the-size-claim.md) (amended 2026-09-28 for the commit/tree/tag hash-path parity, `core.bigFileThreshold`, and the never-typed/`has_object_pack` rule above)
+- Rulings: [R-1346](../../RULINGS.md), [R-907](../../RULINGS.md) (amended 2026-09-28 for the commit/tree/tag hash-path parity, `core.bigFileThreshold`, and the never-typed/`has_object_pack` rule above)

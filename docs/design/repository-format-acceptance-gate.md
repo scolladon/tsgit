@@ -7,9 +7,9 @@
 > accepted name rather than misreading it. tsgit today opens a version-99 repository, reports
 > a SHA-256 repository as corrupt rather than unsupported, and opens a `compatObjectFormat`
 > repository git refuses outright.
-> Status: ratified — [ADR-666] (the tier split), [ADR-667] (the accepted set), [ADR-668] (the
-> two gate codes), [ADR-682] (the third tier the refusals attach to, and the mechanical guard
-> that makes it safe), [ADR-685] (the one point-of-use code); paired with [ADR-679] (the shared
+> Status: ratified — [R-666] (the tier split), [R-667] (the accepted set), [R-668] (the
+> two gate codes), [R-682] (the third tier the refusals attach to, and the mechanical guard
+> that makes it safe), [R-685] (the one point-of-use code); paired with [R-679] (the shared
 > dropped-scope rule). Every candidate this design raised is settled. One new candidate — DN-3,
 > the guard's granularity — is open.
 
@@ -43,7 +43,7 @@ It already owns the machinery this feature needs: `scanConfigFile` (absent/non-r
 (last-wins, case-insensitive on section and key, 1-based `line`), `pickScoped`
 (`<gitDir>/config.worktree` beats `<commonDir>/config` when `extensions.worktreeConfig` is
 true), and it already **throws at open time** — `configBadBooleanValue` for a malformed
-`core.bare`, `configMissingValue` for a valueless `core.worktree` ([ADR-664]).
+`core.bare`, `configMissingValue` for a valueless `core.worktree` ([R-664]).
 
 The command tier is, today, two asserts in
 `src/application/primitives/internal/repo-state.ts`:
@@ -65,8 +65,8 @@ export const assertOperationalRepository = async (ctx: Context): Promise<FilePat
 
 `assertRepository` is taken by fifteen call sites — all nine `config` verbs (`config.ts`) and
 all six `remote` verbs (`remote.ts`); every other command takes `assertOperationalRepository`
-(45 modules, [ADR-639]). §1f measures that **neither** of those two memberships is the
-acceptance tier's: the surviving set is exactly four, narrower than both. [ADR-682] resolves
+(45 modules, [R-639]). §1f measures that **neither** of those two memberships is the
+acceptance tier's: the surviving set is exactly four, narrower than both. [R-682] resolves
 that mismatch by adding a **third** tier between them, so the shape this design targets is:
 
 ```
@@ -113,37 +113,37 @@ defect: tsgit *operates* a repository git refuses outright.
 
 ### Binding constraints
 
-- **Prime directive** ([ADR-226]): match canonical git's observable data and on-disk state.
+- **Prime directive** ([R-226]): match canonical git's observable data and on-disk state.
   Every row in §1 is pinned against **git 2.55.0** in a `mktemp -d` throwaway with `env -i`,
   isolated `HOME`, `XDG_CONFIG_HOME` under it, `GIT_CONFIG_NOSYSTEM=1`, every `GIT_*`
   scrubbed, signing off — never recalled.
-- **Structured output** ([ADR-249]): the refusal is **data** — the parsed version number and
+- **Structured output** ([R-249]): the refusal is **data** — the parsed version number and
   the offending extension names. No rendered `fatal:` line, no `warning:` line, no
   singular/plural selection (derivable from the list length); the interop test reconstructs
   git's bytes from the fields.
-- **The acceptance tier** ([ADR-666], attached by [ADR-682], paired with [ADR-679]): a
+- **The acceptance tier** ([R-666], attached by [R-682], paired with [R-679]): a
   repository the acceptance tier rejects has no readable config scope, and gentle-setup verbs
   survive on the scopes that remain. The format gate and the ownership gate express **one
   rule** on **one tier** — `assertAcceptedRepository`, carrying all four acceptance refusals
   (format version, unsupported extension, dubious ownership, implicit bare repository).
-- **The guard is part of this change** ([ADR-682]): the third tier fails *open*, so the
+- **The guard is part of this change** ([R-682]): the third tier fails *open*, so the
   weaker `assertRepository` is fenced mechanically by an allowlist check, not by convention.
   A guard described but not specified is not a guard; §2a specifies it.
-- **No divergence at the gate** ([ADR-667]): every extension git knows is accepted. Where
+- **No divergence at the gate** ([R-667]): every extension git knows is accepted. Where
   tsgit cannot yet act on an accepted extension it refuses *precisely, at the point of use* —
   never by silently reading the repository wrong, and never by refusing to open a repository
   git opens.
-- Existing decisions this must not contradict: [ADR-639] (the eager `[core]` tier the config
-  porcelain skips), [ADR-658] (the layout read surface is a facade field), [ADR-661] (the
-  layout read includes `config.worktree`), [ADR-664] (layout-config refusals surface at open
-  time), [ADR-678] (an untrusted repository still exposes its structural layout), [ADR-682]
-  (the third tier and its guard), [ADR-685] (the one generic point-of-use code), [ADR-696]
+- Existing decisions this must not contradict: [R-639] (the eager `[core]` tier the config
+  porcelain skips), [R-658] (the layout read surface is a facade field), [R-661] (the
+  layout read includes `config.worktree`), [R-664] (layout-config refusals surface at open
+  time), [R-678] (an untrusted repository still exposes its structural layout), [R-682]
+  (the third tier and its guard), [R-685] (the one generic point-of-use code), [R-696]
   (extension **enum-value** refusals reuse the config error family, not this gate's codes).
 - The scope that backs the accepted extensions is now ratified in full, and it is **larger
   than "designed separately"**: `objectFormat` is implemented to full write parity including
-  `init --object-format` ([ADR-681]), `refStorage` is a complete read + write + compaction
-  reftable backend on all three adapters ([ADR-680]), and bundle v3 ships with the
-  `@object-format` capability ([ADR-683]). Those subsystems are specified in
+  `init --object-format` ([R-681]), `refStorage` is a complete read + write + compaction
+  reftable backend on all three adapters ([R-680]), and bundle v3 ships with the
+  `@object-format` capability ([R-683]). Those subsystems are specified in
   `docs/design/sha256-object-format.md` and `docs/design/reftable-ref-storage.md`; this design
   references them and designs neither. What that expansion changes here is §3 and §5: of git's
   nine extensions, exactly **one** is accepted-but-unbacked.
@@ -162,7 +162,7 @@ rejects raises `CONFIG_BAD_NUMERIC_VALUE` with git's own `reason`, not a format 
 
 **R3.** At version 1, an `extensions.*` entry whose qualified name is outside **git's own
 registry** is refused, carrying **every** offending name in config-file order (§1b, §1c).
-tsgit refuses no name git accepts ([ADR-667]).
+tsgit refuses no name git accepts ([R-667]).
 
 **R4.** At version 0, unknown extension names are **ignored**, and the five names git treats
 as v1-only are refused with a distinct condition. With the version key **absent** (or
@@ -215,7 +215,7 @@ asserted as **co-truth** (both tools agreeing), not as a divergence.
 **R15.** The acceptance-free tier is reachable only on purpose. Bare `assertRepository` is
 callable from an explicit allowlist of exactly the four surviving verbs (plus the tier chain's
 own link), enforced **mechanically** as a blocking check in `validate` — not by convention, and
-not by review ([ADR-682], §2a). Adding a fifth requires an allowlist edit whose stated reason
+not by review ([R-682], §2a). Adding a fifth requires an allowlist edit whose stated reason
 names a pinned interop row.
 
 ## Design
@@ -279,7 +279,7 @@ Probed by planting `[extensions] <name> = <value>` at version 1 and reading the 
 Nine names are accepted; **every** other name probed (`reftable`, `sparseIndex`,
 `commitGraph`, `midx`, `objectFormatV2`, `fsmonitor`, `promisor`, `grafts`, `bogus`,
 `alsoBogus`, `zzz`, `aaa`, `mmm`) was rejected as unknown. These nine are exactly the names
-tsgit accepts too ([ADR-667]). The "tsgit today" column is the **pre-change** measurement —
+tsgit accepts too ([R-667]). The "tsgit today" column is the **pre-change** measurement —
 the gap §3 closes — and it is preserved verbatim as the evidence base; §3 records what each
 name is backed by after the ratified scope expansion.
 
@@ -355,14 +355,14 @@ refuse UNKNOWN   when version >= 1  and unknown names are present     (⇒ versi
 refuse V1_ONLY   when version === 0 and v1-only names are present
 ```
 
-Under [ADR-667] the UNKNOWN predicate is now **purely faithful**: "unknown" means unknown to
+Under [R-667] the UNKNOWN predicate is now **purely faithful**: "unknown" means unknown to
 git 2.55.0, so the arm fires only for names git itself rejects. The predicate text is
 unchanged; what changed is that its name set is git's registry rather than a tsgit allowlist.
 
 Reported names are the **lower-cased key** with the **subsection preserved verbatim**,
 joined by `.` — the same convention `CONFIG_BAD_BOOLEAN_VALUE` already documents for its
 `key` field. Singular/plural is derivable from the list length, so it is a rendering
-concern, not a payload one ([ADR-249]).
+concern, not a payload one ([R-249]).
 
 #### 1d. Refusal precedence, on both tiers
 
@@ -423,7 +423,7 @@ one point-of-use refusal (§3).
 | global / system | out of reach for the format keys; git reads the format repo-locally |
 
 This is an **asymmetry against the keys already read**: `core.bare` and `core.worktree` *are*
-scoped (`config.worktree` wins, [ADR-661]); the format keys are *not*. `pickScoped` must
+scoped (`config.worktree` wins, [R-661]); the format keys are *not*. `pickScoped` must
 therefore not be applied to them, and the extension enumeration must run over the
 `<commonDir>/config` token stream alone.
 
@@ -460,15 +460,15 @@ found:<LF><TAB>bogus<LF>` substituted for the version fatal, warnings included.
 `remote` writer die with the same fatal. Not the `config` writers — they die too, leaving the
 repository config file byte-unchanged.
 
-This **corrects a reading of these same rows** that survived into [ADR-666]'s decision text,
+This **corrects a reading of these same rows** that survived into [R-666]'s decision text,
 which describes "the `config` and `remote` read verbs" as surviving. The `config --list`
-row was measured; the `remote` row was not, and it does not behave the same way. [ADR-666]'s
+row was measured; the `remote` row was not, and it does not behave the same way. [R-666]'s
 own first consequence anticipates exactly this — the membership "must be enumerated on the
 `openRepository` docs page, not inferred from which assert a command happens to call" — and
 this is that enumeration. The ownership gate was probed side by side against the same
 fixtures (`GIT_TEST_ASSUME_DIFFERENT_OWNER` for trust, `repositoryformatversion = 99` here)
 and the two surviving sets are **identical**, which is what let one tier serve both gates and
-why the attachment question was decided once for both — [ADR-682], which turns this four-verb
+why the attachment question was decided once for both — [R-682], which turns this four-verb
 measurement into `assertRepository`'s membership and everything else into
 `assertAcceptedRepository`'s.
 
@@ -534,13 +534,13 @@ config at all (`resolve-layout.ts:149-159`). On the **explicit-`gitDir`** route,
 is deliberately lenient (`resolve-layout.ts:222-236`) and Stage 2 *does* read the config of a
 not-yet-repository. Because the format verdict is now **carried rather than thrown** (§2),
 that read raises nothing: `hasUsableHead` refuses first with `NOT_A_REPOSITORY`, exactly as
-git does. Keeping the refusal off open time therefore removes a member from [ADR-664]'s
+git does. Keeping the refusal off open time therefore removes a member from [R-664]'s
 documented divergence class rather than adding members to it — including for `clone` into a
 destination that already holds an unacceptable config (`clone.ts:72-84`).
 
 #### 1h. `relativeWorktrees` — the owed measurement
 
-[ADR-667] accepts this name and names the measurement as owed. Fixture: `git init main`, one
+[R-667] accepts this name and names the measurement as owed. Fixture: `git init main`, one
 commit, then `git worktree add --relative-paths ../wt -b wtb`.
 
 **What git writes.** The flag is what turns the extension on — there is no manual step:
@@ -586,7 +586,7 @@ worktree-scoped `exists` probe that decides `prunable`. §3 states the fix.
 
 #### 1i. `compatObjectFormat` — the point of use is universal, but only once accepted
 
-[ADR-667] accepts this name on the grounds that git refuses it on this build, so there is no
+[R-667] accepts this name on the grounds that git refuses it on this build, so there is no
 read behaviour to be faithful to. Two things are load-bearing and both are measured: the
 refusal's **precondition** (which version states reach it) and its **tier**.
 
@@ -621,7 +621,7 @@ sibling extension all **beat** the compat refusal, while `core.sparseCheckout = 
 **loses** to it. The value is never consulted beyond being present — `sha1` and `sha256`
 refuse identically.
 
-This is the shape [ADR-667] describes: **accepted at the gate, refused at the point of use**.
+This is the shape [R-667] describes: **accepted at the gate, refused at the point of use**.
 What the measurement adds is that the point of use is *every* use, the `config` porcelain
 included — so it is the one condition in the chain that sits after the format verdict yet
 refuses on a wider tier than it. tsgit today opens such a repository and runs `status` on it
@@ -650,7 +650,7 @@ The read change is fixed regardless of tier, because the version and
   keeps its current version-unconditional read (§1e, R8).
 
 **The verdict is carried, not thrown.** `readRepositoryFormat` keeps throwing its two
-layout-config refusals at open ([ADR-664], §1d step 3), gains one more open-time throw for
+layout-config refusals at open ([R-664], §1d step 3), gains one more open-time throw for
 §1d step 5 (below), and adds one non-throwing output for step 4:
 
 ```ts
@@ -659,10 +659,10 @@ type RepositoryFormatRefusal =
   | { readonly kind: 'extensions'; readonly version: number; readonly extensions: ReadonlyArray<string> };
 ```
 
-Absent ⇒ accepted. The two variants map one-to-one onto [ADR-668]'s two codes, so no consumer
+Absent ⇒ accepted. The two variants map one-to-one onto [R-668]'s two codes, so no consumer
 re-derives which arm fired and no empty-array sentinel exists. It reaches the command tier as
 **one frozen field on `RepositoryLayout`**, beside the ownership gate's `untrusted`
-([ADR-658] — the layout read surface is the facade field both gates extend).
+([R-658] — the layout read surface is the facade field both gates extend).
 
 The one point-of-use refusal (§1d step 5, §1i) is computed in the **same** place and thrown
 rather than carried, because it kills the config porcelain too. Its predicate reads the
@@ -679,7 +679,7 @@ Second, **cost and totality**: a frozen field is a
 synchronous read with no I/O on every command, and it is total on every route by
 construction, whereas a re-derivation is an invariant to maintain at each site.
 
-Two consumers, and they are deliberately at different depths. [ADR-682] settles which assert
+Two consumers, and they are deliberately at different depths. [R-682] settles which assert
 carries the acceptance refusals: a **third** tier named for what it asserts, with
 `assertRepository` keeping its current meaning and `assertOperationalRepository` chaining
 through the new one.
@@ -692,7 +692,7 @@ assertRepository(ctx)                        # the four surviving config read ve
 assertAcceptedRepository(ctx)                # every other verb, incl. remote and the config writers
   assertRepository
   ctx.layout.implicitBare          → IMPLICIT_BARE_REPOSITORY      (the ownership design's §1h)
-  ctx.layout.untrusted             → DUBIOUS_OWNERSHIP             (ADR-679, ADR-684)
+  ctx.layout.untrusted             → DUBIOUS_OWNERSHIP             (R-679, R-684)
   ctx.layout.formatRefusal         → REPOSITORY_FORMAT_VERSION_UNSUPPORTED
                                    | REPOSITORY_EXTENSIONS_UNSUPPORTED   (§1d step 4)
 
@@ -735,7 +735,7 @@ shared with the ownership gate, reproducing `fatal: --local can only be used ins
 repository`.
 
 It must **not** be a blanket early return in `readConfig` (`config-read.ts:169`), and this is
-where the two gates' shared rule needs one honest distinction. [ADR-679] puts the ownership
+where the two gates' shared rule needs one honest distinction. [R-679] puts the ownership
 check there, and correctly: an untrusted repository's config file is never parsed at all, so
 `assertDiscoveryBooleansValid` finds nothing and `core.bare = banana` measurably stops
 refusing. The format verdict is **derived from that very file**, and §1d measures the
@@ -747,16 +747,16 @@ opposite outcome for it — on a v99 repository `core.bare = banana` and
 > Format: after it is read and after the gates that read it have run.
 
 Both gates reach the same observable, and the ordering between them is a consequence rather
-than a rule: when the layout is untrusted, Stage 2 never runs ([ADR-678]), so `formatRefusal`
+than a rule: when the layout is untrusted, Stage 2 never runs ([R-678]), so `formatRefusal`
 is structurally absent **and the step-5 throw never fires either** — both outputs come from
 the scan that was skipped. Ownership shadowing the whole of this design is therefore something
 neither gate has to sequence against the other.
 
-#### 2a. The allowlist guard — the mitigation [ADR-682] requires
+#### 2a. The allowlist guard — the mitigation [R-682] requires
 
 The third tier **fails open**: a future command that reaches for `assertRepository` — the most
 natural-sounding name of the three — would silently operate on a rejected or untrusted
-repository. [ADR-682] makes the guard part of this change, not a follow-up, and names it as
+repository. [R-682] makes the guard part of this change, not a follow-up, and names it as
 the precondition for the three-tier shape being safe to ship. Specification:
 
 **Where it lives.** A new audit in the existing allowlist-audit family — the mechanism
@@ -822,7 +822,7 @@ one internal chain link:
 failure, not a silent empty set.
 
 **What it says when it fails.** One line per finding, then a non-zero exit — blocking from day
-one, with no warn-only phase, because [ADR-682] names the guard as the precondition for the
+one, with no warn-only phase, because [R-682] names the guard as the precondition for the
 tier being safe:
 
 ```
@@ -851,18 +851,18 @@ difference between this and a convention.
 
 **Deliberately not guarded.** `assertAcceptedRepository` itself has no allowlist. A verb that
 takes it instead of `assertOperationalRepository` misses only the eager `[core]` gate, which
-§1d measures as a *different* tier with no attacker-relevant content, and which [ADR-639]
+§1d measures as a *different* tier with no attacker-relevant content, and which [R-639]
 already governs. Widening the guard there would fence a boundary no measurement makes
 load-bearing.
 
 ### 3. The accepted set — how tsgit backs each of git's nine
 
-[ADR-667] settles *what* is accepted: all nine names of §1b, and nothing else. There is no
+[R-667] settles *what* is accepted: all nine names of §1b, and nothing else. There is no
 allowlist and no divergence at the gate. What remains is a statement of **how each accepted
 name is backed**, because acceptance without backing is the misread this design exists to
 close (R13).
 
-The scope expansion ratified across [ADR-680], [ADR-681], [ADR-683] and [ADR-685] settles this
+The scope expansion ratified across [R-680], [R-681], [R-683] and [R-685] settles this
 table down to one plain sentence: **of git's nine extensions, eight are backed and exactly one
 — `compatObjectFormat` — is accepted-but-unbacked, and git itself refuses that one on this
 build.** So the accepted set is not a promissory note anywhere except at the single name where
@@ -875,9 +875,9 @@ git makes the same refusal.
 | `noop`, `noop-v1` | **Inert.** They assert nothing about on-disk layout; git never parses their value. Accepting them cannot cause a misread. |
 | `preciousObjects` | **Honoured by construction** — see below. |
 | `relativeWorktrees` | **Backed by one pointer resolution** — see below (§1h). |
-| `objectFormat` | **Implemented** ([ADR-681]): read, write and create, full write parity including `init --object-format` and bundle v3 ([ADR-683]). Specified in `docs/design/sha256-object-format.md`; not designed here. |
-| `refStorage` | **Implemented** ([ADR-680]): a complete reftable backend — stack parsing, tombstones, symbolic refs, peeled tags, reflogs, the `tables.list` lock protocol, writing and compaction — on all three adapters. Specified in `docs/design/reftable-ref-storage.md`; not designed here. |
-| `compatObjectFormat` | **The one unbacked name.** Refused at the point of use with `REPOSITORY_EXTENSION_UNSUPPORTED { extension, value }` ([ADR-685]), which §1i measures to be *every* use — see below. |
+| `objectFormat` | **Implemented** ([R-681]): read, write and create, full write parity including `init --object-format` and bundle v3 ([R-683]). Specified in `docs/design/sha256-object-format.md`; not designed here. |
+| `refStorage` | **Implemented** ([R-680]): a complete reftable backend — stack parsing, tombstones, symbolic refs, peeled tags, reflogs, the `tables.list` lock protocol, writing and compaction — on all three adapters. Specified in `docs/design/reftable-ref-storage.md`; not designed here. |
+| `compatObjectFormat` | **The one unbacked name.** Refused at the point of use with `REPOSITORY_EXTENSION_UNSUPPORTED { extension, value }` ([R-685]), which §1i measures to be *every* use — see below. |
 
 **`preciousObjects` — honoured by construction.** The extension is an on-disk promise that
 objects are never deleted; git enforces it by refusing `gc`, `repack` and `prune`. tsgit has
@@ -913,19 +913,19 @@ fires only on a repository the format verdict has already **accepted**, at versi
 with a top-level entry that has a value — every other version state, spelling and value shape
 is answered by an earlier step of §1d. The tier is wide: once the predicate holds, every
 command dies, `config --list` and `rev-parse --git-dir` included. A refusal that kills the
-config porcelain is [ADR-664]'s class, so it is thrown from `readRepositoryFormat` at open
-(§2), after the verdict it depends on. That satisfies [ADR-667]'s standing rule exactly — it
+config porcelain is [R-664]'s class, so it is thrown from `readRepositoryFormat` at open
+(§2), after the verdict it depends on. That satisfies [R-667]'s standing rule exactly — it
 never reads the repository wrong, and it never refuses to open a repository git opens,
 because git opens no such repository.
 
-The code it carries is settled by [ADR-685]: the generic
+The code it carries is settled by [R-685]: the generic
 `REPOSITORY_EXTENSION_UNSUPPORTED { extension, value }`, shared with the sibling SHA-256
 design and specified there once for both. This design **consumes** it and does not re-specify
 its shape. Two things follow that are this design's to state. First, the family's **current
 membership is exactly one** — `compatObjectFormat` — which is the measurement of §1b/§3, not a
 property of the code; the code stays general precisely so a future extension git adds and
 tsgit has not yet implemented joins by name, with no new code and no new ADR. Second, the
-distinction from [ADR-668]'s two gate codes is **tier, not severity**: the gate codes refuse a
+distinction from [R-668]'s two gate codes is **tier, not severity**: the gate codes refuse a
 repository git also refuses to open, while this refuses an operation on a repository git's
 format gate accepts (§1d step 5 versus step 4).
 
@@ -939,24 +939,24 @@ git renders four refusals across the acceptance surface, plus one at §1i's earl
 
 - **`bad numeric config value …`** — already `CONFIG_BAD_NUMERIC_VALUE` with a matching
   `reason` enum (§1a). No new code, no new rendering.
-- **Two new acceptance codes** ([ADR-668]):
+- **Two new acceptance codes** ([R-668]):
   `REPOSITORY_FORMAT_VERSION_UNSUPPORTED { version: number }` and
   `REPOSITORY_EXTENSIONS_UNSUPPORTED { version: number; extensions: ReadonlyArray<string> }`.
   `version` (0 vs 1) selects which of git's two extension messages the interop test
   reconstructs, so the payload is total and the reconstruction is branch-free on a sentinel.
   The **parsed** integer is carried, never the literal — `1k` reconstructs as `found 1024`.
   Names are the lower-cased key with the subsection preserved verbatim, joined by `.`.
-  Singular versus plural is derivable from list length ([ADR-249]).
+  Singular versus plural is derivable from list length ([R-249]).
 - **One point-of-use code**, `REPOSITORY_EXTENSION_UNSUPPORTED { extension, value }`
-  ([ADR-685]) — a separate family from the two above, per [ADR-668]'s consequence. Raised at
+  ([R-685]) — a separate family from the two above, per [R-668]'s consequence. Raised at
   the point of use, never at the acceptance gate, which accepts every name git knows
-  ([ADR-667]). `extension` is the lower-cased key with the subsection preserved, matching the
+  ([R-667]). `extension` is the lower-cased key with the subsection preserved, matching the
   gate codes' convention; `value` carries what the config declared, because git's refusal is
   presence-triggered and value-independent (§1i), so a caller never has to re-open the config
   to answer "declared as what?". Exactly one name reaches it today, and the `docs/use/errors.md`
   row says so while the code stays general.
 - **Extension *value*-grammar refusals are a fourth family and not this gate's**
-  ([ADR-696]): `CONFIG_INVALID_ENUM_VALUE` for `objectFormat`/`refStorage`, and
+  ([R-696]): `CONFIG_INVALID_ENUM_VALUE` for `objectFormat`/`refStorage`, and
   `CONFIG_MISSING_VALUE` for the valueless arm. The acceptance gate never parses an
   extension's value.
 - **One new `reason` literal** on the existing `CONFIG_SCOPE_NOT_AVAILABLE { scope, reason }`
@@ -978,11 +978,11 @@ already read at Stage 2 — so it introduces no new trust surface. What it chang
 - **Closes the SHA-256 misdiagnosis by supporting it.** Today a SHA-256 repository is read as
   SHA-1 and reported as `OBJECT_HASH_MISMATCH` (Context) — *unsupported* reported as
   *corrupt*, and, anywhere a stored oid were trusted without re-verification, two hash spaces
-  mixed under one 40-hex assumption. [ADR-667] closes it by **building the support**, not by
-  refusing, and [ADR-681] takes that to full read/write/create parity
+  mixed under one 40-hex assumption. [R-667] closes it by **building the support**, not by
+  refusing, and [R-681] takes that to full read/write/create parity
   (`docs/design/sha256-object-format.md`). The acceptance gate's part is to stop pretending the
   name is unknown; the residual hash-space risk is owned by that design's width-correctness
-  work ([ADR-694]), not by this gate.
+  work ([R-694]), not by this gate.
 - **Closes the reftable misdiagnosis by supporting it.** Measured, a real
   `--ref-format=reftable` repository does not present as an empty-but-valid ref set today: it
   throws `INVALID_REF { reason: 'ref name component must not start with .' }` from
@@ -990,8 +990,8 @@ already read at Stage 2 — so it introduces no new trust surface. What it chang
   because git plants `ref: refs/heads/.invalid` in `HEAD` as a files-backend tripwire. That
   stub is what stops a write path reconciling against an empty view of a populated
   repository — an accident of git's on-disk layout, not a guarantee tsgit designed, and it
-  covers only the verbs that resolve `HEAD` first. [ADR-667] closes the class by building the
-  backend, and [ADR-680] makes that a *complete* backend — read, write and compaction, all
+  covers only the verbs that resolve `HEAD` first. [R-667] closes the class by building the
+  backend, and [R-680] makes that a *complete* backend — read, write and compaction, all
   three adapters (`docs/design/reftable-ref-storage.md`) — so the tripwire stops being the only
   thing standing between tsgit and a reconciled-against-empty write.
 - **Closes an over-permissive hole.** tsgit today opens and operates a v1
@@ -1015,7 +1015,7 @@ already read at Stage 2 — so it introduces no new trust surface. What it chang
 - **Reach is the security property, and the allowlist guard is what carries it.** The verdict
   itself is safe by construction: a frozen layout field populated on every discovery route by
   one Stage-2 call, read synchronously with no I/O. What is *not* safe by construction is the
-  **membership** — fifteen verbs shared one assert, and only four may survive. [ADR-682]'s
+  **membership** — fifteen verbs shared one assert, and only four may survive. [R-682]'s
   third tier is explicit at every call site but **fails open**: `assertRepository` keeps its
   short, natural name, so a future command that reaches for it inherits none of the four
   acceptance gates and would operate on a rejected or untrusted repository. Left to
@@ -1024,11 +1024,11 @@ already read at Stage 2 — so it introduces no new trust surface. What it chang
   the sweep already knows about, which by definition excludes the new one. §2a's guard is what
   converts it back to derived: an unguarded caller is a **build failure**, and the only way to
   become a survivor is an allowlist edit whose `reason` names a pinned interop row. This is not
-  a nicety of the option — [ADR-682] records that without the guard, inverting the default
+  a nicety of the option — [R-682] records that without the guard, inverting the default
   (option 1) would have been the correct choice instead. The same guard covers the ownership
   gate, since all four refusals ride the one tier.
-- **The unbacked set is now a single name, and that shrinks the residual.** After [ADR-680],
-  [ADR-681] and [ADR-683], the only accepted-but-unbacked extension is `compatObjectFormat`
+- **The unbacked set is now a single name, and that shrinks the residual.** After [R-680],
+  [R-681] and [R-683], the only accepted-but-unbacked extension is `compatObjectFormat`
   (§3) — and it is unbacked in *git* too. Every other accepted name is either implemented,
   inert, or honoured by construction, so acceptance no longer opens a window between "the gate
   said yes" and "the reader understands the on-disk shape".
@@ -1049,7 +1049,7 @@ v1-only extension, so any relaxation to `version <= 0` — or any collapse of "a
 `0` — refuses three shapes git accepts.
 
 **Registry genericity.** The nine names are a constant describing **git's registry**, not
-tsgit's capabilities ([ADR-667]). Two lists are needed and they are different: the nine
+tsgit's capabilities ([R-667]). Two lists are needed and they are different: the nine
 (for the unknown-at-v1 arm) and the five v1-only ones (for the v0 arm). Neither shrinks when
 tsgit lacks support for a name, and neither grows when tsgit gains it — the only thing that
 moves a name is a new git release, which is what makes the interop sweep of §1b the
@@ -1083,23 +1083,23 @@ mitigation creates rather than one the measurements left behind.
 
 | # | Decision | Ratified choice |
 |---|---|---|
-| D1 | **Where the refusal is raised.** git's format gate is its own tier (§1f): every repository-needing verb dies, while four `config` read verbs demote the repository to absent and survive. | **The split** ([ADR-666]). The operational surface refuses; the four surviving `config` read verbs keep git's porcelain behaviour with the repository config scope dropped. §2 places it: one carried verdict on the layout, one check on `assertAcceptedRepository`, one scope check in the config scope reader — the same tier the ownership gate builds ([ADR-679]). The design's original objection to the split — that the sibling trust gate would have to replicate it — was void, and the two gates now share one mechanism. §1f's porcelain rows are **co-truth**, not an asserted divergence. |
-| D2 | **The accepted-extensions set at v1.** | **Mirror git's nine** ([ADR-667]), with scope expanded so acceptance is not a lie. No divergence at the gate, no allowlist. §3 records how each name is backed after the expansion: four implemented (`worktreeConfig`, `partialClone`, `objectFormat` per [ADR-681], `refStorage` per [ADR-680]), two inert, one honoured by construction, one backed by the pointer resolution measured here (§1h), and exactly **one** — `compatObjectFormat` — refused precisely at the point of use (§1i). The standing rule — refuse at the point of use, never misread, never refuse to open what git opens — binds every future name. |
-| D3 | **Error-code shape for the gate.** | **Two codes** ([ADR-668]): `REPOSITORY_FORMAT_VERSION_UNSUPPORTED { version }` and `REPOSITORY_EXTENSIONS_UNSUPPORTED { version, extensions }`. Every payload total, every reconstruction branch-free on a sentinel, matching the [ADR-654] precedent of two work-tree refusal codes for two distinct conditions. Point-of-use refusals (D5) are a separate family and do not reuse these codes; extension **value**-grammar refusals are a third family and reuse the config codes ([ADR-696]). |
-| D4 | **Which assert carries the acceptance refusals.** [ADR-666] ratified the split without saying where it attaches, and tsgit's existing membership matched neither side: fifteen verbs shared bare `assertRepository` while §1f measures exactly four survivors. | **A third tier** ([ADR-682]) — **ratified by the user against this design's recommendation of inverting the default.** `assertRepository` keeps its meaning and its four survivors; the new `assertAcceptedRepository` = `assertRepository` + the four acceptance gates and takes the eleven movers; `assertOperationalRepository` = `assertAcceptedRepository` + the eager `[core]` gate and keeps its 45 modules. §2 enumerates the movers, verified against the symbol rather than inferred. The tier is explicit at every call site and names git's real three tiers — its cost is that it **fails open**, which is why D4 ships with the guard below rather than without it. |
-| D5 | **The point-of-use refusal family's shape.** | **One generic code** ([ADR-685]): `REPOSITORY_EXTENSION_UNSUPPORTED { extension, value }`, raised at the point of use and never at the gate. Settled once for this design and the sibling SHA-256 design, which raised it independently; this design consumes it and does not re-specify it. Current membership is exactly one name (`compatObjectFormat`), which is a fact about how much the surrounding scope implements, not about the code — so the code stays general and a future unbacked name joins by name, with no new code and no new ADR. |
-| D6 | **The fails-open mitigation D4 requires.** A future command reaching for bare `assertRepository` would silently operate on a rejected or untrusted repository. | **A mechanical allowlist guard, in this change** ([ADR-682]) — specified in §2a: `tooling/audit-assert-tier.ts` + `tooling/audit-assert-tier.allowlist.json`, wired as `check:assert-tier` in `validate`, blocking from day one, in the same allowlist-audit family as `check:write-surfaces` and `check:browser-surface`. It resolves the local binding of `assertRepository` across `src/`, attributes every call to its enclosing exported verb, and fails on an unguarded caller, a stale entry, or an unattributable call. `check:architecture` (dependency-cruiser) cannot host it: its rules are module-granular and the survivors and writers share `config.ts`. What is left genuinely open inside D6 is the guard's *granularity* — DN-3. |
+| D1 | **Where the refusal is raised.** git's format gate is its own tier (§1f): every repository-needing verb dies, while four `config` read verbs demote the repository to absent and survive. | **The split** ([R-666]). The operational surface refuses; the four surviving `config` read verbs keep git's porcelain behaviour with the repository config scope dropped. §2 places it: one carried verdict on the layout, one check on `assertAcceptedRepository`, one scope check in the config scope reader — the same tier the ownership gate builds ([R-679]). The design's original objection to the split — that the sibling trust gate would have to replicate it — was void, and the two gates now share one mechanism. §1f's porcelain rows are **co-truth**, not an asserted divergence. |
+| D2 | **The accepted-extensions set at v1.** | **Mirror git's nine** ([R-667]), with scope expanded so acceptance is not a lie. No divergence at the gate, no allowlist. §3 records how each name is backed after the expansion: four implemented (`worktreeConfig`, `partialClone`, `objectFormat` per [R-681], `refStorage` per [R-680]), two inert, one honoured by construction, one backed by the pointer resolution measured here (§1h), and exactly **one** — `compatObjectFormat` — refused precisely at the point of use (§1i). The standing rule — refuse at the point of use, never misread, never refuse to open what git opens — binds every future name. |
+| D3 | **Error-code shape for the gate.** | **Two codes** ([R-668]): `REPOSITORY_FORMAT_VERSION_UNSUPPORTED { version }` and `REPOSITORY_EXTENSIONS_UNSUPPORTED { version, extensions }`. Every payload total, every reconstruction branch-free on a sentinel, matching the [R-654] precedent of two work-tree refusal codes for two distinct conditions. Point-of-use refusals (D5) are a separate family and do not reuse these codes; extension **value**-grammar refusals are a third family and reuse the config codes ([R-696]). |
+| D4 | **Which assert carries the acceptance refusals.** [R-666] ratified the split without saying where it attaches, and tsgit's existing membership matched neither side: fifteen verbs shared bare `assertRepository` while §1f measures exactly four survivors. | **A third tier** ([R-682]) — **ratified by the user against this design's recommendation of inverting the default.** `assertRepository` keeps its meaning and its four survivors; the new `assertAcceptedRepository` = `assertRepository` + the four acceptance gates and takes the eleven movers; `assertOperationalRepository` = `assertAcceptedRepository` + the eager `[core]` gate and keeps its 45 modules. §2 enumerates the movers, verified against the symbol rather than inferred. The tier is explicit at every call site and names git's real three tiers — its cost is that it **fails open**, which is why D4 ships with the guard below rather than without it. |
+| D5 | **The point-of-use refusal family's shape.** | **One generic code** ([R-685]): `REPOSITORY_EXTENSION_UNSUPPORTED { extension, value }`, raised at the point of use and never at the gate. Settled once for this design and the sibling SHA-256 design, which raised it independently; this design consumes it and does not re-specify it. Current membership is exactly one name (`compatObjectFormat`), which is a fact about how much the surrounding scope implements, not about the code — so the code stays general and a future unbacked name joins by name, with no new code and no new ADR. |
+| D6 | **The fails-open mitigation D4 requires.** A future command reaching for bare `assertRepository` would silently operate on a rejected or untrusted repository. | **A mechanical allowlist guard, in this change** ([R-682]) — specified in §2a: `tooling/audit-assert-tier.ts` + `tooling/audit-assert-tier.allowlist.json`, wired as `check:assert-tier` in `validate`, blocking from day one, in the same allowlist-audit family as `check:write-surfaces` and `check:browser-surface`. It resolves the local binding of `assertRepository` across `src/`, attributes every call to its enclosing exported verb, and fails on an unguarded caller, a stale entry, or an unattributable call. `check:architecture` (dependency-cruiser) cannot host it: its rules are module-granular and the survivors and writers share `config.ts`. What is left genuinely open inside D6 is the guard's *granularity* — DN-3. |
 
 ### New and unsettled
 
-One candidate, and it is new: it exists only because [ADR-682] chose the fails-open tier and
+One candidate, and it is new: it exists only because [R-682] chose the fails-open tier and
 required a guard. Nothing in §1's matrix bears on it — it is an internal-structure question
 about how the guard is expressed, with no observable difference to any caller and no
 git-faithfulness content.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DN-3 | **The allowlist guard's granularity, and therefore its home.** [ADR-682] words the mitigation at **verb** granularity — "no module calls bare `assertRepository` unless it appears on an explicit allowlist of exactly those four verbs" — but the repo's architecture-tier check (`check:architecture`, dependency-cruiser) is **module**-granular, and the four survivors share `src/application/commands/config.ts` with the five writers. So verb granularity and the existing architecture harness cannot both be had without moving source. | **(a) A verb-granular audit script** — `tooling/audit-assert-tier.ts` + its allowlist JSON + `check:assert-tier` in `validate`, using the TypeScript compiler API already used by `tooling/dts-value-exports.ts` and `tooling/truthful-dts.ts`; §2a as written. **(b) A verb-granular source-scanning *test*** — `tooling/test/unit/assert-tier-consistency.test.ts` with the allowlist inline, following the `tooling/test/unit/hot-paths-consistency.test.ts` precedent; no wireit target, no report, runs inside `test:unit`. **(c) A module-granular dependency-cruiser rule** — move bare `assertRepository` into its own module (`src/application/primitives/internal/assert-repository.ts`), barrel-ise `commands/config.ts` into internal read-verb and write-verb modules, and express the allowlist as the `from.pathNot` list of one `forbidden` rule in `.dependency-cruiser.cjs`. | **(a)** | (a) is the only option that is simultaneously verb-granular (what [ADR-682] actually says), blocking in `validate` under the architecture-check family, and free of source churn in the modules it audits. It also matches the two existing allowlist audits exactly — same file shape, same `reason` field, same stale-entry posture — so there is nothing new for a reviewer to learn. (b) is cheaper by one wireit entry and one report, but it lands a shipping-safety precondition in the *test* tier: a skipped or filtered test suite silently disarms the guard, and `test:unit` is the tier most often scoped down during iteration. (c) is the most architecturally honest — the invariant becomes a property of the module graph rather than of a scanner — but it buys that by splitting a **published subpath** (`./commands/config`) into internal modules and by dropping to module granularity, so a fifth verb added to the read module would slip through the very rule that exists to catch it; it also trades a small guard for a real refactor inside a security change, which is the collateral [ADR-682] rejected option 3 for. If the user prefers (c), the module split should be its own commit ahead of the gate, not folded into it. |
+| DN-3 | **The allowlist guard's granularity, and therefore its home.** [R-682] words the mitigation at **verb** granularity — "no module calls bare `assertRepository` unless it appears on an explicit allowlist of exactly those four verbs" — but the repo's architecture-tier check (`check:architecture`, dependency-cruiser) is **module**-granular, and the four survivors share `src/application/commands/config.ts` with the five writers. So verb granularity and the existing architecture harness cannot both be had without moving source. | **(a) A verb-granular audit script** — `tooling/audit-assert-tier.ts` + its allowlist JSON + `check:assert-tier` in `validate`, using the TypeScript compiler API already used by `tooling/dts-value-exports.ts` and `tooling/truthful-dts.ts`; §2a as written. **(b) A verb-granular source-scanning *test*** — `tooling/test/unit/assert-tier-consistency.test.ts` with the allowlist inline, following the `tooling/test/unit/hot-paths-consistency.test.ts` precedent; no wireit target, no report, runs inside `test:unit`. **(c) A module-granular dependency-cruiser rule** — move bare `assertRepository` into its own module (`src/application/primitives/internal/assert-repository.ts`), barrel-ise `commands/config.ts` into internal read-verb and write-verb modules, and express the allowlist as the `from.pathNot` list of one `forbidden` rule in `.dependency-cruiser.cjs`. | **(a)** | (a) is the only option that is simultaneously verb-granular (what [R-682] actually says), blocking in `validate` under the architecture-check family, and free of source churn in the modules it audits. It also matches the two existing allowlist audits exactly — same file shape, same `reason` field, same stale-entry posture — so there is nothing new for a reviewer to learn. (b) is cheaper by one wireit entry and one report, but it lands a shipping-safety precondition in the *test* tier: a skipped or filtered test suite silently disarms the guard, and `test:unit` is the tier most often scoped down during iteration. (c) is the most architecturally honest — the invariant becomes a property of the module graph rather than of a scanner — but it buys that by splitting a **published subpath** (`./commands/config`) into internal modules and by dropping to module granularity, so a fifth verb added to the read module would slip through the very rule that exists to catch it; it also trades a small guard for a real refactor inside a security change, which is the collateral [R-682] rejected option 3 for. If the user prefers (c), the module split should be its own commit ahead of the gate, not folded into it. |
 
 ## Test strategy
 
@@ -1201,7 +1201,7 @@ git's exact stderr bytes reconstructed from tsgit's structured fields):
    accept — the regression detector for the §1b registry constant against a future git.
 8. **Tier co-truth** (§1f), and it must cover the refusing side as thoroughly as the
    surviving one, because the surviving set is four verbs out of the fifteen that shared one
-   assert before [ADR-682] split them. This sweep is also the evidence an allowlist entry
+   assert before [R-682] split them. This sweep is also the evidence an allowlist entry
    points at: a verb may only join `tooling/audit-assert-tier.allowlist.json` once it has a
    row here (§2a). Surviving: `config --list` and `--list --show-origin` exit 0 with an empty
    repository scope in both tools, `config core.bare` / `config remote.origin.url` /
@@ -1259,8 +1259,8 @@ the rendered detail in `src/domain/error.ts`, one new `reason` literal on
 `docs/use/errors.md` → *Repository state* (Code / Payload / Raised when, matching the depth of
 the neighbouring `WORK_TREE_CONFIG_INVALID` and `CONFIG_BAD_BOOLEAN_VALUE` rows), the new
 `RepositoryLayout` field on the `openRepository` docs page **together with the enumerated
-surviving-verb set** ([ADR-666]'s first consequence, now a documented **three-tier** contract
-per [ADR-682]: which verbs sit on `assertRepository`, which on `assertAcceptedRepository`,
+surviving-verb set** ([R-666]'s first consequence, now a documented **three-tier** contract
+per [R-682]: which verbs sit on `assertRepository`, which on `assertAcceptedRepository`,
 which on `assertOperationalRepository`), and a regenerated `reports/api.json` committed at
 pre-PR. `src/domain/repository/` is inside the coverage scope, so the new factories and their
 rendering arms need 100 % line/branch coverage and a zero-survivor mutation result.
@@ -1280,21 +1280,21 @@ sources are inside `tooling/`, which sits outside the 100 %-coverage scope but i
   `untrusted` relative to each other inside `assertAcceptedRepository`, and the surviving set
   for the implicit-bare refusal, both of which that design measures. What the two designs
   **do** share is now large and named: one acceptance tier (`assertAcceptedRepository`,
-  [ADR-682]), one allowlist guard over the tier below it (§2a covers both gates, since all
+  [R-682]), one allowlist guard over the tier below it (§2a covers both gates, since all
   four refusals ride the one assert), one dropped-scope rule, one
   `CONFIG_SCOPE_NOT_AVAILABLE` reason literal, and one enumerated surviving-verb set on the
   docs page. §2 states the one place the two gates must **not** share an implementation
   point.
 - **SHA-256 object format** — designed separately in this PR
   (`docs/design/sha256-object-format.md`), ratified as full read/write/create parity
-  ([ADR-681]) with bundle v3 ([ADR-683]) and a repository-aware oid predicate ([ADR-694]).
+  ([R-681]) with bundle v3 ([R-683]) and a repository-aware oid predicate ([R-694]).
   This design accepts `objectFormat`, records it as **implemented** in §3, and specifies none
   of it.
 - **Reftable ref storage** — designed separately in this PR
   (`docs/design/reftable-ref-storage.md`), ratified as a complete backend including writing
-  and compaction on all three adapters ([ADR-680]). This design accepts `refStorage`, records
+  and compaction on all three adapters ([R-680]). This design accepts `refStorage`, records
   it as **implemented** in §3, and specifies none of it.
-- **Bundle v3** — the `@object-format` capability header ([ADR-683]) belongs to the SHA-256
+- **Bundle v3** — the `@object-format` capability header ([R-683]) belongs to the SHA-256
   design. Named here only because it is part of what makes §3's "eight of nine are backed"
   true; nothing about it is designed or edited here.
 - **Implementing `compatObjectFormat`** — git itself refuses it on the reference build (§1i),
@@ -1313,41 +1313,41 @@ sources are inside `tooling/`, which sits outside the 100 %-coverage scope but i
   extensions is accepted (§1a) and a promisor remote at v0 is accepted (§1b) — so this gate
   neither creates nor closes the gap.
 - **Rendering git's `warning:` lines** — §1f's two warnings are display, and the library emits
-  no display string ([ADR-249]).
+  no display string ([R-249]).
 - **`extensions.*` value-grammar refusals for accepted extensions** beyond what already
   exists — `extensions.worktreeConfig = banana` is already the discovery-boolean gate's job
   (`repo-state.ts:63`). Now that all nine names are accepted, the value refusals git measures
   for `preciousObjects`, `relativeWorktrees`, `partialClone`, `objectFormat` and `refStorage`
   (§1b) become reachable conditions; each belongs to the subsystem that consumes the value —
   and for the two enums that subsystem has now settled its codes: `CONFIG_INVALID_ENUM_VALUE`
-  plus `CONFIG_MISSING_VALUE` for `objectFormat` and `refStorage` ([ADR-696]), owned by the
+  plus `CONFIG_MISSING_VALUE` for `objectFormat` and `refStorage` ([R-696]), owned by the
   SHA-256 and reftable designs. The remaining boolean and string grammars are separate work.
   None of it belongs to the acceptance gate, which never parses an extension's value.
 - **Guarding `assertAcceptedRepository` itself** — §2a states why: a verb that takes it in
   place of `assertOperationalRepository` misses only the eager `[core]` gate, a measured
-  *different* tier with no attacker-relevant content ([ADR-639]). The guard fences bare
-  `assertRepository` alone, which is what [ADR-682] requires.
+  *different* tier with no attacker-relevant content ([R-639]). The guard fences bare
+  `assertRepository` alone, which is what [R-682] requires.
 - **Retiring the deprecated `commands/internal/repo-state.ts` shim** — §2 drops `config.ts`'s
   use of it for this one symbol; the shim's other re-exports and their callers are untouched,
   and the guard is call-site based specifically so the shim's existence changes nothing.
 
-[ADR-226]: ../adr/226-git-faithfulness-prime-directive.md
-[ADR-249]: ../adr/249-describe-structured-data-only.md
-[ADR-639]: ../adr/639-ungated-commands-join-the-eager-config-gate.md
-[ADR-654]: ../adr/654-two-work-tree-refusal-codes.md
-[ADR-658]: ../adr/658-layout-read-surface-is-a-facade-field.md
-[ADR-661]: ../adr/661-layout-config-read-includes-config-worktree.md
-[ADR-664]: ../adr/664-layout-config-refusals-surface-at-open-time.md
-[ADR-666]: ../adr/666-repository-format-refusals-keep-gits-config-porcelain-tier.md
-[ADR-667]: ../adr/667-tsgit-accepts-every-extension-git-knows.md
-[ADR-668]: ../adr/668-two-repository-format-refusal-codes.md
-[ADR-678]: ../adr/678-an-untrusted-repository-still-exposes-its-structural-layout.md
-[ADR-679]: ../adr/679-an-untrusted-repository-reads-as-an-empty-config-scope.md
-[ADR-680]: ../adr/680-reftable-ships-as-a-complete-backend.md
-[ADR-681]: ../adr/681-sha256-reaches-full-write-parity.md
-[ADR-682]: ../adr/682-acceptance-refusals-attach-to-a-third-tier.md
-[ADR-683]: ../adr/683-bundle-v3-is-implemented-now.md
-[ADR-684]: ../adr/684-dubious-ownership-carries-an-optional-foreign-path.md
-[ADR-685]: ../adr/685-one-generic-point-of-use-refusal-code.md
-[ADR-694]: ../adr/694-width-correctness-comes-from-a-repository-aware-oid-predicate.md
-[ADR-696]: ../adr/696-extension-enum-values-reuse-the-config-error-family.md
+[R-226]: ../RULINGS.md
+[R-249]: ../RULINGS.md
+[R-639]: ../RULINGS.md
+[R-654]: ../RULINGS.md
+[R-658]: ../RULINGS.md
+[R-661]: ../RULINGS.md
+[R-664]: ../RULINGS.md
+[R-666]: ../RULINGS.md
+[R-667]: ../RULINGS.md
+[R-668]: ../RULINGS.md
+[R-678]: ../RULINGS.md
+[R-679]: ../RULINGS.md
+[R-680]: ../RULINGS.md
+[R-681]: ../RULINGS.md
+[R-682]: ../RULINGS.md
+[R-683]: ../RULINGS.md
+[R-684]: ../RULINGS.md
+[R-685]: ../RULINGS.md
+[R-694]: ../RULINGS.md
+[R-696]: ../RULINGS.md

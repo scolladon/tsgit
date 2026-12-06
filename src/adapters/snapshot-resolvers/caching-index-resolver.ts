@@ -29,7 +29,7 @@ const statMatches = (current: FileStat, observed: FileStat): boolean => {
  * A stat tuple is racy when nanosecond-resolution mtime is unavailable on
  * either snapshot — without that precision, two writes within the same
  * millisecond produce indistinguishable stat tuples, so the trailer hash
- * is the only remaining discriminator. See ADR-150.
+ * is the only remaining discriminator. See R-150.
  */
 const needsRacyCheck = (current: FileStat, observed: FileStat): boolean =>
   current.mtimeNs === undefined || observed.mtimeNs === undefined;
@@ -53,7 +53,7 @@ const readTrailer = async (
 ): Promise<Uint8Array> => fs.readSlice(path, fileSize - size, size);
 
 /**
- * Three-tier caching `IndexResolver` (ADR-150). On each
+ * Three-tier caching `IndexResolver` (R-150). On each
  * `resolve()`:
  *
  *   1. **Generation fast path** — if `cachedGen === view.current('index')`
@@ -85,7 +85,7 @@ export const createCachingIndexResolver = (
 
   const subscription: Disposable = stream.subscribe(() => {
     // No-op: the generation counter already advanced; subsequent resolves
-    // detect the mismatch and re-validate via stat/trailer. See ADR-150.
+    // detect the mismatch and re-validate via stat/trailer. See R-150.
   });
   void subscription; // retained — disposal happens with the owning repo lifetime.
 

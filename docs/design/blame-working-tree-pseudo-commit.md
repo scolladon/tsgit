@@ -1,10 +1,10 @@
 # Design — `blame` working-tree pseudo-commit ("Not Committed Yet")
 
-> Extends `blame` (committed-rev only, ADR-258) with git's bare-`git blame <file>`
+> Extends `blame` (committed-rev only, R-258) with git's bare-`git blame <file>`
 > behaviour: lines matching the committed history blame to their real commits;
 > **uncommitted** lines (modified or added vs `HEAD`) blame to a synthetic
 > zero-oid pseudo-commit. The library still returns **structured data only**
-> (ADR-249) — it emits no `00000000 (Not Committed Yet …)` line. Reconstructing
+> (R-249) — it emits no `00000000 (Not Committed Yet …)` line. Reconstructing
 > that text from the structured fields is the caller's concern (and is exactly
 > what the interop test does).
 
@@ -82,7 +82,7 @@ all lines blame to the **real** committing history under the old path `f`
 in the same uncommitted change → the rename is *not* followed (treated as a new
 file: all lines to `00000000`, no `previous`). This mirrors the committed walk's
 existing exact-content-only rename following (rename-with-edit already deferred,
-ADR-258/§6). v1 here follows the **simpler, bounded** subset (§6): it resolves the
+R-258/§6). v1 here follows the **simpler, bounded** subset (§6): it resolves the
 pseudo-commit's parent (HEAD) by **direct path lookup only**; following a rename
 whose new name is absent from HEAD is **deferred** (documented faithful divergence).
 
@@ -160,7 +160,7 @@ export interface BlameResult {
 
 The pseudo-commit's fabricated `00000000` oid, `Not Committed Yet`, `<NOW>`
 timestamp, and `Version of <p> from <p>` summary are **git's rendering of "not
-committed"**, not authorship data — per ADR-249 they are the caller's to
+committed"**, not authorship data — per R-249 they are the caller's to
 reconstruct from `committed: false`. The library emits none of them; the interop
 renderer (and any consumer mimicking `git blame`) supplies them. This also sheds
 the otherwise-unavoidable **non-determinism** of git's `<NOW>` timestamp from the
@@ -239,7 +239,7 @@ denormalized discriminated result.
   when working-tree rename detection lands (needs a tree built from the index).
 - **Content filters / `core.autocrlf`** — v1 diffs raw working bytes against the
   HEAD blob (tsgit's filter-free baseline everywhere). No new divergence.
-- Inherited from ADR-258/§6: `-M`/`-C`, `--reverse`, `-w`, `--ignore-rev`.
+- Inherited from R-258/§6: `-M`/`-C`, `--reverse`, `-w`, `--ignore-rev`.
 
 ## 7. Testing
 
@@ -265,18 +265,18 @@ denormalized discriminated result.
    - **A** `rev` omitted ⇒ working tree (git-exact); explicit `rev` ⇒ committed.
      Breaking (changes today's omit-rev ⇒ HEAD); refuses on worktree-less adapters.
    - **B (recommended)** explicit opt-in (`worktree: true`), default stays
-     committed-HEAD — *preserves ADR-258's "without changing the committed-rev
+     committed-HEAD — *preserves R-258's "without changing the committed-rev
      semantics"*; non-breaking; no adapter-dependent silent behaviour.
    - **C** hybrid: omit-rev ⇒ worktree-when-a-worktree-exists, else HEAD
-     (ADR-258's parenthetical) — silently adapter-dependent.
+     (R-258's parenthetical) — silently adapter-dependent.
 
 2. **Pseudo-commit representation.**
    - **1 (recommended)** discriminated union (`committed: true|false`); uncommitted
-     lines omit the fabricated identity (ADR-249-clean; illegal states
+     lines omit the fabricated identity (R-249-clean; illegal states
      unrepresentable; mechanical narrowing in committed-rev tests).
    - **2** flat shape, optional identity fields (`commit?`/`author?`/…) — less
      churn, weaker typing, allows illegal states.
    - **3** fabricate the full synthetic identity (`Not Committed Yet`/`<NOW>`/…) —
      stable shape but injects non-deterministic cosmetics into data (violates
-     ADR-249). *Rejected.*
+     R-249). *Rejected.*
 ```

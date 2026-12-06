@@ -46,7 +46,7 @@ Most reads already project cleanly:
 1. **A bespoke commit walk.** It calls `walkCommits` with `order: 'first-parent'`.
    But `git log` with no order flag walks **all parents in committer-date order**
    (git's commit-date priority queue) — exactly what `walkCommitsByDate` was built
-   for ("the Core a converged `log` projects over", ADR-261). The current
+   for ("the Core a converged `log` projects over", R-261). The current
    first-parent default is a **faithfulness divergence**: `repo.log()` on a branchy
    history omits every merged-in commit that `git log` shows.
 
@@ -73,10 +73,10 @@ works; `repo.diff({ from: 'HEAD^' })` throws.
 | `diff` `from`/`to` → full grammar (peel-to-tree) | **yes, feature slice** | a behaviour change (more faithful: `git diff HEAD^` now works), so a feature slice — not the behaviour-preserving arch pass |
 | extract the shared `revParse` + `peelTo` resolver (log + diff co-own) | **yes, architecture pass** | the DRY/centralisation gain, behaviour-preserving once both already resolve via the grammar |
 | new `ReadModel` facade / `repo.tree(rev)` accessors | **no** | over-design; the accessor shape is the deferred **23.4k**, gated on *this* item |
-| strict `git rev-list --date-order` (forged reverse-causal dates) | **no** | ADR-261 defers it here "built only if a converged porcelain needs it" — it does not (see §Rejected) |
+| strict `git rev-list --date-order` (forged reverse-causal dates) | **no** | R-261 defers it here "built only if a converged porcelain needs it" — it does not (see §Rejected) |
 | `order: 'topo'` / `'author-date'` | **no** | not byte-pinnable against git today; YAGNI until a faithful pin is feasible (see §Rejected) |
 | fold `describe`'s bespoke date walk onto `walkCommitsByDate` (23.4l) | **no** | rule-of-three unmet + describe's walk carries candidate/depth bookkeeping; re-evaluated in the architecture pass, stays deferred |
-| add `subject` to `LogEntry` | **no** | derived cosmetics; ADR-249 says return raw `message`, caller folds via `foldSubject` |
+| add `subject` to `LogEntry` | **no** | derived cosmetics; R-249 says return raw `message`, caller folds via `foldSubject` |
 
 ## The converged `log` surface
 
@@ -146,7 +146,7 @@ out-of-scope rev-list feature.
 - **Default order** — `git log` / `git rev-list` with no order flag order the
   frontier by **committer timestamp, newest first** (the commit-date `prio_queue`,
   `commit.c: compare_commits_by_commit_date`). `walkCommitsByDate` is exactly this
-  (lazy ≡ git's queue for every causally-dated history; ADR-261 §"Date-order
+  (lazy ≡ git's queue for every causally-dated history; R-261 §"Date-order
   scope"). Equal-date heap order is git-unspecified → goldens use strictly-distinct
   dates; the oid tie-break is a unit concern.
 - **`--first-parent`** — follows only `parents[0]`; `walkCommits`
@@ -178,7 +178,7 @@ out-of-scope rev-list feature.
 - **Strict `--date-order`** — the converged `log`'s default *is* git's default
   (commit-date queue), which the lazy `walkCommitsByDate` already matches for every
   causally-dated history. Forged reverse-causal committer dates are the only
-  divergence, and no converged porcelain needs them. Per ADR-261 we build it "only
+  divergence, and no converged porcelain needs them. Per R-261 we build it "only
   if needed" — it is not. Stays deferred.
 - **`order: 'topo'` / `'author-date'`** — `walkCommits` topo is a BFS that is not
   obviously byte-faithful to `git log --topo-order`'s branch-grouping; author-date
@@ -190,7 +190,7 @@ out-of-scope rev-list feature.
   converged `log` as a date-walk consumer, the shapes differ; rule-of-three on a
   *plain* date walk is unmet. Confirmed (not refuted) in the architecture pass.
 - **A `subject` field on `LogEntry`** — `foldSubject` already exists domain-side;
-  emitting a folded subject is the caller's projection (ADR-249).
+  emitting a folded subject is the caller's projection (R-249).
 
 ## Tests
 

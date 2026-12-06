@@ -184,7 +184,7 @@ gated suites.
 - **Server is shared across iterations.** Boot once in `beforeAll`,
   close once in `afterAll`. Per-iter server startup would add a noisy
   ~50–100 ms baseline to every sample and would not reflect what users
-  measure ("clone latency", not "boot a CGI") — see ADR-017.
+  measure ("clone latency", not "boot a CGI") — see R-017.
 - **Tmpdir mkdtemp is inside the timed region for both libraries.**
   Both libs have to create a target directory; excluding mkdtemp from
   one but not the other would tilt the comparison.

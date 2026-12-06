@@ -6,16 +6,16 @@
 > unreadable one, and one `invalid sha1 pointer 0000…` on **every** ref of the
 > chain. The run carries on and exits with git's bits instead of throwing
 > `PERMISSION_DENIED`. Backlog 32.18 and 32.39, plus the five loose-ref gaps
-> ADR-1126 folds in: an unreadable ref directory, the referent of a symlinked ref,
+> R-1126 folds in: an unreadable ref directory, the referent of a symlinked ref,
 > the direct-oid body grammar, `trailingRefContent` and `refMissingNewline`.
-> Status: revised against ADRs 1121–1126 → self-reviewed ×3 → open candidates
-> D7–D10 go back to the decisions flow before planning (ADR-1126).
+> Status: revised against R-1121–R-1126 → self-reviewed ×3 → open candidates
+> D7–D10 go back to the decisions flow before planning (R-1126).
 
 <!-- cspell:ignore SRCH NOLF nodir UOUT ROOTORD GITFOO TABG SYMSP HEADTRAIL UPSPG UPNOLF SYMTABLF SYMSPNOLF SYMNOLF SYMNN SYMG SYMCRLF SPNOLF SPGNOLF RELUP rebuilders OUTDOTS HEADNOLF GITDOTS chdirs -->
 ## Context
 
-- **Prime directive** (CLAUDE.md, ADR-226): match git's data, refusal conditions and exit
-  status byte for byte. **Structured output** (ADR-249): tsgit returns findings, and the
+- **Prime directive** (CLAUDE.md, R-226): match git's data, refusal conditions and exit
+  status byte for byte. **Structured output** (R-249): tsgit returns findings, and the
   interop test rebuilds git's stderr lines from them.
 - **The refs pass today.** `runRefsVerifyPass`
   (`src/application/commands/internal/fsck/refs-verify.ts`) runs two halves:
@@ -51,16 +51,16 @@
   `{ msgId: 'cannotReadRef', path, reason: 'PERMISSION_DENIED' }`, bit 8, absolute `path`
   (pinned in `test/unit/application/commands/fsck-worktree-heads.test.ts` L249).
 - **Pins in tension.** `test/unit/application/commands/fsck-symbolic-ref-fault.test.ts`
-  requires a `PERMISSION_DENIED` on a symref chain read to propagate; ADR-1122 re-pins it.
-  ADR-1116 (refusal for an unreadable loose *object* under `--connectivity-only`) stands:
+  requires a `PERMISSION_DENIED` on a symref chain read to propagate; R-1122 re-pins it.
+  R-1116 (refusal for an unreadable loose *object* under `--connectivity-only`) stands:
   it is the odb's reader, not the files ref backend.
 - **`git fsck` runs `git refs verify` as a child.** A death of that child (`fatal:`, 128)
   costs fsck bit 8 and every check the child had not made yet; fsck's own pointer pass
   still runs (rows L-DIE*). Pinned by running `git refs verify` directly (exit 128) beside
   `git fsck` (exit 8) on the same shape.
 - **Governing docs.** `docs/design/fsck.md` (msg-id table L362–L370),
-  `docs/use/commands/fsck.md` (`bad-ref` row L155, exit table L259), ADR-874 (symlinked refs),
-  ADR-1072 (`UNREADABLE_REF_CODES`), ADR-1116, ADRs 1121–1126. Lessons 005, 015, 017, 022.
+  `docs/use/commands/fsck.md` (`bad-ref` row L155, exit table L259), R-874 (symlinked refs),
+  R-1072 (`UNREADABLE_REF_CODES`), R-1116, R-1121–R-1126. Lessons 005, 015, 017, 022.
 
 ### How the values below were pinned
 
@@ -83,33 +83,33 @@ APFS readdir yields `z` before `a`, so git's per-ref content lines come out `z`,
    fails reports `bad-ref badRefOid` with `target` = the zero oid, bit 2: a missing end, a
    cycle or over-depth, an invalid referent, unparseable content, an unreadable file, or a
    name the walk lists but cannot stat (DIR-SRCH). Covers `a`, `b`, `c` in every chain row.
-2. **`badReferentName`** (ADR-1121). A loose ref (`HEAD` included) whose body is a symref to
+2. **`badReferentName`** (R-1121). A loose ref (`HEAD` included) whose body is a symref to
    a name git's referent check rejects reports `bad-ref badReferentName` with `referent` as
    read; severity `fsck.badReferentName` (default error, bit 8); gated by
-   `checkReferences`. **`symrefTargetIsNotARef`** (ADR-1124): referent neither a root ref nor
+   `checkReferences`. **`symrefTargetIsNotARef`** (R-1124): referent neither a root ref nor
    `refs/`-prefixed → info finding with `referent`, no bit unless configured error (bit 8),
    never upgraded by `--strict`, dropped when that ref's `badReferentName` is graded error.
-3. **`cannotReadRef`** (ADR-1122). A loose ref **file** the refs pass cannot open for
+3. **`cannotReadRef`** (R-1122). A loose ref **file** the refs pass cannot open for
    permission reports `{ msgId: 'cannotReadRef', path: <absolute path opened>, reason:
    'PERMISSION_DENIED' }`, error, not re-typeable, gated, bit 8. A chain read hitting it maps
    to the zero pointer. The pass never throws `PERMISSION_DENIED`; other faults propagate.
-4. **Linked-worktree HEAD** (ADR-1122): its `cannotReadRef` is gated by `checkReferences`
+4. **Linked-worktree HEAD** (R-1122): its `cannotReadRef` is gated by `checkReferences`
    (W-nr) and fires only when the HEAD file itself is unreadable; a HEAD whose target is
    unreadable, or sits in an unreadable directory, is skipped (HU, DIR-HEAD).
 5. **Severity overrides** follow the S rows: each `fsck.<msg-id>` re-types only its own line
    and only that line's bit 8. Pointer lines and bit 2 never change. `--strict` upgrades
    none of the messages this change adds or touches (each is ERROR or INFO by default);
-   `symlinkRef` keeps its existing handling (ADR-874).
+   `symlinkRef` keeps its existing handling (R-874).
 6. **`--no-references`** drops every content line and every walk warning, and keeps every
    pointer (N rows). **`--connectivity-only`** changes nothing on this surface.
-7. **Loose-body grammar** (ADR-1125, ADR-1126 §3), binding every reader (resolution, HEAD,
+7. **Loose-body grammar** (R-1125, R-1126 §3), binding every reader (resolution, HEAD,
    the write chain's re-read, fsck):
    - **symref:** strip trailing SP/HT/CR/LF; `ref:` followed by any run of SP/HT/CR/LF; the
      rest is the referent; empty refuses.
    - **direct:** exactly the repository's `hexLength` hex digits, **either case**, resolved
      lower-cased; the next byte is end-of-body or one of SP/HT/CR/LF, otherwise
      `badRefContent`. A 64-hex body in a SHA-1 repository is `badRefContent` (W64).
-8. **`refMissingNewline` and `trailingRefContent`** (ADR-1126 §4–5): `bad-ref` info findings,
+8. **`refMissingNewline` and `trailingRefContent`** (R-1126 §4–5): `bad-ref` info findings,
    no bit unless configured error (bit 8), not upgraded by `--strict`, gated. Direct body:
    trailer (bytes after the oid) empty → `refMissingNewline`; trailer other than exactly
    `\n` → `trailingRefContent` carrying the raw trailer. Symref body: last byte not LF →
@@ -117,14 +117,14 @@ APFS readdir yields `z` before `a`, so git's per-ref content lines come out `z`,
    (the whitespace variant, no trailer). Both precede the referent checks and survive an
    error-graded `badReferentName` (DOTS-NOLF). An unparseable body yields `badRefContent`
    only (EMPTY, GARB). A symlinked ref gets neither (git checks no body through a link).
-9. **Unreadable directory** (ADR-1126 §1). The shared loose-ref walk skips a directory
+9. **Unreadable directory** (R-1126 §1). The shared loose-ref walk skips a directory
    whose `readdir` fails with `PERMISSION_DENIED`, silently, for every listing consumer. The
    refs pass reports each such directory its own walk reaches (it never descends a link),
    plus each entry it lists but cannot `lstat` (DIR-SRCH), as a walk finding (shape: D7),
    no exit bit, gated by `checkReferences`. A name a skipped directory hides is absent from
    both listings, so it gets no pointer; a packed name under it keeps its packed value
    (DIR-PK).
-10. **Symlinked ref referent** (ADR-1126 §2, wording amended by the pins — see D6). The
+10. **Symlinked ref referent** (R-1126 §2, wording amended by the pins — see D6). The
     referent of a link under `refs/**` is git's realpath of the link with the
     `<gitdir>/` prefix removed, or the absolute realpath when outside it — **not** the link
     text. It goes through requirement 2's checks (both msgIds, early return) beside
@@ -242,7 +242,7 @@ L-DIE-mid, L-DIE-refs, L-U000; by code elsewhere).
 | L-GD | `main`, run as `--git-dir=<B>/GD/.git` (not real) | `badReferentName … '<RB>/GD/.git/refs/heads/main'`; with `--git-dir=<RB>/GD/.git`: — , 0 | 8 / 0 |
 | L-DIE-mid | `nodir/x` | `fatal: Invalid path '<RB>/…/.git/refs/heads/nodir': No such file or directory`; `git refs verify` alone: 128 | 8 |
 | L-DIE-abs | `<B>/nodir/x` | `fatal: Invalid path '<RB>/nodir': No such file or directory` | 8 |
-| L-DIE-refs | `refs/heads/main` (ADR-874's symref link text) | `fatal: Invalid path '<RB>/…/.git/refs/heads/refs': …`. Resolution still reads it as a symref (`symbolic-ref refs/heads/b` → `refs/heads/main`), and `for-each-ref` omits `b` | 8 |
+| L-DIE-refs | `refs/heads/main` (R-874's symref link text) | `fatal: Invalid path '<RB>/…/.git/refs/heads/refs': …`. Resolution still reads it as a symref (`symbolic-ref refs/heads/b` → `refs/heads/main`), and `for-each-ref` omits `b` | 8 |
 | L-LOOP | `b` (itself) | `fatal: More than 32 nested symlinks on path '.git/refs/heads/b'` | 8 |
 | L-DIE-lost | `z` → `nodir/x` (first in readdir), `a`=`garbage`, `refs/tags/t`=`garbage` | `symlinkRef` z · `fatal: Invalid path …` · ptr a · `refs/tags/t:` pointer — **both `badRefContent` lines are lost**; `--no-references`: the two pointers, 2 | 10 |
 | ROOTORD | `z` → `nodir/x`, `main`=`<sha>` without LF, HEAD=`ref: refs/heads/main` without LF, `BAR_HEAD`=`garbage` | `symlinkRef` z · `fatal: …` — main's, HEAD's and BAR_HEAD's notices are all lost | 8 |
@@ -302,7 +302,7 @@ column.
 
 Derived rule (the requirement-7/8 grammar): direct = `hexLength` hex digits of either case,
 then end-of-body or SP/HT/CR/LF; the trailer is every byte after the oid. Symref per
-ADR-1125; its notices compare the body's length before and after the trailing strip.
+R-1125; its notices compare the body's length before and after the trailing strip.
 Message order per symref body: `refMissingNewline`, `trailingRefContent`,
 `badReferentName`, `symrefTargetIsNotARef`.
 
@@ -340,7 +340,7 @@ Root-ref syntax: `[A-Z_-]+` that is `HEAD`, ends in `_HEAD`, or is one of the fi
 names, and is not `FETCH_HEAD`/`MERGE_HEAD`. Anything else must pass the ref-name format
 check with at least two components.
 
-**Symref whitespace (resolution and verify, ADR-1125).**
+**Symref whitespace (resolution and verify, R-1125).**
 
 | Row | Body of `b` | `rev-parse --symbolic-full-name b` | fsck |
 |---|---|---|---|
@@ -376,18 +376,18 @@ listing walk (walkRefDir, every consumer): readdir EACCES → skip that director
 ```
 
 `*` `symrefTargetIsNotARef` is dropped for a ref whose `badReferentName` is graded error
-(ADR-1124); the store reports both facts, fsck applies severities and the rule.
+(R-1124); the store reports both facts, fsck applies severities and the rule.
 
 The pointer is **resolution**-driven and the notices **grammar**-driven, so they reach
 different names (row `head`, L-U000, DIR-SRCH). D3's listing difference is well-defined
-only because both listings run the same skip (ADR-1123): a name hidden by an unreadable
+only because both listings run the same skip (R-1123): a name hidden by an unreadable
 directory is in neither (DIR, DIR-CH's `d/x`), a name the walk lists but cannot read is in
 `listRefNames` only (DIR-SRCH, B rows).
 
 ### 3. Finding shapes (public `FsckFinding`)
 
 `src/application/commands/internal/fsck/types.ts` L50, `bad-ref` arm, one finding per git
-line (ADR-1121):
+line (R-1121):
 
 ```ts
 | {
@@ -400,7 +400,7 @@ line (ADR-1121):
     readonly reason?: 'PERMISSION_DENIED';
     /** The name a symbolic ref points to, exactly as read — on `badReferentName` and
      *  `symrefTargetIsNotARef`. For a symlinked ref, git's realpath form. Not a `RefName`. */
-    readonly referent?: string;          // NEW (ADR-1121)
+    readonly referent?: string;          // NEW (R-1121)
     /** The bytes after the object name — on a direct body's `trailingRefContent`. */
     readonly trailing?: string;          // NEW (D10 recommendation)
   }
@@ -408,7 +408,7 @@ line (ADR-1121):
 
 | git line | finding |
 |---|---|
-| `<ref>: badRefContent: <content>` | `{ ref, msgId: 'badRefContent', severity }` (content not carried, ADR-1121) |
+| `<ref>: badRefContent: <content>` | `{ ref, msgId: 'badRefContent', severity }` (content not carried, R-1121) |
 | `<ref>: badReferentName: points to invalid refname '<R>'` | `{ ref, msgId: 'badReferentName', severity, referent: R }` |
 | `<ref>: symrefTargetIsNotARef: points to non-ref target '<R>'` | `{ ref, msgId: 'symrefTargetIsNotARef', severity, referent: R }` (default `'info'`) |
 | `<ref>: trailingRefContent: has trailing garbage: '<T>'` | `{ ref, msgId: 'trailingRefContent', severity, trailing: T }` (default `'info'`) |
@@ -420,7 +420,7 @@ line (ADR-1121):
 | `warning: failed to stat '<path>': Permission denied` | **D7** |
 | `fatal: Invalid path '<p>': …` / `fatal: More than 32 nested symlinks …` (child death) | **D8** |
 
-`path` is absolute, as tsgit opened it (ADR-1122). The interop rebuilds git's text as
+`path` is absolute, as tsgit opened it (R-1122). The interop rebuilds git's text as
 `path.relative(realpath(workDir), realpath(finding.path))` for a main-repo file (plus a
 trailing `/` for a directory) and as `realpath(finding.path)` for a linked-worktree HEAD.
 `info` and `warning` render as `warning:`, `error` as `error:`.
@@ -434,7 +434,7 @@ trailing `/` for a directory) and as `realpath(finding.path)` for a linked-workt
 Line numbers are on base fb771235. Everything in `ref-store.ts` lives inside
 `createRefStore(ctx: Context): RefStore` (L616) unless marked module-level.
 
-**P1 — domain: one loose-body grammar** (gaps 3–5, ADR-1125).
+**P1 — domain: one loose-body grammar** (gaps 3–5, R-1125).
 - `src/domain/refs/loose-ref.ts`: new pure `readLooseBody(content: string, hexLength: 40 | 64):
   LooseBody`:
   ```ts
@@ -447,7 +447,7 @@ Line numbers are on base fb771235. Everything in `ref-store.ts` lives inside
   ```
   Direct arm: `content.slice(0, hexLength)` all `[0-9a-fA-F]`, `content[hexLength]` absent or
   in SP/HT/CR/LF, `id = ObjectIdFactory.from(hex.toLowerCase())`; trailer `''` →
-  `missingNewline`. Symref arm: the ADR-1125 strip; `missingNewline` = last byte is not LF;
+  `missingNewline`. Symref arm: the R-1125 strip; `missingNewline` = last byte is not LF;
   `trailingWhitespace` = more than one byte stripped. Named constants for the whitespace
   class and `ref:`. `ObjectIdFactory.from` (`src/domain/objects/object-id.ts` L42) is
   **unchanged**: lower-casing happens before it, so its accept set for every other caller
@@ -470,7 +470,7 @@ Line numbers are on base fb771235. Everything in `ref-store.ts` lives inside
   new `loose-ref.properties.test.ts` and `symref-referent.properties.test.ts` (see Test
   strategy).
 
-**P2 — ref store: the listing walk skips an unreadable directory** (gap 1, ADR-1123).
+**P2 — ref store: the listing walk skips an unreadable directory** (gap 1, R-1123).
 - `walkRefDir(dir: string, prefix: string): Promise<ReadonlyArray<RefName>>` (L969): a
   `PERMISSION_DENIED` from `ctx.fs.readdir(dir)` returns `[]`; every other code rethrows.
   This reaches `walkRefsRoot` (L1038, the root itself: DIR-HEADS) → `walkAllLooseRefNames`
@@ -493,7 +493,7 @@ Line numbers are on base fb771235. Everything in `ref-store.ts` lives inside
   isolated test that a non-permission fault propagates; `enumerate-refs.test.ts`,
   `branch.test.ts`, `rev-list.test.ts`, `tag.test.ts` one row each.
 
-**P3 — ref store: the integrity walk** (gaps 1, 2, 4, 5; ADRs 1121, 1122, 1124).
+**P3 — ref store: the integrity walk** (gaps 1, 2, 4, 5; R-1121, R-1122, R-1124).
 - `RefIntegrityFinding` (ref-store.ts L229) becomes:
   ```ts
   | { readonly ref: RefName; readonly msgId: 'badRefContent' | 'symlinkRef' | 'refMissingNewline' }
@@ -541,19 +541,19 @@ Line numbers are on base fb771235. Everything in `ref-store.ts` lives inside
 **P4 — refs-verify: snapshot and notices** (`src/application/commands/internal/fsck/refs-verify.ts`).
 - `snapshotTargets(ctx, entries)` (L161) gains `names = refStore.listRefNames()`; a name absent
   from `entries`, not `HEAD`, gets `{ ref, id: zeroOid }`; merged in `compareRefNames` order
-  (ADR-1123). U-shadow and DIR-PK hold by construction (`listRefs` L1131–L1136).
+  (R-1123). U-shadow and DIR-PK hold by construction (`listRefs` L1131–L1136).
 - `targetOf` (L142): `UNREADABLE_REF_CODES` (resolve-ref.ts L28) + `REF_NOT_FOUND` +
   `PERMISSION_DENIED` → zero oid, as a named fsck-local set; everything else rethrows; the
   `isTolerableRefFault` branch goes and the return type is `ObjectId`.
 - `collectBadContentNotices` (L97) → a content-notices collector over the P3 arms:
   `badRefContent`/`badReferentName` (base error), `symrefTargetIsNotARef`/`trailingRefContent`/
   `refMissingNewline` (base info) through `retypeSeverity`; `cannotReadRef` error, not
-  re-typed; the ADR-1124 early-return rule; the synthesised pointer is dropped. All gated by
+  re-typed; the R-1124 early-return rule; the synthesised pointer is dropped. All gated by
   `checkContentFormat`; bit 8 for each error-graded notice. Walk faults map to D7's shape,
   gated, no bit; `verifyEnd` maps to D8's shape, gated, bit 8.
 - `collectSymlinkNotices` (L64): unchanged except it reads the new union.
 - `collectAbsentTargets` (L186) gains `checkContentFormat: boolean`: worktree-HEAD
-  `cannotReadRef` only when it holds (ADR-1122).
+  `cannotReadRef` only when it holds (R-1122).
 - `runRefsVerifyPass` (L226) adds `listRefNames()` to its `Promise.all`; public signature
   unchanged; doc comment rewritten.
 
@@ -619,7 +619,7 @@ a zero pointer and exit 2 (the fault is synthetic, the file readable, so no
 ### 6. Folded findings from the revision pass
 
 These two findings sit in the same verify pass and walk the parts already rewrite, so they fold here
-(ADR-1126 Consequences). Each joins the part named and the interop matrix.
+(R-1126 Consequences). Each joins the part named and the interop matrix.
 
 - **F1 — every root ref is body-checked** (P3). git 2.56 checks every root ref the walk reaches, not
   only `HEAD`. Pin: `.git/ORIG_HEAD` = `<sha>` with no LF and `.git/BAR_HEAD` = `garbage\n` print
@@ -632,7 +632,7 @@ These two findings sit in the same verify pass and walk the parts already rewrit
   000, `git rev-parse refs/heads/d/x` exits 128 `unknown revision`; at mode 0400, `git rev-list --all`
   dies `fatal: bad object refs/heads/d/x` (128). tsgit on `main`: `resolveRef` and `revList({ all })`
   throw `PERMISSION_DENIED`. `resolveDirect` keeps refusing `PERMISSION_DENIED` and never takes the packed value
-  (ADR-1131); the 0400 shape keeps git's `bad object` death on the listing path. Both modes are pinned.
+  (R-1131); the 0400 shape keeps git's `bad object` death on the listing path. Both modes are pinned.
 
 Unproven, not folded: whether `openRepository` refuses a repo whose `.git/refs` is mode 000 as git
 does (exit 128). The planner pins it with one probe first; a red twin joins F2.
@@ -641,22 +641,22 @@ does (exit 128). The planner pins it with one probe first; a red twin joins F2.
 
 | # | Choice | Status / alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| D1 | Finding shape per git line | decided — ADR-1121 | — | — |
-| D2 | Unreadable ref file | decided — ADR-1122 | — | — |
-| D3 | Broken names for the snapshot | decided — ADR-1123 (needs P2's skip) | — | — |
-| D4 | `symrefTargetIsNotARef` | decided — ADR-1124 | — | — |
-| D5 | Loose-body grammar | decided — ADR-1125 (direct arm per ADR-1126) | — | — |
-| D6 | Fold the five gaps | decided — ADR-1126. §2 amended in this run: the pins (L-OUT, L-ABS-other, L-GITFOO, L-DIE-refs) show git's referent is the link's realpath relative to the gitdir, not the link text; this design follows the pins. | — | — |
-| D7 | Shape of git's two walk warnings (`error opening directory '<dir>/'`, `failed to stat '<path>'`); neither is a msg-id, git exits 0 | decided — ADR-1127 (as recommended: option (a)) | — | — |
-| D8 | git's `refs verify` child dies on a link whose realpath fails (L-DIE-*, L-LOOP): fsck gets bit 8 and loses every check after it, root refs included | decided — ADR-1128 (as recommended: option (a)) | — | — |
-| D9 | How the store computes git's realpath referent | decided — ADR-1129 (as recommended: option (a)) | — | — |
-| D10 | Carrying `trailingRefContent`'s trailer | decided — ADR-1130 (as recommended: option (a)) | — | — |
+| D1 | Finding shape per git line | decided — R-1121 | — | — |
+| D2 | Unreadable ref file | decided — R-1122 | — | — |
+| D3 | Broken names for the snapshot | decided — R-1123 (needs P2's skip) | — | — |
+| D4 | `symrefTargetIsNotARef` | decided — R-1124 | — | — |
+| D5 | Loose-body grammar | decided — R-1125 (direct arm per R-1126) | — | — |
+| D6 | Fold the five gaps | decided — R-1126. §2 amended in this run: the pins (L-OUT, L-ABS-other, L-GITFOO, L-DIE-refs) show git's referent is the link's realpath relative to the gitdir, not the link text; this design follows the pins. | — | — |
+| D7 | Shape of git's two walk warnings (`error opening directory '<dir>/'`, `failed to stat '<path>'`); neither is a msg-id, git exits 0 | decided — R-1127 (as recommended: option (a)) | — | — |
+| D8 | git's `refs verify` child dies on a link whose realpath fails (L-DIE-*, L-LOOP): fsck gets bit 8 and loses every check after it, root refs included | decided — R-1128 (as recommended: option (a)) | — | — |
+| D9 | How the store computes git's realpath referent | decided — R-1129 (as recommended: option (a)) | — | — |
+| D10 | Carrying `trailingRefContent`'s trailer | decided — R-1130 (as recommended: option (a)) | — | — |
 
 ## Test strategy
 
 - **Interop (P8)**: every matrix row except HD2, MH, DIR-REFS, `head`, L-GD and U-gd
   (invocation- or filesystem-dependent). Permission and symlink rows POSIX non-root only.
-  Lesson 015 / ADR-1126: P1 changes resolution for every command and P2 changes every
+  Lesson 015 / R-1126: P1 changes resolution for every command and P2 changes every
   listing, so the gate runs every `fsck*-interop` suite plus the `loose-ref`, `ref-listing`,
   `packed-refs`, `pack-refs`, `symbolic-ref`, `head-symlink`, `ref-symlinked-directory`,
   `ref-transaction`, `ref-write-verification`, `symref-write-depth`, `branch-*`, `tag-*`,
@@ -692,9 +692,9 @@ does (exit 128). The planner pins it with one probe first; a red twin joins F2.
 - **HD2 / MH / DIR-REFS**: an invalid or unreadable main `.git/HEAD`, or an unreadable
   `.git/refs`: git refuses discovery (128). The repository-open surface.
 - **`head` (lower case)** on a case-folding filesystem: filesystem-dependent.
-- **The `?` rendering** of control bytes (CR, VT) in git's lines: display only (ADR-249).
-- **`badRefContent`'s content field**: a symmetric follow-up (ADR-1121).
+- **The `?` rendering** of control bytes (CR, VT) in git's lines: display only (R-249).
+- **`badRefContent`'s content field**: a symmetric follow-up (R-1121).
 - **Root refs other than `HEAD`** (`ORIG_HEAD`, `*_HEAD`) in the content walk, and
   **resolution through an unreadable directory** (DIR-HEAD's `rev-parse`, DIR-PK,
-  DIR-SRCH's `rev-list --all`): pinned divergences outside ADR-1126's five; reported to the
+  DIR-SRCH's `rev-list --all`): pinned divergences outside R-1126's five; reported to the
   caller with their proof, not folded here.

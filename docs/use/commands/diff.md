@@ -2,7 +2,7 @@
 
 Compare two tree-like targets. Returns the structured `TreeDiff` — the changed
 paths with their modes and object ids. Rendering it as a unified patch is the
-caller's responsibility (see [ADR-251](../../adr/251-diff-tree-diff-only.md)).
+caller's responsibility (see [R-251](../../RULINGS.md)).
 
 ## Signature
 
@@ -353,11 +353,11 @@ whether a `textconv` command is configured.
   [`resolveRef`](../primitives/resolve-ref.md)
 - Related commands: [`log`](log.md), [`show`](show.md), [`status`](status.md)
 - Design: `docs/design/cosmetic-output-sweep.md` · `docs/design/phase-20-3-diff-patch-format.md` · `docs/design/whitespace-diff-options.md`
-- ADRs: 251 (TreeDiff-only surface) · 252 (`withStat` counts) · 243 (recursive
-  tree diff) · 166–169 (the superseded patch-text format) · 378 (whitespace
-  options flat enum) · 379 (`--ignore-blank-lines` in scope) · 380 (file-drop
-  via line diff) · 381 (whitespace threading and similarity invariant) · 382
-  (whitespace config default) · 409 (binary-vs-text override threading, amended
+- Rulings: R-251 (TreeDiff-only surface) · R-252 (`withStat` counts) · R-243 (recursive
+  tree diff) · R-166–R-169 (the superseded patch-text format) · R-378 (whitespace
+  options flat enum) · R-379 (`--ignore-blank-lines` in scope) · R-380 (file-drop
+  via line diff) · R-381 (whitespace threading and similarity invariant) · R-382
+  (whitespace config default) · R-409 (binary-vs-text override threading, amended
   2026-09-28 for raw-byte line counts and the `diff.<driver>.binary` tristate) ·
-  909 (xdiff line-diff transcription) · 910 (indent-heuristic change
-  compaction) · 911 (similarity hash wraps and skips CRLF carriage returns)
+  R-909 (xdiff line-diff transcription) · R-910 (indent-heuristic change
+  compaction) · R-911 (similarity hash wraps and skips CRLF carriage returns)

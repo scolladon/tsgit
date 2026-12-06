@@ -3,10 +3,10 @@
 > Brief: backlog 32.41 — `checkout` cannot create a branch on an unborn HEAD (git's `checkout -b x`
 > with no start point), and a start point given on an unborn HEAD throws `REF_NOT_FOUND` where git
 > refuses `'<rev>' is not a commit and a branch '<name>' cannot be created from it`. Folded: every
-> switch FROM an unborn HEAD to a real commit refuses in tsgit and succeeds in git; and (ADR-1201,
+> switch FROM an unborn HEAD to a real commit refuses in tsgit and succeeds in git; and (R-1201,
 > DOCTRINE D-2) the two-way carry's file/directory displacement in `materialize-tree.ts` that the
 > unborn path inherits (axis 6).
-> Status: draft → self-reviewed ×3 → revised against ADRs 1197–1201 (axis 6 pinned, R7, §7)
+> Status: draft → self-reviewed ×3 → revised against R-1197–R-1201 (axis 6 pinned, R7, §7)
 
 ## Context
 
@@ -52,15 +52,15 @@ same function and the same refusal path, so it is folded.
 
 ### Constraining ADRs and doctrine
 
-- ADR-226 (prime directive), ADR-249 (structured output: fields, never rendered text).
-- ADR-1170 (filing bar): every axis 1–3 row is a refusal mismatch on a well-formed repository, so
+- R-226 (prime directive), R-249 (structured output: fields, never rendered text).
+- R-1170 (filing bar): every axis 1–3 row is a refusal mismatch on a well-formed repository, so
   it is in scope.
-- Release-marking precedents for D3: ADR-1048 and ADR-1196 shipped removed refusals and code moves
-  between existing members as `fix`; ADR-1190 marked a new refusal breaking; ADR-1024 marked removing
+- Release-marking precedents for D3: R-1048 and R-1196 shipped removed refusals and code moves
+  between existing members as `fix`; R-1190 marked a new refusal breaking; R-1024 marked removing
   a union member breaking. DOCTRINE D-3 covers a fix that turns a returning method into a throwing
   one. This change goes the other way (throwing → returning), so D-3 does not decide the marking.
-- Ratified for this change: ADR-1197 (D1 A), ADR-1198 (D2 A), ADR-1199 (D3 A, `fix`), ADR-1200
-  (D4 A), ADR-1201 (D5 **B**: fold the two-way carry's d/f divergence, G1 and G9).
+- Ratified for this change: R-1197 (D1 A), R-1198 (D2 A), R-1199 (D3 A, `fix`), R-1200
+  (D4 A), R-1201 (D5 **B**: fold the two-way carry's d/f divergence, G1 and G9).
 - DOCTRINE D-2: a row this change makes reachable that inherits a shared-primitive divergence is
   folded whole, with unit rows for the shared half and an interop pin per affected consumer.
 
@@ -155,7 +155,7 @@ No gap: tsgit refuses on the same condition and names the same thing. `test/inte
 (`Given a fresh repository whose HEAD names a branch no commit backs`) already pins B1 and its
 `--force` twin, so no row is added.
 
-### Axis 6 — the two-way carry against a file/directory swap (ADR-1201, re-pinned 2026-11-17)
+### Axis 6 — the two-way carry against a file/directory swap (R-1201, re-pinned 2026-11-17)
 
 Twins are copies of one origin: `main` (`f`), `tgt` = main + `dir/x`, `tgt3` = tgt + `g`, `hf` =
 main + file `dir` (`D`), `dv` = main + `h`. Each row sets `core.ignorecase` explicitly in both twins
@@ -239,7 +239,7 @@ Lesson 037: each requirement is written per axis, then every pinned row is walke
   `INVALID_OPTION`.)
 - **R5 — axis 5.** `branch.create` is unchanged.
 - **R6 — output.** No new result field. Error codes per D2. `CheckoutSwitchOptions.rev` per D1.
-- **R7 — axis 6, the two-way carry against a file/directory swap (ADR-1201; D6, D7).** Applies
+- **R7 — axis 6, the two-way carry against a file/directory swap (R-1201; D6, D7).** Applies
   wherever `materializeTree` runs the two-way merge (`headTree` given, born or unborn HEAD): the
   checkout switch, and merge's fast-forward and squash. A *kept* path is a stage-0 index entry the
   two-way rule leaves alone because HEAD and the target agree on it (both lack it included). A
@@ -292,7 +292,7 @@ Lesson 037: each requirement is written per axis, then every pinned row is walke
   - P1: skip-worktree file `dir` absent from disk, target `dir/x` in pattern (`/g /dir`): index
     `dir/x`, `g`; one path written, none deleted.
   - P2: P1 plus an untracked directory `dir/other` on disk: same index; `dir/other` stays.
-- **R9 — branch names (ADR-1204).** A new branch named `HEAD` or starting with `-` refuses
+- **R9 — branch names (R-1204).** A new branch named `HEAD` or starting with `-` refuses
   `INVALID_REF` on every creation path: `branch.create`, `checkout` `createBranch` on a born and an
   unborn HEAD, and the destination of `branch.rename`. The leading `-` is tested on the name as
   typed, before `@{-N}` expansion; `HEAD` is tested on the expanded name.
@@ -431,7 +431,7 @@ const headTreeOption = async (
 - `stash.ts` `headTreeOrEmpty` stays as it is. It catches `NO_INITIAL_COMMIT` from
   `resolveHeadCommit`, a different reader; sharing would be a refactor this change does not need.
 
-### 5. Error data shapes (ADR-249)
+### 5. Error data shapes (R-249)
 
 | Row | Code and fields |
 |---|---|
@@ -552,19 +552,19 @@ const isKept = (key: IndexPathKey): boolean =>
 
 | # | Choice | Outcome | ADR |
 |---|---|---|---|
-| D1 | How the no-start-point form is expressed | **A** adopted: `rev?: string`; an omitted `rev` means HEAD; the "neither" refusal goes | ADR-1197 |
-| D2 | Refusal for an unborn HEAD with `rev` omitted and no `createBranch` (H4, H5) | **A** adopted: `NO_INITIAL_COMMIT` | ADR-1198 |
-| D3 | Release marking | **A** adopted: `fix:`. The R7 fold also only removes refusals git does not make (A2, A4, A5, V1, M2, M4) and corrects one class (V3 `untracked` → `localChanges`), so it fits the same marking | ADR-1199 |
-| D4 | `CheckoutResult.id` after U1 | **A** adopted: `zeroOid(ctx.hashConfig)` | ADR-1200 |
-| D5 | G1 / G9 staged file vs target directory | **B** ratified (against the recommendation): fold the two-way carry's d/f divergence in this change, with unit rows and interop pins (DOCTRINE D-2) | ADR-1201 |
+| D1 | How the no-start-point form is expressed | **A** adopted: `rev?: string`; an omitted `rev` means HEAD; the "neither" refusal goes | R-1197 |
+| D2 | Refusal for an unborn HEAD with `rev` omitted and no `createBranch` (H4, H5) | **A** adopted: `NO_INITIAL_COMMIT` | R-1198 |
+| D3 | Release marking | **A** adopted: `fix:`. The R7 fold also only removes refusals git does not make (A2, A4, A5, V1, M2, M4) and corrects one class (V3 `untracked` → `localChanges`), so it fits the same marking | R-1199 |
+| D4 | `CheckoutResult.id` after U1 | **A** adopted: `zeroOid(ctx.hashConfig)` | R-1200 |
+| D5 | G1 / G9 staged file vs target directory | **B** ratified (against the recommendation): fold the two-way carry's d/f divergence in this change, with unit rows and interop pins (DOCTRINE D-2) | R-1201 |
 
-### Settled after the axis-6 re-pin (D6 → ADR-1202, D7 → ADR-1203, both ratified as recommended)
+### Settled after the axis-6 re-pin (D6 → R-1202, D7 → R-1203, both ratified as recommended)
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| D6 | ADR-1201's premise holds only under `core.ignorecase=true`. Under `false` (the Linux `git init` default) git refuses G1/G9 (A1, A3) exactly as tsgit does today. What does the fold replicate? | **A** git's rule whole (R7(a) as written): the forward collider never stays in the index; its file may go only under `core.ignoreCase` when stat-clean, else `untracked: [p]`. **B** only the setting-independent half: drop the collider from the index when no file stands there (A5) and leave the A2/A4/M2/M4 refusals. A macOS/Windows-initialised repository then keeps diverging. **C** reopen ADR-1201: G1/G9 are a match on Linux, so fold only A5's corrupt index | **A** | A matches git on all 26 born After rows under both settings (scratch run). B and C leave a pinned divergence that the row this change makes reachable inherits (A2), which DOCTRINE D-2 rules out. The `ignoreCase` read is lazy (only when a forward collider exists), so A costs an ordinary switch nothing. A amends ADR-1201's context ("git switches") with the setting; it does not reverse its decision |
-| D7 | The mirror direction, staged `p/…` vs a target file `p` (V1–V4): git switches under both settings (`verify_clean_subdirectory`); tsgit refuses `untracked: ['dir']`, and names V3 wrongly. ADR-1201 names only the forward direction | **A** fold it in this change as R7(b). The same `displacedByTarget` partition routes it to the one-way diff, with no extra code path. **B** leave it out: an IMPACT line, then the user files it or not under the ADR-1170 bar | **A** | Same function (`carryHeadAgreement`), same refusal path, same consumers. The V rows become reachable from an unborn HEAD through this change (V4), which is D-2's trigger. The After run shows the routing that fixes the forward direction also fixes V1–V3 with no further edit. Leaving it out means writing code to exclude it |
-| D8 | A new branch named `HEAD` or starting with `-` | Refuse `INVALID_REF` on every creation path; no recommendation recorded beyond git's `strbuf_check_branch_ref` | ADR-1204 |
+| D6 | R-1201's premise holds only under `core.ignorecase=true`. Under `false` (the Linux `git init` default) git refuses G1/G9 (A1, A3) exactly as tsgit does today. What does the fold replicate? | **A** git's rule whole (R7(a) as written): the forward collider never stays in the index; its file may go only under `core.ignoreCase` when stat-clean, else `untracked: [p]`. **B** only the setting-independent half: drop the collider from the index when no file stands there (A5) and leave the A2/A4/M2/M4 refusals. A macOS/Windows-initialised repository then keeps diverging. **C** reopen R-1201: G1/G9 are a match on Linux, so fold only A5's corrupt index | **A** | A matches git on all 26 born After rows under both settings (scratch run). B and C leave a pinned divergence that the row this change makes reachable inherits (A2), which DOCTRINE D-2 rules out. The `ignoreCase` read is lazy (only when a forward collider exists), so A costs an ordinary switch nothing. A amends R-1201's context ("git switches") with the setting; it does not reverse its decision |
+| D7 | The mirror direction, staged `p/…` vs a target file `p` (V1–V4): git switches under both settings (`verify_clean_subdirectory`); tsgit refuses `untracked: ['dir']`, and names V3 wrongly. R-1201 names only the forward direction | **A** fold it in this change as R7(b). The same `displacedByTarget` partition routes it to the one-way diff, with no extra code path. **B** leave it out: an IMPACT line, then the user files it or not under the R-1170 bar | **A** | Same function (`carryHeadAgreement`), same refusal path, same consumers. The V rows become reachable from an unborn HEAD through this change (V4), which is D-2's trigger. The After run shows the routing that fixes the forward direction also fixes V1–V3 with no further edit. Leaving it out means writing code to exclude it |
+| D8 | A new branch named `HEAD` or starting with `-` | Refuse `INVALID_REF` on every creation path; no recommendation recorded beyond git's `strbuf_check_branch_ref` | R-1204 |
 
 ## Test strategy
 

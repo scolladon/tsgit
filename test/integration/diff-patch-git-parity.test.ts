@@ -5,7 +5,7 @@
  * representative file-class scenarios, then asserts byte-equality with the
  * patch reconstructed from `repo.diff`'s structured `TreeDiff` (via the
  * `renderPatch` domain serializer — `diff` no longer returns rendered text,
- * ADR-251). **Double-pinned:** the test also asserts equality against a frozen
+ * R-251). **Double-pinned:** the test also asserts equality against a frozen
  * golden fixture committed under `fixtures/diff-patch/`, so a future git
  * upgrade that changes its default output produces a visible diff against the
  * fixture even when tsgit and the new git drift together.

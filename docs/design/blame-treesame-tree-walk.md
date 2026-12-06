@@ -517,7 +517,7 @@ Mechanism: `npm run profile <cmd>` (26.3 / PR #224; `tooling/profile.ts` +
 | show | read | `walkInternal 0.24 / parseTreeContent 0.18` | **`walkInternal` unchanged** (recursive diff needs whole trees — no algorithmic lever); **`parseTreeContent` unchanged** (DC-1 → B admitted it, but every per-entry lever was excluded with a written reason — the frame is byte-for-byte untouched, so its share does not move) |
 | log | read | `lookupPackIndex 0.11` | **`lookupPackIndex` share drops** — the inner-loop shave removes the per-binary-search-iteration `subarray` allocation; `hexToBytes` + fanout reads + comparison stay, so `lookupPackIndex` self-time shrinks and its share redistributes toward the surrounding pack-read frames (identical offsets) |
 
-Direction, not magnitude, is the gate (self-relative, host-portable — **ADR-475**).
+Direction, not magnitude, is the gate (self-relative, host-portable — **R-475**).
 The load-bearing shifts: (1) blame's tree-walk frames (`flattenTree`/`walkTree`/
 `walkInternal`/`parseTreeContent`) drop as the whole-tree flatten is replaced by
 O(path-depth) descent and TREESAME elides the per-ancestor blob read+diff; (2)
@@ -529,10 +529,10 @@ edit to the shared parser and should be treated as a regression, not a win.
 **Baseline handling (DC-8) — recommend regenerate + commit.** Regenerate
 `docs/perf/baseline.{json,md}` reflecting the new blame shares; quote before/after
 `parseTreeContent` / `walkInternal` / `flattenTree` / `walkTree` for `blame` in the
-PR body. **ADR-475** established the committed baseline as the moving
+PR body. **R-475** established the committed baseline as the moving
 optimisation-license + regression reference the CI gate diffs against; 26.4c spends
 that license for blame, so the artifact advances. `generatedOn` banner stays
-metadata, never compared (ADR-475). This is *using* ADR-475's policy, not new
+metadata, never compared (R-475). This is *using* R-475's policy, not new
 policy → no ADR for the baseline update.
 
 An **absolute wall-clock** confirmation is also warranted here (per the
@@ -764,7 +764,7 @@ Concrete, implementation-ready specification (full detail in "Finding (4) for
 ### DC-8 — Baseline: regenerate + commit vs leave — **RATIFIED (as recommended) → regenerate + commit `docs/perf/baseline.{json,md}`; wall-clock deep-ancestry bench in the PR body**
 - **Option A (RATIFIED):** regenerate + commit `docs/perf/baseline.{json,md}`; quote
   before/after blame shares + a wall-clock deep-ancestry bench in the PR body. Uses
-  ADR-475's moving-baseline policy — **no ADR**.
+  R-475's moving-baseline policy — **no ADR**.
 - **Option B:** leave the baseline; note the drop in the PR body only.
 - **Outcome: A.** 26.4c spends the optimisation license; the artifact must advance
   for the CI gate to diff against.
@@ -776,7 +776,7 @@ Concrete, implementation-ready specification (full detail in "Finding (4) for
   work ships only an internal allocation shave (byte-identical offsets) and touches
   no shared parser (`parseTreeContent` untouched); no git-observable change; no
   public-contract change (DC-4 → internal, DC-7 → `lookupPackIndex` signature
-  unchanged); the baseline update *uses* ADR-475's existing policy, not new policy.
+  unchanged); the baseline update *uses* R-475's existing policy, not new policy.
   The just-merged predecessor **#225** (26.4, checkcontainment-hot-path) shipped this
   identical behaviour-preserving-perf pattern **design-doc-only, no ADR** — this PR
   follows that trail. The design doc + the run record are the decision trail. **Do

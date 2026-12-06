@@ -1,7 +1,7 @@
 /**
  * Tier-1 `range-diff` command — git's `git range-diff`: compare two commit
  * ranges and report, commit-by-commit, which patches were added, removed, left
- * unchanged, or changed. Returns structured data only (ADR-249): the ordered
+ * unchanged, or changed. Returns structured data only (R-249): the ordered
  * correspondence list, each changed pair carrying the structured diff-of-diffs.
  * The command owns the I/O — resolving the range endpoints, walking each
  * `base..tip` (date order, oldest-first, merges excluded), and reading the trees

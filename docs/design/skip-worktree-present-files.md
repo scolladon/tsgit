@@ -116,12 +116,12 @@ in Axis W say when git writes.
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (prime directive), ADR-249 (no new field: `status` gains a change, not a shape),
-  ADR-1170 (filing bar).
-- ADR-1184–1186: the overlay of the sparse keys from `config.worktree` and its gate. This design
-  extends both to `sparse.expectFilesOutsideOfPatterns`. ADR-182 / `config-read.ts`
+- R-226 (prime directive), R-249 (no new field: `status` gains a change, not a shape),
+  R-1170 (filing bar).
+- R-1184–R-1186: the overlay of the sparse keys from `config.worktree` and its gate. This design
+  extends both to `sparse.expectFilesOutsideOfPatterns`. R-182 / `config-read.ts`
   `loadConfigEntry`: typed reads are local-only by containment, so global and system scopes stay out.
-- ADR-1213 (a dirty out-of-pattern file is left with a warning), ADR-1216 (stash apply checks out
+- R-1213 (a dirty out-of-pattern file is left with a warning), R-1216 (stash apply checks out
   skipped changes before unstaging): the warning path that S2/S10 exercise once the bit is cleared.
 - DOCTRINE D-2: a row the change newly reaches that inherits a divergence on main is folded with
   an interop pin per consumer. D-3: a pinned refusal mismatch in an edited function is folded,
@@ -378,7 +378,7 @@ phase must pin which `checkout`/`switch` shapes git treats as no-ops (`-b`, `-B`
 Context:
 - `src/application/commands/stash.ts`: `resetAfterPush` → `materializeTreeJudging(ctx, {
   targetTree, currentIndex, force: true, forceRewriteAll: true }, 'oneway')`. `reinstateIndex`,
-  `stashApply`, and the skipped-change checkout (ADR-1216,
+  `stashApply`, and the skipped-change checkout (R-1216,
   `internal/check-out-skipped-changes.ts`).
 - `src/application/primitives/materialize-tree.ts`: `MaterializeTreeOpts.sparse`.
 
@@ -402,7 +402,7 @@ Context:
 Add a `[sparse]` boolean candidate (`expectfilesoutsideofpatterns`) to the local verdict, ordered
 by line against the `[core]` candidates (O1, O2). Add it to the worktree candidates too, and widen
 the cheap presence check in `assertWorktreeCoreBooleansValid` from `[core]` to `[core]` +
-`[sparse]` (E3b). This supersedes ADR-1186 ("only the sparse keys") for one more key, as ADR-1233
+`[sparse]` (E3b). This supersedes R-1186 ("only the sparse keys") for one more key, as R-1233
 did for `core.fileMode`. Sparse off does not exempt the key (O3).
 
 ### 7. `reset --mixed` (R9, conditional on D-F)
@@ -434,7 +434,7 @@ does` if D-C folds, else `fix(sparse-checkout): …`.
 |---|---|---|---|---|
 | D-A | Where the clear runs | A: in `readIndex`, after the cache, per call; `readIndexAt` stays raw · B: a separate primitive each reading command opts into · C: inside the cached parse, with the work tree in the cache key | A | git does it in `repo_read_index`, the single read path. B repeats lesson 038: every unlisted reader drifts. C cannot key on the work tree, so it would serve stale bits |
 | D-B | `add`'s sparse predicate (R5) | A: git's per-route predicates with the pattern matcher (§3) · B: feed `add` a raw index (bits as on disk) · C: ship the clear without touching `add` | A | B keeps today's results only while nothing else clears the bit: after `status` writes `H`, a raw read is `H` too and `add` stages (A1/A2 show git refusing with `H` on disk). C ships the S7/A2 regression |
-| D-C | Refuse a bogus `sparse.expectFilesOutsideOfPatterns` (E3, E3b, O1–O3) | A: fold local + worktree, ordered by line, breaking `!` · B: fold local only; ledger the worktree case · C: ledger both; read an invalid value as `false` | A | the change starts reading the key from both files. Under D-3 a value it reads but cannot parse must refuse where git does. Same shape as ADR-1233 |
+| D-C | Refuse a bogus `sparse.expectFilesOutsideOfPatterns` (E3, E3b, O1–O3) | A: fold local + worktree, ordered by line, breaking `!` · B: fold local only; ledger the worktree case · C: ledger both; read an invalid value as `false` | A | the change starts reading the key from both files. Under D-3 a value it reads but cannot parse must refuse where git does. Same shape as R-1233 |
 | D-D | `checkout -b` index write (K6) | A: fold — no write when git's fast path applies (§4) · B: fold by writing the raw bits on that path · C: ledger | A | without a fold, the change makes tsgit persist `H` where git keeps `S` (D-2, newly reached). B invents a write git never does |
 | D-E | `stash push` reset and `stash apply` T2 (P1, T2) | A: fold both (§5) · B: fold P1 (one `sparse` argument), ledger T2 pending a trace · C: ledger both | A | both rows become reachable through the clear and diverge on file contents (D-2). P1 is one argument. T2's outcome is pinned even though git's mechanism is still to be traced |
 | D-F | `reset --mixed` keeps the read bit (R2) | A: fold — carry the donor bit for an unchanged `(mode, id)`, pinned first · B: ledger it as a pre-existing `buildIndexFromTree` divergence (R2x reproduces it without the clear) | A | D-2: the reset reader row stays red without it. Rule: never mark a cleared present file `S`, which would hide it again. The new-entry and changed-entry shapes need pins before the plan |
@@ -489,7 +489,7 @@ does` if D-C folds, else `fix(sparse-checkout): …`.
   sparse-directory entries. How to prove the boundary: open an index git wrote with
   `--sparse-index` and read `status()`.
 - `-c sparse.expectFilesOutsideOfPatterns=…` (S3): tsgit has no command-line config scope.
-- Global and system scope for the key: the local-only containment of ADR-182.
+- Global and system scope for the key: the local-only containment of R-182.
 - `add --sparse` and `rm --sparse` (S7c, M2): tsgit has neither option.
 - `rm`'s sparse refusal (M1, M1a), unless D-J folds it.
 - 32.85 (`stash apply --index` leaving `H` with the file absent): a different git step

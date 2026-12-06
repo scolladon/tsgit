@@ -79,7 +79,7 @@ export const continueMerge = (
 ): Promise<ContinueMergeResult>;
 ```
 
-Both are bound on the `Repository` handle as flat methods (ADR-172):
+Both are bound on the `Repository` handle as flat methods (R-172):
 
 ```typescript
 repo.abortMerge();
@@ -101,7 +101,7 @@ Considered. Rejected because:
   `abortRebase`/`continueRebase`. Flat methods compose naturally
   into a state-machine surface; nested namespaces don't.
 
-ADR-172 captures the choice.
+R-172 captures the choice.
 
 ## 4. Behaviour
 
@@ -127,7 +127,7 @@ The state transitions executed under the index lock:
    safety).
 5. **Clear `MERGE_HEAD` + `MERGE_MSG`** via the existing
    `clearMergeState` helper. `ORIG_HEAD` is intentionally preserved
-   (ADR-173, matches canonical git).
+   (R-173, matches canonical git).
 
 ### 4.2 `continueMerge` — the state transitions
 
@@ -137,7 +137,7 @@ The state transitions executed under the index lock:
 | `MERGE_HEAD` present, unmerged entries in index     | throw `MERGE_HAS_CONFLICTS` (existing error; `commit` already raises this)                  |
 | `MERGE_HEAD` present, index fully resolved          | delegate to `commit({ message, author?, committer?, noVerify? })`; return its result        |
 
-ADR-174 captures the "delegate to commit" decision. The motivation:
+R-174 captures the "delegate to commit" decision. The motivation:
 `commit` already has the merge-resolution path (`commit.ts:58-83`). It
 reads `MERGE_HEAD`, skips `assertNoPendingOperation`'s merge marker,
 builds `parents = [HEAD, MERGE_HEAD]`, falls back to `MERGE_MSG` when
@@ -157,7 +157,7 @@ A new domain error code lands alongside `OPERATION_IN_PROGRESS`:
   }
 ```
 
-ADR-171 captures the shape choice. Mirror of the existing
+R-171 captures the shape choice. Mirror of the existing
 `OPERATION_IN_PROGRESS` (same `operation` discriminator) — the natural
 "opposite" semantic for a state-machine-end command. Phase 22 will
 reuse the same code with different `operation` values.
@@ -165,7 +165,7 @@ reuse the same code with different `operation` values.
 ### 4.4 ORIG_HEAD preservation
 
 `abortMerge` clears `MERGE_HEAD` and `MERGE_MSG`. It does NOT clear
-`ORIG_HEAD`. Rationale (ADR-173):
+`ORIG_HEAD`. Rationale (R-173):
 
 - Canonical git preserves `ORIG_HEAD` across operations — the user can
   later run `git reset --hard ORIG_HEAD` from a NEW operation to
@@ -303,7 +303,7 @@ concurrent ref writers between line 7 and line 27).
 Yes, except we skip the `assertNoPendingOperation` guard (which
 `reset` runs) — that guard would itself fire because `MERGE_HEAD`
 exists. We inline the hard-reset machinery and trade one helper-
-function call for the bypass. ADR-170 captures the equivalence.
+function call for the bypass. R-170 captures the equivalence.
 
 **Why not extract a shared `hardResetToCommit` helper?** Considered.
 Deferred: the inlined block is ~25 lines, all isolated to one file.
@@ -348,7 +348,7 @@ Note: spreading is conditional to honour `exactOptionalPropertyTypes`:
 - "Given a conflicting merge, When abortMerge runs, Then MERGE_MSG
   is removed".
 - "Given a conflicting merge, When abortMerge runs, Then ORIG_HEAD
-  is preserved" (load-bearing — ADR-173).
+  is preserved" (load-bearing — R-173).
 - "Given a conflicting merge, When abortMerge runs, Then the reflog
   records `merge: aborted` on the branch".
 - "Given a detached HEAD with MERGE_HEAD on disk (synthetic), When
@@ -484,7 +484,7 @@ allowlist entries.
 
 - §4.4 added — ORIG_HEAD preservation is the non-obvious bit; an
   earlier draft cleared it alongside MERGE_HEAD, which would silently
-  break canonical-git muscle memory. ADR-173 split out to capture.
+  break canonical-git muscle memory. R-173 split out to capture.
 - §7 added the empty-string default for `message` and the conditional
   spreading note — without it, the `exactOptionalPropertyTypes` rule
   would bite the implementation.
@@ -513,4 +513,4 @@ allowlist entries.
 - §4.6 added — hooks behaviour is non-obvious and matters for
   pre-commit-driven workflows.
 - §11 Q3 added — caught a third bikeshed (single-method-with-action)
-  early; ADR-172 covers the choice.
+  early; R-172 covers the choice.

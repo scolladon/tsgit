@@ -32,14 +32,14 @@ not only theirs-only adds.
 
 ### Root cause
 
-`ADR-215` extracted the shared `applyMergeToWorktree` primitive (clean →
+`R-215` extracted the shared `applyMergeToWorktree` primitive (clean →
 `materializeTree` onto worktree + index with a dirty guard; conflict → markers +
 stage-1/2/3 entries) and **explicitly deferred migrating `merge.ts` onto it**:
 "out of scope … risks merge's mutation-tested invariants … tracked for a later
 cleanup." Every other 3-way consumer — cherry-pick, revert, rebase, stash —
 already routes through it. `merge` is the lone holdout, and only its **conflict**
 path materialises today (`persistConflictState` → `writeConflictingWorkingTree`
-+ `buildConflictIndexEntries`, sparse-aware per `ADR-076`). No ADR diverges and
++ `buildConflictIndexEntries`, sparse-aware per `R-076`). No ADR diverges and
 *justifies* a worktree-less merge, so this is an unfaithful gap to close, not an
 intentional divergence.
 
@@ -53,8 +53,8 @@ In scope — the two **non-conflict** outcomes:
    worktree + index, then move the ref.
 
 Out of scope — the **conflict** path stays exactly as-is. It already materialises
-correctly, is **sparse-aware** (`ADR-076`), persists `MERGE_HEAD` / `ORIG_HEAD` /
-`MERGE_MSG`, and carries the mutation-tested invariants `ADR-215` warned about.
+correctly, is **sparse-aware** (`R-076`), persists `MERGE_HEAD` / `ORIG_HEAD` /
+`MERGE_MSG`, and carries the mutation-tested invariants `R-215` warned about.
 `up-to-date` and `fastForward: 'only'`-refusal outcomes are unaffected.
 
 ## Approach
@@ -106,10 +106,10 @@ would silently clobber a dirty working file (data loss, unfaithful).
 **D1 — Fix strategy: targeted materialisation vs full `applyMergeToWorktree`
 migration.** Recommend **targeted** `materializeTree` in the two non-conflict
 branches. A full migration of `merge` onto `applyMergeToWorktree` would route the
-*conflict* path through it too, which (a) regresses `ADR-076` sparse-aware
+*conflict* path through it too, which (a) regresses `R-076` sparse-aware
 conflict materialisation (the primitive's conflict writer takes no matcher), (b)
 double-writes the conflict working tree, and (c) disturbs merge's mutation-tested
-conflict invariants — the precise risk `ADR-215` flagged when it deferred the
+conflict invariants — the precise risk `R-215` flagged when it deferred the
 migration. The targeted fix touches only the currently-empty non-conflict
 branches (lowest blast radius) and leaves the conflict path byte-identical.
 
@@ -163,9 +163,9 @@ Unit (`merge.test.ts`, GWT/AAA, `sut`, 100% coverage + 0 killable mutants):
 ## Non-goals
 
 - Migrating the conflict path onto `applyMergeToWorktree` (would regress
-  `ADR-076`); tracked separately if ever desired.
+  `R-076`); tracked separately if ever desired.
 - Reproducing git's human-readable "would be overwritten by merge" prose — the
-  library emits structured codes, not rendered stdout (`ADR-249`).
+  library emits structured codes, not rendered stdout (`R-249`).
 - The pre-merge **index-vs-HEAD** cleanliness guard (git refuses a merge when the
   index carries staged changes on an affected path) — a separate, pre-existing gap
   that `merge` already lacks; the `force: false` guard here checks working-tree

@@ -29,10 +29,10 @@ clone-with-worktree stays the 24.x gap). So the interop twins build the
 superproject's *starting state* with **real git** (a tsgit-cloned super has no
 worktree/index yet); the tool under test then runs only the submodule verb.
 
-All four `update` modes are implemented faithfully (ADR-290) and `add --branch`
-(ADR-292). **Out of scope (documented non-goals):** incremental fetch when the
+All four `update` modes are implemented faithfully (R-290) and `add --branch`
+(R-292). **Out of scope (documented non-goals):** incremental fetch when the
 pinned commit is absent after the initial clone (tsgit is smart-HTTP-v1, no
-`multi_ack` — gated on 25.3, refused per ADR-291); `add --reference`/`--depth`
+`multi_ack` — gated on 25.3, refused per R-291); `add --reference`/`--depth`
 shallow submodules; `.mailmap`; superproject auto-commit (git doesn't auto-commit
 either — both verbs leave the index staged for the caller to commit).
 
@@ -44,7 +44,7 @@ export interface SubmoduleAddOptions {
   readonly url: string;            // raw url, stored verbatim in .gitmodules
   readonly path: string;           // worktree-relative checkout path
   readonly name?: string;          // default: path (git's --name default)
-  readonly branch?: string;        // -b: track this branch (else remote HEAD); ADR-292
+  readonly branch?: string;        // -b: track this branch (else remote HEAD); R-292
 }
 export interface SubmoduleAddResult {
   readonly name: string;
@@ -77,7 +77,7 @@ export interface SubmoduleSyncOptions {
 }
 ```
 
-**Structured data only (ADR-249):** results carry oids/booleans/names — git's
+**Structured data only (R-249):** results carry oids/booleans/names — git's
 stdout (`Cloning into …`, `Submodule path '<p>': checked out '<oid>'`, the
 `registered for path` line) is the caller's to render from these fields. No verb
 returns a pre-rendered string.
@@ -110,7 +110,7 @@ All facts below are pinned from real `git submodule add`/`update --init` runs
    then `active = true` (order **url, active** — `add`'s order, distinct from
    `init`'s active,url; no `update` key).
 
-**`add --branch <b>` (ADR-292):** after the clone (HEAD on remote-default `main`),
+**`add --branch <b>` (R-292):** after the clone (HEAD on remote-default `main`),
 create the local tracking branch `refs/heads/<b>` at `origin/<b>` with
 `branch.<b>.{remote,merge}`, `checkout(child, { rev: <b> })` (reflog
 `checkout: moving from main to <b>`, materialise `<b>`'s tree), append
@@ -138,7 +138,7 @@ gets no `branch` key (the branch lives only in `.gitmodules`).
 3. **Clone if missing**: if `.git/modules/<name>/HEAD` is absent, clone the module
    gitdir (as in `add` steps 1–4 — gitfile + core.worktree + worktree
    materialise). `cloned: true`.
-4. **Reconcile to the pinned oid by mode** (ADR-290) — `mode` = `opts.mode` (the
+4. **Reconcile to the pinned oid by mode** (R-290) — `mode` = `opts.mode` (the
    `--checkout/--rebase/--merge` override) ?? `submodule.<name>.update` ?? `checkout`:
    - `checkout` → `checkout(child, { rev: pinned, detach: true })`; **detached**
      HEAD, reflog `checkout: moving from <from> to <oid>`. Skipped (`changed:false`)
@@ -155,11 +155,11 @@ gets no `branch` key (the branch lives only in `.gitmodules`).
 - a selected submodule **not registered** and `init !== true` → skipped with a
   refusal mirroring git's "not initialized" (the caller must pass `init`).
 - the pinned oid **absent** from the freshly-cloned module objects (remote
-  advanced past the initial clone) → `OBJECT_NOT_FOUND` (ADR-291, the 25.3
+  advanced past the initial clone) → `OBJECT_NOT_FOUND` (R-291, the 25.3
   incremental-fetch gap); the interop fixtures pin a commit always present.
 - `rebase`/`merge` propagate the underlying `rebaseRun`/`mergeRun` refusals +
   conflict states (`rebase-merge/`, `MERGE_HEAD`) unchanged — the submodule is left
-  mid-operation, resolved through its own `repo.rebase`/`repo.merge` (ADR-290).
+  mid-operation, resolved through its own `repo.rebase`/`repo.merge` (R-290).
 
 ### `sync --recursive`
 
@@ -258,7 +258,7 @@ mkdir -p ${workDir}/${path}
 clone(child, { url: resolved })                                                 // module gitdir, on remote-HEAD branch
 writeConfig(child, core.worktree = submoduleCoreWorktree(name, path))
 write `${workDir}/${path}/.git` = submoduleGitfile(name, path)
-if opts.branch:                                                                 // ADR-292
+if opts.branch:                                                                 // R-292
    createTrackingBranch(child, opts.branch)                                     // refs/heads/<b>@origin/<b> + branch.<b>.{remote,merge}
    checkout(child, { rev: opts.branch })                                        // HEAD→<b>, materialise
    branch := opts.branch
@@ -290,7 +290,7 @@ for row in selected (incremental, git order):
   child := deriveSubmoduleCloneContext(ctx, row.name, row.path)
   cloned := !exists(child gitDir/HEAD)
   if cloned: clone(child, { url: config.submodule.<name>.url }); gitfile+core.worktree+materialize
-  reject OBJECT_NOT_FOUND if !objectExists(child, pinned)                       // remote-advanced gap (ADR-291)
+  reject OBJECT_NOT_FOUND if !objectExists(child, pinned)                       // remote-advanced gap (R-291)
   changed := reconcile(child, pinned, mode)                                     // checkout-detach | rebaseRun | mergeRun
   push { name, path, id: pinned, mode, cloned, changed }
 ```
@@ -356,14 +356,14 @@ regeneration (the prepush `check:doc-typedoc` gate).
   network verbs are node-interop-only, like `clone`).
 - A nested-submodule fixture drives `sync --recursive` parity.
 
-## Decisions (resolved — ADRs 289–292)
+## Decisions (resolved — R-289–R-292)
 
 1. **Substrate shape** — reuse `clone` + new `materializeWorktreeFromHead`
-   primitive; top-level `clone` untouched. **ADR-289.**
+   primitive; top-level `clone` untouched. **R-289.**
 2. **`update` modes** — implement all four faithfully; `rebase`/`merge` delegate to
-   `rebaseRun`/`mergeRun` on the child; `none` skips. **ADR-290.**
+   `rebaseRun`/`mergeRun` on the child; `none` skips. **R-290.**
 3. **Remote-advanced pinned oid** — refuse `OBJECT_NOT_FOUND` (honest about the
-   25.3 incremental-fetch gap). **ADR-291.**
+   25.3 incremental-fetch gap). **R-291.**
 4. **`add --branch`** — implemented: track a named branch (`.gitmodules branch=`,
-   dual-branch module config, branch-only-in-`.gitmodules`). **ADR-292.**
+   dual-branch module config, branch-only-in-`.gitmodules`). **R-292.**
 ```

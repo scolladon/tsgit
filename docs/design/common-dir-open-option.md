@@ -62,11 +62,11 @@ where**. It gains the `@scolladon/tsgit/primitives` pointer.
 
 ### Binding constraints
 
-- **Prime directive** ([ADR-226](../adr/226-git-faithfulness-prime-directive.md)):
+- **Prime directive** ([R-226](../RULINGS.md)):
   match canonical git's observable data and on-disk state byte-for-byte. Every
   behaviour in §1 is measured against real `git`, never recalled — and §1f/§1g
   are precisely where recall would have been wrong.
-- **Structured output** ([ADR-249](../adr/249-describe-structured-data-only.md)):
+- **Structured output** ([R-249](../RULINGS.md)):
   the layout is data; git's fatal strings are pinned by reconstructing the
   *condition*, not the bytes of stderr.
 - **Arguments, never environment.** `docs/understand/repository-layout.md`
@@ -75,7 +75,7 @@ where**. It gains the `@scolladon/tsgit/primitives` pointer.
   true: `commonDir` is an argument. What git's *env variable* does is the
   behavioural specification, not the input channel.
 - **Argument-tier validation may be stricter than git's**
-  ([ADR-657](../adr/657-ceiling-dirs-are-absolute-only-and-refused-otherwise.md)):
+  ([R-657](../RULINGS.md)):
   a refusal on a typed argument is more informative than a silently dead one.
 - Hexagonal dependency rule; branded types; no `any`; files < 800 lines;
   functions < 20 lines; kebab-case.
@@ -469,7 +469,7 @@ Three tiers, matching what the neighbouring options already do:
    absolute-required: `gitDir` and `workDir` are not either, because relative
    values resolve against `cwd` (D2). This is where git's "empty string is an
    active, always-failing override" (§1d) becomes an informative refusal instead
-   — the ADR-657 posture.
+   — the R-657 posture.
 2. **Discovery route** — the substituted value goes through
    `sharedDirsValid(probe, commonDir, pathPolicy)` at `layoutFor:215` exactly as
    the file-derived value does. An unusable override therefore invalidates every
@@ -484,7 +484,7 @@ Three tiers, matching what the neighbouring options already do:
    the primitives tier. This is an already-documented refusal-*shape* divergence
    (`docs/understand/repository-layout.md` §Deliberate divergences); the
    *condition* still matches git, only the moment and the message differ, per
-   ADR-249.
+   R-249.
 
 `GITFILE_INVALID_FORMAT` is **not** reused: it names a malformed on-disk
 pointer file, and an argument has no file to be malformed.
@@ -504,7 +504,7 @@ pointer file, and an argument has no file to be malformed.
   semantics. Same call `gitDir` and `workDir` use.
 - git preserves a trailing slash in its reported value (§1i); tsgit normalises,
   because `repo.layout` is data other paths are joined onto, not a display
-  string. Documented as cosmetic-only under ADR-249.
+  string. Documented as cosmetic-only under R-249.
 
 ### 6. Runtime shims
 
@@ -593,8 +593,8 @@ docs pages listed in §9 gate `check:doc-coverage`/`docs-drift`.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| D1 | **Which git behaviour the argument models** — §1f measured that `GIT_COMMON_DIR` moves the ODB, `config`, `shallow`, `info/*` and `hooks/`, but **not** the ref store (which follows `<gitDir>/commondir` alone) | (a) **uniform** — the argument sets the layout's one `commonDir` coordinate and every consumer follows it, refs included (i.e. it behaves like the `commondir` *file*, which git honours uniformly); (b) **replicate the env split** — refs keep resolving against the file-derived common dir while objects/config follow the argument; (c) **refuse** `commonDir` when a `commondir` file is also present, so the two channels can never disagree | **(a)** | (b) means shipping an option that silently writes a commit's objects to one directory and its branch ref to another — git's own `--git-path` disagrees with git's own `git branch` under it, which is an internal inconsistency of an env-string API, not a contract worth porting. tsgit has one `commonDir` field and one accessor pair; splitting them re-creates the exact "objects invisible to the ref that names them" corruption [ADR-294](../adr/294-common-dir-layout-and-per-worktree-ref-rule.md) was written to prevent. (a) is also the behaviour of the *file*, which is the faithful, self-consistent half of git. Cost: the interop pin for ref placement must use a real linked worktree as the peer, not `GIT_COMMON_DIR=… git` (§6 test strategy) — this changes the brief's sketched test. (c) forbids the linked-worktree case, which is the most useful one. |
-| D2 | **Relative-value resolution base** — git resolves against the **process cwd** (§1b), with a discovery-`chdir` artefact that makes validation and resolution disagree | (a) resolve against `cwd`, exactly like `gitDir`/`workDir` (`resolveAgainst(cwd, …)`); (b) absolute-only, refuse otherwise, like `ceilingDirs` (ADR-657); (c) resolve against the resolved `gitDir` | **(a)** | Matches git's measured base *and* the two sibling path options, so the three layout coordinates share one rule the JSDoc already states. (b) is defensible under ADR-657 but that precedent exists because `GIT_CEILING_DIRECTORIES` entries are *silently ignored* when relative — here relative values genuinely work in git, so refusing them would be strictly less capable. (c) is measurably wrong (§1b row 5). The `chdir` artefact is deliberately **not** reproduced: it is an accident of an env API, and a single stable base is the only sane contract for an argument. |
+| D1 | **Which git behaviour the argument models** — §1f measured that `GIT_COMMON_DIR` moves the ODB, `config`, `shallow`, `info/*` and `hooks/`, but **not** the ref store (which follows `<gitDir>/commondir` alone) | (a) **uniform** — the argument sets the layout's one `commonDir` coordinate and every consumer follows it, refs included (i.e. it behaves like the `commondir` *file*, which git honours uniformly); (b) **replicate the env split** — refs keep resolving against the file-derived common dir while objects/config follow the argument; (c) **refuse** `commonDir` when a `commondir` file is also present, so the two channels can never disagree | **(a)** | (b) means shipping an option that silently writes a commit's objects to one directory and its branch ref to another — git's own `--git-path` disagrees with git's own `git branch` under it, which is an internal inconsistency of an env-string API, not a contract worth porting. tsgit has one `commonDir` field and one accessor pair; splitting them re-creates the exact "objects invisible to the ref that names them" corruption [R-294](../RULINGS.md) was written to prevent. (a) is also the behaviour of the *file*, which is the faithful, self-consistent half of git. Cost: the interop pin for ref placement must use a real linked worktree as the peer, not `GIT_COMMON_DIR=… git` (§6 test strategy) — this changes the brief's sketched test. (c) forbids the linked-worktree case, which is the most useful one. |
+| D2 | **Relative-value resolution base** — git resolves against the **process cwd** (§1b), with a discovery-`chdir` artefact that makes validation and resolution disagree | (a) resolve against `cwd`, exactly like `gitDir`/`workDir` (`resolveAgainst(cwd, …)`); (b) absolute-only, refuse otherwise, like `ceilingDirs` (R-657); (c) resolve against the resolved `gitDir` | **(a)** | Matches git's measured base *and* the two sibling path options, so the three layout coordinates share one rule the JSDoc already states. (b) is defensible under R-657 but that precedent exists because `GIT_CEILING_DIRECTORIES` entries are *silently ignored* when relative — here relative values genuinely work in git, so refusing them would be strictly less capable. (c) is measurably wrong (§1b row 5). The `chdir` artefact is deliberately **not** reproduced: it is an accident of an env API, and a single stable base is the only sane contract for an argument. |
 | D3 | **Precedence over an on-disk `commondir` file** | (a) the argument wins outright; (b) the file wins; (c) refuse when both are present and disagree | **(a)** | Pinned §1a: git's env beats the file. It is also the rule every other explicit layout argument already follows ("argument tier beats config tier", `finishLayout`'s own doc comment). (b) makes the option unusable in the one shape that most needs it — re-pointing a linked worktree at a relocated common dir. (c) turns a legitimate override into an error. |
 | D4 | **Does a supplied `commonDir` suppress `core.bare`?** §1g: setting `GIT_COMMON_DIR` makes git ignore `core.bare` and keep a work tree, on **both** routes — the row `isLinkedWorktreeAdmin`'s doc comment says does not exist | (a) extend the bypass to `DISCOVERED` **and** `EXPLICIT`, matching §1g (the `BARE_DIR` route is measured unaffected, and is inert either way); (b) leave `isLinkedWorktreeAdmin` untouched — the argument never affects bareness; (c) extend on `DISCOVERED` only (the mechanical consequence of substituting into the outcome, with no code change at all) | **(a)** | It is measured on both of those routes, and the prime directive binds. It is also cheap and provably faithful: once the `core.bare` branch is bypassed, `resolveWorkTree`'s existing `EXPLICIT`→`cwd` and `DISCOVERED`→`origin` rows return exactly the work tree git's `--show-toplevel` reported (§1g). (c) is what falls out of doing nothing, which makes the bareness of an opened repository depend on whether the caller also passed `gitDir` — an invisible coupling nobody would predict. (b) is a knowing divergence with no upside. Implementation note: (a) cannot key on `outcome.commonDir !== undefined`, because D5 normalises the degenerate case away — it needs an explicit "the caller supplied one" flag (§2). Ratifying (a) also means updating `isLinkedWorktreeAdmin`'s doc comment, which currently asserts no such row exists. |
 | D5 | **Degenerate `commonDir` equal to `gitDir`** — the codebase omits the field in that case (`find-layout.ts:221`, `resolve-layout.ts:341`), and two sites read absence as "not a linked worktree" (`list-worktrees.ts:106`, `isLinkedWorktreeAdmin`) | (a) normalise away — record nothing on the layout, but remember "supplied" separately for D4; (b) record it verbatim, changing `layout.commonDir` from absent to present for a normal repo; (c) refuse it with `INVALID_OPTION` as a caller mistake | **(a)** | R9 (existing repositories byte-identical) is only provable if the emitted layout for a normal repo is unchanged, and (b) silently flips `list-worktrees`' main-entry branch to the linked-worktree path for a repository that is not one. (c) is wrong on the measurement: git accepts the degenerate value and still applies §1g's bareness rule to it, so it is meaningful input, not a typo. (a) keeps the on-layout invariant ("present ⇒ differs from gitDir") intact while letting D4 see what the caller actually passed. |
@@ -721,7 +721,7 @@ cached-green `validate` will not catch.
   no additional refusal is designed for it.
 - **Widening the ownership gate to the explicit route.** §7 states the residual;
   changing when the gate runs is ADR-territory of its own
-  ([ADR-676](../adr/676-the-ownership-predicate-checks-the-superset.md),
-  [ADR-699](../adr/699-the-checked-set-is-ordered-repository-path-first.md)).
+  ([R-676](../RULINGS.md),
+  [R-699](../RULINGS.md)).
 - **`extensions.worktreeConfig` semantics** beyond the already-correct
   `<gitDir>/config.worktree` scope path, which §1e confirms is per-worktree.

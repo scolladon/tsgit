@@ -128,5 +128,5 @@ See [`../errors.md`](../errors.md) for the canonical `TsgitError.data.code` list
 - Primitives: [`mergeBase`](../primitives/merge-base.md), [`readObject`](../primitives/read-object.md)
 - Related commands: [`merge`](merge.md) · [`revParse`](rev-parse.md) · [`commit`](commit.md)
 - Recipes: [`../recipes.md`](../recipes.md)
-- ADRs: 217–222
+- Rulings: R-217–R-222
 - Roadmap: Phase 22.1

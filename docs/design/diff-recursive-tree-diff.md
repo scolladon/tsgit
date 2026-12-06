@@ -88,7 +88,7 @@ copy.
   `diffTrees(ctx, parent?, commit.tree, { recursive: true, detectRenames: true })`.
   Byte-identical output — `show-interop` is the regression guard.
 
-### 3.3 `diff` exposes a public `recursive` flag (ADR-243)
+### 3.3 `diff` exposes a public `recursive` flag (R-243)
 
 `diff({ format: 'tree' })` is tsgit's analogue of `git diff-tree` (raw), which is
 **non-recursive by default** with `-r` opting in. A public `recursive?: boolean`
@@ -153,14 +153,14 @@ domain's. A property test here would mostly exercise flattening (covered by
 `walk-tree` / `flatten-tree`) or re-assert domain laws — a tautology. So no
 `*.properties.test.ts` sibling; example + interop tests carry the proof.
 
-## 6. Decisions (ADR-243)
+## 6. Decisions (R-243)
 
 One user-judgment decision: **does the structured `tree` format recurse, and is
 `recursive` a public `DiffOptions` flag?** Decided **B — patch recurses
 unconditionally; a public `recursive?: boolean` (default `false`) opts the `tree`
 format into recursion, mirroring `git diff-tree -r`**. The default-`false`
 preserves the single-level structured contract; the patch path ignores the flag
-(always recursive). See ADR-243.
+(always recursive). See R-243.
 
 ## 7. Out of scope / follow-ups
 

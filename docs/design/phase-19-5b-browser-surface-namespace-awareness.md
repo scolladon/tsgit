@@ -9,7 +9,7 @@ with a written reason.
 20.8 then migrated four CRUD families (`remote`, `branch`, `tag`,
 `sparseCheckout`) from the action-discriminator shape to nested namespaces
 typed `commands.XNamespace`, joining `config` (already a namespace since
-20.6). ADR-194 records that these five lines do **not** match the audit's
+20.6). R-194 records that these five lines do **not** match the audit's
 `TIER1_RE = /^ {2}readonly (\w+):\s*BindCtx</` parser, so they fall **off**
 the browser-surface gate. 20.8 closed the matching doc-coverage gap (taught
 `check-doc-coverage.ts` the namespace shape) but explicitly **deferred** the
@@ -42,7 +42,7 @@ surface that is fully browser-capable).
    untouched.
 5. **Parser stays consistent with doc-coverage.** The namespace regex mirrors
    `check-doc-coverage.ts`'s `TIER1_NAMESPACE_RE` byte-for-byte, so the two
-   audits parse `repository.ts` identically (the invariant ADR-194 relies on).
+   audits parse `repository.ts` identically (the invariant R-194 relies on).
 
 Deliberately out of scope:
 
@@ -50,7 +50,7 @@ Deliberately out of scope:
   (`config`), not its verbs; coverage is asserted at namespace granularity to
   match both the parser's unit and doc-coverage. Per-verb enforcement would
   require parsing each `XNamespace` interface body — a larger change with no
-  precedent and no ADR-194 mandate.
+  precedent and no R-194 mandate.
 - The four transport commands (`clone`/`fetch`/`fetchMissing`/`push`) and
   `runHook` — they stay on the existing allowlist (19.8 / adapter design).
 
@@ -278,13 +278,13 @@ for small-enum / non-algebraic code).
 
 ## 7. Key decisions (see ADRs)
 
-- **Coverage granularity = namespace, not per-verb** — mandated by ADR-194
+- **Coverage granularity = namespace, not per-verb** — mandated by R-194
   ("dotted `repo.X.verb(` call sites") and consistent with the parser unit
   and doc-coverage. Mechanical; no new ADR.
-- **Parser mirrors doc-coverage** — ADR-194 requires the two audits parse
+- **Parser mirrors doc-coverage** — R-194 requires the two audits parse
   `repository.ts` identically. Mechanical; no new ADR.
 - **`config`: scenario vs allowlist** — genuine judgment call left open by
-  ADR-194 ("with whatever new scenarios/allowlist entries that requires").
+  R-194 ("with whatever new scenarios/allowlist entries that requires").
   Recommendation: a real `config.scenario.ts` — `config` (local scope) is
   fully browser-capable, so an allowlist entry would be a false exemption with
   no legitimate deferral reason. Captured as a new ADR.

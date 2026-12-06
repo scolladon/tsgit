@@ -7,29 +7,29 @@ HEAD" and "default remote" idioms inlined across the command layer. During the A
 scope grew — the user ratified correcting two long-standing divergences from canonical git that these
 call sites had been papering over. The work now spans **three ADRs**:
 
-- **ADR-456** — shared HEAD-branch / default-remote **primitives** + full 8-site `refs/heads/`
+- **R-456** — shared HEAD-branch / default-remote **primitives** + full 8-site `refs/heads/`
   constant consolidation + submodule read-path migration. **Behavior-preserving.**
-- **ADR-457** — `fetch` default-remote becomes **tracking-aware** (`branch.<name>.remote`), matching
+- **R-457** — `fetch` default-remote becomes **tracking-aware** (`branch.<name>.remote`), matching
   `git fetch`. **Additive behavior change**, interop-pinned.
-- **ADR-458** — `push` gains git-faithful **remote selection** (`pushRemote` / `remote.pushDefault`),
+- **R-458** — `push` gains git-faithful **remote selection** (`pushRemote` / `remote.pushDefault`),
   a **`push.default` state machine**, upstream validation, and a **refusal matrix**, plus the config
   parsing those keys require. **Large additive behavior change**, interop-pinned.
 
-These are three *layers on one diff*: ADR-456 is the reusable substrate; ADR-457 and ADR-458 build
+These are three *layers on one diff*: R-456 is the reusable substrate; R-457 and R-458 build
 their corrections on top of it and each carry their own byte-for-byte interop pins.
 
 ### Constraints that bind this change
 
-1. **Git-faithfulness prime directive** (ADR-226, ADR-249). Observable data/on-disk state is
-   byte-for-byte fixed. The ADR-456 primitives preserve it per-consumer (proof below); the ADR-457/458
+1. **Git-faithfulness prime directive** (R-226, R-249). Observable data/on-disk state is
+   byte-for-byte fixed. The R-456 primitives preserve it per-consumer (proof below); the R-457/R-458
    *behavior changes* are each pinned against real `git` — nothing here is designed from memory.
-   Structured-output (ADR-249): the library returns error **codes + data** and structured refspec
+   Structured-output (R-249): the library returns error **codes + data** and structured refspec
    fields; git's stderr text is reconstructed *in the interop test*, never emitted by the library.
 2. **Resolution A is not one shape — it is three** (full symbolic ref / short name / throw-on-detached).
-   A short-name primitive is not a drop-in for the full-ref consumers. ADR-456 resolves this with a
+   A short-name primitive is not a drop-in for the full-ref consumers. R-456 resolves this with a
    full-ref atom + pure transforms; each consumer keeps its own guard/short/throw/fallback.
 3. **The `fetch`/`push` no-tracking boundary is deliberately DEMOLISHED** (reversing the original
-   design). ADR-457 makes `fetch` tracking-aware; ADR-458 makes `push` fully git-faithful. This is the
+   design). R-457 makes `fetch` tracking-aware; R-458 makes `push` fully git-faithful. This is the
    whole point of the scope-fold.
 4. **Internal surface only** for the primitives + config parsing. New config *keys* surface as
    `ParsedConfig` fields (already a public type consumed by commands), but no new command-facade option
@@ -41,7 +41,7 @@ isolated `HOME`, signing off, `mktemp` throwaways).
 
 ---
 
-## Part I — ADR-456 refactor (behavior-preserving substrate)
+## Part I — R-456 refactor (behavior-preserving substrate)
 
 ### The three shapes of Resolution A (verified against current code)
 
@@ -59,7 +59,7 @@ else (prefix guard, short-name slice, throw, `HEAD` fallback) is a per-consumer 
 extraction is the atom plus pure transforms — not a fused primitive baking one consumer's transform
 into all of them.
 
-### New units (exact signatures + homes — adopted per ADR-456)
+### New units (exact signatures + homes — adopted per R-456)
 
 ```ts
 // src/domain/refs/ref-prefixes.ts            (domain constant; import directly, NOT via a public barrel)
@@ -107,7 +107,7 @@ symbolic HEAD yields `{kind:'symbolic', target}` in both; HEAD is always present
 assertion `submodule` already performed, so `resolveDirect`'s extra `missing` variant is unreachable.
 Pinned by the existing submodule init/sync interop tests.
 
-**Full 8-site `refs/heads/` consolidation** (ratified in ADR-456): migrate all sites that redefine the
+**Full 8-site `refs/heads/` consolidation** (ratified in R-456): migrate all sites that redefine the
 prefix — `pull`, `push`, `branch`, `checkout`, `submodule`, `worktree`, `stash-message`, `refspec` —
 onto the single `HEADS_PREFIX` (+ `shortBranchName` where they strip). `stash-message`'s
 `stashBranchLabel` shares the constant + strip only, keeping its `NO_BRANCH` sentinel; `refspec.ts`'s
@@ -115,19 +115,19 @@ onto the single `HEADS_PREFIX` (+ `shortBranchName` where they strip). `stash-me
 concern (kept as a constant swap only, its behavior untouched).
 
 `fetch`/`push` are **not** covered by Part I's "behavior-preserving" clause for their *remote*
-resolution — that is exactly what ADR-457/458 change (Parts II/III). Part I only swaps their
+resolution — that is exactly what R-457/R-458 change (Parts II/III). Part I only swaps their
 `'refs/heads/'` / `'origin'` literals for the shared constants where the meaning is unchanged.
 
 ---
 
-## Part II — ADR-457: `fetch` tracking-aware default remote
+## Part II — R-457: `fetch` tracking-aware default remote
 
 **Today** (`fetch.ts:81`): `const remote = opts.remote ?? 'origin'` — ignores `branch.<name>.remote`.
 
 **Pinned** (git 2.55.0): with `branch.main.remote=upstream`, `git fetch` (no repo arg) fetches
 `upstream`; unset → `origin`; detached HEAD → `origin`.
 
-**Design.** `fetch` reads HEAD and shares the ADR-456 tracking chain, exactly like `pull`:
+**Design.** `fetch` reads HEAD and shares the R-456 tracking chain, exactly like `pull`:
 
 ```ts
 const head = await readHeadRaw(ctx);
@@ -144,7 +144,7 @@ Interop pins (Part V): {`branch.remote` set/unset} × {explicit remote / none} �
 
 ---
 
-## Part III — ADR-458: git-faithful `push`
+## Part III — R-458: git-faithful `push`
 
 `git push` with **no `<refspec>`** does two independent resolutions: (1) pick the **remote**;
 (2) pick/validate the **refspec** via `push.default`. tsgit today does neither — it hardcodes
@@ -257,7 +257,7 @@ export const resolvePushRemote = (
 
 - **Symbolic:** `opts.remote ?? branch.<cur>.pushRemote ?? remote.pushDefault ?? branch.<cur>.remote ?? origin`.
 - **Detached** (`branch === undefined`): the two `branch !==` guards short-circuit, leaving
-  `opts.remote ?? remote.pushDefault ?? origin` — exactly ADR-458's detached rule (branch.* excluded).
+  `opts.remote ?? remote.pushDefault ?? origin` — exactly R-458's detached rule (branch.* excluded).
   Pinned by D0 (→origin) and D1 (pushDefault→pushdef).
 
 ### III.3 `push.default` state machine + refusal matrix
@@ -415,22 +415,22 @@ Fetch/push interop lives in the `git-http-backend` harness (`test/integration/ne
 `@proves` docblocks, `runGit`/`runGitEnv`, `SOURCE_GIT`, goldens computed **signing off**). Each case
 runs the twin (real git vs tsgit) against the same bare backend(s) and asserts the **observable data**:
 which remote's bare repo received which refs (or, on refusal, the tsgit error **code + data**, with
-git's stderr reconstructed from those fields per ADR-249). Remote-selection cases need **2–3 backend
+git's stderr reconstructed from those fields per R-249). Remote-selection cases need **2–3 backend
 bares** to distinguish the contacted remote.
 
-### `fetch`-interop (ADR-457)
+### `fetch`-interop (R-457)
 1. `branch.remote=<upstreamBare>`, no explicit remote, symbolic HEAD → fetched refs land from the
    upstream bare (not origin).
 2. `branch.remote` unset, symbolic → fetches origin.
 3. explicit `opts.remote` overrides `branch.remote`.
 4. detached HEAD, `branch.remote` set → fetches origin (branch.remote ignored).
 
-### `push`-interop (ADR-458) — remote selection
+### `push`-interop (R-458) — remote selection
 5. `branch.pushRemote` wins over `remote.pushDefault` wins over `branch.remote` wins over origin
    (assert which bare received the push).
 6. detached + `remote.pushDefault` set + `branch.*` set → pushes the pushDefault bare (branch.* excluded).
 
-### `push`-interop (ADR-458) — `push.default` success paths
+### `push`-interop (R-458) — `push.default` success paths
 7. `current` symbolic → `main:main`; `current` + `pushRemote` → same, to the pushRemote bare.
 8. `upstream`, merge=`refs/heads/other`, central → pushes `main:other`.
 9. `simple`, merge=main, central → `main:main`.
@@ -441,7 +441,7 @@ bares** to distinguish the contacted remote.
 13. explicit refspec on detached HEAD → pushes (push.default ignored).
 14. `tracking` alias behaves as `upstream`.
 
-### `push`-interop (ADR-458) — refusal conditions (assert error **code + data**, not just throw)
+### `push`-interop (R-458) — refusal conditions (assert error **code + data**, not just throw)
 15. `simple`/`upstream`, no `branch.merge`, central → `NO_UPSTREAM_CONFIGURED { branch: refs/heads/<cur> }`.
 16. `simple`, merge name mismatch, central → `PUSH_UPSTREAM_NAME_MISMATCH { branch, upstream }`.
 17. `upstream`, triangular (merge set) → `PUSH_REMOTE_NOT_UPSTREAM { remote, branch }`.
@@ -493,11 +493,11 @@ interop tests stay green **unchanged**.
 Push is large; partition along the pinned seams so each part is independently green + interop-pinnable:
 
 1. **Leaf units (Part I).** Constants → `shortBranchName` → `branchRefFromHead`/`currentBranchRef` →
-   `defaultRemoteName`, each with unit tests. (ADR-456 substrate.)
-2. **ADR-456 migrations.** Head-in-hand consumers (`status`, `rebase`, `pull`); then branch-only
+   `defaultRemoteName`, each with unit tests. (R-456 substrate.)
+2. **R-456 migrations.** Head-in-hand consumers (`status`, `rebase`, `pull`); then branch-only
    (`branch`, `push`-detached-atom, `submodule`); full 8-site `refs/heads/` consolidation. Behavior-preserving.
-3. **ADR-457 fetch.** `fetch` onto the tracking chain + its 4 interop cases.
-4. **Config parsing (ADR-458 infra).** `ParsedConfig` deltas + `mergeBranch.pushRemote` +
+3. **R-457 fetch.** `fetch` onto the tracking chain + its 4 interop cases.
+4. **Config parsing (R-458 infra).** `ParsedConfig` deltas + `mergeBranch.pushRemote` +
    `mergeRemoteTopLevel` + `mergePush.default` + `parsePushDefault` + finalize; parser unit tests. No
    behavior change to any command yet.
 5. **Push remote chain.** `resolvePushRemote` + wire `push` onto it (still current-branch refspec) +
@@ -509,17 +509,17 @@ Push is large; partition along the pinned seams so each part is independently gr
 7. **Refusal-data + invalid-`push.default`.** New error codes (decision 3) + `findInvalidPushDefault`
    cold-path + refusal-data interop (cases 15–22).
 
-Parts 1–3 are behavior-preserving/ADR-457-additive and can land ahead of the heavy push work; parts 4–7
-are the ADR-458 body. The III.5 plan/finalize refactor should land with part 6(e) at the latest (only
+Parts 1–3 are behavior-preserving/R-457-additive and can land ahead of the heavy push work; parts 4–7
+are the R-458 body. The III.5 plan/finalize refactor should land with part 6(e) at the latest (only
 `matching` needs it), but landing it in 6(a) keeps every subsequent mode a pure addition to the dispatcher.
 
 ---
 
 ## Decision candidates
 
-ADR-456 (primitive shapes, `defaultRemoteName` purity, constant homes, full-consolidation scope,
-submodule read-path), ADR-457 (fetch chain), and ADR-458 (push chain, `push.default` semantics, config
-keys) are **already decided**. The choices ADR-458 leaves to implementation:
+R-456 (primitive shapes, `defaultRemoteName` purity, constant homes, full-consolidation scope,
+submodule read-path), R-457 (fetch chain), and R-458 (push chain, `push.default` semantics, config
+keys) are **already decided**. The choices R-458 leaves to implementation:
 
 1. **`push.default` refspec-resolution integration (III.5)** *(recommended first)*
    - **(a) plan → finalize split** — `planPushRefspecs` (pre-session, throws early refusals) +
@@ -563,7 +563,7 @@ keys) are **already decided**. The choices ADR-458 leaves to implementation:
      we have no reason to take.
 
 **Non-negotiable (forced by the ADRs):**
-- `fetch`/`push` are now tracking-aware / fully git-faithful (ADR-457/458) — the original "no-tracking
+- `fetch`/`push` are now tracking-aware / fully git-faithful (R-457/R-458) — the original "no-tracking
   boundary" is removed.
 - `push.default` default is `simple`; `tracking` aliases `upstream`; the value is case-sensitive; the
   triangular check dominates the no-upstream check — all pinned against git 2.55.0, not chosen.
@@ -576,24 +576,24 @@ keys) are **already decided**. The choices ADR-458 leaves to implementation:
 - The `branch.remote`/`branch.merge` exact-case parsing latent bug (git is case-insensitive) — flagged,
   not fixed here; the new `pushRemote` key uses the faithful case-insensitive form.
 - `git remote_get_default`'s "single configured remote" special-case for the fetch fallback — tsgit
-  (ADR-457) always falls back to `origin`; the triangular `fetchRemote` reuses that same chain for
+  (R-457) always falls back to `origin`; the triangular `fetchRemote` reuses that same chain for
   internal consistency. Flag: a repo whose only remote is *not* named `origin` may compute
   `triangular` differently from git. See "reconcile with ADR" below.
 - `push.default = matching`'s tag/non-branch edge cases beyond `refs/heads/*` — pinned by interop rather
-  than hand-modeled (ADR-458 neutral).
+  than hand-modeled (R-458 neutral).
 
 ## Flags for ADR reconciliation
 
-1. **Triangular dominance (S-D).** ADR-458 lists the refusals as "`simple`/`upstream` without
+1. **Triangular dominance (S-D).** R-458 lists the refusals as "`simple`/`upstream` without
    `branch.<name>.merge`; `simple` name-mismatch" and "detached". Real git (S-D) shows the **triangular**
    refusal *outranks* the no-upstream refusal even when merge is absent. The design models this
-   (triangular dominates); ADR-458's prose could add the triangular-dominance note. No decision change —
+   (triangular dominates); R-458's prose could add the triangular-dominance note. No decision change —
    just precision.
-2. **`tracking` alias + case-sensitivity + invalid-value refusal** were not named in ADR-458; they are
+2. **`tracking` alias + case-sensitivity + invalid-value refusal** were not named in R-458; they are
    pinned here (V1/V2/V3). Consider a one-line ADR addendum so the enum contract is explicit.
-3. **`origin` vs single-remote fetch default** (out-of-scope bullet 3): ADR-457 fixed fetch to
+3. **`origin` vs single-remote fetch default** (out-of-scope bullet 3): R-457 fixed fetch to
    `branch.remote ?? origin`; git's actual default has a single-remote special case. This pre-existing
-   `DEFAULT_REMOTE` divergence now also feeds push's triangular computation. Worth a sentence in ADR-457
+   `DEFAULT_REMOTE` divergence now also feeds push's triangular computation. Worth a sentence in R-457
    acknowledging the sanctioned divergence.
 </content>
 
@@ -608,11 +608,11 @@ override any conflicting detail above:
    **`pull` therefore joins the behavior-changed set** and gets its own sole-remote interop case.
    Add interop coverage across {0 / 1 / 2 remotes} for fetch and pull.
 
-2. **`upstream`-mode triangular dominance (ADR-458 §3):** the `triangular` check fires and
+2. **`upstream`-mode triangular dominance (R-458 §3):** the `triangular` check fires and
    refuses (`PUSH_REMOTE_NOT_UPSTREAM`) even when `branch.<name>.merge` is absent — it outranks
-   the no-upstream check. Order the guards exactly as ADR-458 §3 now lists them.
+   the no-upstream check. Order the guards exactly as R-458 §3 now lists them.
 
-3. **`push.default` enum-value contract (ADR-458 §1):** `tracking`→`upstream` alias;
+3. **`push.default` enum-value contract (R-458 §1):** `tracking`→`upstream` alias;
    case-sensitive; unrecognised value ⇒ hard config error (file+line) on the cold path,
    lenient `undefined` during assembly.
 

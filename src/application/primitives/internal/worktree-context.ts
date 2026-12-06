@@ -6,7 +6,7 @@ import { inheritedAcceptanceVerdicts } from './layout-verdict.js';
 
 /**
  * The filesystem to use for worktree-directory I/O: the facade's worktree-fs
- * capability confined to `worktreePath` + the common dir (ADR-298), falling back
+ * capability confined to `worktreePath` + the common dir (R-298), falling back
  * to the parent fs on sandboxed adapters (memory/browser) that confine worktrees
  * under their root. The single source for routing out-of-workDir worktree I/O.
  */
@@ -42,7 +42,7 @@ export const deriveWorktreeContext = (
   return deriveContext(rest, {
     // The child reaches both the worktree path (working-tree files) and the
     // common dir (objects/admin); `worktreeFs` confines it to exactly those
-    // (ADR-298). Falls back to the parent fs on sandboxed adapters.
+    // (R-298). Falls back to the parent fs on sandboxed adapters.
     fs: worktreeScopedFs(ctx, absWorktreePath),
     layout: Object.freeze({
       workDir: absWorktreePath,

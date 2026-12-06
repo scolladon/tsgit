@@ -49,7 +49,7 @@ completes and their exit code is ignored, exactly as canonical git treats them.
 
 Server-side hooks (`pre-receive` / `update` / `post-receive` / `post-update`)
 are out of scope — tsgit is a client library with no `receive-pack` server
-([ADR-299](../../adr/299-server-side-hooks-out-of-scope.md)).
+([R-299](../../RULINGS.md)).
 
 ## Example
 
@@ -67,4 +67,4 @@ await repo.primitives.runHook('pre-push', {
 ## See also
 
 - Tier-1: [`commit`](../commands/commit.md), [`push`](../commands/push.md)
-- ADRs: [065](../../adr/065-hook-runner-port.md), [066](../../adr/066-hooks-default-on.md), [068](../../adr/068-windows-hook-execution.md), [299](../../adr/299-server-side-hooks-out-of-scope.md), [300](../../adr/300-extend-hook-name-union.md), [301](../../adr/301-informational-hook-semantics.md)
+- Rulings: [R-065](../../RULINGS.md), [R-066](../../RULINGS.md), [R-068](../../RULINGS.md), [R-299](../../RULINGS.md), [R-300](../../RULINGS.md), [R-301](../../RULINGS.md)

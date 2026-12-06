@@ -93,7 +93,7 @@ describe('createCachingIndexResolver', () => {
 
         // Act — overwrite with a different-sized payload, then bump the generation
         // to force the stat-validation path (the gen fast-path returns stale data
-        // by design — see ADR-150: external writers without an emit are caught
+        // by design — see R-150: external writers without an emit are caught
         // lazily on the next gen-bump or bypassCache).
         await writeIndexFile(
           ctx,

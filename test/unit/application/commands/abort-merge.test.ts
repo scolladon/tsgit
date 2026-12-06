@@ -132,12 +132,12 @@ describe('mergeAbort', () => {
     });
   });
 
-  describe('Given ORIG_HEAD exists but MERGE_HEAD is absent (ADR-027 crash window)', () => {
+  describe('Given ORIG_HEAD exists but MERGE_HEAD is absent (R-027 crash window)', () => {
     describe('When mergeAbort runs', () => {
       it('Then throws NO_OPERATION_IN_PROGRESS(merge) without resetting HEAD', async () => {
         // Arrange — simulate the partial state from a crash between
         // `merge`'s ORIG_HEAD write and its MERGE_HEAD write (write order
-        // is ORIG_HEAD → MERGE_HEAD per ADR-027). Without the explicit
+        // is ORIG_HEAD → MERGE_HEAD per R-027). Without the explicit
         // MERGE_HEAD guard, mergeAbort would silently hard-reset to a stale
         // ORIG_HEAD instead of surfacing the inconsistent state.
         const ctx = createMemoryContext();
@@ -300,7 +300,7 @@ describe('mergeAbort', () => {
         expect(result).toBe(false);
       });
 
-      it('Then ORIG_HEAD is preserved as a recovery aid (ADR-173)', async () => {
+      it('Then ORIG_HEAD is preserved as a recovery aid (R-173)', async () => {
         // Arrange
         const ctx = createMemoryContext();
         const { preMergeMain } = await setupConflictingMerge(ctx);

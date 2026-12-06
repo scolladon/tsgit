@@ -1,67 +1,67 @@
 # Doctrine
 
 Rulings the user made against or beyond a design's recommendation, stated as rules the next
-design can apply without reopening the conversation. Each entry cites the ADR that records it.
+design can apply without reopening the conversation. Each entry cites the ruling that records it.
 
 ## D-1 — A pinned same-cut row folds its read side into the run that pinned it
 
 - **Trigger:** a design recommends shipping a pinned backlog item from the same release-order cut separately because its locus is a shared primitive with unpinned routes, while the read-side fix is small and its rows are already pinned.
 - **Rule:** fold the pinned read side into the current change with its interop rows; leave the unpinned write routes out until pinned; never park a pinned row behind "needs its own pins" when the pins exist.
-- **Evidence:** ADR-1164
+- **Evidence:** R-1164
 - **Counter-cases:** none
 
 ## D-2 — A faithfulness fix is folded whole even when its second half reaches past the command under change
 
 - **Trigger:** a pinned git divergence has one half inside the command's perimeter and one half in a shared primitive every consumer uses (the loose-ref listing, for one), and folding only the inner half leaves the pinned row red; or a row the change newly makes reachable inherits a divergence the shared primitive already has on main.
 - **Rule:** fold both halves in the same change, cover the shared half with its own unit rows and an interop pin per affected consumer; a half-fix that leaves the row red is not a fix.
-- **Evidence:** ADR-1160, ADR-1201
+- **Evidence:** R-1160, R-1201
 - **Counter-cases:** none
 
 ## D-3 — A pinned refusal mismatch in a function the change edits is folded even when the fix breaks the API
 
 - **Trigger:** an in-scope refusal mismatch (git refuses, tsgit returns a default) sits in a function the change already edits, and the faithful fix turns a returning public method into a throwing one.
-- **Rule:** fold it in the same change with an ADR and mark the commit breaking (`!`); never park a pinned refusal mismatch in the divergence ledger because its fix breaks the API.
-- **Evidence:** ADR-1190
+- **Rule:** fold it in the same change with a ruling and mark the commit breaking (`!`); never park a pinned refusal mismatch in the divergence ledger because its fix breaks the API.
+- **Evidence:** R-1190
 - **Counter-cases:** none
 
 ## D-4 — Faithfulness binds git's data-destroying arms on skip and error paths
 
 - **Trigger:** a pinned git behaviour on a skip or error path (`-k`, a refused rename) deletes or strands user data, and the design recommends a safe divergence instead.
-- **Rule:** copy git's observable outcome, data loss included, and record the upstream defect in the ADR; never diverge because git's behaviour looks broken. A write outside the repository still goes to the user for security sign-off.
-- **Evidence:** ADR-1220, ADR-936, ADR-937
+- **Rule:** copy git's observable outcome, data loss included, and record the upstream defect in the ruling; never diverge because git's behaviour looks broken. A write outside the repository still goes to the user for security sign-off.
+- **Evidence:** R-1220, R-936, R-937
 - **Counter-cases:** none
 
 ## D-5 — A divergence review proves in a seam the change edits is folded whole, even when its cause predates the change
 
 - **Trigger:** review proves a git divergence whose locus is a line or function the change already edits, but whose cause predates the change and lies outside the brief's subject; the design recommends deferring it to impact triage.
-- **Rule:** fold it in the current change, per consumer of the seam, with an ADR and an interop pin per consumer; do not defer a proven divergence in an edited seam because it is off-subject.
-- **Evidence:** ADR-1234
+- **Rule:** fold it in the current change, per consumer of the seam, with a ruling and an interop pin per consumer; do not defer a proven divergence in an edited seam because it is off-subject.
+- **Evidence:** R-1234
 - **Counter-cases:** none
 
 ## D-6 — A faithfulness fix that only changes verdicts or returned values is not marked breaking
 
 - **Trigger:** a faithfulness fix changes what a command returns or matches on existing repositories (a glob dialect, case folding, a returned field's value) without changing a signature or type and without turning a returning method into a throwing one, and the design asks whether the commit carries `!`; or a change adds an optional option or an optional result field and the design asks whether that type change carries `!`.
 - **Rule:** ship it as a plain `fix(<scope>):`; an additive optional member (option or result field) ships as `feat(<scope>):` without `!`; keep `!` for D-3's case (a returning public method starts throwing) and for signature or type changes that break a compiled caller (a removed, renamed, narrowed or newly required member).
-- **Evidence:** ADR-1257, ADR-1287
+- **Evidence:** R-1257, R-1287
 - **Counter-cases:** none
 
 ## D-7 — A perf gate on work git itself does is a bench pair against a same-process floor twin
 
 - **Trigger:** a faithfulness fix makes a hot path do work git does and main skipped (a hash per racy entry, an `lstat` per probe, a set test per rule), and the design asks which perf gate to add or proposes a ratio it has not measured.
 - **Rule:** add one bench row for the new work and a floor twin in the same process, made of the command's settled cost plus only the work no implementation can avoid; measure both on the fixture before the ratio is set; put the gate between the measured ratio and the ratio of the defect it guards; never gate against main.
-- **Evidence:** ADR-1267, ADR-1255, ADR-1247
+- **Evidence:** R-1267, R-1255, R-1247
 - **Counter-cases:** none
 
 ## D-8 — A config refusal is folded for the keys tsgit reads; display-only keys go to the ledger
 
-- **Trigger:** a git config pass the change folds also parses keys that only steer rendered text (ADR-249), and lesson 065 asks for the whole parse sequence.
+- **Trigger:** a git config pass the change folds also parses keys that only steer rendered text (R-249), and lesson 065 asks for the whole parse sequence.
 - **Rule:** validate every key tsgit consumes in that pass, with those keys' ordering rules; record the display-only keys as one row in `docs/known-divergences.md`; never add a validator that no reader uses.
-- **Evidence:** ADR-1288
+- **Evidence:** R-1288
 - **Counter-cases:** none
 
 ## D-9 — A path that recreates a git operation fires git's hooks even when tsgit's standalone command does not yet
 
 - **Trigger:** a sequencer or rebase step recreates an operation (a merge, a commit) and the design recommends firing only the hooks tsgit's own command fires, because the command's missing hooks are already a backlog item.
 - **Rule:** fire every hook git fires on that path, in git's order and with git's arguments, and pin each one in interop, including a failing blocking hook (whether the step stops or aborts); the standalone command's gap stays its own item.
-- **Evidence:** ADR-1317
+- **Evidence:** R-1317
 - **Counter-cases:** none

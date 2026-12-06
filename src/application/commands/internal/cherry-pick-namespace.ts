@@ -11,7 +11,7 @@ import {
 } from '../cherry-pick.js';
 
 /**
- * The nested-namespace surface for `repo.cherryPick.*` (ADR-181/192/210). Each
+ * The nested-namespace surface for `repo.cherryPick.*` (R-181/R-192/R-210). Each
  * method runs the caller-supplied `guard()` first (so a disposed repository
  * throws before any work) and forwards to the Context-aware command. Frozen.
  */

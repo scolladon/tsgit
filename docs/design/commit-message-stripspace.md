@@ -172,8 +172,7 @@ faithful normalization for free:
    trailing-blank drop, add-trailing-newline, all-whitespace -> empty,
    comment-preserved, CRLF -> LF, already-normalized round-trip, empty string.
    Each documents the literal git encoding (mirrors the verified table).
-2. **Domain property tests** (`commit-message.properties.test.ts`, per ADRs
-   134–136) — `numRuns` tiers:
+2. **Domain property tests** (`commit-message.properties.test.ts`, per R-134–R-136) — `numRuns` tiers:
    - **Idempotence** (200): `stripspace(stripspace(x)) === stripspace(x)`.
    - **Output invariants** (100): result is `''` or ends with exactly one `\n`;
      no line has trailing ASCII whitespace; no leading/trailing blank line; no

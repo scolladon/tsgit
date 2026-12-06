@@ -1,6 +1,6 @@
 ---
 backlog: { source: file, ref: docs/BACKLOG.md }
-paths: { design: docs/design, adr: docs/adr, plan: docs/plan }
+paths: { design: docs/design, rulings: docs/RULINGS.md, plan: docs/plan }
 models: { designer: opus, reviewer: opus, fallback: opus }
 gates:
   part: "npx vitest run <touched-tests> && npm run check:types && ./node_modules/.bin/biome check <touched-files> && npm run check:spelling"
@@ -152,7 +152,7 @@ workflow" / "the usual flow" resolve here (see CLAUDE.md §Development Workflow)
 ## Backlog conventions
 
 New follow-up entries land in **dependency order**: after their prerequisites, before
-their dependents — never just appended. The backlog tick is flip + `· ADRs NNN–NNN ·
+their dependents — never just appended. The backlog tick is flip + `· R-NNN–R-NNN ·
 design/<slug>.md` suffix ONLY; the squash commit and PR body are the permanent record.
 
 Every new follow-up (backlog entry or GitHub issue) is **also** inserted at its rank in the
@@ -160,7 +160,7 @@ Every new follow-up (backlog entry or GitHub issue) is **also** inserted at its 
 place. `.claude/hooks/check-release-order.sh` (Stop hook) blocks the turn while the table and
 the open work disagree; the end-of-run election reads that table top-down.
 
-**Filing bar** ([ADR-1170](../docs/adr/1170-a-filing-bar-separates-the-backlog-from-a-divergence-ledger.md)):
+**Filing bar** ([R-1170](../docs/RULINGS.md)):
 a follow-up enters the backlog only when it is a user-reported failure, a consumer API bug,
 a data-integrity defect, a wrong result or refusal mismatch on a well-formed repository, or a
 measured cost on a common caller path. Everything else that is proven goes to

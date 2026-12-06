@@ -7,7 +7,7 @@ Wave 0 of v2 starts here. Every Phase 20+ command ships against this harness, so
 1. **Per-domain budgets.** The current single global threshold (`high:100 / low:95 / break:90`) treats `src/domain/objects/blob.ts` and `src/adapters/node/node-file-system.ts` the same. They are not the same — one is pure-core logic that must be airtight; the other is platform glue exercised by real-OS integration tests. Budgets must reflect that.
 2. **Fast PR gate.** The current per-PR `mutation` job runs Stryker with `--incremental` over the whole tree. On a small diff this is still expensive (Stryker boots a full vitest worker pool). Speed comes from scoping the mutate-set to the diff.
 3. **Catch regressions before they ship, not after.** A surviving mutant in a file the PR touched is a PR-time finding. A surviving mutant in a file the PR did not touch is not 19.1's problem — once a bucket meets its budget on `main`, it stays at or above that budget because every future touch is gated.
-4. **Don't pay for signal we don't use.** The per-OS nightly mutation job (`mutation-os.yml`) has never caught a platform-specific mutant since it landed (ADR-055). It costs macOS minutes (billed at premium) and Windows minutes. Removed.
+4. **Don't pay for signal we don't use.** The per-OS nightly mutation job (`mutation-os.yml`) has never caught a platform-specific mutant since it landed (R-055). It costs macOS minutes (billed at premium) and Windows minutes. Removed.
 
 ## 2. Non-goals
 
@@ -46,7 +46,7 @@ Excluded from mutation entirely (unchanged from current config):
 
 These thresholds apply to **the set of files mutated in a given run**. On the PR gate, that is the diff scope: if a PR touches one `adapters/` file and three `domain/` files, the gate enforces `domain ≥ 99` and `adapters ≥ 85` for those four files only. Buckets with no mutated files in the run are reported as `n/a` and do not gate.
 
-Rationale and alternatives in [ADR-100](../adr/100-mutation-pyramid-bucket-partitioning.md) and [ADR-101](../adr/101-mutation-budgets-per-bucket.md).
+Rationale and alternatives in [R-100](../RULINGS.md) and [R-101](../RULINGS.md).
 
 ## 5. Enforcement mechanism
 
@@ -114,11 +114,11 @@ Detail and trade-offs in the plan (`docs/plan/phase-19-1-mutation-pyramid.md`).
 
 ## 7. Per-OS nightly — removed
 
-`.github/workflows/mutation-os.yml` is deleted. Rationale captured in [ADR-102](../adr/102-remove-per-os-mutation-nightly.md), which supersedes ADR-055.
+`.github/workflows/mutation-os.yml` is deleted. Rationale captured in [R-102](../RULINGS.md), which supersedes R-055.
 
 Summary: the job has not caught a platform-specific surviving mutant since it landed. The real-OS coverage that matters lives in `posix-integration` and `win-integration` (which test errno parity, 8.3 names, symlink semantics directly). Mutation testing the adapters on macOS and Windows pays runner cost (macOS minutes are premium-billed) for redundant signal.
 
-Backlog item 11.2 (which ADR-055 used to keep `[x]`) is unaffected: the cross-platform E2E story is the per-OS unit-tests matrix + per-OS integration jobs, not per-OS mutation.
+Backlog item 11.2 (which R-055 used to keep `[x]`) is unaffected: the cross-platform E2E story is the per-OS unit-tests matrix + per-OS integration jobs, not per-OS mutation.
 
 ## 8. Equivalent mutants — inline-only
 
@@ -133,9 +133,9 @@ If a `// equivalent-mutant:` annotation later proves wrong (the mutant is actual
 ```
 docs/
   design/phase-19-1-mutation-pyramid.md    (this file)
-  adr/100-mutation-pyramid-bucket-partitioning.md
-  adr/101-mutation-budgets-per-bucket.md
-  adr/102-remove-per-os-mutation-nightly.md
+  R-100
+  R-101
+  R-102
   plan/phase-19-1-mutation-pyramid.md
 mutation-budgets.json                       (typed manifest; src of truth for buckets + thresholds)
 scripts/
@@ -268,7 +268,7 @@ Coverage: 100% on `evaluateBudgets` and the bucket-assignment helpers (enforced 
 
 - **PR-only enforcement, no main-branch heartbeat.** If `main` ever drifts below a bucket's `break` threshold (e.g. an existing file's tests degrade without anyone editing the file), no automated job catches it. Acceptable because: (a) tests don't degrade without code changes — they degrade because someone edited a test, and that edit is itself a PR; (b) every PR's gate re-establishes the budget for any file it touches.
 - **Diff-scoped runs can miss cross-file mutant interactions.** A PR that touches `commands/foo.ts` may inadvertently invalidate a test for `commands/bar.ts`. Test failure (not mutation) catches this — the unit suite still runs full on every PR. Mutation is a code-quality ratchet on touched code, not a regression suite.
-- **No per-OS mutation signal.** ADR-102 captures this in full.
+- **No per-OS mutation signal.** R-102 captures this in full.
 
 ### What we explicitly do not accept
 

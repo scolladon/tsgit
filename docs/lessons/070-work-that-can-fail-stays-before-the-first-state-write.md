@@ -5,7 +5,7 @@ phases: [design, decisions, review]
 kind: trap
 trigger: a design defers a read or walk to a later point of a command that already moves HEAD or writes state before that point
 evidence:
-  - docs/adr/1307-the-interactive-default-todo-is-built-before-head-moves.md
+  - docs/RULINGS.md:1313
   - test/unit/application/commands/rebase-empty-pick.test.ts
 source: { run: rebase-todo-backup-default-picks, phase: review, date: 2026-12-01 }
 status: active
@@ -37,6 +37,6 @@ Pin the refusal with a row that deletes one object only that read touches, asser
 
 ## Evidence
 
-`docs/adr/1307-the-interactive-default-todo-is-built-before-head-moves.md` — the superseding ruling.
+`R-1307` — the superseding ruling.
 `test/unit/application/commands/rebase-empty-pick.test.ts` — describe "rebaseRun -i over a repository missing an
 upstream-only tree".

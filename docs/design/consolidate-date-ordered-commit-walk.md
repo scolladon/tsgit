@@ -12,7 +12,7 @@ fold onto a shared traversal — and either do it or record why not.
 
 The **ordering substrate** is already shared: `domain/commit/priority-queue.ts`
 (`precedes` = committer-date desc, oid-asc tie-break; sorted `enqueue`;
-`QueueEntry<T>`) was consolidated in 23.3a (ADR-259). What remains duplicated is
+`QueueEntry<T>`) was consolidated in 23.3a (R-259). What remains duplicated is
 the **walk-loop shell** around it — the seen-gated, eager-read-at-enqueue,
 pop-then-discover-parents traversal:
 
@@ -44,18 +44,18 @@ matter:
 
 ## The duplication is genuine but the traversal *is* separable
 
-ADR-259 already proved the substrate is separable (the comparator + sorted insert
+R-259 already proved the substrate is separable (the comparator + sorted insert
 came out cleanly). The remaining shared part — *the queue/seen/eager-read/pop/
 parent-discovery loop* — is generic mechanism; the *candidate/reach/depth/cap*
 bookkeeping is `describe`-specific policy. They are two concerns currently fused
 in one function. Separating them is a textbook SoC improvement, continuing the
-ADR-259 → ADR-261 trajectory of pulling commit-walk substrate out of commands.
+R-259 → R-261 trajectory of pulling commit-walk substrate out of commands.
 
 The single obstacle to a clean fold is that `walkCommitsByDate` is a **public
 Tier-2 primitive** with a frozen-ish options shape, and `describe` needs
 **first-parent** — a capability no public consumer wants. Adding `firstParent` to
 the *public* `WalkCommitsByDateOptions` to serve one *internal* caller is exactly
-the over-design the project guards against (ADR-260/274 ethos: no public surface
+the over-design the project guards against (R-260/R-274 ethos: no public surface
 for a single, internal need).
 
 ## Options
@@ -67,7 +67,7 @@ primitive as an iterable.
 
 - **+** No new module; one public date-walk entry point.
 - **−** Widens public `api.json` with a `firstParent` option whose *only*
-  consumer is internal `describe` — speculative public surface (YAGNI / ADR-274).
+  consumer is internal `describe` — speculative public surface (YAGNI / R-274).
 - **−** Reach-propagation in `describe` must re-derive the first-parent slice to
   match the primitive's internal parent selection → a new lockstep duplication.
 
@@ -98,7 +98,7 @@ firstParent)` helper. Then:
 ### C — Weigh and decline (à la 23.4k)
 
 Keep `describe`'s bespoke loop; record that the substrate is already shared
-(ADR-259) and the loop shells are "only" rule-of-two, with `describe`'s being
+(R-259) and the loop shells are "only" rule-of-two, with `describe`'s being
 entangled enough that extraction isn't worth the indirection.
 
 - **+** Zero churn; `describe` stays a single self-consistent algorithm.
@@ -274,7 +274,7 @@ parity scenario — none change. `walkCommitsByDate`'s own unit + `history-inter
   consumer (e.g. a future `shortlog --first-parent`) appears — additive, deferred
   until demanded (YAGNI).
 - A strict `--date-order` mode (forged reverse-causal dates) remains deferred per
-  ADR-261; this consolidation does not touch the lazy-vs-strict scope.
+  R-261; this consolidation does not touch the lazy-vs-strict scope.
 
 ## Implementation outcome
 

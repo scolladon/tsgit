@@ -142,4 +142,4 @@ await repo.rangeDiff({ old, new: next, creationFactor: 90 });
 
 - Primitives: [`walkCommitsByDate`](../primitives/walk-commits-by-date.md)
 - Related commands: [`log`](log.md) · [`diff`](diff.md) · [`shortlog`](shortlog.md)
-- ADRs: 279 (output shape) · 280 (old/new vocabulary) · 281 (assignment + funcname fidelity)
+- Rulings: R-279 (output shape) · R-280 (old/new vocabulary) · R-281 (assignment + funcname fidelity)

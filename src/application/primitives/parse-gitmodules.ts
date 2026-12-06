@@ -1,7 +1,7 @@
 /**
  * Parse `.gitmodules` text into submodule rows, in file order. Reuses the
  * `config-read` INI tokenizer (the `.gitmodules` grammar is git-config INI,
- * ADR-086) and the domain name-safety guard; unsafe-named sections are dropped.
+ * R-086) and the domain name-safety guard; unsafe-named sections are dropped.
  * Consumed by both the read-side walk (indexing rows by `path`) and the write
  * verbs (`init`/`sync`/`deinit`, iterating rows by `path`/`name`).
  */
