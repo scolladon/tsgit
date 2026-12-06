@@ -519,6 +519,12 @@ Measured, on a command that is not on a common caller path.
   ```
   Not folded: needs its own decision — a concurrent pass has to keep a clean filter driver's request order, as the status scan does.
 
+- **31.5 (d)** `grep` and `archive` read serially (code path; no bench number was recorded) — `grep.ts:75-88,126-137,196-201` `lstat`s every tracked file serially and applies the pathspec *after* enumerating — matcher first, pooled lstat, prefix-prune the tree walk; `archive.ts:106-118` one blob at a time, no read-ahead — bounded, byte-capped read-ahead preserving order. Moved from backlog 31.5 on 2026-12-06: neither command is on a common caller path.
+
+- **31.6 (c)** gc re-reads what it just packed (code path; no bench number was recorded) — `gc-pipeline.ts:994-1001` re-reads and re-hashes the whole reachable set with `verifyHash:true` after writing — git's `prune-packed` only does an index lookup, which `packedAnywhere` already performs. If it is taken up, the decision is whether the pass stays as opt-in `{ verify: true }` or goes (a deliberate non-git safety net). Bench: `maintenance.bench` gc. Moved from backlog 31.6 on 2026-12-06.
+
+- **31.6 (d)** fsck reads every object twice — `fsck.ts:66,85-89,102-105` derives `auditCtx` with `createNoDeltaCache()`, `buildObjectCache` reads + parses all N (full inflate incl. blob bodies to project `{type}`), `runContentValidationPass` reads all N again raw, both loops `for…of await` with no pool, in oid order not pack order — a delta chain is re-inflated from its base twice per object (the 110 µs/object); git's `verify_packfile` walks in pack order and consults `delta_base_cache`. One pass: raw bytes once per object, hash for the content pass, parse into the projection, drop the bytes; a private bounded delta-base cache (isolation is about the *opening* Context's cache, not about having none); fold findings in universe order. The nightly +160 ms for `.rev`+`.bitmap` (878 → 1037 ms) is within two independent estimates of ~1 ms and the nightly's ~12–18 % resolution — re-run interleaved before designing. Bench: `fsck-artefacts.bench`, interleaved re-run. Moved from backlog 31.6 on 2026-12-06.
+
 ## Feature gaps
 
 git supports a form that tsgit does not offer, and no caller has asked for it.
@@ -575,3 +581,5 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
   git rebase --continue   -> exit 0, "Executing: echo hi", "Successfully rebased and updated refs/heads/topic."
   tsgit rebase.continue() -> INVALID_SEQUENCER_TODO 'exec echo hi'
   ```
+
+- **32.9 (b)** Merge options with no machinery behind them — git accepts, tsgit refuses: `-e`/`--edit`, `--cleanup`, `--signoff`, `-F`/`--file`, `--into-name`, `--no-overwrite-ignore`, `--rerere-autoupdate`, `--verify-signatures`, `--abort`/`--quit`/`--continue` inside `branch.<b>.mergeoptions`, `-h`. Each option needs its backing capability first (editor session, rerere, signature verification on merge). Moved from backlog 32.9 on 2026-12-06.
