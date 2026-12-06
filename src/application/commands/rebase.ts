@@ -1319,16 +1319,10 @@ const replanNotStarted = async (
     sourced.map(({ number }) => number),
   );
   if (parse.kind === 'faulty') throw rebaseTodoInvalid(parse.faults);
-  const remaining = parse.planned.map(({ action, oid }, index) => {
+  const remaining = parse.planned.map(({ oid }, index) => {
     const line = lines[index]!;
-    const { subject } = line;
     const text = sourceTextOf(line, oid);
-    return {
-      action,
-      oid,
-      ...(subject === undefined ? {} : { subject }),
-      ...(text === undefined ? {} : { text }),
-    };
+    return { ...line, oid, ...(text === undefined ? {} : { text }) };
   });
   return { ...progress, remaining };
 };
