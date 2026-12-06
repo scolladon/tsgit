@@ -157,7 +157,6 @@ import {
   readRedundantCommitPolicy,
   readRewrittenList,
   readRewrittenPending,
-  removeRebaseBegun,
   serializeRewritten,
   writeAutostash,
   writeCurrentFixups,
@@ -381,12 +380,12 @@ const restageCarried = async (
   }
 };
 
-/** A checkout of `onto` that refuses ends the rebase git had begun, HEAD staying where it was. */
+/** A checkout of `onto` that refuses ends the rebase git had begun — state gone, autostash re-applied — HEAD staying where it was. */
 const checkoutOntoOrEnd = async (ctx: Context, onto: ObjectId): Promise<void> => {
   try {
     await checkoutWorktreeToCommit(ctx, onto);
   } catch (error) {
-    await removeRebaseBegun(ctx);
+    await endRebaseState(ctx);
     throw error;
   }
 };

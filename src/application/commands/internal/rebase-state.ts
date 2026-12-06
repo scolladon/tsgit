@@ -349,24 +349,6 @@ export const writeRebaseBegun = async (ctx: Context, state: RebaseBegun): Promis
   await write('no-reschedule-failed-exec', '');
 };
 
-const BEGUN_FILES = [
-  'head-name',
-  'onto',
-  'orig-head',
-  'git-rebase-todo',
-  'git-rebase-todo.backup',
-  'done',
-  'interactive',
-  REDUNDANT_COMMITS_FILE,
-  'no-reschedule-failed-exec',
-] as const;
-
-/** git ends a rebase whose checkout of `onto` failed: the state it began goes, an autostash it recorded stays. */
-export const removeRebaseBegun = async (ctx: Context): Promise<void> => {
-  for (const name of BEGUN_FILES) await writeOrRemove(ctx, name, undefined);
-  if ((await ctx.fs.readdir(dir(ctx))).length === 0) await ctx.fs.rmRecursive(dir(ctx));
-};
-
 /** Persist git's state for a `reset` step refused before it ran: no `REBASE_HEAD`, it names no commit. */
 export const writeRescheduledLine = async (ctx: Context, stop: RescheduledLine): Promise<void> => {
   await writeRescheduled(ctx, stop);
