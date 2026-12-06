@@ -54,6 +54,12 @@ const readGit = (ctx: Context, name: string): Promise<string> =>
 const reflogMessages = async (ctx: Context, ref: string): Promise<ReadonlyArray<string>> =>
   (await readReflog(ctx, ref as RefName)).map((e) => e.message).reverse();
 
+const reflogIds = async (
+  ctx: Context,
+  ref: string,
+): Promise<ReadonlyArray<{ readonly oldId: string; readonly newId: string }>> =>
+  (await readReflog(ctx, ref as RefName)).map(({ oldId, newId }) => ({ oldId, newId })).reverse();
+
 const headOf = async (ctx: Context): Promise<ObjectId> =>
   (await resolveRef(ctx, 'HEAD' as RefName)) as ObjectId;
 
@@ -1940,6 +1946,8 @@ describe('rebaseRun with a revision git dies on while it parses the todo', () =>
         await writeAddCommit(s.ctx, 'extra', 'extra\n', 'extra');
         const sut = rebaseAbort;
 
+        const extra = await branchTip(s.ctx, 'topic');
+
         // Act
         await sut(s.ctx);
 
@@ -1948,6 +1956,14 @@ describe('rebaseRun with a revision git dies on while it parses the todo', () =>
         expect((await reflogMessages(s.ctx, 'refs/heads/topic'))[0]).toBe(
           'rebase (abort): returning to refs/heads/topic',
         );
+        expect((await reflogIds(s.ctx, 'refs/heads/topic'))[0]).toEqual({
+          oldId: extra,
+          newId: s.t2,
+        });
+        expect((await reflogIds(s.ctx, 'HEAD')).slice(0, 2)).toEqual([
+          { oldId: s.t2, newId: s.t2 },
+          { oldId: extra, newId: s.t2 },
+        ]);
         expect(await ctx_exists(s.ctx, 'extra')).toBe(false);
       });
     });
@@ -1969,6 +1985,37 @@ describe('rebaseRun with a revision git dies on while it parses the todo', () =>
         // Assert
         expect((error as { data: { code: string } }).data.code).toBe('BRANCH_MARK_UNRESOLVED');
         expect(await snapshotOf(s.ctx)).toEqual(before);
+      });
+    });
+  });
+});
+
+describe('rebaseAbort with HEAD attached to another branch', () => {
+  describe('Given an edit stop and a checkout of other', () => {
+    describe('When abort runs', () => {
+      it('Then HEAD logs one return from other and the rebased branch gets no entry', async () => {
+        // Arrange
+        const s = await seed();
+        await rebaseRun(s.ctx, { upstream: 'main', interactive: [{ action: 'edit', oid: s.t1 }] });
+        await checkout(s.ctx, { rev: 'other' });
+        const topicLog = await reflogMessages(s.ctx, 'refs/heads/topic');
+        const sut = rebaseAbort;
+
+        // Act
+        const result = await sut(s.ctx);
+
+        // Assert
+        expect(result).toEqual({ head: s.t2, headName: 'refs/heads/topic' });
+        expect((await reflogIds(s.ctx, 'HEAD')).slice(0, 2)).toEqual([
+          { oldId: s.o1, newId: s.t2 },
+          expect.objectContaining({ newId: s.o1 }),
+        ]);
+        expect((await reflogMessages(s.ctx, 'HEAD'))[0]).toBe(
+          'rebase (abort): returning to refs/heads/topic',
+        );
+        expect(await reflogMessages(s.ctx, 'refs/heads/topic')).toEqual(topicLog);
+        expect(await readGit(s.ctx, 'HEAD')).toBe('ref: refs/heads/topic\n');
+        expect(await branchTip(s.ctx, 'topic')).toBe(s.t2);
       });
     });
   });

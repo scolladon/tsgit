@@ -1626,7 +1626,8 @@ export const rebaseAbort = async (ctx: Context): Promise<RebaseAbortResult> => {
   const state = await readRebaseProgress(ctx);
   if (state === undefined) throw noOperationInProgress('rebase');
   const branch = branchOf(state.headName);
-  const attached = (await readHeadRaw(ctx)).kind === 'symbolic';
+  const head = await readHeadRaw(ctx);
+  const attached = head.kind === 'symbolic' && head.target === branch;
   const currentHead = await resolveRef(ctx, HEAD);
   await protectedResetWorktreeToCommit(ctx, state.origHead);
   await returnHeadFromRebase(ctx, { branch, origHead: state.origHead, currentHead, attached });

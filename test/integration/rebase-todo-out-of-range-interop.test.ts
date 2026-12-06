@@ -383,6 +383,16 @@ const faultsOf = (data: TsgitErrorData | undefined): ReadonlyArray<RebaseTodoFau
   return data.faults;
 };
 
+/** The old and new id columns of a reflog file, which `reflog --format` does not print. */
+const reflogIds = (dir: string, ref: string): string => {
+  const file = path.join(dir, '.git', 'logs', ref);
+  if (!existsSync(file)) return '';
+  return readFileSync(file, 'utf8')
+    .split('\n')
+    .map((line) => line.split(' ').slice(0, 2).join(' '))
+    .join('\n');
+};
+
 const refusalState = (dir: string) => {
   const origHead = path.join(dir, '.git', 'ORIG_HEAD');
   return {
@@ -391,6 +401,8 @@ const refusalState = (dir: string) => {
     head: readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8'),
     headReflog: gitOut(dir, 'reflog', '--format=%H %gs', 'HEAD'),
     topicReflog: gitOut(dir, 'reflog', '--format=%H %gs', 'topic'),
+    headIds: reflogIds(dir, 'HEAD'),
+    topicIds: reflogIds(dir, 'refs/heads/topic'),
     topic: gitOut(dir, 'rev-parse', 'topic'),
     hooks: readHookLog(dir),
   };
@@ -1360,6 +1372,35 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo revision that dies the parse intero
           expect(git.exitCode).toBe(0);
           expect(data).toBeUndefined();
           expect(refusalState(ours)).toEqual(refusalState(theirs));
+        },
+        FAMILY_TIMEOUT,
+      );
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('rebase abort with HEAD on another branch interop', () => {
+  describe('Given an edit stop and a checkout of other', () => {
+    describe('When both tools abort', () => {
+      it(
+        'Then HEAD logs one return and the rebased branch gets no entry, ids included',
+        async () => {
+          // Arrange
+          const { theirs, ours } = await runBoth('main', [
+            step('edit', 'topic~1'),
+            step('pick', 'topic'),
+          ]);
+          for (const dir of [theirs, ours]) dated(dir, 'checkout', '-q', 'other');
+
+          // Act
+          const git = gitResume(theirs, 'abort');
+          const data = await tsgitResume(ours, 'abort');
+
+          // Assert
+          expect(git.exitCode).toBe(0);
+          expect(data).toBeUndefined();
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+          expect(refusalState(ours).head).toBe('ref: refs/heads/topic\n');
         },
         FAMILY_TIMEOUT,
       );
