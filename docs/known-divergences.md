@@ -568,3 +568,10 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
   git rebase --continue -> exit 0, "Executing: echo hi", "Stopped at <t1>"; git rebase --continue -> finished
   tsgit rebase.continue() -> INVALID_OPTION interactive 'interactive instructions cannot carry exec, break or update-ref'
   ```
+
+- **(rebase resume)** `rebase.continue()` and `rebase.skip()` on a **started** git-made rebase whose remaining todo holds an `exec`, `break` or `update-ref` line (or `x`, `b`, `u`) refuse with `INVALID_SEQUENCER_TODO` (reason: the line, e.g. `exec echo hi`) where git runs the line — pinned against git 2.56.1. `GIT_SEQUENCE_EDITOR` writes `edit <t1>`, `exec echo hi`, `pick <t2>`; `git rebase -i main` stops at the `edit`: git `rebase --continue` prints `Executing: echo hi`, picks `<t2>` and finishes (exit 0); tsgit throws while reading the state and leaves `rebase-merge/` in place, with `git-rebase-todo` still holding the exec line. The resume has no exec/break/update-ref machinery (`src/application/commands/internal/rebase-state.ts`, `resolveEntry` throws on an `unsupported` line). This is the started-path twin of the not-started row above, which refuses `INVALID_OPTION` instead. Not folded: out of scope; the replay is a feature addition.
+  ```
+  todo after the edit stop: exec echo hi / pick <t2>
+  git rebase --continue   -> exit 0, "Executing: echo hi", "Successfully rebased and updated refs/heads/topic."
+  tsgit rebase.continue() -> INVALID_SEQUENCER_TODO 'exec echo hi'
+  ```
