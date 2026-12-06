@@ -1384,7 +1384,7 @@
     "isomorphic-git": "1.45.3",
     "jscpd": "5.4.3",
     "knip": "6.33.0",
-    "lint-staged": "17.6.3",
+    "lint-staged": "17.7.0",
     "minimatch": "11.0.10",
     "rollup": "4.70.0",
     "rollup-plugin-dts": "6.5.1",
