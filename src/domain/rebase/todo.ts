@@ -57,8 +57,21 @@ export interface RebaseMergeLine {
   readonly text?: string;
 }
 
+/** `exec`, `break` or `update-ref`: read so a resume can name and refuse it, never replayed. */
+export interface RebaseUnsupportedLine {
+  readonly action: 'unsupported';
+  /** The line as the file held it. */
+  readonly command: string;
+  readonly text?: string;
+}
+
 /** One instruction of a todo, `--rebase-merges` verbs included. */
-export type RebaseTodoLine = RebaseTodoEntry | RebaseLabelLine | RebaseResetLine | RebaseMergeLine;
+export type RebaseTodoLine =
+  | RebaseTodoEntry
+  | RebaseLabelLine
+  | RebaseResetLine
+  | RebaseMergeLine
+  | RebaseUnsupportedLine;
 
 // git's one-letter command aliases (`todo_command_info`), indented or tab-separated as it reads them.
 const VERB_ALIASES: Readonly<Record<string, RebaseTodoAction>> = {
@@ -82,6 +95,8 @@ const OBJECT_NAME = /^([^ \t]+)([\s\S]*)$/;
 const SUBJECT_TAIL = /^ # ([\s\S]*)$/;
 const LABEL_LINE = /^(?:label|l) (\S+)$/;
 const RESET_LINE = /^(?:reset|t) (\[new root\]|\S+)(?: # (.*))?$/;
+// git's `todo_command_info`: `exec`/`x` and `update-ref`/`u` take an argument, `break`/`b` none.
+const UNSUPPORTED_LINE = /^[ \t]*(?:(?:exec|x|update-ref|u)[ \t]|(?:break|b)[ \t]*$)/;
 const MERGE_LINE = /^(?:merge|m) -C (\S+) (\S.*?) # (.*)$/;
 
 const resetText = (line: RebaseResetLine): string =>
@@ -101,6 +116,8 @@ const serializeLine = (line: RebaseTodoLine): string => {
       return `label ${line.label}\n`;
     case 'reset':
       return `\n${resetText(line)}`;
+    case 'unsupported':
+      return `${line.command}\n`;
     case 'merge':
       return `merge -C ${line.oid} ${line.labels.join(' ')} # ${line.subject}\n`;
     default:
@@ -166,6 +183,7 @@ const parseCommitLine = (line: string, verb: string, argument: string): RebaseTo
 const parseLine = (line: string): RebaseTodoLine => {
   const pick = TODO_LINE.exec(line);
   if (pick !== null) return parseCommitLine(line, pick[1]!, pick[2]!);
+  if (UNSUPPORTED_LINE.test(line)) return { action: 'unsupported', command: line };
   const label = LABEL_LINE.exec(line);
   if (label !== null) return { action: 'label', label: label[1]! };
   const reset = RESET_LINE.exec(line);

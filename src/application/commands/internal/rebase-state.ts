@@ -429,6 +429,7 @@ const resolveEntry = async (
   entry: RebaseTodoLine,
 ): Promise<ResolvedRebaseTodoEntry> => {
   if (entry.action === 'label' || entry.action === 'reset') return entry;
+  if (entry.action === 'unsupported') throw invalidSequencerTodo(entry.command);
   const oid = await resolveOidPrefix(ctx, entry.oid);
   if (oid === undefined) throw invalidSequencerTodo(`cannot resolve commit ${entry.oid}`);
   if (entry.action === 'merge') return { ...entry, oid };

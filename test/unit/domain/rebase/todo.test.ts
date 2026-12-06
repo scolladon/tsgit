@@ -107,24 +107,48 @@ describe('rebase todo grammar', () => {
       });
     });
 
-    describe('When a line uses a git verb outside the supported six', () => {
-      it('Then throws INVALID_SEQUENCER_TODO carrying the offending line', () => {
-        // Arrange + Act — `exec` is a real `rebase -i` verb outside tsgit's
-        // supported set, so it must be rejected.
-        let caught: TsgitError | undefined;
-        try {
-          parseRebaseTodo('pick aaaaaaa # ok\nexec make test\n');
-        } catch (err) {
-          caught = err as TsgitError;
-        }
+    describe.each([
+      ['exec make test'],
+      ['x make test'],
+      ['  exec\tmake test'],
+      ['break'],
+      ['b'],
+      ['update-ref refs/heads/foo'],
+      ['u refs/heads/foo'],
+    ])('When a line is the %j verb git runs but the replay cannot', (line) => {
+      it('Then it parses as an unsupported line carrying the text as read', () => {
+        // Arrange
+        const sut = parseRebaseTodo;
+
+        // Act
+        const result = sut(`pick aaaaaaa # ok\n${line}\n`);
 
         // Assert
-        expect(caught?.data.code).toBe('INVALID_SEQUENCER_TODO');
-        if (caught?.data.code === 'INVALID_SEQUENCER_TODO') {
-          expect(caught.data.reason).toContain('exec make test');
-        }
+        expect(result[1]).toEqual({ action: 'unsupported', command: line });
+        expect(serializeRebaseTodo(result)).toBe(`pick aaaaaaa # ok\n${line}\n`);
       });
     });
+
+    describe.each([['execute make'], ['breakfast'], ['bb'], ['exec'], ['u'], ['b now']])(
+      'When a line is the malformed %j',
+      (line) => {
+        it('Then throws INVALID_SEQUENCER_TODO carrying the offending line', () => {
+          // Arrange
+          const sut = parseRebaseTodo;
+          let caught: TsgitError | undefined;
+
+          // Act
+          try {
+            sut(`${line}\n`);
+          } catch (err) {
+            caught = err as TsgitError;
+          }
+
+          // Assert
+          expect(caught?.data).toEqual({ code: 'INVALID_SEQUENCER_TODO', reason: line });
+        });
+      },
+    );
 
     describe('When a pick line has no ` # ` subject separator', () => {
       it('Then it parses the verb and oid with no subject key', () => {

@@ -1349,12 +1349,23 @@ const replanNotStarted = async (
 
 /** git replays label, reset and merge lines; the resume has no machinery for them, so it refuses rather than drop them. */
 const commitLines = (lines: ReadonlyArray<RebaseTodoLine>): ReadonlyArray<RebaseTodoEntry> => {
+  assertNoUnsupportedVerb(lines);
   const entries = lines.filter((line): line is RebaseTodoEntry => COMMIT_ACTIONS.has(line.action));
   if (entries.length !== lines.length) {
     throw invalidOption('interactive', 'interactive instructions cannot carry merges');
   }
   assertNoFixupMessageFlag(entries);
   return entries;
+};
+
+/** git runs `exec`, `break` and `update-ref` lines; the replay has no machinery for them, so it refuses rather than drop them. */
+const assertNoUnsupportedVerb = (lines: ReadonlyArray<RebaseTodoLine>): void => {
+  if (lines.some((line) => line.action === 'unsupported')) {
+    throw invalidOption(
+      'interactive',
+      'interactive instructions cannot carry exec, break or update-ref',
+    );
+  }
 };
 
 /** git's `fixup -C` / `-c` take the folded commit's message; the replay has no such meld, so it refuses rather than keep the wrong one. */

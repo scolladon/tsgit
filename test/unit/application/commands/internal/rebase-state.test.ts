@@ -486,6 +486,37 @@ describe('rebase-state', () => {
       });
     });
 
+    describe('When readRebaseProgress reads a started rebase whose remaining todo holds an exec line', () => {
+      it('Then it refuses the line as an invalid sequencer todo', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseBegun(ctx, {
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          todo: [{ action: 'pick', oid: T1 }],
+          backup: STOP.backup,
+        });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/done`, '');
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/rebase-merge/git-rebase-todo`,
+          'exec echo hi\n',
+        );
+        const sut = readRebaseProgress;
+
+        // Act
+        let reason: unknown;
+        try {
+          await sut(ctx);
+        } catch (error) {
+          reason = (error as { data: unknown }).data;
+        }
+
+        // Assert
+        expect(reason).toEqual({ code: 'INVALID_SEQUENCER_TODO', reason: 'exec echo hi' });
+      });
+    });
+
     describe('When readLiveTodo reads it', () => {
       it('Then the raw lines come back', async () => {
         // Arrange

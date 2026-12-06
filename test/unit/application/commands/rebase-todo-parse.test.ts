@@ -1363,7 +1363,7 @@ describe('rebase resuming a todo that refused', () => {
       ['continue', rebaseContinue],
       ['skip', rebaseSkip],
     ] as const)('When %s runs', (_resume, resume) => {
-      it('Then it refuses the line as an invalid sequencer todo and leaves the state as it was', async () => {
+      it('Then it refuses the verb as an unsupported interactive instruction and leaves the state as it was', async () => {
         // Arrange
         const s = await refusedPickT2();
         await repair(s, `pick ${s.t1}\n${line}\n`);
@@ -1374,7 +1374,11 @@ describe('rebase resuming a todo that refused', () => {
         const result = await dataOf(() => sut(s.ctx));
 
         // Assert
-        expect(result).toEqual({ code: 'INVALID_SEQUENCER_TODO', reason: line });
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'interactive',
+          reason: 'interactive instructions cannot carry exec, break or update-ref',
+        });
         expect(await snapshot(s.ctx)).toEqual(before);
       });
     });
