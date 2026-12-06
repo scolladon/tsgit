@@ -279,18 +279,18 @@ const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<vo
   await write('head-name', `${stop.headName}\n`);
   await write('onto', `${stop.onto}\n`);
   await write('orig-head', `${stop.origHead}\n`);
+  const previous = await readLiveTodoText(ctx);
   // git consumed the blank line that opens a block when it reached the rescheduled line.
   await write(
     'git-rebase-todo',
-    withTodoTail(
-      serializeRebaseTodo(stop.remaining).replace(/^\n/, ''),
-      await readLiveTodoText(ctx),
-    ),
+    withTodoTail(serializeRebaseTodo(stop.remaining).replace(/^\n/, ''), previous),
   );
   if (stop.backup !== undefined) {
     await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));
   }
-  await write('done', serializeRebaseTodo(stop.done));
+  // The rescheduled line stays in the todo, so what follows it is what git has left to read.
+  const afterRescheduled = serializeRebaseTodo(stop.remaining.slice(1));
+  await write('done', withConsumedTodo(serializeRebaseTodo(stop.done), afterRescheduled, previous));
   await write('end', `${fullTodo.length}\n`);
   await write('msgnum', `${stop.done.length}\n`);
   await write('interactive', '');
