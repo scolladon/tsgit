@@ -31,3 +31,7 @@ A not-started todo repaired with `label`, `reset` or `merge` lines is replayed b
 ### Negative
 
 - tsgit cannot resume such a state; `abort` still works.
+
+## Amendment (2026-12-06)
+
+The same rule covers the other todo verbs tsgit's interactive replay cannot run. A resumed not-started todo holding `fixup -C` / `fixup -c`, or `exec` / `x`, `break` / `b`, `update-ref` / `u`, refuses on `continue` and `skip` with `INVALID_OPTION` (`interactive`) and a reason naming the verb class, before any write; each class has its `docs/known-divergences.md` row. git replays them; tsgit's `abort` still works.
