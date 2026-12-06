@@ -486,6 +486,34 @@ describe('rebase-state', () => {
       });
     });
 
+    describe('When readLiveTodo reads it', () => {
+      it('Then the raw lines come back', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseBegun(ctx, {
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          todo: [
+            { action: 'pick', oid: 'nosuch' as ObjectId },
+            { action: 'edit', oid: T1 },
+          ],
+          backup: STOP.backup,
+        });
+
+        // Act
+        const result = await readLiveTodo(ctx);
+
+        // Assert
+        expect(result).toEqual([
+          { action: 'pick', oid: 'nosuch' },
+          { action: 'edit', oid: T1 },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a started state', () => {
     describe('When readRebaseProgress reads a started rebase whose remaining todo holds an exec line', () => {
       it('Then it refuses the line as an invalid sequencer todo', async () => {
         // Arrange
@@ -514,32 +542,6 @@ describe('rebase-state', () => {
 
         // Assert
         expect(reason).toEqual({ code: 'INVALID_SEQUENCER_TODO', reason: 'exec echo hi' });
-      });
-    });
-
-    describe('When readLiveTodo reads it', () => {
-      it('Then the raw lines come back', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await writeRebaseBegun(ctx, {
-          headName: 'refs/heads/topic',
-          onto: ONTO,
-          origHead: ORIG,
-          todo: [
-            { action: 'pick', oid: 'nosuch' as ObjectId },
-            { action: 'edit', oid: T1 },
-          ],
-          backup: STOP.backup,
-        });
-
-        // Act
-        const result = await readLiveTodo(ctx);
-
-        // Assert
-        expect(result).toEqual([
-          { action: 'pick', oid: 'nosuch' },
-          { action: 'edit', oid: T1 },
-        ]);
       });
     });
   });

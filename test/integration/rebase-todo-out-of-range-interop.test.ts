@@ -804,7 +804,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
 
           // Assert
           expect(git.exitCode).toBe(1);
-          expect(data).toBeDefined();
+          expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: [], untracked: ['t2'] });
           expect(refusalState(ours)).toEqual(refusalState(theirs));
         },
         ROW_TIMEOUT,
@@ -846,7 +846,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
 
           // Assert
           expect(git.exitCode).toBe(1);
-          expect(data).toBeDefined();
+          expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: [], untracked: ['t2'] });
           expect(refusalState(ours)).toEqual(refusalState(theirs));
         },
         ROW_TIMEOUT,
@@ -873,7 +873,11 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
 
           // Assert
           expect(git.exitCode).not.toBe(0);
-          expect(data).toBeDefined();
+          expect(data).toEqual({
+            code: 'WORKING_TREE_DIRTY',
+            localChanges: ['staged'],
+            untracked: [],
+          });
           expect(refusalState(ours)).toEqual(refusalState(theirs));
         },
         ROW_TIMEOUT,
@@ -1253,6 +1257,8 @@ interface RevisionFamily {
   readonly rev: string;
   readonly config?: ReadonlyArray<readonly [string, string]>;
   readonly dies: boolean;
+  /** The refusal tsgit answers with: the todo's fault list, or git's die carried by its own code. */
+  readonly code: string;
 }
 
 const TRACKS_MAIN: ReadonlyArray<readonly [string, string]> = [
@@ -1261,9 +1267,24 @@ const TRACKS_MAIN: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const REVISION_FAMILIES: ReadonlyArray<RevisionFamily> = [
-  { id: 'an upstream the branch lacks', rev: 'topic@{u}', dies: true },
-  { id: 'the bare upstream the branch lacks', rev: '@{u}', dies: true },
-  { id: 'a push destination the branch lacks', rev: 'topic@{push}', dies: true },
+  {
+    id: 'an upstream the branch lacks',
+    rev: 'topic@{u}',
+    dies: true,
+    code: 'BRANCH_MARK_UNRESOLVED',
+  },
+  {
+    id: 'the bare upstream the branch lacks',
+    rev: '@{u}',
+    dies: true,
+    code: 'BRANCH_MARK_UNRESOLVED',
+  },
+  {
+    id: 'a push destination the branch lacks',
+    rev: 'topic@{push}',
+    dies: true,
+    code: 'BRANCH_MARK_UNRESOLVED',
+  },
   {
     id: 'an upstream no remote-tracking branch stores',
     rev: 'topic@{u}',
@@ -1272,15 +1293,27 @@ const REVISION_FAMILIES: ReadonlyArray<RevisionFamily> = [
       ['branch.topic.merge', 'refs/heads/main'],
     ],
     dies: true,
+    code: 'BRANCH_MARK_UNRESOLVED',
   },
   {
     id: 'a push destination without a tracking branch',
     rev: 'topic@{push}',
     config: TRACKS_MAIN,
     dies: true,
+    code: 'BRANCH_MARK_UNRESOLVED',
   },
-  { id: 'a reflog entry a branch lacks', rev: 'topic@{99}', dies: true },
-  { id: 'a reflog entry HEAD lacks', rev: 'HEAD@{99}', dies: true },
+  {
+    id: 'a reflog entry a branch lacks',
+    rev: 'topic@{99}',
+    dies: true,
+    code: 'REFLOG_ENTRY_OUT_OF_RANGE',
+  },
+  {
+    id: 'a reflog entry HEAD lacks',
+    rev: 'HEAD@{99}',
+    dies: true,
+    code: 'REFLOG_ENTRY_OUT_OF_RANGE',
+  },
   {
     id: 'an upstream whose branch is gone',
     rev: 'topic@{u}',
@@ -1289,45 +1322,71 @@ const REVISION_FAMILIES: ReadonlyArray<RevisionFamily> = [
       ['branch.topic.merge', 'refs/heads/gone'],
     ],
     dies: false,
+    code: 'REBASE_TODO_INVALID',
   },
-  { id: 'a checkout the history lacks', rev: '@{-5}', dies: false },
-  { id: 'a message search with no match', rev: 'HEAD^{/zzz}', dies: false },
-  { id: 'a top-level message search with no match', rev: ':/zzz', dies: false },
-  { id: 'a path the commit lacks', rev: 'topic:no-such-path', dies: false },
-  { id: 'an ancestor beyond the root', rev: 'HEAD~99', dies: false },
-  { id: 'an unknown name', rev: 'nosuch', dies: false },
-  { id: 'a previous-checkout reflog of a branch', rev: 'topic@{-1}', dies: false },
+  { id: 'a checkout the history lacks', rev: '@{-5}', dies: false, code: 'REBASE_TODO_INVALID' },
+  {
+    id: 'a message search with no match',
+    rev: 'HEAD^{/zzz}',
+    dies: false,
+    code: 'REBASE_TODO_INVALID',
+  },
+  {
+    id: 'a top-level message search with no match',
+    rev: ':/zzz',
+    dies: false,
+    code: 'REBASE_TODO_INVALID',
+  },
+  {
+    id: 'a path the commit lacks',
+    rev: 'topic:no-such-path',
+    dies: false,
+    code: 'REBASE_TODO_INVALID',
+  },
+  { id: 'an ancestor beyond the root', rev: 'HEAD~99', dies: false, code: 'REBASE_TODO_INVALID' },
+  { id: 'an unknown name', rev: 'nosuch', dies: false, code: 'REBASE_TODO_INVALID' },
+  {
+    id: 'a previous-checkout reflog of a branch',
+    rev: 'topic@{-1}',
+    dies: false,
+    code: 'REBASE_TODO_INVALID',
+  },
 ];
 
 const FAMILY_TIMEOUT = 120_000;
 
 describe.skipIf(!GIT_AVAILABLE)('rebase todo revision that dies the parse interop', () => {
-  describe.each(REVISION_FAMILIES)('Given a todo line naming $id', ({ rev, config, dies }) => {
-    describe('When both tools run it', () => {
-      it(
-        'Then both refuse alike: a fault or a die, and the same state',
-        async () => {
-          // Arrange
-          const sut = refuseBoth;
-          const setup = (dir: string): void => {
-            for (const [key, value] of config ?? []) dated(dir, 'config', key, value);
-          };
+  describe.each(REVISION_FAMILIES)(
+    'Given a todo line naming $id',
+    ({ rev, config, dies, code }) => {
+      describe('When both tools run it', () => {
+        it(
+          'Then both refuse alike: a fault or a die, and the same state',
+          async () => {
+            // Arrange
+            const sut = refuseBoth;
+            const setup = (dir: string): void => {
+              for (const [key, value] of config ?? []) dated(dir, 'config', key, value);
+            };
 
-          // Act
-          const { theirs, ours, gitResult, data } = await sut([T1, typed('pick', rev)], { setup });
+            // Act
+            const { theirs, ours, gitResult, data } = await sut([T1, typed('pick', rev)], {
+              setup,
+            });
 
-          // Assert
-          expect(gitResult.exitCode).toBe(dies ? 128 : 1);
-          expect(data?.code === 'REBASE_TODO_INVALID').toBe(!dies);
-          expect(refusalState(ours)).toEqual(refusalState(theirs));
-          expect(refusalState(ours).head).toBe(
-            dies ? 'ref: refs/heads/topic\n' : `${oidOf(ours, 'main')}\n`,
-          );
-        },
-        FAMILY_TIMEOUT,
-      );
-    });
-  });
+            // Assert
+            expect(gitResult.exitCode).toBe(dies ? 128 : 1);
+            expect(data?.code).toBe(code);
+            expect(refusalState(ours)).toEqual(refusalState(theirs));
+            expect(refusalState(ours).head).toBe(
+              dies ? 'ref: refs/heads/topic\n' : `${oidOf(ours, 'main')}\n`,
+            );
+          },
+          FAMILY_TIMEOUT,
+        );
+      });
+    },
+  );
 
   describe.each(['continue', 'skip', 'abort'] as const)(
     'Given a state git left when a revision died the parse',

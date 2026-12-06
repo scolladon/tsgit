@@ -112,7 +112,9 @@ describe('rebase todo grammar', () => {
       ['x make test'],
       ['  exec\tmake test'],
       ['break'],
+      ['break '],
       ['b'],
+      ['b\t'],
       ['update-ref refs/heads/foo'],
       ['u refs/heads/foo'],
     ])('When a line is the %j verb git runs but the replay cannot', (line) => {
@@ -279,37 +281,36 @@ describe('rebase todo grammar', () => {
     describe('When a fixup line holds a flag and no object name', () => {
       it('Then throws INVALID_SEQUENCER_TODO carrying the line', () => {
         // Arrange
+        const sut = parseRebaseTodo;
         let caught: TsgitError | undefined;
 
         // Act
         try {
-          parseRebaseTodo('fixup -C\n');
+          sut('fixup -C\n');
         } catch (err) {
           caught = err as TsgitError;
         }
 
         // Assert
-        expect(caught?.data.code).toBe('INVALID_SEQUENCER_TODO');
-        if (caught?.data.code === 'INVALID_SEQUENCER_TODO') {
-          expect(caught.data.reason).toContain('fixup -C');
-        }
+        expect(caught?.data).toEqual({ code: 'INVALID_SEQUENCER_TODO', reason: 'fixup -C' });
       });
     });
 
     describe('When a verb is not followed by a space', () => {
       it('Then throws INVALID_SEQUENCER_TODO carrying the line', () => {
         // Arrange
+        const sut = parseRebaseTodo;
         let caught: TsgitError | undefined;
 
         // Act
         try {
-          parseRebaseTodo('pick-aaaaaaa\n');
+          sut('pick-aaaaaaa\n');
         } catch (err) {
           caught = err as TsgitError;
         }
 
         // Assert
-        expect(caught?.data.code).toBe('INVALID_SEQUENCER_TODO');
+        expect(caught?.data).toEqual({ code: 'INVALID_SEQUENCER_TODO', reason: 'pick-aaaaaaa' });
       });
     });
   });
@@ -395,6 +396,19 @@ describe('rebase todo grammar', () => {
   });
 
   describe('Given parseRebaseTodoLines', () => {
+    describe('When a line holds only a carriage return', () => {
+      it('Then it counts as a comment and the next instruction keeps its line number', () => {
+        // Arrange
+        const sut = parseRebaseTodoLines;
+
+        // Act
+        const result = sut('pick aaaaaaa\n\r\npick bbbbbbb\n');
+
+        // Assert
+        expect(result.map(({ number }) => number)).toEqual([1, 3]);
+      });
+    });
+
     describe('When the text holds comments, blank lines and instructions', () => {
       it('Then each instruction carries its 1-based line in the text', () => {
         // Arrange

@@ -895,9 +895,12 @@ describe('rebaseRun refusing a faulty todo leaves git state', () => {
 describe('rebaseRun refusing a revision git cannot read back from a todo', () => {
   const rows: ReadonlyArray<readonly [string, string]> = [
     ['a newline', 'main\npick main~1'],
-    ['a comment marker', 'main # x'],
+    ['an inner space', 'main # x'],
     ['a leading space', ' main'],
     ['a tab', 'main\tx'],
+    ['a vertical tab', 'main\vx'],
+    ['a form feed', 'main\fx'],
+    ['a carriage return', 'main\rx'],
     ['a NUL', 'main~1\u0000'],
     ['an empty string', ''],
   ];
