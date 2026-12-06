@@ -1158,6 +1158,24 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe('Given lines repaired with abbreviated object names', () => {
+    describe('When continue runs', () => {
+      it('Then done keeps the names as written', async () => {
+        // Arrange
+        const s = await refused((x) => ({ action: 'edit', oid: x.s1 }));
+        const written = `pick ${s.t1.slice(0, 8)} # t1\nedit ${s.s1.slice(0, 8)} # s1\n`;
+        await repair(s, written);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx);
+
+        // Assert
+        expect(await readMerge(s.ctx, 'done')).toBe(written);
+      });
+    });
+  });
+
   describe('Given pick o1 first and a faulty line, repaired to pick o1 then pick t1', () => {
     describe('When continue runs', () => {
       it('Then o1 is fast-forwarded and post-rewrite lists o1 first', async () => {
