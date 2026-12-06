@@ -24,7 +24,7 @@ default"*) is enforced by three delta-chain walkers and one writer clamp. Verifi
 | `src/domain/storage/delta-policy.ts:104` | `resolveDeltaPolicy` | writer `maxDepth: Math.min(depth, MAX_DELTA_CHAIN_DEPTH)` — `pack.depth` above 50 is silently honoured as 50 |
 
 The receive path's indexer (`src/application/primitives/internal/index-pack.ts`) has **no** cap
-(ADR-786), so tsgit already indexes packs its own resolver then refuses to read.
+(R-786), so tsgit already indexes packs its own resolver then refuses to read.
 
 ### Bookkeeping that exists only to serve the cap
 
@@ -49,10 +49,10 @@ The cap is not just a refusal: for two malformed shapes it is the only thing tha
 - **OFS_DELTA distance 0.** `ofsDeltaBaseOffset` (`object-resolver.ts:936-947`) refuses only
   `baseOffset < 0`; fsck's walker (`object-cache.ts:266-267`) does the same. A zero distance names
   the entry itself, so the walk revisits the same offset forever. The index pass already refuses
-  this shape (ADR-785, `streaming-index-pass.md` §1f row 15) — the read path can still meet it in
+  this shape (R-785, `streaming-index-pass.md` §1f row 15) — the read path can still meet it in
   any `.idx` it did not write.
 - **REF_DELTA cycles** (self-reference, A→B→A). The index pass makes them structurally
-  unreachable (ADR-779/784: the walk is root-down, unresolved deltas are refused as a count), but a
+  unreachable (R-779/R-784: the walk is root-down, unresolved deltas are refused as a count), but a
   hand-built or locally corrupted `.idx` reaches the read path.
 
 Measured (§Design 1, M6): with the cap disabled, `readObject` on a zero-distance OFS_DELTA never
@@ -62,13 +62,13 @@ stream.
 
 ### Prior decisions this refines
 
-- **ADR-771** aligned both readers on 50 and clamped the writer to 50, recording the clamp as a
+- **R-771** aligned both readers on 50 and clamped the writer to 50, recording the clamp as a
   knowing divergence; it says raising the ceiling "belongs to another decision record".
-- **ADR-786** keeps the indexer uncapped, pinned at 50/51/100/1 000
+- **R-786** keeps the indexer uncapped, pinned at 50/51/100/1 000
   (`test/integration/index-pack-interop.test.ts:713-740`), and says whether the cap should bind
-  readers "belongs to ADR-771's own record".
-- **ADR-779** walks pass 2 with an explicit stack *because* depth is uncapped.
-- **ADR-471** pins the deep-chain bench fixture at max chain 43 "because tsgit refuses deeper"
+  readers "belongs to R-771's own record".
+- **R-779** walks pass 2 with an explicit stack *because* depth is uncapped.
+- **R-471** pins the deep-chain bench fixture at max chain 43 "because tsgit refuses deeper"
   (`test/bench/delta-chain-read.bench.ts`, `test/bench/support/fixture-generator.ts`).
 - Prose that documents the gap: `docs/design/delta-writing-packer.md` §9 (`:1029-1066`) and DC-5
   (`:1175`); `docs/design/streaming-index-pass.md` §1f rows 9-10 (`:413-414`), its settled-facts
@@ -236,7 +236,7 @@ since `walkDeltaChain` returns its own faults instead of throwing.
 `resolveDeltaPolicy` (`delta-policy.ts:104`) clamps to a new named constant equal to git's
 pack-objects ceiling, 4 095 (DC-5 a) — the value `delta-writing-packer.md` §1c pinned
 (`warning: delta chain depth <n> is too deep, forcing 4095`, exit 0). tsgit clamps silently, as it
-already does (ADR-249: no diagnostic channel for rendered text). With the readers uncapped, ADR-771's
+already does (R-249: no diagnostic channel for rendered text). With the readers uncapped, R-771's
 reason for the 50 clamp — never write what the readers refuse — no longer applies, and the
 remaining clamp is git's own. `MAX_DELTA_CHAIN_DEPTH` then has no reader and is deleted from
 `delta.ts`. `DEFAULT_PACK_DEPTH = 50` (`delta-policy.ts:16`) stays: it is git's documented default.
@@ -338,14 +338,14 @@ index-pack extension). See §Test strategy.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-1 | **Read-path depth cap** (binds all three walkers) | (a) **None** — termination by G1 + G2 (§2). (b) **Hard bound at 8 191** (`fast-import`'s maximum, M2) as defence in depth on top of G1 + G2. (c) **Keep 50, add a knob** (an option or config key) as the issue suggests. | **(a)** | git reads any depth (M3, M4); §2 proves G1 + G2 terminate every walk, so a bound would only refuse well-formed packs. The brief's 4 095 bound is refuted by M3: git wrote and reads a 4 999-deep chain. (b) is the smallest bound no pinned git writer exceeds, but it refuses packs `index-pack` accepts (ADR-786 pinned 1 000; nothing stops other writers going deeper) — a knowing divergence that buys nothing G2 does not already give. (c) keeps the defect as the default; git has no such key, and a tsgit-only knob whose only use is to undo a refusal git never makes is the shape ADR-226 forbids. |
+| DC-1 | **Read-path depth cap** (binds all three walkers) | (a) **None** — termination by G1 + G2 (§2). (b) **Hard bound at 8 191** (`fast-import`'s maximum, M2) as defence in depth on top of G1 + G2. (c) **Keep 50, add a knob** (an option or config key) as the issue suggests. | **(a)** | git reads any depth (M3, M4); §2 proves G1 + G2 terminate every walk, so a bound would only refuse well-formed packs. The brief's 4 095 bound is refuted by M3: git wrote and reads a 4 999-deep chain. (b) is the smallest bound no pinned git writer exceeds, but it refuses packs `index-pack` accepts (R-786 pinned 1 000; nothing stops other writers going deeper) — a knowing divergence that buys nothing G2 does not already give. (c) keeps the defect as the default; git has no such key, and a tsgit-only knob whose only use is to undo a refusal git never makes is the shape R-226 forbids. |
 | DC-2 | **How G2 remembers REF bases** | (a) **Per-walk set of REF base ids**, created lazily on the first REF hop, passed down the recursion in place of `externalDepth`. (b) **Hop counter bounded by the store's total entry count** (Σ `objectCount`) — no set, keeps `externalDepth`'s plumbing. (c) **Per-walk set of every visited `(pack instance, offset)`**, OFS hops included. | **(a)** | §2 shows a cycle must contain a REF hop, so REF base ids are enough; OFS-only chains — the norm, git's and tsgit's writers both emit OFS — allocate nothing. (b) adds no allocation but detects a 2-cycle only after Σ entries hops, each one inflating and keeping an instruction stream — in a large repo that is the M6 OOM again, just bounded. (c) is correct but pays a set insertion per OFS level on every read of the hottest path, to catch cycles G1 already makes impossible. |
-| DC-3 | **What a REF cycle refuses with** (git hangs, M8/M9 — any answer is a divergence) | (a) **`INVALID_PACK_ENTRY { offset, reason: 'delta base cycle' }`** via the existing `invalidPackEntry`; fsck reason `'delta chain cycle'`. (b) **A new variant** `DELTA_BASE_CYCLE { id }`. (c) **Repurpose `DELTA_CHAIN_TOO_DEEP`** for the cycle. | **(a)** | It is the existing structured code for "this pack entry is unusable", already in `CORRUPTION_CODES`, and needs no API change — so it ships unchanged on a 5.0.x branch. (b) is more precise for a caller that wants to branch on cycles specifically, but adds a public variant for a shape only a hand-built `.idx` produces (the index pass refuses cycles at fetch, ADR-784). (c) keeps a name that says "too deep" for a walk that is not deep, and a `depth` field with no meaning. |
-| DC-4 | **What a zero-distance OFS_DELTA refuses with** | (a) **`OBJECT_NOT_FOUND`** — widen `ofsDeltaBaseOffset`, which already throws it for a negative offset. (b) **`INVALID_PACK_ENTRY` with `'delta base offset is out of bound'`** — the wording ADR-785 adopted for the index pass. | **(a)** | git's read path answers M6 the way it answers a missing object (`could not get object info` / `Not a valid object name`), and one function keeps one refusal for "base offset not usable". Cost, shared with today's negative-offset arm: on a partial clone `withLazyFetchRetry` (`read-object.ts:140-165`) treats it as a miss and attempts one lazy fetch before the error surfaces. (b) avoids that fetch and aligns the read path's wording with the indexer's, but the indexer's wording comes from `git index-pack`, which is a different git surface from the one this path mirrors. |
-| DC-5 | **Writer clamp** (`delta-policy.ts:104`) | (a) **Clamp at 4 095**, git's pack-objects ceiling, silently. (b) **Leave at 50.** | **(a)** | ADR-771 clamped to 50 only so the writer never wrote what the readers refused; with the readers uncapped that reason is gone, and 4 095 is git's own clamp — closing ADR-771's recorded divergence. (b) keeps a divergence that no longer protects anything; the default `pack.depth = 50` is identical under both. |
+| DC-3 | **What a REF cycle refuses with** (git hangs, M8/M9 — any answer is a divergence) | (a) **`INVALID_PACK_ENTRY { offset, reason: 'delta base cycle' }`** via the existing `invalidPackEntry`; fsck reason `'delta chain cycle'`. (b) **A new variant** `DELTA_BASE_CYCLE { id }`. (c) **Repurpose `DELTA_CHAIN_TOO_DEEP`** for the cycle. | **(a)** | It is the existing structured code for "this pack entry is unusable", already in `CORRUPTION_CODES`, and needs no API change — so it ships unchanged on a 5.0.x branch. (b) is more precise for a caller that wants to branch on cycles specifically, but adds a public variant for a shape only a hand-built `.idx` produces (the index pass refuses cycles at fetch, R-784). (c) keeps a name that says "too deep" for a walk that is not deep, and a `depth` field with no meaning. |
+| DC-4 | **What a zero-distance OFS_DELTA refuses with** | (a) **`OBJECT_NOT_FOUND`** — widen `ofsDeltaBaseOffset`, which already throws it for a negative offset. (b) **`INVALID_PACK_ENTRY` with `'delta base offset is out of bound'`** — the wording R-785 adopted for the index pass. | **(a)** | git's read path answers M6 the way it answers a missing object (`could not get object info` / `Not a valid object name`), and one function keeps one refusal for "base offset not usable". Cost, shared with today's negative-offset arm: on a partial clone `withLazyFetchRetry` (`read-object.ts:140-165`) treats it as a miss and attempts one lazy fetch before the error surfaces. (b) avoids that fetch and aligns the read path's wording with the indexer's, but the indexer's wording comes from `git index-pack`, which is a different git surface from the one this path mirrors. |
+| DC-5 | **Writer clamp** (`delta-policy.ts:104`) | (a) **Clamp at 4 095**, git's pack-objects ceiling, silently. (b) **Leave at 50.** | **(a)** | R-771 clamped to 50 only so the writer never wrote what the readers refused; with the readers uncapped that reason is gone, and 4 095 is git's own clamp — closing R-771's recorded divergence. (b) keeps a divergence that no longer protects anything; the default `pack.depth = 50` is identical under both. |
 | DC-6 | **The `DELTA_CHAIN_TOO_DEEP` variant** | (a) **Remove it in 6.0.0** (Part 6), keeping it type-only on a 5.0.x hotfix. (b) **Keep it as a never-thrown type.** (c) **Repurpose it** (= DC-3 c). | **(a)** | Nothing throws it once Part 3 lands; a public error variant no code path produces tells consumers to handle a case that cannot occur, which the house style treats as dead code. The 6.0.0 cut is already breaking (#322), so the removal costs nothing extra now and a major later. (b) is the zero-churn answer, and the only honest one *for the hotfix branch*. |
 | DC-7 | **The depth bookkeeping** (`externalDepth`, `chainDepth`, `baseChainDepth`, `DeltaBaseCacheEntry.chainDepth`) | (a) **Delete it in this change** (Part 5), internal only. (b) **Leave it** — computed, never read. | **(a)** | Its sole reader is the cap; left in place it is dead code with doc comments explaining a guarantee that no longer exists. All of it is internal (absent from `reports/api.json`), so deleting it is not an API change and does not block a hotfix. (b) shrinks the diff by ~150 lines and nothing else. |
-| DC-8 | **ADR-471's bench fixture** (max chain 43, "tsgit refuses deeper") | (a) **Keep the fixture**; the superseding record notes its rationale is now "a realistic default-packed repo". (b) **Add a deep scenario** (e.g. `fast-import --depth=1000`) beside it. | **(a)** | The fixture measures what `git gc` produces at defaults, which is still the case that matters; only its stated reason changes. (b) measures a shape rare in practice and adds bench runtime; worth doing if a deep-chain perf complaint arrives, not before (no measurement says it is needed). |
+| DC-8 | **R-471's bench fixture** (max chain 43, "tsgit refuses deeper") | (a) **Keep the fixture**; the superseding record notes its rationale is now "a realistic default-packed repo". (b) **Add a deep scenario** (e.g. `fast-import --depth=1000`) beside it. | **(a)** | The fixture measures what `git gc` produces at defaults, which is still the case that matters; only its stated reason changes. (b) measures a shape rare in practice and adds bench runtime; worth doing if a deep-chain perf complaint arrives, not before (no measurement says it is needed). |
 
 ## Test strategy
 
@@ -412,8 +412,8 @@ nothing on OFS-only chains (DC-2 a), so no regression is expected; the plan runs
 - **`readDeclaredObjectSize` on a cycle**: `git cat-file -s` answers from the delta header without
   walking (M8); tsgit's size-only path is not touched by this change.
 - **A diagnostic for the writer clamp**: git prints `warning: … forcing 4095`; tsgit stays silent
-  per ADR-249, as it already does at 50.
-- **Rewriting ADRs 771/786/471 and the prose in `delta-writing-packer.md` §9 / DC-5 and
+  per R-249, as it already does at 50.
+- **Rewriting R-771/R-786/R-471 and the prose in `delta-writing-packer.md` §9 / DC-5 and
   `streaming-index-pass.md` §1f / §8 row l**: the ADR phase records the superseding decision; the
   documentation phase updates those files and the three user docs named in Context.
 
@@ -473,8 +473,8 @@ statement that git's solver may leave a commit unpaired on an unstructured matri
 `- **Status:** superseded by ADR-M` line (064→865, 373→906, 851→869, 852→869, 857→865, 863→907),
 13 missing `Superseded from ADR-N` / `Carried forward from ADR-N` anchors (851 from 726 and 727;
 852 from 736; 857 from 064; 859 from 637; 865 and 869 both lines from their two predecessors) and
-31 citations of superseded ADRs outside the exempt directories. ADR-771 (status line and
-blockquote) and ADR-1019 (anchor lines) are the formats to mirror. Every citation moves to the
+31 citations of superseded ADRs outside the exempt directories. R-771 (status line and
+blockquote) and R-1019 (anchor lines) are the formats to mirror. Every citation moves to the
 superseding ADR with its sentence kept true, the route `docs/design/bench-snapshot-summary-adr-lint.md`
 D7 chose: the waiver token silences a whole file and this repository has no waiver contract. Docs
 only; the gate is a clean lint.

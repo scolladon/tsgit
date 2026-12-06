@@ -1,13 +1,13 @@
 # Design — reftable ref storage
 
-> Brief: [ADR-667](../adr/667-tsgit-accepts-every-extension-git-knows.md) ratified that tsgit
+> Brief: [R-667](../RULINGS.md) ratified that tsgit
 > accepts **every** `extensions.*` git knows, and expanded scope so that acceptance is not a lie.
 > `refStorage = reftable` is one of the two subsystems that entered the change on that ticket.
 > Lift: a domain codec for the reftable binary format, a backend seam behind `RefStore`, and —
-> since [ADR-680](../adr/680-reftable-ships-as-a-complete-backend.md) — a **complete backend**:
+> since [R-680](../RULINGS.md) — a **complete backend**:
 > reads, writes, the transaction protocol, and compaction.
 >
-> **The brief's premise understates the defect.** ADR-667 records that a reftable repository
+> **The brief's premise understates the defect.** R-667 records that a reftable repository
 > "presents as **ref-less**" to tsgit. Measured (§Observed failure), it is worse in three separate
 > ways. tsgit does not see zero refs — it sees **one phantom ref**, `refs/heads`, because git's
 > reftable stub `.git/refs/heads` is a *regular file* whose 41 bytes read as a ref name.
@@ -19,19 +19,19 @@
 > repository — it is two divergent populated views, created by an operation that reported that it
 > failed.
 >
-> Status: **ratified** — [ADR-680](../adr/680-reftable-ships-as-a-complete-backend.md) (complete
+> Status: **ratified** — [R-680](../RULINGS.md) (complete
 > read + write + compaction backend, all three adapters),
-> [ADR-686](../adr/686-refstore-generalises-to-a-backend-neutral-interface.md) (the seam),
-> [ADR-687](../adr/687-the-ref-backend-reaches-context-through-the-layout.md) (backend selection),
-> [ADR-688](../adr/688-a-corrupt-reftable-stack-refuses-by-tier.md) (corruption tiering),
-> [ADR-689](../adr/689-reflogs-route-through-the-same-backend-seam.md) (reflogs on the same seam),
-> [ADR-690](../adr/690-refs-migrate-is-not-a-tsgit-surface.md) (no migration surface),
-> [ADR-691](../adr/691-the-reftable-parser-lives-in-domain-refs.md) (codec location),
-> [ADR-692](../adr/692-the-reftable-stack-loads-eagerly.md) (eager stack load).
+> [R-686](../RULINGS.md) (the seam),
+> [R-687](../RULINGS.md) (backend selection),
+> [R-688](../RULINGS.md) (corruption tiering),
+> [R-689](../RULINGS.md) (reflogs on the same seam),
+> [R-690](../RULINGS.md) (no migration surface),
+> [R-691](../RULINGS.md) (codec location),
+> [R-692](../RULINGS.md) (eager stack load).
 > Every candidate the read-only draft raised is settled (§Settled decisions). **Four new
 > candidates the widened scope surfaces are open: DN-1 … DN-4** (§New decision candidates).
 >
-> ADR-680 ratified **against** this design's earlier recommendation of a read-only backend. §5–§10
+> R-680 ratified **against** this design's earlier recommendation of a read-only backend. §5–§10
 > are the write side that ratification requires — the writer, the transaction, compaction, the
 > ordering fix, adapters, concurrency — measured the same way §1 was: against the binary, never
 > against the spec text. §2–§4 are re-scoped around them.
@@ -57,7 +57,7 @@ export interface RefStore {
 ```
 
 **Four of the six methods name the files backend in their own signature.** A reftable backend has
-no "loose" anything, no `packed-refs`, and no raw per-ref text. ADR-686 settles this: the
+no "loose" anything, no `packed-refs`, and no raw per-ref text. R-686 settles this: the
 interface narrows to backend-neutral verbs. §3 is the caller census that sizes that narrowing.
 
 **The seam is narrower than the problem.** `createRefStore` has exactly one call site
@@ -108,7 +108,7 @@ of it as control.
 | `tagList` | `{tags:[]}` | `{tags:[]}` — **2 tags exist** | silently wrong, no signal at all |
 | `listReflogs` | 3 reflogs | `[]` — reflogs exist | silently wrong |
 | `readReflog('refs/heads/main')` | 1 entry | `[]` — entries exist | silently wrong |
-| `getRefStore().getPackedRefs()` | 41 entries | `{entries:[],peeling:'none',sorted:false}` | the "ref-less" reading ADR-667 recorded |
+| `getRefStore().getPackedRefs()` | 41 entries | `{entries:[],peeling:'none',sorted:false}` | the "ref-less" reading R-667 recorded |
 
 Three distinct misdiagnoses (`INVALID_REF`, `NOT_A_DIRECTORY`, and silent-empty), and **not one
 of them names reftable**. A caller cannot tell "this repository uses a storage format tsgit
@@ -135,38 +135,38 @@ own integrity checks.
 `refs/heads/zz` was blocked only because the stub `.git/refs/heads` is a *file*, so `mkdir` fails.
 That is accidental protection covering exactly one namespace, not a designed refusal.
 
-ADR-680 records that this ordering bug is **fixed** by this work, not merely made unreachable.
+R-680 records that this ordering bug is **fixed** by this work, not merely made unreachable.
 §8 designs the fix; it is a files-backend bug too, and it is reachable today on any repository
 where reading `HEAD` can fail after a ref write has committed.
 
 ### Binding constraints
 
-- **Prime directive** (CLAUDE.md, [ADR-226](../adr/226-git-faithfulness-prime-directive.md)) —
+- **Prime directive** (CLAUDE.md, [R-226](../RULINGS.md)) —
   replicate git's observable behaviour byte-for-byte unless an ADR explicitly diverges. Reftable
   is a binary on-disk format that tsgit now **writes**, so this binds the bytes, not only the
-  messages. Two ratified divergences apply: ADR-688 (corrupt stacks) and the measured limit on
+  messages. Two ratified divergences apply: R-688 (corrupt stacks) and the measured limit on
   byte-identity in §1.14, which DN-1 asks the user to settle.
-- **Structured output** ([ADR-249](../adr/249-describe-structured-data-only.md)) — the library
+- **Structured output** ([R-249](../RULINGS.md)) — the library
   returns fields, never rendered lines. Nothing in this design emits display text; §11 pins
   faithfulness by reconstructing git's output *in the interop test* from structured fields.
-- **Point-of-use refusal** (ADR-667's standing rule, [ADR-685](../adr/685-one-generic-point-of-use-refusal-code.md))
+- **Point-of-use refusal** (R-667's standing rule, [R-685](../RULINGS.md))
   — where tsgit cannot act on an accepted extension it refuses *precisely, at the point of use*;
   never by reading the repository wrong, and never by refusing to open a repository git opens.
 - **Acceptance gate** (`docs/design/repository-format-acceptance-gate.md`,
-  [ADR-666](../adr/666-repository-format-refusals-keep-gits-config-porcelain-tier.md),
-  [ADR-668](../adr/668-two-repository-format-refusal-codes.md),
-  [ADR-682](../adr/682-acceptance-refusals-attach-to-a-third-tier.md)) —
+  [R-666](../RULINGS.md),
+  [R-668](../RULINGS.md),
+  [R-682](../RULINGS.md)) —
   `extensions.refStorage` is read at v1 from `<commonDir>/config` only, in the Stage-2 scan, with
   value grammar `files`/`reftable`. This design **consumes** that read; it does not redesign it.
-  ADR-682 introduced a third tier, `assertAcceptedRepository`, between `assertRepository` and
-  `assertOperationalRepository`. Backend selection here is **layout-resolved** (ADR-687), so it
+  R-682 introduced a third tier, `assertAcceptedRepository`, between `assertRepository` and
+  `assertOperationalRepository`. Backend selection here is **layout-resolved** (R-687), so it
   happens strictly before any tier assertion and this design adds nothing to any tier. The one
   place the tier matters is §4: a reftable refusal is a point-of-use throw from the backend, not a
-  gate refusal, so it never attaches to `assertAcceptedRepository` and the ADR-682 allowlist guard
+  gate refusal, so it never attaches to `assertAcceptedRepository` and the R-682 allowlist guard
   is untouched.
 - **Coverage / mutation** — `src/domain` and `src/adapters` gate at 100% line/branch/function/
   statement; Stryker mutates all of `src`. The codec, the stack, the writer and the compaction
-  policy all live in `src/domain/refs/reftable/` (ADR-691) and are inside that scope.
+  policy all live in `src/domain/refs/reftable/` (R-691) and are inside that scope.
 
 ## Requirements
 
@@ -495,7 +495,7 @@ gives `fatal: unexpected line in .git/packed-refs: GARBAGE NOT A REF`, rc 128, o
 **Second: `git fsck` dies on a signal.** `error: refs died of signal 11` is the child
 `git refs verify` process crashing — a genuine git bug, not a behaviour.
 
-ADR-688 settles this as a documented divergence: tsgit refuses where git crashes, and degrades
+R-688 settles this as a documented divergence: tsgit refuses where git crashes, and degrades
 where git degrades coherently (a missing `tables.list` is rc 0 and no signal — a legitimately
 empty stack). §4 gives the code, §11 the interop shape.
 
@@ -797,14 +797,14 @@ directory survived a normal `update-ref` untouched, and was removed by **`git pa
 | `git refs migrate --ref-format=files` | converts in place; **removes `extensions.refstorage`** and drops `repositoryformatversion` to **0** |
 
 Ref storage never crosses the wire. `fetch`/`push`/`clone` transport is unaffected, which bounds
-this design to local ref I/O. ADR-690 settles that `refs migrate` is not a tsgit surface.
+this design to local ref I/O. R-690 settles that `refs migrate` is not a tsgit surface.
 
 ### 2. The codec and the stack
 
-A domain codec in `src/domain/refs/reftable/` (ADR-691), alongside the existing binary parsers in
+A domain codec in `src/domain/refs/reftable/` (R-691), alongside the existing binary parsers in
 `src/domain/storage/` (`pack-index.ts`, `rev-index.ts`, `pack-entry.ts`) and following their
 shape: zero-copy `DataView` over a `Uint8Array`, no I/O, no `Context`, total functions that throw
-a typed `TsgitError` on malformed input. ADR-691 notes it is several modules, not one file —
+a typed `TsgitError` on malformed input. R-691 notes it is several modules, not one file —
 `reftable-format.ts` (header/footer), `reftable-block.ts` (block + record codecs),
 `reftable-writer.ts` (§5), `reftable-stack.ts` (merge view), `reftable-compaction.ts` (§7).
 
@@ -897,7 +897,7 @@ Loading it is an application-tier concern (it needs `ctx.fs` and `ctx.compressor
 `loadReftableStack(ctx, reftableDir)` stays in `src/application/primitives/`. It implements
 §1.9's protocol — read `tables.list`, open each named file, **restart once** if any is missing —
 and is memoised per `Context` with an mtime+size key on `tables.list`, exactly as
-`createRefStore` memoises `packed-refs` today. ADR-692 settles eager whole-table loading; §1.15's
+`createRefStore` memoises `packed-refs` today. R-692 settles eager whole-table loading; §1.15's
 compaction path needs the whole stack in memory anyway, so eager is the shape the write side
 already requires.
 
@@ -960,7 +960,7 @@ for `resolveRef` and fails R2, R4 and R8.
 `getRefStore` is also called with a **derived child `Context`** in `submodule.ts:660,749`, so a
 backend must key off `Context` and never a module-global.
 
-#### 3.2 The narrowed interface (ADR-686, ADR-689)
+#### 3.2 The narrowed interface (R-686, R-689)
 
 `RefStore` narrows to backend-neutral verbs; the files backend keeps loose/packed as private
 implementation. `getRefStore(ctx)` and its per-`Context` `WeakMap` are unchanged in shape.
@@ -970,8 +970,8 @@ export interface RefStore {
   // reads
   resolveDirect(name: RefName): Promise<ResolveDirectResult>;
   listRefs(prefix?: RefName): Promise<readonly RefEntry[]>;   // replaces getPackedRefs' 3 callers
-  readReflog(name: RefName): Promise<readonly ReflogEntry[]>; // ADR-689
-  listReflogs(): Promise<readonly RefName[]>;                 // ADR-689
+  readReflog(name: RefName): Promise<readonly ReflogEntry[]>; // R-689
+  listReflogs(): Promise<readonly RefName[]>;                 // R-689
   // writes — one transaction, applied atomically per stack
   applyRefUpdates(updates: readonly RefUpdate[]): Promise<void>;
 }
@@ -997,13 +997,13 @@ Three shapes in that signature are load-bearing and each is forced by a measurem
 - **`reflogOnly`** is what `HEAD`-coupling and `stash` need; §1.13 shows git treats it as an
   ordinary member of the same transaction.
 
-Callers to re-express (from ADR-686): `enumerate-refs.ts`, `resolve-ref.ts`, `update-ref.ts`,
+Callers to re-express (from R-686): `enumerate-refs.ts`, `resolve-ref.ts`, `update-ref.ts`,
 `record-ref-update.ts`, `reflog-store.ts`, `reflog-identity.ts`, `resolve-notes-ref.ts`,
 `resolve-oid-prefix.ts`, `stash-ref.ts`, `path-layout.ts`, `fetch.ts`, `fsck/refs-verify.ts`,
 plus the four enumerators in the table above that never touched `RefStore`. Each is checked for a
 files assumption, not merely recompiled.
 
-`fsck`'s ref verification loses `readLooseRaw`. Under ADR-688 the reftable backend supplies its
+`fsck`'s ref verification loses `readLooseRaw`. Under R-688 the reftable backend supplies its
 own integrity notion: `badRefContent` is structurally unreachable, and the checks that replace it
 are the `ReftableCheck` union of §4 applied per table.
 
@@ -1029,11 +1029,11 @@ documents explicitly — `validateRefName` is load-bearing there as a *path-esca
 vacuous, but the call must stay: it is still the ref-name grammar gate, and removing it would
 weaken the files backend that shares the code path.
 
-#### 3.4 Backend selection (ADR-687)
+#### 3.4 Backend selection (R-687)
 
 `extensions.refStorage` is already read by the acceptance gate's Stage-2 scan over
 `<commonDir>/config`. This design **consumes** the value; it does not add a second read, and it
-does not touch the gate. ADR-687 settles the carrier: a `refStorage: 'files' | 'reftable'` field
+does not touch the gate. R-687 settles the carrier: a `refStorage: 'files' | 'reftable'` field
 on `RepositoryLayout`, set at Stage 2 alongside `untrusted` and `implicitBare`, and therefore
 resolved before any ref access and readable synchronously.
 
@@ -1064,16 +1064,16 @@ export type RefsError =
 ```
 
 **`UNSUPPORTED_REF_STORAGE` is not added.** The read-only draft needed it for a write refusal that
-ADR-680 removed; with a complete backend on all three adapters there is no surface tsgit accepts
+R-680 removed; with a complete backend on all three adapters there is no surface tsgit accepts
 and cannot act on, so a code with no throw site would be dead. Should DN-2 land on refusing
-reftable writes in the browser, that refusal reuses ADR-685's generic
+reftable writes in the browser, that refusal reuses R-685's generic
 `REPOSITORY_EXTENSION_UNSUPPORTED { extension, value }` rather than reviving a bespoke code.
 
 `INVALID_REFTABLE` mirrors `INVALID_PACKED_REFS` and the `MidxCheck` pattern from the midx design:
 a `ReftableCheck` union naming the failed check (`magic`, `version`, `footerCrc`, `truncated`,
 `blockType`, `restartCount`, `recordOverrun`, `varintOverflow`, `tablesList`) plus a reason
 string. Following `packed-refs.ts`, any echoed input is truncated (80 chars) so repository content
-never lands whole in a message. ADR-688 sets when it is *thrown* versus degraded past: thrown when
+never lands whole in a message. R-688 sets when it is *thrown* versus degraded past: thrown when
 the stack cannot be read at all, degraded per table where git's own readers degrade.
 
 `REFTABLE_LOCKED` is the transaction refusal, and it is deliberately distinct from the existing
@@ -1081,7 +1081,7 @@ the stack cannot be read at all, degraded per table where git's own readers degr
 the stack directory and not a ref name. It is raised after `reftable.lockTimeout`-equivalent
 retries expire — including against a stale lock, because §1.12 measured git never breaking one.
 Its `reason` names the lock path, so the user can act; that string is the escape hatch that
-DC-7/ADR-690 left tsgit owing its users.
+DC-7/R-690 left tsgit owing its users.
 
 Both codes are added to `docs/use/errors.md` with their payload fields and a catch example.
 
@@ -1139,7 +1139,7 @@ literal at its use site:
 offset, digest length and every `0x1`/`0x2` value and `log_data` oid pair derive from `hashId`. No
 literal `20`, `40`, `24`, `28`, `68` or `72` appears outside the header/footer codec. The v2
 fixture in §1.7 is a real `--object-format=sha256` repository, so this is exercised, not asserted.
-The sibling SHA-256 design (ADR-681) makes tsgit *create* SHA-256 repositories, so a SHA-256
+The sibling SHA-256 design (R-681) makes tsgit *create* SHA-256 repositories, so a SHA-256
 reftable repository is a shape tsgit will produce itself — the two designs meet here and nowhere
 else. Parsing or writing a v2 header is independent of being able to read v2 *objects*, so neither
 design blocks the other.
@@ -1248,7 +1248,7 @@ stack-outdated condition, only from the compaction step, and only after the ref 
 committed. Anything else propagates.
 
 **There is no forced full compaction, and that is deliberate.** git's is `pack-refs --all` / `gc`,
-which ADR-690's posture keeps out of tsgit. The consequence is precise and worth naming: a
+which R-690's posture keeps out of tsgit. The consequence is precise and worth naming: a
 tombstone is elided only when an auto-compaction segment happens to start at table 0, so a deleted
 ref's tombstone can persist across many updates. It is never *visible* — the merge join hides it
 (§2) — it only costs bytes, and it costs exactly what it costs in a git repository that never runs
@@ -1307,7 +1307,7 @@ same way. Those are the two `isLoose` call sites the narrowed interface drops (�
 
 ### 9. Adapters
 
-ADR-680 puts the backend on all three adapters. Against the `FileSystem` port:
+R-680 puts the backend on all three adapters. Against the `FileSystem` port:
 
 | protocol need | port call | node | memory | browser (OPFS) |
 |---|---|---|---|---|
@@ -1360,7 +1360,7 @@ because the memo is invalidated at step 10 of every transaction, not on a timer.
 **Width genericity.** Covered on both sides in §2 and §5; the v2 fixture makes it exercised rather
 than asserted.
 
-**Read-path / write-path symmetry.** ADR-681 records write/read asymmetry as "a recurring blind
+**Read-path / write-path symmetry.** R-681 records write/read asymmetry as "a recurring blind
 spot in this repository". Here the two ship together by construction: `serializeReftable` and
 `parseReftable` are a codec pair in one directory with a round-trip property (§Test strategy), the
 transaction writes the same `tables.list` grammar the loader reads, and the compaction metric is
@@ -1375,10 +1375,10 @@ repository where `resolveRef` and `enumerateRefs` are right and `branch.list()` 
 are silently empty — the §Observed failure defect, narrowed but not closed. R2/R3 are met only if
 all six converge on `listRefs`.
 
-**Faithfulness is pinned on data, not display.** Per ADR-249 nothing here returns a rendered
+**Faithfulness is pinned on data, not display.** Per R-249 nothing here returns a rendered
 line. The interop tests reconstruct `git show-ref` / `git for-each-ref` / `git reflog --date=raw`
 output *in the test* from structured fields and compare to real git. On the write side the
-comparison is on-disk state, not stdout — which ADR-680 already flags as the reason compaction is
+comparison is on-disk state, not stdout — which R-680 already flags as the reason compaction is
 the thinnest-pinned part of this design.
 
 ## Settled decisions
@@ -1388,15 +1388,15 @@ which ADR; the "against the recommendation" row is the one that resized this doc
 
 | # | Question | Outcome | ADR |
 |---|---|---|---|
-| DC-1 | Scope of the reftable backend | **(c) read + write + compaction** — the complete backend. **Ratified against this design's recommendation of (a) read-only.** §5–§7 and §10 are the consequence; the `updateRef` ordering bug is fixed at its cause (§8) rather than made unreachable by a refusal | [ADR-680](../adr/680-reftable-ships-as-a-complete-backend.md) |
-| DC-2 | How `RefStore` generalises | (a) a narrowed backend-neutral interface, files specifics private. §3.2 gives the signature; the write half is `applyRefUpdates`, which DC-1(c) makes the load-bearing method rather than a single refusal | [ADR-686](../adr/686-refstore-generalises-to-a-backend-neutral-interface.md) |
-| DC-3 | How the backend reaches `Context` | (a) a `refStorage` field on `RepositoryLayout`, set by the Stage-2 read. Resolved before any tier assertion, so ADR-682's third tier is unaffected | [ADR-687](../adr/687-the-ref-backend-reaches-context-through-the-layout.md) |
-| DC-4 | Behaviour on a corrupt stack | (c) split by tier — refuse where git crashes, degrade where git degrades. A documented divergence from ADR-226 | [ADR-688](../adr/688-a-corrupt-reftable-stack-refuses-by-tier.md) |
-| DC-5 | Which adapters carry it | all three, folded into DC-1. The residual gap is the browser commit rename, which DC-1(c) turns from a non-question into **DN-2** | [ADR-680](../adr/680-reftable-ships-as-a-complete-backend.md) |
-| DC-6 | Reflog routing | (a) the same backend seam. Under DC-1(c) this is not merely tidier: §1.13 measured that a ref update and its reflog are **one transaction at one `update_index`**, so two seams could not express what git writes | [ADR-689](../adr/689-reflogs-route-through-the-same-backend-seam.md) |
-| DC-7 | `git refs migrate` as a tsgit surface | (a) no. `REFTABLE_LOCKED`'s `reason` carries the actionable path instead (§4) | [ADR-690](../adr/690-refs-migrate-is-not-a-tsgit-surface.md) |
-| DC-8 | Where the codec lives | (a) `src/domain/refs/reftable/`, several modules | [ADR-691](../adr/691-the-reftable-parser-lives-in-domain-refs.md) |
-| DC-9 | Stack load granularity | (a) eager whole-table load. Compaction needs the whole stack in memory anyway, so under DC-1(c) eager is not a trade-off | [ADR-692](../adr/692-the-reftable-stack-loads-eagerly.md) |
+| DC-1 | Scope of the reftable backend | **(c) read + write + compaction** — the complete backend. **Ratified against this design's recommendation of (a) read-only.** §5–§7 and §10 are the consequence; the `updateRef` ordering bug is fixed at its cause (§8) rather than made unreachable by a refusal | [R-680](../RULINGS.md) |
+| DC-2 | How `RefStore` generalises | (a) a narrowed backend-neutral interface, files specifics private. §3.2 gives the signature; the write half is `applyRefUpdates`, which DC-1(c) makes the load-bearing method rather than a single refusal | [R-686](../RULINGS.md) |
+| DC-3 | How the backend reaches `Context` | (a) a `refStorage` field on `RepositoryLayout`, set by the Stage-2 read. Resolved before any tier assertion, so R-682's third tier is unaffected | [R-687](../RULINGS.md) |
+| DC-4 | Behaviour on a corrupt stack | (c) split by tier — refuse where git crashes, degrade where git degrades. A documented divergence from R-226 | [R-688](../RULINGS.md) |
+| DC-5 | Which adapters carry it | all three, folded into DC-1. The residual gap is the browser commit rename, which DC-1(c) turns from a non-question into **DN-2** | [R-680](../RULINGS.md) |
+| DC-6 | Reflog routing | (a) the same backend seam. Under DC-1(c) this is not merely tidier: §1.13 measured that a ref update and its reflog are **one transaction at one `update_index`**, so two seams could not express what git writes | [R-689](../RULINGS.md) |
+| DC-7 | `git refs migrate` as a tsgit surface | (a) no. `REFTABLE_LOCKED`'s `reason` carries the actionable path instead (§4) | [R-690](../RULINGS.md) |
+| DC-8 | Where the codec lives | (a) `src/domain/refs/reftable/`, several modules | [R-691](../RULINGS.md) |
+| DC-9 | Stack load granularity | (a) eager whole-table load. Compaction needs the whole stack in memory anyway, so under DC-1(c) eager is not a trade-off | [R-692](../RULINGS.md) |
 
 ## New decision candidates
 
@@ -1404,10 +1404,10 @@ Four, all surfaced by the write side, none decidable from the read-only draft.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| **DN-1** | **The byte-identity contract for a table tsgit writes**, and therefore the `kind` on its ADR-140 `@writes` block. §1.14 measures the exact limit: header, ref/index/obj blocks, padding and footer are byte-reproducible; the **log section is not**, because DEFLATE output is implementation-defined (git/Apple zlib 1.2.12 → 145 B, Node zlib 1.3.1 → 147 B, `CompressionStream` → 147 B and different again; 2835 Node parameter combinations reproduce none of them). | **(a) `equivalent-under-readback` for the whole table**, with the interop test additionally asserting that the **prefix up to `log_position` is byte-identical** to git's — a stronger pin than the declared contract, kept honest by measurement. **(b) `equivalent-under-readback`**, records-only comparison; no byte assertions anywhere. **(c) Chase `byte-identical`** by vendoring a DEFLATE implementation matched to git's zlib. | **(a)** | The repo already has both precedents and they point the same way: `pack-writer.ts`'s `packfile` surface is `equivalent-under-readback` **for exactly this reason** (deflate is implementation-defined), while `rev-on-idx-write.md` earns `byte-identical` because nothing in `.rev` is. A reftable straddles them, and ADR-140 permits one `kind` per surface, so the declared contract must be the weaker one. (a) then refuses to throw away the part that *is* pinnable: everything before `log_position` is deterministic, it is where all the structural writer choices live (block sizing, restart points, index thresholds, `obj_id_len`, padding, S2's first restart offset), and asserting it catches every structural regression a byte-identical contract would have caught. (b) discards that for nothing. (c) means shipping a DEFLATE encoder to match one platform's zlib build, which would still not match a differently-built git — it chases a property the format does not have. |
-| **DN-2** | **The browser adapter's transaction commit.** ADR-680 puts the backend on all three adapters; `BrowserFileSystem.rename` is read + write + rm, and the `FileSystem` port JSDoc already states that lock-file protocols "MUST use the Node or Memory adapter". A crash between the write and the `rm` leaves a stale `tables.list.lock` that blocks every subsequent write, with no shell to remove it. | **(a) Ship the same protocol on OPFS** and document the weaker crash-safety, as tsgit already does for `atomicWriteRef` on browser. **(b) Refuse reftable *writes* on the browser adapter** with ADR-685's `REPOSITORY_EXTENSION_UNSUPPORTED`, reads unaffected. **(c) Add an `atomicRename: boolean` capability to the `FileSystem` port**; the transaction consults it and takes a documented degraded path (e.g. self-healing a lock it can prove it owns) when false. | **(a)** | It is what the repo already does one layer down: `atomicWriteRef` runs on OPFS today with exactly this caveat, so (b) would make reftable *stricter* than the files backend on the same adapter — a user could write refs to a files repository in the browser but not to a reftable one, which is a worse story than a documented durability caveat. (a) also keeps ADR-680's "all three adapters" literally true and keeps the parity fleet uniform. The cost is real and should be stated in the decision: on OPFS a mid-commit crash can strand a lock. (c) is the principled fix and the one to take if the user weighs a stranded lock as unacceptable, but it widens a port every adapter implements for one caller, and "a lock it can prove it owns" needs an owner token the protocol does not currently have. **This is the row where the user's tolerance for a browser-only durability caveat decides it, and the design should not decide that alone.** |
+| **DN-1** | **The byte-identity contract for a table tsgit writes**, and therefore the `kind` on its R-140 `@writes` block. §1.14 measures the exact limit: header, ref/index/obj blocks, padding and footer are byte-reproducible; the **log section is not**, because DEFLATE output is implementation-defined (git/Apple zlib 1.2.12 → 145 B, Node zlib 1.3.1 → 147 B, `CompressionStream` → 147 B and different again; 2835 Node parameter combinations reproduce none of them). | **(a) `equivalent-under-readback` for the whole table**, with the interop test additionally asserting that the **prefix up to `log_position` is byte-identical** to git's — a stronger pin than the declared contract, kept honest by measurement. **(b) `equivalent-under-readback`**, records-only comparison; no byte assertions anywhere. **(c) Chase `byte-identical`** by vendoring a DEFLATE implementation matched to git's zlib. | **(a)** | The repo already has both precedents and they point the same way: `pack-writer.ts`'s `packfile` surface is `equivalent-under-readback` **for exactly this reason** (deflate is implementation-defined), while `rev-on-idx-write.md` earns `byte-identical` because nothing in `.rev` is. A reftable straddles them, and R-140 permits one `kind` per surface, so the declared contract must be the weaker one. (a) then refuses to throw away the part that *is* pinnable: everything before `log_position` is deterministic, it is where all the structural writer choices live (block sizing, restart points, index thresholds, `obj_id_len`, padding, S2's first restart offset), and asserting it catches every structural regression a byte-identical contract would have caught. (b) discards that for nothing. (c) means shipping a DEFLATE encoder to match one platform's zlib build, which would still not match a differently-built git — it chases a property the format does not have. |
+| **DN-2** | **The browser adapter's transaction commit.** R-680 puts the backend on all three adapters; `BrowserFileSystem.rename` is read + write + rm, and the `FileSystem` port JSDoc already states that lock-file protocols "MUST use the Node or Memory adapter". A crash between the write and the `rm` leaves a stale `tables.list.lock` that blocks every subsequent write, with no shell to remove it. | **(a) Ship the same protocol on OPFS** and document the weaker crash-safety, as tsgit already does for `atomicWriteRef` on browser. **(b) Refuse reftable *writes* on the browser adapter** with R-685's `REPOSITORY_EXTENSION_UNSUPPORTED`, reads unaffected. **(c) Add an `atomicRename: boolean` capability to the `FileSystem` port**; the transaction consults it and takes a documented degraded path (e.g. self-healing a lock it can prove it owns) when false. | **(a)** | It is what the repo already does one layer down: `atomicWriteRef` runs on OPFS today with exactly this caveat, so (b) would make reftable *stricter* than the files backend on the same adapter — a user could write refs to a files repository in the browser but not to a reftable one, which is a worse story than a documented durability caveat. (a) also keeps R-680's "all three adapters" literally true and keeps the parity fleet uniform. The cost is real and should be stated in the decision: on OPFS a mid-commit crash can strand a lock. (c) is the principled fix and the one to take if the user weighs a stranded lock as unacceptable, but it widens a port every adapter implements for one caller, and "a lock it can prove it owns" needs an owner token the protocol does not currently have. **This is the row where the user's tolerance for a browser-only durability caveat decides it, and the design should not decide that alone.** |
 | **DN-3** | **Whether the interop suite may assert that tsgit's stack has the same *shape* as git's** after the same sequence of updates. §1.14/§1.15 combine badly here: the auto-compaction metric is the file size, log-block sizes are zlib-implementation-dependent, and the measured decision margins are as thin as 432 vs 428 bytes — so a 2-byte deflate difference can legitimately flip one merge. | **(a) Assert the invariant, not the shape** — after any sequence, `suggestCompactionSegment` over tsgit's own stack returns an empty segment (the stack *is* geometric) and the merged ref/reflog view equals git's. Table count is never compared. **(b) Assert table-for-table equality** with git. **(c) Exclude the log section from the compaction metric** so the decision becomes deflate-independent. | **(a)** | (b) is a flaky test waiting to happen, and the flake would be *correct behaviour* — the worst kind. (a) states what actually matters (bounded depth, identical visible refs) and is checkable with a pure function this design already ships. (c) would make tsgit's stack shape reproducible but is a silent divergence from git's policy on the one metric git defines, and it would break the property that a `git`-compacted and a tsgit-compacted stack are interchangeable. Flagged as a candidate rather than decided because it sets what the compaction interop rows are *allowed* to assert, and getting that wrong is how §1.15's work gets thrown away by a later "fix the flake" commit. |
-| **DN-4** | **Orphaned table files.** §1.15 measured that git cleans unreferenced `*.ref` files only in `git pack-refs --all` / `git gc`. tsgit has neither (`src/application/commands/` has no `pack-refs`), and the repo's standing posture is no `gc`, no `prune`, no `repack` (ADR-690's own consequence section). A crash at step 6 or 7 of §6 therefore leaves a file nothing ever removes. | **(a) Clean opportunistically inside the transaction** — while `tables.list.lock` is held, unlink `*.ref` / `*.temp.*` in the directory that are absent from both the old and the new `tables.list`, best effort. **(b) Never clean** — leak exactly as git leaks between `gc` runs; document it. **(c) Add a `packRefs`-equivalent full-compaction surface** that also cleans. | **(a)** | The cleanup is already inside a critical section that holds the authoritative list, so it is a `readDir` and a few `rm`s with no new locking and no new surface — it does not become a `gc`. It is also *safer* than git's own version: under the list lock, a file absent from both the pre- and post-list is unreachable by any correct reader, whereas git's `pack-refs`-time sweep has to reason about concurrent additions. (b) is the faithful answer and would be defensible if tsgit had a `gc`; without one the leak is unbounded across a repository's life, which is worse than git's behaviour, not equal to it. (c) contradicts ADR-690's stated posture and adds a public surface for a housekeeping concern. **Surfaced because (a) is a small, deliberate divergence — tsgit cleaning where git would not — and the prime directive means that is the user's call, not the design's.** |
+| **DN-4** | **Orphaned table files.** §1.15 measured that git cleans unreferenced `*.ref` files only in `git pack-refs --all` / `git gc`. tsgit has neither (`src/application/commands/` has no `pack-refs`), and the repo's standing posture is no `gc`, no `prune`, no `repack` (R-690's own consequence section). A crash at step 6 or 7 of §6 therefore leaves a file nothing ever removes. | **(a) Clean opportunistically inside the transaction** — while `tables.list.lock` is held, unlink `*.ref` / `*.temp.*` in the directory that are absent from both the old and the new `tables.list`, best effort. **(b) Never clean** — leak exactly as git leaks between `gc` runs; document it. **(c) Add a `packRefs`-equivalent full-compaction surface** that also cleans. | **(a)** | The cleanup is already inside a critical section that holds the authoritative list, so it is a `readDir` and a few `rm`s with no new locking and no new surface — it does not become a `gc`. It is also *safer* than git's own version: under the list lock, a file absent from both the pre- and post-list is unreachable by any correct reader, whereas git's `pack-refs`-time sweep has to reason about concurrent additions. (b) is the faithful answer and would be defensible if tsgit had a `gc`; without one the leak is unbounded across a repository's life, which is worse than git's behaviour, not equal to it. (c) contradicts R-690's stated posture and adds a public surface for a housekeeping concern. **Surfaced because (a) is a small, deliberate divergence — tsgit cleaning where git would not — and the prime directive means that is the user's call, not the design's.** |
 
 ## Test strategy
 
@@ -1488,7 +1488,7 @@ applies**, because there is a real `serialize` half.
   function converges — the post-compaction stack is geometric. That is R15 as a property.
 - **Lens 4** — does not apply; no property here needs the production loop as its oracle.
 
-Per ADR-134–136 these are additive: no example test is deleted in the same change, no seed is
+Per R-134–R-136 these are additive: no example test is deleted in the same change, no seed is
 committed, and the property files sit beside the example files rather than mixed in.
 
 **Interop** — `test/integration/reftable-ref-storage-interop.test.ts`, twin git/tsgit rows over
@@ -1512,7 +1512,7 @@ scrubbed via the existing `runGitEnv` helper (`GIT_*` cleared, isolated `HOME`, 
 | 8 | 3001-ref fixture | ref index + obj block exercised; ref set ≡ git's |
 | 9 | linked worktree | shared vs per-worktree scoping ≡ git's, from both stacks (R9) |
 | 10 | 100-ref fixture (3 log blocks) | log records read correctly with **no log index** (S3, R12) |
-| 11 | the seven §1.10 damaged fixtures | tsgit's tier matches ADR-688 — refuse where git's `fsck` dies on signal 11, degrade where git degrades; **tsgit never crashes or hangs**. Per ADR-688 the crashing rows assert git's exit signal and tsgit's structured refusal side by side |
+| 11 | the seven §1.10 damaged fixtures | tsgit's tier matches R-688 — refuse where git's `fsck` dies on signal 11, degrade where git degrades; **tsgit never crashes or hangs**. Per R-688 the crashing rows assert git's exit signal and tsgit's structured refusal side by side |
 
 *tsgit writes → git reads:*
 
@@ -1533,7 +1533,7 @@ scrubbed via the existing `runGitEnv` helper (`GIT_*` cleared, isolated `HOME`, 
 | 24 | tsgit-created repo | default `init` still yields `repositoryformatversion = 0` and no `[extensions]`; git opens it (R10) |
 
 Row 23 is the one that must not be dropped: it is the direct regression test for the measured
-write-then-diverge defect, and ADR-680 makes it a fix rather than an avoidance, so it has to fail
+write-then-diverge defect, and R-680 makes it a fix rather than an avoidance, so it has to fail
 on `main` before it passes here.
 
 **Parity** — `test/parity/` proves cross-adapter agreement only, never faithfulness. A reftable
@@ -1544,36 +1544,36 @@ produce different log-block bytes for identical content, so a byte-equality asse
 adapters would fail for a reason that is not a defect. The non-log prefix *is* byte-comparable
 across adapters and is asserted as such.
 
-**Public-surface gates.** `repo.layout` gains `refStorage` (ADR-687), so `reports/api.json` is
+**Public-surface gates.** `repo.layout` gains `refStorage` (R-687), so `reports/api.json` is
 regenerated and committed in the same change (pre-push gate). `docs/use/errors.md` gains
 `INVALID_REFTABLE` and `REFTABLE_LOCKED` with their payload fields and a catch example. If the
 codec types are exported, `src/domain/refs/index.ts` re-exports them and `src/public-types.ts` is
-updated. The writer file carries an ADR-140 `@writes` block whose `kind` DN-1 decides, and
+updated. The writer file carries an R-140 `@writes` block whose `kind` DN-1 decides, and
 `tooling/audit-write-surfaces.ts` then requires a `cross-tool-interop` test whose `@proves` header
 names the surface — rows 17–19 supply it, so no allowlist entry is added. A new Tier-1 command is
-**not** added (ADR-690), so the barrel/facade/`repository.test`/browser-scenario/README gates for
+**not** added (R-690), so the barrel/facade/`repository.test`/browser-scenario/README gates for
 new commands do not fire.
 
 ## Out of scope
 
 - **SHA-256 object format** — a sibling design (`docs/design/sha256-object-format.md`) revised
-  concurrently under [ADR-681](../adr/681-sha256-reaches-full-write-parity.md). This design
+  concurrently under [R-681](../RULINGS.md). This design
   requires width-genericity (R7) and both parses and writes v2 reftable headers, but designs none
   of the object-side hash work and does not depend on it landing. The two meet only at
   "a SHA-256 repository exists"; a v2 reftable is readable and writable whether or not v2 objects
   are.
-- **Bundle v3** — [ADR-683](../adr/683-bundle-v3-is-implemented-now.md), same ticket, no overlap.
-- **The acceptance gate itself** — `docs/design/repository-format-acceptance-gate.md`, ADR-666,
-  ADR-668, ADR-682. This design consumes the Stage-2 `extensions.refStorage` read and attaches no
+- **Bundle v3** — [R-683](../RULINGS.md), same ticket, no overlap.
+- **The acceptance gate itself** — `docs/design/repository-format-acceptance-gate.md`, R-666,
+  R-668, R-682. This design consumes the Stage-2 `extensions.refStorage` read and attaches no
   refusal to any tier.
-- **The ownership/trust gate** — `docs/design/ownership-trust-gate.md`, ADRs 669–679.
-- **`git refs migrate`** — ADR-690. The escape-hatch wording in `REFTABLE_LOCKED`'s `reason` and
+- **The ownership/trust gate** — `docs/design/ownership-trust-gate.md`, R-669–R-679.
+- **`git refs migrate`** — R-690. The escape-hatch wording in `REFTABLE_LOCKED`'s `reason` and
   the docs page is in scope; the command is not.
 - **A `pack-refs` / `gc` surface** — DN-4 recommends opportunistic cleanup inside the transaction
   precisely so that no housekeeping command is added.
 - **`fsync` on the `FileSystem` port** — §6 records the durability gap against git and leaves it
   where every other tsgit write surface already leaves it.
-- **Block-level lazy reads** — ADR-692 settles eager loading; lazy reads are a perf optimisation
+- **Block-level lazy reads** — R-692 settles eager loading; lazy reads are a perf optimisation
   with no correctness content, and compaction needs the whole stack in memory regardless.
 - **Transport** — §1.16 pins that ref storage never crosses the wire, so `clone`/`fetch`/`push`
   negotiation is untouched.

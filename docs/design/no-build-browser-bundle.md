@@ -11,10 +11,10 @@
 ## Context
 
 This is a **packaging / build-artefact** change, in the same family as
-[bundle-size-optimization](bundle-size-optimization.md) (ADRs 468–470). It adds
+[bundle-size-optimization](bundle-size-optimization.md) (R-468–R-470). It adds
 one emitted file, two `package.json` CDN fields, one size budget, one raised
 tarball cap and two doc sections. It touches **no `src/` behaviour**, changes
-**no public API**, and leaves the structured-output policy (ADR-249) untouched —
+**no public API**, and leaves the structured-output policy (R-249) untouched —
 the bundle re-exports exactly the surface `src/index.browser.ts` already exports.
 
 Section numbering below (§1–§6) is the *design* narrative. The **D1–D7** ids in
@@ -23,7 +23,7 @@ they are not section references.
 
 ### Git-faithfulness framing (explicit)
 
-Per `.claude/workflow/faithfulness.md` and ADR-226, the prime directive binds
+Per `.claude/workflow/faithfulness.md` and R-226, the prime directive binds
 git's **observable behaviour and on-disk repo state** — object SHAs, refs,
 reflogs, state files, refusal conditions. Nothing here touches any of those: no
 `src/` diff, no new command, no changed write path. **No interop matrix and no
@@ -41,7 +41,7 @@ and must stay green unchanged.
 | `rollup.config.ts` | two config objects. #1: multi-entry (11 entry points) → `output: [dist/esm (dir), dist/cjs (dir)]`, terser + treeshake + visualizer, `sourcemap:false`. #2: `dts` → `dist/types/*.d.ts` + `*.d.cts`. `external: [/^node:/]`. |
 | `package.json` | `main`→`dist/cjs/index.cjs`, `module`→`dist/esm/index.js`, `types`, a per-subpath `exports` map (`.`, `./auto/*`, `./primitives`, `./commands/*`, `./operators`, `./transport`, `./adapters/*`). **No** top-level `unpkg` / `jsdelivr` / `browser` field. `files: ["dist","LICENSE","README.md"]`, `sideEffects:false`. |
 | `.size-limit.json` | 9 per-entry budgets + a `Full library` glob budget on `dist/esm/**/*.js`, limit 335 kB gzip. Run by `check:size` (in `validate` and in CI's `build` job). |
-| `tooling/verify-tarball.sh` | `SIZE_CAP=550 KiB`; `npm pack`; size check; required-content greps; forbidden-path greps (incl. `^package/.*\.map$` from ADR-468); `attw --pack` unless `--quick`. Wired as `check:tarball` (quick) in `validate` and `verify:tarball` at tag push. |
+| `tooling/verify-tarball.sh` | `SIZE_CAP=550 KiB`; `npm pack`; size check; required-content greps; forbidden-path greps (incl. `^package/.*\.map$` from R-468); `attw --pack` unless `--quick`. Wired as `check:tarball` (quick) in `validate` and `verify:tarball` at tag push. |
 | `test/browser/` | Playwright e2e: `serve.mjs` serves the **repo root** on `127.0.0.1:5181`, `index.html` imports `/dist/esm/index.browser.js` + `/dist/esm/adapters/browser/index.js` into `window.__tsgit`, five `*.spec.ts` files use the `readyPage` fixture. |
 | `docs/get-started/browser.md` | Documents the **bundler** path only (install from npm, let the bundler resolve the `browser` export condition, `openRepository({rootHandle})`). |
 | `README.md` | Runtime table maps `Browser (OPFS)` → `@scolladon/tsgit/auto/browser`. |
@@ -109,7 +109,7 @@ cannot silently re-split the artefact).
 7. `npm run validate` is green end to end — in particular `check:exports`
    (`attw --pack --profile node16`), `check:tarball`, `check:doc-links`,
    `check:spelling` and `check:test-pyramid`.
-8. **No `.map` ships** for the new artefact: ADR-468's `^package/.*\.map$`
+8. **No `.map` ships** for the new artefact: R-468's `^package/.*\.map$`
    forbidden-path guard stays unmodified and stays green.
 9. README and `docs/get-started/browser.md` document **both** browser paths —
    bundler (unchanged) and CDN/no-build (new) — with a version-qualified URL a
@@ -290,7 +290,7 @@ so the cost is essentially the artefact's own compressed size. The cap must rise
 (**D4**) — that is forced by physics, only the number is a choice.
 
 Note also how little slack the current cap had: 4.3 % headroom, well inside the
-"too tight" band ADR-469 itself rejected when it declined 512 KiB. Raising it is
+"too tight" band R-469 itself rejected when it declined 512 KiB. Raising it is
 overdue independently of this change.
 
 ### 4 · Source map — pinned cost
@@ -298,11 +298,11 @@ overdue independently of this change.
 Emitting a map for this artefact was measured: **2 541 792 B raw / 734 010 B
 gzip-9** — *larger than the entire current tarball*. It would take the published
 package from 671 936 B to roughly 1.41 MB, a 2.1× blow-up on top of the 1.25×
-this change already costs. It would also require narrowing ADR-468's deliberately broad
+this change already costs. It would also require narrowing R-468's deliberately broad
 `^package/.*\.map$` forbidden-path guard to carve out one file, reopening a
 decision ratified this month on exactly this trade-off. Flipping
 `sourcemap:true` on this output while the TS plugin keeps `sourceMap:false` also
-re-raises the plugin warning ADR-468's matrix documented
+re-raises the plugin warning R-468's matrix documented
 (`(!) [plugin typescript] … 'sourceMap' compiler option must be set …`).
 
 The design carries `sourcemap:false`; the decision framing is candidate **D3**.
@@ -383,7 +383,7 @@ Two paths, one page each side:
   forms used throughout this doc all pass. cspell inspects inline code spans and
   fenced blocks too, so a package name in backticks is still spell-checked.
 
-The library's **structured-output philosophy (ADR-249) is untouched** — this
+The library's **structured-output philosophy (R-249) is untouched** — this
 change ships no new option, no rendered string, no format flag. It is packaging
 only.
 
@@ -393,8 +393,8 @@ only.
 |---|---|---|---|---|
 | D1 | Artefact path + filename | (a) `dist/browser/tsgit.js` · (b) `dist/esm/tsgit.browser.js` · (c) `dist/tsgit.browser.js` | **(a)** | (b) is measured to burn the `Full library` budget from 50.8 % → 10.2 % headroom and mixes a bundled artefact into the code-split output dir; (c) sits at `dist/` root with no home beside the format directories. (a) gives a self-describing CDN path and leaves the `Full library` budget untouched. Note the tarball cap (D4) must rise under **every** option — that cost is not avoidable by path choice. |
 | D2 | `exports` / CDN field shape | (a) top-level `"unpkg"` + `"jsdelivr"` **only**, no new exports subpath · (b) (a) **+** `"./browser"` as `{import:{types,default→bundle}, require:{types,default→dist/cjs/index.browser.cjs}}` · (c) (a) **+** `"./browser"` as a plain string or import-only | **(a)** | Pinned: CDNs ignore `exports` (both 404 on `/auto/browser`), so a subpath buys **zero** CDN reach — it is a bundler alias duplicating the existing `/auto/browser`. (b) is the only subpath shape that keeps `attw` green, and it does so by making one specifier mean two different artefacts by format. (c) is pinned RED (`No types` / `Resolution failed`) and fails `check:exports`. |
-| D3 | Sourcemap policy | (a) no map (consistent with ADR-468) · (b) emit but exclude from the tarball · (c) ship a map for this one artefact | **(a)** | Measured: the map is 734 010 B gzip — bigger than the whole current tarball. (c) also requires narrowing ADR-468's broad `*.map` guard. (b) is the exact shape ADR-468 rejected: a `sourceMappingURL` trailer with no map behind it 404s in consumer devtools. |
-| D4 | `SIZE_CAP` in `tooling/verify-tarball.sh` (**forced** — the gate is RED at the current value) | (a) 750 KiB (768 000) · (b) 700 KiB (716 800) · (c) 800 KiB (819 200) | **(a)** | Applies ADR-469's own method — `measured × 1.1–1.15`, rounded to a clean KiB boundary — to the pinned 671 936 B: 14.3 % headroom. (b) leaves 6.7 %, the same fragility band ADR-469 rejected when it declined 512 KiB. (c)'s 22 % is loose enough for a real regression to slip under, against ADR-469's tight-by-choice posture. This decision is **orthogonal to D1** — the tarball grows by the same 133 107 B wherever the artefact sits. |
+| D3 | Sourcemap policy | (a) no map (consistent with R-468) · (b) emit but exclude from the tarball · (c) ship a map for this one artefact | **(a)** | Measured: the map is 734 010 B gzip — bigger than the whole current tarball. (c) also requires narrowing R-468's broad `*.map` guard. (b) is the exact shape R-468 rejected: a `sourceMappingURL` trailer with no map behind it 404s in consumer devtools. |
+| D4 | `SIZE_CAP` in `tooling/verify-tarball.sh` (**forced** — the gate is RED at the current value) | (a) 750 KiB (768 000) · (b) 700 KiB (716 800) · (c) 800 KiB (819 200) | **(a)** | Applies R-469's own method — `measured × 1.1–1.15`, rounded to a clean KiB boundary — to the pinned 671 936 B: 14.3 % headroom. (b) leaves 6.7 %, the same fragility band R-469 rejected when it declined 512 KiB. (c)'s 22 % is loose enough for a real regression to slip under, against R-469's tight-by-choice posture. This decision is **orthogonal to D1** — the tarball grows by the same 133 107 B wherever the artefact sits. |
 | D5 | Where the docs live | (a) README runtime-table row **+** a *No build step (CDN)* section in `docs/get-started/browser.md` · (b) README only · (c) a new dedicated `docs/get-started/browser-cdn.md` | **(a)** | The browser audience already has one landing page; both paths belong side by side so the reader picks, rather than discovering the second path only from the README. (b) leaves the canonical browser page silently wrong-by-omission. (c) splits one audience across two pages and adds a cross-link surface for `check:doc-links` to police. |
 | D6 | Where the bundle build runs | (a) third config object in the existing `rollup.config.ts` array, produced by the current `build:js` · (b) separate `rollup.browser.config.ts` + a `build:browser` wireit script that `build` depends on · (c) separate script **not** in `build`, wired only into `check:size` / CI | **(a)** | One toolchain, one invocation, +4.2 s; `dist/` stays complete after any `npm run build`, which every downstream consumer (e2e, runtime-parity, `npm pack`, the CI `dist` artifact) assumes. (b) buys independent wireit caching at the cost of a second config file duplicating plugin setup. (c) makes `npm run build` produce an incomplete `dist/` — a trap for every consumer listed above. |
 | D7 | What the bundle exports | (a) `src/index.browser.ts` as-is — the pinned 46 exports, **no** browser adapter classes, **no** transport middleware · (b) a new bundle-only entry re-exporting `index.browser` + `adapters/browser` + `transport` · (c) two bundles (core + adapters) | **(a)** | Keeps the change packaging-only with zero API surface delta — the CDN artefact is byte-for-byte the same *surface* as the bundler path, so docs and support answers never fork. (b) creates a public surface that exists in no other entry, and pulls `check:doc-coverage` / `check:browser-surface` into a packaging change. (c) reintroduces the multi-request problem this change exists to remove. |
@@ -409,9 +409,9 @@ Three claims need proving.
 
 ### (a) The artefact really is single-file — packaging assertions
 
-House precedent for packaging assertions is `tooling/verify-tarball.sh` (ADR-468
+House precedent for packaging assertions is `tooling/verify-tarball.sh` (R-468
 made the `*.map` forbidden-path grep the executable spec for a build-flag flip;
-ADR-470 wired it to PR cadence via `check:tarball`). Extend the same script:
+R-470 wired it to PR cadence via `check:tarball`). Extend the same script:
 
 1. **Required content** — `grep -E "^package/dist/browser/tsgit\.js$"` on the tar
    inventory, alongside the existing `dist/` / `package.json` / `LICENSE` /
@@ -565,14 +565,14 @@ verification**, listed as such in the PR body rather than pretended into a test.
 - **A single-file Node bundle.** Node consumers install from npm and get
   code-splitting benefits; there is no request-waterfall problem to solve.
 - **Publishing sourcemaps out of band** to a separate store — already declared
-  out of scope by ADR-468 and unchanged here.
+  out of scope by R-468 and unchanged here.
 - **Integrity (`integrity="sha384-…"`) hashes in the docs.** The hash changes
   every release and cannot be written at doc-authoring time; documenting a stale
   one is worse than documenting none.
 - **An import-map-based multi-file CDN recipe.** It solves the resolution problem
   we do not have (zero bare specifiers) and not the request-count problem we do.
 - **Any public API change**, any new command option, any rendered-output surface.
-  ADR-249 stands untouched: this change ships bytes, not behaviour.
+  R-249 stands untouched: this change ships bytes, not behaviour.
 - **Dropping the CJS or `.d.cts` outputs** to claw back tarball space — both are
   structurally required (`exports` `require` conditions; `attw --profile node16`),
   as established by `bundle-size-optimization.md`.

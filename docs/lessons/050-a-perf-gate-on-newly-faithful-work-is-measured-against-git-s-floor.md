@@ -6,7 +6,7 @@ phases: [decisions, implementation]
 kind: gotcha
 trigger: a design gates a fold's cost as a percentage over a base that does not do the work git does
 evidence:
-  - docs/adr/1247-the-bit-clear-probes-presence-synchronously-under-a-floor-relative-gate.md
+  - docs/RULINGS.md:1253
   - test/bench/status-sparse.bench.ts
   - test/bench/status-racy-window.bench.ts
 source: { run: skip-worktree-present-files, phase: implementation, date: 2026-11-22 }
@@ -18,11 +18,11 @@ last-verified: 2026-11-25
 
 ## Context
 
-ADR-1243 gated the skip-worktree bit clear at 10% of `status` over main. Main performs no `lstat`;
+R-1243 gated the skip-worktree bit clear at 10% of `status` over main. Main performs no `lstat`;
 git performs one per skip-worktree entry outside a known-missing directory. The gate fired at
 +937% with the sequential walk and still at +12% on the removed-directories row once the walk
 was synchronous: it measured git's own work, not an overhead. Both rows had to be re-ratified
-against a floor of one bare synchronous `lstat` per probe git makes (ADR-1247).
+against a floor of one bare synchronous `lstat` per probe git makes (R-1247).
 
 ## Lesson
 
@@ -36,10 +36,10 @@ Measure the floor and the base on the same fixture before ratifying the gate.
 
 ## Evidence
 
-`docs/adr/1247-the-bit-clear-probes-presence-synchronously-under-a-floor-relative-gate.md` —
+`R-1247` —
 Context and Decision; `test/bench/status-sparse.bench.ts` — the floor and the two status rows.
 
-Refreshed 2026-11-25: `docs/adr/1267-the-racy-window-status-bench-gates-against-a-floor-twin.md` —
+Refreshed 2026-11-25: `R-1267` —
 the design gated the racy-window `status` at 1.25 over reading the index and hashing every file;
 it measured 1.36 to 1.60, because that base leaves out the scan git also pays. The ratified gate
 is 1.5 over a settled `status` plus one read and one SHA-1 per file, in

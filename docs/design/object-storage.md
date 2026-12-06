@@ -7,7 +7,7 @@
 Changes from initial design after architecture, codebase consistency, and binary format reviews:
 
 - **Pack index v2 scoped to SHA-1 only.** SHA-256 repos use index v3, a fundamentally different format. Removed `HashConfig` parameterization from pack index parsing and lookup. v3 support deferred to a future phase.
-- **Error extension via layered union (not Option B).** `TsgitError` extracted to `domain/error.ts` with an aggregate `TsgitErrorData` union, preserving compile-time exhaustiveness. Each phase module contributes its own union type. See ADR `docs/adr/003-error-extension-strategy.md`.
+- **Error extension via layered union (not Option B).** `TsgitError` extracted to `domain/error.ts` with an aggregate `TsgitErrorData` union, preserving compile-time exhaustiveness. Each phase module contributes its own union type. See ADR `R-003`.
 - **`OBJECT_NOT_FOUND` and `AMBIGUOUS_SHORT_SHA` moved to Phase 7.** No Phase 2 function produces these — they are lookup pipeline concerns.
 - **Redundant `hash` parameter removed** from `lookupPackIndex` and `findByPrefix` — `PackIndex` already contains its config.
 - **CRC-32 scope corrected.** Covers the entire packed entry (header + base reference + compressed data), not just the compressed portion.
@@ -952,7 +952,7 @@ At the TypeScript source level, there is a bidirectional dependency between `dom
 
 Neither child module imports from the other. Future phases add their own union types to `TsgitErrorData` in `domain/error.ts`.
 
-**This decision warrants an ADR:** See `docs/adr/003-error-extension-strategy.md`.
+**This decision warrants an ADR:** See `R-003`.
 
 ---
 
@@ -1196,7 +1196,7 @@ Delta chain resolution (§8.6) is an application-layer concern tested in Phase 7
 
 Following internal dependency chain, each step using TDD:
 
-0. **domain/error.ts** — Extract `TsgitError` class to shared location. Define `TsgitErrorData` aggregate union. Update `domain/objects/error.ts` to import `TsgitError` from `domain/error.ts`. Create ADR `docs/adr/003-error-extension-strategy.md`.
+0. **domain/error.ts** — Extract `TsgitError` class to shared location. Define `TsgitErrorData` aggregate union. Update `domain/objects/error.ts` to import `TsgitError` from `domain/error.ts`. Create ADR `R-003`.
 
 1. **error.ts** — `StorageError` union + factory functions. Import `TsgitError` from `domain/error.ts`. Update `TsgitErrorData` to include `StorageError`.
 

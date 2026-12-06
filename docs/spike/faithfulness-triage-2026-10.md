@@ -88,4 +88,4 @@ Item ids are `<slice><number>`: A merge/rebase/sequencer/checkout, B fetch/push/
 
 | id | gap | evidence |
 |---|---|---|
-| D18 | grafts and replace refs are not honoured by history commands | tsgit does not honour `info/grafts` or `refs/replace/*` at all; the files are only read to disable the commit-graph, and ADR-542 defers them. git's `log` changes (grafted root, replaced history; a replace cycle is `fatal: replace depth too high`), while tsgit `log()` returns the raw history and logs nothing. Pinned. |
+| D18 | grafts and replace refs are not honoured by history commands | tsgit does not honour `info/grafts` or `refs/replace/*` at all; the files are only read to disable the commit-graph, and R-542 defers them. git's `log` changes (grafted root, replaced history; a replace cycle is `fatal: replace depth too high`), while tsgit `log()` returns the raw history and logs nothing. Pinned. |

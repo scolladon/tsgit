@@ -8,11 +8,11 @@
 > transport is delegated to the system signing program (`gpg` / `ssh-keygen`),
 > exactly as canonical git delegates it. Sibling 25.1 (SSH transport) just landed
 > and is the structural precedent for a new external-program surface.
-> Status: draft → self-reviewed ×3 → accepted → **revised against ADRs 442–449**.
+> Status: draft → self-reviewed ×3 → accepted → **revised against R-442–R-449**.
 
 > **Revision note.** The eight load-bearing choices below were ratified as
-> **ADR-442…449** and are no longer open candidates. Seven adopted the design's
-> recommendation; **ADR-444 deviates** — signed push (push certificates) is now
+> **R-442…449** and are no longer open candidates. Seven adopted the design's
+> recommendation; **R-444 deviates** — signed push (push certificates) is now
 > **in scope for v1**, not deferred. This revision folds that expansion in: the
 > signed-push section is a full design (not a deferral), and every other section
 > is reconciled to its ADR. The ratified decisions are summarised in
@@ -34,7 +34,7 @@ after `committer` (`commit.ts:131-133`) via `formatContinuationHeader`
 (`commit.ts:50`). So the *object layer* for signed commits is present; what is
 missing is the **signing invocation** that fills `gpgSignature`.
 
-**The `CommandRunner` port is the established external-program seam.** ADR-407
+**The `CommandRunner` port is the established external-program seam.** R-407
 (24.19, LFS filter-driver) extended it (`src/ports/command-runner.ts`):
 `CommandRequest` carries `command` / `cwd` / `env` / optional `signal` / optional
 `stdin?: Uint8Array`; `CommandResult` returns `exitCode` and optional captured
@@ -54,7 +54,7 @@ different execution contract:
 | merge driver | `primitives/run-merge-driver.ts` | three temp files, placeholder substitution, result read back from the `%A` file |
 
 A GPG signer follows the **same resolve-program-from-config → invoke** shape, and
-**ADR-442 ratifies reusing `CommandRunner`** rather than adding a `Signer` port. As
+**R-442 ratifies reusing `CommandRunner`** rather than adding a `Signer` port. As
 the pinned matrix (§Design) shows, signing spans **two** of these contracts at
 once: `gpg` is stdin→stdout (like the filter driver); `ssh-keygen` is
 temp-file-in → `<file>.sig`-out (close to textconv/merge).
@@ -63,7 +63,7 @@ temp-file-in → `<file>.sig`-out (close to textconv/merge).
 models `gpgSignature` as a `gpgsig` **header** (`serializeTagContent`,
 `tag.ts:143-145`) — the same shape as a commit. That is **wrong for tags** (pinned
 below: git appends the signature to the tag *message body*, never as a header).
-**ADR-448** removes that header path and redesigns serialize/parse as a
+**R-448** removes that header path and redesigns serialize/parse as a
 body-append round-trip pair.
 
 **Annotated tags are not created today.** `tagCreate`
@@ -71,7 +71,7 @@ body-append round-trip pair.
 `updateRef` pointing straight at the target OID. There is no `create-tag`
 primitive, no tagger/message capture, no tag-object write anywhere in the
 application tier (only `serializeTagContent` in the domain, reachable via reads).
-Signed tags (`tag -s`) are inherently **annotated** — **ADR-449** builds the
+Signed tags (`tag -s`) are inherently **annotated** — **R-449** builds the
 annotated-tag creation path in this item, sequenced as its own part(s) before the
 signing part.
 
@@ -93,23 +93,23 @@ exact injection points are identified in §Signed push: the advertisement parse
 
 | Source | Binding constraint |
 |---|---|
-| ADR-226 / CLAUDE.md (git-faithfulness) | Object SHAs, ref/reflog contents, on-disk state, refusal conditions, **and the push-cert wire bytes** match canonical `git` **byte-for-byte**. Every pin below is against real `git 2.55.0`, scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, isolated `HOME`, a throwaway `GNUPGHOME`, in a `mktemp -d`; each becomes a `test/integration/*-interop.test.ts` case. |
-| ADR-249 (structured-data-only) | The signer yields the **armored signature bytes** and the surfaces yield structured results (`CommitResult`, a tag result, a `PushResult`); no rendered-text knobs, no pre-rendered `error: gpg failed…` string. git's stderr is reconstructed **in the interop test** from the structured error, not emitted by the library. |
+| R-226 / CLAUDE.md (git-faithfulness) | Object SHAs, ref/reflog contents, on-disk state, refusal conditions, **and the push-cert wire bytes** match canonical `git` **byte-for-byte**. Every pin below is against real `git 2.55.0`, scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, isolated `HOME`, a throwaway `GNUPGHOME`, in a `mktemp -d`; each becomes a `test/integration/*-interop.test.ts` case. |
+| R-249 (structured-data-only) | The signer yields the **armored signature bytes** and the surfaces yield structured results (`CommitResult`, a tag result, a `PushResult`); no rendered-text knobs, no pre-rendered `error: gpg failed…` string. git's stderr is reconstructed **in the interop test** from the structured error, not emitted by the library. |
 | CLAUDE.md (hexagonal) | `repository → commands → primitives → domain`; process-spawn stays in `src/adapters/node`, the domain stays platform-free. |
-| **ADR-442** (signer = CommandRunner) | The signer is a **pure application primitive** over the existing `CommandRunner` port — **no new port**. Off-node behaviour is governed by ADR-447. |
-| **ADR-443** (formats) | v1 = `gpg.format` ∈ {`openpgp`, `ssh`}. `x509`/`gpgsm` is out; requesting it yields a **typed unsupported-format error**, never a silent fallback. `gpg.format` defaults to `openpgp`. |
-| **ADR-444** (signed push in scope) | Push certificates ship in v1. The nonce handshake, envelope construction, and `push-cert` capability negotiation are all designed here and pinned below. |
-| **ADR-445** (commit guard) | The `gpgSignature` injection guard is narrowed to reject **only NUL/CR**; the blank line + trailing newline that valid armor requires are permitted (the continuation encoder neutralises interior LFs). |
-| **ADR-446** (success detection) | Signing success = **exit-0 ∧ well-formed armor block** on stdout. `CommandRunner` is **not** widened for stderr/`SIG_CREATED`. |
-| **ADR-447** (off-node) | Signing requested with no `ctx.command` **hard-refuses** with a typed error; never a silent unsigned write. |
-| **ADR-448** (tag body-append) | A tag's `gpgSignature` is **appended to the body** on serialize and **peeled** on parse — a round-trip pair; the `gpgsig`-header path is removed. |
-| **ADR-449** (annotated creation) | Annotated-tag creation (`tag -a`) is a hard prerequisite delivered in this item, as its own TDD part(s) before signing. |
-| ADR-434–441 (SSH transport) | Precedent for a new-external-program surface + the transport the push cert rides over `ssh://`; thin platform spawner in an adapter, faithfulness logic pure and tested once, browser inert via an absent optional `Context` field, a typed refusal taxonomy. |
+| **R-442** (signer = CommandRunner) | The signer is a **pure application primitive** over the existing `CommandRunner` port — **no new port**. Off-node behaviour is governed by R-447. |
+| **R-443** (formats) | v1 = `gpg.format` ∈ {`openpgp`, `ssh`}. `x509`/`gpgsm` is out; requesting it yields a **typed unsupported-format error**, never a silent fallback. `gpg.format` defaults to `openpgp`. |
+| **R-444** (signed push in scope) | Push certificates ship in v1. The nonce handshake, envelope construction, and `push-cert` capability negotiation are all designed here and pinned below. |
+| **R-445** (commit guard) | The `gpgSignature` injection guard is narrowed to reject **only NUL/CR**; the blank line + trailing newline that valid armor requires are permitted (the continuation encoder neutralises interior LFs). |
+| **R-446** (success detection) | Signing success = **exit-0 ∧ well-formed armor block** on stdout. `CommandRunner` is **not** widened for stderr/`SIG_CREATED`. |
+| **R-447** (off-node) | Signing requested with no `ctx.command` **hard-refuses** with a typed error; never a silent unsigned write. |
+| **R-448** (tag body-append) | A tag's `gpgSignature` is **appended to the body** on serialize and **peeled** on parse — a round-trip pair; the `gpgsig`-header path is removed. |
+| **R-449** (annotated creation) | Annotated-tag creation (`tag -a`) is a hard prerequisite delivered in this item, as its own TDD part(s) before signing. |
+| R-434–R-441 (SSH transport) | Precedent for a new-external-program surface + the transport the push cert rides over `ssh://`; thin platform spawner in an adapter, faithfulness logic pure and tested once, browser inert via an absent optional `Context` field, a typed refusal taxonomy. |
 
 Prior-art docs mirrored for structure: `docs/design/ssh-transport.md` (new
 external-program surface, browser-inert, pinned invocation matrix) and
 `docs/design/lfs-filter-driver-port.md` (the `CommandRunner`-based driver port,
-dual output conventions on one port, ADR-406–408).
+dual output conventions on one port, R-406–R-408).
 
 ## Requirements
 
@@ -126,12 +126,12 @@ When this ships, all of the following are verifiable:
    whose armored signature is **appended to the message body** (never a header),
    byte-identical to git; the signed payload is the unsigned tag object ending in
    `<message>\n` (R-T1/T2). Building the annotated tag object (tagger, message,
-   object/type) is included (ADR-449).
+   object/type) is included (R-449).
 4. Signature **placement is format-independent**: OpenPGP and SSH (both pinned)
    use the `gpgsig` header for commits and the body-append for tags; only the
    armor block content differs (`-----BEGIN PGP SIGNATURE-----` vs
    `-----BEGIN SSH SIGNATURE-----`). `gpg.format=x509` is **rejected with a typed
-   unsupported-format error** (ADR-443), not signed.
+   unsupported-format error** (R-443), not signed.
 5. Program **resolution honours git's order**: `gpg.format` selects the family
    (`openpgp`→`gpg.program`‖`gpg`; `ssh`→`gpg.ssh.program`‖`ssh-keygen`);
    `user.signingkey` selects the key; a per-invocation `-S<keyid>` overrides
@@ -144,10 +144,10 @@ When this ships, all of the following are verifiable:
    non-zero, or emits no valid armor **refuses the whole operation** — no object
    written, no ref moved, no reflog entry — reproducing git's
    `error: gpg failed to sign the data` / `fatal` (a **typed** structured error;
-   no rendered string) (R-F1, ADR-446).
+   no rendered string) (R-F1, R-446).
 8. **Off-node (browser / no `ctx.command`) with signing requested refuses**
    faithfully (a typed error), and never silently produces an unsigned object
-   (R-F2, ADR-447).
+   (R-F2, R-447).
 9. The **default (unsigned) path is byte- and cost-identical to today**: no
    signer is resolved, no config beyond `[user]` is read, `commit`/`tag`/`push`
    behave exactly as before when signing is neither requested nor configured.
@@ -155,7 +155,7 @@ When this ships, all of the following are verifiable:
     byte-faithful to git's version-0.1 wire format (R-P1): the client parses the
     server-advertised `push-cert=<nonce>` capability, echoes the nonce verbatim,
     frames the pinned envelope in pkt-lines, and signs the pinned payload via the
-    same `signPayload` primitive (ADR-442/444).
+    same `signPayload` primitive (R-442/R-444).
 11. Push **negotiation is faithful** (R-P2): the client adds a bare `push-cert`
     token to the receive-pack capability list only when signing; the ref-update
     lines inside a signed cert carry **no** capability tail (caps ride the
@@ -227,7 +227,7 @@ tagger <ident> <ts> <tz>
   ends with a single trailing `\n` and is the last thing in the object (pinned:
   final 30 bytes = `…-----END PGP SIGNATURE-----\n`).
 - Format-independent: SSH tags append their armor to the body identically.
-- **Consequence (ADR-448):** `serializeTagContent`'s `gpgsig`-header branch
+- **Consequence (R-448):** `serializeTagContent`'s `gpgsig`-header branch
   (`tag.ts:143-145`) is **not** git's tag encoding and is removed; serialize
   **appends** and parse **peels**.
 
@@ -237,7 +237,7 @@ tagger <ident> <ts> <tz>
 |---|---|---|---|---|
 | `openpgp` (default) | `gpg.program` ‖ `gpg` | `--status-fd=2 -bsau <keyid>` | **stdin** | **stdout** |
 | `ssh` | `gpg.ssh.program` ‖ `ssh-keygen` | `-Y sign -n git -f <keyfile> <payload-tempfile>` | **temp-file arg** | **`<payload-tempfile>.sig`** |
-| `x509` | — (ADR-443: out of scope) | — | typed `UNSUPPORTED_SIGNING_FORMAT` refusal, no spawn | — |
+| `x509` | — (R-443: out of scope) | — | typed `UNSUPPORTED_SIGNING_FORMAT` refusal, no spawn | — |
 
 - The `-u <selector>` for openpgp is `user.signingkey` when set, else the
   **committer identity string** `Name <email>` (pinned: with no `user.signingkey`,
@@ -247,7 +247,7 @@ tagger <ident> <ts> <tz>
 - For ssh, `user.signingkey` is a **key file path** (or a literal key blob git
   writes to a temp file); the signer writes the payload to a buffer file
   (git uses `<tmp>/.git_signing_buffer_tmpXXXX`) and reads `<file>.sig` back.
-- **Success detection (ADR-446):** exit 0 **and** a well-formed armor block
+- **Success detection (R-446):** exit 0 **and** a well-formed armor block
   (`-----BEGIN … SIGNATURE-----` … `-----END … SIGNATURE-----`) on the output.
   tsgit does **not** parse the `[GNUPG:] SIG_CREATED` status line; `CommandRunner`
   is left unwidened.
@@ -256,11 +256,11 @@ tagger <ident> <ts> <tz>
 
 | # | Situation | git outcome / tsgit-faithful analog |
 |---|---|---|
-| F1 | `gpg.program` fails / is absent, `commit -S` | git: stderr `error: gpg failed to sign the data:` then `fatal: failed to write commit object`; **exit 128**; **nothing committed** (HEAD unchanged). tsgit: typed `SIGNING_FAILED`, no object/ref/reflog write (ADR-446). |
+| F1 | `gpg.program` fails / is absent, `commit -S` | git: stderr `error: gpg failed to sign the data:` then `fatal: failed to write commit object`; **exit 128**; **nothing committed** (HEAD unchanged). tsgit: typed `SIGNING_FAILED`, no object/ref/reflog write (R-446). |
 | F2 | same for `tag -s` | symmetric fatal; **no tag object, no ref**. |
-| F3 | off-node (no signer available), signing requested | tsgit-specific: **refuse** with a typed off-node error (ADR-447) — git always has a signer; the faithful analog off-node is a refusal, not a silent unsigned write. |
+| F3 | off-node (no signer available), signing requested | tsgit-specific: **refuse** with a typed off-node error (R-447) — git always has a signer; the faithful analog off-node is a refusal, not a silent unsigned write. |
 
-**P — signed-push certificate wire format (ADR-444, pinned byte-for-byte).**
+**P — signed-push certificate wire format (R-444, pinned byte-for-byte).**
 Pinned by `tee`-capturing the `receive-pack` stdin over the local transport with
 `receive.certNonceSeed` set. Sent in place of the normal command list.
 
@@ -340,12 +340,12 @@ nonce <nonce>\n
 
 Faithfulness-bearing logic lives in the **pure application/domain tier** and is
 tested once; the platform adapter is a dumb spawner (SSH-transport idiom). No new
-port (ADR-442).
+port (R-442).
 
 **Domain (`src/domain/objects/`).** The signed-payload builders are pure:
 - Commit: reuse `serializeCommitContent(unsigned CommitData)` verbatim as the
   payload; the existing `gpgsig` header path already renders the final object.
-- Tag (ADR-448): `serializeTagContent` **appends** a set `gpgSignature` to the
+- Tag (R-448): `serializeTagContent` **appends** a set `gpgSignature` to the
   body and `parseTagContent` **peels** a trailing armor block back into
   `gpgSignature` — a round-trip pair, property-tested. The *unsigned payload*
   builder (object/type/tag/tagger/blank/`message\n`) is new and pure.
@@ -363,7 +363,7 @@ user?:   { …, signingkey?: string }
 commit?: { gpgsign?: boolean }
 tag?:    { gpgSign?: boolean }
 push?:   { gpgSign?: 'true' | 'false' | 'if-asked' }   // git's tri-state
-gpg?:    { format?: 'openpgp' | 'ssh' | 'x509';        // x509 parsed, refused at use (ADR-443)
+gpg?:    { format?: 'openpgp' | 'ssh' | 'x509';        // x509 parsed, refused at use (R-443)
            program?: string; ssh?: { program?: string } }
 ```
 All boolean/enum keys are read local-only (repo memory: `readConfig` is
@@ -371,24 +371,24 @@ local-only). New `merge*` arms in `dispatchSection`, mirroring `mergeUser`.
 
 **Signer primitive (`src/application/primitives/sign-payload.ts`, new).** Resolves
 the family from `gpg.format`, builds argv + key spec, invokes `ctx.command`
-(`CommandRunner`, ADR-442), and returns the armor or a typed failure:
+(`CommandRunner`, R-442), and returns the armor or a typed failure:
 ```
 signPayload(ctx, payload: Uint8Array, keyOverride?: string)
   => { ok: true; armor: string } | { ok: false; reason }   // CQS query; caller refuses
 ```
 - openpgp: `runner.run({ command: `${program} --status-fd=2 -bsau ${key}`,
   stdin: payload, … })`; armor = `result.stdout`; success = exit 0 ∧ well-formed
-  armor (ADR-446).
+  armor (R-446).
 - ssh: write `payload` to a temp file under `gitDir` (mirroring `apply-textconv`),
   run `${program} -Y sign -n git -f ${key} ${tmp}`, read `${tmp}.sig` via
   `ctx.fs`, `finally`-cleanup both files.
 - `gpg.format=x509` → `{ ok: false, reason: UNSUPPORTED_SIGNING_FORMAT }` with no
-  spawn (ADR-443).
+  spawn (R-443).
 - No signer (`ctx.command === undefined`) → `{ ok: false, reason: OFF_NODE }`
-  (ADR-447). Non-zero exit / malformed armor → `{ ok: false }`. The **caller**
+  (R-447). Non-zero exit / malformed armor → `{ ok: false }`. The **caller**
   turns any `!ok` into the atomic refusal, so no partial write.
 
-### Commit signing flow (ADR-445)
+### Commit signing flow (R-445)
 
 `commit` (`commands/commit.ts:131`) builds `commitData` (unsigned) and calls
 `createCommit`. Signing is on when the new `opts.sign` (`-S`) is set, **or**
@@ -404,22 +404,22 @@ call:
    at `commit.ts:131-133` renders the final object; `writeObject` computes the SHA
    over the signed bytes.
 
-**The injection-guard resolution (ADR-445):** `createCommit` runs
+**The injection-guard resolution (R-445):** `createCommit` runs
 `hasHeaderInjectionChars(input.gpgSignature)` (`create-commit.ts:32`; predicate
 `validators.ts:61`). As written it returns `true` for any value containing `\n\n`,
 a leading `\n`, or a trailing `\n` — and **a genuine OpenPGP armor contains both**
 (a blank line after `-----BEGIN PGP SIGNATURE-----` and a trailing `\n`), so it
-rejects every real signature with `REASON_GPG_SIGNATURE_INJECTION`. ADR-445
+rejects every real signature with `REASON_GPG_SIGNATURE_INJECTION`. R-445
 **narrows the `gpgSignature` check to reject only NUL/CR** — the only characters
 that can inject a spurious header once `formatContinuationHeader` space-prefixes
 interior LFs. The narrowing is scoped to the `gpgSignature` field; author /
 committer / message / `extraHeaders` keep their existing validation. Guard tests
 per condition: NUL rejected, CR rejected, a real armor accepted.
 
-### Tag signing flow (ADR-448 body-append + ADR-449 annotated creation)
+### Tag signing flow (R-448 body-append + R-449 annotated creation)
 
 Because annotated tags are not created today, the tag work is sequenced as
-annotated-creation part(s) **before** the signing part (ADR-449). The signed-tag
+annotated-creation part(s) **before** the signing part (R-449). The signed-tag
 path is:
 1. Resolve the tagged object (`tagCreate`'s target resolution already exists,
    `tag.ts:66-69`) and its `type`.
@@ -427,22 +427,22 @@ path is:
    (identity from `[user]`, timestamp), blank line, `<message>\n`.
 3. `sig = signPayload(ctx, payload, key)`; `!sig.ok` → **throw** (no object, no
    ref).
-4. **Append** the armor to the body per T-pins (ADR-448), serialize the final tag
+4. **Append** the armor to the body per T-pins (R-448), serialize the final tag
    object, `writeObject`, then `updateRef` to the tag object OID (annotated), not
    the target (lightweight).
 
-The tag command exposes structured fields only (ADR-249) — no render options. The
+The tag command exposes structured fields only (R-249) — no render options. The
 `serializeTagContent`/`parseTagContent` redesign is a round-trip pair with a
 `*.properties.test.ts` sibling (`parse(serialize(x)) ≡ x`; one appended armor ↔
 one peeled signature).
 
-### Signed push (ADR-444) — full design
+### Signed push (R-444) — full design
 
 Signed push is object-external: it couples signing to push negotiation and the
 receive-pack wire. The signer (`signPayload`) is **reused unchanged** — the push
 path adds only envelope construction + capability wiring. The certificate is a
 plain request-body byte string, so it is **transport-agnostic**: it rides
-smart-HTTP (`createHttpSession`) and `ssh://` (`SshGitServiceSession`, ADR-434)
+smart-HTTP (`createHttpSession`) and `ssh://` (`SshGitServiceSession`, R-434)
 identically through `session.exchange` (`git-service-session.ts:157/104`).
 
 **Surface.** `PushOptions` (`push.ts:50`) gains
@@ -462,13 +462,13 @@ else `push.gpgSign` from config (tri-state, §Config), else `'no'`.
    `SIGNED_PUSH_UNSUPPORTED` error (git's `the receiving end does not support
    --signed push`), nothing sent. If mode is `if-asked` and unadvertised → fall
    through to the existing **unsigned** path (`buildReceivePackRequest`). Off-node
-   with mode ≠ `no` → ADR-447 hard-refuse.
+   with mode ≠ `no` → R-447 hard-refuse.
 3. **Capability selection** — `selectPushCapabilities` (`receive-pack-client.ts:33`,
    intersecting `CLIENT_CAPABILITIES_PUSH` `capabilities.ts:17`) gains a bare
    `push-cert` in `clientWants` **only when signing** and only when the server
    advertised it; the opener sends the bare token (nonce stripped).
 4. **Envelope + payload construction** — `buildPushCertPayload` yields the P.2
-   bytes; `signPayload(ctx, payload)` (ADR-442) signs them; the pusher selector is
+   bytes; `signPayload(ctx, payload)` (R-442) signs them; the pusher selector is
    `user.signingkey ?? committerIdent` (P.2 rule); `pushee` is the anonymized
    remote URL. `buildSignedReceivePackRequest` frames the P.1 pkt-lines (opener
    with negotiated caps, no-caps ref-update lines, armor lines, `push-cert-end`,
@@ -483,22 +483,22 @@ unadvertised); `false` ⇒ never sign (default); `if-asked` ⇒ sign iff the ser
 advertises `push-cert`, else unsigned. `--signed`/`--no-signed`/`--signed=if-asked`
 override the config per-invocation.
 
-### Failure and off-node semantics (ADR-446, ADR-447)
+### Failure and off-node semantics (R-446, R-447)
 
 - A signing failure (`!sig.ok`: absent runner, non-zero exit, malformed armor,
   unsupported format) makes the **caller** throw a typed `SIGNING_FAILED`
   structured error **before** any object/ref write — reproducing git's atomic
   refusal (F1/F2). No reflog, no `MERGE_HEAD` churn, no partial index; for push,
   nothing is sent.
-- **Off-node (ADR-447):** with `ctx.command === undefined` and signing requested,
+- **Off-node (R-447):** with `ctx.command === undefined` and signing requested,
   the operation **hard-refuses** with a typed error; a repo cannot be faithfully
   produced unsigned when the user asked for a signature. Silent-skip is rejected.
-- **Success detection (ADR-446):** exit-0 + a well-formed armor block on stdout;
+- **Success detection (R-446):** exit-0 + a well-formed armor block on stdout;
   `CommandRunner` is not widened for stderr / `SIG_CREATED`.
 
 ### Faithfulness scope note
 
-Per ADR-249, faithfulness binds the **object bytes, SHAs, refs, refusal
+Per R-249, faithfulness binds the **object bytes, SHAs, refs, refusal
 conditions, and the push-cert wire bytes** — all pinned above and interop-tested.
 The signer **argv** is a delegation detail (not a git wire artifact) but is pinned
 and tested anyway because a wrong argv changes *whether a valid signature is
@@ -507,7 +507,7 @@ produced at all* and *which key signs* — correctness- and security-load-bearin
 ## Ratified decisions
 
 The user ratified each in the ADR phase; the designer only recommended. Seven
-adopted the recommendation; **ADR-444 deviated** (push in scope, not deferred).
+adopted the recommendation; **R-444 deviated** (push in scope, not deferred).
 
 | ADR | Decision | Outcome vs. recommendation |
 |---|---|---|
@@ -541,13 +541,13 @@ config precede all three surfaces; push cert is last (widest blast radius).
   Promise<{ ok: true; armor: string } | { ok: false; reason }>`.
 - Behaviour: openpgp stdin→stdout; ssh tempfile→`.sig` (mirror
   `apply-textconv.ts`); x509 → `UNSUPPORTED_SIGNING_FORMAT`; no runner →
-  `OFF_NODE`; exit≠0 / malformed armor → `{ok:false}` (ADR-443/446/447).
+  `OFF_NODE`; exit≠0 / malformed armor → `{ok:false}` (R-443/R-446/R-447).
 - Fixtures: a fake signer script (canned armor / failing) installed via
   `gpg.program`; `MemoryCommandRunner` (`memory-command-runner.ts`) for units.
 - Tests: unit over a fake `CommandRunner` (both contracts, both failure classes,
   abort threading); error assertions specific (reason + code).
 
-**Part 3 — commit signing + guard narrowing (ADR-445).**
+**Part 3 — commit signing + guard narrowing (R-445).**
 - Files: `src/application/commands/commit.ts` (`CommitOptions` `commit.ts:46` gains
   `sign`/`signKey`; signed flow before `createCommit` `commit.ts:131`);
   `src/application/primitives/create-commit.ts:32` + `validators.ts:61`
@@ -556,14 +556,14 @@ config precede all three surfaces; push cert is last (widest blast radius).
 - Tests: guard per char class (NUL/CR rejected, armor accepted); commit-object
   bytes/SHA; atomic refusal on signer failure (HEAD unchanged); interop C-matrix.
 
-**Part 4 — annotated tag creation (ADR-449, unsigned).**
+**Part 4 — annotated tag creation (R-449, unsigned).**
 - Files: `src/application/commands/tag.ts` (`TagCreateInput` `tag.ts:25`,
   `tagCreate` `tag.ts:63` gains an annotated path: tagger/message capture,
   tag-object `writeObject`, `updateRef` to the tag OID); `src/domain/objects/tag.ts`
   (unsigned annotated serialize).
 - Tests: annotated tag bytes/SHA vs git; lightweight path unchanged.
 
-**Part 5 — tag body-append serialize/parse (ADR-448) + tag signing.**
+**Part 5 — tag body-append serialize/parse (R-448) + tag signing.**
 - Files: `src/domain/objects/tag.ts` (`serializeTagContent` `tag.ts:143-145`
   appends armor to body; `parseTagContent` peels it; remove the `gpgsig`-header
   branch); `src/application/commands/tag.ts` (signed flow on `-s`/`tag.gpgSign`).
@@ -571,7 +571,7 @@ config precede all three surfaces; push cert is last (widest blast radius).
   (`parse(serialize(x)) ≡ x`, one-armor↔one-signature count); interop T-matrix;
   atomic refusal.
 
-**Part 6 — push certificate (ADR-444).**
+**Part 6 — push certificate (R-444).**
 - Files: `src/domain/protocol/receive-pack.ts` (new
   `buildSignedReceivePackRequest` beside `buildReceivePackRequest`
   `receive-pack.ts:37`; no-caps `updateLine` variant `receive-pack.ts:32`; new
@@ -603,7 +603,7 @@ config precede all three surfaces; push cert is last (widest blast radius).
     (property lens): `parse(serialize(x)) ≡ x` for a signed tag; count invariant
     (one appended armor ↔ one peeled signature). Example tests pin literal
     T-matrix bytes.
-  - `hasHeaderInjectionChars` post-ADR-445: a real armor passes; NUL/CR rejected;
+  - `hasHeaderInjectionChars` post-R-445: a real armor passes; NUL/CR rejected;
     isolated guard tests per rejected char class.
   - Push cert: `buildSignedReceivePackRequest` frames P.1 exactly (opener with
     negotiated caps + leading space + no trailing LF; ref lines with no caps tail;
@@ -620,7 +620,7 @@ config precede all three surfaces; push cert is last (widest blast radius).
   60s timeout (interop load→validate flake note). Pin: C (signed commit object +
   SHA + no-gpgsig payload), T (signed tag body-append + payload), X (ssh vs gpg
   argv + contract), F1/F2 (failure refusal — reconstruct git's stderr from the
-  structured error per ADR-249, do **not** byte-match stderr), **P (push-cert wire
+  structured error per R-249, do **not** byte-match stderr), **P (push-cert wire
   bytes: nonce advertisement parse, envelope framing, signed payload, pusher
   selector both cases, refusal + if-asked)** via the `--receive-pack` capture
   wrapper + `receive.certNonceSeed` server. Because signatures are
@@ -628,7 +628,7 @@ config precede all three surfaces; push cert is last (widest blast radius).
   SHA over reconstructed bytes with a fixed canned signature via the fake signer)
   rather than a frozen golden SHA for the real-gpg path.
 - **Cross-adapter parity:** memory/browser (no `ctx.command`) with signing
-  requested → the typed refusal (ADR-447); parity is cross-adapter only and does
+  requested → the typed refusal (R-447); parity is cross-adapter only and does
   **not** prove faithfulness (the interop files do).
 - **Browser (playwright surface):** `commit -S` / `tag -s` / `push --signed` raise
   the inert refusal; extend the browser-surface audit.
@@ -638,7 +638,7 @@ config precede all three surfaces; push cert is last (widest blast radius).
 - **Signature verification** — `--verify`, `%G?`/`%GK`/`%GS` pretty tokens,
   `gpg.ssh.allowedSignersFile`, trust evaluation. Read-side; a separate follow-up.
   This backlog is produce-side only.
-- **x509 / `gpgsm`** — out per ADR-443; the enum is parsed and a typed
+- **x509 / `gpgsm`** — out per R-443; the enum is parsed and a typed
   `UNSUPPORTED_SIGNING_FORMAT` error is raised on request. The encoding + argv are
   the same shape as `gpg`, so it is additive later (one argv arm + one interop
   pin).

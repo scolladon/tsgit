@@ -5,12 +5,12 @@
 > configured driver — the case git substitutes **driver-produced** content (smudged
 > file, cleaned blob, or textconv output) for the raw committed bytes. Motivating
 > case git-lfs (`filter=lfs diff=lfs`); the port is general (any driver). Lifts the
-> boundary [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md) declared out
+> boundary [R-398](../RULINGS.md) declared out
 > of scope.
 > Status: draft → self-reviewed ×3 → accepted → **scope-fold revision against
-> [ADR-406](../adr/406-active-driver-v1-all-three-surfaces.md) /
-> [ADR-407](../adr/407-driver-execution-extended-commandrunner.md) /
-> [ADR-408](../adr/408-off-node-driver-inert-fallback.md)** (v1 now spans all three
+> [R-406](../RULINGS.md) /
+> [R-407](../RULINGS.md) /
+> [R-408](../RULINGS.md)** (v1 now spans all three
 > surfaces; the textconv design and its pinned T-matrix are unchanged, clean/smudge
 > is now firm with a freshly re-pinned F-matrix).
 
@@ -27,10 +27,10 @@ test/interop plan → decision candidates → out of scope.
 
 | Source | Binding constraint on this design |
 |---|---|
-| ADR-226 / CLAUDE.md (git-faithfulness) | Replicate canonical git's observable DATA + on-disk state byte-for-byte: a textconv/clean/smudge driver must reproduce git's diff bytes, committed blob OIDs, and working-tree bytes for the same `.gitattributes` + driver config. Pinned against real `git 2.54.0`, scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, isolated `HOME`, signing off, `mktemp -d` throwaway, `--no-ext-diff` on every scripted `git diff`. Every pinned behaviour becomes a cross-tool interop test in `test/integration/*-interop.test.ts`. |
-| ADR-249 (structured-data-only) | The port yields **content bytes** the diff/checkout/add surfaces consume; it carries **no rendering knobs**. Faithfulness binds the data: textconv reshapes the patch hunks + numstat counts (data), never a pre-rendered line; the `--raw`/`--name-status`/`index`-line OIDs stay the **raw** committed OIDs (pinned §3.4) and are emitted from the structured `DiffChange`, unaffected by the driver. |
-| CLAUDE.md (architecture) | Hexagonal: `repository → commands → primitives → domain`. The driver **port interface** lives in `src/ports`; process-spawn in `src/adapters/node`; the domain stays platform-free. Reuse the existing `CommandRunner` port (ADR-304) and `domain/attributes` (ADR-302) rather than inventing parallel machinery. |
-| Security (mirror, do not widen) | Spawning a git-config-specified driver command is the **same trust model** as the merge-driver (ADR-304) and lifecycle hooks (ADR-300): whoever can write `.git/config` can already run arbitrary commands. This feature mirrors that boundary exactly — no new trust surface (§3.7). |
+| R-226 / CLAUDE.md (git-faithfulness) | Replicate canonical git's observable DATA + on-disk state byte-for-byte: a textconv/clean/smudge driver must reproduce git's diff bytes, committed blob OIDs, and working-tree bytes for the same `.gitattributes` + driver config. Pinned against real `git 2.54.0`, scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, isolated `HOME`, signing off, `mktemp -d` throwaway, `--no-ext-diff` on every scripted `git diff`. Every pinned behaviour becomes a cross-tool interop test in `test/integration/*-interop.test.ts`. |
+| R-249 (structured-data-only) | The port yields **content bytes** the diff/checkout/add surfaces consume; it carries **no rendering knobs**. Faithfulness binds the data: textconv reshapes the patch hunks + numstat counts (data), never a pre-rendered line; the `--raw`/`--name-status`/`index`-line OIDs stay the **raw** committed OIDs (pinned §3.4) and are emitted from the structured `DiffChange`, unaffected by the driver. |
+| CLAUDE.md (architecture) | Hexagonal: `repository → commands → primitives → domain`. The driver **port interface** lives in `src/ports`; process-spawn in `src/adapters/node`; the domain stays platform-free. Reuse the existing `CommandRunner` port (R-304) and `domain/attributes` (R-302) rather than inventing parallel machinery. |
+| Security (mirror, do not widen) | Spawning a git-config-specified driver command is the **same trust model** as the merge-driver (R-304) and lifecycle hooks (R-300): whoever can write `.git/config` can already run arbitrary commands. This feature mirrors that boundary exactly — no new trust surface (§3.7). |
 
 All empirical pins below were run in `mktemp -d` throwaways with the faithfulness
 procedure (`.claude/workflow/faithfulness.md`); none touched the worktree's `.git`.
@@ -45,12 +45,12 @@ Likewise, with an active `filter=<name>` clean/smudge driver, the committed blob
 the **cleaned** bytes and the working-tree file is the **smudged** bytes, and git
 applies clean to the working-tree side before comparing it to a cleaned blob. tsgit
 has **no filter/diff driver port**, so it can only diff/checkout/add the raw bytes —
-faithful only when no driver is active (the [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md)
+faithful only when no driver is active (the [R-398](../RULINGS.md)
 baseline). The git-lfs case (`filter=lfs diff=lfs`) is the motivating instance; the
 port is general (any configured driver), so it is designed against a trivial test
 driver (uppercase via `tr`), not against git-lfs specifically.
 
-The boundary [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md) declared
+The boundary [R-398](../RULINGS.md) declared
 the active-driver case out of scope **for lack of this port**; line 60 of
 [`custom-merge-drivers.md`](custom-merge-drivers.md) parked "Diff drivers, filters
 (`clean`/`smudge`), `text`/`eol` attributes — the parser stores them generically
@@ -58,7 +58,7 @@ but no consumer reads them yet." This feature is that deferred consumer.
 
 ### 1.2 Current state (verified)
 
-The 24.9 merge-driver feature (ADRs 302–304) already built **every piece of
+The 24.9 merge-driver feature (R-302–R-304) already built **every piece of
 infrastructure** this port needs; nothing is consulted for `filter`/`diff` yet:
 
 | Asset | File:symbol | Status for this feature |
@@ -66,8 +66,8 @@ infrastructure** this port needs; nothing is consulted for `filter`/`diff` yet:
 | `.gitattributes` parse + resolve | `domain/attributes/` (`parseGitattributes`, `resolveAttribute`, `AttributeValue`, `macros.ts`) | **Reuse as-is.** The parser stores **all** attribute tokens generically (a `Map<name, AttributeValue>` per rule), so `filter=`/`diff=` resolve with no re-parse (`custom-merge-drivers.md` line 102). The built-in `binary` macro is `-diff -merge -text` (`macros.ts`) — `-diff` interacts (§3.6). |
 | Attribute provider | `primitives/internal/read-gitattributes.ts` `buildAttributeProvider(ctx)` → `sourcesForPath(path)` | **Reuse.** Precedence-ordered sources + macro registry, per-`Context` cached. Today only `build-content-merger.ts` calls it; this feature adds diff/checkout/add callers. |
 | Driver resolver pattern | `primitives/resolve-merge-driver.ts` `resolvePathMergeSpec` → `MergeDriverChoice` (`'text'`/`'union'`/`'binary'`/`'external'{command,name}`) | **Mirror.** New `resolve-textconv-driver.ts` / `resolve-filter-driver.ts` follow this exact shape: resolve the attribute, consult the config section, return a driver choice. |
-| External-process port | `ports/command-runner.ts` `CommandRunner` (`run(CommandRequest)→CommandResult{exitCode}`), optional on `Context` (`ctx.command?`) | **Extend (ADR-407, decided).** `CommandRequest` (`command`/`cwd`/`env`/`signal`) gains optional `stdin?: Uint8Array`; `CommandResult` (today only `exitCode`, because a **merge** driver communicates via its `%A` output file) gains optional captured `stdout?: Uint8Array`. textconv reads stdout; clean/smudge feed stdin and read stdout (§3.4 T-EXEC/F-EXEC, §3.5). |
-| Process spawn (node) | `adapters/node/node-command-runner.ts` `NodeCommandRunner` (`sh -c` / `cmd /c`, env merge, abort-kill, `stdio:'ignore'`) | **Extend (ADR-407, decided).** Change `stdio:'ignore'` to pipe stdin + capture stdout; write `request.stdin`, accumulate stdout into `result.stdout`. The merge-driver caller passes no `stdin` and ignores `stdout` — byte-unchanged (§3.5). |
+| External-process port | `ports/command-runner.ts` `CommandRunner` (`run(CommandRequest)→CommandResult{exitCode}`), optional on `Context` (`ctx.command?`) | **Extend (R-407, decided).** `CommandRequest` (`command`/`cwd`/`env`/`signal`) gains optional `stdin?: Uint8Array`; `CommandResult` (today only `exitCode`, because a **merge** driver communicates via its `%A` output file) gains optional captured `stdout?: Uint8Array`. textconv reads stdout; clean/smudge feed stdin and read stdout (§3.4 T-EXEC/F-EXEC, §3.5). |
+| Process spawn (node) | `adapters/node/node-command-runner.ts` `NodeCommandRunner` (`sh -c` / `cmd /c`, env merge, abort-kill, `stdio:'ignore'`) | **Extend (R-407, decided).** Change `stdio:'ignore'` to pipe stdin + capture stdout; write `request.stdin`, accumulate stdout into `result.stdout`. The merge-driver caller passes no `stdin` and ignores `stdout` — byte-unchanged (§3.5). |
 | Driver orchestration | `primitives/run-merge-driver.ts` (temp files under `gitDir` via `ctx.fs`, `substituteDriverPlaceholders`, run, read `%A` back, cleanup in `finally`) | **Mirror.** New `run-filter-driver.ts` runs clean/smudge over the extended port — **no temp file** (stdin→stdout, F-EXEC); `apply-textconv` keeps the temp-file lifecycle for textconv's `argv[1]` file (T-EXEC) + `finally` cleanup. |
 | Placeholder substitution | `domain/attributes/driver-command.ts` `substituteDriverPlaceholders(template, {O,A,B,L,P,S,X,Y})` | **Reuse for merge only — not extended.** The pinned contracts (T-EXEC, F-EXEC) show textconv takes the blob as `argv[1]` and clean/smudge take content on stdin; **neither uses a `%`-placeholder**, so no new placeholder set is added (§3.1). |
 | Config sections | `config-read.ts` `ParsedConfig.merge?: Map<name,{name,driver,recursive}>` (parsed via `dispatchSection`/`mergeMergeDriver`) | **Extend.** Add `filter?: Map<name,{clean,smudge,process,required}>` and `diff?: Map<name,{textconv,cachetextconv}>` arms. Confirmed: **no** `[filter "…"]`/`[diff "…"]` parsing exists today (clean grep). |
@@ -83,19 +83,19 @@ wire filters) — not part of this feature.
 
 | Source | Decision this design must honour |
 |---|---|
-| ADR-302 | `.gitattributes` source model, precedence, macros, `AttributeValue` four-state — reuse verbatim. |
-| ADR-303 | Driver resolution returns a discriminated choice (built-in vs external); a named-but-unconfigured driver falls back to built-in (git's behaviour). |
-| ADR-304 | `CommandRunner` port + temp-file orchestration; **no runner wired (memory/browser) ⇒ fall back** (here: fall back to the no-driver / raw-bytes behaviour). |
-| ADR-398 | The no-driver baseline (incl. declared-but-inert `diff=lfs`) is the faithful target tsgit produces today and the regression boundary this port must not silently cross (`lfs-pointer-interop.test.ts`). |
-| ADR-249 | Driver output is content bytes; OIDs / `--raw` / `--name-status` stay raw (§3.4). |
-| **ADR-406** (D-SCOPE, ratified) | **v1 spans all three surfaces** — textconv@diff + clean@add + smudge@checkout — and reproduces git's `required` failure semantics exactly (F3/F4) plus the F1 worktree-diff clean re-application. `cachetextconv` (D-CACHE) and `.process` stay out (§6). The user overrode the designer's textconv-only recommendation. |
-| **ADR-407** (D-EXEC + D-PORTBOUND, ratified) | **Separate** textconv (`diff=`) and filter (`clean/smudge`) resolvers/primitives, each mirroring `resolve-merge-driver`, sharing **one** `CommandRunner` port. **Extend** that port (D-EXEC, ratified): `run` accepts optional `stdin?: Uint8Array`; `CommandResult` gains optional captured `stdout?: Uint8Array`; `NodeCommandRunner` captures stdout. The merge-driver caller is byte-unchanged. This **resolves §3.5 to option (a)** — the (b) file-based recommendation is dead. |
-| **ADR-408** (D-ADAPTER, ratified) | memory/browser (and node-with-no-runner) **fall back to the no-driver baseline** for all three surfaces: textconv yields raw bytes, filter yields identity clean/smudge. Inert, git-faithful to a no-driver environment. No throw. |
+| R-302 | `.gitattributes` source model, precedence, macros, `AttributeValue` four-state — reuse verbatim. |
+| R-303 | Driver resolution returns a discriminated choice (built-in vs external); a named-but-unconfigured driver falls back to built-in (git's behaviour). |
+| R-304 | `CommandRunner` port + temp-file orchestration; **no runner wired (memory/browser) ⇒ fall back** (here: fall back to the no-driver / raw-bytes behaviour). |
+| R-398 | The no-driver baseline (incl. declared-but-inert `diff=lfs`) is the faithful target tsgit produces today and the regression boundary this port must not silently cross (`lfs-pointer-interop.test.ts`). |
+| R-249 | Driver output is content bytes; OIDs / `--raw` / `--name-status` stay raw (§3.4). |
+| **R-406** (D-SCOPE, ratified) | **v1 spans all three surfaces** — textconv@diff + clean@add + smudge@checkout — and reproduces git's `required` failure semantics exactly (F3/F4) plus the F1 worktree-diff clean re-application. `cachetextconv` (D-CACHE) and `.process` stay out (§6). The user overrode the designer's textconv-only recommendation. |
+| **R-407** (D-EXEC + D-PORTBOUND, ratified) | **Separate** textconv (`diff=`) and filter (`clean/smudge`) resolvers/primitives, each mirroring `resolve-merge-driver`, sharing **one** `CommandRunner` port. **Extend** that port (D-EXEC, ratified): `run` accepts optional `stdin?: Uint8Array`; `CommandResult` gains optional captured `stdout?: Uint8Array`; `NodeCommandRunner` captures stdout. The merge-driver caller is byte-unchanged. This **resolves §3.5 to option (a)** — the (b) file-based recommendation is dead. |
+| **R-408** (D-ADAPTER, ratified) | memory/browser (and node-with-no-runner) **fall back to the no-driver baseline** for all three surfaces: textconv yields raw bytes, filter yields identity clean/smudge. Inert, git-faithful to a no-driver environment. No throw. |
 
 ## 2. Requirements
 
 What must be true when this ships (verifiable statements). All are **firm for v1**:
-ADR-406 ratified that v1 spans all three surfaces, so the earlier D-SCOPE partition is
+R-406 ratified that v1 spans all three surfaces, so the earlier D-SCOPE partition is
 gone. **R1–R5** cover textconv@diff; **R6–R10** cover clean/smudge@add/checkout
 (now firm, not conditional); **R11–R12** bind everything.
 
@@ -110,7 +110,7 @@ gone. **R1–R5** cover textconv@diff; **R6–R10** cover clean/smudge@add/check
 3. A named `diff=<name>` whose `[diff "<name>"]` section has **no** `textconv` key
    (or an empty one) falls back to the raw text diff (the committed bytes) —
    byte-identical to git (§3.4 T2); this is the
-   [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md) declared-but-inert
+   [R-398](../RULINGS.md) declared-but-inert
    boundary, now reached through the live port. A path resolving `diff` to `-diff`
    (incl. via the `binary` macro) takes **no** textconv (§3.6).
 4. Textconv runs **only on sides that exist** — an `add` transforms the new side
@@ -138,20 +138,20 @@ gone. **R1–R5** cover textconv@diff; **R6–R10** cover clean/smudge@add/check
 
 11. With no `CommandRunner` wired (memory/browser) or no `filter=`/`diff=` attribute,
     the surfaces fall back to the **no-driver / raw-bytes** behaviour — faithful to
-    "no active driver" ([ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md)).
+    "no active driver" ([R-398](../RULINGS.md)).
     For diff this means the patch differs from a driver-active git run but is exactly
     a **no-driver** git run — a valid, asserted environment boundary, not corruption.
     The default path (no attribute / no driver) is **byte- and cost-identical** to
     today: no attribute read is forced onto a diff/checkout/add with no driver (§3.3).
 12. Every pinned behaviour (§3.4) is a cross-tool `*-interop` test (twin real-`git` vs
-    tsgit), and the [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md)
+    tsgit), and the [R-398](../RULINGS.md)
     no-driver baseline (`lfs-pointer-interop.test.ts`) stays green (regression boundary).
 
 ## 3. Design
 
 ### 3.1 Two mechanisms, two resolvers, one extended execution port
 
-git has **two distinct attribute mechanisms** that this feature spans. ADR-407
+git has **two distinct attribute mechanisms** that this feature spans. R-407
 (D-PORTBOUND) ratified **separate** resolvers/primitives for each, both sharing the
 **one** `CommandRunner` port:
 
@@ -168,7 +168,7 @@ They are independent (R5 / R10). git-lfs configures **both** on the same path
 orthogonal and the design treats them as such.
 
 The shape mirrors `resolve-merge-driver.ts` for **each** mechanism (both resolvers are
-firm v1 — ADR-406):
+firm v1 — R-406):
 
 ```
 domain/attributes/                          (reuse + minimal extend)
@@ -180,7 +180,7 @@ config-read.ts             ParsedConfig gains:
   filter?: Map<name, { clean?: string; smudge?: string; process?: string; required?: boolean }>
 
 ports/
-  command-runner.ts        EXTEND (ADR-407, decided): CommandRequest gains `stdin?: Uint8Array`;
+  command-runner.ts        EXTEND (R-407, decided): CommandRequest gains `stdin?: Uint8Array`;
                            CommandResult gains captured `stdout?: Uint8Array`. (§3.5)
 
 application/primitives/
@@ -258,7 +258,7 @@ so a single hook reaches every staging path.
    - `required` absent/false ⇒ **graceful fallback**: the raw `bytes` are staged
      unchanged and the call **succeeds** (F4: exit 0, `cat-file` shows un-cleaned
      `Hello World`). git emits a warning to stderr (two `error:` lines, F4); the
-     library surfaces no display string (ADR-249) — the structured result reports the
+     library surfaces no display string (R-249) — the structured result reports the
      successful raw-byte stage.
 
 The default path (no `filter` attribute / no runner) is byte- and cost-identical to
@@ -328,7 +328,7 @@ stores raw worktree bytes, `writeBlobToWorkingTree` keeps its `streamBlob` strea
 write. The provider is per-`Context` cached (like `readConfig`), so a multi-file diff /
 multi-file add / multi-file checkout parses `.gitattributes` once. This mirrors
 `build-content-merger`'s lazy provider init (`build-content-merger.ts:48`). This guard
-is **also** the ADR-408 inert-fallback mechanism: when `ctx.command` is undefined
+is **also** the R-408 inert-fallback mechanism: when `ctx.command` is undefined
 (memory/browser, or node with no runner), condition (a) fails and every surface takes
 the raw-bytes path — no throw (§3.7).
 
@@ -345,12 +345,12 @@ brief). **The pin decides the model.**
 |---|---|---|---|
 | **T1** | `diff.upper.textconv=<uppercase>`, `.gitattributes` `a.x diff=upper`; commit `hello world\nsecond line`, then `hello there\nsecond line`. `git diff --no-ext-diff HEAD~1 HEAD` | patch hunk shows `-HELLO WORLD` / `+HELLO THERE` and context ` SECOND LINE`; `index f0e9ea9..703f9bc 100644` (raw OIDs) | textconv applied to **BOTH** sides before the line diff; the `index` line carries the **raw** committed OIDs, not transformed. |
 | T1n | same | `--numstat` → `1\t1\ta.x` | numstat counts computed over the **transformed** sides (same as the patch). |
-| **T2** | `.gitattributes` `a.x diff=upper` but **NO** `[diff "upper"]` section configured | patch shows raw `-hello world` / `+hello there` (lowercase committed bytes) | a named-but-unconfigured textconv **falls back to the raw text diff** — this is the [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md) declared-but-inert boundary, now reached via the live resolver. |
+| **T2** | `.gitattributes` `a.x diff=upper` but **NO** `[diff "upper"]` section configured | patch shows raw `-hello world` / `+hello there` (lowercase committed bytes) | a named-but-unconfigured textconv **falls back to the raw text diff** — this is the [R-398](../RULINGS.md) declared-but-inert boundary, now reached via the live resolver. |
 | T2e | `-c diff.upper.textconv=''` (named, **empty** value) | `fatal: unable to read files to diff` (git tries to run the empty command and fails) | an **empty** textconv value is an error in git, distinct from an absent section (T2). The resolver must treat empty-string `textconv` as "configured but invalid" only if git does; safest is to treat absent-or-empty as fallback (pin both, prefer fallback — see §3.5 note). |
 | **T-ADD** | `g.x` newly added under `diff=upper`; diff that introduces it | driver invoked **once** (new side only); patch is an all-`+` block of the uppercased new content | textconv runs only on sides that exist; add → one call, delete → one call. |
 | **T-EXEC** | log the driver argv | `CALLED argc=1 arg1=[<tmpdir>/git-blob-XXXX/a.x]` | textconv contract: git writes the blob to a **temp file**, passes its **path as `argv[1]`**, reads the driver's **stdout**. (Differs from merge-driver's in-place `%A` edit.) |
 | **T7** | `diff.upper.cachetextconv=true`; run the same diff twice | first run: 2 driver calls; **second run: 0 calls** | git caches textconv output keyed by blob OID (a notes-ref cache under `.git`). Caching is an **optimization**, observationally transparent (same bytes); v1 may **ignore** `cachetextconv` and always run the driver (D-CACHE). |
-| **T6** | `git diff --no-ext-diff --raw HEAD~2 HEAD~1` under active textconv | `:100644 100644 72943a1 f761ec1 M a.x` (raw OIDs) | textconv does **not** enter `--raw`/`--name-status`/OIDs — structured data is raw; only the patch/numstat are transformed (ADR-249-clean). |
+| **T6** | `git diff --no-ext-diff --raw HEAD~2 HEAD~1` under active textconv | `:100644 100644 72943a1 f761ec1 M a.x` (raw OIDs) | textconv does **not** enter `--raw`/`--name-status`/OIDs — structured data is raw; only the patch/numstat are transformed (R-249-clean). |
 
 #### Clean / smudge (`filter=<name>` → `[filter "<name>"].clean`/`.smudge`)
 
@@ -373,12 +373,12 @@ extended `CommandRunner` carries (§3.5): `run({ …, stdin })` feeds the child'
 `CommandResult.stdout` captures the child's stdout. The `.process` long-running protocol
 is a separate, more complex contract (out of v1 scope — §6).
 
-### 3.5 Driver execution — the extended `CommandRunner` port (ADR-407, decided)
+### 3.5 Driver execution — the extended `CommandRunner` port (R-407, decided)
 
 The existing `CommandRunner.run` surfaces only `exitCode` (a merge driver writes its
 output **file** `%A`). textconv and clean/smudge communicate via **stdout** (textconv:
 `argv[1]` file in, stdout out) or **stdin→stdout** (clean/smudge: stdin in, stdout
-out — pinned F-EXEC). ADR-407 ratified **extending the one `CommandRunner` port**
+out — pinned F-EXEC). R-407 ratified **extending the one `CommandRunner` port**
 rather than the file-based-orchestration alternative (the design's earlier (b)
 recommendation is **withdrawn**):
 
@@ -411,7 +411,7 @@ and ignores `result.stdout` — it keeps reading its `%A` output file as today
 (`runner.run({ command, cwd, env, signal })` → reads `aPath` back). One port now
 carries **two output conventions**, selected by the caller: merge reads its file;
 textconv/filter read `result.stdout`. This dual convention is documented here and in
-ADR-407 so reviewers do not mistake it for a leak.
+R-407 so reviewers do not mistake it for a leak.
 
 - **textconv** (`apply-textconv`): write the side's blob bytes to a temp file under
   `gitDir` (mirroring `run-merge-driver`'s temp-file lifecycle + `finally` cleanup),
@@ -431,7 +431,7 @@ edge folded into the resolver semantics, not a separate decision (§6).
 
 Resolution reuses `buildAttributeProvider(ctx)` / `sourcesForPath(path)` and
 `resolveAttribute(sources, path, 'diff'|'filter', macros)` **verbatim** for **both**
-mechanisms (ADR-302 precedence: `info/attributes` → per-dir `.gitattributes`
+mechanisms (R-302 precedence: `info/attributes` → per-dir `.gitattributes`
 deepest-first → root → global `core.attributesFile`; last-match-wins within a file) —
 the same provider `build-content-merger.ts` already consumes for `merge`. All three
 surfaces (diff, add, checkout) build the provider; the §3.3 default-path guard means a
@@ -451,7 +451,7 @@ The symmetric `filter` mapping (clean/smudge), resolved the same way:
 |---|---|
 | `'unspecified'` (no rule) / `false` (`-filter`) | identity — raw clean + identity smudge (today's behaviour) |
 | `{ set: 'name' }` with `[filter "name"].clean`/`.smudge` configured | **external** clean (add) / smudge (checkout); a missing `smudge` ⇒ identity smudge (F2); a missing `clean` ⇒ identity clean |
-| `{ set: 'name' }` no `[filter "name"]` section | identity — no clean/smudge (the ADR-408 inert / unconfigured case) |
+| `{ set: 'name' }` no `[filter "name"]` section | identity — no clean/smudge (the R-408 inert / unconfigured case) |
 
 The built-in `binary` macro expands to `-diff -merge -text` (`macros.ts`): a path
 marked `binary` resolves `diff` to `false` (`-diff`), which suppresses the text diff
@@ -464,13 +464,13 @@ touch `filter` (it sets `-diff -merge -text`, not `-filter`), so a `binary` path
 ### 3.7 Security — mirror the merge-driver / hook trust boundary, do not widen
 
 Running a `[diff].textconv` / `[filter].clean` command is exactly the merge-driver
-(ADR-304) and hook (ADR-300) trust model: the command comes from `.git/config`
+(R-304) and hook (R-300) trust model: the command comes from `.git/config`
 (repository config, not `.gitattributes`, which only names the driver). Whoever can
 write `.git/config` can already run arbitrary commands via hooks or a merge driver.
 This feature:
 
 - spawns through the **same** `CommandRunner` port and `NodeCommandRunner` (`sh -c`,
-  env merge, abort-kill) — no new spawn surface. The ADR-407 port extension (`stdin`
+  env merge, abort-kill) — no new spawn surface. The R-407 port extension (`stdin`
   in, `stdout` capture) is an additive I/O channel on the **same** spawn, not a new
   capability — clean/smudge feed bytes to and read bytes from a process the trust model
   already permits;
@@ -484,9 +484,9 @@ This feature:
 No trust boundary is widened. The doc states this so the security review does not
 mistake driver execution for a new attack surface — it is the established one.
 
-### 3.7a Off-node / no-runner inert fallback for all three surfaces (ADR-408)
+### 3.7a Off-node / no-runner inert fallback for all three surfaces (R-408)
 
-ADR-408 ratified the inert fallback: when no `CommandRunner` is wired (memory/browser,
+R-408 ratified the inert fallback: when no `CommandRunner` is wired (memory/browser,
 or node with none configured), **all three** surfaces fall back to the no-driver
 baseline — **textconv yields raw bytes** (the diff diffs the committed bytes as text),
 **clean yields identity** (add stores the raw worktree bytes), **smudge yields
@@ -494,49 +494,49 @@ identity** (checkout writes the blob bytes verbatim via the unchanged `streamBlo
 path). This is mechanically the §3.3 guard: `ctx.command === undefined` fails condition
 (a), so the attribute is never resolved and the raw-bytes path is taken on every
 surface. No throw — a repo declaring `diff=lfs`/`filter=lfs` is fully usable in the
-browser, exactly ADR-398's declared-but-inert boundary and consistent with the
-merge-driver (ADR-304) and hook (ADR-300) fallback precedents. Cross-adapter parity
+browser, exactly R-398's declared-but-inert boundary and consistent with the
+merge-driver (R-304) and hook (R-300) fallback precedents. Cross-adapter parity
 asserts **inert ≡ node-with-no-driver** (§5); it does **not** prove faithfulness — only
 the node interop harness (real driver) does.
 
-### 3.8 v1 scope — all three surfaces (ADR-406, ratified)
+### 3.8 v1 scope — all three surfaces (R-406, ratified)
 
 This feature spans three surfaces × two mechanisms, and **v1 ships all three**:
 textconv@diff (`materialise-patch-files` chokepoint, §3.2), clean@add (`stageFromStat`
 chokepoint, §3.2a), and smudge@checkout (`writeBlobToWorkingTree` chokepoint, §3.2b),
 including the F1 worktree-diff clean re-application (§3.2c) and git's exact `required`
 failure semantics (F3/F4). The designer's original recommendation was a minimal
-textconv-only v1 with clean/smudge deferred; the user overrode it (ADR-406) for a
+textconv-only v1 with clean/smudge deferred; the user overrode it (R-406) for a
 complete active-driver story in one feature. `cachetextconv` (D-CACHE) and the
 `.process` long-running protocol remain out (§6).
 
 ## 4. Decision candidates — RESOLVED (ratified in the ADR phase)
 
-ADRs 226/249/302/303/304/398 fix faithfulness, structured-data, the attribute model,
+R-226/R-249/R-302/R-303/R-304/R-398 fix faithfulness, structured-data, the attribute model,
 driver resolution, the `CommandRunner` port, and the no-driver baseline. The
 load-bearing choices **this** feature introduced are below. **All six are now resolved**
-by [ADR-406](../adr/406-active-driver-v1-all-three-surfaces.md) /
-[ADR-407](../adr/407-driver-execution-extended-commandrunner.md) /
-[ADR-408](../adr/408-off-node-driver-inert-fallback.md); the table is retained
+by [R-406](../RULINGS.md) /
+[R-407](../RULINGS.md) /
+[R-408](../RULINGS.md); the table is retained
 (annotated) so the plan phase reads the chosen option, not re-litigated. The
 "Recommendation" column records the designer's original pick — **two were overridden**
 (D-SCOPE, D-EXEC), flagged below.
 
 | # | Choice | Alternatives (≤3) | Designer's recommendation | Resolution (ADR) |
 |---|---|---|---|---|
-| **D-SCOPE** | Which surfaces ship in v1 | (a) **textconv-diff only** (checkout-smudge + add-clean deferred); (b) textconv-diff **+** clean/smudge (all three surfaces); (c) clean/smudge only (no textconv) | (a) | **RESOLVED → (b)** ([ADR-406](../adr/406-active-driver-v1-all-three-surfaces.md)). User **overrode** the textconv-only recommendation: v1 spans all three surfaces, reproducing F1 (worktree-diff clean re-application) and F3/F4 (`required` semantics). |
-| **D-PORTBOUND** | One combined driver port vs separate | (a) **separate** resolvers/primitives for textconv (`diff=`) and filter (`clean/smudge`), sharing the one `CommandRunner` port; (b) one combined "content driver" port abstracting both; (c) fold both into the existing merge-driver primitive | (a) | **RESOLVED → (a)** ([ADR-407](../adr/407-driver-execution-extended-commandrunner.md), adopted-as-recommended). Separate `resolve-textconv-driver` + `resolve-filter-driver`, both sharing the one `CommandRunner` port. |
-| **D-EXEC** | How the driver's stdout/stdin is bridged | (a) **extend `CommandRunner`** with `stdin?`/`stdout` capture (`CommandResult` gains `stdout?`); (b) **file-based orchestration** in a new `run-filter-driver` primitive (temp files + shell redirect, port unchanged); (c) a **new** dedicated `FilterRunner` port | (b) | **RESOLVED → (a)** ([ADR-407](../adr/407-driver-execution-extended-commandrunner.md), user-ratified). User **overrode** the file-based recommendation: extend the port (`stdin?` on the request, `stdout?` on `CommandResult`); `NodeCommandRunner` captures stdout; merge-driver caller byte-unchanged. The (b) recommendation is dead (§3.5). |
-| **D-ADAPTER** | What memory/browser adapters do for drivers | (a) **inert / fall back** to no-driver raw bytes (mirror merge-driver ADR-304: no `CommandRunner` ⇒ built-in); (b) an **in-process JS function registry** (`Map<name, (bytes)=>bytes>`) the memory/browser adapter can populate; (c) **throw** when a driver is named but unrunnable | (a) | **RESOLVED → (a)** ([ADR-408](../adr/408-off-node-driver-inert-fallback.md)). Inert fallback for all three surfaces (textconv raw, clean/smudge identity); no throw. The JS-function registry (b) is a documented follow-up. |
-| **D-CACHE** | Honour `[diff].cachetextconv` | (a) **ignore** it in v1 (always run the driver; output is identical, T7 is an optimization); (b) **implement** the OID-keyed cache (git's notes-ref cache under `.git`) | (a) | **RESOLVED → (a)** (out of scope per [ADR-406](../adr/406-active-driver-v1-all-three-surfaces.md) Consequences; §6). T7 pins caching as observationally transparent (same bytes, fewer calls); v1 always runs the driver. The notes-ref cache is a separable perf concern with zero data difference. |
-| **D-REQUIRED** | `filter.<name>.required` failure semantics | (a) **reproduce git exactly**: `required=true`+fail ⇒ fatal refuse (F3); absent/false+fail ⇒ warn + store raw + succeed (F4); (b) always fatal on any clean failure; (c) always store-raw on failure | **(a)** | **RESOLVED → (a)** ([ADR-406](../adr/406-active-driver-v1-all-three-surfaces.md): "reproduce git's `required` failure semantics exactly"). F3/F4 are pinned, divergent behaviours git users depend on (lfs sets `required=true`); (b)/(c) diverge. Now firm v1 — D-SCOPE includes filter (§3.2a). |
+| **D-SCOPE** | Which surfaces ship in v1 | (a) **textconv-diff only** (checkout-smudge + add-clean deferred); (b) textconv-diff **+** clean/smudge (all three surfaces); (c) clean/smudge only (no textconv) | (a) | **RESOLVED → (b)** ([R-406](../RULINGS.md)). User **overrode** the textconv-only recommendation: v1 spans all three surfaces, reproducing F1 (worktree-diff clean re-application) and F3/F4 (`required` semantics). |
+| **D-PORTBOUND** | One combined driver port vs separate | (a) **separate** resolvers/primitives for textconv (`diff=`) and filter (`clean/smudge`), sharing the one `CommandRunner` port; (b) one combined "content driver" port abstracting both; (c) fold both into the existing merge-driver primitive | (a) | **RESOLVED → (a)** ([R-407](../RULINGS.md), adopted-as-recommended). Separate `resolve-textconv-driver` + `resolve-filter-driver`, both sharing the one `CommandRunner` port. |
+| **D-EXEC** | How the driver's stdout/stdin is bridged | (a) **extend `CommandRunner`** with `stdin?`/`stdout` capture (`CommandResult` gains `stdout?`); (b) **file-based orchestration** in a new `run-filter-driver` primitive (temp files + shell redirect, port unchanged); (c) a **new** dedicated `FilterRunner` port | (b) | **RESOLVED → (a)** ([R-407](../RULINGS.md), user-ratified). User **overrode** the file-based recommendation: extend the port (`stdin?` on the request, `stdout?` on `CommandResult`); `NodeCommandRunner` captures stdout; merge-driver caller byte-unchanged. The (b) recommendation is dead (§3.5). |
+| **D-ADAPTER** | What memory/browser adapters do for drivers | (a) **inert / fall back** to no-driver raw bytes (mirror merge-driver R-304: no `CommandRunner` ⇒ built-in); (b) an **in-process JS function registry** (`Map<name, (bytes)=>bytes>`) the memory/browser adapter can populate; (c) **throw** when a driver is named but unrunnable | (a) | **RESOLVED → (a)** ([R-408](../RULINGS.md)). Inert fallback for all three surfaces (textconv raw, clean/smudge identity); no throw. The JS-function registry (b) is a documented follow-up. |
+| **D-CACHE** | Honour `[diff].cachetextconv` | (a) **ignore** it in v1 (always run the driver; output is identical, T7 is an optimization); (b) **implement** the OID-keyed cache (git's notes-ref cache under `.git`) | (a) | **RESOLVED → (a)** (out of scope per [R-406](../RULINGS.md) Consequences; §6). T7 pins caching as observationally transparent (same bytes, fewer calls); v1 always runs the driver. The notes-ref cache is a separable perf concern with zero data difference. |
+| **D-REQUIRED** | `filter.<name>.required` failure semantics | (a) **reproduce git exactly**: `required=true`+fail ⇒ fatal refuse (F3); absent/false+fail ⇒ warn + store raw + succeed (F4); (b) always fatal on any clean failure; (c) always store-raw on failure | **(a)** | **RESOLVED → (a)** ([R-406](../RULINGS.md): "reproduce git's `required` failure semantics exactly"). F3/F4 are pinned, divergent behaviours git users depend on (lfs sets `required=true`); (b)/(c) diverge. Now firm v1 — D-SCOPE includes filter (§3.2a). |
 
 ## 5. Test strategy
 
 Mirrors the merge-driver test plan (`custom-merge-drivers.md` §Test plan) and the
 interop discipline of `lfs-pointer-interop` / `merge-driver-interop`.
 
-All clean/smudge tests below are **firm v1** (ADR-406) — none is gated on D-SCOPE.
+All clean/smudge tests below are **firm v1** (R-406) — none is gated on D-SCOPE.
 
 **Unit (primitives):**
 - `resolve-textconv-driver.test.ts` — every row of the §3.6 `diff` mapping: `diff=name`
@@ -598,7 +598,7 @@ All clean/smudge tests below are **firm v1** (ADR-406) — none is gated on D-SC
   diff** after checkout — the worktree-side clean re-application), **F2** (clean-only ⇒
   identity smudge, verbatim blob bytes), **F3** (`required=true` + failing clean ⇒
   fatal, exit 128, nothing staged — reconstruct git's refusal from the structured error
-  per ADR-249, do not byte-match stderr), **F4** (`required` absent ⇒ exit 0, raw bytes
+  per R-249, do not byte-match stderr), **F4** (`required` absent ⇒ exit 0, raw bytes
   staged — assert the raw blob OID), **F6** (`required=true` + failing smudge at checkout
   ⇒ fatal, exit 128, file NOT written — structured `SMUDGE_FILTER_FAILED` error with
   `.data.filter`/`.data.exitCode`, file absent asserted; symmetric to F3 for checkout),
@@ -609,11 +609,11 @@ All clean/smudge tests below are **firm v1** (ADR-406) — none is gated on D-SC
   case), use `SETUP_TIMEOUT=120_000` — the gitlink interop file precedent from #194 (the
   interop load→validate flake note).
 - **`lfs-pointer-interop.test.ts` stays green** — the
-  [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md) no-driver baseline is
+  [R-398](../RULINGS.md) no-driver baseline is
   the regression boundary; assert the declared-but-inert `diff=lfs`-with-no-driver
   case still shows pointer text (now that a live resolver exists, this proves the
   resolver falls back rather than crashes).
-- **Cross-adapter parity** (memory ≡ node-with-no-driver, ADR-408) — assert the inert
+- **Cross-adapter parity** (memory ≡ node-with-no-driver, R-408) — assert the inert
   fallback for all three surfaces: a memory repo declaring `filter=lfs diff=lfs` with
   no runner diffs raw, stages raw, checks out verbatim — identical to node with
   `ctx.command` undefined. Parity is cross-adapter only; it does **not** prove
@@ -624,12 +624,12 @@ data, per the mutation-resistant patterns).
 
 ## 6. Out of scope
 
-(clean/smudge@add/checkout is **in** v1 — ADR-406; it is no longer listed here.)
+(clean/smudge@add/checkout is **in** v1 — R-406; it is no longer listed here.)
 
 - **`[filter].process` long-running protocol** — git's packet-line `process` filter
   (a persistent driver subprocess speaking the filter protocol) is a separate, more
   complex contract than the `clean`/`smudge` one-shot commands v1 ships; explicitly
-  out of v1 (ADR-406 Consequences). Falls back to `clean`/`smudge` (git's own fallback
+  out of v1 (R-406 Consequences). Falls back to `clean`/`smudge` (git's own fallback
   when `process` is absent), which is exactly what v1 implements.
 - **`[diff].cachetextconv`** — pinned observationally transparent (T7); v1 ignores it
   (always runs the driver). The OID-keyed notes-ref cache is a separable perf concern
@@ -641,7 +641,7 @@ data, per the mutation-resistant patterns).
 - **An in-process JS driver registry for memory/browser** (D-ADAPTER option b) — an
   attractive future ergonomic (browser textconv via a JS function), but it invents a
   second driver-execution model and a non-git data shape; deferred. Memory/browser
-  fall back to no-driver raw bytes (faithful to [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md)).
+  fall back to no-driver raw bytes (faithful to [R-398](../RULINGS.md)).
 - **git-lfs as an installed driver** — the port is general and pinned against a
   trivial test driver; it does **not** bundle, detect, or special-case git-lfs. A
   real `filter=lfs diff=lfs` with the git-lfs binary installed works through the

@@ -7,7 +7,7 @@ Close the header-grammar faithfulness gap in the shared git-config tokenizer and
 - **Reader** — `parseSectionHeader` slices the subsection between the *first* and *last* `"` verbatim: `[s "a\"b"]` yields `a\"b` instead of git's `a"b`, `[s "a\tb"]` yields `a\tb` instead of `atb`, and a malformed header (`[s "a" x]`, `[s"a"]`, unclosed quote) is either silently mis-parsed or skipped where git refuses the whole file.
 - **Writer** — `renderSectionHeader` emits the subsection raw, and `rejectSubsection` / `SUBSECTION_FORBIDDEN` refuse `"`, `\`, `]`, and CR outright; git escapes `"`/`\` and writes `]`/CR raw inside the quotes.
 
-Both halves of one grammar; fixing them together restores `parse(render(s)) ≡ s` for subsection names *and* byte-for-byte on-disk parity (`.git/config` is on-disk state under the prime directive, ADR-226).
+Both halves of one grammar; fixing them together restores `parse(render(s)) ≡ s` for subsection names *and* byte-for-byte on-disk parity (`.git/config` is on-disk state under the prime directive, R-226).
 
 ## git's exact behaviour (pinned against git 2.54.0)
 
@@ -52,7 +52,7 @@ git's write machinery splits in two:
 - `src/application/primitives/config-read.ts` — `parseSectionHeader` (exported, shared with the writer's `matchesSection`): first/last-quote slicing, no decoding, malformed → `undefined` (line silently skipped by `parseIniSections`).
 - `src/application/primitives/update-config.ts` — `renderSectionHeader` emits the subsection raw; `rejectSubsection` refuses `"`/`\`/`]` (+ `\n`/`\r`/`\0` via `rejectControlChars`); `setConfigEntryInText` does pure line surgery without parsing the file first (the remove/rename/unset paths *do* parse first via `parseIniSections` and so already inherit value refusals).
 - `src/domain/commands/config-key.ts` — `SUBSECTION_FORBIDDEN = /[\n\r\0"\\\]]/` rejects dotted keys like `remote.a"b.url` that git accepts.
-- Consumers of `parseIniSections` (all inherit the fix with zero signature changes): `readConfig`, scoped reads, config porcelain `get`/`list`, `.gitmodules` (ADR-086), sequencer state.
+- Consumers of `parseIniSections` (all inherit the fix with zero signature changes): `readConfig`, scoped reads, config porcelain `get`/`list`, `.gitmodules` (R-086), sequencer state.
 
 ## Design
 
@@ -79,7 +79,7 @@ Parsing rules:
    - scan from the opening quote: `\` + any char → that char appended; `\` at end of line → **`malformed`** (git: fatal); unescaped `"` closes the span; line end before the close → **`malformed`**;
    - the char immediately after the closing quote must be the final `]` — anything else, including a space (`[s "a" ]`), → **`malformed`**.
 
-`parseIniSections` maps the three states: `header` → open a section (as today); `malformed` → **throw `CONFIG_PARSE_ERROR { line, source }`** (1-based physical line — same structured refusal as ADR-308's value errors, reconstructable to git's `bad config line N in file F` per ADR-249); `not-header` → fall through to the key/value path (unchanged).
+`parseIniSections` maps the three states: `header` → open a section (as today); `malformed` → **throw `CONFIG_PARSE_ERROR { line, source }`** (1-based physical line — same structured refusal as R-308's value errors, reconstructable to git's `bad config line N in file F` per R-249); `not-header` → fall through to the key/value path (unchanged).
 
 `matchesSection` (writer-side header matching) treats only `kind: 'header'` as a match. It can no longer see a malformed header in practice because every write path now refuses first (below) — but mapping `malformed` → no-match keeps the function total.
 
@@ -97,12 +97,12 @@ In `domain/commands/config-key.ts`:
 
 - `SUBSECTION_FORBIDDEN` → `/[\n\0]/`. Dotted keys like `remote.a"b.url`, `merge.a\b.driver` now parse; position data in `CONFIG_KEY_INVALID` is unchanged for the still-rejected chars.
 
-### Write-path refusal — mirror git's per-operation map (ADR-313)
+### Write-path refusal — mirror git's per-operation map (R-313)
 
 `parseSectionHeader`'s `malformed` result carries the **partially-accumulated section name** (section lowercased, subsection escapes decoded, accumulated until the failure — the pinned `<partial>` rule), and `parseIniSections` attaches it to the thrown error's data (`header: { partialName }` alongside `line`/`source`).
 
-- **`setConfigEntry` / `unsetConfigEntry` / `unsetAllConfigEntries`** (and the internal batch writers `updateConfigEntries` / `updateConfigOperations`) parse the original text before any surgery. A header-malformation error is translated to the new structured **`CONFIG_INVALID_FILE { sectionName, source }`** (consumers reconstruct git's two `error:` lines + exit 3 per ADR-249); a value malformation propagates as `CONFIG_PARSE_ERROR` untouched (git dies with the read shape there, pinned). No byte is ever written to a malformed file.
-- **`renameConfigSection` / `removeConfigSection`** stop full-parsing: the source-existence check (`sectionExists` over `parseIniSections`) is replaced by a line-based scan using `matchesSection`, so both operations are lenient on malformed files exactly like git's line-based `copy_or_rename` machinery — and a malformed header never matches a source (`CONFIG_SECTION_NOT_FOUND`, mirroring git's `no such section`). This also repairs the ADR-308-era divergence where tsgit's rename/remove threw on bad *values* git happily ignores.
+- **`setConfigEntry` / `unsetConfigEntry` / `unsetAllConfigEntries`** (and the internal batch writers `updateConfigEntries` / `updateConfigOperations`) parse the original text before any surgery. A header-malformation error is translated to the new structured **`CONFIG_INVALID_FILE { sectionName, source }`** (consumers reconstruct git's two `error:` lines + exit 3 per R-249); a value malformation propagates as `CONFIG_PARSE_ERROR` untouched (git dies with the read shape there, pinned). No byte is ever written to a malformed file.
+- **`renameConfigSection` / `removeConfigSection`** stop full-parsing: the source-existence check (`sectionExists` over `parseIniSections`) is replaced by a line-based scan using `matchesSection`, so both operations are lenient on malformed files exactly like git's line-based `copy_or_rename` machinery — and a malformed header never matches a source (`CONFIG_SECTION_NOT_FOUND`, mirroring git's `no such section`). This also repairs the R-308-era divergence where tsgit's rename/remove threw on bad *values* git happily ignores.
 
 ### Round-trip invariant
 
@@ -128,5 +128,5 @@ For every LF/NUL-free subsection `s`: `parseSectionHeader(renderSectionHeader(se
 
 ## Decisions (resolved)
 
-1. **Malformed quoted-subsection header → throw, git-faithful** ([ADR-312](../adr/312-config-subsection-header-grammar-parity.md)): the strict grammar refuses with structured `CONFIG_PARSE_ERROR { line, source }` exactly where git's reader dies, scoped to headers that contain a `"`; unquoted-header malformations keep the lenient skip (follow-up).
-2. **Write paths mirror git's per-operation refusal map** ([ADR-313](../adr/313-config-write-path-refusal-shapes.md)): set/unset parse first and translate header malformations to `CONFIG_INVALID_FILE { sectionName, source }` (git's `invalid section name` + `invalid config file`, exit 3) while value malformations keep the read shape; rename/remove-section drop the full parse and stay line-surgically lenient like git, repairing the ADR-308-era bad-value divergence there.
+1. **Malformed quoted-subsection header → throw, git-faithful** ([R-312](../RULINGS.md)): the strict grammar refuses with structured `CONFIG_PARSE_ERROR { line, source }` exactly where git's reader dies, scoped to headers that contain a `"`; unquoted-header malformations keep the lenient skip (follow-up).
+2. **Write paths mirror git's per-operation refusal map** ([R-313](../RULINGS.md)): set/unset parse first and translate header malformations to `CONFIG_INVALID_FILE { sectionName, source }` (git's `invalid section name` + `invalid config file`, exit 3) while value malformations keep the read shape; rename/remove-section drop the full parse and stay line-surgically lenient like git, repairing the R-308-era bad-value divergence there.

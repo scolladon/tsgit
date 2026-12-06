@@ -10,7 +10,7 @@
  * is a parity bug.
  *
  * The scenario object holds a function and cannot cross the `page.evaluate`
- * boundary; we look it up by `name` inside the page (ADR-127). `inputs` is
+ * boundary; we look it up by `name` inside the page (R-127). `inputs` is
  * structured-cloneable and passed across as data.
  */
 import type { Repository } from '../../src/repository.ts';

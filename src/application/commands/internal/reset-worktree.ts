@@ -6,7 +6,7 @@
  * Inlined here (rather than delegated to the `reset` command) so it can run
  * while an operation marker (`MERGE_HEAD` / `CHERRY_PICK_HEAD`) is still on disk:
  * `reset`'s own `assertNoPendingOperation` would fire on the very marker the
- * abort/skip is about to clear (ADR-170). Shared by `merge --abort` and
+ * abort/skip is about to clear (R-170). Shared by `merge --abort` and
  * `cherry-pick --skip` / `--abort`.
  */
 

@@ -27,11 +27,11 @@ In scope:
   read-back helpers (`lsStage`, `writeTreeOf`) and a non-throwing git runner
   (`tryRunGit`) for co-refusal assertions.
 - Four `<cmd>-interop.test.ts` files pinning the most-used state-mutating
-  porcelain to canonical `git` (ADR-205): **`mv`**, **`add`**, **`rm`**,
+  porcelain to canonical `git` (R-205): **`mv`**, **`add`**, **`rm`**,
   **`reset`**.
 - Make porcelain faithfulness **machine-tracked** by the write-surface audit:
   declare each command as a `@writes` surface so `audit-write-surfaces` reports
-  it covered (not orphan) — see ADR-204.
+  it covered (not orphan) — see R-204.
 - Reword the `mv.scenario.ts` golden comment: the tree id is now machine-pinned
   to canonical git by the interop sibling, not "verified out-of-band".
 
@@ -222,7 +222,7 @@ Each new test header, e.g. `mv-interop.test.ts`:
 
 This widens `@writes` from "module defines a byte format" to "module owns a
 write surface that must be pinned to canonical git" — the composite-porcelain
-case. Recorded in ADR-204; scope in ADR-205.
+case. Recorded in R-204; scope in R-205.
 
 ## Testing strategy
 
@@ -258,7 +258,7 @@ case. Recorded in ADR-204; scope in ADR-205.
 3. **Drive the porcelain facade, not primitives** — `openRepository().mv(...)`.
    The whole point is to exercise the orchestration layer the parity goldens
    can't vouch for against canonical git.
-4. **Model porcelain as a `@writes` surface** (ADR-204) — reuse the existing
+4. **Model porcelain as a `@writes` surface** (R-204) — reuse the existing
    audit so the gap is machine-tracked, rather than convention-only.
 5. **Co-refusal proof** — for every refusal, assert git *also* refuses and
    neither side mutated, not merely that tsgit throws. Faithfulness is symmetric.
@@ -267,11 +267,11 @@ case. Recorded in ADR-204; scope in ADR-205.
 
 - **Convention-only, no audit tag** — ship the test, leave `mv` untracked by the
   audit. Rejected: the backlog's whole motivation is "can ship undetected";
-  convention relies on humans remembering. (ADR-204 option A.)
+  convention relies on humans remembering. (R-204 option A.)
 - **New `@faithful` porcelain tag + audit extension** — a separate taxonomy
   (`@writes` = byte format, `@faithful` = porcelain state) with its own parser,
   collector, and report fields. Cleaner taxonomy, real tooling cost. Deferred
-  in favour of reusing `@writes`. (ADR-204 option C.)
+  in favour of reusing `@writes`. (R-204 option C.)
 - **Compare via `repo.status` rename detection** — brittle; status output and
   rename heuristics are themselves under test. The index/tree readback is the
   canonical artifact.

@@ -6,7 +6,7 @@
 > renormalization (`add --renormalize`, `merge -X renormalize`, `merge.renormalize`) — on every
 > route git converts, byte-for-byte against git 2.55.0. Lifts the `-X renormalize` refusal.
 > Backlog 32.6.
-> Status: draft → self-reviewed ×3 → accepted (ADRs 950–957)
+> Status: draft → self-reviewed ×3 → accepted (R-950–R-957)
 
 ## Context
 
@@ -14,16 +14,16 @@
 
 | Source | Constraint on this design |
 |---|---|
-| ADR-226 / CLAUDE.md (git-faithfulness) | Conversion changes blob bytes, hence object ids, on add and checkout. Every rule below is transcribed from the pinned matrix (§D1), not from memory. Where git disagrees with itself (two `ident` expanders, §D1.9) both behaviours are reproduced. |
-| ADR-249 (structured data only) | The `core.safecrlf` warning and refusal ship as data (code + fields), never as rendered text; the interop test reconstructs git's line from the fields (§D3.7). |
-| ADR-302 (attribute resolution) | `text`, `eol`, `crlf`, `ident`, `filter` resolve through the existing `domain/attributes` resolver and macro registry (`binary` = `-diff -merge -text`). |
-| ADR-406 / 407 / 408 (filter drivers) | The clean/smudge pipeline is the host of the new steps (§D2). Driver execution and the off-node inert fallback are unchanged; EOL and `ident` steps need no `CommandRunner`. |
-| ADR-637 / ADR-850 | `core.autocrlf` / `core.eol` / `core.safecrlf` / `merge.renormalize` are read repository-local through `readConfig(ctx)`, once per command. Global-config reads are backlog 32.7. |
-| ADR-928 / 930 / 931 / 932 | The streamed checkout writer follows git's stream order and leaves git's empty file on a refused open. Conversions git streams keep that path; conversions git runs in core leave no file (pinned §D1.11). |
-| ADR-933 | `archive` reads attributes from the archived tree; conversion runs before `export-subst` (git `archive.c:107-109`). |
-| ADR-945 / 947 | Merge `-X` parsing and ort's rename detection are the host of the renormalize option. |
-| ADR-949 | The racy-clean smudge compares through the clean conversion; with conversion the comparison must convert (pinned §D1.13). |
-| ADR-950 – ADR-957 (this feature's decisions, user-ratified) | The design implements them: one composed conversion primitive (950, §D2–§D3.3); direction-taking attribute providers (951, §D3.4); the safecrlf refusal `{ path, loss, crlf, loneLf }` (952, §D3.7) and notices of the same shape on the command result (953); conversion + object writes serialised in index order under `core.safecrlf=true` (954, §D3.7); `ident` with both of git's expanders (955, §D1.9); full renormalize scope (956, §D3.8); an adapter-supplied native line ending (957, §D3.6). Rulings per candidate in §Decision candidates. |
+| R-226 / CLAUDE.md (git-faithfulness) | Conversion changes blob bytes, hence object ids, on add and checkout. Every rule below is transcribed from the pinned matrix (§D1), not from memory. Where git disagrees with itself (two `ident` expanders, §D1.9) both behaviours are reproduced. |
+| R-249 (structured data only) | The `core.safecrlf` warning and refusal ship as data (code + fields), never as rendered text; the interop test reconstructs git's line from the fields (§D3.7). |
+| R-302 (attribute resolution) | `text`, `eol`, `crlf`, `ident`, `filter` resolve through the existing `domain/attributes` resolver and macro registry (`binary` = `-diff -merge -text`). |
+| R-406 / 407 / 408 (filter drivers) | The clean/smudge pipeline is the host of the new steps (§D2). Driver execution and the off-node inert fallback are unchanged; EOL and `ident` steps need no `CommandRunner`. |
+| R-637 / R-850 | `core.autocrlf` / `core.eol` / `core.safecrlf` / `merge.renormalize` are read repository-local through `readConfig(ctx)`, once per command. Global-config reads are backlog 32.7. |
+| R-928 / 930 / 931 / 932 | The streamed checkout writer follows git's stream order and leaves git's empty file on a refused open. Conversions git streams keep that path; conversions git runs in core leave no file (pinned §D1.11). |
+| R-933 | `archive` reads attributes from the archived tree; conversion runs before `export-subst` (git `archive.c:107-109`). |
+| R-945 / 947 | Merge `-X` parsing and ort's rename detection are the host of the renormalize option. |
+| R-949 | The racy-clean smudge compares through the clean conversion; with conversion the comparison must convert (pinned §D1.13). |
+| R-950 – R-957 (this feature's decisions, user-ratified) | The design implements them: one composed conversion primitive (950, §D2–§D3.3); direction-taking attribute providers (951, §D3.4); the safecrlf refusal `{ path, loss, crlf, loneLf }` (952, §D3.7) and notices of the same shape on the command result (953); conversion + object writes serialised in index order under `core.safecrlf=true` (954, §D3.7); `ident` with both of git's expanders (955, §D1.9); full renormalize scope (956, §D3.8); an adapter-supplied native line ending (957, §D3.6). Rulings per candidate in §Decision candidates. |
 
 All pins below ran in `mktemp -d` throwaways, never in this worktree.
 
@@ -46,7 +46,7 @@ All pins below ran in `mktemp -d` throwaways, never in this worktree.
 | Content merge | `src/application/primitives/build-content-merger.ts` `buildContentMerger` (provider line 82; `resolvePathMergeSpec` line 105); `src/domain/merge/three-way-tree.ts` `ContentMerger`, `modifyDeleteConflict`, `resolveContentMerge` | Renormalize seam (§D3.8). |
 | `-X renormalize` refusal | `src/domain/merge/strategy-options.ts:139-140` (`unsupportedOperation('merge', '-Xrenormalize')`); documented at `src/application/commands/merge.ts:227-228` | Lifted. |
 | Typed config | `src/application/primitives/config-read.ts` — `ParsedConfig.core` (lines 55-105), `applyCoreEntry`, `CORE_BOOLEAN_FIELDS`, `parseLogAllRefUpdates` tri-state precedent, `findFirstInvalidLogAllRefUpdates` (line ≈2709); `src/application/primitives/internal/repo-state.ts` `assertEagerConfigValid` (every-command gate, lines ≈228-260); `internal/merge-rename-config.ts` `readConflictStyle` | Extend. |
-| Runtime tag | `src/ports/context.ts` `Context.runtime: 'node' \| 'browser' \| 'memory'` | No OS line ending is exposed today; the platform adapter supplies it (ADR-957, §D3.6). |
+| Runtime tag | `src/ports/context.ts` `Context.runtime: 'node' \| 'browser' \| 'memory'` | No OS line ending is exposed today; the platform adapter supplies it (R-957, §D3.6). |
 | EOL / ident code | `grep -rni 'autocrlf\|safecrlf\|core\.eol'` over `src/` → no hits; `ident` only in signing/pretty code | Greenfield. Today an `ident` path stores `$Id: … $` verbatim where git stores `$Id$` (§D1.9). |
 
 tsgit's `diff` command is tree-to-tree only (`src/application/commands/diff.ts` imports only `diffTrees`) — git converts no tree blob there (§D1.13), so `diff`, `diff-trees`, `materialise-patch-files`, `apply-textconv`, `diff-binary-weighing`, `resolve-similarity-content-kind`, `resolve-merge-driver`, `cat-file`, `read-file-at`, `show` and `grep` stay untouched. tsgit has no `apply`, `hash-object`, `checkout-index`, `restore`, `commit -a` or worktree `diff` command; their git rows are recorded for completeness only.
@@ -69,9 +69,9 @@ Fixtures (`printf` bodies): `LF`=`a\nb\n`, `CRLF`=`a\r\nb\r\n`, `MIXED`=`a\r\nb\
 `NUL`=`a\0\r\nb\r\n`, `LONE-CR`=`a\rb\r\n`. Attributes are written to `.git/info/attributes`
 as `* <attr>` unless a probe is about `.gitattributes` placement. Configuration is passed as
 `-c core.autocrlf=<v> -c core.eol=<v>` (omitted for `unset`); tsgit's interop tests write the
-same values to the repository config (ADR-637), which git reads identically.
+same values to the repository config (R-637), which git reads identically.
 `core.eol=native` is `lf` on the probing host (macOS). tsgit's native line ending is
-adapter-supplied (ADR-957): Node `crlf` on win32, `lf` elsewhere; browser and memory `lf` — so
+adapter-supplied (R-957): Node `crlf` on win32, `lf` elsewhere; browser and memory `lf` — so
 every pin below binds every non-Windows cell, and a Windows Node cell pins its `native` /
 unset-`core.eol` rows per platform.
 
@@ -80,7 +80,7 @@ unset-`core.eol` rows per platform.
 - **R1** Blob ids written by `add` (literal, bulk, `--renormalize`) and by `stash push` equal git's for every cell of the add matrix (§D1.1), the edge fixtures (§D1.3), the binary heuristic (§D1.4) and the index-CRLF rule (§D1.5).
 - **R2** Worktree bytes written by every to-worktree route (§D3.5 table) equal git's for every cell of the checkout matrix (§D1.2) and §D1.3.
 - **R3** `status` / `rm` / clean-work-tree / would-overwrite / racy smudge / blame classify a converted worktree file exactly as git does (clean when its converted bytes hash to the index id, §D1.13).
-- **R4** `core.safecrlf=true` refuses with structured data on exactly the routes git dies on (add, add-family bulk, stash push), naming git's first offending path and leaving exactly git's loose objects behind (ADR-954); `warn` (git's default) surfaces a structured notice on exactly the routes git warns on; `false` is silent; status, blame, checkout, archive and renormalization never warn or refuse (§D1.6).
+- **R4** `core.safecrlf=true` refuses with structured data on exactly the routes git dies on (add, add-family bulk, stash push), naming git's first offending path and leaving exactly git's loose objects behind (R-954); `warn` (git's default) surfaces a structured notice on exactly the routes git warns on; `false` is silent; status, blame, checkout, archive and renormalization never warn or refuse (§D1.6).
 - **R5** `ident` collapses on to-git and expands on to-worktree with the hash width of the repository (40 / 64 hex), reproducing both of git's expanders on their respective routes (§D1.9).
 - **R6** Steps compose in git's order: to-git = filter clean → CRLF → ident; to-worktree = ident → CRLF → filter smudge (§D1.10).
 - **R7** Attributes resolve from git's source per route: check-in (worktree, index fallback), checkout (result index, worktree fallback), tree (archive), merged `.gitattributes` with git's conflicted-file rule (renormalize) (§D1.7, §D1.12).
@@ -487,7 +487,7 @@ blob ───────────► [ident expand] ─► [LF→CRLF] ─�
   today calls `resolveFilterDriver` + `applyCleanFilter` / `applySmudgeFilter` calls these instead.
 - **Call sites** — the routes of §D3.5 only.
 
-This placement is ratified by ADR-950 (DC-1 option (a)).
+This placement is ratified by R-950 (DC-1 option (a)).
 
 ### D3. Data shapes and signatures
 
@@ -512,7 +512,7 @@ export interface EolSettings {
   readonly autoCrlf: AutoCrlf;                               // default false
   readonly coreEol?: CoreEol;
   readonly safeCrlf: boolean | 'warn';                    // default 'warn' (git's default)
-  readonly nativeEol: LineEnding;                            // adapter-supplied (ADR-957): Node win32 → crlf, else lf
+  readonly nativeEol: LineEnding;                            // adapter-supplied (R-957): Node win32 → crlf, else lf
 }
 export interface ConversionAttributes {                      // raw resolved values
   readonly text: AttributeValue; readonly crlf: AttributeValue; readonly eol: AttributeValue;
@@ -530,13 +530,13 @@ export interface CrlfToGitInput {
   /** Read lazily: only an `auto*` action with CRLF present consults the index blob. */
   readonly indexHasCrlf: () => Promise<boolean>;
 }
-/** A lossy simulated round trip, with the counts of the same stats pass (ADR-952). */
+/** A lossy simulated round trip, with the counts of the same stats pass (R-952). */
 export interface LineEndingLoss {
   readonly loss: RoundTripLoss;
   readonly crlf: number;                                     // TextStats.crlf of the CRLF step's input
   readonly loneLf: number;                                   // TextStats.loneLf of the CRLF step's input
 }
-/** The refusal / notice payload (ADRs 952, 953): one shape for both. */
+/** The refusal / notice payload (R-952, R-953): one shape for both. */
 export interface EolRoundTrip extends LineEndingLoss { readonly path: FilePath }
 export interface CrlfToGitResult {
   readonly bytes: Uint8Array;                                // same reference when unchanged
@@ -615,7 +615,7 @@ export interface ToGitRequest {
 }
 export interface ToGitResult {
   readonly bytes: Uint8Array;
-  readonly notice?: EolNotice;                                // route 'write' + safeCrlf 'warn' only (ADR-953)
+  readonly notice?: EolNotice;                                // route 'write' + safeCrlf 'warn' only (R-953)
 }
 export const convertToGit = (ctx: Context, request: ToGitRequest): Promise<ToGitResult>;
 
@@ -632,22 +632,22 @@ export const workingTreeStreamTransform = (c: Conversion, blob: ObjectId, settin
 
 `convertToGit` = `applyCleanFilter` → `crlfToGit` → `identToGit`; route `write` arms safecrlf
 from `CrlfToGitResult.roundTrip` — `true` throws `eolRoundTripUnsafe({ path, ...roundTrip })`,
-`warn` returns `notice: { path, ...roundTrip }`, `false` drops it (ADRs 952, 953) — `compare` and
+`warn` returns `notice: { path, ...roundTrip }`, `false` drops it (R-952, R-953) — `compare` and
 `renormalize` never do; `renormalize` ignores the index-CRLF rule. `convertToGit` itself does not
-sequence paths: the index-order gate under `core.safecrlf=true` is the caller's (§D3.7, ADR-954). `convertToWorkingTree` = `identToWorkingTree` (in-core expander) →
+sequence paths: the index-order gate under `core.safecrlf=true` is the caller's (§D3.7, R-954). `convertToWorkingTree` = `identToWorkingTree` (in-core expander) →
 `crlfToWorkingTree` → `applySmudgeFilter`. `renormalizeBuffer(ctx, path, bytes, conversion)` =
 `convertToWorkingTree({ normalizing: true })` then `convertToGit({ route: 'renormalize' })`
 (git `renormalize_buffer`).
 
 Streamed checkout: `writeStreamedBlob(ctx, fullPath, id, mode?, transform?)` — the transform is
-applied to the served chunks inside `writeServedBlob`, after `openServedBlob`, so the ADR-931/932
+applied to the served chunks inside `writeServedBlob`, after `openServedBlob`, so the R-931/R-932
 empty-file refusal is unchanged (§D1.11 pins that `eol=crlf` / `ident` refusals leave the empty
 file). The in-core class is routed exactly like today's `smudgesInCore` branch: `readBlob` →
 `convertToWorkingTree` → `writeWorkingTreeEntry` (a refused read leaves no file, §D1.11
 `text=auto`). Memory: streamed transforms hold one byte (LF→CRLF) or one keyword up to the next
 `$`/LF (ident), as git does; the in-core class holds the whole blob, as git does.
 
-#### D3.4 Attribute providers by direction (ADR-951)
+#### D3.4 Attribute providers by direction (R-951)
 
 ```ts
 // src/application/primitives/internal/read-gitattributes.ts
@@ -674,24 +674,24 @@ no worktree source, unchanged.
 
 `maybeBuildAttributeProvider` goes: every converting route builds its provider lazily, once per
 command (git reads attributes on every conversion). The runner gate stays only where it decided
-filter execution (the filter step itself still no-ops without a runner, ADR-408).
+filter execution (the filter step itself still no-ops without a runner, R-408).
 
 #### D3.5 Routes
 
 | Route (tsgit site) | git | Direction | Attribute source | safecrlf | Streaming |
 |---|---|---|---|---|---|
-| `add` literal + bulk — `add.ts` `cleanConversion` / `stageFromStat` | `index_path` + write | to-git | check-in; index lookup = the locked prior index | armed (`write`); `true`: convert + object write serially — tracked paths first in index order, then untracked in walk order (git's `add_files_to_cache` runs before `add_files`) — one path at a time, stop at the first loss (ADR-954) — literal `stageLiterals` is serial already, bulk gates through `clean-order.ts` (§D3.7); `warn` / `false`: concurrency unchanged | in core (as today) |
+| `add` literal + bulk — `add.ts` `cleanConversion` / `stageFromStat` | `index_path` + write | to-git | check-in; index lookup = the locked prior index | armed (`write`); `true`: convert + object write serially — tracked paths first in index order, then untracked in walk order (git's `add_files_to_cache` runs before `add_files`) — one path at a time, stop at the first loss (R-954) — literal `stageLiterals` is serial already, bulk gates through `clean-order.ts` (§D3.7); `warn` / `false`: concurrency unchanged | in core (as today) |
 | `add --renormalize` (new `AddOptions.renormalize`) — tracked stage-0 regular/symlink entries, skip-worktree skipped, no untracked | `renormalize_tracked_files` | to-git | check-in | never | in core |
 | `status`, `rm`, clean-work-tree, `findWouldOverwrite`, `isWorkingTreeDirty`, stash dirty probe — `compareWorkingTreeDelta` → `cleanWorktreeBytes` | `ce_compare_data` (`index_fd`, no write) | to-git | check-in; index lookup = the entry's own id | never (`compare`) | in core |
 | racy-clean smudge — `smudge-racily-clean.ts` via `compareWorkingTreeDelta` | `ce_smudge_racily_clean_entry` | to-git | check-in | never | in core |
-| `stash push` W-tree — `stash.ts` `hashFileAt` | `index_path` + write | to-git | check-in | armed (`write`): `true` refuses the push, converting + writing in index order and stopping at the first loss (ADR-954) — `projectWorkingTree` hashes serially in index order already | in core |
+| `stash push` W-tree — `stash.ts` `hashFileAt` | `index_path` + write | to-git | check-in | armed (`write`): `true` refuses the push, converting + writing in index order and stopping at the first loss (R-954) — `projectWorkingTree` hashes serially in index order already | in core |
 | `blame` worktree side — `blame.ts` `readWorkingFile` | `fake_working_tree_commit` | to-git | check-in | never | in core |
 | switch, reset --hard, clone, worktree add, sparse apply, path restore — `apply-changeset.ts` `writeBlobToWorkingTree` via `materializeTree` / `applySparseCheckout` | `checkout_entry` | to-worktree | checkout (switch/reset/clone/sparse/worktree), check-in (path restore: `checkout [<rev>] -- <p>`) | — | stream unless `convertsInCore` |
 | merge, cherry-pick, revert, rebase, pull, stash apply/pop outcome writes — `merge.ts` 1758-1808, `apply-merge-to-worktree.ts` `writeChangedOutcome` / `writeMarkedConflict`, `write-distinct-types-sides.ts`, `stash.ts:445` | `unpack_trees` → `checkout_entry` | to-worktree (conflict-marker bytes too) | checkout (result index) | — | by class, as git checks the merged blob out: `convertsInCore` → in-core steps; otherwise the stream transform (streamed `ident` expander, LF→CRLF) run over the in-memory merged / conflict bytes |
 | `archive` — `archive.ts` `readEntryContent`, before `subst.expandFile` | `convert_to_working_tree` | to-worktree | tree (+ info, + `core.attributesFile`) | — | always in core (in-core `ident` expander) |
 | merge renormalize — `build-content-merger.ts` before `resolvePathMergeSpec`; `three-way-tree.ts` modify/delete | `ll_merge` `normalize_file`, `blob_unchanged` | both (`renormalize_buffer`) | index (merged `.gitattributes`, §D1.12) | never | in core |
 
-Adopted under ADR-226 (pinned, not a candidate): the merge-family writes gain the smudge filter
+Adopted under R-226 (pinned, not a candidate): the merge-family writes gain the smudge filter
 along with conversion, because both are `convert_to_working_tree` in git — today those writes run
 neither (code fact, table above). Symlinks (`FILE_MODE.SYMLINK`) and gitlinks bypass every route
 (existing guards in `add.ts` `cleanConversion`, `compareWorkingTreeDelta`, `writeBlobToWorkingTree`
@@ -706,20 +706,20 @@ valueless = true; unknown `eol` = unset). `assertEagerConfigValid` gains
 (tri-state `accepts`), so a bad value refuses every command with `CONFIG_BAD_BOOLEAN_VALUE` in
 file order (§D1.8). `merge.renormalize` is read beside `readConflictStyle` in
 `internal/merge-rename-config.ts` (`readMergeRenormalize`), refusing merge-family commands only.
-`EolSettings` is built once per command from `readConfig(ctx)` (ADR-850) plus the native line
-ending, a `Context` value each platform adapter supplies (ADR-957): `node-adapter.ts` `crlf` on
+`EolSettings` is built once per command from `readConfig(ctx)` (R-850) plus the native line
+ending, a `Context` value each platform adapter supplies (R-957): `node-adapter.ts` `crlf` on
 win32, else `lf` (injectable in the adapter's options for tests of the win32 arm);
 `browser-adapter.ts` and `memory-adapter.ts` `lf`. Never computed in application or domain code,
 never a public option; consumed only where git consults `EOL_NATIVE` (§D3.1 step 4, `core.eol=native`).
 
-#### D3.7 safecrlf data and ordering (ADRs 952, 953, 954)
+#### D3.7 safecrlf data and ordering (R-952, R-953, R-954)
 
 ```ts
 // src/domain/commands/error.ts — EolRoundTrip / LineEndingLoss from src/domain/eol (§D3.1)
 | { readonly code: 'EOL_ROUND_TRIP_UNSAFE'; readonly path: FilePath; readonly loss: RoundTripLoss;
     readonly crlf: number; readonly loneLf: number }
 export const eolRoundTripUnsafe = (roundTrip: EolRoundTrip): TsgitError;
-// notice (core.safecrlf=warn, git's default) — the same shape (ADR-953)
+// notice (core.safecrlf=warn, git's default) — the same shape (R-953)
 export type EolNotice = EolRoundTrip;
 // src/application/commands/add.ts, stash.ts
 AddResult.eolNotices: ReadonlyArray<EolNotice>                    // new field
@@ -727,17 +727,17 @@ StashPushResult ({ kind: 'saved' }).eolNotices: ReadonlyArray<EolNotice>
 ```
 
 `crlf` is the number of CRLF sequences and `loneLf` the number of LF bytes not preceded by CR in
-the CRLF step's input (`gatherTextStats`); git prints neither (tsgit-specific fields, ADR-952).
+the CRLF step's input (`gatherTextStats`); git prints neither (tsgit-specific fields, R-952).
 Notices list the tracked paths first in index order, then the untracked in walk order — bulk add collects them from `stagedOutcomes`, not
 from completion order; `false` yields `[]`, `add --renormalize` yields `[]` by construction, and no
-route writes them to `ctx.logger` (ADR-953).
+route writes them to `ctx.logger` (R-953).
 
 Reconstruction in the interop test: `loss === 'crlf-to-lf'` → `fatal: CRLF would be replaced by LF in <path>` /
 `warning: in the working copy of '<path>', CRLF will be replaced by LF the next time Git touches it`;
 `'lf-to-crlf'` → the LF/CRLF-swapped lines (§D1.6). The refusal is the first offending path in
 git's processing order.
 
-**Ordering under `core.safecrlf=true` (ADR-954).** git converts and writes one path at a time in
+**Ordering under `core.safecrlf=true` (R-954).** git converts and writes one path at a time in
 tracked-first order (tracked paths in index order, then untracked) and dies at the first loss, leaving the blobs written before it (§D1.6: `objects=1`,
 `a1` written, `c3` never hashed). tsgit today:
 
@@ -783,7 +783,7 @@ export interface CleanOrder {
 - Under `'clean'` (`warn`, `false`) `admitWrite` resolves at once and `halt` is never called:
   today's concurrency is unchanged.
 
-#### D3.8 Renormalize in merges (ADR-956)
+#### D3.8 Renormalize in merges (R-956)
 
 - `parseOrtStrategyOptions` returns `renormalize?: boolean` in `OrtStrategyOptions` instead of
   throwing; `merge.renormalize` supplies the default; `-X` wins (§D1.12 `no-renormalize`).
@@ -815,7 +815,7 @@ export interface CleanOrder {
   §D1.11); `MAX_WORKING_TREE_BLOB_BYTES` caps still apply before conversion. `core.bigFileThreshold`
   is not consulted by conversion.
 - **`core.safecrlf=true`** — bulk add converts and writes one path at a time in index order,
-  whether or not any path converts, as ADR-954 words it (§D3.7); R11's no-copy fast path is unaffected; literal add and `stash push` are serial already. The cost lands only on that
+  whether or not any path converts, as R-954 words it (§D3.7); R11's no-copy fast path is unaffected; literal add and `stash push` are serial already. The cost lands only on that
   non-default setting: under `warn` (git's default) and `false` the writes stay concurrent, and the
   `bench:ab` runs above use the default.
 
@@ -845,36 +845,36 @@ attribute directions).
 |---|---|---|
 | P1 text stats + CRLF action | `src/domain/eol/{text-stats,crlf-action,crlf-conversion,lf-to-crlf-transform,index}.ts` | Signatures §D3.1; rules §D3.1 table; fixtures §D1.1–§D1.5; property siblings `*.properties.test.ts` (§Test strategy). No imports outside `src/domain`. `AttributeValue` from `src/domain/attributes/attribute-value.ts`. |
 | P2 ident | `src/domain/eol/{ident,ident-transform}.ts` | Both expanders, collapse, sha1/sha256 width (`oidHex` length from caller); fixtures §D1.9 incl. the divergence blob. |
-| P3 config | `config-read.ts` `ParsedConfig.core`, `applyCoreEntry`; new finders beside `findFirstInvalidLogAllRefUpdates`; `repo-state.ts` `assertEagerConfigValid`; `internal/merge-rename-config.ts` `readMergeRenormalize`; native line ending per ADR-957: a `Context` value supplied by `src/adapters/node/node-adapter.ts` (win32 → `crlf`, else `lf`, injectable via its options), `src/adapters/browser/browser-adapter.ts` and `src/adapters/memory/memory-adapter.ts` (`lf`), threaded like `Context.runtime` (`src/ports/context.ts`, `src/repository/compose-adapters.ts`) | Pins §D1.8; tests extend `test/unit/application/primitives/config-read*.test.ts` and the eager-gate suite. |
+| P3 config | `config-read.ts` `ParsedConfig.core`, `applyCoreEntry`; new finders beside `findFirstInvalidLogAllRefUpdates`; `repo-state.ts` `assertEagerConfigValid`; `internal/merge-rename-config.ts` `readMergeRenormalize`; native line ending per R-957: a `Context` value supplied by `src/adapters/node/node-adapter.ts` (win32 → `crlf`, else `lf`, injectable via its options), `src/adapters/browser/browser-adapter.ts` and `src/adapters/memory/memory-adapter.ts` (`lf`), threaded like `Context.runtime` (`src/ports/context.ts`, `src/repository/compose-adapters.ts`) | Pins §D1.8; tests extend `test/unit/application/primitives/config-read*.test.ts` and the eager-gate suite. |
 | P4 attribute directions | `internal/read-gitattributes.ts` `buildAttributeProviderFrom`, `DirReader`, `workTreeDirReader`, `treeDirReader`; remove `maybeBuildAttributeProvider` callers' runner gate | Pins §D1.7, §D1.12; index blob read through `readBlob` with the existing `assertDeclaredSizeWithinCap` / `MAX_GITATTRIBUTES_BYTES` guard. |
 | P5 resolve + compose | `resolve-conversion.ts`, `internal/convert-blob.ts`; `write-working-tree-file.ts` `writeStreamedBlob`/`writeServedBlob` gain `transform?` | Reuse `applyCleanFilter`, `applySmudgeFilter`, `smudgesInCore`, `SmudgeTarget`; pins §D1.10, §D1.11. |
-| P6 to-git routes | `add.ts` (`cleanConversion`, new `renormalize` option), `compare-working-tree-entry.ts` (`cleanWorktreeBytes`), `stash.ts` (`hashFileAt`, `projectWorkingTree`), `blame.ts` (`readWorkingFile`), result shapes for notices (`AddResult.eolNotices`, `StashPushResult` `saved`.`eolNotices`, ADR-953), the `core.safecrlf=true` index-order gate (ADR-954) in `internal/clean-order.ts` | Pins §D1.1, §D1.5, §D1.6, §D1.12 (`--renormalize`), §D1.13. Sequencing host (§D3.7): `clean-order.ts` `withCleanOrder`, `CleanOrder.enlist`/`release`, `admitClean`/`releaseClean` — today `admitClean`/`releaseClean` are called only by `apply-clean-filter.ts` `runInOrder`, and `withCleanOrder` by `add.ts` `dispatchInCleanOrder` and `status.ts` (compare route, stays `'clean'`); add.ts reaches it through `stageWalkedEntries` (← `stageIgnoredWalk`, `addAll`) → `dispatchInCleanOrder` → `dispatchWalkEntry` (`enlist`, `limiterFor(ctx, 'ioBound')`, `.finally(release)`); `admitWrite` lands in `writeCleanedBlob` between `readContent` and the conversion. Literal `stageLiterals` and stash `projectWorkingTree` are serial already. Adjacent stat guard to check first: `statOnlyVerdict` reports `modified` on any `fileSize` ≠ worktree size, while git falls back to a content compare when the recorded size is 0 (`ie_modified`); with conversion the worktree size differs from the blob size, so any route recording a 0 or blob-sized `fileSize` must be proven against git (`autocrlf=true`, `reset --mixed`, then `status`; git leaves `size: 0` there, §D1.13-style probe). |
+| P6 to-git routes | `add.ts` (`cleanConversion`, new `renormalize` option), `compare-working-tree-entry.ts` (`cleanWorktreeBytes`), `stash.ts` (`hashFileAt`, `projectWorkingTree`), `blame.ts` (`readWorkingFile`), result shapes for notices (`AddResult.eolNotices`, `StashPushResult` `saved`.`eolNotices`, R-953), the `core.safecrlf=true` index-order gate (R-954) in `internal/clean-order.ts` | Pins §D1.1, §D1.5, §D1.6, §D1.12 (`--renormalize`), §D1.13. Sequencing host (§D3.7): `clean-order.ts` `withCleanOrder`, `CleanOrder.enlist`/`release`, `admitClean`/`releaseClean` — today `admitClean`/`releaseClean` are called only by `apply-clean-filter.ts` `runInOrder`, and `withCleanOrder` by `add.ts` `dispatchInCleanOrder` and `status.ts` (compare route, stays `'clean'`); add.ts reaches it through `stageWalkedEntries` (← `stageIgnoredWalk`, `addAll`) → `dispatchInCleanOrder` → `dispatchWalkEntry` (`enlist`, `limiterFor(ctx, 'ioBound')`, `.finally(release)`); `admitWrite` lands in `writeCleanedBlob` between `readContent` and the conversion. Literal `stageLiterals` and stash `projectWorkingTree` are serial already. Adjacent stat guard to check first: `statOnlyVerdict` reports `modified` on any `fileSize` ≠ worktree size, while git falls back to a content compare when the recorded size is 0 (`ie_modified`); with conversion the worktree size differs from the blob size, so any route recording a 0 or blob-sized `fileSize` must be proven against git (`autocrlf=true`, `reset --mixed`, then `status`; git leaves `size: 0` there, §D1.13-style probe). |
 | P7 to-worktree routes | `apply-changeset.ts` (`writeBlobToWorkingTree`, `createLazyProvider`, direction option), `materialize-tree.ts`, `merge.ts` 1758-1808, `apply-merge-to-worktree.ts`, `write-distinct-types-sides.ts`, `stash.ts:445`, `archive.ts` `readEntryContent` | Pins §D1.2, §D1.3, §D1.7, §D1.9 (route-specific expander), §D1.11, §D1.13. |
 | P8 renormalize merges | `strategy-options.ts` (lift lines 139-140; `Parsed.renormalize` → `OrtStrategyOptions.renormalize`), `merge.ts` doc lines 227-228, `build-content-merger.ts`, `three-way-tree.ts` (`BlobUnchanged`), cherry-pick / revert / rebase / stash / pull wiring of `merge.renormalize` | Pins §D1.12. |
 
 ## Decision candidates
 
-Adopted under ADR-226 without a candidate (git settles them, pinned in §D1): every conversion rule
+Adopted under R-226 without a candidate (git settles them, pinned in §D1): every conversion rule
 of §D1.1–§D1.5 incl. the legacy `crlf` attribute and `text=input`; git's step order (§D1.10);
 the three attribute directions and the renormalize attribute rule (§D1.7, §D1.12); streaming vs
 in-core per class with git's two `ident` expanders (§D1.9, §D1.11); safecrlf armed only on
 object-writing to-git routes (§D1.6); config grammar and refusal scope (§D1.8); merge-family
 writes gaining conversion **and** smudge (§D3.5); racy smudge and blame converting (§D1.13).
 
-Every candidate below was ruled by the user (ADRs 950–957); the Ruling column records the option
+Every candidate below was ruled by the user (R-950–R-957); the Ruling column records the option
 taken. Two rulings deviate from the recommendation (DC-3a, DC-3c) and are folded into §D3.1,
 §D3.3, §D3.5, §D3.7, §D3.9, P6 and §Test strategy.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why | Ruling |
 |---|---|---|---|---|---|
-| DC-1 | Where conversion sits (user point 1) | (a) generalise the existing clean/smudge pipeline into `convertToGit` / `convertToWorkingTree` primitives over pure `src/domain/eol` steps, replacing the filter calls at every site; (b) a separate EOL primitive called next to the filter step at each site; (c) a port-level `FileSystem` decorator converting on read/write | (a) | git's order interleaves filter, CRLF and ident (§D1.10) and the stream/in-core class depends on all three (§D1.11) — one resolver and one composer keep that in one place. (b) duplicates ordering at ~12 sites. (c) cannot see attributes, the index blob or the blob id (ident, index-CRLF rule) and would convert `.git/` reads. | option (a) — ADR-950 |
-| DC-2 | Attribute-source API (user point 2; the behaviour itself is pinned, §D1.7) | (a) one `buildAttributeProvider(ctx, direction)` with `worktree-first` / `index-first` / `index-only` / `tree`; (b) four named factories; (c) keep the worktree-only provider for checkout writes (diverges: §D1.7 `switch` and `reset --hard` rows) | (a) | One factory and one `DirReader` composition; existing callers without a direction keep today's reader. (c) breaks the switch-introduces-`.gitattributes` case (§D1.7) and leaves smudge filters on the same worktree-only source. | option (a) — ADR-951 Shipped: three kinds — `worktree-first` / `index-first` / `tree`; `index-only` was folded into `index-first` once the review pinned git's worktree fallback under renormalize. |
-| DC-3a | safecrlf refusal data (user point 3) | (a) `EOL_ROUND_TRIP_UNSAFE { path, loss: 'crlf-to-lf' \| 'lf-to-crlf' }`; (b) (a) plus counts of the line endings that would change (`crlf` / `loneLf` from the stats); (c) reuse a generic code (`UNSUPPORTED_OPERATION`) with a reason string | (a) | Exactly what git's message carries; both directions reconstruct git's text (§D3.7). (b) adds data git never exposes (YAGNI, cheap to add later). (c) is a rendered reason, against ADR-249. | option (b) — ADR-952 — deviates from recommendation |
-| DC-3b | safecrlf `warn` channel (git's default, so it fires on ordinary adds) | (a) structured notices on the command result (`AddResult.eolNotices` and the stash-push result); (b) `ctx.logger?.warn?.(message, { code, path, loss })` like the rename-limit warning; (c) both | (a) | Data on the result is ADR-249's shape and testable without a logger; (b) is the house precedent for informational text but makes the data optional and unordered; (c) duplicates. | option (a) — ADR-953 |
-| DC-3c | Objects written before a `safecrlf=true` refusal | (a) refuse with the first offending path in index order and accept that other paths' blobs written concurrently may differ from git's set (all unreachable); (b) run conversion + write in index order whenever `core.safecrlf=true`, reproducing git's exact object set (§D1.6 `objects=1`) | (a) | The refusal data, index and refs match git exactly; only unreachable loose objects can differ, and (b) serialises every add under `safecrlf=true`. | option (b) — ADR-954 — deviates from recommendation |
-| DC-4 | `ident` in the first run (user point 4) | (a) in scope: collapse, both expanders, sha1/sha256; (b) collapse only (blob ids right), expansion later; (c) out of scope: refuse with `UNSUPPORTED_OPERATION` when `ident` engages | (a) | Today an `ident` path already gets a wrong blob id (stores `$Id: … $` verbatim, §D1.9); the scanners are small pure functions with property tests, and the stream transform slot exists for LF→CRLF anyway. (b) leaves worktrees unexpanded and `status` disagreeing with git. | option (a) — ADR-955 |
-| DC-5 | Renormalize scope (user point 5) | (a) full git: `-X renormalize` / `no-renormalize` on merge, `merge.renormalize` on every merge-ort consumer, normalization before driver dispatch, modify/delete `blob_unchanged`, `add --renormalize`; (b) `merge -X renormalize` + `add --renormalize` only, config later; (c) (a) without the modify/delete rule | (a) | All of it is pinned (§D1.12) and shares one `renormalizeBuffer`; (b) leaves cherry-pick / rebase with `merge.renormalize=true` conflicting where git merges cleanly; (c) leaves a pinned modify/delete divergence. | option (a) — ADR-956 |
-| DC-6 | Native line ending (`core.eol=native`, and `core.eol` unset under `text`) where git's compile-time choice has no equivalent | (a) adapter-supplied: Node adapter `process.platform === 'win32'` → crlf else lf; browser and memory → lf; (b) always lf (git on Linux/macOS); (c) an `openRepository` option defaulting to (a) | (a) | Matches the git a user would run beside tsgit on each OS (Git for Windows compiles native CRLF); the browser has no OS line ending, and lf matches the in-repo form. (c) adds a knob nobody asked for (YAGNI); it can be layered on (a) later. | option (a) — ADR-957 |
+| DC-1 | Where conversion sits (user point 1) | (a) generalise the existing clean/smudge pipeline into `convertToGit` / `convertToWorkingTree` primitives over pure `src/domain/eol` steps, replacing the filter calls at every site; (b) a separate EOL primitive called next to the filter step at each site; (c) a port-level `FileSystem` decorator converting on read/write | (a) | git's order interleaves filter, CRLF and ident (§D1.10) and the stream/in-core class depends on all three (§D1.11) — one resolver and one composer keep that in one place. (b) duplicates ordering at ~12 sites. (c) cannot see attributes, the index blob or the blob id (ident, index-CRLF rule) and would convert `.git/` reads. | option (a) — R-950 |
+| DC-2 | Attribute-source API (user point 2; the behaviour itself is pinned, §D1.7) | (a) one `buildAttributeProvider(ctx, direction)` with `worktree-first` / `index-first` / `index-only` / `tree`; (b) four named factories; (c) keep the worktree-only provider for checkout writes (diverges: §D1.7 `switch` and `reset --hard` rows) | (a) | One factory and one `DirReader` composition; existing callers without a direction keep today's reader. (c) breaks the switch-introduces-`.gitattributes` case (§D1.7) and leaves smudge filters on the same worktree-only source. | option (a) — R-951 Shipped: three kinds — `worktree-first` / `index-first` / `tree`; `index-only` was folded into `index-first` once the review pinned git's worktree fallback under renormalize. |
+| DC-3a | safecrlf refusal data (user point 3) | (a) `EOL_ROUND_TRIP_UNSAFE { path, loss: 'crlf-to-lf' \| 'lf-to-crlf' }`; (b) (a) plus counts of the line endings that would change (`crlf` / `loneLf` from the stats); (c) reuse a generic code (`UNSUPPORTED_OPERATION`) with a reason string | (a) | Exactly what git's message carries; both directions reconstruct git's text (§D3.7). (b) adds data git never exposes (YAGNI, cheap to add later). (c) is a rendered reason, against R-249. | option (b) — R-952 — deviates from recommendation |
+| DC-3b | safecrlf `warn` channel (git's default, so it fires on ordinary adds) | (a) structured notices on the command result (`AddResult.eolNotices` and the stash-push result); (b) `ctx.logger?.warn?.(message, { code, path, loss })` like the rename-limit warning; (c) both | (a) | Data on the result is R-249's shape and testable without a logger; (b) is the house precedent for informational text but makes the data optional and unordered; (c) duplicates. | option (a) — R-953 |
+| DC-3c | Objects written before a `safecrlf=true` refusal | (a) refuse with the first offending path in index order and accept that other paths' blobs written concurrently may differ from git's set (all unreachable); (b) run conversion + write in index order whenever `core.safecrlf=true`, reproducing git's exact object set (§D1.6 `objects=1`) | (a) | The refusal data, index and refs match git exactly; only unreachable loose objects can differ, and (b) serialises every add under `safecrlf=true`. | option (b) — R-954 — deviates from recommendation |
+| DC-4 | `ident` in the first run (user point 4) | (a) in scope: collapse, both expanders, sha1/sha256; (b) collapse only (blob ids right), expansion later; (c) out of scope: refuse with `UNSUPPORTED_OPERATION` when `ident` engages | (a) | Today an `ident` path already gets a wrong blob id (stores `$Id: … $` verbatim, §D1.9); the scanners are small pure functions with property tests, and the stream transform slot exists for LF→CRLF anyway. (b) leaves worktrees unexpanded and `status` disagreeing with git. | option (a) — R-955 |
+| DC-5 | Renormalize scope (user point 5) | (a) full git: `-X renormalize` / `no-renormalize` on merge, `merge.renormalize` on every merge-ort consumer, normalization before driver dispatch, modify/delete `blob_unchanged`, `add --renormalize`; (b) `merge -X renormalize` + `add --renormalize` only, config later; (c) (a) without the modify/delete rule | (a) | All of it is pinned (§D1.12) and shares one `renormalizeBuffer`; (b) leaves cherry-pick / rebase with `merge.renormalize=true` conflicting where git merges cleanly; (c) leaves a pinned modify/delete divergence. | option (a) — R-956 |
+| DC-6 | Native line ending (`core.eol=native`, and `core.eol` unset under `text`) where git's compile-time choice has no equivalent | (a) adapter-supplied: Node adapter `process.platform === 'win32'` → crlf else lf; browser and memory → lf; (b) always lf (git on Linux/macOS); (c) an `openRepository` option defaulting to (a) | (a) | Matches the git a user would run beside tsgit on each OS (Git for Windows compiles native CRLF); the browser has no OS line ending, and lf matches the in-repo form. (c) adds a knob nobody asked for (YAGNI); it can be layered on (a) later. | option (a) — R-957 |
 
 ## Test strategy
 
@@ -896,7 +896,7 @@ taken. Two rulings deviate from the recommendation (DC-3a, DC-3c) and are folded
 
 **Interop** — `test/integration/eol-conversion-interop.test.ts` (scrubbed env via `runGit` / `runGitBytes` from `test/integration/interop-helpers.ts`, repo config instead of `-c`, `merge.conflictStyle=merge` pinned):
 - `add` matrix (§D1.1, 16 × 7 × 5 blob ids) and checkout matrix (§D1.2, full 16 rows) driven as tables, both tools, compared byte for byte (`ls-files -s`, file bytes).
-- §D1.3 edges, §D1.4 heuristic, §D1.5 index rule, §D1.6 safecrlf (git's lines reconstructed from `path` + `loss`; `crlf` / `loneLf` cross-checked against counts computed from the fixture bytes in the test; after the `a1` / `b2` / `c3` refusal — literal `add a1 b2 c3` and bulk `add .` — the index **and** the loose-object set, count and ids, equal git's: `objects=1`, `a1`'s blob, no `c3` blob; `stash push` under `safecrlf=true` compared to git's loose blobs the same way — ADR-954's scope; the full loose-object set of a refused `stash push` (trees, commits) is not pinned in §D1.6, so P6 pins it against git before coding and raises any non-blob difference as a finding), §D1.7 attribute sources per command, §D1.9 ident incl. sha256 and the divergence blob on checkout vs archive, §D1.10 order (with a `tr`-based filter, node only), §D1.11 corrupt-object residue (`eol=crlf` / `ident` leave the empty file, `text=auto` none), §D1.12 renormalize merge / cherry-pick / rebase / modify-delete / conflicted `.gitattributes`, §D1.13 status, stash, archive (tar and zip), blame, racy smudge (> 1 s settle sleeps: git's racy guard is second-resolution).
+- §D1.3 edges, §D1.4 heuristic, §D1.5 index rule, §D1.6 safecrlf (git's lines reconstructed from `path` + `loss`; `crlf` / `loneLf` cross-checked against counts computed from the fixture bytes in the test; after the `a1` / `b2` / `c3` refusal — literal `add a1 b2 c3` and bulk `add .` — the index **and** the loose-object set, count and ids, equal git's: `objects=1`, `a1`'s blob, no `c3` blob; `stash push` under `safecrlf=true` compared to git's loose blobs the same way — R-954's scope; the full loose-object set of a refused `stash push` (trees, commits) is not pinned in §D1.6, so P6 pins it against git before coding and raises any non-blob difference as a finding), §D1.7 attribute sources per command, §D1.9 ident incl. sha256 and the divergence blob on checkout vs archive, §D1.10 order (with a `tr`-based filter, node only), §D1.11 corrupt-object residue (`eol=crlf` / `ident` leave the empty file, `text=auto` none), §D1.12 renormalize merge / cherry-pick / rebase / modify-delete / conflicted `.gitattributes`, §D1.13 status, stash, archive (tar and zip), blame, racy smudge (> 1 s settle sleeps: git's racy guard is second-resolution).
 - Fixtures: the five matrix fixtures plus `nul-lf`, `lone-cr-lf`, `trail-cr`, `no-eol`, `crlf-no-eol`, the §D1.4 heuristic files, the §D1.6 `a1` / `b2` / `c3` partial-failure trio, the §D1.9 ident blobs, and the §D1.12 two-branch histories, built by a shared `buildEolFixtures(dir)` in the suite.
 - Existing suites extended, not duplicated: `filter-clean-smudge-interop.test.ts` (filter + text order), `stash-interop.test.ts`, `archive-interop.test.ts`, `status-racy-clean-interop.test.ts`, `merge-driver-interop.test.ts` (renormalize before an external driver).
 
@@ -905,12 +905,12 @@ taken. Two rulings deviate from the recommendation (DC-3a, DC-3c) and are folded
 ## Out of scope
 
 - `working-tree-encoding` and `core.checkRoundtripEncoding` — iconv transcoding, separate backlog item; the step slot exists in the composed order.
-- Global / system config for `core.autocrlf` / `core.eol` / `core.safecrlf` — backlog 32.7 (ADR-637 repository-local reads).
+- Global / system config for `core.autocrlf` / `core.eol` / `core.safecrlf` — backlog 32.7 (R-637 repository-local reads).
 - `ls-files --eol` / `git check-attr` reporting — no such tsgit surfaces.
 - `core.whitespace` / `apply --whitespace` — unrelated whitespace policy.
 - `git apply` / `am` conversion — tsgit has no `apply` command.
 - `git diff --no-index` and worktree `git diff` (the die→warn downgrade, §D1.6) — tsgit's `diff` is tree-to-tree only.
 - `hash-object`, `checkout-index`, `restore`, `commit -a` — no tsgit command; their pins document git's route split only.
 - The pack-vs-loose write of unconverted files above `core.bigFileThreshold` on `add` (§D1.11 `none` row) — a pre-existing gap independent of conversion.
-- `attr.tree` / `--attr-source` and bare-repository attribute reads — unchanged (ADR-302 notes).
+- `attr.tree` / `--attr-source` and bare-repository attribute reads — unchanged (R-302 notes).
 - Delayed (`delay`-capability) process-filter checkout — unchanged filter scope.

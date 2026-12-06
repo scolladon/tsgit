@@ -8,7 +8,7 @@
  * `tooling/audit-write-surfaces.allowlist.json`). Static analysis only —
  * does not invoke `git` (the matrix CI jobs do that).
  *
- * Posture: ships warn-only on the sweep PR (ADR-139). The audit emits
+ * Posture: ships warn-only on the sweep PR (R-139). The audit emits
  * the report and a stderr warning for any gap, but exits 0 unless
  * `--blocking` is passed.
  */

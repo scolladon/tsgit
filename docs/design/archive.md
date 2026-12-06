@@ -3,10 +3,10 @@
 > Brief: Ship the Tier-1 `archive` command — git's `git archive`: export a tree-ish
 > as a structured **tree→entry stream** (per entry: path, raw git mode, oid, blob
 > bytes). The tar/zip byte framing is a thin, *separable* serializer — a
-> data-interchange format (ADR-249), not human display — kept isolated so a consumer
+> data-interchange format (R-249), not human display — kept isolated so a consumer
 > can swap in its own container. Rendering concerns (prefix, compression level,
 > mtime, mode-umask) are **not** baked into the data surface.
-> Status: draft → self-reviewed ×3 → accepted → revised to ADRs 415–419 (zip folded into scope; raw-DEFLATE port capability)
+> Status: draft → self-reviewed ×3 → accepted → revised to R-415–R-419 (zip folded into scope; raw-DEFLATE port capability)
 
 ## Context
 
@@ -16,24 +16,24 @@ structurally-invasive layout change; it composes existing read primitives.
 
 Constraints it inherits:
 
-- **Prime directive (ADR-226):** replicate git's observable DATA and on-disk
+- **Prime directive (R-226):** replicate git's observable DATA and on-disk
   behaviour byte-for-byte. `archive` reads only; its faithfulness surface is *which
   entries it emits, in what order, with which oids/modes*, plus *the resolved commit
   oid + committer time* (the metadata git stamps into a tar pax global header / zip
   comment), plus *the refusal conditions* — all pinned empirically below and frozen
   by an interop test.
-- **Structured-output (ADR-249):** the library emits **data** (paths, modes, oids,
+- **Structured-output (R-249):** the library emits **data** (paths, modes, oids,
   blob bytes, the resolved commit oid + timestamp); *representing* it — the `--prefix`
   string, the compression level, the mtime, the tar `umask`-masked mode bits — is the
-  **caller's** job. Per ADR-249 a command surface "must not … return a pre-rendered
+  **caller's** job. Per R-249 a command surface "must not … return a pre-rendered
   line/`bytes`": therefore the `archive` **command** returns the structured entry
   stream and never tar/zip bytes. The tar/zip framing is a distinct, isolated,
   swappable serializer function — the brief's "a consumer can swap in its own
-  container". `describe` (ADR-249) is the precedent: ship the fields, let the consumer
+  container". `describe` (R-249) is the precedent: ship the fields, let the consumer
   format.
 - **Hexagonal tiers:** `repository → commands → primitives → domain`. `archive` is a
   Tier-1 command built from Tier-2 primitives — the same blocks a library user gets.
-- **Blob streaming (ADRs 383–394):** blob bytes can be arbitrarily large; the snapshot
+- **Blob streaming (R-383–R-394):** blob bytes can be arbitrarily large; the snapshot
   surface streams them rather than buffering whole trees. The entry surface must be
   lazy (an `AsyncIterable`), not an eagerly-materialised array of `Uint8Array`s.
 
@@ -85,7 +85,7 @@ offsets. `src/domain/storage/crc32.ts:crc32(data): number` already exists (used 
 `ctx.compressor`). `ctx.compressor.deflate(data, level?)` emits **zlib (RFC 1950)** —
 2-byte header + adler32 trailer. zip method 8 needs **raw DEFLATE (RFC 1951)** — no zlib
 wrapper — plus a CRC32; both are already reachable with **zero new dependencies and no
-browser shim** (ADR-417). node's `src/adapters/node/node-compressor.ts` imports
+browser shim** (R-417). node's `src/adapters/node/node-compressor.ts` imports
 `node:zlib`, which also exposes `deflateRawSync` (mirror the existing `deflate` level
 handling at `node-compressor.ts:33`); the browser
 (`src/adapters/browser/browser-compressor.ts:20`) and memory
@@ -95,7 +95,7 @@ handling at `node-compressor.ts:33`); the browser
 `fetch-pack`). So zip ships in v1 behind one **additive** port method —
 `deflateRaw(data, level?): Promise<Uint8Array>` — with node/browser/memory
 implementations; `deflate` is untouched, and tar needs no compression at all. (This
-retires the old "defer zip" asymmetry — see DC2 / ADR-417.)
+retires the old "defer zip" asymmetry — see DC2 / R-417.)
 
 **Tier-1 surface gates** (mirror `fsck`): barrel `src/application/commands/index.ts`
 (alphabetical — `archive` between `add` and `blame`); facade `src/repository.ts`
@@ -106,10 +106,10 @@ commands/archive.md` + a row in `docs/use/commands/README.md`; `README.md` count
 → 41`; `reports/api.json` regenerate (prepush `check:doc-typedoc`); `test/parity/
 scenarios/archive.scenario.ts` + registration; `docs/BACKLOG.md` `24.4 → [x]`. The
 **tar + zip serializers + `ArchiveEntry`** are *also* public (the swap-point, DC4 /
-ADR-418): barrel exports through `domain/archive/` (`tar.ts`, `zip.ts`) → `src/index.ts`,
+R-418): barrel exports through `domain/archive/` (`tar.ts`, `zip.ts`) → `src/index.ts`,
 entering `reports/api.json` and the docs alongside `archive` (so a consumer can frame
 their own `ArchiveEntry` stream in either container). Separately, the **`deflateRaw`
-port capability** (ADR-417) adds a method to the `Compressor` interface
+port capability** (R-417) adds a method to the `Compressor` interface
 (`src/ports/compressor.ts`) + its node/browser/memory implementations + every
 `Compressor` test double, each with its own unit test — additive, `deflate` untouched.
 
@@ -118,21 +118,21 @@ port capability** (ADR-417) adds a method to the `Compressor` interface
 When this ships:
 
 1. `repo.archive(opts)` resolves a **required** tree-ish and returns a structured
-   `ArchiveResult` (ADR-415) carrying (a) the resolved `tree` oid, (b) the peeled
+   `ArchiveResult` (R-415) carrying (a) the resolved `tree` oid, (b) the peeled
    `commit` oid + `commitTime` when the rev reaches a commit (both `undefined` for a
    bare tree), and (c) `entries`: an `AsyncIterable<ArchiveEntry>` of
-   `{ path, mode, oid, content? }`. It returns **no** tar/zip bytes (ADR-249).
+   `{ path, mode, oid, content? }`. It returns **no** tar/zip bytes (R-249).
 2. The `entries` sequence — paths, **raw git modes**, oids, the presence/absence of
    `content`, the inclusion of directory and gitlink entries, and the order — matches
    exactly what `git archive` frames for the same tree-ish, proven by reconstructing
    git's **tar and zip** bytes from the structured fields inside the interop test
    (byte-equal vs the real binary).
-3. The tar serializer (ADR-416/418) is an **isolated, pure, zero-dep, swappable**
+3. The tar serializer (R-416/R-418) is an **isolated, pure, zero-dep, swappable**
    function that consumes an `ArchiveEntry` stream + caller-supplied rendering inputs
    (`prefix`, `mtime`, `umask`, `uname`/`gname`) and yields `AsyncIterable<Uint8Array>`
    whose bytes equal `git archive --format=tar` (default `umask` `0o0002`,
    `uname`/`gname` `root`, `mtime` = `commitTime`).
-4. The zip serializer (ADR-417/418) is an **isolated, swappable** function **pure over
+4. The zip serializer (R-417/R-418) is an **isolated, swappable** function **pure over
    an injected `deflateRaw` callback** (reusing in-tree `crc32`), consuming the same
    `ArchiveEntry` stream + caller-supplied rendering inputs (`prefix`, `mtime`,
    `tzOffsetMinutes`, `level`) and yielding `AsyncIterable<Uint8Array>` whose bytes
@@ -141,15 +141,15 @@ When this ships:
 5. The `Compressor` port gains `deflateRaw(data, level?): Promise<Uint8Array>` (raw
    DEFLATE, RFC 1951) — **additive**, with node (`node:zlib` `deflateRawSync`), browser
    and memory (`CompressionStream('deflate-raw')`) implementations; existing `deflate`
-   is untouched (ADR-417).
+   is untouched (R-417).
 6. `archive` is **read-only**: it never writes objects, refs, or any state file.
-7. Refusal conditions match git (pinned matrix R1–R4; gate ADR-419): outside a
+7. Refusal conditions match git (pinned matrix R1–R4; gate R-419): outside a
    repository → `assertRepository`'s `notARepository`; unresolvable / unborn-HEAD rev →
    the rev-vocabulary error (git `fatal: not a valid object name`); a tree-ish that
    resolves to a **blob** → refuse (git `fatal: not a tree object: <sha>`). Refusals are
    thrown, faithfully; a successful resolve never throws mid-stream for a healthy tree.
 8. The entry stream is **lazy** (blob bytes hydrated per entry as iterated), honouring
-   the blob-streaming direction (ADRs 383–394) — no whole-tree buffering.
+   the blob-streaming direction (R-383–R-394) — no whole-tree buffering.
 
 ## Design
 
@@ -268,13 +268,13 @@ _Archive framing:_
 **DOS-time note (load-bearing non-determinism).** git derives the DOS mod-time/date from
 `mtime` via `localtime`, so it is **machine-TZ-dependent** (pinned: UTC `0xa1a6/0x3287`,
 `+0200` `0xb1a6/0x3287`, `+0530` next-day `0x0d66/0x3288`). The library must not read the
-clock/TZ implicitly (ADR-249, determinism): the zip serializer takes the DOS-time
+clock/TZ implicitly (R-249, determinism): the zip serializer takes the DOS-time
 **`tzOffsetMinutes`** as a caller rendering input (default `0` = UTC) and computes the DOS
 fields from `mtime` at that offset; the interop test runs `git archive --format=zip`
 under `TZ=UTC` so both sides break the time down in UTC → byte-identical. The `UT`
 extra-field timestamp is the raw epoch `commitTime` and is **TZ-independent**.
 
-**Byte-identity contract (ADR-417) — empirically pinned, method-8 byte-equality is NOT
+**Byte-identity contract (R-417) — empirically pinned, method-8 byte-equality is NOT
 universal.** The raw-DEFLATE bitstream is zlib-implementation-coupled. Verified against
 git 2.54.0: a highly-compressible blob (`20000×'A'` → git 37 bytes `edc1…f060`) coincides
 with node:zlib at default/`-1`/`6`/`9`, **but** a varied 69-byte `.gitmodules` **diverges**
@@ -317,9 +317,9 @@ Default `git archive` format (no `--format`) is **tar** (pax global header obser
 Hexagonal, Tier-1 command composed from existing read primitives, plus a net-new
 `domain/archive/` serializer module — `tar.ts` (pure, zero-dep) and `zip.ts` (pure over
 an injected `deflateRaw`, reusing in-tree `crc32`) — and one **additive** `deflateRaw`
-method on the `Compressor` port (ADR-417). The entry walk stays internal to the command
+method on the `Compressor` port (R-417). The entry walk stays internal to the command
 (no second consumer yet → YAGNI, mirroring fsck keeping its reachability closure inline;
-promote to a public primitive only when a real consumer lands; ADR-418).
+promote to a public primitive only when a real consumer lands; R-418).
 
 **Pipeline (`archive(ctx, opts)`):**
 
@@ -371,7 +371,7 @@ interface ArchiveEntry {
 / else regular). `content` present iff the entry is a blob or symlink. Branded
 `FilePath`/`FileMode`/`ObjectId` reused from `src/domain/objects/`.
 
-**Serializer (separate, pure, swappable — `domain/archive/tar.ts`, ADR-416/418):**
+**Serializer (separate, pure, swappable — `domain/archive/tar.ts`, R-416/R-418):**
 
 ```ts
 // pure, zero-dep; the consumer's swap-point. NOT returned by the command.
@@ -391,7 +391,7 @@ symlink target in `linkname`) + 512-padded content, then the EOF zero-blocks pad
 `pre/a.txt` …).
 
 **Serializer (separate, swappable, pure-over-injection — `domain/archive/zip.ts`,
-ADR-417/418):**
+R-417/R-418):**
 
 ```ts
 // pure over an injected raw-DEFLATE callback; the consumer's swap-point. NOT returned by the command.
@@ -404,7 +404,7 @@ function zipArchive(
 
 zip has **no** `umask`/`uname`/`gname` (it writes the raw git mode, table **Z**), but it
 does need `tzOffsetMinutes` (default `0` = UTC) for the DOS time fields. `deflateRaw` is
-**injected** (ADR-418): the library wires `ctx.compressor.deflateRaw` (the interop test
+**injected** (R-418): the library wires `ctx.compressor.deflateRaw` (the interop test
 and any in-library zip emission pass the node adapter's), while an external consumer
 injects any RFC-1951 deflate — the framer stays platform-free and unit-testable against a
 stub deflate. For each regular blob the framer calls `deflateRaw(content, level)`, keeps
@@ -414,7 +414,7 @@ file header + `UT` extra, then the central directory, then the EOCD whose commen
 `result.commit` (absent for a bare tree). `prefix` synthesises a `<prefix>` dir entry
 exactly as tar does. Because the central directory trails all entries, the framer
 accumulates a small per-entry record (name, offset, crc, sizes, method, mode) as it
-streams — **metadata only, never the blob bytes** — so lazy blob streaming (ADRs 383–394)
+streams — **metadata only, never the blob bytes** — so lazy blob streaming (R-383–R-394)
 still holds.
 
 **Reuse:** `revParse`, `readObject`, `readBlob`, `peel`, `walkTree`,
@@ -444,11 +444,11 @@ original "defer zip" recommendation.
 
 | # | Choice | Alternatives (≤3) | Decision (ADR) | Why |
 |---|---|---|---|---|
-| 1 | Surface shape of the result | (a) bare `AsyncIterable<ArchiveEntry>`; (b) aggregated `Promise<{ commit?, commitTime?, entries: ArchiveEntry[] }>`; (c) `Promise<ArchiveResult>` = metadata + a lazy `entries: AsyncIterable` | **(c) — ADR-415, user-ratified** | Brief says "stream"; blobs can be huge so eager arrays (b) violate the blob-streaming direction (ADRs 383–394) & perf priorities; but the commit oid/time + refusals must surface up-front, which a bare iterable (a) can't carry. (c) = await for metadata+refusal, iterate entries lazily. |
-| 2 | Serializer scope in THIS PR | (a) entry-stream only, no serializer (interop reconstructs git bytes from entries); (b) entry-stream **+ tar** serializer, defer zip; (c) entry-stream + tar + zip | **(c) — ADR-417, user-ratified (DEVIATION from the design's (b) recommendation)** | The design recommended (b) on the belief that zip needs a new port capability (the `Compressor` port only does zlib RFC-1950). Investigation retired that: raw DEFLATE is **already native** in every adapter — node `node:zlib` `deflateRawSync`, browser/memory `CompressionStream('deflate-raw')` — and `crc32` is in-tree, so zip needs **zero new dependencies and no shim**, only one additive `deflateRaw` port method. zip lands here; node:zlib reproduces git's method-8 bytes exactly (matrix **Z**). (a) ships a Tier-1 `archive` that can't produce an archive. No deferred-zip follow-up is filed. |
-| 3 | Where commit metadata + rendering inputs live (ADR-249) | (a) command returns `commit`/`commitTime` as **data** + raw modes; serializer takes caller `prefix`/`mtime`/`umask`/`level` (git defaults); (b) bake `prefix`/`mtime`/`umask` into the command options / entries; (c) command computes nothing, caller supplies all | **(a) — ADR-416, adopted** | Only (a) honours ADR-249 (the `describe` precedent): the lib ships oids/timestamps/entries (data); the consumer owns prefix/mtime/umask/level (rendering), the serializer defaulting them to git's values so byte-parity is reproducible. Raw modes in the stream let tar (umask) and zip (raw) each apply their own pinned mapping (table M/Z). (b) puts cosmetics on the data surface; (c) drops faithful commit metadata the lib *can* compute. |
-| 4 | Module placement | (a) serializers in **pure `domain/archive/`** (public, swappable) + entry-walk **internal** to the command; (b) everything inline in `commands/archive.ts` + `internal/archive/`, nothing public beyond the command; (c) a new top-level `serializers/` tree | **(a) — ADR-418, adopted** | Byte-framing is pure domain logic like `serializeTreeContent`/`serializeObject` → belongs in `domain/`, public is exactly the "swap your own container" separability the brief wants. `tar.ts` is zero-dep; `zip.ts` stays pure by **injecting** `deflateRaw` (the port capability lives in the adapter, ADR-417). The entry walk has no second consumer yet → keep internal (YAGNI, fsck kept its closure inline). (c) fights the repo's by-layer organisation. |
-| 5 | Repository-state gate | (a) `assertRepository` (repo exists); (b) `assertOperationalRepository` (adds `[core]`/HEAD validity) | **(a) — ADR-419, adopted** | `archive` is a plain read; git's only non-rev refusal is "not a git repository" (R1), and the unborn-HEAD case (R2) is a *rev*-resolution error, not a repo-state gate — `assertRepository` + `revParse` reproduces both faithfully without over-gating. |
+| 1 | Surface shape of the result | (a) bare `AsyncIterable<ArchiveEntry>`; (b) aggregated `Promise<{ commit?, commitTime?, entries: ArchiveEntry[] }>`; (c) `Promise<ArchiveResult>` = metadata + a lazy `entries: AsyncIterable` | **(c) — R-415, user-ratified** | Brief says "stream"; blobs can be huge so eager arrays (b) violate the blob-streaming direction (R-383–R-394) & perf priorities; but the commit oid/time + refusals must surface up-front, which a bare iterable (a) can't carry. (c) = await for metadata+refusal, iterate entries lazily. |
+| 2 | Serializer scope in THIS PR | (a) entry-stream only, no serializer (interop reconstructs git bytes from entries); (b) entry-stream **+ tar** serializer, defer zip; (c) entry-stream + tar + zip | **(c) — R-417, user-ratified (DEVIATION from the design's (b) recommendation)** | The design recommended (b) on the belief that zip needs a new port capability (the `Compressor` port only does zlib RFC-1950). Investigation retired that: raw DEFLATE is **already native** in every adapter — node `node:zlib` `deflateRawSync`, browser/memory `CompressionStream('deflate-raw')` — and `crc32` is in-tree, so zip needs **zero new dependencies and no shim**, only one additive `deflateRaw` port method. zip lands here; node:zlib reproduces git's method-8 bytes exactly (matrix **Z**). (a) ships a Tier-1 `archive` that can't produce an archive. No deferred-zip follow-up is filed. |
+| 3 | Where commit metadata + rendering inputs live (R-249) | (a) command returns `commit`/`commitTime` as **data** + raw modes; serializer takes caller `prefix`/`mtime`/`umask`/`level` (git defaults); (b) bake `prefix`/`mtime`/`umask` into the command options / entries; (c) command computes nothing, caller supplies all | **(a) — R-416, adopted** | Only (a) honours R-249 (the `describe` precedent): the lib ships oids/timestamps/entries (data); the consumer owns prefix/mtime/umask/level (rendering), the serializer defaulting them to git's values so byte-parity is reproducible. Raw modes in the stream let tar (umask) and zip (raw) each apply their own pinned mapping (table M/Z). (b) puts cosmetics on the data surface; (c) drops faithful commit metadata the lib *can* compute. |
+| 4 | Module placement | (a) serializers in **pure `domain/archive/`** (public, swappable) + entry-walk **internal** to the command; (b) everything inline in `commands/archive.ts` + `internal/archive/`, nothing public beyond the command; (c) a new top-level `serializers/` tree | **(a) — R-418, adopted** | Byte-framing is pure domain logic like `serializeTreeContent`/`serializeObject` → belongs in `domain/`, public is exactly the "swap your own container" separability the brief wants. `tar.ts` is zero-dep; `zip.ts` stays pure by **injecting** `deflateRaw` (the port capability lives in the adapter, R-417). The entry walk has no second consumer yet → keep internal (YAGNI, fsck kept its closure inline). (c) fights the repo's by-layer organisation. |
+| 5 | Repository-state gate | (a) `assertRepository` (repo exists); (b) `assertOperationalRepository` (adds `[core]`/HEAD validity) | **(a) — R-419, adopted** | `archive` is a plain read; git's only non-rev refusal is "not a git repository" (R1), and the unborn-HEAD case (R2) is a *rev*-resolution error, not a repo-state gate — `assertRepository` + `revParse` reproduces both faithfully without over-gating. |
 
 ## Test strategy
 
@@ -485,7 +485,7 @@ original "defer zip" recommendation.
   honoured (node) / accepted-and-ignored (browser/memory, per the existing `deflate`
   precedent). Output carries **no** zlib header/adler trailer (RFC 1951, not 1950) — which
   distinguishes it from `deflate`. (The port gains only `deflateRaw`; raw-inflate stays
-  test-side, ADR-417.)
+  test-side, R-417.)
 - **Properties** (lens 1, round-trip — `tar.properties.test.ts`): over an arbitrary
   small `ArchiveEntry` stream, `parseTar(tarArchive(entries)) ≡ entries` (modulo the
   documented mode normalisation + the synthesised pax/EOF framing) — a serialize/parse
@@ -525,7 +525,7 @@ original "defer zip" recommendation.
 
 ## Out of scope
 
-- **tgz / other formats** — v1 ships **tar and zip** (DC2 / ADR-417); `tar.gz` is tar
+- **tgz / other formats** — v1 ships **tar and zip** (DC2 / R-417); `tar.gz` is tar
   piped through gzip (the `deflate` port already exists), a thin follow-up. No further
   container format is in v1.
 - **`--worktree-attributes` / `export-ignore` / `export-subst` `.gitattributes`
@@ -540,7 +540,7 @@ original "defer zip" recommendation.
   TZ** (matrix **Z**). The library reads neither: a bare-tree archive requires a
   caller-supplied `mtime`, and the zip serializer takes `tzOffsetMinutes` (default `0` =
   UTC) rather than reading the process TZ — rendering/environment is the caller's
-  (ADR-249), and the interop test pins git to `TZ=UTC` for byte-parity.
+  (R-249), and the interop test pins git to `TZ=UTC` for byte-parity.
 - **Streaming the tar/zip to a sink / file** — the serializers yield
   `AsyncIterable<Uint8Array>`; persisting it is the caller's (no write surface in
   `archive`).

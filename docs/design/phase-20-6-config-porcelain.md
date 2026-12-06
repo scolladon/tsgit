@@ -7,24 +7,24 @@ user-facing); promote primitive-tier `setConfigEntry`."_
 
 ADRs (accepted at `ab51e0a`):
 
-- **ADR-181** — nested-namespace porcelain (`repo.config.get(...)`,
-  `repo.config.set(...)`, …). Supersedes ADR-175 for new CRUD families;
+- **R-181** — nested-namespace porcelain (`repo.config.get(...)`,
+  `repo.config.set(...)`, …). Supersedes R-175 for new CRUD families;
   backlog 20.8 migrates `repo.remote`/`branch`/`tag`/`sparseCheckout`.
-- **ADR-182** — ship all four scopes (`local`/`global`/`system`/`worktree`)
+- **R-182** — ship all four scopes (`local`/`global`/`system`/`worktree`)
   in v1. Adds `FileSystem` capabilities (`homedir`, `xdgConfigHome`,
   `systemConfigPath`), a precedence resolver, and browser-adapter
   degradation for `global`/`system`.
-- **ADR-183** — `get` throws `CONFIG_MULTIPLE_VALUES` on multi-valued
+- **R-183** — `get` throws `CONFIG_MULTIPLE_VALUES` on multi-valued
   keys; callers use `getAll`.
-- **ADR-184** — `unset`/`unsetAll` are idempotent; absent-key calls
+- **R-184** — `unset`/`unsetAll` are idempotent; absent-key calls
   return `{ removed: false }` / `{ removed: 0 }`.
-- **ADR-185** — `getRegexp` accepts native `RegExp` instances with JS
+- **R-185** — `getRegexp` accepts native `RegExp` instances with JS
   regex semantics; POSIX-ERE divergence is documented.
-- **ADR-186** — writer accepts values with `#`/`;`/leading-whitespace/
+- **R-186** — writer accepts values with `#`/`;`/leading-whitespace/
   embedded `"`/embedded `\` and quotes on write. Centralised in
   `update-config.ts::renderEntry`; both primitive and porcelain
   inherit. Phase 20.5 `repo.remote` refspec writes inherit correctness.
-- **ADR-187** — keep `setConfigEntry` exported AND add the new reader
+- **R-187** — keep `setConfigEntry` exported AND add the new reader
   family (`getConfigValue`, `getAllConfigValues`, `readConfigSections`)
   plus the matching unset/rename/remove primitives. Primitive tier and
   porcelain tier share identical contracts.
@@ -41,7 +41,7 @@ precedence rule (`system → global → local → worktree`).
 The namespace exposes nine methods:
 
 1. **`get`** — read a single scalar entry (with originating scope).
-   Throws `CONFIG_MULTIPLE_VALUES` on multi-valued keys (ADR-183).
+   Throws `CONFIG_MULTIPLE_VALUES` on multi-valued keys (R-183).
 2. **`getAll`** — read every occurrence of a key as an ordered array.
 3. **`getRegexp`** — read every entry whose fully-qualified key matches
    a `RegExp`; optionally filter on the value with a second `RegExp`.
@@ -49,7 +49,7 @@ The namespace exposes nine methods:
    `CONFIG_MULTIPLE_VALUES` when the key is already multi-valued in
    the targeted scope.
 5. **`unset`** — remove the single value of a key. Idempotent
-   (ADR-184). Throws `CONFIG_MULTIPLE_VALUES` when ambiguous.
+   (R-184). Throws `CONFIG_MULTIPLE_VALUES` when ambiguous.
 6. **`unsetAll`** — remove every occurrence of a key. Idempotent.
 7. **`list`** — enumerate every entry across active scopes, tagged
    with originating scope.
@@ -58,10 +58,10 @@ The namespace exposes nine methods:
 9. **`removeSection`** — drop an entire `[section "<name>"]` block.
 
 `repo.config` is the only new bound name; the namespace itself is an
-object literal of bound methods (ADR-181).
+object literal of bound methods (R-181).
 
 The primitive tier (`src/application/primitives/`) gains a matching
-reader family alongside the existing writer family (ADR-187), so a
+reader family alongside the existing writer family (R-187), so a
 primitive-only caller (e.g. a CLI tool driving `Context` directly) has
 the full read/write surface without the porcelain envelope.
 
@@ -105,7 +105,7 @@ Each deferral surfaces as an explicit ADR slot in §13 (the
   evaluate against a worktree's branch/remote at read time; tsgit's
   `parseIniSections` doesn't honour them, and adding the resolver
   pulls in a non-trivial chunk of canonical git's machinery. Reads do
-  NOT follow include directives in v1 (ADR-182).
+  NOT follow include directives in v1 (R-182).
 - **`--edit` (`$EDITOR`-spawn)** — plain-text editing belongs to a CLI,
   not a library port. Out forever.
 - **`--type` / typed accessors (`bool`/`int`/`bool-or-int`/`path`/
@@ -125,15 +125,15 @@ Each deferral surfaces as an explicit ADR slot in §13 (the
 - **Built-from-source `$(prefix)/etc/gitconfig` discovery** —
   `systemConfigPath()` returns `/etc/gitconfig` (POSIX) or
   `%ProgramData%\Git\config` (Windows). Custom-prefix probes are a
-  documented limitation (ADR-182 §Decision).
+  documented limitation (R-182 §Decision).
 - **Atomic lock file (`config.lock`)** — canonical git writes via
   `.git/config.lock` then renames. tsgit's existing
   `updateConfigOperations` does a read-modify-write `writeUtf8` without
-  a lock (ADR-074 accepted the trade-off). v1 inherits this; a future
+  a lock (R-074 accepted the trade-off). v1 inherits this; a future
   refactor lands in `update-config.ts` and benefits every config writer
   uniformly.
 
-The ADR-175 deprecation (action-discriminator on `repo.remote` /
+The R-175 deprecation (action-discriminator on `repo.remote` /
 `branch` / `tag` / `sparseCheckout`) is **NOT** part of this phase —
 backlog item 20.8 migrates those surfaces to the nested-namespace
 shape. Until 20.8 lands, `repo.config.get(...)` (nested) and
@@ -256,7 +256,7 @@ export interface ConfigNamespace {
 export const bindConfigNamespace = (ctx: Context, guard: () => void): ConfigNamespace;
 ```
 
-Bound on the repository as a nested namespace (ADR-181):
+Bound on the repository as a nested namespace (R-181):
 
 ```typescript
 await repo.config.get({ key: 'user.email' });
@@ -350,7 +350,7 @@ Factory functions follow the same pattern as `remoteExists`.
 Notes:
 
 - `CONFIG_KEY_NOT_FOUND` is **NOT** part of the error model. `unset`
-  on an absent key returns `{ removed: false }` (ADR-184); `get` on an
+  on an absent key returns `{ removed: false }` (R-184); `get` on an
   absent key returns `{ value: undefined }`.
 - The `requested` discriminator on `CONFIG_MULTIPLE_VALUES` lets a
   caller distinguish "you tried to read an ambiguous value" from "you
@@ -397,7 +397,7 @@ result. No `kind` discriminator anywhere.
   `(await ...).value ?? 'fallback'` without an exception flow.
 - Multi-valued key → `CONFIG_MULTIPLE_VALUES` with `count` carrying
   the total occurrences across the consulted scope(s). Silent picking
-  is the footgun ADR-183 explicitly rules out.
+  is the footgun R-183 explicitly rules out.
 
 ### 3.2 `getAll { key, scope? }`
 
@@ -434,13 +434,13 @@ result. No `kind` discriminator anywhere.
 12. return { entries };
 ```
 
-- **JavaScript regex semantics, native `RegExp` input** (ADR-185).
+- **JavaScript regex semantics, native `RegExp` input** (R-185).
   POSIX-ERE features (`[:alnum:]`, BRE `\(`/`\)`, line-anchored `^$`
   by default) are not supported. JS-only features (lookbehind, named
   capture, `\d`/`\w`, `i`/`m`/`g`/`u` flags) ARE supported. The
   divergence is documented in the tsdoc and the design doc.
 - **No ReDoS guard.** The `RegExp` instance is the caller's; tsgit
-  trusts it (ADR-185 §Consequences/Negative). The threat model is "the
+  trusts it (R-185 §Consequences/Negative). The threat model is "the
   caller shoots themselves in the foot," not adversarial input — the
   pattern never crosses a network or transport boundary.
 - Fully-qualified key for matching: `<section>.<subsection>.<name>`
@@ -465,7 +465,7 @@ result. No `kind` discriminator anywhere.
   writes. `system` writes typically require elevated privileges; the
   caller is responsible for catching `EACCES`.
 - **`setConfigEntry` writes the value through the quoting writer**
-  (ADR-186). The primitive applies the quoting grammar automatically
+  (R-186). The primitive applies the quoting grammar automatically
   for values containing `#`/`;`/leading-whitespace/embedded `"`/
   embedded `\`; the porcelain does NOT pre-quote.
 - **Multi-valued guard.** Same precedent as `get`; throws
@@ -491,7 +491,7 @@ result. No `kind` discriminator anywhere.
 12. return { key: key as ConfigKey, scope: targetScope, removed: true, previousValue };
 ```
 
-- **Idempotent on absent key** (ADR-184) — returns `{ removed: false }`.
+- **Idempotent on absent key** (R-184) — returns `{ removed: false }`.
 - **`previousValue` populated only when `removed: true`** — the typed
   result envelope carries the answer for callers who care.
 - **Multi-valued guard.** Same precedent — `requested: 'remove'`.
@@ -567,7 +567,7 @@ result. No `kind` discriminator anywhere.
 
 ## 4. Scopes
 
-ADR-182 ships all four canonical-git scopes in v1.
+R-182 ships all four canonical-git scopes in v1.
 
 ### 4.1 Scope paths
 
@@ -613,7 +613,7 @@ primitive (§9.2) and live in
 
 Writes target a single scope (`scope` parameter; default `'local'`).
 The writer (`setConfigEntry` + family) gains a `scope` parameter
-(ADR-187); the parameter routes the read-modify-write loop to the
+(R-187); the parameter routes the read-modify-write loop to the
 correct file.
 
 `system` writes typically require elevated privileges. tsgit does
@@ -622,7 +622,7 @@ than a probe); the caller catches and handles.
 
 ### 4.4 New `FileSystem` adapter capabilities
 
-ADR-182 adds three methods to the `FileSystem` port:
+R-182 adds three methods to the `FileSystem` port:
 
 ```typescript
 export interface FileSystem {
@@ -707,7 +707,7 @@ state never deviates from `parse → check → write`):
   THAN `\n` and `\t`. `\0`, `\r`, `\x01`-`\x08`, `\x0B`, `\x0C`,
   `\x0E`-`\x1F`, `\x7F` are rejected.
 
-Characters that are **ACCEPTED** at the porcelain layer per ADR-186
+Characters that are **ACCEPTED** at the porcelain layer per R-186
 (quoted on write by the writer):
 
 - `#` — inline-comment delimiter; quoted when present.
@@ -790,7 +790,7 @@ The line-surgery family already preserves:
   joins them on read. Writes emit single-line values (canonical git
   wraps long values lazily; we never wrap — see §13.2 Q.7 deferral).
 
-### 8.1 Quoting on write (ADR-186)
+### 8.1 Quoting on write (R-186)
 
 `renderEntry` in `update-config.ts` gains a quoting layer:
 
@@ -859,7 +859,7 @@ grammar — no reader change needed beyond a round-trip test pass.
   to how `remote.ts` exports one). The namespace assembly
   (`bindConfigNamespace`) lives in `internal/config-namespace.ts`.
 
-### 9.2 Primitive exports (per ADR-187)
+### 9.2 Primitive exports (per R-187)
 
 **Naming context.** The existing `update-config.ts` already exports
 `setConfigEntry`, `removeConfigEntry`, `removeConfigSection`,
@@ -868,15 +868,15 @@ functions** (`(text, section, subsection, key, value) → newText`),
 alongside the Context-aware orchestrators `updateConfigEntries`,
 `updateConfigOperations`, `updateCoreConfig`, `setCoreConfigEntry`.
 
-ADR-187 names the public primitive surface using the names
+R-187 names the public primitive surface using the names
 `setConfigEntry` / `unsetConfigEntry` / etc. but specifies their
 signature as `{ ctx, key, value, scope? }` — i.e. Context-aware,
 async, performing I/O. This collides with the existing pure functions
 of the same name.
 
-#### 9.2.1 Naming convention — `*InText` suffix (ADR-188)
+#### 9.2.1 Naming convention — `*InText` suffix (R-188)
 
-ADR-188 resolves the collision: the existing pure text-transform
+R-188 resolves the collision: the existing pure text-transform
 helpers gain an `*InText` suffix; the unsuffixed names are freed for
 the new Context-aware I/O primitives.
 
@@ -884,9 +884,9 @@ the new Context-aware I/O primitives.
 (`(text, …) → newText`, no I/O). Unsuffixed = Context-aware async
 I/O-performing primitive (`({ ctx, …, scope? }) → Promise<…>`).
 
-**Rename table (cross-ref ADR-188).**
+**Rename table (cross-ref R-188).**
 
-| Old name (pure text-transform) | New name (pure text-transform) | New name (I/O, ADR-187) |
+| Old name (pure text-transform) | New name (pure text-transform) | New name (I/O, R-187) |
 |---|---|---|
 | `setConfigEntry` | `setConfigEntryInText` | `setConfigEntry` |
 | `setCoreConfigEntry` | `setCoreConfigEntryInText` | (no I/O peer — composes `setConfigEntry`) |
@@ -917,7 +917,7 @@ Implementation notes:
 Post-rename, the primitive index exports:
 
 ```typescript
-// Renamed pure text-transform helpers (ADR-188):
+// Renamed pure text-transform helpers (R-188):
 export {
   setConfigEntryInText,       // RENAMED from setConfigEntry
   setCoreConfigEntryInText,   // RENAMED from setCoreConfigEntry
@@ -927,7 +927,7 @@ export {
 } from './update-config.js';
 
 // New Context-aware I/O primitives matching the porcelain surface
-// (names freed by ADR-188):
+// (names freed by R-188):
 export {
   setConfigEntry,             // NEW — { ctx, key, value, scope? }; uses the quoting writer
   unsetConfigEntry,           // NEW — { ctx, key, scope? }; idempotent
@@ -952,7 +952,7 @@ The new Context-aware `setConfigEntry({ ctx, key, value, scope? })`:
 1. parses `key` via `parseConfigKey`,
 2. routes the file path via `resolveScopePath(ctx, scope ?? 'local')`,
 3. read-modify-writes the file via the pure text-transform layer
-   (which now emits quoted values per ADR-186),
+   (which now emits quoted values per R-186),
 4. invalidates the per-Context per-scope cache.
 
 ### 9.3 Repository binding
@@ -1167,9 +1167,9 @@ becomes a hot path (it shouldn't — config files are tiny).
 - **Value safety** — `\0` / `\r` / `\x01`-`\x08` / `\x0B` / `\x0C` /
   `\x0E`-`\x1F` / `\x7F` rejected at the porcelain layer
   (`assertValueSafe`) before any I/O. `\n` and `\t` accepted and
-  quoted on write (ADR-186).
+  quoted on write (R-186).
 - **Regex** — caller-supplied `RegExp` instances are trusted; no
-  ReDoS guard (ADR-185 §Negative). The threat model is "the caller
+  ReDoS guard (R-185 §Negative). The threat model is "the caller
   shoots themselves in the foot," not adversarial input — the pattern
   never crosses a network or transport boundary.
 - **File traversal** — touched files are limited to the four scope
@@ -1191,13 +1191,13 @@ becomes a hot path (it shouldn't — config files are tiny).
 
 | Question | Decision | ADR |
 |---|---|---|
-| Surface shape (action discriminator vs flat methods vs nested namespace) | Nested namespace — `repo.config.get(...)` | ADR-181 |
-| Scope handling in v1 | All four scopes (`local`/`global`/`system`/`worktree`) | ADR-182 |
-| `get` on multi-valued key | Throw `CONFIG_MULTIPLE_VALUES`; use `getAll` for ambiguity | ADR-183 |
-| `unset` on absent key | Idempotent — return `{ removed: false }` | ADR-184 |
-| `getRegexp` regex semantics | Native JS `RegExp`; POSIX-ERE divergence documented | ADR-185 |
-| `set` of values containing `#` / `;` / leading-ws | Accept and quote on write (writer extension) | ADR-186 |
-| Primitive promotion | Keep writers exported; add reader family alongside | ADR-187 |
+| Surface shape (action discriminator vs flat methods vs nested namespace) | Nested namespace — `repo.config.get(...)` | R-181 |
+| Scope handling in v1 | All four scopes (`local`/`global`/`system`/`worktree`) | R-182 |
+| `get` on multi-valued key | Throw `CONFIG_MULTIPLE_VALUES`; use `getAll` for ambiguity | R-183 |
+| `unset` on absent key | Idempotent — return `{ removed: false }` | R-184 |
+| `getRegexp` regex semantics | Native JS `RegExp`; POSIX-ERE divergence documented | R-185 |
+| `set` of values containing `#` / `;` / leading-ws | Accept and quote on write (writer extension) | R-186 |
+| Primitive promotion | Keep writers exported; add reader family alongside | R-187 |
 
 ### 13.2 Adopted-default deferrals (no ADR — recorded here)
 
@@ -1207,7 +1207,7 @@ becomes a hot path (it shouldn't — config files are tiny).
 | Q.7 | Long-line wrapping on write (canonical git wraps at ~76 chars)? | No — single-line writes, never wrap. | Single-line writes round-trip cleanly through every parser; wrapping is a write-side aesthetic that can land additively. |
 | Q.9 | Should `list` support a `nameOnly` flag? | No — single shape (`entries: ConfigEntryView[]`). | `entries.map(e => e.key)` is trivial in user-land; the flag adds API surface for no real saving. |
 | Q.10 | Should `getRegexp` use one combined regex or two predicates? | Two predicates (`keyPattern` + `valuePattern`). | Two predicates are clearer than one and the cost is identical (both are `O(entries × pattern.length)`). Canonical git also takes the key+value as separate args. |
-| Q.12 | Porcelain-side value validation vs writer-side? | Q.8 supersedes — the writer refactor lands in v1 (ADR-186), so the porcelain-vs-writer split is moot. The single layer of value validation (`assertValueSafe` rejecting non-`\n`-non-`\t` control characters) lives in the porcelain; the writer's quoting handles every other corner. | One validation pass per concern (control chars at porcelain, quoting at writer). |
+| Q.12 | Porcelain-side value validation vs writer-side? | Q.8 supersedes — the writer refactor lands in v1 (R-186), so the porcelain-vs-writer split is moot. The single layer of value validation (`assertValueSafe` rejecting non-`\n`-non-`\t` control characters) lives in the porcelain; the writer's quoting handles every other corner. | One validation pass per concern (control chars at porcelain, quoting at writer). |
 
 ## 14. Implementation slice list (preview for Phase 4)
 
@@ -1234,10 +1234,10 @@ coarse — the plan-phase subagent will detail it.
    (`resolveScopePath`, `mergeConfigsByScope`, worktree-extension
    gate, browser-adapter degradation wrapper) + tests.
 6. **Writer quoting refactor** — extend `renderEntry` in
-   `update-config.ts` per ADR-186 + round-trip property tests.
+   `update-config.ts` per R-186 + round-trip property tests.
    Existing writers inherit; Phase 20.5 `repo.remote` parity tests
    should pass unchanged.
-6a. **Text-helper rename (`*InText` suffix) — ADR-188.** Mechanical
+6a. **Text-helper rename (`*InText` suffix) — R-188.** Mechanical
    rename of the pure text-transform helpers in `update-config.ts`
    plus their re-exports and call sites, freeing the unsuffixed names
    for the new I/O primitives in slices 8–9. Per §9.2.1:
@@ -1321,7 +1321,7 @@ coarse — the plan-phase subagent will detail it.
   `readConfigSections(ctx)` reference; restored `requested`
   discriminator on `configMultipleValues` factory calls).
 
-### Pass 5 — revision against ADRs 181–187
+### Pass 5 — revision against R-181–R-187
 
 This pass is a substantial rewrite, not a delta. The ADR set
 materially changed three load-bearing decisions (surface shape,
@@ -1332,7 +1332,7 @@ Sections rewritten:
 
 - §1 (goal + non-goals) — restructured around the nine-method
   namespace; non-goals updated to remove `global`/`system`/`worktree`
-  (now in scope) and clarify ADR-175 deprecation lands in 20.8.
+  (now in scope) and clarify R-175 deprecation lands in 20.8.
 - §2 (public API) — replaced the action-discriminator with the
   nested namespace; added `scope?` to every input; added per-method
   result types with originating scope on reads; expanded error model
@@ -1341,18 +1341,18 @@ Sections rewritten:
 - §3 (method catalogue) — rewrote every method's pseudocode against
   the nested-namespace shape; added `scope` handling per method;
   added `renameSection` and `removeSection` as first-class methods
-  (per ADR-187 and the original action catalogue).
+  (per R-187 and the original action catalogue).
 - §4 (scopes) — completely new section covering scope paths, read
   precedence, write routing, FS adapter capabilities, browser
   degradation, worktree gating.
-- §6 (value validation) — updated for ADR-186: control chars
+- §6 (value validation) — updated for R-186: control chars
   rejected, but `#`/`;`/leading-ws/embedded `"`/embedded `\` accepted
   and quoted on write.
 - §7 (key syntax) — unchanged in substance; renumbered.
 - §8 (file format + writer changes) — added §8.1 quoting layer per
-  ADR-186.
+  R-186.
 - §9 (domain ↔ application split) — added the `config-scope.ts`
-  internal module; updated the primitive export list per ADR-187
+  internal module; updated the primitive export list per R-187
   (added `unsetConfigEntry`/`unsetAllConfigEntries`; promoted
   `renameConfigSection`/`removeConfigSection`); updated the porcelain
   wiring to reflect the nested namespace.
@@ -1363,9 +1363,9 @@ Sections rewritten:
   four file reads per merged `readScopedSections`).
 - §12 (security) — added the cross-scope FS-validator extension as
   a security audit point; dropped the ReDoS guard discussion (now
-  ADR-185 trust contract).
+  R-185 trust contract).
 - §13 (open questions) — replaced with "decisions reached"; the 7
-  load-bearing decisions cross-reference ADRs 181-187, and the 5
+  load-bearing decisions cross-reference R-181-R-187, and the 5
   adopted-default deferrals (Q.5/Q.7/Q.9/Q.10/Q.12) are recorded
   with one-line rationales.
 - §14 (slice list) — expanded from 11 to 17 slices covering the
@@ -1379,7 +1379,7 @@ Sections rewritten:
   §2's per-input declarations — consistent.
 - Cross-checked every error code referenced in §3 against the §2.4
   error model — `CONFIG_MULTIPLE_VALUES` carries the optional
-  `scope?` field per ADR-183 §Decision; `CONFIG_VALUE_INVALID`
+  `scope?` field per R-183 §Decision; `CONFIG_VALUE_INVALID`
   documented in §6; `CONFIG_SECTION_NOT_FOUND` declared as thrown
   by the primitive (matching §3.8 / §3.9 pseudocode).
 - Verified that the `previousValue` field on `ConfigUnsetResult` is
@@ -1397,18 +1397,18 @@ Sections rewritten:
   exist as functions in `update-config.ts` (per §9.2 note); the
   promotion is a re-export + `scope?` parameter, not net-new code.
 - Confirmed `system` write privilege handling is documented as
-  caller-responsibility, not tsgit-probed (matching ADR-182
+  caller-responsibility, not tsgit-probed (matching R-182
   §Negative).
 
 No new diffs in this pass. Converged.
 
-### Pass 7 — absorbed ADR-188 (text-helper `*InText` rename)
+### Pass 7 — absorbed R-188 (text-helper `*InText` rename)
 
 - §9.2 — replaced the "OPEN — naming resolution" escalation
   sub-section with §9.2.1 "Naming convention — `*InText` suffix
-  (ADR-188)" that locks the rename table and the convention
+  (R-188)" that locks the rename table and the convention
   (`*InText` = pure text-transform; unsuffixed = I/O primitive).
-  Cross-referenced ADR-188.
+  Cross-referenced R-188.
 - §9.2 — updated the post-rename primitive index export block to
   list both the renamed `*InText` helpers and the new I/O primitives
   under their now-free names.
@@ -1429,4 +1429,4 @@ and are not in scope for this phase; §9.2.1 notes the convention
 applies to them if/when promoted.
 
 No further passes anticipated — the absorption is mechanical and
-the convention is locked by ADR-188.
+the convention is locked by R-188.

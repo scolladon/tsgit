@@ -5,7 +5,7 @@
 Tier-1 `repo.rangeDiff(opts)` — git's `git range-diff`: compare two versions of a
 patch series (two commit ranges) and report, commit-by-commit, which patches were
 **added**, **removed**, left **unchanged**, or **changed** between the old and the
-new range. **Structured data only** (ADR-249): the command returns the ordered
+new range. **Structured data only** (R-249): the command returns the ordered
 **correspondence list** plus, for each **changed** pair, the structured
 **diff-of-diffs** — a `LineDiff` over the two commits' `## ` patch texts. Each
 entry carries the matched old/new commit (position + oid), a status enum
@@ -18,17 +18,17 @@ bipartite matching), not a walk or a projection. The matching is the novel,
 faithful algorithm; the diff-of-diffs is a structured `LineDiff` (the caller
 applies the outer `+`/`-`/` ` prefix + indent to render git's body).
 
-## Decisions (resolved with the user — ADRs 279–281)
+## Decisions (resolved with the user — R-279–R-281)
 
-- **ADR-279 — output shape:** correspondence list **plus** a structured
+- **R-279 — output shape:** correspondence list **plus** a structured
   diff-of-diffs (`LineDiff`) on each `changed` entry. The `LineDiff` is over the
   full `## ` patch texts (`diffLines(old.patch, new.patch)`); the caller renders
   the 2-level-prefix body. Creations/deletions/unchanged carry no `diffOfDiffs`
   (git emits no body for them — verified).
-- **ADR-280 — vocabulary:** `old` / `new` for the two ranges and the two entry
+- **R-280 — vocabulary:** `old` / `new` for the two ranges and the two entry
   sides; status `only-old` / `only-new`. Faithful to git's "old vs new version of
   a series" model.
-- **ADR-281 — assignment + funcname fidelity:** port git's exact engine
+- **R-281 — assignment + funcname fidelity:** port git's exact engine
   (`compute_assignment`, the cost matrix, the `## ` patch text) **and** the
   default funcname hunk-section heading (`def_ff`), so the matching, the `=`/`!`
   status, and the diff-of-diffs are byte-faithful for the default git config.
@@ -164,7 +164,7 @@ Author: <name> <email>
 9. **Subject** = `pp_commit_easy(CMIT_FMT_ONELINE, oid)` of `old ?? new`
    (`oid = old_util ? old.oid : new.oid`) — the **old** commit's folded subject
    when present, else the new's. This is git's `%s` = `foldSubject`.
-10. **Rendering-only** (caller projections, ADR-249): the number field width
+10. **Rendering-only** (caller projections, R-249): the number field width
     (`decimal_width(1 + max(oldCount, newCount))`), the abbreviation length and
     the dash run (`-:  -------`, dashes = abbrev length), `--left-only`/
     `--right-only` (filters over the entry list by status), and the diff-of-diffs
@@ -185,7 +185,7 @@ Author: <name> <email>
   Strictly-forged reverse-causal committer dates are out of scope.
 - **The rendered diff-of-diffs body string** is the caller's job: the library
   ships the structured `LineDiff` (`diffOfDiffs`); the 2-level `+`/`-`/` ` prefix,
-  4-space indent, and dual-color are applied by the consumer (ADR-249). The
+  4-space indent, and dual-color are applied by the consumer (R-249). The
   `--creation-factor` knob is in scope (it changes the *matching*).
 
 ## Architecture
@@ -322,7 +322,7 @@ new's. The caller renders git's body by walking the hunks and prefixing each lin
 with the outer `+`/`-`/` ` (and a 4-space indent). It is attached **only** to
 `changed` entries — git emits no body for `=`/`<`/`>` (verified).
 
-**Caller projections** (not library concerns, ADR-249):
+**Caller projections** (not library concerns, R-249):
 - the `-s` line: `printf("%*d:  %s %c %*d:  %s %s", w, position, abbrev(id), marker, …)`.
 - `--left-only` / `--right-only`: `entries.filter(e => e.old)` / `e.new`.
 - the diff-of-diffs body: re-render each pair's two `## ` patch texts and diff them.

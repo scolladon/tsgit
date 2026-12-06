@@ -1,7 +1,7 @@
 /**
  * POSIX-only end-to-end test: `openRepository` (Node shim) wires a real
  * `NodeHookRunner`, so a `.git/hooks/pre-commit` shell script actually runs
- * during `repo.commit`. Shell-script hooks are POSIX-bound (ADR-068).
+ * during `repo.commit`. Shell-script hooks are POSIX-bound (R-068).
  *
  * @proves
  *   surface: hooks.e2e

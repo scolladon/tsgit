@@ -5,7 +5,7 @@
 Close the multi-line faithfulness gap in the targeted config writer (backlog 24.9i, surfaced by 24.9c):
 
 - The line surgery in `src/application/primitives/update-config.ts` classifies each **physical line** independently (`isKeyLine`, `isSectionHeader`, `matchesSection`). An entry whose value spans backslash-continuation lines (`key = a\` ⏎ `␣␣␣b`) is one *logical* entry to the reader (`parseConfigValue` consumes the tail via `nextLineIdx`) but several unrelated lines to the writer: replace rewrites the first line and orphans the tail, unset removes the first line and leaves the tail, append inserts between head and tail, and a tail whose text *looks like* a `key =` line or a `[header]` is misclassified outright.
-- tsgit never writes such entries itself (`renderValue` escapes LF to `\n`, `update-config.ts:91`), so this only bites on files written by other tools — but `.git/config` is on-disk state under the prime directive (ADR-226): every write operation must produce the bytes canonical git would.
+- tsgit never writes such entries itself (`renderValue` escapes LF to `\n`, `update-config.ts:91`), so this only bites on files written by other tools — but `.git/config` is on-disk state under the prime directive (R-226): every write operation must produce the bytes canonical git would.
 
 Pinning git's behaviour also exposed two **pre-existing single-line write divergences** in the same functions (new-key insertion point; empty-section removal on unset) that the span-aware rewrite must take a position on — see the Decision candidates.
 
@@ -62,7 +62,7 @@ Distilled rule: after removing the matched entry spans, a block whose remaining 
 
 ### Rename-section / remove-section — line-based, span-UNAWARE
 
-git's `--rename-section` / `--remove-section` machinery reads physical lines and treats any line whose content parses as a section heading as one — **including a continuation tail**. This is the same split ADR-313 pinned for refusal shapes; it extends to span handling:
+git's `--rename-section` / `--remove-section` machinery reads physical lines and treats any line whose content parses as a section heading as one — **including a continuation tail**. This is the same split R-313 pinned for refusal shapes; it extends to span handling:
 
 | id | input bytes | command | output bytes | pinned rule |
 | --- | --- | --- | --- | --- |
@@ -128,7 +128,7 @@ export type ConfigToken =
 export const tokenizeConfig = (text: string, source?: string): ReadonlyArray<ConfigToken>;
 ```
 
-`tokenizeConfig` is the existing `parseIniSections` loop with the section-folding removed: same header three-state handling (ADR-312, `parseSectionHeader`), same valueless-key grammar (24.9h, `processValuelessLine` semantics), same `parseConfigValue` value grammar and `CONFIG_PARSE_ERROR` / `partialSectionName` refusals (ADR-308/313). `parseIniSections` is then re-expressed as a fold over `tokenizeConfig` — one tokenizer, two consumers, zero behaviour change on the read side (the existing read-surface tests pin this). Today's conflation of blank and comment-only lines (both skipped via `stripInlineComment(line).trim() === ''`, `config-read.ts:181–186`) is split into the two token kinds because the empty-block rule needs the distinction (D6 vs D8); the fold treats both as skip, so `IniSection` output is untouched.
+`tokenizeConfig` is the existing `parseIniSections` loop with the section-folding removed: same header three-state handling (R-312, `parseSectionHeader`), same valueless-key grammar (24.9h, `processValuelessLine` semantics), same `parseConfigValue` value grammar and `CONFIG_PARSE_ERROR` / `partialSectionName` refusals (R-308/R-313). `parseIniSections` is then re-expressed as a fold over `tokenizeConfig` — one tokenizer, two consumers, zero behaviour change on the read side (the existing read-surface tests pin this). Today's conflation of blank and comment-only lines (both skipped via `stripInlineComment(line).trim() === ''`, `config-read.ts:181–186`) is split into the two token kinds because the empty-block rule needs the distinction (D6 vs D8); the fold treats both as skip, so `IniSection` output is untouched.
 
 `parseConfigValue` itself stays private — the writer consumes tokens, not the value grammar.
 
@@ -158,7 +158,7 @@ const insertionLine = (tokens: ReadonlyArray<ConfigToken>, target: SectionTarget
 const removeEntrySpans = (lines: ReadonlyArray<string>, tokens: ReadonlyArray<ConfigToken>, target: SectionTarget, key: string): ReadonlyArray<string>; // span removal + empty-block pruning
 ```
 
-The set/unset/append paths already parse-first (`parseIniSectionsForWrite`, lines 539–555, per ADR-313), so `tokenizeConfig` succeeding is guaranteed on every input that reaches surgery; the pure `*InText` functions call it directly and inherit the same refusals when used standalone.
+The set/unset/append paths already parse-first (`parseIniSectionsForWrite`, lines 539–555, per R-313), so `tokenizeConfig` succeeding is guaranteed on every input that reaches surgery; the pure `*InText` functions call it directly and inherit the same refusals when used standalone.
 
 ### Rename-section / remove-section — deliberately unchanged
 
@@ -208,6 +208,6 @@ git's pinned behaviour fully determines the **target bytes** for every operation
 2. **Fold empty-section removal on unset/unset-all (D-series) in, or split it?**
    Options: (a) fold here — the brief's pinned matrix explicitly asks for it, the rule is small and per-block, and it rides the same `removeConfigEntry` rewrite; (b) backlog follow-up, keep headers lingering. **Recommendation: (a)**.
 3. **Pin rename/remove-section span-unawareness as intended (no code change), or diverge to span-aware?**
-   Git itself mangles G4/G5; the prime directive (ADR-226) plus ADR-313's line-based precedent make replication the default — divergence would need its own ADR with a rationale for corrupting *differently* from git. **Recommendation: replicate (no change), pin with G-case tests.** Listed only because the backlog entry assumed the opposite ("do they have the same bug?" — they do, and so does git).
+   Git itself mangles G4/G5; the prime directive (R-226) plus R-313's line-based precedent make replication the default — divergence would need its own ADR with a rationale for corrupting *differently* from git. **Recommendation: replicate (no change), pin with G-case tests.** Listed only because the backlog entry assumed the opposite ("do they have the same bug?" — they do, and so does git).
 
 (The tokenizer shape — shared `tokenizeConfig` vs exporting `parseConfigValue` raw — is an internal, non-load-bearing choice; the design picks the tokenizer so the writer never re-implements grammar.)

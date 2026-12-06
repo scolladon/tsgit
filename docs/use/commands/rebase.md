@@ -216,7 +216,7 @@ await repo.rebase.run({
   `repo.add(...)`), then `continue()` (an unchanged tree keeps the commit; a
   changed tree amends it). `skip()` drops the edit; `abort()` unwinds.
 - **squash/fixup chains.** Reproduced faithfully — each member commits with the
-  running combination template, cleaned only at the group's end (ADR-237).
+  running combination template, cleaned only at the group's end (R-237).
 - **Empty pick.** A `pick`, `reword` or `edit` whose clean replay leaves HEAD's
   tree unchanged, and whose commit was not empty by origin, stops as
   `git rebase -i` (`--empty=stop`) does: `{ kind: 'empty', commit, remaining }`.

@@ -3,7 +3,7 @@
  * drop commits already present upstream (cherry-pick equivalents), git's default.
  *
  * The id replicates git's *equivalence semantics* (not its exact hex, which is
- * never persisted or observable — see ADR-231): the commit's introduced diff,
+ * never persisted or observable — see R-231): the commit's introduced diff,
  * rendered by the byte-faithful unified-diff serializer, then canonicalised by
  * dropping the `@@` hunk headers (line numbers ignored) and the `index <a>..<b>`
  * lines (base blob oids — which differ for an equivalent patch applied on a

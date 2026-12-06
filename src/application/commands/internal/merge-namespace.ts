@@ -8,7 +8,7 @@ import {
 import { type MergeResult, type MergeRunInput, mergeRun } from '../merge.js';
 
 /**
- * The nested-namespace surface for `repo.merge.*` (ADR-181/192/263). Each method
+ * The nested-namespace surface for `repo.merge.*` (R-181/R-192/R-263). Each method
  * runs the caller-supplied `guard()` first (so a disposed repository throws
  * before any work) and forwards to the Context-aware command. Frozen.
  *

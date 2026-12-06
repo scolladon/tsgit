@@ -10,7 +10,7 @@ import {
 } from '../revert.js';
 
 /**
- * The nested-namespace surface for `repo.revert.*` (ADR-181/192/210/217 lineage).
+ * The nested-namespace surface for `repo.revert.*` (R-181/R-192/R-210/R-217 lineage).
  * Each method runs the caller-supplied `guard()` first (so a disposed repository
  * throws before any work) and forwards to the Context-aware command. Frozen.
  * `continue` / `skip` take no arguments — revert has no resume-time options.

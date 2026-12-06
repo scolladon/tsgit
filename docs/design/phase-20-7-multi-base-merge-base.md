@@ -50,7 +50,7 @@ Git defines a *merge base* of commits as a best common ancestor: a common ancest
 
 `D` has parents `{B, C}`; `E` has parents `{C, B}`. Common ancestors of `D` and `E` are `{B, C, A}`. `A` is reachable from both `B` and `C`, so `A` is redundant. The best common ancestors are **`{B, C}`** — two LCAs. `git merge-base --all D E` prints both; plain `git merge-base D E` prints one.
 
-## Algorithm (per ADR-190)
+## Algorithm (per R-190)
 
 We implement Git's **paint-down-to-common** mechanism faithfully — date-ordered priority queue, flag painting, `STALE` pruning, then `remove_redundant`.
 
@@ -86,9 +86,9 @@ Matches Git's `get_octopus_merge_bases` followed by `reduce_heads`. `removeRedun
 
 Reads are memoized in a per-invocation `Map<ObjectId, Commit | undefined>` (`undefined` = parsed-but-not-a-commit) so the repeated paints in `removeRedundant` and the octopus fold never re-read an object. Non-commit oids contribute no parents and are never enqueued past themselves.
 
-The `a === b` self-base shortcut is dropped: `mergeBase([a, a])` reduces to `{a}` through the core, so the special case is redundant (ADR-191).
+The `a === b` self-base shortcut is dropped: `mergeBase([a, a])` reduces to `{a}` through the core, so the special case is redundant (R-191).
 
-## API surface (per ADR-189)
+## API surface (per R-189)
 
 A single, breaking, array-returning function whose two flags mirror the Git CLI:
 
@@ -142,7 +142,7 @@ Single file `src/application/primitives/merge-base.ts`, fully rewritten around t
 - `octopusMergeBases(read, commits): Promise<readonly ObjectId[]>` — fold + reduce.
 - Public `mergeBase` — validate, build the read cache, dispatch octopus vs many, sort, truncate per `all`.
 
-The legacy `advanceFrontier` / `intersection` helpers and the `a === b` shortcut are deleted (ADR-191). Each function stays under the 20-line ceiling via early returns and array/`Set`/`Map` helpers.
+The legacy `advanceFrontier` / `intersection` helpers and the `a === b` shortcut are deleted (R-191). Each function stays under the 20-line ceiling via early returns and array/`Set`/`Map` helpers.
 
 ## Testing strategy
 
@@ -194,14 +194,14 @@ The example tests stay (they pin literal small topologies and the error contract
 
 ## Key design decisions (settled by ADR)
 
-1. **API surface shape** — single breaking `mergeBase(commits, opts)` returning an array (ADR-189; option C chosen over the non-breaking A/B).
-2. **Algorithm mechanism** — Git's date-ordered paint-down-to-common + `remove_redundant`, faithful to mechanism, not just results (ADR-190, chosen over full-reachability+reduce).
-3. **Single-base path** — routed through the one unified core; legacy bidirectional BFS and the `a === b` shortcut deleted (ADR-191).
+1. **API surface shape** — single breaking `mergeBase(commits, opts)` returning an array (R-189; option C chosen over the non-breaking A/B).
+2. **Algorithm mechanism** — Git's date-ordered paint-down-to-common + `remove_redundant`, faithful to mechanism, not just results (R-190, chosen over full-reachability+reduce).
+3. **Single-base path** — routed through the one unified core; legacy bidirectional BFS and the `a === b` shortcut deleted (R-191).
 
 Tie-breaking (lex-min for the truncated single-base case) inherits the prior implementation and is not re-litigated.
 
 ## Alternatives considered
 
-- **Full-reachability + remove-redundant.** Simpler and results-faithful, but no early termination. Rejected (ADR-190) in favour of Git's actual mechanism.
-- **Non-breaking API (A/B).** Rejected (ADR-189) — option C gives a single function with a 1:1 flag map and the array return is honest about multiplicity.
+- **Full-reachability + remove-redundant.** Simpler and results-faithful, but no early termination. Rejected (R-190) in favour of Git's actual mechanism.
+- **Non-breaking API (A/B).** Rejected (R-189) — option C gives a single function with a 1:1 flag map and the array return is honest about multiplicity.
 - **Binary-heap priority queue.** Deferred to the v2 perf phase; an insertion-sorted array gives identical pop order and results, with fewer branches to drive to zero mutants.

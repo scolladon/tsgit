@@ -6,8 +6,8 @@
 > `allLiteralsAreFiles` → `addLiteralOnly`, `removed: []`) keeps `a/b` next to `a`, an index
 > `git write-tree` refuses. Pin the matrix against git 2.55, fix it (fast path or walk), and measure
 > the clean `add <file>` fast path before and after. Backlog 32.24 (data integrity).
-> Status: draft → self-reviewed ×3 → revised against ADR-990 … ADR-996 (O1 folded, mirror and
-> `NOT_A_DIRECTORY` folded) → self-reviewed ×3 → revised against ADR-997 … ADR-999 (DC8 folded,
+> Status: draft → self-reviewed ×3 → revised against R-990 … R-996 (O1 folded, mirror and
+> `NOT_A_DIRECTORY` folded) → self-reviewed ×3 → revised against R-997 … R-999 (DC8 folded,
 > DC9 folded with its pinned matrix §D1.5, O5 folded for `add` with its byte-level pin §D1.6) →
 > self-reviewed ×3
 
@@ -19,32 +19,32 @@
 
 | Source | Constraint on this design |
 |---|---|
-| ADR-226 / CLAUDE.md (git-faithfulness) | Every rule below comes from the pinned matrix (§D1), not from memory or from reading git's source. |
-| ADR-249 (structured data only) | `AddResult` stays `{ added, modified, removed, eolNotices }`. No display string, no new option. `removed` lists what git's `add -v` reports as `remove '<path>'`. |
-| ADR-038 (pathspec exclusion) | tsgit spells git's `:!x` as `!x`. The reported-removal step honours negations through the compiled matcher. |
-| ADR-973 / ADR-980 / ADR-981 | A lossy entry is never stat'd (it reads as gone). Pathspecs match it through its escaped view. Map keys are escaped paths (`indexPathKey`). |
+| R-226 / CLAUDE.md (git-faithfulness) | Every rule below comes from the pinned matrix (§D1), not from memory or from reading git's source. |
+| R-249 (structured data only) | `AddResult` stays `{ added, modified, removed, eolNotices }`. No display string, no new option. `removed` lists what git's `add -v` reports as `remove '<path>'`. |
+| R-038 (pathspec exclusion) | tsgit spells git's `:!x` as `!x`. The reported-removal step honours negations through the compiled matcher. |
+| R-973 / R-980 / R-981 | A lossy entry is never stat'd (it reads as gone). Pathspecs match it through its escaped view. Map keys are escaped paths (`indexPathKey`). |
 | Memory hint (add dispatch order) | Tracked-first staging order (`trackedFirst`, `walkedTrackedFirst`) is unchanged. Removals touch no clean driver, so they never reorder it. |
 | Memory hint (index-write review) | Every index-write change below is checked against unmerged stages (§D1 rows R10, R12, R15, R16, M5, §D1.3) and file↔directory states (all rows). |
-| ADR-990 | Same-stage D/F insertion rule on the fast path, `addByPathspec` and `addAll`, plus reported removals on the fast path (§D2-§D4). |
-| ADR-991 | The mirror case (rows M1-M6) is in scope (§D5, Part 9). |
-| ADR-992 | The rule lives in `src/domain/git-index/directory-file-conflict.ts`, pure, not in the public barrel (§D2.1, Part 2). |
-| ADR-993 | `NOT_A_DIRECTORY` counts as missing in the fast-path probe only (R13, R14, Part 10). |
-| ADR-994 | `removed` holds git's reported removals only; silent drops stay out of it. |
-| ADR-995 | Bench: existing scenario + two 10 000-entry scenarios, committed first; bound +10 % (§D6, Part 1). |
-| ADR-996 | `add` keeps every stage of the unmerged paths it does not stage; staging a path collapses its stages to stage 0 (§D1.3, §D2.2, Part 4). |
-| ADR-997 | A staged path whose prior entry is unmerged is reported in `modified`, whatever its content, on every route (R10, Part 5). |
-| ADR-998 | An exclusion does not shield an unmerged path that a positive pathspec covers. The pinned matrix (§D1.5) bounds *which* exclusions: see DC10 (§D9, Part 11). |
-| ADR-999 | When `add` collapses or removes an unmerged path it records the path's prior stages in `REUC`, keeping the other records, as git does (§D1.6, §D8, Parts 3 and 6). `rm`, `update-index`, `checkout -m` are unchanged. |
-| ADR-965 | Extension carry policy lives in `carryExtensions` (domain), driven by the write kind; writers pass data through `CommitOptions` (precedent: `restagedPaths`). The `REUC` record merge follows the same route (§D8.2). |
-| ADR-038 | tsgit's pathspec is last-match-wins and an all-negation pathspec matches nothing. Rows that only differ through those rules (D3, re-inclusion order) are not DC9 rows. |
+| R-990 | Same-stage D/F insertion rule on the fast path, `addByPathspec` and `addAll`, plus reported removals on the fast path (§D2-§D4). |
+| R-991 | The mirror case (rows M1-M6) is in scope (§D5, Part 9). |
+| R-992 | The rule lives in `src/domain/git-index/directory-file-conflict.ts`, pure, not in the public barrel (§D2.1, Part 2). |
+| R-993 | `NOT_A_DIRECTORY` counts as missing in the fast-path probe only (R13, R14, Part 10). |
+| R-994 | `removed` holds git's reported removals only; silent drops stay out of it. |
+| R-995 | Bench: existing scenario + two 10 000-entry scenarios, committed first; bound +10 % (§D6, Part 1). |
+| R-996 | `add` keeps every stage of the unmerged paths it does not stage; staging a path collapses its stages to stage 0 (§D1.3, §D2.2, Part 4). |
+| R-997 | A staged path whose prior entry is unmerged is reported in `modified`, whatever its content, on every route (R10, Part 5). |
+| R-998 | An exclusion does not shield an unmerged path that a positive pathspec covers. The pinned matrix (§D1.5) bounds *which* exclusions: see DC10 (§D9, Part 11). |
+| R-999 | When `add` collapses or removes an unmerged path it records the path's prior stages in `REUC`, keeping the other records, as git does (§D1.6, §D8, Parts 3 and 6). `rm`, `update-index`, `checkout -m` are unchanged. |
+| R-965 | Extension carry policy lives in `carryExtensions` (domain), driven by the write kind; writers pass data through `CommitOptions` (precedent: `restagedPaths`). The `REUC` record merge follows the same route (§D8.2). |
+| R-038 | tsgit's pathspec is last-match-wins and an all-negation pathspec matches nothing. Rows that only differ through those rules (D3, re-inclusion order) are not DC9 rows. |
 
 ### What exists today (verified in the tree, `7c3d7f2f`; `src/` unchanged since `0f8d0b16`)
 
 | Asset | File : symbol | Status for this feature |
 |---|---|---|
-| Dispatch | `src/application/commands/add.ts` — `dispatchPathspec` (206): `resolvePathspec` → `assertNoSymlinkedLeadingPath` → `!hasGlob && allLiteralsAreFiles` → `addLiteralOnly`, else `addByPathspec` | **Change**: passes the matcher to the fast path (§D3); probe change (ADR-993) |
+| Dispatch | `src/application/commands/add.ts` — `dispatchPathspec` (206): `resolvePathspec` → `assertNoSymlinkedLeadingPath` → `!hasGlob && allLiteralsAreFiles` → `addLiteralOnly`, else `addByPathspec` | **Change**: passes the matcher to the fast path (§D3); probe change (R-993) |
 | Fast path | `addLiteralOnly(ctx, validated, scope)` (220) — returns `removed: []`; `trackedFirst` (251); `stageLiterals(staging, validated)` (263) builds `newEntries` from `existing`, knows `previous` per path; `commitIfChanged` (301); `changesIndex` (295); `wasRestaged` (312) | **Change** (§D2.2, §D3) |
-| Fast-path probe | `allLiteralsAreFiles(ctx, literals)` (315) — false for missing, real directory, `namesDirectoryOnly`; a symlink to a directory passes. `lstatOrMissing` (335) maps only `FILE_NOT_FOUND` to `undefined` | **Change** (probe only, ADR-993) |
+| Fast-path probe | `allLiteralsAreFiles(ctx, literals)` (315) — false for missing, real directory, `namesDirectoryOnly`; a symlink to a directory passes. `lstatOrMissing` (335) maps only `FILE_NOT_FOUND` to `undefined` | **Change** (probe only, R-993) |
 | Walk path | `addByPathspec(ctx, resolved, scope)` (460): `stageIgnoredWalk` (620) → `stageWalkedEntries` (365) → `walkedTrackedFirst` (390) → `processWalkEntry` (805) → `tallyWalkOutcomes` (673) + `restagedPathsOf` (664) → `collectMatchedRemovals` (500, stage 0 + matcher only) → `remaining` map | **Change** (§D2.2, §D4) |
 | Bulk path | `addAll(ctx, ignoreOverride?, givenScope?)` (702): walk → `collectRemovedEntries` (789, one entry per path) | **Change** (§D2.2, §D4) |
 | Renormalize | `addRenormalized` (521) reads `readIndexOrEmpty` (861) as an array, re-cleans stage 0 only, writes the array back | Unchanged: already keeps every stage (§D1.3 rows U14, U15) |
@@ -57,7 +57,7 @@
 | Matcher | `src/domain/pathspec/matching-path.ts` — `matchesIndexPath(spec, entry)` (escaped view) | Reused |
 | D/F rule | none: no `has_file_name` / `has_dir_name` equivalent anywhere in `src/` | **New** (§D2) |
 | Walk leaf filter | `withPathspec(ignore, matcher)` (`add.ts:643`): a leaf is kept iff `matchesPathspec(matcher, path)`; built in `addByPathspec` (466) **before** the index is read (`stageIgnoredWalk`, 620) | **Change** (§D9) |
-| Pathspec | `src/domain/pathspec/compile-pathspec.ts` — `PathspecEntry { pattern, body, negated, isLiteral, compiled }`, `compilePathspec`; `match-pathspec.ts` — `matchesPathspec(spec, path)` (last match wins, ADR-038); bodies arrive collapsed (`./f` → `f`, `resolve-pathspec.ts:57`) | Reused; **new** sibling predicate (§D9) |
+| Pathspec | `src/domain/pathspec/compile-pathspec.ts` — `PathspecEntry { pattern, body, negated, isLiteral, compiled }`, `compilePathspec`; `match-pathspec.ts` — `matchesPathspec(spec, path)` (last match wins, R-038); bodies arrive collapsed (`./f` → `f`, `resolve-pathspec.ts:57`) | Reused; **new** sibling predicate (§D9) |
 | Resolve-undo codec | `src/domain/git-index/resolve-undo.ts` — `ResolveUndoStage { stage, mode: number, id }`, `ResolveUndoRecord { path: string, stages }`, `parseResolveUndo(data, digestLength)` (`undefined` = malformed, git drops the whole extension). Path decoded with a BOM-stripping `TextDecoder`; no serializer. Only consumer: `fsck/roots.ts:354` (reads `stages`, never `path`). Not in the `git-index` barrel, not in `reports/api.json` | **Change** (§D8.1) |
 | Extension carry | `src/domain/git-index/carry-extensions.ts` — `carryExtensions(previous, change, kind, settings)`; `carryUnmerged` (51-58): `REUC` dropped on `replace`, dropped on `update` when `change.resolvedUnmerged`, else verbatim | **Change** (§D8.2) |
 | Index write | `src/application/primitives/internal/index-lock.ts` — `CommitOptions { restagedPaths? }` (38); `IndexLock.commit(entries, kind, options)` → `commitLocked` (333) → `carriedExtensions(ctx, previous, entries, kind, options)` (188-200; early `[]` when the previous index has no extension) → `stageLock` → `serializeIndex` | **Change** (§D8.2) |
@@ -148,15 +148,15 @@ which row.
   all its stages and reports it once (U12, R10, R12, R15, R16); an unmerged path beneath an
   inserted path that the pathspec does not select keeps every stage (rows R12h, R12hd). `--renormalize` already complies (U14, U15). An index with no
   unmerged entry is written exactly as today.
-- **R10** (ADR-997) Staging an unmerged path lists it in `modified` whatever its content, as git
+- **R10** (R-997) Staging an unmerged path lists it in `modified` whatever its content, as git
   prints `add '<path>'` for it (rows U6 MD12/MD13, U10 MD12/MD13).
-- **R11** (ADR-998) On the walk paths, an unmerged path with two or more stages that a positive
+- **R11** (R-998) On the walk paths, an unmerged path with two or more stages that a positive
   pathspec element covers is staged (or, beneath an inserted path, reported removed) despite an
   exclusion that names it *exactly*; a glob or leading-directory exclusion still shields it, and so
   does an exact exclusion when the only covering positive also names it exactly, or when the path
   holds a single stage (§D1.5 leak rows D0, D1, D4, D7, D8, D16, E1, E8, E10; shield rows D5, D6,
   E3, E4, E7, S1, D10, D11; rows R12, R12d, R12h, R12hd).
-- **R12** (ADR-999) Every unmerged path `add` collapses to stage 0 or removes gets a `REUC` record
+- **R12** (R-999) Every unmerged path `add` collapses to stage 0 or removes gets a `REUC` record
   holding its prior stages (missing stages as mode `0`, no digest). An existing record for the same
   path is updated stage by stage, records for other paths are kept, records are sorted by path
   bytes, and a malformed `REUC` is replaced by the new records alone. An `add` that resolves
@@ -223,7 +223,7 @@ Mechanism rows (experimental bundle, see harness):
 
 | # | Edit | Row | tsgit result | Proves |
 |---|---|---|---|---|
-| X1 | `NOT_A_DIRECTORY` → missing in the probe | R14 | `removed:[a/b]`, index = git's | ADR-993 is a one-arm change: the walk already handles it |
+| X1 | `NOT_A_DIRECTORY` → missing in the probe | R14 | `removed:[a/b]`, index = git's | R-993 is a one-arm change: the walk already handles it |
 | X2 | same | R13 | `added:[a] removed:[a/b, a/c, a/x/y]`, index = git's | same |
 | X3 | every literal routed to the walk | R1 | `removed:[a/b, a/c, a/x/y]`, index = git's | route-to-walk fixes R1… |
 | X4 | same | R7 | `a/b` kept, `write-tree` fails | …but not the silent drops: a D/F rule is needed whatever the route |
@@ -238,9 +238,9 @@ Mechanism rows (experimental bundle, see harness):
 | G4: a directory at a tracked non-gitlink path reads as present | M2-M4, M6 | the update pass sees `a` (file/link in the index, directory on disk) as deleted | Mirror corruption on the walk paths. |
 | G5: `NOT_A_DIRECTORY` escapes the fast-path probe | R13, R14 | — | Wrong refusal; no corruption. |
 | G6: unmerged stages lost on rewrite (O1) | U1-U8, U11, M5 | git rewrites only the entries it touches; the other stages of an unmerged path stay | **Data loss**: the conflict's base/ours/theirs blobs vanish from the index; `checkout --ours/--theirs`, `merge-file`, `ls-files -u` lose them. |
-| G7: staging an unmerged path is not reported when its content equals the last stage (ADR-997) | U6, U10 (MD12, MD13) | git prints `add '<path>'` for every unmerged path it stages | Reconstructed `add -v` misses a line. No index impact. |
-| G8: an exact exclusion does not shield a multi-stage unmerged path a non-exact positive covers (ADR-998) | §D1.5; R12, R12d | inferred from §D1.5, not from source: the path's first stage is matched normally, the next stage is matched again with every element that matched the path *exactly* skipped, so an exact exclusion (and an exact positive) drops out while a glob or leading-directory element still applies | Conflict left unresolved where git resolves it (walk); with D/F, an unmerged beneath path kept where git removes it. |
-| G9: no resolve-undo recorded, and an existing `REUC` dropped, when `add` resolves (ADR-999) | §D1.6 | `add` records each collapsed or removed unmerged path's stages in `REUC`, merging with the records already there | `git ls-files --resolve-undo` and `git checkout -m <path>` (re-create the conflict) find nothing after a tsgit `add`; worse, tsgit **drops** records git or an earlier `rm` left for other paths (V9). |
+| G7: staging an unmerged path is not reported when its content equals the last stage (R-997) | U6, U10 (MD12, MD13) | git prints `add '<path>'` for every unmerged path it stages | Reconstructed `add -v` misses a line. No index impact. |
+| G8: an exact exclusion does not shield a multi-stage unmerged path a non-exact positive covers (R-998) | §D1.5; R12, R12d | inferred from §D1.5, not from source: the path's first stage is matched normally, the next stage is matched again with every element that matched the path *exactly* skipped, so an exact exclusion (and an exact positive) drops out while a glob or leading-directory element still applies | Conflict left unresolved where git resolves it (walk); with D/F, an unmerged beneath path kept where git removes it. |
+| G9: no resolve-undo recorded, and an existing `REUC` dropped, when `add` resolves (R-999) | §D1.6 | `add` records each collapsed or removed unmerged path's stages in `REUC`, merging with the records already there | `git ls-files --resolve-undo` and `git checkout -m <path>` (re-create the conflict) find nothing after a tsgit `add`; worse, tsgit **drops** records git or an earlier `rm` left for other paths (V9). |
 
 #### D1.3 O1 matrix: unmerged paths on every route (git 2.55.0 vs tsgit `cc53141c`)
 
@@ -309,7 +309,7 @@ excluded. "Leak" = git stages (or removes) `F` although an exclusion names it.
 | D10 | `f` | `add top ':!f'` | nothing (U4) | no (no positive covers `f`) |
 | D11 | `f` | `add d ':!f'` | nothing (U11) | no |
 | S1 | `f` at stage 3 only, `f` modified | `add . ':!f'` | nothing; `f`@3 kept | no (one stage) |
-| D3 | `f` | `add ':!f'` | as D0 (git: an all-exclusion pathspec means `.`) | n/a: tsgit matches nothing (ADR-038) |
+| D3 | `f` | `add ':!f'` | as D0 (git: an all-exclusion pathspec means `.`) | n/a: tsgit matches nothing (R-038) |
 | D12 | `f`, deleted (CC, MD12) | `add . ':!f'` | `remove 'f'`, every stage gone | **yes**: O2 (tsgit names no unmerged removal on the walk, D14) |
 | D13 | `d/f`, deleted | `add d ':!d/f'` | `remove 'd/f'` | **yes**: O2 |
 | D14 | `f`, deleted | `add .` (no exclusion) | `remove 'f'` | — : O2 itself |
@@ -330,7 +330,7 @@ selected(P) = matches(spec, P)
 drops both `f` and `!f`, leaving no positive; D5, D6, E3, E4, E7 keep their glob or
 leading-directory exclusion; S1 has `n = 1`; D10, D11 have no covering positive.
 
-**Headline.** The ADR-998 wording ("whatever the exclusions say") holds only for *exact*
+**Headline.** The R-998 wording ("whatever the exclusions say") holds only for *exact*
 exclusions of a path with two or more stages. Glob and leading-directory exclusions still shield
 (D5, D6, E3, E4, E7, R12h), and so does an exact exclusion when an exact positive is the only one
 covering the path (D9, E6), or when the path has one stage (S1). The design follows the pinned rule
@@ -397,10 +397,10 @@ path. The design (§D2.2) keeps that map and its meaning, so each consumer below
 | Consumer (`add.ts`) | Reads | Assumption today | After §D2.2 |
 |---|---|---|---|
 | `trackedFirst` (251) | `existing.has(keyOfPath(path))` | an unmerged path counts as tracked | unchanged (same map) |
-| `stageLiterals` (263) | `previous = existing.get(...)`; `newEntries.set(...)` | `previous` = last stage; `set` replaces the one stage | unchanged; `set` of a stage-0 entry now collapses **every** stage at write, an untouched unmerged value expands to every stage (§D2.2). `modified` also when `previous.flags.stage !== 0` (ADR-997, Part 5) |
+| `stageLiterals` (263) | `previous = existing.get(...)`; `newEntries.set(...)` | `previous` = last stage; `set` replaces the one stage | unchanged; `set` of a stage-0 entry now collapses **every** stage at write, an untouched unmerged value expands to every stage (§D2.2). `modified` also when `previous.flags.stage !== 0` (R-997, Part 5) |
 | `indexRuleBlob` (1030) | `previous.flags.stage` | any non-zero stage sends it to `indexRules` | unchanged |
 | `walkedTrackedFirst` (390) | `existing.keys()` | one key per path, index order | unchanged |
-| `processWalkEntry` (805) | `existing.get(...)` twice | `previous` = last stage | same `modified` disjunct (ADR-997, Part 5) |
+| `processWalkEntry` (805) | `existing.get(...)` twice | `previous` = last stage | same `modified` disjunct (R-997, Part 5) |
 | `restagedPathsOf` (664), `wasRestaged` (312) | `existing.get(...)`; `entry !== previous` | a collapsed unmerged path is restaged (new entry object) | unchanged |
 | `tallyWalkOutcomes` (673), `addAll` (702) | `new Map(existing)` + `set` | — | unchanged |
 | `collectMatchedRemovals` (500) | `[...existing]`, `stage === 0` | unmerged paths never named (O2) | unchanged (O2 stays out, §D1.5) |
@@ -412,7 +412,7 @@ path. The design (§D2.2) keeps that map and its meaning, so each consumer below
 
 ### D2. Index state and the D/F rule
 
-#### D2.1 The D/F rule: a pure domain module (ADR-992)
+#### D2.1 The D/F rule: a pure domain module (R-992)
 
 New file `src/domain/git-index/directory-file-conflict.ts`:
 
@@ -450,7 +450,7 @@ unchanged.
   O(depth). The map holds one entry per path (§D2.2), so an unmerged leading directory shows a
   non-zero stage and is skipped: it returns stage-0 entries only, and every stage of an unmerged
   `a` survives (M5).
-- Why domain: ADR-992. The rule is a pure index invariant over entries with no I/O, testable with
+- Why domain: R-992. The rule is a pure index invariant over entries with no I/O, testable with
   `arbIndexEntry`, next to `compareEntryPath`; `add.ts` is already 1063 lines.
 
 **Inserted paths.** A staged path `p` is *inserted* when the prior index has no stage-0 entry at
@@ -467,7 +467,7 @@ the pathspec does not select keeps its key, so every stage is written (R12h, §D
 **Disjointness.** On disk, `p` and a path beneath `p/` cannot both exist. So no add inserts both
 `p` and an entry beneath it, and the prior index alone answers "what is beneath / above".
 
-#### D2.2 Multi-stage index state (O1, ADR-996)
+#### D2.2 Multi-stage index state (O1, R-996)
 
 Root cause: `readExistingEntries` (`add.ts:849`) builds `Map<IndexPathKey, IndexEntry>` with
 `out.set(indexPathKey(entry), entry)` (854). For an unmerged path the last stage in index order
@@ -531,18 +531,18 @@ the clean path and every §D1.4 consumer's code unchanged):
 | Option | Clean path (no unmerged entry) | Consumers touched |
 |---|---|---|
 | **Chosen**: path-keyed map + `unmergedStages`, expanded at write | one `size === 0` test per write | `readExistingEntries`, the three `commitIfChanged` call sites |
-| Key by path + stage | builds a composite key per entry on every read (10 000 string concatenations on the ADR-995 index), and every `get(keyOfPath(path))` (§D1.4, 7 sites) needs a second path → entries lookup | all of §D1.4; `collectRemovedEntries` must also dedupe its reports |
+| Key by path + stage | builds a composite key per entry on every read (10 000 string concatenations on the R-995 index), and every `get(keyOfPath(path))` (§D1.4, 7 sites) needs a second path → entries lookup | all of §D1.4; `collectRemovedEntries` must also dedupe its reports |
 | Merge the read array with a change set at write | one O(n) merge per write in place of `Array.from`: about neutral | rewrites how all three routes tally `newEntries` / `remaining`, and every consumer that reads them |
 
 **Clean-path cost:** the read loop is unchanged (the `stage !== 0` test and `unmerged` array
 already exist); the write pays one `unmergedStages.size === 0` test and passes `sorted.length`
-(already in hand). Nothing per entry. The ADR-995 bench covers it (§D6); nothing new is measured.
+(already in hand). Nothing per entry. The R-995 bench covers it (§D6); nothing new is measured.
 
 ### D3. Fast path (`addLiteralOnly`)
 
 ```
 dispatchPathspec ── fast path ──▶ addLiteralOnly(ctx, resolved, scope)   // was (ctx, validated, scope)
-   stageLiterals(...)                         // + the ADR-997 disjunct: newEntries, added, modified, restagedPaths
+   stageLiterals(...)                         // + the R-997 disjunct: newEntries, added, modified, restagedPaths
    inserted   = literals whose previous has no stage-0 entry
    beneath    = ∪ entriesBeneath(state.sorted, p)  for p ∈ inserted     // every stage; empty in the clean case
    beneathMap = existing's entry for each beneath key (one per path, §D2.2)
@@ -560,7 +560,7 @@ dispatchPathspec ── fast path ──▶ addLiteralOnly(ctx, resolved, scope)
 
 - `collectMatchedRemovals` (`add.ts:500`) is reused unchanged on the small `beneathMap`. It
   applies stage 0, `matchesIndexPath` (honours `!` exclusions, R6), and skip-worktree
-  (R7, via `collectRemovedEntries`). It treats lossy entries as gone (L1, ADR-973). It checks
+  (R7, via `collectRemovedEntries`). It treats lossy entries as gone (L1, R-973). It checks
   `presentOnDisk`: the leading symlink → gone (R1), `NOT_A_DIRECTORY` → gone (R2).
 - An unmerged beneath path is reported when the pathspec *selects* it, and otherwise kept with
   every stage: git's same-stage rule never drops stages 1-3 for a stage-0 insertion (rows R12h,
@@ -575,7 +575,7 @@ dispatchPathspec ── fast path ──▶ addLiteralOnly(ctx, resolved, scope)
   (`NOT_A_DIRECTORY` → gone) → `removed:[a/c, a/x/y]`, no `REUC`, as git. R12 (`!a/b`) matches
   git only once Part 11 lands: the exact exclusion leaks, so `a/b` is selected and reported.
 - `removed` is sorted with the same `.sort()` the walk path uses (`addByPathspec`, 491). A lossy
-  entry is reported by its public U+FFFD view (`entry.path`, ADR-982), as `collectRemovedEntries`
+  entry is reported by its public U+FFFD view (`entry.path`, R-982), as `collectRemovedEntries`
   callers already do.
 - The `paths.length === 0` / renormalize / `all` branches are untouched.
 - `changesIndex`: an inserted literal is always restaged (`wasRestaged`: its entry is never `previous`), so the
@@ -607,7 +607,7 @@ After the existing removal pass, both paths apply the same rule to their walked 
 - Cost: one binary search per inserted path, against the prior index. A first `add -A` into an
   empty index searches an empty array. A steady-state `add -A` inserts few paths.
 
-### D5. Mirror: directory replaced a tracked file or symlink (ADR-991)
+### D5. Mirror: directory replaced a tracked file or symlink (R-991)
 
 - **Silent** (M1, M6 `add a/b`): `entriesAtLeadingDirectories` on every inserted path, on all three
   routes (§D3, §D4).
@@ -626,7 +626,7 @@ After the existing removal pass, both paths apply the same rule to their walked 
   `add a` do not: `collectMatchedRemovals` names stage-0 entries only, the O2 gap, which stays out
   of scope; M7b and M7c remain divergent and are not tested as matches.
 
-### D5b. `NOT_A_DIRECTORY` in the fast-path probe (ADR-993)
+### D5b. `NOT_A_DIRECTORY` in the fast-path probe (R-993)
 
 `allLiteralsAreFiles` (`add.ts:315`) calls `lstatOrMissing` (335), which throws `NOT_A_DIRECTORY`
 for `a/b` when `a` is a regular file. The probe treats that code as "not a file" (returns `false`),
@@ -653,7 +653,7 @@ Procedure: Part 1 commits the new scenarios **before** any fix, so both refs sha
 `bench:ab` compares only files present on both sides. After the fix commit:
 `npm run bench:ab -- <part-1-sha> HEAD 5` on a quiet machine (`uptime` plus no foreign Stryker run).
 
-**Acceptance bound (ADR-995):** for each of the three scenarios, the head median is within
+**Acceptance bound (R-995):** for each of the three scenarios, the head median is within
 `+10 %` of base (`DEFAULT_THRESHOLD_PCT`, the CI regression threshold). A breach is re-run once
 and, if confirmed, profiled before merge. It is not waived. The O1 change (§D2.2) adds no
 scenario: on a merged index it costs one `size` test per write, inside these three scenarios. An
@@ -676,7 +676,7 @@ symlinks, lossy names). Unit rows use the memory adapter in
 2 D/F domain module ──────────────┐
 3 REUC codec (domain) ──────┐     │
 4 O1 multi-stage map ───────┼─────┼──▶ every unmerged row below asserts every stage
-5 ADR-997 modified          │     │
+5 R-997 modified          │     │
 6 REUC write in add ◀───────┘(3,4)│  ──▶ every later resolution gets its record for free
 7 fast path D/F ◀─────────────────┘(2,4,6)
 8 walks D/F ◀── (2,4,6,7: shares the beneath predicate)
@@ -703,7 +703,7 @@ Context: new `src/domain/git-index/directory-file-conflict.ts` exporting `entrie
 path)` and `entriesAtLeadingDirectories(byKey, path)` (§D2.1); `compareEntryPath`
 (`src/domain/git-index/index-writer.ts:59`); `IndexPath`, `IndexPathKey`, `indexPathKey`,
 `keyOfPath`, `escapedPathOf`, `pathBytesOf`, `isLossy` (`src/domain/git-index/index-path-key.ts`).
-Not re-exported from `src/domain/git-index/index.ts` (ADR-992). Tests: new
+Not re-exported from `src/domain/git-index/index.ts` (R-992). Tests: new
 `test/unit/domain/git-index/directory-file-conflict.test.ts`: empty index; no match; prefix
 siblings `a.txt` and `ab` not beneath `a` (`.` 0x2E, `b` 0x62 sort around `/` 0x2F); nested;
 every stage returned; lossy entry beneath; `a` itself not returned; leading directories `a`,
@@ -716,7 +716,7 @@ equals an independent linear prefix-bytes filter, and every result's bytes start
 if it reports the exports as unused, Part 2 is squashed into Part 7 (first production caller)
 rather than suppressed.
 
-**Part 3: resolve-undo codec (ADR-999, §D8.1).** Commit `feat(index): …`.
+**Part 3: resolve-undo codec (R-999, §D8.1).** Commit `feat(index): …`.
 Context: `src/domain/git-index/resolve-undo.ts`: `ResolveUndoRecord` becomes `IndexPath & {
 stages }`; `readRecord` builds the path with `indexPathOfBytes` (`index-path-key.ts`) instead of
 `DECODER.decode`; new `serializeResolveUndo(records, digestLength)`, `recordResolveUndo(records,
@@ -756,14 +756,14 @@ via `tryRunGit`), then `repo.add(...)` vs `git add …`; compare `lsStage` (not 
 unmerged index has no tree) and `AddResult`. Rows U1 (CC, MD12, MD13), U3, U5, U6, U7, U8, U11,
 U12; U9, U10, U14 as regression matches.
 
-**Part 5: report a collapsed unmerged path in `modified` (ADR-997, R10).** Commit `fix(add): …`.
+**Part 5: report a collapsed unmerged path in `modified` (R-997, R10).** Commit `fix(add): …`.
 Context: `stageLiterals` (263, the `else if` at 289) and `processWalkEntry` (805, the `if` at
 837): a previous entry with `flags.stage !== 0` counts as modified whatever the id. Unit
 (memory adapter, the Part 4 seeding helper) + interop rows U6 and U10 for MD12 and MD13; one-sided
 guard tests: unmerged previous with equal id → modified; stage-0 previous with equal id and mode →
 not modified.
 
-**Part 6: record resolve-undo on `add` (ADR-999, R12, §D8.2-§D8.3).** Commit `fix(add): …`.
+**Part 6: record resolve-undo on `add` (R-999, R12, §D8.2-§D8.3).** Commit `fix(add): …`.
 Context: `src/application/primitives/internal/index-lock.ts`: `CommitOptions` (38) gains
 `resolveUndo`; `carriedExtensions` (188-200, the early-return guard) passes
 `options.resolveUndo ?? []`; `src/domain/git-index/carry-extensions.ts`: `carryExtensions`
@@ -810,20 +810,20 @@ paths, plus outcomes whose `previous` is unmerged: read `staged.existing`), Part
 Part 7 `selectsUnmergedBeneath`. Unit + interop rows R8, R9, R16 (+ `REUC` `a/b`), R12hd, R15
 (regression, + `REUC` `a/b`).
 
-**Part 9: mirror (ADR-991).** Commit `fix(add): …`.
+**Part 9: mirror (R-991).** Commit `fix(add): …`.
 Context: `entriesAtLeadingDirectories` (Part 2) wired into the three insertion sites of Parts 7-8;
 `presentOnDisk` (765) takes the entry: a non-symlink directory at a non-`FILE_MODE.GITLINK` entry
 is gone; `collectRemovedEntries` (789) passes the entry. Unit + interop rows M1-M6, M5 (all three
 stages of `a` kept, no `REUC`, V8b), M7a (+ `REUC` `a`, V8c). Gitlink exemption unit test: a
 tracked gitlink whose directory is present is not removed. M7b, M7c are not asserted (O2).
 
-**Part 10: `NOT_A_DIRECTORY` in the fast-path probe (ADR-993).** Commit `fix(add): …`.
+**Part 10: `NOT_A_DIRECTORY` in the fast-path probe (R-993).** Commit `fix(add): …`.
 Context: `allLiteralsAreFiles` (315): catch `NOT_A_DIRECTORY` around its `lstatOrMissing` (335)
 call and return `false`; no change to `lstatOrMissing`. Unit + interop rows R13, R14; N1, N2 as
 regressions (still refuse). A unit test pins that another error code (e.g. `PERMISSION_DENIED`)
 still propagates from the probe.
 
-**Part 11: exact exclusions do not shield a multi-stage unmerged path (ADR-998, R11, §D9).**
+**Part 11: exact exclusions do not shield a multi-stage unmerged path (R-998, R11, §D9).**
 Commit `fix(add): …`.
 Context: `src/domain/pathspec/match-pathspec.ts` (new `matchesUnmergedPath` + private
 `withoutExactly`; `PathspecEntry.isLiteral`/`body` from `compile-pathspec.ts`);
@@ -842,13 +842,13 @@ a non-exact positive keeps it true (`numRuns` 100). `add.test.ts` + interop (Par
 describe): D0, D1, D4, D7, D8, D16 (tsgit `!f`), E1, E8 (tsgit `!f`), E10 (tsgit `!f.txt`) as
 leaks with `modified` and `REUC`; D5, D6, E3, E4, E7, S1 as shields (every stage kept, no
 `REUC`); D/F rows R12, R12d (leak, `REUC` `a/b`). Not asserted: D2, E9 (`:/` and subdirectory
-spelling are not tsgit inputs; D2 is no leak, E9 resolves to D4), D3 (ADR-038), E5 (no
+spelling are not tsgit inputs; D2 is no leak, E9 resolves to D4), D3 (R-038), E5 (no
 pathspec on `all`), D9, E6, D15 (O3), D12, D13 (O2), R12g, R12gd (O7).
 
 **Measure (not a commit).** After Part 11: `npm run bench:ab -- <part-1-sha> HEAD 5` per §D6;
 the table goes in the PR body.
 
-### D8. Resolve-undo on `add` (ADR-999)
+### D8. Resolve-undo on `add` (R-999)
 
 #### D8.1 Domain codec (`src/domain/git-index/resolve-undo.ts`)
 
@@ -878,7 +878,7 @@ export function resolveUndoRecordOf(stages: ReadonlyArray<IndexEntry>): ResolveU
 - **Path bytes.** `parseResolveUndo` builds each record's path with `indexPathOfBytes`
   (`index-path-key.ts`), so a path that does not decode losslessly keeps `pathBytes`. Without it,
   merging (V9, V10) would rewrite another record's non-UTF-8 path as U+FFFD bytes: a byte-level
-  divergence (ADR-226). It also stops the BOM-stripping `TextDecoder` from altering a path that
+  divergence (R-226). It also stops the BOM-stripping `TextDecoder` from altering a path that
   starts with U+FEFF. `fsck/roots.ts:354` reads only `stages`, so fsck is unaffected. Existing
   `resolve-undo` tests that build records from plain strings need a `FilePath` cast.
 - **`serializeResolveUndo`** writes, per record: `pathBytesOf(record)`, `NUL`; for stages 1, 2, 3
@@ -897,7 +897,7 @@ export function resolveUndoRecordOf(stages: ReadonlyArray<IndexEntry>): ResolveU
 
 #### D8.2 Carry (`carry-extensions.ts`, `index-lock.ts`)
 
-ADR-965 keeps the extension policy in `carryExtensions`; `add` hands its records down the same way
+R-965 keeps the extension policy in `carryExtensions`; `add` hands its records down the same way
 it already hands `restagedPaths`:
 
 ```ts
@@ -921,7 +921,7 @@ const carryUnmerged = (reuc, change, kind, resolved, digestLength): IndexExtensi
   returns `undefined`): git drops a malformed `REUC` and writes the new records alone (V14). An
   empty `REUC[0]` parses to `[]` (V11).
 - No record → today's rule, untouched: an `add` that resolves nothing keeps `REUC` verbatim
-  (V12, V13 write none). The `resolvedUnmerged` drop stays for the other writers (ADR-999 scope);
+  (V12, V13 write none). The `resolvedUnmerged` drop stays for the other writers (R-999 scope);
   for `add` it can no longer fire, because every path it resolves yields a record.
 - Output order stays `TREE`, `REUC`, `UNTR`: a new `REUC` slots in where a carried one would (V1).
 - `carriedExtensions` (`index-lock.ts:188`) returns `[]` early when the previous index has no
@@ -955,7 +955,7 @@ const resolvedRecords = (
   the `REUC` bytes too (V8, V8c, the D0 row).
 - `addRenormalized` keeps every stage and passes nothing.
 
-### D9. Exclusions and unmerged paths (ADR-998, DC10)
+### D9. Exclusions and unmerged paths (R-998, DC10)
 
 New in `src/domain/pathspec/match-pathspec.ts`, beside `matchesPathspec` (not added to the
 `pathspec` barrel):
@@ -987,7 +987,7 @@ Wiring (Part 11):
   `stageIgnoredWalk` (620) reads `readExistingEntries` and then builds the filter, instead of
   `addByPathspec` building it before (466). A matched leaf pays nothing; an unmatched one pays one
   lookup in `unmergedStages` (empty on a merged index). The leaked path then goes through
-  `processWalkEntry` as any unmerged path: staged at stage 0, reported in `modified` (ADR-997),
+  `processWalkEntry` as any unmerged path: staged at stage 0, reported in `modified` (R-997),
   recorded in `REUC` (§D8.3). Rows D0, D1, D4, D7, D8, D16, E1, E8, E10 become matches;
   D5, D6, E3, E4, E7, S1 stay matches (shielded, every stage kept).
 - **D/F beneath predicate** (fast path §D3, `addByPathspec` §D4): the selected test becomes
@@ -997,7 +997,7 @@ Wiring (Part 11):
   the exclusion, as today), `collectMatchedRemovals` (O2: D12, D13 stay divergent), `addAll` (no
   pathspec).
 
-If DC10 = B (ADR-998 as worded), `matchesUnmergedPath` becomes "some positive element matches"
+If DC10 = B (R-998 as worded), `matchesUnmergedPath` becomes "some positive element matches"
 for any unmerged path, and rows D5, D6, E3, E4, E7, S1, R12h, R12hd flip to divergent (tsgit would
 resolve or remove conflicts git keeps).
 
@@ -1007,17 +1007,17 @@ Settled:
 
 | # | Choice | Outcome |
 |---|---|---|
-| DC1 | Fold the mirror case (M1-M6) | Folded: ADR-991 (§D5, Part 9) |
-| DC2 | Fix mechanism | Option C, D/F insertion rule on all three routes + fast-path reported removals: ADR-990 |
-| DC3 | Where the rule lives | `src/domain/git-index/directory-file-conflict.ts`, pure, off the barrel: ADR-992 |
-| DC4 | Fold R13, R14 (`NOT_A_DIRECTORY`) | Folded, probe-only: ADR-993 (§D5b, Part 10) |
-| DC5 | Silent drops in `removed` | No: git's reported removals only: ADR-994 |
-| DC6 | Bench coverage | Existing + two 10 000-entry scenarios, committed first, +10 %: ADR-995 |
-| DC7 | O1 (unmerged stages lost) | Folded, against the first draft's recommendation: ADR-996 (§D1.3, §D2.2, Part 4) |
-| DC8 | Report a staged unmerged path in `modified` whatever its content | Folded: ADR-997 (R10, Part 5) |
-| DC9 | An exclusion does not shield an unmerged path a positive covers | Folded, against the recommendation: ADR-998 (§D1.5, §D9, Part 11); its bound is DC10 |
-| O5 | Record resolve-undo when `add` resolves a conflict | Folded for `add` only, against the recommendation: ADR-999 (§D1.6, §D8, Parts 3 and 6) |
-| DC10 | Which exclusions stop shielding an unmerged path | Adopted as recommended (option A, the pinned rule): ADR-1000 refines ADR-998 (§D9, Part 11) |
+| DC1 | Fold the mirror case (M1-M6) | Folded: R-991 (§D5, Part 9) |
+| DC2 | Fix mechanism | Option C, D/F insertion rule on all three routes + fast-path reported removals: R-990 |
+| DC3 | Where the rule lives | `src/domain/git-index/directory-file-conflict.ts`, pure, off the barrel: R-992 |
+| DC4 | Fold R13, R14 (`NOT_A_DIRECTORY`) | Folded, probe-only: R-993 (§D5b, Part 10) |
+| DC5 | Silent drops in `removed` | No: git's reported removals only: R-994 |
+| DC6 | Bench coverage | Existing + two 10 000-entry scenarios, committed first, +10 %: R-995 |
+| DC7 | O1 (unmerged stages lost) | Folded, against the first draft's recommendation: R-996 (§D1.3, §D2.2, Part 4) |
+| DC8 | Report a staged unmerged path in `modified` whatever its content | Folded: R-997 (R10, Part 5) |
+| DC9 | An exclusion does not shield an unmerged path a positive covers | Folded, against the recommendation: R-998 (§D1.5, §D9, Part 11); its bound is DC10 |
+| O5 | Record resolve-undo when `add` resolves a conflict | Folded for `add` only, against the recommendation: R-999 (§D1.6, §D8, Parts 3 and 6) |
+| DC10 | Which exclusions stop shielding an unmerged path | Adopted as recommended (option A, the pinned rule): R-1000 refines R-998 (§D9, Part 11) |
 
 Open: none. The DC10 row below is kept as the record of the options.
 
@@ -1030,7 +1030,7 @@ Open: none. The DC10 row below is kept as the record of the options.
   group (Given the mutation / When `repo.add(...)` like `git add …` / Then index and tree match
   git). Every row asserts `snapshot(ours) == snapshot(peer)` (`ls-files --stage` + `write-tree`)
   and `added.removed` exactly. That reconstructs git's `remove` lines from the structured field
-  (ADR-249). Rows: R1, R2, R4, R5, R6, R7, R8, R9, R10, R12, R12d, R12h, R12hd, R15, R16, L1,
+  (R-249). Rows: R1, R2, R4, R5, R6, R7, R8, R9, R10, R12, R12d, R12h, R12hd, R15, R16, L1,
   C2, R13, R14, M1-M7a, plus the `add a/` regressions already covered. Lossy L1 seeds `a/\377` with
   `update-index --index-info` on both sides (no working-tree file on APFS/Windows; the job is
   Linux). O1 rows (§D1.3: U1, U3, U5-U12, U14; U6/U10 MD12/MD13 as `modified` rows) build a real merge
@@ -1069,7 +1069,7 @@ Open: none. The DC10 row below is kept as the record of the options.
 ## Out of scope
 
 - `add --dry-run`: tsgit's `add` has no dry-run (`AddOptions` = force/all/renormalize). The row
-  is not expressible and no option is added (ADR-249: no rendering-only options).
+  is not expressible and no option is added (R-249: no rendering-only options).
 - C1 recovery: an index already corrupted by today's tsgit (`a` + `a/b`) is not repaired by
   `add a`. git does not repair it either (C1, C2).
 - `add --renormalize` under a non-directory: already matches (N1, N2).
@@ -1077,7 +1077,7 @@ Open: none. The DC10 row below is kept as the record of the options.
 
 Proven out-of-scope findings (not acted on):
 
-- **O1:** folded by ADR-996 (§D1.3, §D2.2, Part 4); no longer out of scope.
+- **O1:** folded by R-996 (§D1.3, §D2.2, Part 4); no longer out of scope.
 - **O2:** `add <pathspec>` never stages the deletion of an unmerged path gone from disk outside
   the D/F case. `a/b` unmerged and deleted, `a/c` modified, `add .`: git reports
   `remove 'a/b'`, tsgit keeps `a/b` (every stage once Part 4 lands). `add.ts:508`:
@@ -1094,8 +1094,8 @@ Proven out-of-scope findings (not acted on):
   exits 0 with no change, tsgit throws `PATHSPEC_NO_MATCH`. The walk skips the embedded
   repository and `a/b` is present, so nothing matches. `add.ts:479`: `enforceLiteralMustMatch`
   ignores tracked index entries under the literal.
-- **O5:** folded for `add` by ADR-999 (§D1.6, §D8, Parts 3 and 6). `rm`, `update-index` and
-  `checkout -m` keep dropping `REUC` on resolution (`carry-extensions.ts:57`), per ADR-999.
+- **O5:** folded for `add` by R-999 (§D1.6, §D8, Parts 3 and 6). `rm`, `update-index` and
+  `checkout -m` keep dropping `REUC` on resolution (`carry-extensions.ts:57`), per R-999.
 - **O6:** a malformed `REUC` survives tsgit's non-resolving index writes. V14 then `add top`
   (V15): git drops the extension (`TREE[32]` only), tsgit writes the corrupt `REUC[83]` back
   verbatim (probe, 2026-10-17). `carry-extensions.ts:57`: `carryUnmerged` returns the opaque bytes

@@ -4,7 +4,7 @@
 
 Tier-1 `repo.shortlog(opts?)` — git's `git shortlog`: walk the reachable commits
 from a revision and group them by author (or committer) identity, summarising
-each group's commits. **Structured data only** (ADR-249): per-author groups of
+each group's commits. **Structured data only** (R-249): per-author groups of
 `{ id, email, subject }`, with the group keyed by the identity's name; the
 `-e` / `-n` / `-s` renderings are caller projections. A thin consumer of the
 read model (`walkCommitsByDate`, 23.4b) plus a faithful subject projection.
@@ -157,7 +157,7 @@ interface ShortlogGroup {
 }
 ```
 
-**Caller projections** (not library concerns, ADR-249):
+**Caller projections** (not library concerns, R-249):
 - `-s` (summary): `group.commits.length`.
 - `-n` (numbered): re-sort groups by `commits.length` desc.
 - `-e` (email): re-partition each group by `commit.email`, byte-sort the
@@ -218,7 +218,7 @@ interface ShortlogGroup {
 
 - **`.mailmap` canonicalisation** — no mailmap support anywhere yet
   (cross-cutting follow-up, per backlog).
-- **Rendering flags** (`-e`/`-n`/`-s`/`-w` wrap) — caller projections (ADR-249).
+- **Rendering flags** (`-e`/`-n`/`-s`/`-w` wrap) — caller projections (R-249).
 - **`--no-merges` / `--max-count` / committish file args** — YAGNI; the core
   walk + grouping is the deliverable.
 ```

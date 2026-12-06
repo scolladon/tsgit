@@ -3,7 +3,7 @@
  * an omitted blob is transparently pulled by the promisor remote on read.
  *
  * Mirrors `partial-clone-http-backend.test.ts`'s setup so the fixture and
- * SSRF guards stay aligned (backlog 17.6, ADRs 087–090).
+ * SSRF guards stay aligned (backlog 17.6, R-087–R-090).
  *
  * @proves
  *   surface: catFile.promisor
@@ -144,7 +144,7 @@ describe.skipIf(SKIP_REASON !== false)('catFile — partial-clone lazy fetch', (
   describe('Given an id the promisor errors on, When catFile is called', () => {
     it('Then the wire-protocol error propagates (not swallowed as missing)', async () => {
       // Arrange — a fabricated oid the remote will refuse to serve. Per
-      // ADR-088, only OBJECT_NOT_FOUND is a soft "missing"; network /
+      // R-088, only OBJECT_NOT_FOUND is a soft "missing"; network /
       // protocol errors propagate so the caller sees the real failure.
       const workDir = await mkdtemp(path.join(os.tmpdir(), 'tsgit-cf-'));
       workDirs.push(workDir);

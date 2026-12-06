@@ -4,7 +4,7 @@
  * Mirrors `scanItBlocks` (paren/brace walker, same skip modifiers, same
  * two-stage title position logic for `each` / `skipIf` / `runIf`). Emits
  * the open/close offsets so callers can join `it()` records to their
- * describe ancestors via source-offset containment (see ADR-118 and
+ * describe ancestors via source-offset containment (see R-118 and
  * detect-bad-title.ts).
  */
 
@@ -13,7 +13,7 @@ const SKIP_MODIFIERS = new Set(['skip', 'todo', 'fails']);
 //   describe.each([…])('title', body)
 //   describe.skipIf(cond)('title', body)
 //   describe.runIf(cond)('title', body)
-// See ADR-120 for the `isSkipped` choice on skipIf/runIf.
+// See R-120 for the `isSkipped` choice on skipIf/runIf.
 const TWO_STAGE_MODIFIERS = new Set(['each', 'skipIf', 'runIf']);
 const OPENER_RE = /(?<!\.)\bdescribe((?:\.\w+)*)\s*\(/g;
 
@@ -222,7 +222,7 @@ interface OpenerSpan {
 // Resolves the title/body span for a two-stage opener like
 // `describe.each([…])('title', body)` — the inner call immediately following
 // the outer call's matching close. Returns `null` if that inner call is
-// missing or never closes (dropped silently, per ADR-097).
+// missing or never closes (dropped silently, per R-097).
 const resolveTwoStageSpan = (source: string, closeParen: number): OpenerSpan | null => {
   let next = closeParen + 1;
   while (next < source.length && isWhitespace(source[next]!)) next += 1;

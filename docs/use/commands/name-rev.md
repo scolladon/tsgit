@@ -6,8 +6,8 @@ Name a commit by the **nearest ref that contains it** — a descendant-or-self r
 nearest-*ancestor*-tag walk, faithful to `git name-rev`. Returns **structured
 data**: the chosen ref (full name), whether it is an annotated tag, and the
 ordered navigation steps — the library renders no name string and abbreviates no
-ref, per the [structured-output rule](../../adr/249-describe-structured-data-only.md)
-([ADR-283](../../adr/283-name-rev-structured-path.md)).
+ref, per the [structured-output rule (R-249)](../../RULINGS.md)
+([R-283](../../RULINGS.md)).
 
 ## Signature
 
@@ -42,7 +42,7 @@ interface NameRevResult {
   tested against the full refname and against the text after each `/`
   (`refs/tags/v1`, `tags/v1`, `v1`); excludes are tested first. The dialect is the
   one `describe`'s `match`/`exclude` and the pathspec globs share
-  ([ADR-285](../../adr/285-name-rev-ref-glob-dialect.md)).
+  ([R-285](../../RULINGS.md)).
 - **Glob dialect:** git's `wildmatch(pattern, ref, 0)` — matched over UTF-8
   bytes, anchored at both ends, case-sensitive. `*` and `?` **cross `/`**, and a
   run of `*` is no wider than a single one. `[…]` is a POSIX bracket expression:
@@ -52,7 +52,7 @@ interface NameRevResult {
   it. A pattern git's matcher aborts on — an unterminated `[`, an unknown
   `[:class:]`, a trailing `\` — matches **nothing**; it is not a refusal.
   `[…]` and `\` used to be matched literally and now match as git does
-  ([ADR-866](../../adr/866-reflog-expire-honours-the-gc-reflog-expire-keys.md));
+  ([R-866](../../RULINGS.md));
   the same dialect drives [`reflog`](reflog.md)'s `gc.<pattern>` keys.
 - **Selection:** a ref containing the commit wins over a non-tag at any distance
   (tag preference); among same-kind names the nearer wins, then the older tagger
@@ -86,7 +86,7 @@ interface NameRevResult {
 `git describe --contains` is exactly `name-rev` restricted to tags with a refusal
 on the unnameable case. `repo.describe(rev, { contains: true })` delegates here
 and returns a `NameRevResult` (`undefined` for an argument `name-rev` skips)
-([ADR-284](../../adr/284-describe-contains-delegation.md)): default mode uses
+([R-284](../../RULINGS.md)): default mode uses
 tags only (`match`/`exclude` scoped to `refs/tags/<glob>`); `all: true` uses every
 ref; an unnameable commit refuses with `CANNOT_DESCRIBE` unless `always: true`.
 Ancestor-walk options (`candidates`/`exactMatch`/`firstParent`/`dirty`/`broken`)
@@ -115,6 +115,6 @@ await repo.describe(commitOid, { contains: true });      // the nearest containi
 
 - Primitives: [`readObject`](../primitives/read-object.md), [`resolveRef`](../primitives/resolve-ref.md)
 - Related commands: [`describe`](describe.md), [`tag`](tag.md), [`log`](log.md)
-- ADRs: [283](../../adr/283-name-rev-structured-path.md), [284](../../adr/284-describe-contains-delegation.md), [285](../../adr/285-name-rev-ref-glob-dialect.md), [461](../../adr/461-name-rev-cutoff-pure-domain-helpers.md), [462](../../adr/462-name-rev-cutoff-target-date-upfront-read.md), [463](../../adr/463-name-rev-cutoff-underflow-guard-transcription.md), [464](../../adr/464-name-rev-bench-and-read-count-pin.md), [866](../../adr/866-reflog-expire-honours-the-gc-reflog-expire-keys.md)
+- Rulings: [R-283](../../RULINGS.md), [R-284](../../RULINGS.md), [R-285](../../RULINGS.md), [R-461](../../RULINGS.md), [R-462](../../RULINGS.md), [R-463](../../RULINGS.md), [R-464](../../RULINGS.md), [R-866](../../RULINGS.md)
 - Roadmap: Phase 23 — Inspection (v3)
 ```

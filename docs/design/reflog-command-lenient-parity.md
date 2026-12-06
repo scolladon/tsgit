@@ -5,8 +5,8 @@
 > lenient primitives, reuse rather than duplicate, and pin the tolerated-vs-refused
 > matrix against real git.
 > Status: accepted — every load-bearing choice is settled and recorded as
-> [ADR-737](../adr/737-reflog-lenient-read-is-a-ref-store-seam-verb.md) …
-> [ADR-746](../adr/746-reflog-results-carry-no-skipped-line-count.md). Nine landed as
+> [R-737](../RULINGS.md) …
+> [R-746](../RULINGS.md). Nine landed as
 > recommended; **D8 was ratified against this document's own recommendation** and the
 > body below is written against the outcome, not the alternative.
 
@@ -68,10 +68,10 @@ entry through `serializeReflogLine`.
 
 ### Constraints this design inherits
 
-- **ADR-226 / prime directive** — observable behaviour byte-for-byte unless an ADR
+- **R-226 / prime directive** — observable behaviour byte-for-byte unless an ADR
   diverges. Here that binds *which lines survive a read*, *what the reflog file
   contains after a rewrite*, and *the refusal conditions*.
-- **ADR-249 / structured data only** — the library returns fields, never a rendered
+- **R-249 / structured data only** — the library returns fields, never a rendered
   reflog line. `ReflogShowEntry` already complies; the interop test reconstructs
   git's `reflog show` output from the structured fields rather than the library
   emitting one.
@@ -80,7 +80,7 @@ entry through `serializeReflogLine`.
   `index.default`, `index.browser`, `index.node`). Changing `readReflog`'s tolerance
   changes a published contract; *adding* an exported sibling gates on regenerating
   `reports/api.json` before push. **`ReflogResult` is published the same way** (nine
-  occurrences in `reports/api.json`), and ADR-744 widens its `delete` arm — so the
+  occurrences in `reports/api.json`), and R-744 widens its `delete` arm — so the
   regeneration is mandatory in this change, not conditional.
 - **The `MAX_REFLOG_BYTES` cap is never tolerated.** `roots.ts` L163–176 documents
   why: an over-cap reflog that silently rooted nothing is the exact silent-data-loss
@@ -99,21 +99,21 @@ When this ships:
 1. `reflog show` on a reflog file containing one malformed line returns the file's
    **other** entries — same set, same order, same `@{n}` numbering as `git reflog show`,
    for every corruption class the two per-line predicates agree on (§1a, the ✅ rows).
-   Of the ❌ rows, row 25 (unterminated final line) closes via ADR-741 and row 23
-   (timestamp `0`) via ADR-742; rows 19–22 and 24 stay divergent and each carries a
+   Of the ❌ rows, row 25 (unterminated final line) closes via R-741 and row 23
+   (timestamp `0`) via R-742; rows 19–22 and 24 stay divergent and each carries a
    live assertion of the difference rather than being left unpinned.
 2. `reflog delete` and `reflog expire` operate over the surviving entries and leave a
    reflog file whose contents match what git leaves, including **purging the
    malformed line** (git's rewrite drops it; see the pinned matrix). An out-of-range
    `delete` index removes nothing and reports nothing — and still leaves that purged
-   file (ADR-744).
+   file (R-744).
 3. `reflog exists` is unchanged — a file-presence question, already faithful.
 4. No second tolerance implementation is created. The command, and the gc retention
    walk that already needed leniency, read through **one** lenient seam.
 5. The strict `parseReflog` remains available and remains the reader for every caller
-   whose contract is strictness. Which readers leave it is enumerated by ADR-739 and
-   ADR-740; the one error the strict parser itself stops raising — the unterminated
-   final line — is ADR-741's recorded decision, not a silence. No caller loses an
+   whose contract is strictness. Which readers leave it is enumerated by R-739 and
+   R-740; the one error the strict parser itself stops raising — the unterminated
+   final line — is R-741's recorded decision, not a silence. No caller loses an
    error it relied on outside those two ADRs.
 6. The tolerated-vs-refused matrix in this document is pinned by a
    `test/integration/*-interop.test.ts` suite that spawns real git with `GIT_*`
@@ -126,7 +126,7 @@ When this ships:
 8. `npm run validate` green: 100 % line/branch/function/statement coverage on the
    touched domain/adapter code, 0 killable mutants, and `reports/api.json`
    regenerated — the exported surface moves twice here (the two new seam verbs of
-   ADR-737/ADR-740, and `ReflogResult`'s `delete` arm under ADR-744).
+   R-737/R-740, and `ReflogResult`'s `delete` arm under R-744).
 
 ---
 
@@ -225,15 +225,15 @@ Every other refusing class in §1a produced identical command-level results.
 the shipped code. Every cell in it that names a tsgit behaviour becomes git's cell
 (the `git log -g` row has no tsgit surface and stays n/a): the reads
 (`reflog show`, `rev-parse @{n}` / `@{date}`, `stash list` / `drop`, the snapshot
-stash reads) through ADR-737 + ADR-739; the rewrites (`delete`, `delete --rewrite`,
-`expire` ×4) through ADR-743 + ADR-745; the two **out-of-range `delete`** rows through
-ADR-744 — both become silent no-ops, the corrupt fixture still rewritten and purged,
-the clean fixture left content-identical; `branch -m` through ADR-740's
+stash reads) through R-737 + R-739; the rewrites (`delete`, `delete --rewrite`,
+`expire` ×4) through R-743 + R-745; the two **out-of-range `delete`** rows through
+R-744 — both become silent no-ops, the corrupt fixture still rewritten and purged,
+the clean fixture left content-identical; `branch -m` through R-740's
 byte-preserving move. Two things tsgit still does not reproduce, both by charter
 rather than by omission:
 
 - git's stderr **text** — `warning: … has gap after`, `only goes back to`,
-  `fatal: log for 'main' only has 3 entries` — is rendering (ADR-249). The *refusal*
+  `fatal: log for 'main' only has 3 entries` — is rendering (R-249). The *refusal*
   at `main@{3}` is reproduced, as a typed `REFLOG_ENTRY_OUT_OF_RANGE` from
   `rev-parse`; the warnings have no structured counterpart because nothing about the
   returned data differs.
@@ -283,7 +283,7 @@ which always emits it. Two different git writers, two different rules.
 
 The mechanism is small; the surface it touches is not. The change has eight parts:
 seven of mechanism, one per settled decision cluster, plus the test that pins them.
-ADR-746 contributes a *non*-change — no skipped-line count anywhere, not on the seam
+R-746 contributes a *non*-change — no skipped-line count anywhere, not on the seam
 verb and not on `ReflogResult` — which is a constraint on parts (c) and (d) rather
 than a part of its own.
 
@@ -292,10 +292,10 @@ than a part of its own.
 `exists` → `[]`, `MAX_REFLOG_BYTES` cap → throw, `parseReflogLenient` — moves to the
 `RefStore` layer, exposed through a `reflog-store.ts` dispatcher so callers stay
 backend-neutral. `roots.ts` then consumes the dispatcher instead of building
-`logs/**` paths itself (ADR-737). The reftable backend implements the verb as an
+`logs/**` paths itself (R-737). The reftable backend implements the verb as an
 alias of its structural `readReflog` — a length-prefixed binary log record has no
 malformed-line analogue, and inventing a per-record tolerance would need an oracle
-that does not exist (ADR-738, §5). The `MAX_REFLOG_BYTES` cap still throws on the
+that does not exist (R-738, §5). The `MAX_REFLOG_BYTES` cap still throws on the
 lenient path; only per-line faults go silent.
 
 > **A latent defect this closes.** `roots.ts`'s helper reads
@@ -307,7 +307,7 @@ lenient path; only per-line faults go silent.
 > of them — an object reachable only from a reflog is not rooted and `gc --prune`
 > deletes it, silently. Routing through the store fixes this as a side effect.
 > The implementation must add a reftable-backed regression test rather than assume
-> the fix — ADR-737 counts this gap as part of the change, not as an adjacent item.
+> the fix — R-737 counts this gap as part of the change, not as an adjacent item.
 
 > **Derived-Context constraint.** `roots.ts` L406 reads HEAD's reflog on a
 > *per-worktree derived* `Context`. `getRefStore` memoises per `Context` in a
@@ -318,7 +318,7 @@ lenient path; only per-line faults go silent.
 > `ctx` straight to `perWorktreeRefDir`; the store route must keep the same
 > derived Context all the way through.
 
-**(b) Every pinned reader reads leniently.** ADR-739 takes the change past the
+**(b) Every pinned reader reads leniently.** R-739 takes the change past the
 literal brief to the whole set git is lenient on: `commands/reflog.ts` (`runShow`
 L78, `runDelete` L110, `runExpire` L163), `commands/rev-parse.ts::resolveReflogBase`
 (L86), all three `primitives/stash-ref.ts` sites (L44, L54, L88) and
@@ -332,14 +332,14 @@ Nothing in those readers changes shape: `runShow`'s newest-first mapping,
 filter, `pickByIndex`'s `entries[length - 1 - n]` and the stash selectors all operate
 on the surviving array exactly as they do today, which is precisely what git's
 numbering does (§1b: `@{n}` counts only survivors). The reason to move them together
-is stated in ADR-739: leaving half strict ships a repo where `reflog show` works and
+is stated in R-739: leaving half strict ships a repo where `reflog show` works and
 `stash list` throws on the same file.
 
 **(c) The rewrite paths purge, not preserve — and they write unconditionally.**
 `runExpire`'s `if (survivors.length !== stored.length)` guard (L169) compares two
 *parsed* counts. Once the read is lenient, a file whose only defect is a malformed
 line yields `survivors.length === stored.length` and **no write happens** — the
-malformed line stays on disk where git purges it (§1b, `--expire=never` row). ADR-743
+malformed line stays on disk where git purges it (§1b, `--expire=never` row). R-743
 deletes the guard: `runExpire` rewrites every run, which is what git does, and a
 clean rewrite is byte-identical in content (§1d, measured). Two obligations ride
 with it — one write per target per run (one per reflog under `--all`), and the
@@ -347,10 +347,10 @@ implementation must **confirm `applyReflogReplace`'s write is atomic** (git lock
 renames; `ref-store.ts` L601–608 currently uses `ctx.fs.writeUtf8`) before turning it
 into an every-run write.
 
-`runDelete` already writes on every call, and under ADR-744 it keeps doing so on the
+`runDelete` already writes on every call, and under R-744 it keeps doing so on the
 out-of-range path too — see part (d).
 
-**(d) Out-of-range `delete` is a silent no-op (ADR-744 — the ratified deviation).**
+**(d) Out-of-range `delete` is a silent no-op (R-744 — the ratified deviation).**
 This document recommended keeping the typed `REFLOG_ENTRY_OUT_OF_RANGE`; the user
 ruled for faithfulness. Both throw sites in `runDelete` — the non-integer/negative
 guard (L113–115) and the `target < 0` guard (L119–121) — stop throwing. Instead:
@@ -361,14 +361,14 @@ guard (L113–115) and the `target < 0` guard (L119–121) — stop throwing. In
   content-identical (§1b, clean-fixture row; §1d's byte-identical measurement is what
   makes the write invisible there).
 
-That unconditional write is also what keeps ADR-744 and ADR-746 consistent: knowing
-*whether* to skip the write would require a skipped-line signal, and ADR-746 declines
+That unconditional write is also what keeps R-744 and R-746 consistent: knowing
+*whether* to skip the write would require a skipped-line signal, and R-746 declines
 to carry one. Writing always needs no signal at all.
 
 `reflogNotFound` (L109, via `hasReflog`) is untouched — git errors there too
 (§1c, exit 255).
 
-**(e) `branch -m` moves the reflog instead of re-serializing it (ADR-740).** No parse
+**(e) `branch -m` moves the reflog instead of re-serializing it (R-740).** No parse
 tolerance reproduces git here: git does a `rename(2)` of the log file, so a malformed
 line survives verbatim under the new name (§1b). A second store-level verb,
 `moveReflog(from, to)`, carries that — the files backend moves the file
@@ -378,22 +378,22 @@ goes through the ordinary append serializer, so part (g) does not touch it. This
 *removes* a strict read site rather than converting it, which is why `branch.ts` is
 absent from part (b)'s list.
 
-**(f) Two per-line/per-file predicate changes, and only two.** ADR-741:
+**(f) Two per-line/per-file predicate changes, and only two.** R-741:
 **both** `parseReflog` and `parseReflogLenient` treat a final line with no
 terminating LF as absent (§1a row 25) — a file-level rule on the split, not a
 per-line predicate, so the two parsers keep agreeing about every file. This is a
 behaviour change to a *published* domain export: the strict parser now silently drops
 a torn final entry where it used to parse it; every other malformed line still throws
-there. ADR-742: `parseReflogLine` refuses a **zero timestamp** (§1a row 23), in
+there. R-742: `parseReflogLine` refuses a **zero timestamp** (§1a row 23), in
 `reflog-format.ts`, **without touching `parseIdentity`** — row 23 is the only one of
 rows 20–23 that breaks a round trip through tsgit's own writer
 (`serializeReflogLine` emits `… 0 +0000`; git reads that line as corrupt and drops
 the entry). Rows 20–22 stay divergent by decision, asserted in the interop suite.
-ADR-742's Neutral clause leaves the writer-side half open on purpose: **the
+R-742's Neutral clause leaves the writer-side half open on purpose: **the
 round-trip property test (below) forces a writer-side refusal only if it actually
 fails**; the implementation does not add one speculatively.
 
-**(g) The rewrite serializer always emits the message TAB (ADR-745).**
+**(g) The rewrite serializer always emits the message TAB (R-745).**
 `applyReflogReplace` gets a rewrite-specific serialization that emits the TAB even
 for an empty message, leaving `serializeReflogLine`'s append rule — and
 `reflog-writers.test.ts`'s pinned append bytes — untouched. Two git writers, two
@@ -410,9 +410,9 @@ sync for every other field, which the byte-comparison interop cases police.
 
 Every one of these is strict today and every one of them diverges from a git
 behaviour pinned above. Leaving one strict would have been a *choice*, not a silence,
-so each one has a settled disposition: **ADR-739 moves the first five to the lenient
+so each one has a settled disposition: **R-739 moves the first five to the lenient
 read**
-(part (b)); **ADR-740 removes `branch.ts` from the list entirely** by replacing its
+(part (b)); **R-740 removes `branch.ts` from the list entirely** by replacing its
 read-concat-rewrite with `moveReflog` (part (e)); **`fsck/roots.ts`'s arms stay as
 they are** — leniency there would change which roots fsck *reports*, an independent
 question with its own oracle. The last column below records what leaving each one
@@ -425,13 +425,13 @@ strict would have cost, which is why none of them stayed.
 | `primitives/stash-ref.ts::resolveStashEntry` | 53–58 (L54) | `stored[length - 1 - index]` | index counts survivors | `stash apply` throws |
 | `primitives/stash-ref.ts::dropStashEntry` | 87+ (L88) | drop + chain repair + rewrite | `stash drop` succeeds **and purges** the bad line | `stash drop` throws, corruption persists |
 | `primitives/snapshot/snapshot-factory.ts::stashEntry` | 165+ (L169) | `stored[length - 1 - stashIndex]` | same numbering | stash diff/show throws |
-| `commands/branch.ts::branchRename` | 157+ (L167, L192) | reads `from`'s log, concatenates onto `to`, re-serializes | git **renames the file**; the malformed line survives verbatim under the new name | rename throws; and even leniently, tsgit's parse-and-rewrite would *drop* a line git keeps — hence ADR-740 |
+| `commands/branch.ts::branchRename` | 157+ (L167, L192) | reads `from`'s log, concatenates onto `to`, re-serializes | git **renames the file**; the malformed line survives verbatim under the new name | rename throws; and even leniently, tsgit's parse-and-rewrite would *drop* a line git keeps — hence R-740 |
 | `fsck/roots.ts::addReflogRoots` non-strict arm | L207 | fsck's `collectRoots` | `git fsck` reports nothing about reflog corruption | already tolerated (the throw is caught upstream); leniency would change *which roots fsck sees*, not whether it errors |
 
 `branch.ts` is the one that leniency alone does not fix: git's rename is a
 byte-preserving `rename(2)` of the log file plus an appended entry, so *no* parse
 tolerance reproduces it — a strict read refuses a rename git performs, and a lenient
-read silently drops a line git preserves. ADR-740 takes the only faithful answer, the
+read silently drops a line git preserves. R-740 takes the only faithful answer, the
 store-level `moveReflog(from, to)` verb, at the cost of a second new seam with a
 reftable half. That is the largest scope add in this change and it is deliberate.
 
@@ -439,15 +439,15 @@ reftable half. That is the largest scope add in this change and it is deliberate
 
 - `INVALID_REFLOG_ENTRY` is **still thrown** by the lenient read for the
   `MAX_REFLOG_BYTES` cap. Only per-line faults become silent.
-- `parseReflogLine` gains **one new refusal** — a zero timestamp (ADR-742). On the
+- `parseReflogLine` gains **one new refusal** — a zero timestamp (R-742). On the
   strict path that is a new `INVALID_REFLOG_ENTRY`; on the lenient path it is one
   more skipped line.
 - `parseReflog` (strict) keeps its callers and its published domain export
   (`src/domain/reflog/index.ts`). It is weakened in exactly one place and by
-  decision: ADR-741 makes it drop an unterminated final line instead of parsing it,
+  decision: R-741 makes it drop an unterminated final line instead of parsing it,
   so a torn write stops surfacing as data. Every other malformed line still throws
   there.
-- **`REFLOG_ENTRY_OUT_OF_RANGE` is no longer thrown by `runDelete`** (ADR-744).
+- **`REFLOG_ENTRY_OUT_OF_RANGE` is no longer thrown by `runDelete`** (R-744).
   Nothing replaces it — there is no new code, no warning channel and no counter. The
   observable outcome is a `delete` result whose `removed` is **absent**, plus the
   reflog rewrite described in §2(d): the malformed lines the lenient read skipped are
@@ -461,18 +461,18 @@ reftable half. That is the largest scope add in this change and it is deliberate
 - Every I/O fault (`EACCES`, `EIO`, `EMFILE`) still propagates — the lenient parser's
   `catch` wraps `parseReflogLine` only, never the read.
 - `runDelete`'s `reflogNotFound` precondition (L109, via `hasReflog`) is unchanged and
-  already matches git's `error: no reflog for '<ref>@{0}'`. ADR-744 narrows the
+  already matches git's `error: no reflog for '<ref>@{0}'`. R-744 narrows the
   no-op to the *index*; a missing reflog is still an error on both sides.
 
 ### 5. Reftable
 
 "Malformed line" has no reftable analogue: log records are length-prefixed binary
 inside a block, so a damaged record damages the block, not one entry. The reftable
-backend's `readReflog` already skips non-`entry` records (L279). ADR-738 therefore
+backend's `readReflog` already skips non-`entry` records (L279). R-738 therefore
 makes `readReflogLenient` an **alias of the structural read** on this backend, with
 that reasoning in the method's doc comment — no invented tolerance, and gc's
 retention walk behaves identically on both backends. The second new verb does have
-real reftable work: `moveReflog` (ADR-740) re-keys the log records in the stack,
+real reftable work: `moveReflog` (R-740) re-keys the log records in the stack,
 since there is no file to rename.
 
 ---
@@ -487,16 +487,16 @@ recommended. **D8 was ratified against this document's recommendation** and is m
 
 | # | Settled decision | ADR |
 |---|---|---|
-| D1 | The lenient read is a `RefStore.readReflogLenient(name)` seam verb with a `reflog-store.ts` dispatcher; `fsck/roots.ts` deletes its private helper and consumes it. The `MAX_REFLOG_BYTES` cap still throws | [737](../adr/737-reflog-lenient-read-is-a-ref-store-seam-verb.md) |
-| D2 | The reftable backend implements the lenient verb as an **alias of its structural `readReflog`** — no invented per-record tolerance, no oracle to invent one against | [738](../adr/738-reftable-lenient-reflog-read-aliases-the-structural-read.md) |
-| D3 | The lenient read replaces the strict one in **every pinned reader**: `commands/reflog.ts`, `commands/rev-parse.ts`, all three `stash-ref.ts` sites, `snapshot-factory.ts`. fsck's arms are untouched | [739](../adr/739-lenient-reflog-reads-extend-to-every-pinned-reader.md) |
-| D4 | `branch -m` moves the reflog through a store-level **`moveReflog(from, to)`** verb (files: byte-preserving move; reftable: re-key the log records); `branch.ts` drops its read-concat-rewrite | [740](../adr/740-branch-rename-moves-the-reflog-through-a-move-reflog-verb.md) |
-| D5 | **Both** parsers treat an unterminated final line as absent — a file-level rule, so strict and lenient keep agreeing about every file. Changes published `parseReflog` behaviour | [741](../adr/741-reflog-parsers-drop-an-unterminated-final-line.md) |
-| D6 | `parseReflogLine` refuses a **zero timestamp** only; `parseIdentity` is untouched and §1a rows 20–22 stay recorded-and-asserted divergences | [742](../adr/742-reflog-line-parser-refuses-a-zero-timestamp.md) |
-| D7 | `runExpire` **rewrites unconditionally**, matching git; the implementation must first confirm the reflog replace write is atomic | [743](../adr/743-reflog-expire-always-rewrites.md) |
-| D8 ⚑ | Out-of-range `reflog delete` is a **silent no-op matching git** — no typed error, and the file is still rewritten and purged. `ReflogResult`'s `delete` arm admits an absent `removed` | [744](../adr/744-reflog-delete-out-of-range-is-a-silent-no-op.md) |
-| D9 | `applyReflogReplace` uses a **rewrite-specific serialization that always emits the message TAB**; `serializeReflogLine`'s append rule is untouched | [745](../adr/745-reflog-rewrite-serializer-always-emits-the-message-tab.md) |
-| D10 | **No skipped-line count anywhere** — not on the seam verb's return, not on `ReflogResult` | [746](../adr/746-reflog-results-carry-no-skipped-line-count.md) |
+| D1 | The lenient read is a `RefStore.readReflogLenient(name)` seam verb with a `reflog-store.ts` dispatcher; `fsck/roots.ts` deletes its private helper and consumes it. The `MAX_REFLOG_BYTES` cap still throws | [R-737](../RULINGS.md) |
+| D2 | The reftable backend implements the lenient verb as an **alias of its structural `readReflog`** — no invented per-record tolerance, no oracle to invent one against | [R-738](../RULINGS.md) |
+| D3 | The lenient read replaces the strict one in **every pinned reader**: `commands/reflog.ts`, `commands/rev-parse.ts`, all three `stash-ref.ts` sites, `snapshot-factory.ts`. fsck's arms are untouched | [R-739](../RULINGS.md) |
+| D4 | `branch -m` moves the reflog through a store-level **`moveReflog(from, to)`** verb (files: byte-preserving move; reftable: re-key the log records); `branch.ts` drops its read-concat-rewrite | [R-740](../RULINGS.md) |
+| D5 | **Both** parsers treat an unterminated final line as absent — a file-level rule, so strict and lenient keep agreeing about every file. Changes published `parseReflog` behaviour | [R-741](../RULINGS.md) |
+| D6 | `parseReflogLine` refuses a **zero timestamp** only; `parseIdentity` is untouched and §1a rows 20–22 stay recorded-and-asserted divergences | [R-742](../RULINGS.md) |
+| D7 | `runExpire` **rewrites unconditionally**, matching git; the implementation must first confirm the reflog replace write is atomic | [R-743](../RULINGS.md) |
+| D8 ⚑ | Out-of-range `reflog delete` is a **silent no-op matching git** — no typed error, and the file is still rewritten and purged. `ReflogResult`'s `delete` arm admits an absent `removed` | [R-744](../RULINGS.md) |
+| D9 | `applyReflogReplace` uses a **rewrite-specific serialization that always emits the message TAB**; `serializeReflogLine`'s append rule is untouched | [R-745](../RULINGS.md) |
+| D10 | **No skipped-line count anywhere** — not on the seam verb's return, not on `ReflogResult` | [R-746](../RULINGS.md) |
 
 **Where D8 landed differently.** The recommendation was to keep the typed
 `REFLOG_ENTRY_OUT_OF_RANGE`, arguing that a library error beats git's silent exit 0
@@ -525,7 +525,7 @@ knowing divergences, asserted rather than fixed.
   `parseReflogLenient`: one malformed line mid-file, at the head, at the tail, and
   every-line-malformed → `[]`. Each row asserts the **surviving entries**, not just a
   count, so a `StringLiteral`/`ArrayDeclaration` mutant cannot pass on length alone.
-  The unterminated-final-line rows (ADR-741) go to *both* parsers — the lenient one
+  The unterminated-final-line rows (R-741) go to *both* parsers — the lenient one
   drops the entry, the strict one drops it too rather than throwing — and every
   remaining strict refusal asserts the error `.data` (code + reason), never
   `toThrow(Class)`.
@@ -533,19 +533,19 @@ knowing divergences, asserted rather than fixed.
   absent file → `[]`, over-cap → throws with the cap reason (isolated test, separate
   from the malformed-line test, so each guard is proven alone), malformed line →
   survivors.
-- `parseReflogLine` refuses a zero timestamp (ADR-742), with an isolated test per
+- `parseReflogLine` refuses a zero timestamp (R-742), with an isolated test per
   guard (zero timestamp alone; non-numeric timestamp alone) so neither proves the
   other, plus a round-trip test showing `serializeReflogLine` no longer produces a
-  line the strict parser rejects. **That round-trip is the arbiter of ADR-742's open
+  line the strict parser rejects. **That round-trip is the arbiter of R-742's open
   writer-side half**: if it can be made to fail — an entry whose timestamp is 0
   reaching the append serializer — the writer gains a refusal; if it cannot, no
   writer-side change ships. The decision is the test's, not the implementer's taste.
 - `test/unit/application/commands/reflog.test.ts` — `runShow` numbering over a
   corrupted log (`@{n}` skips the bad line); `runDelete` index arithmetic against the
-  *surviving* array; `runExpire` writes even when nothing expires (ADR-743) — spy the
+  *surviving* array; `runExpire` writes even when nothing expires (R-743) — spy the
   `applyRefUpdates` call and assert the `entries` payload, since `toEqual` on the
   result cannot see a suppressed write.
-- **Out-of-range `delete` (ADR-744) needs two unit assertions that do not overlap**,
+- **Out-of-range `delete` (R-744) needs two unit assertions that do not overlap**,
   because the throw they replace used to prove both at once:
   1. *the result* — `runDelete` at an index past the oldest entry, at a negative
      index, and at a non-integer index each resolve to a `delete` result with
@@ -559,17 +559,17 @@ knowing divergences, asserted rather than fixed.
      shows the full stored set going back unchanged.
 - Both new seam verbs get a case **per backend**, not just on the files side:
   `readReflogLenient` (files: skips the bad line; reftable: aliases the structural
-  read, ADR-738) and `moveReflog` (files: the file arrives byte-identical under the
-  new name; reftable: the log records are re-keyed, not re-serialized, ADR-740).
+  read, R-738) and `moveReflog` (files: the file arrives byte-identical under the
+  new name; reftable: the log records are re-keyed, not re-serialized, R-740).
 - Reftable also carries the gc retention-root regression from §2(a) — an object
   reachable only from a reftable reflog survives `gc --prune=now`. This is the latent
-  defect ADR-737 closes, so it is a regression test with a failing baseline, not a
+  defect R-737 closes, so it is a regression test with a failing baseline, not a
   confirmation test.
 
 ### Property tests
 
-Apply the four lenses to what actually changes. ADR-741 changes the file-level
-parsers and ADR-742 the per-line predicate, so the lenses fire — a
+Apply the four lenses to what actually changes. R-741 changes the file-level
+parsers and R-742 the per-line predicate, so the lenses fire — a
 `reflog-format.properties.test.ts` sibling ships (there is none today) with
 per-family arbitraries in a local `arbitraries.ts`:
 
@@ -581,8 +581,8 @@ per-family arbitraries in a local `arbitraries.ts`:
   `numRuns: 100`.
 - **Lens 1 — round trip.** `parseReflog(entries.map(serializeReflogLine).join(''))`
   ≡ `entries`, over an arbitrary that can generate a **zero timestamp**. This is the
-  property that decides ADR-742's writer-side half (see Unit above): if it finds a
-  counterexample, the append writer gains a timestamp refusal. It also pins ADR-745's
+  property that decides R-742's writer-side half (see Unit above): if it finds a
+  counterexample, the append writer gains a timestamp refusal. It also pins R-745's
   serializer split — the rewrite path's always-TAB output must round-trip through the
   same strict parser. `numRuns: 200`.
 
@@ -609,10 +609,10 @@ Cases, one per pinned row:
    `git reflog show` and tsgit `reflog({action:'show'})` agree on the surviving
    entries. Display parity is proven by *reconstructing* git's
    `<abbrev> <ref>@{n}: <message>` lines from `ReflogShowEntry` fields — the library
-   emits no line (ADR-249).
+   emits no line (R-249).
 2. **The ❌ rows, split by the settled decisions.** Rows 19–25 are all asserted, none
    skipped, but in two groups. **Rows 23 and 25 join case 1's parity assertions** —
-   ADR-742 makes tsgit reject a zero timestamp as git does, ADR-741 makes both
+   R-742 makes tsgit reject a zero timestamp as git does, R-741 makes both
    parsers drop an unterminated final line as git does. **Rows 19–22 and 24 keep a
    live assertion of the difference** (git keeps / tsgit rejects for 20; git rejects /
    tsgit keeps for 21–22; message bytes for 19; timestamp value for 24). A divergence
@@ -624,15 +624,15 @@ Cases, one per pinned row:
    git's own `update-ref` with no `-m` writes it.
 4. **Numbering.** `git rev-parse main@{n}` vs tsgit `revParse('main@{n}')` for
    `n = 0..3`, including git's `only has 3 entries` refusal at the boundary (exit 128
-   via `tryRunGitWithExit`) against tsgit's typed `REFLOG_ENTRY_OUT_OF_RANGE`. ADR-744
+   via `tryRunGitWithExit`) against tsgit's typed `REFLOG_ENTRY_OUT_OF_RANGE`. R-744
    does **not** reach here — `rev-parse` refuses out-of-range on both sides, and only
-   the message text differs (rendering, ADR-249). The stderr `gap` / `only goes back
+   the message text differs (rendering, R-249). The stderr `gap` / `only goes back
    to` warnings are likewise not matched — record both facts in the test comment so a
    later reader does not "fix" this case into a no-op.
 5. **`delete` rewrite.** `git reflog delete main@{1}` vs tsgit's; compare the
    resulting `.git/logs/refs/heads/main` **bytes**, which proves both the surviving
-   set and the §1d re-serialization, ADR-745's always-TAB included.
-6. **Out-of-range `delete` — a parity case, not a divergence case (ADR-744).** Both
+   set and the §1d re-serialization, R-745's always-TAB included.
+6. **Out-of-range `delete` — a parity case, not a divergence case (R-744).** Both
    fixtures, both sides:
    - *corrupt fixture* — `git reflog delete main@{3}` (and `main@{99}`) exits **0**
      with empty stderr and leaves a file purged of the malformed line; tsgit's
@@ -649,16 +649,16 @@ Cases, one per pinned row:
    interop assertion that catches a regression back to the typed throw.
 7. **`expire` rewrite.** `--expire=never` (nothing expires, file still purged),
    `--expire=90.days.ago`, `--expire=now` (0 bytes, file present). Byte comparison
-   again; this is the case ADR-743 exists for.
+   again; this is the case R-743 exists for.
 8. **Degenerate files** (§1c): all-corrupt, 0-byte, absent-file, absent-ref — assert
    both the returned data and the refusal/exit shape, and note in-test every row
    where tsgit deliberately differs (`expire` on an absent reflog: git 255, tsgit
    treats as empty).
 9. **`--all`** purges `.git/logs/HEAD` on both sides.
-10. **`stash` and `branch -m`, both in scope.** ADR-739: `git stash list` /
+10. **`stash` and `branch -m`, both in scope.** R-739: `git stash list` /
     `stash drop` parity on a corrupted `refs/stash` log — `drop` compares the
     rewritten bytes, and git's six repeated gap warnings on stderr are rendering and
-    are not matched. ADR-740: `git branch -m` preserves the malformed line
+    are not matched. R-740: `git branch -m` preserves the malformed line
     byte-for-byte on both sides, and the appended rename entry matches — the
     assertion that distinguishes a real move from a lenient parse-and-rewrite, which
     would drop that line.
@@ -674,19 +674,19 @@ result or skips the write.
 Scoped Stryker over `src/domain/reflog/`, `src/application/primitives/ref-store.ts`,
 `src/application/primitives/reflog-store.ts`, `src/application/primitives/stash-ref.ts`,
 `src/application/commands/reflog.ts`, `src/application/commands/rev-parse.ts` and
-`src/application/commands/branch.ts` per `.claude/workflow/mutation.md` — ADR-739 and
-ADR-740 widen the diff past the command. Watch for:
+`src/application/commands/branch.ts` per `.claude/workflow/mutation.md` — R-739 and
+R-740 widen the diff past the command. Watch for:
 
 - the existing proven-equivalent suppression on `parseReflogLenient` L83 — **do not
-  disturb it**, and note that ADR-741 reshapes that loop's file-level split, so the
+  disturb it**, and note that R-741 reshapes that loop's file-level split, so the
   equivalence proof is structure-specific and must be **re-proved against the new
   shape**, never carried forward;
 - boundary mutants on `length - 1 - index` in `runDelete`, `pickByIndex` and the
   stash selectors;
-- ADR-743's deleted guard: a mutant reinstating a conditional write is killed only by
+- R-743's deleted guard: a mutant reinstating a conditional write is killed only by
   interop case 7's `--expire=never` byte comparison, the one assertion that sees a
   suppressed write;
-- ADR-744's two removed throw sites, where the risk runs the other way. A mutant that
+- R-744's two removed throw sites, where the risk runs the other way. A mutant that
   deletes `runDelete`'s write on the out-of-range path is invisible to the result, so
   the `applyRefUpdates` spy is its only killer; and a mutant flipping the range
   comparison changes *which* entry is removed, which only the per-guard trio of unit
@@ -728,11 +728,11 @@ ADR-740 widen the diff past the command. Watch for:
 - **`fsck`'s own reflog roots** (`roots.ts` L207, the non-strict arm). Making it
   lenient changes which roots fsck *reports*, which needs its own oracle — `git fsck`
   says nothing about reflog corruption at all (measured, exit 0).
-- **`parseIdentity` alignment**, and with it §1a rows 20–22 — settled out by ADR-742.
+- **`parseIdentity` alignment**, and with it §1a rows 20–22 — settled out by R-742.
   It is shared with commit and tag object parsing, where git uses a different parser;
   changing it from a reflog PR would reach far outside this surface. Row 23 is in
   scope precisely because it is fixable *without* touching `parseIdentity`.
-- **Any skipped-line count or corruption diagnostic** — settled out by ADR-746. The
+- **Any skipped-line count or corruption diagnostic** — settled out by R-746. The
   seam verb returns entries only and `ReflogResult` grows no counter; a caller that
   wants the count diffs a strict parse against a lenient one itself. This is what
   makes §2(c)/§2(d)'s unconditional writes necessary rather than merely simplest.
@@ -746,6 +746,6 @@ ADR-740 widen the diff past the command. Watch for:
   and a different verb; noted here so a reviewer does not read the silence as
   ignorance.
 - **`ReflogShowEntry.selector`** is a pre-rendered `"<ref>@{n}"` string, which is in
-  tension with ADR-249 (the caller should compose it from `ref` and `index`, both of
+  tension with R-249 (the caller should compose it from `ref` and `index`, both of
   which the result already carries). Pre-existing, and the sweep of
   rendering-bearing command surfaces is backlog 23.2a's job, not this item's.

@@ -21,7 +21,7 @@ The pattern file is already per worktree: `readSparsePatternText` reads
 are read from the wrong file.
 
 A scoped reader that gates on the extension already exists. The `config` porcelain uses
-it (ADR-182):
+it (R-182):
 
 | Piece | Where | Shape |
 |---|---|---|
@@ -30,12 +30,12 @@ it (ADR-182):
 | `readConfigSections({ ctx, scope })` | same file `:260` | `IniSection[]` for one scope. Cached per `(session, gitDir, scope)` with an mtime+size stat on every call |
 | `setConfigEntry({ ctx, key, value, scope })` | `src/application/primitives/update-config.ts:642` | read-modify-write of one key in the resolved scope file. Invalidates both caches. Lowercases the key name (`parseConfigKey`) |
 | `unsetConfigEntry({ ctx, key, scope })` | same file `:669` | remove one key; no I/O when absent |
-| `readRepositoryFormat` | `src/repository/read-repository-format.ts:194` | open-time layout read. Already reads `config.worktree` for `core.bare` / `core.worktree` under the extension (ADR-661) |
+| `readRepositoryFormat` | `src/repository/read-repository-format.ts:194` | open-time layout read. Already reads `config.worktree` for `core.bare` / `core.worktree` under the extension (R-661) |
 
 The writers persist into the common config too. `sparseCheckoutSet` / `sparseCheckoutAdd`
 go through `applyAndPersist` (`src/application/commands/sparse-checkout.ts:112`), which
 calls `updateCoreConfig` (`update-config.ts:439`, always `${commonGitDir}/config`,
-ADR-074). `sparseCheckoutDisable` (`:173`) writes `sparseCheckout = false` to the same file.
+R-074). `sparseCheckoutDisable` (`:173`) writes `sparseCheckout = false` to the same file.
 
 The consumers that gate on the matcher:
 
@@ -389,7 +389,7 @@ Context to pre-pay:
   `:382` (`sparseCheckout = true` in local) and `:710` (`sparseCheckout = false` in local)
   move to `config.worktree`; `seed` at `:82` keeps local seeding (requirement 2 still
   reads it).
-- ADR-074's "writes go to `.git/config`" is superseded for these keys. The line-surgery
+- R-074's "writes go to `.git/config`" is superseded for these keys. The line-surgery
   mechanism stays the same.
 
 #### Part 3: the gate sees `config.worktree`
@@ -432,7 +432,7 @@ A refused layout never reads the file. `isWorktreeScopeActive` returns `false` o
 `layoutFailsAcceptance`, which is `layoutFailsTrustGate || formatRefusal`
 (`src/application/primitives/internal/layout-verdict.ts:38`). So an untrusted or
 format-refused repository still reaches the memo's own refusal, and its file is never
-parsed first (ADR-679).
+parsed first (R-679).
 
 Context to pre-pay:
 
@@ -452,7 +452,7 @@ conflicting merge. The gate (Part 3) calls `isWorktreeScopeActive` once per oper
 command, which is one `stat` of the local file, plus one `stat` of `config.worktree`
 when the extension is on.
 
-ADR-850 brought config to one stat per command. The worst case here is about four more
+R-850 brought config to one stat per command. The worst case here is about four more
 on a sparse-aware command with the extension on, and two when it is off. That cost is
 measurable but bounded. If a benchmark shows it, a per-command memo of
 `isWorktreeScopeActive` is the follow-up, and it must not be built without that proof.
@@ -474,7 +474,7 @@ Hot loops do not reach it: no per-path call reads config.
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
 | 1 | Where the layered read lives | **a** a sparse-only `readSparseConfig` over `readConfig` + `readConfigSections('worktree')`. **b** `loadConfigEntry` merges `config.worktree` into `ParsedConfig` under the extension, so every `readConfig` key layers. **c** a, plus a generic `readLayeredCore(ctx, keys)` for later keys | **a** | The brief scopes the change to the sparse keys. b changes 48 `readConfig` call sites' semantics and the token finders' `source` attribution, and it overturns `loadConfigEntry`'s documented local-only contract. That is a separate faithfulness change (IMPACT line I1). c is YAGNI. |
-| 2 | Where the worktree boolean check sits | **a** after `memoizeGateVerdict`, outside the memo, fresh through `readSingleScope`'s stat (Part 3). **b** inside `computeGateVerdict`, with the memo and `openConfigEpoch` keyed on both files' mtimes. **c** inside `loadSparseMatcher` only | **a** | a matches O1 and O2, where the local value is named first. The parse-error rows (M1, O3, O6, O7) are already refused at open by `readRepositoryFormat`. b puts the per-gitDir worktree file into the per-session config cache, whose key cannot tell linked worktrees apart (`config-scoped-read.ts:81` is why the scoped cache keys on gitDir), and it reworks ADR-850's key. c lets `status` pass on R10, where git refuses. |
+| 2 | Where the worktree boolean check sits | **a** after `memoizeGateVerdict`, outside the memo, fresh through `readSingleScope`'s stat (Part 3). **b** inside `computeGateVerdict`, with the memo and `openConfigEpoch` keyed on both files' mtimes. **c** inside `loadSparseMatcher` only | **a** | a matches O1 and O2, where the local value is named first. The parse-error rows (M1, O3, O6, O7) are already refused at open by `readRepositoryFormat`. b puts the per-gitDir worktree file into the per-session config cache, whose key cannot tell linked worktrees apart (`config-scoped-read.ts:81` is why the scoped cache keys on gitDir), and it reworks R-850's key. c lets `status` pass on R10, where git refuses. |
 | 3 | Which `config.worktree` keys the gate checks | **a** the two sparse booleans only (R10, R12). **b** every key `assertEagerConfigValid` checks in the local file (`ignorecase`, `autocrlf`, `logallrefupdates`, …), read from `config.worktree` too. **c** none; record R10/R12 in the ledger | **a** | The brief and backlog 32.32 scope the change to the sparse keys. b is the I1 IMPACT line (every eager key, its own pin set). c leaves `status` passing on R10 / R12, where git refuses: a pinned refusal mismatch on the very keys this change starts reading from the file. |
 | 4 | Shape of the worktree write | **a** new `updateScopedConfigEntries(ctx, scope, entries)`: one read-modify-write per file, caller's key casing kept. **b** sequential `setConfigEntry` calls. **c** generalise `updateConfigEntries` with an optional scope | **a** | b lowercases every key name (`parseConfigKey`), so it would write `sparsecheckout` where git writes `sparseCheckout` (B1), and it needs three writes for `disable`. c changes an exported primitive's signature. |
 | 5 | Fold the non-cone pattern-file newline (S4/S1: git writes `/a/\n`, tsgit writes `a` with no trailing newline) | **a** fold: `buildSpecAndText` / `combineSpecAndText` end each pattern with `\n`. **b** IMPACT line only | **a** | Same function (`sparse-checkout.ts:184`), same verb, and the change's own probe exposed it (CLAUDE.md "fold, don't file"). The fix is one line and pinned by S1. |
@@ -524,7 +524,7 @@ outside the memo). A worktree file corrupted after open refuses with `CONFIG_PAR
 `@proves surface: sparseCheckoutConfig`). It uses `makePeerPair` / `initBothRepos` /
 `runGit` from `interop-helpers.ts`, and `indexState` / `listing` from
 `occupant-displacement-fixtures.ts` to rebuild git's `ls-files -s -t` view from structured
-state (ADR-249).
+state (R-249).
 
 - Reader rows: git prepares the config shape (T0, R2–R5, R13, V1, D1, X1, L2), then
   tsgit and git each run the same verb. The rows compare `indexState` and `listing`. Verbs:

@@ -2,15 +2,15 @@
 
 > Brief: build a new Tier-1 `grep` command. The original brief asked for a
 > **faithful POSIX BRE/ERE pattern grammar from day one**; the ratified decision
-> (ADR-395) instead **diverges the grammar to JavaScript `RegExp`** — a conscious
-> fork from the prime directive (ADR-226), scoped to the grammar dimension only. The
+> (R-395) instead **diverges the grammar to JavaScript `RegExp`** — a conscious
+> fork from the prime directive (R-226), scoped to the grammar dimension only. The
 > pattern **is** a JS `RegExp` (flags ride on it), with a fixed-string form for
 > literal search. There is **no POSIX BRE/ERE engine and no `patternType` enum in
 > v1**. Everything outside the grammar — targets, binary handling, line numbering,
 > structured output — stays byte-faithful to git and remains interop-pinned. The v1
 > command surface (targets / data flags / binary datum / context deferral) is fixed
-> by ADR-396, structured-data per ADR-249.
-> Status: revised against ADR-395 / ADR-396 → self-reviewed ×3 → decisions resolved
+> by R-396, structured-data per R-249.
+> Status: revised against R-395 / R-396 → self-reviewed ×3 → decisions resolved
 
 ## Context
 
@@ -18,10 +18,10 @@ There is **no `grep` command in tsgit today** — `git grep`, `git ls-files`, an
 content-search surface are absent. Nothing in the codebase compiles a search
 pattern, so this design introduces both the command and the matcher.
 Because nothing renders `path:line:text`, the command is greenfield with respect
-to ADR-249: it ships structured matches from the start, with zero rendering debt
+to R-249: it ships structured matches from the start, with zero rendering debt
 to sweep.
 
-The matcher itself is **not** a new engine — it is V8's `RegExp` (ADR-395). The
+The matcher itself is **not** a new engine — it is V8's `RegExp` (R-395). The
 design work is therefore (a) the byte-offset bridge from a UTF-16 `RegExp` to byte
 spans over a `Uint8Array` line, (b) the option/result shapes, and (c) the
 git-faithful target/binary/line-numbering half that stays interop-pinned.
@@ -71,35 +71,35 @@ test (untracked / ignored / tracked-deleted / symlink exclusions).
 
 | ADR / rule | Decision this design must implement |
 |---|---|
-| 395 (grammar diverges to JS `RegExp`) | The pattern **is** a JS `RegExp` for regex search, with a **fixed-string** form for literal search. **No** POSIX BRE/ERE engine, **no** `patternType` enum, **no** `ignoreCase` option (case-fold rides on the `RegExp`'s `i` flag). A conscious divergence from ADR-226, grammar dimension only; reversible by a future `patternType` enum if a consumer ever needs POSIX parity. |
+| 395 (grammar diverges to JS `RegExp`) | The pattern **is** a JS `RegExp` for regex search, with a **fixed-string** form for literal search. **No** POSIX BRE/ERE engine, **no** `patternType` enum, **no** `ignoreCase` option (case-fold rides on the `RegExp`'s `i` flag). A conscious divergence from R-226, grammar dimension only; reversible by a future `patternType` enum if a consumer ever needs POSIX parity. |
 | 396 (v1 command surface) | Targets: working tree (default) + `--cached` + `<tree-ish>`. Data flags: whole-word `-w`, invert `-v`, multi-pattern OR. Case rides on the `RegExp`. Binary = a `binaryMatch` datum, line scan skipped. Context lines `-A`/`-B`/`-C` are **out of v1**. |
-| 226 / CLAUDE.md (prime directive) | Replicate git's observable behaviour byte-for-byte for the **non-grammar** half: which blob/line each target exposes, binary skip + `binaryMatch`, 1-based line numbering, structured output. Pin against real `git`, never recall. ADR-395 is the **only** sanctioned divergence and only for grammar. |
+| 226 / CLAUDE.md (prime directive) | Replicate git's observable behaviour byte-for-byte for the **non-grammar** half: which blob/line each target exposes, binary skip + `binaryMatch`, 1-based line numbering, structured output. Pin against real `git`, never recall. R-395 is the **only** sanctioned divergence and only for grammar. |
 | 249 (structured data, not cosmetics) | `grep` returns **structured matches** (path, 1-based line number, raw line bytes, byte-offset spans; counts/name-only *derived* from `hits`, not stored), never a rendered `path:line:text` line. Rendering-only options (`-n`, `--color`, `-h`, `--heading`, `--null`, `-o` formatting) MUST NOT exist on the surface. The `Binary file X matches` text and the `-c`/`-l` layout are reconstructed by the caller from the data. |
-| 077 (linear glob matcher) | Applies to the **pathspec limiter** (`resolvePathspec`/`compile-glob`), which stays linear and ReDoS-proof. It does **not** apply to the content matcher: the content `RegExp` is the caller's, and its complexity is the caller's concern (ADR-395). Zero-dependency hard constraint still holds — `RegExp` is a V8 builtin, no npm regex dependency. |
+| 077 (linear glob matcher) | Applies to the **pathspec limiter** (`resolvePathspec`/`compile-glob`), which stays linear and ReDoS-proof. It does **not** apply to the content matcher: the content `RegExp` is the caller's, and its complexity is the caller's concern (R-395). Zero-dependency hard constraint still holds — `RegExp` is a V8 builtin, no npm regex dependency. |
 
 ## Requirements
 
 What must be true when this ships:
 
-1. `grep` searches a chosen target and returns **structured** matches per ADR-249:
+1. `grep` searches a chosen target and returns **structured** matches per R-249:
    for each path, the matching lines with their **line number (1-based)**, the
    **matched line bytes** (raw, with no trailing-LF normalization beyond what
    `splitLines` keeps), and the **byte offset(s)** of each match within the line.
    It never returns a rendered line.
 2. The search pattern is a **JavaScript `RegExp`** for regex search OR a
-   **fixed-string** form for literal substring search (ADR-395). A caller passing a
+   **fixed-string** form for literal substring search (R-395). A caller passing a
    `RegExp` gets JS-`RegExp` semantics; the fixed form is a literal byte search with
    no metacharacter meaning. Multiple patterns **OR-combine** (a line matches if any
    pattern matches; #F4).
 3. Case-insensitivity, dotall, multiline, and unicode ride on the `RegExp`'s own
    flags — they are **not** re-exposed as command options. There is **no**
-   `ignoreCase` option and **no** `patternType` enum (ADR-395).
+   `ignoreCase` option and **no** `patternType` enum (R-395).
 4. A match span is reported as **byte offsets** into the raw line `Uint8Array`
    (0-based `start`, exclusive `end`), correct even though `RegExp` is a UTF-16
    engine — pinned in "Byte-offset bridge" below (so `line.slice(start, end)` is the
    matched bytes).
 5. Search targets: working tree (default), `--cached` (index blobs), and a
-   `<tree-ish>` (commit-or-tree) — all three in v1 (ADR-396, #T1–T4).
+   `<tree-ish>` (commit-or-tree) — all three in v1 (R-396, #T1–T4).
 6. Binary blobs are **skipped from line-level matching by default** (git's
    default); a binary blob that *contained* a match is recorded as a distinct datum
    (`binaryMatch: true` on the path entry, `hits` empty), so a caller can
@@ -107,14 +107,14 @@ What must be true when this ships:
    (#B1).
 7. Data-not-rendering flags are honoured: **whole-word** (`-w`, gated at matcher
    level so it works for both the `RegExp` and the fixed form), **invert** (`-v`,
-   lines NOT matching), and **multi-pattern OR** (`-e … -e …`). (ADR-396.)
+   lines NOT matching), and **multi-pattern OR** (`-e … -e …`). (R-396.)
 8. Path limiting via pathspec (`-- <path>...`) reuses `resolvePathspec`.
 9. The git-faithful half is pinned by a cross-tool interop test
    (`test/integration/grep-interop.test.ts`) that reconstructs git grep's
    **target/binary/line-numbering** decisions from the structured fields (twin
    real-`git` vs tsgit + frozen golden). **Grammar is NOT pinned against `git
    grep`** — the grammar is JS `RegExp`, and pinning V8 against V8 proves nothing
-   (ADR-395).
+   (R-395).
 
 ## Design
 
@@ -149,7 +149,7 @@ grep command (ctx, opts)                         ← application/commands/grep.t
   `returned = spans.length === 0` and the returned `spans` is empty. The command layer
   keeps a hit iff `returned` is true and emits `verdict.spans` as the hit's spans.
   There is **no** `compileGrepPattern` / dialect compiler — V8 owns the regex
-  compilation (ADR-395).
+  compilation (R-395).
 - **Application / command (I/O orchestrator):** `src/application/commands/grep.ts`
   owns target resolution, the bounded blob-read pool, binary gating, and assembly
   of the structured `GrepResult`. It reuses the existing primitives listed in
@@ -181,7 +181,7 @@ Consequences and their handling:
   matching** — the same model `git grep` uses (glibc `regexec` over bytes in a
   non-UTF-8 locale) and the natural model for a byte-faithful content search.
   Callers wanting code-point semantics over UTF-8 own that translation (consistent
-  with ADR-395 putting grammar in the caller's hands). Documented, not papered over.
+  with R-395 putting grammar in the caller's hands). Documented, not papered over.
 - **The `u` (unicode) `RegExp` flag is incompatible with the latin1-byte view** — a
   `u`-flagged regex asserts code-point semantics the byte view cannot honour. The
   command rejects a `u`-flagged pattern with a structured `INVALID_OPTION`-class
@@ -201,7 +201,7 @@ Consequences and their handling:
   only if the byte before `start` is not a word byte and the byte at `end` is not a
   word byte (git's `-w` is a boundary gate on the match, not a `\b` injection — and
   `\b` would be inert in the fixed form anyway). Applied identically to regex-form
-  and fixed-form spans, so `-w` works for both (the ADR-396 requirement). Word-byte
+  and fixed-form spans, so `-w` works for both (the R-396 requirement). Word-byte
   class is git's `[A-Za-z0-9_]` over bytes.
 - **invert (`-v`)** flips the per-line verdict: a line is *returned* iff it has **no**
   surviving span. An inverted hit carries the line with an **empty** `spans` array
@@ -234,12 +234,12 @@ pins them.
 `-c` (per-file count) and `-l` (name-only) are **derivable from the structured
 result** — `hits.length` (git's `-c` counts matching *lines*, one per line
 regardless of how many spans it carries) and `hits.length > 0` reconstruct `-c` and
-`-l` without the library shipping those as rendering modes (ADR-249, exactly as the
+`-l` without the library shipping those as rendering modes (R-249, exactly as the
 whitespace design derives the numstat-omit rule rather than adding a `suppressed`
 flag). No `matchCount` field is added — it would be redundant denormalization of
 `hits`.
 
-### Deliberate divergence — what we do NOT do, and why (ADR-395)
+### Deliberate divergence — what we do NOT do, and why (R-395)
 
 This is the parity we **consciously decline**, recorded so the divergence is
 legible, not a spec we implement:
@@ -254,16 +254,16 @@ legible, not a spec we implement:
 - `-P` / PCRE, `-E` / ERE, `-F`-as-a-dialect-toggle: there are **no dialects**. One
   regex form (JS `RegExp`) + one literal form (fixed string). A future `patternType`
   enum can add POSIX modes without breaking the v1 surface if a consumer ever needs
-  parity (ADR-395 "reversible by extension").
+  parity (R-395 "reversible by extension").
 
 The empirical BRE/ERE/fixed grammar matrix that the *original* design pinned (29
 rows of glibc `regcomp` behaviour) is **deleted** — it described an engine we are
-not building. It is preserved only in git history and in ADR-395's context section
+not building. It is preserved only in git history and in R-395's context section
 as the rationale for declining.
 
-### Option + result shapes (ADR-249 + ADR-395)
+### Option + result shapes (R-249 + R-395)
 
-One flat options interface (ADR-378 style). The pattern input type is the
+One flat options interface (R-378 style). The pattern input type is the
 load-bearing sub-decision **D7** (below); the shape here uses the recommended
 `ReadonlyArray<RegExp | GrepFixedPattern>` form.
 
@@ -279,11 +279,11 @@ export type GrepPattern = RegExp | GrepFixedPattern;
 
 export interface GrepOptions {
   /** Patterns to search for. ≥1 required; multiple OR-combine (git's `-e … -e …`, #F4).
-   *  A RegExp ⇒ JS-RegExp search; a GrepFixedPattern ⇒ literal byte search (ADR-395).
+   *  A RegExp ⇒ JS-RegExp search; a GrepFixedPattern ⇒ literal byte search (R-395).
    *  A `u`-flagged RegExp is rejected (byte-content incompatibility, see byte-offset bridge). */
   readonly patterns: ReadonlyArray<GrepPattern>;
   /** Whole-word gating (`-w`, #F2) — applied at the matcher level for BOTH the
-   *  RegExp and the fixed form (ADR-396). */
+   *  RegExp and the fixed form (R-396). */
   readonly wholeWord?: boolean;
   /** Invert: return lines that do NOT match (`-v`, #F3). */
   readonly invert?: boolean;
@@ -294,7 +294,7 @@ export interface GrepOptions {
 }
 ```
 
-**Removed vs the original design** (per ADR-395): `patternType` (no dialect enum)
+**Removed vs the original design** (per R-395): `patternType` (no dialect enum)
 and `ignoreCase` (case-fold rides on the `RegExp`'s `i` flag — a caller writes
 `/word/i`, not `{ ignoreCase: true }`). The fixed form has no case option; a
 case-insensitive *literal* search is expressed as a `RegExp` of the escaped literal
@@ -323,7 +323,7 @@ export interface GrepResult {
 }
 ```
 
-The result shape is **unchanged** from the original design (ADR-396 leaves it
+The result shape is **unchanged** from the original design (R-396 leaves it
 intact). The caller reconstructs every git rendering from these fields:
 `path:line:text` (join `path`, `lineNumber`, decode `line`); `-c` (`hits.length`);
 `-l` (`paths.map(p => p.path)`); `Binary file X matches` (`binaryMatch`); `-o`
@@ -348,10 +348,10 @@ so `new RegExp('(')` throws in **their** code before `grep` is called. The libra
 does not compile patterns, so there is no compile-error surface of its own beyond
 the `u`-flag guard.
 
-### ReDoS is the caller's concern (ADR-395), not a pattern fence
+### ReDoS is the caller's concern (R-395), not a pattern fence
 
 The earlier design proposed a pattern-length/scan fence around a translated
-`RegExp`. With ADR-395 that fence is **removed**: the caller supplies their own
+`RegExp`. With R-395 that fence is **removed**: the caller supplies their own
 `RegExp`, so its complexity (catastrophic backtracking, nested quantifiers) is
 **their** responsibility, exactly as it is for any JS code that calls
 `userRegexp.test(s)`. The library still bounds the **input it controls** via the
@@ -364,7 +364,7 @@ path. Consequence: a binary blob whose only match lies beyond the first 64 KiB i
 reported as `binaryMatch` — a documented, deliberate bound, since binary blobs are an
 incidental search target. There is **no** grep-specific
 `MAX_PATTERN_BYTES`; the pathspec limiter keeps its own `MAX_PATHSPEC_PATTERN_BYTES
-= 256` (that is the *path* glob, still linear under ADR-077, unaffected).
+= 256` (that is the *path* glob, still linear under R-077, unaffected).
 
 ### Tier-1 surface-gate checklist (the full set this command trips)
 
@@ -405,7 +405,7 @@ Recent end-to-end references to imitate: `range-diff`, `whatchanged`, `blame`.
 
 ## Decision candidates
 
-ADR-395 (grammar diverges to JS `RegExp`) and ADR-396 (v1 surface) are **ratified
+R-395 (grammar diverges to JS `RegExp`) and R-396 (v1 surface) are **ratified
 and committed** — they resolve the five original load-bearing questions. Marked
 below. Two **new** sub-decisions surface from the divergence (the byte-offset bridge
 and the exact pattern-input type); both carry a recommendation for the user to
@@ -413,13 +413,13 @@ ratify.
 
 | # | Choice | Status / resolution |
 |---|---|---|
-| D1 | `-P` / PCRE in v1? | **RESOLVED — N/A (ADR-395).** No dialects at all; the grammar is JS `RegExp`. PCRE-style features (lookahead, backref) come from `RegExp` for free where they overlap; there is no separate `'perl'` mode to ship or defer. A future `patternType` enum can add POSIX/PCRE modes if needed. |
-| D2 | v1 command scope — targets + flags | **RESOLVED (ADR-396).** Working-tree + `--cached` + `<tree-ish>` targets; `-w` / `-v` / multi-pattern OR data flags; pathspec limiter; binary skip + `binaryMatch`. Case rides on the `RegExp` (no `-i` option). Context lines out of v1. |
-| D3 | Grammar engine (BRE/ERE/fixed faithfulness) | **RESOLVED — superseded (ADR-395).** The translation-vs-interpreter-vs-reduced question is moot: the grammar **diverges to JS `RegExp`**, no POSIX engine is built. The matcher is `regexp.exec`/`matchAll` (regex form) + a `Uint8Array` byte scan (fixed form). |
-| D4 | Binary-blob match representation | **RESOLVED (ADR-396).** `binaryMatch: boolean` datum, `hits` empty, line scan skipped — git's default; caller reconstructs `Binary file X matches`. |
-| D5 | Context lines (`-A`/`-B`/`-C`) in v1? | **RESOLVED (ADR-396).** Out of v1; documented candidate for its own pinned design (overlapping-window merge is observable and earns separate pinning). |
+| D1 | `-P` / PCRE in v1? | **RESOLVED — N/A (R-395).** No dialects at all; the grammar is JS `RegExp`. PCRE-style features (lookahead, backref) come from `RegExp` for free where they overlap; there is no separate `'perl'` mode to ship or defer. A future `patternType` enum can add POSIX/PCRE modes if needed. |
+| D2 | v1 command scope — targets + flags | **RESOLVED (R-396).** Working-tree + `--cached` + `<tree-ish>` targets; `-w` / `-v` / multi-pattern OR data flags; pathspec limiter; binary skip + `binaryMatch`. Case rides on the `RegExp` (no `-i` option). Context lines out of v1. |
+| D3 | Grammar engine (BRE/ERE/fixed faithfulness) | **RESOLVED — superseded (R-395).** The translation-vs-interpreter-vs-reduced question is moot: the grammar **diverges to JS `RegExp`**, no POSIX engine is built. The matcher is `regexp.exec`/`matchAll` (regex form) + a `Uint8Array` byte scan (fixed form). |
+| D4 | Binary-blob match representation | **RESOLVED (R-396).** `binaryMatch: boolean` datum, `hits` empty, line scan skipped — git's default; caller reconstructs `Binary file X matches`. |
+| D5 | Context lines (`-A`/`-B`/`-C`) in v1? | **RESOLVED (R-396).** Out of v1; documented candidate for its own pinned design (overlapping-window merge is observable and earns separate pinning). |
 | **D6** | **Byte-offset bridge: how a UTF-16 `RegExp` yields BYTE spans over a `Uint8Array` line** | (a) **latin1-decode the line** (1 byte ↔ 1 code unit ⇒ `RegExp` indices ARE byte offsets); reject `u`-flag; `.` matches a byte (git-like byte matching). (b) UTF-8-decode + maintain a code-unit→byte offset map per line and remap every `.index`. (c) UTF-8-decode and report **code-unit** offsets, documenting that spans are not byte offsets. **Recommendation: (a)** — zero remapping, byte-faithful to git's byte-oriented `regexec`, simplest and fastest; the `u`-flag refusal is a small pinned guard. (b) is correct but adds a per-line offset table and remap cost for no faithfulness gain over (a). (c) violates requirement R4 (spans must be byte offsets so `line.slice(start,end)` is valid). |
-| **D7** | **Exact pattern-input type** | (a) **`ReadonlyArray<RegExp \| GrepFixedPattern>`** — a `RegExp` for regex, a `{ fixed: string }` nominal shape for literal; both forms first-class, OR-combined. (b) `RegExp`-only — force callers to escape literals into a `RegExp` themselves (drops the `-F` ergonomic; `RegExp.escape` is not universally available). (c) also accept a bare `string` as a third form — ambiguous (is `"a+"` literal or regex?), reintroducing exactly the confusion ADR-395 closes. **Recommendation: (a)** — matches ADR-395's "input is a `RegExp`, with a fixed-string form for literal search" verbatim; the nominal `{ fixed }` wrapper makes literal-vs-regex unambiguous at the type level (a caller cannot be silently misled). (b) is leaner but loses the literal ergonomic ADR-395 explicitly preserves. (c) is the ambiguity the divergence exists to kill. |
+| **D7** | **Exact pattern-input type** | (a) **`ReadonlyArray<RegExp \| GrepFixedPattern>`** — a `RegExp` for regex, a `{ fixed: string }` nominal shape for literal; both forms first-class, OR-combined. (b) `RegExp`-only — force callers to escape literals into a `RegExp` themselves (drops the `-F` ergonomic; `RegExp.escape` is not universally available). (c) also accept a bare `string` as a third form — ambiguous (is `"a+"` literal or regex?), reintroducing exactly the confusion R-395 closes. **Recommendation: (a)** — matches R-395's "input is a `RegExp`, with a fixed-string form for literal search" verbatim; the nominal `{ fixed }` wrapper makes literal-vs-regex unambiguous at the type level (a caller cannot be silently misled). (b) is leaner but loses the literal ergonomic R-395 explicitly preserves. (c) is the ambiguity the divergence exists to kill. |
 
 Both D6 and D7 are genuinely load-bearing (one is the single subtle correctness
 item; the other is the public option type), so they are surfaced for ratification
@@ -451,7 +451,7 @@ example tests, never against `git grep`.
   matching *any* pattern is excluded);
 - multi-pattern OR: union of single-pattern spans, de-duplicated/ordered.
 
-**Unit — `src/domain/grep/matcher.properties.test.ts`** (`fast-check`, ADR-134–136).
+**Unit — `src/domain/grep/matcher.properties.test.ts`** (`fast-check`, R-134–R-136).
 The matcher is a **compositional matcher** (lens 2) and the fixed form is a
 substring searcher with an independent oracle (lens 2). Drop the original BRE/ERE
 GNU-escape-asymmetry properties (no dialects exist). Keep / add — all invariants
@@ -514,19 +514,19 @@ only — parity does NOT prove faithfulness; the interop test pins the faithful 
 ## Out of scope
 
 - **POSIX BRE/ERE dialects and the `patternType` enum** — the grammar is JS `RegExp`
-  (ADR-395). A future `patternType` enum can add faithful POSIX/PCRE modes without
+  (R-395). A future `patternType` enum can add faithful POSIX/PCRE modes without
   breaking the v1 surface if a consumer needs git-grammar parity.
 - **`-i` / `ignoreCase` as a command option** — case-fold rides on the caller's
-  `RegExp` `i` flag (ADR-395); there is no command-level case option.
+  `RegExp` `i` flag (R-395); there is no command-level case option.
 - **`u` (unicode) `RegExp` flag** — incompatible with the latin1-byte view; rejected
   with a structured error (D6). Code-point-semantic UTF-8 matching is the caller's
   concern.
-- **Context lines `-A`/`-B`/`-C`** (ADR-396) — ADR-249 grey area, own pinned design.
+- **Context lines `-A`/`-B`/`-C`** (R-396) — R-249 grey area, own pinned design.
 - **All rendering-only flags** — `-n`, `-h`/`-H`, `--heading`, `--color`,
   `--null`/`-z`, `-o` *formatting*, `--break`: their data (line numbers, offsets,
-  match spans) ships in `GrepResult`; the *layout* is the caller's per ADR-249.
+  match spans) ships in `GrepResult`; the *layout* is the caller's per R-249.
 - **`-a` (treat binary as text)** as a v1 flag — the default binary-skip + the
-  `binaryMatch` datum ship; an opt-in text-scan flag can follow (ADR-396 keeps the
+  `binaryMatch` datum ship; an opt-in text-scan flag can follow (R-396 keeps the
   door open).
 - **`--all-match`, `--and`/`--or`/`--not` boolean trees, `-f <file>`** pattern
   composition — multi-pattern OR ships; the full boolean grammar is a later

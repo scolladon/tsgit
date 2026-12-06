@@ -1,6 +1,6 @@
-# Spike — sizing the index-pass base cache (ADR-788)
+# Spike — sizing the index-pass base cache (R-788)
 
-> Brief: ADR-788 names the cache's shape and defers its byte budget to a measurement.
+> Brief: R-788 names the cache's shape and defers its byte budget to a measurement.
 > This spike runs that measurement — the demand curve, an eight-point budget sweep, and
 > the four falsifiers — and pins `INDEX_PASS_BASE_CACHE_MAX_BYTES`.
 > Status: findings — default set to **8 MiB**.
@@ -42,7 +42,7 @@ during the phase holding the peak (measured directly in this design's own §1d �
 process running exactly one call into `indexQuarantinedPack`.
 
 Because the cache's own budget knob (`IndexPackOptions.baseCacheMaxBytes`) is
-deliberately **not** threaded through `fetchPack`/the published package surface (ADR-783's
+deliberately **not** threaded through `fetchPack`/the published package surface (R-783's
 "keeps its signature"), the sweep cannot run against the built, rolled-up `dist/` the way
 `tooling/bench-memory.ts`'s other workloads do — `internal/index-pack.ts` isn't a rollup
 entry point, and adding one to reach it would create unwanted public surface. Instead,
@@ -236,7 +236,7 @@ Reasoning, in order:
    proportionally larger, qualitatively different speedup. The honest response is the
    smaller, still-justified number, not the largest candidate tested.
 3. It must be neither a fraction of nor equal to `ctx.deltaCache`'s own 16 MiB default
-   (ADR-788) — 8 MiB is neither.
+   (R-788) — 8 MiB is neither.
 4. It gives a real, modest, measured benefit: ~27 % root-hit rate and a small wall-clock
    improvement on fixture C, 100 % on fixture A, zero effect on fixture B beyond the
    explained §7 caveat.
@@ -276,7 +276,7 @@ term is written into §7b explicitly. There is no outstanding memory defect here
 
 ## 11. GC residency
 
-`tooling/bench-memory.ts`'s new `gc-residency-3000-loose-objects` workload (§ ADR-790's
+`tooling/bench-memory.ts`'s new `gc-residency-3000-loose-objects` workload (§ R-790's
 argument: `gc` is the highest object-count write path this library has) measured
 **172 949 504 B (164.9 MB) peak RSS** on this branch, for `maintenance({tasks:['gc']})`
 over 3 000 freshly committed, reachable loose objects, on this machine. This is an

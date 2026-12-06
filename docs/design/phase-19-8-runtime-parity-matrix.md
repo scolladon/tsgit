@@ -286,7 +286,7 @@ parity-workers:
 All three depend on `build` (introduces a new download-artifact path —
 `build` already uploads `dist/`, retention 7 days). All three gate on
 `needs.changes.outputs.code == 'true'` so docs-only PRs skip the matrix
-(consistent with ADR-103).
+(consistent with R-103).
 
 Failures are blocking. There is no `continue-on-error` — a runtime that
 drifts from parity is a real regression. (Contrast with `benchmark-compare`,

@@ -47,7 +47,7 @@ id, and takes the ordinary verified write path.
 ### The write's target is verified first
 
 Before the compare-and-swap and before any symbolic ref is walked, a write's target object is
-read and checked, the way git's ref transaction does ([ADR-864](../../adr/864-ref-updates-verify-their-target-as-gits-ref-transaction-does.md)):
+read and checked, the way git's ref transaction does ([R-864](../../RULINGS.md)):
 
 | Condition | Refusal |
 |---|---|
@@ -243,4 +243,4 @@ await repo.primitives.updateRef('refs/heads/stale', zeroOid, {
 - Related primitives: [`resolveRef`](resolve-ref.md)
 - Related commands: [`branch`](../commands/branch.md), [`tag`](../commands/tag.md), [`remote`](../commands/remote.md), [`fetch`](../commands/fetch.md)
 - Internal mechanisms: [`RefStore`](internals.md#refstore--getrefstore), [`recordRefUpdate`](internals.md#recordrefupdate), [`writeSymbolicRef`](internals.md#writesymbolicref)
-- ADRs: [864](../../adr/864-ref-updates-verify-their-target-as-gits-ref-transaction-does.md), [871](../../adr/871-updateref-dereferences-symbolic-refs-and-deletes-as-gits-ref-transaction-does.md)
+- Rulings: [R-864](../../RULINGS.md), [R-871](../../RULINGS.md)

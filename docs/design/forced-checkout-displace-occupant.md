@@ -1,7 +1,7 @@
 # Design — forced-checkout-displace-occupant
 
 > Brief: backlog 32.29 — a checkout-family write must displace an occupant standing where git's checkout displaces it (a file or symlink in a leading path, a directory at the path), on every write path, while every unforced refusal matches git 2.55; every `applyChangeset` caller probed against git 2.55 with each occupant shape, forced and unforced.
-> Status: draft → self-reviewed ×3 → accepted → revised against ADRs 1075–1080 (O1–O3 folded by ADR-1079, re-pinned against git 2.55) → self-reviewed ×3 → revised against ADRs 1081–1082 (P9 in git's order; every formerly unpinned item pinned) → self-reviewed ×3 → revised against ADR-1083 (OS3 folded as RC12/P11, the reschedule pinned against git 2.55) → self-reviewed ×3 → revised against ADRs 1084–1085 (DC10–DC12 settled; P11 a typed outcome; OS4 folded as RC13/P12, pinned against git 2.55) → self-reviewed ×3
+> Status: draft → self-reviewed ×3 → accepted → revised against R-1075–R-1080 (O1–O3 folded by R-1079, re-pinned against git 2.55) → self-reviewed ×3 → revised against R-1081–R-1082 (P9 in git's order; every formerly unpinned item pinned) → self-reviewed ×3 → revised against R-1083 (OS3 folded as RC12/P11, the reschedule pinned against git 2.55) → self-reviewed ×3 → revised against R-1084–R-1085 (DC10–DC12 settled; P11 a typed outcome; OS4 folded as RC13/P12, pinned against git 2.55) → self-reviewed ×3
 
 ## Context
 
@@ -38,7 +38,7 @@
   `worktree add` and the submodule materialisation write into a directory the command itself just created
   (`worktree.ts:115-119` refuses an existing non-empty target before materialising; `submodule.ts:752/914` materialise right
   after `cloneSubmoduleInto`), so no occupant can stand there; they get no probe row.
-- Reset-family callers (folded by ADR-1079). `hardResetWorktreeToCommit` (`internal/reset-worktree.ts:21-42`) runs
+- Reset-family callers (folded by R-1079). `hardResetWorktreeToCommit` (`internal/reset-worktree.ts:21-42`) runs
   `materializeTree` with `force: true, forceRewriteAll: true` for every caller. git uses three modes, named from the
   observed result (Appendix A.2; control match in the parity summary). "Untracked-protecting hard reset" is a hard
   reset that refuses to overwrite untracked occupants at paths absent from the current index (git's `reset_head` with
@@ -59,7 +59,7 @@
   before `resetAfterPush` (`:658`, git's `reset --hard`). The non-fast-forward `merge` refuses in
   `materialiseNonConflictTree` (`merge.ts:1045`, clean result) and `assertNothingOverwritten` (`:1763`, conflicting
   result), and guards paths beyond a symlink in `assertNoneBeyondSymlink` (`:1779`, called from `:797` and `:1768`).
-- Constraints: ADR-226 (byte-for-byte work-tree and index state, refusal conditions), ADR-249 (refusals are data:
+- Constraints: R-226 (byte-for-byte work-tree and index state, refusal conditions), R-249 (refusals are data:
   `localChanges` / `untracked` arrays, no display strings). Precedent (`docs/design/status-gitlink-parity.md` CO46):
   git's "Updating the following directories would lose untracked files" maps to tsgit's `untracked` class.
 
@@ -83,7 +83,7 @@
 - R6 Sparse re-inclusion leaves an occupant (anything at the path, or a file/symlink in a leading path) in place,
   writes nothing for that entry, and clears its skip-worktree bit.
 - R7 Every Appendix A row that is SAME on main stays SAME (regression guard); every DIFF row becomes SAME except the
-  O4 rows (`checkout -f HEAD`, ADR-1080). A git precondition refusal (`rebase` "unstaged changes", `rebase --continue`
+  O4 rows (`checkout -f HEAD`, R-1080). A git precondition refusal (`rebase` "unstaged changes", `rebase --continue`
   before its `reset` step) and tsgit's `WORKING_TREE_DIRTY` with the same work tree, index and state count as SAME.
 - R8 No new syscall on the clone path (all-`add` changesets with nothing on disk): the displacement check reuses the
   per-prefix memo the symlink check already walks.
@@ -170,7 +170,7 @@ Shapes (`keep` is a tracked bystander in every tree; `t` is the target branch, c
 Variants per S/I shape: `/add` (HEAD lacks the entry), `/update` (HEAD has v1, target v2; the work tree replaced
 the entry by the occupant), `/same` (HEAD has v1, the command restores HEAD).
 
-**Revision probe (ADR-1079).** The same harness, extended with every reset-family caller, `stash push` (its W and I
+**Revision probe (R-1079).** The same harness, extended with every reset-family caller, `stash push` (its W and I
 trees compared through `git ls-tree -r stash@{0}` and `stash@{0}^2`), the non-fast-forward merge refusal and the
 rebase start. git stops each operation in both repositories (`merge`, `cherry-pick`, `revert` or `rebase` conflicting
 on `keep`; for the rebase-merges `reset` step each tool runs its own `rebase --rebase-merges u`, the planted `keep`
@@ -209,7 +209,7 @@ protects untracked files. The rebase-merges `reset` step, `rebase --skip` and th
 porcelain refusals ("would be overwritten by reset", "by checkout" at the start). `stash push`'s 6 misses are the S3a
 and S3e snapshot refusals, which end the command before its reset.
 
-**Revision #2 probe (ADRs 1081–1082).** Same isolation, author and committer pinned apart (`GIT_AUTHOR_*` = Ada at
+**Revision #2 probe (R-1081–R-1082).** Same isolation, author and committer pinned apart (`GIT_AUTHOR_*` = Ada at
 1700000000, `GIT_COMMITTER_*` = Bob at 1700000100) so the snapshot's identity source is visible. Each merge row lists
 the objects the command added that no ref reaches (`cat-file --batch-all-objects` before and after, minus
 `rev-list --objects --all`), with every new commit's raw bytes and every new tree's listing. 37 git-only merge rows
@@ -220,7 +220,7 @@ compare `git stash create` against tsgit's `stash push` with one identity on bot
 ran as 22 git/tsgit pairs, each tool starting its own rebase and git creating the merge-family stops. The two todo
 issues ran as git-started rebases continued by git in one copy and by tsgit in the other. Rows: A.5.
 
-**Revision #3 probe (ADR-1083).** Same isolation. Each tool starts its own rebase. The refused commit `X` has its own
+**Revision #3 probe (R-1083).** Same isolation. Each tool starts its own rebase. The refused commit `X` has its own
 author (Xavier, 1700000500), so the source of `author-script` is visible. Each row dumps `.git/rebase-merge/` (file
 list; `done`, `git-rebase-todo`, `end`, `msgnum`, `author-script`, `rewritten-list` and the meld files, oids cut to 7),
 `REBASE_HEAD`, HEAD, `AUTO_MERGE`, `MERGE_MSG`, the work tree and the index, then runs a follow-up (`--skip` or
@@ -239,7 +239,7 @@ stopped on it. Two rows edit the policy file between the stop and the continue, 
 
 390 (shape, command) pairs probed, each on 2–3 write-path variants (Appendix A has every row). After folding
 refusal-class equivalences already ratified (git "would lose untracked files" ≡ `untracked`; `STASH_APPLY_WOULD_OVERWRITE`
-≡ git's refusal; "beyond a symbolic link" ≡ `localChanges`), **205 pairs diverge: 187 in the perimeter, 18 outside**. The revision probe adds 742 pairs (684 reset-family, merge-refusal and rebase-start pairs; 58 `stash push` pairs, stash trees included), 421 of them divergent; ADR-1079 puts them all in the perimeter. With O1–O3 folded, only O4 stays outside (8 `checkout -f HEAD` rows, ADR-1080). The revision #2 probe adds RC10b–d (ADR-1082) and two RC9 shapes (unmerged occupant, refused `--skip`), all in the perimeter. The revision #3 probe adds RC12 (ADR-1083): its 10 pairs all diverge, all in the perimeter. Two sequencer findings stay outside (Out of perimeter).
+≡ git's refusal; "beyond a symbolic link" ≡ `localChanges`), **205 pairs diverge: 187 in the perimeter, 18 outside**. The revision probe adds 742 pairs (684 reset-family, merge-refusal and rebase-start pairs; 58 `stash push` pairs, stash trees included), 421 of them divergent; R-1079 puts them all in the perimeter. With O1–O3 folded, only O4 stays outside (8 `checkout -f HEAD` rows, R-1080). The revision #2 probe adds RC10b–d (R-1082) and two RC9 shapes (unmerged occupant, refused `--skip`), all in the perimeter. The revision #3 probe adds RC12 (R-1083): its 10 pairs all diverge, all in the perimeter. Two sequencer findings stay outside (Out of perimeter).
 
 | root cause | rows (Appendix A) | git 2.55 | tsgit main | perimeter |
 |---|---|---|---|---|
@@ -253,18 +253,18 @@ refusal-class equivalences already ratified (git "would lose untracked files" �
 | RC5 merge-family pre-flight misses occupants | S1, S3d `/add` `/update`, D1, D4, I1, I4 (cherry-pick, merge non-ff, stash apply/pop): crash; S3a, S3e, Y2 `/add`: **tsgit overwrites the untracked link git protects**; I2, I5, I6, I7 `/add`: tsgit refuses what git overwrites | refuses / ok per R3 | see left | in |
 | RC6 sparse re-inclusion follows links and misses leading files | S1, S3d `/sparse` (`NOT_A_DIRECTORY`); S3a, S3b `/sparse` (**tsgit replaces the untracked link**) | ok + warn `already present`, occupant kept, skip-worktree cleared | see left | in |
 | RC7 `pull` into unborn overwrites ignored occupants | I1–I5 `pull … (into unborn)` | exit 1 `untracked` / `would lose untracked` | I2, I3, I5 overwrite (ignored data lost); I1, I4 `NOT_A_DIRECTORY`; I6 ok | in |
-| RC8 stash snapshot shape | `stash push`: S2, S3c, I2, Y3 `/same` `/reset-updates` `/reset-deletes`; S1, S3d, I1, I4, N1 `/reset-deletes`; S3a, S3e `/reset-adds` `/reset-deletes`; N0, S3b, S3f `/reset-adds` (A.3) | ok; W keeps the index entry for a directory and for a missing index-only file; a HEAD-only path is recorded from the work tree, refused beyond a symlink | `PERMISSION_DENIED`; W drops the index-only entry, or refuses `PATHSPEC_BEYOND_SYMLINK`; HEAD-only paths ignored | in (ADR-1079) |
-| RC9a merge-family aborts and skips reset hard | every `merge --abort`, `cherry-pick` / `revert` `--abort` / `--skip` row (A.2) | `reset --merge` (46/46 controls): an occupant or local change at an untouched path stays; R3 refusals, first path only, exit 128, state kept | rewrites untouched paths (S2 `/same`: untracked `f/u` deleted; M1: local modification lost), crashes (RC1, RC2), overwrites untracked occupants at re-added paths | in (ADR-1079) |
-| RC9b rebase aborts, skips and `reset` step overwrite untracked occupants | `rebase --abort`, `rebase --skip`, rebase-merges `reset`: every S shape and Y3 `/reset-adds`; S2, S3c, Y3 `/reset-deletes` | refuses `untracked` / `lose-untracked`, every path listed; ignored overwritten | overwrites (S2, S3a, S3b, S3c, S3e, S3f, Y3: untracked data lost) or crashes | in (ADR-1079) |
-| RC9c rebase start overwrites untracked occupants | `rebase t`, `rebase -i t`, fast-forward: every S shape and Y3 `/reset-adds` | two-way checkout refuses `untracked` ("could not detach HEAD"), HEAD unmoved, no rebase state | overwrites (S2, S3a, S3b, S3c, S3e, S3f, Y3) or crashes | in (ADR-1079) |
-| RC10 non-ff merge refusal skips git's save and restore | `merge t (non-ff)`, clean and conflicting: S1, S2, S3c, S3d, I1, I2, I4, Y3 `/reset-updates` `/reset-adds`; S3a, S3e `/same` | exit 2, work tree reset to HEAD and the local changes re-applied; S3a, S3e `/same`: exit 128 beyond-symlink before merging | refuses with the occupant kept, or crashes; S3a, S3e `/same` merge through | in (ADR-1079) |
-| RC9d unmerged path replaced by a directory holding an untracked file | U4 (A.5): `merge --abort`, `cherry-pick` / `revert` `--abort` / `--skip`, `rebase --abort` / `--skip` | exit 128 lose-untracked:keep; stop and index kept | ok, `keep/u` deleted, stop cleared | in (ADR-1079) |
-| RC9e refused `cherry-pick` / `revert` `--skip` | U2 (A.5) | exit 128 local:f; HEAD, `ORIG_HEAD`, `sequencer/`, `CHERRY_PICK_HEAD` / `REVERT_HEAD` unchanged | ok, `f/u` deleted, `ORIG_HEAD` written, sequence ended | in (ADR-1079) |
-| RC10b a dirty true merge leaves no snapshot | every dirty non-trivial row of A.5 Q (Q1, Q3, Q4, Q8, Q10, Q11, Q12, Q14, Q15, Q16, Q17, Q18, Q20, Q22–Q29, Q30, Q32, Q33) | `index on …` and `WIP on …` commits, W tree and blobs, unreachable | nothing written | in (ADR-1082) |
-| RC10c a strategy-level refusal ends the merge instead of rewinding to the next strategy | Q14 (`-s octopus -s ort`), Q25 (`-s ort -s ort`), both with `f/` over a tracked `f` | exit 0: the rewind replaces `f/` by HEAD's `f`, then `ort` merges | `PERMISSION_DENIED` (RC4b), occupant kept | in (ADR-1082) |
-| RC10d a staged change refused before the snapshot for every strategy | Q3, Q26 (`ort`); Q22 (`ours`); Q24 (octopus); Q30 (`-s ort -s ours`); Q32 (`--no-commit -s resolve`) | snapshot, then exit 2: `ort` lists the paths; others `Merge with strategy <s> failed` / `No merge strategy handled the merge` | `WORKING_TREE_DIRTY` before any write, no snapshot | in (ADR-1082) |
+| RC8 stash snapshot shape | `stash push`: S2, S3c, I2, Y3 `/same` `/reset-updates` `/reset-deletes`; S1, S3d, I1, I4, N1 `/reset-deletes`; S3a, S3e `/reset-adds` `/reset-deletes`; N0, S3b, S3f `/reset-adds` (A.3) | ok; W keeps the index entry for a directory and for a missing index-only file; a HEAD-only path is recorded from the work tree, refused beyond a symlink | `PERMISSION_DENIED`; W drops the index-only entry, or refuses `PATHSPEC_BEYOND_SYMLINK`; HEAD-only paths ignored | in (R-1079) |
+| RC9a merge-family aborts and skips reset hard | every `merge --abort`, `cherry-pick` / `revert` `--abort` / `--skip` row (A.2) | `reset --merge` (46/46 controls): an occupant or local change at an untouched path stays; R3 refusals, first path only, exit 128, state kept | rewrites untouched paths (S2 `/same`: untracked `f/u` deleted; M1: local modification lost), crashes (RC1, RC2), overwrites untracked occupants at re-added paths | in (R-1079) |
+| RC9b rebase aborts, skips and `reset` step overwrite untracked occupants | `rebase --abort`, `rebase --skip`, rebase-merges `reset`: every S shape and Y3 `/reset-adds`; S2, S3c, Y3 `/reset-deletes` | refuses `untracked` / `lose-untracked`, every path listed; ignored overwritten | overwrites (S2, S3a, S3b, S3c, S3e, S3f, Y3: untracked data lost) or crashes | in (R-1079) |
+| RC9c rebase start overwrites untracked occupants | `rebase t`, `rebase -i t`, fast-forward: every S shape and Y3 `/reset-adds` | two-way checkout refuses `untracked` ("could not detach HEAD"), HEAD unmoved, no rebase state | overwrites (S2, S3a, S3b, S3c, S3e, S3f, Y3) or crashes | in (R-1079) |
+| RC10 non-ff merge refusal skips git's save and restore | `merge t (non-ff)`, clean and conflicting: S1, S2, S3c, S3d, I1, I2, I4, Y3 `/reset-updates` `/reset-adds`; S3a, S3e `/same` | exit 2, work tree reset to HEAD and the local changes re-applied; S3a, S3e `/same`: exit 128 beyond-symlink before merging | refuses with the occupant kept, or crashes; S3a, S3e `/same` merge through | in (R-1079) |
+| RC9d unmerged path replaced by a directory holding an untracked file | U4 (A.5): `merge --abort`, `cherry-pick` / `revert` `--abort` / `--skip`, `rebase --abort` / `--skip` | exit 128 lose-untracked:keep; stop and index kept | ok, `keep/u` deleted, stop cleared | in (R-1079) |
+| RC9e refused `cherry-pick` / `revert` `--skip` | U2 (A.5) | exit 128 local:f; HEAD, `ORIG_HEAD`, `sequencer/`, `CHERRY_PICK_HEAD` / `REVERT_HEAD` unchanged | ok, `f/u` deleted, `ORIG_HEAD` written, sequence ended | in (R-1079) |
+| RC10b a dirty true merge leaves no snapshot | every dirty non-trivial row of A.5 Q (Q1, Q3, Q4, Q8, Q10, Q11, Q12, Q14, Q15, Q16, Q17, Q18, Q20, Q22–Q29, Q30, Q32, Q33) | `index on …` and `WIP on …` commits, W tree and blobs, unreachable | nothing written | in (R-1082) |
+| RC10c a strategy-level refusal ends the merge instead of rewinding to the next strategy | Q14 (`-s octopus -s ort`), Q25 (`-s ort -s ort`), both with `f/` over a tracked `f` | exit 0: the rewind replaces `f/` by HEAD's `f`, then `ort` merges | `PERMISSION_DENIED` (RC4b), occupant kept | in (R-1082) |
+| RC10d a staged change refused before the snapshot for every strategy | Q3, Q26 (`ort`); Q22 (`ours`); Q24 (octopus); Q30 (`-s ort -s ours`); Q32 (`--no-commit -s resolve`) | snapshot, then exit 2: `ort` lists the paths; others `Merge with strategy <s> failed` / `No merge strategy handled the merge` | `WORKING_TREE_DIRTY` before any write, no snapshot | in (R-1082) |
 | RC11 path restore keeps colliding index entries | T1 (`checkout t -- d/x` over a tracked `d`), T3 (`checkout t -- d` over tracked `d/x`, `d/y`) (A.4) | ok; the index drops `d` (T1), `d/x` and `d/y` (T3) | T1 `NOT_A_DIRECTORY` (RC1); T3 ok, but the index keeps `d/x`, `d/y` beside `d` | in (fold: same command, exposed by this probe) |
-| RC12 a rebase line refused by an occupant is not rescheduled | A.5 R: R1–R4, M, N, S, T, F, F2, V | exit 1 untracked:n; the line heads the todo and ends `done`, `REBASE_HEAD` and `author-script` are the refused commit's, the previous stop's files gone, the rewrites so far recorded; every commit verb | the throw leaves the previous stop's files (M: the retry replays `X` twice; T: the staged change amends the `edit` commit); a start leaves no `rebase-merge/` and HEAD detached (S, V); a fast-forward overwrites the occupant (F, F2, RC9c) | in (ADR-1083, ADR-1084, ADR-1085) |
+| RC12 a rebase line refused by an occupant is not rescheduled | A.5 R: R1–R4, M, N, S, T, F, F2, V | exit 1 untracked:n; the line heads the todo and ends `done`, `REBASE_HEAD` and `author-script` are the refused commit's, the previous stop's files gone, the rewrites so far recorded; every commit verb | the throw leaves the previous stop's files (M: the retry replays `X` twice; T: the staged change amends the `edit` commit); a start leaves no `rebase-merge/` and HEAD detached (S, V); a fast-forward overwrites the occupant (F, F2, RC9c) | in (R-1083, R-1084, R-1085) |
 | RC13 the empty-commit policy file and an empty `rewritten-list` written on every stop | A.5 E: E1, E6, E10–E17 | `drop_redundant_commits` written by a flat start only (`rebase -i`: none); `rewritten-list` absent until a rewrite is recorded | both written on every stop and reschedule, flat or interactive; a tsgit `rebase -i` stop resumed by git drops a pick made empty | in (OS4 folded: same file as P11) |
 | O4 forced switch to the same commit is a no-op | every `/same` `checkout -f HEAD` (8 rows) | ok, occupant replaced by HEAD content | ok, occupant left | out (32.27) |
 
@@ -383,7 +383,7 @@ one exception is a case-folding disk (`D` and `d/x`), which stays with the exist
 
 **P2 — delete wave (RC3)** — `applyDeleteEntry` (`:366`) probes with `lstatIfReachable` (`internal/fs-probes.ts:46`):
 unreachable or absent → nothing removed, returns `undefined` (not pruned); a directory at a non-gitlink path → left
-in place, git's warning emitted (ADR-1078), returns `undefined`; otherwise `rm` as today. The gitlink branch
+in place, git's warning emitted (R-1078), returns `undefined`; otherwise `rm` as today. The gitlink branch
 (`removeEmptyDirectory`) is unchanged.
 
 **P3 — unforced pre-flight (RC4a–d)** — `evaluateDirtyPath` (`:286`) classifies the shape before any content read:
@@ -413,17 +413,17 @@ lists `d` once per entry, as tsgit already does for a symlink).
 per the `add` rules (leading obstruction, directory survivors, ignore rules), replacing `isUntrackedPresent`; a tracked
 changed path beneath a regular file is a local change before `compareAndRefresh` runs. The removed set is the merge's
 own deletions, passed by `applyMergeToWorktree` (`apply-merge-to-worktree.ts:527`) from `merged.outcomes`
-(`resolved-deleted`); `merge.ts:1769`'s conflict path passes the same. (ADR-1076.)
+(`resolved-deleted`); `merge.ts:1769`'s conflict path passes the same. (R-1076.)
 
 **P5 — ignored occupants protected for `pull` into unborn (RC7)** — `MaterializeTreeOpts` and `ApplyChangesetOpts`
 gain `ignoredOccupants?: 'overwrite' | 'protect'` (default `overwrite`, git's `overwrite_ignore = 1`);
 `pull-into-void.ts:44` passes `protect`. Under `protect` the pre-flight's ignore probe answers "not ignored" and
-`clearOccupants` runs the `protected` policy (removes nothing a pre-flight let through, which is nothing). (ADR-1077.)
+`clearOccupants` runs the `protected` policy (removes nothing a pre-flight let through, which is nothing). (R-1077.)
 
 **P6 — sparse re-inclusion (RC6)** — `includedChange` (`apply-sparse-checkout.ts:140`) asks "is anything in the way":
 `lstatIfReachable` at the path (no follow) or a leading obstruction from one scanner shared by the build. Present →
 `noopEntry` (nothing written; `assembleEntries` already clears skip-worktree), and git's `already present` warning per
-ADR-1078.
+R-1078.
 
 **P7 — the stash snapshot follows git's work-tree tree (RC8).** `classifyTracked` (`stash.ts:274`) enumerates git's
 W-tree path set: every stage-0 index entry plus every HEAD entry absent from the index (from `base.bTree`, which
@@ -455,7 +455,7 @@ and P2 keeps a directory at a deleted index-only path with git's warning (Y3 `/r
 | `protectedResetWorktreeToCommit` | `rebase.ts:875`, `:978`, `:1000`, `:1842`, `rebase-merges-steps.ts:71` | untracked-protecting hard reset | `force: true`, `forceRewriteAll: true`, `untrackedOccupants: 'protect'`, `unmergedPaths: 'reset'` |
 | `checkoutWorktreeToCommit` | `rebase.ts:347`, `:1137`, `:1152` | two-way checkout | `force: false`, `headTree` = the current HEAD tree |
 
-(`untrackedOccupants` and `unmergedPaths` are the option shape of ADR-1081. `rebase.ts:875` and `:1842` are pinned
+(`untrackedOccupants` and `unmergedPaths` are the option shape of R-1081. `rebase.ts:875` and `:1842` are pinned
 separately (A.5 U1): git refuses the untracked occupant at a path the skip adds back and keeps the stop.)
 
 - P8a — `reset --merge`. Without `forceRewriteAll`, `computeChangeset` classifies every path whose index entry equals
@@ -493,7 +493,7 @@ separately (A.5 U1): git refuses the untracked occupant at a path the skip adds 
   tracked change (those rows are SAME), so with index == HEAD the two-way checkout refuses only untracked occupants
   and overwrites ignored ones (I1, I4 `/reset-adds`).
 
-**P9 — a true merge snapshots before its strategies and rewinds as git does (RC10, ADR-1082).** git's order, pinned
+**P9 — a true merge snapshots before its strategies and rewinds as git does (RC10, R-1082).** git's order, pinned
 row by row in A.5 (Q rows). It replaces the earlier refusal-time snapshot and up-front scan:
 
 ```ts
@@ -554,10 +554,10 @@ restored: T1), or lies beneath one (tracked `d/x`, `d/y` when `d` is restored: T
 The work tree needs nothing new: P1 displaces T1's tracked file `d` as a leading-path obstruction, and the existing
 directory clear removes T3's `d/`.
 
-**P11 — a refused rebase line is rescheduled (RC12, ADRs 1083–1085).** This covers a commit-verb line (`pick`, `edit`,
+**P11 — a refused rebase line is rescheduled (RC12, R-1083–R-1085).** This covers a commit-verb line (`pick`, `edit`,
 `reword`, `squash`, `fixup`) on every loop (start, `--continue`, `--skip`; flat and interactive), with meld members and
-fast-forwards included (ADR-1084). When an occupant refuses the line, the refusal comes back to the loop as a typed
-outcome (ADR-1085), not as an exception. The loop writes git's reschedule, then throws the same `WORKING_TREE_DIRTY`
+fast-forwards included (R-1084). When an occupant refuses the line, the refusal comes back to the loop as a typed
+outcome (R-1085), not as an exception. The loop writes git's reschedule, then throws the same `WORKING_TREE_DIRTY`
 with the same `localChanges` / `untracked` as main does today.
 
 ```ts
@@ -646,7 +646,7 @@ const refuseRescheduled = async (
   `message-fixup` the base message (fixup-only group). No `rewritten-list` is written there (V fixup and squash). A
   fast-forward is refused before HEAD moves. HEAD stays at W and `rewritten-list` gets `W W` (F, F2). P11 lands after
   P8.
-- Detection (ADR-1084, DC11 (a)). `readRebaseProgress` (`internal/rebase-state.ts:280`) recognises a reschedule by a
+- Detection (R-1084, DC11 (a)). `readRebaseProgress` (`internal/rebase-state.ts:280`) recognises a reschedule by a
   missing `message`, not a missing `author-script`. Every stop writes `message` and neither reschedule does.
   `readRebaseState` already reads `message` unconditionally.
 - Retry. `continueRescheduled` / `skipRescheduled` (`rebase.ts:850-877`) seed `rewritten` from `readRewrittenList`
@@ -730,7 +730,7 @@ Pre-chewed context:
   only a directory of untracked files refuses), which P8b shares, and the first-path narrowing, which happens at the
   caller.
 - P2's warning now also fires from the protected reset and the stash reset (git warns on I2 `/reset-deletes` and Y3
-  `/reset-deletes`), still through ADR-1078's logger.
+  `/reset-deletes`), still through R-1078's logger.
 - P9 composes P7's snapshot builder, the hard reset (P1, P2) and the stash apply. P4 is unchanged; P9 turns its
   refusal into a strategy failure. The snapshot runs P7's path classes, so P7 lands before P9.
 - `untrackedOccupants` and P5's `ignoredOccupants` are orthogonal. No caller sets both: `pull-into-void` is unforced.
@@ -770,9 +770,9 @@ Per-command entries (`commands/checkout.js`, `reset.js`, `merge.js`, `pull.js`, 
 ~900–1550 B gzip on each facade and on the browser bundle (P1–P6 ~200–350 B; P7, P8, P10 ~250–450 B; P9 ~200–350 B:
 the trivial-branch gate, the snapshot split out of `stashAndReset`, the identity option, the rewind and the
 three-way failure mapping; P11 ~250–400 B: the `refused` member through five widened unions, two new ones and their consumers, `refuseRescheduled`, the writer's new fields, the retry
-dispatch, accepted by ADR-1085; P12 ~20–50 B: the policy field and two guards), above the 3–40 B headroom. The caps will trip and are re-measured and raised from a
-clean measurement (`rm -rf dist .wireit` first) in the same change. `api.json` changes for ADR-1081's two enums, on
-top of ADR-1077's option; P9 adds no public option.
+dispatch, accepted by R-1085; P12 ~20–50 B: the policy field and two guards), above the 3–40 B headroom. The caps will trip and are re-measured and raised from a
+clean measurement (`rm -rf dist .wireit` first) in the same change. `api.json` changes for R-1081's two enums, on
+top of R-1077's option; P9 adds no public option.
 
 ### 32.27 verdict — different defect, same family
 
@@ -783,11 +783,11 @@ either succeed (S2, S3a, S3b, S3e, S3f) or hit this run's RC1/RC2. The forced sw
 and `splitWaves` (`apply-changeset.ts:419`) drops it: the 32.27 code path ends before `applyChangeset`. Its fix is
 classification (git's one-way reset rewrites an index entry whose work-tree stat is not up to date), not displacement.
 It depends on this change: once 32.27 upgrades those paths, S1, S3c, S3d need P1 to succeed. Ordering 32.29 → 32.27
-holds; widening was DC6, settled by ADR-1080.
+holds; widening was DC6, settled by R-1080.
 
 ### Out of perimeter
 
-- O4 = 32.27 (above), kept separate by ADR-1080.
+- O4 = 32.27 (above), kept separate by R-1080.
 - How to prove next (not proven here): `checkout -f HEAD` with a tracked file whose content alone was modified —
   run the same harness row with a content edit instead of an occupant.
 - OS1 — tsgit cannot read a `break` todo line. Proof, A.5 T1 and T1b: git starts `rebase -i u` with `break` after
@@ -834,9 +834,9 @@ above, this section is the record.
 
 ## Decision candidates
 
-Settled, so not candidates: DC1 → ADR-1075, DC2 → ADR-1076, DC3 → ADR-1077, DC4 → ADR-1078, DC5 → ADR-1079 (O1–O3
-folded), DC6 → ADR-1080, DC7 → ADR-1081 (two optional enums), DC8 → ADR-1082 (snapshot before the strategies, git's
-order), DC9 → ADR-1083 (option (a): the reschedule is folded, OS1 and OS2 stay out). DC10 → ADR-1084 (reach (a): every loop and commit verb), DC11 → ADR-1084 (detection (a): `message` absent), DC12 → ADR-1085 (option (b): a typed `refused` outcome, which deviates from the design's recommendation (a)). OS4 is folded as P12: the fold rule applies (the same file and writers that P11 rewrites), and A.5 E pins git's behaviour, which leaves no choice. The P12 mechanism (a start-only write instead of reading the policy back on every resume) is not a candidate either: git writes the file once and only reads it afterwards (E10, E11), and the start-only write leaves the same bytes on disk. Matching git sets the following, so none of them is a candidate (A.2–A.5): each caller's reset mode, the
+Settled, so not candidates: DC1 → R-1075, DC2 → R-1076, DC3 → R-1077, DC4 → R-1078, DC5 → R-1079 (O1–O3
+folded), DC6 → R-1080, DC7 → R-1081 (two optional enums), DC8 → R-1082 (snapshot before the strategies, git's
+order), DC9 → R-1083 (option (a): the reschedule is folded, OS1 and OS2 stay out). DC10 → R-1084 (reach (a): every loop and commit verb), DC11 → R-1084 (detection (a): `message` absent), DC12 → R-1085 (option (b): a typed `refused` outcome, which deviates from the design's recommendation (a)). OS4 is folded as P12: the fold rule applies (the same file and writers that P11 rewrites), and A.5 E pins git's behaviour, which leaves no choice. The P12 mechanism (a start-only write instead of reading the policy back on every resume) is not a candidate either: git writes the file once and only reads it afterwards (E10, E11), and the start-only write leaves the same bytes on disk. Matching git sets the following, so none of them is a candidate (A.2–A.5): each caller's reset mode, the
 first-path-only refusal of `reset --merge`, the autostash and `ORIG_HEAD` ordering, the stash path-set rules, the
 unmerged-directory refusal, and the snapshot's identity, messages and placement. The same holds for the per-strategy
 dirty-index failure and its `MERGE_STRATEGY_FAILED` / `NO_MERGE_STRATEGY_HANDLED` codes, and for the rewind before
@@ -844,7 +844,7 @@ each later strategy.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC13 | Whether OS5 (tsgit's `rebase -i` commits a pick made empty; git stops on it) is folded | (a) keep it out of the perimeter: P12 makes the written file faithful, and OS5 goes to the user as a warn-and-ask with its A.5 E proof (b) fold it: the interactive replay stops on a pick made empty, and both loops read the policy file back on resume | (a) | ADR-1083 kept OS1 and OS2 out of the perimeter: they are sequencer-semantics gaps exposed by the same probe family, and OS5 is one too. Folding it needs git's empty-stop state and its `--continue` / `--skip` handling pinned, and none of that is probed here. Against (a): the fold rule, since this change's own probe exposed OS5 in `produceOnto`, a function P11 already edits. Once P12 lands, tsgit-started states no longer mislead git (E13), so OS5 only affects tsgit's own replay. |
+| DC13 | Whether OS5 (tsgit's `rebase -i` commits a pick made empty; git stops on it) is folded | (a) keep it out of the perimeter: P12 makes the written file faithful, and OS5 goes to the user as a warn-and-ask with its A.5 E proof (b) fold it: the interactive replay stops on a pick made empty, and both loops read the policy file back on resume | (a) | R-1083 kept OS1 and OS2 out of the perimeter: they are sequencer-semantics gaps exposed by the same probe family, and OS5 is one too. Folding it needs git's empty-stop state and its `--continue` / `--skip` handling pinned, and none of that is probed here. Against (a): the fold rule, since this change's own probe exposed OS5 in `produceOnto`, a function P11 already edits. Once P12 lands, tsgit-started states no longer mislead git (E13), so OS5 only affects tsgit's own replay. |
 
 ## Test strategy
 
@@ -951,7 +951,7 @@ include per `.claude/workflow/mutation.md`), 0 survivors; bench: `bench:ab` on c
 
 ## Out of scope
 
-- O4 above (= 32.27, ADR-1080), the next row.
+- O4 above (= 32.27, R-1080), the next row.
 - Gitlink occupants beyond X4 (submodule directory semantics are owned by the gitlink parity work).
 - Case-folding filesystems: the existing fold rows of `checkout-leading-symlink-interop.test.ts` guard the
   intra-wave link race; no new fold shape was probed.

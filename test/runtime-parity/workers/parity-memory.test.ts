@@ -8,7 +8,7 @@
  * bug — most likely in a `Uint8Array` / `TextEncoder` semantic that
  * differs from V8.
  *
- * Memory adapter only — `workerd` has no filesystem. See ADR-143.
+ * Memory adapter only — `workerd` has no filesystem. See R-143.
  */
 import { describe, expect, it } from 'vitest';
 

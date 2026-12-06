@@ -921,7 +921,7 @@ All application-layer tests (Phases 5–10) will use `createMemoryContext()`. Th
 
 **Why:** Error codes define a contract — what can go wrong at the boundary. Contracts belong to the domain. This maintains the zero-exception inward dependency rule: the dependency-cruiser `domain-cannot-import-outward` rule has no exceptions. Ports throw `TsgitError` with domain-defined error codes.
 
-See [ADR-004](../adr/004-adapter-error-in-domain.md) for full rationale.
+See [R-004](../RULINGS.md) for full rationale.
 
 ### 16.3 All Ports Required in Context
 

@@ -66,7 +66,7 @@ async function* handleRow<R extends SlotKeyedRow>(
  * - `'emit'` — yield the row unchanged plus a `_raced: true` marker;
  *   consumers narrow with `'_raced' in row` to branch on race status.
  *
- * Workdir snapshot remains race-prone by design (ADR-153); this operator
+ * Workdir snapshot remains race-prone by design (R-153); this operator
  * is the opt-in guard for "no race tolerated" workflows like
  * `add -p` and `checkout --detect-races`.
  */

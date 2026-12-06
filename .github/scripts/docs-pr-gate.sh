@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Path-based docs PR gate (Phase 18.3, warn-only — ADR-099).
+# Path-based docs PR gate (Phase 18.3, warn-only — R-099).
 #
 # When this PR touches src/application/{commands,primitives}/<name>.ts, the
 # same PR should also touch docs/use/{commands,primitives}/<kebab>.md or the

@@ -1,6 +1,6 @@
 # `remote`
 
-CRUD porcelain for `[remote "<name>"]` blocks in `.git/config` plus the tracking refs they own. Nested namespace: `repo.remote.{list,add,remove,rename,setUrl,show}`. Mirrors `git remote` — without a network query (ADR-180).
+CRUD porcelain for `[remote "<name>"]` blocks in `.git/config` plus the tracking refs they own. Nested namespace: `repo.remote.{list,add,remove,rename,setUrl,show}`. Mirrors `git remote` — without a network query (R-180).
 
 ## Signature
 
@@ -38,7 +38,7 @@ interface RemoteNamespace {
 repo.remote: RemoteNamespace;
 ```
 
-Each method returns a concrete result — no discriminator to narrow on at the call site (ADR-181, ADR-192).
+Each method returns a concrete result — no discriminator to narrow on at the call site (R-181, R-192).
 
 ## Methods
 
@@ -110,6 +110,6 @@ for (const [ref, oid] of remote.trackingRefs) console.log(ref, oid);
 
 - Primitives: [`updateRef`](../primitives/update-ref.md) (used by `remove`/`rename`).
 - Related commands: [`fetch`](fetch.md), [`push`](push.md), [`clone`](clone.md).
-- ADRs: [181](../../adr/181-nested-namespace-porcelain.md), [192](../../adr/192-crud-namespace-per-verb-results.md), [193](../../adr/193-no-transition-shim-hard-remove-callable.md) (namespace shape) · [176](../../adr/176-remote-add-default-fetch-refspec.md), [177](../../adr/177-remote-remove-cleanup-scope.md), [178](../../adr/178-remote-rename-refspec-rewrite-rule.md), [179](../../adr/179-remote-set-url-push-and-deferrals.md), [180](../../adr/180-remote-show-local-only.md) (behaviour) · [871](../../adr/871-updateref-dereferences-symbolic-refs-and-deletes-as-gits-ref-transaction-does.md), [875](../../adr/875-remote-rename-transcribes-gits-two-rename-bugs.md) (ref moves and the two transcribed git bugs).
+- Rulings: [R-181](../../RULINGS.md), [R-192](../../RULINGS.md), [R-193](../../RULINGS.md) (namespace shape) · [R-176](../../RULINGS.md), [R-177](../../RULINGS.md), [R-178](../../RULINGS.md), [R-179](../../RULINGS.md), [R-180](../../RULINGS.md) (behaviour) · [R-871](../../RULINGS.md), [R-875](../../RULINGS.md) (ref moves and the two transcribed git bugs).
 - Roadmap: `remote prune` is covered by `fetch({ prune: true })`. Network `show`, `set-url --add` / `--delete`, `remote update` deferred.
 ```

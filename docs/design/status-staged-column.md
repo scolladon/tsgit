@@ -199,4 +199,4 @@ forced refactor.
 
 - No rename detection in `status` (git doesn't rename-detect status by default
   beyond porcelain heuristics we don't model).
-- No cosmetic/rendering surface — `status` stays structured-data-only (ADR-249).
+- No cosmetic/rendering surface — `status` stays structured-data-only (R-249).

@@ -9,7 +9,7 @@ evidence:
   - src/application/commands/rebase.ts
   - src/application/commands/stash.ts
   - test/integration/rebase-interop.test.ts
-  - docs/adr/1330-a-valueless-commit-cleanup-refuses-rebase-up-front.md
+  - docs/RULINGS.md:1336
 source: { run: sequencer-pick-commit-hooks, phase: review, date: 2026-12-04 }
 status: active
 supersedes: []
@@ -52,4 +52,4 @@ the index lock before any stash commit is written.
 `test/integration/rebase-interop.test.ts` — "a valueless commit.cleanup refuses a %s autostash run with the
 autostash kept", "refuses --skip of %s stop after the reset", "lets an unstaged change refuse --continue first".
 `test/integration/rebase-interop.test.ts` — "a broken %s refuses an autostash run over a dirty tree before stashing".
-`docs/adr/1330-a-valueless-commit-cleanup-refuses-rebase-up-front.md` — rewritten from "up front" to git's die points.
+`R-1330` — rewritten from "up front" to git's die points.

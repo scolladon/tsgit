@@ -30,7 +30,7 @@ interface TagNamespace {
 repo.tag: TagNamespace;
 ```
 
-Each method returns a concrete result — no discriminator to narrow on at the call site (ADR-181, ADR-192).
+Each method returns a concrete result — no discriminator to narrow on at the call site (R-181, R-192).
 
 ## Methods
 
@@ -73,5 +73,5 @@ await repo.tag.delete({ name: 'v1.0.0' });
 
 - Primitives: [`resolveRef`](../primitives/resolve-ref.md), [`updateRef`](../primitives/update-ref.md)
 - Related commands: [`branch`](branch.md), [`log`](log.md), [`revParse`](rev-parse.md)
-- ADRs: [181](../../adr/181-nested-namespace-porcelain.md), [192](../../adr/192-crud-namespace-per-verb-results.md), [193](../../adr/193-no-transition-shim-hard-remove-callable.md), [448](../../adr/448-signed-tag-signature-appended-to-body.md), [449](../../adr/449-annotated-tag-creation-with-signing.md), [627](../../adr/627-boolean-config-values-are-refused-as-git-refuses-them.md)
+- Rulings: [R-181](../../RULINGS.md), [R-192](../../RULINGS.md), [R-193](../../RULINGS.md), [R-448](../../RULINGS.md), [R-449](../../RULINGS.md), [R-1346](../../RULINGS.md)
 ```

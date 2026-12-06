@@ -7,9 +7,9 @@
 
 ## Context
 
-- **Prime directive** (CLAUDE.md, ADR-226): replicate git's data, on-disk state, refusal
+- **Prime directive** (CLAUDE.md, R-226): replicate git's data, on-disk state, refusal
   conditions and exit status byte-for-byte unless an ADR diverges. **Structured output**
-  (ADR-249): tsgit returns data and the interop test rebuilds git's stdout/stderr from it.
+  (R-249): tsgit returns data and the interop test rebuilds git's stdout/stderr from it.
   A git *message* change is a test-reconstruction + docs change. An *exit bit, gating or
   algorithm* change is a code change.
 - **The baseline.** On `main` at b105fcd0, the integration project run under git 2.56.0 has
@@ -24,8 +24,8 @@
   lookup, merge-base paint, branch delete, the signing primitive, flat rebase replay, the
   closure engine's bitmap selection, and CI.
 - **Governing docs and ADRs.** `docs/design/fsck.md`,
-  `docs/design/fsck-pack-accessibility-reporting.md`, `docs/use/commands/fsck.md`; ADRs 586,
-  592, 601, 602, 603, 607, 608, 840, 907, 919, 920, 1091, 1092, 1096, 1097, 1101.
+  `docs/design/fsck-pack-accessibility-reporting.md`, `docs/use/commands/fsck.md`; R-586,
+  R-592, R-601, R-602, R-603, R-607, R-608, R-840, R-907, R-919, R-920, R-1091, R-1092, R-1096, R-1097, R-1101.
 - **Lessons that bind this change.** 015: a change on a shared command path runs the
   command's whole interop family at the gate. 017: a kill test never pins a crash git does
   not have. 018: a "writes nothing" pin drifts a stat before comparing. 022: seed every twin
@@ -209,7 +209,7 @@ consequence is D-F1b, because it looks like a git defect.
   - `rev-index-health.ts`, `bitmap-health.ts`, `midx-health.ts`;
   - `content-validation.ts`, where `unparseable-object` with `pack` sets 1|4.
 
-  Each "bit 4/32/64/128" becomes bit 1. Ungated rev-index findings (ADR-586) become gated.
+  Each "bit 4/32/64/128" becomes bit 1. Ungated rev-index findings (R-586) become gated.
 
 **Tests to change.**
 
@@ -227,9 +227,9 @@ consequence is D-F1b, because it looks like a git defect.
 - `docs/use/commands/fsck.md`: the exit-bit table and every "Exit bit 4/32/64/128" in the
   finding table.
 - `docs/design/fsck.md` and `docs/design/fsck-pack-accessibility-reporting.md`: bit sections.
-- Supersede ADR-586 ("exit bit 64 is modeled with an ungated finding": both halves change).
-- Amend ADRs 601, 603, 607, 608 and 920 where they name bits.
-- Supersede ADR-919 ("fsck audits every object source"), because `--no-full` now skips
+- Supersede R-586 ("exit bit 64 is modeled with an ungated finding": both halves change).
+- Amend R-601, R-603, R-607, R-608 and R-920 where they name bits.
+- Supersede R-919 ("fsck audits every object source"), because `--no-full` now skips
   alternates.
 
 ### F2 — fsck loose unparseable-object wording
@@ -315,7 +315,7 @@ D-F3.
 **Docs and ADRs.**
 
 - `docs/use/commands/stash.md`: exit wording.
-- Amend the "exits 1" prose in ADRs 1091, 1092, 1096, 1097 and 1101. tsgit behaviour is
+- Amend the "exits 1" prose in R-1091, R-1092, R-1096, R-1097 and R-1101. tsgit behaviour is
   unchanged there apart from D-F3, so these are amendments, not supersessions.
 - Fix the `reportApply` comment.
 
@@ -521,7 +521,7 @@ Fixture: blob X sits in pack A (X only) and pack B (X and O, newer). The midx as
 - Add a QUICK row through tsgit's `hasObject` default mode (false negative kept). git has no
   porcelain QUICK probe in these rows, so that row is unit-level only.
 
-**ADRs:** supersede ADR-592 ("midx is authoritative for named packs") on the
+**ADRs:** supersede R-592 ("midx is authoritative for named packs") on the
 owner-unavailable branch only.
 
 ### F7 — merge-base paint queue
@@ -581,7 +581,7 @@ match git's, then prove result parity on every existing merge-base row (lesson 0
   - the `topoCeiling` break under v1 and v2;
   - counter bucket moves on re-mark.
 
-**ADRs:** supersede ADR-840 ("merge-base orders its paint by generation then date with or
+**ADRs:** supersede R-840 ("merge-base orders its paint by generation then date with or
 without a graph"), because the date-only swap is removed.
 
 ### F8 — `branch -d/-D` on a branch a worktree is bisecting
@@ -832,7 +832,7 @@ failures as absent for the reachability check.
 3. Prose fixes:
    - `docs/BACKLOG.md` L625: the row claims no pass exists. The docs phase ticks it,
      records the #313 provenance, and notes the bit-2 fold.
-   - ADR-907 L78–81, the "Known gap" paragraph: amend to "closed: per-entry CRC pass in
+   - R-907 L78–81, the "Known gap" paragraph: amend to "closed: per-entry CRC pass in
      verify-pack".
    - `docs/use/commands/fsck.md` L222–224: replace the known-gap sentence with the
      `pack-crc-mismatch` behaviour and its 2.56 bit.
@@ -889,7 +889,7 @@ The constant lives in one place: the action's `version` default. Jobs do not pas
 |---|---|---|---|---|
 | D-F1a | Shape of the collapsed fsck exit bits | (a) delete `EXIT_PACK`, `EXIT_MULTI_PACK_INDEX`, `EXIT_PACK_REV_INDEX` and `EXIT_BITMAP`; those passes OR in `EXIT_CORRUPT` (1). (b) Keep the four names as aliases equal to 1. (c) Keep them, and map them to 1 in a final fold table in `fsck.ts`. | (a) | git deleted the bits. Aliases or a remap keep dead names that suggest distinct bits, which is a no-dead-code violation and invites a wrong reading of the exit. |
 | D-F1b | `--no-full` skips every non-local source, so a valid tip living only in a donor's loose store is reported `missing commit` (exit 2) | (a) Follow byte-for-byte. (b) Diverge with an ADR: under `full: false`, keep reading alternates' loose objects for presence only, without auditing them. | (a) | The prime directive covers exit status, and 2.56 does this deterministically. A diverging ADR would need re-judging on every git bump. If git fixes it in 2.56.x, the CI pin flags the drift. |
-| D-F3 | A stash apply/pop whose merge conflicted **and** whose untracked restore failed. git now exits 128, a failure, not 1, a conflict. tsgit returns `{ kind: 'conflict', untrackedNotRestored }`. | (a) Keep the return shape: the data already carries both facts, and the test rebuilds 128 from `untrackedNotRestored !== undefined`. (b) Throw `stashUntrackedNotRestored` carrying the conflicts, superseding ADR-1097, so throw/return mirrors git's failure/conflict split. (c) A new result kind `'conflict-unrestored'`. | (a) | Exit status is a property of the CLI layer. tsgit's result already holds every field git's two outcomes differ on. (b) breaks callers to encode a CLI number. |
+| D-F3 | A stash apply/pop whose merge conflicted **and** whose untracked restore failed. git now exits 128, a failure, not 1, a conflict. tsgit returns `{ kind: 'conflict', untrackedNotRestored }`. | (a) Keep the return shape: the data already carries both facts, and the test rebuilds 128 from `untrackedNotRestored !== undefined`. (b) Throw `stashUntrackedNotRestored` carrying the conflicts, superseding R-1097, so throw/return mirrors git's failure/conflict split. (c) A new result kind `'conflict-unrestored'`. | (a) | Exit status is a property of the CLI layer. tsgit's result already holds every field git's two outcomes differ on. (b) breaks callers to encode a CLI number. |
 | D-F4 | Data shape for "gitfile does not point to a valid repository" | (a) A new code `GITFILE_NOT_A_REPOSITORY { path }`, where `path` is the gitfile as git names it (`sub/.git`); `NOT_A_REPOSITORY` stays for discovery. (b) Keep `NOT_A_REPOSITORY`, set `path` to the gitfile, and add `via: 'gitfile' \| 'directory'`. (c) Keep `NOT_A_REPOSITORY` and change only `path`, so the test infers the route from the fixture. | (a) | git now emits three distinct refusals: the gitfile die, `'…' not recognized`, and discovery's `not a git repository`. One code per refusal keeps the data self-describing. (c) needs knowledge outside the data. |
 | D-F5a | A lazily read gc key that is malformed inside a non-auto `maintenance` gc task (git: `error: task 'gc' failed`, exit 1, later tasks still run) | (a) Record it in `tasksFailed` as `{ task: 'gc', error: <TsgitError data> }` and continue. (b) Throw from the gc step and abort the remaining tasks. | (a) | Matches git's pinned behaviour: commit-graph still runs, in either order. `tasksFailed` already exists for exactly this. |
 | D-F5b | Rebuilding git 2.56's gc failure stderr, which contains `error: failed to run (null)` (a git argv-after-clear bug) and the pack-refs/worktree cascade lines | (a) Rebuild the literal bytes, including `(null)` and the cascade, in the interop test. (b) Compare only the leading fatal lines tsgit's data names and ignore git's cascade tail. | (a) | It is faithful and costs nothing in the library, which emits no text. The `(null)` comes from C library's NULL `%s`, which is identical on glibc and macOS, and these rows do not run on the Windows lane. |

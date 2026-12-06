@@ -17,7 +17,7 @@ request/response shape.
 Non-goals (this phase):
 
 - `--batch-check` / info-only mode (deferred — single-mode keeps the
-  API small; see ADR-087 §_Consequences_).
+  API small; see R-087 §_Consequences_).
 - `--batch-command` (mixed `contents` / `info` / `flush` in one
   stream) — not aligned with our `AsyncIterable` substrate; would
   require a Duplex shape.
@@ -72,7 +72,7 @@ Behaviour:
 - A missing object yields `{ ok: false, id, reason: 'missing' }` —
   the stream does **not** throw on a per-id miss. Other
   `readObject`-thrown errors (corrupt pack, hash mismatch, decompress
-  fail, etc.) propagate unchanged (ADR-088).
+  fail, etc.) propagate unchanged (R-088).
 - Partial-clone lazy-fetch is transparent: `readObject` already
   fetches once per missing id from the promisor remote and refreshes
   the registry. If the lazy fetch fails to deliver the id, the entry

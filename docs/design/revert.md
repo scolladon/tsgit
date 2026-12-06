@@ -30,7 +30,7 @@ specifies only the deltas. Faithful to `git revert`:
   resumable: `continue` finalises and picks up the rest, `skip` drops the
   current one, `abort` resets to the pre-sequence `HEAD`.
 - The multi-revert **sequencer state is git-byte-faithful and bidirectionally
-  cross-tool resumable** (ADR-218 lineage): a tsgit-started range resumes under
+  cross-tool resumable** (R-218 lineage): a tsgit-started range resumes under
   `git revert --continue/--skip/--abort` and vice-versa. The todo command
   keyword is `revert` (not `pick`).
 
@@ -69,7 +69,7 @@ revert <oid> <subject>
 
 Verified: `git revert HEAD~1 HEAD~2` on a conflict writes
 `revert <abbrev> <subject>` lines; line 0 is the current/next instruction. tsgit
-writes **full** oids (git re-resolves either way — ADR-218); reads resolve git's
+writes **full** oids (git re-resolves either way — R-218); reads resolve git's
 abbreviated oids via `resolveOidPrefix`. The `opts` file only ever carries
 `no-commit` for revert (the sole non-default flag — §3).
 
@@ -88,7 +88,7 @@ i.e. `revertMessage(C)` (§4) + the shared `conflictMergeMsg` block (one
 `"#\t<path>\n"` per conflicted path, literal TAB) — the **same**
 `conflictMergeMsg` helper cherry-pick uses (`cherry-pick-state.ts`).
 
-### 2.4 Empty-revert semantics (the key divergence — ADR-223)
+### 2.4 Empty-revert semantics (the key divergence — R-223)
 
 `git revert` has **no `--allow-empty`**. A revert whose reverse-merge yields the
 current tree unchanged (`mergedTree === oursTree`) is **empty**. Verified git
@@ -122,11 +122,11 @@ Two consequences vs cherry-pick: (a) the resolved-revert reflog is **plain
 `commit:`** (cherry-pick uses `commit (cherry-pick):`), so `commit.ts` needs **no
 reflog change** for the revert path — the default `commit:` branch is already
 correct; (b) `abort` writes git's `reset: moving to <oid>` (cherry-pick's tsgit
-code emits a non-faithful `cherry-pick: aborted`; revert is faithful — see ADR-224).
+code emits a non-faithful `cherry-pick: aborted`; revert is faithful — see R-224).
 
 ## 3. API surface — nested namespace `repo.revert.*`
 
-Frozen, non-callable nested namespace (ADR-193 / ADR-210 / ADR-217 lineage). Run
+Frozen, non-callable nested namespace (R-193 / R-210 / R-217 lineage). Run
 verb = `run`. Four verbs, mirroring `repo.cherryPick.*`:
 
 ```ts
@@ -270,7 +270,7 @@ The deltas:
   `REVERT_HEAD` + `MERGE_MSG`, drop todo[0], `runSequence(rest, onEmpty:'stop')`.
 - **`abort`** — identical reset to cherry-pick (`hardResetWorktreeToCommit` to
   the sequencer `head` / current HEAD), but the reflog is git-faithful
-  **`reset: moving to <full-oid>`** (ADR-224), then clear all state.
+  **`reset: moving to <full-oid>`** (R-224), then clear all state.
 - **`runNoCommit`** — `-n`: accumulate reverse merges into the index across the
   list, no commit, no state, even on conflict; merge / would-overwrite throw as
   in cherry-pick.
@@ -412,16 +412,16 @@ ternary creep).
   mis-expanded).
 - `--quit` (leave changes, clear sequencer) — cherry-pick deferred it too.
 - git's `core.abbrev` dynamic abbreviation in the todo (tsgit writes full oids;
-  git re-resolves — ADR-218).
+  git re-resolves — R-218).
 
 ## 11. Key design decisions (→ ADRs)
 
 1. **Namespace `repo.revert.{run,continue,skip,abort}`**, run verb `run`
-   (ADR-193 / 210 / 217 lineage) — pre-decided, no new ADR.
+   (R-193 / 210 / 217 lineage) — pre-decided, no new ADR.
 2. **Empty-revert semantics** — git-faithful markerless stop + drop-on-continue,
-   no `--allow-empty` flag (§2.4). *Load-bearing → ADR-223.*
+   no `--allow-empty` flag (§2.4). *Load-bearing → R-223.*
 3. **`abort` reflog** — git-faithful `reset: moving to <oid>` over tsgit-cherry-
-   pick-consistent `revert: aborted` (§2.5). *→ ADR-224.*
+   pick-consistent `revert: aborted` (§2.5). *→ R-224.*
 4. **Sequencer todo grammar generalised** to `pick | revert` (§6) — the
    bidirectional cross-tool sequencer requires the real keyword; behaviour-
    preserving for cherry-pick. Mechanical, no user judgment.
@@ -429,4 +429,4 @@ ternary creep).
    deferred — follows the cherry-pick deferral precedent.
 6. **Dedicated `REVERT_HEAD` state machine** (single-parent, current identity,
    plain `commit:` reflog) distinct from `CHERRY_PICK_HEAD` / `MERGE_HEAD`;
-   `commit` clears it without adding a parent — follows ADR-220's pattern.
+   `commit` clears it without adding a parent — follows R-220's pattern.

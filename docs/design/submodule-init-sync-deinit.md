@@ -16,7 +16,7 @@ These three verbs touch only **local state already on disk**:
 
 - the **working-tree** `.gitmodules` (read; never the index/tree — `init`/`sync`/
   `deinit` read `$workDir/.gitmodules`, unlike `list` which reads a tree-ish per
-  ADR-084),
+  R-084),
 - `.git/config` `[submodule "<name>"]` sections (read + write),
 - for `sync`, an already-present `.git/modules/<name>/config` (write),
 - for `deinit`, the submodule's working-tree directory (clear) and its dirtiness
@@ -29,7 +29,7 @@ No network, no clone, no checkout, no index mutation, no `.gitmodules` rewrite.
 The read command shipped flat as `repo.submodules({ action: 'list' })`. The four
 other multi-verb CRUD families (`remote`, `branch`, `tag`, `sparseCheckout`) use
 a per-verb **namespace** with concrete result types and no discriminator
-(ADR-181 / ADR-192). 24.1a folds the submodule read + writes into one such
+(R-181 / R-192). 24.1a folds the submodule read + writes into one such
 namespace and **removes** `repo.submodules`:
 
 ```ts
@@ -40,13 +40,13 @@ repo.submodule.deinit(opts)  // unregister + clear working trees
 ```
 
 `repo.primitives.walkSubmodules` is **unchanged** (the `list` verb still
-materialises it). This is the migration ADR-192 explicitly scoped out for the
+materialises it). This is the migration R-192 explicitly scoped out for the
 then-discriminated `submodules` family; we apply the identical pattern now.
 
 ## Faithful behaviours (verified against git 2.54.0)
 
 All on-disk effects below are pinned byte-for-byte by the interop suite; the
-library itself returns **structured data only** (ADR-249) — the human strings
+library itself returns **structured data only** (R-249) — the human strings
 git prints (`Submodule '…' registered for path '…'`, `Synchronizing submodule
 url for '…'`, `Cleared directory '…'`, `… unregistered for path '…'`) are
 reconstructed in the interop test from the structured fields, never emitted by
@@ -217,7 +217,7 @@ both the walk (recursion) and `deinit` (status) build the child store the same
 way — the Nth-consumer-becomes-a-primitive move (still bounded: only these two
 consume it).
 
-## Types & result shapes (per-verb concrete, no discriminator — ADR-192)
+## Types & result shapes (per-verb concrete, no discriminator — R-192)
 
 ```ts
 export type SubmoduleUpdateMode = 'checkout' | 'rebase' | 'merge' | 'none';
@@ -308,7 +308,7 @@ ignores the extra keys.) `walk-submodules` is refactored to consume
 `parseGitmodules` (indexing rows by `path` as today). Behaviour-preserving — the
 walk's existing example + the new parser unit/property tests pin it.
 `domain/submodule/gitmodules.ts` keeps `parseIniSections` reuse via the
-`config-read` tokenizer (ADR-086) — the tokenizer stays the single INI grammar.
+`config-read` tokenizer (R-086) — the tokenizer stays the single INI grammar.
 
 ## Security
 
@@ -400,11 +400,11 @@ killable mutants. Property tests for the two parser/grammar modules.
 
 | # | Decision |
 |---|----------|
-| [286](../adr/286-submodule-write-side-local-scope.md) | Scope 24.1a = `init`/`sync`/`deinit` (local); `add`/`update` (network) → 24.1b |
-| [287](../adr/287-unified-submodule-namespace.md) | Surface: unified `repo.submodule` namespace; remove `repo.submodules` (breaking) |
-| [288](../adr/288-relative-url-verbatim-port.md) | `relativeUrl` is a verbatim port of git's `relative_url`; lives in `domain/submodule/` |
+| [R-286](../RULINGS.md) | Scope 24.1a = `init`/`sync`/`deinit` (local); `add`/`update` (network) → 24.1b |
+| [R-287](../RULINGS.md) | Surface: unified `repo.submodule` namespace; remove `repo.submodules` (breaking) |
+| [R-288](../RULINGS.md) | `relativeUrl` is a verbatim port of git's `relative_url`; lives in `domain/submodule/` |
 
 Decisions pre-settled by existing ADRs: per-verb concrete results, no
-discriminator (ADR-192); namespace binder in `internal/` (ADR-181); `.gitmodules`
-reuses the config INI tokenizer (ADR-086); structured-data-only return, display
-reconstructed in interop (ADR-249); tree-ish source for `list` only (ADR-084).
+discriminator (R-192); namespace binder in `internal/` (R-181); `.gitmodules`
+reuses the config INI tokenizer (R-086); structured-data-only return, display
+reconstructed in interop (R-249); tree-ish source for `list` only (R-084).

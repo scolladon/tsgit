@@ -37,7 +37,7 @@ type CatFileBatchEntry =
 - A missing object yields `{ ok: false, id, reason: 'missing' }` — the batch survives.
 - Other resolver errors (corrupt pack, hash mismatch, transport failure on a promisor remote) propagate.
 - Partial-clone lazy-fetch is transparent: calling `catFile` on a `blob:none` clone pulls each missing blob exactly once from the promisor remote.
-- **`entry.size` is the stored size `git cat-file --batch` reports** — for a loose object, the header's own claim, passed through untouched; for every other route, the content length. Identical numbers for every object whose stored header is honest. A loose **blob** whose header lies is still read, and reads back as the pair git prints: `object` holds the real bytes, `size` holds the claim ([ADR-907](../../adr/907-whole-object-loose-reads-bound-the-inflate-to-the-size-claim.md)). A loose commit, tree or tag whose header lies refuses `INVALID_OBJECT_HEADER` and takes the whole batch with it — that is not a per-entry `missing`. When you want a size that is a property of the object rather than of its current storage, read [`readObjectMetadata`](../primitives/read-object.md#object-size).
+- **`entry.size` is the stored size `git cat-file --batch` reports** — for a loose object, the header's own claim, passed through untouched; for every other route, the content length. Identical numbers for every object whose stored header is honest. A loose **blob** whose header lies is still read, and reads back as the pair git prints: `object` holds the real bytes, `size` holds the claim ([R-907](../../RULINGS.md)). A loose commit, tree or tag whose header lies refuses `INVALID_OBJECT_HEADER` and takes the whole batch with it — that is not a per-entry `missing`. When you want a size that is a property of the object rather than of its current storage, read [`readObjectMetadata`](../primitives/read-object.md#object-size).
 
 ## Examples
 
@@ -64,4 +64,4 @@ for (const entry of entries) {
 - Primitives: [`catFileBatch`](../primitives/cat-file-batch.md), [`readObject`](../primitives/read-object.md)
 - Related commands: [`log`](log.md), [`diff`](diff.md)
 - Recipes: [streaming object reader](../recipes.md#streaming-object-reader)
-- ADRs: [087](../../adr/087-cat-file-api-shape.md), [088](../../adr/088-cat-file-missing-per-entry.md), [089](../../adr/089-cat-file-contents-only.md), [090](../../adr/090-cat-file-strict-order-sequential.md)
+- Rulings: [R-087](../../RULINGS.md), [R-088](../../RULINGS.md), [R-089](../../RULINGS.md), [R-090](../../RULINGS.md)

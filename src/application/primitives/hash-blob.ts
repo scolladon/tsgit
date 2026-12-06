@@ -4,7 +4,7 @@
  * `{ write: true }` files the loose object under `.git/objects/<2>/<38>`
  * via the shared `writeObject` path so the on-disk layout, mkdir
  * behaviour, and `FILE_EXISTS` idempotency stay byte-identical
- * across both code paths (ADR-162).
+ * across both code paths (R-162).
  */
 import { workingTreeFileTooLarge } from '../../domain/commands/error.js';
 import { operationAborted } from '../../domain/error.js';

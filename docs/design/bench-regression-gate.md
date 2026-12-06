@@ -6,19 +6,19 @@
 > 26.7a) has landed and its job is to stop a future change from silently
 > regressing the now-optimised perf surface. This is a **CI/tooling** feature —
 > it adds no library or command surface.
-> Status: draft → self-reviewed ×3 → **decisions ratified (ADRs 487–491)** →
+> Status: draft → self-reviewed ×3 → **decisions ratified (R-487–R-491)** →
 > revised to match the ratified decisions (scope-fold).
 
 This feature confronts one central tension: **the backlog asks for a blocking
 per-scenario ±N% gate, but the entire existing perf apparatus is deliberately
-non-blocking because CI bench noise is ~±20%** (ADR-483; the `benchmark-compare`
+non-blocking because CI bench noise is ~±20%** (R-483; the `benchmark-compare`
 job is `continue-on-error`; `benchmark-snapshot` runs `fail-on-alert:false`). A
 naive blocking gate with N < 20% flakes on every PR. The ADR conversation
-resolved this by making the gate **advisory** (ADR-488) over a **same-runner
-base-vs-PR** comparison (ADR-487), so no cross-environment offset (ADR-483's
+resolved this by making the gate **advisory** (R-488) over a **same-runner
+base-vs-PR** comparison (R-487), so no cross-environment offset (R-483's
 uncitable case) enters the number and no committed baseline can go stale.
 
-The five ratified decisions (ADRs 487–491) are summarised in **§Decisions
+The five ratified decisions (R-487–R-491) are summarised in **§Decisions
 (ratified)** below; the rest of the doc specifies the change **as decided** — it
 poses no open candidates.
 
@@ -75,7 +75,7 @@ Load-bearing facts pinned by that run:
   key format).
 - `bench.name` is exactly `tsgit` / `isomorphic-git`.
 - `median`, `mean`, `min`, `hz`, `rme` are all present. `bench-to-snapshot.ts`
-  uses `median ?? mean` (median-ms, smaller-better) — the gate metric (ADR-489).
+  uses `median ?? mean` (median-ms, smaller-better) — the gate metric (R-489).
 
 **Existing CI perf jobs** (`.github/workflows/ci.yml`, Stage 7):
 
@@ -93,29 +93,29 @@ Load-bearing facts pinned by that run:
   (`hz`) per `<group.fullName> > <bench.name>` key at threshold **5%**, writes a PR
   comment + `$GITHUB_STEP_SUMMARY`, and **never exits non-zero** (its own comment:
   *"same-runner benchmarking measures too much noise to block on."*). **This is the
-  job this feature edits** (ADR-487, ADR-491): the two-checkout same-runner recipe
+  job this feature edits** (R-487, R-491): the two-checkout same-runner recipe
   and the `continue-on-error:true` posture are kept; the inline heredoc is replaced
   by an invocation of the new extracted, unit-tested tool.
 - **`.github/workflows/bench.yml`** — the **nightly** benchmark (cron `14 3 * * *`
   UTC + `workflow_dispatch`), dedicated runner, no contention. **Untouched by this
-  feature** — it is not a baseline source here (ADR-487 commits no baseline); it
-  remains ADR-483's clean *publishing* reference for the hand-transcribed
+  feature** — it is not a baseline source here (R-487 commits no baseline); it
+  remains R-483's clean *publishing* reference for the hand-transcribed
   competitor numbers, which is a separate concern (§Out of scope).
 
 **Governing prior art (read in full, not summarised from memory):**
 
-- **ADR-483** (committed hand-transcribed benchmark snapshot): benchmarks are
+- **R-483** (committed hand-transcribed benchmark snapshot): benchmarks are
   noisy (repo warns ±20% on GHA runners); a **personal host is not a reliable
   reference** (interactive-load bias — iso-git measured 1.2–2.4× slower under
   load); the **CI nightly (`bench.yml`) is the clean reference** for *published*
-  numbers; **cross-environment comparison is the uncitable case**. ADR-487 reads
+  numbers; **cross-environment comparison is the uncitable case**. R-487 reads
   this directly: a same-runner base-vs-PR ratio is load-independent (the systematic
   per-runner offset cancels), so it needs no committed baseline and no cross-env
   threshold widening.
-- **ADR-486** (status:clean validation + baseline policy): a **same-host
+- **R-486** (status:clean validation + baseline policy): a **same-host
   before/after ratio is load-independent** (both sides pay the same contention) —
   the method that proved "no regression" in the 26.7a investigation, and the exact
-  method ADR-487 adopts for the gate. A committed whole-command profile baseline
+  method R-487 adopts for the gate. A committed whole-command profile baseline
   exists (`docs/perf/baseline.json`) but is a **documentation artifact with no CI
   gate** — and this feature does **not** gate it (§Out of scope).
 - **`docs/design/competitor-benchmarks.md`** (house-style template + the
@@ -127,26 +127,26 @@ Load-bearing facts pinned by that run:
 
 ## Constraints
 
-1. **±20% CI-runner noise is the governing physical reality** (ADR-483). Any gate
+1. **±20% CI-runner noise is the governing physical reality** (R-483). Any gate
    whose flag threshold approaches or falls below the per-scenario noise floor
-   cries wolf. This is why the gate is **advisory** (ADR-488) — a flagged scenario
+   cries wolf. This is why the gate is **advisory** (R-488) — a flagged scenario
    is a prompt to look, never a merge blocker — and why the same-runner comparison
-   (ADR-487), whose systematic offset cancels, lets N sit at ≈10% (ADR-489) rather
+   (R-487), whose systematic offset cancels, lets N sit at ≈10% (R-489) rather
    than above the raw-noise floor.
-2. **Cross-environment comparison is the uncitable case** (ADR-483). The gate
-   sidesteps it entirely: **same-runner base-vs-PR** (ADR-487). There is **no
+2. **Cross-environment comparison is the uncitable case** (R-483). The gate
+   sidesteps it entirely: **same-runner base-vs-PR** (R-487). There is **no
    committed baseline** captured on a different runner to drift or to compare
    across environments.
 3. **`gh-pages` is load-bearing infrastructure** — the `benchmark-snapshot` trend
    store. Do not delete/repurpose it. This feature does not touch it.
-4. **Faithfulness (ADR-226) is N/A here.** A benchmark **measures wall-clock
+4. **Faithfulness (R-226) is N/A here.** A benchmark **measures wall-clock
    time**; it asserts no git-observable behaviour, so this change pins **no
    faithfulness matrix** and adds **no interop test** (same reasoning as
    `competitor-benchmarks.md`). The only empirical matrix pinned is the `raw.json`
    **schema** above — a data-shape pin for the comparison tool, not a behaviour
    pin. Every fixture `git` invocation stays env-isolated exactly as today; this
    change adds no new `git`-spawning surface.
-5. **ADR-249 (structured output, no cosmetics) is N/A to the library.** All
+5. **R-249 (structured output, no cosmetics) is N/A to the library.** All
    comparison/threshold logic lives in `tooling/**` + `.github/workflows/**`; no
    `openRepository`/command option gains a gate/formatting job. The gate consumes
    the already-structured `raw.json` fields (`median`), it does not add a rendering
@@ -155,7 +155,7 @@ Load-bearing facts pinned by that run:
    `test/bench/**` are excluded from `vitest.config.ts` coverage `include`
    (precedent: `tooling/profile.ts`, `tooling/bench-memory.ts`,
    `bench-summarize.ts`, `bench-to-snapshot.ts`). The comparison tool's **pure
-   helper** is nonetheless unit-tested (ADR-491) — it runs in the `test:unit` set
+   helper** is nonetheless unit-tested (R-491) — it runs in the `test:unit` set
    but carries no coverage/mutation gate (see §Test strategy).
 
 ## Decisions (ratified)
@@ -182,30 +182,30 @@ timestamp line — brittle and semantically opaque. The gate instead compares th
 **machine `{ name, unit:'ms', value }` entries** that `toSnapshotEntries` already
 produces from `raw.json` (per-scenario, per-bench, median-ms). It flattens **both**
 sides' `raw.json` through that one function; `summary.md` remains the human-facing
-render, untouched. This is the ADR-249 discipline applied to the gate itself:
+render, untouched. This is the R-249 discipline applied to the gate itself:
 compare data, not the render.
 
-### Comparison algorithm (ADRs 487–490)
+### Comparison algorithm (R-487–R-490)
 
 The tool receives **two `raw.json` reports** — the base-branch run and the PR-head
-run, both from the **same runner** (ADR-487). Given base `raw.json` and current
+run, both from the **same runner** (R-487). Given base `raw.json` and current
 `raw.json`:
 
 1. **Flatten each `raw.json` → entries** via the imported `toSnapshotEntries(raw)`
-   — reuse it on **both** sides, do not re-implement the flattening (ADR-491).
-2. **Filter each side to the gated bench set** (ADR-490). Keep only entries whose
+   — reuse it on **both** sides, do not re-implement the flattening (R-491).
+2. **Filter each side to the gated bench set** (R-490). Keep only entries whose
    `bench.name` is `tsgit` — i.e. whose key ends in ` > tsgit`. iso-git entries are
    dropped before comparison (we do not control iso-git's code; its timing shifts
    are pure noise to a gate protecting tsgit).
 3. **Join current ⋈ base on the per-scenario key.** The key is the full
    `snapshot.json` `name` (`<group.fullName> > tsgit`) — stable, already the
    snapshot format, unambiguous across scenarios.
-4. **Per matched scenario, compute the regression delta** (ADR-489). With
+4. **Per matched scenario, compute the regression delta** (R-489). With
    median-ms (smaller-better): `deltaPct = (current.value − base.value) /
    base.value × 100`. A **positive** delta is a regression (slower). Flag the
    scenario iff `deltaPct > N` — **asymmetric**: improvements (negative delta) are
    never flagged.
-5. **Handle set mismatches** (ADR-490): a scenario **in base but missing from
+5. **Handle set mismatches** (R-490): a scenario **in base but missing from
    current** (renamed/removed, or a `SKIP`ped scenario the runner could not
    measure) → verdict `missing`, **warned, not flagged**; a scenario **in current
    but missing from base** (a *new* scenario) → verdict `new`, **passes** with a
@@ -221,7 +221,7 @@ signal via exit code) wraps it. That pure core is the unit-testable SUT
 entries** (flattened from the base run's `raw.json`), **not a committed file** —
 the name is historical; the value is always the same-runner base run.
 
-### How the advisory tool signals (ADR-488 + ADR-491)
+### How the advisory tool signals (R-488 + R-491)
 
 The tool is advisory, but it is also a normal CLI usable locally. To serve both:
 
@@ -231,7 +231,7 @@ The tool is advisory, but it is also a normal CLI usable locally. To serve both:
 - `main()` **exits non-zero iff `failed`** (any scenario flagged `regress`) — so a
   local `tooling/bench-check.ts base.json head.json` run is honestly red when a
   regression is flagged, which is useful during development.
-- **The CI job keeps `continue-on-error: true`** (ADR-488), so that non-zero exit
+- **The CI job keeps `continue-on-error: true`** (R-488), so that non-zero exit
   **does not block the merge** — GitHub records the step as failed-but-tolerated;
   the flag is surfaced via the comment + step summary, and acting on it is a human
   decision on the PR. This is the single, unambiguous contract: *the tool exits
@@ -240,7 +240,7 @@ The tool is advisory, but it is also a normal CLI usable locally. To serve both:
 
 Rationale for exit-non-zero-plus-`continue-on-error` over exit-zero-always: it
 keeps the tool honest for local use and future hardening (flipping
-`continue-on-error` off is then a one-line change, per ADR-488's consequences)
+`continue-on-error` off is then a one-line change, per R-488's consequences)
 without the tool needing to know whether it runs in CI.
 
 ### Key format — pin it once
@@ -254,7 +254,7 @@ key format. No new key scheme is introduced.
 
 ### Input interface — two `raw.json` paths as argv
 
-Because the two runs come from **two checkouts on one runner** (ADR-487), the two
+Because the two runs come from **two checkouts on one runner** (R-487), the two
 `raw.json` files already sit at two distinct paths (today `/tmp/base-bench.json`
 and `/tmp/pr-bench.json`). The tool therefore takes **two file-path arguments**:
 
@@ -288,14 +288,14 @@ local-ergonomics nicety, not as a gate dependency — see Part C.)*
   `export`ed (verified). **`SnapshotEntry` is declared but NOT exported** in
   `bench-to-snapshot.ts` — add `export` to that interface (a one-word diff; the
   generic converter is otherwise unaffected) so both modules share one type
-  (ADR-491). Do not re-declare the shape locally.
+  (R-491). Do not re-declare the shape locally.
 - Export a pure `compareToBaseline(base: readonly SnapshotEntry[], current:
   readonly SnapshotEntry[], policy: { thresholdPct: number }): { rows:
   ReadonlyArray<{ key: string; baseMs: number | null; currentMs: number | null;
   deltaPct: number | null; verdict: 'pass' | 'regress' | 'new' | 'missing' }>;
   failed: boolean }`. Pure, deterministic, no I/O — the unit SUT. `failed` is
   `true` iff any row's verdict is `regress`.
-- Filter helper `gatedEntries(entries)` → keep keys ending ` > tsgit` (ADR-490).
+- Filter helper `gatedEntries(entries)` → keep keys ending ` > tsgit` (R-490).
 - `main()`: read the **two argv paths** (`process.argv[2]` = base `raw.json`,
   `process.argv[3]` = head `raw.json`), `JSON.parse` each, `toSnapshotEntries` →
   `gatedEntries` each side → `compareToBaseline` → print table to stdout, append to
@@ -309,7 +309,7 @@ local-ergonomics nicety, not as a gate dependency — see Part C.)*
   `--experimental-strip-types` is fine (no parameter-property / `.js`-specifier
   issue).
 
-**Part B — (removed).** *There is no committed baseline (ADR-487). The base branch
+**Part B — (removed).** *There is no committed baseline (R-487). The base branch
 is the baseline; the gate reads two same-runner `raw.json` files. Any prior
 "committed baseline file / home / format / provenance" content is struck — it no
 longer exists in this design.*
@@ -333,17 +333,17 @@ longer exists in this design.*
   and the "Post PR comment" step.
 - **Replace only** the "Compare and comment" step body: delete the inline
   `node << 'SCRIPT' … SCRIPT` heredoc (the ops/s comparison, the untestable YAML
-  logic, the past quote-collapse pain — ADR-491) and invoke the extracted tool:
+  logic, the past quote-collapse pain — R-491) and invoke the extracted tool:
   `node --experimental-strip-types tooling/bench-check.ts /tmp/base-bench.json
   /tmp/pr-bench.json`. The tool writes the PR-comment markdown file (same path the
   "Post PR comment" step reads) and appends to `$GITHUB_STEP_SUMMARY`.
-- **Metric/scope/threshold change** (ADRs 489/490): the tool compares **median-ms**
+- **Metric/scope/threshold change** (R-489/R-490): the tool compares **median-ms**
   (not the heredoc's `hz`), **asymmetric** (improvements never flagged),
   **`tsgit`-only** (iso-git filtered out), at **N ≈ 10%** (not the heredoc's 5% on
   `hz`). The threshold is passed to the tool (env var like today's
   `REGRESSION_THRESHOLD`, or an argv/constant — the plan picks one; a single
   documented source).
-- **Keep `continue-on-error: true`** (ADR-488): the tool exits non-zero on a
+- **Keep `continue-on-error: true`** (R-488): the tool exits non-zero on a
   flagged regression, but the job tolerates it — advisory, never a merge blocker.
 - **Update the informative comment prose** on the job to reflect the new
   median-ms / asymmetric / tsgit-scoped / advisory behaviour (the current comment
@@ -351,7 +351,7 @@ longer exists in this design.*
   the metric).
 - `benchmark-snapshot` and `bench.yml` are **untouched**.
 
-**Part E — `tooling/test/unit/bench-check.test.ts` (unit-tested per ADR-491; runs,
+**Part E — `tooling/test/unit/bench-check.test.ts` (unit-tested per R-491; runs,
 un-gated for coverage).**
 - Unit-test the pure `compareToBaseline` with synthetic `SnapshotEntry[]` fixtures
   (deterministic, no bench run). `tooling/test/unit/**` **is** in the `test:unit`
@@ -366,15 +366,15 @@ un-gated for coverage).**
   runs on PRs (median-ms, asymmetric, `tsgit`-scoped, N ≈ 10%, non-blocking), so a
   reader knows the check exists and that a flag is a prompt-to-look, not a blocker.
 - **No baseline-refresh procedure** is documented — there is no committed baseline
-  to refresh (ADR-487). *(The former "baseline refresh procedure" content is
+  to refresh (R-487). *(The former "baseline refresh procedure" content is
   struck.)*
 
 ### Error semantics / edge behaviour
 
 - **New scenario (in current, not in base)** → verdict `new`, **passes**, with a
-  stdout note. Adding a bench never flags the gate (ADR-490).
+  stdout note. Adding a bench never flags the gate (R-490).
 - **Removed/renamed/skipped scenario (in base, not in current)** → verdict
-  `missing`, **warned, not flagged** (ADR-490). A rename is a legitimate refactor;
+  `missing`, **warned, not flagged** (R-490). A rename is a legitimate refactor;
   a `SKIP`ped scenario (e.g. `git`-absent `clone-small-repo`, or the Stryker
   sandbox) simply does not appear in that side's `raw.json` and must **not
   fabricate a regression**.
@@ -384,7 +384,7 @@ un-gated for coverage).**
 - **Zero base value** (division guard) → verdict for that scenario is treated as an
   error/skip (`deltaPct: null`), never `Infinity`% — mirror `formatSpeedup`'s
   `b === 0 → 'n/a'` guard.
-- **iso-git entries** → filtered out on both sides before comparison (ADR-490);
+- **iso-git entries** → filtered out on both sides before comparison (R-490);
   they never contribute to a verdict.
 
 ## Test strategy
@@ -397,7 +397,7 @@ un-gated for coverage).**
   coverage or mutation gate. Stated so review does not raise a false-positive
   coverage flag.
 - **Unit test** for the pure `compareToBaseline` core in
-  `tooling/test/unit/bench-check.test.ts` (ADR-491). **Sibling precedent:**
+  `tooling/test/unit/bench-check.test.ts` (R-491). **Sibling precedent:**
   `tooling/test/unit/bench-to-snapshot.test.ts` already unit-tests
   `toSnapshotEntries` with synthetic `RawReport` fixtures, and
   `tooling/test/unit/**/*.test.ts` **is** in the `test:unit` vitest project's
@@ -419,7 +419,7 @@ un-gated for coverage).**
   - Given a **zero base value** → guarded (`deltaPct: null`/skip), never `Infinity`.
   - Given a mixed set with an `isomorphic-git` entry alongside a `tsgit` entry →
     the iso-git entry is filtered out and never appears in `rows` (proves the
-    `> tsgit` scope filter — ADR-490).
+    `> tsgit` scope filter — R-490).
   - **Boundary isolation** (CLAUDE.md mutation-resistance): test **exactly at** the
     threshold and **one step either side** as separate tests — a single test
     straddling the boundary does not prove the `>` vs `>=` comparator. Assert the
@@ -443,7 +443,7 @@ un-gated for coverage).**
   the production reduction as the oracle (that would be a tautology).
 - **No faithfulness matrix / no interop test.** The change asserts no
   git-observable behaviour (it measures wall-clock time and thresholds it), so per
-  ADR-226 there is nothing to pin cross-tool. The only empirical matrix pinned is
+  R-226 there is nothing to pin cross-tool. The only empirical matrix pinned is
   the `raw.json` **schema** (§Context) — a data-shape pin for the parser, recorded
   here, not in `test/integration/*-interop.test.ts`.
 - **The gate itself is exercised by CI**, not by unit tests: the edited
@@ -455,59 +455,59 @@ un-gated for coverage).**
 
 ## Rollout
 
-The change is **self-contained** and needs no baseline capture (ADR-487): there is
+The change is **self-contained** and needs no baseline capture (R-487): there is
 no committed artifact to seed. Landing it is the rollout:
 
 1. **Ship the extracted tool + unit test + the `benchmark-compare` edit** in this
    feature's PR. The PR's **own base-vs-head same-runner run** exercises the gate
    end-to-end on a live PR runner — the base branch is the baseline, so the gate
    runs against real data immediately, no seeding.
-2. **Advisory from day one** (ADR-488): the job keeps `continue-on-error: true`, so
+2. **Advisory from day one** (R-488): the job keeps `continue-on-error: true`, so
    even a flagged scenario on the introducing PR never blocks. Observe the real
    per-scenario deltas the first few PRs surface; **N ≈ 10% is tunable** in one
-   place (ADR-489) if the observed same-runner band warrants it — a one-line change,
+   place (R-489) if the observed same-runner band warrants it — a one-line change,
    no artifact to re-capture.
 3. **If enforcement is ever justified** (the same-runner band proves tight enough),
-   flipping `continue-on-error` off is a one-line future change (ADR-488
+   flipping `continue-on-error` off is a one-line future change (R-488
    consequence) — out of scope for this feature.
 
 ## Risks
 
 - **Flake surfaces noise as a flag.** Same-runner cancels the systematic offset but
   not all variance; a genuinely noisy scenario can flag ≈10% spuriously. Mitigation:
-  the gate is **advisory** (ADR-488) — a flag is a prompt to look, never a block —
-  and N is tunable in one place (ADR-489). This is the exact failure mode
+  the gate is **advisory** (R-488) — a flag is a prompt to look, never a block —
+  and N is tunable in one place (R-489). This is the exact failure mode
   `benchmark-compare` was built to tolerate, and this feature keeps that posture.
 - **CI cost of the double bench.** Same-runner means the code PR builds+benches
-  **both** the base branch and the head (ADR-487 consequence) — roughly double the
+  **both** the base branch and the head (R-487 consequence) — roughly double the
   bench time on code-changing PRs. Accepted: this cost already exists in today's
   `benchmark-compare` recipe (this feature reuses it verbatim), and same-runner is
   the only noise-honest comparison. No new cost is introduced by this change; the
   cost is inherited.
 - **Advisory signal ignored.** An advisory gate can be waved through. Mitigation:
   the *quality* of the signal is the value (median-ms not `hz`, asymmetric,
-  `tsgit`-scoped, unit-tested logic — ADRs 489/490/491); a consistent, reviewable
+  `tsgit`-scoped, unit-tested logic — R-489/R-490/R-491); a consistent, reviewable
   per-scenario table on every code PR is more actionable than today's `hz` table,
-  and enforcement remains a one-line flip away (ADR-488) if the band proves tight.
+  and enforcement remains a one-line flip away (R-488) if the band proves tight.
 - **`gh-pages` mishandling.** Not a risk of *this* change (it touches neither
   `benchmark-snapshot` nor `gh-pages`), noted only to record that the trend store
   stays untouched.
 
 ## Out of scope
 
-- **A committed baseline / baseline-refresh procedure** — ADR-487 commits no
+- **A committed baseline / baseline-refresh procedure** — R-487 commits no
   baseline; the base branch is the baseline. There is nothing to capture, home, or
   refresh.
-- **Publishing/refreshing the citable competitor numbers** — that is ADR-483's
+- **Publishing/refreshing the citable competitor numbers** — that is R-483's
   manual release-checklist step in `performance.md`, sourced from `bench.yml`; the
   gate protects tsgit's own perf surface, it does not publish comparison numbers.
 - **A baseline-drift gate on the profile baseline** (`docs/perf/baseline.json`) —
-  ADR-486 explicitly leaves the profile baseline a documentation artifact; this
+  R-486 explicitly leaves the profile baseline a documentation artifact; this
   feature gates the **bench** surface (same-runner base-vs-PR), not the profile
   surface.
-- **Per-scenario thresholds** — ADR-489 ships one global N; per-scenario N is
+- **Per-scenario thresholds** — R-489 ships one global N; per-scenario N is
   deferred until a specific scenario proves chronically noisy.
-- **Making the gate blocking** — ADR-488 ships it advisory; flipping
+- **Making the gate blocking** — R-488 ships it advisory; flipping
   `continue-on-error` off is a future one-line change, not this feature.
 - **Any library/command surface change** — the gate is CI/tooling only; no
-  `openRepository`/command option is added or changed (ADR-249 untouched).
+  `openRepository`/command option is added or changed (R-249 untouched).

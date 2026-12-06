@@ -64,5 +64,5 @@ With `build/` in the root `.gitignore`, `build/keep.js` is ignored and `source.p
 ## See also
 
 - Related primitives: [`walkWorkingTree`](walk-working-tree.md)
-- ADRs: [`ADR-163`](../../adr/163-is-ignored-detailed-match.md)
+- Rulings: [`R-163`](../../RULINGS.md)
 - Roadmap: Phase 20.2 — Standalone primitives

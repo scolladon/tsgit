@@ -17,19 +17,19 @@ than widened it.
   refspec parser. The push command body itself is the orchestrator.
 - We send a **non-thin, no-delta v1 pack**. Every object is encoded as a
   base entry (type 1–4) with `deflate`-compressed canonical content. Delta
-  compression is deferred (see [ADR-013](../adr/013-push-pack-encoding.md)).
+  compression is deferred (see [R-013](../RULINGS.md)).
 - Refspec parsing supports the v1 subset: `src:dst`, `+src:dst`, `:dst`
   (delete), `HEAD`, and a short branch name resolving to `refs/heads/<name>:refs/heads/<name>`.
   Globs (`refs/heads/*:refs/heads/*`) are deferred. See
-  [ADR-014](../adr/014-push-refspec-scope.md).
+  [R-014](../RULINGS.md).
 - Force-with-lease accepts `ObjectId | 'auto'`. `'auto'` reads the cached
   remote-tracking ref (`refs/remotes/<remote>/<branch>`). The lease is
   compared against the server's advertised current oid before the pack is
-  sent. See [ADR-015](../adr/015-push-force-with-lease.md).
+  sent. See [R-015](../RULINGS.md).
 - Ref-update transaction: send the `atomic` capability when advertised; if
   the server reports a per-ref `ng` line in atomic mode every update is
   rolled back server-side. Without `atomic`, partial success is possible.
-  See [ADR-016](../adr/016-push-atomic-tx.md).
+  See [R-016](../RULINGS.md).
 
 **Pass 2 — security + correctness:**
 
@@ -150,7 +150,7 @@ upload+receive-pack loop:
    server's advertised remote oid (force-with-lease, non-FF guard).
 5. Enumerate the object closure to send (commits + trees + blobs that the
    server does NOT already have).
-6. Build a packfile (non-delta v1, see ADR-013).
+6. Build a packfile (non-delta v1, see R-013).
 7. POST to `git-receive-pack` with the packfile + ref-update commands.
 8. Parse the response (`unpack ok` + per-ref `ok`/`ng`).
 9. On success, update the local `refs/remotes/<remote>/*` cache so the next
@@ -579,7 +579,7 @@ Each gets a dedicated test that fails on the corresponding mutant.
 - `--no-verify` flag (no hooks to verify against).
 - Force-with-lease per-refspec (single global value in v1; per-ref leases
   in a follow-up).
-- Smart-HTTP v2 — same posture as Phase 12.1 (ADR-005).
+- Smart-HTTP v2 — same posture as Phase 12.1 (R-005).
 - `--mirror` semantics.
 
 These are tracked in BACKLOG §12.x under post-v1 minor patches.

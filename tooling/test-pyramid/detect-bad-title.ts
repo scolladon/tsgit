@@ -3,7 +3,7 @@
  *
  * Validates the describe→it hierarchy for every non-skipped (or skipped)
  * unit `it()`/`test()` block. Given and When live on `describe()`
- * ancestors; Then lives on the `it()` leaf. See ADR-117 / ADR-118.
+ * ancestors; Then lives on the `it()` leaf. See R-117 / R-118.
  *
  * Joins `scanItBlocks` records to `scanDescribeBlocks` records via
  * source-offset containment — no AST, no shared structural model.

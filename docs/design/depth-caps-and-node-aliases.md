@@ -3,9 +3,9 @@
 > Brief: make every tree-recursion depth cap refuse the input it cannot process (today the
 > boundary value is admitted and overflows the JS call stack as a raw `RangeError`), and replace
 > the hardcoded Node majors in CI with `actions/setup-node` release-line aliases.
-> Status: **ratified** — revised in place against [ADR-636](../adr/636-tree-recursion-bounded-structurally.md),
-> [ADR-637](../adr/637-tree-depth-cap-is-core-max-tree-depth.md) and
-> [ADR-638](../adr/638-ci-tracks-node-release-lines-by-alias.md), then again against the four
+> Status: **ratified** — revised in place against [R-636](../RULINGS.md),
+> [R-637](../RULINGS.md) and
+> [R-638](../RULINGS.md), then again against the four
 > cap-resolution boundaries those first two records were amended to carry (DC-11 to DC-14).
 > Every decision candidate is settled; one new one (DC-15) is surfaced and left open.
 
@@ -13,7 +13,7 @@ Two independent robustness scopes batched into one change. **Scope A** is `src/`
 **Scope B** is `.github/` only. They share no file and can be reviewed independently; they are
 batched because each alone is too small for a PR.
 
-**Scope A now changes public behaviour, though not a single public signature.** ADR-637 makes the
+**Scope A now changes public behaviour, though not a single public signature.** R-637 makes the
 tree-depth cap `core.maxTreeDepth`, read from config and honoured unclamped. `walkTree`,
 `walkWorkingTree`, `synthesizeTreeFromIndex` and `diffTrees` are public (`reports/api.json`); their
 *parameter lists* are unchanged, but their default bound stops being a literal and their TSDoc is
@@ -75,13 +75,13 @@ value** drifts until a human notices.
 
 Ratified after the first draft; they are the design's premises, not its options.
 
-- **[ADR-636](../adr/636-tree-recursion-bounded-structurally.md)** — tree recursion is bounded
+- **[R-636](../RULINGS.md)** — tree recursion is bounded
   **structurally**. `synthesizeLevel`, `writeNestedTree`, `walkWorkingTree`'s
   `walkInternal`/`visitEntry` pair and `walkTree`'s `walkInternal` each carry an explicit stack;
   depth costs heap, not frames. The six sites already bounded at `cap + 1` frames stay recursive
   and take only the new cap **value**. The rule: *a tree descent that can be driven by untrusted
   input does not recurse.*
-- **[ADR-637](../adr/637-tree-depth-cap-is-core-max-tree-depth.md)** — the cap **is**
+- **[R-637](../RULINGS.md)** — the cap **is**
   `core.maxTreeDepth`: read from config, default **2048** when unset, honoured at **any**
   configured value with no internal ceiling and no clamp. An invalid value is refused the way git
   refuses it. `archive` takes the shared cap; its `maxEntries` override stays. One residual
@@ -90,25 +90,25 @@ Ratified after the first draft; they are the design's premises, not its options.
   DC-14): the configured value binds **all ten sites** uniformly; it is read **local-only**, a
   divergence that is published rather than implicit; an invalid value refuses **repo-wide**; and
   the six sites left recursive are **measured before** any decision to rewrite them.
-- **[ADR-638](../adr/638-ci-tracks-node-release-lines-by-alias.md)** — the composite default is
+- **[R-638](../RULINGS.md)** — the composite default is
   **`lts/*`**, the matrix is `['lts/-1', 'lts/*', 'latest']` with **`latest` blocking**,
   `npm-service.yml` is aliased rather than pinned, and the coverage cell is re-anchored on an
   `include:` flag with an OS-only artifact name.
 
 ### Prior decisions that constrain this design
 
-- **[ADR-226](../adr/226-git-faithfulness-prime-directive.md) / CLAUDE.md prime directive** — replicate canonical git's observable behaviour
+- **[R-226](../RULINGS.md) / CLAUDE.md prime directive** — replicate canonical git's observable behaviour
   byte-for-byte unless an ADR diverges and says why. A refusal condition is observable
   behaviour, so a depth cap that refuses input git accepts is a divergence requiring an ADR.
-- **[ADR-249](../adr/249-describe-structured-data-only.md)** — the binding is on data, on-disk state and refusal conditions, not rendered
+- **[R-249](../RULINGS.md)** — the binding is on data, on-disk state and refusal conditions, not rendered
   stdout. A `TREE_DEPTH_EXCEEDED` refusal is squarely inside the binding.
-- **[ADR-024](../adr/024-bounded-reads-where-cap-fires.md)** — precedent for a cap enforced at several points chosen per pipeline shape, with
+- **[R-024](../RULINGS.md)** — precedent for a cap enforced at several points chosen per pipeline shape, with
   the rationale written down rather than a single number asserted. This design follows it.
-- **[ADR-085](../adr/085-nested-submodule-recursion.md)** — nested-submodule recursion via a child `Context`; `MAX_SUBMODULE_DEPTH` is its
+- **[R-085](../RULINGS.md)** — nested-submodule recursion via a child `Context`; `MAX_SUBMODULE_DEPTH` is its
   backstop, distinct from the tree-depth caps (see §A6).
-- **[ADR-483](../adr/483-committed-hand-transcribed-benchmark-snapshot.md)** — published performance numbers come from a dated CI nightly artifact, never a
+- **[R-483](../RULINGS.md)** — published performance numbers come from a dated CI nightly artifact, never a
   local run. Any perf claim in §A4's structural option must be settled that way.
-- **[ADR-103](../adr/103-ci-code-change-gating.md)** — CI code-change gating; `.github/` counts as code, so a workflow-only PR runs the
+- **[R-103](../RULINGS.md)** — CI code-change gating; `.github/` counts as code, so a workflow-only PR runs the
   full matrix and Scope B is self-validating in its own PR.
 
 ### The claim this design had to test
@@ -120,7 +120,7 @@ falsifiable. Both were tested and both are false in an instructive way:
 
 - git's limit is **`core.maxTreeDepth`, default 2048** — user-configurable, and it binds
   **traversal**, not the synthesis surface this primitive implements, where git has no limit at
-  all (§A7). Under ADR-637 that config *is* tsgit's cap;
+  all (§A7). Under R-637 that config *is* tsgit's cap;
 - the "dead code" observation is *true at cap 4096* and is precisely the bug — a guard that
   cannot fire is a guard that does not work (§A3).
 
@@ -140,12 +140,12 @@ When this ships:
    overflow does not satisfy this.
 2. For **every** cap site, an input **one past** the cap yields `TREE_DEPTH_EXCEEDED` carrying
    the correct `depth`, and an input **exactly at** the cap completes successfully — with no
-   `RangeError` at either boundary, on linux, macOS and Windows. Under ADR-637 the cap is
+   `RangeError` at either boundary, on linux, macOS and Windows. Under R-637 the cap is
    configurable, so this matrix is asserted at a **small configured cap** with trivial fixtures
    (§Test strategy), not at 2048.
 3. No tree descent reachable from the public surface can produce a raw `RangeError` for a deep
    input, **at any cap value the user configures**. That includes `archive`, whose cap is
-   disabled today (§A5). ADR-636 makes this a **structural property** — depth costs heap, not
+   disabled today (§A5). R-636 makes this a **structural property** — depth costs heap, not
    frames — so it holds on any engine, not merely on the engines §A2 measured. The earlier
    draft's "empirical claim about the CI matrix" reading is retired. **Qualified, temporarily and
    precisely (DC-14 → measure first).** It holds unconditionally on the four sites that carry an
@@ -158,7 +158,7 @@ When this ships:
 4. One resolved cap source feeds every site. No module restates it as a literal;
    `MAX_SUBMODULE_DEPTH` is explicitly excluded (§A6).
 
-**Scope A — the config surface** (new under ADR-637)
+**Scope A — the config surface** (new under R-637)
 
 5. `core.maxTreeDepth` is read from config and honoured. Unset → **2048**. Any valid configured
    value is honoured with **no internal ceiling and no clamp**, including values far above and
@@ -168,7 +168,7 @@ When this ships:
    `k`/`m`/`g` unit suffixes, narrowed to the C `int` range. Every row of §A7 Pin 4 is matched.
 7. An invalid value is **refused**, not silently defaulted: `2.5`, `""`, `"true"`, `"6 "` refuse
    as *invalid unit*; `2147483648` and beyond refuse as *out of range*. The refusal is a typed
-   `TsgitError`, never a fallback to 2048 (ADR-637), and it fires **repo-wide** rather than only
+   `TsgitError`, never a fallback to 2048 (R-637), and it fires **repo-wide** rather than only
    where a depth is resolved (Requirement 11).
 8. Zero and negative values are **valid, not invalid** — they are the strictest possible caps
    under `slashCount > cap`, and tsgit must not special-case them into "disabled" (§A7 Pin 5).
@@ -383,7 +383,7 @@ Cross-referencing §A7's pin makes the squeeze concrete. Git's number is **2048*
 | S3 `walkWorkingTree` | 925 | 2048 | **0.45× — impossible** |
 
 **Recursively, tsgit cannot adopt git's own number** on two of the four unsafe sites, and clears
-it by 2.5% on a third. That is the finding ADR-636 acted on: the question was never "which number
+it by 2.5% on a third. That is the finding R-636 acted on: the question was never "which number
 is safe" but "does tsgit get to use git's number at all" — and recursively the answer is no.
 
 Git itself concedes the point. `core.maxTreeDepth` defaults to **512 under MSVC** — git lowers
@@ -397,7 +397,7 @@ near **256** — one eighth of git's default, refusing trees `git log --raw` wal
 complaint.
 
 **That number is the cost of staying recursive, and it is why the numeric option lost.** Under
-ADR-637 the cap is not tsgit's to choose at all: a user may configure 100000, which git honours
+R-637 the cap is not tsgit's to choose at all: a user may configure 100000, which git honours
 (§A7 row C3). No numeric constant tuned against a ~925-frame ceiling can serve that contract at
 any value. The measurements in this section keep their full force as the *reason* the cap stopped
 being a function of the engine — they no longer constrain what the cap may be.
@@ -413,15 +413,15 @@ Three fixes suggest themselves. Two are wrong; recording why, so they are not re
 | `return await` at `synthesizeLevel`'s return sites | **No effect.** Applied and reverted in a prior session; output unchanged. See §A1. |
 
 What actually closes the gap is one of two things: make the cap smaller than the ceiling
-(numeric), or make the descent not consume a stack frame per level (structural). **ADR-636 chose
+(numeric), or make the descent not consume a stack frame per level (structural). **R-636 chose
 structural**, and §A2.3 explains why the numeric branch was not merely worse but unavailable once
 the cap became user-configurable.
 
 ### §A4 Structural bounding — the plan's shape
 
-**Ratified (ADR-636).** Structural bounding replaces each recursive descent with an explicit stack
+**Ratified (R-636).** Structural bounding replaces each recursive descent with an explicit stack
 (or a work queue), so depth costs heap, not call frames. The cap stops being a number tuned
-against V8 and becomes whatever `core.maxTreeDepth` says — which is what makes ADR-637's
+against V8 and becomes whatever `core.maxTreeDepth` says — which is what makes R-637's
 *unclamped* promise implementable at all.
 
 **Four sites get an explicit stack** — the four whose cap exceeded its measured ceiling:
@@ -435,7 +435,7 @@ risks the hot raw-tree cursor path.
 **One consequence the six inherit that the four do not, and it is settled by measurement, not by
 either ADR's text.** "Structurally bounded at `cap + 1` frames for any input" is a statement about
 the *input*, not about the *cap*. It held absolutely while the cap was the literal 1024. Under
-ADR-637 the cap is user-controlled, so a recursive site can only honour a configured cap **up to
+R-637 the cap is user-controlled, so a recursive site can only honour a configured cap **up to
 its own frame ceiling**: at `core.maxTreeDepth = 100000` the six would exhaust the stack before the
 guard fires — the exact failure mode this change exists to remove, re-entering through the config
 door.
@@ -446,7 +446,7 @@ are evidence about the guard, not about the ceiling. The real frame ceilings of 
 **unmeasured**. S5, the most expensive traversal shape and one of the four getting a stack,
 measured 2100 — which is 2.5% above the new default of 2048.
 
-This is the one place where ADR-636's "six stay recursive" and ADR-637's "unclamped" do not
+This is the one place where R-636's "six stay recursive" and R-637's "unclamped" do not
 compose on their face. **DC-14 settled it as measure-first**, as recommended: the six are driven
 to their own ceilings before any decision to rewrite them, and the measurement is an early plan
 part that **gates** the rewrite parts. §A12
@@ -469,7 +469,7 @@ resumptions, and each level also holds a live generator object. An explicit-stac
 it O(entries). `walkTree` additionally does `stack.includes(tree.id)` per level, which is O(d)
 per level, i.e. O(d²) per descent — an explicit stack can carry a `Set` instead. Both are real
 wins on deep trees and neutral on shallow ones. **This is a hypothesis with a mechanism, not a
-measurement**; under ADR-483 it must be settled by a `main`-vs-branch absolute wall-clock A/B and
+measurement**; under R-483 it must be settled by a `main`-vs-branch absolute wall-clock A/B and
 the CI nightly, and the plan must budget for that. If the A/B comes back neutral-or-worse, the
 rewrite still stands on the correctness argument alone.
 
@@ -509,12 +509,12 @@ and `MAX_FLAT_TREE_ENTRIES` is a breadth cap this design does not touch.
 So `archive` is the one site where restoring a cap moves tsgit **toward** git rather than away
 from it, and where git supplies the number.
 
-**Settled (ADR-637).** The `maxDepth: Number.MAX_SAFE_INTEGER` override is removed and `archive`
+**Settled (R-637).** The `maxDepth: Number.MAX_SAFE_INTEGER` override is removed and `archive`
 takes the resolved `core.maxTreeDepth`. The `maxEntries: Number.MAX_SAFE_INTEGER` override stays —
 git caps archive's depth like every other traversal but does not cap its entry count, so the
 comment's two claims are split rather than both deleted (§A11). The margin worry that made this a
 question — 2048 sitting 52 frames below `walkTree`'s measured 2100 ceiling — is dissolved by
-ADR-636: `walkTree` no longer has a frame ceiling, so 2048 is not a bet.
+R-636: `walkTree` no longer has a frame ceiling, so 2048 is not a bet.
 
 ### §A6 `walkSubmodules` — verdict: different contract, not this defect class
 
@@ -527,7 +527,7 @@ contract, not an off-by-one sibling:
    wrong, and `treeDepthExceeded` is never constructed here.
 2. **`>=` is correct for a pruning guard.** With `>=`, the deepest descended level is
    `maxDepth - 1` and the deepest *yielded* level is `maxDepth`. With `>` it would descend one
-   further. Either is defensible for a backstop; `>=` is what the ADR-085 cycle-guard design
+   further. Either is defensible for a backstop; `>=` is what the R-085 cycle-guard design
    pairs with, and its own doc comment calls it a "recursion backstop" whose primary guard is
    the visited-gitdir set.
 3. **101 frames is three orders of magnitude below every measured ceiling** (worst: 925). It
@@ -540,7 +540,7 @@ whose number is not a guess about V8.
 
 ### §A7 Git faithfulness — the pinned matrix
 
-> **This section is the pin.** Under ADR-226 a refusal condition is observable behaviour, so if
+> **This section is the pin.** Under R-226 a refusal condition is observable behaviour, so if
 > canonical git accepts a path depth that tsgit refuses, the cap is a divergence that needs an
 > ADR arguing why. The module doc's claim that 4096 "matches git's canonical limit" is the
 > claim under test. It does not survive.
@@ -628,7 +628,7 @@ not something git reports — it is a segfault. Git has **no depth policy on the
 
 Pinned by a second probe round (same method; fixture is a D=6 tree plus D=0/1024/1025 trees built
 through `update-index --cacheinfo` + `write-tree`; oracle is `ls-tree -r`'s exit code). This is the
-grammar ADR-637 obliges tsgit to match.
+grammar R-637 obliges tsgit to match.
 
 | # | Value | Parsed as | `ls-tree -r` exit | stderr (exact) |
 |---|---|---|---|---|
@@ -666,7 +666,7 @@ Three facts this table settles that a reading of `git-config(1)` would not:
 3. **Git lower-cases the key inside its own message** — the quoted key is the all-lowercase
    spelling, not the camel-case one the user wrote. Elided as `'…'` in the table above, following
    the same convention as row C4. Not tsgit's problem
-   under ADR-249 — tsgit matches the refusal *condition*, not the stderr bytes — but recorded so
+   under R-249 — tsgit matches the refusal *condition*, not the stderr bytes — but recorded so
    an interop assertion is not written against the mixed-case spelling.
 
 #### Pin 5 — zero and negative are valid caps, not "disabled"
@@ -823,7 +823,7 @@ Three facts fall out, and each one contradicts an obvious implementation:
 | tsgit site | tsgit cap **at HEAD** | git's cap on the equivalent surface | Divergence at HEAD | After this change |
 |---|---|---|---|---|
 | `synthesizeTreeFromIndex` (S1) | 4096 | **none** — `write-tree` is unlimited (W2/W4) | tsgit refuses where git accepts | **remains** — the one residual divergence (verdict 5). "Unlimited" is a segfault in git too (W3); a typed refusal is strictly better than a crash |
-| `writeNestedTree` (S2) | 4096 | **none** — same write surface | same | **remains** — same argument, same ADR-637 paragraph |
+| `writeNestedTree` (S2) | 4096 | **none** — same write surface | same | **remains** — same argument, same R-637 paragraph |
 | `walkTree` (S5) / `archive` (S4) | 1024 / disabled | **2048** | S5 refuses trees git traverses; S4 accepts trees git refuses (R9) | **closed** — both take the resolved cap; `archive` gains a refusal it had at no input |
 | `walkWorkingTree` (S3) | 4096 | 2048 nominally, `File name too long` in practice (F5–F7) | both directions | **cap closed, refusal semantics not** — F5–F7's "warn and silently skip" is named and deliberately unmatched (Out of scope) |
 | `flattenRawTree`, `diffTrees`, `walkLevel`, bundle enumeration, `markTree` (S6–S10) | 1024 | **2048** | **stricter than git** — refuses trees `git diff`/`git rev-list` traverse happily | **closed at the default**; above the default, bounded by each site's own ceiling until §A12 measures it |
@@ -831,8 +831,8 @@ Three facts fall out, and each one contradicts an obvious implementation:
 5. **`core.maxTreeDepth` is user-configurable, tsgit read it nowhere, and now it is the cap.**
    (Verified at HEAD: no occurrence of `maxTreeDepth` in `src/`.) The first draft framed this as
    an argument — *a faithful tsgit would honour it, including the 100000 of row C3, which is
-   impossible for a stack-recursive implementation*. **That framing is retired.** ADR-636 removed
-   the engine from the equation and ADR-637 took the consequence: honouring arbitrary configured
+   impossible for a stack-recursive implementation*. **That framing is retired.** R-636 removed
+   the engine from the equation and R-637 took the consequence: honouring arbitrary configured
    values is now the plan of record, not a reason to reject one. Pins 4–7 supply the grammar, the
    zero/negative semantics, the scope precedence and the refusal condition that make it
    implementable rather than aspirational.
@@ -843,8 +843,8 @@ Three facts fall out, and each one contradicts an obvious implementation:
    failure a **segmentation fault whose threshold moves with `ulimit -s`** (139 near 29000 at the
    default, 100000 succeeding at `ulimit -s 65520`). Refusing where git segfaults is not a
    behaviour worth matching; a typed `TREE_DEPTH_EXCEEDED` is strictly better than a crash with a
-   stale 0-byte `index.lock`. ADR-637 records this and argues it. **DC-11 settled the follow-on
-   question** ADR-637's first draft left open — whether the *configured* value moves those two
+   stale 0-byte `index.lock`. R-637 records this and argues it. **DC-11 settled the follow-on
+   question** R-637's first draft left open — whether the *configured* value moves those two
    sites: it does, uniformly, on all ten. The user's `core.maxTreeDepth` therefore reaches a
    surface git's own config never reaches, which is a deliberate extension and the mirror of this
    divergence rather than a second one (§A8.3).
@@ -856,7 +856,7 @@ Three facts fall out, and each one contradicts an obvious implementation:
 
 ### §A8 The cap-resolution surface — where the value is read and how it reaches nine sites
 
-ADR-637's "one shared source supplies the cap to every site" is one sentence with a lot of
+R-637's "one shared source supplies the cap to every site" is one sentence with a lot of
 plumbing under it. This section is that plumbing, established against the code rather than
 sketched.
 
@@ -893,7 +893,7 @@ This is the part of DC-13 that is not obvious and that Pin 9 decides; §A8.5 is 
 short version: `readConfig` is the **value** path and must stay total, because the surfaces git
 lets survive an invalid value (`config`, `init` — Pin 9 rows N1/N2/N2b/N4) read config through the
 same machinery; the **refusal** path is the eager gate in `repo-state.ts`, which is where this repo
-already implements exactly this behaviour for `core.compression` (ADR-355).
+already implements exactly this behaviour for `core.compression` (R-355).
 
 **Local-only is a divergence, and it is inherited rather than created.** Pin 6 row P-7 shows a
 global-only value changes git's behaviour, so a `core.maxTreeDepth` in `~/.gitconfig` is honoured
@@ -921,7 +921,7 @@ resolves to, not the parameter list.
 | # | Site | Current signature / bound source | Change | Public? |
 |---|---|---|---|---|
 | S1 | `synthesizeTreeFromIndex(ctx, entries)` — `synthesize-tree-from-index.ts:140` | module const `MAX_TREE_DEPTH = 4096` (:52), checked at `slashCount > MAX_TREE_DEPTH` (:70) | **no signature change** — resolves from `ctx`; takes the configured value like every other site (DC-11) | **yes** — barrel `:81`, `reports/api.json` |
-| S2 | `writeNestedTree(ctx, leaves, depth = 0)` — `merge.ts:405` | exported `MAX_MERGE_TREE_DEPTH = 4096` (:402) | **no signature change** — resolves from `ctx`; the `depth` param is internal recursion state and disappears with ADR-636's explicit stack; takes the configured value (DC-11) | exported, **not** in `api.json` |
+| S2 | `writeNestedTree(ctx, leaves, depth = 0)` — `merge.ts:405` | exported `MAX_MERGE_TREE_DEPTH = 4096` (:402) | **no signature change** — resolves from `ctx`; the `depth` param is internal recursion state and disappears with R-636's explicit stack; takes the configured value (DC-11) | exported, **not** in `api.json` |
 | S3 | `walkWorkingTree(ctx, options?)` — `walk-working-tree.ts:50` | `options?.maxDepth ?? DEFAULT_MAX_DEPTH` (const `4096`, :14) | default becomes the resolved cap; `DEFAULT_MAX_DEPTH` goes | **yes** — `WalkWorkingTreeOptions` in `api.json` |
 | S4 | `archive` → `buildEntryStream` — `archive.ts:97-101` | passes `maxDepth: Number.MAX_SAFE_INTEGER` explicitly | **drop the `maxDepth` key**; keep `maxEntries` | command is public; the override is internal |
 | S5 | `walkTree(ctx, treeIdOrObject, options?)` — `walk-tree.ts:33` | `options?.maxDepth ?? MAX_TREE_WALK_DEPTH` (:41) | default becomes the resolved cap | **yes** — `WalkTreeOptions` in `api.json` |
@@ -944,7 +944,7 @@ Two structural facts fall out of the table:
   second resolver, no "which sites does this bind" branch in any test, and no mutant that can
   survive by flipping one site's source of truth. The cost is named rather than hidden: a
   configured `core.maxTreeDepth` reaches `synthesizeTreeFromIndex` and `writeNestedTree`, a
-  surface git's config never reaches (Pin 3 rows W2/W4). ADR-637 argues that as the mirror of the
+  surface git's config never reaches (Pin 3 rows W2/W4). R-637 argues that as the mirror of the
   residual divergence — tsgit caps that surface at all, so the user's value is the one it caps at.
 
 #### §A8.4 The resolver, and the two hazards it must not walk into
@@ -994,7 +994,7 @@ eliminates two of them on evidence:
 |---|---|
 | Strict `applyCoreEntry` — `applyLooseCompressionEntry`'s sibling at `config-read.ts:1165`, throwing instead of returning `undefined` | **Refuted by Pin 9 row N7.** `mergeCore` (`:1184`) is a per-entry fold, so a throwing applier refuses the *first* malformed line. Git exits 0 on invalid-then-valid: it validates the **effective** value. A strict applier is unfaithful on a case the pin covers |
 | `readConfig` rejects — the throw anywhere inside `assembleParsed` (`:1084`) | **Refuted mechanically.** `loadConfigEntry` (`:158`) builds `parsed` and `tokens` as **one** `ConfigCacheEntry` and caches the promise; a rejection poisons every consumer of `readConfigEntry`, which includes all seven `findFirstInvalid*` token finders. `assertRepository`'s discovery gate and the `config` porcelain would start failing — the two surfaces Pin 9 rows N1/N2/N2b/N4 show git keeps alive |
-| **The eager gate** — a new finder in `config-read.ts` beside `findFirstInvalidCompression` (`:301`), thrown from `repo-state.ts`'s `assertEagerConfigValid` (`:139`) | **This one.** It is the house pattern for exactly this behaviour (ADR-355), it reads the token stream so it can implement last-wins, and it fires at the tier Pin 9 pins |
+| **The eager gate** — a new finder in `config-read.ts` beside `findFirstInvalidCompression` (`:301`), thrown from `repo-state.ts`'s `assertEagerConfigValid` (`:139`) | **This one.** It is the house pattern for exactly this behaviour (R-355), it reads the token stream so it can implement last-wins, and it fires at the tier Pin 9 pins |
 
 So the answer to "does `ParsedConfig` gain a field that can be an error, or does `readConfig`
 reject?" is **neither**. `ParsedConfig.core` gains an ordinary `maxTreeDepth?: number`, applied
@@ -1027,7 +1027,7 @@ checks it **first** and throws before the five-way lowest-line reduction runs. W
 source, value, reason)`), already carries `{ key, source, value, reason }`, and its `reason` is
 already the exact `'invalid unit' | 'out of range'` union `parseGitInt` returns — so the two
 refusal reasons §A7 Pin 4 distinguishes reach the thrown error unchanged, with no new type and no
-lossy mapping. That is how ADR-249 is satisfied: tsgit matches the *condition* and carries enough
+lossy mapping. That is how R-249 is satisfied: tsgit matches the *condition* and carries enough
 structured data to tell the two conditions apart, while git's stderr bytes are the caller's
 business. **Consequences of reusing the code:** the union member is already in `reports/api.json`
 (verified: one occurrence, as a literal type member), the factory is internal (zero occurrences),
@@ -1038,7 +1038,7 @@ so **DC-13 adds no public surface** and gates only on `docs/use/errors.md` (§A1
 any malformed line; `core.maxTreeDepth` refuses only on the effective one. `core.looseCompression`
 merges as absent in `ParsedConfig`; so does `core.maxTreeDepth`, but a gate above it makes that
 unreachable on the operational surface. Neither asymmetry is tidy, and both are **git's**, pinned
-in one table (N7 vs N9). ADR-637 requires the *why* to live at the strict site as a code comment,
+in one table (N7 vs N9). R-637 requires the *why* to live at the strict site as a code comment,
 not in this doc alone: the new finder's doc comment states that this key is validated last-wins
 because git reads it through its cached config-set lookup, cites the compression contrast as the
 thing a reader
@@ -1088,7 +1088,7 @@ meaningfully catch or classify. Below ~2250 the operation succeeds; the failure 
 
 `archive` (§A5) adds a thirteenth reachable path through a different cap.
 
-**ADR-636 closes the band rather than narrowing it.** With an explicit stack there is no ceiling to
+**R-636 closes the band rather than narrowing it.** With an explicit stack there is no ceiling to
 sit under, so there is no "succeeds below, `RangeError` between, refuses above" — every depth past
 the resolved cap yields `TREE_DEPTH_EXCEEDED` with `depth === cap + 1`, and every depth at or below
 it completes. That is what makes the guard-is-reachable assertion in the test strategy a property
@@ -1104,7 +1104,7 @@ one is shared via `MAX_TREE_WALK_DEPTH` and three are inlined local `MAX_TREE_DE
 The three inlined 1024s in `enumerate-bundle-objects.ts:38`, `closure-not-marks.ts:28` and the
 `flatten-raw`/`walk-raw-subtree` bounds all mean "the same bound as `walk-tree.ts`" — one of them
 says so in a comment (`enumerate-bundle-objects.ts:36-37`: *"Same bound as walk-tree.ts's default
-maxDepth"*). Under ADR-637 they stop restating anything: all three read the resolved cap through
+maxDepth"*). Under R-637 they stop restating anything: all three read the resolved cap through
 §A8's resolver, and `MAX_TREE_WALK_DEPTH` stops being a *value* and becomes the **default** the
 resolver returns when `core.maxTreeDepth` is unset — renamed accordingly, since a constant called
 `MAX_…` that a user can exceed is a lie.
@@ -1113,10 +1113,10 @@ resolver returns when `core.maxTreeDepth` is unset — renamed accordingly, sinc
 Every one of them guards a traversal — bundle enumeration, `not`-side marking, raw flattening,
 the recursive diff — and git traverses to 2048. So today tsgit refuses trees `git diff`,
 `git rev-list --objects` and `git bundle create` handle without complaint. That is a divergence
-in the strict direction, which ADR-226 binds just as tightly as a permissive one, and it means
+in the strict direction, which R-226 binds just as tightly as a permissive one, and it means
 "leave the 1024s alone" is not the free option it looked like.
 
-**Settled (ADR-637): they converge, on git's number, from one source.** The default is 2048 and the
+**Settled (R-637): they converge, on git's number, from one source.** The default is 2048 and the
 source is `core.maxTreeDepth`. Two constraints survive the settlement:
 
 - **`merge.ts`'s comment must change.** It currently reads *"Depth cap matches
@@ -1143,7 +1143,7 @@ Not a separate scope — debris the change must not step over.
 | Location | Current | Repair |
 |---|---|---|
 | `synthesize-tree-from-index.ts:21` | `* - **Path validation**:.7 hoisted segment-level validation into` | A stripped provenance ref left the sentence headless. Rewrite as prose with no phase reference, e.g. *"**Path validation**: segment-level validation is hoisted into `parseIndex` …"* |
-| `synthesize-tree-from-index.ts:30-36` | "`MAX_TREE_DEPTH` (4096, matching git's canonical limit)" | **False** (§A7 Pin 1): git's limit is `core.maxTreeDepth`, default 2048, and it does not bind this surface at all (W2/W4). Restate as: the bound is `core.maxTreeDepth` (default 2048), and capping *this* surface is ADR-637's recorded residual divergence because git's `write-tree` is unbounded. 4096's real provenance (`MAX_PATH_BYTES`, a byte-length cap) is noted or the number simply goes. **Public symbol — regenerates `api.json`.** |
+| `synthesize-tree-from-index.ts:30-36` | "`MAX_TREE_DEPTH` (4096, matching git's canonical limit)" | **False** (§A7 Pin 1): git's limit is `core.maxTreeDepth`, default 2048, and it does not bind this surface at all (W2/W4). Restate as: the bound is `core.maxTreeDepth` (default 2048), and capping *this* surface is R-637's recorded residual divergence because git's `write-tree` is unbounded. 4096's real provenance (`MAX_PATH_BYTES`, a byte-length cap) is noted or the number simply goes. **Public symbol — regenerates `api.json`.** |
 | `synthesize-tree-from-index.ts:114-118` | "A secondary `depth > MAX_TREE_DEPTH` guard would be dead code" | The observation is true and is the bug (§A3). Rewrite to state the invariant the shipped design actually establishes. |
 | `merge.ts:409-414` | two factual errors (§A10) — matches the *number* not the *contract*; names `MAX_FLAT_TREE_ENTRIES` (a breadth cap) as a depth cap | Rewrite. |
 | `archive.ts:96-97` | "git archive imposes no entry or depth cap — pass effectively-unbounded limits" | The **entry** claim is true and stays. The **depth** claim is false: §A7 row R9 has `git archive` exiting 128 with `error: exceeded maximum allowed tree depth` at D=2049. Split them. |
@@ -1164,7 +1164,7 @@ configurable cap to drive (that is the whole method: set a large `core.maxTreeDe
 depth past it and see whether the guard fires or the stack does), and its outcome decides how many
 rewrite parts exist. Running it after the rewrites would be measuring the answer.
 
-**What is measured.** The six sites ADR-636 leaves recursive — `flattenLevel` (S6),
+**What is measured.** The six sites R-636 leaves recursive — `flattenLevel` (S6),
 `diffChangedSubtree` (S7), `collectTreeObjects`/`emitTreeObjects` (S8), `markTree` (S9),
 `walkLevel` (S10) — each driven to its own frame ceiling. Note that this includes S6 and S7, whose
 existing 20000/8000 rows measured the *guard*, not the ceiling (§A2.1).
@@ -1187,8 +1187,8 @@ rather than invented for the occasion.
 
 | Outcome | What happens |
 |---|---|
-| **Holds** (ceiling ≥ 4096) | The site keeps its recursion. Its module doc gains the asymmetry as a written invariant: this descent honours `core.maxTreeDepth` up to *N* and refuses beyond it by exhausting frames, not by policy — with the measured number and its date. Requirement 3's qualification stands for that site, and ADR-636's "provisionally" is discharged into a measurement |
-| **Does not hold** | The site joins ADR-636's structural rewrite — explicit stack, same transformation as the four. It inherits the full rewrite cost: the `iterative ≡ recursive` property test, and, for the two on the raw-tree cursor path, re-derivation of the carried equivalent-mutant proofs, which do **not** survive a structural change |
+| **Holds** (ceiling ≥ 4096) | The site keeps its recursion. Its module doc gains the asymmetry as a written invariant: this descent honours `core.maxTreeDepth` up to *N* and refuses beyond it by exhausting frames, not by policy — with the measured number and its date. Requirement 3's qualification stands for that site, and R-636's "provisionally" is discharged into a measurement |
+| **Does not hold** | The site joins R-636's structural rewrite — explicit stack, same transformation as the four. It inherits the full rewrite cost: the `iterative ≡ recursive` property test, and, for the two on the raw-tree cursor path, re-derivation of the carried equivalent-mutant proofs, which do **not** survive a structural change |
 
 **The gate is on the plan, not on a person.** The measurement part's exit condition is the six
 rows published in §A2.1 with a verdict each; no rewrite part for S6–S10 may be planned as
@@ -1248,11 +1248,11 @@ are also `async` functions, so "await suspends the frame" does not by itself exp
 overflow, and this measurement does not establish it as a general rule. It establishes the
 empirical fact for these six specific sites, driven against the real source, nothing broader.
 
-**What this means for ADR-636's "provisionally".** The asymmetry ADR-636 anticipated — that some
+**What this means for R-636's "provisionally".** The asymmetry R-636 anticipated — that some
 subset of the six sites left recursive would need to join the structural rewrite — is, on this
 evidence, narrower than expected: it is empty. Every one of the six holds by a wide margin,
 including S9's exact, cap-anchored proof at 100000 frames (≈49× the 2048 default) with zero stack
-cost. Whether that discharges ADR-636's "provisionally" outright, or the ADR should still record a
+cost. Whether that discharges R-636's "provisionally" outright, or the ADR should still record a
 bounded exception, is the session's call to make from this record — this part does not edit the
 ADR.
 
@@ -1260,26 +1260,26 @@ ADR.
 
 ## Part B — Node release-line aliases
 
-Settled by ADR-638: matrix `node: ['lts/-1', 'lts/*', 'latest']`, **all cells blocking**;
+Settled by R-638: matrix `node: ['lts/-1', 'lts/*', 'latest']`, **all cells blocking**;
 composite default **`lts/*`**; `npm-service.yml` aliased; coverage cell re-anchored on an
 `include:` flag.
 
-**Three consequences the brief does not name. ADR-638 landed against the draft's recommendation on
+**Three consequences the brief does not name. R-638 landed against the draft's recommendation on
 the first two, which is why they now happen on merge rather than someday.**
 
 *CI cost.* `unit-tests` goes from 3 OS × 2 majors = **6 cells** to 3 × 3 = **9**, a 50% increase
 in the repo's most-run job. `fail-fast: false` means all nine always run. The draft offered this
-as the argument for dropping `latest`; ADR-638 accepts the cost and keeps the cell, **blocking**.
+as the argument for dropping `latest`; R-638 accepts the cost and keeps the cell, **blocking**.
 The consequence is that an unpinned upstream major can now turn CI red on an empty diff — priced
 in deliberately, on the reasoning that a Node major which breaks this project is real signal, and
 that a `continue-on-error` cell nobody reads is worse than no cell.
 
 *Benchmark continuity — on merge, not at the next promotion.* `bench.yml` and `ci.yml`'s
 `benchmark-snapshot` both reach Node through the composite action, so they take the composite
-default. The draft assumed `lts/-1` → 22, i.e. no change today. **ADR-638 chose `lts/*`, so the
+default. The draft assumed `lts/-1` → 22, i.e. no change today. **R-638 chose `lts/*`, so the
 nightly's Node major moves 22 → 24 the moment this merges**, and every number in the `gh-pages`
 series steps underneath a continuous graph with an empty diff and no PR to attribute it to. Under
-ADR-483 those are the citable numbers. The mitigation is therefore **work in this change, not a
+R-483 those are the citable numbers. The mitigation is therefore **work in this change, not a
 note**: the resolved version goes into the snapshot metadata so a step change reads as a runtime
 change rather than a regression (§B9). `benchmark-compare` is unaffected — it builds both trees on
 one runner with one Node.
@@ -1295,10 +1295,10 @@ Verified by sweeping the whole `.github/` tree, not only the four sites the brie
 
 | # | Site | Current | Change |
 |---|---|---|---|
-| P1 | `.github/actions/setup/action.yml:4-8` | `inputs.node-version.default: "22"` | **the one that matters** — 27 of 28 composite call sites inherit it. → **`lts/*`** (ADR-638), so all 27 move 22 → 24 on merge |
+| P1 | `.github/actions/setup/action.yml:4-8` | `inputs.node-version.default: "22"` | **the one that matters** — 27 of 28 composite call sites inherit it. → **`lts/*`** (R-638), so all 27 move 22 → 24 on merge |
 | P2 | `.github/workflows/ci.yml:242-244` | `node: [22, 24]` | → `['lts/-1', 'lts/*', 'latest']`, all blocking |
 | P3 | `.github/workflows/ci.yml:560-566` | bare `actions/setup-node@v7`, `node-version: "22"` | alias the value; **keep** the bypass and `cache-dependency-path` |
-| P4 | `.github/workflows/npm-service.yml:36-40` | bare `actions/setup-node@v7`, `node-version: 24` | → **`lts/*`** (ADR-638). The comment is rewritten from *"we pin 24 to get npm 11"* to *"the npm ≥ 11 floor is why this can never go below the current LTS"* — the floor is on **npm**, and `lts/*` satisfies it today and, npm majors being monotonic across LTS lines, thereafter. **No npm upgrade step is added** — upgrading npm in place self-corrupts the runner tool-cache install, which is why the pin existed |
+| P4 | `.github/workflows/npm-service.yml:36-40` | bare `actions/setup-node@v7`, `node-version: 24` | → **`lts/*`** (R-638). The comment is rewritten from *"we pin 24 to get npm 11"* to *"the npm ≥ 11 floor is why this can never go below the current LTS"* — the floor is on **npm**, and `lts/*` satisfies it today and, npm majors being monotonic across LTS lines, thereafter. **No npm upgrade step is added** — upgrading npm in place self-corrupts the runner tool-cache install, which is why the pin existed |
 | P5 | `.github/workflows/ci.yml:257` | `if: … && matrix.node == 22` | **not a version pin — a comparison literal.** Breaks silently (§B3) |
 | P6 | `.github/workflows/ci.yml:259` | `name: coverage-report-${{ matrix.os }}-node${{ matrix.node }}` | artifact name becomes invalid (§B3) |
 | P7 | `.nvmrc` (repo root, contains `22`) | not referenced by any workflow | out of scope; noted so it is not mistaken for a live pin |
@@ -1363,7 +1363,7 @@ renders a name whose alias segment contains `/` (for `lts/-1`) or `*` (for `lts/
 P6 is masked. A future fix to P5 alone would surface P6 as a fresh failure.
 
 Both need the same thing: a matrix value that is a **stable identifier**, decoupled from the
-resolved version. **ADR-638 settles it:** one matrix cell carries `coverage: true` via `include:`,
+resolved version. **R-638 settles it:** one matrix cell carries `coverage: true` via `include:`,
 the condition gates on that flag, and the artifact is named `coverage-report-${{ matrix.os }}` —
 coupled to no version literal, so the artifact URL stops moving at every LTS transition and the
 trap is not rearmed at the next matrix change.
@@ -1404,7 +1404,7 @@ one thing the aliases do change is that the floor cell will eventually stop test
 minimum — once `lts/-1` reaches 24, nothing in CI runs on 22 any more while the package still
 claims to support it.
 
-**That gap is accepted knowingly (ADR-638), not closed.** It was the draft's strongest argument for
+**That gap is accepted knowingly (R-638), not closed.** It was the draft's strongest argument for
 an `lts/-1` composite default; the ratified default is `lts/*`, which widens the gap further —
 after merge the 27 non-matrix jobs assert "this project works" on 24 while the package promises
 22, and only the matrix's floor cell touches an older line at all. The floor cell tracks the
@@ -1462,7 +1462,7 @@ is required, the entire unit-test matrix is **advisory at the ruleset level**. A
 disabled coverage upload (P5) would not block a merge. That raises the cost of getting DC-8
 wrong from "CI turns red" to "coverage evidence quietly stops being produced".
 
-**And it qualifies what DC-7's "blocking" buys.** ADR-638 keeps the `latest` cell blocking in the
+**And it qualifies what DC-7's "blocking" buys.** R-638 keeps the `latest` cell blocking in the
 *workflow* sense — no `continue-on-error`, so the cell goes red and the job fails. It is **not**
 blocking in the *ruleset* sense: `latest` is not a required check, so a red `latest` cell does not
 mechanically prevent a merge. The decision therefore buys a loud, un-ignorable red mark and the
@@ -1512,7 +1512,7 @@ the benchmark would silently run on a different major from the rest of CI.
 
 ### §B9 Benchmark snapshot metadata — work in this change
 
-Under `lts/*` the nightly's runtime steps 22 → 24 **on merge** (Part B intro). ADR-483 makes the
+Under `lts/*` the nightly's runtime steps 22 → 24 **on merge** (Part B intro). R-483 makes the
 `gh-pages` series the citable numbers, and a runtime step inside a continuous series is
 indistinguishable from a regression unless the series records what it ran on.
 
@@ -1535,7 +1535,7 @@ rewrites history on it; the change is additive metadata on new records only.
 
 ### §B10 The `latest` cell's day-one risk — reachability established
 
-ADR-638 keeps `latest` **blocking** and names this PR's own run as the test. The design's earlier
+R-638 keeps `latest` **blocking** and names this PR's own run as the test. The design's earlier
 treatment put `--experimental-strip-types` in a footnote under a `continue-on-error` cell; under a
 blocking cell it could turn this very PR red, so it is established here rather than deferred.
 
@@ -1570,35 +1570,35 @@ Two second-order risks remain, and they are the ones to watch on day one:
   unconditional.
 
 Owner: whoever merges this PR reads the nine-cell matrix before merging. `.github/` counts as code
-under ADR-103, so the full matrix runs on the change that introduces it (test strategy, Scope B).
+under R-103, so the full matrix runs on the change that introduces it (test strategy, Scope B).
 
 ---
 
 ## Decisions
 
-### Settled — ratified by the user, recorded in ADRs 636–638
+### Settled — ratified by the user, recorded in R-636–R-638
 
 Every load-bearing choice the draft put to the user, in the order it was settled — DC-1 to DC-10
-with the ADRs, DC-11 to DC-14 as the four boundaries ADRs 636 and 637 were amended to carry.
+with the ADRs, DC-11 to DC-14 as the four boundaries R-636 and R-637 were amended to carry.
 **Six landed against the draft's recommendation**; those rows say so, because a design that hides
 where it was overruled is a design nobody can audit.
 
 | # | Choice | Chosen | vs recommendation | ADR | What changed in this doc |
 |---|---|---|---|---|---|
-| DC-1 | How recursion is bounded | **(b) Structural** — explicit stack at `synthesizeLevel`, `writeNestedTree`, `walkWorkingTree`'s `walkInternal`/`visitEntry`, `walkTree`'s `walkInternal`; the six already-bounded sites keep their recursion and take the new cap value | **as recommended** | [636](../adr/636-tree-recursion-bounded-structurally.md) | §A4 stops being a costed option and becomes the plan's shape; Requirement 3's "empirical claim about the CI matrix" caveat is retired — it is a structural property now |
-| DC-2 | Cap topology | **(a) One shared source** feeding every site; the three inlined `1024`s stop restating it; `MAX_SUBMODULE_DEPTH` excluded | **as recommended** | [637](../adr/637-tree-depth-cap-is-core-max-tree-depth.md) | §A10; the "shared constant" becomes §A8's resolver, and `MAX_TREE_WALK_DEPTH` becomes the *default* the resolver returns rather than the value |
-| DC-3 | The cap value | **(a) 2048** — git's default | **as recommended**, but its role changed: 2048 is now the **default when `core.maxTreeDepth` is unset**, not the constant | [637](../adr/637-tree-depth-cap-is-core-max-tree-depth.md) | §A8; every "the cap is 2048" reading is now "the cap defaults to 2048" |
-| DC-4 | `archive`'s disabled cap | **(a)** drop the `maxDepth` override, keep `maxEntries` | **as recommended** | [637](../adr/637-tree-depth-cap-is-core-max-tree-depth.md) | §A5, §A8.3 row S4 |
-| DC-5 | Which ADRs this needs | **(c) Two for Scope A** — 636 (the *means*) and 637 (the *contract*) — plus 638 for Scope B | **against** the recommendation of one | [636](../adr/636-tree-recursion-bounded-structurally.md) + [637](../adr/637-tree-depth-cap-is-core-max-tree-depth.md) | The draft argued an ADR whose subject is "we used an explicit stack" is an implementation note. DC-10(c) falsified that: structural bounding is the **enabler** of the unclamped promise, not an implementation detail of it, so it carries its own observable consequence and its own record |
-| DC-6 | Composite default | **(a) `lts/*`** | **against** the recommendation of `lts/-1` | [638](../adr/638-ci-tracks-node-release-lines-by-alias.md) | Part B intro and §B4: 27 jobs move 22 → 24 **on merge**, and the benchmark rollover is work in this change (§B9), not a future note |
-| DC-7 | Does `latest` block or warn? | **(b) Blocking** — no `continue-on-error` on any cell | **against** the recommendation of `continue-on-error` | [638](../adr/638-ci-tracks-node-release-lines-by-alias.md) | §B10: the `--experimental-strip-types` question stops being a footnote and becomes an established day-one finding with a named owner |
-| DC-8 | Coverage cell re-anchoring | **(a)** `include:` flag + `coverage-report-${{ matrix.os }}` | **as recommended** | [638](../adr/638-ci-tracks-node-release-lines-by-alias.md) | §B3 |
-| DC-9 | `npm-service.yml` | **(b) `lts/*`** | **against** the recommendation to keep it pinned at 24 | [638](../adr/638-ci-tracks-node-release-lines-by-alias.md) | §B1 P4: the comment is rewritten from *"we pin 24 to get npm 11"* to *"the npm ≥ 11 floor is why this can never go below the current LTS"*; no npm upgrade step is added; Requirement 18 needs **no carve-out** |
-| DC-10 | Does tsgit read `core.maxTreeDepth`? | **(c) Yes, unclamped** — default 2048, any configured value honoured, no internal ceiling | **against** the recommendation to defer it and record the divergence | [637](../adr/637-tree-depth-cap-is-core-max-tree-depth.md) | The largest revision. §A8 is new. §A7 gains Pins 4–7 and inverts verdict 5. Requirement 9 flips from "record the divergence" to "honour the config". Reading the config leaves Out of scope. The test strategy is rebuilt around a configurable cap |
-| DC-11 | Does the configured value bind the **synthesis** sites? | **(a) Yes — all ten sites uniformly**, synthesis included. One resolver, one number, no special case | **as recommended** | [637](../adr/637-tree-depth-cap-is-core-max-tree-depth.md) | §A8.3 gains a third structural fact and both "Subject to DC-11" rows are settled; §A7 verdict 5 stops leaving the follow-on question open |
-| DC-12 | Which config read path supplies the cap | **(a) `readConfig`** — local-only, typed, cached, the same reader every other `core.*` key uses. A value in `~/.gitconfig` is honoured by git and ignored by tsgit | **as recommended**, with the divergence **published** rather than implicit | [637](../adr/637-tree-depth-cap-is-core-max-tree-depth.md) | §A8.1 gains the divergence paragraph; Requirement 9 (TSDoc) and the **new** Requirement 12 (published docs) split the obligation; §A11 names the two pages that carry it — `docs/use/commands/config.md:70` and `docs/use/errors.md` — and records that no new configuration page is created |
-| DC-13 | Where an invalid value refuses | **(b) Repo-wide** — the whole operational surface refuses, not just the ten cap sites, matching §A7 Pin 7 | **against** the recommendation of (a), refusing at the cap sites only | [637](../adr/637-tree-depth-cap-is-core-max-tree-depth.md) | The second-largest revision. **§A8.5 is new**: the refusal sits in the eager gate, not in `readConfig` — §A7 **Pin 9** is new pinning work that refutes both `readConfig`-side mechanisms on evidence. No new error code (`CONFIG_BAD_NUMERIC_VALUE` is reused), so no `api.json` gate. New Requirement 11; the Out-of-scope bullet that excluded this is deleted; §A11 gains the `errors.md:198` row; the test strategy gains the gate cases. **Surfaces DC-15** |
-| DC-14 | What "unclamped" means for the six recursive sites | **(b) Measure first** — publish each ceiling, then rewrite only the sites that cannot hold the stated headroom | **as recommended** | [636](../adr/636-tree-recursion-bounded-structurally.md) | **§A12 is new** — the measurement is an early plan part that **gates** the rewrite parts, with the 2× / ≥4096 threshold and both branches stated in advance. §A2.1's three inferred rows are marked as being measured in this change; Requirement 3's qualification is restated as bounded and dated rather than open-ended |
+| DC-1 | How recursion is bounded | **(b) Structural** — explicit stack at `synthesizeLevel`, `writeNestedTree`, `walkWorkingTree`'s `walkInternal`/`visitEntry`, `walkTree`'s `walkInternal`; the six already-bounded sites keep their recursion and take the new cap value | **as recommended** | [R-636](../RULINGS.md) | §A4 stops being a costed option and becomes the plan's shape; Requirement 3's "empirical claim about the CI matrix" caveat is retired — it is a structural property now |
+| DC-2 | Cap topology | **(a) One shared source** feeding every site; the three inlined `1024`s stop restating it; `MAX_SUBMODULE_DEPTH` excluded | **as recommended** | [R-637](../RULINGS.md) | §A10; the "shared constant" becomes §A8's resolver, and `MAX_TREE_WALK_DEPTH` becomes the *default* the resolver returns rather than the value |
+| DC-3 | The cap value | **(a) 2048** — git's default | **as recommended**, but its role changed: 2048 is now the **default when `core.maxTreeDepth` is unset**, not the constant | [R-637](../RULINGS.md) | §A8; every "the cap is 2048" reading is now "the cap defaults to 2048" |
+| DC-4 | `archive`'s disabled cap | **(a)** drop the `maxDepth` override, keep `maxEntries` | **as recommended** | [R-637](../RULINGS.md) | §A5, §A8.3 row S4 |
+| DC-5 | Which ADRs this needs | **(c) Two for Scope A** — 636 (the *means*) and 637 (the *contract*) — plus 638 for Scope B | **against** the recommendation of one | [R-636](../RULINGS.md) + [R-637](../RULINGS.md) | The draft argued an ADR whose subject is "we used an explicit stack" is an implementation note. DC-10(c) falsified that: structural bounding is the **enabler** of the unclamped promise, not an implementation detail of it, so it carries its own observable consequence and its own record |
+| DC-6 | Composite default | **(a) `lts/*`** | **against** the recommendation of `lts/-1` | [R-638](../RULINGS.md) | Part B intro and §B4: 27 jobs move 22 → 24 **on merge**, and the benchmark rollover is work in this change (§B9), not a future note |
+| DC-7 | Does `latest` block or warn? | **(b) Blocking** — no `continue-on-error` on any cell | **against** the recommendation of `continue-on-error` | [R-638](../RULINGS.md) | §B10: the `--experimental-strip-types` question stops being a footnote and becomes an established day-one finding with a named owner |
+| DC-8 | Coverage cell re-anchoring | **(a)** `include:` flag + `coverage-report-${{ matrix.os }}` | **as recommended** | [R-638](../RULINGS.md) | §B3 |
+| DC-9 | `npm-service.yml` | **(b) `lts/*`** | **against** the recommendation to keep it pinned at 24 | [R-638](../RULINGS.md) | §B1 P4: the comment is rewritten from *"we pin 24 to get npm 11"* to *"the npm ≥ 11 floor is why this can never go below the current LTS"*; no npm upgrade step is added; Requirement 18 needs **no carve-out** |
+| DC-10 | Does tsgit read `core.maxTreeDepth`? | **(c) Yes, unclamped** — default 2048, any configured value honoured, no internal ceiling | **against** the recommendation to defer it and record the divergence | [R-637](../RULINGS.md) | The largest revision. §A8 is new. §A7 gains Pins 4–7 and inverts verdict 5. Requirement 9 flips from "record the divergence" to "honour the config". Reading the config leaves Out of scope. The test strategy is rebuilt around a configurable cap |
+| DC-11 | Does the configured value bind the **synthesis** sites? | **(a) Yes — all ten sites uniformly**, synthesis included. One resolver, one number, no special case | **as recommended** | [R-637](../RULINGS.md) | §A8.3 gains a third structural fact and both "Subject to DC-11" rows are settled; §A7 verdict 5 stops leaving the follow-on question open |
+| DC-12 | Which config read path supplies the cap | **(a) `readConfig`** — local-only, typed, cached, the same reader every other `core.*` key uses. A value in `~/.gitconfig` is honoured by git and ignored by tsgit | **as recommended**, with the divergence **published** rather than implicit | [R-637](../RULINGS.md) | §A8.1 gains the divergence paragraph; Requirement 9 (TSDoc) and the **new** Requirement 12 (published docs) split the obligation; §A11 names the two pages that carry it — `docs/use/commands/config.md:70` and `docs/use/errors.md` — and records that no new configuration page is created |
+| DC-13 | Where an invalid value refuses | **(b) Repo-wide** — the whole operational surface refuses, not just the ten cap sites, matching §A7 Pin 7 | **against** the recommendation of (a), refusing at the cap sites only | [R-637](../RULINGS.md) | The second-largest revision. **§A8.5 is new**: the refusal sits in the eager gate, not in `readConfig` — §A7 **Pin 9** is new pinning work that refutes both `readConfig`-side mechanisms on evidence. No new error code (`CONFIG_BAD_NUMERIC_VALUE` is reused), so no `api.json` gate. New Requirement 11; the Out-of-scope bullet that excluded this is deleted; §A11 gains the `errors.md:198` row; the test strategy gains the gate cases. **Surfaces DC-15** |
+| DC-14 | What "unclamped" means for the six recursive sites | **(b) Measure first** — publish each ceiling, then rewrite only the sites that cannot hold the stated headroom | **as recommended** | [R-636](../RULINGS.md) | **§A12 is new** — the measurement is an early plan part that **gates** the rewrite parts, with the 2× / ≥4096 threshold and both branches stated in advance. §A2.1's three inferred rows are marked as being measured in this change; Requirement 3's qualification is restated as bounded and dated rather than open-ended |
 
 ### Open — genuinely new, surfaced by the settled boundaries
 
@@ -1609,7 +1609,7 @@ recommendation and nothing more.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-15 | **The five commands that would under-refuse.** DC-13 puts the refusal in the eager gate, which every command reaches through `assertOperationalRepository` — 106 call sites across 39 of 50 command files (§A8.5). Eleven command files have no operational gate. Three of those are **correct**: `config` and `init` survive in git (§A7 Pin 9 rows N1/N2/N2b/N4) and so does `remote` (N3c). The other five — **`archive`, `bundle-create`, `clone`, `fsck`, `grep`** — are pinned by row **N3b** as exiting 128 in git and would silently succeed in tsgit. (`bundle-list-heads` and `bundle-verify` are ungated too and share `bundle-create`'s shape, but were **not** pinned; whichever option lands, the plan pins them rather than assuming them.) Two of them, `archive` and `bundle-create`, are themselves cap sites (S4, S8), so they would run a *depth cap* resolved from a config value git refused to read. | (a) **Wire the five to `assertOperationalRepository`** — one call each, faithful for this key and for every key the gate already covers. (b) **Make `resolveMaxTreeDepth` refuse as well**, as a second, narrower guard — closes `archive` and `bundle-create` (the two that resolve a cap) with zero collateral, leaves `fsck` / `grep` / `clone` under-refusing. (c) **Accept and document the under-refusal on all five**, following the precedent already published for `core.hooksPath` — *"a documented narrower under-refusal"* (`docs/use/errors.md:197`). | **(a)**, with (b) as its complement rather than its alternative | (a) is the only option that closes the gap the pin actually measures, and it is one line per command. Its cost is **collateral convergence**: those five would also start refusing on an invalid `core.compression`, `core.sparseCheckout` and the `[core]` path-likes — which is *also* what git does (N3b covers every key the gate carries, not just this one), so the collateral moves toward faithfulness, not away. But it is behaviour change outside this change's stated subject, on five commands, unratified by any of ADRs 636–638 — which is exactly why it is escalated rather than assumed. (b) is the bounded fallback and has direct precedent: ADR-355 keeps `write-object`'s honour guard as *"a defensive fallback for any non-operational direct primitive path"*, which is the same shape. It leaves `fsck` / `grep` / `clone` diverging. (c) is honest and cheapest and has a published precedent, but it documents a gap the pin can quantify and (a) can close for one line each — and "we knew, we wrote it down, we did not fix it" is a weaker position when the fix is that small. **Not decided here.** |
+| DC-15 | **The five commands that would under-refuse.** DC-13 puts the refusal in the eager gate, which every command reaches through `assertOperationalRepository` — 106 call sites across 39 of 50 command files (§A8.5). Eleven command files have no operational gate. Three of those are **correct**: `config` and `init` survive in git (§A7 Pin 9 rows N1/N2/N2b/N4) and so does `remote` (N3c). The other five — **`archive`, `bundle-create`, `clone`, `fsck`, `grep`** — are pinned by row **N3b** as exiting 128 in git and would silently succeed in tsgit. (`bundle-list-heads` and `bundle-verify` are ungated too and share `bundle-create`'s shape, but were **not** pinned; whichever option lands, the plan pins them rather than assuming them.) Two of them, `archive` and `bundle-create`, are themselves cap sites (S4, S8), so they would run a *depth cap* resolved from a config value git refused to read. | (a) **Wire the five to `assertOperationalRepository`** — one call each, faithful for this key and for every key the gate already covers. (b) **Make `resolveMaxTreeDepth` refuse as well**, as a second, narrower guard — closes `archive` and `bundle-create` (the two that resolve a cap) with zero collateral, leaves `fsck` / `grep` / `clone` under-refusing. (c) **Accept and document the under-refusal on all five**, following the precedent already published for `core.hooksPath` — *"a documented narrower under-refusal"* (`docs/use/errors.md:197`). | **(a)**, with (b) as its complement rather than its alternative | (a) is the only option that closes the gap the pin actually measures, and it is one line per command. Its cost is **collateral convergence**: those five would also start refusing on an invalid `core.compression`, `core.sparseCheckout` and the `[core]` path-likes — which is *also* what git does (N3b covers every key the gate carries, not just this one), so the collateral moves toward faithfulness, not away. But it is behaviour change outside this change's stated subject, on five commands, unratified by any of R-636–R-638 — which is exactly why it is escalated rather than assumed. (b) is the bounded fallback and has direct precedent: R-355 keeps `write-object`'s honour guard as *"a defensive fallback for any non-operational direct primitive path"*, which is the same shape. It leaves `fsck` / `grep` / `clone` diverging. (c) is honest and cheapest and has a published precedent, but it documents a gap the pin can quantify and (a) can close for one line each — and "we knew, we wrote it down, we did not fix it" is a weaker position when the fix is that small. **Not decided here.** |
 
 ---
 
@@ -1627,7 +1627,7 @@ simply unknown. Concretely, the following are forbidden:
 - any test whose *pass* depends on the recursion NOT overflowing at a depth near the ceiling.
 
 What is permitted, and deterministic everywhere, is asserting the **typed refusal** and the
-**at-cap success**. Under ADR-636 that is automatic on the four rewritten sites: with an explicit
+**at-cap success**. Under R-636 that is automatic on the four rewritten sites: with an explicit
 stack there is no ceiling for at-cap success to gamble against. For the six that stay recursive
 pending §A12, a *large* configured cap is exactly the region where the ceiling lives — which is why
 every boundary test below runs at a **small** configured cap, where no site is anywhere near any
@@ -1644,7 +1644,7 @@ index paths, 2049-link tree chains, 2049-level directory trees. Slow, memory-hun
 `walkWorkingTree` sites impossible against a real filesystem at all (§A7 Pin 8 row F2: darwin dies
 at real depth ~471).
 
-Under ADR-637 the cap is `core.maxTreeDepth`. **So the test sets it.**
+Under R-637 the cap is `core.maxTreeDepth`. **So the test sets it.**
 
 ```
 Given a repository configured with core.maxTreeDepth = 4
@@ -1821,13 +1821,13 @@ git-spawning interop tests are flaky here).
 
 The assertions pair git and tsgit on the same input: where git accepts a depth, tsgit accepts it;
 where git refuses, tsgit refuses with the same *condition* (exit-code-equivalent refusal, not the
-same stderr bytes — ADR-249). **Under ADR-637 most of these now assert agreement rather than a
+same stderr bytes — R-249). **Under R-637 most of these now assert agreement rather than a
 documented divergence**, which is the point.
 
 | Pin row | Assertion |
 |---|---|
 | Pin 2 boundary / R4–R5 | Build one tree at D=2048 and one at D=2049 via `update-index --cacheinfo` + `write-tree`. `git ls-tree -r` exits 0 on the first, 1 on the second. tsgit's `walkTree` **matches the split exactly** — same number, same predicate. No divergence clause is needed any more |
-| W2/W4 | `git write-tree` exits 0 on the D=2049 index and on far deeper ones. This is the row that proves the synthesis surface has **no** git counterpart, and it is the entire basis for ADR-637's residual divergence — asserted, not assumed |
+| W2/W4 | `git write-tree` exits 0 on the D=2049 index and on far deeper ones. This is the row that proves the synthesis surface has **no** git counterpart, and it is the entire basis for R-637's residual divergence — asserted, not assumed |
 | R9 | `git archive --format=tar` of the D=2049 tree exits 128. tsgit's `archive` must refuse too. **This assertion fails on `main`** — today tsgit's `archive` has no depth refusal at any input — and it is the single most valuable test in Scope A |
 | R13 | `git fsck --strict` exits 0 on a repo containing the D=2049 tree. tsgit's `fsck` must not grow a depth check for symmetry. A negative assertion, cheap, and it forecloses a plausible wrong "fix" |
 | C1/C2/C3 | `-c core.maxTreeDepth=<n>` moves git's boundary in both directions. **tsgit now follows**: the same configured value moves tsgit's boundary the same way, including C3's 100000 on a shallow tree. The draft's "tsgit is expected *not* to follow" clause is deleted |
@@ -1872,17 +1872,17 @@ macOS and Windows. Concretely:
 ### Property tests
 
 The first draft concluded no property test was warranted, with one conditional exception. **That
-conclusion is now half wrong**, and ADR-636 settles which half.
+conclusion is now half wrong**, and R-636 settles which half.
 
-**Warranted, and mandated by ADR-636: `iterative ≡ recursive` for the four rewritten walkers.**
+**Warranted, and mandated by R-636: `iterative ≡ recursive` for the four rewritten walkers.**
 Lens 1 (round-trip / equivalence) applies in the form *"the iterative walk yields exactly the
 sequence the recursive walk yielded"* over arbitrary generated tree shapes. Pre-order,
 directory-before-contents is a **contract**, and the pre-change implementation is a genuinely
 independent oracle — captured as a fixture generator before the rewrite lands, not re-implemented
-inside the test. That is a property, not a tautology, and ADR-636's consequences section calls it
+inside the test. That is a property, not a tautology, and R-636's consequences section calls it
 "the one place in the change where a property test earns its keep". It ships with the rewrite, in
 `walk-tree.properties.test.ts` and `walk-working-tree.properties.test.ts`, with generators in a
-shared `arbitraries.ts` per ADRs 134–136. `numRuns` **100** — composition/invariant tier; these
+shared `arbitraries.ts` per R-134–R-136. `numRuns` **100** — composition/invariant tier; these
 build object stores per case and are not cheap.
 
 The same lens covers `synthesizeLevel` and `writeNestedTree`: the oracle is *the tree oid the
@@ -1905,12 +1905,12 @@ the stronger test for this job because each row has a pinned oracle from real gi
 `walkTree` and `walkWorkingTree` sit under `log`, `status`, `diff` and `archive`, all of which are
 in `docs/perf/hot-paths.json` and gated by `benchmark-compare`. Report absolute wall-clock
 `main`-vs-branch on one machine, and take the citable number from the CI nightly artifact
-(ADR-483). Never a self-share percentage — that framing has misled this project before. The §A4
+(R-483). Never a self-share percentage — that framing has misled this project before. The §A4
 claim that removing `yield*` bubbling is a *win* is a hypothesis until that A/B lands; the design
-does not depend on it, and ADR-636 states the rewrite stands on the correctness argument alone if
+does not depend on it, and R-636 states the rewrite stands on the correctness argument alone if
 the A/B is neutral-or-worse.
 
-Two new costs to measure rather than assume, both introduced by ADR-637:
+Two new costs to measure rather than assume, both introduced by R-637:
 
 - **One `readConfig` per operation** on every path that resolves a cap. It is a `WeakMap` hit
   after the first call per `Context`, so the expectation is noise-level — but `status` and `log`
@@ -1951,7 +1951,7 @@ Three gate-level specifics for this change:
 
 - **Carried equivalent-mutant proofs do not survive the rewrite.** A proof about a recursive shape
   is not a proof about its iterative replacement. `merge.ts`'s `Promise.all` comment
-  (`merge.ts:419-425`) is the named one at risk — ADR-636 requires it re-proved against the new
+  (`merge.ts:419-425`) is the named one at risk — R-636 requires it re-proved against the new
   structure or removed. Do not carry the comment across and assume it still holds.
 - **`reports/api.json` is part of the gate, not an afterthought.** §A10: the TSDoc rewrites on
   `synthesizeTreeFromIndex`, `walkTree` and `walkWorkingTree` regenerate it on their own. Commit

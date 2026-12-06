@@ -42,7 +42,7 @@ JavaScript regex has no DoS-proof escape hatch on tsgit's runtime floor:
 
 A hand-written matcher that never backtracks is the only portable fix. The
 glob grammar (`*`, `?`, `**`, `**/`, literals) is regular and small, so a
-linear matcher is short and total. See [ADR-077](../adr/077-linear-glob-matcher.md).
+linear matcher is short and total. See [R-077](../RULINGS.md).
 
 ## 3. The `GlobMatcher` interface
 
@@ -148,7 +148,7 @@ so it **does** match `'a\nb'`. This is an **intentional** correction: git's
 `**` (via `fnmatch`/`wildmatch`) spans any byte, newline included; the old
 regex's exclusion was a latent bug. Git itself rejects most control bytes in
 tracked paths, so the divergence is unobservable for real repositories — but
-where it shows, the new behaviour is the git-faithful one. ADR-077 records
+where it shows, the new behaviour is the git-faithful one. R-077 records
 this. The property-based equivalence test (§8) restricts generated paths to
 line-terminator-free strings precisely because that is the domain on which the
 two implementations are required to agree.
@@ -206,7 +206,7 @@ must stay green unchanged — the behavioural contract is identical.
 
 1. **Linear matcher, not a "safe regex"** — atomic groups / possessive
    quantifiers are not portable to tsgit's runtime floor; a regex timeout is
-   impossible in JS ([ADR-077](../adr/077-linear-glob-matcher.md)).
+   impossible in JS ([R-077](../RULINGS.md)).
 2. **`compileGlob` returns a `GlobMatcher` (`{ test }`)** — a drop-in for the
    `RegExp` shape every call site already used; zero call-site churn.
 3. **`SparseRule.regex` → `SparseRule.matcher`** — the field no longer holds a
@@ -218,4 +218,4 @@ must stay green unchanged — the behavioural contract is identical.
 
 | ADR | Title |
 |-----|-------|
-| [077](../adr/077-linear-glob-matcher.md) | `compileGlob` compiles to a linear, non-backtracking matcher |
+| [R-077](../RULINGS.md) | `compileGlob` compiles to a linear, non-backtracking matcher |

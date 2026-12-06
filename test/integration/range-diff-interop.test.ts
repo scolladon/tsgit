@@ -6,7 +6,7 @@
  * exact + min-cost matching, the integer-division creation threshold, and the
  * interleaved output order — is what is pinned; the library emits no line. The
  * structured `diffOfDiffs` is additionally checked present + non-trivial for a
- * changed pair (its rendered body is a caller projection, per ADR-279).
+ * changed pair (its rendered body is a caller projection, per R-279).
  *
  * @proves
  *   surface:        rangeDiff

@@ -5,15 +5,15 @@
 > the int-typed valueless refusal on top — a NEW error code distinct from `CONFIG_MISSING_VALUE`,
 > reconstructing git's single-line `fatal: bad numeric config value '' for '<key>' in file <F>: invalid unit`
 > (half 2).
-> Status: accepted (decisions locked — see Decisions (resolved) below + ADRs 353–354)
+> Status: accepted (decisions locked — see Decisions (resolved) below + R-353–R-354)
 
 ## Context
 
-git resolves a NULL (valueless) config value lazily, per typed accessor. ADR-314 represents
-the valueless entry as `value: null` on the porcelain read surfaces; ADR-315 (D4) merges valueless
-**string** fields into `ParsedConfig` as absent. 24.9l (ADRs 327–329) then closed the string-typed
+git resolves a NULL (valueless) config value lazily, per typed accessor. R-314 represents
+the valueless entry as `value: null` on the porcelain read surfaces; R-315 (D4) merges valueless
+**string** fields into `ParsedConfig` as absent. 24.9l (R-327–R-329) then closed the string-typed
 *refusal* divergence for identity + remote-URL, shipping the reusable enabler this change extends;
-24.9r (ADRs 346–350) widened it across every remaining string-typed key, including the `[core]`
+24.9r (R-346–R-350) widened it across every remaining string-typed key, including the `[core]`
 path-likes via a shared **eager-broad** gate. The valueless infra now in place (all on this branch):
 
 - `findFirstValuelessEntry(ctx, section, subsection, keys)` (`src/application/primitives/config-read.ts` ~L145)
@@ -40,7 +40,7 @@ string / string[] fields and their maps — confirmed NO int field and NO numeri
 in `src`. The user decided to **bundle the prerequisite**: this change introduces the first real
 int-typed key AND the int valueless refusal together.
 
-ADR-226 (prime directive) binds observable behaviour byte-for-byte; ADR-249 refines it: faithfulness
+R-226 (prime directive) binds observable behaviour byte-for-byte; R-249 refines it: faithfulness
 binds DATA + on-disk state + refusal conditions, NOT rendered stdout. The library emits the structured
 error; the interop test reconstructs git's single line from the fields and diffs against real git.
 
@@ -82,7 +82,7 @@ When this ships:
    consuming read refuses with a **NEW** error code (candidate 2), distinct from `CONFIG_MISSING_VALUE`,
    carrying the fields needed to reconstruct git's exact single line
    `fatal: bad numeric config value '' for '<key>' in file <F>: invalid unit` (exit-128 equivalent).
-   The library emits no rendered string (ADR-249).
+   The library emits no rendered string (R-249).
 4. The refusal fires **precisely** where git dies and never where git succeeds. The pinned matrix below
    fixes the exact command boundary (operational surface dies; config porcelain `--list`/`--get` survives —
    the same split 24.9r's eager gate already reproduces).
@@ -93,7 +93,7 @@ When this ships:
 6. No regression on the **absent** path: a wholly-absent key keeps git's documented default (the consumed
    behaviour's fallback — e.g. loose level defaults to `Z_BEST_SPEED`).
 7. Porcelain `config --get`/`--list`/`getRegexp` still succeed on the valueless int entry (it stays
-   `value: null` on the porcelain surface per ADR-314 — unchanged).
+   `value: null` on the porcelain surface per R-314 — unchanged).
 8. The new int field and refusal are scoped to the ONE chosen key; other int-ish keys git reads numerically
    stay unparsed (lenient, as today) — see Out of scope.
 
@@ -223,7 +223,7 @@ the new int error on failure (it has the `key`/`source` from its caller — see 
 fallback source, resolve the two at read time into a single `looseCompression` effective value, or carry
 both — plan decides the field shape). `applyCoreEntry` (config-read.ts ~L949) gains an `loosecompression`/
 `compression` branch that, on a NON-null value, parses via `parseGitInt`. The valueless (`null`) case
-keeps merging as absent (ADR-315 D4 unchanged) — the refusal is NOT at merge time (porcelain must
+keeps merging as absent (R-315 D4 unchanged) — the refusal is NOT at merge time (porcelain must
 survive); it rides the eager gate.
 
 **Half 2 — the refusal.** Add `INT` error + an int sibling guard:
@@ -250,7 +250,7 @@ survive); it rides the eager gate.
   The faithful shape is therefore ONE file-line scan over the UNION of both keysets that dispatches the
   error SHAPE by which key the first valueless entry is. The exact mechanism (a new union-aware finder, or
   reuse `findFirstValuelessEntry` for each class and compare the two results' `line`, throwing the lower)
-  is candidate 6 — an implementation-shape sub-question for the plan/ADR, the same kind ADR-346 left to
+  is candidate 6 — an implementation-shape sub-question for the plan/ADR, the same kind R-346 left to
   the 24.9r design.
 
 This keeps the int refusal a SMALL addition to a proven gate (the eager-broad surface is already wired and
@@ -287,26 +287,26 @@ The designer NEVER decides these; the user does, in the ADR phase.
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
 | 1 | **Which int config key + consuming site** (the prerequisite) | **(A)** `core.loosecompression` (fallback `core.compression`) consumed at loose-object write — `ParsedConfig.core.looseCompression: number`; valueless rides the EXISTING eager-broad `assertNoValuelessCorePaths` gate (pinned: same death surface). **(B)** `core.repositoryformatversion` read+validated at repo open — no port change, but a NEW repo-open gate, valueless death has NO porcelain bypass (config --list dies too), plus a separate `Expected git repo version` validation shape. **(C)** another int key — none is consumed by tsgit today (`abbrev`/`bigFileThreshold`/`gc.*` all unread), so any other choice ALSO invents a consuming site. | **(A)** | A is the ONLY candidate whose valueless death reuses the proven 24.9r eager-broad gate verbatim (pinned identical surface), making half 2 nearly free; its consumed behaviour is real and always-exercised. Its tension — loose disk bytes are out of the faithfulness contract (equivalence-under-readback) and 2/3 adapters can't set a level — is bounded and isolated to candidate 3 (whether/where to honour the valid level); the int *parse + refusal* (24.9s's actual subject) is fully faithful regardless. B adds the most NEW surface (repo-open gate + version validation), has no porcelain split to reuse, and `repositoryformatversion` is genuinely needed only when tsgit starts enforcing repo formats — a larger feature than 24.9s. C has no free lunch. **User decides the key + site.** |
-| 2 | **New error code name + exact data fields** | **(a)** `CONFIG_BAD_NUMERIC_VALUE { key, source, value, reason }` — `value` is the read string (`''` for valueless), `reason` ∈ `{'invalid unit','out of range'[, 'bad zlib compression level']}`; render `bad numeric config value '<value>' for '<key>' in file <source>: <reason>` (UNquoted file). **(b)** `CONFIG_BAD_NUMERIC_VALUE { key, source }` only — hardcode `value: ''` + `reason: 'invalid unit'` in the renderer (valueless-only scope). **(c)** extend `CONFIG_MISSING_VALUE` with a `numeric?: true` discriminator instead of a new code. | **(a)** | (a) carries every byte the interop test reconstructs (value + reason vary across git's int suffixes) and leaves room for candidate 4 without reshaping; the field set mirrors git's message structure 1:1. (b) is minimal but can't represent `out of range` / non-empty-value rows, forcing a reshape the moment candidate 4 widens scope. (c) conflates two genuinely different git messages (different line count, prefix, file-token quoting, presence of `line`) — the same discriminated-union-clarity argument ADR-328 used to reject overloading `CONFIG_PARSE_ERROR`. The int shape has NO `line` field, unlike `CONFIG_MISSING_VALUE` — a structural mismatch. **User decides the name + fields.** |
+| 2 | **New error code name + exact data fields** | **(a)** `CONFIG_BAD_NUMERIC_VALUE { key, source, value, reason }` — `value` is the read string (`''` for valueless), `reason` ∈ `{'invalid unit','out of range'[, 'bad zlib compression level']}`; render `bad numeric config value '<value>' for '<key>' in file <source>: <reason>` (UNquoted file). **(b)** `CONFIG_BAD_NUMERIC_VALUE { key, source }` only — hardcode `value: ''` + `reason: 'invalid unit'` in the renderer (valueless-only scope). **(c)** extend `CONFIG_MISSING_VALUE` with a `numeric?: true` discriminator instead of a new code. | **(a)** | (a) carries every byte the interop test reconstructs (value + reason vary across git's int suffixes) and leaves room for candidate 4 without reshaping; the field set mirrors git's message structure 1:1. (b) is minimal but can't represent `out of range` / non-empty-value rows, forcing a reshape the moment candidate 4 widens scope. (c) conflates two genuinely different git messages (different line count, prefix, file-token quoting, presence of `line`) — the same discriminated-union-clarity argument R-328 used to reject overloading `CONFIG_PARSE_ERROR`. The int shape has NO `line` field, unlike `CONFIG_MISSING_VALUE` — a structural mismatch. **User decides the name + fields.** |
 | 3 | **Whether/where to HONOUR the valid level** (only meaningful for candidate 1=A; determines whether the prerequisite is genuinely "consumed") | **(a)** Honour on `NodeCompressor` only — widen the `Compressor` port `deflate(data, level?)`, NodeCompressor passes `{ level }`, memory+browser accept+ignore (CompressionStream has no level), `write-object.ts` passes `config.core?.looseCompression`. **(b)** Honour on ALL adapters that can — same, and additionally try a level-capable Web-Streams path on memory/browser if one exists (none does today → effectively (a)). **(c)** Do NOT honour — parse-and-refuse only; the key is read into `ParsedConfig` but its valid value never changes loose bytes. | **(a)** | Requirement 2 (the prerequisite must be GENUINELY consumed, not invented) is met by (a): a valid level changes real loose-object bytes on the production adapter, verified against git's pinned `78da`. The cross-adapter gap is faithful, not a divergence — loose disk bytes are explicitly out of contract (equivalence-under-readback), and memory/browser already produce a non-git level today; accepting+ignoring `level` preserves that exactly. (b) is (a) in practice (no level-capable Web-Streams API exists). (c) makes the key NOT actually consumed — it would parse a value that does nothing, hollowing the prerequisite and failing requirement 2 (the refusal would still work, but "genuinely-consumed int key" would be false). Recommend (a). **User decides whether/where to honour.** |
 | 4 | **Int parser scope: which valued-invalid suffixes** | **(a)** Faithful parser (units k/m/g, `0x`, sign), refuse ONLY the valueless case (`invalid unit` on `''`); leave VALUED-but-invalid (`abc`, `2147483648` out-of-range, `99` zlib-range) as documented follow-ups. **(b)** Faithful parser + refuse ALL generic int-parse failures (`invalid unit` AND `out of range`), leave the key-specific `bad zlib compression level` range-check as a follow-up. **(c)** Full parity: `invalid unit` + `out of range` + `bad zlib compression level`, all three shapes. | **(b)** | 24.9s's named requirement is the valueless (`invalid unit`) shape; (a) delivers exactly that but ships a parser whose `out of range` branch is dead until a follow-up — a half-built total function. (b) makes the parser a COMPLETE faithful int parser (both generic numeric shapes), the natural unit for a "faithful int parser" primitive and a clean property-test target, deferring only the *consumer-specific* zlib range-check (a different concern from int parsing). (c) is fullest fidelity but couples the generic int primitive to one consumer's range rule and adds a third error shape — more than 24.9s needs. Recommend (b): a complete int parser, defer only the consumer-specific zlib check. **User decides the scope.** |
-| 5 | **Backlog / ADR split for the bundled prerequisite** | **(a)** One ADR covering both halves (key choice + error shape), 24.9s checks off, NO new backlog entry. **(b)** Two ADRs — one for the prerequisite (int key + parser + honouring, decisions 1/3/4), one for the refusal (error shape, decision 2) — 24.9s checks off, prerequisite recorded as a sub-bullet. **(c)** Split into two backlog entries: a new prerequisite entry + 24.9s (the refusal), each its own PR. | **(b)** | The two halves are genuinely separable load-bearing decisions (the consuming-site choice is independent of the error shape), matching how 24.9l split detection (ADR-327) / error shape (ADR-328) / scope (ADR-329) into distinct ADRs — the house style. (a) under-records a real architectural decision (the FIRST int-typed config surface + a port change). (c) over-fragments delivery: the user explicitly chose to BUNDLE them in one change, so two PRs contradicts the brief. Recommend (b): two ADRs, one PR, 24.9s closes. **User decides the split.** |
+| 5 | **Backlog / ADR split for the bundled prerequisite** | **(a)** One ADR covering both halves (key choice + error shape), 24.9s checks off, NO new backlog entry. **(b)** Two ADRs — one for the prerequisite (int key + parser + honouring, decisions 1/3/4), one for the refusal (error shape, decision 2) — 24.9s checks off, prerequisite recorded as a sub-bullet. **(c)** Split into two backlog entries: a new prerequisite entry + 24.9s (the refusal), each its own PR. | **(b)** | The two halves are genuinely separable load-bearing decisions (the consuming-site choice is independent of the error shape), matching how 24.9l split detection (R-327) / error shape (R-328) / scope (R-329) into distinct ADRs — the house style. (a) under-records a real architectural decision (the FIRST int-typed config surface + a port change). (c) over-fragments delivery: the user explicitly chose to BUNDLE them in one change, so two PRs contradicts the brief. Recommend (b): two ADRs, one PR, 24.9s closes. **User decides the split.** |
 | 6 | **Cross-class file-line ordering mechanism** (implementation-shape; only for candidate 1=A's eager gate) | **(a)** A new union-aware finder that scans `[core]` once and returns the first valueless entry plus which key-CLASS it is (string vs int), so the gate throws the matching shape. **(b)** Reuse `findFirstValuelessEntry` per class, compare the two results' `line`, throw the lower-line one's shape (tie impossible — distinct lines). **(c)** Accept a documented divergence: fixed string-then-int order (always reports the string key when both co-exist). | **(b)** | git reports the earlier-by-file-line `[core]` key across both classes (pinned: order A → string, order B → int). (b) reproduces this with ZERO new primitive — two existing finder calls + a `line` compare — and stays mutation-test-friendly. (a) is cleaner conceptually but adds a new finder paralleling the proven one for a rare co-existence case. (c) is a real refusal-condition divergence the prime directive forbids (order B would report the wrong key) — only acceptable if the co-existence case is judged impossible, which it is not. Recommend (b). **User decides (or ratifies the impl-shape in the plan).** |
 
 ## Decisions (resolved)
 
-Locked in the ADR phase (ADRs 353 prerequisite / 354 refusal). The candidate table above is the historical record; these are what ships:
+Locked in the ADR phase (R-353 prerequisite / 354 refusal). The candidate table above is the historical record; these are what ships:
 
 | # | Choice | Resolved |
 |---|---|---|
 | 1 | Int key + site | **A** — `core.loosecompression` (fallback `core.compression`), consumed at loose-object write. |
 | 2 | Error code | **a** — `CONFIG_BAD_NUMERIC_VALUE { key, source, value, reason }`; render `bad numeric config value '<value>' for '<key>' in file <source>: <reason>` (unquoted file, no `at line`). |
 | 3 | Honour level | **b** — honour on every adapter that *can*; under the zero-dep invariant that is `NodeCompressor` (`deflateSync({level})`), memory/browser accept + ignore (Web `CompressionStream` has no level). |
-| 4 | Parser scope | **c** (scope expanded during synthesis — ADR-355) — full git parity: `parseGitInt` is the complete parser (`invalid unit` + `out of range`) AND the consumer-specific `bad zlib compression level` (`-1..9`) range-check is enforced eagerly via a new `CONFIG_BAD_ZLIB_LEVEL` code. (Originally **b** — defer the zlib check — reversed by the user.) |
+| 4 | Parser scope | **c** (scope expanded during synthesis — R-355) — full git parity: `parseGitInt` is the complete parser (`invalid unit` + `out of range`) AND the consumer-specific `bad zlib compression level` (`-1..9`) range-check is enforced eagerly via a new `CONFIG_BAD_ZLIB_LEVEL` code. (Originally **b** — defer the zlib check — reversed by the user.) |
 | 5 | ADR/PR split | **b** — two ADRs (353, 354), one PR; 24.9s closes; prerequisite a sub-bullet. |
 | 6 | Cross-class ordering | **b** — two `findFirstValuelessEntry` calls + `line` compare; throw the lower-line entry's shape. |
 
-**Zlib-range validation (load-bearing, ADR-355 — supersedes the original deferred-refusal guard).** A valid int outside zlib's `-1..9` domain (e.g. `core.loosecompression=99`) is now **refused eagerly** with `CONFIG_BAD_ZLIB_LEVEL { level }` (git's bare `fatal: bad zlib compression level <N>`) on every operational command, matching git's `git_default_config`. `write-object`'s honour guard (apply only when `-1..9`, else adapter default — Node `deflateSync` throws `ERR_OUT_OF_RANGE` otherwise; empirically `0→7801`, `9→78da`, `-1→789c`) remains as a defensive fallback for any non-operational direct-primitive write that bypasses the eager gate. The earlier "documented under-refusal" (silently defaulting `=99`) is closed.
+**Zlib-range validation (load-bearing, R-355 — supersedes the original deferred-refusal guard).** A valid int outside zlib's `-1..9` domain (e.g. `core.loosecompression=99`) is now **refused eagerly** with `CONFIG_BAD_ZLIB_LEVEL { level }` (git's bare `fatal: bad zlib compression level <N>`) on every operational command, matching git's `git_default_config`. `write-object`'s honour guard (apply only when `-1..9`, else adapter default — Node `deflateSync` throws `ERR_OUT_OF_RANGE` otherwise; empirically `0→7801`, `9→78da`, `-1→789c`) remains as a defensive fallback for any non-operational direct-primitive write that bypasses the eager gate. The earlier "documented under-refusal" (silently defaulting `=99`) is closed.
 
 ## Consuming-site map (verified against worktree source)
 
@@ -398,7 +398,7 @@ concurrency).
   `.data` (`code`, `value`, `reason`) individually, isolated per row (mutation-resistant). Each guard
   condition (unit suffix vs trailing garbage vs empty) gets an isolated test.
 - **`applyCoreEntry` / `ParsedConfig`** — valued int → `core.looseCompression` populated;
-  `loosecompression` over `compression` precedence; valueless int → field absent (ADR-315 D4), NOT a
+  `loosecompression` over `compression` precedence; valueless int → field absent (R-315 D4), NOT a
   parse-time throw (porcelain survival).
 - **int guard + eager gate** — valueless int → `CONFIG_BAD_NUMERIC_VALUE` with the right
   `{key,value,reason,source}`; valued or absent int → no-op; an isolated test that the config porcelain
@@ -470,7 +470,7 @@ shipping set. The planner expands each with its full pre-chewed context block.
 
 Slice 1's parser ships the COMPLETE generic int parser (`invalid unit` + `out of range`) per decision 4.
 
-### Expansion slices (decision 4 → full parity, ADR-355 — added during synthesis)
+### Expansion slices (decision 4 → full parity, R-355 — added during synthesis)
 
 git pins (git 2.54.0, mktemp): `abc`/`1.5`/`5x` → `bad numeric config value '<v>' … invalid unit`;
 `999…` (over int64) → `… out of range`; `10`/`99`/`100`/`-2` → bare `bad zlib compression level <N>`;
@@ -496,7 +496,7 @@ by file line (string path-likes interleaved).
 
 ## Out of scope
 
-- **Valued-but-invalid int refusal** — NOW IN SCOPE (decision 4 expanded to full parity, ADR-355):
+- **Valued-but-invalid int refusal** — NOW IN SCOPE (decision 4 expanded to full parity, R-355):
   `abc`/`1.5`/`5x` → `CONFIG_BAD_NUMERIC_VALUE` (value, `invalid unit`); over-int64 → (value, `out of
   range`); a valid int outside `-1..9` (`10`/`99`/`-2`/`100`) → `CONFIG_BAD_ZLIB_LEVEL { level }`. All
   validated eagerly per git's `git_default_config`. See the expansion slices below.
@@ -512,6 +512,6 @@ by file line (string path-likes interleaved).
   refusal would each be a new guard call on the proven pattern.
 - **`core.repositoryformatversion` validation** (the `Expected git repo version` shape) — only relevant if
   candidate 1 = B; otherwise out (tsgit does not enforce repo format today).
-- **The string-typed mechanism / error shape** — fixed by ADRs 327/328 and unchanged; the int shape is a
+- **The string-typed mechanism / error shape** — fixed by R-327/R-328 and unchanged; the int shape is a
   PARALLEL code, not a reshaping of `CONFIG_MISSING_VALUE`.
-- **Writing valueless int entries** — git's CLI cannot; not a surface (ADR-314/315 D5).
+- **Writing valueless int entries** — git's CLI cannot; not a surface (R-314/R-315 D5).

@@ -10,7 +10,7 @@ import {
 } from '../rebase.js';
 
 /**
- * The nested-namespace surface for `repo.rebase.*` (ADR-181/192/230). Each method
+ * The nested-namespace surface for `repo.rebase.*` (R-181/R-192/R-230). Each method
  * runs the caller-supplied `guard()` first (so a disposed repository throws before
  * any work) and forwards to the Context-aware command. Frozen.
  */

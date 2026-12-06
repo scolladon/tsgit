@@ -201,13 +201,13 @@ message). Interop: new `test/integration/rebase-empty-pick-stop-interop.test.ts`
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (prime directive). ADR-249: the stop is a result kind with `commit` and `remaining`,
+- R-226 (prime directive). R-249: the stop is a result kind with `commit` and `remaining`,
   never git's advice text.
-- ADR-1297 and `finishReplayStop`: an empty stop runs the `status` class check where git's
+- R-1297 and `finishReplayStop`: an empty stop runs the `status` class check where git's
   `commit` child dies, after the stop state is written (C1).
-- ADR-1287 / ADR-1294 / D-6: an added optional member is `feat`. A widened exported output
-  union is `feat!` (ADR-1294: a consumer's exhaustive `switch` stops compiling).
-- ADR-1170 (filing bar): this run closes 32.93. G-g and G-h are put to the user, not filed.
+- R-1287 / R-1294 / D-6: an added optional member is `feat`. A widened exported output
+  union is `feat!` (R-1294: a consumer's exhaustive `switch` stops compiling).
+- R-1170 (filing bar): this run closes 32.93. G-g and G-h are put to the user, not filed.
 - DOCTRINE: D-2 (G-c, G-e, G-f), D-5 (G-d), D-6 (DC-1), D-8 (the `status` check validates only
   keys tsgit reads, already true of the class). D-3: no returning method starts throwing,
   because `rebase.run` already throws config refusals. D-4: no data-destroying arm. D-7: no new
@@ -352,7 +352,7 @@ R14 followed by `merge`, which git accepts.
 ### 7. Public API and breaking classification
 
 - `RebaseResult` gains `empty` (DC-1 A). `PullResult` widens through it. `reports/api.json`
-  regenerates. Per ADR-1294 that is `feat(rebase)!:`.
+  regenerates. Per R-1294 that is `feat(rebase)!:`.
 - G-c, G-d, G-f, and G-e's reflog and author: verdict or value changes only (D-6) →
   `fix(rebase):` / `fix(commit):`.
 
@@ -369,21 +369,21 @@ R14 followed by `merge`, which git accepts.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-1 | How the stop is returned | A: new kind `{ kind: 'empty'; commit; remaining }` (cherry-pick's shape), `feat(rebase)!` · B: `stopped` plus an optional `reason: 'edit' \| 'empty'`, `feat` without `!` · C: `conflict` with an empty `conflicts` list | A | git's state is different, and B misleads callers: at an edit stop HEAD *is* the replayed commit, while at an empty stop no commit exists. Today's `stopped` callers would amend the wrong commit. C says "resolve conflicts" when there are none. A matches `CherryPickResult`'s `empty`. ADR-1294 already rules a widened output union `!` |
+| DC-1 | How the stop is returned | A: new kind `{ kind: 'empty'; commit; remaining }` (cherry-pick's shape), `feat(rebase)!` · B: `stopped` plus an optional `reason: 'edit' \| 'empty'`, `feat` without `!` · C: `conflict` with an empty `conflicts` list | A | git's state is different, and B misleads callers: at an edit stop HEAD *is* the replayed commit, while at an empty stop no commit exists. Today's `stopped` callers would amend the wrong commit. C says "resolve conflicts" when there are none. A matches `CherryPickResult`'s `empty`. R-1294 already rules a widened output union `!` |
 | DC-2 | How a resumed flat loop learns the policy | A: read `drop_redundant_commits` presence (the file git reads), into `ReplayContext.onEmpty` · B: route any state without the file through the interactive loop · C: a tsgit-only marker file | A | A is git's own model, and cross-tool resumes (X7) only work through the file git writes. B would push flat `--rebase-merges` resumes (`label`/`reset`/`merge` lines) into a loop that cannot run them. C breaks cross-tool resume |
 | DC-3 | Expose `--empty=drop\|keep\|stop` | A: no option. `-i` always stops, flat always drops (git's defaults) · B: `empty` on interactive runs only · C: `empty` on both | A | Nobody asked for it, and the brief is the default behaviour. E3, E4 and E6 are pinned here if a caller asks later. B and C add surface and size this fix does not need |
-| DC-4 | G-g: a fixup/squash that empties its group (F1–F3) | A: fold here. `meldGroupMember` stops with git's F1 state (staged index, `amend`, the group files, `MERGE_MSG`) and returns `empty` for the member. `continue` amends allowing empty (F2), `skip` keeps (F3) · B: one ledger row in `docs/known-divergences.md` (data integrity, so above the ADR-1170 bar: ask before filing) · C: an IMPACT line only | A | Same family and impact as 32.93: tsgit writes an empty commit where git stops. It also reuses the result kind DC-1 adds. No doctrine forces it (a seam this change does not edit), so the user decides. Cost: about one implementation part and 3 interop rows. Pin squash's variant at implementation |
+| DC-4 | G-g: a fixup/squash that empties its group (F1–F3) | A: fold here. `meldGroupMember` stops with git's F1 state (staged index, `amend`, the group files, `MERGE_MSG`) and returns `empty` for the member. `continue` amends allowing empty (F2), `skip` keeps (F3) · B: one ledger row in `docs/known-divergences.md` (data integrity, so above the R-1170 bar: ask before filing) · C: an IMPACT line only | A | Same family and impact as 32.93: tsgit writes an empty commit where git stops. It also reuses the result kind DC-1 adds. No doctrine forces it (a seam this change does not edit), so the user decides. Cost: about one implementation part and 3 interop rows. Pin squash's variant at implementation |
 | DC-5 | Reach of G-f (`REBASE_HEAD` lifetime) | A: the whole rule (deleted per line, kept at finish) for every stop kind, one pin per consumer (D-2) · B: only the empty stop's finish · C: ledger | A | D-2's second trigger: the new last-line rows inherit the shared finish's divergence, and a rule split by stop kind is not git's. Cost: one more pin each for the conflict and edit stops, plus the pending-marker ripple of §6 (the rebase marker moves from `REBASE_HEAD` to `rebase-merge/` for every `assertNoPendingOperation` consumer). Choose C if that ripple is judged out of proportion: it parks a cosmetic leftover ref, not data |
 
 ### Settled by doctrine, not candidates
 
 | Point | Settled by |
 |---|---|
-| `status` check after the state is written (C1–C3) | brief, ADR-1297, the `finishReplayStop` precedent |
+| `status` check after the state is written (C1–C3) | brief, R-1297, the `finishReplayStop` precedent |
 | G-c: the flat resume keeps the `-i` policy | D-2 (a row this change makes reachable), lesson 028 |
 | G-d: clear `MERGE_MSG` (conflict stops too) and `CHERRY_PICK_HEAD` on clean continue and on skip | D-5 (functions this change edits) |
 | G-e: `commit (rebase)` label and the picked commit's author, pinned for both the rebase and cherry-pick consumers | D-2 |
-| `fix` for verdict changes, `!` only for the union | D-6, ADR-1294 |
+| `fix` for verdict changes, `!` only for the union | D-6, R-1294 |
 | No perf gate | D-7 not triggered |
 | 32.95 / 32.96 out of scope | brief; loci untouched |
 

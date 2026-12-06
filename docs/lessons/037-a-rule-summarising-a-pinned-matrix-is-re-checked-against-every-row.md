@@ -22,7 +22,7 @@ last-verified: 2026-11-12
 The design for grep's `diff` attribute pinned a matrix against git 2.56.0. One of its rows
 said a path-less blob turns binary under `diff.default.binary=true`. Requirement 3 then
 summarised the targets that read no attribute as "their verdict stays the sniff", and
-ADR-1179 repeated it for tree objects. The plan, five parts and a green gate followed the
+R-1179 repeated it for tree objects. The plan, five parts and a green gate followed the
 summary. The code reviewer re-probed git and found tree objects and path-less blobs still
 take the `default` driver: `Binary file HEAD^{tree}:f1 matches`. The matrix row had been
 right all along, but nothing read it once the summary existed.

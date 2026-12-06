@@ -551,15 +551,15 @@ nothing in `resolveObject`/`tryLoose` inspects the throw *origin*. No swallow: t
 (if `lstat`'s parent somehow escaped — it can't, the fanout dir is inside `.git`)
 or the read propagates unchanged.
 
-##### Why ADR-343 is the established precedent (and it transfers)
+##### Why R-343 is the established precedent (and it transfers)
 
-ADR-343 ("Fold the untracked overwrite guard … with an lstat presence probe",
+R-343 ("Fold the untracked overwrite guard … with an lstat presence probe",
 accepted 2026-06-15) switched an untracked-**presence** probe from `ctx.fs.exists`
 to `ctx.fs.lstat` for exactly this reason: `fs.exists` **follows** the leaf and so
 mis-answers on a symlink, whereas `lstat` reports *presence without follow*. That
 is the same substitution proposed here (existence probe: `exists`→`lstat`).
 
-**Verified transfer — the semantics line up, not just the API.** ADR-343's driver
+**Verified transfer — the semantics line up, not just the API.** R-343's driver
 was **DG1**: a *dangling* untracked symlink must still count as "present" (git's
 untracked probe is `lstat`-based), and `fs.exists` regressed that by following the
 (broken) link and returning `false`. For the object-store probe the concern is the
@@ -568,7 +568,7 @@ untracked probe is `lstat`-based), and `fs.exists` regressed that by following t
 cases the fix is identical (probe presence with `lstat`, don't follow the leaf) and
 the *direction* is safe:
 
-- ADR-343 case (dangling link): `exists`=false (wrong) → `lstat`=present (right,
+- R-343 case (dangling link): `exists`=false (wrong) → `lstat`=present (right,
   git-faithful). The switch **fixes** an under-report.
 - Object-store case (a) normal loose: both agree "present" — no change.
 - Object-store case (c) escaping symlink: `exists`=throws-at-probe →
@@ -576,11 +576,11 @@ the *direction* is safe:
   **neutral** (not a regression, not a fix — the pathological case observably
   unchanged).
 
-So ADR-343's reasoning (lstat = presence-without-follow, git-faithful) applies
-directly, and the one place the object-store probe differs from ADR-343's untracked
+So R-343's reasoning (lstat = presence-without-follow, git-faithful) applies
+directly, and the one place the object-store probe differs from R-343's untracked
 probe (escaping vs dangling target) is precisely the case walk's case (c), which is
-shown neutral above. No new divergence; ADR-343 is a genuine precedent, not a
-name-drop. (Because the switch is *behaviour-preserving* here — unlike ADR-343,
+shown neutral above. No new divergence; R-343 is a genuine precedent, not a
+name-drop. (Because the switch is *behaviour-preserving* here — unlike R-343,
 which was a faithfulness *fix* — the object-store switch needs **no** ADR of its
 own; it is a performance-only mechanism change under an unchanged precedence.)
 
@@ -1156,7 +1156,7 @@ lstat-heavy `status`), with current self-share and expected direction:
 | log | read | 0.09 | 0.18 | — | `checkContainment`+`check` ↓; **`exists` ↓↓ (5e)** |
 
 Direction, not magnitude, is the gate (shares are self-relative and host-portable,
-ADR-475). Four expected shifts:
+R-475). Four expected shifts:
 
 1. **Lever A** removes the guaranteed microtask from `checkContainment`, `exists`,
    `symlink` → those self-shares drop, share moves onto genuine work frames.
@@ -1193,10 +1193,10 @@ Lever A additionally removes `exists`'s microtask component regardless.
 `docs/perf/baseline.json` (+ sibling `docs/perf/baseline.md`) in this PR as the
 new post-optimisation reference; quote before/after `checkContainment`, `check`,
 `lstat`, `resolveForMode`, and `exists` shares in the PR body (note whether the
-DC-9 cache bump landed, since the `exists` drop depends on it). ADR-475
+DC-9 cache bump landed, since the `exists` drop depends on it). R-475
 established the committed baseline as the moving optimisation-license + regression
 reference the 26.5 CI gate diffs against; 26.4 spends that license, so the artifact
-advances. `generatedOn` banner stays metadata, never compared (ADR-475).
+advances. `generatedOn` banner stays metadata, never compared (R-475).
 
 ## Mutation plan
 
@@ -1392,17 +1392,17 @@ prior draft recommended deferring B; the user included it.)
 
 Regenerate and commit `docs/perf/baseline.{json,md}` reflecting the
 post-optimisation shares; quote before/after in the PR body. `generatedOn` banner
-stays metadata (ADR-475).
+stays metadata (R-475).
 
 ### DC-4 — ADR need — **RATIFIED → no ADR anywhere in this PR**
 
 No standalone ADR for **any** shipping work (Levers A/B, finding (3), finding (5a),
 finding (5e)) — all behaviour-preserving, no git-precedence divergence, no
-public-contract change. ADR-475 already establishes the baseline-as-moving-reference
+public-contract change. R-475 already establishes the baseline-as-moving-reference
 policy, so committing an updated baseline is *using* that policy, not new policy — no
 ADR for DC-3 either. The one thing that *would* have needed an ADR — the pack-first
 reorder — was **rejected** (DC-7), so DC-8 is N/A. The `exists`→`lstat` probe switch
-(finding 5e) rides the **existing** ADR-343 precedent (verified to transfer), so it
+(finding 5e) rides the **existing** R-343 precedent (verified to transfer), so it
 needs no ADR of its own.
 
 **Re-assessment (finding (3) caching policy): no new ADR.** Finding (3) does
@@ -1465,7 +1465,7 @@ prior draft's Option-A/reorder recommendation.)
 
 The reorder is not happening, so its ADR is moot. The remaining exists-share work
 (5a + 5e) is behaviour-preserving under an unchanged precedence and needs **no**
-ADR — consistent with DC-4's verdict for the rest of the refactor. ADR-343 is cited
+ADR — consistent with DC-4's verdict for the rest of the refactor. R-343 is cited
 as the *established precedent* for the `exists`→`lstat` presence-probe substitution
 (verified to transfer — see finding (5)), which is what lets 5e ship without a new
 ADR.

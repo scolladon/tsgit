@@ -1,6 +1,6 @@
 /**
  * Tier-1 `describe` command — name a commit by its nearest reachable tag,
- * faithful to `git describe` (ADR-249). Returns structured data only: the chosen
+ * faithful to `git describe` (R-249). Returns structured data only: the chosen
  * ref, its describe short-name, the commit distance, the target oid, and the
  * exact/dirty flags. The library renders no line and abbreviates no oid —
  * assembling `<name>-<distance>-g<abbrev>` is the caller's responsibility.

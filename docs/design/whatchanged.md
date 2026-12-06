@@ -5,7 +5,7 @@
 Ship the Tier-1 `whatchanged` command — git's `git whatchanged`: walk the
 commits reachable from a revision and pair each one with the **raw structured
 changes** it introduced. Like every Phase-23 inspection command it returns
-**structured data only** (ADR-249): per-commit the `log` projection (oids,
+**structured data only** (R-249): per-commit the `log` projection (oids,
 identities, message) plus a `TreeDiff` of the changes against the first parent
 (root: against the empty tree). The `--raw` line rendering (`:<mode> <mode>
 <sha> <sha> <status>\t<path>`), oid abbreviation, and date formatting are
@@ -28,13 +28,13 @@ its **observable data behaviour** is stable and is what we replicate:
 3. **Rename detection is ON by default** (`diff.renames` defaults true): a pure
    rename renders `R100\told\tnew`, not `D` + `A`. Verified: the `R100` line
    appears with no `-M` flag; `-c diff.renames=false` flips it back to `D`+`A`.
-   This matches `show`'s hardcoded-on rename detection (ADR-242), and diverges
+   This matches `show`'s hardcoded-on rename detection (R-242), and diverges
    from `diff`'s opt-in.
 4. **Empty commits are emitted** with an empty change set (header, no `:` lines).
 5. **`-n <limit>` counts emitted (post-`--no-merges`) commits.**
 6. **Default walk order = `git log` order** — every reachable commit across all
    parents, newest committer-date first (the read model `walkCommitsByDate`,
-   ADR-261/273). `--first-parent` follows only the first parent.
+   R-261/R-273). `--first-parent` follows only the first parent.
 
 The raw `sha` field is abbreviated to `core.abbrev`; `--abbrev=40` forces full
 40-hex oids, which lets the interop test reconstruct the raw lines from the

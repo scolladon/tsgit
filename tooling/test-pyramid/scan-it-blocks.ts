@@ -2,7 +2,7 @@
  * Shared paren/brace scanner for vitest `it(...)` / `test(...)` blocks.
  *
  * Used by every per-heuristic detector in `tooling/test-pyramid/**`. Strategy
- * mirrors ADR-097's regex/brace approach: locate each top-level test opener,
+ * mirrors R-097's regex/brace approach: locate each top-level test opener,
  * extract the literal title, and slice the body out to the matching close
  * paren. Comments, string literals, and template-literal interpolations
  * inside test bodies can produce false positives — that risk is accepted
@@ -16,7 +16,7 @@ const SKIP_MODIFIERS = new Set(['skip', 'todo', 'fails']);
 //   it.skipIf(cond)('title', body)
 //   it.runIf(cond)('title', body)
 // The first parens hold an array / condition; the title sits in the next
-// parens. `isSkipped` semantics for skipIf/runIf are defined in ADR-120:
+// parens. `isSkipped` semantics for skipIf/runIf are defined in R-120:
 // the static scanner cannot evaluate the condition, so these blocks emit
 // `isSkipped: false` (like `each`) unless an explicit `skip`/`todo`/`fails`
 // is also chained.
@@ -33,7 +33,7 @@ export interface ItBlock {
   readonly isSkipped: boolean;
   // Offset of the opener within `source` (e.g. start of `it` / `test`).
   // Used by detect-bad-title to join `it()` records to their describe
-  // ancestors via source-offset containment (ADR-118).
+  // ancestors via source-offset containment (R-118).
   readonly openIdx: number;
 }
 
@@ -235,7 +235,7 @@ interface OpenerSpan {
 // Resolves the title/body span for a two-stage opener like
 // `it.each([…])('title', body)` — the inner call immediately following the
 // outer call's matching close. Returns `null` if that inner call is missing
-// or never closes (dropped silently, per ADR-097).
+// or never closes (dropped silently, per R-097).
 const resolveTwoStageSpan = (source: string, closeParen: number): OpenerSpan | null => {
   let next = closeParen + 1;
   while (next < source.length && isWhitespace(source[next]!)) next += 1;

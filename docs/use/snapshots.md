@@ -17,7 +17,7 @@ for await (const entry of tree.entries()) {
 }
 ```
 
-Three properties hold for every snapshot kind (design §8.0, ADR-149):
+Three properties hold for every snapshot kind (design §8.0, R-149):
 
 1. **Lazy** — no syscall until `.entries()` is consumed.
 2. **Atomic per handle** — the data captured on the first iteration is
@@ -170,7 +170,7 @@ The first abort wins; downstream iterators surface the abort as
 
 - [docs/understand/caching.md](../understand/caching.md) — caching protocol,
   generation tracking, racy-stat handling.
-- [docs/adr/148–161](../adr) — every design decision behind the
+- [R-148–R-161](../RULINGS.md) — every design decision behind the
   snapshot+join surface.
 - [docs/design/phase-20-1-snapshot-and-join.md](../design/phase-20-1-snapshot-and-join.md)
   — the full design spec.

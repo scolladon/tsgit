@@ -232,7 +232,7 @@ smuggled at runtime. The build cost is one new wireit recipe — `build:parity`
 `window.__tsgitParity`) and emitting `test/browser/parity-scenarios.bundle.js`.
 The Playwright `test:e2e` wireit recipe gains `build:parity` as a dependency,
 mirroring its existing dependency on `build`. The bundle output is
-`.gitignore`d. See ADR-127.
+`.gitignore`d. See R-127.
 
 ### 3.4 Deterministic fixtures
 

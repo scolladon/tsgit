@@ -28,7 +28,7 @@ Non-goals (this phase):
 
 ### 2.1 Tool choice
 
-[**lychee**](https://github.com/lycheeverse/lychee) (Rust, single binary, official GitHub Action). ADR-095 captures the comparison.
+[**lychee**](https://github.com/lycheeverse/lychee) (Rust, single binary, official GitHub Action). R-095 captures the comparison.
 
 Reasons over `markdown-link-check`:
 - 10–50× faster on a doc tree this size (single-binary, parallel by default)
@@ -76,7 +76,7 @@ No further enrichment needed — the line is enough to open the file and fix.
 
 ### 3.1 Source of truth
 
-The canonical surface enumeration is the `Repository` interface in `src/repository.ts` — every `repo.<command>` and `repo.primitives.<primitive>` binding the user touches lives there. Walking the index files (`src/index.{node,browser,default}.ts`) would double-count adapter detection logic and miss nothing the `Repository` interface doesn't already enumerate. ADR-096 records this pivot from the original backlog wording.
+The canonical surface enumeration is the `Repository` interface in `src/repository.ts` — every `repo.<command>` and `repo.primitives.<primitive>` binding the user touches lives there. Walking the index files (`src/index.{node,browser,default}.ts`) would double-count adapter detection logic and miss nothing the `Repository` interface doesn't already enumerate. R-096 records this pivot from the original backlog wording.
 
 The check parses `src/repository.ts` for two member sets:
 - Top-level `readonly <name>: ...` declarations inside `interface Repository { ... }` — minus the `primitives` and `ctx` and `dispose` members which are not surface commands
@@ -93,7 +93,7 @@ For each `<camelCase>` extracted:
 
 `scripts/check-doc-coverage.ts` — a pure Node script using `node --experimental-strip-types`. No ts-node, no compiled build.
 
-Parsing strategy: **regex-based, not TypeScript-AST-based**. The `Repository` interface follows a strict shape (`readonly <name>: BindCtx<...>` lines indented inside `interface Repository { ... }` and `primitives: { ... }`). A regex with anchors is sufficient and avoids pulling `typescript` as a script-time dependency (knip would complain). ADR-097 captures the trade-off.
+Parsing strategy: **regex-based, not TypeScript-AST-based**. The `Repository` interface follows a strict shape (`readonly <name>: BindCtx<...>` lines indented inside `interface Repository { ... }` and `primitives: { ... }`). A regex with anchors is sufficient and avoids pulling `typescript` as a script-time dependency (knip would complain). R-097 captures the trade-off.
 
 ```ts
 // Pseudocode
@@ -131,7 +131,7 @@ A small JSON allowlist (`scripts/check-doc-coverage.allowlist.json`) holds names
 
 ### 4.1 Approach
 
-The committed source of truth is **a JSON snapshot** at `reports/api.json`, not the rendered HTML tree at `reports/api/`. ADR-098 records this pivot from the original "directory" wording.
+The committed source of truth is **a JSON snapshot** at `reports/api.json`, not the rendered HTML tree at `reports/api/`. R-098 records this pivot from the original "directory" wording.
 
 Reasons over committing `reports/api/`:
 - TypeDoc emits 100+ HTML files for a surface this size. Every JSDoc tweak generates a wall of `.html` diffs that drown the meaningful change.
@@ -170,7 +170,7 @@ Any one is sufficient — a rename or a major API change typically touches both,
 
 ### 5.2 Warn-vs-block
 
-**Warn-only at land time.** Promoted to a blocking gate after one cycle of real-PR tuning (ADR-099). The first iteration writes a step-summary annotation and a PR comment; never `exit 1`.
+**Warn-only at land time.** Promoted to a blocking gate after one cycle of real-PR tuning (R-099). The first iteration writes a step-summary annotation and a PR comment; never `exit 1`.
 
 Rationale:
 - A new check that immediately blocks every PR teaches contributors to find a workaround. Warn-only lets the signal accumulate while the rules stabilise.
@@ -251,11 +251,11 @@ Three of the four mechanisms ship with unit tests; the fourth (path-based PR gat
 
 ## 10. ADRs landed with this design
 
-- **ADR-095** — Markdown link checker tool (lychee over markdown-link-check)
-- **ADR-096** — API drift source-of-truth: parse `src/repository.ts` Repository interface (not the per-runtime `index.*.ts` exports)
-- **ADR-097** — API drift parser: regex over TypeScript-AST
-- **ADR-098** — TypeDoc drift snapshot format: JSON over HTML directory
-- **ADR-099** — Path-based docs PR gate: warn-then-block ramp
+- **R-095** — Markdown link checker tool (lychee over markdown-link-check)
+- **R-096** — API drift source-of-truth: parse `src/repository.ts` Repository interface (not the per-runtime `index.*.ts` exports)
+- **R-097** — API drift parser: regex over TypeScript-AST
+- **R-098** — TypeDoc drift snapshot format: JSON over HTML directory
+- **R-099** — Path-based docs PR gate: warn-then-block ramp
 
 ## 11. Plan
 

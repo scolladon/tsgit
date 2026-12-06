@@ -3,7 +3,7 @@
 > Status: Draft. Backlog item **24.8** — "Hook coverage parity — `post-commit`,
 > `post-merge`, `post-checkout`, `prepare-commit-msg`, `pre-rebase`,
 > `post-rewrite`, server-side hooks. Layers over the 17.2 hook runner." Extends
-> the Phase 17.2 hook subsystem (`design/hooks.md`, ADRs 065–068). ADRs 299–301.
+> the Phase 17.2 hook subsystem (`design/hooks.md`, R-065–R-068). R-299–R-301.
 
 ## 1. Goal & scope
 
@@ -36,7 +36,7 @@ through a new non-throwing sibling, `runInformationalHook` (§4).
   `post-update`, `push-to-checkout`). tsgit is a **git client library**: it has
   no `receive-pack` server, so these hooks have **no firing site**. Building a
   server is a separate phase (Phase 25 transport territory, not 24.8). Decided
-  in [ADR-299](../adr/299-server-side-hooks-out-of-scope.md).
+  in [R-299](../RULINGS.md).
 - **`commit --amend` / `am` family** (`applypatch-msg`, `pre-applypatch`,
   `post-applypatch`) and **`pre-merge-commit`**. tsgit has no `--amend`, no
   `am`, and `merge` writes its commit directly (never through `git commit`), so
@@ -48,7 +48,7 @@ through a new non-throwing sibling, `runInformationalHook` (§4).
   freshly-created repo has only the non-executable `*.sample` hooks — so the
   call would be **observationally inert** (always `skipped`). There is no point
   in the program where a user could install a hook before clone's own checkout.
-  Omitted as inert; documented, not a divergence ([ADR-301](../adr/301-informational-hook-semantics.md)).
+  Omitted as inert; documented, not a divergence ([R-301](../RULINGS.md)).
 - **`pre-auto-gc`, `fsmonitor-watchman`, `sendemail-validate`.** No `gc`, no
   fsmonitor, no `send-email` in tsgit.
 - **Hook timeouts** and the **arbitrary-script-execution trust boundary** are
@@ -98,7 +98,7 @@ git's lifecycle hooks split cleanly:
   state are already the faithful end state), so it runs the hook and discards
   the exit code. This is **not** a swallowed error: the port never rejects, the
   hook ran to completion, and ignoring the exit code is the git-faithful policy
-  ([ADR-301](../adr/301-informational-hook-semantics.md)).
+  ([R-301](../RULINGS.md)).
 
 `post-checkout` deserves a note: git's docs say its exit status "becomes the
 exit status of `git checkout`", but the checkout itself is **not undone**. tsgit
@@ -424,9 +424,9 @@ assertions.
 
 | ADR | Decision |
 |-----|----------|
-| [299](../adr/299-server-side-hooks-out-of-scope.md) | Server-side hooks (`pre-receive`/`update`/`post-receive`/`post-update`) are **out of scope** — tsgit has no `receive-pack` server, so they have no firing site; a server is a separate phase. |
-| [300](../adr/300-extend-hook-name-union.md) | The six new hooks ship by **extending the `HookName` union + inserting calls**, exactly as 17.2's port was designed for — no new port, Context field, or adapter change. |
-| [301](../adr/301-informational-hook-semantics.md) | **Informational (`post-*`) hooks ignore their exit code** (non-throwing `runInformationalHook`), git-faithful; `prepare-commit-msg` runs even under `--no-verify`; `clone`'s `post-checkout` is omitted as observationally inert. |
+| [R-299](../RULINGS.md) | Server-side hooks (`pre-receive`/`update`/`post-receive`/`post-update`) are **out of scope** — tsgit has no `receive-pack` server, so they have no firing site; a server is a separate phase. |
+| [R-300](../RULINGS.md) | The six new hooks ship by **extending the `HookName` union + inserting calls**, exactly as 17.2's port was designed for — no new port, Context field, or adapter change. |
+| [R-301](../RULINGS.md) | **Informational (`post-*`) hooks ignore their exit code** (non-throwing `runInformationalHook`), git-faithful; `prepare-commit-msg` runs even under `--no-verify`; `clone`'s `post-checkout` is omitted as observationally inert. |
 
 ## 10a. Architecture pass
 
@@ -434,7 +434,7 @@ Behaviour-preserving structural review of what the feature diff reaches — a
 **no-op**. The six new firings each sit at their command's lifecycle point with
 command-local arguments (`merge` result kind, checkout old/new oids, the rebase
 rewritten-pair list), exactly as the pre-existing `pre-commit` / `commit-msg` /
-`pre-push` sites do — the extension path 17.2 was built for (ADR-300). A shared
+`pre-push` sites do — the extension path 17.2 was built for (R-300). A shared
 hook registry was already weighed and rejected there (the args are command-local
 state no table could hold); the per-command flag/label constants are distinct
 command semantics, not shared literals (cross-command literal consolidation is

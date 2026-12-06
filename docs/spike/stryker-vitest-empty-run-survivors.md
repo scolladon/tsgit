@@ -120,7 +120,7 @@ Two more corrections to the sections above:
   **`disableBail: true` removes the trigger entirely** — verified 5/5
   deterministic reports on the repro (cost: all covering tests run per mutant,
   ≈1.5× slower; loop mutants shift Killed→Timeout, both detected). Adopted in
-  `stryker.config.mjs` per ADR-508.
+  `stryker.config.mjs` per R-508.
 - The "zero `ctx.onCancel` events" observation in experiment 13 was a probe
   artifact: vitest **clears `_onCancelListeners` at every run start**, so a
   listener registered once at init logs nothing from the second run on.

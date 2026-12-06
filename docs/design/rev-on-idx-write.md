@@ -1,28 +1,28 @@
 # Design — write the pack reverse index (`.rev`) beside every `.idx`
 
 > Brief: write `pack-<sha>.rev` alongside every `.pack`/`.idx` tsgit writes, as canonical git
-> does since 2.41, gated by `pack.writeReverseIndex` — plus, per ADR-627, repo-wide **strict
+> does since 2.41, gated by `pack.writeReverseIndex` — plus, per R-1346, repo-wide **strict
 > boolean config refusal** so that gate (and every boolean key tsgit already reads) refuses a
 > malformed value exactly where git refuses it.
-> Status: draft → self-reviewed ×3 → **revised against ADRs 624–632** → self-reviewed ×3
+> Status: draft → self-reviewed ×3 → **revised against R-1343–R-1351** → self-reviewed ×3
 > Backlog: **28.4** (new) · Spike: `docs/spike/pack-aux-write-side.md` · git pinned: **2.55.0**, darwin 25.5.0
 
-## Revision note — ADRs 624–632
+## Revision note — R-1343–R-1351
 
 Nine decision candidates went to the ADR conversation. **Eight were adopted as recommended**
-(ADR-624 = DC-1, 625 = DC-2, 626 = DC-3, 628 = DC-5, 629 = DC-6, 630 = DC-7, 631 = DC-8,
+(R-1343 = DC-1, 625 = DC-2, 626 = DC-3, 628 = DC-5, 629 = DC-6, 630 = DC-7, 631 = DC-8,
 632 = DC-9); their sections below are unchanged apart from being restated as decided.
 
-**ADR-627 deviates from DC-4.** The user rejected both the design's lenient recommendation
+**R-1346 deviates from DC-4.** The user rejected both the design's lenient recommendation
 *and* the per-key alternative, and ratified **repo-wide strict boolean refusal in this same
 change**. That expansion is the substance of this revision: §D6 is rewritten, a new §D6a
 specifies the strict parse, Pins K/L are new, requirements 14–19 are new, interop row X7 flips
 from a divergence row to a both-tools-refuse row and gains siblings X7b and X11–X16, and the
 "strict boolean refusal is a separate entry" line is struck from Out of scope.
 
-### Discrepancy against ADR-627's grammar sketch (for the session to amend)
+### Discrepancy against R-1346's grammar sketch (for the session to amend)
 
-ADR-627 states the adopted grammar as *"`true`/`yes`/`on`/`1` (and a valueless key) are true;
+R-1346 states the adopted grammar as *"`true`/`yes`/`on`/`1` (and a valueless key) are true;
 `false`/`no`/`off`/`0` (and the empty value) are false; case-insensitive; anything else refuses."*
 **The numeric arm is wrong** — `1` and `0` are not special. Pinned empirically in Pin K against
 git 2.55.0: git falls back to its **full integer grammar** (`git_parse_int`) for any value that is
@@ -34,15 +34,15 @@ only values that fail that integer parse refuse (`maybe`, `1.0`, `" "`), plus in
 are well-formed integers, because git's boolean path narrows to a C `int`, while its `--type=int`
 path keeps the full 64-bit signed range (Pin K3).
 
-A second, independent gap: ADR-627's consequences say *"every boolean config consumer … moves to
+A second, independent gap: R-1346's consequences say *"every boolean config consumer … moves to
 the strict parse"* without saying **where the refusal fires**. Git's refusal is **lazy and
 tiered** — it fires only where the key is actually consumed, and the tier differs per key
 (Pin L). A single eager gate at config-parse time would refuse where git succeeds and is
 therefore *not* faithful. §D6a pins the three-tier placement instead.
 
-Neither point changes ADR-627's decision (strict refusal, repo-wide, this change); both change
+Neither point changes R-1346's decision (strict refusal, repo-wide, this change); both change
 the specification the implementation must hit. **This design does not edit the ADR** — the
-session should amend ADR-627's grammar paragraph and add the tiering to its consequences.
+session should amend R-1346's grammar paragraph and add the tiering to its consequences.
 
 ## Context
 
@@ -51,8 +51,8 @@ session should amend ADR-627's grammar paragraph and add the tiering to its cons
 28.3 (`design/rev-index-bitmap-read-support.md`) gave tsgit a full `.rev` **read** side: a domain
 parser (`src/domain/storage/rev-index.ts`), an artefact loader
 (`src/application/primitives/internal/pack-artefact-source.ts`), a live accelerator in the pack
-offset table (ADR-604), and an `fsck` pass (exit bit 64). That design's §D17 **W-1** recorded the
-write side as *"a live cross-tool asymmetry, pre-existing and now permanent"*, and ADR-614 spelled
+offset table (R-604), and an `fsck` pass (exit bit 64). That design's §D17 **W-1** recorded the
+write side as *"a live cross-tool asymmetry, pre-existing and now permanent"*, and R-614 spelled
 it out: *"Writing `.rev` and `.bitmap` is excluded permanently, not deferred."*
 
 `docs/spike/pack-aux-write-side.md` (2026-08-13) re-opened exactly half of that. Its finding, pinned
@@ -67,9 +67,9 @@ against git 2.55.0:
 - The `.rev` format is fully deterministic, so — unlike a bitmap, whose contents follow git's
   commit-selection heuristics — **byte identity is an available contract**, not an aspiration.
 
-So ADR-614's blanket exclusion was right about `.bitmap` and wrong about `.rev`: it grouped a
+So R-614's blanket exclusion was right about `.bitmap` and wrong about `.rev`: it grouped a
 deterministic, everyday-path artefact with a heuristic, maintenance-only one. This design revises
-**W-1 for `.rev` only**. `.bitmap`/midx/commit-graph writing stays excluded, on ADR-614's own reason,
+**W-1 for `.rev` only**. `.bitmap`/midx/commit-graph writing stays excluded, on R-614's own reason,
 and is re-stated in Out of scope.
 
 ### What tsgit writes today
@@ -95,7 +95,7 @@ acceptance + readback.
 | domain serializer | `src/domain/storage/rev-index.ts` (parser today), `src/domain/storage/pack-writer.ts` (`serializePackIndex`, `IDX_SHA_LENGTH`, `compareBytes` sort), `src/domain/storage/index.ts` (barrel) |
 | application write path | `src/application/primitives/internal/write-pack-artifacts.ts`, `fetch-pack.ts`, `src/application/commands/pack-objects.ts` |
 | config | `src/application/primitives/config-read.ts` — `ParsedConfig`, `dispatchSection` (L1057), `parseGitBoolean` (L1622), `parseGitInt` (L1690), `findFirstValuelessEntry` (L196) / `findFirstValuelessInSection` (L238) / `findFirstInvalidCompression` (L299), the per-`Context` token cache `readConfigEntry` (L133) |
-| strict boolean (ADR-627) | `src/domain/commands/error.ts` (new `CONFIG_BAD_BOOLEAN_VALUE` variant + factory), `src/domain/error.ts` (message arm), `src/application/primitives/internal/repo-state.ts` (`assertRepository`, `assertCoreConfigValid`, `assertOperationalRepository`), `src/application/primitives/internal/valueless-config-guard.ts` (sibling guard), `src/application/primitives/internal/config-scope.ts` (`isWorktreeScopeActive`), plus the twelve consumer sites enumerated in §D6a |
+| strict boolean (R-1346) | `src/domain/commands/error.ts` (new `CONFIG_BAD_BOOLEAN_VALUE` variant + factory), `src/domain/error.ts` (message arm), `src/application/primitives/internal/repo-state.ts` (`assertRepository`, `assertCoreConfigValid`, `assertOperationalRepository`), `src/application/primitives/internal/valueless-config-guard.ts` (sibling guard), `src/application/primitives/internal/config-scope.ts` (`isWorktreeScopeActive`), plus the twelve consumer sites enumerated in §D6a |
 | read side (verify only, no change) | `internal/pack-offset-table.ts` (`REV_INDEX_MIN_OBJECTS = 5_000`, `resolveSortedOffsets`), `internal/pack-positions.ts` (`packPositionMap`, `gatherByRevIndex`), `pack-registry.ts` `scanPacks` (`fileNames` set, ~L494) |
 | audit | `tooling/audit-write-surfaces.ts`, `tooling/audit-write-surfaces.allowlist.json` (currently `{"surfaces": []}`) |
 | tests | `test/unit/domain/storage/{rev-index,pack-writer}.test.ts`, `rev-index.properties.test.ts`, `arbitraries.ts` (`RevIndexSpec`/`buildRevIndex`/`arbRevIndexSpec`, L396–458), `test/parity/scenarios/pack-objects.scenario.ts` (**asserts `packDirEntryCount: 2` with the comment "no `.rev`, no bitmap"**), `test/integration/interop-helpers.ts`, `test/integration/rev-bitmap-fixture-helpers.ts` |
@@ -104,17 +104,17 @@ acceptance + readback.
 
 | decision | binding effect here |
 |---|---|
-| **ADR-226** (git-faithfulness prime directive) | the whole reason this entry exists; the `.rev` bytes are on-disk state, so byte-for-byte binds |
-| **ADR-249** (structured data only) | `.rev` writing is on-disk state, not rendered output — untouched, but it forbids adding a "print what we wrote" surface |
-| **ADR-140** (`@writes` grammar) | one `@writes` block per file; `kind` ∈ `byte-identical` \| `equivalent-under-readback` \| `readback-only`; every annotated surface needs a `cross-tool-interop` test naming it in `interopSurface:` |
-| **ADR-604** (`.rev` is a live accelerator) | the freshly written file is *consumed* by tsgit's own next open — but only above `REV_INDEX_MIN_OBJECTS = 5_000` objects; below it the artefact is deliberately never opened |
-| **ADR-606** (body trusted on the read path) | tsgit never verifies a `.rev` body on read; correctness of what we write is therefore proven by the interop byte-compare, not by a later self-check |
-| **ADR-614** (`pack-objects` ships closure-to-pack only) | **revised for `.rev` by this design**; its `.bitmap`/delta-compression exclusions stand |
-| **ADR-602 / ADR-592** (midx read) | a new pack the midx does not name is outside the midx's universe; a new `.rev` changes nothing there |
-| **ADR-627** (this change, ratified deviation) | strict boolean refusal is repo-wide and lands **here**, not as a follow-up; every boolean key in `ParsedConfig` is in scope, each refusal pinned against real git |
-| **ADR-327 / ADR-328** (`CONFIG_MISSING_VALUE`) | fixes the *shape* the boolean refusal must mirror: a typed error carrying `{ key, source, … }`, the key token lower-cased with the subsection verbatim, and an interop test that reconstructs git's line from the fields |
-| **ADR-346** (eager broad `[core]` gate vs per-accessor) | fixes the *placement* rule: refuse exactly where git refuses — eagerly for keys git reads in its default-config pass, per-accessor for the lazy ones, and keep the config porcelain alive where git keeps it alive |
-| **ADR-314** (porcelain config reads stay faithful) | constrains the Tier-1/Tier-2 split in §D6a: `core.bare` kills tsgit's `config` porcelain (git does), `core.sparseCheckout` must not (git does not) |
+| **R-226** (git-faithfulness prime directive) | the whole reason this entry exists; the `.rev` bytes are on-disk state, so byte-for-byte binds |
+| **R-249** (structured data only) | `.rev` writing is on-disk state, not rendered output — untouched, but it forbids adding a "print what we wrote" surface |
+| **R-140** (`@writes` grammar) | one `@writes` block per file; `kind` ∈ `byte-identical` \| `equivalent-under-readback` \| `readback-only`; every annotated surface needs a `cross-tool-interop` test naming it in `interopSurface:` |
+| **R-604** (`.rev` is a live accelerator) | the freshly written file is *consumed* by tsgit's own next open — but only above `REV_INDEX_MIN_OBJECTS = 5_000` objects; below it the artefact is deliberately never opened |
+| **R-606** (body trusted on the read path) | tsgit never verifies a `.rev` body on read; correctness of what we write is therefore proven by the interop byte-compare, not by a later self-check |
+| **R-614** (`pack-objects` ships closure-to-pack only) | **revised for `.rev` by this design**; its `.bitmap`/delta-compression exclusions stand |
+| **R-602 / R-592** (midx read) | a new pack the midx does not name is outside the midx's universe; a new `.rev` changes nothing there |
+| **R-1346** (this change, ratified deviation) | strict boolean refusal is repo-wide and lands **here**, not as a follow-up; every boolean key in `ParsedConfig` is in scope, each refusal pinned against real git |
+| **R-327 / R-328** (`CONFIG_MISSING_VALUE`) | fixes the *shape* the boolean refusal must mirror: a typed error carrying `{ key, source, … }`, the key token lower-cased with the subsection verbatim, and an interop test that reconstructs git's line from the fields |
+| **R-346** (eager broad `[core]` gate vs per-accessor) | fixes the *placement* rule: refuse exactly where git refuses — eagerly for keys git reads in its default-config pass, per-accessor for the lazy ones, and keep the config porcelain alive where git keeps it alive |
+| **R-314** (porcelain config reads stay faithful) | constrains the Tier-1/Tier-2 split in §D6a: `core.bare` kills tsgit's `config` porcelain (git does), `core.sparseCheckout` must not (git does not) |
 
 ### House patterns this must follow
 
@@ -203,7 +203,7 @@ tsgit-written `.pack` into a scratch dir, run `git index-pack -o <stem>.idx <ste
 | D8 | another non-boolean string | `clone` | the same `bad boolean config value` fatal, then `fatal: fetch-pack: invalid index-pack output`; the target's pack dir is empty — the clone does not complete |
 | D9 | `=false` **plus** `index-pack --rev-index` | `index-pack -o` | `.rev` written — the CLI flag overrides the config |
 
-D7/D8 are the strict-refusal behaviour tsgit does **not** have for any boolean today. ADR-627
+D7/D8 are the strict-refusal behaviour tsgit does **not** have for any boolean today. R-1346
 (DC-4) closes that repo-wide in this change; Pin K generalises D7's grammar and Pin L pins where
 each key's refusal lands.
 D9 concerns a CLI flag on a plumbing command tsgit does not expose (see DC-9).
@@ -253,7 +253,7 @@ H1 is why a `pack.writeReverseIndex=false` repo stays healthy, and H2/H3 bound t
 writer bug: git degrades, it does not corrupt. They do **not** license a sloppy writer — the byte
 compare is the contract.
 
-### Pin K — git's boolean grammar (ADR-627 scope)
+### Pin K — git's boolean grammar (R-1346 scope)
 
 Probed with `git config --file <tmpfile> --type=bool --get pack.writeReverseIndex` in a `mktemp -d`
 throwaway (`HOME` isolated, `GIT_CONFIG_NOSYSTEM=1`, all `GIT_*` scrubbed). Every row was
@@ -281,7 +281,7 @@ The config tokenizer strips unquoted surrounding whitespace *before* the boolean
 `key =  1  ` is `1` ⇒ true, and `key = " 1"` is also true (`git_parse_int` skips leading blanks
 itself).
 
-**K3 — the integer arm. This is where ADR-627's sketch is wrong.** Any value that is not a K1 word
+**K3 — the integer arm. This is where R-1346's sketch is wrong.** Any value that is not a K1 word
 is handed to `git_parse_int`: optional `+`/`-`, radix auto-detected `strtoimax`-style (`0x`/`0X`
 hex, leading `0` octal, else decimal), one optional `k`/`K`/`m`/`M`/`g`/`G` unit factor (×1024ⁿ).
 **Non-zero ⇒ true, zero ⇒ false.** The result must fit a C `int`.
@@ -408,11 +408,11 @@ arm is a correctness requirement, not a detail.
     `2` to `3` — one shared expectation that every parity driver must now satisfy — and its
     "no `.rev`" comment is corrected.
 
-### Strict boolean refusal (ADR-627)
+### Strict boolean refusal (R-1346)
 
 14. A boolean config value git refuses (Pin K) makes tsgit refuse, with a typed
     `CONFIG_BAD_BOOLEAN_VALUE { key, source, value }` — structured fields only, no rendered
-    message (ADR-249). `key` is git's lower-cased qualified token with the subsection verbatim
+    message (R-249). `key` is git's lower-cased qualified token with the subsection verbatim
     (Pin K5); `value` is the raw post-tokenizer string; `source` is tsgit's absolute config path.
 15. tsgit's accepted grammar **is** Pin K, integer arm included. `2`, `-1`, `007`, `0x1`, `+1`,
     `1k`, `-2147483648` and `2147483647` are true; `0`, `00`, `0x0`, `0k` and the empty value are
@@ -424,7 +424,7 @@ arm is a correctness requirement, not a detail.
       `config` porcelain;
     - **T2** (`core.sparseCheckout`, `core.sparseCheckoutCone`, `core.logAllRefUpdates`, and
       `diff.<d>.cachetextconv` across **every** `[diff *]` subsection) refuses the operational
-      surface while `config --get`/`--list` keep succeeding (ADR-314);
+      surface while `config --get`/`--list` keep succeeding (R-314);
     - **T3** (`commit.gpgSign`, `tag.gpgSign`, `push.gpgSign`, `filter.<d>.required`,
       `submodule.<n>.active`, `remote.<n>.promisor`, `pack.writeReverseIndex`) refuses only at the
       consuming command.
@@ -661,7 +661,7 @@ invisible to tsgit, where git honours it. This is systemic (it applies equally t
 always writes the `.rev`. That is faithful: git's clone also cannot read a config the new repository
 does not have yet, and reaches the same default.
 
-### §D6a — strict boolean refusal, repo-wide (ADR-627)
+### §D6a — strict boolean refusal, repo-wide (R-1346)
 
 #### The enumeration — every boolean consumer in `src/`
 
@@ -747,7 +747,7 @@ and the only row whose fix is therefore not purely additive.
 ```
 
 The second discriminant carries requirement 18: `push.gpgSign` is the only key whose message git
-shapes differently (`error: invalid value for '<key>'`), and a *separate code* is how ADR-249 wants
+shapes differently (`error: invalid value for '<key>'`), and a *separate code* is how R-249 wants
 that expressed — the consumer reconstructs whichever line it needs from the fields, and the library
 never renders either. `src/domain/error.ts` gains the two matching message arms beside
 `CONFIG_BAD_NUMERIC_VALUE` (L433).
@@ -780,10 +780,10 @@ reports it.
 | tier | gate | keys | why there |
 |---|---|---|---|
 | T1 | `assertRepository` (`internal/repo-state.ts`) | B1 `core.bare`, B12 `extensions.worktreeConfig` | `assertRepository` is the one gate **both** the operational surface and the `config` porcelain pass through — precisely git's discovery pass (Pin L1/L2) |
-| T2 | the eager gate called by `assertOperationalRepository` | B2, B3, B4 (`[core]`) **and B7** (`[diff *]`) | already the eager gate the porcelain deliberately skips (ADR-346); the boolean class joins its existing lowest-line comparison as a third class |
+| T2 | the eager gate called by `assertOperationalRepository` | B2, B3, B4 (`[core]`) **and B7** (`[diff *]`) | already the eager gate the porcelain deliberately skips (R-346); the boolean class joins its existing lowest-line comparison as a third class |
 | T3 | per-consumer, on the consuming read | B5, B6, B8, B9, B10, B11, `pack.writeReverseIndex` | the guard sits beside the read that made git die — `resolveSignedPushMode`, `resolveFilterDriver`, the commit/tag creation paths, submodule status/update, promisor resolution, `writePackArtifacts`' gate |
 
-This mapping is not a new mechanism: it is the ADR-346 split, already implemented and already
+This mapping is not a new mechanism: it is the R-346 split, already implemented and already
 load-bearing for the string class, extended by one class. `assertRepository` gaining a gate is the
 only structural addition, and it is forced — B1/B12 refuse the porcelain and nothing downstream of
 `assertOperationalRepository` can express that.
@@ -795,7 +795,7 @@ driver (Pin L6, probed with no matching `.gitattributes`). The gate therefore ta
 via the `…InSection` wildcard finder and is renamed to what it now does — `assertEagerConfigValid`
 or similar. `assertOperationalRepository` keeps its name and its ~50 call sites; only the inner
 helper is renamed, so the churn is one symbol. Leaving B7 out instead would be a deliberate
-under-refusal against ADR-226 for the sake of a function name, which is the wrong trade.
+under-refusal against R-226 for the sake of a function name, which is the wrong trade.
 
 **T3 guards go on the consuming path, not the refusal path.** The valueless guards could sit on a
 command's fallback arm because a valueless key is always a defect; a boolean key with a *valid*
@@ -828,7 +828,7 @@ change), and no consumer of `ParsedConfig` needs editing beyond the guards. The 
 are the only public-surface delta the expansion contributes.
 
 What does change for callers: commands that previously succeeded against a malformed config now
-throw. That is ADR-627's stated point ("a behaviour change that is the point, not a regression"),
+throw. That is R-1346's stated point ("a behaviour change that is the point, not a regression"),
 and it is bounded by Pin L — a key a command never reads still cannot make it fail.
 
 ### §D7 — call sites
@@ -836,7 +836,7 @@ and it is bounded by Pin L — a key a command never reads still cannot make it 
 | site | change |
 |---|---|
 | `fetch-pack.ts` `materializePack` | passes `entries` instead of pre-built `idxBytes`; the `buildIdx` call moves inside `writePackArtifacts`. It currently returns `{ ...written, shallow, unshallow }` — that spread must become an **explicit construction** of the four `FetchPackResult` fields, or `indexBytes` silently rides along at runtime on a type that does not declare it (TypeScript's excess-property check does not fire on spreads) |
-| `pack-objects.ts` | same; `indexBytes` now comes from `written.indexBytes` rather than a local `idxBytes.length`. `PackObjectsResult` is unchanged — no `revPath` is exposed (ADR-249: ship data the caller asked for, and no caller asked for a path) |
+| `pack-objects.ts` | same; `indexBytes` now comes from `written.indexBytes` rather than a local `idxBytes.length`. `PackObjectsResult` is unchanged — no `revPath` is exposed (R-249: ship data the caller asked for, and no caller asked for a path) |
 | `push`, `bundle create` | untouched — no `.idx`, no `.rev` (Pin A7/A8) |
 
 `packObjects`' `outputDirectory` mode writes the `.rev` there too, because git does (Pin A5) and
@@ -847,7 +847,7 @@ because the artefact is a property of the `.idx`, not of the directory it lands 
 `refreshPackRegistry(ctx)` already drops the generation after a write, so the next `scanPacks`
 `readdir` builds a `fileNames` set containing `pack-<sha>.rev`, and `loadPackRevIndex` is handed
 `present: true`. `resolveSortedOffsets` then reads it **only** when the pack carries at least
-`REV_INDEX_MIN_OBJECTS = 5_000` objects (ADR-604) — below that the accelerator is deliberately
+`REV_INDEX_MIN_OBJECTS = 5_000` objects (R-604) — below that the accelerator is deliberately
 skipped and the file is never opened. Two consequences to state plainly:
 
 - For ordinary test-sized packs the newly written `.rev` is **never read by tsgit**. A test that
@@ -873,7 +873,7 @@ either: a guard throws or returns, it never downgrades to a default.
 
 ### §D10 — the `@writes` annotation and the audit
 
-The file that emits the `.rev` bytes carries (ADR-140 grammar):
+The file that emits the `.rev` bytes carries (R-140 grammar):
 
 ```
  * @writes
@@ -891,7 +891,7 @@ carries `interopSurface: packRevIndex`. §Test provides it, so
 `tooling/audit-write-surfaces.allowlist.json` stays `{"surfaces": []}` — no allowlist entry is added
 (requirement 11).
 
-ADR-140 permits at most one `@writes` block per file, which is why the serializer cannot simply be
+R-140 permits at most one `@writes` block per file, which is why the serializer cannot simply be
 appended to `pack-writer.ts` (already annotated `packfile`, and a different `kind`). DC-1 chooses
 between the two remaining homes.
 
@@ -918,8 +918,8 @@ between the two remaining homes.
 | W-5 | overwriting a pack in place | structurally impossible — pack names are content-addressed, so a rewritten pack has a new name and its own artefacts. `writeExclusive` on all three keeps it that way |
 | W-6 | a stale `.rev` from an older tsgit / from git | cannot arise for a *new* pack (content-addressed name). For an existing pack tsgit never rewrites artefacts, so nothing goes stale |
 | W-7 | any future `gc`/`repack`/`prune` | must delete a pack's `.rev` with it. Orphans are harmless in both tools (Pin H1), so this stays hygiene — **but it is now tsgit's own hygiene**, where before it was only inherited. Recorded for the parked entry |
-| W-8 | midx interaction | a new pack the midx does not name is outside the midx's universe (ADR-592). A new `.rev` is per-pack and changes nothing about the midx or its own reverse-index chunk |
-| W-9 | `.bitmap`, midx, commit-graph | still never written (requirement 10, ADR-614's surviving half) |
+| W-8 | midx interaction | a new pack the midx does not name is outside the midx's universe (R-592). A new `.rev` is per-pack and changes nothing about the midx or its own reverse-index chunk |
+| W-9 | `.bitmap`, midx, commit-graph | still never written (requirement 10, R-614's surviving half) |
 
 ### §D13 — threat model
 
@@ -930,15 +930,15 @@ The `.rev` is a **locally derived** artefact: no transport delivers one (a fetch
 |---|---|---|
 | T-1 | **Attacker-controlled input reaching the serializer** | The entries come from `walkPackEntries` (fetch) or `buildPack` (pack-objects), both already validated: the pack trailer is verified, the entry count is capped (`DEFAULT_MAX_OBJECT_COUNT`), and the body is bounded (`maxResponseBytes`). The serializer adds no new ingest point |
 | T-2 | **Unbounded allocation** | The single allocation is `12 + 4·N + 2·d` with `N = entries.length` — a count that already survived the pack-header cap, and one whose memory cost is ~4 bytes/object against the `.idx`'s 28. No declared length from any file is consulted |
-| T-3 | **A hostile server steering our `.rev` body** | It can only steer object offsets/oids, i.e. the same permutation the `.idx` already encodes. A malicious permutation written faithfully is still a faithful mirror of the pack we accepted; ADR-606 already accepts that the read path trusts this body, and the attacker who controls it controls the pack itself |
+| T-3 | **A hostile server steering our `.rev` body** | It can only steer object offsets/oids, i.e. the same permutation the `.idx` already encodes. A malicious permutation written faithfully is still a faithful mirror of the pack we accepted; R-606 already accepts that the read path trusts this body, and the attacker who controls it controls the pack itself |
 | T-4 | **Path traversal via the artefact name** | `pack-${packSha}.rev` — `packSha` is a verified hex trailer, and the directory is the caller's already-vetted `packDir`/`outputDirectory` (the same string the `.pack`/`.idx` used). No new path component is introduced |
 | T-5 | **Symlink / containment escape on write** | `writeExclusive`'s port contract mandates the symlink-safe ancestor check and O_EXCL. Using it (not `write`) for the `.rev` inherits that guarantee unchanged — a reason beyond consistency to prefer it in DC-5 |
 | T-6 | **TOCTOU between `.idx` and `.rev`** | A concurrent writer racing us loses the `.pack`/`.idx` exclusive create first, so it never reaches the `.rev`. Two tsgit processes writing the same pack cannot both proceed |
 | T-7 | **Information disclosure** | The file contains integers and a checksum already present in the `.idx`/`.pack`. Nothing new is exposed; there is no text field, so no log-injection vector (28.3 T-10 remains satisfied) |
 | T-8 | **Denial of service by write amplification** | One extra file per pack write, `4·N + 52` bytes — 0.4 MB for a 100k-object pack against a `.pack` of tens of MB. The extra CPU is one `Uint32Array` sort plus one digest over that buffer, both dominated by the pack's own inflate + hash |
 | T-9 | **A wrong `.rev` silently degrading reads** | The write path is byte-pinned against git (requirement 2) and the read path range-validates every stored position before use (`gatherByRevIndex` returns `undefined` and falls back to the sort). A writer bug degrades to the sort; it cannot mis-read objects. Detection is not hypothetical: `fsck`'s `.rev` pass verifies our trailer and cross-checks the full permutation, so a wrong file we wrote makes tsgit's own `fsck` red (X4) |
-| T-10 | **Log injection through a refused config value** (ADR-627) | `CONFIG_BAD_BOOLEAN_VALUE` carries a raw, attacker-influenceable string (`value`) — the first genuine text field in this change. Both factories route it through the same `sanitizeForDisplay` the numeric factory already uses, so control characters cannot break a consumer's log line. The `key` token is built from the tokenizer's parsed section/key, not from raw bytes |
-| T-11 | **Denial of service through a hostile config value** (ADR-627) | The integer arm delegates to `parseGitInt`, whose `MAX_SIGNIFICANT_DIGITS = 32` cap already bounds the `BigInt` work — a megabyte-long digit run is rejected without being converted. The added `int32` range check is two comparisons on an already-bounded value. The eager gates scan the **cached** token stream, so a large config file is parsed once per `Context`, not once per gate |
+| T-10 | **Log injection through a refused config value** (R-1346) | `CONFIG_BAD_BOOLEAN_VALUE` carries a raw, attacker-influenceable string (`value`) — the first genuine text field in this change. Both factories route it through the same `sanitizeForDisplay` the numeric factory already uses, so control characters cannot break a consumer's log line. The `key` token is built from the tokenizer's parsed section/key, not from raw bytes |
+| T-11 | **Denial of service through a hostile config value** (R-1346) | The integer arm delegates to `parseGitInt`, whose `MAX_SIGNIFICANT_DIGITS = 32` cap already bounds the `BigInt` work — a megabyte-long digit run is rejected without being converted. The added `int32` range check is two comparisons on an already-bounded value. The eager gates scan the **cached** token stream, so a large config file is parsed once per `Context`, not once per gate |
 
 ### §D14 — blind spots, named
 
@@ -946,7 +946,7 @@ The `.rev` is a **locally derived** artefact: no transport delivers one (a fetch
    on disk when step 4 runs, so a full-disk condition turns "clone succeeded, accelerator missing"
    into "clone failed". This is git's own posture (Pin D8) and requirement 12 forbids swallowing it,
    but it is a genuine new failure mode on the everyday path, and DC-7 is where it gets decided.
-2. ~~**Strict-boolean refusal is not implemented anywhere in tsgit.**~~ **Closed by ADR-627** —
+2. ~~**Strict-boolean refusal is not implemented anywhere in tsgit.**~~ **Closed by R-1346** —
    the gap is systemic, and this change closes it repo-wide rather than recording it (§D6a). The
    blind spots the closure *creates* are 8–12 below.
 3. **File mode is not addressed.** git writes all three artefacts `0444` (Pin G2); tsgit writes
@@ -965,7 +965,7 @@ The `.rev` is a **locally derived** artefact: no transport delivers one (a fetch
    deliberate — the artefact exists for *git* and for tsgit's large-pack path — but it means the
    common case pays a small write for no local benefit.
 
-### Blind spots the ADR-627 expansion introduces
+### Blind spots the R-1346 expansion introduces
 
 8. **`assertRepository` gains a gate, and it is on every path.** It is the cheapest correct home
    for the T1 keys (§D6a) and the scan is over cached tokens, but it is also the single hottest
@@ -974,7 +974,7 @@ The `.rev` is a **locally derived** artefact: no transport delivers one (a fetch
    command that reads no config at all this is a new I/O on the critical path.
 9. **Repositories that worked yesterday stop working today.** Requirement 19 bounds the change to
    Pin K's refusal set, but the blast radius is every tsgit consumer with a typo in a boolean key.
-   There is no opt-out and no deprecation window — ADR-627 chose that deliberately, and this is the
+   There is no opt-out and no deprecation window — R-1346 chose that deliberately, and this is the
    honest statement of its cost.
 10. **`core.bare = 2` is a behaviour change beyond refusal.** Under Pin K3 it becomes *true*, so a
     repo tsgit previously treated as non-bare is now bare (Pin L-values). Nothing refuses; the
@@ -1011,7 +1011,7 @@ Every candidate went to the ADR conversation and carries a decision. Nothing bel
 | DC-2 | How pack-offset ordering is derived | **625** | adopted-as-recommended | (a) — one shared oid/offset ordering helper feeds both `serializePackIndex` and `serializePackRevIndex`, keeping `fsck`'s cross-check an independent oracle |
 | DC-3 | Where the gate and artefact assembly live | **626** | adopted-as-recommended | (a) — `writePackArtifacts` absorbs `buildIdx`/`buildRev` + the config read behind an options object, retiring the `promisor: boolean` positional |
 | DC-4 | `pack.writeReverseIndex=<not a boolean>` | **627** | **ratified (user judgment) — DEVIATES from the recommendation** | **(c), widened**: not lenient (rec) and not per-key, but **repo-wide strict boolean refusal in this change**. Both narrower options were rejected — the first preserves a known unfaithfulness, the second trades one inconsistency for another. Specified in §D6a; Pins K/L are new; see the Revision note for the grammar discrepancy against the ADR's own sketch |
-| DC-5 | `writeExclusive` vs `write` for the `.rev` | **628** | adopted-as-recommended | (a) — `writeExclusive` like all three siblings; the overwrite divergence is unreachable while the `.pack` create fails first, and ADR-628 makes that premise explicit for any future revisit |
+| DC-5 | `writeExclusive` vs `write` for the `.rev` | **628** | adopted-as-recommended | (a) — `writeExclusive` like all three siblings; the overwrite divergence is unreachable while the `.pack` create fails first, and R-1347 makes that premise explicit for any future revisit |
 | DC-6 | Interop coverage shape | **629** | adopted-as-recommended | (a) — a new `test/integration/rev-write-interop.test.ts` declaring `interopSurface: packRevIndex`, keeping the audit allowlist empty |
 | DC-7 | Failure posture when the `.rev` write fails | **630** | adopted-as-recommended | (a) — propagate; the enclosing `fetch`/`clone`/`packObjects` fails, matching git's `die` |
 | DC-8 | How requirement 7 (read-side pickup) is proven | **631** | adopted-as-recommended | (c) — the always-on `loadPackRevIndex` assertion **and** one ≥5,000-object scaled case; the scaled case moves to the bench family rather than being dropped if it is too slow |
@@ -1127,7 +1127,7 @@ disposed per row.
 | X9 | `packObjects` into an `outputDirectory` outside the repo | `.rev` present there (Pin A5) |
 | X10 | tsgit re-reads its own artefact: `loadPackRevIndex` ⇒ `kind: 'usable'` and `revIndexPositions` ≡ `packPositionMap(parsedIdx)` | requirement 6/7 (DC-8a) |
 
-#### Pre-existing boolean keys — the ADR-627 rows
+#### Pre-existing boolean keys — the R-1346 rows
 
 These prove the expansion, not the `.rev`. They belong in a **separate**
 `test/integration/config-boolean-interop.test.ts`: they carry no `interopSurface` (nothing here is a
@@ -1139,7 +1139,7 @@ pass while over-refusing.
 | # | key / tier | both refuse | both succeed (the tier boundary) |
 |---|---|---|---|
 | X11 | `core.bare = maybe` (**T1**) | git `status` exit 128; tsgit's equivalent command throws `CONFIG_BAD_BOOLEAN_VALUE` | — and additionally: git `config --list` **also** refuses, so tsgit's `config` porcelain must refuse too (Pin L1) |
-| X12 | `core.sparseCheckout = maybe` (**T2**) | git `status` exit 128; tsgit's operational command throws | git `config --get core.sparsecheckout` exits 0 printing `maybe` ⇒ tsgit's `config` porcelain must **still succeed** (Pin L3, ADR-314) |
+| X12 | `core.sparseCheckout = maybe` (**T2**) | git `status` exit 128; tsgit's operational command throws | git `config --get core.sparsecheckout` exits 0 printing `maybe` ⇒ tsgit's `config` porcelain must **still succeed** (Pin L3, R-314) |
 | X13 | `commit.gpgSign = maybe` (**T3**) | git `commit` exit 128; tsgit's `commit` throws | git `status` and `log` exit 0 ⇒ tsgit's `status`/`log` must **not** refuse (Pin L7) |
 | X14 | `core.bare = 2` (accepted integer) | neither refuses | both report the repository as **bare** (Pin L-values) — the accepted-value flip of §D14 blind spot 10, and the only row here asserting agreement rather than refusal |
 | X15 | `push.gpgSign = maybe` (**T3**, distinct shape) | git `push` exit 128 with `error: invalid value for 'push.gpgsign'`; tsgit throws `CONFIG_BAD_BOOLEAN_LITERAL` | git `status` exits 0 ⇒ tsgit's `status` must not refuse (Pin L9) |
@@ -1185,7 +1185,7 @@ five drivers must agree (a stale parity bundle shows up as uniform e2e timeouts,
   `ParsedConfig`'s field types are not changed by the boolean work (§D6a), so the api.json delta is
   the serializer, the `pack` field and the error variants — nothing else.
 - **Existing suites will go red, and that is the signal to read, not to silence.** Any test today
-  asserting a malformed boolean coerces to `false` encodes the divergence ADR-627 removes; each one
+  asserting a malformed boolean coerces to `false` encodes the divergence R-1346 removes; each one
   is re-pointed at the refusal. A test that merely *uses* a sloppy value incidentally is a different
   case and gets a valid value instead. Neither is a reason to weaken a gate.
 - No bench gate: the added cost is one `Uint32Array` sort plus one digest over `4N + 52` bytes per
@@ -1199,7 +1199,7 @@ five drivers must agree (a stale parity bundle shows up as uniform e2e timeouts,
 writing `.pack` + `.idx` only; `docs/use/commands/fsck.md` describes the `.rev` read side.
 `docs/BACKLOG.md` gains **28.4** and 28.3's entry keeps its wording (it was accurate when written).
 
-The ADR-627 expansion is a **user-visible behaviour change** and needs more than a mention: the
+The R-1346 expansion is a **user-visible behaviour change** and needs more than a mention: the
 config documentation gains Pin K's accepted grammar (the integer arm especially — callers will
 otherwise assume `1`/`0`), Pin L's tier table so a caller can predict *which* command refuses, and
 the two new error codes in whatever page enumerates them. Any page that currently describes tsgit's
@@ -1208,7 +1208,7 @@ boolean handling as lenient is now wrong.
 ## Out of scope
 
 - **`.bitmap` writing** — requires an EWAH *encoder* plus git's commit-selection policy, and git
-  itself only writes bitmaps in repack/gc. ADR-614's exclusion stands unchanged.
+  itself only writes bitmaps in repack/gc. R-614's exclusion stands unchanged.
 - **Multi-pack-index and commit-graph writing** — likewise maintenance-only in git; writing them at
   fetch time would be the unfaithful choice.
 - **`repack` / `gc` / `prune` / `maintenance`** — the parked entry (BACKLOG "gc / repack / prune",
@@ -1223,10 +1223,10 @@ boolean handling as lenient is now wrong.
 - **Non-boolean config type strictness** — int-typed keys already refuse
   (`CONFIG_BAD_NUMERIC_VALUE`), string-typed valueless keys already refuse
   (`CONFIG_MISSING_VALUE`). Other typed families git validates (colour, path, expiry dates) are
-  untouched; ADR-627 is scoped to booleans.
+  untouched; R-1346 is scoped to booleans.
 - **`.git/sequencer/opts` boolean coercion** — `sequencer-state.ts`'s `hasTrueKey` (§D6a). Tool-written
   repository state, not user configuration; a bad value there is corruption, not misconfiguration.
 - **`extensions.*` beyond `worktreeConfig`** — tsgit reads no other `extensions` boolean today.
   `extensions.partialClone` is string-typed and out of this class.
-- **Delta compression in the pack writer** — ADR-614's other permanent exclusion, untouched.
+- **Delta compression in the pack writer** — R-614's other permanent exclusion, untouched.
 - **A plumbing `index-pack` command or a `--rev-index` style flag** — DC-9.

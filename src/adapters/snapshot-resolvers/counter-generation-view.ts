@@ -6,7 +6,7 @@ import type { WriteScope } from '../../ports/write-scope.js';
  * side. Only the in-memory write-event bus (the sole owner of the view) is
  * permitted to call `bump`; readers see a plain `GenerationView`.
  *
- * Why: ADR-157 keeps Command and Query separated. `GenerationView` exposed
+ * Why: R-157 keeps Command and Query separated. `GenerationView` exposed
  * to the rest of the system has no mutator; this interface keeps `bump`
  * reachable for the bus without leaking it through the public port.
  */

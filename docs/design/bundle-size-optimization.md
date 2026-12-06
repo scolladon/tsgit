@@ -9,15 +9,15 @@
 > `tooling/verify-tarball.sh` cap once optimized. Honours the "dist must be the
 > smallest possible" principle.
 > Status: draft → self-reviewed ×3 → decisions ratified → reconciled against
-> ADRs 468–470. D1/D2/D4/D5 adopted as recommended; **D3 deviated** — the
-> re-tightened cap is now enforced in the per-PR gate in this change (ADR-470),
+> R-468–R-470. D1/D2/D4/D5 adopted as recommended; **D3 deviated** — the
+> re-tightened cap is now enforced in the per-PR gate in this change (R-470),
 > not deferred to a follow-up. See [§ Decision candidates](#decision-candidates).
 
 ## Context
 
 This is a **packaging / build-artefact** change. It touches only what ships in
 the npm tarball and the guard that measures it — no `src/` behaviour, no
-git-observable state. The prime directive (CLAUDE.md, ADR-226) binds git's
+git-observable state. The prime directive (CLAUDE.md, R-226) binds git's
 *observable behaviour* (object SHAs, refs, reflogs, on-disk state files,
 refusal conditions); source-map emission and the `files` allowlist are **not
 git-observable** — no interop matrix is required here (see [Git-faithfulness
@@ -38,7 +38,7 @@ matrix**, pinned by re-running `npm pack` and `gzip -9` on the built `dist/`.
 
 - `verify:tarball` is **not** in the `validate` wireit dependency list *today* —
   it runs only on tag-push CI. `check:size` (size-limit) and `check:exports`
-  (attw `--pack`) **are** in `validate`. Per ADR-470 (D3 deviation) this change
+  (attw `--pack`) **are** in `validate`. Per R-470 (D3 deviation) this change
   adds a **third slice**: a lightweight tarball-size + `*.map` forbidden-path
   check wired into the per-PR gate, so cap + map regressions surface at the PR
   that introduces them — the tag-push `verify:tarball` is retained on top (it
@@ -181,7 +181,7 @@ behaviour matrix.
 Load-bearing choices for the ADR conversation. **Now ratified** — the options
 trail is kept for provenance, but each decision below states its settled
 outcome. D1/D2/D4/D5 landed as recommended; **D3 deviated** (PR-gate-now, not
-tag-push-only). See ADRs 468 (D1 + D4 + D5), 469 (D2), 470 (D3).
+tag-push-only). See R-468 (D1 + D4 + D5), 469 (D2), 470 (D3).
 
 ### D1 — Source-map handling
 
@@ -213,7 +213,7 @@ The dominant lever (547 KiB, 53%). *How* to stop shipping maps:
   bloat; there is no consumer benefit to shipping maps for a minified library
   whose sources are on GitHub.
 
-**Ratified: (a)** (ADR-468, as recommended). It removes the map files *and* the
+**Ratified: (a)** (R-468, as recommended). It removes the map files *and* the
 trailer atomically in one flag flip, needs no `files`/`.npmignore` surgery, and
 cannot leave a dangling trailer. (b) reintroduces the exact 404 footgun the
 brief warns about and buys nothing — maps aren't committed, so keeping them
@@ -240,7 +240,7 @@ a real post-D1 `npm pack` before commit — but the projection is the anchor.
   regressions slip under it. A reasonable alternative if the team wants a wider
   buffer between size-review cycles.
 
-**Ratified: 550 KiB (563 200 bytes)** (ADR-469, as recommended), contingent on
+**Ratified: 550 KiB (563 200 bytes)** (R-469, as recommended), contingent on
 the real post-D1 `npm pack` measuring ≤ ~500 KiB (re-measure at implement time;
 if it lands higher, scale the cap by the same 1.1–1.15 rule and note it).
 Honest-floor caveat baked into the rewritten comment: dual ESM+CJS shipping puts
@@ -266,7 +266,7 @@ Should the re-tightened cap run in **PR CI** or stay **tag-push-only**?
   this change guards (maps returning, tarball bloat) at PR time without the
   double-attw. Slightly more wiring than (a); avoids (b)'s redundancy.
 
-**Ratified: (c) — lightweight PR gate now** (ADR-470, option 1; this
+**Ratified: (c) — lightweight PR gate now** (R-470, option 1; this
 **deviates** from the design's original tag-push-only recommendation). The
 user's standing no-follow-ups delivery default lands the full guard in this
 change rather than deferring PR-time enforcement. The per-PR check asserts the
@@ -280,7 +280,7 @@ guard stays *and* the option (c) lighter check is added at PR cadence — the
 
 *(Superseded original recommendation, kept for provenance: "(a) status quo for
 this change, note (c) as the natural follow-up" — the concern was the overlap
-cost of promoting the cap to PR CI; ADR-470 resolves it by scoping the per-PR
+cost of promoting the cap to PR CI; R-470 resolves it by scoping the per-PR
 check to size + forbidden-path only, which does not duplicate `check:exports`.)*
 
 The **exact wiring point** is an open planning detail: either add a
@@ -306,7 +306,7 @@ emit, which the build does not use.
   `tsconfig.build.json` (typedoc `docs:json`, the parity bundle builder) relies
   on them — a quick grep at implement time.
 
-**Ratified: (b), guarded** (ADR-468, as recommended). Align the config with the
+**Ratified: (b), guarded** (R-468, as recommended). Align the config with the
 no-maps decision so a future reader isn't misled — after confirming
 `docs`/`docs:json`/`build:parity` don't depend on tsc-side maps.
 
@@ -336,10 +336,10 @@ durable. Listed as a decision only for the exact pattern:
 - **(b) `"^package/dist/.*\.(js|cjs)\.map$"`** — narrower, matches only the two
   known code-map kinds. More precise but misses a future `.d.ts.map`.
 
-**Ratified: (a)** (ADR-468, as recommended). No legitimate `.map` belongs in the
+**Ratified: (a)** (R-468, as recommended). No legitimate `.map` belongs in the
 published tarball of a minified library; the broad pattern is the correct guard
 and self-documents the intent. This same `*.map` forbidden-path assertion is
-reused by the per-PR gate (D3 → ADR-470), so the guard fires at both cadences.
+reused by the per-PR gate (D3 → R-470), so the guard fires at both cadences.
 
 ## Test plan (TDD framing)
 
@@ -366,7 +366,7 @@ implementation that makes them pass.
   the real `npm pack` and confirm the cap × headroom holds; adjust the cap
   number if the real pack differs from the 489 KiB projection.
 
-**Slice 3 — per-PR gate wiring (D3 → ADR-470), RED→GREEN**
+**Slice 3 — per-PR gate wiring (D3 → R-470), RED→GREEN**
 
 The cap + `*.map` guard must fire at PR cadence, not just tag-push. Wire the
 lightweight size + `*.map` forbidden-path check into the per-PR gate
@@ -422,7 +422,7 @@ plugin flag only governs the warning. This is the empirical basis for D1a.
   attw's `node16` profile stays satisfied.)
 - `verify:tarball` (tag-push) is the gate that actually tightens: lower cap +
   `*.map` forbidden-path. Both are exercised by the RED→GREEN slices above.
-- The **per-PR gate** (D3 → ADR-470) newly runs the lightweight size + `*.map`
+- The **per-PR gate** (D3 → R-470) newly runs the lightweight size + `*.map`
   check: it adds one `npm pack` per `validate` run but does **not** re-run attw
   (that stays with `check:exports`), so no double-attw. Exercised by slice 3.
 
@@ -454,7 +454,7 @@ lightweight size + `*.map` check newly wired into the per-PR gate.
 - [ ] `tooling/verify-tarball.sh` — `SIZE_CAP` lowered (D2); comment rewritten
       with **no** backlog/phase/ADR reference (repo rule); `*.map` added to the
       forbidden-path loop (D5).
-- [ ] **Per-PR gate wiring (D3 → ADR-470)** — the lightweight tarball-size +
+- [ ] **Per-PR gate wiring (D3 → R-470)** — the lightweight tarball-size +
       `*.map` forbidden-path check runs in `validate`/CI (a `verify:tarball`
       wireit dep reduced to skip attw, or a dedicated lightweight pack-once
       script/CI job — vehicle settled in planning); it must **not** re-run attw
@@ -500,7 +500,7 @@ perf round (a loose miss tells absence from a file in its path only when `packed
 name, one read of a branch or start point per command, one unlink per branch-state file, the
 rev-list typing walk's shallow set read once) accounts for +284 B browser, +330 B full library,
 +228 B primitives and +26 B commands-internal more. The racily-clean smudge on index writes
-(git's `do_write_index` → `ce_smudge_racily_clean_entry`, ADR-949) accounts for +263 B browser,
+(git's `do_write_index` → `ce_smudge_racily_clean_entry`, R-949) accounts for +263 B browser,
 +626 B full library, +289 B primitives and +13 B repository more.
 
 The npm tarball cap moved 1014 → 1370 KiB (1 038 052 → 1 402 019 B); its attribution

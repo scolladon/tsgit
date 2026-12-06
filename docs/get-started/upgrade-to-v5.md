@@ -113,7 +113,7 @@ If you rename remotes programmatically, point `<remote>/HEAD` inside its own rem
 
 ## Revision parsing
 
-**`revParse` returns git's ordered revision list instead of one id** (ADR-940). A plain name answers one entry; ranges and parent shorthands answer several, in the order `git rev-parse` prints them, with excluded revisions flagged rather than prefixed. An argument that is not a revision but names an existing path comes back as a `path` entry.
+**`revParse` returns git's ordered revision list instead of one id** (R-940). A plain name answers one entry; ranges and parent shorthands answer several, in the order `git rev-parse` prints them, with excluded revisions flagged rather than prefixed. An argument that is not a revision but names an existing path comes back as a `path` entry.
 
 ```ts
 // before
@@ -128,7 +128,7 @@ Internal callers that need one object are unaffected. If you want one id, take t
 
 **`@{upstream}`, `@{u}` and `@{push}` resolve everywhere a revision does.** They were not supported before. Unresolvable marks refuse `BRANCH_MARK_UNRESOLVED`, with git's reason. Reflog selectors go through git's `dwim_log`, and `HEAD` is named through `get_oid`.
 
-**An ambiguous abbreviated id lists every candidate** (ADR-941). `AMBIGUOUS_OID_PREFIX` used to carry at most 16. `candidates` now holds all of them in git's order (tags, commits, trees, blobs), each described as git's hint describes it: a commit or tag with `date` and `subject`, a tree or blob by type, and `bad-object` / `bad-tag` for unreadable ones. A repository crafted to collide on a short prefix can now make that error as large as git's stderr would be.
+**An ambiguous abbreviated id lists every candidate** (R-941). `AMBIGUOUS_OID_PREFIX` used to carry at most 16. `candidates` now holds all of them in git's order (tags, commits, trees, blobs), each described as git's hint describes it: a commit or tag with `date` and `subject`, a tree or blob by type, and `bad-object` / `bad-tag` for unreadable ones. A repository crafted to collide on a short prefix can now make that error as large as git's stderr would be.
 
 ```ts
 // before: error.data.candidates.length <= 16, entries { id, type }
@@ -143,7 +143,7 @@ Internal callers that need one object are unaffected. If you want one id, take t
 
 ## Push
 
-**A rejected ref no longer throws; `push` reports it per ref** (ADR-942). The call carries on with the other refs, as git does, and resolves with every ref's outcome. `NON_FAST_FORWARD` is no longer thrown by `push` (it remains `merge`/`pull`'s code for `fastForward: 'only'`).
+**A rejected ref no longer throws; `push` reports it per ref** (R-942). The call carries on with the other refs, as git does, and resolves with every ref's outcome. `NON_FAST_FORWARD` is no longer thrown by `push` (it remains `merge`/`pull`'s code for `fastForward: 'only'`).
 
 ```ts
 // before
@@ -168,7 +168,7 @@ for (const ref of pushedRefs) {
 
 ## Fetch
 
-**`FetchUpdate` is a union with a status and a source** (ADR-944). Every update carries `source` (the remote ref) and `status`; a rejected one keeps its old id.
+**`FetchUpdate` is a union with a status and a source** (R-944). Every update carries `source` (the remote ref) and `status`; a rejected one keeps its old id.
 
 ```ts
 // before: { name, oldId, newId }
@@ -188,7 +188,7 @@ A ref mapped without `+` is no longer moved when the fetched commit does not des
 
 **`pull` returns a discriminated result.** `PullResult` is `{ fetch, integration: 'merge', merge } | { fetch, integration: 'rebase', rebase }`; branch on `integration` instead of reading `result.merge` unconditionally.
 
-**A divergent pull refuses unless told how to reconcile** (ADR-946). With neither `rebase` nor `pull.rebase`/`pull.ff` choosing, and the fetched head diverged from `HEAD`, `pull` refuses `PULL_DIVERGENT_BRANCHES` after the fetch. Pass `rebase: false` to keep merging.
+**A divergent pull refuses unless told how to reconcile** (R-946). With neither `rebase` nor `pull.rebase`/`pull.ff` choosing, and the fetched head diverged from `HEAD`, `pull` refuses `PULL_DIVERGENT_BRANCHES` after the fetch. Pass `rebase: false` to keep merging.
 
 ```ts
 await repo.pull({ rebase: false });      // the old implicit merge
@@ -197,7 +197,7 @@ await repo.pull({ rebase: true });       // or 'merges'
 
 `pull` merges what the fetch marked for merging in `FETCH_HEAD`, not `branch.<b>.merge` read directly; `ref` is now a command-line refspec (`git pull <remote> <ref>`). When nothing is marked it refuses with `PULL_NO_MERGE_CANDIDATES` or `NO_UPSTREAM_CONFIGURED`. A pull into an unborn branch works, and a pull whose fetch moves the checked-out branch fast-forwards the work tree.
 
-**`merge` gains git's options** (ADR-945), also accepted by `pull`: `squash`, `commit: false`, `strategy` (one name or a list tried in turn), `strategyOptions`, `log`, and `autostash`, with `merge.log`, `merge.autostash`, `pull.twohead`, `pull.octopus` and `branch.<b>.mergeoptions` honoured. Unknown names refuse `UNKNOWN_MERGE_STRATEGY`, `UNKNOWN_STRATEGY_OPTION`, `UNKNOWN_OPTION` or `AMBIGUOUS_OPTION`; a squash combined with `fastForward: 'never'` refuses `INCOMPATIBLE_OPTIONS`.
+**`merge` gains git's options** (R-945), also accepted by `pull`: `squash`, `commit: false`, `strategy` (one name or a list tried in turn), `strategyOptions`, `log`, and `autostash`, with `merge.log`, `merge.autostash`, `pull.twohead`, `pull.octopus` and `branch.<b>.mergeoptions` honoured. Unknown names refuse `UNKNOWN_MERGE_STRATEGY`, `UNKNOWN_STRATEGY_OPTION`, `UNKNOWN_OPTION` or `AMBIGUOUS_OPTION`; a squash combined with `fastForward: 'never'` refuses `INCOMPATIBLE_OPTIONS`.
 
 **`MergeResult` has two more variants.** A merge that ends without a commit no longer reports as a merge.
 
@@ -210,7 +210,7 @@ await repo.pull({ rebase: true });       // or 'merges'
 
 An exhaustive `switch (result.kind)` over `MergeResult` needs both arms. Merging several heads is supported (git's `reduce_heads`, octopus strategy), unrelated histories refuse `UNRELATED_HISTORIES` unless `allowUnrelatedHistories`, and a merge into a detached `HEAD` stays detached.
 
-**The merge core detects renames like `ort`** (ADR-947). A file renamed on one side and edited on the other merges into its new path, directory renames apply per `merge.directoryRenames`, and rename/delete, rename/rename and rename/add stop as conflicts. Content merges diff with histogram by default (`diff.algorithm` overrides it), conflict markers refine as git's do, and `merge.conflictStyle` `diff3`/`zdiff3` is honoured. Merges that used to conflict or clobber may now merge cleanly, and the reverse; merge commit ids can differ from earlier tsgit output. A merge that git refuses in the directory-rename split case no longer commits.
+**The merge core detects renames like `ort`** (R-947). A file renamed on one side and edited on the other merges into its new path, directory renames apply per `merge.directoryRenames`, and rename/delete, rename/rename and rename/add stop as conflicts. Content merges diff with histogram by default (`diff.algorithm` overrides it), conflict markers refine as git's do, and `merge.conflictStyle` `diff3`/`zdiff3` is honoured. Merges that used to conflict or clobber may now merge cleanly, and the reverse; merge commit ids can differ from earlier tsgit output. A merge that git refuses in the directory-rename split case no longer commits.
 
 **Merge commits match git byte for byte.** The default message follows `fmt_merge_msg`, a signed-tag merge carries git's `mergetag` header and comment block, and the reflog reads `Merge made by the 'ort' strategy.` instead of `'tsgit'`. Merge commits can be signed through `sign`/`signKey` or `commit.gpgSign`. A conflicted merge, cherry-pick, rebase, revert or stash no longer drops cleanly line-merged paths from the index.
 
@@ -255,13 +255,13 @@ await repo.rebase({ upstream: 'HEAD~3' });
 const { sources, unusable } = await repo.primitives.objectSources();
 ```
 
-An alternate that cannot be used is skipped and listed in `unusable` (`unresolvable`, `not-a-directory`, `unreadable-list`, `nesting-too-deep`, `unreachable`), and warned through `ctx.logger`; a read never fails because of it (ADR-914, ADR-916). `fsck` audits every source; `gc` packs the repository's own objects only (git's `repack -l`), `prune` removes only the repository's own loose objects, and a loose copy of an object an alternate already packs is removed; a write that finds the object in any source freshens that copy instead of writing (ADR-922). `GIT_ALTERNATE_OBJECT_DIRECTORIES` is not read (ADR-923). `repo.primitives.abbreviateObjectId` is new and extends an abbreviation past collisions in every source.
+An alternate that cannot be used is skipped and listed in `unusable` (`unresolvable`, `not-a-directory`, `unreadable-list`, `nesting-too-deep`, `unreachable`), and warned through `ctx.logger`; a read never fails because of it (R-914, R-916). `fsck` audits every source; `gc` packs the repository's own objects only (git's `repack -l`), `prune` removes only the repository's own loose objects, and a loose copy of an object an alternate already packs is removed; a write that finds the object in any source freshens that copy instead of writing (R-922). `GIT_ALTERNATE_OBJECT_DIRECTORIES` is not read (R-923). `repo.primitives.abbreviateObjectId` is new and extends an abbreviation past collisions in every source.
 
-**Direct adapter users get alternates too.** `createNodeContext` now reads alternates through the same access `openRepository` uses; containment is unchanged. A caller-supplied `opts.fs` bounds every read, alternates included: it must itself reach an out-of-root alternate, which is otherwise skipped as `unreachable` (ADR-915).
+**Direct adapter users get alternates too.** `createNodeContext` now reads alternates through the same access `openRepository` uses; containment is unchanged. A caller-supplied `opts.fs` bounds every read, alternates included: it must itself reach an out-of-root alternate, which is otherwise skipped as `unreachable` (R-915).
 
 ## Command runner and filters
 
-**`CommandRunner` gains `args`, `stderr` and an optional `spawn`** (ADR-938). A request with `args` runs the program directly with no shell; `stderr: 'capture'` returns the child's stderr on `result.stderr`; `spawn` starts a long-running child for `filter.<driver>.process`. A custom `CommandRunner` that lacks `spawn` makes a required process driver refuse, as git refuses a driver it cannot start. Signing and verification now run their programs by argv.
+**`CommandRunner` gains `args`, `stderr` and an optional `spawn`** (R-938). A request with `args` runs the program directly with no shell; `stderr: 'capture'` returns the child's stderr on `result.stderr`; `spawn` starts a long-running child for `filter.<driver>.process`. A custom `CommandRunner` that lacks `spawn` makes a required process driver refuse, as git refuses a driver it cannot start. Signing and verification now run their programs by argv.
 
 **A required `clean`/`smudge` driver that smudges nothing refuses** `SMUDGE_FILTER_FAILED` (`exitCode` is now optional). `checkout` smudges through `filter.<driver>.process`.
 

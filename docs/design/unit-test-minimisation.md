@@ -53,7 +53,7 @@ is the canonical exemplar (§2).
 
 **No `src/` change.** This is a pure test-suite refactor. Production code, object
 SHAs, ref/reflog contents, on-disk state files, refusal conditions and message
-formats are untouched, so the git-faithfulness prime directive (ADR-226) is
+formats are untouched, so the git-faithfulness prime directive (R-226) is
 unaffected by construction. Each kept/collapsed test must still assert the
 **exact same observable git behaviour** it asserts today — minimisation may
 never weaken a faithfulness assertion (never swap an error-data assertion for a
@@ -378,10 +378,10 @@ mechanisms. §3.1 construction + §3.3 coverage + §3.4 hand-verify are.
 
 `*.properties.test.ts` files are **left byte-identical** — never deleted, never
 collapsed, and never counted as a "retained test" that could make an example a
-strict subset. ADR-136 is explicit: properties and examples are
+strict subset. R-136 is explicit: properties and examples are
 non-substitutable (an example documents a literal Git on-disk encoding; a
 property asserts a grammar invariant), and an example test is **never** deleted
-because a property "covers" it. ADR-134 keeps them in sibling files, so they are
+because a property "covers" it. R-134 keeps them in sibling files, so they are
 mechanically identifiable by suffix and simply skipped by this work.
 
 ## 5. Partitioning & ordering (for the plan phase)
@@ -468,7 +468,7 @@ under-reports:
 - **(C) Per-file uniformly (484 parts).** Cons: process overhead dominates;
   small sibling files each pay a full part gate for a handful of `it`.
 
-### Decision 3 — standing ADR for the classification rules (ADR-498)?
+### Decision 3 — standing ADR for the classification rules (R-498)?
 
 - **(A) Yes — a test-methodology ADR (KEEP/COLLAPSE/DELETE decision procedure +
   guard-rails + proof-by-construction) that future 27.x items reuse.** 27.x is a

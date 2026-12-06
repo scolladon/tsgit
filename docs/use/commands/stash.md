@@ -58,7 +58,7 @@ repo.stash: StashNamespace;
 ```
 
 The entry selector is a numeric stack `index` (default `0`, the newest); the
-`stash@{N}` string form is not accepted at the API (ADR-213).
+`stash@{N}` string form is not accepted at the API (R-213).
 
 ## Methods
 
@@ -304,5 +304,5 @@ See [`../errors.md`](../errors.md) for the canonical `TsgitError.data.code` list
 - Primitives: [`readObject`](../primitives/read-object.md), [`writeObject`](../primitives/write-object.md)
 - Related commands: [`merge`](merge.md) · [`reset`](reset.md) · [`checkout`](checkout.md)
 - Recipes: [`../recipes.md`](../recipes.md)
-- ADRs: 210–216, 625, 627–628, 950, 952–954, 956, 1096–1106
+- Rulings: R-210–R-216, R-625, R-627–R-628, R-950, R-952–R-954, R-956, R-1096–R-1106
 - Roadmap: Phase 21.3

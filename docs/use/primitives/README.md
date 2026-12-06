@@ -94,4 +94,4 @@ Every primitive page follows the same shape — in this order:
 2. `## Behaviour` — semantics (when applicable)
 3. `## Example` (singular — primitives usually show one canonical use) — comments imperative
 4. `## Throws` — error codes raised
-5. `## See also` — bulleted: `Tier-1:` · `Related primitives:` · `ADRs:` · `Roadmap:`
+5. `## See also` — bulleted: `Tier-1:` · `Related primitives:` · `Rulings:` · `Roadmap:`

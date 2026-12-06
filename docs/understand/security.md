@@ -6,7 +6,7 @@ To report a vulnerability, see [`SECURITY.md`](../../SECURITY.md) at the repo ro
 
 ## Path containment
 
-Every `FileSystem` adapter enforces that every input path resolves to a location **inside one of the adapter's containment roots** — but the two directions of traffic are held to different standards, matching git's own posture. For a normal repository (and a main worktree) that set is a single root, `workDir`. Opening a linked worktree, a submodule working directory, or a `--separate-git-dir` layout widens it to the resolved layout's `{ workDir, gitDir, commonDir }`, minimised so any root already contained in another is dropped — a normal repo still collapses to exactly `[workDir]`, byte-identical to before — [ADR-721](../adr/721-first-party-read-containment-is-single-authority.md), the single authority for first-party read containment, carries the root-set model forward unchanged.
+Every `FileSystem` adapter enforces that every input path resolves to a location **inside one of the adapter's containment roots** — but the two directions of traffic are held to different standards, matching git's own posture. For a normal repository (and a main worktree) that set is a single root, `workDir`. Opening a linked worktree, a submodule working directory, or a `--separate-git-dir` layout widens it to the resolved layout's `{ workDir, gitDir, commonDir }`, minimised so any root already contained in another is dropped — a normal repo still collapses to exactly `[workDir]`, byte-identical to before — [R-721](../RULINGS.md), the single authority for first-party read containment, carries the root-set model forward unchanged.
 
 A caller-supplied `commonDir` is a **privilege-relevant argument**, in the same class as `gitDir`: naming one widens the containment root set above (never anything read off disk) — including via the work tree the bareness suppression keeps: supplying the option, even with a value equal to the gitDir, can add the resolved work tree (`cwd` on the explicit route) to the root set where the same open without it stayed gitDir-only — chooses which `config` is authoritative — and therefore which `merge.<driver>.driver` shell commands run, which `core.excludesFile`/`core.attributesFile` get read, whether `core.worktree` widens the root set again (up to `/`), and which hash algorithm and ref backend the repository uses — and chooses which `hooks/` directory is spawned, with the caller's full environment. The ownership-trust gate (see [Repository trust](#repository-trust) below) checks the resolved value on the routes it already checks `gitDir` on, and is off on the explicit route exactly as it already is for `gitDir` — `openRepository({ gitDir, commonDir })` against another user's directory is accepted without an ownership check, the same as `openRepository({ gitDir })` already is; the option adds a second path into that pre-existing hole, not a new one. `hooks: false` and `command: false` close the two code-execution channels. **`commonDir` is not a sandbox** — a caller that must not reach a subtree must not be handed the ability to name it.
 
@@ -14,7 +14,7 @@ A **lexical** escape is refused on every surface, read and write alike — `..` 
 
 - **Writes** additionally realpath the leading (parent) path and refuse if that resolution lands outside the root set — a symlinked leading directory cannot be used to write, rename, delete, or chmod outside the tree. A leaf that is itself a symlink is refused too, on every surface that would otherwise dereference it (`write`/`writeStream`/`writeUtf8`/`writeExclusive`/`appendUtf8`/`openWithNoFollow(_, 'write')`/`chmod`) — `rm`, `rmRecursive`, `rename`, `mkdir`, and `symlink`'s own link path act on the leaf itself and never follow it, matching POSIX and git semantics.
 - **Reads** do not realpath at all: an input already inside the root set is served even when it (or a leading directory) is a symlink resolving outside, exactly as git reads through symlinks without restriction.
-- A symlink's **target** — absolute or relative — is opaque bytes, written and read back verbatim, never validated against the root set, exactly like git ([ADR-632](../adr/632-symlink-targets-written-verbatim.md)). The defence against dereferencing a hostile planted link lives where git keeps it: working-tree content readers check `isSymbolicLink` before ever reading a path as content, never in the adapter.
+- A symlink's **target** — absolute or relative — is opaque bytes, written and read back verbatim, never validated against the root set, exactly like git ([R-632](../RULINGS.md)). The defence against dereferencing a hostile planted link lives where git keeps it: working-tree content readers check `isSymbolicLink` before ever reading a path as content, never in the adapter.
 
 ### Node — the write/read split
 
@@ -22,7 +22,7 @@ The write guard (`resolveWrite`) realpaths the leading path only — never the l
 
 This split makes the Node adapter's write side the *only* symlink-aware containment layer; the raw adapter's writes are confined to exactly the layout's root set — never their common ancestor, which would admit everything between them (and degrade to the whole filesystem for a cross-top-level layout). A root that doesn't exist yet (e.g. the not-yet-created target of `worktree add`) derives its canonical prefix from the realpath of its nearest existing ancestor plus the missing tail.
 
-8.3 short-name reconciliation on Windows (`C:\PROGRA~1` vs `C:\Program Files`) is handled by a lazy canonical-root cache ([ADR-042](../adr/042-canonical-root-lazy-realpath.md)). `\\?\` extended-length prefixes are stripped during comparison.
+8.3 short-name reconciliation on Windows (`C:\PROGRA~1` vs `C:\Program Files`) is handled by a lazy canonical-root cache ([R-042](../RULINGS.md)). `\\?\` extended-length prefixes are stripped during comparison.
 
 ### Browser — OPFS sandbox
 
@@ -30,7 +30,7 @@ OPFS is sandboxed per origin by the browser. The adapter does no extra path cont
 
 ### Memory — symlink resolution and refusals
 
-The Memory adapter resolves symlinks the way the Node adapter does, and refuses with the same codes, so a symlink test that passes against memory means something about real disks ([ADR-872](../adr/872-the-memory-adapter-follows-symlinks-and-refuses-as-the-node-adapter-does.md)).
+The Memory adapter resolves symlinks the way the Node adapter does, and refuses with the same codes, so a symlink test that passes against memory means something about real disks ([R-872](../RULINGS.md)).
 
 - **Every path component is resolved through symlinks**, on reads and on writes alike. A relative link text resolves against **the link's own directory** — not against the adapter root, which is where `stat` used to resolve it.
 - **The leaf is followed on every read surface** — `read`, `readSlice`, `readUtf8`, `stat`, `exists`, `readdir` — and by `mkdir`, whose leaf the Node adapter follows too: a link to an existing directory is a no-op that leaves the link in place, a link to a regular file refuses `NOT_A_DIRECTORY`, and a dangling link refuses `FILE_NOT_FOUND` without creating its target. Every other write surface, plus `lstat`, `readlink`, `rm`, `rename` and `openWithNoFollow`, acts on the link itself.
@@ -79,11 +79,11 @@ A `RESOURCE_LOCKED` error fires when another writer holds the lock. Stale-lock b
 
 `clone` / `fetch` / `pull` / `push` accept `ssh://[user@]host[:port]/path` and scp-like `[user@]host:path` remotes by spawning the system `ssh` binary. Delegation is total: tsgit reads no private key, parses no `~/.ssh/config` or `known_hosts`, and talks to no agent — the spawned `ssh` does all of it. `stderr` is inherited, never captured, so no credential ever passes through tsgit's own error or logging paths.
 
-Command resolution follows git's order — `GIT_SSH_COMMAND` → `core.sshCommand` → `GIT_SSH` → `ssh` on `PATH` — and only OpenSSH-style argv is built (`-p <port>`); other SSH clients get the same flags until variant detection lands ([ADR-441](../adr/441-openssh-only-argv-variant-detection-deferred.md)).
+Command resolution follows git's order — `GIT_SSH_COMMAND` → `core.sshCommand` → `GIT_SSH` → `ssh` on `PATH` — and only OpenSSH-style argv is built (`-p <port>`); other SSH clients get the same flags until variant detection lands ([R-441](../RULINGS.md)).
 
-The SSH analog of the HTTP SSRF guard is the **dash-guard**: a host token or remote path beginning with `-` is refused as `INVALID_URL` before spawn (the CVE-2017-1000117 argv-injection class), and the remote path is single-quoted in the built argv. DNS resolution and the private-network / `allowInsecure` policy are **HTTP-only** — the spawned `ssh` process performs its own resolution (through `~/.ssh/config` aliases, `ProxyJump`, etc.), so a pre-pinned IP would prove nothing about what `ssh` actually contacts ([ADR-440](../adr/440-parse-remote-url-ssh-scp-ssrf-boundary.md)).
+The SSH analog of the HTTP SSRF guard is the **dash-guard**: a host token or remote path beginning with `-` is refused as `INVALID_URL` before spawn (the CVE-2017-1000117 argv-injection class), and the remote path is single-quoted in the built argv. DNS resolution and the private-network / `allowInsecure` policy are **HTTP-only** — the spawned `ssh` process performs its own resolution (through `~/.ssh/config` aliases, `ProxyJump`, etc.), so a pre-pinned IP would prove nothing about what `ssh` actually contacts ([R-440](../RULINGS.md)).
 
-Browser and Memory wire no `SshTransport`; an `ssh://`/scp-like remote there throws `ADAPTER_UNAVAILABLE` ([ADR-437](../adr/437-browser-inert-via-absent-ssh-capability.md)).
+Browser and Memory wire no `SshTransport`; an `ssh://`/scp-like remote there throws `ADAPTER_UNAVAILABLE` ([R-437](../RULINGS.md)).
 
 ## Error sanitisation
 
@@ -101,20 +101,20 @@ tsgit never infers the algorithm from **data** — an object id's width, a `.rev
 
 ## Alternate object stores
 
-`objects/info/alternates` is read, as git reads it: every listed object directory is an extra source for loose objects, packs, multi-pack-indexes, bitmaps and the commit-graph chain, searched in git's depth-first order after the repository's own, to git's nesting depth ([ADR-914](../adr/914-unusable-alternates-surface-as-structured-diagnostics.md), [ADR-918](../adr/918-each-object-directory-is-an-explicit-object-source.md), [ADR-921](../adr/921-acceleration-files-are-honoured-in-every-source.md)).
+`objects/info/alternates` is read, as git reads it: every listed object directory is an extra source for loose objects, packs, multi-pack-indexes, bitmaps and the commit-graph chain, searched in git's depth-first order after the repository's own, to git's nesting depth ([R-914](../RULINGS.md), [R-918](../RULINGS.md), [R-921](../RULINGS.md)).
 
-An alternate lives outside the repository, so reads of it do not go through the repository's containment roots. Each alternate gets its own reader rooted at that object directory alone, and the path is canonicalised through a metadata-only probe that can open no file content ([ADR-915](../adr/915-alternates-are-read-through-a-reader-confined-to-each-objects-dir.md), [ADR-917](../adr/917-alternate-paths-are-canonicalised-by-a-realpath-walk-through-the-port.md)). The one write that reaches an alternate is the mtime refresh git's freshen performs on an object it already holds ([ADR-922](../adr/922-writes-freshen-an-existing-copy-in-any-source-as-git-does.md)); it changes no content. With a caller-supplied `fs` the caller's `fs` bounds every read, so it must itself reach an out-of-root alternate. The browser adapter cannot freshen, and writes a local copy instead ([ADR-925](../adr/925-browser-freshen-fails-and-falls-back-to-a-local-write.md)).
+An alternate lives outside the repository, so reads of it do not go through the repository's containment roots. Each alternate gets its own reader rooted at that object directory alone, and the path is canonicalised through a metadata-only probe that can open no file content ([R-915](../RULINGS.md), [R-917](../RULINGS.md)). The one write that reaches an alternate is the mtime refresh git's freshen performs on an object it already holds ([R-922](../RULINGS.md)); it changes no content. With a caller-supplied `fs` the caller's `fs` bounds every read, so it must itself reach an out-of-root alternate. The browser adapter cannot freshen, and writes a local copy instead ([R-925](../RULINGS.md)).
 
 - **Unusable alternates** (unresolvable path, not a directory, unreadable list, nesting too deep, unreachable by the adapter) are skipped and logged, and listed by [`objectSources`](../use/primitives/object-sources.md); a read never fails because of one.
 - **`fsck`** audits every source's objects and acceleration files.
 - **`gc`, `prune`, `repack`** touch only the repository's own objects, as git's `repack -l` and `prune` do. A loose copy of an object an alternate already packs is removed.
-- **Not supported:** `GIT_ALTERNATE_OBJECT_DIRECTORIES` ([ADR-923](../adr/923-git-alternate-object-directories-is-not-supported.md)).
+- **Not supported:** `GIT_ALTERNATE_OBJECT_DIRECTORIES` ([R-923](../RULINGS.md)).
 
 ## Object & pack size caps
 
 | Cap | Default | Where enforced |
 |---|---|---|
-| `OBJECT_TOO_LARGE` | caller-supplied `maxBytes` | Loose object: post-inflate header parse. Pack base: pre-inflate via declared header size. Pack delta: post-apply ([ADR-024](../adr/024-bounded-reads-where-cap-fires.md)). |
+| `OBJECT_TOO_LARGE` | caller-supplied `maxBytes` | Loose object: post-inflate header parse. Pack base: pre-inflate via declared header size. Pack delta: post-apply ([R-024](../RULINGS.md)). |
 | `PACK_TOO_LARGE` | adapter default | `fetchPack` / clone — caps the received pack size. |
 | `WORKING_TREE_FILE_TOO_LARGE` | 256 MiB (`MAX_WORKING_TREE_BLOB_BYTES`) | `walkWorkingTree` + post-re-lstat re-check in `add --all`. |
 | `GITIGNORE_FILE_TOO_LARGE` | 1 MiB (`MAX_GITIGNORE_BYTES`) | Ignore source readers. |
@@ -123,11 +123,11 @@ An alternate lives outside the repository, so reads of it do not go through the 
 | `TREE_ENTRY_LIMIT_EXCEEDED` | configured | Tree parsers. |
 | `SHALLOW_FILE_MALFORMED` | 500 000 entries (`MAX_SHALLOW_ENTRIES`) | `.git/shallow` reader and writer (`updateShallow` refuses before persisting an over-cap or foreign-width set). A file over the cap written by another tool refuses on every read; the remedy is trimming or deleting `.git/shallow` externally. |
 
-Delta chains carry no depth cap: git reads a chain of any depth, so tsgit does too. The walk is bounded by the pack instead — an `OFS_DELTA` with a zero base distance is refused as `OBJECT_NOT_FOUND`, and a `REF_DELTA` chain that revisits a base id is refused as `INVALID_PACK_ENTRY` (`delta base cycle`) ([ADR-1019](../adr/1019-readers-accept-any-delta-depth-two-guards-terminate-the-walk.md)).
+Delta chains carry no depth cap: git reads a chain of any depth, so tsgit does too. The walk is bounded by the pack instead — an `OFS_DELTA` with a zero base distance is refused as `OBJECT_NOT_FOUND`, and a `REF_DELTA` chain that revisits a base id is refused as `INVALID_PACK_ENTRY` (`delta base cycle`) ([R-1019](../RULINGS.md)).
 
 ## Glob matcher — ReDoS protection
 
-`compileGlob` (shared by `.gitignore`, pathspec, and sparse-checkout) is a **non-backtracking linear matcher**: O(tokens × path-length), not a regex. An adversarial pattern (`a*a*a*…b`) cannot cause catastrophic backtracking ([ADR-077](../adr/077-linear-glob-matcher.md)).
+`compileGlob` (shared by `.gitignore`, pathspec, and sparse-checkout) is a **non-backtracking linear matcher**: O(tokens × path-length), not a regex. An adversarial pattern (`a*a*a*…b`) cannot cause catastrophic backtracking ([R-077](../RULINGS.md)).
 
 ## Submodule name validation (CVE-2018-17456 lineage)
 
@@ -181,7 +181,7 @@ The gate is **on by default** (`trust: 'ownership'`), and the explicit-`gitDir` 
 ## What tsgit does NOT do
 
 - **GPG signing** of commits or tags — roadmap (Phase 25.2).
-- **SSH-variant argv (PuTTY / plink / tortoiseplink)** — only OpenSSH-style flags are built; a documented faithfulness deferral ([ADR-441](../adr/441-openssh-only-argv-variant-detection-deferred.md)).
+- **SSH-variant argv (PuTTY / plink / tortoiseplink)** — only OpenSSH-style flags are built; a documented faithfulness deferral ([R-441](../RULINGS.md)).
 - **Smart-HTTP/SSH protocol v2** — roadmap (Phase 25.3). v0/v1 only in v1, over both HTTP and SSH.
 - **Repository trust answers "who owns this," not "is this safe."** An attacker who can write inside a repository you own passes the gate outright — `hooks: false` and `command: false` remain the content-side mitigations, not this gate. A same-uid attacker is out of scope for the same reason: they can already touch anything you own.
 - **Caller opt-outs re-open what the gate closes.** `trust: 'always'`, `trustedDirectories: ['*']`, or an over-wide `/*` prefix all trust unconditionally; the explicit-`gitDir` route is never gated at all.

@@ -1,5 +1,5 @@
 /**
- * `repo.config.*` porcelain — nested-namespace shape per ADR-181. The methods
+ * `repo.config.*` porcelain — nested-namespace shape per R-181. The methods
  * exported here are the Context-aware functions the namespace dispatcher in
  * `repository.ts` binds; `repo.config.get(input)` is roughly
  * `configGet(repo.ctx, input)`.

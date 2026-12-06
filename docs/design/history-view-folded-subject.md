@@ -60,12 +60,12 @@ version-sensitive), so it is **not** a faithfulness anchor — a deterministic
 library must pick its own total order. We reuse the repo's existing
 `domain/commit/priority-queue.ts` comparator (`precedes`: commit-date desc,
 oid-asc tie-break), already the date-order primitive for `describe`, `blame`,
-and `merge-base` (ADR-259). The faithfulness golden (below) therefore uses
+and `merge-base` (R-259). The faithfulness golden (below) therefore uses
 **strictly-decreasing** commit dates so the ordering is unambiguous and matches
 `git rev-list --date-order`; the deterministic tie-break is pinned by a
 unit test, not by git parity.
 
-**Lazy scope (ADR-261).** The walk is **lazy** — it discovers a commit's parents
+**Lazy scope (R-261).** The walk is **lazy** — it discovers a commit's parents
 only on pop, so a parent enters the frontier only after a child, preserving
 child-before-parent along every discovered path. This equals `--date-order` for
 any history whose committer dates are **monotonic along parent edges** — i.e.
@@ -74,7 +74,7 @@ child that references it. It does **not** enforce git's strict
 all-children-before-parent rule for the adversarial *forged reverse-causal* case
 (a parent dated newer than a child), trading that edge case for streaming
 composition (efficient `take(N)`). Strict `--date-order` is deferred to **23.4j**.
-See ADR-261 §"Date-order scope".
+See R-261 §"Date-order scope".
 
 ## Surface
 
@@ -104,7 +104,7 @@ These are **not** interchangeable: `subjectLine('a\nb')` is `'a'`;
 `foldSubject('a\nb')` is `'a b'`. The reflog path deliberately keeps
 `subjectLine` (git's reflog subject is the first line, not the folded `%s`).
 
-### `walkCommitsByDate` — dedicated primitive (ADR-261)
+### `walkCommitsByDate` — dedicated primitive (R-261)
 
 ```ts
 // src/application/primitives/walk-commits-by-date.ts
@@ -133,9 +133,9 @@ behaviourally **untouched** — its lazy "read-on-pop" discipline and the
 queue-overflow DoS guard that depends on it stay exactly as today; only its
 private commit reader is relocated to the shared helper the two walkers co-own.
 
-## Decision — dedicated `walkCommitsByDate` primitive (ADR-261)
+## Decision — dedicated `walkCommitsByDate` primitive (R-261)
 
-Per ADR-261, the date-ordered history walk ships as a **sibling primitive**, not
+Per R-261, the date-ordered history walk ships as a **sibling primitive**, not
 a third `order` on `walkCommits`. The two are structurally different traversals
 that cannot share a queue — the FIFO walker enqueues bare **oids** and reads
 **lazily on pop**; the date walker must read **eagerly at enqueue** to know each
@@ -146,7 +146,7 @@ small, single-purpose, and independently testable — a divergent algorithm
 isolated behind its own tests gives a tighter mutation surface (no FIFO/date
 seam for mutants to hide in), leaves perf headroom to profile the eager-read
 walk on its own, and keeps a later fusion open as a deliberate, test-backed move
-rather than a risky retro-split (ADR-261's three drivers). The (now-vestigial)
+rather than a risky retro-split (R-261's three drivers). The (now-vestigial)
 `pickNext(_order)` "future heap-based scheduler" breadcrumb is logged for the
 architecture pass, not removed in the feature commits.
 
@@ -179,7 +179,7 @@ breaking the documented DoS contract.
 ### Shared between the two walkers
 
 Only what is genuinely common is factored — over-factoring two oid-lazy /
-commit-eager queues would re-introduce the seam ADR-261 avoids:
+commit-eager queues would re-introduce the seam R-261 avoids:
 
 - **Seed validators** — `isEmptyFrom` / `exceedsMaxWalkSeeds` and their
   `INVALID_WALK_INPUT` reasons already live in `validators.ts`; both walkers
@@ -191,12 +191,12 @@ commit-eager queues would re-introduce the seam ADR-261 avoids:
   feature.
 - **Priority queue** — `domain/commit/priority-queue.ts` (`enqueue` /
   `QueueEntry<Commit>` / `precedes`), making `walkCommitsByDate` the
-  payload-carrying consumer ADR-259 anticipated.
+  payload-carrying consumer R-259 anticipated.
 
 ### Reuse — third consumer of the shared priority queue
 
 The date path imports `enqueue` / `QueueEntry<T>` / `precedes` from
-`domain/commit/priority-queue.ts` (ADR-259's home), carrying the loaded `Commit`
+`domain/commit/priority-queue.ts` (R-259's home), carrying the loaded `Commit`
 as the entry payload (`QueueEntry<Commit>`). This makes the date walk the
 priority queue's clearest payload-carrying consumer and reuses its
 property-tested comparator rather than re-deriving date ordering.
@@ -344,7 +344,7 @@ with `// equivalent-mutant: <why>` only.
   enforces all-children-before-parent under forged reverse-causal committer
   dates) — deferred to the log-convergence capstone **23.4j**, built only if a
   converged porcelain needs it; the lazy walk is faithful for every causally-dated
-  history (ADR-261 §"Date-order scope").
+  history (R-261 §"Date-order scope").
 - Unifying `describe`'s bespoke date walk onto `walkCommitsByDate` — its
   candidate-reachability bookkeeping is entangled; rule-of-three is not yet met
   (`walkCommitsByDate` is the second general consumer). Re-evaluated in the

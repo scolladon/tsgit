@@ -153,7 +153,7 @@ Multi-fault and ordering rows:
 | same | `detachInteractive(ctx, fromHead, ontoName, foldedHead)` | DC-3: fires `post-checkout <fromHead> <foldedHead> 1` |
 | same | `rebaseContinue(ctx)`, `rebaseSkip(ctx)` → `continueRescheduled` / `skipRescheduled` / `retryRescheduledPick(ctx, progress, head)` | a not-started state re-parses the live todo first: faults → the same refusal, no write (S1, S2); clean → `retryRescheduledPick` with `done = []` (S4–S6, DC-5) |
 | same | `rebaseAbort(ctx): Promise<RebaseAbortResult>` | reads a not-started state without resolving the live todo (X1) |
-| same | `freshStopOf`, `markOriginallyEmpty` use | unchanged: the ` # empty` mark comes from the generated todo only (ADR-1306's editor model), so a hand-added out-of-range line carries none |
+| same | `freshStopOf`, `markOriginallyEmpty` use | unchanged: the ` # empty` mark comes from the generated todo only (R-1306's editor model), so a hand-added out-of-range line carries none |
 | `src/application/commands/internal/rebase-state.ts` | `readRebaseProgress(ctx): Promise<RebaseProgress \| undefined>`; `RebaseProgress` | `done` absent → `[]`; new `started: boolean` (`done` exists); live todo resolution skipped when not started (raw lines kept for the re-parse) |
 | same | `writeRescheduledPick` / `writeRescheduled` (precedent for a stateful refusal) | new `writeRebaseNotStarted(ctx, { headName, onto, origHead, todo, backup })`: the seven V-common files, nothing else |
 | `src/application/commands/internal/commit-ish.ts` | `resolveCommitIshObject(ctx, target): Promise<ObjectId>` | reused (unpeeled, so V6 reports the tag's oid as git does) |
@@ -174,15 +174,15 @@ its message). `test/unit/domain/rebase/` todo parser tests (DC-6).
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (prime directive), ADR-249 (structured error data, no rendered git text).
-- ADR-1320 (a sequencer refusal writes state, then throws) and ADR-1330 (rewritten from "up
+- R-226 (prime directive), R-249 (structured error data, no rendered git text).
+- R-1320 (a sequencer refusal writes state, then throws) and R-1330 (rewritten from "up
   front" to git's die points): the precedent for DC-1 B.
-- ADR-1302 (the state directory marks a rebase): a not-started state is "a rebase in progress"
+- R-1302 (the state directory marks a rebase): a not-started state is "a rebase in progress"
   for `assertNoPendingOperation`, as git's is.
-- ADR-1305/1307 (the default todo is built before HEAD moves): the backup in V-common comes from
+- R-1305/R-1307 (the default todo is built before HEAD moves): the backup in V-common comes from
   `defaultTodoOf`, already computed before `detachInteractive`.
-- ADR-1306: the ` # empty` mark models an editor that only changes verbs.
-- ADR-1294, ADR-1308 (a new refusal code widens an exported union → `!`).
+- R-1306: the ` # empty` mark models an editor that only changes verbs.
+- R-1294, R-1308 (a new refusal code widens an exported union → `!`).
 - DOCTRINE D-2 (G-f, G-h), D-5 (G-d), D-6 (verdict flips are `fix`), D-3 (no returning method
   starts throwing: `run` already throws here).
 - Lessons 033 (re-pin above), 074 (die point + state snapshot; ordering rows V19), 073 (the
@@ -292,7 +292,7 @@ export type RebaseTodoFault = {
 );
 ```
 
-The interop rebuilds git's stderr lines from `faults` (ADR-249).
+The interop rebuilds git's stderr lines from `faults` (R-249).
 
 ### 5. Public API and breaking classification
 
@@ -310,10 +310,10 @@ line), the not-started writer, one fault factory. Expected ~+0.3 kB gzipped; rai
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-1 | Where the parser refusals land (G-c, G-e) | A: up front, before any write (today's place), state never written · B: git's die point: `pre-rebase`, `ORIG_HEAD`, detach at `onto`, the seven `rebase-merge/` files, then throw; `continue`/`skip` re-refuse, `abort` restores · C: A for `run`, plus tolerant `abort`/`continue` for git-made states only (X1, X2) | B | ADR-226 and lesson 074: the refusal mirrors git, so it sits where git dies and leaves git's state. ADR-1320/1330 already ruled write-then-throw for rebase. Usability cost: with no `--edit-todo`, a tsgit caller's only exit is `abort()` (as for git without an editor); the autostash survives (V18) instead of being re-applied silently. A needs an ADR diverging on state; C keeps two refusal shapes for one fault |
+| DC-1 | Where the parser refusals land (G-c, G-e) | A: up front, before any write (today's place), state never written · B: git's die point: `pre-rebase`, `ORIG_HEAD`, detach at `onto`, the seven `rebase-merge/` files, then throw; `continue`/`skip` re-refuse, `abort` restores · C: A for `run`, plus tolerant `abort`/`continue` for git-made states only (X1, X2) | B | R-226 and lesson 074: the refusal mirrors git, so it sits where git dies and leaves git's state. R-1320/R-1330 already ruled write-then-throw for rebase. Usability cost: with no `--edit-todo`, a tsgit caller's only exit is `abort()` (as for git without an editor); the autostash survives (V18) instead of being re-applied silently. A needs an ADR diverging on state; C keeps two refusal shapes for one fault |
 | DC-2 | Error code and data | A: new `REBASE_TODO_INVALID { faults: [{ line, action, revision, reason, type? }] }`, every fault (git reports all) · B: same code, first fault only · C: reuse `REF_NOT_FOUND` / `BAD_OBJECT` / `CANNOT_PICK_NON_COMMIT` / `INVALID_OPTION` per kind | A | git's verdict is one refusal listing every line (V14–V16). B drops data git reports. C splits one refusal into four codes and loses the line number; `CANNOT_PICK_NON_COMMIT` is cherry-pick's |
 | DC-3 | G-h: `post-checkout` at rebase start | A: fire `post-checkout <orig> <start> 1` at every rebase start (interactive incl. the refusal, flat, `pull --rebase`), one pin each · B: interactive start only (`detachInteractive`, the seam this change edits) · C: IMPACT line; new rows exclude `post-checkout` from the hook-log compare | A | D-2: the refusal rows this change makes reachable inherit the missing hook, and the fix is the shared start, so it folds whole; a split by mode is not git's rule (flat `git rebase main` fires `post-checkout <T2> <M1> 1` too; `pull --rebase` pinned at implementation). Cost: two call sites, three interop pins. C if the user rules hook gaps at the start out of this item |
-| DC-4 | Breaking | A: `fix(rebase)!:` · B: `fix(rebase):` (D-6) | A | Verdict flips alone are D-6 `fix`, but the exported `TsgitErrorData` union widens and two existing refusals change code (ADR-1294, ADR-1308 precedent) |
+| DC-4 | Breaking | A: `fix(rebase)!:` · B: `fix(rebase):` (D-6) | A | Verdict flips alone are D-6 `fix`, but the exported `TsgitErrorData` union widens and two existing refusals change code (R-1294, R-1308 precedent) |
 | DC-5 | A not-started state whose live todo now parses (external edit, cross-tool `git rebase --edit-todo`) | A: `continue`/`skip` replay it from HEAD as git does (S4–S6) · B: always re-refuse (tsgit cannot edit the todo) | A | Cross-tool parity (R6) for the price of one branch into the existing `retryRescheduledPick`. B makes tsgit unable to finish a rebase git's user repaired |
 | DC-6 | G-g: rendering a faulty line, and subjectless lines | A: ` # <subject>` optional in `TODO_LINE` and `serializeLine`; a faulty line renders as `<verb> <revision>` (git's bytes for the same instruction) · B: render `<verb> <revision> # ` and keep the parser strict; X3 becomes an IMPACT | A | tsgit must read back its own not-started state (DC-1 B), and A also closes X3 (git's subjectless lines). `RebaseTodoEntry` is internal, so no API change. B writes bytes git never writes |
 
@@ -321,9 +321,9 @@ line), the not-started writer, one fault factory. Expected ~+0.3 kB gzipped; rai
 
 | Point | Settled by |
 |---|---|
-| Out-of-range lines replay with the line's verb, rewritten bookkeeping as any line (R1, R2) | brief, ADR-226, P rows |
+| Out-of-range lines replay with the line's verb, rewritten bookkeeping as any line (R1, R2) | brief, R-226, P rows |
 | G-d: all-`drop` finishes | D-5 (pinned divergence in `planInteractive`, which this change rewrites) |
-| No ` # empty` mark on a hand-added line | ADR-1306's editor model |
+| No ` # empty` mark on a hand-added line | R-1306's editor model |
 | Empty list keeps `nothing to do` up front; reword-message refusals stay up front | V13; no git counterpart (git has an editor) |
 | `commit.cleanup` refuses first | V19 = tsgit's current order |
 | No perf gate | D-7 not triggered; the range walk is removed |
@@ -395,9 +395,9 @@ rows.
 
 Behaviour the review added or corrected after the design:
 
-- A resumed not-started `reword` keeps the commit's own message (ADR-1340).
-- A resumed todo file left empty (zero bytes) refuses `REBASE_TODO_INVALID` with an empty `faults` list (ADR-1341).
-- A resumed todo holding `label`, `reset` or `merge` (aliases included), `fixup -C`/`-c`, `exec`, `break` or `update-ref` refuses `INVALID_OPTION` (ADR-1342 and its amendment).
+- A resumed not-started `reword` keeps the commit's own message (R-1340).
+- A resumed todo file left empty (zero bytes) refuses `REBASE_TODO_INVALID` with an empty `faults` list (R-1341).
+- A resumed todo holding `label`, `reset` or `merge` (aliases included), `fixup -C`/`-c`, `exec`, `break` or `update-ref` refuses `INVALID_OPTION` (R-1342 and its amendment).
 - A todo revision holding whitespace or a NUL refuses `INVALID_OPTION` before anything is written.
 - A revision on which git's parser dies (`@{u}` with no upstream, `@{N}` out of range) propagates its own error, leaving the rebase-merge files with HEAD attached.
 - A resumed todo reads git's line forms (one-letter verbs, trailing text, an unterminated last line), numbers faults by file line, and keeps lines and their comments verbatim in `done`.

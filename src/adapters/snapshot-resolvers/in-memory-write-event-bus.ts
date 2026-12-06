@@ -11,7 +11,7 @@ export interface InMemoryWriteEventBus {
 }
 
 /**
- * Process-local implementation of the ADR-157 CQS triple. The single owner
+ * Process-local implementation of the R-157 CQS triple. The single owner
  * is the repository factory; it hands `emitter` to write primitives and
  * `stream` + the bound `GenerationView` to read primitives.
  *

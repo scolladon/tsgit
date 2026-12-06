@@ -9,13 +9,13 @@ The shared git-config tokenizer lives in `src/application/primitives/config-read
 
 Three prior items already migrated most of the surrounding grammar to char-wise faithfulness and built the machinery this item completes:
 
-- **24.9c** (`config-quoted-values.md`, ADR-308) — `parseConfigValue` is already a faithful char-wise `parse_value` mirror (quotes, escapes, comments, backslash-newline continuations). The same-line entry-content after a header is exactly the value grammar that already exists.
-- **24.9g** (`config-subsection-escaping.md`, ADR-312/313) — `parseSectionHeader` is char-wise three-state (`header`/`malformed`/`not-header`); the per-operation write-refusal map (set/unset translate to `CONFIG_INVALID_FILE`; rename/remove stay line-lenient) is established.
-- **24.9h** (`config-valueless-keys.md`, ADR-314/315) — the **no-`=` half** of the key grammar (`VALUELESS_KEY_RE`, `value: string | null`, `CONFIG_PARSE_ERROR { line, source }`). Its decision **D2** and "Scope boundaries (out)" explicitly defer the same-line constructs and the `=`-path key grammar **to this item**.
+- **24.9c** (`config-quoted-values.md`, R-308) — `parseConfigValue` is already a faithful char-wise `parse_value` mirror (quotes, escapes, comments, backslash-newline continuations). The same-line entry-content after a header is exactly the value grammar that already exists.
+- **24.9g** (`config-subsection-escaping.md`, R-312/R-313) — `parseSectionHeader` is char-wise three-state (`header`/`malformed`/`not-header`); the per-operation write-refusal map (set/unset translate to `CONFIG_INVALID_FILE`; rename/remove stay line-lenient) is established.
+- **24.9h** (`config-valueless-keys.md`, R-314/R-315) — the **no-`=` half** of the key grammar (`VALUELESS_KEY_RE`, `value: string | null`, `CONFIG_PARSE_ERROR { line, source }`). Its decision **D2** and "Scope boundaries (out)" explicitly defer the same-line constructs and the `=`-path key grammar **to this item**.
 - **24.9i** (`config-multiline-line-surgery.md`) — the writer was rebuilt on the **token stream**: `tokenizeConfigLines` → `findEntry` / `insertionLine` / `removeConfigEntry` operate on `ConfigToken` spans, not re-classified lines. This is load-bearing for the crux below: the writer already consumes tokens, so if the tokenizer learns to split a line into a `header` + an `entry`, the entry-write surgery inherits it. **24.9i kept rename/remove-section line-based** (`update-config-sections.ts`, `isSectionHeader = startsWith('[') && endsWith(']')`).
-- **24.9k** (`config-empty-subsection-matching.md`, ADR-322/324/326) — section identity (`[s ""]` ≠ `[s]`), raw-name section-op matching (`rawSectionName`), and the empty-section-name family. Its `matchesTarget` strict-identity rule and `rawSectionName` reduction are the matchers this item reuses.
+- **24.9k** (`config-empty-subsection-matching.md`, R-322/R-324/R-326) — section identity (`[s ""]` ≠ `[s]`), raw-name section-op matching (`rawSectionName`), and the empty-section-name family. Its `matchesTarget` strict-identity rule and `rawSectionName` reduction are the matchers this item reuses.
 
-Constraints binding this design: the **prime directive** (ADR-226) — byte-for-byte faithfulness of data, on-disk state, and refusal conditions; **ADR-249** — the library emits structured fields, the *caller* reconstructs git's rendered stdout, so faithfulness is pinned by reconstructing `--list`/`--get` inside interop tests, not by emitting display strings.
+Constraints binding this design: the **prime directive** (R-226) — byte-for-byte faithfulness of data, on-disk state, and refusal conditions; **R-249** — the library emits structured fields, the *caller* reconstructs git's rendered stdout, so faithfulness is pinned by reconstructing `--list`/`--get` inside interop tests, not by emitting display strings.
 
 ## Requirements
 
@@ -33,7 +33,7 @@ When this ships:
 
 ### git's exact behaviour (pinned against git 2.54.0)
 
-Pinned empirically via `git config --file <tmpfile>` in a `mktemp -d` throwaway: isolated `HOME`, `GIT_CONFIG_NOSYSTEM=1`, all `GIT_*` scrubbed, never in the worktree. Notation: `⏎`=LF, `⇥`=TAB, `␣`=significant space, `\`=one literal backslash. Display reconstructed from `--list -z` (`<key>\n<value>\0`, no `\n` before an absent value) per ADR-249.
+Pinned empirically via `git config --file <tmpfile>` in a `mktemp -d` throwaway: isolated `HOME`, `GIT_CONFIG_NOSYSTEM=1`, all `GIT_*` scrubbed, never in the worktree. Notation: `⏎`=LF, `⇥`=TAB, `␣`=significant space, `\`=one literal backslash. Display reconstructed from `--list -z` (`<key>\n<value>\0`, no `\n` before an absent value) per R-249.
 
 #### Bucket 1 — header + entry on the same physical line
 
@@ -133,7 +133,7 @@ git's `git_config_copy_section_in_file` is event-driven (it needs section/value 
 | D2c | same | `--rename-section a c` (rename the bad-key block itself) | `[c]⏎⇥bad!key = v⏎[b]⏎⇥k = w⏎` | 0 |
 | D2d | `[a]⏎⇥k = "unclosed⏎[b]⏎⇥k = w⏎` (malformed value) | `--remove-section b` | `[a]⏎⇥k = "unclosed⏎` (verbatim) | 0 |
 
-So a token-stream rename/remove (D2) must locate headers + entry spans **without** running `scanKey`'s key validation — header recognition and value-span events only, matching 24.9g/ADR-313's established read-shape-vs-line-surgical split.
+So a token-stream rename/remove (D2) must locate headers + entry spans **without** running `scanKey`'s key validation — header recognition and value-span events only, matching 24.9g/R-313's established read-shape-vs-line-surgical split.
 
 *Note on C3:* in the pinned run the surviving block printed as `[c]⏎⇥k3 = x⏎` because the original `[c]⏎⇥k3=x` is preserved verbatim — git copies non-matching blocks byte-for-byte, so the real output is `[c]⏎⇥k3=x⏎` (whatever the original bytes were). The interop test compares against git's actual output, not a re-rendered form.
 
@@ -208,7 +208,7 @@ This is the larger-than-24.9i rewrite: section ops gain same-line awareness git 
 
 ### Error semantics
 
-All refusals reuse the existing `CONFIG_PARSE_ERROR { line, source }` (24.9h/ADR-308) — git's `bad config line N in file F`, 1-based physical line, reconstructed in interop. Same-line-header malformations: a malformed *quoted subsection* in the bracket span keeps 24.9g's `malformed`→`partialSectionName`→`CONFIG_INVALID_FILE` write path; a malformed *same-line key* (`[a] bad!key = v`) is a key-grammar refusal → plain `CONFIG_PARSE_ERROR` (B1h, exit 128, read-shape). No new error codes.
+All refusals reuse the existing `CONFIG_PARSE_ERROR { line, source }` (24.9h/R-308) — git's `bad config line N in file F`, 1-based physical line, reconstructed in interop. Same-line-header malformations: a malformed *quoted subsection* in the bracket span keeps 24.9g's `malformed`→`partialSectionName`→`CONFIG_INVALID_FILE` write path; a malformed *same-line key* (`[a] bad!key = v`) is a key-grammar refusal → plain `CONFIG_PARSE_ERROR` (B1h, exit 128, read-shape). No new error codes.
 
 ### Refusal blast radius (read-path inventory)
 
@@ -221,17 +221,17 @@ Newly refusing the `=`-path bad keys means any tokenizing read of such a file no
 | `config` porcelain `--list`/`--get`/`--get-regexp` | accepts | throws | git refuses the file — faithful |
 | `.gitmodules` (`parseGitmodules`) | accepts | throws | git's submodule config uses the same parser — faithful |
 | sequencer `opts` (`readSequencerOpts`) | n/a (tsgit-written, never malformed) | n/a | n/a |
-| writer `set`/`unset` (parse-first via `parseIniSectionsForWrite`) | accepts | throws (value-shape) | git's set/unset parse first and refuse — faithful (24.9g/ADR-313) |
+| writer `set`/`unset` (parse-first via `parseIniSectionsForWrite`) | accepts | throws (value-shape) | git's set/unset parse first and refuse — faithful (24.9g/R-313) |
 | writer rename/remove-section | line-lenient (no parse) | **stays lenient** — token-stream header/offset finding without `scanKey` validation (D2a–D2d pinned: git's `copy_or_rename` does NOT validate keys/values) | git limps too — faithful |
 
-The rename/remove leniency is now pinned (Bucket 5, D2a–D2d): git's `copy_or_rename` is event-driven for *offsets* but does **not** run the key validator, so it succeeds on files with bad `=`-keys and malformed values — consistent with 24.9g/ADR-313. The token-stream port therefore must find headers and entry spans **without** the `scanKey` refusal path; it gains same-line splitting (the byte-faithfulness fix) without gaining the read path's refusals.
+The rename/remove leniency is now pinned (Bucket 5, D2a–D2d): git's `copy_or_rename` is event-driven for *offsets* but does **not** run the key validator, so it succeeds on files with bad `=`-keys and malformed values — consistent with 24.9g/R-313. The token-stream port therefore must find headers and entry spans **without** the `scanKey` refusal path; it gains same-line splitting (the byte-faithfulness fix) without gaining the read path's refusals.
 
 ## Decision candidates
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
 | D1 | **Same-line entry token model** — how does a `ConfigToken` represent an entry that shares the header's physical line, so the writer can split on replace (W1) and prune correctly (W2/W7)? | (a) Add an optional `startCol`/`sharesHeaderLine` field to the `entry` token; a shared-line entry's `[startLine, endLine)` still names physical lines, and the writer rewrites a shared first line as `header⏎⇥entry`. (b) **Normalise on tokenize**: emit the header token at line N and a *synthetic* entry whose `startLine` is treated as a half-open sub-line; keep a parallel "header endOffset" map. (c) Pre-split the input text: when a header has same-line content, the tokenizer rewrites the in-memory `lines` array to put the entry on its own line *before* surgery, so every entry token owns a whole line again. | **(a)** | Smallest change to the established `ConfigToken`/span model (24.9i); the writer's existing span splice gains one branch ("if the entry shares its header's line, re-emit the header before the rendered entry"). (c) corrupts byte-offset fidelity for the verbatim-copy paths (C1's raw tail); (b) leaks offset state outside the token. This is the load-bearing choice the user must ratify — it defines the writer's surgery unit. |
-| D2 | **Section ops (rename/remove): token-stream vs keep line-based** — the Bucket-4 pins prove git splits same-line headers on rename (W8/R1/N3/N4/C1/C2/C7) and removes same-line blocks (W9/C3/C5), and Bucket 5 (D2a–D2d) proves it stays lenient on bad keys/values. Do tsgit's `renameConfigSectionInText`/`removeConfigSectionInText` move to the token stream, or keep line surgery (no-op on `[a] key = v`)? | (a) Move both to the token stream: same-line headers recognised via the new tokenizer, rename splits + copies the raw tail (C1), remove drops the block; matching uses `rawSectionName`; **no** key/value validation (stays lenient, D2a–D2d). (b) Keep line-based; document the same-line no-op divergence as a backlog follow-up. (c) Hybrid: token-find for *matching* headers, raw line-copy for *non-matching* blocks (verbatim bytes). | **(a)** | Faithfulness (ADR-226) requires matching the pinned split bytes; (b) leaves a byte divergence the brief asks to close; the 24.9i "keep line-based" rationale is superseded by the pins (it pinned only inputs its line surgery could express). The leniency question is resolved (git limps too), so the blast radius does **not** grow on the write side. (a) subsumes (c)'s verbatim-copy concern because non-matching blocks are copied byte-for-byte already. |
+| D2 | **Section ops (rename/remove): token-stream vs keep line-based** — the Bucket-4 pins prove git splits same-line headers on rename (W8/R1/N3/N4/C1/C2/C7) and removes same-line blocks (W9/C3/C5), and Bucket 5 (D2a–D2d) proves it stays lenient on bad keys/values. Do tsgit's `renameConfigSectionInText`/`removeConfigSectionInText` move to the token stream, or keep line surgery (no-op on `[a] key = v`)? | (a) Move both to the token stream: same-line headers recognised via the new tokenizer, rename splits + copies the raw tail (C1), remove drops the block; matching uses `rawSectionName`; **no** key/value validation (stays lenient, D2a–D2d). (b) Keep line-based; document the same-line no-op divergence as a backlog follow-up. (c) Hybrid: token-find for *matching* headers, raw line-copy for *non-matching* blocks (verbatim bytes). | **(a)** | Faithfulness (R-226) requires matching the pinned split bytes; (b) leaves a byte divergence the brief asks to close; the 24.9i "keep line-based" rationale is superseded by the pins (it pinned only inputs its line surgery could express). The leniency question is resolved (git limps too), so the blast radius does **not** grow on the write side. (a) subsumes (c)'s verbatim-copy concern because non-matching blocks are copied byte-for-byte already. |
 | D3 | **Mid-key `#`/`;` under the unified scanner** — today's two paths *already* refuse `ab#cd = x` (probed: `CONFIG_PARSE_ERROR`, both tsgit and git refuse). The unified scanner must **preserve** that refusal, not regress to lenient, while keeping leading-`#` whole-line comments and value-side `#` working. This is a preservation constraint, not a behaviour change. | (a) Scanner refuses a mid-key `#`/`;` (after a key prefix, before `=`) — matches git and today's tsgit. (b) Scanner treats any pre-`=` `#`/`;` as a comment (would *regress* tsgit to lenient, diverging from git). | **(a)** — preserve the existing+git-faithful refusal | The risk is a *regression* during unification (collapsing `effectiveEqualsIndex` + `VALUELESS_KEY_RE` into one scanner could accidentally make `ab#cd = x` lenient). The decision is to keep the pinned refusal set: `ab#cd`/`ab;cd`/`ab # cd`/`key#=v` fatal; `#whole = line` whole-comment; `k = v # trailing` value-comment. Listed so the user ratifies that the unification does not silently widen acceptance. |
 | D4 | **Orphan-key recording scope** — record orphan keys (read on `--list`/`--get-regexp`, token stream) per the pins, or keep dropping them and limit this item to same-line + `=`-grammar? | (a) Record them (this design): empty-section builder, `qualifyKey` orphan special-case; no typed-consumer impact. (b) Defer orphans to a separate backlog item; ship same-line + key-grammar only. | **(a)** | The root cause is shared (line-classification vs char-wise) and the brief groups all three buckets; recording is small (one builder + one `qualifyKey` branch) and changes nothing for typed `ParsedConfig` consumers (`dispatchSection` ignores `''`). Splitting would re-open the same parser twice. |
 | D5 | **`parseSectionHeader` signature** — to scan same-line content the tokenizer needs the header's end-offset over the *raw* line. Extend `parseSectionHeader` to return an offset, or add a sibling raw-line header scanner? | (a) Add an offset to the `header` arm of `SectionHeaderParse` (`endOffset`), computed over the raw line; `parseIniSections`/writer ignore it. (b) New `scanHeaderPrefix(rawLine)` sibling that returns `{ parse, endOffset }`, leaving `parseSectionHeader` (trimmed-input) untouched. (c) Re-derive the offset in the tokenizer by re-finding the closing `]`/quote span. | **(b)** | `parseSectionHeader` today takes a *trimmed* line and is shared with the writer's matcher; threading a raw-line offset through it muddies both callers. A dedicated raw-line scanner localises the new concern and keeps the trimmed-input contract for matchers. (a) is acceptable if the offset is documented as raw-line-relative; (c) re-implements the quote-span scan (DRY violation vs 24.9g's `scanQuotedSpan`). |
@@ -270,7 +270,7 @@ The rename/remove leniency is now pinned (Bucket 5, D2a–D2d): git's `copy_or_r
 - Error-shape via try/catch `.data`.
 
 ### Interop (`test/integration/config-interop.test.ts`)
-- Twin git/tsgit (one shared `beforeAll` scrubbed-env repo, 60s timeout per the `interop load → validate flake` memory). Every pinned Bucket-1 through Bucket-5 row: read parity via `--list -z` reconstruction (ADR-249) for same-line/orphan; refusal parity (same 1-based line, both non-zero) for the key-grammar matrix (Bucket 3 + B1h/B1r/B1s + B2d/B2e); write parity (byte-identical files) for the full Bucket-4 surgery matrix incl. W7c/W7d split and the Bucket-5 leniency rows; orphan `--get`/`set` refusal (exit 1/2) ↔ tsgit `parseConfigKey` `CONFIG_KEY_INVALID`.
+- Twin git/tsgit (one shared `beforeAll` scrubbed-env repo, 60s timeout per the `interop load → validate flake` memory). Every pinned Bucket-1 through Bucket-5 row: read parity via `--list -z` reconstruction (R-249) for same-line/orphan; refusal parity (same 1-based line, both non-zero) for the key-grammar matrix (Bucket 3 + B1h/B1r/B1s + B2d/B2e); write parity (byte-identical files) for the full Bucket-4 surgery matrix incl. W7c/W7d split and the Bucket-5 leniency rows; orphan `--get`/`set` refusal (exit 1/2) ↔ tsgit `parseConfigKey` `CONFIG_KEY_INVALID`.
 
 ### Property (`config-read.properties.test.ts`, `update-config.properties.test.ts`)
 The tokenizer is a parser → all four CLAUDE.md lenses apply:
@@ -279,7 +279,7 @@ The tokenizer is a parser → all four CLAUDE.md lenses apply:
 - **Lens 3 (totality)** — `scanKey` over ASCII-no-NUL either returns a `{key, value}`/valueless or throws exactly `CONFIG_PARSE_ERROR` — never anything else; partition over the key-char set boundary. numRuns 100.
 - **Lens 4 (idempotence / counting)** — `parseIniSections(rerender(parseIniSections(x)))` stable across same-line/orphan inputs; `#`-line-count↔comment-token-count invariant unaffected.
 
-New generators (`configFileWithSameLineBlock`, orphan-prefix option) join `arbitraries.ts` per ADR-134/136.
+New generators (`configFileWithSameLineBlock`, orphan-prefix option) join `arbitraries.ts` per R-134/R-136.
 
 ### Mutation
 Standard target (0 killable survivors). The `scanKey` char-class boundaries (first-char-alpha vs alnum-dash, `=`-vs-EOL-vs-`#`/`;` branch), the same-line `endOffset` arithmetic, and the writer's shared-line split branch are the mutation hotspots — each gets a per-boundary kill test. Loop-bound and homogeneous-search equivalents documented inline per CLAUDE.md.
@@ -288,7 +288,7 @@ Standard target (0 killable survivors). The `scanKey` char-class boundaries (fir
 
 Two faithfulness gaps the surface review flagged — originally out-of-scope neighbours — were pulled into this PR. Both are read/tokenize-side only: the writer already keys a line on its **first** header and copies the rest as a raw tail, so it reproduces git's bytes once the reader accepts the construct (verified — no writer change needed).
 
-### Chained section headers (ADR-335)
+### Chained section headers (R-335)
 
 git's char-wise parser opens a new section per `[…]` on a line; content lands under the **last** header. Pinned against git 2.54:
 
@@ -305,7 +305,7 @@ git's char-wise parser opens a new section per `[…]` on a line; content lands 
 
 `emitHeaderLine` loops over `[`-spans scanning the line **in place** (an offset into `line`, no per-iteration `slice`) — O(n), matching git's streaming parser (a quadratic first cut was caught in review and fixed).
 
-### Unquoted section-name grammar (ADR-336)
+### Unquoted section-name grammar (R-336)
 
 git's plain (no-quote) section name is `[A-Za-z0-9.-]+` — alnum + dot + dash, digit-first allowed, NO interior/leading/trailing whitespace, immediately before `]`. Pinned:
 
@@ -318,13 +318,13 @@ git's plain (no-quote) section name is `[A-Za-z0-9.-]+` — alnum + dot + dash, 
 
 ## Out of scope
 
-- **`[section.subsection]` legacy dotted-header** — **closed** by the addendum below (ADR-876): the dotted subsection is folded and split off at parse time, so a dotted header names the same variable as its quoted twin.
-- **Whole unquoted-header refusal parity** (`[foo`, `[]`, `[s ]`) — **now IN scope** (user-directed; see "Scope expansion" → ADR-336). The unquoted section-name grammar is enforced and the lenient `[`-prefix skip removed.
-- **Per-use-site lazy `missing value` refusal** for string-typed internal reads — 24.9h/ADR-315 divergence, unchanged; orphan/valueless string fields stay treated as absent.
+- **`[section.subsection]` legacy dotted-header** — **closed** by the addendum below (R-876): the dotted subsection is folded and split off at parse time, so a dotted header names the same variable as its quoted twin.
+- **Whole unquoted-header refusal parity** (`[foo`, `[]`, `[s ]`) — **now IN scope** (user-directed; see "Scope expansion" → R-336). The unquoted section-name grammar is enforced and the lenient `[`-prefix skip removed.
+- **Per-use-site lazy `missing value` refusal** for string-typed internal reads — 24.9h/R-315 divergence, unchanged; orphan/valueless string fields stay treated as absent.
 - **Writing orphan or same-line entries** — git's CLI cannot write an orphan (`set orphan x` → exit 2) nor a same-line entry; the writer gains no such surface. The writer always emits canonical `[s]⏎⇥key = value`.
 - **`[a]key=v` write-canonicalisation subtleties beyond the pinned rows** — git's set always emits canonical `⏎⇥key = value` at the split position; whether it preserves any subtler original-indentation detail elsewhere is untested and unchanged (same boundary 24.9i drew).
 
-## Addendum — subsection header spellings (ADR-876)
+## Addendum — subsection header spellings (R-876)
 
 Pinned against git 2.55.0 with the same throwaway-repository method as the tables above. git keeps
 ONE flat variable name per header: `get_base_var` folds every byte up to the first GIT_SPACE or `]`

@@ -55,9 +55,9 @@ file addressed by `<path>` in the tree of `<rev>`:
 Pinned byte-for-byte by a `read-file-at-interop` cross-tool suite reconstructing
 `git cat-file blob <rev>:<path>` (and its refusals) against real `git`.
 
-## Decisions (ADR-262)
+## Decisions (R-262)
 
-Two load-bearing choices, settled in **ADR-262**: a **Tier-1 command over the
+Two load-bearing choices, settled in **R-262**: a **Tier-1 command over the
 full `revParse` grammar** (D1), returning **`{ id, mode, content }`** (D2). The
 rest of the design is written against those.
 
@@ -103,7 +103,7 @@ the better single bet for a helper whose entire reason to exist is convenience.
   mode, and the raw bytes. `mode` is **free** (already read during descent) and
   is the only way a caller distinguishes a symlink/exec file from a regular one —
   exactly the metadata `git ls-tree` pairs with the bytes. Structured-data-only
-  (ADR-249 compliant): plain fields, no rendered line.
+  (R-249 compliant): plain fields, no rendered line.
 - **(B) the `Blob` (`{ type, id, content }`).** Minimal, identical to `readBlob`.
   Drops `mode` — a follow-up the moment a caller needs symlink detection.
 
@@ -111,7 +111,7 @@ Returning `content` directly (not the whole `Blob` wrapper) keeps the result a
 flat, purpose-built record; `type` is always `'blob'` by construction so it
 carries no information.
 
-## Surface (ADR-262)
+## Surface (R-262)
 
 ```ts
 // src/application/commands/read-file-at.ts

@@ -4,20 +4,20 @@
 > list is NOT pre-frozen; it's derived from the Phase 26 perf-pass output. Once
 > that list lands as an ADR, hot paths get small / medium / large fixtures;
 > non-hot paths keep medium only. Bench gating only on hot paths."
-> Status: draft → self-reviewed ×3 → **decisions ratified (ADR-501..505) → ready
+> Status: draft → self-reviewed ×3 → **decisions ratified (R-501..R-505) → ready
 > for planning**.
 
 This item confronts one central tension, stated up front so the rest of the doc
 can resolve it: **the committed Phase-26 baseline (`docs/perf/baseline.json`) is
 per-command *self-shares*, normalised *within* each command (they sum to ≈1 per
-command) and deliberately *not* absolute wall-clock (ADR-475). So you cannot rank
+command) and deliberately *not* absolute wall-clock (R-475). So you cannot rank
 operations against each other by comparing shares across commands** — a 0.30
 `<anonymous>` share in `commit` and a 0.16 `exists` share in `log` say nothing
 about which command is *slower*. Yet the brief asks for a cross-command "hottest
 operations" list. The only cross-comparable absolute timing lives in the
-**non-committed nightly bench artifact** (ADR-483). §"The crux" pins how a
+**non-committed nightly bench artifact** (R-483). §"The crux" pins how a
 defensible hot-path list is derived given that split; the picking methodology is
-DC-1, ratified as ADR-501.
+DC-1, ratified as R-501.
 
 This is a **bench-suite + CI/tooling** feature. It adds **no** library or command
 surface, and — per §Faithfulness — pins **no** git-observable behaviour.
@@ -71,7 +71,7 @@ Three **incoherences** this item must resolve:
 - **Profiled but NOT benched (7):** `rev-parse`, `cat-file`, `show`, `diff`
   (reads) + `commit`, `add`, `merge` (writes). (`clone` is benched but *not*
   profiled — it is network-bound, deliberately excluded from the CPU-share
-  profiler per ADR-476.)
+  profiler per R-476.)
 
 ### What Phase 26 empirically optimised (the "revealed hot paths")
 
@@ -94,7 +94,7 @@ That convergence is the backbone of the DC-1 recommendation.
 
 - **`tooling/bench-check.ts`** — exports the pure `compareToBaseline(base,
   current, policy)` and `gatedEntries(entries)`, which today filters to entries
-  whose key ends `" > tsgit"` (`TSGIT_KEY_SUFFIX`, ADR-490). `DEFAULT_THRESHOLD_PCT
+  whose key ends `" > tsgit"` (`TSGIT_KEY_SUFFIX`, R-490). `DEFAULT_THRESHOLD_PCT
   = 10`. `main()` takes two `raw.json` argv paths, flattens both via
   `toSnapshotEntries`, gates, compares, emits a table + PR comment, exits non-zero
   on a flagged regression. Unit-tested in `tooling/test/unit/bench-check.test.ts`
@@ -111,26 +111,26 @@ That convergence is the backbone of the DC-1 recommendation.
   head, `build + test:bench → /tmp/pr-bench.json`; runs `node … bench-check.ts
   /tmp/base-bench.json /tmp/pr-bench.json` with `REGRESSION_THRESHOLD: "10"`.
   Runs `test:bench` with `TSGIT_BENCH_LARGE` **unset**, so it builds **small +
-  medium** fixtures (not large). ADR-490 scopes the gate to `tsgit`-named
+  medium** fixtures (not large). R-490 scopes the gate to `tsgit`-named
   entries; **27.4 narrows it further to hot-path benches only** (§D5).
 
 ### Governing prior art (read, not summarised from memory)
 
-- **ADR-475** — committed baseline = normalised hot-function **self-shares** in
+- **R-475** — committed baseline = normalised hot-function **self-shares** in
   `docs/perf/`; **intra-command, not cross-comparable**; absolute ticks/ms
   deliberately excluded. *This is the tension DC-1 resolves.*
-- **ADR-483** — benchmarks are ±20 % noisy on GHA runners; a personal host is
+- **R-483** — benchmarks are ±20 % noisy on GHA runners; a personal host is
   load-biased; **the CI nightly (`bench.yml`) is the clean absolute reference**;
   cross-environment comparison is the uncitable case. *The nightly is the only
   cross-command absolute-timing source.*
-- **ADR-486** — same-host before/after ratio is load-independent; the profile
+- **R-486** — same-host before/after ratio is load-independent; the profile
   baseline is a documentation artifact with **no CI gate**.
-- **ADRs 487–491** — the regression gate: same-runner base-vs-PR (487), advisory/
+- **R-487–R-491** — the regression gate: same-runner base-vs-PR (487), advisory/
   non-blocking (488), median-ms asymmetric global-N (489), **scope = `tsgit`-named
-  benches** (490), extracted pure `compareToBaseline` (491). **ADR-490 explicitly
+  benches** (490), extracted pure `compareToBaseline` (491). **R-490 explicitly
   rejected a hand-maintained allow-list on the iso-git axis** — DC-5 must argue
   why a hot-path registry on *our own* axis is a different smell.
-- **ADRs 471–474** (`memory-pressure-bench-scenarios.md`) + `fixture-generator.ts`
+- **R-471–R-474** (`memory-pressure-bench-scenarios.md`) + `fixture-generator.ts`
   — the deterministic scaled-fixture generator (`FixtureSpec`, `MEDIUM_FIXTURE`,
   `LARGE_FIXTURE`, `DELTA_CHAIN_FIXTURE`, `ensureScaledFixture`), version-keyed
   cache, `gitEnv()` scrub idiom. The taxonomy (D2) extends this, not `fixtures.ts`.
@@ -143,7 +143,7 @@ The brief wants a *cross-command* hot-operation list. The committed evidence
 (`baseline.json`) is *intra-command* shares. These are different questions, and
 conflating them is the trap this section defuses.
 
-**What the self-shares *can* and *cannot* say (ADR-475, verified against the
+**What the self-shares *can* and *cannot* say (R-475, verified against the
 committed `baseline.json`):**
 
 - They **can** answer *"within `status`, which frame dominates?"* → `containmentVerdict`
@@ -156,7 +156,7 @@ committed `baseline.json`):**
   committed shares is unsound.
 
 **Where cross-command absolute timing *does* live:** only in the **nightly bench
-artifact** (`bench.yml`, ADR-483) — median-ms per scenario on a clean dedicated
+artifact** (`bench.yml`, R-483) — median-ms per scenario on a clean dedicated
 runner. It is **not committed** (host/run-specific), and it **only times operations
 that have a bench** (the un-benched profiled commands — `commit`/`add`/`merge`/
 `show`/`diff`/`cat-file`/`rev-parse` — have *no* absolute timing anywhere, only
@@ -182,7 +182,7 @@ single ephemeral measurement.
 > Isolation note: this section reasons from committed artifacts (`baseline.json`)
 > and code already in the tree — it ran **no** state-mutating probe. The one
 > place a throwaway probe would apply (re-running the nightly to snapshot the
-> absolute ranking) belongs to the ADR-501 derivation, and when run must live in
+> absolute ranking) belongs to the R-501 derivation, and when run must live in
 > a `mktemp` throwaway per the injected contract, never the worktree.
 
 ## Requirements
@@ -200,12 +200,12 @@ When this ships:
    (multi-file / deep-ancestry / evolving-delta) orthogonally (DC-3).
 4. **Hot-path operations run at all three size tiers**; the `-scale` two-file
    split collapses to **one tiered file per hot operation**.
-5. **Non-hot operations keep medium only** (DC-4, ADR-504); the un-benched profiled
+5. **Non-hot operations keep medium only** (DC-4, R-504); the un-benched profiled
    reads **and writes** gain medium coverage — the writes via the 26.3
    fresh-scratch-per-iteration factory, landing in this PR.
-6. **`bench:check` gates only hot-path benches** (DC-5, ADR-505), narrowing the
+6. **`bench:check` gates only hot-path benches** (DC-5, R-505), narrowing the
    existing `> tsgit` filter via the registry alone, without reintroducing the
-   hand-maintained-allow-list smell ADR-490 rejected — gating **all CI-run tiers**
+   hand-maintained-allow-list smell R-490 rejected — gating **all CI-run tiers**
    (small + medium), no tier filter.
 7. The gate-scoping logic is **pure and unit-tested** (extends
    `bench-check.test.ts`); benches themselves are validated by **running**
@@ -216,13 +216,13 @@ When this ships:
 
 ## Design
 
-The sections describe the **ratified** shape (ADR-501..505). Where a ratified
+The sections describe the **ratified** shape (R-501..R-505). Where a ratified
 outcome diverges from the design's original recommendation — the DC-4 write scope
 and the DC-5 gated-tier choice — that divergence is called out inline.
 
-### D1 — Hot-path list + the registry (DC-1 → ADR-501, DC-2 → ADR-502)
+### D1 — Hot-path list + the registry (DC-1 → R-501, DC-2 → R-502)
 
-**Derivation (DC-1 → ADR-501).** Rank the **benched** operations by absolute
+**Derivation (DC-1 → R-501).** Rank the **benched** operations by absolute
 median-ms from the **nightly `bench.yml` artifact** at freeze time; take the
 operations above a documented floor; cross-check against Phase 26's revealed
 optimisation effort (26.4*). The initial frozen list is expected to be:
@@ -235,7 +235,7 @@ The **self-shares are explicitly not the ranker** — they remain the *within-co
 drill-down* the 26.4-style work consumes. **Cadence:** re-derive each major version
 from that version's nightly artifact; the ADR records the snapshot used.
 
-**Granularity (DC-2 → ADR-502): per-command operation.** The registry is a
+**Granularity (DC-2 → R-502): per-command operation.** The registry is a
 set of **operation names** (`log`, `status`, …), matching `baseline.json`'s keying
 and how a caller invokes the library. Per-*primitive* is rejected — the hot frames
 (`checkContainment`, `isContainedInEitherRoot`) are cross-cutting across
@@ -261,7 +261,7 @@ bench files agree. Keeping the operation↔bench-file mapping by **file basename
 (`log.bench.ts` → `log`) means the gate needs only the registry + the key's
 embedded file path (§D5), no second mapping table.
 
-### D2 — Size taxonomy (DC-3 → ADR-503): one generator, size-only variation, shape orthogonal
+### D2 — Size taxonomy (DC-3 → R-503): one generator, size-only variation, shape orthogonal
 
 **Three size points**, defined as commit/blob counts, generated by the **one**
 `fixture-generator.ts` (extend `FixtureSpec`, do **not** add a parallel path in
@@ -282,10 +282,10 @@ variable. This is the deliberate departure from today's loose-tmpdir `setupSmall
 read **loose** objects; medium/large read **packed**. Making `SMALL_FIXTURE`
 packed makes the tiers differ only in size (the point of tiering) but **drops the
 loose-object read path** the current `read-blob.bench.ts` cold scenario exercises.
-Decision (ADR-503): `SMALL_FIXTURE` is **packed** (size-only tiering) and the
+Decision (R-503): `SMALL_FIXTURE` is **packed** (size-only tiering) and the
 loose-object read path is preserved as **one explicitly-named non-tiered
 micro-scenario** (a fresh small loose repo), so no coverage is silently lost.
-ADR-503 ratified retaining the loose micro-scenario (kept, not dropped).
+R-503 ratified retaining the loose micro-scenario (kept, not dropped).
 
 **Shape axis stays orthogonal.** A hot operation is tiered **in its representative
 shape**: `log`/`status`/`pack-read` use the plain multi-file shape; `blame` uses
@@ -325,7 +325,7 @@ Bench key format is **unchanged** (`<file-path> > <describe title> > tsgit`) —
 gate keeps keying on it (§D5). The two `bench()` names stay exactly
 `tsgit` / `isomorphic-git` (`bench-dsl.ts` invariant).
 
-### D4 — Non-hot coverage (DC-4 → ADR-504)
+### D4 — Non-hot coverage (DC-4 → R-504)
 
 "Non-hot paths keep medium only." Concretely:
 
@@ -335,10 +335,10 @@ gate keeps keying on it (§D5). The two `bench()` names stay exactly
   tsgit). Not gated, not tiered. Unchanged.
 - **`delta-chain-read`**: a **shape** variant of the hot `pack-read` operation, not
   a size tier. Stays a **medium-only** memory-pressure scenario, **non-gated**
-  (ADR-504) — a worst-case shape stressor, inherently higher-variance than the
+  (R-504) — a worst-case shape stressor, inherently higher-variance than the
   representative medium read. Its bench-file basename (`delta-chain-read`) is not a
   registry operation, so the operation filter (§D5) drops it automatically.
-- **Un-benched profiled commands** — reads **and** writes, both in this PR (ADR-504):
+- **Un-benched profiled commands** — reads **and** writes, both in this PR (R-504):
   - **Reads** (`show`, `diff`, `cat-file`, `rev-parse`): **add medium benches** —
     cheap, loop-in-place on the medium fixture (like `log`/`status`). This realises
     "non-hot paths keep medium only" for the profiled read surface.
@@ -346,11 +346,11 @@ gate keeps keying on it (§D5). The two `bench()` names stay exactly
     **fresh-scratch-repo-per-iteration** harness (each mutates state — cannot loop
     in place), at medium scale, reusing the 26.3 `profile-scratch-repo.ts` factory
     (`buildCommitScratch`/`buildAddScratch`/`buildMergeScratch`) adapted to a bench.
-    Materially heavier than a read loop, but **included in this PR** (ADR-504
+    Materially heavier than a read loop, but **included in this PR** (R-504
     ratified adding them now) — the writes land alongside the reads, no follow-up
     filed (repo default: no silent follow-ups). Non-gated (not in the registry).
 
-### D5 — Gate scoping: only hot-path benches (DC-5 → ADR-505)
+### D5 — Gate scoping: only hot-path benches (DC-5 → R-505)
 
 **Mechanism (ratified): the `docs/perf/hot-paths.json` registry, read by the
 gate.** `gatedEntries` gains a second filter after the `> tsgit` filter: keep an
@@ -361,7 +361,7 @@ is recovered from the key's embedded bench-file path (`toSnapshotEntries` keys o
 ```
 hotGatedEntries(entries, hot) =
   entries
-    .filter(e => e.name.endsWith(' > tsgit'))                 // ADR-490 (unchanged)
+    .filter(e => e.name.endsWith(' > tsgit'))                 // R-490 (unchanged)
     .filter(e => hot.includes(operationOf(e.name)))           // NEW — hot-path scope
 ```
 
@@ -369,17 +369,17 @@ hotGatedEntries(entries, hot) =
 → basename without `.bench.ts`) — the new **unit-tested** surface (§Test strategy).
 `compareToBaseline` is unchanged; only the pre-filter narrows.
 
-**Gated tier: all CI-run tiers, filtered by the registry alone (ADR-505).** The PR
+**Gated tier: all CI-run tiers, filtered by the registry alone (R-505).** The PR
 job builds small + medium (large is env-gated off), and the gate compares **every
 CI-run tier of the hot operations — there is no tier filter**. The gate keys on the
 registry alone: no `medium` token match, no prose-title parsing, so it stays keyed
 on **structured data** (the registry) rather than human describe titles. Small's
 ~50-commit sub-ms jitter can flag ≈10 % on noise; that is the **accepted** cost,
-**absorbed by the gate's advisory/non-blocking posture** (ADR-488) — a flag is a
+**absorbed by the gate's advisory/non-blocking posture** (R-488) — a flag is a
 prompt-to-look, never a build failure. (The design originally recommended gating a
 single stable tier and excluding small; the user ratified all-CI-tiers to keep the
 gate keyed on the registry alone, dropping the prose-title substring match that the
-narrower recommendation would have needed — a mild ADR-249-adjacent tooling smell,
+narrower recommendation would have needed — a mild R-249-adjacent tooling smell,
 now avoided.) One consequence to make explicit:
 
 - **The operation filter is the only gate criterion.** Non-hot / non-tiered
@@ -390,7 +390,7 @@ now avoided.) One consequence to make explicit:
   being in the registry**, a clean consequence of the operation filter, not a tier
   special-case.
 
-**Reconciling with ADR-490's rejected allow-list.** ADR-490 refused a
+**Reconciling with R-490's rejected allow-list.** R-490 refused a
 hand-maintained allow-list **on the iso-git axis** — *which external competitors to
 include* — because that set is open-ended, arbitrary, and about code we do not
 control. A hot-path registry is a **different axis and a different smell**:
@@ -403,10 +403,10 @@ control. A hot-path registry is a **different axis and a different smell**:
 - a **consistency check** (§Test strategy) prevents silent drift between the
   registry and the tiered benches.
 
-So the registry is a *decision artifact*, the very thing ADR-490 wanted decisions
+So the registry is a *decision artifact*, the very thing R-490 wanted decisions
 to be — not the maintenance liability it rejected. (The rejected alternatives — a
 key-naming marker token, a `test/bench/hot/` directory convention — are recorded in
-ADR-505.)
+R-505.)
 
 ### Pre-chewed context blocks (files the planner will part into TDD slices)
 
@@ -437,7 +437,7 @@ ADR-505.)
   `MEDIUM_FIXTURE`); `commit`/`add`/`merge` medium **write** benches via the 26.3
   `profile-scratch-repo.ts` fresh-scratch-per-iteration factory
   (`buildCommitScratch`/`buildAddScratch`/`buildMergeScratch`). Reads **and** writes
-  both land in this PR (ADR-504); none are gated (not in the registry).
+  both land in this PR (R-504); none are gated (not in the registry).
 
 **Part E — `docs/perf/hot-paths.json` (new) + `tooling/bench-check.ts` (edit).**
 - Commit `hot-paths.json` (D1 shape). In `bench-check.ts`: add `operationOf(key)`
@@ -476,7 +476,7 @@ ADR-505.)
   "gate nothing" fallback — an unreadable registry is a hard configuration error.
 - **A hot operation with no bench key in `raw.json`** (fixture skipped — no `git`,
   Stryker sandbox) → the operation simply contributes no gated row; the gate does
-  **not** fabricate a `missing` regression (same posture as ADR-490's set-mismatch
+  **not** fabricate a `missing` regression (same posture as R-490's set-mismatch
   handling — `missing` warns, never flags).
 - **A gate key whose file segment matches no registry operation** → dropped by
   `hotGatedEntries` (non-hot), never errored — new non-hot benches are silently
@@ -488,16 +488,16 @@ ADR-505.)
 ## Decision candidates
 
 Every load-bearing choice not pre-decided by an existing ADR. **All five were
-ratified in the ADR phase as ADR-501..505**; each row is annotated with its ADR
+ratified in the ADR phase as R-501..R-505**; each row is annotated with its ADR
 number and the ratified outcome so the decision trail stays intact.
 
 | # | Choice | Alternatives (≤3) | Design recommendation | Ratified outcome (ADR) |
 |---|---|---|---|---|
-| **DC-1** | Hot-path picking methodology + source-of-truth + cadence | (a) **Absolute nightly wall-clock ranker**, frozen into the ADR + cross-checked against Phase-26 revealed effort; re-derived per major version. (b) Cross-command self-share ranking from `baseline.json`. (c) Freeze exactly the 26.4* revealed set, no fresh measurement. | **(a)** — (b) is **unsound** (self-shares are intra-command and cannot cross-rank, the crux); (a) uses the only cross-comparable absolute source (nightly, ADR-483), corroborated by (c)'s revealed effort. | **(a) — ADR-501** (as recommended: nightly wall-clock ranker + revealed-effort cross-check; per-major-version refresh). |
-| **DC-2** | Hot-path granularity | (a) **Per-command operation.** (b) Per-primitive/frame. (c) Per-bench-scenario. | **(a)** — matches `baseline.json` keying and how callers invoke the library; (b) hot frames are cross-cutting and map to no bench; (c) duplicative across cold/warm/clean/dirty scenarios. | **(a) — ADR-502** (adopted as recommended: per-command operation). |
-| **DC-3** | Size taxonomy (small/medium/large) + small-tier storage shape | (a) **One generator, packed small ~50c/~200b + medium 5k/20k + large 50k/200k, size-only variation; shape orthogonal; loose read kept as a named micro-scenario.** (b) Keep loose-tmpdir small (storage differs across tiers). (c) Only two tiers (medium/large), no small. | **(a)** — isolates *size* as the tier variable via the existing scaled generator; preserves the loose path explicitly; brief mandates three tiers so (c) is out. | **(a) — ADR-503** (as recommended: packed small/medium/large; loose read retained as a named micro-scenario). |
-| **DC-4** | Non-hot coverage: which get medium benches | (a) Add medium reads (`show`/`diff`/`cat-file`/`rev-parse`) now; treat the heavier write benches (`commit`/`add`/`merge`) as a separate explicit call; `clone`/`delta-chain` stay as-is (non-gated). (b) **Add all 7 profiled-un-benched (reads + writes) now.** (c) Reads only; writes out of scope entirely. | **(a)** — reads are cheap loop-in-place; writes need the 26.3 fresh-scratch-per-iter harness at scale (materially heavier), a genuine scope lever the user should weigh rather than silently bundle. | **(b) — ADR-504** (user chose to include the write benches this PR, reusing the 26.3 scratch factory: reads **and** writes both land now — no follow-up, per the repo default). |
-| **DC-5** | Gate-scoping mechanism + which tier is gated | (a) **`docs/perf/hot-paths.json` registry read by the gate + a consistency check** — gate a single stable tier (medium), excluding sub-ms small. (b) Key-naming marker token in describe titles. (c) `test/bench/hot/` directory convention, filter by path prefix. | **(a)** mechanism, gate medium only — single source shared with tiering (no drift), ADR-ratified refresh cadence (rebuts the ADR-490 allow-list smell — different axis, closed set, our own ops); (b) couples human titles to gate logic; (c) hides the tier in the path, not the data. | **(a) mechanism — ADR-505**; gated tier = **all CI-run tiers (small + medium)** (user chose over the design's medium-only recommendation: the gate filters on the **registry alone**, no prose-title tier parsing; small's jitter is absorbed by the advisory posture, ADR-488). |
+| **DC-1** | Hot-path picking methodology + source-of-truth + cadence | (a) **Absolute nightly wall-clock ranker**, frozen into the ADR + cross-checked against Phase-26 revealed effort; re-derived per major version. (b) Cross-command self-share ranking from `baseline.json`. (c) Freeze exactly the 26.4* revealed set, no fresh measurement. | **(a)** — (b) is **unsound** (self-shares are intra-command and cannot cross-rank, the crux); (a) uses the only cross-comparable absolute source (nightly, R-483), corroborated by (c)'s revealed effort. | **(a) — R-501** (as recommended: nightly wall-clock ranker + revealed-effort cross-check; per-major-version refresh). |
+| **DC-2** | Hot-path granularity | (a) **Per-command operation.** (b) Per-primitive/frame. (c) Per-bench-scenario. | **(a)** — matches `baseline.json` keying and how callers invoke the library; (b) hot frames are cross-cutting and map to no bench; (c) duplicative across cold/warm/clean/dirty scenarios. | **(a) — R-502** (adopted as recommended: per-command operation). |
+| **DC-3** | Size taxonomy (small/medium/large) + small-tier storage shape | (a) **One generator, packed small ~50c/~200b + medium 5k/20k + large 50k/200k, size-only variation; shape orthogonal; loose read kept as a named micro-scenario.** (b) Keep loose-tmpdir small (storage differs across tiers). (c) Only two tiers (medium/large), no small. | **(a)** — isolates *size* as the tier variable via the existing scaled generator; preserves the loose path explicitly; brief mandates three tiers so (c) is out. | **(a) — R-503** (as recommended: packed small/medium/large; loose read retained as a named micro-scenario). |
+| **DC-4** | Non-hot coverage: which get medium benches | (a) Add medium reads (`show`/`diff`/`cat-file`/`rev-parse`) now; treat the heavier write benches (`commit`/`add`/`merge`) as a separate explicit call; `clone`/`delta-chain` stay as-is (non-gated). (b) **Add all 7 profiled-un-benched (reads + writes) now.** (c) Reads only; writes out of scope entirely. | **(a)** — reads are cheap loop-in-place; writes need the 26.3 fresh-scratch-per-iter harness at scale (materially heavier), a genuine scope lever the user should weigh rather than silently bundle. | **(b) — R-504** (user chose to include the write benches this PR, reusing the 26.3 scratch factory: reads **and** writes both land now — no follow-up, per the repo default). |
+| **DC-5** | Gate-scoping mechanism + which tier is gated | (a) **`docs/perf/hot-paths.json` registry read by the gate + a consistency check** — gate a single stable tier (medium), excluding sub-ms small. (b) Key-naming marker token in describe titles. (c) `test/bench/hot/` directory convention, filter by path prefix. | **(a)** mechanism, gate medium only — single source shared with tiering (no drift), ADR-ratified refresh cadence (rebuts the R-490 allow-list smell — different axis, closed set, our own ops); (b) couples human titles to gate logic; (c) hides the tier in the path, not the data. | **(a) mechanism — R-505**; gated tier = **all CI-run tiers (small + medium)** (user chose over the design's medium-only recommendation: the gate filters on the **registry alone**, no prose-title tier parsing; small's jitter is absorbed by the advisory posture, R-488). |
 
 ## Test strategy
 
@@ -515,7 +515,7 @@ number and the ratified outcome so the decision trail stays intact.
     ∉ `hot` is **dropped**; an `isomorphic-git` entry is dropped by the retained
     `> tsgit` filter *before* the hot filter (both filters proven independently, per
     CLAUDE.md guard-isolation — do not prove both in one test). There is **no tier
-    filter** (ADR-505 — the gate keys on the registry alone), so no tier-selection
+    filter** (R-505 — the gate keys on the registry alone), so no tier-selection
     test case exists.
   - Assert the **kept/dropped set**, not just a boolean — a set-membership assertion
     kills the StringLiteral/filter-predicate mutants a length-only check would miss.
@@ -542,7 +542,7 @@ number and the ratified outcome so the decision trail stays intact.
 ## Faithfulness
 
 **N/A — pinned deliberately, not by omission (per the design-phase faithfulness
-context + ADR-226).** 27.4 is bench-suite infrastructure. The benches *build* real
+context + R-226).** 27.4 is bench-suite infrastructure. The benches *build* real
 repos, but via **two paths already faithfulness-pinned elsewhere**: (1) `git
 fast-import`/`repack` in `fixture-generator.ts` (git building its own on-disk
 layout — nothing tsgit asserts), and (2) tsgit's own write path in `fixtures.ts`
@@ -556,7 +556,7 @@ If the ratified taxonomy ever changes a fixture's *observable on-disk layout* in
 way a command surface reports, that specific layout gets pinned then — not
 pre-emptively here.
 
-**ADR-249 (structured output) N/A to the library.** All new logic is in
+**R-249 (structured output) N/A to the library.** All new logic is in
 `tooling/**`, `test/bench/**`, `.github/workflows/**`, and `docs/perf/`; no
 `openRepository`/command gains an option or a rendered string.
 
@@ -570,10 +570,10 @@ pre-emptively here.
   the trend chart, not a CI failure** (the job is `fail-on-alert:false`), and it is
   a one-time discontinuity at the rework's landing. Called out so it is an expected
   reset, not a mystery gap. `gh-pages` itself is not deleted or repurposed.
-- **Small-tier noise — accepted (ADR-505).** Gating all CI-run tiers means a
+- **Small-tier noise — accepted (R-505).** Gating all CI-run tiers means a
   ~50-commit sub-ms scenario can flag ≈10 % on pure jitter. This is the **ratified
   path**, not something avoided: the jitter is **absorbed by the gate's advisory/
-  non-blocking posture** (ADR-488) — a flag is a prompt-to-look, never a build
+  non-blocking posture** (R-488) — a flag is a prompt-to-look, never a build
   failure. The narrower single-tier alternative that would have dodged it was
   rejected to keep the gate keyed on the registry alone (no prose-title tier parsing).
 - **Inherited double-build cost.** The `benchmark-compare` PR job already builds the
@@ -587,7 +587,7 @@ pre-emptively here.
 
 - **The 26.4-style hot-path *optimisations* themselves** — this item rebuilds the
   *measurement* surface; acting on a newly-surfaced hot frame is separate work.
-- **Making the gate blocking** — inherited from ADR-488, the gate stays advisory
+- **Making the gate blocking** — inherited from R-488, the gate stays advisory
   (`continue-on-error: true`); flipping it is a future one-line change.
 - **Re-deriving the committed `baseline.json` self-shares** — 27.4 consumes the
   Phase-26 baseline; regenerating it is the 26.3 `npm run profile` path, untouched.

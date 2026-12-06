@@ -5,7 +5,7 @@
 > document the methodology + caveats so the comparison stays honest. Deferred from 18.2;
 > builds on the existing vs-isomorphic-git benches (11.1 `log`/`readBlob`/`status`,
 > 12.4 `clone:small-repo`) and rides the Phase-26 stable-surface measurements.
-> Status: draft → self-reviewed ×3 → ADRs 480–484 accepted → **revised in implementation** (see below).
+> Status: draft → self-reviewed ×3 → R-480–R-484 accepted → **revised in implementation** (see below).
 
 > **Revision (implementation).** Measurement moved from a personal host (Apple M3 Pro, local
 > `npm run bench:summary`) to the **CI nightly benchmark artifact** (`bench.yml`, a dedicated
@@ -13,7 +13,7 @@
 > paths: isomorphic-git — a pinned dependency whose code cannot change — itself measured
 > 1.2–2.4× slower under load, and tsgit's syscall-heavy ratios shifted against it. The clean
 > reference provenance is now `linux-x64` / AMD EPYC 7763 / Node 22.23.1 / isomorphic-git
-> 1.38.7 (see [ADR-483](../adr/483-committed-hand-transcribed-benchmark-snapshot.md), revised).
+> 1.38.7 (see [R-483](../RULINGS.md), revised).
 > The clean numbers tell a **balanced 3-win / 3-loss** story — wins: `status:dirty` 1.22×,
 > `readBlob:warm` 1.21×, `clone` 1.09×; losses: `log:walk` 0.78×, `readBlob:cold` 0.70×,
 > `status:clean` 0.67×. `status:clean` flipped from the stale doc's 1.10× (a win) to a loss;
@@ -22,7 +22,7 @@
 > definitive same-host historical bench + profile is out of this docs-scoped change and is
 > filed as a backlog follow-up. The README "Why tsgit" slice therefore frames the comparison
 > as **competitive, wins on several ops, actively closing the gap on the rest** — never
-> cherry-picking only wins (per [ADR-482](../adr/482-competitor-comparison-publication-surfaces.md)).
+> cherry-picking only wins (per [R-482](../RULINGS.md)).
 
 ## Context
 
@@ -109,14 +109,14 @@ grows beyond isomorphic-git. The relevant surface, verified against the live tre
 
 Constraining prior art / ADRs:
 
-- **ADR-226 (git-faithfulness prime directive)** — replicate git's observable behaviour
+- **R-226 (git-faithfulness prime directive)** — replicate git's observable behaviour
   byte-for-byte unless an ADR diverges. A benchmark **measures wall-clock time**; it
   asserts no git-observable behaviour, so this change is **not faithfulness-asserting** and
   pins **no faithfulness matrix**. The empirical matrix this design *does* pin is a
   **competitor-installability/API-shape matrix** (below) — evidence for the competitor-set
   decision, not a behaviour pin. Every fixture-building `git` call reused here stays
   env-isolated exactly as today (fixtures already are).
-- **ADR-249 (structured output, not cosmetics)** — the library returns structured data;
+- **R-249 (structured output, not cosmetics)** — the library returns structured data;
   callers format. A benchmark comparison is *inherently* about rendered numbers and
   tables, which looks like a tension. **It is not:** the rendering lives entirely in
   **tooling/reports** (`bench-summarize.ts`, `performance.md`, `README.md`) and in the
@@ -163,7 +163,7 @@ When this ships:
    citable* numbers are the committed snapshot (candidate #3).
 8. **No library/command surface changes** — 26.7 touches only `test/bench/**`,
    `tooling/**`, `docs/**`, `README.md`, `package.json` (devDeps/scripts), and
-   `.github/workflows/**`. ADR-249 framing (§Context) is preserved.
+   `.github/workflows/**`. R-249 framing (§Context) is preserved.
 9. Every fixture `git` invocation stays env-isolated (author/committer/timestamp pinned,
    no `GIT_*` inheritance) — unchanged from today; this change adds no new `git`-spawning
    surface beyond what a runnable competitor (e.g. `simple-git`, which spawns the git
@@ -416,7 +416,7 @@ each, with a recommendation. (Next ADR numbers land at **480+**; highest existin
 | 4 | **Scenario coverage** | (a) **Consolidate & publish the existing 6 small-repo scenarios** (`log`, `readBlob:cold/warm`, `status:clean/dirty`, `clone`) as the honest set. (b) **Also promote 1–2 already-existing scaled comparison rows** (`log-scale`, `status-scale`, `pack-read-scale`) with an explicit scale/gate label. (c) **Add new write-path scenarios** (`commit`, `checkout`, …) with equivalent options on both libs. | **(a)** | The 6 are stable-surface, green, already documented, default-path (no gate), and already apples-to-apples. (b) is low-cost since those scaled scenarios already run, but they are `TSGIT_BENCH_LARGE`-gated and some go tsgit-only at large — publishing them needs a clear scale caveat to stay honest. (c) needs a fair same-fixture/equivalent-options framing and iso-git's write API differs enough to risk unfairness; defer. |
 | 5 | **Summarizer / DSL shape if >2 competitors** | (a) **Keep the runnable set at two** (tsgit vs iso-git); cite reference points as prose numbers in `performance.md` — **no DSL/summarizer change**. (b) **Commit to the N-competitor renderer now** — migrate `benchScenario` (`baseline?` → named-competitor list) + `bench-summarize.ts` (`findByName`/`renderRow`/`formatSpeedup` → per-column, per-cell `—`). (c) **Two runnable + a separate one-off reference-point script** writing its own tiny table. | **(a)** | Follows from candidate #1(b): reference points are *cited*, not *rendered as bench columns*, so the two-name hard-keying (bench-dsl.ts lines 49–50; bench-summarize findByName) never needs to change and stays mutation-clean. (b) only pays off if a *second pure-JS peer* ever appears — none exists today. (c) if the user wants reproducible reference-point capture without touching the main renderer. |
 | 6 | **Reconciling the `performance.md` Roadmap line vs the brief** | (a) **Correct the Roadmap line** to name iso-git + labelled reference points (drop nodegit; label simple-git/wasm-git as non-peers). (b) **Leave it**, add a footnote. (c) **Delete the enumeration**, keep "competitor benchmarks." | **(a)** | The four-name line is empirically wrong to publish as a peer list (matrix). (a) makes the doc honest and self-consistent with the new dataset. (b) leaves a misleading claim standing; (c) loses useful reference-point context. |
-| 7 | **ADR-249 "no cosmetics" framing for a benchmark comparison** | (a) **Ratify explicitly** that 26.7 adds zero library/command surface — all rendering is tooling/reports/README, ADR-249 is not in tension. (b) **Treat it as a genuine tension** and carve an ADR exception. | **(a)** | The comparison touches only `test/bench/**`, `tooling/**`, `docs/**`, `README.md`, `package.json`, `.github/**`; no `openRepository`/command option gains a formatting/comparison job. ADR-249 binds the *library surface*, which is untouched — so this is a clarifying ratification, not a divergence. Stating it forestalls a false-positive faithfulness/cosmetics flag in review. |
+| 7 | **R-249 "no cosmetics" framing for a benchmark comparison** | (a) **Ratify explicitly** that 26.7 adds zero library/command surface — all rendering is tooling/reports/README, R-249 is not in tension. (b) **Treat it as a genuine tension** and carve an ADR exception. | **(a)** | The comparison touches only `test/bench/**`, `tooling/**`, `docs/**`, `README.md`, `package.json`, `.github/**`; no `openRepository`/command option gains a formatting/comparison job. R-249 binds the *library surface*, which is untouched — so this is a clarifying ratification, not a divergence. Stating it forestalls a false-positive faithfulness/cosmetics flag in review. |
 
 ## Test strategy
 
@@ -432,7 +432,7 @@ each, with a recommendation. (Next ADR numbers land at **480+**; highest existin
   absent). Nothing *gates* it; it is welcome because it is a pure, easily-isolated
   function — unlike the host-specific number artefacts, which are not assertable SUTs.
 - **No faithfulness matrix / no interop test** — this change asserts no git-observable
-  behaviour (it measures wall-clock time), so per ADR-226 there is nothing to pin as a
+  behaviour (it measures wall-clock time), so per R-226 there is nothing to pin as a
   cross-tool interop test. The empirical matrix pinned here is a
   *competitor-installability* matrix (evidence for candidate #1), not a behaviour matrix;
   it lives in this doc, not in `test/integration/*-interop.test.ts`.
@@ -465,7 +465,7 @@ each, with a recommendation. (Next ADR numbers land at **480+**; highest existin
 - **Adding a native or WASM competitor to the runnable set** — nodegit (native, install-
   blocked) and wasm-git (WASM, contradicts "Zero WASM") are excluded from the runnable set
   by the pinned matrix; re-including either requires a future ADR clearing Requirement 5.
-- **A benchmark-comparison option on any command/`openRepository` surface** — ADR-249
+- **A benchmark-comparison option on any command/`openRepository` surface** — R-249
   keeps rendering in the caller/tooling; the library gains no comparison surface (candidate
   #7 ratifies this).
 - **Automated per-release number regeneration as a blocking gate** — per-release refresh is

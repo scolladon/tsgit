@@ -116,7 +116,7 @@ describe('adapters/node NodeHookRunner — isRunnable', () => {
   describe('Given a regular file with no executable bit on Windows', () => {
     describe('When run', () => {
       it('Then the hook is spawned', async () => {
-        // Arrange — Windows has no executable bit (ADR-068).
+        // Arrange — Windows has no executable bit (R-068).
         const { runner, child, calls } = makeHarness({
           platform: 'win32',
           stat: () => Promise.resolve({ mode: 0o644, isFile: () => true }),

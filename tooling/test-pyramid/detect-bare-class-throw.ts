@@ -4,7 +4,7 @@
  * For each non-skipped `it(...)` / `test(...)` block in unit files, flags
  * `.toThrow(Identifier)` / `.toThrowError(Identifier)` where `Identifier`
  * starts with an uppercase letter (PascalCase) and is the *only* argument.
- * The fix (ADR-111, CLAUDE.md mutation-resistant patterns) is to assert on
+ * The fix (R-111, CLAUDE.md mutation-resistant patterns) is to assert on
  * error data instead — e.g. `.toThrow(expect.objectContaining({ data: { … }}))`.
  *
  * Skipped blocks are exempted because their bodies are often placeholders.

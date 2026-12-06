@@ -73,7 +73,7 @@ share on this workload is below the sampling floor (fewer than one sample in 150
 Top site (`stepEntry`) accounts for **4.25 %** of allocated bytes, well under the 10 % floor.
 The next six sites cluster tightly between 3.0 % and 3.7 %, spread across working-tree walk,
 error construction, config validation and ref resolution — unrelated code paths, not one
-construct wearing several names. The churn is diffuse, exactly the case ADR-650 accounts for.
+construct wearing several names. The churn is diffuse, exactly the case R-650 accounts for.
 
 **Outcome: no code change.** The 10 % floor is not met, so per the exit criterion this
 investigation closes with a recorded finding and no fix. `stepEntry`, `extractDetail` and

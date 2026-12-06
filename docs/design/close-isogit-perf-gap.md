@@ -10,7 +10,7 @@
 > and a synthetic megarepo (16,050 files) against tsgit 3.1.0. Twelve fixes
 > (A1–A4, B1–B8), merged scope. The prime directive binds: A2/A3/B1 must match
 > canonical git byte-for-byte, pinned empirically below.
-> Status: decisions settled — ADRs 509–516 (DC-1…DC-8 resolved); designed &
+> Status: decisions settled — R-509–R-516 (DC-1…DC-8 resolved); designed &
 > self-reviewed to convergence.
 
 ## Context
@@ -37,17 +37,17 @@ browser and memory adapters inherit the wins through the shared `Context`/port
 surfaces — no per-adapter fork. The load-bearing shared state: `Context.deltaCache`
 (an existing 16 MiB-bounded `LruCache<Uint8Array>` created once per repo), the
 per-`Context` `PackRegistry` (WeakMap-cached in `read-object.ts`; now also the owner of
-the persistent per-pack `FileHandle`s from A4/ADR-510), and — new for B7 — a
+the persistent per-pack `FileHandle`s from A4/R-510), and — new for B7 — a
 per-`Context` parsed commit-graph (single-file *or* chain/split) plus a per-`Repository`
 commit-header cache, both read through `ctx.fs`.
 
 ### Prior decisions that constrain this design
 
-- **ADR-226 — git-faithfulness prime directive.** Observable behaviour (object
+- **R-226 — git-faithfulness prime directive.** Observable behaviour (object
   SHAs, refusal conditions, on-disk state, *object-store precedence*) is
   byte-for-byte git unless a *new* ADR explicitly diverges. Governs A2/B7b (object
   precedence), A3 (`ie_match_stat`), and B1 (empty-tree virtual object).
-- **ADR-249 — `describe`/structured data, not cosmetics.** Faithfulness binds the
+- **R-249 — `describe`/structured data, not cosmetics.** Faithfulness binds the
   DATA and on-disk state, *not* rendered stdout. Refines A2/B7b's precedence
   question (the corrupt-loose stderr warning is a diagnostic, not data — see DC-1)
   and directly constrains B2 (`toSimilarityPercent` is a *display* helper) and B6
@@ -59,27 +59,27 @@ commit-header cache, both read through `ctx.fs`.
   (`has-object.ts`) is *already* pack-first (a pure-presence probe, correctly
   divergent from the content read). A2/B7b re-opened exactly this ground — the brief
   asked for the reorder DC-7 rejected. This design re-pinned git from scratch (below);
-  DC-1 was settled by **ADR-509**, which upholds checkcontainment DC-7 (loose-first
+  DC-1 was settled by **R-509**, which upholds checkcontainment DC-7 (loose-first
   preserved) and amortises the probe with a loose-oid cache rather than reversing the
   accepted decision.
-- **ADR-209 — mutualize work-vs-index comparison into one primitive.** Names
+- **R-209 — mutualize work-vs-index comparison into one primitive.** Names
   `compareWorkingTreeDelta`/`compareWorkingTreeEntry` as the single source of truth
   for "is this index entry dirty?", consumed by `status`, `rm`, `stash`,
   clean-work-tree, apply-merge, and explicitly calls out "the natural home for the
   future stat-cache fast path (perf priority #5)." A3 realises that extension point.
-- **ADR-150 / ADR-050 — generation-tracking cache invalidation / racy-stat.** The
+- **R-150 / R-050 — generation-tracking cache invalidation / racy-stat.** The
   `CachingIndexResolver` already uses a generation counter + mtime/ns stat-match + a
   SHA-trailer racy fallback. A3's per-entry racy-clean guard reuses the same racy
-  concept; the loose-oid cache (ADR-509) reuses the same generation-counter
+  concept; the loose-oid cache (R-509) reuses the same generation-counter
   invalidation.
-- **ADRs 378–382 — whitespace-diff-options (24.14).** Surfaced the structured
+- **R-378–R-382 — whitespace-diff-options (24.14).** Surfaced the structured
   `WhitespaceMode` on the diff options; B4 optimises the path those ADRs shipped
   (the spike's O(blob-bytes) strip-and-compare is exactly what B4 replaces).
-- **ADR-243 — `diff` public `recursive` flag (24.12).** Recursive tree diff is
+- **R-243 — `diff` public `recursive` flag (24.12).** Recursive tree diff is
   public; B5 optimises its hot loop (`diffRecursive`/`diffTrees`).
-- **ADR-239 — keep `walkTree`/`walkWorkingTree` public, snapshot additive.** B6's
+- **R-239 — keep `walkTree`/`walkWorkingTree` public, snapshot additive.** B6's
   batching must stay additive to the public `walkTree` surface.
-- **ADR-471 / ADR-485 / ADR-486 — deep-delta-chain bench fixture; status-clean
+- **R-471 / R-485 / R-486 — deep-delta-chain bench fixture; status-clean
   containment-tax amortisation.** A1/A4 lean on the deep-chain fixture; A3 composes
   with 26.4's `checkContainment` + `parentRealpathCache` work.
 
@@ -198,10 +198,10 @@ canonical git runs `find_pack_entry` before `loose_object_info`"* — **does not
 the pin.** In the both-stores case git demonstrably consults loose and surfaces its
 error. Reordering `resolveObject` to pack-registry-first therefore changes an
 observable (which store answers, and the error surfaced when the winning store's copy
-is corrupt) and is a **divergence from ADR-226**. The returned *data* is byte-identical
-in every healthy case, and ADR-249 refines faithfulness to bind data/state not stderr
+is corrupt) and is a **divergence from R-226**. The returned *data* is byte-identical
+in every healthy case, and R-249 refines faithfulness to bind data/state not stderr
 — so whether this diagnostic difference is faithfulness-binding was the call in DC-1.
-**Settled by ADR-509:** keep loose-first precedence (upholding ADR-226 and
+**Settled by R-509:** keep loose-first precedence (upholding R-226 and
 checkcontainment DC-7) and remove the probe cost with a per-fanout-dir loose-oid cache —
 no divergence.
 
@@ -232,7 +232,7 @@ not a general "size 0" rule and not the empty blob.
 entries as unconditionally clean, (ii) skip `skipWorktree` entries, (iii) fall back
 to read+hash when the entry mtime is `>=` the index file's own mtime (racy).
 Without (iii), a same-second same-size edit is missed — a correctness bug. The index
-file's own mtime must be plumbed into the comparator (ADR-511).
+file's own mtime must be plumbed into the comparator (R-511).
 
 ### Pin D — commit-graph on-disk format (B7)
 
@@ -277,7 +277,7 @@ per layer:
   commit-graph files` on stderr; git silently falls back to object reads. So a chain that
   references a missing `graph-<hash>.graph` ⇒ treat the whole graph as **absent**.
 
-**Consequence for B7 (ADR-516 — full chain/split scope):** the parser reads the chunk
+**Consequence for B7 (R-516 — full chain/split scope):** the parser reads the chunk
 table by id (not fixed offsets) and handles **both** on-disk forms — the single
 `objects/info/commit-graph` and the chain (`commit-graphs/commit-graph-chain` +
 per-layer `graph-<hash>.graph`). For the chain it walks layers base→tip, links them via
@@ -297,7 +297,7 @@ only accelerate pruning/ordering, never change the visible commit set or order.
    REF-delta. `maxBytes` and `verifyHash` semantics byte-identical to the non-cached
    path.
 2. **A2/B7b — no wasted per-object loose I/O on packed walks**, without violating the
-   pinned loose-first precedence — via the per-fanout-dir loose-oid cache (ADR-509),
+   pinned loose-first precedence — via the per-fanout-dir loose-oid cache (R-509),
    not a pack-first reorder.
 3. **A3 — clean tracked files are not read or hashed during `status`** when their
    index stat matches, faithful to `ie_match_stat` (Pin C): assume-valid ⇒ clean;
@@ -321,12 +321,12 @@ only accelerate pruning/ordering, never change the visible commit set or order.
    unchanged entries pay no hex-conversion / path-decode / branding-regex, and equal-
    oid subtrees are pruned before any entry materialisation.
 10. **B6 — bulk tree traversal reduces the per-entry async overhead** of `walkTree`,
-    additively to the public surface (ADR-239).
+    additively to the public surface (R-239).
 11. **B7 — commit walking is git-competitive via commit-graph read** in **both** on-disk
     forms (single-file and chain/split), with fallback to object reads for commits absent
     from the graph (or a stale chain); visible commit set/order/parents/dates identical to
     the object-read walk. Bounded parent-frontier prefetch and a per-`Repository`
-    commit-header cache back the walk (ADR-516).
+    commit-header cache back the walk (R-516).
 12. **B8 — a process that opens a repo, runs one diff, and returns without `dispose()`
     exits within N seconds**, and this stays true even if A4 introduces persistent
     handles.
@@ -335,7 +335,7 @@ only accelerate pruning/ordering, never change the visible commit set or order.
     numbers come from the CI nightly bench artifact, never local runs.
 14. **Adapter-agnostic** — every change at/below the primitive tier or behind an
     existing port; the commit-graph read goes through the `FileSystem` port.
-15. **Structured output preserved (ADR-249)** — no rendering options or pre-rendered
+15. **Structured output preserved (R-249)** — no rendering options or pre-rendered
     strings on any new/changed surface.
 
 ## Design
@@ -372,7 +372,7 @@ loose→pack path. **Memory:** reads only, no new entries; the 16 MiB LRU bound 
 unchanged. **Verified (brief):** warm delta-chain `readBlob` 4.17 → 0.005 ms; warm
 log-small 5.97 → 0.53 ms; log-medium 13.8 ms vs iso-git 294 ms.
 
-#### A2 / B7b — eliminate the wasted per-object loose probe (ADR-509 — loose-oid cache)
+#### A2 / B7b — eliminate the wasted per-object loose probe (R-509 — loose-oid cache)
 
 The cost is real and independent of the precedence question: on a packed repo every
 object misses loose, so `tryLoose`'s `ctx.fs.exists(loosePath)` pays an uncached
@@ -380,19 +380,19 @@ object misses loose, so `tryLoose`'s `ctx.fs.exists(loosePath)` pays an uncached
 `handleErrorFromBinding`, brief). B7b (probe order in commit walking) is the *same*
 probe on the same path — one implementation.
 
-**Settled — ADR-509: keep loose-first, amortise with a per-fanout-dir loose-oid cache
+**Settled — R-509: keep loose-first, amortise with a per-fanout-dir loose-oid cache
 (git's `odb_loose_cache`).** The pinned precedence (Pin A) is preserved exactly; the
 per-object `ctx.fs.exists` is replaced with an in-memory sorted-oid-set membership test
 built lazily once per fanout dir (`objects/xx`, ≤256) by a single `readdir`. A full
 history walk pays ≤256 `readdir`s instead of thousands of `realpath`+ENOENT probes; a
 membership hit is still read via `ctx.fs.read`, so the containment gate, corrupt-loose
 error surfacing (Pin A), and escaping-symlink handling are byte-for-byte unchanged.
-Cache invalidation reuses the ADR-150 generation counter (bumped on loose write/prune).
+Cache invalidation reuses the R-150 generation counter (bumped on loose write/prune).
 B7b consumes the same cache — the commit walk's object-store probes go through it.
 
-**Rejected alternatives** (recorded in ADR-509): *pack-first reorder* — kills the probe
+**Rejected alternatives** (recorded in R-509): *pack-first reorder* — kills the probe
 but Pin A shows it diverges (serves the pack copy silently where git surfaces the
-corrupt-loose error), needing a divergence ADR against ADR-226 and overturning
+corrupt-loose error), needing a divergence ADR against R-226 and overturning
 checkcontainment DC-7; *cheaper per-object probe* (fold `exists`+`read`, realpath-cached
 `lstat`) — faithful but un-amortised, and previously regressed the cold single read
 (+0.011 ms).
@@ -439,10 +439,10 @@ pinned in Pin C, field-by-field against `match_stat_data`/`ce_match_stat_basic`:
 
 **Two supporting sub-changes (both required for the win to fire):**
 
-1. **Plumb the index's own mtime (ADR-511).** `readIndex` already `stat`s `.git/index`;
+1. **Plumb the index's own mtime (R-511).** `readIndex` already `stat`s `.git/index`;
    surface that mtime (sec + ns) to `status`, which passes it into
    `compareWorkingTreeDelta` as a new **optional** argument. When absent (every
-   non-`status` ADR-209 consumer — `rm`, `stash`, clean-work-tree, apply-merge), the
+   non-`status` R-209 consumer — `rm`, `stash`, clean-work-tree, apply-merge), the
    short-circuit is **disabled** and the comparator behaves exactly as today. Only
    `status` opts into the fast path initially.
 2. **Populate ns in `indexEntryFromStat`.** Today it writes `mtimeNanoseconds: 0`, so a
@@ -458,11 +458,11 @@ same-mtime edit is caught by the racy guard). The read+hash path (symlink `readl
 clean-filter, catch→`modified`) is untouched. **Verified (brief):** status-small 17.1
 → 5.8 ms (iso 7.0); status-medium → 483 ms vs iso 686 ms.
 
-#### A4 — cut per-step I/O in the delta-chain walk (ADR-510 — persistent per-pack handles, joint with B8)
+#### A4 — cut per-step I/O in the delta-chain walk (R-510 — persistent per-pack handles, joint with B8)
 
 Measured problem is a **cold single chain**: 43 sequential `readSlice` calls, each a
 full open+alloc+read+copy+close, keeping cold delta-chain `readBlob` at 4.2 ms vs
-iso-git's 1.07 ms (iso slurps the whole pack once). **Settled — ADR-510:** the pack
+iso-git's 1.07 ms (iso slurps the whole pack once). **Settled — R-510:** the pack
 registry owns one lazily-opened persistent `FileHandle` per pack (via the existing
 `FileHandle` port), and the chain walk issues all its slice reads against that handle —
 **one `open` per pack, not per step** — closing it in `dispose()`. Because an idle Node
@@ -470,7 +470,7 @@ registry owns one lazily-opened persistent `FileHandle` per pack (via the existi
 `dispose()` invariant (the joint reconciliation is B8, below). Alongside, the
 `Buffer.alloc` zero-fill and the `Uint8Array.from` full copy in `readSlice` are trimmed
 (allocate exactly `bytesRead`, avoid the double copy) as a faithful micro-win.
-**Rejected** (ADR-510): a windowed per-pack byte cache (memory-bounding cost on
+**Rejected** (R-510): a windowed per-pack byte cache (memory-bounding cost on
 multi-GB packs) and a `(packPath,offset)` intermediate-base cache (cross-object reuse,
 not the single-chain fix — the A1 target-id cache already covers the warm case).
 **Verified (brief):** cold delta-chain `readBlob` 4.2 → toward 1.07 ms.
@@ -517,13 +517,13 @@ per-symbol barrel omission. Fix + guard:
    `dist/types/index.node.d.ts`; assert every declared value export is `!== undefined`
    at runtime.
 
-**ADR-249 tension — settled by ADR-512 (add the runtime exports).**
+**R-249 tension — settled by R-512 (add the runtime exports).**
 `toSimilarityPercent` converts a raw score to a *display* percentage (`similarity index
 NN%`) — a rendering helper, so publishing it as runtime API sits awkwardly with
 structured-output. But the `.d.ts` had already declared both symbols as values and a
-consumer (sfdx-git-delta) shipped a local workaround, so ADR-512 adds the runtime value
+consumer (sfdx-git-delta) shipped a local workaround, so R-512 adds the runtime value
 exports to honour the published contract and stands `toSimilarityPercent` as a
-**documented, narrow ADR-249 exception** — ADR-249 still bars *new* cosmetic surfaces;
+**documented, narrow R-249 exception** — R-249 still bars *new* cosmetic surfaces;
 this covers only the already-declared symbols. Rejected: removing both from the type
 surface, and exposing the raw score only.
 
@@ -535,7 +535,7 @@ doc-coverage gates.
 1. Add `flattenTree` to the `repository.ts` `primitives` type table (L266–290) and the
    runtime binding block (L680–732), following the existing `guard(); return
    primitives.flattenTree(ctx, …)` shape. `flattenTree` returns a `FlatTree` (a
-   `Map<FilePath, FlatTreeEntry>`) — structured data, ADR-249-clean.
+   `Map<FilePath, FlatTreeEntry>`) — structured data, R-249-clean.
 2. **Guard test:** audit the `repository.primitives` binding table against the
    primitives-barrel export list (`primitives/index.ts`); every exported `(ctx, …)`
    primitive is bound or on an explicit exclusion list. Same wiring-drift class as B2
@@ -560,7 +560,7 @@ concerns:
   a changed-only-by-whitespace pair collapses to "no significant change" without any
   alignment. `LineKey`/`normalizeLine`'s byte-level rules are reused, applied to the
   raw stream rather than decoded strings.
-- **Stat path (`withStat: true`) keeps full line-diff** but, per **ADR-513**, interns
+- **Stat path (`withStat: true`) keeps full line-diff** but, per **R-513**, interns
   normalised lines to ints first so Myers runs over int arrays (git's approach),
   collapsing the string/GC cost. Predicate and stat share one normalisation rule set so
   their verdicts stay provably consistent.
@@ -580,7 +580,7 @@ order:
 - **(a) byte-level entry comparison in `diffTrees`** — compare mode+name+raw-oid at the
   byte level in the merge-join and materialise hex strings / decoded paths **only for
   emitted changes**; ~29k unchanged entries never hit `bytesToHex` or `TextDecoder`.
-  **Settled — ADR-514:** this stays a `diffTrees`-local byte comparison; the internal
+  **Settled — R-514:** this stays a `diffTrees`-local byte comparison; the internal
   oid remains a hex string elsewhere. A full end-to-end 20/32-byte `Uint8Array` oid
   representation (git's approach) is a whole-domain change, **foreclosed** to a future
   dedicated ADR.
@@ -597,15 +597,15 @@ order:
 #### B6 — cut `walkTree`'s per-entry promise cost
 
 A 16.5k-entry recursive walk spends ~35–50 ms with 28.8% event-loop idle; per-entry
-work is ~2 µs but the async-generator machinery doubles it. **Settled — ADR-515: bind +
+work is ~2 µs but the async-generator machinery doubles it. **Settled — R-515: bind +
 document `flattenTree` (B3) as the bulk traversal path.** The eager `Map` builder is
 already the zero-per-entry-promise route, and B3 lands its `repo.primitives` binding
-anyway, so B6 is "bind + document" with **zero new surface** (ADR-239/249-clean).
+anyway, so B6 is "bind + document" with **zero new surface** (R-239/R-249-clean).
 `walkTree` keeps its per-entry streaming shape unchanged; a batched-yield option
 (`WalkTreeEntry[]` per subtree) is **deferred to a future consumer-driven ADR** rather
 than added speculatively.
 
-#### B7 — commit-graph read support (ADR-516 — full chain/split scope; B7b folds into A2/B7b)
+#### B7 — commit-graph read support (R-516 — full chain/split scope; B7b folds into A2/B7b)
 
 Add a **read-side** commit-graph path (Pin D): a domain parser
 (`commit-graph.ts`, chunk-table-driven) + a primitive reader that serves
@@ -614,7 +614,7 @@ Add a **read-side** commit-graph path (Pin D): a domain parser
 first and **fall back to `readObject`** for any commit not in it (or if the graph is
 absent/stale). Pairs with the existing `BinaryHeap` date queue; makes log, blame,
 describe, merge-base, and rev-list-shaped walks git-competitive (824 commits ~95 ms →
-toward git's 7.6 ms). **Settled — ADR-516 (deviating from the design's original
+toward git's 7.6 ms). **Settled — R-516 (deviating from the design's original
 recommendation to defer chain/split): full chain/split scope, prefetch, and header
 cache all land in this PR.** Sub-parts, all in scope:
 
@@ -627,7 +627,7 @@ cache all land in this PR.** Sub-parts, all in scope:
   against the concatenated ordering; EDGE handles octopus parents; GDA2 carries the
   generation data. A chain that references a **missing layer ⇒ treat the whole graph as
   absent** and fall back to object reads (git's own behaviour — Pin D staleness).
-- **(b) probe order** = A2/B7b — one implementation (the loose-oid cache, ADR-509).
+- **(b) probe order** = A2/B7b — one implementation (the loose-oid cache, R-509).
 - **(c) bounded parent-frontier prefetch** — read the parent frontier in parallel
   (bounded 8–16 in flight) instead of one awaited read per commit, attacking the ~75%
   syscall/idle directly.
@@ -641,14 +641,14 @@ graph present, with a **chain/split** graph present (built via `git commit-graph
 rev-list`. Generation numbers only prune/order, never change the visible set. The parser
 is a decoder → property-test candidate (round-trip / total-function lenses).
 
-#### B8 — handle lifecycle (ADR-510, joint with A4)
+#### B8 — handle lifecycle (R-510, joint with A4)
 
 **Today** `openRepository` holds **no persistent OS file handles or watchers** — FDs
 are per-operation and closed in `finally` — so a process already exits without
 `dispose()` for the *file* path; any lingering aliveness is the HTTP transport
 (keep-alive sockets, which *do* ref the event loop) or an un-`unref`'d timer.
 
-**Technical reconciliation with A4 (ADR-510).** An idle Node `fs` `FileHandle` does
+**Technical reconciliation with A4 (R-510).** An idle Node `fs` `FileHandle` does
 **not** keep the libuv event loop alive (only pending fs requests, sockets, servers,
 watchers, and un-`unref`'d timers do); the OS reclaims the fd on exit. So A4's persistent
 per-pack `FileHandle` does **not** by itself regress B8's "exit without `dispose()`"
@@ -664,9 +664,9 @@ exhaustion under many repos). The coherent lifecycle story:
    transport agent's idle sockets / any keep-alive timer where semantically safe.
 4. **Regression test:** a child process opens a repo, runs one diff, returns without
    `dispose()`, and must exit within N seconds — the empirical guard for the whole
-   lifecycle story under ADR-510's persistent handles.
+   lifecycle story under R-510's persistent handles.
 
-## Decisions (settled — ADRs 509–516)
+## Decisions (settled — R-509–R-516)
 
 All eight decision candidates are resolved. "ratified" = the user made the call;
 "adopted-as-recommended" = the designer's recommendation stood with no user judgment
@@ -674,14 +674,14 @@ needed.
 
 | # | Question | Settled choice | ADR | Status |
 |---|---|---|---|---|
-| DC-1 | A2/B7b object-store precedence — reorder pack-first vs stay loose-first. | Keep loose-first; amortise the probe with a per-fanout-dir loose-oid cache (git `odb_loose_cache`, generation-invalidated). Pack-first reorder and cheaper-per-object-probe rejected. | ADR-509 | ratified |
-| DC-2 | A4 delta-chain per-step I/O **and** B8 handle lifecycle. | Persistent per-pack `FileHandle` owned by the registry, disposed with the repo; idle fds don't ref the loop so B8 exit holds; any idle-close timer must be `unref()`'d. Windowed cache and intermediate-base cache rejected. | ADR-510 | ratified |
-| DC-3 | How to source/thread the index's own mtime for the racy-clean guard. | `readIndex` surfaces the index mtime; `compareWorkingTreeDelta` gains an optional racy-guard arg (absent ⇒ no short-circuit, so non-`status` consumers are unchanged). | ADR-511 | adopted-as-recommended |
-| DC-4 | B2 fix direction given the ADR-249 tension on `toSimilarityPercent`. | Add the runtime value exports to honour the `.d.ts`; `toSimilarityPercent` stands as a documented, narrow ADR-249 exception. Guard test locks the whole `domain/diff` value surface. | ADR-512 | ratified |
-| DC-5 | B4 whitespace line-equality mechanism (predicate + stat). | Streaming rolling-hash predicate with early-exit **and** int-array Myers for the stat path (each mechanism where it pays). | ADR-513 | adopted-as-recommended |
-| DC-6 | B5 how far to take the byte-level oid representation. | `diffTrees`-local byte comparison; internal oid stays a hex string elsewhere. End-to-end `Uint8Array` representation foreclosed to a future dedicated ADR. | ADR-514 | adopted-as-recommended |
-| DC-7 | B6 how to cut `walkTree`'s per-entry promise cost. | Bind + document `flattenTree` (B3) as the bulk path; `walkTree` keeps per-entry streaming. Batched-yield option deferred to a consumer-driven ADR. | ADR-515 | adopted-as-recommended |
-| DC-8 | B7 commit-graph scope + which sub-parts ride along. | **Full chain/split format** read support + bounded parent-frontier prefetch + per-`Repository` header cache — all in this PR. **Deviates from the design recommendation** (single-file only + prefetch + cache). Write-side stays out of scope. | ADR-516 | ratified (deviates from recommendation) |
+| DC-1 | A2/B7b object-store precedence — reorder pack-first vs stay loose-first. | Keep loose-first; amortise the probe with a per-fanout-dir loose-oid cache (git `odb_loose_cache`, generation-invalidated). Pack-first reorder and cheaper-per-object-probe rejected. | R-509 | ratified |
+| DC-2 | A4 delta-chain per-step I/O **and** B8 handle lifecycle. | Persistent per-pack `FileHandle` owned by the registry, disposed with the repo; idle fds don't ref the loop so B8 exit holds; any idle-close timer must be `unref()`'d. Windowed cache and intermediate-base cache rejected. | R-510 | ratified |
+| DC-3 | How to source/thread the index's own mtime for the racy-clean guard. | `readIndex` surfaces the index mtime; `compareWorkingTreeDelta` gains an optional racy-guard arg (absent ⇒ no short-circuit, so non-`status` consumers are unchanged). | R-511 | adopted-as-recommended |
+| DC-4 | B2 fix direction given the R-249 tension on `toSimilarityPercent`. | Add the runtime value exports to honour the `.d.ts`; `toSimilarityPercent` stands as a documented, narrow R-249 exception. Guard test locks the whole `domain/diff` value surface. | R-512 | ratified |
+| DC-5 | B4 whitespace line-equality mechanism (predicate + stat). | Streaming rolling-hash predicate with early-exit **and** int-array Myers for the stat path (each mechanism where it pays). | R-513 | adopted-as-recommended |
+| DC-6 | B5 how far to take the byte-level oid representation. | `diffTrees`-local byte comparison; internal oid stays a hex string elsewhere. End-to-end `Uint8Array` representation foreclosed to a future dedicated ADR. | R-514 | adopted-as-recommended |
+| DC-7 | B6 how to cut `walkTree`'s per-entry promise cost. | Bind + document `flattenTree` (B3) as the bulk path; `walkTree` keeps per-entry streaming. Batched-yield option deferred to a consumer-driven ADR. | R-515 | adopted-as-recommended |
+| DC-8 | B7 commit-graph scope + which sub-parts ride along. | **Full chain/split format** read support + bounded parent-frontier prefetch + per-`Repository` header cache — all in this PR. **Deviates from the design recommendation** (single-file only + prefetch + cache). Write-side stays out of scope. | R-516 | ratified (deviates from recommendation) |
 
 ## Test strategy
 
@@ -690,7 +690,7 @@ needed.
   `verifyHash` (poison entry → assert `OBJECT_HASH_MISMATCH` with the mismatched oid in
   `.data`), honours `maxBytes` (→ `OBJECT_TOO_LARGE` with size/limit), and cold miss
   still resolves. Assert error `.data`, not just the class.
-- **A2/B7b (unit + interop, Pin A · ADR-509).** Unit: a packed-repo walk performs at
+- **A2/B7b (unit + interop, Pin A · R-509).** Unit: a packed-repo walk performs at
   most one `readdir` per touched fanout dir (`objects/xx`, ≤256) and **no** per-object
   `realpath`/ENOENT probe (spy the FS); the loose-oid cache membership test drives the
   probe. Interop: build a repo where an object is loose-corrupt + pack-valid and assert
@@ -702,11 +702,11 @@ needed.
   field's mismatch as an **isolated** case (guard-clause isolation rule). Interop:
   reproduce Pin C (same-second same-size ⇒ modified; assume-valid stays clean;
   skip-worktree skipped) and re-pin index-write goldens after the `indexEntryFromStat`
-  ns change. Property (ADR-134 lens 2, compositional matcher): a clean-stat entry with
+  ns change. Property (R-134 lens 2, compositional matcher): a clean-stat entry with
   any single mutated field is never clean; assume-valid clean for arbitrary stats; racy
   always defers.
-- **A4 (unit).** Deep-chain fixture (ADR-471) resolves with one `open`/`close` per pack
-  (not per step) against the registry's persistent `FileHandle` (ADR-510; spy the port);
+- **A4 (unit).** Deep-chain fixture (R-471) resolves with one `open`/`close` per pack
+  (not per step) against the registry's persistent `FileHandle` (R-510; spy the port);
   byte-identical output; `readSlice` allocates exactly `bytesRead` (no zero-fill / double
   copy).
 - **B1 (unit + interop, Pin B).** Unit: `resolveObject(EMPTY_TREE_OID)` on a repo that
@@ -719,7 +719,7 @@ needed.
 - **B3 (guard).** Audit `repository.primitives` bindings against `primitives/index.ts`
   exports (bound or explicitly excluded); assert `flattenTree` bound. Plus a repository
   test exercising `repo.primitives.flattenTree`.
-- **B4 (unit + interop + property, ADR-134).** Unit: drop-pass predicate agrees with the
+- **B4 (unit + interop + property, R-134).** Unit: drop-pass predicate agrees with the
   full-diff verdict on whitespace-only vs significant changes across every
   `WhitespaceMode`; early-exit proven (spy the stream — no full materialisation).
   Interop: pin against `git diff --ignore-all-space`/`--ignore-space-change`/
@@ -730,10 +730,10 @@ needed.
   flatten; emitted changes still carry hex oids + decoded paths. Property: `fromRaw`
   trusted path ≡ validated path for all 20/32-byte inputs; `diffTrees(parse(x))`
   invariants. (Parser touched → property-test the tree parse.)
-- **B6 (unit).** The bulk path `flattenTree` (ADR-515) yields the same entry set as a
+- **B6 (unit).** The bulk path `flattenTree` (R-515) yields the same entry set as a
   per-entry `walkTree` drain with zero per-entry promises (count awaits); `walkTree`'s
   per-entry shape is unchanged.
-- **B7 (unit + interop + property, Pin D · ADR-516).** Unit: the parser round-trips the
+- **B7 (unit + interop + property, Pin D · R-516).** Unit: the parser round-trips the
   pinned **single-file and chain/split** chunk layouts (layer linking via
   `num-base-graphs` + the `BASE` chunk, cross-layer global-position resolution, EDGE
   octopus parents); the reader serves parents/gen/date matching object reads; a chain
@@ -745,7 +745,7 @@ needed.
   identical to each other and to `git rev-list` order. Property (decoder lenses):
   chunk-table parse is total over the safe subset; parse∘serialize round-trip.
 - **B8 (integration).** Child process opens a repo, runs one diff, returns without
-  `dispose()`; assert exit within N seconds. With ADR-510's persistent handles, also
+  `dispose()`; assert exit within N seconds. With R-510's persistent handles, also
   assert no fd leak after `dispose()`.
 - **Bench (req 13).** Nightly bench shows the four losing scenarios (delta-chain
   `readBlob`, log, status-clean, cold-LRU `readBlob`) and the Track-B scenarios
@@ -756,18 +756,18 @@ needed.
 ## Out of scope
 
 - **Any rendering/output change** — pure read-path performance + wiring; structured
-  output (ADR-249) is untouched apart from ADR-512's documented, already-declared
+  output (R-249) is untouched apart from R-512's documented, already-declared
   `toSimilarityPercent`/`MAX_SCORE` exception (no *new* cosmetic surface; B6 adds none).
 - **`hasObject`/`objectExistsLocally` probe switching** — already pack-first
   presence probes, not hot content frames; left as today (checkcontainment-hot-path
   DC-7 narrowing).
 - **Commit-graph *write*** — B7 is read-only; both the single-file and chain/split forms
-  are parsed, never emitted; tsgit does not generate `commit-graph` files (ADR-516).
-- **Full internal 20/32-byte oid representation** — foreclosed by ADR-514 as a
+  are parsed, never emitted; tsgit does not generate `commit-graph` files (R-516).
+- **Full internal 20/32-byte oid representation** — foreclosed by R-514 as a
   whole-domain change; split out to its own ADR if ever pursued.
 - **`git gc`/repack** — tsgit does not repack; Pin A's both-stores case arises only from
   external tools, which is why the corrupt-loose precedence detail is pathological but
-  observable (and why ADR-509 keeps loose-first rather than reorder).
+  observable (and why R-509 keeps loose-first rather than reorder).
 - **A3 `core.checkStat=minimal` / `trust_ctime=false` config variants** — A3 targets
   git's default (`core.checkStat=true`, `trust_ctime=true`) field set. Honouring the
   `minimal` variant (compare mtime+size only) is a documented follow-on: comparing the

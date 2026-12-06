@@ -52,7 +52,7 @@ The loci the brief names are still there on main 92a8f74d:
   `parseRefspec(`${branch}:${branch}`)`.
 - `assertRefsInCommon` (`src/application/commands/push.ts`) already refuses
   `PUSH_NO_REFS_IN_COMMON { url }`. It does so after `runPrePushHook` and before
-  `assertSendable`, for `plan.kind === 'matching'` only (ADR-1311).
+  `assertSendable`, for `plan.kind === 'matching'` only (R-1311).
 
 The brief's account of git holds. One part of it is already shipped: `push.default=matching`
 against an empty peer (M3b) matches git on main.
@@ -161,7 +161,7 @@ probed:
 This is lesson 072's list. The check git always runs can trip only when the plan has a matching
 entry, no explicit entry, and no advertised ref. `explicit` and `fixed` plans always carry at
 least one explicit entry and can never trip it, so gating on "matching plan without explicit
-entries" is faithful. `ADR-1311` already places `assertRefsInCommon` at the die point. Only its
+entries" is faithful. `R-1311` already places `assertRefsInCommon` at the die point. Only its
 condition changes.
 
 ### Gaps (verdicts under doctrine)
@@ -190,7 +190,7 @@ No gap was found outside the perimeter that needs filing (see "Out-of-perimeter"
 
 - `matchPushSources(ctx, plan, url)`: the `plan.kind === 'matching'` early return becomes "no
   written entry", so the explicit entries beside `:` get the source pass (B-matrix behaviour of
-  ADR-1309).
+  R-1309).
 - `CheckedPlan { plan, local, sources }`: `sources` is index-aligned with `plan.written` /
   `plan.refspecs`. No change.
 - `NO_LOCAL_REFS`: kept for the no-written case.
@@ -218,12 +218,12 @@ other refspec, and the peer advertises no ref").
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (faithfulness). ADR-249: no new display output; git's lines are rebuilt in the interop
+- R-226 (faithfulness). R-249: no new display output; git's lines are rebuilt in the interop
   test from `PUSH_NO_REFS_IN_COMMON { url }`, `pushedRefs` and the logger.
-- ADR-1309 (source pass before connecting), ADR-1311 (no-refs refusal after the hook, before the
-  gates; its context already names `:`), ADR-1312 (default destinations through the explicit
+- R-1309 (source pass before connecting), R-1311 (no-refs refusal after the hook, before the
+  gates; its context already names `:`), R-1312 (default destinations through the explicit
   matcher).
-- ADR-1170 (filing bar, net-zero cap). D-3, D-5 (fold G-b, G-c), D-6 (commit type).
+- R-1170 (filing bar, net-zero cap). D-3, D-5 (fold G-b, G-c), D-6 (commit type).
 - Lessons 033 (re-pin above), 072 (writer list above), 073 (snapshot set), 074 (die point
   above), 011 (no call-count spies).
 
@@ -373,9 +373,9 @@ The brief named four candidates. Two are settled by pins and one by an existing 
 
 | Point | Settled by |
 |---|---|
-| Refusal code and data for the no-refs row: reuse `PUSH_NO_REFS_IN_COMMON { url }` | ADR-1311, whose context names `:` explicitly; M3, M3d, M6e |
+| Refusal code and data for the no-refs row: reuse `PUSH_NO_REFS_IN_COMMON { url }` | R-1311, whose context names `:` explicitly; M3, M3d, M6e |
 | `+:` forces every matched ref; force wins across several matching entries | M5b, M5c, Q1, Q2 |
-| pre-push on the no-refs row: runs (unless `noVerify`), a failing hook wins, refusal also under `noVerify` | M3, M3c, M3e; ADR-1311 placement |
+| pre-push on the no-refs row: runs (unless `noVerify`), a failing hook wins, refusal also under `noVerify` | M3, M3c, M3e; R-1311 placement |
 | The no-refs refusal does not fire when any explicit entry is written | M6, M6c; writer list above (lesson 072) |
 | An explicit entry's resolved destination excludes that branch from the expansion | M6d, M6h, O1, S1, R1–R3 |
 | Only `refs/heads/` is matched | M7, M7b |

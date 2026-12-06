@@ -19,19 +19,19 @@ Scope is deliberately narrow:
 - `.gitignore` evaluation is §14.3 — out of scope. §14.1 ships a stub
   predicate that returns `false` for every path (no ignores). The
   predicate is injected so §14.3 can drop a real implementation in
-  later without touching the walk. See [ADR-029](../adr/029-add-all-ignore-stub.md).
+  later without touching the walk. See [R-029](../RULINGS.md).
 - Pathspec globs are §14.2 — out of scope. `all: true` is the only new
   mode.
 - The walk strategy is a new `walkWorkingTree` primitive (DFS via
   `FileSystem.readdir` + `lstat`), not a reuse of `walkTree` (which
   walks Git tree objects, semantically different).
-  See [ADR-030](../adr/030-add-all-walk-strategy.md).
+  See [R-030](../RULINGS.md).
 - Symlinks stage as mode `120000` (same as the literal-path mode);
   embedded `.git` directories (gitlinks/submodules) are skipped — they
-  are not auto-staged. See [ADR-031](../adr/031-add-all-symlink-gitlink-policy.md).
+  are not auto-staged. See [R-031](../RULINGS.md).
 - Large-file guard: per-file `stat.size > MAX_WORKING_TREE_BLOB_BYTES`
   aborts the walk with `WORKING_TREE_FILE_TOO_LARGE` carrying
-  `path` + `size` + `limit`. See [ADR-032](../adr/032-add-all-large-file-guard.md).
+  `path` + `size` + `limit`. See [R-032](../RULINGS.md).
 
 This phase touches:
 
@@ -213,7 +213,7 @@ const addAll = async (ctx: Context, opts: AddOptions): Promise<AddResult> => {
       // spuriously drop tracked-but-ignored files (Git semantics:
       // an ignored tracked file stays tracked until explicit rm).
       seen.add(path);
-      if (isIgnored(path, stat.isDirectory)) continue;             // ADR-029 stub: returns false
+      if (isIgnored(path, stat.isDirectory)) continue;             // R-029 stub: returns false
       if (stat.size > MAX_WORKING_TREE_BLOB_BYTES) {
         throw workingTreeFileTooLarge(path, stat.size, MAX_WORKING_TREE_BLOB_BYTES);
       }
@@ -322,7 +322,7 @@ export const MAX_WORKING_TREE_BLOB_BYTES = 256 * 1024 * 1024;
 
 A new path-shaped error variant is introduced rather than reusing
 `OBJECT_TOO_LARGE` — the failure fires BEFORE the blob is hashed, so
-there is no id to put in the error payload. See [ADR-032](../adr/032-add-all-large-file-guard.md)
+there is no id to put in the error payload. See [R-032](../RULINGS.md)
 for the rationale.
 
 ```typescript
@@ -356,7 +356,7 @@ export const defaultIgnorePredicate: IgnorePredicate = () => false;
 
 `addAll` accepts `ignore?: IgnorePredicate` internally and defaults
 to the stub. Tests inject a real predicate; §14.3 will swap the
-default. This is the seam ADR-029 documents.
+default. This is the seam R-029 documents.
 
 ## 6. Testing strategy
 

@@ -7,7 +7,6 @@ kind: gotcha
 trigger: a plan tells an implementer to add tests before a describe's closing line and the file has several closing braces at that indent
 evidence:
   - test/unit/domain/objects/tree-entry-bytes.test.ts
-  - docs/plan/fsck-raw-byte-dotgit-alias.md
 source: { run: fsck-raw-byte-dotgit-alias, phase: review, date: 2026-11-06 }
 status: active
 supersedes: []

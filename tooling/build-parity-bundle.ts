@@ -9,7 +9,7 @@
  *
  * Decoupled from `rollup.config.ts` because the parity bundle is test
  * infrastructure, not a publishable artifact — it would otherwise leak
- * into the npm package's exports. See ADR-127.
+ * into the npm package's exports. See R-127.
  */
 import * as path from 'node:path';
 import * as process from 'node:process';

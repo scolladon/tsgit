@@ -7,7 +7,7 @@
 > file had there; per commit, the author / committer / subject / boundary flag.
 > The library renders nothing. Assembling `git blame`'s `^abc1234 (Author …)` or
 > `--porcelain` text from these fields is the caller's concern (the project-wide
-> "structured output, not cosmetics" rule, ADR-249).
+> "structured output, not cosmetics" rule, R-249).
 
 ## 1. What git computes (grounded against real `git`)
 
@@ -42,7 +42,7 @@ filename f.txt
 
 The format is exactly a **commit table** (metadata emitted once, on a commit's
 first occurrence) plus a **flat per-line list** keyed `<sha> <orig> <final>
-<count>`. The library returns the *denormalized* projection of this (ADR-257) —
+<count>`. The library returns the *denormalized* projection of this (R-257) —
 each line carries its commit's metadata inline; the renderer re-derives
 porcelain's once-per-commit dedup from the per-line fields.
 
@@ -171,7 +171,7 @@ export const blame = (ctx: Context, path: string, opts?: BlameOptions) => Promis
 `repo.blame(path, opts?)` binds it on the facade (flat method, like `log` /
 `describe`).
 
-### 3.1 Result shape rationale (denormalized per-line) — ADR-257
+### 3.1 Result shape rationale (denormalized per-line) — R-257
 
 The result is **denormalized**: a single flat `lines` array, each `BlameLine`
 carrying the blamed commit's `author` / `committer` / `summary` / `boundary` /
@@ -181,7 +181,7 @@ authorship in hand — no oid→metadata lookup, and `-L` filtering is a plain
 `Array.filter` with no companion map to keep consistent. Reconstructing
 porcelain's deduped commit headers (emit a commit's metadata once, on its first
 occurrence) is the renderer's job, derived from the per-line fields. Considered +
-rejected (ADR-257): a normalized `commits` map + oid-referencing lines (DRY but a
+rejected (R-257): a normalized `commits` map + oid-referencing lines (DRY but a
 lookup per line on consumption) and porcelain-style nested groups (bakes one
 rendering's grouping into the data).
 
@@ -218,7 +218,7 @@ when the path is absent or names a tree). Split into `N` lines. Seed one entry
 Empty file → empty `lines`.
 
 The blamed commit's metadata (author/committer/summary/boundary/previous) is
-denormalized onto each finalized `BlameLine` (ADR-257) — there is no separate
+denormalized onto each finalized `BlameLine` (R-257) — there is no separate
 commit table.
 
 ### 4.3 Pass blame to parents (per popped origin)
@@ -278,7 +278,7 @@ window over `finalLine`. Inverted (`start > end`) or out-of-range bounds refuse
 with a typed error, mirroring git's `-L` validation. Because each line's blame is
 computed independently, the filtered output is identical to what git reports for
 the same `-L` — only the (here unbounded) history walk differs, which is
-invisible in the data. With denormalized lines (ADR-257) the filter is a plain
+invisible in the data. With denormalized lines (R-257) the filter is a plain
 `Array.filter`; no companion commit table needs reconciling.
 
 `previous` is recorded per origin and denormalized onto each `BlameLine`. For a
@@ -349,11 +349,11 @@ date-ordered walk; normalized structured result.
   rename, `-L` range. Faithfulness is pinned on the **data**; the library emits
   no line.
 
-## 8. Decisions (settled — ADRs 257–258)
+## 8. Decisions (settled — R-257–R-258)
 
-1. **Result shape** → **denormalized per-line** (ADR-257): each `BlameLine`
+1. **Result shape** → **denormalized per-line** (R-257): each `BlameLine`
    carries its blamed commit's metadata inline; no `commits` table (§3, §3.1).
-2. **Working-tree blame** → **defer** (ADR-258): v1 blames the committed `rev`
+2. **Working-tree blame** → **defer** (R-258): v1 blames the committed `rev`
    (default HEAD); the not-committed-yet pseudo-commit is a follow-up (§6).
 3. **`-L` range** → **include** in v1 as a faithful output selector (§3, §4.6).
 4. **Rename following** → whole-file renames followed by default (faithful, the

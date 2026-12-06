@@ -223,7 +223,7 @@ describe('detectEmptyAaaSection', () => {
   });
 
   it('Given a compound // Act + Arrange marker line (Act textually first), When the section underneath is empty, Then the finding names Act', () => {
-    // Arrange — non-canonical ordering exercises the textual-position rule from ADR-115.
+    // Arrange — non-canonical ordering exercises the textual-position rule from R-115.
     const source = `\nit('Given x, When y, Then z', () => {\n  // Act + Arrange\n  // Assert\n  expect(1).toBe(1);\n});\n`;
 
     // Act

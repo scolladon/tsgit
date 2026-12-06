@@ -3,7 +3,7 @@
 ## Goal
 
 Close the two no-op reflog divergences the 22.2b audit surfaced and deferred (the
-"Neutral" section of ADR-225, the "Out of scope" section of
+"Neutral" section of R-225, the "Out of scope" section of
 `abort-noop-reflog-skip.md`). Both are pure git-faithfulness alignment — verified
 against real git, no new behaviour invented:
 
@@ -85,7 +85,7 @@ with the wrong message `merge: aborted` where git writes `reset: moving to HEAD`
 
 ## Decision
 
-### Part 1 — route the detached-reset write through `updateRef` (ADR-227)
+### Part 1 — route the detached-reset write through `updateRef` (R-227)
 
 Replace the detached path's direct `writeUtf8` + un-gated `recordRefUpdate` with a
 single `updateRef` call, so the no-move skip the symbolic path already inherited
@@ -125,8 +125,8 @@ early-returns for a direct HEAD. The oid-based gate is the faithful semantics:
 `reset --hard <oid-equal-to-current>` is as much a no-move as `reset --hard HEAD`,
 and `updateRef`'s `oldId !== newId` skips both.
 
-This deviates from the backlog's literal wording and ADR-225's option-A leaning, so
-it is recorded as **ADR-227**.
+This deviates from the backlog's literal wording and R-225's option-A leaning, so
+it is recorded as **R-227**.
 
 ### Part 2 — align the merge-abort `HEAD` message
 
@@ -218,6 +218,6 @@ subject, never just "an entry exists".
   reflog parity pins.
 - `test/integration/merge-abort-interop.test.ts` (new) — merge-abort `HEAD` message
   parity pin.
-- `docs/adr/227-detached-reset-routes-through-update-ref.md` (new) — the B-over-A
+- `R-227` (new) — the B-over-A
   decision.
 - `docs/BACKLOG.md` — flip 22.2c to done.

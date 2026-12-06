@@ -224,7 +224,7 @@ suppression **reduction**. `acquireIndexLock`'s new `??` line gets an isolated
 test (config-set → broken; config-unset → strict) so the `LogicalOperator`
 mutant is killed.
 
-## Decision summary (for ADR-267)
+## Decision summary (for R-267)
 
 Two load-bearing choices, both resolved toward "**policy on the context, one
 enforcement point**":

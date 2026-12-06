@@ -15,8 +15,8 @@
 >    commits" cheaply; consumers walk and post-filter `parents.length === 0`. Add
 >    git's `rev-list --max-parents`/`--min-parents` family as a structured option.
 >
-> Status: draft → self-reviewed ×3 → revised against ratified ADRs 398–401
-> (D3.C deviated: public re-export bundled in, [ADR-401](../adr/401-reexport-log-types.md)).
+> Status: draft → self-reviewed ×3 → revised against ratified R-398–R-401
+> (D3.C deviated: public re-export bundled in, [R-401](../RULINGS.md)).
 >
 > The three parts are independent. §1/§2/§3 are each self-contained (problem →
 > current state → faithfulness baseline → proposed change → test/interop plan).
@@ -28,8 +28,8 @@
 
 | Source | Binding constraint on this design |
 |---|---|
-| ADR-226 / CLAUDE.md (git-faithfulness) | Replicate canonical git's observable DATA byte-for-byte (object SHAs, raw/name-status equivalents, parent-count filtering semantics). Pinned against real `git` 2.54.0, scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, signing off, isolated `HOME`, throwaway `mktemp -d` repo, `--no-ext-diff` on every scripted `git diff`/`show`. Every pinned behaviour becomes a cross-tool interop test in `test/integration/*-interop.test.ts`. |
-| ADR-249 (structured-data-only) | The library returns FIELDS (oids, modes, enums, counts, booleans), never rendered text. No `--diff-filter`/`--pretty`/`--abbrev`-style rendering knobs. Part 3 exposes parent-count predicates as DATA options, not a formatted root-commit string. Faithfulness is reconstructed FROM the structured fields inside the interop test. |
+| R-226 / CLAUDE.md (git-faithfulness) | Replicate canonical git's observable DATA byte-for-byte (object SHAs, raw/name-status equivalents, parent-count filtering semantics). Pinned against real `git` 2.54.0, scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, signing off, isolated `HOME`, throwaway `mktemp -d` repo, `--no-ext-diff` on every scripted `git diff`/`show`. Every pinned behaviour becomes a cross-tool interop test in `test/integration/*-interop.test.ts`. |
+| R-249 (structured-data-only) | The library returns FIELDS (oids, modes, enums, counts, booleans), never rendered text. No `--diff-filter`/`--pretty`/`--abbrev`-style rendering knobs. Part 3 exposes parent-count predicates as DATA options, not a formatted root-commit string. Faithfulness is reconstructed FROM the structured fields inside the interop test. |
 | CLAUDE.md (architecture) | Hexagonal: `repository → commands → primitives → domain`. Domain stays platform-free. Object Calisthenics, branded types, FP-first, immutable. |
 | Sibling design docs | Format/depth follows `docs/design/whitespace-diff-options.md` (24.14), `similarity-rename-detection.md` (24.13), `diff-recursive-tree-diff.md` (24.12). |
 
@@ -41,7 +41,7 @@ worktree's `.git`.
 
 ## 1. Part 1 — LFS pointer handling (pin-only, no tsgit code change)
 
-> Ratified by [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md)
+> Ratified by [R-398](../RULINGS.md)
 > (D1.A full matrix, D1.B active-driver out of scope — both as recommended).
 
 ### 1.1 Problem
@@ -154,9 +154,9 @@ declares the boundary so the interop test's environment hardening (no driver in
 
 ## 2. Part 2 — file↔symlink type-change (`T`) — STALE note; pin + a patch-render fix
 
-> Ratified by [ADR-399](../adr/399-type-change-already-faithful-pin-only.md)
+> Ratified by [R-399](../RULINGS.md)
 > (D2.A dedicated `diff-type-change-interop.test.ts`, D2.B all three leaf-kind
-> pairs — both as recommended) and [ADR-402](../adr/402-type-change-patch-render-delete-add.md)
+> pairs — both as recommended) and [R-402](../RULINGS.md)
 > (the patch-render fix the interop pin surfaced — see §2.5).
 
 ### 2.1 Problem (as stated) vs reality
@@ -247,7 +247,7 @@ single `diff --git` block with `old mode`/`new mode`), whereas real git emits **
 blocks (`deleted file mode` + `new file mode`). A pre-existing unit test had pinned
 the wrong single-block output (it asserted tsgit's own rendering with no real-git
 cross-check). So Part 2 is **mostly pin-only, plus one source fix**
-([ADR-402](../adr/402-type-change-patch-render-delete-add.md)):
+([R-402](../RULINGS.md)):
 
 - **Source fix:** render a `type-change` patch as a delete block + an add block
   (reusing `renderDeleteBlock`/`renderAddBlock`), matching git, and correct the
@@ -288,9 +288,9 @@ already unit-covered in `tree-diff.test.ts` / `index-diff.test.ts` /
 
 ## 3. Part 3 — `log` roots / parent-count filter (+ public re-export)
 
-> Ratified by [ADR-400](../adr/400-log-parent-count-filter.md) (D3.A numeric
+> Ratified by [R-400](../RULINGS.md) (D3.A numeric
 > `min/maxParents` pair, D3.B post-walk filter in `log.ts` — both as recommended)
-> and [ADR-401](../adr/401-reexport-log-types.md) (D3.C public re-export bundled in —
+> and [R-401](../RULINGS.md) (D3.C public re-export bundled in —
 > **DEVIATES** from this design's original "defer" recommendation; see §3.2/§3.4/§4).
 
 ### 3.1 Problem
@@ -320,9 +320,9 @@ log } from './log.js'`), so they already ride `public-types.ts`'s
 (`log.ts:13`, the `order` alias) is **NOT** in that barrel line, so it never reaches
 `public-types.ts` (the only explicit `Log` hits there are `Logger`/`noopLogger`,
 unrelated port types). `log` is exposed on the facade (`repository.ts:512`), so by
-[ADR-363](../adr/363-facade-reachable-inclusion-bar.md)'s facade-reachable inclusion
+[R-363](../RULINGS.md)'s facade-reachable inclusion
 bar all three types should be surfaced. Per
-[ADR-401](../adr/401-reexport-log-types.md) — which deviates from this design's
+[R-401](../RULINGS.md) — which deviates from this design's
 original recommendation (see D3.C) — this item closes the gap NOW (it is in scope,
 no longer a deferred follow-up). See §3.4 for the exact change and the `api.json`
 gate.
@@ -387,9 +387,9 @@ reads `data.parents.length` (the full count), unaffected by which parents the wa
 followed — so it composes correctly with both `order` modes with no special case.
 This is pinned in the interop test (a `--first-parent --min-parents=2` case).
 
-**Public re-export (D3.C → [ADR-401](../adr/401-reexport-log-types.md), in scope).**
+**Public re-export (D3.C → [R-401](../RULINGS.md), in scope).**
 The ratified decision bundles the `log` type re-export into this item, applying
-[ADR-363](../adr/363-facade-reachable-inclusion-bar.md)'s facade-reachable inclusion
+[R-363](../RULINGS.md)'s facade-reachable inclusion
 bar — the same bar under which the diff types (`DiffOptions`, `TreeDiff`, …) were
 swept. Exact change: add `type LogOrder` to the existing `log.js` re-export line in
 the commands barrel (`application/commands/index.ts:143`), so it reads
@@ -451,25 +451,25 @@ selection from them.
 
 ## 4. Decision candidates
 
-ADRs 226/249 fix faithfulness and the structured-data rule. The load-bearing
+R-226/R-249 fix faithfulness and the structured-data rule. The load-bearing
 choices THIS feature introduces are below — each ≤3 options with a recommendation.
 **All seven are now RATIFIED** by the ADR conversation; the ratified outcome and its
 ADR are recorded in each row. Six matched this design's recommendation; **D3.C
-deviated** — the user chose to bundle the public re-export now ([ADR-401](../adr/401-reexport-log-types.md))
-rather than defer it. Per-part trace: §1 → [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md);
-§2 → [ADR-399](../adr/399-type-change-already-faithful-pin-only.md); §3 →
-[ADR-400](../adr/400-log-parent-count-filter.md) (filter) +
-[ADR-401](../adr/401-reexport-log-types.md) (re-export). ADR dir: `docs/adr/`.
+deviated** — the user chose to bundle the public re-export now ([R-401](../RULINGS.md))
+rather than defer it. Per-part trace: §1 → [R-398](../RULINGS.md);
+§2 → [R-399](../RULINGS.md); §3 →
+[R-400](../RULINGS.md) (filter) +
+[R-401](../RULINGS.md) (re-export). ADR dir: `docs/adr/`.
 
 | # | Choice | Options | Recommendation |
 |---|---|---|---|
-| **D1.A** | What does the LFS interop pin? | (a) pointer add + pointer modify + pointer→real-file, all under the no-filter baseline, PLUS the `.gitattributes diff=lfs`-declared-but-no-driver non-interference case; (b) only pointer add + modify (no type/content transition); (c) only a single round-trip add. | **RATIFIED: (a)** — [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md). the consumer's real concern is "does tsgit stay faithful as pointers evolve AND when an lfs attribute is declared but no driver runs". (a) pins the realistic CI case; (b)/(c) leave the inert-driver boundary untested, which is exactly where a future filter port would regress. |
-| **D1.B** | Is `.gitattributes diff=lfs` with an ACTIVE git-lfs driver in scope? | (a) explicitly OUT of scope (declare it, test only the no-driver baseline); (b) attempt to pin it (requires git-lfs installed in CI + a filter port to match). | **RATIFIED: (a)** — [ADR-398](../adr/398-lfs-pointer-diff-no-filter-baseline.md). tsgit has no filter port; reproducing a smudged diff is impossible without inventing one (a separate large backlog item). Declaring the boundary (§1.7) is the faithful, honest scope. |
-| **D2.A** | Where does the tree↔tree `T` interop fixture live? | (a) new dedicated `diff-type-change-interop.test.ts`; (b) extend `whatchanged-interop.test.ts`'s `beforeAll` fixture to include a `T` entry; (c) fold into the §1 LFS interop file. | **RATIFIED: (a)** — [ADR-399](../adr/399-type-change-already-faithful-pin-only.md). keeps each interop file single-purpose (the house pattern: one `*-interop.test.ts` per surface). (b) exercises the existing dead `T` arm but mixes a structural change into the whatchanged history fixture (which other assertions depend on); (c) conflates two unrelated brief parts. |
-| **D2.B** | Which kind-pairs does part 2 pin? | (a) only file↔symlink (both directions) — the brief's named case; (b) file↔symlink AND file↔gitlink AND symlink↔gitlink (every reachable leaf-kind pair); (c) file↔symlink + a single representative gitlink pair. | **RATIFIED: (b)** — [ADR-399](../adr/399-type-change-already-faithful-pin-only.md). `kindOf` distinguishes four kinds; three leaf-kind pairs are reachable as a same-path `type-change` (directory cannot co-occur with a leaf at one path). Pinning all three closes the audit completely for one extra fixture each; (a) leaves gitlink type-changes unpinned despite the consumer being a real repo with submodules. |
-| **D3.A** | `log` parent-count API shape | (a) numeric `minParents?`/`maxParents?` pair on `LogOptions`; (b) a narrow `roots?: boolean`; (c) both (numeric pair + `roots` convenience alias). | **RATIFIED: (a)** — [ADR-400](../adr/400-log-parent-count-filter.md). git-faithful and fully general: covers roots (`maxParents:0`), merges (`minParents:2`), no-merges (`maxParents:1`), no-roots (`minParents:1`), octopus bands — all the brief's named cases and more, with no rendered string (ADR-249-clean). (b) cannot express merges/octopus; (c) adds a redundant field that (a) already subsumes. |
-| **D3.B** | Where does the parent-count filter run? | (a) post-walk in `log.ts` (alongside the existing `before` filter, limit applied after); (b) threaded into the walk primitives (`walkCommits`/`commitDateWalk`). | **RATIFIED: (a)** — [ADR-400](../adr/400-log-parent-count-filter.md). the predicate is pure and I/O-free (every `Commit` already carries `parents`), so there is no traversal-cost reason to push it down; keeping it in `log.ts` avoids widening the shared walk-primitive contract that blame and other consumers depend on. Honours filter-then-limit (§3.3) by moving the limit break after the predicate. |
-| **D3.C** | `LogEntry`/`LogOptions`/`LogOrder` public re-export | (a) leave as-is (not re-exported, matching today; defer as a follow-up); (b) re-export `LogOptions`/`LogEntry`/`LogOrder` via the commands barrel as part of this item. | **RATIFIED: (b)** — [ADR-401](../adr/401-reexport-log-types.md). The design originally recommended (a); the user chose (b). `log` plainly meets [ADR-363](../adr/363-facade-reachable-inclusion-bar.md)'s facade-reachable inclusion bar (the same bar that swept the diff types), so the omission is a bug in the original sweep, not a new surface decision; and `LogOptions` is already being edited for D3.A, so the consumer touch-point is in scope. Bundle now: add `type LogOrder` to the `log.js` barrel line (§3.4) and commit the regenerated `reports/api.json`. |
+| **D1.A** | What does the LFS interop pin? | (a) pointer add + pointer modify + pointer→real-file, all under the no-filter baseline, PLUS the `.gitattributes diff=lfs`-declared-but-no-driver non-interference case; (b) only pointer add + modify (no type/content transition); (c) only a single round-trip add. | **RATIFIED: (a)** — [R-398](../RULINGS.md). the consumer's real concern is "does tsgit stay faithful as pointers evolve AND when an lfs attribute is declared but no driver runs". (a) pins the realistic CI case; (b)/(c) leave the inert-driver boundary untested, which is exactly where a future filter port would regress. |
+| **D1.B** | Is `.gitattributes diff=lfs` with an ACTIVE git-lfs driver in scope? | (a) explicitly OUT of scope (declare it, test only the no-driver baseline); (b) attempt to pin it (requires git-lfs installed in CI + a filter port to match). | **RATIFIED: (a)** — [R-398](../RULINGS.md). tsgit has no filter port; reproducing a smudged diff is impossible without inventing one (a separate large backlog item). Declaring the boundary (§1.7) is the faithful, honest scope. |
+| **D2.A** | Where does the tree↔tree `T` interop fixture live? | (a) new dedicated `diff-type-change-interop.test.ts`; (b) extend `whatchanged-interop.test.ts`'s `beforeAll` fixture to include a `T` entry; (c) fold into the §1 LFS interop file. | **RATIFIED: (a)** — [R-399](../RULINGS.md). keeps each interop file single-purpose (the house pattern: one `*-interop.test.ts` per surface). (b) exercises the existing dead `T` arm but mixes a structural change into the whatchanged history fixture (which other assertions depend on); (c) conflates two unrelated brief parts. |
+| **D2.B** | Which kind-pairs does part 2 pin? | (a) only file↔symlink (both directions) — the brief's named case; (b) file↔symlink AND file↔gitlink AND symlink↔gitlink (every reachable leaf-kind pair); (c) file↔symlink + a single representative gitlink pair. | **RATIFIED: (b)** — [R-399](../RULINGS.md). `kindOf` distinguishes four kinds; three leaf-kind pairs are reachable as a same-path `type-change` (directory cannot co-occur with a leaf at one path). Pinning all three closes the audit completely for one extra fixture each; (a) leaves gitlink type-changes unpinned despite the consumer being a real repo with submodules. |
+| **D3.A** | `log` parent-count API shape | (a) numeric `minParents?`/`maxParents?` pair on `LogOptions`; (b) a narrow `roots?: boolean`; (c) both (numeric pair + `roots` convenience alias). | **RATIFIED: (a)** — [R-400](../RULINGS.md). git-faithful and fully general: covers roots (`maxParents:0`), merges (`minParents:2`), no-merges (`maxParents:1`), no-roots (`minParents:1`), octopus bands — all the brief's named cases and more, with no rendered string (R-249-clean). (b) cannot express merges/octopus; (c) adds a redundant field that (a) already subsumes. |
+| **D3.B** | Where does the parent-count filter run? | (a) post-walk in `log.ts` (alongside the existing `before` filter, limit applied after); (b) threaded into the walk primitives (`walkCommits`/`commitDateWalk`). | **RATIFIED: (a)** — [R-400](../RULINGS.md). the predicate is pure and I/O-free (every `Commit` already carries `parents`), so there is no traversal-cost reason to push it down; keeping it in `log.ts` avoids widening the shared walk-primitive contract that blame and other consumers depend on. Honours filter-then-limit (§3.3) by moving the limit break after the predicate. |
+| **D3.C** | `LogEntry`/`LogOptions`/`LogOrder` public re-export | (a) leave as-is (not re-exported, matching today; defer as a follow-up); (b) re-export `LogOptions`/`LogEntry`/`LogOrder` via the commands barrel as part of this item. | **RATIFIED: (b)** — [R-401](../RULINGS.md). The design originally recommended (a); the user chose (b). `log` plainly meets [R-363](../RULINGS.md)'s facade-reachable inclusion bar (the same bar that swept the diff types), so the omission is a bug in the original sweep, not a new surface decision; and `LogOptions` is already being edited for D3.A, so the consumer touch-point is in scope. Bundle now: add `type LogOrder` to the `log.js` barrel line (§3.4) and commit the regenerated `reports/api.json`. |
 
 ---
 
@@ -482,7 +482,7 @@ rather than defer it. Per-part trace: §1 → [ADR-398](../adr/398-lfs-pointer-d
   (no driver in isolated `HOME`) so the baseline is what's pinned.
 - **A `--diff-filter` surface on `diff`** — none exists today, and part 2 needs
   none (`T` already surfaces by default, faithful to git; §2.2). Adding a
-  result-filtering knob would be a rendering/selection concern (ADR-249-adjacent),
+  result-filtering knob would be a rendering/selection concern (R-249-adjacent),
   not required by this brief.
 - **Changing `type-change` emission** — part 2 is pin-only; the domain already
   emits `type-change` on every surface. No `tree-diff.ts`/`index-diff.ts`/

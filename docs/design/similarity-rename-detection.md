@@ -2,12 +2,12 @@
 
 > Brief: pair an `add` with a `delete` when their blob CONTENTS are ≥ git's
 > default 50% similarity (not just on identical blob ids), reproducing git's
-> pairing decisions and reported similarity score byte-for-byte. Per ADR-369
+> pairing decisions and reported similarity score byte-for-byte. Per R-369
 > the scope is widened to the full diffcore detection surface: inexact renames
 > (`-M`), **copy detection** (`-C`, incl. `--find-copies-harder`), **break
 > detection** (`-B`), and a **configurable threshold** — each byte-faithful and
 > interop-pinned.
-> Status: draft → ratified (ADRs 366–371) → revised against ADRs → self-reviewed ×3
+> Status: draft → ratified (R-366–R-371) → revised against ADRs → self-reviewed ×3
 
 ## 1. Context
 
@@ -73,7 +73,7 @@ Pass-detection sites (all must keep working): `commands/diff.ts`, `blame.ts:335`
 3. Exact (R100) pairing is unchanged and runs **before** the inexact pass.
 4. Over the rename limit, the **inexact** pass (renames + copies) is skipped;
    exact pairing is never limited (corrects the current whole-pass bail).
-5. Multiple candidates → git's score-sorted greedy winner (ADR-371).
+5. Multiple candidates → git's score-sorted greedy winner (R-371).
 6. `RenameChange` carries the two-sided fields + `similarity`; the serializer
    reconstructs the patch text byte-equal to `git diff -M`.
 7. **Copy detection (`-C`)**: an `add` pairs against a **retained** source (the
@@ -110,9 +110,9 @@ git pairs renames in `diffcore-rename.c` over `diffcore-delta.c`:
   entirely; exact renames still emit. `limit = 0` ⇒ unlimited (git hard cap 32767).
 - **Greedy matrix (NOT optimal).** score every pair, sort score-descending,
   greedily record the best still-available match (`record_if_better`), each src
-  consumed by at most one dst (ADR-371).
+  consumed by at most one dst (R-371).
 
-### 3.2 Layering — pure scorer + primitive orchestrator (ADR-366)
+### 3.2 Layering — pure scorer + primitive orchestrator (R-366)
 
 - **Domain (pure, no I/O):** `estimateSimilarity(src: Uint8Array, dst: Uint8Array): number`
   in `src/domain/diff/similarity.ts` — the spanhash counter + `score = src_copied·MAX_SCORE/max_size`,
@@ -148,7 +148,7 @@ existing consumer threads through `diffTrees`, so none changes its call.
 **Faithfulness correction (latent bug).** The current `detectRenames` quadratic
 guard (`rename-detect.ts:75`) bails the **entire** pass — exact included — over the
 limit. git never limits exact pairing (matrix #6). The redesign moves the limit
-onto the inexact matrix only; exact pairing always runs (ADR-370).
+onto the inexact matrix only; exact pairing always runs (R-370).
 
 ### 3.3 Pinned faithfulness matrix — renames
 
@@ -162,8 +162,8 @@ isolated `HOME`, throwaway `mktemp -d` repo. `git diff --no-ext-diff -M`.
 | 3 | dst identical to src1, both deleted | `R100 src1→dst` + `D src2` | exact pass wins src1 first |
 | 4 | mode change + rename | `old mode`/`new mode` **before** `similarity index 71%`; `index …` **no trailing mode** | mode preamble precedes similarity; index line omits mode when modes differ |
 | 5 | pure rename (`git mv`) | `similarity index 100%`, `rename from`/`to`, **no** `index`, **no** hunk | R100 byte-identical to today |
-| 6 | inexact 5×5, `renameLimit=2` | all `A`/`D`, no pairs; exact untouched | inexact skipped past limit (ADR-370) |
-| 7 | 5×5 near-equal | 4 pair `R083`, 1 stays `A`/`D` | greedy, not optimal (ADR-371) |
+| 6 | inexact 5×5, `renameLimit=2` | all `A`/`D`, no pairs; exact untouched | inexact skipped past limit (R-370) |
+| 7 | 5×5 near-equal | 4 pair `R083`, 1 stays `A`/`D` | greedy, not optimal (R-371) |
 | 8 | 5×5 each clear best | all 5 pair `R089` | unambiguous best-match |
 | 9 | empty-file rename | `R100` | size-0 via exact pass |
 | 10 | `modify` alongside add/delete | `M kept.txt` + `R075 moved→target` | `modify` is never an inexact rename source |
@@ -201,7 +201,7 @@ retained source (copy) both match a dst, git prefers the **rename** (pinned #C3)
 | C3 | deleted `del-src` (rename) AND unchanged `keep-src` (copy) both match `new.txt`, `-C --find-copies-harder` | `R081 del-src.txt new.txt` (rename wins, no copy) | rename precedence over copy for a shared dst |
 | C4 | `=== MAX_SCORE` exact copy (dst byte-identical to a retained source) | `C100` + `copy from`/`copy to`, **no** `index`, **no** hunk | copy mirrors R100 patch shape (header stops after `copy to`) |
 
-### 4.3 `CopyChange` shape (ADR-367 convention)
+### 4.3 `CopyChange` shape (R-367 convention)
 
 ```ts
 export interface CopyChange {
@@ -212,7 +212,7 @@ export interface CopyChange {
   readonly newId: ObjectId;     // destination blob
   readonly oldMode: FileMode;
   readonly newMode: FileMode;
-  readonly similarity: SimilarityScore;  // identical shape to RenameChange (ADR-368)
+  readonly similarity: SimilarityScore;  // identical shape to RenameChange (R-368)
 }
 ```
 
@@ -240,7 +240,7 @@ The greedy matrix (3.1) holds rename and copy candidates together; rename
 candidates sort ahead of copy candidates at equal score (matrix #C3), and a copy
 winner emits a `copy` without removing its source from the result set.
 
-**Limit interaction (ADR-370).** The rename limit counts `num_create · num_src`
+**Limit interaction (R-370).** The rename limit counts `num_create · num_src`
 where `num_src` includes copy sources. Under `--find-copies-harder` `num_src`
 balloons to the whole preimage, so the limit is reached far sooner — pinned by an
 interop case that crosses the limit only under `harder`. Decision D5 governs
@@ -318,7 +318,7 @@ When a broken half is **consumed by a rename/copy**, the outcome is already
 expressed by the resulting `rename`/`copy` + the surviving `add`/`modify`; no
 `broken` flag is needed on those.
 
-## 6. Patch serializer reconstruction (ADR-249)
+## 6. Patch serializer reconstruction (R-249)
 
 `renderRenameBlock` (`patch-serializer.ts:498`) and a new `renderCopyBlock`
 reconstruct git's text from the structured fields, byte-pinned by the matrices:
@@ -355,8 +355,8 @@ from`/`dissimilarity index` (patch) renderings are the **same**
 
 ```ts
 export interface RenameDetectOptions {
-  readonly limit?: number;            // inexact matrix cap; 0 = unlimited (ADR-370)
-  readonly maxSameIdDeletes?: number; // unchanged here; removed later by ADR-894
+  readonly limit?: number;            // inexact matrix cap; 0 = unlimited (R-370)
+  readonly maxSameIdDeletes?: number; // unchanged here; removed later by R-894
   readonly threshold?: number;        // rename minimum_score, 0..MAX_SCORE; default 30000
   readonly copies?: 'off' | 'on' | 'harder';     // -C / -C --find-copies-harder; default 'off'
   readonly copyThreshold?: number;    // -C<n>; default = threshold
@@ -393,7 +393,7 @@ Pinned boundary: a pair scoring `R040` pairs at `-M40`/`-M4`/`-M0.40`/`-M40%` bu
 **not** at `-M41`/`-M5`/`-M50` — the test is `score >= minimum_score` (inclusive).
 The library accepts a **numeric `threshold` in `0..MAX_SCORE`** directly (callers
 do the form→score parse, or a thin helper mirrors git's `%`/`.`/bare rules); the
-data layer never sees the textual form (ADR-249).
+data layer never sees the textual form (R-249).
 
 ### 7.3 Threshold-sweep faithfulness matrix
 
@@ -411,13 +411,13 @@ data layer never sees the textual form (ADR-249).
 | identical blob ids | exact pass, R100, no scoring | matrix #3/#5 |
 | similarity ≥ threshold | rename, truncated percent | #1 |
 | similarity < threshold | no pair | #2 |
-| near-equal scores | greedy (not optimal); may orphan | #7/#8 (ADR-371) |
+| near-equal scores | greedy (not optimal); may orphan | #7/#8 (R-371) |
 | mode change + rename | `old/new mode` preamble; `index` omits mode suffix | #4 |
 | copy from modified source (plain `-C`) | `copy`, source retained, scored vs preimage | #C1 |
 | copy from unchanged source | only under `--find-copies-harder` | #C1b/#C2 |
 | copy ≡ MAX_SCORE | `C100`, no index/hunk | #C4 |
 | copy-vs-rename for shared dst | rename wins | #C3 |
-| `--find-copies-harder` over limit | inexact skipped earlier (more sources) | #C2 + ADR-370 |
+| `--find-copies-harder` over limit | inexact skipped earlier (more sources) | #C2 + R-370 |
 | dissimilarity ≥ `<n>` (50%) AND ≥ `<m>` (60%) | stays broken; `modify.broken` set; `dissimilarity index`/`M<n>` | #B1/#B2/#B5 |
 | dissimilarity ≥ `<n>` but < `<m>` | re-merged to plain `modify` | #B3 |
 | `-B/0` passed | `<m>` = 0 ⇒ 60% default (not literal 0) | #B4b |
@@ -425,11 +425,11 @@ data layer never sees the textual form (ADR-249).
 | empty source/target | size-0 ⇒ exact pass if id-equal; else score 0 | #9 |
 | binary blobs | byte-spanhash is content-agnostic; **pin empirically before relying** | `isBinary` path |
 | `modify` present, no `-B` | never an inexact rename source | #10 |
-| matrix over rename limit | inexact (renames+copies) skipped; exact unaffected | #6 (ADR-370) |
+| matrix over rename limit | inexact (renames+copies) skipped; exact unaffected | #6 (R-370) |
 
-## 9. Decision candidates (NEW — ADR-369 expansion only)
+## 9. Decision candidates (NEW — R-369 expansion only)
 
-ADRs 366–371 fix the layering, the `rename` shape, the score unit, the scope, the
+R-366–R-371 fix the layering, the `rename` shape, the score unit, the scope, the
 limit semantics, and the selection algorithm. The decisions below are the
 **new** load-bearing choices the `-C`/`-B`/threshold expansion introduces and
 that the ADRs did NOT decide. ≤3 options each, with a recommendation; the user
@@ -437,8 +437,8 @@ ratifies.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| D1 | `CopyChange` exact shape | (a) two-sided `oldPath/newPath/oldId/newId/oldMode/newMode + similarity`, source **retained** — mirrors `RenameChange` 1:1, discriminant `'copy'`; (b) reuse `RenameChange` with an added `consumesSource: boolean`; (c) `CopyChange` carrying only `{ fromPath, toPath, similarity }` and resolving ids/modes from the source's own change | **(a)** | ADR-367 says a `copy` follows the two-sided + `similarity` convention; (a) lets the serializer share the rename renderer (only `from`/`to` keyword differs) and the matrix sort treats both uniformly; (b) overloads one variant with a behavioural flag (consumers must branch on data, not type); (c) under-specifies — the index line needs the source **preimage** oid, which isn't derivable when the source is unchanged |
-| D2 | Option API naming / shape | (a) extend `RenameDetectOptions` with `threshold` + `copies: 'off'\|'on'\|'harder'` + `copyThreshold` + `breakRewrites: {score,merge}\|false`; (b) split into separate `findRenames` / `findCopies` / `breakRewrites` option objects on `DiffTreesOptions`; (c) a flat `diffcoreOptions` bag with git-name keys (`M`, `C`, `B`, `findCopiesHarder`) | **(a)** | one cohesive options object already threaded through `diffTrees` (no new `DiffTreesOptions` key); names read as intent not as git flags (ADR-249 spirit); `breakRewrites` as `{score,merge}\|false` captures the two-number `-B<n>/<m>` natively; (b) fragments a single diffcore concern across three knobs; (c) leaks git's terse flag letters into the public type |
+| D1 | `CopyChange` exact shape | (a) two-sided `oldPath/newPath/oldId/newId/oldMode/newMode + similarity`, source **retained** — mirrors `RenameChange` 1:1, discriminant `'copy'`; (b) reuse `RenameChange` with an added `consumesSource: boolean`; (c) `CopyChange` carrying only `{ fromPath, toPath, similarity }` and resolving ids/modes from the source's own change | **(a)** | R-367 says a `copy` follows the two-sided + `similarity` convention; (a) lets the serializer share the rename renderer (only `from`/`to` keyword differs) and the matrix sort treats both uniformly; (b) overloads one variant with a behavioural flag (consumers must branch on data, not type); (c) under-specifies — the index line needs the source **preimage** oid, which isn't derivable when the source is unchanged |
+| D2 | Option API naming / shape | (a) extend `RenameDetectOptions` with `threshold` + `copies: 'off'\|'on'\|'harder'` + `copyThreshold` + `breakRewrites: {score,merge}\|false`; (b) split into separate `findRenames` / `findCopies` / `breakRewrites` option objects on `DiffTreesOptions`; (c) a flat `diffcoreOptions` bag with git-name keys (`M`, `C`, `B`, `findCopiesHarder`) | **(a)** | one cohesive options object already threaded through `diffTrees` (no new `DiffTreesOptions` key); names read as intent not as git flags (R-249 spirit); `breakRewrites` as `{score,merge}\|false` captures the two-number `-B<n>/<m>` natively; (b) fragments a single diffcore concern across three knobs; (c) leaks git's terse flag letters into the public type |
 | D3 | `-B` broken-result representation | (a) keep one `modify` variant + optional `broken?: SimilarityScore` (dissimilarity datum), faithful to git's `M<n>` single-path on-disk shape; (b) split a kept-broken modify into a `delete`+`add` pair; (c) a new `break` change type | **(a)** | git surfaces a kept-broken break as a **single** `M<n>` at one path with a `dissimilarity index` line (pinned #B1) — NOT two entries; (a) reconstructs that byte-for-byte and adds no union member; (b) diverges from git's `--name-status` (`M100` ≠ `D`+`A`) and would mis-drive consumers; (c) is churn for a state git models as a modify |
 | D4 | `--find-copies-harder` representation | (a) third enum value `copies: 'harder'` on the existing knob; (b) a separate boolean `findCopiesHarder` alongside `copies: boolean`; (c) repeated `copies` count (`1` = `-C`, `2` = `-C -C`) mirroring git's `-C -C` | **(a)** | the three states (off / changed-sources / all-sources) are mutually exclusive and ordered, so one enum is the precise model; (b) admits the nonsensical `{copies:false, findCopiesHarder:true}`; (c) couples the API to git's flag-repetition quirk |
 | D5 | Does the rename limit count copy sources? | (a) yes — `num_src` includes copy sources (so `--find-copies-harder` hits the limit far sooner), matching git; (b) no — copies are limited by a separate cap; (c) copies ignore the limit entirely | **(a)** | git's `diffcore-rename` counts copy sources in the same `num_src · num_create` product that gates the whole inexact pass (the cost `--find-copies-harder` pays); (a) reproduces the pinned over-limit behaviour under `harder`; (b)/(c) invent a non-git cap and would diverge on a large preimage |
@@ -487,8 +487,8 @@ stays broken / dissimilarity index, #B2/#B5 merge-gate boundary, #B3 re-merge,
 
 ## 11. Out of scope
 
-- The stderr rename-limit warning text — rendering (ADR-249); tsgit surfaces the
-  faithful *data* outcome (unpaired), not a printed warning (ADR-370).
+- The stderr rename-limit warning text — rendering (R-249); tsgit surfaces the
+  faithful *data* outcome (unpaired), not a printed warning (R-370).
 - `--rename-empty` / whitespace-insensitive scoring (`-w`) — non-default git knobs.
 - `diff.renames` / `diff.copies` config-file driven defaults — the facade may map
   config to `renameOptions` later; this change ships the option surface, not the

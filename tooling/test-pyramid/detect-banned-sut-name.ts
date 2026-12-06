@@ -3,12 +3,12 @@
  *
  * For each non-skipped `it(...)` / `test(...)` block in unit files, flags any
  * `const | let | var` declaration whose binding identifier matches one of the
- * manifest's banned synonyms. The convention (CLAUDE.md, ADR-110) is that
+ * manifest's banned synonyms. The convention (CLAUDE.md, R-110) is that
  * the system-under-test variable is named `sut`; this detector catches
  * obvious aliases that slip in.
  *
  * Destructured forms (`const { subject } = …`) are out of scope by design
- * — see ADR-110 §Consequences.
+ * — see R-110 §Consequences.
  */
 import { classifyTestFile } from './classify-test-file.ts';
 import type { PyramidManifest } from './parse-manifest.ts';

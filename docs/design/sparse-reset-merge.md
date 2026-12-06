@@ -2,13 +2,13 @@
 
 > Status: Draft. Backlog item **17.3a** — "Sparse-checkout awareness in
 > `reset --hard` / `reset --mixed` / `merge`". Follows up the deferral recorded
-> in [ADR-073](../adr/073-sparse-integration-scope.md). New ADRs: 075, 076.
+> in [R-073](../RULINGS.md). New ADRs: 075, 076.
 
 ## 1. Goal & scope
 
 Phase 17.3 made `checkout`, `status` and `add --all` honour `core.sparseCheckout`
 but **deferred** `reset --hard`, `reset --mixed` and `merge`
-([ADR-073](../adr/073-sparse-integration-scope.md)). In a sparse repository
+([R-073](../RULINGS.md)). In a sparse repository
 those three commands today re-materialise excluded files and drop their
 skip-worktree bits — a documented sharp edge, recoverable with
 `repo.sparseCheckout({ action: 'reapply' })`.
@@ -157,7 +157,7 @@ const includedFlags = (donorFlags, sparse) =>
 ```
 
 **Decision — the matcher is authoritative over the donor's skip-worktree bit**
-([ADR-075](../adr/075-reset-sparse-integration.md)). When sparse is active,
+([R-075](../RULINGS.md)). When sparse is active,
 `skipWorktree` is `!matcher(path)`, full stop. An excluded path is rebuilt as a
 zero-stat skip-worktree entry (the donor's stats are meaningless — the file is
 not on disk); an in-pattern path clears any stale skip-worktree bit. When
@@ -205,13 +205,13 @@ const matcher = await loadSparseMatcher(ctx);   // before acquireIndexLock
 ```
 
 The rule gates on **content provenance** — see
-[ADR-076](../adr/076-merge-conflict-materialization.md). An outcome whose
+[R-076](../RULINGS.md). An outcome whose
 content is a committed blob (`unchanged` / `resolved-known`) is recoverable, so
 sparse may skip it; an outcome whose content exists only in memory
 (`resolved-merged` merged bytes, `conflict` marker bytes) has no other home and
 is always materialised. Three integration points:
 
-> **Superseded in part by [ADR-1211](../adr/1211-an-excluded-line-merged-path-is-staged-skip-worktree-not-written.md):**
+> **Superseded in part by [R-1211](../RULINGS.md):**
 > git 2.56.0 stages an excluded `resolved-merged` outcome at stage 0 skip-worktree under its merged
 > blob and leaves it off disk; only a `conflict` is always materialised. The blob-backed rule stands.
 
@@ -340,12 +340,12 @@ with an inline `// equivalent-mutant:` justification, per CLAUDE.md.
    through. The only genuinely new logic is `buildIndexFromTree`'s sparse
    branch and `merge`'s three integration points.
 2. **The matcher is authoritative over donor skip-worktree bits in `reset --mixed`**
-   ([ADR-075](../adr/075-reset-sparse-integration.md)).
+   ([R-075](../RULINGS.md)).
 3. **Merge materialises in-memory-only content even for excluded paths**
-   ([ADR-076](../adr/076-merge-conflict-materialization.md)) — conflict markers
+   ([R-076](../RULINGS.md)) — conflict markers
    and `resolved-merged` bytes have no other persistence; only blob-backed
    clean outcomes honour the matcher.
-   *Superseded for `resolved-merged` by ADR-1211: an excluded line-merged path is staged
+   *Superseded for `resolved-merged` by R-1211: an excluded line-merged path is staged
    skip-worktree under its merged blob, not written.*
 4. **The `reset --hard` commit guard widens only under sparse** — non-sparse
    behaviour is byte-identical; the index is committed unconditionally when a
@@ -357,6 +357,6 @@ with an inline `// equivalent-mutant:` justification, per CLAUDE.md.
 
 | ADR | Title |
 |-----|-------|
-| [073](../adr/073-sparse-integration-scope.md) | 17.3 defers reset/merge — the deferral it records is **resolved** here (not superseded; the planned follow-up is delivered) |
-| [075](../adr/075-reset-sparse-integration.md) | `reset` sparse integration — matcher authoritative over donor bits |
-| [076](../adr/076-merge-conflict-materialization.md) | `merge` materialises conflicts even for excluded paths |
+| [R-073](../RULINGS.md) | 17.3 defers reset/merge — the deferral it records is **resolved** here (not superseded; the planned follow-up is delivered) |
+| [R-075](../RULINGS.md) | `reset` sparse integration — matcher authoritative over donor bits |
+| [R-076](../RULINGS.md) | `merge` materialises conflicts even for excluded paths |

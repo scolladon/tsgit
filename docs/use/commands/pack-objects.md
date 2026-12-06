@@ -110,4 +110,4 @@ await repo.packObjects({ wants: ['HEAD'], outputDirectory: '/tmp/export' });
 
 - Primitives: [`buildPack`](../primitives/internals.md#buildpack)
 - Related commands: [`revList`](rev-list.md), [`push`](push.md), [`bundle`](bundle.md)
-- ADRs: [624](../../adr/624-the-rev-index-serializer-lives-beside-its-parser.md), [625](../../adr/625-one-shared-pack-offset-sort-for-idx-and-rev.md), [626](../../adr/626-write-pack-artifacts-owns-assembly-and-the-gate.md), [627](../../adr/627-boolean-config-values-are-refused-as-git-refuses-them.md), [628](../../adr/628-the-rev-file-is-written-exclusively-like-its-siblings.md), [629](../../adr/629-the-rev-write-surface-gets-its-own-byte-identical-interop-file.md), [630](../../adr/630-a-failed-rev-write-fails-the-operation.md), [632](../../adr/632-no-per-call-reverse-index-override.md)
+- Rulings: [R-1343](../../RULINGS.md), [R-1344](../../RULINGS.md), [R-1345](../../RULINGS.md), [R-1346](../../RULINGS.md), [R-1347](../../RULINGS.md), [R-1348](../../RULINGS.md), [R-1349](../../RULINGS.md), [R-1351](../../RULINGS.md)

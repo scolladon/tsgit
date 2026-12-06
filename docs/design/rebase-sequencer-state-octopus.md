@@ -7,7 +7,7 @@
 > the group base's rebased oid; (d) `rebaseMerges` over an octopus merge refuses
 > `UNSUPPORTED_OPERATION` where git recreates it with `merge -C <sha> s1 s2`.
 >
-> Status: revised after ADRs 1313–1318 and doctrine D-9 (2026-12-02). DC-1..DC-5 are decided
+> Status: revised after R-1313–R-1318 and doctrine D-9 (2026-12-02). DC-1..DC-5 are decided
 > (§ Decisions). The hook pins (matrices H and K) raise DC-6..DC-9, open.
 
 ## Context
@@ -143,12 +143,12 @@ the in-memory merge, a conflict on the last head returned, `OCTOPUS_MERGE_FAILED
 it. `merge.ts` drives it (`octopusAttempt`, `workTreeTakes`, `persistOctopusConflict`), and
 those helpers are private to `merge.ts`.
 
-### Pinned matrix H — hooks around the octopus recreation (ADR-1317, D-9)
+### Pinned matrix H — hooks around the octopus recreation (R-1317, D-9)
 
 Fixture O unless named. Pick-path hooks git fires on the same run (`prepare-commit-msg
 .git/COMMIT_EDITMSG message` + `post-commit` per pick) are left out of the rows: they are
 out of scope (§ Out of scope). git passes `.git/<file>` relative; tsgit passes the absolute path
-(ADR-067), so interop compares the arguments by basename.
+(R-067), so interop compares the arguments by basename.
 
 | # | Row | git 2.56.1 |
 |---|---|---|
@@ -166,7 +166,7 @@ out of scope (§ Out of scope). git passes `.git/<file>` relative; tsgit passes 
 | H12 | O4: resolve O3, `continue` | hooks `prepare-commit-msg .git/COMMIT_EDITMSG message` (file = the original message) and `post-commit`; never `pre-commit`, `commit-msg` or `pre-merge-commit`. A `prepare-commit-msg` rewrite lands in the commit and the reflog (`rebase (continue): rewritten by prepare-commit-msg`). `prepare-commit-msg` exit 1 → `error: could not commit staged changes.`, exit 1, HEAD stays `p'`, the rebase stays stopped with the resolved index |
 | H13 | O6 stop, O7 `continue` (nothing staged); O2 fast-forward | no hook fires for the merge line |
 
-### Pinned matrix K — hooks on the group re-commit (ADR-1313) and the reword amend (ADR-1314)
+### Pinned matrix K — hooks on the group re-commit (R-1313) and the reword amend (R-1314)
 
 Fixture T4. K9–K10 are reference rows for the continue commits (DC-7) and the pick path.
 
@@ -188,18 +188,18 @@ Fixture T4. K9–K10 are reference rows for the continue commits (DC-7) and the 
 | Gap | Proof | Locus | Verdict |
 |---|---|---|---|
 | Rows (a), (b), (c) | A1–A16, S1–S5: identical on main | fixed by #331 | **Regression rows only.** Close the entry's three sub-rows with interop pins |
-| G-1 A skipped meld member that is not the first leaves the group unfinished: raw template message, no `amend` call, no reflog entry (G1–G6) | matrix G | `rebase.ts` `rebaseSkipInteractive` → `resumedSeed` | **Fold.** It is the brief's row (a) arm (skip of a squash-conflict stop, `post-rewrite` stdin), and the commit it leaves differs from git's (ADR-1170 rule 3) |
+| G-1 A skipped meld member that is not the first leaves the group unfinished: raw template message, no `amend` call, no reflog entry (G1–G6) | matrix G | `rebase.ts` `rebaseSkipInteractive` → `resumedSeed` | **Fold.** It is the brief's row (a) arm (skip of a squash-conflict stop, `post-rewrite` stdin), and the commit it leaves differs from git's (R-1170 rule 3) |
 | G-2 The same skip, when the group continues, keeps the skipped line in `current-fixups` and nests the template in `message-squash` (G7–G9) | matrix G | `resumedSeed` (`fixups: state.currentFixups`, `meldGroupFrom(ctx, head)`) | **Fold** with G-1. D-5: the same function, the same skip arm |
-| G-3 `reword` fires no `post-rewrite amend` (W1, W2) | matrix W | `rebase.ts` `amendMessage` (no `fireAmendRewrite`) | **Fold** (ADR-1314) |
-| G-4 An octopus under `rebaseMerges` is refused, and refused after HEAD moved, which strands the repository (O1, O2) | matrix O | `rebase-merges-steps.ts` `recreateMerge` | **Fold** (ADR-1315, ADR-1316, ADR-1318) |
-| G-5 The octopus recreation fires `pre-merge-commit`, `prepare-commit-msg MERGE_MSG merge`, `commit-msg MERGE_MSG`, `post-merge 0`, the first three blocking (H1–H10; H5 shows `prepare-commit-msg` blocks too, beside the two ADR-1317 names) | matrix H | the new octopus arm | **Fold, all four** (ADR-1317, D-9). tsgit's standalone `merge` keeps its own gap (32.9) |
+| G-3 `reword` fires no `post-rewrite amend` (W1, W2) | matrix W | `rebase.ts` `amendMessage` (no `fireAmendRewrite`) | **Fold** (R-1314) |
+| G-4 An octopus under `rebaseMerges` is refused, and refused after HEAD moved, which strands the repository (O1, O2) | matrix O | `rebase-merges-steps.ts` `recreateMerge` | **Fold** (R-1315, R-1316, R-1318) |
+| G-5 The octopus recreation fires `pre-merge-commit`, `prepare-commit-msg MERGE_MSG merge`, `commit-msg MERGE_MSG`, `post-merge 0`, the first three blocking (H1–H10; H5 shows `prepare-commit-msg` blocks too, beside the two R-1317 names) | matrix H | the new octopus arm | **Fold, all four** (R-1317, D-9). tsgit's standalone `merge` keeps its own gap (32.9) |
 | G-6 The group re-commit fires `prepare-commit-msg COMMIT_EDITMSG commit HEAD` and `post-commit` (K1–K4) | matrix K | the new `recommitGroup` | **Fold** (D-9: a new path that recreates a commit). DC-6 and DC-8 shape it |
-| G-7 The reword amend fires `pre-commit`, `prepare-commit-msg COMMIT_EDITMSG commit HEAD`, `commit-msg COMMIT_EDITMSG`, `post-commit` (K5–K8) | matrix K | `amendMessage`, edited by ADR-1314 | **Fold** (D-9: an edited path that recreates a commit). DC-6 and DC-8 shape it |
+| G-7 The reword amend fires `pre-commit`, `prepare-commit-msg COMMIT_EDITMSG commit HEAD`, `commit-msg COMMIT_EDITMSG`, `post-commit` (K5–K8) | matrix K | `amendMessage`, edited by R-1314 | **Fold** (D-9: an edited path that recreates a commit). DC-6 and DC-8 shape it |
 | G-8 A `continue` that commits a conflict resolution fires `prepare-commit-msg COMMIT_EDITMSG message` and `post-commit` (H12, K9); tsgit fires neither | matrices H, K | `commitStoppedResolution` (edited: `mergeParents`), `commitFixupResolution` (edited: body shared with `recommitGroup`) | **DC-7** |
 | G-9 A `pre-merge-commit` hook that stages a change makes the next `pick` refuse (H9); tsgit's dirty-index gate runs only before the todo's first line | H9 | `refuseDirtyIndexBeforeFirstPick` | **DC-9**. Reachable only once G-5 lands |
 
-**Filing bar (ADR-1170).** The run closes 32.17. Net-zero cap: at most one new backlog entry.
-Under ADRs 1313–1318 and the recommended DC-6..DC-9 the run files nothing. Under DC-8 A one
+**Filing bar (R-1170).** The run closes 32.17. Net-zero cap: at most one new backlog entry.
+Under R-1313–R-1318 and the recommended DC-6..DC-9 the run files nothing. Under DC-8 A one
 `docs/known-divergences.md` row is added (no backlog entry). The cap stays free for the
 out-of-perimeter finding the caller gets as IMPACT (sequencer picks fire no
 `prepare-commit-msg`/`post-commit`, K10).
@@ -212,14 +212,14 @@ out-of-perimeter finding the caller gets as IMPACT (sequencer picks fire no
 | same | `resumedSeed(ctx, ic, state, head)` | used by `continue` only, or by skip after §1 has adjusted the group |
 | same | `reopenedMeldGroup(ctx)`, `meldGroupFrom(ctx, base)`, `MeldGroup`, `firstCommitMessage` (`domain/rebase/squash-message.ts`) | reused to rebuild the group without the skipped member (G-2) |
 | same | `commitFixupResolution`, `commitAndAdvance`, `fireAmendRewrite`, `rebaseContinueReflog`, `amendedExtraHeaders`, `stripComments`, `sanitizeMessage` | reused for the group re-commit (G-1) |
-| same | `amendMessage(ctx, produced, message)` | fires `fireAmendRewrite(ctx, produced, created)` (G-3, ADR-1314) and the commit hooks (G-7, § 2) |
-| same | `replayLine` (`recreateMerge` call), `stopOnConflict` (merge rows record `[oid, cur]`), `continueStop` → `commitResolution` → `commitStoppedResolution` (`mergeParent?: ObjectId`), `readMergeHead` (`internal/merge-state.ts`) | ADR-1315: the merge parents become a list read from a multi-line `MERGE_HEAD` |
-| `src/application/commands/internal/rebase-merges-steps.ts` | `recreateMerge(ctx, step)` (the `octopus.length > 0` throw), `keepsOriginalParents`, `persistMergeStop`, `commitMerge` (`parents: [step.head, theirs]`), `advanceHeadToMerge` | ADR-1315: an octopus arm with its hooks (ADR-1317). `keepsOriginalParents` already takes a list |
+| same | `amendMessage(ctx, produced, message)` | fires `fireAmendRewrite(ctx, produced, created)` (G-3, R-1314) and the commit hooks (G-7, § 2) |
+| same | `replayLine` (`recreateMerge` call), `stopOnConflict` (merge rows record `[oid, cur]`), `continueStop` → `commitResolution` → `commitStoppedResolution` (`mergeParent?: ObjectId`), `readMergeHead` (`internal/merge-state.ts`) | R-1315: the merge parents become a list read from a multi-line `MERGE_HEAD` |
+| `src/application/commands/internal/rebase-merges-steps.ts` | `recreateMerge(ctx, step)` (the `octopus.length > 0` throw), `keepsOriginalParents`, `persistMergeStop`, `commitMerge` (`parents: [step.head, theirs]`), `advanceHeadToMerge` | R-1315: an octopus arm with its hooks (R-1317). `keepsOriginalParents` already takes a list |
 | `src/application/commands/internal/octopus-merge.ts` | `octopusMerge(ctx, headId, remotes, admit?)`, `OctopusResult` | reused unchanged |
-| `src/application/commands/merge.ts` | `octopusAttempt`, `workTreeTakes`, `persistOctopusConflict`, `outcomesBetween` (private) | the work-tree half moves to `internal/octopus-worktree.ts` (ADR-1316) |
+| `src/application/commands/merge.ts` | `octopusAttempt`, `workTreeTakes`, `persistOctopusConflict`, `outcomesBetween` (private) | the work-tree half moves to `internal/octopus-worktree.ts` (R-1316) |
 | `src/application/commands/internal/rebase-state.ts` | `writeStopMarkers`, `readCurrentFixups`, `readRewrittenPending` | unchanged (rows b, c hold) |
 | `src/domain/rebase/merges-script.ts` | the `merge -C <oid> <label>…` line builder | unchanged: it already writes `s1 s2` |
-| `src/domain/hooks/hook-name.ts` | `HookName` union | gains `'pre-merge-commit'` (ADR-300: a union widening, additive) |
+| `src/domain/hooks/hook-name.ts` | `HookName` union | gains `'pre-merge-commit'` (R-300: a union widening, additive) |
 | `src/application/primitives/run-hook.ts` | `runBlockingHook(ctx, name, input): Promise<'ran' \| 'skipped'>` (throws `HOOK_FAILED` on a non-zero exit), `runHook`, `runInformationalHook` | reused unchanged: the only hook runner |
 | `src/application/commands/internal/commit-hooks.ts` | `runPreCommitHook(ctx, noVerify): Promise<boolean>`, `applyCommitMessageHooks(ctx, message, { noVerify, allowEmptyMessage, source })`, `PrepareCommitMsgSource = 'message' \| 'merge' \| 'squash'` | extended (§6): a message file (`COMMIT_EDITMSG` / `MERGE_MSG`), source `commit` with its `HEAD` argument, an optional editor text; gains `indexTreeAfterHook` moved from `commit.ts` |
 | `src/application/commands/commit.ts` | `treeAfterHook(ctx)` (private) | moves to `internal/commit-hooks.ts` as `indexTreeAfterHook`; `commit` imports it (behaviour unchanged) |
@@ -236,11 +236,11 @@ Interop: `test/integration/rebase-interop.test.ts` (the `post-rewrite` describe 
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (state files, commits, hook stdin byte for byte). ADR-249: no rendered output is
-  involved; the `RebaseResult` shape is unchanged (ADR-1318).
-- ADR-1170: verdicts above; net-zero cap = 1.
-- ADRs 1313–1318 (§ Decisions). ADR-067: message hooks get the absolute file path. ADR-300: a new
-  hook ships by widening `HookName` and inserting a call. ADR-301: informational hooks ignore
+- R-226 (state files, commits, hook stdin byte for byte). R-249: no rendered output is
+  involved; the `RebaseResult` shape is unchanged (R-1318).
+- R-1170: verdicts above; net-zero cap = 1.
+- R-1313–R-1318 (§ Decisions). R-067: message hooks get the absolute file path. R-300: a new
+  hook ships by widening `HookName` and inserting a call. R-301: informational hooks ignore
   the exit code (H10).
 - D-9: the octopus recreation, the group re-commit and the reword amend fire every hook git fires
   there, in git's order and with git's arguments, failing blocking hooks pinned (H4–H6, K4, K8).
@@ -265,9 +265,9 @@ Interop: `test/integration/rebase-interop.test.ts` (the `post-rewrite` describe 
 - **R4** If the next line continues the group, the reopened group is the base plus the remaining
   members, so `message-squash` numbers the next member after them (G7–G9).
 - **R5** If HEAD moved off `amend`, or no member remains, skip re-commits nothing (S5, A1, G9).
-- **R6** (ADR-1314) A `reword` fires `post-rewrite amend <picked> <reworded>` (W1, W2), the
+- **R6** (R-1314) A `reword` fires `post-rewrite amend <picked> <reworded>` (W1, W2), the
   unchanged-message case included.
-- **R7** (ADR-1315, ADR-1318) `merge -C <oid> l1 … ln` with n ≥ 2 recreates the octopus as O1–O7 describe:
+- **R7** (R-1315, R-1318) `merge -C <oid> l1 … ln` with n ≥ 2 recreates the octopus as O1–O7 describe:
   fast-forward when every parent is kept; else `octopusMerge` over HEAD and the labels; a clean
   result commits n+1 parents with the original author and message, reflog
   `merge <oid1> … <oidn>: Merge made by the 'octopus' strategy.`, `ORIG_HEAD` = the pre-merge
@@ -275,8 +275,8 @@ Interop: `test/integration/rebase-interop.test.ts` (the `post-rewrite` describe 
   with a clean tree and `MERGE_MSG` = the original message (O6); `continue` commits every
   `MERGE_HEAD` parent; `skip` drops the merge.
 - **R8** No octopus line leaves HEAD detached without `rebase-merge/` (lesson 070): the refusal
-  is gone (ADR-1315), and every octopus stop, a hook refusal included, writes the stop first.
-- **R9** (ADR-1317, H1–H10) After the octopus work-tree write, with `MERGE_HEAD`, `MERGE_MODE`
+  is gone (R-1315), and every octopus stop, a hook refusal included, writes the stop first.
+- **R9** (R-1317, H1–H10) After the octopus work-tree write, with `MERGE_HEAD`, `MERGE_MODE`
   `no-ff`, `MERGE_MSG` (the original message, 40 bytes) and `ORIG_HEAD` written, the
   recreation runs `pre-merge-commit`, then `prepare-commit-msg <gitDir>/MERGE_MSG merge`, then
   `commit-msg <gitDir>/MERGE_MSG`, all three blocking; commits the octopus's merged tree (not
@@ -305,7 +305,7 @@ Interop: `test/integration/rebase-interop.test.ts` (the `post-rewrite` describe 
 
 ## Design
 
-### 1. The meld-member skip (G-1, G-2, G-6; ADR-1313, D-9)
+### 1. The meld-member skip (G-1, G-2, G-6; R-1313, D-9)
 
 ```ts
 // rebase.ts
@@ -340,7 +340,7 @@ const skipMeldMember = async (
 `rebaseSkipInteractive` routes on `state.currentFixups !== undefined` before today's
 `resumedSeed` call. An edit stop still goes through `rebaseContinueInteractive`.
 
-### 2. `reword` amend: `post-rewrite amend` and the commit hooks (G-3, G-7; ADR-1314, D-9)
+### 2. `reword` amend: `post-rewrite amend` and the commit hooks (G-3, G-7; R-1314, D-9)
 
 `amendMessage(ctx, produced, message)` becomes, in git's order (K5):
 
@@ -354,7 +354,7 @@ const message = await applyCommitMessageHooks(ctx, producedData.message, {
 });
 const created = await commitAndAdvance(ctx, { tree, …, message, reflog: rebaseRewordReflog(…) });
 await runInformationalHook(ctx, 'post-commit');
-await fireAmendRewrite(ctx, produced, created);                     // ADR-1314
+await fireAmendRewrite(ctx, produced, created);                     // R-1314
 ```
 
 - `stepReword` passes the cleaned supplied message as `edited`; the cleaning stays
@@ -368,13 +368,13 @@ await fireAmendRewrite(ctx, produced, created);                     // ADR-1314
 - The catch is one helper, `hookRefusal(run): Promise<TsgitError | undefined>`, that returns a
   `HOOK_FAILED` error and rethrows anything else: nothing is swallowed.
 
-### 3. Octopus recreation (row d; ADR-1315, ADR-1316, ADR-1317, ADR-1318)
+### 3. Octopus recreation (row d; R-1315, R-1316, R-1317, R-1318)
 
 - `recreateMerge`: with `labels.length > 1`, look up every label (`lookupLabel`), then
   `keepsOriginalParents(step, ids)` → `fastForwardHead` (O2, no hook: H13). Otherwise
   `octopusMerge(ctx, step.head, remotes, admit)`. `remotes` are named by their full oids, as
   git's subprocess sees them.
-- clean → in git's order (H1): the work-tree write from the shared module (ADR-1316);
+- clean → in git's order (H1): the work-tree write from the shared module (R-1316);
   `MERGE_HEAD` (one LF-terminated line per remote), `MERGE_MODE` `no-ff`, `MERGE_MSG` = the
   original message (40 bytes), `writeOrigHead(step.head)`; `runBlockingHook(ctx,
   'pre-merge-commit')`; `applyCommitMessageHooks(ctx, original.message, { file: 'MERGE_MSG',
@@ -389,14 +389,14 @@ await fireAmendRewrite(ctx, produced, created);                     // ADR-1314
   through `stopOnConflict` with `conflicts: []` (it already records `[oid, cur]` for a merge),
   then surfaces it per DC-6. Work tree, index, `MERGE_HEAD`, `MERGE_MODE`, `ORIG_HEAD` stay as
   written, which is H4. H5 and H6 are the same outcome reached after one or two more hooks.
-- `conflict` → the work-tree write from the shared module (ADR-1316), then `MERGE_HEAD` as one
+- `conflict` → the work-tree write from the shared module (R-1316), then `MERGE_HEAD` as one
   LF-terminated line per remote, `MERGE_MODE` `no-ff`, `MERGE_MSG` = the original message +
   `\n\n# Conflicts:\n` + `#\t<path>\n` per conflicted path (H11: 59 bytes for a plain original
   message), `writeOrigHead(step.head)`, no `AUTO_MERGE`, no hook. The rebase then stops through
   `stopOnConflict`.
 - `OCTOPUS_MERGE_FAILED` (a head before the last conflicts) → no work-tree change, `MERGE_MSG` =
   the original message, no hook, the stop returned as `{ kind: 'conflict', conflicts: [] }`
-  (ADR-1318).
+  (R-1318).
 - `continueStop` / `commitStoppedResolution`: `mergeParent?: ObjectId` becomes
   `mergeParents: ReadonlyArray<ObjectId>`, read from every line of `MERGE_HEAD`. The two-parent
   file has no LF and must keep reading as today. The continue commit fires no merge hook (H7,
@@ -410,8 +410,8 @@ await fireAmendRewrite(ctx, produced, created);                     // ADR-1314
 ### 4. Public API and breaking classification
 
 - `HookName` gains `'pre-merge-commit'`: a union widening that flows into `HookRequest.name` and
-  `HOOK_FAILED.hook`, additive per ADR-300 (D-6). `reports/api.json` regenerates.
-- `RebaseResult` keeps its shape (ADR-1318).
+  `HOOK_FAILED.hook`, additive per R-300 (D-6). `reports/api.json` regenerates.
+- `RebaseResult` keeps its shape (R-1318).
 - **D-3 is triggered.** With a blocking hook installed that refuses, calls that returned on main
   now throw `HOOK_FAILED` (DC-6 A) after writing git's stop state:
   - `rebase(...)`, `rebase.continue()` and `rebase.skip()` whenever the todo they replay reaches a
@@ -429,7 +429,7 @@ await fireAmendRewrite(ctx, produced, created);                     // ADR-1314
 
 - G-1/G-2/G-3: one function, one helper extracted from `commitFixupResolution`, one hook call.
   Under 0.2 kB gzipped.
-- Octopus (ADRs 1315, 1316, 1318): the octopus arm, a reflog builder, the multi-parent
+- Octopus (R-1315, R-1316, R-1318): the octopus arm, a reflog builder, the multi-parent
   `MERGE_HEAD`, the move of the octopus work-tree helpers out of `merge.ts` (mostly moved bytes).
   +0.6–1.0 kB gzipped.
 - Hooks (G-5..G-8, DC-7, DC-9): one `HookName` literal, the `commit-hooks.ts` options (file,
@@ -468,7 +468,7 @@ interface CommitMessageHookOptions {
 - `cleanup: 'strip'` returns `sanitizeMessage(stripComments(text))`, the group re-commit's
   cleaning (R3).
 - `indexTreeAfterHook(ctx)` is `commit.ts`'s private `treeAfterHook`, moved so `rebase.ts` does
-  not import a command (the layering ADR-1316 keeps).
+  not import a command (the layering R-1316 keeps).
 - Callers: `commit.ts` (unchanged behaviour), the reword amend (§ 2), the group re-commit (§ 1),
   the octopus (§ 3), the continue commits (DC-7 A: `{ source: 'message', noVerify: true }`, then
   `post-commit`).
@@ -477,12 +477,12 @@ interface CommitMessageHookOptions {
 
 | # | Choice | Outcome | Record |
 |---|---|---|---|
-| DC-1 | Row (d): fold the octopus recreation, or split it | **A, fold** (ratified by the user) | ADR-1315 |
-| DC-2 | Hooks the octopus recreation fires | **A, all four**: `pre-merge-commit`, `prepare-commit-msg MERGE_MSG merge`, `commit-msg MERGE_MSG`, `post-merge 0`, in git's order, the blocking ones blocking (ratified by the user, **against** this design's recommendation B). H5 pins `prepare-commit-msg` as blocking too; § 3 treats all three alike. Generalised as doctrine D-9 | ADR-1317, D-9 |
-| DC-3 | `reword` fires `post-rewrite amend` | **A, fold** (adopted, no trade-off) | ADR-1314 |
-| DC-4 | Where the octopus work-tree write lives | **A, `internal/octopus-worktree.ts`** (adopted, no trade-off) | ADR-1316 |
-| DC-5 | Result of a pre-last-head octopus failure | **A, `{ kind: 'conflict', conflicts: [] }`** (adopted, D-6) | ADR-1318 |
-| — | G-1/G-2 skip arm | fold (adopted, D-5) | ADR-1313 |
+| DC-1 | Row (d): fold the octopus recreation, or split it | **A, fold** (ratified by the user) | R-1315 |
+| DC-2 | Hooks the octopus recreation fires | **A, all four**: `pre-merge-commit`, `prepare-commit-msg MERGE_MSG merge`, `commit-msg MERGE_MSG`, `post-merge 0`, in git's order, the blocking ones blocking (ratified by the user, **against** this design's recommendation B). H5 pins `prepare-commit-msg` as blocking too; § 3 treats all three alike. Generalised as doctrine D-9 | R-1317, D-9 |
+| DC-3 | `reword` fires `post-rewrite amend` | **A, fold** (adopted, no trade-off) | R-1314 |
+| DC-4 | Where the octopus work-tree write lives | **A, `internal/octopus-worktree.ts`** (adopted, no trade-off) | R-1316 |
+| DC-5 | Result of a pre-last-head octopus failure | **A, `{ kind: 'conflict', conflicts: [] }`** (adopted, D-6) | R-1318 |
+| — | G-1/G-2 skip arm | fold (adopted, D-5) | R-1313 |
 
 ## Decision candidates
 
@@ -490,24 +490,24 @@ New choices the hook pins raise. Not decided here.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-6 | How a blocking hook's refusal surfaces from `rebase` / `continue` / `skip` (H4–H6, K4, K8, H12) | **A** write git's stop state first, then throw `HOOK_FAILED` (`hook`, `exitCode`, `stderr`), as `refuseResetStep` and `refuseDirtyIndexBeforeFirstPick` already do (write state, then throw) and as `commit` does on a refusing hook · **B** return a stop where git stops at a line: `{ kind: 'conflict', conflicts: [] }` for the octopus (as ADR-1318), `{ kind: 'stopped' }` for the reword; throw for the skip and continue rows, which have no new stop · **C** a new result kind `{ kind: 'hook-refused', hook, exitCode, … }` | A | Every hook refusal tsgit already surfaces is a `HOOK_FAILED` throw (`commit`, `pre-rebase`, `pre-push`). B drops the hook's exit code and stderr, shows a hook refusal as a conflict-free conflict (the same shape as O6), and still throws on two of the four paths. C adds a member to a public union (breaking under D-6) for a rare path. git exits 1 in all four cases, and its state lets `continue`/`skip`/`abort` resume, which A keeps. `!` is required under A and B alike (§ 4) |
-| DC-7 | Hooks on a `continue` that commits a conflict resolution (H12, K9: `prepare-commit-msg COMMIT_EDITMSG message`, `post-commit`) | **A** fire them in `commitStoppedResolution` and `commitFixupResolution`, for every stop kind those serve (pick, two-parent merge, octopus, meld) · **B** fire them only when the stop is an octopus · **C** fire none; the continue commits join the deferred pick-path impact (K10) | A | D-5: both functions are edited here (`mergeParents`; the body shared with `recommitGroup`), and H12/K9 prove the divergence in them. git does not tell stop kinds apart, so B makes one function diverge by kind. C keeps the octopus continue (O4, H7) unfaithful on a path ADR-1315 creates. Cost: one more `continue` throw case (§ 4), already `!` |
-| DC-8 | What `COMMIT_EDITMSG` holds when `prepare-commit-msg` runs on the editor paths (K1: a `squash` left in the chain; K5: `reword`). git writes the message + `\n` + its editor template (help lines, author, date, rebase progress, the staged-change list) | **A** the message only (HEAD's raw message for K1, the picked message for K5), plus one `docs/known-divergences.md` row for the missing template · **B** git's template byte for byte · **C** no `prepare-commit-msg` on these paths | A | The template is git's status display text (ADR-249): B needs a status renderer inside the sequencer, which is well past this change. Comment lines never reach the commit (strip cleanup), so commits, reflogs and every other hook argument stay byte-equal; only a hook that parses the comment block sees a difference. K2 (no editor) is already message-only, so A matches git there exactly. C breaks D-9 |
-| DC-9 | A `pre-merge-commit` that stages a change (H9): git commits the octopus without it, and the next `pick` refuses over the staged change | **A** after an octopus whose `pre-merge-commit` ran, run the existing staged-change refusal before the next `pick` (§ 3) · **B** a `docs/known-divergences.md` row; tsgit replays the pick over the staged change · **C** a staged-change test before every pick | A | The hook is new here (ADR-1317), so this path becomes reachable only because of this change. `refuseDirtyIndexBeforeFirstPick` is the same refusal, written for the same broken assumption ("every pick leaves the index equal to HEAD"). Gating on `'ran'` keeps picks free; C taxes every pick for a hook-only case. Next-line kinds other than `pick` (`label`, `reset`, `merge`) are unpinned: planning pins them (lesson 069) |
+| DC-6 | How a blocking hook's refusal surfaces from `rebase` / `continue` / `skip` (H4–H6, K4, K8, H12) | **A** write git's stop state first, then throw `HOOK_FAILED` (`hook`, `exitCode`, `stderr`), as `refuseResetStep` and `refuseDirtyIndexBeforeFirstPick` already do (write state, then throw) and as `commit` does on a refusing hook · **B** return a stop where git stops at a line: `{ kind: 'conflict', conflicts: [] }` for the octopus (as R-1318), `{ kind: 'stopped' }` for the reword; throw for the skip and continue rows, which have no new stop · **C** a new result kind `{ kind: 'hook-refused', hook, exitCode, … }` | A | Every hook refusal tsgit already surfaces is a `HOOK_FAILED` throw (`commit`, `pre-rebase`, `pre-push`). B drops the hook's exit code and stderr, shows a hook refusal as a conflict-free conflict (the same shape as O6), and still throws on two of the four paths. C adds a member to a public union (breaking under D-6) for a rare path. git exits 1 in all four cases, and its state lets `continue`/`skip`/`abort` resume, which A keeps. `!` is required under A and B alike (§ 4) |
+| DC-7 | Hooks on a `continue` that commits a conflict resolution (H12, K9: `prepare-commit-msg COMMIT_EDITMSG message`, `post-commit`) | **A** fire them in `commitStoppedResolution` and `commitFixupResolution`, for every stop kind those serve (pick, two-parent merge, octopus, meld) · **B** fire them only when the stop is an octopus · **C** fire none; the continue commits join the deferred pick-path impact (K10) | A | D-5: both functions are edited here (`mergeParents`; the body shared with `recommitGroup`), and H12/K9 prove the divergence in them. git does not tell stop kinds apart, so B makes one function diverge by kind. C keeps the octopus continue (O4, H7) unfaithful on a path R-1315 creates. Cost: one more `continue` throw case (§ 4), already `!` |
+| DC-8 | What `COMMIT_EDITMSG` holds when `prepare-commit-msg` runs on the editor paths (K1: a `squash` left in the chain; K5: `reword`). git writes the message + `\n` + its editor template (help lines, author, date, rebase progress, the staged-change list) | **A** the message only (HEAD's raw message for K1, the picked message for K5), plus one `docs/known-divergences.md` row for the missing template · **B** git's template byte for byte · **C** no `prepare-commit-msg` on these paths | A | The template is git's status display text (R-249): B needs a status renderer inside the sequencer, which is well past this change. Comment lines never reach the commit (strip cleanup), so commits, reflogs and every other hook argument stay byte-equal; only a hook that parses the comment block sees a difference. K2 (no editor) is already message-only, so A matches git there exactly. C breaks D-9 |
+| DC-9 | A `pre-merge-commit` that stages a change (H9): git commits the octopus without it, and the next `pick` refuses over the staged change | **A** after an octopus whose `pre-merge-commit` ran, run the existing staged-change refusal before the next `pick` (§ 3) · **B** a `docs/known-divergences.md` row; tsgit replays the pick over the staged change · **C** a staged-change test before every pick | A | The hook is new here (R-1317), so this path becomes reachable only because of this change. `refuseDirtyIndexBeforeFirstPick` is the same refusal, written for the same broken assumption ("every pick leaves the index equal to HEAD"). Gating on `'ran'` keeps picks free; C taxes every pick for a hook-only case. Next-line kinds other than `pick` (`label`, `reset`, `merge`) are unpinned: planning pins them (lesson 069) |
 
 ### Settled by doctrine or earlier ADRs, not candidates
 
 | Point | Settled by |
 |---|---|
-| G-1 and G-2 folded | ADR-1313 (D-5) |
+| G-1 and G-2 folded | R-1313 (D-5) |
 | The group re-commit and the reword amend fire git's hooks (G-6, G-7) | D-9: these two paths are new or edited by this change. The pick path and the two-parent `merge -C` (K10) are neither, so they stay out |
-| Hook file arguments are absolute (`<gitDir>/MERGE_MSG`, `<gitDir>/COMMIT_EDITMSG`) | ADR-067 |
-| `pre-merge-commit` joins `HookName`; no new hook machinery | ADR-300 |
-| `post-merge` and `post-commit` exit codes are ignored (H10) | ADR-301 |
+| Hook file arguments are absolute (`<gitDir>/MERGE_MSG`, `<gitDir>/COMMIT_EDITMSG`) | R-067 |
+| `pre-merge-commit` joins `HookName`; no new hook machinery | R-300 |
+| `post-merge` and `post-commit` exit codes are ignored (H10) | R-301 |
 | `!` on the implementing commit | D-3 (§ 4) |
 | Rows (a)–(c) ship as regression interop rows, not code | lesson 033 |
 | No bench row | D-7 not triggered: no hot path gains work |
-| A13 (`exec`, `break`) | tsgit has neither verb (ADR-1170 feature gap, already known); pinned here only |
+| A13 (`exec`, `break`) | tsgit has neither verb (R-1170 feature gap, already known); pinned here only |
 
 ### ADRs
 
@@ -543,7 +543,7 @@ Rows (a)–(c) need no ADR: they ship as regression pins of behaviour main alrea
     `combination of 3` with `t4` as `#3`.
   - R5: HEAD moved off `amend` → nothing re-committed; one remaining member → nothing re-committed.
   Isolated rows for each guard (`amend === head`, `remaining.length > 0`, the next-line test).
-- `rebase.test.ts`, reword (ADR-1314): `post-rewrite amend` is called `[picked, reworded]`, with
+- `rebase.test.ts`, reword (R-1314): `post-rewrite amend` is called `[picked, reworded]`, with
   and without a message change.
 - `commit-hooks.test.ts` (§ 6; its existing fake `HookRunner` reads the file at each call):
   source `commit` passes `[path, 'commit', 'HEAD']`; `file: 'MERGE_MSG'` writes and re-reads
@@ -576,12 +576,12 @@ Rows (a)–(c) need no ADR: they ship as regression pins of behaviour main alrea
   `post-commit`; refusal → throws, stop files and resolved index intact, HEAD unchanged.
 - `rebase.test.ts`, DC-9 A (R13): a `pre-merge-commit` that stages a file → the next pick refuses
   and is rescheduled; a `pre-merge-commit` that ran without staging → the pick replays.
-- `rebase-merges-steps.test.ts` (ADR-1315): two labels — fast-forward when the parents are kept;
+- `rebase-merges-steps.test.ts` (R-1315): two labels — fast-forward when the parents are kept;
   clean → three parents, reflog text, `ORIG_HEAD`; last-head conflict → `MERGE_HEAD` bytes
   (`a\nb\n`), `MERGE_MODE` `no-ff`, `MERGE_MSG` bytes (H11 rule); pre-last failure → no work-tree change,
-  `MERGE_MSG` = message, outcome per ADR-1318; a label resolved through `refs/rewritten/` and one
+  `MERGE_MSG` = message, outcome per R-1318; a label resolved through `refs/rewritten/` and one
   through a commit-ish.
-- `rebase.test.ts` (ADR-1315): `continue` after an octopus stop commits every `MERGE_HEAD` parent;
+- `rebase.test.ts` (R-1315): `continue` after an octopus stop commits every `MERGE_HEAD` parent;
   a two-parent `MERGE_HEAD` without an LF still reads.
 
 ### Interop
@@ -598,7 +598,7 @@ step's last hook).
 | Row | Pins | Suite | Assert (both tools) |
 |---|---|---|---|
 | I1 | A1, A2 | `rebase-interop.test.ts` | `post-rewrite` log groups equal |
-| I2 | A4–A8, A10–A12 (one `it.each` over the next-line kind) | same | log groups equal (A7/A12 need ADR-1314) |
+| I2 | A4–A8, A10–A12 (one `it.each` over the next-line kind) | same | log groups equal (A7/A12 need R-1314) |
 | I3 | S1, S2 | same | `current-fixups` and `rewritten-pending` bytes equal (47 / 95 / 41 / 82) |
 | I4 | S3 | same | `rewritten-pending` names `<t1>` |
 | I5 | G1–G6 (`it.each`) | same | HEAD~n message bytes, tree, reflog subjects, `post-rewrite` logs |
@@ -641,10 +641,10 @@ the `edited` write position, the `'ran'` gate of DC-9, and the `hookRefusal` cod
 - Sequencer picks and the two-parent `merge -C` firing `prepare-commit-msg COMMIT_EDITMSG message`
   / `post-commit` (K10): `replayOne` and the two-parent `recreateMerge` arm are neither new nor
   edited by this change, so D-9 does not reach them, while the group re-commit (new) and the
-  reword amend (edited by ADR-1314) are in. Deferred impact for triage, reported to the caller.
+  reword amend (edited by R-1314) are in. Deferred impact for triage, reported to the caller.
   Under DC-7 C the continue commits join it.
 - The `edit`-stop amend at `continue` (`amendEditStop`): not edited, not pinned for hooks.
-- tsgit's standalone `merge` not firing `pre-merge-commit` / `commit-msg`: backlog 32.9 (ADR-1317).
+- tsgit's standalone `merge` not firing `pre-merge-commit` / `commit-msg`: backlog 32.9 (R-1317).
 - git's editor template in `COMMIT_EDITMSG` (K1, K5): one ledger row under DC-8 A.
 - The conflict-marker labels inside an octopus-conflicted file: tsgit writes `HEAD` / `<name>`
   where git writes `.merge_file_XXXXXX` temp names (ledger row 32.83). I10–I15 compare the index

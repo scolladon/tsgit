@@ -3,12 +3,12 @@
 > Brief: 30.4's packer orders delta-window candidates by `(typeRank, size DESC, oid ASC)`;
 > git orders by type, then a path-derived **name hash**, then size, then first-seen order.
 > Thread the path the reachability walk already discovers into `buildPack` as a name hash,
-> amend the ordering half of ADR-769, revisit the alternative it declined, and re-measure
+> amend the ordering half of R-769, revisit the alternative it declined, and re-measure
 > against a peer command whose object set is comparable.
 > Status: draft → self-reviewed ×3 (pass 1: citations pinned to v2.55.0 line numbers, corpus
 > sizing, root-order assumption; pass 2: the `reuse: 'cruft'` identity, bundle enumerator has
 > no closure object; pass 3: DC table and measurement contract against the body) → decisions
-> ratified as ADRs 826–831 → **revised against the ADRs** (four of six went against the
+> ratified as R-826–R-831 → **revised against the ADRs** (four of six went against the
 > recommendation; the §Ratified decisions block is authoritative, and the window heuristics
 > DC-6 pulled into scope are pinned from source and from real git in §1f) → awaiting the three
 > new decision candidates the revision surfaced (DC-7 to DC-9)
@@ -92,24 +92,24 @@ created.
 | `gc-pipeline.ts:284-293` `computeReachableSet` | `computeClosure(…, { objects: true, tier: 'walk' })` — the walk tier fills `ClosureObject.path` for every tree and blob | **Yes, then discarded**: `new Set(closure.objects.map((o) => o.id))` keeps the id only, and `partitionOwned` (`:379-420`) re-derives the pack input from `owned` and sorts it by oid |
 | `pack-objects.ts:79-87` | `computeClosure` at the caller's tier — `useBitmapIndex` **defaults to the bitmap tier**, which never fills `path` | Walk tier only; discarded by `closure.objects.map((o) => o.id)` |
 | `bundle-create.ts:309-312` via `enumerateBundleObjects` | Its **own** recursive walk over `treeObj.entries` (`enumerate-bundle-objects.ts:66-140`), pruned by `seenTrees` — it does not use `computeClosure` at all | No path is built; `entry.nameBytes` is in hand at every step |
-| `push.ts:353` | closure, base-only pack (ADR-767) | No delta emission — untouched by the ordering, but it passes `oids` and so migrates its input shape under ADR-827 (§12) |
+| `push.ts:353` | closure, base-only pack (R-767) | No delta emission — untouched by the ordering, but it passes `oids` and so migrates its input shape under R-827 (§12) |
 
 So the brief's "`pack-objects` and `bundle-create` already carry `ClosureObject.path`" is half
 right: `pack-objects` does on the walk tier; `bundle-create` has the raw name bytes but no
 path, and no closure object. The gc path is the one that discovers and discards.
 
-ADR-769 declined the path hint with *"helps only the callers that have paths; gc has none"*.
+R-769 declined the path hint with *"helps only the callers that have paths; gc has none"*.
 The table shows the premise was wrong in a specific way: gc's reachability walk has every
 path git's has — it is the reduction to a `Set<ObjectId>` one line later that loses it.
 Threading it through is one type change on `computeReachableSet`'s return, one on
-`partitionOwned`'s input, and — under ADR-827 — a per-object `{ id, nameHash?, recency? }`
+`partitionOwned`'s input, and — under R-827 — a per-object `{ id, nameHash?, recency? }`
 input to `buildPack` in place of the bare oid array.
 
 The table also under-counts the callers. `buildPack` has **six** call sites, not the five
-ADR-769 and ADR-827 name: the five delta-emitting ones (gc ×3, `pack-objects`,
+R-769 and R-827 name: the five delta-emitting ones (gc ×3, `pack-objects`,
 `bundle-create`) plus `push.ts:353`, which is base-only. The five-count was the count of
-callers that *opt in* to delta emission (ADR-767); it was already off by one as a count of
-callers that pass `oids`, and ADR-827's breaking input change touches all six (§12).
+callers that *opt in* to delta emission (R-767); it was already off by one as a count of
+callers that pass `oids`, and R-827's breaking input change touches all six (§12).
 
 ### Governing decision records
 
@@ -121,14 +121,14 @@ callers that pass `oids`, and ADR-827's breaking input change touches all six (�
 | 829 | Name-hash version 1 only | **Governing** — §1d, §2; v2 vectors recorded as data |
 | 830 | Walk tier only; bitmap-tier objects hash to `0` | **Governing** — §4d, §5 |
 | 831 | Ordering, the depth-scaled bound and best-base promotion all ship, as three separately measured stages | **Governing** — §1f pins the two heuristics from source and from real git; §4h/§4i design them; §11 is the staged contract; §12 makes each stage its own part |
-| 769 | Metas are identified triples in emission order; emission order is `buildPack`'s own concern | **Amended by ADR-826** (its Status line now says so): the identified-triples half stands untouched; the ordering half (`(typeRank, size DESC, oid ASC)` in its Context, and declined option 3) is superseded by the key in §3. §10 states the amendment precisely |
+| 769 | Metas are identified triples in emission order; emission order is `buildPack`'s own concern | **Amended by R-826** (its Status line now says so): the identified-triples half stands untouched; the ordering half (`(typeRank, size DESC, oid ASC)` in its Context, and declined option 3) is superseded by the key in §3. §10 states the amendment precisely |
 | 767 | Delta emission is opt-in per caller (gc ×3, `pack-objects`, `bundle-create`) | Unchanged — the five opt-in sites gain hashes; `push` stays base-only and migrates its input shape only (§12) |
 | 768 | Pure codec + comparator in the domain, lazy window in `deltify.ts` | Followed — the hash and the widened comparator are pure domain functions; `deltify.ts` only threads a number |
 | 771 | Writer clamps to depth 50; both readers accept it | Unchanged; the tiebreak makes the cap *reachable* on the deep-chain corpus, which is the point |
 | 772 | `pack.windowMemory` bounds residency; no per-object cap | Unchanged; the hash adds no window residency (§7) |
 | 773 | Config surface is `window`/`depth`/`windowMemory` | Unchanged — git 2.55.0 has **no** `pack.nameHashVersion` config key (§1d), so no new key arises |
 | 776 | `PackWriterEntry` is the union | Untouched — the writer never sees the hash |
-| 790 | The oid slab is born in `buildPack`; typed-array slabs on the write path | Followed on the **result** side — `emissionOrder` and `entries` keep their slab shapes. The input side is not a slab: ADR-827 chose identified objects over an aligned `Uint32Array`, for the alignment reason ADR-769 gave on the result side |
+| 790 | The oid slab is born in `buildPack`; typed-array slabs on the write path | Followed on the **result** side — `emissionOrder` and `entries` keep their slab shapes. The input side is not a slab: R-827 chose identified objects over an aligned `Uint32Array`, for the alignment reason R-769 gave on the result side |
 | 748 | Tree-name decisions are made on raw bytes, never on the decoded string | Binding — the hash is folded over `nameBytes`, and a re-encoded decoded path is refused as the input (DC-3) |
 | 226 / 249 | Prime directive; structured output | Pack layout was ruled outside the byte-for-byte contract in 30.4 ("byte-identity with git's packer was never the contract"); the divergences this design keeps (§6) are recorded in the ordering ADR rather than left implicit |
 
@@ -151,10 +151,10 @@ before any byte is divided.
 
 ## Ratified decisions — authoritative
 
-Every decision candidate below was put to the user and settled as ADRs 826–835. **This
+Every decision candidate below was put to the user and settled as R-826–R-835. **This
 section overrides any contrary recommendation later in this document**, including the
 Decision-candidates table, which is kept as the record of what was weighed and is annotated
-row by row. Ten candidates were settled in two rounds: DC-1 to DC-6 as ADRs 826-831, then DC-7 to DC-10 — surfaced by the revision pass — as ADRs 832-835. Four of the ten differ from the recommendation, all of them in the first round. The affected sections
+row by row. Ten candidates were settled in two rounds: DC-1 to DC-6 as R-826-R-831, then DC-7 to DC-10 — surfaced by the revision pass — as R-832-R-835. Four of the ten differ from the recommendation, all of them in the first round. The affected sections
 were rewritten in the revision pass rather than annotated inline, so the body already says
 what was decided; the corrections list below is the map of what moved.
 
@@ -176,7 +176,7 @@ what was decided; the corrections list below is the map of what moved.
 1. **§6 was written for DC-1(a) and was wrong under DC-1(c).** Of the three "inverting"
    statements it listed, the two `build-pack.test.ts` permutation tests survive unchanged
    (they pass no recency), the `pack-objects.ts` docblock is qualified rather than withdrawn,
-   and only `pack-objects.test.ts:289` still inverts — because of ADR-830's tier asymmetry in
+   and only `pack-objects.test.ts:289` still inverts — because of R-830's tier asymmetry in
    the *hash*, not because of the tiebreak. §6 is rewritten around the two modes.
 2. **§4c's cruft-survivor sort is withdrawn.** It existed only because an unconditional
    `sourceIndex` made every input sequence-keyed. The cruft pack passes no recency, so its sha
@@ -185,7 +185,7 @@ what was decided; the corrections list below is the map of what moved.
 3. **The `oids`/slab vocabulary is gone.** Every `nameHashes` slab, every `?? 0` slab arm
    and the length check in §4–§9 are restated as field absence on an identified object. The
    one input guard `buildPack` keeps is the mixed-recency refusal — DC-7, new.
-4. **§1f is no longer a residual list.** It pins the window mechanics ADR-831 pulled into
+4. **§1f is no longer a residual list.** It pins the window mechanics R-831 pulled into
    scope from source and from real git, and names two divergences the first draft missed —
    max-depth non-admission and git's 50-byte delta floor — as DC-8 and DC-9.
 5. **§11 is a three-stage contract.** The published number is a composite; only stage 1's
@@ -266,11 +266,11 @@ Everything below is verifiable by a test named in §Test strategy.
 
 - **R9** Every existing validity oracle holds on packs written under the new order:
   `git index-pack --strict`, `git fsck --strict`, `git verify-pack -v`, tsgit's own fsck and
-  `readObject`; max chain depth ≤ 50 (ADR-771).
+  `readObject`; max chain depth ≤ 50 (R-771).
 - **R10** The `.idx`, `.rev`, cruft `.mtimes` and midx paths are untouched — all are oid-keyed
   and consume `PackIndexEntries` as before; `emissionOrder` still maps ordinal → index into
   `objects`.
-- **R11** `BuildPackInput` **breaks**: `oids` is removed and `objects` replaces it (ADR-827),
+- **R11** `BuildPackInput` **breaks**: `oids` is removed and `objects` replaces it (R-827),
   folded into the pending major. `WalkTreeEntry` and `WalkTreeOptions` gain optional fields
   only. `reports/api.json` is regenerated.
 - **R12** Steady-state residency: no path string is retained that is not retained today; the
@@ -368,10 +368,10 @@ basename in different directories land within `0x14b` of each other, far from `R
 |---|---|---|
 | type DESC (`OBJ_TAG`, `OBJ_BLOB`, `OBJ_TREE`, `OBJ_COMMIT`) | — | **type ASC** (commit, tree, blob, tag). Direction has no effect on selection: `try_delta` refuses cross-type pairs (`:2800`) and so does `tryCandidate`; types are contiguous blocks, so at a block boundary the window holds only refused members. Kept as-is; recorded, not decided (§6) |
 | name hash DESC | `pack_name_hash(name)` | **`nameHash` DESC** — new |
-| `preferred_base` first | Set only by `add_preferred_base` (`:2126`), reached from `show_edge` (`:4483-4486`) via `mark_edges_uninteresting` (`:4885`) — i.e. only when the traversal has UNINTERESTING edges — and such entries are never written (`write_one`, `:816`). They exist to be thin-pack bases. tsgit never emits `REF_DELTA` (ADR-774), so an object outside the pack can never be a base; the term is identically `0` | dropped — constant |
+| `preferred_base` first | Set only by `add_preferred_base` (`:2126`), reached from `show_edge` (`:4483-4486`) via `mark_edges_uninteresting` (`:4885`) — i.e. only when the traversal has UNINTERESTING edges — and such entries are never written (`write_one`, `:816`). They exist to be thin-pack bases. tsgit never emits `REF_DELTA` (R-774), so an object outside the pack can never be a base; the term is identically `0` | dropped — constant |
 | delta islands | `use_delta_islands` is off unless `--delta-islands`/`repack.useDeltaIslands`; tsgit reads neither | dropped — constant |
 | size DESC | `SIZE(entry)` = uncompressed object size | **`uncompressedSize` DESC** — unchanged |
-| pointer compare | first-seen order (`packlist_alloc` is sequential; commits newest-first) | **`recency` ASC, then `oid` ASC** — `recency` is caller-supplied per object and absent by default (ADR-826); gc passes its traversal ordinal, every other caller passes none and falls through to `oid ASC`, today's tiebreak |
+| pointer compare | first-seen order (`packlist_alloc` is sequential; commits newest-first) | **`recency` ASC, then `oid` ASC** — `recency` is caller-supplied per object and absent by default (R-826); gc passes its traversal ordinal, every other caller passes none and falls through to `oid ASC`, today's tiebreak |
 
 #### 1c. What git names, object class by class
 
@@ -410,14 +410,14 @@ is no repository setting a v2 port would be honouring. v2 (`pack_name_hash_v2`,
 
 | Command | Object set | Delta selection | Comparable to tsgit `gc`'s normal pack? |
 |---|---|---|---|
-| `git -c pack.threads=1 repack -a -d -f` | reachable from refs + reflogs + index (`--all --reflog --indexed-objects`, `repack.c:350-352`); unreachable objects **dropped** | fresh (`-f` = `--no-reuse-delta`), single-threaded, deterministic (ADR-772 measured byte-identical runs) | **Yes on a corpus with no unreachable objects** — every bench fixture, and a fresh clone |
+| `git -c pack.threads=1 repack -a -d -f` | reachable from refs + reflogs + index (`--all --reflog --indexed-objects`, `repack.c:350-352`); unreachable objects **dropped** | fresh (`-f` = `--no-reuse-delta`), single-threaded, deterministic (R-772 measured byte-identical runs) | **Yes on a corpus with no unreachable objects** — every bench fixture, and a fresh clone |
 | `git -c pack.threads=1 gc` | same reachable set into the normal pack; unreachable into a cruft pack (`gc.cruftPacks` default on, `gc.c:632-640`) | **reused** from the source pack — `gc` never passes `-f` (`gc.c:897`) | Only pack-for-pack with counts asserted, and only if the source pack's deltas are discounted — which they cannot be. Not the peer for a *selection* claim |
 | `git -c pack.threads=1 repack -a -d` (no `-f`) | as the first row | reused | No — the existing X7 interop pin uses this and compares against inherited deltas; it is a validity band, not a selection measure |
 
-#### 1f. Window mechanics compared — pinned, and what ADR-831 pulls into scope
+#### 1f. Window mechanics compared — pinned, and what R-831 pulls into scope
 
 `find_deltas` (`builtin/pack-objects.c:2972-3112`) and `try_delta` (`:2789-2943`) carry
-heuristics beyond ordering. The first draft listed four and left all of them out; ADR-831
+heuristics beyond ordering. The first draft listed four and left all of them out; R-831
 brings two in as measured stages 2 and 3. Re-reading both functions for this revision, and
 running real git against small inputs, found two more the draft never named. All six:
 
@@ -456,7 +456,7 @@ so stage 1 alone runs chains to 50.
 was measured and is FALSE.** S1b reaches maxDepth 50 with 6 blob bases against git's 43 with 7,
 so the chain topology now essentially matches git's, and tsgit is still **7.3 % larger**
 (200,701 B vs 187,097 B). Depth is not the residual: with structure equal, what remains is the
-*quality* of each encoded delta, not the shape of the chain. ADR-831's "faithfulness over size"
+*quality* of each encoded delta, not the shape of the chain. R-831's "faithfulness over size"
 framing assumed stage 2 would give back a surplus that measurement says was never there, so
 stage 2's size direction on this corpus is **unknown**, not a deliberate regression. Promotion
 (stage 3), measured, confirms half of this claim and falsifies the other half. On
@@ -537,9 +537,9 @@ below 2⁵³, so the difference is an exact float64 integer. The module doc's cl
 distinct objects compare equal because oids are unique" stands unchanged, and the existing
 "duplicate oid compares equal" case (`delta-policy.test.ts:109-125`) stays as it is.
 
-Two of git's terms are deliberately not modelled — `preferred_base` (constant under ADR-774)
+Two of git's terms are deliberately not modelled — `preferred_base` (constant under R-774)
 and delta islands (opt-in, unimplemented) — and the final term diverges from git's pointer
-compare on purpose (ADR-826: determinism wins; the interop oracle is structural, never a
+compare on purpose (R-826: determinism wins; the interop oracle is structural, never a
 pack sha).
 
 ### 4. Layer 3 — the application layer, from the tree walk to the window
@@ -575,7 +575,7 @@ nameHash = hasher.fold(state, entry.nameBytes)
 ```
 
 and `enterTree` (`:59-71`) receives that `nameHash` as the child frame's `hashState`. The
-fold consumes `entry.nameBytes` — the authoritative bytes ADR-748 mandates — never `entry.name`
+fold consumes `entry.nameBytes` — the authoritative bytes R-748 mandates — never `entry.name`
 or the joined `path` string. Cost: one `fold` over the entry's own name bytes per yielded
 entry (not over the whole path), 8 bytes per frame, zero allocation. With no hasher the option
 is an `undefined` check per entry and every existing consumer (`ls-tree`, `checkout`,
@@ -686,7 +686,7 @@ No object carries `recency`, so this caller stays in the recency-absent mode. Th
 across tiers" stands and is now true on the delta path for a second reason — the two tiers
 supply different hashes for the same set — while "not of the closure's own traversal order"
 stays literally true. `pack-objects.test.ts:289`'s cross-tier `packId` equality inverts into an
-inequality on the same object set, attributable to ADR-830 (§6).
+inequality on the same object set, attributable to R-830 (§6).
 
 #### 4e. `bundleCreate` (`src/application/primitives/enumerate-bundle-objects.ts`)
 
@@ -706,7 +706,7 @@ are never packed.
 
 #### 4f. `buildPack` and `deltifyEntries`
 
-`BuildPackInput` **changes shape** (ADR-827):
+`BuildPackInput` **changes shape** (R-827):
 
 ```ts
 export interface PackObjectInput {
@@ -752,16 +752,16 @@ order and needs no key. The window, the acceptance rule, the budget and the carr
 bound are all downstream of the sort and unchanged by stage 1; stages 2 and 3 change the
 window and are §4h and §4i.
 
-#### 4g. `walkTree` yields path bytes on request (ADR-828, second half)
+#### 4g. `walkTree` yields path bytes on request (R-828, second half)
 
 An additive, opt-in capability the packer does **not** use. It ships because the walker's
 surface has a documented correctness gap: `walkTree` exposes only `path`, a decoded string,
 while `TreeEntry.name`'s own docblock (`src/domain/objects/tree.ts:29-30`) says the decoded
 name is "never read to make a decision; `nameBytes` is the authoritative value". A consumer
-that must decide on bytes — the class ADR-748 created — cannot get them through the walker
+that must decide on bytes — the class R-748 created — cannot get them through the walker
 today; the byte-level consumers that exist (`resolve-tree-path`, `walk-submodules`, fsck,
 archive) all bypass the walker and read `tree.entries` directly. Zero of the twelve `walkTree`
-call sites read name bytes through it. The gap is therefore latent, and ADR-828 accepted
+call sites read name bytes through it. The gap is therefore latent, and R-828 accepted
 closing it without a first consumer as the price of not leaving a public walker that can only
 lie about names.
 
@@ -841,7 +841,7 @@ beat it by the factor, a base at depth 49 has 1/50th of the depth-0 budget, and 
 the tie-dense corpus end where the step delta stops fitting — around depth 44 for a 1 % step
 on 4 096 bytes (§1f) — instead of at the cap. `tryCandidate`'s docblock ("strictly smaller
 wins; the most recently admitted member breaks anything left") is rewritten to this rule.
-ADR-777's deflate-size acceptance still runs after the search and is unchanged: tsgit's
+R-777's deflate-size acceptance still runs after the search and is unchanged: tsgit's
 pipeline is git's search bound, then git's incumbent rules, then tsgit's on-disk acceptance.
 
 Arithmetic: `budget × (maxDepth − baseDepth)` is at most `2⁵³ / 50` for any object tsgit can
@@ -861,7 +861,7 @@ hit, chainDepth < maxDepth → readmit(admitToWindow(without(state, base), pendi
 hit, chainDepth ≥ maxDepth → state unchanged                                      (DC-8)
 ```
 
-A "hit" is an **emitted delta**, not a found candidate: when ADR-777's deflate-size
+A "hit" is an **emitted delta**, not a found candidate: when R-777's deflate-size
 acceptance rejects the candidate and `buildDeltifiedEntry` emits a base, the object takes the
 no-hit row — git never reaches that situation because it accepts on raw size, so the
 faithful reading is that no base was used and nothing is promoted.
@@ -884,7 +884,7 @@ second.
 
 ### 5. Objects without a path — the table, in one place
 
-Under ADR-827 there is no slab and no aligned lookup: "no path" is either an explicit
+Under R-827 there is no slab and no aligned lookup: "no path" is either an explicit
 `nameHash: 0` written by the enumerator that knows the object is path-less, or an absent
 field read by the one `?? 0` in `boundCarriedContent`.
 
@@ -906,7 +906,7 @@ object; every other input carries it on none. There is no third row — a mixed 
 
 ### 6. Determinism — proof obligations, and the two modes
 
-ADR-826 makes the comparator's final terms `recency ASC, oid ASC` with `recency` supplied per
+R-826 makes the comparator's final terms `recency ASC, oid ASC` with `recency` supplied per
 object and absent by default. That splits every determinism statement into what holds always,
 what holds only when no object carries recency, and what the one caller that opts in gives
 up. The first draft of this section assumed an unconditional `sourceIndex` and listed three
@@ -926,11 +926,11 @@ key is `(type, nameHash, size, id)`: four per-object values and nothing position
 is a function of the **set of `(id, nameHash)` pairs** and the config, independent of input
 order. Consequently:
 
-| Where | Statement | Under ADR-826 |
+| Where | Statement | Under R-826 |
 |---|---|---|
 | `build-pack.test.ts:441-459` "shuffled oid array … same bytes" and `:462-480` "two permutations … same bytes, decided by the id tiebreak" | input-order independence | **Stands, unchanged.** Both pass no recency (and no hash); the shuffled input reaches the `id` clause exactly as the comment says. Their only edit is the mechanical `oids` → `objects` migration. The plan adds the mirror pair for the recency-present mode (§Test strategy) rather than rewriting these |
-| `pack-objects.ts:46-56` docblock last sentence | "a function of the object SET, not of the closure's own traversal order" | **Qualified, not withdrawn.** True as written for one tier — `packObjects` passes no recency — and false *across* tiers because the two tiers supply different hashes for the same set (ADR-830). The sentence gains "and of the name hashes the tier supplied"; the surrounding "never compare this across tiers" is unchanged and now has two reasons |
-| `pack-objects.test.ts:289` "the two tiers write the same object set AND the same packId" | cross-tier `packId` equality | **Inverts** — into a cross-tier inequality with the same object set read back from both `.idx` files. The cause is the hash, not the tiebreak: the fixture's walk-tier closure carries three commits' worth of trees and blobs with non-zero hashes, the bitmap tier carries none, so the two sorts differ. Attributable to ADR-830; it would invert under DC-1(b) too |
+| `pack-objects.ts:46-56` docblock last sentence | "a function of the object SET, not of the closure's own traversal order" | **Qualified, not withdrawn.** True as written for one tier — `packObjects` passes no recency — and false *across* tiers because the two tiers supply different hashes for the same set (R-830). The sentence gains "and of the name hashes the tier supplied"; the surrounding "never compare this across tiers" is unchanged and now has two reasons |
+| `pack-objects.test.ts:289` "the two tiers write the same object set AND the same packId" | cross-tier `packId` equality | **Inverts** — into a cross-tier inequality with the same object set read back from both `.idx` files. The cause is the hash, not the tiebreak: the fixture's walk-tier closure carries three commits' worth of trees and blobs with non-zero hashes, the bitmap tier carries none, so the two sorts differ. Attributable to R-830; it would invert under DC-1(b) too |
 
 **What gc gives up.** Its normal and promisor packs are in the recency-present mode: their sha
 is a function of the set, the hashes **and** the traversal sequence. gc therefore inherits an
@@ -944,7 +944,7 @@ mode. The one identity that weakens is `reuse: 'cruft'` on a multi-object resurr
 (§4c), covered by a new test rather than assumed.
 
 **Divergences from git this design keeps, all inside the layout-only class 30.4 ruled outside
-the byte contract, recorded in ADR-826:**
+the byte contract, recorded in R-826:**
 
 - type block order ASC where git's is DESC (no selection effect — §1b);
 - `oid ASC` as the final key where git compares pointers — deterministic where git is not;
@@ -952,7 +952,7 @@ the byte contract, recorded in ADR-826:**
 - directly-wanted blobs and index-entry roots hash to `0` where git hashes the pending name;
 - git's write order (`compute_write_order`: recency, tagged tips first) is not reproduced —
   tsgit emits in search order, as it always has;
-- ADR-777's deflate-size acceptance runs after git's search bound (§4h); git accepts on raw
+- R-777's deflate-size acceptance runs after git's search bound (§4h); git accepts on raw
   delta size and never deflates to decide. Pre-existing, unchanged, and the reason the §1f
   small-object pins are about the *bound*, not about which tiny objects end up as deltas.
 
@@ -964,7 +964,7 @@ gc's ordinals start at `0` — harmless, because an input is never mixed.
 ### 7. Memory — costing the carry
 
 The memory hint on this entry warns that a path string per object is not free. This design
-carries **no path it does not carry today**. What ADR-827 does change is the shape of the
+carries **no path it does not carry today**. What R-827 does change is the shape of the
 input: an identified object per entry instead of an oid per entry, and that is not free
 everywhere either. The honest table, per object, all transient (nothing below lives in the
 window or survives the call):
@@ -981,11 +981,11 @@ window or survives the call):
 | `push` input | `ObjectId[]` | `{ id }` wrappers | ≈ +24 B — a **new** allocation on the one base-only caller, which gains nothing from the ordering work and pays only the migration; bounded by the push |
 | `EmissionEntry` in `deltify.ts` | `{ id, sourceIndex, type, uncompressedSize, content? }` | `+ nameHash + recency` | +16 B |
 | `walkTree` frame | `{ entries, index, prefix, depth, id }` | `+ hashState`; `+ prefixBytes` only when `pathBytes` is on, which the packer never turns on | +8 B **per frame** (depth-bounded), 0 per entry |
-| window residency (ADR-772) | content + `DeltaIndex` | unchanged — promotion moves an existing member, it never rebuilds an index | 0 |
+| window residency (R-772) | content + `DeltaIndex` | unchanged — promotion moves an existing member, it never rebuilds an index | 0 |
 
 Worst case on the gc path ≈ 72 B per normal-pack member, transient: for the 24 817-object
 real-history corpus, under 1.8 MiB, against a window that is configured in tens of MiB. The
-figure ADR-827 accepted — "a caller that today holds only a flat oid array pays for the
+figure R-827 accepted — "a caller that today holds only a flat oid array pays for the
 wrappers it creates" — is the gc, cruft, bundle and push rows; the `pack-objects` row is the
 one place the change is a net reduction. No term is proportional to path length; the only
 path-length-proportional cost in this design is §4g's `pathBytes`, and no caller in this
@@ -996,9 +996,9 @@ change turns it on.
 | Symbol | Change | Kind |
 |---|---|---|
 | `BuildPackInput.oids` | **removed** | **breaking** |
-| `BuildPackInput.objects: ReadonlyArray<PackObjectInput>`, `PackObjectInput` | new — the replacement (ADR-827) | breaking (part of the same change) |
+| `BuildPackInput.objects: ReadonlyArray<PackObjectInput>`, `PackObjectInput` | new — the replacement (R-827) | breaking (part of the same change) |
 | `BuildPackResult.emissionOrder` | docblock restated: ordinal → index into `objects` | doc only; the value is unchanged |
-| `WalkTreeOptions.pathHasher?`, `WalkTreeOptions.pathBytes?`, `WalkTreeEntry.nameHash?`, `WalkTreeEntry.pathBytes?` | new optional fields (ADR-828, both halves) | additive |
+| `WalkTreeOptions.pathHasher?`, `WalkTreeOptions.pathBytes?`, `WalkTreeEntry.nameHash?`, `WalkTreeEntry.pathBytes?` | new optional fields (R-828, both halves) | additive |
 | `PathHasher`, `packNameHash`, `foldPackNameHash`, `PACK_NAME_HASH_V1`, `PACK_NAME_HASH_SEED`, `NO_RECENCY` | new domain exports through `domain/storage/index.ts` | additive |
 | `INVALID_PACK_INPUT` | new storage error code with `{ reason, present, absent }` (DC-7's shape; absent under its alternatives) | additive |
 | `ClosureObject`, `PackEmissionKey`, `BundleObjectClosure`, `DeltifiedEntry`, `DeltaPolicy` | internal (`api.json` lists none of them) | not published |
@@ -1033,7 +1033,7 @@ it is a pre-push gate. No `path` string enters any public input shape.
   length plus opcode overhead, so "no bound" is still O(target).
 - **Pack validity is unaffected by ordering or by the window**: the reader-side oracles
   (`index-pack --strict`, `fsck`, `verify-pack`, tsgit's chain readers) are the same for every
-  emission order and every base choice, and ADR-771's depth clamp still binds at the writer —
+  emission order and every base choice, and R-771's depth clamp still binds at the writer —
   stage 2 makes the cap harder to reach, never easier.
 - **Determinism** is the one property an attacker-shaped input could disturb — a caller
   passing recency from a non-deterministic sequence gets a non-deterministic pack sha. That
@@ -1041,9 +1041,9 @@ it is a pre-push gate. No `path` string enters any public input shape.
   `PackObjectInput.recency`, not enforced. A caller that passes no recency cannot disturb
   it at all.
 
-### 10. Relationship to ADR-769 — realised
+### 10. Relationship to R-769 — realised
 
-ADR-769 made two statements. The one it decided — metas are `{ id, crc32, offset }` in
+R-769 made two statements. The one it decided — metas are `{ id, crc32, offset }` in
 emission order, positional alignment is deleted — is untouched by this change. The one it
 *assumed* — its Context opens "Delta selection requires emitting objects in `(typeRank, size
 DESC, oid ASC)` order" — and the reason it gave for declining option 3 — "helps only the
@@ -1053,12 +1053,12 @@ The first draft asked for a new ordering ADR to do four things. All four are don
 
 | Asked for | Where it landed |
 |---|---|
-| (a) state the key of §3 | ADR-826 §Decision: `(typeRank, nameHash DESC, size DESC, recency ASC, oid ASC)` |
-| (b) record that gc's walk has every path git's has, and that the loss was in `computeReachableSet`'s reduction | ADR-826 §Consequences, last paragraph — "which ADR-828 disproves" |
-| (c) carry the §6 divergence list | ADR-826 §Decision (the two terms not modelled, the deliberate final-key divergence) and §6 here |
-| (d) a one-line status note on 769 | `docs/adr/769-…md:8` now reads **"accepted (ordering half amended by ADR-826)"** |
+| (a) state the key of §3 | R-826 §Decision: `(typeRank, nameHash DESC, size DESC, recency ASC, oid ASC)` |
+| (b) record that gc's walk has every path git's has, and that the loss was in `computeReachableSet`'s reduction | R-826 §Consequences, last paragraph — "which R-828 disproves" |
+| (c) carry the §6 divergence list | R-826 §Decision (the two terms not modelled, the deliberate final-key divergence) and §6 here |
+| (d) a one-line status note on 769 | `docs/adr/769-…md:8` now reads **"accepted (ordering half amended by R-826)"** |
 
-ADR-827 is 769's mirror image on the input side: 769 deleted a positional contract on the
+R-827 is 769's mirror image on the input side: 769 deleted a positional contract on the
 result because alignment held only by convention; 827 declines to introduce one on the input
 for the same reason, at the cost of the published `oids` field. Together they leave
 `buildPack` with an identified object on the way in and an identified triple on the way out,
@@ -1067,12 +1067,12 @@ and no array a caller can mis-align on either side.
 ### 11. The measurement contract — three stages, one baseline, no composite
 
 Size is **deterministic** on both sides — tsgit by design (R4), git at `pack.threads=1`
-(ADR-772 measured byte-identical repeats) — so unlike wall-clock numbers a pack-size ratio is
+(R-772 measured byte-identical repeats) — so unlike wall-clock numbers a pack-size ratio is
 reproducible locally, needs no CI runner, and has **no noise band**: a stage whose predicted
 effect is zero must read exactly zero bytes, or the prediction was wrong. The nightly bench
 remains the only authority for *timing*; this entry claims nothing about timing.
 
-ADR-831 makes the shipped number a composite of a gain (ordering), a deliberate regression
+R-831 makes the shipped number a composite of a gain (ordering), a deliberate regression
 (the depth-scaled bound) and an expected zero (promotion). The contract below exists so that
 nobody — including the backlog entry — can read the shipped figure as "what name-hash
 ordering bought". Only the stage-1 row supports that claim.
@@ -1103,7 +1103,7 @@ row is measured on all three corpora.
 | **S1b** | gc supplies recency | tiebreak live for gc | **measured, git 2.55.0 — the large gain, confirming the cap-oracle prediction; the size-direction prediction refuted.** ×1.07 (ours 200,701 B vs peer 187,097 B; 900/900 objects), down from S1a's ×5.43. Blob base falls from 209 to **6**, delta rises to 294, maxDepth saturates the cap at **50** (histogram: 6 objects at every depth 1–21, 5 at every depth 22–49, 28 at depth 50) — exactly `min(versions − 1, 50)` and "a handful of bases" as predicted, pinned independently by the R13 interop cap oracle (45/60-version corpus, exact numbers). The refuted half: tsgit's size lands **7 % above** git's, not below — peer blob base=7 delta=293 maxDepth=**43**, smaller than predicted despite tsgit's structurally longer chains | **measured, git 2.55.0 — no movement, as predicted.** ×1.01 (ours 53,576,907 B vs peer 53,025,451 B; 35,003/35,003 objects), essentially flat against S1a's ×1.01 (53,608,298 B) — trees stay at base=337, blobs at base=20,000 delta=0; recency has nothing to separate once the hash term already fully orders this fixture | **measured, git 2.55.0 — regression, not the predicted small gain.** ×1.09 (ours 30,594,616 B vs peer 28,105,576 B; 15,677/15,677 objects — the branch's own history grew again since S1a's 15,647/15,647), up from S1a's ×1.03. Blob base rises to 3,740 (from S1a's ~3,416), tree base to 969 (from ~1,062) — real, branchy history is not tie-dense the way the synthetic corpora are, so recency competes with hash rather than only filling in where hash has nothing to separate; root cause not further isolated here |
 | **S2** | depth-scaled bound (§4h) | which base wins at depth | **measured, git 2.55.0 — the structural prediction confirmed; the ratio crosses from above to below parity.** ×0.97 (ours 181,396 B vs peer 187,097 B; 900/900 objects), down from S1b's ×1.07. Blob base rises from 6 to **7** — matching peer's own count exactly — delta falls from 294 to 293 (peer: 293), and maxDepth drops off the cap from **50** to **44**, inside git's own band (peer maxDepth **43**). The ratio direction was an open measurement, not a prediction, and it moved the opposite way from S1b: **7 % above parity to 3 % below** | **measured, git 2.55.0 — no movement, as predicted.** ×1.01 (ours 53,308,805 B vs peer 53,025,451 B; 35,003/35,003 objects), unchanged from S1b's ×1.01 — blob and tree shapes are unchanged too (blob base=20,000 delta=0; tree base=460 delta=9,540 maxDepth=49): the hash term already fully orders every tie on this fixture, leaving the search bound nothing new to decide | **measured, git 2.55.0 — a gain, not the predicted small movement.** ×1.04 (ours 29,290,667 B vs peer 28,127,048 B; 15,711/15,711 objects — the branch's own history grew again since S1b's 15,677/15,677), down from S1b's ×1.09. Blob maxDepth stays saturated at the cap (**50**) on both tools, unlike `DELTA_CHAIN` — real, branchy history is not tie-dense enough for the depth-scaled bound to pull chains off the cap the way it does on the synthetic corpus. Blob base falls from 3,740 to 3,603; tree base rises from 969 to 1,131 |
 | **S3** | promotion + max-depth non-admission (§4i, DC-8) | window residency | **measured, git 2.55.0 — confirms the prediction: exactly zero, byte-identical to S2 in every field.** ×0.97 (ours **181,396 B**, unchanged; peer 187,097 B; 900/900 objects). Blob base=7 delta=293, maxDepth **44** (peer 43) — every field matches S2. On a single straight chain the predecessor is already the most recent window member, so promotion has nothing to move, and max-depth non-admission never fires (maxDepth stops at 44, short of the 50 cap) | **measured, git 2.55.0 — the prediction was wrong: non-zero, and the pack got larger.** ×1.01 (rounds the same), ours **53,310,650 B** vs peer 53,025,451 B (unchanged; 35,003/35,003 objects, unchanged) — up **1,845 B** from S2's 53,308,805 B. Blobs stay shape-identical (base=20,000 delta=0). Trees move: base falls from 460 to **449** (−11), delta rises from 9,540 to **9,551** (+11), maxDepth falls from 49 to **48**. **Counterintuitive and worth flagging on its own: 11 more deltas and a chain one level shallower would normally cost fewer bytes, not more — here the pack grew anyway.** Max-depth non-admission is proven inert here **by elimination**, not inference: `deltify.ts`'s guard is `chainDepth >= policy.maxDepth`, `policy.maxDepth` is 50 at defaults, and `MEDIUM`'s tree maxDepth was already 49 at S2 — one below the threshold the guard fires at — so no object in this corpus could ever have reached the guard's condition, before or after this stage. The mover is promotion: `MEDIUM`'s trees are not one chain but a forest where the same base repeatedly serves several targets, and reordering which one is tried first (the just-used base, not FIFO) flipped 11 tie outcomes — exactly the histogram-shaped tell this row's own prediction named in advance | **measured, git 2.55.0 — moved, but not a clean stage signal.** ×1.08 (ours 30,249,963 B vs peer 28,136,006 B; 15,732/15,732 objects — the branch's own history grew again since S2's 15,711/15,711), up from S2's ×1.04. The object count moved between measurements — this corpus is the branch's own evolving history, not a frozen fixture — so the byte delta is confounded with real commits landing in between and is not attributable to this stage alone |
-| **S4** | 50-byte floor — **ratified (ADR-834)** | which objects are offered | **measured, git 2.55.0 — the structural prediction was already true before this stage; the growth prediction did not occur.** ×0.97 (ours **181,396 B**, unchanged; peer 187,097 B; 900/900 objects) — byte-identical to S3 in every field: blob base=7 delta=293 maxDepth=44 (peer 43), tree base=300 delta=0. The predicted "roughly 300 × (a deflated tree − a deflated tree delta), a few KiB" growth did not happen, because there was nothing left for the floor to move: the tree readout was already base=300 delta=0 as far back as B0, and S2's search bound independently refuses every 40-byte tree on its own — a no-incumbent budget of `floor(40/2)-20=0` refuses outright, floor or no floor | **measured, git 2.55.0 — the predicted small growth, confirmed.** ×1.01 (rounds the same), ours **53,310,676 B** vs peer 53,025,451 B (unchanged; 35,003/35,003 objects, unchanged) — up **26 B** from S3's 53,310,650 B. Blobs stay shape-identical (base=20,000 delta=0). Trees move by exactly one: base rises from 449 to **450** (+1), delta falls from 9,551 to **9,550** (−1), maxDepth unchanged at **48** — one small object crossed out of delta candidacy, matching the predicted class though far smaller in absolute terms than the `DELTA_CHAIN` estimate implied | **measured, git 2.55.0 — moved, but not a clean stage signal, as every prior row on this corpus has been.** ×1.05 (ours 29,679,338 B vs peer 28,143,459 B; 15,749/15,749 objects — the branch's own history grew again since S3's 15,732/15,732), down from S3's ×1.08. The object count moved between measurements — this corpus is the branch's own evolving history, not a frozen fixture — so the byte delta is confounded with real commits landing in between and is not attributable to this stage alone |
+| **S4** | 50-byte floor — **ratified (R-834)** | which objects are offered | **measured, git 2.55.0 — the structural prediction was already true before this stage; the growth prediction did not occur.** ×0.97 (ours **181,396 B**, unchanged; peer 187,097 B; 900/900 objects) — byte-identical to S3 in every field: blob base=7 delta=293 maxDepth=44 (peer 43), tree base=300 delta=0. The predicted "roughly 300 × (a deflated tree − a deflated tree delta), a few KiB" growth did not happen, because there was nothing left for the floor to move: the tree readout was already base=300 delta=0 as far back as B0, and S2's search bound independently refuses every 40-byte tree on its own — a no-incumbent budget of `floor(40/2)-20=0` refuses outright, floor or no floor | **measured, git 2.55.0 — the predicted small growth, confirmed.** ×1.01 (rounds the same), ours **53,310,676 B** vs peer 53,025,451 B (unchanged; 35,003/35,003 objects, unchanged) — up **26 B** from S3's 53,310,650 B. Blobs stay shape-identical (base=20,000 delta=0). Trees move by exactly one: base rises from 449 to **450** (+1), delta falls from 9,551 to **9,550** (−1), maxDepth unchanged at **48** — one small object crossed out of delta candidacy, matching the predicted class though far smaller in absolute terms than the `DELTA_CHAIN` estimate implied | **measured, git 2.55.0 — moved, but not a clean stage signal, as every prior row on this corpus has been.** ×1.05 (ours 29,679,338 B vs peer 28,143,459 B; 15,749/15,749 objects — the branch's own history grew again since S3's 15,732/15,732), down from S3's ×1.08. The object count moved between measurements — this corpus is the branch's own evolving history, not a frozen fixture — so the byte delta is confounded with real commits landing in between and is not attributable to this stage alone |
 
 The **shipped** figure is the last row that lands, which is S4. The published table
 carries every row; the prose beside it says, in these words or their equivalent: *the
@@ -1155,14 +1155,14 @@ Each measured stage is its own commit with the measurement run between it and th
 | B | Comparator | `src/domain/storage/delta-policy.ts` — `PackEmissionKey`, `comparePackEmissionOrder(a, b)`, new `NO_RECENCY`; `deltify.ts` `boundCarriedContent` fills the two new key fields with `0` / `NO_RECENCY` constants until C reads them from the input | key gains `nameHash`, `recency`; `id` stays | `test/unit/domain/storage/delta-policy.test.ts:19-126` | unit green; both modes covered; pack bytes byte-identical to `main` |
 | C | **`buildPack` input shape — breaking, `feat(pack)!:`** | `src/application/primitives/build-pack.ts` — `BuildPackInput`, new `PackObjectInput`, `resolveWriterPlan`, `emissionOrder` docblock; `src/application/primitives/internal/deltify.ts` — `deltifyEntries(ctx, oids, policy)`, `boundCarriedContent(oids, metas, budget)`, `EmissionEntry`, `DeltifiedEntry` docblock; `src/domain/storage/error.ts` — the union and `invalidPackInput`; **all six call sites**, each with `{ id }` wrappers and nothing else for now: `push.ts:353` → `{ objects: oids.map((id) => ({ id })) }` (base-only; gains nothing from this change, pays only the migration); `pack-objects.ts:87` → `closure.objects.map((o) => ({ id: o.id }))` (the pass-through arrives in H, once F has put the field on the closure object); `gc-pipeline.ts:484/:527/:560` and `bundle-create.ts:312` → `oids.map((id) => ({ id }))`; test call sites: `build-pack.test.ts` (25), `fetch-pack.test.ts` (3), `delta-pack-interop.test.ts` (2), `rev-write-interop.test.ts` (1) | `oids: ReadonlyArray<ObjectId>` → `objects: ReadonlyArray<PackObjectInput>`; `deltifyEntries` and `boundCarriedContent` take `objects` | `test/unit/application/primitives/build-pack.test.ts` (`:418-480` unchanged in substance), `deltify.test.ts` (`writeBlob`, `chainDepthOf`, `findEntry`, `DEFAULT_POLICY`); `reports/api.json` regenerated | **pack bytes byte-identical to `main` on every existing test** — no hash, no recency flows yet; mixed-recency refusal tested |
 | D | Walker fold | `src/application/primitives/walk-tree.ts` — `WalkFrame`, `enterTree(maxDepth, tree, prefix, depth, ancestry)`, `nextFrameEntry(config, counter, frame)`; `src/application/primitives/types.ts:171-186` `WalkTreeEntry`, `WalkTreeOptions` | frame gains `hashState`; `enterTree` gains it as a parameter | `test/unit/application/primitives/walk-tree.test.ts` (`buildSeededContext` from `test/unit/application/primitives/fixtures.ts:156`) | unit green; `toStrictEqual` shape test |
-| E | Walker `pathBytes` (ADR-828, second half) | same files — `WalkFrame.prefixBytes`, `WalkTreeOptions.pathBytes`, `WalkTreeEntry.pathBytes` | frame gains `prefixBytes`; `enterTree` gains it | same test file; a tree fixture with an invalid-UTF-8 name (the `tree-bytes` fixtures from 30.3 are the precedent) | unit green; ships with no production caller — the test is the consumer |
+| E | Walker `pathBytes` (R-828, second half) | same files — `WalkFrame.prefixBytes`, `WalkTreeOptions.pathBytes`, `WalkTreeEntry.pathBytes` | frame gains `prefixBytes`; `enterTree` gains it | same test file; a tree fixture with an invalid-UTF-8 name (the `tree-bytes` fixtures from 30.3 are the precedent) | unit green; ships with no production caller — the test is the consumer |
 | F | Closure engine | `src/application/primitives/internal/closure-engine.ts` — `ClosureObject`, `Emit` (`:86`), `emitTree`, `resolveWants`, `walkClosure` | `Emit = (id, type, path?) => void` gains `nameHash` | `test/unit/application/primitives/internal/closure-engine.test.ts` (`buildLinearChain`, `writeBlob`, `writeCommit`, `writeTag`; path assertions at `:242-243`, `:325-326`, `:333-343`) | unit green; bitmap-tier absence asserted; no caller reads the field yet, so pack bytes still match `main` |
 | G | Measurement driver + baseline | `tooling/pack-size-compare.ts` (new; dist import; add to biome's `files.includes`); `test/bench/support/fixture-generator.ts` exports it needs | — | `ensureScaledFixture`, `runGit`-style helpers from `test/integration/pack-fixture-helpers.ts` | **B0 row recorded** for all three corpora on the new peer |
 | H | **Stage 1a — hashes flow** | `pack-objects.ts:86-87` → pass `closure.objects` through, the map deleted; `enumerate-bundle-objects.ts` — `BundleObjectClosure` (`:46`), `BundleEmitState` (`:63`), `emitTreeObjects` (`:116`), `enumerateBundleObjects` (`:183`); `bundle-create.ts:312`; `gc-pipeline.ts` — `computeReachableSet` (`:284`) → `computeReachable`, `partitionOwned` (`:379`), `toPackInput` helper, promisor lookup (`:859`), sort at `:419` removed, sorted roots; `pack-objects.ts:46-56` docblock qualified | `emitTreeObjects(ctx, treeId, uninteresting, state, seenTrees, maxDepth, depth)` gains `hashState`; `partitionOwned(owned, reachable: ReadonlySet, keptOids, ownedPromisor)` takes the closure objects and the ordinal map, returns `toNormalPack: PackObjectInput[]` | `maintenance.test.ts` (`vi.spyOn(buildPackMod, 'buildPack')` at `:1919` — assert the captured `objects`: order and per-object `nameHash`), `pack-objects.test.ts` (`:289` inverts), `bundle-create.test.ts` (`buildPack` spy at `:305`); `closure-engine.test.ts` imports `enumerateBundleObjects` | **S1a row recorded**; `DELTA_CHAIN` must not move |
 | I | **Stage 1b — gc supplies recency** | `gc-pipeline.ts` — `toPackInput` gains the ordinal; promisor unreachable-member ordinal; the multi-object resurrection case; `test/integration/delta-pack-interop.test.ts` — `buildSameSizeVersionsRepo` (new, beside `buildTextChurnRepo` `:111`), the cap oracle (R13), X7 re-peered (`:417-437`) | — | `parseChainDepths` (`:186`), `runGit`, `tmp`, `solePackIdx`, `trackedNodeContext` in the interop file; `maintenance-interop.test.ts:1399-1455` must stay green untouched | **S1b row recorded**; cap oracle green |
 | J | **Stage 2 — depth-scaled bound** | `deltify.ts` — `searchBound` (new, exported for the unit), `tryCandidate(member, content, type, policy, searchBound, best)`, `selectBestCandidate(content, window, type, policy)`; `delta-policy.ts` — `DELTA_ACCEPT_RATIO` **removed**: its only use is the flat bound at `deltify.ts:163`, and `acceptsDeltaEntry` never read it despite the docblock | `selectBestCandidate` gains `hashSize`; `tryCandidate`'s bound argument becomes the incumbent-aware computation | `deltify.test.ts` — bound vectors from §1f (sha1 50/51/52, sha256 50/63/64/76 as `hashSize` 20/32 cases), the shallower-larger-delta case, the same-size rule; interop R13 oracle becomes the band | **S2 row recorded**; the structural gate held (max blob chain 44, into git's band) — the ratio was an open measurement and fell to ×0.97, not the retired "must rise" expectation |
-| K | **Stage 3 — promotion + non-admission** (DC-8) | `deltify.ts` — `deltifyEntries` admission step, new `without` / `readmit`, `WindowState` | `admitToWindow(window, residentBytes, policy, pending)` unchanged; a new `readmit(window, residentBytes, policy, member)` | `deltify.test.ts` — the scan-order test (§Test strategy), the max-depth non-admission test, the ADR-777-rejection no-promotion test, the budget-accounting invariant | **S3 row recorded**; must read exactly zero on both fixtures |
-| L | **Stage 4 — 50-byte floor** — *ratified (ADR-834)* | `deltify.ts` — `buildEmissionOrder` / the emission loop: objects under `DELTA_FLOOR_BYTES = 50` are emitted as bases and never admitted | — | `deltify.test.ts` (49/50-byte pair), interop tree readout | **S4 row recorded**; tree readout matches git's |
+| K | **Stage 3 — promotion + non-admission** (DC-8) | `deltify.ts` — `deltifyEntries` admission step, new `without` / `readmit`, `WindowState` | `admitToWindow(window, residentBytes, policy, pending)` unchanged; a new `readmit(window, residentBytes, policy, member)` | `deltify.test.ts` — the scan-order test (§Test strategy), the max-depth non-admission test, the R-777-rejection no-promotion test, the budget-accounting invariant | **S3 row recorded**; must read exactly zero on both fixtures |
+| L | **Stage 4 — 50-byte floor** — *ratified (R-834)* | `deltify.ts` — `buildEmissionOrder` / the emission loop: objects under `DELTA_FLOOR_BYTES = 50` are emitted as bases and never admitted | — | `deltify.test.ts` (49/50-byte pair), interop tree readout | **S4 row recorded**; tree readout matches git's |
 | M | Docs + ticks | `docs/BACKLOG.md:568`; `docs/use/commands/maintenance.md:215-236`; `test/bench/maintenance.bench.ts` docblock; `docs/use/` page for `buildPack` if one lists `oids` (`rg -n "oids" docs/use` at plan time); `reports/api.json` | — | — | cspell on every touched doc; the stage table published with all rows |
 
 Barrel note: `src/application/primitives/index.ts` is an `export type *` barrel; only serena's
@@ -1183,7 +1183,7 @@ unit-reachable.
 
 ## Decision candidates
 
-Six load-bearing choices were put to the user and **ratified as ADRs 826–831**; the §Ratified
+Six load-bearing choices were put to the user and **ratified as R-826–R-831**; the §Ratified
 decisions block at the top of this document is authoritative and the body already reflects
 it. The six rows are kept as the record of what was weighed, each with its ratified outcome in
 the last column so this table and the ADRs cannot be read as disagreeing. Three new
@@ -1191,21 +1191,21 @@ candidates the revision surfaced follow; nothing in that second table is decided
 
 | # | Choice | Alternatives (≤3) | Recommendation (as first drafted) | Why (as first drafted) | **Ratified** |
 |---|---|---|---|---|---|
-| **DC-1** | **The final tiebreak** — what separates objects that tie on `(type, nameHash, size)` | (a) **`sourceIndex ASC`** — the caller's input position; walk callers pass traversal order, gc sorts its path-less inputs. (b) **Keep `oid ASC`** — order-independent, set-keyed identity survives, but the deep-chain tie is left unbroken: the name hash alone cannot separate 300 same-path same-size versions (§Context). (c) **An explicit per-object recency, absent by default** — set-keyed identity survives when absent; callers that opt in must produce it. | (a) | It is git's own semantics (first-seen, §1b) reduced to the one form tsgit can reproduce; it is the only key that fixes the corpus this entry exists for; and the "callers pass a deterministic sequence" discipline already governs the base-only path. Its cost: three order-independence statements invert, and gc must sort cruft survivors. (b) ships half the fix. (c) keeps a property no caller relies on at the price of a second input and a second absence arm. | **(c) — ADR-826.** Against the recommendation. The property (c) keeps turned out to be one every caller but gc relies on: the three statements do not invert (§6), and the cruft sort is withdrawn (§4c) |
-| **DC-2** | **How the hash reaches `buildPack`** | (a) **`nameHashes?: Uint32Array` aligned to `oids`** — 4 B/object; the typed-array slab shape ADR-790 chose for the result side. (b) **`paths?: ReadonlyArray<Uint8Array \| undefined>`** — the packer hashes, as git's `add_object_entry` does; N path byte-arrays resident across the sort. (c) **`objects: ReadonlyArray<{ id, nameHash? }>` replacing `oids`** — one array, no alignment to validate; breaks the published `BuildPackInput`. | (a) | Smallest residency, additive, and the callers that have paths already hold them as the walk's strings. (c) is cleaner in isolation but breaks a published input for no capability (a) lacks. | **(c) — ADR-827.** Against the recommendation. With DC-1(c) there are two optional per-object values, not one, and two aligned slabs reintroduce on the input side exactly the convention-held alignment ADR-769 deleted on the result side. Breaking; six call sites (§12 C) |
-| **DC-3** | **Where the path bytes are folded** | (a) **`walkTree` folds per frame through an optional `PathHasher`** and yields `nameHash` — byte-exact over `nameBytes`, allocation-free, opt-in. (b) **The closure engine re-encodes `entry.path`** — no walker change, one allocation per entry, and **lossy**: invalid UTF-8 decodes to U+FFFD, so two such names collide and neither matches git. (c) **`walkTree` yields `pathBytes`** — byte-exact, one allocation per entry for every consumer unless gated behind another option. | (a) | ADR-748 rules that tree-name decisions are made on bytes, which excludes (b) on principle. (c) is (a) with an allocation and a wider public field. | **(a) + (c) as a separate opt-in — ADR-828.** Hybrid, against the recommendation's "(a) alone". The fold is the packer's path (§4a); `pathBytes` is an independent, default-off capability closing the walker's byte gap (§4g), shipped without a caller |
-| **DC-4** | **Which name-hash version** | (a) **v1 only**. (b) **v1 + v2 behind a tsgit-only option**. (c) **v2 only**. | (a) | Faithfulness has one default here and it is v1; there is no repository setting a v2 port would be honouring. v2's vectors are recorded so adoption later is a port, not a re-pin. | **(a) — ADR-829.** As recommended |
-| **DC-5** | **Name hashes on the bitmap tier** | (a) **Walk tier only** — bitmap-tier packs hash everything to `0`. (b) **Read the `.bitmap` name-hash cache** (`BITMAP_OPT_HASH_CACHE`, flag `0x4`). (c) **Force the walk tier when delta emission is on**. | (a) | The gc path — the one this entry measures — is walk-tier by pin. (b) is a contained parser extension with no corpus here. (c) trades a documented default for a size gain on one command. | **(a) — ADR-830.** As recommended. Consequence taken in §6: `pack-objects.test.ts:289` inverts because of this asymmetry, not because of DC-1 |
-| **DC-6** | **Scope of git's other selection heuristics** (§1f) | (a) **Ordering only**. (b) **Also the depth-scaled search bound**. (c) **(b) plus best-base promotion**, as separately measured stages. | (a) | One variable per measurement; on the deep-chain corpus the depth-scaled bound *shortens* chains, so it cannot be what closes the gap. | **(c) — ADR-831.** Against the recommendation. Faithfulness over size on the bound; three measured stages keep every variable attributable (§11); §4h/§4i design the two heuristics; §1f pins them from source and from real git |
+| **DC-1** | **The final tiebreak** — what separates objects that tie on `(type, nameHash, size)` | (a) **`sourceIndex ASC`** — the caller's input position; walk callers pass traversal order, gc sorts its path-less inputs. (b) **Keep `oid ASC`** — order-independent, set-keyed identity survives, but the deep-chain tie is left unbroken: the name hash alone cannot separate 300 same-path same-size versions (§Context). (c) **An explicit per-object recency, absent by default** — set-keyed identity survives when absent; callers that opt in must produce it. | (a) | It is git's own semantics (first-seen, §1b) reduced to the one form tsgit can reproduce; it is the only key that fixes the corpus this entry exists for; and the "callers pass a deterministic sequence" discipline already governs the base-only path. Its cost: three order-independence statements invert, and gc must sort cruft survivors. (b) ships half the fix. (c) keeps a property no caller relies on at the price of a second input and a second absence arm. | **(c) — R-826.** Against the recommendation. The property (c) keeps turned out to be one every caller but gc relies on: the three statements do not invert (§6), and the cruft sort is withdrawn (§4c) |
+| **DC-2** | **How the hash reaches `buildPack`** | (a) **`nameHashes?: Uint32Array` aligned to `oids`** — 4 B/object; the typed-array slab shape R-790 chose for the result side. (b) **`paths?: ReadonlyArray<Uint8Array \| undefined>`** — the packer hashes, as git's `add_object_entry` does; N path byte-arrays resident across the sort. (c) **`objects: ReadonlyArray<{ id, nameHash? }>` replacing `oids`** — one array, no alignment to validate; breaks the published `BuildPackInput`. | (a) | Smallest residency, additive, and the callers that have paths already hold them as the walk's strings. (c) is cleaner in isolation but breaks a published input for no capability (a) lacks. | **(c) — R-827.** Against the recommendation. With DC-1(c) there are two optional per-object values, not one, and two aligned slabs reintroduce on the input side exactly the convention-held alignment R-769 deleted on the result side. Breaking; six call sites (§12 C) |
+| **DC-3** | **Where the path bytes are folded** | (a) **`walkTree` folds per frame through an optional `PathHasher`** and yields `nameHash` — byte-exact over `nameBytes`, allocation-free, opt-in. (b) **The closure engine re-encodes `entry.path`** — no walker change, one allocation per entry, and **lossy**: invalid UTF-8 decodes to U+FFFD, so two such names collide and neither matches git. (c) **`walkTree` yields `pathBytes`** — byte-exact, one allocation per entry for every consumer unless gated behind another option. | (a) | R-748 rules that tree-name decisions are made on bytes, which excludes (b) on principle. (c) is (a) with an allocation and a wider public field. | **(a) + (c) as a separate opt-in — R-828.** Hybrid, against the recommendation's "(a) alone". The fold is the packer's path (§4a); `pathBytes` is an independent, default-off capability closing the walker's byte gap (§4g), shipped without a caller |
+| **DC-4** | **Which name-hash version** | (a) **v1 only**. (b) **v1 + v2 behind a tsgit-only option**. (c) **v2 only**. | (a) | Faithfulness has one default here and it is v1; there is no repository setting a v2 port would be honouring. v2's vectors are recorded so adoption later is a port, not a re-pin. | **(a) — R-829.** As recommended |
+| **DC-5** | **Name hashes on the bitmap tier** | (a) **Walk tier only** — bitmap-tier packs hash everything to `0`. (b) **Read the `.bitmap` name-hash cache** (`BITMAP_OPT_HASH_CACHE`, flag `0x4`). (c) **Force the walk tier when delta emission is on**. | (a) | The gc path — the one this entry measures — is walk-tier by pin. (b) is a contained parser extension with no corpus here. (c) trades a documented default for a size gain on one command. | **(a) — R-830.** As recommended. Consequence taken in §6: `pack-objects.test.ts:289` inverts because of this asymmetry, not because of DC-1 |
+| **DC-6** | **Scope of git's other selection heuristics** (§1f) | (a) **Ordering only**. (b) **Also the depth-scaled search bound**. (c) **(b) plus best-base promotion**, as separately measured stages. | (a) | One variable per measurement; on the deep-chain corpus the depth-scaled bound *shortens* chains, so it cannot be what closes the gap. | **(c) — R-831.** Against the recommendation. Faithfulness over size on the bound; three measured stages keep every variable attributable (§11); §4h/§4i design the two heuristics; §1f pins them from source and from real git |
 
 ### New candidates surfaced by the revision — not decided here
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why | **Ratified** |
 |---|---|---|---|---|---|
-| **DC-7** | **Mixed recency presence in one `buildPack` input.** ADR-826 defines the recency-present and recency-absent modes; it does not say what an input where *some* objects carry `recency` does. It is not hypothetical — gc's promisor pack mixes reachable members (which have an ordinal) with unreachable ones (which do not). A comparator that literally skips the recency compare for a mixed pair is **not transitive**: `A(recency 1, oid z) < B(recency 2, oid a)` by recency, `B < C(no recency, oid m)` by oid, `C < A` by oid — a cycle, so the sort is undefined. Mixed input must be normalised or refused | (a) **Refuse it** — `buildPack` throws `INVALID_PACK_INPUT` `{ reason: 'mixed-recency', present, absent }` before any I/O; gc synthesises an ordinal for unreachable promisor members (`reachable.size + i` over the oid-sorted array). (b) **Absent sorts last** — `deltify.ts` normalises absence to a sort-last sentinel; no guard; gc leaves unreachable members bare. (c) **Absent sorts first** — the mirror sentinel. | **(a)** | Keeps ADR-826's two modes literally two, so every ordering test has exactly a present arm and an absent arm; the comparator stays unconditional; and the guard replaces the slab-length check DC-2(c) removed, so `buildPack` still has one input-shape refusal with named data. gc's bytes are identical under (a) and (b) — the unreachable members land after every reachable one in oid order either way — so (b) buys only the absence of a guard, at the cost of a third, implicit mode a test must name. (c) has no git analogue: git's unreachable objects are added *after* the traversal, i.e. last | **(a)** — refuse mixed input; ADR-832 |
-| **DC-8** | **Max-depth non-admission** — `find_deltas` `:3079-3080`: an object that just became a delta at `max_depth` is not admitted to the window and no promotion runs. A window mechanic the first draft did not list; a real divergence under stage 1 alone (a depth-50 member holds a slot it can never use); byte-neutral once stage 2 lands, because no chain reaches 50 on either fixture | (a) **Fold into stage 3** with promotion — same admission step in `deltifyEntries`, one commit, one measured zero. (b) **Named residual** — leave it, record it in §1f's residual row. (c) **A fourth stage of its own**. | **(a)** | It is three lines in the function stage 3 already rewrites; measuring it separately would record a zero twice; leaving it keeps a known window divergence open and falsifies ADR-831's "nothing that moves bytes remains" consequence for a mechanic that *can* move bytes under a flat bound | **(a)** — folded into stage 3; ADR-833 |
-| **DC-9** | **git's 50-byte delta floor** — `should_attempt_deltas` `:3384-3386` never offers an object under 50 bytes as a target or a base; tsgit offers every object. Pinned empirically in §1f. It moves structure on every corpus (`DELTA_CHAIN`'s 300 root trees are 40 bytes: git writes 300 tree bases, tsgit today writes tree deltas) and moves bytes slightly in tsgit's favour. It also hides git's unsigned-wrap bound under sha1 (§1f) | (a) **A fourth measured stage in this change** — `DELTA_FLOOR_BYTES = 50`; under-floor objects are emitted as bases and never admitted; its own commit and §11 row. (b) **Named residual** with its own backlog entry; the tree-readout mismatch against git is documented on every §11 row. (c) **Fold into stage 2** as another size filter. | **(a)** | The same reasoning that ratified DC-6(c): a known, cheap, byte-moving divergence with a faithfulness argument, landed as its own attributable stage. It is also what makes the §11 structural readouts comparable — without it every tree-line comparison against git carries a known 300-object discrepancy on the deep-chain corpus. (c) is the one option the staging discipline forbids. The cost is a fifth measurement point and a few KiB given back on each fixture | **(a)** — fourth measured stage; ADR-834 |
-| **DC-10** | **git's unsigned underflow in the search bound.** `max_size = size / 2 - hashSize` is unsigned, so any object below `2 × hashSize` wraps to near the unsigned maximum and searches unbounded — the opposite of the bound's purpose. Reachable: under sha256 every object below 64 bytes, and 50-to-63-byte objects sit above the delta floor and still reach it; under sha1 the floor hides it entirely. Pinned empirically across a sha1/sha256 matrix | (a) **Replicate the wrap** — port the arithmetic as git writes it. (b) **Clamp a negative bound to zero** and diverge with a record. (c) **Replicate under sha1, clamp under sha256**. | **(a)** | The prime directive takes git's observable behaviour as the default and nothing here argues strongly enough to diverge; replicating a quirk is cheaper to justify than owning a divergence, and it keeps one formula honest across both hash widths. (b) diverges on a size-affecting path in a band no fixture covers. (c) is two code paths and two vector sets for one formula, diverging precisely in the likelier case | **(a)** — replicate; ADR-835 |
+| **DC-7** | **Mixed recency presence in one `buildPack` input.** R-826 defines the recency-present and recency-absent modes; it does not say what an input where *some* objects carry `recency` does. It is not hypothetical — gc's promisor pack mixes reachable members (which have an ordinal) with unreachable ones (which do not). A comparator that literally skips the recency compare for a mixed pair is **not transitive**: `A(recency 1, oid z) < B(recency 2, oid a)` by recency, `B < C(no recency, oid m)` by oid, `C < A` by oid — a cycle, so the sort is undefined. Mixed input must be normalised or refused | (a) **Refuse it** — `buildPack` throws `INVALID_PACK_INPUT` `{ reason: 'mixed-recency', present, absent }` before any I/O; gc synthesises an ordinal for unreachable promisor members (`reachable.size + i` over the oid-sorted array). (b) **Absent sorts last** — `deltify.ts` normalises absence to a sort-last sentinel; no guard; gc leaves unreachable members bare. (c) **Absent sorts first** — the mirror sentinel. | **(a)** | Keeps R-826's two modes literally two, so every ordering test has exactly a present arm and an absent arm; the comparator stays unconditional; and the guard replaces the slab-length check DC-2(c) removed, so `buildPack` still has one input-shape refusal with named data. gc's bytes are identical under (a) and (b) — the unreachable members land after every reachable one in oid order either way — so (b) buys only the absence of a guard, at the cost of a third, implicit mode a test must name. (c) has no git analogue: git's unreachable objects are added *after* the traversal, i.e. last | **(a)** — refuse mixed input; R-832 |
+| **DC-8** | **Max-depth non-admission** — `find_deltas` `:3079-3080`: an object that just became a delta at `max_depth` is not admitted to the window and no promotion runs. A window mechanic the first draft did not list; a real divergence under stage 1 alone (a depth-50 member holds a slot it can never use); byte-neutral once stage 2 lands, because no chain reaches 50 on either fixture | (a) **Fold into stage 3** with promotion — same admission step in `deltifyEntries`, one commit, one measured zero. (b) **Named residual** — leave it, record it in §1f's residual row. (c) **A fourth stage of its own**. | **(a)** | It is three lines in the function stage 3 already rewrites; measuring it separately would record a zero twice; leaving it keeps a known window divergence open and falsifies R-831's "nothing that moves bytes remains" consequence for a mechanic that *can* move bytes under a flat bound | **(a)** — folded into stage 3; R-833 |
+| **DC-9** | **git's 50-byte delta floor** — `should_attempt_deltas` `:3384-3386` never offers an object under 50 bytes as a target or a base; tsgit offers every object. Pinned empirically in §1f. It moves structure on every corpus (`DELTA_CHAIN`'s 300 root trees are 40 bytes: git writes 300 tree bases, tsgit today writes tree deltas) and moves bytes slightly in tsgit's favour. It also hides git's unsigned-wrap bound under sha1 (§1f) | (a) **A fourth measured stage in this change** — `DELTA_FLOOR_BYTES = 50`; under-floor objects are emitted as bases and never admitted; its own commit and §11 row. (b) **Named residual** with its own backlog entry; the tree-readout mismatch against git is documented on every §11 row. (c) **Fold into stage 2** as another size filter. | **(a)** | The same reasoning that ratified DC-6(c): a known, cheap, byte-moving divergence with a faithfulness argument, landed as its own attributable stage. It is also what makes the §11 structural readouts comparable — without it every tree-line comparison against git carries a known 300-object discrepancy on the deep-chain corpus. (c) is the one option the staging discipline forbids. The cost is a fifth measurement point and a few KiB given back on each fixture | **(a)** — fourth measured stage; R-834 |
+| **DC-10** | **git's unsigned underflow in the search bound.** `max_size = size / 2 - hashSize` is unsigned, so any object below `2 × hashSize` wraps to near the unsigned maximum and searches unbounded — the opposite of the bound's purpose. Reachable: under sha256 every object below 64 bytes, and 50-to-63-byte objects sit above the delta floor and still reach it; under sha1 the floor hides it entirely. Pinned empirically across a sha1/sha256 matrix | (a) **Replicate the wrap** — port the arithmetic as git writes it. (b) **Clamp a negative bound to zero** and diverge with a record. (c) **Replicate under sha1, clamp under sha256**. | **(a)** | The prime directive takes git's observable behaviour as the default and nothing here argues strongly enough to diverge; replicating a quirk is cheaper to justify than owning a divergence, and it keeps one formula honest across both hash widths. (b) diverges on a size-affecting path in a band no fixture covers. (c) is two code paths and two vector sets for one formula, diverging precisely in the likelier case | **(a)** — replicate; R-835 |
 
 ---
 
@@ -1224,7 +1224,7 @@ body, `sut`, no ignore directives, error assertions on data via try/catch.
 | window | a 16-byte tail with any prefix hashes the same; a 15-byte tail does not |
 | composition | `fold(fold(seed, a), b) === packNameHash(concat(a, b))` on a fixed pair (the property file proves the grammar) |
 | seed | `packNameHash(empty) === PACK_NAME_HASH_SEED === 0` |
-| v2 vectors | recorded as data in the same file, in a `describe` that asserts only their shape (ADR-829) — the port later runs them |
+| v2 vectors | recorded as data in the same file, in a `describe` that asserts only their shape (R-829) — the port later runs them |
 
 ### Property — `test/unit/domain/storage/pack-name-hash.properties.test.ts` (new)
 
@@ -1351,7 +1351,7 @@ Stage 3 (§4i):
   `b` picks `b`);
 - **max-depth non-admission** (DC-8): a delta emitted at `maxDepth` is absent from the window
   for the next target, and the base it used was **not** promoted;
-- **no promotion on an ADR-777 rejection**: a candidate found in the search but rejected by
+- **no promotion on an R-777 rejection**: a candidate found in the search but rejected by
   the deflate-size acceptance leaves the window exactly as a no-hit admission would — the
   would-be base keeps its slot and the emitted base object is admitted last;
 - budget invariant: `residentBytes` after `without` + `admitToWindow` + `readmit` equals the
@@ -1454,16 +1454,16 @@ Target 0 survivors. Hazards, each with a named kill:
 
 ## Out of scope
 
-- **The v2 hash** (ADR-829), `--path-walk` packing, delta islands, `pack.island*`.
-- **Preferred bases and thin packs** — structurally absent under ADR-774; the term is constant.
+- **The v2 hash** (R-829), `--path-walk` packing, delta islands, `pack.island*`.
+- **Preferred bases and thin packs** — structurally absent under R-774; the term is constant.
 - **git's two CPU-only selection heuristics** — the size pre-filters (size difference at or above the bound,
   target under 1/32 of the source) and the cross-type scan `break` (§1f, last row). The 1/32
   rule can in principle refuse a delta tsgit takes; it was not measured and is the named
   residual if a later re-measure lands short. The bound, promotion and max-depth
-  non-admission are **in** scope (ADR-831, DC-8); the 50-byte floor is DC-9.
-- **The `.bitmap` name-hash cache** (ADR-830's contained follow-on) and any bitmap writing.
+  non-admission are **in** scope (R-831, DC-8); the 50-byte floor is DC-9.
+- **The `.bitmap` name-hash cache** (R-830's contained follow-on) and any bitmap writing.
 - **git's write order** (`compute_write_order`) — emission stays search order.
-- **ADR-777's acceptance rule** — tsgit decides on deflated size after git's search; git
+- **R-777's acceptance rule** — tsgit decides on deflated size after git's search; git
   decides on raw delta size. Pre-existing, documented, untouched; the §1f small-object pins
   are about the bound for that reason.
 - **`-delta` gitattributes** (`no_try_delta`, `should_attempt_deltas` `:3388`) — git skips
@@ -1472,7 +1472,7 @@ Target 0 survivors. Hazards, each with a named kill:
 - **Path hints for directly wanted objects** — the `resolveWants` `0` (§1c) is accepted; giving
   index-entry roots their index path would mean `collectRetentionRoots` carrying names.
 - **A first consumer for `walkTree`'s `pathBytes`** — the option ships tested and unused
-  (ADR-828); adopting it in a byte-deciding consumer is that consumer's change.
+  (R-828); adopting it in a byte-deciding consumer is that consumer's change.
 - **Pruning re-walked subtrees in `closure-engine.ts`'s `emitTree`** — a pre-existing cost,
   independent of this change.
 - **Timing claims of any kind** — the nightly bench owns them.

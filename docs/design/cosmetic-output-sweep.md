@@ -2,14 +2,14 @@
 
 ## Goal
 
-Enforce the **"structured output, not cosmetics"** rule (CLAUDE.md, ADR-249) across
+Enforce the **"structured output, not cosmetics"** rule (CLAUDE.md, R-249) across
 the pre-rule command surface. The library returns **data**; representing it (date
 formats, layout, abbreviation, unified-diff text, stat graphs) is the caller's job.
 A command surface must not carry options whose only purpose is to steer rendered
 text, nor return a pre-rendered line / `bytes`.
 
-This is the sweep ADR-249 promised (it named `23.2a` and deferred superseding
-ADR-240 to it). It is **breaking** → groups into a major version bump.
+This is the sweep R-249 promised (it named `23.2a` and deferred superseding
+R-240 to it). It is **breaking** → groups into a major version bump.
 
 ## Audit
 
@@ -38,33 +38,33 @@ data resolution and stays.
    what every later inspection command (`blame`, `shortlog`, …) must carry. This ADR
    also records `show`'s structured-only surface (dropping `bytes` / `text` and the
    `format` / `date` / `stat` / `numstat` / `noPatch` framing options) as the direct
-   application of ADR-249's rule to `show`. → ADR-250.
+   application of R-249's rule to `show`. → R-250.
 2. **`diff` → `TreeDiff` only** — `diff()` returns the structured `TreeDiff`; the
    `PatchResult` wrapper, the rendered `text`, and the `format` / `contextLines` /
    `pathPrefix` options leave the command surface. `renderPatch` /
    `materialisePatchFiles` **stay in `src`** — `rebase` writes
    `.git/rebase-merge/patch` with `renderPatch` and `patch-id` hashes with it; they
-   are simply no longer reachable through a command's return value. → ADR-251.
+   are simply no longer reachable through a command's return value. → R-251.
 3. **`withStat` opt-in counts** — per-file line counts (`added` / `deleted` /
    `binary`) attach via a single `withStat` **data selector**, uniform across
    `diff()`, `show`'s `patch`, and each merge `perParent[i]`. Absent by default → no
    blob reads, the tree-level fast path is unchanged. `withStat` chooses *which
-   fields exist*, so it is allowed under ADR-249 (it is not a text knob). → ADR-252.
+   fields exist*, so it is allowed under R-249 (it is not a text knob). → R-252.
 4. **Counts live on `DiffChange`** — the counts are optional fields on each change
    inside the `TreeDiff`, not a separate `StatEntry[]` array and not a separate
    result type. No `--stat` / `--numstat` graph or width on the surface. The
    *counting* logic moves into the diff layer; the graph *rendering* moves to tests.
-   → ADR-252 (same ADR as the selector).
+   → R-252 (same ADR as the selector).
 5. **Merges → `perParent`** — a single-parent / root commit carries
    `patch?: TreeDiff`; a merge carries `perParent: ReadonlyArray<TreeDiff>` (one diff
    per parent). git's textual combined diff (`--cc`) has no structured form and is
    reconstructed in the interop test only. Chosen over a unified `parents[]` (which
    taxes every caller with array-indexing + a root edge case and duplicates
    `CommitData.parents`) and over "no patch on merges" (which forces extra `diff()`
-   round-trips). → ADR-253.
+   round-trips). → R-253.
 
-> Five decisions, ADRs 250–253 (decision 3+4 share the counts ADR-252; merge shape
-> is ADR-253). Numbering is finalised in the plan once written.
+> Five decisions, R-250–R-253 (decision 3+4 share the counts R-252; merge shape
+> is R-253). Numbering is finalised in the plan once written.
 
 ## Target surface
 
@@ -127,11 +127,11 @@ Removed: `text` on every variant, `bytes` on the output, the `ShowOutput` wrappe
 `stat` (folded into `withStat` counts on the diff), `perParent: PatchResult[]`
 (now `TreeDiff[]`), and `ShowOptions.{ format, date, stat, numstat, noPatch,
 mergeDiff }` + `ShowStatOptions` + `MergeDiffMode`. Multi-rev input returns one
-result per rev in order, **no stream de-duplication** (ADR-241's de-dup is a
+result per rev in order, **no stream de-duplication** (R-241's de-dup is a
 rendering artifact; the caller de-dups when rendering).
 
-`show`'s diffs keep rename detection on by default (ADR-242 — a data behavior, not
-cosmetic) and stay recursive. The `<rev>:<path>` rev-parse grammar (ADR-245) is
+`show`'s diffs keep rename detection on by default (R-242 — a data behavior, not
+cosmetic) and stay recursive. The `<rev>:<path>` rev-parse grammar (R-245) is
 data resolution and is untouched.
 
 ## What moves where
@@ -146,7 +146,7 @@ data resolution and is untouched.
 
 ## Faithfulness strategy (the prime directive still binds the bytes — in tests)
 
-ADR-226's prime directive binds git's observable **bytes**; ADR-249 clarifies that
+R-226's prime directive binds git's observable **bytes**; R-249 clarifies that
 for human-readable stdout the binding is pinned **in the interop test**, not on the
 library surface. So:
 
@@ -181,15 +181,15 @@ the completeness proof; nothing the library still emits loses its byte-pin.
 
 ## ADRs superseded
 
-- ADR-240 (`show` `bytes`/`text`) — **superseded** by ADR-250.
-- ADR-241 (`show` multi-rev de-dup + separators) — the *rendering* half superseded
+- R-240 (`show` `bytes`/`text`) — **superseded** by R-250.
+- R-241 (`show` multi-rev de-dup + separators) — the *rendering* half superseded
   (de-dup relocates to the interop reconstruction); structured output returns one
   result per input rev.
-- ADRs 244–248 (`show` v2 flags: pretty, date, stat, combined, rev:path framing) —
+- R-244–R-248 (`show` v2 flags: pretty, date, stat, combined, rev:path framing) —
   the *rendering* halves superseded; the data-resolution halves (e.g. `<rev>:<path>`
   grammar) retained. Recorded per-ADR.
-- ADRs 166–169 (`diff` patch format) + ADR-243 (recursive flag's patch coupling) —
-  the rendered-`text` exposure superseded by ADR-251; the recursive `TreeDiff`
+- R-166–R-169 (`diff` patch format) + R-243 (recursive flag's patch coupling) —
+  the rendered-`text` exposure superseded by R-251; the recursive `TreeDiff`
   behavior retained.
 
 ## Risks / mitigations

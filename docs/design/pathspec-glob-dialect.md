@@ -7,11 +7,11 @@
 > tag name; (d) `name-rev --refs`/`--exclude` match every `/`-suffix of the refname and expose
 > git's abbreviation signal; (e) docs fold-in, carried by the plan. Magic pathspecs, `:(exclude)`,
 > the `!` alias and the ADR superseding 038 are 32.11b, out.
-> Status: draft → self-reviewed ×3 → accepted → revised against ADR-1044 (2026-10-22) → folded the tracked-under-ignore staging gap (2026-10-22) → review pins folded: empty-directory literal, hidden conflicted path (2026-10-22) → folded the
+> Status: draft → self-reviewed ×3 → accepted → revised against R-1044 (2026-10-22) → folded the tracked-under-ignore staging gap (2026-10-22) → review pins folded: empty-directory literal, hidden conflicted path (2026-10-22) → folded the
 > skip-worktree, gitlink, ignored-report and backslash-name gaps: R13–R17, Parts f–i, candidates 13–19 (2026-10-23) → folded literal positives
 > honouring exclusions: R18, Part j, candidate 20 (2026-10-23) → recorded the review-round pins
 > of the shipped fold: S16, SC13–SC16, GL24–GL51, I31–I33, X7/X14 left open (2026-10-23) → folded
-> embedded repositories staged as gitlinks, superseding ADR-031's embedded stance: R19, R20,
+> embedded repositories staged as gitlinks, superseding R-031's embedded stance: R19, R20,
 > Part k, EM1–EM82, candidates 21–28 (2026-10-23)
 
 ## Context
@@ -22,7 +22,7 @@
 |---|---|---|
 | Pathspec compile | `src/domain/pathspec/compile-pathspec.ts` `compilePathspec` / `compileOne` / `compileLiteral` | literal (`!containsGlob`) → `compileGlob(body, { anchored: true, withDirSuffix: true })`; glob → `compileGlob(body, { anchored: body.includes('/') })` — gitignore anchoring, so `foo*` is tried at every directory depth |
 | Glob engine | `src/domain/pathspec/compile-glob.ts` `compileGlob` | UTF-16 code units; `*`/`?` never cross `/` outside `pathname`; no `[…]`, no `\`; `containsGlob` = `*` or `?` |
-| Match | `src/domain/pathspec/match-pathspec.ts` `matchesPathspec` (last match wins, ADR-038), `withoutExactly`, `matchesUnmergedPath` (ADR-1000); `matching-path.ts` `matchesIndexPath` via `escapedPathOf` (ADR-980) | — |
+| Match | `src/domain/pathspec/match-pathspec.ts` `matchesPathspec` (last match wins, R-038), `withoutExactly`, `matchesUnmergedPath` (R-1000); `matching-path.ts` `matchesIndexPath` via `escapedPathOf` (R-980) | — |
 | Resolve | `src/application/commands/internal/resolve-pathspec.ts` `resolvePathspec` → `{ matcher, literalMustMatch, literalSpellings, hasGlob, symlinkScanTargets }`; `enforceLiteralMustMatch`; `enforcePatternBudget` | only literals must match; `hasGlob` relaxes the no-match check |
 | wildmatch port | `src/domain/refs/ref-glob.ts` `compileRefGlob` (flags 0), `compilePathnameGlob` (`WM_PATHNAME`), `matchRefGlob` | UTF-8 bytes via `encode(text)` per call; `[…]`, POSIX classes, `\x`, abort → match nothing; linear DP |
 | `describe` | `src/domain/describe/match.ts` `buildNameFilter` | `compileGlob(pattern, { anchored: true })` on the short tag name |
@@ -64,21 +64,21 @@ only), `:1239` (`sub/.git` = `gitdir: /elsewhere`), `:1261` (a dangling `.git` s
 
 ### Binding decisions
 
-- ADR-226 / CLAUDE.md prime directive — byte-for-byte git behaviour; ADR-249 — structured data, the
+- R-226 / CLAUDE.md prime directive — byte-for-byte git behaviour; R-249 — structured data, the
   caller renders.
-- ADR-037 (auto-detect; its text counts `[`, `containsGlob` does not), ADR-040 (shared
+- R-037 (auto-detect; its text counts `[`, `containsGlob` does not), R-040 (shared
   `compileGlob`) — amended in the decisions phase from candidates 1, 2 and 9.
-- ADR-077 + `docs/design/compile-glob-redos.md` — matchers are linear, no backtracking, no `RegExp`.
-- ADR-980 — lossy entries match through the surrogate-escape view. Option 3 there (a byte-level
+- R-077 + `docs/design/compile-glob-redos.md` — matchers are linear, no backtracking, no `RegExp`.
+- R-980 — lossy entries match through the surrogate-escape view. Option 3 there (a byte-level
   matcher) was rejected; its Consequences leave "valid multi-byte `?`" open. Candidate 1 reopens
   that choice for the wildcard part only.
-- ADR-038 (`!` negation) stays. ADR-1000 (`withoutExactly`) is untouched.
-- ADR-031: its symlink stance (the walk `lstat`s, never descends through a symlink) stays binding.
+- R-038 (`!` negation) stays. R-1000 (`withoutExactly`) is untouched.
+- R-031: its symlink stance (the walk `lstat`s, never descends through a symlink) stays binding.
   Its embedded-repository stance (option 3, "silently skip a directory holding `.git`", chosen
   while tsgit could not stage gitlinks) is **superseded by user decision (2026-10-23)**: R19 and
   R20 replace it, and the decisions phase writes the superseding ADR from candidates 21–28.
-- ADR-1049 (a gitlink's HEAD is read from the repository under `<path>/.git`) and ADR-1035 (refuse
-  before any object write) bind Part k. Candidate 28 asks how ADR-1035 covers R19's refusal, which
+- R-1049 (a gitlink's HEAD is read from the repository under `<path>/.git`) and R-1035 (refuse
+  before any object write) bind Part k. Candidate 28 asks how R-1035 covers R19's refusal, which
   git raises after it has written blobs.
 
 ### Pinning procedure used
@@ -136,11 +136,11 @@ EM66 ran a second time, with identical results.
   it does not fire when a wildcard match also exists (R4).
 - R5. An unmatched pathspec whose verbatim body exists on disk is not refused by `add` (B11/B11′:
   git's `file_exists` escape). On the walk path the escape covers wildcard bodies only (candidate
-  4, ADR-1036). Under `add --renormalize` it covers literal and wildcard bodies (RN4, RN5). A body
+  4, R-1036). Under `add --renormalize` it covers literal and wildcard bodies (RN4, RN5). A body
   holding `\` never takes either escape (R11).
   Review pin (git 2.55): an unseen literal naming an empty directory is not refused either (`add e`
   exits 0; `add e 'k*'` stages `k`); a literal naming an ignored path keeps refusing until the
-  ignored-paths report exists (ADR-1045 supersedes ADR-1036's wildcard-only scope). R16 builds
+  ignored-paths report exists (R-1045 supersedes R-1036's wildcard-only scope). R16 builds
   that report and retires the interim.
 - R6. `grep` never refuses an unmatched pathspec (G1, G5).
 - R7. `describe` include/exclude = `wildmatch(pattern, shortTagName, 0)` (DS rows).
@@ -149,14 +149,14 @@ EM66 ran a second time, with identical results.
   `can_abbreviate_output`) reaches the caller as data (candidate 8); the library does not shorten
   the name itself.
 - R9. Gitignore, gitattributes and sparse rules are unchanged (`pathname` dialect).
-- R10. Every matcher stays linear (ADR-077). The browser bundle stays under its cap or the cap
+- R10. Every matcher stays linear (R-077). The browser bundle stays under its cap or the cap
   change is a user decision (candidate 11). The `add` glob path regresses by no more than
   `bench:ab` noise on the add bench.
 - R11. When the context does not set `windowsPathSyntax`, `resolvePathspec` accepts a pathspec
   body holding `\` (D6, D17, E2). The body is used for matching only: it is never `lstat`ed, never
   the subject of an on-disk escape, and the symlink scan covers only its no-wildcard prefix. Under
   Windows path syntax the body is refused `PATHSPEC_OUTSIDE_REPO`, as today. Every other
-  `validateWorkingTreePath` caller keeps refusing `\` (ADR-1044).
+  `validateWorkingTreePath` caller keeps refusing `\` (R-1044).
 - R12. `add` stages every tracked stage-0 entry that the pathspec matches and ignore rules hide
   from the walk, as git's index-side pass does (B8, B14, B15, B16's staging). The same holds for
   `add({ all: true })`. Pinned against git 2.55 on B8's fixture (`.gitignore: *.log`, tracked
@@ -240,7 +240,7 @@ EM66 ran a second time, with identical results.
   I3, I10, I17, I19–I23). The unmatched-pathspec refusal runs first: nothing is reported or staged
   (I5, I6, I24). Every literal naming something on disk takes git's `file_exists` escape, ignored
   or not (I1, I7). B11′ stays exit 0 with no report (`P` = `nomatch` ≠ `nomatch*`). This retires
-  R5's and ADR-1045's "a literal naming an ignored path keeps refusing" interim. With
+  R5's and R-1045's "a literal naming an ignored path keeps refusing" interim. With
   `force: true` nothing is ignored, so nothing is reported (I12–I16). Report shape: candidate 13;
   `force`: candidate 14; release class: candidate 15.
 - R17. On a host without Windows path syntax, the working-tree walk yields an entry whose name holds
@@ -252,7 +252,7 @@ EM66 ran a second time, with identical results.
   written for it, whether it is untracked or tracked and modified (X1–X3, X5, X8–X10, X12).
   An exclusion that reaches nothing changes nothing (X4, X11). **Not delivered:** git ignores the
   argument order (X7, X14: `!x x` stages nothing). tsgit stages `x`, because
-  `matchesPathspec` and `pathspecVerdict` are last-match-wins (ADR-038). Superseding ADR-038 is
+  `matchesPathspec` and `pathspecVerdict` are last-match-wins (R-038). Superseding R-038 is
   the `!` alias question fenced out to 32.11b, so no suite pins X7 or X14, and the same order
   divergence holds for `rm`, `checkout` and `grep`. A literal whose every match is excluded is not refused when its path exists
   on disk: exclusion runs before the seen-marking and git's `file_exists` escape runs after it
@@ -261,7 +261,7 @@ EM66 ran a second time, with identical results.
 - R19. `add` stages an untracked directory that holds a repository as a `160000` gitlink at that
   repository's HEAD, as git's directory walk does. This holds for `.`, `<dir>`, `<dir>/`, a
   glob, `add({ all: true })` and `force` (EM1–EM5, EM13–EM23, EM56–EM58). The path lands in
-  `added`. This replaces ADR-031's "skip the directory".
+  `added`. This replaces R-031's "skip the directory".
   - "Holds a repository" is git's test for a non-bare repository directory, which its
     `treat_directory` runs. `<dir>/.git` must be a directory, a gitfile, or (candidate 21) a
     symlink to either, and it must lead to a usable repository: HEAD, `objects/` and `refs/`,
@@ -315,7 +315,7 @@ Notation: `ok` = tsgit today gives git's result; `✗` = it diverges (consequenc
 | D5c | same | `[^a].txt` | 0 · — · `1.txt b.txt d.txt` | ✗ nothing |
 | D5d | same | `[[:digit:]].txt` | 0 · — · `1.txt` | ✗ nothing |
 | D5e | `a/b x` | `[/a]*` | 0 · — · `a/b` | ✗ nothing |
-| D6 | `a*b aXb` | `a\*b` | 0 · — · `a*b` (re-run 2026-10-22: same) | ✗ refuses `PATHSPEC_OUTSIDE_REPO` at intake (probed: `resolvePathspec`). ADR-1044 delivers it on POSIX |
+| D6 | `a*b aXb` | `a\*b` | 0 · — · `a*b` (re-run 2026-10-22: same) | ✗ refuses `PATHSPEC_OUTSIDE_REPO` at intake (probed: `resolvePathspec`). R-1044 delivers it on POSIX |
 | D7 | `dir/f d.txt` | `d*/` | 128 · `fatal: pathspec 'd*/' did not match any files` · empty | ✗ no error |
 | D8a | `a[ ab` | `a[` | 0 · — · `a[` (verbatim; wildmatch aborts) | ok (literal) |
 | D8b | `a\ ab` | `a\` | 0 · — · `"a\\"` (re-run 2026-10-22: same) | ✗ refuses `PATHSPEC_OUTSIDE_REPO` at intake (probed: `resolvePathspec`). Follow-up: needs a `\`-named file, which the walk refuses (Out of scope) |
@@ -328,9 +328,9 @@ Notation: `ok` = tsgit today gives git's result; `✗` = it diverges (consequenc
 | D13 | `a/b/c a/d` | `a/**` | 0 · — · `a/b/c a/d` | ok |
 | D14 | `d/a.txt e.txt` | `d/*` | 0 · — · `d/a.txt` | ok |
 | D16 | `a ] b` | `[]a]` | 0 · — · `] a` | ✗ refuses (read as a literal) |
-| D17 | `a?b axb` | `a\?b` | 0 · — · `a?b` (re-run 2026-10-22: same) | ✗ refuses `PATHSPEC_OUTSIDE_REPO` at intake (probed: `resolvePathspec`). ADR-1044 delivers it on POSIX |
+| D17 | `a?b axb` | `a\?b` | 0 · — · `a?b` (re-run 2026-10-22: same) | ✗ refuses `PATHSPEC_OUTSIDE_REPO` at intake (probed: `resolvePathspec`). R-1044 delivers it on POSIX |
 | E1 | `a\b ab` | `a\b` | 0 · — · `"a\\b" ab` (re-run 2026-10-22: same) | ✗ refuses `PATHSPEC_OUTSIDE_REPO` at intake (probed: `resolvePathspec`). Follow-up: needs a `\`-named file, which the walk refuses (Out of scope) |
-| E2 | `ab` | `a\b` | 0 · — · `ab` (re-run 2026-10-22: same) | ✗ refuses `PATHSPEC_OUTSIDE_REPO` at intake (probed: `resolvePathspec`). ADR-1044 delivers it on POSIX |
+| E2 | `ab` | `a\b` | 0 · — · `ab` (re-run 2026-10-22: same) | ✗ refuses `PATHSPEC_OUTSIDE_REPO` at intake (probed: `resolvePathspec`). R-1044 delivers it on POSIX |
 | E3 | `a[b ab` | `a[b` | 0 · — · `a[b` (abort; verbatim only) | ok |
 | E4 | tracked `a?/f ab` | `git grep -l . -- 'a?'` | 0 · out `a?/f`, `ab` | ✗ `ab` only |
 | E5 | tracked `a?/f`, dirty | `git checkout -- 'a?'` | 0 · — · `a?/f` restored | ✗ zero-match glob no-op, file stays dirty |
@@ -349,7 +349,7 @@ Index: `a\377` (lossy), `a\303\251` (`aé`), `ab`.
 | L6 | `rm --cached -q 'a?'` | exit 0; index left: `a\303\251` | ✗ removes `aé` too |
 
 A lossy *file name* (`printf x > $'a\377'`) cannot be created on APFS (`Illegal byte sequence`).
-The worktree-side lossy rows (`add` of a lossy file) need the Linux CI leg, where git stages `a\377` for `a?` and tsgit cannot reach the raw name through its string-pathed filesystem port (ADR-973; the byte-path port is backlog 32.28), so that row pins the divergence. L1–L6 cover the
+The worktree-side lossy rows (`add` of a lossy file) need the Linux CI leg, where git stages `a\377` for `a?` and tsgit cannot reach the raw name through its string-pathed filesystem port (R-973; the byte-path port is backlog 32.28), so that row pins the divergence. L1–L6 cover the
 matcher itself.
 
 #### B — `add` refusal
@@ -511,7 +511,7 @@ the index source reads the index before its check and errors on the corrupt file
 | N28 | same; `--refs 'x'`, target c1 | `x` (tag `x`, shortened) | ✗ |
 
 N25 versus N27 shows the abbreviation is `refs_shorten_unambiguous_ref`, not a fixed prefix strip.
-That needs ref-existence lookups, so it is display work for the caller (ADR-249). tsgit already
+That needs ref-existence lookups, so it is display work for the caller (R-249). tsgit already
 has the primitive: `src/application/commands/internal/shorten-ref.ts` `shortenUnambiguousRef`.
 
 #### S — `add` over a skip-worktree entry (no ignore rules)
@@ -688,7 +688,7 @@ hint: Disable this message with "git config set advice.addIgnoredFile false"
 | I4 | `add y.log x.log` | 1 · `x.log`, `y.log` (sorted) · empty | ✗ stages both |
 | I5 | `add x.log 'nomatch*'` | 128 · `fatal: pathspec 'nomatch*' did not match any files`, no report · empty · 0 | ✗ `PATHSPEC_NO_MATCH` naming `x.log` |
 | I6 | `add x.log missing` | 128 · `… 'missing' …`, no report · empty · 0 | ✗ names `x.log` |
-| I7 | `add d` | 1 · `d` · empty | ✗ `PATHSPEC_NO_MATCH 'd'` (ADR-1045 interim) |
+| I7 | `add d` | 1 · `d` · empty | ✗ `PATHSPEC_NO_MATCH 'd'` (R-1045 interim) |
 | I8 | `add d/` | 1 · `d` · empty | ✗ `PATHSPEC_NO_MATCH 'd/'` |
 | I9 | `add d/q.txt` | 1 · `d` (the ignored ancestor, not the file) · empty | ✗ stages `d/q.txt` |
 | I10 | `add x.log '*.txt'` | 1 · `x.log` · `real.txt` · 1 | ✗ `PATHSPEC_NO_MATCH 'x.log'`, nothing staged |
@@ -758,7 +758,7 @@ committed, then `a\b` rewritten to `dirty`. `ls-files` quotes the name as `"a\\b
 | W15 | tracked | `grep -l .` | 0 · `"a\\b"`, `ab`, `k` | ok |
 | W16 | tracked | `status --porcelain` | 0 · ` M "a\\b"` | ✗ throws `PATHSPEC_OUTSIDE_REPO` |
 
-#### X — literal positives with exclusions (tsgit spells git's `:!p` as `!p`, ADR-038)
+#### X — literal positives with exclusions (tsgit spells git's `:!p` as `!p`, R-038)
 
 Fixture "U": untracked `x y d/x a.txt`. Fixture "M": the same four committed, then each one
 rewritten. Status is `--porcelain`; "loose" counts loose objects (U starts at 0, M at 7). Run
@@ -772,7 +772,7 @@ against git 2.55 and tsgit at `569c5b89`, once each.
 | X4 | U · `add x ':!y'` | 0 · `A  x` · 1 | ok |
 | X5 | U · `add x y ':!x'` | 0 · `A  y` only · 1 | ✗ stages `x` and `y` · 2 |
 | X6 | U · `add x '*.txt' ':!x'` (walk route) | 0 · `A  a.txt` · 1 | ok |
-| X7 | U · `add ':!x' x` | 0 · nothing staged · 0 | ✗ `added: [x]` · 1. Still ✗ as shipped: last-match-wins (ADR-038) stages `x`; dropped from the suites, 32.11b |
+| X7 | U · `add ':!x' x` | 0 · nothing staged · 0 | ✗ `added: [x]` · 1. Still ✗ as shipped: last-match-wins (R-038) stages `x`; dropped from the suites, 32.11b |
 | X8 | M · `add x ':!x'` | 0 · ` M x` kept · 7 | ✗ `modified: [x]`, `M  x` · 8 |
 | X9 | M · `add d/x ':!d'` | 0 · ` M d/x` kept · 7 | ✗ `M  d/x` · 8 |
 | X10 | M · `add a.txt ':!*.txt'` | 0 · ` M a.txt` kept · 7 | ✗ `M  a.txt` · 8 |
@@ -797,7 +797,7 @@ Only `add`'s literal fast path diverges. `rm` and `checkout` select through the 
 and so does `add`'s walk route (X6, X13). X7 and X14 are the exception: there git's exclusion
 wins whatever its position, and tsgit's matcher is last-match-wins on every route and in every
 command (`rm`, `checkout`, `grep` too). No suite pins them. Changing the order rule supersedes
-ADR-038, which is 32.11b.
+R-038, which is 32.11b.
 
 #### EM — embedded repositories (R19, R20)
 
@@ -979,7 +979,7 @@ test(path) =
   `containsGlob` and sets `isLiteral = !hasGlobSpecial(body)`, so E2 behaves as git once the
   intake admits `\` (below). E1 also needs a `\`-named file: Out of scope.
 - `wildcard(path)` is the flags-0 wildmatch from `ref-glob.ts`, run over the **raw bytes**
-  `encodeEscaped(path)` (`src/domain/objects/encoding.ts:205`). The view is the ADR-980 escape
+  `encodeEscaped(path)` (`src/domain/objects/encoding.ts:205`). The view is the R-980 escape
   view, so the bytes are exactly git's, lossy entries included (L1–L6). `TextEncoder` would turn
   lone surrogates into `EF BF BD`; `encodeEscaped` does not.
 - Fast paths, all linear and allocation-free, with results identical to the byte DP:
@@ -1007,12 +1007,12 @@ become dead. Remove them; the three remaining callers drop `pathname: true`. `co
 deleted. The header comment loses "`compilePathspec`" and "`[abc]` not supported in v1" (still
 true for the gitignore dialect; reword to say so).
 
-**Auto-detection (ADR-037).** `looksLikePathspec` (`looks-like-pathspec.ts`, git's
+**Auto-detection (R-037).** `looksLikePathspec` (`looks-like-pathspec.ts`, git's
 `looks_like_pathspec` for argument disambiguation) is a different git function and stays as is.
-`hasGlobSpecial` is git's `is_glob_special` used by `simple_length` and the no-wildcard prefix length. ADR-037's
+`hasGlobSpecial` is git's `is_glob_special` used by `simple_length` and the no-wildcard prefix length. R-037's
 "`*`, `?`, or `[`" becomes "`*`, `?`, `[`, `\`".
 
-**Backslash intake (ADR-1044).** Today `collapsePattern` (`resolve-pathspec.ts:108-118`) runs
+**Backslash intake (R-1044).** Today `collapsePattern` (`resolve-pathspec.ts:108-118`) runs
 `validatePath` (= `validateWorkingTreePath`) on every body at `:111` and `:115`, and
 `rejectInputShape` (`src/domain/working-tree-path.ts:71`) refuses any `\` with
 `PATHSPEC_OUTSIDE_REPO`. So D6, D17 and E2 never reach the matcher.
@@ -1026,14 +1026,14 @@ true for the gitignore dialect; reword to say so).
   `resolvePathspec(patterns, host: Pick<Context, 'windowsPathSyntax'>)`. `collapsePattern` gets
   the body validator from the host: `host.windowsPathSyntax === true ? validatePath :
   validatePathspecBody`. The field is `Context.windowsPathSyntax` (`src/ports/context.ts:358`),
-  the same one `gitPathSyntaxOf(ctx)` reads. ADR-1044's "`PathPolicy.windowsPathSyntax`" is this
+  the same one `gitPathSyntaxOf(ctx)` reads. R-1044's "`PathPolicy.windowsPathSyntax`" is this
   field: the node adapter fills it from `PathPolicy.windowsSyntax`
   (`src/adapters/node/path-policy.ts:72`, true only on `win32`). Callers pass `ctx`: `add.ts:223`, `add.ts:784`, `rm.ts:80`, `checkout.ts:344`,
   `grep.ts:198`. The module-level `WHOLE_TREE_MATCHER` (`add.ts:186`) compiles `.`, which holds
   no `\`, and passes an empty host. `windowsIndexPaths` alone does not gate. A Windows host on a
   non-native filesystem (`windowsIndexPaths` set, `windowsPathSyntax` absent) therefore accepts
-  the body as POSIX does, as ADR-1044 words it.
-- The body is never a filesystem path. `\` is glob-special (ADR-1034), so the entry has
+  the body as POSIX does, as R-1044 words it.
+- The body is never a filesystem path. `\` is glob-special (R-1034), so the entry has
   `isLiteral: false`. It never enters `literalMustMatch`, `literalSpellings` or the literal
   `lstat` in `add` (`add.ts:552`). Both on-disk escapes (the walk's R5 escape and the
   `--renormalize` escape) skip a body holding `\`. On POSIX a component such as `..\x` passes,
@@ -1049,7 +1049,7 @@ true for the gitignore dialect; reword to say so).
   `windows-latest` CI leg (`.github/workflows/ci.yml:257`) runs tsgit through the node adapter,
   which sets `windowsPathSyntax` (`node-adapter.ts:155`). It pins the same refusal for
   `add(['a\\*b'])`. That row has no git twin: git for Windows reads `\` as a separator
-  (ADR-1044 option 3, out of scope).
+  (R-1044 option 3, out of scope).
 
 **Stale text to fix in passing** (touched files only): `resolve-pathspec.ts:17-23,54-56` ("compiled
 to RegExp"); `compile-pathspec.ts:28-36` (anchoring comment); `describe/match.ts:1-6`;
@@ -1085,7 +1085,7 @@ in `positives`. Per command, the refusal point is:
 message `src/domain/error.ts:454`) is reused for all three. Git's per-command wording and exit
 status (`fatal: … did not match any files` / 128 for add/rm, `error: … did not match any file(s)
 known to git` / 1 for checkout) are display. The caller knows which command it called and renders
-that wording from the code (ADR-249). Checkout's multi-line report needs the full list:
+that wording from the code (R-249). Checkout's multi-line report needs the full list:
 candidate 5.
 
 **Index-side pass (tracked entries the walk never reaches).** git's `add` runs
@@ -1226,7 +1226,7 @@ stays true, because gitlinks do not go through `stagePromisorChecked`.
 - New step `stagedGitlinks(ctx, existing, verdicts)` in `add.ts`, called by `stageIgnoredWalk`
   (with the tracker's verdicts) and `addAll` (with `indexVerdicts(WHOLE_TREE_MATCHER, existing)`).
   It runs after `refuseUnseenWalked` and **before** `stageWalkedEntries`, so a refusal (candidate
-  17) leaves zero loose objects, as ADR-1035 requires of every `add` refusal. Candidates: stage-0,
+  17) leaves zero loose objects, as R-1035 requires of every `add` refusal. Candidates: stage-0,
   `FILE_MODE.GITLINK`, not skip-worktree (GL23), not lossy, `verdicts.get(key)?.matched`.
 - Per candidate, bounded by `limiterFor(ctx, 'ioBound')`: `lstatOrBeneathFile` (`:587`). If the
   path is not a real directory, do nothing: the walk already yields the file or symlink that
@@ -1251,7 +1251,7 @@ added these rules:
 
 - Selection: `selectsGitlink` (`add.ts`) also tests `<path>/` against an entry whose body names a
   directory only. git's `ce_path_match` passes `is_dir` for a gitlink, so `sub/` reaches it (GL5).
-  Last match wins, as everywhere else (ADR-038).
+  Last match wins, as everywhere else (R-038).
 - `gitlinkHeadOf` (`internal/gitlink-head.ts`) locates the checkout's gitdir:
   - a `.git` directory;
   - a `.git` symlink, followed with a stat: inside, outside, relative, two hops, or to a gitfile
@@ -1338,7 +1338,7 @@ I6 and names `gone.txt`. The B3l/B3m/B16 advice rows join the interop suite
 
 - `src/domain/working-tree-path.ts:52` `validateWalkedEntryPath` calls `rejectInputShape`
   (`:71-79`), whose `input.includes('\\')` test refuses on every host. Split that test into
-  `rejectBackslash`. ADR-1044's design named this split, but the shipped intake put its
+  `rejectBackslash`. R-1044's design named this split, but the shipped intake put its
   Windows refusal in `pathspec-intake.ts` `refuseBackslash` instead, and `rejectInputShape` still
   holds the test. `validateWorkingTreePath` keeps calling both.
   `validateWalkedEntryPath(input, host: { readonly windowsPathSyntax?: boolean })` calls
@@ -1355,7 +1355,7 @@ I6 and names `gone.txt`. The B3l/B3m/B16 advice rows join the interop suite
   `validatePath` (= `validateWorkingTreePath`) refuses. Candidate 19 decides whether the gate
   reaches it.
 - Windows: the gate keeps the refusal. NTFS cannot hold the name, so only a non-native mount
-  reaches it, and ADR-1044 keys the same question on `windowsPathSyntax`.
+  reaches it, and R-1044 keys the same question on `windowsPathSyntax`.
 
 Tests to extend: `test/unit/domain/working-tree-path.test.ts` (both hosts),
 `test/unit/application/primitives/walk-working-tree.test.ts` (an adapter returning `a\b`). The
@@ -1472,7 +1472,7 @@ directory at the moment the decision is due, before it descends or prunes.
       it (the same `sorted` search), shallowest first, and ask the embedded reader.
     - The first ancestor that holds a repository drops the literal: nothing is staged and nothing
       is refused (EM8, EM49, EM65). EM37 still stages.
-  - Refusal order under ADR-1035: `settleUnseenPositives` (`:1255`, unmatched pathspec), then
+  - Refusal order under R-1035: `settleUnseenPositives` (`:1255`, unmatched pathspec), then
     `stagedGitlinks` (R15), then the embedded refusal, then the blob writes. The error's data is
     candidate 23. Its factory goes beside `notARepository` in `src/domain/repository/error.ts`,
     and its message case beside `NOT_A_REPOSITORY` in `src/domain/error.ts:428`.
@@ -1549,35 +1549,35 @@ Tests to re-pin, never edit to fit:
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| 1 | Pathspec wildcard engine | **A** flags-0 wildmatch from `ref-glob.ts` over `encodeEscaped(path)` bytes, behind verbatim-first + prefix/one-star fast paths (amends ADR-040, ADR-980 option 3) · **B** a code-unit variant of the same tokenizer/DP over the escape view (no encoding) · **C** extend `compileGlob` with `[…]`, `\`, crossing stars | A | Only A matches D11/D11b/L1–L3/L5/L6: git's `?` and `[…]` take one **byte**. B and C keep the multi-byte divergence ADR-980 left open and would need their own bracket parser (C also grows the bundle). A reuses an engine already in the bundle and already mutation-tested. |
-| 2 | Glob-special set deciding literal vs wildcard | **A** git's `is_glob_special`: `* ? [ \` · **B** ADR-037's `* ? [` · **C** today's `* ?` | A | E1/E2 (`a\b` stages `ab`) and D6/D17 need `\` to enter wildmatch. D5*/D16 need `[`. Verbatim-first keeps D8a/D8b/E3 (`a[`, `a\`, `a[b`) matching their literal files under A. |
+| 1 | Pathspec wildcard engine | **A** flags-0 wildmatch from `ref-glob.ts` over `encodeEscaped(path)` bytes, behind verbatim-first + prefix/one-star fast paths (amends R-040, R-980 option 3) · **B** a code-unit variant of the same tokenizer/DP over the escape view (no encoding) · **C** extend `compileGlob` with `[…]`, `\`, crossing stars | A | Only A matches D11/D11b/L1–L3/L5/L6: git's `?` and `[…]` take one **byte**. B and C keep the multi-byte divergence R-980 left open and would need their own bracket parser (C also grows the bundle). A reuses an engine already in the bundle and already mutation-tested. |
+| 2 | Glob-special set deciding literal vs wildcard | **A** git's `is_glob_special`: `* ? [ \` · **B** R-037's `* ? [` · **C** today's `* ?` | A | E1/E2 (`a\b` stages `ab`) and D6/D17 need `\` to enter wildmatch. D5*/D16 need `[`. Verbatim-first keeps D8a/D8b/E3 (`a[`, `a\`, `a[b`) matching their literal files under A. |
 | 3 | `add` refusal before any object write | **A** under the lock: seen from the index first; when every positive entry is index-seen, stream the staging walk as today; otherwise buffer the one walk (paths + stats, no hashing), mark seen, refuse, then stage from the buffer · **B** keep refusing after the staging walk, before the index commit · **C** always buffer the walk | A | B leaves loose blobs (B1/B2 pin `loose = 0`). C costs the walk/hash overlap on every glob add. A costs nothing when the index already sees every pathspec (B6/B7/B8) and adds no second `readdir` pass when it does not. |
 | 4 | git's `file_exists` escape for an unmatched pathspec (B11) | **A** globs only: skip the refusal when the verbatim body `lstat`s · **B** globs and literals (an ignored existing literal stops refusing, with no ignored report) · **C** not replicated | A | B11 pins exit 0 for the glob. Applying it to literals swaps one divergence for another until the ignored-path report (B3l/B3m) exists, which is out of scope. |
 | 5 | Checkout naming several unmatched pathspecs (C4/C5) | **A** `PATHSPEC_NO_MATCH` gains an additive `patterns: ReadonlyArray<string>` (every unmatched spelling in order; `pattern` = first) · **B** name the first only · **C** a separate checkout error code | A | A keeps C4/C5's data (two lines) without breaking `code` consumers. B drops a pinned line. C breaks callers matching `PATHSPEC_NO_MATCH` from checkout today. |
 | 6 | Checkout refusal vs `index.lock` precedence (K1) | **A** take the lock in `pathRestore`, read the index (both sources), then enumerate, refuse and materialize under it (`materializePathRestore*` receive the held lock and the read index) · **B** keep the pre-lock refusal; log K1 as a follow-up | A | K1 pins lock-first and K4/K5 index-read-first, which already hold for add/rm (K2/K3). The brief asks for refusal "on the same lock path". The universe read moves under the lock, which also closes the pre-lock snapshot race the comment at `checkout.ts:346-352` describes. |
 | 7 | `describe --match`/`--exclude` matcher | **A** `compileRefGlob` (flags 0) on the short name · **B** the new pathspec matcher | A | Same dialect (DS2–DS7). Ref names cannot hold `* ? [ \`, so verbatim-first adds nothing, and the plain ref-glob compile is smaller. |
-| 8 | Exposing name-rev's abbreviation (N2–N28) | **A** `NameRevResult.abbreviated: boolean` (git's `can_abbreviate_output` from a suffix-only include match); the caller shortens with shorten-unambiguous · **B** no field; callers recompute suffix matching from their own patterns · **C** return a pre-shortened name | A | ADR-249: data, not rendering. C renders and needs ref lookups in the library's result. B duplicates the matcher in every caller. N25/N27 show the form depends on match kind, which only the library knows cheaply. |
+| 8 | Exposing name-rev's abbreviation (N2–N28) | **A** `NameRevResult.abbreviated: boolean` (git's `can_abbreviate_output` from a suffix-only include match); the caller shortens with shorten-unambiguous · **B** no field; callers recompute suffix matching from their own patterns · **C** return a pre-shortened name | A | R-249: data, not rendering. C renders and needs ref lookups in the library's result. B duplicates the matcher in every caller. N25/N27 show the form depends on match kind, which only the library knows cheaply. |
 | 9 | `compileGlob`'s non-`pathname` mode once (a) and (c) move | **A** remove `scanStar`, the `pathname` option and the branch (pathname-only engine for ignore/attributes/sparse) · **B** keep it | A | After candidates 1A and 7A it has no caller; keeping it is dead code. It is also the size offset for candidate 11. |
 | 10 | `rm -r` rule for pathspecs that are not literals | **A** per-entry max match level over the index, checked in argument order with the no-match check · **B** keep the `-r` check for literals only | A | R4b refuses in git; under B, verbatim-first would silently remove `a?/f` without `-r` (data loss). R4/R6 show `FNMATCH` never needs `-r`. |
-| 11 | Browser-bundle cap (342.1 kB, ~0.1 kB headroom) | **A** offset first (candidate 9 removals); if still over, raise the cap by the measured delta in this PR · **B** also drop `MAX_DOUBLE_STAR_PER_PATTERN` / `countDoubleStars` from `resolve-pathspec.ts`: its stated reason (RegExp blow-up) is gone under ADR-077, and git has no such cap · **C** hold the PR until another change frees bytes | A, with B as a separate user call | A is the measured route. B is also a behaviour change, since git accepts patterns tsgit refuses with `INVALID_OPTION`; it is faithful but out of the brief's literal scope, so it needs a yes. |
-| 12 | Backslash in a pathspec body (`resolvePathspec` refuses it today; the design missed it, the planner found it) | **A** keep the refusal: D6/D8b/D17/E1/E2 stay command-level follow-ups, and the matcher keeps `\` glob-special · **B** accept `\` on hosts without Windows path syntax, for matching only · **C** accept `\` everywhere | planner: A | **Decided: ADR-1044, B** (user-ratified). D6, D17 and E2 match git on POSIX. The security dimension reviews the relaxed intake. D8b and E1 stay follow-ups under the walk validator. |
-| 13 | How `add` reports what git lists and exits 1 for while still staging the rest: ignored entries a pathspec reaches (I1–I10, I17–I23, I29) and skip-worktree-only pathspecs (S2–S7, S12, S15) | **A** return normally with additive `AddResult` fields `ignored: ReadonlyArray<FilePath>` (the paths git lists, sorted) and `sparse: ReadonlyArray<string>` (the spellings git lists), both `[]` when nothing is reported. Every other match is staged and committed, as git does. The caller derives git's exit 1 from a non-empty list (ADR-249) · **B** refuse atomically with new error members `PATHSPEC_IGNORED { paths }` / `PATHSPEC_SPARSE { patterns }` (about 30 B gzip each), nothing staged · **C** stage and commit the rest, then throw an error that carries the report and the `AddResult` | A | A is the only shape whose index matches git on the mixed rows (I2, I3, I10, I17, I19–I23, S5–S7: git stages the rest). B would also turn I20–I23, whose index is right today, into refusals. It leaves ADR-1035 untouched: that ADR's atomic refusal covers unmatched pathspecs, which still refuse first (I5, I6, S9). B diverges on every mixed row's index. C throws after a durable write, which breaks the "a throw means nothing changed" contract every `add` refusal keeps (ADR-1035) and CQS. A's cost: a caller that ignores the fields misses git's failure exit. The documentation phase must say so. |
+| 11 | Browser-bundle cap (342.1 kB, ~0.1 kB headroom) | **A** offset first (candidate 9 removals); if still over, raise the cap by the measured delta in this PR · **B** also drop `MAX_DOUBLE_STAR_PER_PATTERN` / `countDoubleStars` from `resolve-pathspec.ts`: its stated reason (RegExp blow-up) is gone under R-077, and git has no such cap · **C** hold the PR until another change frees bytes | A, with B as a separate user call | A is the measured route. B is also a behaviour change, since git accepts patterns tsgit refuses with `INVALID_OPTION`; it is faithful but out of the brief's literal scope, so it needs a yes. |
+| 12 | Backslash in a pathspec body (`resolvePathspec` refuses it today; the design missed it, the planner found it) | **A** keep the refusal: D6/D8b/D17/E1/E2 stay command-level follow-ups, and the matcher keeps `\` glob-special · **B** accept `\` on hosts without Windows path syntax, for matching only · **C** accept `\` everywhere | planner: A | **Decided: R-1044, B** (user-ratified). D6, D17 and E2 match git on POSIX. The security dimension reviews the relaxed intake. D8b and E1 stay follow-ups under the walk validator. |
+| 13 | How `add` reports what git lists and exits 1 for while still staging the rest: ignored entries a pathspec reaches (I1–I10, I17–I23, I29) and skip-worktree-only pathspecs (S2–S7, S12, S15) | **A** return normally with additive `AddResult` fields `ignored: ReadonlyArray<FilePath>` (the paths git lists, sorted) and `sparse: ReadonlyArray<string>` (the spellings git lists), both `[]` when nothing is reported. Every other match is staged and committed, as git does. The caller derives git's exit 1 from a non-empty list (R-249) · **B** refuse atomically with new error members `PATHSPEC_IGNORED { paths }` / `PATHSPEC_SPARSE { patterns }` (about 30 B gzip each), nothing staged · **C** stage and commit the rest, then throw an error that carries the report and the `AddResult` | A | A is the only shape whose index matches git on the mixed rows (I2, I3, I10, I17, I19–I23, S5–S7: git stages the rest). B would also turn I20–I23, whose index is right today, into refusals. It leaves R-1035 untouched: that ADR's atomic refusal covers unmatched pathspecs, which still refuse first (I5, I6, S9). B diverges on every mixed row's index. C throws after a durable write, which breaks the "a throw means nothing changed" contract every `add` refusal keeps (R-1035) and CQS. A's cost: a caller that ignores the fields misses git's failure exit. The documentation phase must say so. |
 | 14 | `AddOptions.force`, declared and never read today (I13–I16) | **A** wire it as git's `-f`: no ignore rule applies on any route (literal split, walk, `addAll`) · **B** wire it for the literal report only · **C** leave it unread | A | With R16 and C together, an ignored untracked file could no longer be staged through `add` at all: today's literal bypass is the only route, and R16 closes it. B keeps I13–I16 divergent. A is git's flag as pinned. |
 | 15 | Release class of R16: `add(['ignored.txt'])` stops staging the file without `force` (I1; `add.test.ts:1728` pins today's staging) | **A** ship as a `fix`, as this PR already ships other git-faithful refusal and staging changes (B1, R2, C6) · **B** ship R16's report on the walk route only and keep the fast-path literal bypass until a major (I1–I4 and I9 stay divergent) · **C** hold all of R16 for the breaking batch (32.11b) | A, user call | The brief excludes breaking changes, and only the user can say whether a consumer staging ignored files by literal counts as one. B splits behaviour by route: `add x.log` would stage while `add x.log '*.txt'` reports. C keeps I1–I16 open. |
 | 16 | How `add` resolves a gitlink's checkout HEAD (R15). As shipped: A. "Covers reftable" holds through the child's own `extensions.refStorage`, read from its common dir's config (GL35, GL36) | **A** read `<path>/.git`: a directory is the gitdir; a gitfile goes through `parseGitfilePointer`, resolved relative to `<path>`. Derive a child `Context` on that gitdir (`deriveContext`, as `buildChildContext` does) and call `resolveRef(child, HEAD)`, which covers packed refs, symbolic HEAD and reftable · **B** reuse `deriveSubmoduleContext` (`.gitmodules` name → `.git/modules/<name>`) · **C** a minimal reader: HEAD file, loose ref, `packed-refs`, no reftable | A | B misses GL17 (embedded clone, no `.gitmodules`) and GL18 (`--name other`), both pinned to stage, and GL19 (a replaced repository). C reimplements ref resolution and misses a reftable submodule. A reuses bundled code. The security review must look at it: the gitfile may point outside the work tree, as it may for git, and the read stays read-only. |
 | 17 | A `<path>/.git` that leads to no repository (GL20 broken gitfile, GL21 corrupt HEAD). As shipped: A for GL20, GL21 and GL46–GL51. A refused repository format reuses the main repository's format and config codes (GL39–GL44) | **A** refuse with the existing `NOT_A_REPOSITORY { path }` (`src/domain/repository/error.ts`), the path being git's `<path>/<gitdir as written>`, before any blob write (the gitlink step runs before `stageWalkedEntries`) · **B** leave the entry unchanged and succeed (today's outcome) · **C** a new member `SUBMODULE_NOT_A_REPOSITORY { path }` | A | git dies with exit 128 and the index unchanged, and A matches both with no new union member. B is a refusal-condition mismatch. C costs about 30 B gzip for a distinction `path` already carries. |
-| 18 | Admitting a `\`-named entry in the working-tree walk (R17) | **A** host-gate it: `validateWalkedEntryPath` refuses `\` only under `windowsPathSyntax`, the key ADR-1044 uses · **B** admit it on every host · **C** keep refusing, but skip the entry instead of throwing | A | A matches W1–W5, W7 and W16 on POSIX and keeps ADR-1044's Windows stance in one place. B admits a separator-bearing name under Windows path syntax, which ADR-1044 refused. C stops `status` from throwing but still hides the file from `add` (W1–W5 stay divergent), against git. |
+| 18 | Admitting a `\`-named entry in the working-tree walk (R17) | **A** host-gate it: `validateWalkedEntryPath` refuses `\` only under `windowsPathSyntax`, the key R-1044 uses · **B** admit it on every host · **C** keep refusing, but skip the entry instead of throwing | A | A matches W1–W5, W7 and W16 on POSIX and keeps R-1044's Windows stance in one place. B admits a separator-bearing name under Windows path syntax, which R-1044 refused. C stops `status` from throwing but still hides the file from `add` (W1–W5 stay divergent), against git. |
 | 19 | `rm` removing a `\`-named working-tree file (W8, W9) | **A** extend the same host gate to `removeFile` (`internal/working-tree.ts:84`), the only writer these rows reach · **B** leave `rm` as a pinned follow-up (its refusal is atomic: index and file unchanged) · **C** gate `validateWorkingTreePath` itself for every caller (`mv`, `materializeFile`, the pathspec intake) | A | W8/W9 are a refusal-condition mismatch on POSIX, and A closes them with the gate Part i already builds. C widens the change to `mv` and `materializeFile`, which nothing here pinned. B is the fallback if the security review rejects A. |
 | 20 | How the literal fast path honours exclusions (R18) | **A** route every call that holds a negated entry to the walk route (`addByPathspec`), which already matches X6/X13/X15–X19 · **B** keep the fast path and filter `literalMustMatch` through the full matcher, then refuse or escape each fully-excluded literal in the fast path · **C** lift the exclusion check into `resolvePathspec`, so `literalMustMatch` arrives pre-filtered | A | A reuses the one implementation of git's exclusion, seen and escape order, so X1/X15 cannot drift between routes. Its cost is a walk for literal-plus-exclusion calls, which are rare, and the size cost is a few bytes. B duplicates the refusal and escape logic in a second route. C gives resolve-pathspec knowledge of the disk (the escape), which belongs to the command. |
 
-| 21 | An untracked directory whose `.git` is a **symlink** (EM24–EM30). The walk never descends through a symlink (ADR-031's symlink stance stays) | **A** classify it with a read-only `stat` through the link, as git does and as R15's probe already does for tracked gitlinks (GL25–GL28): a link to a repository is a gitlink, a link to nothing or to a non-repository leaves the directory walked · **B** keep today: a `.git` symlink is no marker, the walk descends and stages the files (EM24–EM27 stay ✗) · **C** treat every `.git` symlink as opaque: skip the directory without following | A | A never descends through the link. It reads the target only to answer "is this a repository", with code that already ships and was reviewed for GL24–GL28 (targets outside the work tree are read, never written). ADR-031's attack, a planted `.git` symlink hiding its siblings, needs a real repository at the target under A, and then git hides them too. B stages files git does not. C hides files git stages (EM28, EM29), which is the attack ADR-031 refused. |
-| 22 | A structured analogue of git's `warning: adding embedded git repository: <path>` advice | **A** none: the gitlink is in `added` (or `modified` under R20) and the index holds its mode · **B** an additive `AddResult.embedded: ReadonlyArray<FilePath>`, sorted: the walk-listed directories staged as gitlinks, never the index pass's type change (EM67, EM69 print no warning) · **C** an `EolNotice`-style notice list | A | The advice never changes git's exit code or index (EM1: exit 0), unlike R16's report (exit 1), so ADR-249 asks for no field. The data is already in the result and the index. B costs about 50 B gzip and a public field whose population rule has to follow git's walk-versus-index split. C mixes advice into a channel defined for conversion warnings. |
+| 21 | An untracked directory whose `.git` is a **symlink** (EM24–EM30). The walk never descends through a symlink (R-031's symlink stance stays) | **A** classify it with a read-only `stat` through the link, as git does and as R15's probe already does for tracked gitlinks (GL25–GL28): a link to a repository is a gitlink, a link to nothing or to a non-repository leaves the directory walked · **B** keep today: a `.git` symlink is no marker, the walk descends and stages the files (EM24–EM27 stay ✗) · **C** treat every `.git` symlink as opaque: skip the directory without following | A | A never descends through the link. It reads the target only to answer "is this a repository", with code that already ships and was reviewed for GL24–GL28 (targets outside the work tree are read, never written). R-031's attack, a planted `.git` symlink hiding its siblings, needs a real repository at the target under A, and then git hides them too. B stages files git does not. C hides files git stages (EM28, EM29), which is the attack R-031 refused. |
+| 22 | A structured analogue of git's `warning: adding embedded git repository: <path>` advice | **A** none: the gitlink is in `added` (or `modified` under R20) and the index holds its mode · **B** an additive `AddResult.embedded: ReadonlyArray<FilePath>`, sorted: the walk-listed directories staged as gitlinks, never the index pass's type change (EM67, EM69 print no warning) · **C** an `EolNotice`-style notice list | A | The advice never changes git's exit code or index (EM1: exit 0), unlike R16's report (exit 1), so R-249 asks for no field. The data is already in the result and the index. B costs about 50 B gzip and a public field whose population rule has to follow git's walk-versus-index split. C mixes advice into a channel defined for conversion warnings. |
 | 23 | The error raised when a selected repository's HEAD does not resolve (EM40–EM45, EM50, EM60, EM70, EM72) | **A** a new member `NO_COMMIT_CHECKED_OUT { path }` in `src/domain/repository/error.ts`, `path` without the trailing `/`, rendered as git's `'<path>/' does not have a commit checked out` · **B** reuse `NOT_A_REPOSITORY { path }` · **C** reuse `REF_NOT_FOUND { name: 'HEAD' }` | A | It is a repository, and git says so: B's code is the GL20/GL51 one, for a `.git` that leads to none, and under R19 such a directory is walked instead (EM31–EM36). C loses which directory refused. A costs one union member (about 30 B gzip plus the message). No existing member carries "repository without a commit". |
 | 24 | What `AddResult` reports for R20's type change (file or symlink → gitlink) | **A** `modified`, as it does today for file → symlink (EM77: `modified: [f]`) and for gitlink → file (GL14) · **B** a new `typeChanged` list · **C** `removed` plus `added` | A | It mirrors the two type changes tsgit already reports. B splits one git status letter (`T`) into a field no other type change uses. C contradicts the index, which holds one entry at `sub`. |
 | 25 | Where an untracked repository directory becomes a staging candidate | **A** a walk option: the walk asks a caller-supplied predicate about each directory holding a `.git` directory entry and yields a directory leaf on `true`; when unset, today's gate · **B** the walk reports each directory its gate collapsed through a callback, and `add` probes and stages them after the walk · **C** `add`'s ignore-predicate wrapper `lstat`s `<dir>/.git` for every directory it is asked about | A | A decides once, where the walk already holds the directory entries. It keeps the index-unaware walk generic, because the predicate carries the index rule (EM74–EM76), and it leaves every other consumer byte-identical. B cannot express EM31–EM36: a collapsed directory with a broken `.git` must be walked, so the walk has to ask before it collapses. C adds an `lstat` per directory on every `add`, and the walk's own gate would still collapse the directory first. |
 | 26 | A literal naming a path beneath an untracked repository (EM8, EM49, EM65: git stages nothing, exit 0) | **A** on the literal fast path, probe the untracked literal's ancestors that have no index entry beneath them; the first repository drops the literal · **B** route every untracked literal holding `/` to the walk route · **C** leave it: a pinned follow-up | A | A matches the rows and costs nothing for tracked literals (Size and hot path). B gives up the fast path for every new file in a subdirectory, the common `add src/new.ts`. C keeps staging files git leaves inside another repository: those files end up committed into the superproject. |
 | 27 | `status` over an untracked repository (EM9, EM30, EM38, EM76: git lists `sub/`, or the files of a directory whose `.git` leads nowhere, or a new file in a tracked directory turned repository; tsgit lists nothing or the files) | **A** fold it: `status` passes the same hook, and `untracked` lists a repository directory as `sub/`, the spelling git's `-uall` porcelain gives it, and walks the rest · **B** fold only the walk half: broken `.git` directories and tracked directories are walked (EM38, EM76), and a repository directory stays unlisted · **C** out of this PR: the default walk keeps `status` unchanged, and EM9/EM30/EM38/EM76 become a backlog item | A | The prime directive and the fold-gaps rule favour A, and the hook makes it a few lines in `status.ts:305`. Its one design question is the spelling: git's `-uall` keeps the trailing `/` for a repository, and that is the only directory `untracked` would ever hold. B leaves `?? sub/` missing. C is the smallest diff but keeps four proven `status` gaps. The user decides scope. |
-| 28 | Object writes before R19's refusal. git writes the blobs of the paths it adds before the repository, then dies (EM45: loose 4; EM60) | **A** refuse before any blob write, as ADR-1035 does for every other `add` refusal; the index and refusal match git, and the extra unreachable blobs git leaves are not replicated · **B** replicate git's order: stage and write blobs for the walked paths sorting before the repository, then refuse without committing the index | A | The index, exit and error match git under both. The difference is unreachable loose objects, which `gc` prunes and no ref names. ADR-1035 and every shipped `add` refusal guarantee "a throw writes nothing". B would break that contract for one refusal and couple the error to pool ordering. The superseding ADR records this divergence. |
+| 28 | Object writes before R19's refusal. git writes the blobs of the paths it adds before the repository, then dies (EM45: loose 4; EM60) | **A** refuse before any blob write, as R-1035 does for every other `add` refusal; the index and refusal match git, and the extra unreachable blobs git leaves are not replicated · **B** replicate git's order: stage and write blobs for the walked paths sorting before the repository, then refuse without committing the index | A | The index, exit and error match git under both. The difference is unreachable loose objects, which `gc` prunes and no ref names. R-1035 and every shipped `add` refusal guarantee "a throw writes nothing". B would break that contract for one refusal and couple the error to pool ordering. The superseding ADR records this divergence. |
 
 **Blockers:** none. None of the four IN parts needs magic pathspecs, `:(exclude)` or a change to
 the `!` alias to match the pinned rows.
@@ -1732,7 +1732,7 @@ split and the gate are predicates over existing matchers).
   Part h), skip-worktree seen rules and the sparse report (R13, R14, Part f), gitlink staging (R15,
   Part g), `\`-named working-tree entries with D8b/E1 (R17, Part i).
 - The rendered advice text and its `advice.addIgnoredFile` / `advice.updateSparsePath` switches:
-  display, rebuilt by the caller from `ignored` / `sparse` (ADR-249).
+  display, rebuilt by the caller from `ignored` / `sparse` (R-249).
 - `add --sparse`, `add -n`, `checkout --ignore-skip-worktree-bits`: options tsgit does not
   have. Pinned in passing: `git add --sparse x.log` on S's fixture exits 0 and leaves `S x.log`
   unchanged.

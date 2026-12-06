@@ -32,5 +32,5 @@ console.log(oid); // e.g. 'b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0'
 ## See also
 
 - Related primitives: [`writeObject`](write-object.md), [`readBlob`](read-blob.md)
-- ADRs: [`ADR-162`](../../adr/162-hashblob-write-flag.md)
+- Rulings: [`R-162`](../../RULINGS.md)
 - Roadmap: Phase 20.2 — Standalone primitives

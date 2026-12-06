@@ -20,13 +20,13 @@ they do **not** gate merges.
    - Unit `it()` blocks with zero `expect()` / `assert.*` calls.
 3. **Single source of truth for the budget.** A `test-pyramid-budgets.json`
    manifest at repo root, validated at load time, parallels the structure of
-   `mutation-budgets.json` (ADRs 100–101).
+   `mutation-budgets.json` (R-100–R-101).
 4. **Cheap to run, cheap to maintain.** No new runtime dep beyond the existing
-   TypeScript install; regex/brace-scanner parsing in the spirit of ADR-097.
+   TypeScript install; regex/brace-scanner parsing in the spirit of R-097.
 
 ## 2. Non-goals
 
-- **No CI gate.** Per [ADR-104](../adr/104-pyramid-audit-report-only.md) the
+- **No CI gate.** Per [R-104](../RULINGS.md) the
   audit is report-only. The fail-on-threshold-miss behaviour is reserved for
   19.3 (under-assertion lint) and 19.4 (integration usefulness audit) where
   the heuristics are sharper.
@@ -44,7 +44,7 @@ they do **not** gate merges.
 
 ## 3. Test classification — directory-based
 
-Per [ADR-105](../adr/105-directory-based-test-classification.md), classification
+Per [R-105](../RULINGS.md), classification
 is purely by path:
 
 | Tier | Glob | Notes |
@@ -65,7 +65,7 @@ imports) was considered and rejected as moving the boundary on every refactor.
 
 ## 4. Target ratio — 80/15/5 with warn bands
 
-Per [ADR-106](../adr/106-pyramid-ratio-target-and-bands.md):
+Per [R-106](../RULINGS.md):
 
 | Tier | Target share | Warn band | Rationale |
 |---|---|---|---|
@@ -93,7 +93,7 @@ the load-bearing signal that the upcoming phases have real work to do.
 
 ## 5. Heuristics — concrete thresholds
 
-Per [ADR-107](../adr/107-pyramid-audit-heuristics.md):
+Per [R-107](../RULINGS.md):
 
 ### 5.1 Over-mocked integration
 
@@ -145,7 +145,7 @@ Final regex for assertion-counting: `\b(expect\w*|assert(\.|Equal|That)?)\s*\(`.
 
 Because the audit is report-only, there is no comment-based silencer. If a
 finding is wrong, the heuristic is wrong — fix the heuristic. If a finding is
-right, fix the test. This is the same posture as the doc-link checker (ADR-095).
+right, fix the test. This is the same posture as the doc-link checker (R-095).
 
 ## 6. Tooling
 
@@ -182,7 +182,7 @@ Contract:
 
 Schema: `scripts/test-pyramid-budgets-schema.json` (JSON Schema draft-07) for
 editor support; runtime validation is a hand-rolled checker matching
-`mutation-budgets.ts`'s pattern (ADR-101 §4) — no Zod dep.
+`mutation-budgets.ts`'s pattern (R-101 §4) — no Zod dep.
 
 ### 6.3 npm script + wireit
 
@@ -211,7 +211,7 @@ Three touch-points in `.github/workflows/ci.yml`:
 1. **Run on every PR** as a step in the existing `lint` job — fast (it's pure
    file-scanning), no service deps. Output uploaded as an artifact for
    debugging.
-2. **No status gate.** Per ADR-104, the job always exits `0` after a
+2. **No status gate.** Per R-104, the job always exits `0` after a
    successful audit. A future ADR can promote individual heuristics to
    blocking once they prove stable.
 3. **PR comment** *(deferred to follow-up)*. The markdown report is suitable
@@ -275,7 +275,7 @@ Actually: `scripts/**` is currently excluded from Stryker (see
 `stryker.config.json`). 19.2 follows that convention — the scripts are
 build-time tooling, not shipped code. Coverage stays at 100% via vitest;
 mutation testing on tooling is out of scope. This stance is captured in
-[ADR-108](../adr/108-pyramid-audit-tooling-mutation-policy.md).
+[R-108](../RULINGS.md).
 
 ## 9. Risks & mitigations
 
@@ -297,7 +297,7 @@ mutation testing on tooling is out of scope. This stance is captured in
 - README and `docs/understand/testing.md` reference the report.
 - `docs/BACKLOG.md` 19.2 is flipped `[ ]` → `[x]` in the same PR.
 - Three review passes performed; harness green; mutants killed in the
-  application-bucket files (script tooling itself excluded per ADR-108).
+  application-bucket files (script tooling itself excluded per R-108).
 
 ## 11. Decisions deferred / out of scope
 

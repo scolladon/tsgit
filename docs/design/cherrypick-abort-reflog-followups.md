@@ -3,13 +3,13 @@
 ## Goal
 
 Two narrow follow-ups surfaced while shipping `revert` (22.2), both pre-decided
-by ADR-224. No new behaviour is invented; both are alignment to git's verified
+by R-224. No new behaviour is invented; both are alignment to git's verified
 behaviour and to the mutation-resistant test conventions.
 
 1. **`cherryPick.abort` reflog faithfulness.** Align the branch-update reflog
    message to git's `reset: moving to <full-oid>`. The shipped `cherryPickAbort`
    (22.1) writes a bespoke `cherry-pick: aborted`, which is a divergence from
-   real git; `revertAbort` already writes the faithful message (ADR-224). This
+   real git; `revertAbort` already writes the faithful message (R-224). This
    is behaviour-preserving except the reflog string.
 
 2. **`CHERRY_PICK_MERGE_NO_MAINLINE` display-message mutant.** Close the
@@ -33,7 +33,7 @@ git 2.54 (signing off, scrubbed `GIT_*` env):
   branch already points at; git writes **no** reflog entry (the ref value is
   unchanged).
 
-This matches ADR-224's recorded verification: both `git cherry-pick --abort` and
+This matches R-224's recorded verification: both `git cherry-pick --abort` and
 `git revert --abort` write `reset: moving to <full-oid>`; git writes no bespoke
 `cherry-pick: aborted` / `revert: aborted` line.
 
@@ -49,7 +49,7 @@ This matches ADR-224's recorded verification: both `git cherry-pick --abort` and
 
 Replace the `cherryPick.abort` reflog message with
 `` `reset: moving to ${target}` `` so the two abort paths emit the identical,
-git-faithful string. This is precisely the follow-up ADR-224 deferred ("the
+git-faithful string. This is precisely the follow-up R-224 deferred ("the
 cherry-pick divergence … logged as a follow-up to align `cherry-pick --abort` to
 the same faithful message"). The reset target, state-clearing, and return value
 are unchanged.
@@ -60,14 +60,14 @@ tsgit's `updateRef` writes a reflog entry unconditionally, including when
 `old === new`. Real git skips the entry in the no-move case (verified above). So
 in the lone-conflict abort, tsgit writes `reset: moving to <oid>` where git
 writes nothing — a faithfulness gap **shared with `revertAbort`** and blessed by
-ADR-224's unconditional-write precedent. Aligning the message here does not widen
+R-224's unconditional-write precedent. Aligning the message here does not widen
 that gap. Making the reflog write conditional on a real ref move touches both
 abort paths (and possibly other `updateRef` callers), so it is a separate,
 cross-cutting change tracked in `docs/BACKLOG.md`, never folded into this PR.
 
 ### Faithfulness pin
 
-ADR-224 noted that once the message is faithful, "a reflog-parity interop
+R-224 noted that once the message is faithful, "a reflog-parity interop
 assertion is possible". The current `cherry-pick-interop` suite asserts
 tree/index/HEAD readback but never exercises abort, so the divergence shipped
 unpinned. We add the pin: a new case drives a range partial-apply through real

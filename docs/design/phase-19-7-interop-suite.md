@@ -21,7 +21,7 @@ different oracle.
 2. **The contract is auditable and blocking.** A new audit
    (`tooling/audit-write-surfaces.ts`) joins `validate`. Ships
    warn-only first PR (sweep + retrofit), blocking next cycle per
-   ADR-099 / ADR-125 pattern.
+   R-099 / R-125 pattern.
 3. **Comparison strategy is explicit per surface.** Three kinds:
    *byte-identical* (fully-specified formats: loose objects, trees,
    refs, index, reflog, sparse-checkout, shallow),
@@ -33,7 +33,7 @@ different oracle.
 4. **The oracle is canonical `git`, not a snapshot.** Snapshots bake
    our own encoding into the repo; a tsgit mis-encoding would update
    the snapshot in the same PR and pass forever. Real `git` keeps
-   the oracle external — see ADR-137.
+   the oracle external — see R-137.
 5. **CI runs against pinned git versions.** A matrix of two pins
    (latest stable + most-recent LTS-ish that ships in
    `setup-git`-friendly distributions) catches both regressions
@@ -121,7 +121,7 @@ Thirteen surfaces. Two adjustments from the pass-3 inventory:
   19.7.
 - **`packIndex` is absorbed into `packfile`.** The .idx writer
   (`serializePackIndex`) lives in `pack-writer.ts` alongside
-  `serializePackfile`, and ADR-140 forbids two `@writes` tags per
+  `serializePackfile`, and R-140 forbids two `@writes` tags per
   file. The single `packfile` surface covers both .pack and .idx
   emission; the interop test asserts `git fsck` accepts both files
   together (a malformed .idx would fail fsck just as a malformed
@@ -208,7 +208,7 @@ Parser rules (mirror 19.4 §3 exactly):
 - Block must begin within the first JSDoc of the file.
 - Each `@writes` carries `surface`, `kind`, `format`.
 - `surface` matches `^[a-z][a-zA-Z0-9.-]{1,40}$` — same regex as
-  `@proves` (per ADR-121) so surface names are interchangeable
+  `@proves` (per R-121) so surface names are interchangeable
   between the two audits.
 - `kind` ∈ `{ byte-identical, equivalent-under-readback, readback-only }`.
 - `format` is free-form for traceability (e.g. `git-tree-object`,
@@ -645,23 +645,23 @@ in commit zero, so all subsequent commits run against the gate.
 
 ## 8. Key design decisions (ADRs)
 
-- **ADR-137** — Real-`git` integration over snapshot fixtures.
+- **R-137** — Real-`git` integration over snapshot fixtures.
   Snapshots calcify our own encoding; a tsgit mis-encoding becomes
   the golden and we grade our own homework. Canonical `git` keeps
   the oracle external.
-- **ADR-138** — Three comparison kinds: `byte-identical` for
+- **R-138** — Three comparison kinds: `byte-identical` for
   fully-specified formats, `equivalent-under-readback` for surfaces
   with legitimate non-determinism (packfile delta selection,
   compression), `readback-only` for surfaces where `git`'s own
   writer is non-canonical (config text).
-- **ADR-139** — Audit gating ramp: warn-only on sweep PR, blocking
-  after one merge cycle (same posture as ADR-099, ADR-125).
-- **ADR-140** — `@writes` JSDoc tag grammar; single per file;
+- **R-139** — Audit gating ramp: warn-only on sweep PR, blocking
+  after one merge cycle (same posture as R-099, R-125).
+- **R-140** — `@writes` JSDoc tag grammar; single per file;
   `surface`/`kind`/`format` triad; mirrors `@proves` regex for
   surface-name interoperability with 19.4.
 
 (Numbering tentative — actual numbers assigned at land time
-against current HEAD, last is ADR-136.)
+against current HEAD, last is R-136.)
 
 CI git-version pin set is a pure operational choice (see §3.8),
 not user-deliberated — no ADR.
@@ -723,7 +723,7 @@ not user-deliberated — no ADR.
   mutation gate). No budget tweak required.
 - **Renaming surfaces post-tag.** Once a `@writes surface:` is
   shipped, renaming it is a breaking change to the audit's input
-  and the reports. Like ADR-121 surface names, treat as semi-stable
+  and the reports. Like R-121 surface names, treat as semi-stable
   identifiers; rename only via a deliberate PR.
 
 ## 11. Open questions (resolved before implementation)
@@ -772,7 +772,7 @@ not user-deliberated — no ADR.
   reality the audit exposed: all loose-object surfaces are
   `equivalent-under-readback` (zlib level differs between tsgit and
   canonical git), and `packIndex` is absorbed into `packfile`
-  (they share `pack-writer.ts`, which ADR-140 limits to one tag).
+  (they share `pack-writer.ts`, which R-140 limits to one tag).
   Also recorded the trailing-space bug in `serializePackedRefs`
   that the audit caught — fixed in the same PR.
 

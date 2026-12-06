@@ -12,7 +12,7 @@ interface WalkCommitsOptions {
   readonly until?: ReadonlyArray<ObjectId> | ReadonlySet<ObjectId>; // excluded boundaries
   readonly order?: 'breadth-first' | 'topo' | 'topo-order' | 'first-parent'; // default 'breadth-first'
   readonly ignoreMissing?: boolean;           // skip a missing object instead of throwing
-  readonly verifyHash?: boolean;              // default false (ADR-718)
+  readonly verifyHash?: boolean;              // default false (R-718)
   readonly shallow?: ReadonlySet<ObjectId>;   // yielded, but parents not walked
 }
 ```
@@ -25,7 +25,7 @@ interface WalkCommitsOptions {
 - Back-pressure: only advances when the consumer pulls.
 - When `.git/objects/info/commit-graph` is present (single-file or chain/split form), parents and dates are served from it, falling back to object reads for any commit it doesn't cover. Results are identical with or without a graph; a corrupt or stale graph is treated as absent, and the presence of a `.git/shallow` file (even 0-byte) disables graph consultation entirely — a stale graph can never re-introduce a masked parent.
 - `shallow` omitted ⇒ the repository's `.git/shallow` set is loaded automatically, so the walk stops at a fetched shallow boundary without the caller doing anything; supplied (including an explicit empty `Set`) ⇒ the caller's set governs which commits are masked (the commit-graph presence gate above still probes `.git/shallow` once per `Context`, whatever set is passed). A boundary commit is still yielded — only its parents are skipped, and the yielded commit's own `data.parents` reports empty, matching the boundary's true git-faithful shape.
-- An optional `verifyHash` on each walked commit's read defaults to **`false`** — matching canonical git, the walk does not re-hash each commit object on every read (ADR-718).
+- An optional `verifyHash` on each walked commit's read defaults to **`false`** — matching canonical git, the walk does not re-hash each commit object on every read (R-718).
 
 ## Example
 

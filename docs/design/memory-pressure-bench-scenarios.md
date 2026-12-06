@@ -3,10 +3,10 @@
 > Brief: Add memory-pressure scenarios — large packs and deep delta chains — to the
 > bench suite so the Phase-26 baseline covers them, before per-command profile
 > capture (26.3) and the CI regression gate (26.5).
-> Status: draft → self-reviewed ×3 → accepted → **scope-folded against ADR-471..474**
-> Ratified decisions: ADR-471 (delta-chain fixture: evolving blob at near-cap depth 43),
-> ADR-472 (large-pack: reuse `LARGE_FIXTURE`, spread read, gated), ADR-473 (measurement:
-> vitest-bench timing **plus a separate RSS/heap probe** — memory is IN scope), ADR-474
+> Status: draft → self-reviewed ×3 → accepted → **scope-folded against R-471..R-474**
+> Ratified decisions: R-471 (delta-chain fixture: evolving blob at near-cap depth 43),
+> R-472 (large-pack: reuse `LARGE_FIXTURE`, spread read, gated), R-473 (measurement:
+> vitest-bench timing **plus a separate RSS/heap probe** — memory is IN scope), R-474
 > (generator topology: new `'delta-chain'` label + strategy discriminant, resolver
 > generalisation, no version bump).
 
@@ -79,7 +79,7 @@ target them exactly):
 
 Constraining prior art / ADRs:
 
-- **ADR-226 (git-faithfulness prime directive)** — replicate git byte-for-byte unless
+- **R-226 (git-faithfulness prime directive)** — replicate git byte-for-byte unless
   an ADR diverges. **This task does not *assert* git-observable behaviour** (benches
   measure wall-clock time), so it is not faithfulness-asserting. But every `git`
   invocation the fixture generator adds **must be env-isolated** exactly as the
@@ -122,7 +122,7 @@ When this ships:
 6. The suite reports **real RSS + `heapUsed`** (before / peak / after) for **both**
    memory-pressure workloads — the deep-delta-chain read and the large-pack spread — via
    a **separate memory probe** (Part E), run under `node --expose-gc`, emitted as its own
-   artifact and **never merged into the timing summary** (ADR-473).
+   artifact and **never merged into the timing summary** (R-473).
 7. **CI bench time stays sane**: the deep-delta fixture is small to generate
    (< ~a few seconds) and runs on the **default medium path** (timing scenario + fast
    memory probe); any purpose-built large-pack fixture that is slow/GB-scale stays
@@ -130,7 +130,7 @@ When this ships:
    nightly CI is unaffected — this applies to both the large-pack timing scenario and its
    memory probe.
 8. `FIXTURE_GENERATOR_VERSION` is **not** bumped — a new label is a pure addition and the
-   `medium`/`large` cache shapes are untouched (ADR-474); the `bench.yml` cache key
+   `medium`/`large` cache shapes are untouched (R-474); the `bench.yml` cache key
    (already source-hashed on `fixture-generator.ts`) stays compatible.
 9. Every `git` invocation added is env-isolated (author/committer/timestamp pinned, no
    `GIT_*` inheritance) — determinism + no worktree/global-config writes.
@@ -155,14 +155,14 @@ usable base, so **today's fixtures have no deep chains**. Deep chains require
 | 1 evolving 4 KiB blob, 300 commits | `--depth=100 --window=250` | **85** | 168 KiB |
 | 20 000 random blobs (today's medium) | `--depth` default (50) `--window` default (10) | ~1 (no deltas) | — |
 
-Load-bearing readings from this matrix (settled — **ADR-471** ratified the near-cap depth):
+Load-bearing readings from this matrix (settled — **R-471** ratified the near-cap depth):
 
 - **Similar content is necessary and sufficient** for deep chains — the evolving blob
   reaches chain length 43 where random content stays at ~1. The strategy is an
   *evolving blob mutated per commit*, not the existing random `blobContent`.
 - **`--depth=50 --window=250` reaches chain length 43, near-saturating tsgit's
   `MAX_DELTA_CHAIN_DEPTH = 50` cap without exceeding it — this is the SETTLED choice
-  (ADR-471).** The user ratified the near-cap depth (43) over the git-default-window
+  (R-471).** The user ratified the near-cap depth (43) over the git-default-window
   moderate (chain 37, `--depth=50 --window=10`): a *memory-pressure* benchmark should
   stress the delta walker at the deepest point tsgit will accept. Both keep git's default
   depth cap of 50 — only the window differs — so a chain-43 pack is nothing a
@@ -185,7 +185,7 @@ Load-bearing readings from this matrix (settled — **ADR-471** ratified the nea
   placed at the chain tip, and git's base-direction heuristic is not something to
   assume. **The generator must therefore record the id of the object with the
   *maximum* chain depth, read empirically from `git verify-pack -v`** (SETTLED —
-  ADR-471 ratifies the `verify-pack -v` deepest-object selection; never assume HEAD or
+  R-471 ratifies the `verify-pack -v` deepest-object selection; never assume HEAD or
   root). This is deterministic (same seed + same git → same pack → same deepest object)
   and correct regardless of git's chosen base direction.
 
@@ -195,7 +195,7 @@ Load-bearing readings from this matrix (settled — **ADR-471** ratified the nea
 ### What "memory pressure" means here (two signals, cleanly split)
 
 Memory pressure is measured through **two separate signals** that never contaminate each
-other (SETTLED — ADR-473 ratifies memory capture IN scope, kept out of the timed path):
+other (SETTLED — R-473 ratifies memory capture IN scope, kept out of the timed path):
 
 - **vitest bench = wall-clock.** The `.bench.ts` scenarios stay **timing-only**. `vitest
   bench` has no heap/RSS capture, and per-iteration `process.memoryUsage()` sampling
@@ -225,7 +225,7 @@ The two workloads and what each stresses:
      footprint tracks the objects touched, not the ~500 MB pack. (Gated behind
      `TSGIT_BENCH_LARGE`, like the timing scenario.)
 
-Real heap/RSS numbers for both workloads are delivered here (ADR-473), via the separate
+Real heap/RSS numbers for both workloads are delivered here (R-473), via the separate
 probe — **not** faked inside the timing harness, and **not** deferred to 26.3. The 26.3
 per-command profile harness (a general, all-commands memory harness) remains a separate,
 broader item; this probe is narrow — just these two workloads.
@@ -240,7 +240,7 @@ broader item; this probe is narrow — just these two workloads.
   shape is a **different generation strategy** from the multi-blob fast-import, so it
   needs its own streaming path — but it reuses the same cache/rename/meta machinery
   (`ensureScaledFixture`, `cacheDirFor`, `readCachedMeta`, atomic rename).
-- **Field semantics — SETTLED (ADR-474):** `FixtureSpec` today is
+- **Field semantics — SETTLED (R-474):** `FixtureSpec` today is
   `{ label; commits; blobs; blobBytes }` where `blobs` = total distinct blobs, which is
   meaningless for a single evolving path. The ratified topology adds a **`strategy:
   'multi' | 'evolving'` discriminant** plus explicit **`deltaDepth`/`deltaWindow`**
@@ -250,7 +250,7 @@ broader item; this probe is narrow — just these two workloads.
   is not a file count). The `resolveScaledContext` `given` phrase currently interpolates
   `${spec.commits} commits, ${spec.blobs} blobs` — for the delta-chain shape it must read
   sensibly (e.g. "N commits, deep delta chains"); with the resolver generalisation
-  (candidate #6 / ADR-474) the scenario passes the explicit `DELTA_CHAIN_FIXTURE` and the
+  (candidate #6 / R-474) the scenario passes the explicit `DELTA_CHAIN_FIXTURE` and the
   `given` branches off `strategy`. No `FIXTURE_GENERATOR_VERSION` bump (see below).
 - New generation strategy: `streamFastImport` currently writes `BLOBS_PER_COMMIT` fresh
   random blobs per commit. The delta-chain strategy writes **one path** (`evolving.dat`)
@@ -268,8 +268,8 @@ broader item; this probe is narrow — just these two workloads.
   step is required.
 - `generateInto` currently ends with `git repack -ad --quiet`. The delta-chain path
   must run `git repack -adf --depth=50 --window=250 --quiet` instead (the `-f`
-  forces a full recompute so `--depth`/`--window` actually apply). SETTLED (ADR-471 +
-  ADR-474): `--depth=50 --window=250` (chain ≈ 43) are the pinned knobs, carried on the
+  forces a full recompute so `--depth`/`--window` actually apply). SETTLED (R-471 +
+  R-474): `--depth=50 --window=250` (chain ≈ 43) are the pinned knobs, carried on the
   spec as `deltaDepth`/`deltaWindow` and applied when `strategy === 'evolving'`; the
   `multi` strategy keeps today's `git repack -ad --quiet` unchanged.
 - `firstBlobId` today = `HEAD:d0/f0.dat`. For the delta-chain fixture the interesting
@@ -280,14 +280,14 @@ broader item; this probe is narrow — just these two workloads.
   id from `git verify-pack -v`** — parse the blob line whose chain-depth column is the
   maximum — and record that as `firstBlobId`. Keep the `firstBlobId` field name (the
   `ScaledFixture` contract); it now names the **deepest-chain object** for this
-  fixture. SETTLED (ADR-471): select the deepest object by parsing `git verify-pack -v`
+  fixture. SETTLED (R-471): select the deepest object by parsing `git verify-pack -v`
   and picking the blob line with the maximum chain-depth column — the authoritative,
   deterministic source; never assume HEAD or root.
 - `verify-pack -v` blob line format (pinned): `<oid> blob <size> <packed-size>
   <offset> <chain-depth> <base-oid>` for deltified objects; a base (non-delta) line
   has **no** chain-depth/base-oid columns. The generator picks the `<oid>` whose
   `<chain-depth>` is maximal. Run it env-isolated (as with every `git` call here).
-- `FIXTURE_GENERATOR_VERSION`: **NO bump — SETTLED (ADR-474).** Adding a new label is a
+- `FIXTURE_GENERATOR_VERSION`: **NO bump — SETTLED (R-474).** Adding a new label is a
   pure addition: the `medium`/`large` cache shapes are untouched, so their caches stay
   valid and only the new `delta-chain-v1` cache dir is created. Editing the generator file
   already re-keys CI's `actions/cache` (keyed on `hashFiles('…/fixture-generator.ts')`).
@@ -305,7 +305,7 @@ seeded xorshift32 mutation, one file → fully reproducible pack. Cache-keyed by
 - New file: `test/bench/delta-chain-read.bench.ts` (naming mirrors
   `pack-read-scale.bench.ts` / `read-blob.bench.ts`).
 - The deep-delta fixture is small and label-specific — it does **not** ride the
-  `TSGIT_BENCH_LARGE` env toggle (that only swaps medium↔large). SETTLED (ADR-474,
+  `TSGIT_BENCH_LARGE` env toggle (that only swaps medium↔large). SETTLED (R-474,
   candidate #6): **generalise `resolveScaledContext(spec?)` / `scaledScenario`** to accept
   an explicit `FixtureSpec`, defaulting to the env-driven medium/large spec so all five
   existing zero-arg call sites stay byte-for-byte compatible. The delta-chain scenario
@@ -320,7 +320,7 @@ seeded xorshift32 mutation, one file → fully reproducible pack. Cache-keyed by
     `afterAll(dispose)`; `sut` re-reads it → LRU base hits.
   - `deepId = fixture.firstBlobId as ObjectId` — for this fixture `firstBlobId` holds
     the **deepest-chain object** (Part A), so reading it walks the longest chain.
-- **Baseline — SETTLED (ADR-474, candidate #5):** include the `isomorphic-git` baseline
+- **Baseline — SETTLED (R-474, candidate #5):** include the `isomorphic-git` baseline
   (`git.readBlob({ fs, dir, oid })`) — the fixture is tiny, iso-git is not impractically
   slow here, and a comparative delta-chain-reader number is the point.
 - Symbols: `openRepository` from `../../src/index.node.js`, `ObjectId` from
@@ -332,7 +332,7 @@ seeded xorshift32 mutation, one file → fully reproducible pack. Cache-keyed by
 
 ### Part C — Large-pack memory-pressure scenario
 
-**Pre-chewed context** — SETTLED (ADR-472): reuse `LARGE_FIXTURE`, spread read,
+**Pre-chewed context** — SETTLED (R-472): reuse `LARGE_FIXTURE`, spread read,
 tsgit-only, gated behind `TSGIT_BENCH_LARGE`.
 - Reuse the existing `LARGE_FIXTURE` (already a 200 000-object / ~500 MB single pack —
   ample pressure; a purpose-built larger fixture buys nothing and would blow the CI
@@ -356,14 +356,14 @@ tsgit-only, gated behind `TSGIT_BENCH_LARGE`.
   (If the planner prefers not to reproduce the path convention, export `blobPath` from the
   generator — a trivial, side-effect-free addition on the already-uncovered support
   surface — and import it; either path is fine.)
-- Baseline — SETTLED (ADR-472): **tsgit-only** for the multi-object spread at large scale
+- Baseline — SETTLED (R-472): **tsgit-only** for the multi-object spread at large scale
   (iso-git's repeated `readBlob` over a 200k pack is impractically slow) — matches
   `log-scale`/`status-scale`, which are also tsgit-only at scale;
   `BenchComparison.baseline` is optional by design.
 
 ### Part E — Memory probe (RSS/heap capture)
 
-SETTLED (ADR-473): real RSS + `heapUsed` are captured for **both** memory-pressure
+SETTLED (R-473): real RSS + `heapUsed` are captured for **both** memory-pressure
 workloads, in a **separate harness** outside the `vitest bench` timed path — the
 `.bench.ts` scenarios stay wall-clock-only; this probe is its own path so neither signal
 contaminates the other.
@@ -460,7 +460,7 @@ carries **no coverage or mutation obligation**, exactly the precedent set by
   pre-warms the (fast, small) delta-chain fixture before `bench:summary`. The
   large-pack scenario stays gated (no `TSGIT_BENCH_LARGE` in CI) so it is skipped and
   costs nothing.
-- **Memory probe in CI (Part E) — SETTLED (ADR-473 wiring):** add a `bench:memory` step to
+- **Memory probe in CI (Part E) — SETTLED (R-473 wiring):** add a `bench:memory` step to
   `bench.yml` after `bench:summary`, running the **fast delta-chain memory probe only**
   (`npm run bench:memory`, which under `node --expose-gc` measures the delta-chain
   workload and skips the large-pack one since `TSGIT_BENCH_LARGE` is unset in CI) — mirror
@@ -497,20 +497,20 @@ carries **no coverage or mutation obligation**, exactly the precedent set by
 - **Memory probe, large fixture without `TSGIT_BENCH_LARGE`** → the large-pack workload is
   skipped (only the delta-chain workload runs), mirroring the timing scenario's gate.
 
-## Decisions (ratified — ADR-471..474)
+## Decisions (ratified — R-471..R-474)
 
 Every candidate below is **settled**; the ADR that closed it is named. Nothing here is
 open.
 
 | # | Choice | Outcome (settled) | ADR |
 |---|---|---|---|
-| 1 | How to force deep chains — content strategy + depth/window knobs | Evolving single 4 KiB blob mutated ~1 %/commit + `git repack -adf --depth=50 --window=250` → max chain ≈ **43** (near-cap). **User-ratified** the near-cap depth over the git-default-window moderate (chain 37); `--depth=50` is the hard ceiling (`--depth=100` → chain 85 → `DELTA_CHAIN_TOO_DEEP`). | ADR-471 |
-| 2 | Large-pack memory-pressure fixture + workload | **Reuse `LARGE_FIXTURE`**, read a deterministic **spread of objects** across the pack in one measured call, **gated by `TSGIT_BENCH_LARGE`**. Adopted as recommended. | ADR-472 |
-| 3 | Fixture topology + delta-chain spec shape | New `'delta-chain'` label + `DELTA_CHAIN_FIXTURE`, a separate `streamEvolvingFastImport` builder in the **same** generator file (shared cache/rename machinery), a **`strategy: 'multi' \| 'evolving'` discriminant** + explicit `deltaDepth`/`deltaWindow` (blobs led by the discriminant), and **no `FIXTURE_GENERATOR_VERSION` bump** (pure addition). The field-semantics sub-question is closed to the discriminant form. Adopted as recommended. | ADR-474 |
-| 4 | What to measure — is heap / peak-RSS in scope? | **IN scope. User-ratified — deviates from the design's timing-only recommendation.** Real RSS + `heapUsed` are captured for both workloads by a **separate memory probe** (Part E) under `node --expose-gc`, kept **out of the `vitest bench` timed path** (the honour of the design's noise concern); emitted as its own artifact, never merged into the timing summary. | ADR-473 |
-| 5 | isomorphic-git baseline per scenario | Deep-delta = **comparative** (include iso-git, tiny fixture); large-pack spread = **tsgit-only** (iso-git impractically slow at 200k). Adopted as recommended. | ADR-472, ADR-474 |
-| 6 | How the delta-chain scenario resolves its fixture | **Generalise `resolveScaledContext(spec?)` / `scaledScenario`** to accept an explicit `FixtureSpec`, defaulting to the env-driven medium/large spec so all five zero-arg call sites stay compatible; the delta-chain scenario passes `DELTA_CHAIN_FIXTURE` explicitly. Adopted as recommended. | ADR-474 |
-| 7 | How the generator finds the deepest-chain object to record as `firstBlobId` | **Parse `git verify-pack -v`** and pick the blob line with the maximum chain-depth column — the authoritative, deterministic source; never assume HEAD or root (the pin proved HEAD is the *base*, depth 1). Folded in as settled. | ADR-471 |
+| 1 | How to force deep chains — content strategy + depth/window knobs | Evolving single 4 KiB blob mutated ~1 %/commit + `git repack -adf --depth=50 --window=250` → max chain ≈ **43** (near-cap). **User-ratified** the near-cap depth over the git-default-window moderate (chain 37); `--depth=50` is the hard ceiling (`--depth=100` → chain 85 → `DELTA_CHAIN_TOO_DEEP`). | R-471 |
+| 2 | Large-pack memory-pressure fixture + workload | **Reuse `LARGE_FIXTURE`**, read a deterministic **spread of objects** across the pack in one measured call, **gated by `TSGIT_BENCH_LARGE`**. Adopted as recommended. | R-472 |
+| 3 | Fixture topology + delta-chain spec shape | New `'delta-chain'` label + `DELTA_CHAIN_FIXTURE`, a separate `streamEvolvingFastImport` builder in the **same** generator file (shared cache/rename machinery), a **`strategy: 'multi' \| 'evolving'` discriminant** + explicit `deltaDepth`/`deltaWindow` (blobs led by the discriminant), and **no `FIXTURE_GENERATOR_VERSION` bump** (pure addition). The field-semantics sub-question is closed to the discriminant form. Adopted as recommended. | R-474 |
+| 4 | What to measure — is heap / peak-RSS in scope? | **IN scope. User-ratified — deviates from the design's timing-only recommendation.** Real RSS + `heapUsed` are captured for both workloads by a **separate memory probe** (Part E) under `node --expose-gc`, kept **out of the `vitest bench` timed path** (the honour of the design's noise concern); emitted as its own artifact, never merged into the timing summary. | R-473 |
+| 5 | isomorphic-git baseline per scenario | Deep-delta = **comparative** (include iso-git, tiny fixture); large-pack spread = **tsgit-only** (iso-git impractically slow at 200k). Adopted as recommended. | R-472, R-474 |
+| 6 | How the delta-chain scenario resolves its fixture | **Generalise `resolveScaledContext(spec?)` / `scaledScenario`** to accept an explicit `FixtureSpec`, defaulting to the env-driven medium/large spec so all five zero-arg call sites stay compatible; the delta-chain scenario passes `DELTA_CHAIN_FIXTURE` explicitly. Adopted as recommended. | R-474 |
+| 7 | How the generator finds the deepest-chain object to record as `firstBlobId` | **Parse `git verify-pack -v`** and pick the blob line with the maximum chain-depth column — the authoritative, deterministic source; never assume HEAD or root (the pin proved HEAD is the *base*, depth 1). Folded in as settled. | R-471 |
 
 ## Test strategy
 
@@ -564,10 +564,10 @@ open.
 - **The general 26.3 per-command profile harness** — a broad, all-commands memory/CPU
   harness is still 26.3. The Part E probe here is **narrow**: just the two memory-pressure
   workloads (deep-delta read + large-pack spread). Real RSS/heap for *those two* is IN
-  scope (ADR-473, Part E); a general profile harness that covers every command is not.
+  scope (R-473, Part E); a general profile harness that covers every command is not.
 - **Merging memory numbers into the timing summary** — the probe emits its own
   `memory.json`/`memory.md` artifact; `reports/benchmarks/summary.md` stays timing-only
-  (ADR-473). Cross-plotting timing vs memory is not built here.
+  (R-473). Cross-plotting timing vs memory is not built here.
 - **Per-command profile capture (26.3)** — this only *adds the two scenarios + narrow
   probe* so 26.3's baseline covers them; the general profile harness itself is separate.
 - **CI regression gate (26.5)** — thresholding the `bench:summary` diff is a later item;

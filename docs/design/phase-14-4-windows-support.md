@@ -34,7 +34,7 @@ Out of scope:
 - Mutation testing on Windows (covered by Phase 15.4 — per-OS mutation tracking).
 - Integration tests on Windows (the `git-http-backend` CGI stack is POSIX-only;
   already documented in `test/integration/network/clone-http-backend.test.ts`
-  and reaffirmed by ADR-041).
+  and reaffirmed by R-041).
 - E2E / Playwright on Windows (Linux runner already covers Chromium/Firefox/WebKit).
 - Mass refactor of `node:fs` calls to `node:fs/promises.native` variants. This
   phase only touches the call sites where Windows correctness demands it.
@@ -93,7 +93,7 @@ keep `NodeFileSystem` testable per-instance (the contract suite spins up a
 fresh instance per test).
 
 The cache is a `Promise<string>` to deduplicate concurrent first calls; the
-class never mutates after the promise resolves. See ADR-042.
+class never mutates after the promise resolves. See R-042.
 
 ### 2.2 The contract-test mixed-separator problem
 
@@ -137,7 +137,7 @@ those to `PERMISSION_DENIED` when `data.reason === 'ELOOP'`). We need:
    (a `EACCES` on a real file is still a real permission error).
 2. **`mapErrno` adds an `ELOOP` arm.** Currently `ELOOP` falls to the default
    (`UNSUPPORTED_OPERATION`); broadening to a first-class `PERMISSION_DENIED`
-   keeps cross-platform parity for the symlink-refusal contract. ADR-043
+   keeps cross-platform parity for the symlink-refusal contract. R-043
    captures why this lives in `mapErrno` rather than in each call site.
 
 The post-`lstat` discriminator in `openWithNoFollow` is non-trivial — see
@@ -157,7 +157,7 @@ removed. The coverage upload `if:` clause stays Linux-only (Node 22) so the
 artifact name remains unique; the per-OS coverage artifact for Windows is
 not required for the gate.
 
-ADR-044 covers the criteria: re-include the cell as soon as the suite is
+R-044 covers the criteria: re-include the cell as soon as the suite is
 green, AND keep mutation/integration/E2E on Linux because their cost
 already saturates the GitHub Actions concurrency limit.
 
@@ -247,7 +247,7 @@ Node adapter (paths flowing into `realpath` must use the platform separator).
 
 ### 3.3 `openWithNoFollow` — broaden the Windows refusal surface
 
-After ADR-043, `mapErrno(ELOOP)` already returns `PERMISSION_DENIED`, so
+After R-043, `mapErrno(ELOOP)` already returns `PERMISSION_DENIED`, so
 the POSIX rewrap collapses entirely. The remaining work in `openWithNoFollow`
 is the Windows-only discriminator that absorbs `EACCES`/`EPERM` rewraps
 ONLY when the leaf is a symlink:
@@ -448,19 +448,19 @@ convention.
 
 The five decisions below are captured as ADRs; the design summarises them.
 
-- **ADR-041: dev-vs-CI testing strategy** — develop on macOS with
+- **R-041: dev-vs-CI testing strategy** — develop on macOS with
   platform-mocked unit tests + run a draft PR against `windows-latest` for
   end-to-end validation. The mocked tests are the gate; the real-runner
   tests catch the residual quirks the mocks miss.
-- **ADR-042: 8.3 short-name canonicalisation via lazy realpath cache** —
+- **R-042: 8.3 short-name canonicalisation via lazy realpath cache** —
   rather than canonicalise at construction (sync, can't `await`), cache
   the realpath promise on the instance.
-- **ADR-043: errno mapping placement** — `ELOOP` becomes first-class in
+- **R-043: errno mapping placement** — `ELOOP` becomes first-class in
   `mapErrno`; the Windows-symlink discriminator stays in `openWithNoFollow`
   because it needs the pre-lstat result.
-- **ADR-044: CI matrix inclusion criteria** — `unit-tests` × Windows = YES;
+- **R-044: CI matrix inclusion criteria** — `unit-tests` × Windows = YES;
   mutation / integration / E2E = Linux-only for cost.
-- **ADR-045: separator normalisation policy at the adapter boundary** —
+- **R-045: separator normalisation policy at the adapter boundary** —
   the adapter accepts mixed-separator input (real-world Windows tools
   produce them) but emits platform-native separators internally; the
   domain validator's `\` rejection stays unchanged (domain paths flow
@@ -499,14 +499,14 @@ complementary tests.
 
 ## 9. Post-merge architectural changes
 
-The decisions captured in §6 (ADRs 041–045) framed the work up-front,
+The decisions captured in §6 (R-041–R-045) framed the work up-front,
 but the implementation evolved further mid-PR. Three architectural
 pivots happened after the design was signed off and before merge; they
-are documented retrospectively in ADRs 046–048 and summarised here so
+are documented retrospectively in R-046–R-048 and summarised here so
 future readers do not have to diff against the merged code to recover
 the rationale.
 
-### 9.1 From `platform.ts` to `PathPolicy` (ADR-046)
+### 9.1 From `platform.ts` to `PathPolicy` (R-046)
 
 The design's §3.2 sketched a tiny `src/adapters/node/platform.ts`
 module exporting `isWindows()` and `normalizeForCompare()` as
@@ -520,9 +520,9 @@ path operation the adapter needs in one cohesive value — with
 `selectNativePolicy(platform)` pure helper so both arms of the host
 selection ternary are unit-testable. `NodeFileSystem`'s constructor
 gained `pathPolicy: PathPolicy = nativePolicy` as an optional second
-argument. See [ADR-046](../adr/046-path-policy-abstraction.md).
+argument. See [R-046](../RULINGS.md).
 
-### 9.2 `FsOperations` DI replaces `vi.mock` (ADR-047)
+### 9.2 `FsOperations` DI replaces `vi.mock` (R-047)
 
 The original test plan kept `vi.mock('node:fs/promises', …)` for
 fault-injection cases. Once two `NodeFileSystem` instances with
@@ -535,9 +535,9 @@ adapter actually uses. Tests pass per-instance fakes via a
 file dissolved into the new `node-file-system-injected.test.ts`
 which exercises POSIX-shaped and Windows-shaped adapters in the
 same file without module-level mocks. See
-[ADR-047](../adr/047-fs-operations-dependency-injection.md).
+[R-047](../RULINGS.md).
 
-### 9.3 Platform-segregated integration folders (ADR-048)
+### 9.3 Platform-segregated integration folders (R-048)
 
 `test/unit/` (per the §4.1 plan) gained zero `describe.skipIf` blocks
 after the PathPolicy/FsOps refactor: the simulated-platform tests
@@ -552,23 +552,23 @@ Windows symlink privileges). Two new Vitest projects
 matching CI jobs run them on the platform that can satisfy the
 assertions. Lint-staged is locked to `--project unit` so commit
 hooks stay host-agnostic. See
-[ADR-048](../adr/048-platform-segregated-test-folders.md).
+[R-048](../RULINGS.md).
 
 ### 9.4 Summary of refactored layout
 
 ```
 src/adapters/node/
 ├─ node-file-system.ts          # consumes PathPolicy + FsOperations via DI
-├─ path-policy.ts               # ADR-046 (NEW)
-└─ fs-operations.ts             # ADR-047 (NEW)
+├─ path-policy.ts               # R-046 (NEW)
+└─ fs-operations.ts             # R-047 (NEW)
 
 test/
 ├─ unit/adapters/node/
 │  ├─ node-file-system.test.ts            # cross-platform behaviour
 │  ├─ node-file-system-injected.test.ts   # PathPolicy + FsOps DI scenarios (NEW)
 │  └─ path-policy.test.ts                 # NEW
-├─ integration/posix-only/                # ADR-048 (NEW folder)
-└─ integration/win-only/                  # ADR-048 (NEW folder)
+├─ integration/posix-only/                # R-048 (NEW folder)
+└─ integration/win-only/                  # R-048 (NEW folder)
 ```
 
 The original §2 architecture diagram in this document refers to

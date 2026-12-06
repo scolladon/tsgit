@@ -26,10 +26,10 @@ present on disk.
 
 | # | Decision |
 |---|----------|
-| [083](../adr/083-submodule-api-surface.md) | `submodules` tier-1 command + `walkSubmodules` primitive iterator |
-| [084](../adr/084-submodule-data-source.md) | Data source is a tree-ish (default `HEAD`), not the working tree / index |
-| [085](../adr/085-nested-submodule-recursion.md) | Recursion derives a child `Context` per nested submodule; gitdir at `${gitDir}/modules/<name>`; uninitialised → skipped; cycle + depth guarded; `recursive` opt-in |
-| [086](../adr/086-gitmodules-ini-reuse.md) | `.gitmodules` reuses the exported `.git/config` INI section tokenizer |
+| [R-083](../RULINGS.md) | `submodules` tier-1 command + `walkSubmodules` primitive iterator |
+| [R-084](../RULINGS.md) | Data source is a tree-ish (default `HEAD`), not the working tree / index |
+| [R-085](../RULINGS.md) | Recursion derives a child `Context` per nested submodule; gitdir at `${gitDir}/modules/<name>`; uninitialised → skipped; cycle + depth guarded; `recursive` opt-in |
+| [R-086](../RULINGS.md) | `.gitmodules` reuses the exported `.git/config` INI section tokenizer |
 
 ## Types
 
@@ -131,12 +131,12 @@ src/
 ```
 
 No new domain module. `.gitmodules` parsing reuses the INI tokenizer already
-living in the `config-read` primitive (ADR-086); `config-read` is a sibling
+living in the `config-read` primitive (R-086); `config-read` is a sibling
 primitive, so `walk-submodules` importing it respects the layering
 (`primitives → primitives` is allowed; `read-tree` already imports
 `read-object`).
 
-## INI tokenizer reuse (ADR-086)
+## INI tokenizer reuse (R-086)
 
 `config-read.ts` already contains a complete, lenient git-config INI tokenizer:
 `collectSections` joins backslash continuations, strips `#`/`;` comments
@@ -435,19 +435,19 @@ so `submodules` and `walkSubmodules` are covered, including the post-`dispose`
 
 ## Key design decisions
 
-1. **Tree-ish source, not the index** (ADR-084). Deterministic, works in bare
+1. **Tree-ish source, not the index** (R-084). Deterministic, works in bare
    repos, and `.gitmodules`-in-a-tree is exactly "recurse into `.gitmodules`".
    The cost — a full recursive `walkTree` to locate gitlinks — is accepted;
    gitlinks can exist without a `.gitmodules` row, so the walk cannot be pruned
    to known submodule paths.
-2. **Command + primitive pair** (ADR-083). Every facade member is a function;
+2. **Command + primitive pair** (R-083). Every facade member is a function;
    a bare `AsyncIterable` property would break that. `log`/`walkCommits` is the
    precedent: the command materialises, the primitive streams.
-3. **Child `Context` by `layout` swap** (ADR-085). Recursion needs the nested
+3. **Child `Context` by `layout` swap** (R-085). Recursion needs the nested
    submodule's object store. Ports are gitdir-agnostic, so swapping `layout`
    on a spread `Context` is enough — no adapter re-composition, no call into
    `openRepository` from a primitive (which would invert the layering).
-4. **Reuse the INI tokenizer** (ADR-086). `.gitmodules` is git-config INI;
+4. **Reuse the INI tokenizer** (R-086). `.gitmodules` is git-config INI;
    duplicating the tokenizer would trip the duplicate-code gate and violate
    DRY. Exporting it from the sibling `config-read` primitive is the minimal,
    layering-clean move.

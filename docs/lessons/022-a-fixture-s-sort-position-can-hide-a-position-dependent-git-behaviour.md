@@ -9,7 +9,7 @@ trigger: a cross-tool twin and a hand probe of the same shape disagree, both aga
 evidence:
   - test/integration/stash-push-reset-interop.test.ts
   - test/integration/occupant-displacement-fixtures.ts
-  - docs/adr/1106-stash-push-keeps-the-index-id-of-a-same-gitlink-type-change-that-leads-its-diff.md
+  - docs/RULINGS.md:1112
 source: { run: stash-apply-dir-file-replacement, phase: review, date: 2026-10-28 }
 status: active
 supersedes: []
@@ -44,5 +44,5 @@ Name the position in the row title when it matters.
 - `test/integration/occupant-displacement-fixtures.ts`: the harness seeds `keep` and the fixture files, so a
   gitlink named `sub` is always the last changed path.
 - `test/integration/stash-push-reset-interop.test.ts`: the same-gitlink projection rows, seeded first and last.
-- `docs/adr/1106-stash-push-keeps-the-index-id-of-a-same-gitlink-type-change-that-leads-its-diff.md`: the rule
+- `R-1106`: the rule
   and the probes that pinned it.

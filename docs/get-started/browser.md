@@ -101,7 +101,7 @@ That entry can be a directory or a `gitdir:` pointer file — e.g. a submodule's
 
 ## Bare repositories and explicit layout
 
-The browser has no discovery walk — OPFS's root is `/`, so `dirname('/') === '/'` terminates on the first step (ADR-538). `gitDir` and `workDir` therefore don't skip a walk the way they do on Node/Memory; instead `gitDir` **overrides the fixed entry itself** (superseding `gitDirName` when both are given), and `workDir` names a working tree elsewhere in the sandbox. Relative values resolve against the root work dir, the same "relative resolves against cwd" rule the Node/Memory adapters follow.
+The browser has no discovery walk — OPFS's root is `/`, so `dirname('/') === '/'` terminates on the first step (R-538). `gitDir` and `workDir` therefore don't skip a walk the way they do on Node/Memory; instead `gitDir` **overrides the fixed entry itself** (superseding `gitDirName` when both are given), and `workDir` names a working tree elsewhere in the sandbox. Relative values resolve against the root work dir, the same "relative resolves against cwd" rule the Node/Memory adapters follow.
 
 `commonDir` rides the same fixed-entry resolution: it overrides whichever common dir the fixed entry would otherwise resolve — the file-derived value, or a `gitdir:` pointer's own `commondir` — and a relative value resolves against the root work dir the same way `gitDir`/`workDir` do. Unlike `ceilingDirs` below, `commonDir` **does** take effect here: there's no walk to skip, but the fixed entry itself still honours the override.
 

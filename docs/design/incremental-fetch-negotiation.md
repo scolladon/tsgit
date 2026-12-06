@@ -2,9 +2,9 @@
 
 > Brief: make `fetch` retrieve new objects when the client holds a base — the remote
 > advances `C0 → C1`, the client has `C0`, and `fetch` must pull `C1`. Backlog 25.3.
-> Status: revised against ratified [ADR-450](../adr/450-fetch-protocol-v2-with-v1-fallback.md) /
-> [ADR-451](../adr/451-fetch-v1-fallback-framing-and-multi-ack.md) /
-> [ADR-452](../adr/452-empty-pack-suppression-and-everything-local.md) → self-reviewed ×3.
+> Status: revised against ratified [R-450](../RULINGS.md) /
+> [R-451](../RULINGS.md) /
+> [R-452](../RULINGS.md) → self-reviewed ×3.
 
 ## Context
 
@@ -12,11 +12,11 @@
 (`application/commands/internal/upload-pack-client.ts` + `refs-discovery.ts`) and one
 pack-fetch primitive (`application/primitives/fetch-pack.ts` → `downloadPack`). Discovery and
 exchange both go through the transport-agnostic `GitServiceSession` seam
-([ADR-434](../adr/434-git-service-session-transport-seam.md)) so the same code path serves HTTP
+([R-434](../RULINGS.md)) so the same code path serves HTTP
 and SSH. Two prior ADRs shaped the current v1-only wire:
 
-- [ADR-005](../adr/005-clone-protocol-v1.md) — Smart-HTTP **protocol v1** only; single round.
-- [ADR-010](../adr/010-fetch-haves-strategy.md) — **Strategy 1**: derive `have`s from a capped
+- [R-005](../RULINGS.md) — Smart-HTTP **protocol v1** only; single round.
+- [R-010](../RULINGS.md) — **Strategy 1**: derive `have`s from a capped
   (`MAX_HAVES = 256`) graph walk over `refs/remotes/<remote>/*`, send them all plus `done`, and
   receive the pack in **one round-trip**.
 
@@ -31,23 +31,23 @@ blocks the submodule incremental-update path (24.1b refuses `OBJECT_NOT_FOUND`).
 The first design recommended the minimal v1 framing fix. The user **ratified a larger
 architecture**:
 
-- **[ADR-450]** — Adopt smart-HTTP **protocol v2 as the primary negotiation** for discovery
+- **[R-450]** — Adopt smart-HTTP **protocol v2 as the primary negotiation** for discovery
   (hence clone) and fetch, opting in via the `Git-Protocol: version=2` request header. When the
   server does not advertise `version 2`, **fall back to a corrected v1**. Neither path regresses.
-- **[ADR-451]** — On the **v1 fallback**, fix the `compute-end` request framing (the spurious
+- **[R-451]** — On the **v1 fallback**, fix the `compute-end` request framing (the spurious
   `0000` before `done`) and **advertise `multi_ack_detailed`** (stop stripping it).
-- **[ADR-452]** — Protocol-agnostic faithfulness: **suppress empty-pack artifacts** (a 0-object
+- **[R-452]** — Protocol-agnostic faithfulness: **suppress empty-pack artifacts** (a 0-object
   pack writes nothing to disk) and **short-circuit fully-local fetches** (`everything_local` —
   skip the negotiation exchange when every want is already present locally).
 
-v2 is HTTP-only (ADR-450 says "smart-HTTP"); SSH continues on the corrected v1 path (see
-sub-decision **D5**). The `decodePktStream` `v2` flag ADR-005 preserved "for the future
+v2 is HTTP-only (R-450 says "smart-HTTP"); SSH continues on the corrected v1 path (see
+sub-decision **D5**). The `decodePktStream` `v2` flag R-005 preserved "for the future
 implementation" is now used.
 
 ### Empirical root cause of the v1 defect (pinned against real `git` + `git-http-backend`, git 2.55.0)
 
 *This section is preserved verbatim from the first design — it is the pinned root-cause work and
-still governs the v1 fallback path (ADR-451).*
+still governs the v1 fallback path (R-451).*
 
 The domain layer is already negotiation-capable: `domain/protocol/upload-pack.ts`
 `buildUploadPackRequest` emits `have` lines + an optional `done`, and `parseUploadPackResponse`
@@ -81,7 +81,7 @@ The existing unit tests encode the gap exactly: `upload-pack.test.ts` covers `ha
 round → `want / flush / have / have / flush`), but there is **no test for `haves: [...]` +
 `done: true`** — the incremental case.
 
-### Pinned v1 wire matrix (the fallback path — ADR-451)
+### Pinned v1 wire matrix (the fallback path — R-451)
 
 Raw POSTs of each request framing to a real `git-http-backend` serving a repo advanced
 `C0 → C1` (`have C0`, `want C1`; `GIT_*` scrubbed, signing off, `GIT_CONFIG_NOSYSTEM=1`):
@@ -100,13 +100,13 @@ Findings that drive the v1 fallback design:
 1. **The framing fix alone fixes the v1 bug** (B): removing the spurious flush before `done` makes
    the server return the pack — *without* `multi_ack_detailed`.
 2. **`multi_ack_detailed` changes only the ACK wire, not the result** (B vs D produce the *same*
-   pack for the same `have`/`want`/`done`). ADR-451 un-strips it for wire fidelity to git; the
+   pack for the same `have`/`want`/`done`). R-451 un-strips it for wire fidelity to git; the
    `common` ACK lines are already parsed by `parseAckLine`.
 3. **The trailing flush after `done` is optional** (C vs D are identical). tsgit emits none; no change.
 4. **After the fix, a no-op fetch returns an empty (0-object) pack, not zero bytes** (E) —
-   handled by ADR-452's empty-pack suppression + `everything_local` short-circuit.
+   handled by R-452's empty-pack suppression + `everything_local` short-circuit.
 
-### Pinned v2 wire matrix (the primary path — ADR-450, NEW empirical work)
+### Pinned v2 wire matrix (the primary path — R-450, NEW empirical work)
 
 Captured with `GIT_TRACE_PACKET=1` against real git 2.55.0 upload-pack — both stateless-rpc over
 `git-http-backend` (with the `Git-Protocol` header forwarded to `GIT_PROTOCOL`) and file://
@@ -164,7 +164,7 @@ object-format=sha1\n
 ofs-delta\n              ← tsgit sends its supported arg subset (strips thin-pack, no-progress — see below)
 want <C1>\n
 have <C0>\n              ← ≤ MAX_HAVES, single round
-done\n                   ← tsgit appends `done` to force a single round (ADR-010 Strategy 1)
+done\n                   ← tsgit appends `done` to force a single round (R-010 Strategy 1)
 0000
 ```
 
@@ -194,7 +194,7 @@ wanted-refs, packfile}` (D3/section-parser design below). The interop test pins 
 
 **6. No-op fetch (everything already local)** — pinned: git issues `command=ls-refs` for
 discovery but **no `command=fetch`** and delivers **no packfile**. This is `everything_local`
-(ADR-452): git performs no negotiation exchange when every want is present locally.
+(R-452): git performs no negotiation exchange when every want is present locally.
 
 The two v2 additions vs v1: **section framing** (`0001` delim separating named sections,
 side-band inside `packfile`) and **the two-step discovery** (a capability-advertisement GET
@@ -308,7 +308,7 @@ and clone's want-derivation are untouched.
   negotiation seam passes only `deepen <n>` when a depth is set and `filter <spec>` when a
   filter is set — **no** `ofs-delta`/`include-tag`/`thin-pack`/`no-progress`; see "Deliberate
   minimalism in the v2 request arg set" below), `want <oid>` per want, `have <oid>` per have
-  (≤ `MAX_HAVES`), `done` (tsgit forces single-round per ADR-010), `0000`.
+  (≤ `MAX_HAVES`), `done` (tsgit forces single-round per R-010), `0000`.
 - **Section response parser** `parseV2FetchResponse(pktStream, { sideBand })`. A section-header
   dispatcher: read a data pkt-line = section name; consume that section until the next `0001`
   delim or the terminating `0000`; dispatch:
@@ -356,7 +356,7 @@ refs, and pack contents are byte-identical, this is a narrow, deliberate diverge
 git-faithfulness prime directive's wire-format expectation — pinned by the interop test suite's
 v2 negotiation goldens rather than by matching git's exact arg list.
 
-### 4. v1 fallback correctness (ADR-451)
+### 4. v1 fallback correctness (R-451)
 
 **Framing fix** in `domain/protocol/upload-pack.ts` `buildUploadPackRequest`. The have-list
 terminator depends on `done`:
@@ -378,7 +378,7 @@ already tolerates the resulting `ACK … common` lines. Single-round strategy re
 (≤256) haves + `done` in one POST; the `common` acks are read but the client terminates in that
 one round (not multi-round negotiation).
 
-### 5. everything_local + empty-pack suppression (ADR-452, protocol-agnostic)
+### 5. everything_local + empty-pack suppression (R-452, protocol-agnostic)
 
 **Existence probe (D1).** A **new** `hasObject(ctx, id): Promise<boolean>` primitive
 (`application/primitives/`) returns true iff `id` is present in a loose file **or** a pack
@@ -413,25 +413,25 @@ advertisement that claims `version 2` but omits the `fetch`/`ls-refs` command, o
 tsgit does not recognise → a new typed protocol error (`unexpectedV2Section` /
 `v2CommandUnsupported`) in `domain/protocol/error.js`, never a swallowed default.
 
-## Ratified decisions (ADRs 450–452) and open sub-decisions
+## Ratified decisions (R-450–R-452) and open sub-decisions
 
 ### Ratified (pre-decided by the user — recorded here, not re-opened)
 
 | ADR | Decision |
 |---|---|
-| [450](../adr/450-fetch-protocol-v2-with-v1-fallback.md) | **v2 primary, v1 fallback.** Adopt smart-HTTP protocol v2 as the primary negotiation for discovery (clone) and fetch via `Git-Protocol: version=2`; fall back to corrected v1 when the server does not advertise `version 2`. Supersedes ADR-005's v1-only deferral. |
-| [451](../adr/451-fetch-v1-fallback-framing-and-multi-ack.md) | **v1 fallback correctness.** Fix the `compute-end` framing (no flush before `done`); advertise `multi_ack_detailed`. Amends ADR-010 §Neutral. Retains ADR-010 single-round strategy. |
-| [452](../adr/452-empty-pack-suppression-and-everything-local.md) | **Faithfulness guards.** Suppress empty-pack artifacts; `everything_local` short-circuit. Protocol-agnostic. |
+| [R-450](../RULINGS.md) | **v2 primary, v1 fallback.** Adopt smart-HTTP protocol v2 as the primary negotiation for discovery (clone) and fetch via `Git-Protocol: version=2`; fall back to corrected v1 when the server does not advertise `version 2`. Supersedes R-005's v1-only deferral. |
+| [R-451](../RULINGS.md) | **v1 fallback correctness.** Fix the `compute-end` framing (no flush before `done`); advertise `multi_ack_detailed`. Amends R-010 §Neutral. Retains R-010 single-round strategy. |
+| [R-452](../RULINGS.md) | **Faithfulness guards.** Suppress empty-pack artifacts; `everything_local` short-circuit. Protocol-agnostic. |
 
 ### Open sub-decisions the ADRs left to design (≤3 alternatives each, with a recommendation)
 
 | # | Choice | Alternatives | Recommendation | Why |
 |---|---|---|---|---|
-| D1 | **Existence probe for `everything_local`** (ADR-452 says "the plan decides") | **A.** New `hasObject` primitive (loose + pack membership, no inflate, no promisor). **B.** Reuse `readObject` and catch `OBJECT_NOT_FOUND`. | **A** | B fires promisor network fetches on partial repos (defeats a local-only check), inflates/verifies for a boolean, and signals via exception. A is a cheap CQS query reusable by 24.1b + partial-clone. |
+| D1 | **Existence probe for `everything_local`** (R-452 says "the plan decides") | **A.** New `hasObject` primitive (loose + pack membership, no inflate, no promisor). **B.** Reuse `readObject` and catch `OBJECT_NOT_FOUND`. | **A** | B fires promisor network fetches on partial repos (defeats a local-only check), inflates/verifies for a boolean, and signals via exception. A is a cheap CQS query reusable by 24.1b + partial-clone. |
 | D2 | **v2 frame decoding** | **A.** The HTTP session always decodes `{ v2: true }` (SSH stays v1-decode). **B.** Thread a per-session version flag set after discovery. | **A** | v1 never emits `0001`/`0002` length frames, so always-v2 decode is byte-identical on the HTTP v1-fallback and avoids a stateful flag the session cannot know until after its first call. |
 | D3 | **`fetchPack` v1/v2 structure** | **A.** Split `fetchPack` into `negotiatePackBytes` (version-specific, injected) + shared `materializePack` (verify/walk/guard/write). **B.** Parameterise `downloadPack` with a builder+parser strategy pair. **C.** Sibling `fetchPackV2`. | **A** | The heavy tail (verify trailer, walk entries, empty-pack guard, write, `refreshPackRegistry`) is identical across versions; A shares it once and isolates the wire. C duplicates the tail; B tangles two response shapes in one function. |
 | D4 | **v2 module layout** | **A.** `domain/protocol/v2/` subfolder (`capabilities.ts`, `ls-refs.ts`, `fetch.ts`, `sections.ts`) re-exported from the protocol barrel. **B.** Flat `v2-*.ts` files in `domain/protocol/`. | **A** | Matches the many-small-files + kebab-case house style; keeps the ~600 LOC v2 surface cohesive and independently testable; barrel re-export keeps import sites stable. |
-| D5 | **v2 over SSH** | **A.** SSH stays on corrected v1 now; v2-over-SSH is a follow-on. **B.** Add `GIT_PROTOCOL=version=2` to the SSH channel env now. | **A** | ADR-450 scopes v2 to "smart-HTTP". v2-over-SSH needs the server to receive `GIT_PROTOCOL` (env-forwarding / `SetEnv`), a separate transport concern; the corrected v1 (ADR-451) already delivers incremental fetch over SSH (R7). |
+| D5 | **v2 over SSH** | **A.** SSH stays on corrected v1 now; v2-over-SSH is a follow-on. **B.** Add `GIT_PROTOCOL=version=2` to the SSH channel env now. | **A** | R-450 scopes v2 to "smart-HTTP". v2-over-SSH needs the server to receive `GIT_PROTOCOL` (env-forwarding / `SetEnv`), a separate transport concern; the corrected v1 (R-451) already delivers incremental fetch over SSH (R7). |
 | D6 | **Where version dispatch lives** | **A.** New `application/commands/internal/fetch-negotiation.ts` seam shared by clone+fetch. **B.** Fold into `refs-discovery.ts`/`upload-pack-client.ts`. **C.** Transport middleware. | **A** | A gives clone and fetch one dispatch seam (discovery + pack negotiation) without bloating the transport-agnostic discovery helper; C is wrong-layer (protocol parsing is not retry/auth policy). |
 
 ## Surface map (dependency-ordered, with proposed part boundaries)
@@ -440,7 +440,7 @@ Domain-tier logic (Parts 1–5) is unit-testable in `test/unit`; only Part 7 is
 `test/integration`. Front-loads the deliverable: Parts 1–2 make incremental fetch work on the v1
 fallback and hold faithfulness before the larger v2 surface lands.
 
-**Part 1 — v1 fallback framing fix + `multi_ack_detailed` (ADR-451).** Smallest, self-contained;
+**Part 1 — v1 fallback framing fix + `multi_ack_detailed` (R-451).** Smallest, self-contained;
 delivers incremental fetch on the fallback immediately.
 - `src/domain/protocol/upload-pack.ts` — `buildUploadPackRequest`: `done`-dependent have-list
   terminator (no flush before `done`).
@@ -451,7 +451,7 @@ delivers incremental fetch on the fallback immediately.
 - Tests: `test/unit/domain/protocol/upload-pack.test.ts` (new `Given haves and done=true` kill
   test), `upload-pack.properties.test.ts` (grammar invariant), `upload-pack-client` cap test.
 
-**Part 2 — empty-pack suppression + `everything_local` + `hasObject` (ADR-452).**
+**Part 2 — empty-pack suppression + `everything_local` + `hasObject` (R-452).**
 Protocol-agnostic; holds R2; composes with Part 1.
 - `src/application/primitives/has-object.ts` (new) — `hasObject(ctx, id)`; composes
   `getPackRegistry(ctx).lookup` (`pack-registry.ts`) + loose `ctx.fs.exists`.
@@ -594,10 +594,10 @@ incremental fetch over the corrected v1 path; HTTP is the primary faithfulness p
 - **v2 over SSH** — sub-decision D5; SSH uses the corrected v1 path. A follow-on adds
   `GIT_PROTOCOL` env-forwarding to the SSH channel.
 - **Multi-round v2 negotiation** (`ready`-driven progressive have batches, `wait-for-done`) — tsgit
-  forces a single round with `done` (ADR-010). The `wanted-refs`/multi-round machinery is parsed
+  forces a single round with `done` (R-010). The `wanted-refs`/multi-round machinery is parsed
   but not driven.
 - **`thin-pack` / `no-progress`** — still stripped on both v1 and v2 (`transport.md`); unrelated
   to negotiation.
-- **Changing `MAX_HAVES` or the haves-derivation walk** — ADR-010's 256-cap single walk retained
+- **Changing `MAX_HAVES` or the haves-derivation walk** — R-010's 256-cap single walk retained
   as-is for the v1 fallback; v2 sends the same haves + `done`.
 - **`pull` changes** — none; it composes (R6).

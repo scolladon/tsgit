@@ -1,6 +1,6 @@
 import type { ObjectId } from '../domain/objects/object-id.js';
 
-/** Outcome of a promisor-remote lazy fetch (ADR-081). */
+/** Outcome of a promisor-remote lazy fetch (R-081). */
 export interface PromisorFetchOutcome {
   /**
    * False when the repository has no promisor remote configured — the caller

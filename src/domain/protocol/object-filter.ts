@@ -3,7 +3,7 @@
  *
  * tsgit never evaluates a filter itself — the server does. This module only
  * validates a spec and renders its canonical wire form. Supported specs
- * (ADR-078): `blob:none`, `blob:limit=<n>[kmg]`, `tree:<depth>`.
+ * (R-078): `blob:none`, `blob:limit=<n>[kmg]`, `tree:<depth>`.
  */
 import { invalidFilterSpec } from './error.js';
 

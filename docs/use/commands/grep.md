@@ -124,7 +124,7 @@ interface GrepResult {
 
 ### Divergences (documented)
 
-- **Pattern grammar is JavaScript `RegExp`, not git's POSIX BRE/ERE** (ADR-395).
+- **Pattern grammar is JavaScript `RegExp`, not git's POSIX BRE/ERE** (R-395).
   This is a conscious divergence from the prime directive: a `RegExp` is the
   idiomatic, type-honest input for a JS library, and a caller wanting git's POSIX
   grammar translates it themselves. `a+` means "one or more `a`" here (JS), not
@@ -132,7 +132,7 @@ interface GrepResult {
   offered in v1. Everything *other* than the grammar — which paths/lines each
   target exposes, binary handling, line numbering — stays byte-faithful to git and
   is pinned by the cross-tool interop suite.
-- **Matching is byte-oriented** (ADR-397): the line is viewed as Latin-1 so
+- **Matching is byte-oriented** (R-397): the line is viewed as Latin-1 so
   `RegExp` indices are byte offsets; `.` matches one byte, and a `u`-flagged
   `RegExp` is rejected (it asserts code-point semantics the byte view cannot
   honour). A line is matched **without its trailing newline** (like git), so `$`
@@ -248,4 +248,4 @@ await repo.grep({ patterns: [/^\s*\/\//], invert: true });
 
 - Primitives: [`readBlob`](../primitives/read-blob.md) · [`walkTree`](../primitives/walk-tree.md) · [`readIndex`](../primitives/read-index.md)
 - Related commands: [`diff`](diff.md) · [`log`](log.md) · [`show`](show.md)
-- ADRs: 395 (JavaScript `RegExp` grammar) · 396 (v1 command surface) · 397 (byte-offset bridge) · 1171 (blob result field) · 1172 (pathspec with a blob target) · 1173 (peel to tree or blob) · 1174 (line-wise binary verdict) · 1175 (`treeish` key kept) · 1176 (binary line count)
+- Rulings: R-395 (JavaScript `RegExp` grammar) · R-396 (v1 command surface) · R-397 (byte-offset bridge) · R-1171 (blob result field) · R-1172 (pathspec with a blob target) · R-1173 (peel to tree or blob) · R-1174 (line-wise binary verdict) · R-1175 (`treeish` key kept) · R-1176 (binary line count)

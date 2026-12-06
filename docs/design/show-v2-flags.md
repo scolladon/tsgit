@@ -28,7 +28,7 @@ existing trivial-merge interop case keeps passing.
 | merge-diff | `-m` / `-c` / `--cc` | per-parent / combined / dense-combined merge diffs; **dense is the merge default** |
 | date | `--date=<mode>` | alternate date rendering for `Date:` + `%ad`/`%cd` |
 
-ADR-decided breadth (ADRs 244–248): full combined diff incl. octopus,
+ADR-decided breadth (R-244–R-248): full combined diff incl. octopus,
 `relative`/`human` dates (now-dependent — structural tests only), and the
 `email`/`mboxrd` formats plus `%d`/`%D` decoration.
 
@@ -129,7 +129,7 @@ src/application/commands/internal/rev-parse-grammar.ts  (extended: tree-path)
 - **`<rev>:<path>`** — a new grammar branch resolved in `revParse` by walking
   tree entries; reuses `readObject`.
 
-## 4. `-s` / `--no-patch` (§ADR-244)
+## 4. `-s` / `--no-patch` (§R-244)
 
 `git show -s <commit>` prints the header + indented message and **nothing
 else** — for a non-merge, exactly the no-patch `block` (no trailing blank); for
@@ -144,7 +144,7 @@ commit <oid>\nAuthor: …\nDate:   …\n\n    modify a.txt\n
 combined all suppressed). Interacts with `--format`: `-s --format=oneline`
 prints just the oneline header.
 
-## 5. `<rev>:<path>` (§ADR-245)
+## 5. `<rev>:<path>` (§R-245)
 
 New grammar kind `tree-path`: a non-leading `:` splits `<tree-ish>:<path>`
 (distinct from the leading-colon `:<stage>:<path>` index form). Resolution:
@@ -163,7 +163,7 @@ Additive: these expressions previously failed `revParse`
 resolves them everywhere). New error `PATH_NOT_IN_TREE` when a component is
 absent.
 
-## 6. Pretty formats (§ADR-246)
+## 6. Pretty formats (§R-246)
 
 `parsePretty(spec)` → a named format or a custom template. Patch (when shown)
 **follows the header**, framed per §7.
@@ -223,7 +223,7 @@ After the header, before the first `diff`/stat line:
 A `framing.ts` lookup keyed by the resolved format kind encapsulates this; it
 also governs the stat/numstat tail (same separator as the patch).
 
-## 8. Date modes (§ADR-247)
+## 8. Date modes (§R-247)
 
 `parseDateMode(spec)` then `formatDate`:
 
@@ -272,7 +272,7 @@ Stat/numstat replace the patch (`-p` not implied); they occupy the patch's slot
 with the same framing (§7). Both reuse the `-m`/combined change set for merges
 (git stats the first parent by default unless combined).
 
-## 10. Merge diffs (§ADR-248)
+## 10. Merge diffs (§R-248)
 
 `mergeDiff` resolves to: `none` (`-s`), `separate` (`-m`), `combined` (`-c`),
 `dense` (`--cc`, **default**). Non-merge commits ignore the mode (single
@@ -322,7 +322,7 @@ is dynamic (shortest unique prefix, floor 7) and grows on large repos; the
 interop fixtures are small enough that the unique prefix is always 7, so fixed-7
 is byte-faithful there and consistent with the existing `Merge:`/patch-index
 rendering. A dynamic-abbrev follow-up is out of scope (documented divergence,
-ADR-244 boundary).
+R-244 boundary).
 
 ### 10.4 `reference` / `local` specifics
 

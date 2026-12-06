@@ -15,7 +15,7 @@
 > - the smudger's nanosecond racy test skips an entry git smudges on an unrelated index write
 >   (row E3, divergent on main).
 >
-> Status: settled 2026-11-25 (rulings ADR-1261 to ADR-1267, DOCTRINE D-7)
+> Status: settled 2026-11-25 (rulings R-1261 to R-1267, DOCTRINE D-7)
 
 ## Context
 
@@ -153,7 +153,7 @@ the nanosecond compare alone to see the edit.
   matches every field (size 0 = 0, mtime T, ctime T, same inode): `status` reports `f` clean and
   `checkout -- f` leaves the empty file in place.
 
-Both are data integrity under ADR-1170 rule 3. The F2 failure would strand an empty file where
+Both are data integrity under R-1170 rule 3. The F2 failure would strand an empty file where
 git restores the content.
 
 ### Gaps in the same seam (verdicts under Doctrine)
@@ -201,11 +201,11 @@ ledger.
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (prime directive), ADR-249 (structured output: rows compare structured status fields
-  and git's `ls-files --debug`, never rendered text), ADR-1170 (filing bar: this run closes one
+- R-226 (prime directive), R-249 (structured output: rows compare structured status fields
+  and git's `ls-files --debug`, never rendered text), R-1170 (filing bar: this run closes one
   entry, so it may file at most one; it files none).
 - The assume-unchanged precedent: `matchesStatFields` + `readStatCheck` already serve
-  `isStaleAssumedEntry`. The `core.fileMode` precedent (32.74, ADRs 1229–1235) resolves a stat
+  `isStaleAssumedEntry`. The `core.fileMode` precedent (32.74, R-1229–R-1235) resolves a stat
   policy once per scan and threads it beside the entry.
 - DOCTRINE: D-2 (G-b, G-e: consumers of the shared compare, interop pin per consumer). D-5 (G-c,
   G-d, G-f: edited seams). D-6 (no signature or type change on the public surface, so a plain
@@ -218,7 +218,7 @@ ledger.
   052/018/012 (deterministic fixtures, drift a stat before a writes-nothing pin), 019 (each row
   names git's routine: `checkout_entry`, `oneway_merge`, `verify_uptodate`, `refresh_cache_ent`,
   `add_to_index`, smudge), 050 (perf gate against git's floor: a same-process floor twin, D-7,
-  ADR-1267), 038 (consumers are listed
+  R-1267), 038 (consumers are listed
   from the primitive, `matchesCachedStat` / `isEntryStatClean` / `matchesContentStat` / `isRacy`,
   not from a wrapper).
 
@@ -250,7 +250,7 @@ ledger.
   (documentation phase).
 - **R10** `status` in the racy window costs at most 1.5 times its floor twin in the same process
   (a settled `status` plus a bare read and SHA-1 of every tracked file), measured on the fixed
-  code, three runs, and the ratio recorded in this design (ADR-1267).
+  code, three runs, and the ratio recorded in this design (R-1267).
 
 ## Design
 
@@ -345,13 +345,13 @@ re-smudge (size 0 stays 0), with one less content read. `racilyClean` filters wi
   only those at or after the index's nanosecond. git does the same work. The window closes after
   one write: `status` writes the index back on `hasRacyTimestamp`. The cost appears on the first
   command after a same-second checkout, add or commit (the common "commit, then status" loop on a
-  small tree). ADR-1267 gates it (R10): a bench pair in `test/bench/status-racy-window.bench.ts`,
+  small tree). R-1267 gates it (R10): a bench pair in `test/bench/status-racy-window.bench.ts`,
   `status` in the racy window against a floor twin in the same process made of a settled `status`
   plus a bare read and SHA-1 of every tracked file; racy ≤ 1.5 × twin. Main is no yardstick: it
   skips the hashing git does. The proposed floor of `readIndex` plus one hash per file, gated at
   1.25, was refused by measurement: it omits the walk, the index compare against `HEAD` and the
   index write that every `status` pays, so main's own racy path already reads 1.36 to 1.60 over
-  an `lstat`, read and hash of every file (ADR-1267 Context). A second hash of every entry (reader, then smudge pass) would read
+  an `lstat`, read and hash of every file (R-1267 Context). A second hash of every entry (reader, then smudge pass) would read
   about 1.8 against the twin, so 1.5 guards it.
 - Window arming, as measured: every tracked file's mtime is set to one instant inside second T
   with `utimes` before the add; before each measured call `.git/index` is set to T.000 with
@@ -365,7 +365,7 @@ re-smudge (size 0 stays 0), with one less content read. `racilyClean` filters wi
   awaited one asynchronous read per file: it took 305 ms, more than the scan it floors, and read
   0.40 to 0.41, a ratio no defect could push past the gate. A second hash of every entry would
   now read about 1.8 (one more 90 ms pass over the 120 ms twin).
-- `add` in the racy window (review, ADR-1269): the same file holds a second pair, `add(['.'])`
+- `add` in the racy window (review, R-1269): the same file holds a second pair, `add(['.'])`
   with every entry racy against a settled `add(['.'])` plus the same read and hash per file.
   Before the fix `add` hashed each racily clean file twice, once to restage it and once in the
   smudge pass: 471.99 ms / 125.11 ms = 3.77. With the paths `add` just staged counted as
@@ -433,17 +433,17 @@ review fixes (the `mv` refresh, the verified sets, the bounded smudge) took it o
 |---|---|---|---|---|
 | DC-A | How `StatCheck` reaches each judge | A: a `statCheck` field beside every `executableBit` (scope, `CachedStat`, `StatJudge`, `Judgement`, `ConversionScope`), read once per scan, lazily where the branch may not run · B: replace `executableBit` with one `StatPolicy { executableBit, statCheck }` from a new `readStatPolicy(ctx)` · C: a per-session memo inside `readStatCheck`, called from the predicates | A | Follows the `core.fileMode` precedent; each site gains one line and stays sync on the hot path. B is the cleaner end state, but its diff renames `executableBit` at about 30 sites and in many unit fixtures, which this fix does not need. C hides state in a primitive, keeps an `await` per entry in `statOnlyVerdict`'s caller chain, and needs an invalidation rule for a config write mid-command |
 | DC-B | How B3 recognises "the empty blob" | A: `isEmptyBlobOid(id)`: equal to the SHA-1 **or** SHA-256 constant (ids are algorithm-length, so they cannot collide) · B: carry the repository's `HashConfig` into the compare (via `StatCheck` resolution) and use `emptyBlobOid(config)` | A | Pure, sync, no plumbing. B adds a second policy to every holder in §3 for a check A answers exactly |
-| DC-C | Perf gate for the whole-second racy window (lesson 050) | A: a new `status` bench row on a tree whose every entry shares the index's second (index mtime pinned with `utimes`), gated against a floor of `readIndex` + hash of every file in the same process at ≤ 1.25 · B: existing benches + `bench:ab` only · C: A gated as a percentage over main | A (as proposed: 1.25 over `readIndex` + hash) — **refused by measurement**; ratified instead: a floor twin (settled `status` + bare read and SHA-1 of every tracked file), gate 1.5 (ADR-1267) | Main skips the hashing git does, so main is no yardstick (lesson 050). The other benches run settled trees and will not see the window. C would fail on git's own work. The proposed floor omits the walk, the `HEAD` compare and the index write every `status` pays: unreachable by correct code |
+| DC-C | Perf gate for the whole-second racy window (lesson 050) | A: a new `status` bench row on a tree whose every entry shares the index's second (index mtime pinned with `utimes`), gated against a floor of `readIndex` + hash of every file in the same process at ≤ 1.25 · B: existing benches + `bench:ab` only · C: A gated as a percentage over main | A (as proposed: 1.25 over `readIndex` + hash) — **refused by measurement**; ratified instead: a floor twin (settled `status` + bare read and SHA-1 of every tracked file), gate 1.5 (R-1267) | Main skips the hashing git does, so main is no yardstick (lesson 050). The other benches run settled trees and will not see the window. C would fail on git's own work. The proposed floor omits the walk, the `HEAD` compare and the index write every `status` pays: unreachable by correct code |
 
 ### Settled (2026-11-25)
 
-- ADR-1261: one whole-second compare `matchesStatData` with the `StatCheck` gates, used by every judge (G-a, G-b; D-2, D-5).
-- ADR-1262: one whole-second `isRacyTimestamp` for every reader, `hasRacyTimestamp` and the smudge pass (G-c; D-5).
-- ADR-1263: B3 inside the shared compare (G-d; D-5).
-- ADR-1264: `shouldRefresh` uses the shared compare with the scan's `StatCheck` (G-e; D-2).
-- ADR-1265: DC-A adopted as option A on ADR-1230's precedent; covers G-f.
-- ADR-1266: DC-B adopted as option A (`isEmptyBlobOid`), no trade-off.
-- ADR-1267: DC-C user-ratified as the floor-twin bench pair, gate 1.5 (R10).
+- R-1261: one whole-second compare `matchesStatData` with the `StatCheck` gates, used by every judge (G-a, G-b; D-2, D-5).
+- R-1262: one whole-second `isRacyTimestamp` for every reader, `hasRacyTimestamp` and the smudge pass (G-c; D-5).
+- R-1263: B3 inside the shared compare (G-d; D-5).
+- R-1264: `shouldRefresh` uses the shared compare with the scan's `StatCheck` (G-e; D-2).
+- R-1265: DC-A adopted as option A on R-1230's precedent; covers G-f.
+- R-1266: DC-B adopted as option A (`isEmptyBlobOid`), no trade-off.
+- R-1267: DC-C user-ratified as the floor-twin bench pair, gate 1.5 (R10).
 - DOCTRINE D-7 added: a perf gate on work git itself does is a bench pair against a same-process floor twin.
 
 ### Settled by doctrine, not candidates
@@ -569,7 +569,7 @@ Corrected at implementation (each pinned against git 2.56.1 first, both `core.ig
 
 ### Perf
 
-ADR-1267 (R10): `test/bench/status-racy-window.bench.ts` holds the pair, in one process:
+R-1267 (R10): `test/bench/status-racy-window.bench.ts` holds the pair, in one process:
 - racy: `status` with every entry in the window. Every tracked file's mtime is set to one instant
   inside second T with `utimes` before the add; before each measured call `.git/index` is set to
   T.000 with `utimes`, so every entry is racy again (each `status` in the window writes the index
@@ -592,7 +592,7 @@ B3's two conjuncts.
 Review round 1 (code, security, tests, perf), each finding pinned against git 2.56.1 before its
 fix.
 
-- **Security, HIGH, a regression of this change (ADR-1268).** Under `core.trustCtime=false` or
+- **Security, HIGH, a regression of this change (R-1268).** Under `core.trustCtime=false` or
   `core.checkStat=minimal`, `mv` after a same-size edit in the index's second hid the edit:
   `status` reported the moved file clean and `checkout` kept the edited bytes. git's
   `rename_index_entry_at` refreshes the moved entry and leaves a modified one to the racy
@@ -606,7 +606,7 @@ fix.
   a skip-worktree entry up to date. The tracked scan now counts skip-worktree paths as
   verified. After `add` of another path git does smudge that entry; main did not, this change
   does.
-- **Perf, MEDIUM (ADR-1269).** `add .` in the racy window hashed each racily clean file twice.
+- **Perf, MEDIUM (R-1269).** `add .` in the racy window hashed each racily clean file twice.
   The paths `add` just staged now count as verified, as git's `fill_stat_cache_info` marks them
   up to date. Numbers in §6.
 - **Tests.** One unit row no longer depends on the wall clock. The same-size-edit shape checks
@@ -668,7 +668,7 @@ replacement in a throwaway copy.
 - **An equivalent, marked.** Keying only the racy as-read entries in the smudge pass cannot
   change its result: a key holds the mode and the mtime second, which are all the racy test
   reads of an entry.
-- **A divergence, folded (ADR-1270).** A static mutant on `mv`'s empty-index constant led to a
+- **A divergence, folded (R-1270).** A static mutant on `mv`'s empty-index constant led to a
   probe of `mv -k` with a source git refuses. git writes no index when no entry moved and
   creates none where none exists. tsgit wrote one on every run, and on this branch that write
   smudged a racy entry. `mv` now commits the lock only when an entry moved. Two interop rows

@@ -4,7 +4,7 @@
 
 ### Prerequisites
 
-- Node.js >= 20.3 (matches the `engines` floor — Phase 10 ADR-005)
+- Node.js >= 20.3 (matches the `engines` floor — Phase 10 R-005)
 - npm
 
 ### Setup
@@ -121,7 +121,7 @@ inputs)` body. The same scenario runs against three adapters:
   the bundled `window.__tsgitParity` registry (built by `build:parity`).
 
 `expected.commit.id` is a 40-hex literal — the load-bearing parity signal
-(ADR-128). A divergent SHA-1 on any driver fails the matching test.
+(R-128). A divergent SHA-1 on any driver fails the matching test.
 
 **Updating a scenario's golden after deliberately changing inputs:**
 
@@ -139,22 +139,22 @@ inputs)` body. The same scenario runs against three adapters:
 
 1. **Static Analysis** — biome, tsc, knip, jscpd, ls-lint, npm outdated (parallel)
 2. **Unit Tests** — Matrix: Ubuntu/macOS/Windows × Node `lts/-1`/`lts/*`/`latest` (Windows re-added in Phase 14.4)
-3. **Mutation Testing** — Stryker incremental on PRs (Linux, ADR-044), gated behind the `mutation` PR label — apply the label, then push, since GitHub's `labeled` event is not a workflow trigger (ADR-641); macOS + Windows nightly per-OS mutation via `mutation-os.yml` is unaffected (ADR-055)
-3a. **Testing-pyramid audit** — `npm run check:test-pyramid` runs in the `test-pyramid-audit` job; reports are uploaded as the `test-pyramid-audit` artifact. Report-only — never gates merges (ADR-104).
+3. **Mutation Testing** — Stryker incremental on PRs (Linux, R-044), gated behind the `mutation` PR label — apply the label, then push, since GitHub's `labeled` event is not a workflow trigger (R-641); macOS + Windows nightly per-OS mutation via `mutation-os.yml` is unaffected (R-055)
+3a. **Testing-pyramid audit** — `npm run check:test-pyramid` runs in the `test-pyramid-audit` job; reports are uploaded as the `test-pyramid-audit` artifact. Report-only — never gates merges (R-104).
 4. **Integration Tests** — Three jobs split by platform contract (see below)
 5. **E2E Tests** — Playwright: Chrome, Firefox, Safari (Linux runner)
-6. **Performance** — vitest bench (PR base-vs-PR compare, gated behind the `bench` PR label — ADR-651; main-push snapshot to the `gh-pages` data branch, cadence unchanged — ADR-642) + bundle size checks
+6. **Performance** — vitest bench (PR base-vs-PR compare, gated behind the `bench` PR label — R-651; main-push snapshot to the `gh-pages` data branch, cadence unchanged — R-642) + bundle size checks
 7. **MegaLinter** — Comprehensive linting (parallel with all stages)
 
 Action references float on major-version tags (`@v4`); Dependabot bumps them
 weekly as a single grouped PR (`.github/dependabot.yml`). SHA pinning was
-considered and rejected — see ADR-057.
+considered and rejected — see R-057.
 
 #### Integration test jobs (Phase 14.4)
 
 The integration stage runs three sibling jobs, each gated by the
 platform-segregated folder structure described in
-[ADR-048](docs/adr/048-platform-segregated-test-folders.md):
+[R-048](docs/RULINGS.md):
 
 | Job                 | Runner(s)                       | Folder                          | What it exercises |
 |---------------------|---------------------------------|---------------------------------|-------------------|
@@ -177,9 +177,9 @@ read. The `win-integration` job covers the OS → Node → adapter wiring
 that simulation cannot fake (8.3 short-name expansion through real
 `fsPromises.realpath`, NTFS reparse-point behaviour). Wall time is
 ~2–3× Linux; expect ~12–15 min for the `unit-tests` job. Per-PR
-mutation stays on Linux (per ADR-044 cost analysis) and only runs on a
-PR carrying the `mutation` label (ADR-641); per-OS mutation on
-macOS + Windows runs nightly via the `mutation-os.yml` workflow (ADR-055),
+mutation stays on Linux (per R-044 cost analysis) and only runs on a
+PR carrying the `mutation` label (R-641); per-OS mutation on
+macOS + Windows runs nightly via the `mutation-os.yml` workflow (R-055),
 unaffected by the label gate.
 
 ### Release Process
@@ -195,7 +195,7 @@ unaffected by the label gate.
 nightly benchmark artifact (produced by the `bench.yml` workflow on a dedicated GitHub
 Actions runner) and hand-transcribe its `tsgit`-vs-`isomorphic-git` medians into
 `docs/understand/performance.md` (the full table plus the `captured <date>` provenance
-line) — the single published comparison surface; the README only links to it (ADR-624) —
+line) — the single published comparison surface; the README only links to it (R-624) —
 so the citable numbers stay honestly dated. This is a manual step, not a gate — the
 numbers are host-specific artefacts, transcribed by a human, never auto-committed.
 
@@ -339,9 +339,9 @@ re-add it from the package settings page; the workflow needs no change.
 
 ### Bumping the engines floor
 
-ADR-005 (Phase 10) set the floor to `>=20.3`. To raise it:
+R-005 (Phase 10) set the floor to `>=20.3`. To raise it:
 
-1. Update `engines.node` in `package.json` AND add an ADR documenting why.
+1. Update `engines.node` in `package.json` AND add a ruling to `docs/RULINGS.md`.
 2. Refresh the CI matrix in `.github/workflows/ci.yml` to drop the now-unsupported line.
 3. Mark the bump `BREAKING CHANGE:` in the next commit (release-please promotes to a major bump).
 
@@ -472,7 +472,7 @@ The path-based docs PR gate (`docs-pr-gate` job in CI) is GitHub-only — it
 reads the changed-file set off the `pull_request` event payload. It is
 **warn-only** at land time; a flagged PR receives an informational comment
 and step summary but the job continues green. Promotion to a blocking gate
-is a follow-up commit (ADR-099).
+is a follow-up commit (R-099).
 
 To debug a broken link locally:
 
@@ -546,7 +546,7 @@ new `walkWorkingTree` primitive. Operator-visible behaviours:
 - **Character classes (`[abc]`) and magic prefixes** are NOT
   supported in v1.
 - **`status`** does NOT take a `paths` filter — see
-  `docs/adr/039-defer-status-pathspec.md`. Filter the returned
+  `R-039`. Filter the returned
   `changes` / `untracked` arrays client-side if needed.
 - **Atomicity** — the `.git/index.lock` is acquired before the walk,
   released after either a successful single-shot commit OR a thrown
@@ -597,7 +597,7 @@ site (tsgit is a client; no `receive-pack` server). Operator-visible behaviour:
   re-staging hook is honoured. `post-commit` runs after the commit lands.
 - **Windows.** Hooks are spawned directly — native executables and `.bat` /
   `.cmd` run; extensionless `#!/bin/sh` scripts need a shell on `PATH` (the
-  same constraint git-for-Windows carries). See ADR-068.
+  same constraint git-for-Windows carries). See R-068.
 - **Output bounds.** Captured hook stdout/stderr is capped at 1 MiB per stream;
   a hung hook is killed when `ctx.signal` aborts.
 

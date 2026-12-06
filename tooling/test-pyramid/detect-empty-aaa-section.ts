@@ -1,5 +1,5 @@
 /**
- * Empty AAA-section detector (ADRs 114–116).
+ * Empty AAA-section detector (R-114–R-116).
  *
  * For each non-skipped `it(...)` / `test(...)` block in unit files, walks
  * the AAA markers that are *present* (Arrange / Act / Assert) and flags
@@ -12,7 +12,7 @@
  * prior construct do not count toward section content.
  *
  * Only markers that exist in the body are checked — the rule is
- * orthogonal to `aaaBody` (ADR-112), which enforces marker *presence*.
+ * orthogonal to `aaaBody` (R-112), which enforces marker *presence*.
  * If `// Act` is absent, no Act-section check fires; if `// Act` is
  * written but its section is empty, that's a finding.
  *
@@ -110,7 +110,7 @@ const findingsForBlock = (
   const findings: EmptyAaaSectionFinding[] = [];
   // One iteration per marker line — compound lines own a single section
   // (the names sharing the line accumulate into `hit.markers`; only the
-  // textually first name is the reporting owner per ADR-115).
+  // textually first name is the reporting owner per R-115).
   for (let h = 0; h < hits.length; h += 1) {
     const hit = hits[h]!;
     const next = hits[h + 1];

@@ -30,7 +30,7 @@ import {
 } from '../config.js';
 
 /**
- * The nested-namespace surface for `repo.config.*` (ADR-181). Each method
+ * The nested-namespace surface for `repo.config.*` (R-181). Each method
  * runs the caller-supplied `guard()` first (so a disposed repository throws
  * before any work) and then forwards to the corresponding context-aware
  * command in `commands/config.ts`.

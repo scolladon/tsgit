@@ -106,7 +106,7 @@ export class NodeHookRunner implements HookRunner {
 
   /**
    * A hook is runnable when it is a regular file that is executable. Windows
-   * has no executable bit, so any regular file qualifies (see ADR-068).
+   * has no executable bit, so any regular file qualifies (see R-068).
    */
   private async isRunnable(scriptPath: string): Promise<boolean> {
     let mode: number;

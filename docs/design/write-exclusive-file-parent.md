@@ -34,7 +34,7 @@ strikes the backlog row.
 
 The exit and data agree with git in every row. The ref-row wording differs
 (`exists; cannot create` vs `not a directory`), but that is message only and
-below the filing bar (ADR-1170), and ADR-249 keeps rendered text out of the
+below the filing bar (R-1170), and R-249 keeps rendered text out of the
 library.
 
 ## Change

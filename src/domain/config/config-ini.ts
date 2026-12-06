@@ -14,7 +14,7 @@ import { configParseError } from '../commands/error.js';
  * One `[section "subsection"]` block of a git-config-format INI file: the
  * section name, an optional quoted subsection, and its key/value entries.
  * Exported so `.gitmodules` parsing — byte-identical grammar — reuses one
- * tokenizer (ADR-086).
+ * tokenizer (R-086).
  *
  * Entry `value`:
  *   - `string` — key present with `=` (possibly `''` for `key =`)

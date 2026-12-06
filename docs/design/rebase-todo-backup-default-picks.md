@@ -107,9 +107,9 @@ interop convention (only the verb is edited). The parse side already round-trips
 |---|---|---|---|
 | G-a The backup holds the caller's instructions, not the generated todo (the brief) | B1–B5, B8, B9, B11 | `rebase-state.ts` `writeRebaseStop`, `writeRescheduled`; `rebase.ts` `rebaseRunInteractive` (no default todo exists) | **Fold** (the brief). Filing bar: see below |
 | G-b A commit empty by origin gets no ` # empty` mark | B9, M1–M3 | no generator mark anywhere: `rebase.ts` `buildTodoEntries`, `domain/rebase/merges-script.ts` pick lines, `planInteractive` | Every default todo (B9) and the flat and `--rebase-merges` files built from it (M1, M2) are settled by **D-2**: B9 stays red without the mark, and the flat files are the same lines. Interactive instruction lines (M3) are **DC-4** |
-| G-c No `--autosquash`, `--exec`, `--reapply-cherry-picks`, `--no-keep-empty` | B15–B18 | — | Feature gaps, below the bar (ADR-1170): pinned here for whoever adds them, no filing |
+| G-c No `--autosquash`, `--exec`, `--reapply-cherry-picks`, `--no-keep-empty` | B15–B18 | — | Feature gaps, below the bar (R-1170): pinned here for whoever adds them, no filing |
 
-**Filing bar (ADR-1170) on G-a.** Rule 3 applies: tsgit writes on-disk state git would not, a
+**Filing bar (R-1170) on G-a.** Rule 3 applies: tsgit writes on-disk state git would not, a
 `rebase-merge/` state file with different bytes. This happens on a well-formed repository with
 input a caller plausibly sends (any instruction list that is not all `pick`). The entry is
 already ranked, so this run ships it. Correction to the entry: the impact is the file's bytes
@@ -143,9 +143,9 @@ new `test/integration/rebase-todo-backup-interop.test.ts`, and
 
 ### Constraining ADRs, doctrine, lessons
 
-- ADR-226 (prime directive: state files byte for byte). ADR-249: no public surface change, the
+- R-226 (prime directive: state files byte for byte). R-249: no public surface change, the
   backup is on-disk state only.
-- ADR-1170 (filing bar, net-zero cap = 1 filing: this run ships 32.102). G-c is ledger material
+- R-1170 (filing bar, net-zero cap = 1 filing: this run ships 32.102). G-c is ledger material
   only if the user wants rows for it: all four are feature gaps no caller asked for. Proposed: no
   ledger row, since the matrix lives here.
 - D-2 (G-b on every default todo and the flat files), D-5 (the writers this change edits), D-6 (no type a caller
@@ -253,7 +253,7 @@ regardless.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| DC-1 | Filing verdict with the corrected rationale (B13, B14: `missingCommitsCheck` is unaffected) | A: at the bar (rule 3, state-file bytes), ship as scheduled · B: re-verdict below the bar (rare configuration), ledger row, close 32.102 with no code · C: ship only the brief's half, without G-b | A | ADR-226 names state files byte for byte. The input is common: any non-`pick` instruction. The weaker rationale lowers the impact but not the class |
+| DC-1 | Filing verdict with the corrected rationale (B13, B14: `missingCommitsCheck` is unaffected) | A: at the bar (rule 3, state-file bytes), ship as scheduled · B: re-verdict below the bar (rare configuration), ledger row, close 32.102 with no code · C: ship only the brief's half, without G-b | A | R-226 names state files byte for byte. The input is common: any non-`pick` instruction. The weaker rationale lowers the impact but not the class |
 | DC-2 | Carrier shape | A: one optional `backup: { header, todo }` replacing `backupHeader` · B: `backupTodo` beside `backupHeader` (the brief's wording) · C: the writer derives the todo itself from `ctx` | A | A cannot represent a header without a todo, and it removes three equivalent-mutant spreads. B leaves that pairing to a runtime convention. C puts a history walk in a state writer and breaks the layering |
 | DC-3 | When the default todo and the ` # empty` mark are built | A: eagerly at plan time (`rebaseRunInteractive`, `buildTodoEntries`, the merges script), with a D-7 bench pair against a floor twin · B: lazily at the fresh run's first stop (the `fresh` thunk, §2), no bench row · C: eagerly, no bench | B | The files exist only at a stop. B adds no work to a run that completes. A gives plain values instead of a thunk on a readonly context, but it puts a patch-id walk on every `-i` start and a parent-tree compare on every flat plan, and then D-7 binds (rebase is on rule 5's list). C breaks D-7 |
 | DC-4 | The mark on interactive instruction lines (M3); D-2 settles the rest of G-b | A: `persistInteractiveStop` and the interactive refuse helpers pass `done`/`remaining` through `mark`, with one interop pin · B: no mark; M3 becomes this run's one filing (the net-zero cap allows one) · C: no mark; one ledger row | A | It is the same `mark` call in a function this change edits (D-5 seam), and the pin is made (M3). It models git with an editor that changes only the verb, which is the interop convention. B spends the run's only filing on a one-call follow-up |
@@ -266,7 +266,7 @@ regardless.
 | No bench row | D-7 not triggered under DC-3 B (stop path only) |
 | `fix(rebase):`, no `!` | D-6 (no type a caller sees changes) |
 | `end` keeps counting `done` + `remaining` | existing interop pins; not part of the gap |
-| `--autosquash` / `--exec` / `--reapply-cherry-picks` / `--no-keep-empty` stay out | ADR-1170 feature gaps; pinned in B15–B18 for later |
+| `--autosquash` / `--exec` / `--reapply-cherry-picks` / `--no-keep-empty` stay out | R-1170 feature gaps; pinned in B15–B18 for later |
 
 ## Test strategy
 

@@ -14,7 +14,7 @@
 > clean-tree scan, amortise it (verify 26.4's parent-realpath LRU covers the full
 > working-tree scan path). Should land before 26.5 locks the final numbers.
 > Status: draft → self-reviewed ×3 → **ADR conversation resolved: D1 = B, D2 = b, D3 = a**
-> (ADRs 485+ pending) → re-reviewed ×3.
+> (R-485+ pending) → re-reviewed ×3.
 
 This is a **diagnosis-first** design. The two definitive tests the backlog names have
 already been run; their raw results are captured below and the findings are stated as
@@ -400,7 +400,7 @@ next land at **485+**.)
 | **D2** | **Perf-validation & baseline artifact** | **(a) Same-host before/after `status` bench in the PR body** (host-relative, uncommitted); do **not** regenerate the committed baseline. **(b)** As (a) **plus a full `npm run profile`** refresh of the committed baseline (all commands) so it reflects the optimised `resolveForMode`/`checkContainment` self-shares. **(c) CI-nightly only** — rely on the next `bench.yml` run, commit no local artifact. | **b** | Same-host before/after is the only load-independent way to pin the win (Finding 1's method), AND the committed baseline is refreshed to reflect the optimised frame. The refresh MUST be a **full `npm run profile`** (all commands) — `npm run profile status` writes a status-ONLY `Baseline.commands` that would delete every other command's section (no baseline-drift CI gate exists to catch it). (c) alone can't attribute the move to this change vs runner noise. |
 | **D3** | **Docs surface** | **(a)** Resolve `docs/understand/performance.md:53` — replace the "tracked as a follow-up" sentence with the confirmed finding (no regression; 26.4 already improved status; the gap is the containment tax, amortised further by B); keep the honest "Why status:clean … are currently slower" framing and update the `status:clean` line **only if the number materially moves**; tick backlog `26.7a`. **(b)** As (a) but **leave the number** untouched regardless. **(c)** Minimal — tick the backlog only, leave the note standing. | **a** | The follow-up note at `performance.md:53` **is** 26.7a; leaving it unresolved after running the definitive test is dishonest to the reader. (a) closes the loop while respecting the committed-number provenance rule — the published `0.67×` lives on the CI nightly runner and moves only via a nightly refresh, so the doc records the *diagnosis* (tax, not regression) and only edits the number if a fresh nightly measurement moves it. |
 
-> **Resolved D1 = B, D2 = b, D3 = a** in the ADR conversation. ADRs 485+ will capture: the
+> **Resolved D1 = B, D2 = b, D3 = a** in the ADR conversation. R-485+ will capture: the
 > containment-amortisation-scope decision (B, with B4 / `policy.resolve` rejected as
 > unfaithful), the perf-validation + full-baseline-refresh decision (b), and the
 > docs-resolution decision (a).

@@ -4,15 +4,15 @@
 > (mode `160000`) byte-faithfully to real git. git renders the gitlink side as the
 > synthetic submodule line `Subproject commit <40-hex-oid>` (no blob hunk), because
 > a gitlink oid is a COMMIT, not a blob. This LIFTS the scope boundary
-> [ADR-402](../adr/402-type-change-patch-render-delete-add.md) explicitly deferred.
+> [R-402](../RULINGS.md) explicitly deferred.
 >
-> **Scope (ratified [ADR-404](../adr/404-gitlink-patch-rendering-all-diff-kinds.md)):**
-> the original brief named gitlink **type-change** only. ADRs 403–404 widened it to
+> **Scope (ratified [R-404](../RULINGS.md)):**
+> the original brief named gitlink **type-change** only. R-403–R-404 widened it to
 > **all four gitlink diff kinds — add, delete, modify, and type-change** — because
 > `materialiseOne` calls `readBlob` on every arm, so the commit-oid throw hits a pure
 > gitlink ADD (a submodule first appears) and a pure gitlink DELETE (a submodule is
 > removed) identically to a type-change/modify. A submodule add is the most common
-> submodule diff of all. The fix ([ADR-403](../adr/403-synthesize-gitlink-subproject-line-in-materialise.md))
+> submodule diff of all. The fix ([R-403](../RULINGS.md))
 > is **per-side and change-kind-agnostic**: every `materialiseOne` arm that would
 > `readBlob` a gitlink-mode side synthesizes `Subproject commit <oid>\n` instead.
 >
@@ -24,19 +24,19 @@
 > pointer changed is reported as delete+add, never rename-paired by similarity. The
 > EXACT same-oid fold (which reads no bytes) already pairs same-oid gitlinks as `R100`,
 > matching git, and is preserved unchanged.
-> Status: draft -> self-reviewed x3 -> accepted -> revised against ADRs 403-404 ->
+> Status: draft -> self-reviewed x3 -> accepted -> revised against R-403-R-404 ->
 > **revised for rename-detection gitlink exclusion (this revision)**
 
 ## Context
 
-[ADR-402](../adr/402-type-change-patch-render-delete-add.md) made **file↔symlink**
+[R-402](../RULINGS.md) made **file↔symlink**
 type-change patches byte-faithful to git: git renders a type-change as **two**
 `diff --git` blocks at the same path — a full `deleted file mode <old>` block for
 the old kind followed by a full `new file mode <new>` block for the new kind — and
 tsgit now composes `renderDeleteBlock` + `renderAddBlock`
 (`src/domain/diff/patch-serializer.ts:588` `renderTypeChangeBlock`) to match.
 
-ADR-402 drew a **scope boundary** (its "gitlink/submodule side OUT scope" section):
+R-402 drew a **scope boundary** (its "gitlink/submodule side OUT scope" section):
 the gitlink side of a diff was deferred because tsgit has no submodule-content
 synthesis. The hydration primitive `materialiseOne`
 (`src/application/primitives/materialise-patch-files.ts:20`) calls `readBlob`
@@ -54,8 +54,8 @@ kinds** that carry a gitlink-mode side: a pure gitlink **add** (`new file mode
 160000`), a gitlink↔gitlink **modify** (a pointer bump, single `index a..b 160000`
 block), and a file/symlink↔gitlink **type-change** (the two-block delete+add form). The
 synthesis mechanism is identical on every arm — synthesize `Subproject commit <oid>\n`
-for any gitlink-mode side regardless of change kind (ADR-403/404). The
-**structural** gitlink `T` pins from [ADR-399](../adr/399-type-change-already-faithful-pin-only.md)
+for any gitlink-mode side regardless of change kind (R-403/R-404). The
+**structural** gitlink `T` pins from [R-399](../RULINGS.md)
 (`--raw`/`--name-status` `T` for the type-change leaf-kind pairs, both directions)
 already exist in `test/integration/diff-type-change-interop.test.ts` and **must keep
 passing unchanged**; this feature ADDS the matching structural `A`/`D`/`M` pins for the
@@ -65,7 +65,7 @@ Subsystems this touches:
 
 | Subsystem | File:symbol | Role here |
 |---|---|---|
-| patch serializer (domain) | `src/domain/diff/patch-serializer.ts` `renderTypeChangeBlock` (`:588`), `renderDeleteBlock` (`:401`), `renderAddBlock` (`:382`), `renderModifyBlock` (`:560`) → `renderSameKindBlock` (`:506`) → `modePreamble` (`:438`), `renderPatch`, `splitContentLines`, `shortOid` | the library's ONE sanctioned patch-bytes producer (ADR-402); composes add / delete / modify / two-block type-change |
+| patch serializer (domain) | `src/domain/diff/patch-serializer.ts` `renderTypeChangeBlock` (`:588`), `renderDeleteBlock` (`:401`), `renderAddBlock` (`:382`), `renderModifyBlock` (`:560`) → `renderSameKindBlock` (`:506`) → `modePreamble` (`:438`), `renderPatch`, `splitContentLines`, `shortOid` | the library's ONE sanctioned patch-bytes producer (R-402); composes add / delete / modify / two-block type-change |
 | blob hydration (primitive) | `src/application/primitives/materialise-patch-files.ts` `materialiseOne` (`:20`) | hydrates **every** change kind via `readBlob` — `add`, `delete`, `rename`/`copy`, `modify`, `type-change`; the gitlink side of ANY arm must NOT read a blob |
 | diff change shape (domain) | `src/domain/diff/diff-change.ts` `AddChange` (`:6`), `DeleteChange` (`:13`), `ModifyChange` (`:20`), `TypeChangeChange` (`:42`) | each already carries the relevant `*Id`/`*Mode`; the gitlink oid + `160000` are already present on every shape |
 | mode kind (domain) | `src/domain/diff/mode-kind.ts` `kindOf` (`:6`) | `gitlink = 160000` (`FILE_MODE.GITLINK`, `src/domain/objects/file-mode.ts:8`); the per-side guard is `kindOf(mode) === 'gitlink'` |
@@ -76,10 +76,10 @@ Cross-cutting constraints (tsgit prime directives — non-negotiable):
 
 | Source | Binding constraint on this design |
 |---|---|
-| [ADR-226](../adr/226-git-faithfulness-prime-directive.md) / CLAUDE.md (git-faithfulness) | Replicate git's observable DATA + patch bytes byte-for-byte. Pinned against real `git 2.54.0`, scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, signing off, isolated `HOME`, throwaway `mktemp -d` repo, `--no-ext-diff` on every scripted `git diff`. Each pinned behaviour becomes a cross-tool interop test in `test/integration/*-interop.test.ts`. |
-| [ADR-249](../adr/249-describe-structured-data-only.md) (structured-data-only) | The library returns FIELDS, never rendered text. The `Subproject commit <oid>` line is git's DISPLAY, reconstructed FROM the structured `TreeDiff` fields inside the interop test. **Nuance (§ Design):** `renderPatch` is the ONE sanctioned patch-bytes producer (ADR-402 already renders patch text there); the synthetic line belongs in it exactly as the add/delete/modify blocks do — completing an existing faithful producer, NOT a new rendering knob. |
-| [ADR-403](../adr/403-synthesize-gitlink-subproject-line-in-materialise.md) (synthesis mechanism) | The gitlink side of ANY change kind is hydrated by synthesizing the literal bytes `Subproject commit <oid>\n` in `materialiseOne` — never via `readBlob` — whenever that side's mode is a gitlink. The domain serializer is unchanged. The submodule string is a single named constant in the primitive. |
-| [ADR-404](../adr/404-gitlink-patch-rendering-all-diff-kinds.md) (all-kinds scope) | Gitlink patch rendering covers **add, delete, modify, and type-change**. The synthesis is change-kind-agnostic — a per-side gitlink check on each arm of `materialiseOne`, not a per-kind special case. Each kind is pinned against live git and guarded by a unit test. |
+| [R-226](../RULINGS.md) / CLAUDE.md (git-faithfulness) | Replicate git's observable DATA + patch bytes byte-for-byte. Pinned against real `git 2.54.0`, scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, signing off, isolated `HOME`, throwaway `mktemp -d` repo, `--no-ext-diff` on every scripted `git diff`. Each pinned behaviour becomes a cross-tool interop test in `test/integration/*-interop.test.ts`. |
+| [R-249](../RULINGS.md) (structured-data-only) | The library returns FIELDS, never rendered text. The `Subproject commit <oid>` line is git's DISPLAY, reconstructed FROM the structured `TreeDiff` fields inside the interop test. **Nuance (§ Design):** `renderPatch` is the ONE sanctioned patch-bytes producer (R-402 already renders patch text there); the synthetic line belongs in it exactly as the add/delete/modify blocks do — completing an existing faithful producer, NOT a new rendering knob. |
+| [R-403](../RULINGS.md) (synthesis mechanism) | The gitlink side of ANY change kind is hydrated by synthesizing the literal bytes `Subproject commit <oid>\n` in `materialiseOne` — never via `readBlob` — whenever that side's mode is a gitlink. The domain serializer is unchanged. The submodule string is a single named constant in the primitive. |
+| [R-404](../RULINGS.md) (all-kinds scope) | Gitlink patch rendering covers **add, delete, modify, and type-change**. The synthesis is change-kind-agnostic — a per-side gitlink check on each arm of `materialiseOne`, not a per-kind special case. Each kind is pinned against live git and guarded by a unit test. |
 | CLAUDE.md (architecture) | Hexagonal: `repository → commands → primitives → domain`. Domain stays platform-free; `materialise-patch-files` is a primitive (application tier) and may not leak into the domain. Object Calisthenics, branded types, FP-first, immutable. |
 | Sibling design docs | Format/depth follows `docs/design/diff-faithfulness-odds-ends.md` and `docs/design/whitespace-diff-options.md`. |
 
@@ -110,7 +110,7 @@ What must be true when this ships:
    per-side (`kindOf(oldMode/newMode) === 'gitlink'`) on every arm, change-kind-agnostic.
 4. The non-gitlink side of each type-change/modify keeps its existing faithful
    rendering (real blob content; symlink side keeps its `\ No newline` marker per the pin).
-5. The structural gitlink `T` pins from ADR-399 keep passing **unchanged**, and this
+5. The structural gitlink `T` pins from R-399 keep passing **unchanged**, and this
    feature adds the matching `A`/`D`/`M` `--raw`/`--name-status` structural pins — all
    purely additive (no existing pin changes).
 6. **Rename/copy/break detection is gitlink-faithful (NOW IN SCOPE).** Opt-in
@@ -125,7 +125,7 @@ What must be true when this ships:
    patch correctly through the shared `materialisePatchFiles` → `renderPatch` path;
    patch-id stays stable (the `Subproject commit` line survives canonicalisation;
    §"Blast radius").
-8. No new rendering knob is added (ADR-249); the synthetic line is produced inside
+8. No new rendering knob is added (R-249); the synthetic line is produced inside
    the existing `renderPatch`, and the interop test reconstructs git's display from
    the structured fields.
 9. Domain stays platform-free; the gitlink-content synthesis lives in the
@@ -172,7 +172,7 @@ the gitlink-side content in the hydration primitive on whichever arm reads it**.
 ### Where the synthetic content is born — `materialiseOne` (primitive tier), per-side on every arm
 
 The gitlink oid is a commit; `readBlob` cannot read it. The fix is **uniform and
-change-kind-agnostic** (ADR-403/404): on **every arm** of `materialiseOne`, for each
+change-kind-agnostic** (R-403/R-404): on **every arm** of `materialiseOne`, for each
 side it would otherwise `readBlob`, check whether that side's mode is a gitlink
 (`kindOf(mode) === 'gitlink'`) and, if so, **synthesize** that side's content as
 `Subproject commit <oid>\n` (UTF-8 bytes) instead of reading a blob. Concretely, per arm:
@@ -185,7 +185,7 @@ side it would otherwise `readBlob`, check whether that side's mode is a gitlink
 | `rename` / `copy` | none (exact, `score === MAX_SCORE`) or both (inexact) | see § "Rename detection over gitlinks" | exact gitlink rename (R1) reads nothing and short-circuits to `{ change }`; an inexact gitlink rename never reaches `materialiseOne` because the detection pass now EXCLUDES gitlinks from the inexact matrix (this revision), matching git |
 
 This is a **per-side check applied to each arm**, NOT a per-kind special case — the
-simplest, most uniform shape (ADR-404 § Consequences). A `TypeChangeChange` has at most
+simplest, most uniform shape (R-404 § Consequences). A `TypeChangeChange` has at most
 one gitlink side (the other is always a real blob, because two gitlink sides would be a
 `modify`, not a type-change); a `modify` may have the gitlink on either or both sides
 (a gitlink→gitlink bump has both); an `add`/`delete` has its single side gitlink.
@@ -305,15 +305,15 @@ fold (domain `detectRenames`) is untouched and keeps matching R1.
 
 These now compose cleanly. After the exclusion, a "moved" gitlink leaves
 `detectSimilarityRenames` as an `AddChange` + `DeleteChange`; `materialiseOne` then
-synthesizes `Subproject commit <oid>\n` for each (ADR-403) and `renderPatch` emits the
+synthesizes `Subproject commit <oid>\n` for each (R-403) and `renderPatch` emits the
 faithful add block + delete block (A1/DEL1 pins). The exact-rename case (R1) renders the
 header-only `rename from/to` block with no hunk (no `readBlob`, no synthesis). Every
 gitlink path through the diff+rename+render pipeline is therefore byte-faithful and never
 throws.
 
-### The serializer touch-point — no change (ADR-403 decision)
+### The serializer touch-point — no change (R-403 decision)
 
-ADR-403 ratified the synthesis-in-primitive mechanism (Decision candidate D1/D2 below,
+R-403 ratified the synthesis-in-primitive mechanism (Decision candidate D1/D2 below,
 adopted-as-recommended). The two equally-faithful options were:
 
 - **(A) No serializer change.** If `materialiseOne` puts `Subproject commit <oid>\n`
@@ -328,18 +328,18 @@ adopted-as-recommended). The two equally-faithful options were:
   serializer — a platform-free layer that should not know what a submodule is.
   Rejected on architecture grounds.
 
-**ADR-403 adopted (A)**: the synthesis lives in the primitive (application tier, where
+**R-403 adopted (A)**: the synthesis lives in the primitive (application tier, where
 submodule semantics belong), and the domain serializer stays a pure bytes renderer. The
 candidate is recorded under § Decision candidates as RATIFIED, not open.
 
-### Why this is NOT a new rendering knob (ADR-249 nuance — stated explicitly)
+### Why this is NOT a new rendering knob (R-249 nuance — stated explicitly)
 
-ADR-249 forbids options whose only job is to steer rendered text. The
+R-249 forbids options whose only job is to steer rendered text. The
 `Subproject commit <oid>` line is **not** such a knob:
 
-- `renderPatch` is the library's ONE sanctioned patch-bytes producer. ADR-402 already
+- `renderPatch` is the library's ONE sanctioned patch-bytes producer. R-402 already
   renders type-change patch text there (the delete+add blocks). The gitlink body is
-  the **completion** of that same faithful producer — the missing case ADR-402
+  the **completion** of that same faithful producer — the missing case R-402
   explicitly deferred, now across add/delete/modify/type-change — not a new option,
   flag, or format string. There is no `--submodule=<mode>`-style surface; the diff
   `command` still returns structured `TreeDiff` data only.
@@ -348,7 +348,7 @@ ADR-249 forbids options whose only job is to steer rendered text. The
   oid and `160000`). The interop test reconstructs git's `Subproject commit` display
   FROM those fields (via `reconstructPatch`, the same `renderPatch` the library uses
   internally for rebase's `.git/rebase-merge/patch` and patch-id) — faithfulness is
-  reconstructed from structured data, exactly as ADR-249 requires.
+  reconstructed from structured data, exactly as R-249 requires.
 
 The doc states this distinction so a reviewer does not mistake the synthetic line for
 a forbidden display knob.
@@ -384,7 +384,7 @@ arms + their existing suites.
   marker; the symlink side in D3/D4 DOES, because a symlink target blob has no trailing
   newline).
 - **Abbrev = git default 7.** The `index` line uses `shortOid` (7 chars), which is
-  git's default. `--abbrev=<n>` / `--full-index` are rendering knobs (ADR-249) and are
+  git's default. `--abbrev=<n>` / `--full-index` are rendering knobs (R-249) and are
   out of scope; default-7 is the only faithful target. (Pinned: `--abbrev=12` and
   `--full-index` change the gitlink abbrev exactly as they change a blob abbrev, so no
   gitlink-specific abbrev logic exists.)
@@ -422,7 +422,7 @@ side. Bytes captured via a Python `repr` dump (exact trailing newlines and
 
 The matrix spans **all four reachable gitlink change kinds** — add (A1), delete (DEL1),
 modify (M, gitlink↔gitlink pointer bump), and type-change (D1–D4, the two-block
-delete+add form, same as ADR-402 file↔symlink) — plus the rename/copy/break R-pins
+delete+add form, same as R-402 file↔symlink) — plus the rename/copy/break R-pins
 (R1/R2/R3/B) and the THROW pin that establish the gitlink rename-detection exclusion
 (§ Design § "Rename detection over gitlinks").
 
@@ -567,7 +567,7 @@ index 0000000..1de5659
 | no-newline marker | **ABSENT** on every gitlink side | synthesized content ends in `\n` ⇒ `hasTrailingNewline = true` |
 | `\ No newline` marker on the OTHER side (type-change) | present iff that side's blob has no trailing `\n` (symlink target: yes; `regular content\n`: no) | existing `splitContentLines` |
 
-### M — MODIFY pin (gitlink → gitlink pointer bump — IN SCOPE per ADR-404)
+### M — MODIFY pin (gitlink → gitlink pointer bump — IN SCOPE per R-404)
 
 A pure submodule pointer bump (`160000`→`160000`, different oids) is a `modify`, and
 git renders it as a SINGLE block with a `-1/+1` hunk:
@@ -589,7 +589,7 @@ modes — exactly the pin). The blocker was that `materialiseOne`'s both-sides a
 `readBlob` on BOTH gitlink oids and throws — the **same** failure as the type-change.
 The per-side synthesis (synthesize `Subproject commit <oid>\n` for any gitlink-mode side)
 fixes it: here both sides are gitlink, so both are synthesized and the non-gitlink
-`readBlob` is never reached. **ADR-404 brings this into scope** (it is the second-most
+`readBlob` is never reached. **R-404 brings this into scope** (it is the second-most
 common submodule diff after add).
 
 ### R-pins — rename/copy determination (gitlink as rename/copy candidate)
@@ -656,22 +656,22 @@ signing off, `--no-ext-diff`, gitlinks built via
 The original patch-render candidates (D1–D5) are all RATIFIED; this revision's
 rename-detection fold-in adds **one genuinely open fork, D6** (the insertion point for the
 gitlink exclusion), for which the *behavior* is fully pinned but the *placement* carries a
-real trade-off the user should settle. ADRs 226/249 fix faithfulness and the
-structured-data rule; ADR-399 fixed the structural gitlink pins; ADR-402 fixed the
+real trade-off the user should settle. R-226/R-249 fix faithfulness and the
+structured-data rule; R-399 fixed the structural gitlink pins; R-402 fixed the
 file↔symlink patch form and deferred the gitlink side.
-**[ADR-403](../adr/403-synthesize-gitlink-subproject-line-in-materialise.md)
+**[R-403](../RULINGS.md)
 ratified the synthesis MECHANISM** (D1/D2/D5 below — adopted-as-recommended) and
-**[ADR-404](../adr/404-gitlink-patch-rendering-all-diff-kinds.md) ratified the
+**[R-404](../RULINGS.md) ratified the
 ALL-KINDS scope** (D3 — user-ratified). The table is the rationale record; the "Status"
 column marks each settled candidate and flags D6 as OPEN.
 
 | # | Choice | Status | Settled outcome + why |
 |---|---|---|---|
-| **D1** | How `materialiseOne` represents a gitlink side | **RATIFIED — ADR-403** | (a) synthesize the side's content as the literal bytes `Subproject commit <oid>\n` (no marker on `PatchFile`/`DiffChange`). Keeps the domain serializer a pure bytes renderer, needs ZERO serializer change (D2), minimal diff. Alternatives (b) `{ gitlink, oid }` marker on `PatchFile` / (c) oid+`kind` enum on `PatchFile` were rejected — both push submodule semantics into the platform-free domain. |
-| **D2** | Where the `Subproject commit <oid>` line is produced in the serializer | **RATIFIED — ADR-403** | (a) NOWHERE new — `renderAddBlock`/`renderDeleteBlock`/`renderModifyBlock` already render it from D1's synthesized content across all kinds. Alternatives (b) a `renderGitlinkBlock` / (c) a gitlink-flag parameter were rejected — both leak the `Subproject commit` template into the domain. |
-| **D3** | Which gitlink change kinds are in scope | **RATIFIED — ADR-404 (user)** | **ALL FOUR** — add, delete, modify, type-change. The synthesis fix is per-side and identical across kinds; `materialiseOne` calls `readBlob` on every arm, so the commit-oid throw hits a pure gitlink add (the most common submodule diff) and delete just as it hits modify/type-change. Type-change-only (the literal brief) and type-change+modify were rejected — both ship a primitive that still crashes on introducing a submodule. (Supersedes the previous draft's "modify only if D3 ratifies" recommendation, which is now folded into this all-kinds outcome.) |
-| **D4** | Where the gitlink PATCH pins live, and which arms | **RATIFIED — ADR-404 (with D3)** | (a) extend `test/integration/diff-type-change-interop.test.ts` with `reconstructPatch` arms for the four type-change directions **plus new ADD / DELETE / gitlink↔gitlink MODIFY arms**, + domain unit pins in `patch-serializer.test.ts` and primitive pins in `materialise-patch-files.test.ts`. The interop file already builds the gitlink directions and wires `reconstructPatch`; the cheap mutation-resistant guard is the domain/primitive unit pin. Interop-only / unit-only were rejected (no fast unit guard / no live-git cross-check). |
-| **D5** | The exact synthetic content template | **RATIFIED — ADR-403** | (a) `Subproject commit <40-hex>\n` (the literal git fast-path form, pinned) as a single named constant in the primitive. Parameterising the format / reusing git's verbose `--submodule=log` summary were rejected (invented flexibility / a different opt-in rendering, out of scope). |
+| **D1** | How `materialiseOne` represents a gitlink side | **RATIFIED — R-403** | (a) synthesize the side's content as the literal bytes `Subproject commit <oid>\n` (no marker on `PatchFile`/`DiffChange`). Keeps the domain serializer a pure bytes renderer, needs ZERO serializer change (D2), minimal diff. Alternatives (b) `{ gitlink, oid }` marker on `PatchFile` / (c) oid+`kind` enum on `PatchFile` were rejected — both push submodule semantics into the platform-free domain. |
+| **D2** | Where the `Subproject commit <oid>` line is produced in the serializer | **RATIFIED — R-403** | (a) NOWHERE new — `renderAddBlock`/`renderDeleteBlock`/`renderModifyBlock` already render it from D1's synthesized content across all kinds. Alternatives (b) a `renderGitlinkBlock` / (c) a gitlink-flag parameter were rejected — both leak the `Subproject commit` template into the domain. |
+| **D3** | Which gitlink change kinds are in scope | **RATIFIED — R-404 (user)** | **ALL FOUR** — add, delete, modify, type-change. The synthesis fix is per-side and identical across kinds; `materialiseOne` calls `readBlob` on every arm, so the commit-oid throw hits a pure gitlink add (the most common submodule diff) and delete just as it hits modify/type-change. Type-change-only (the literal brief) and type-change+modify were rejected — both ship a primitive that still crashes on introducing a submodule. (Supersedes the previous draft's "modify only if D3 ratifies" recommendation, which is now folded into this all-kinds outcome.) |
+| **D4** | Where the gitlink PATCH pins live, and which arms | **RATIFIED — R-404 (with D3)** | (a) extend `test/integration/diff-type-change-interop.test.ts` with `reconstructPatch` arms for the four type-change directions **plus new ADD / DELETE / gitlink↔gitlink MODIFY arms**, + domain unit pins in `patch-serializer.test.ts` and primitive pins in `materialise-patch-files.test.ts`. The interop file already builds the gitlink directions and wires `reconstructPatch`; the cheap mutation-resistant guard is the domain/primitive unit pin. Interop-only / unit-only were rejected (no fast unit guard / no live-git cross-check). |
+| **D5** | The exact synthetic content template | **RATIFIED — R-403** | (a) `Subproject commit <40-hex>\n` (the literal git fast-path form, pinned) as a single named constant in the primitive. Parameterising the format / reusing git's verbose `--submodule=log` summary were rejected (invented flexibility / a different opt-in rendering, out of scope). |
 | **D6** | Where to exclude gitlinks from inexact rename/copy/break detection | **OPEN — genuine fork (see below)** | Pinned outcome (R1/R2/R3/B) is not in doubt: exact same-oid fold stays, inexact/break must skip gitlinks. The judgment call is the precise insertion point in `detect-similarity-renames.ts`. ≤3 options below; **recommendation (a)**. |
 
 **D6 — the gitlink-exclusion insertion point (the one GENUINE open fork this revision
@@ -737,12 +737,12 @@ GWT/AAA/`sut` conventions:
 - **Pure gitlink DELETE (new — DEL1 pin).** The reverse commit pair `160000` →
   `<absent>`: a `reconstructPatch` arm pinning the single `deleted file mode 160000`
   block + `-Subproject commit <oid>` (DEL1), plus `--name-status D` / `--raw D`.
-- **gitlink↔gitlink MODIFY (new — M pin, in scope per ADR-404).** A commit pair
+- **gitlink↔gitlink MODIFY (new — M pin, in scope per R-404).** A commit pair
   `160000` oid1 → `160000` oid2 at one path: a `reconstructPatch` arm pinning the
   single-block `index <a>..<b> 160000` + `-1/+1 Subproject commit` form (M), plus
   `--name-status M` / `--raw M`.
 - The existing `--raw`/`--name-status` `T` arms for the gitlink type-change directions
-  stay **unchanged** (regression guard that ADR-399's structural pins still pass); the
+  stay **unchanged** (regression guard that R-399's structural pins still pass); the
   new `A`/`D`/`M` structural arms extend that same guard set.
 
 **Interop — rename detection over gitlinks (new arms; same file or a sibling
@@ -863,12 +863,12 @@ scrubbed `GIT_*`, isolated `HOME`, `GIT_CONFIG_NOSYSTEM=1`, signing off, `--no-e
   `Subproject commit <oid>` form (`--submodule=short`, git's default). The verbose
   forms need real submodule traversal tsgit does not have — a separate, larger feature.
 - **An `--abbrev=<n>` / `--full-index` knob for the gitlink index line** — those are
-  rendering knobs (ADR-249) with no structured surface; default-7 (`shortOid`) is the
+  rendering knobs (R-249) with no structured surface; default-7 (`shortOid`) is the
   only faithful target and the library ships oids as fields.
 - **Submodule status / `git submodule` porcelain** — unrelated; this is purely the
   diff PATCH rendering of a gitlink-mode entry.
 - **Changing structured diff emission (`add`/`delete`/`modify`/`type-change`)** — the
-  domain already emits all four kinds faithfully on every surface (ADR-399 et al.); no
+  domain already emits all four kinds faithfully on every surface (R-399 et al.); no
   `tree-diff.ts`/`index-diff.ts`/`status.ts` change. This feature touches only the
   patch-RENDER and the hydration primitive.
 - **NOT out of scope (now IN scope, this revision):** inexact rename/copy/break detection
@@ -878,10 +878,10 @@ scrubbed `GIT_*`, isolated `HOME`, `GIT_CONFIG_NOSYSTEM=1`, signing off, `--no-e
   diffcore-rename/break exclude `S_ISGITLINK` (R2/R3/B pins), and never `readBlob`s a
   gitlink commit oid. The EXACT same-oid fold (R1) stays unchanged. See § Design §
   "Rename detection over gitlinks" and § Decision candidates D6.
-- **NOT out of scope (IN scope, ADR-404):** gitlink **add**, gitlink **delete**, and
+- **NOT out of scope (IN scope, R-404):** gitlink **add**, gitlink **delete**, and
   gitlink↔gitlink **modify** patch rendering — all three are covered by the per-side
   synthesis alongside type-change. (The previous draft listed modify as conditional and
-  did not list add/delete; ADRs 403–404 fold all of them in.)
+  did not list add/delete; R-403–R-404 fold all of them in.)
 - **STILL out of scope — rename/copy/break behavior is pinned to git's classification
   ONLY for gitlink entries.** This feature does not otherwise alter similarity scoring,
   thresholds, the candidate cap, copy-source resolution, or break gating for non-gitlink

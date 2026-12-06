@@ -8,10 +8,10 @@
 > `rename` is in scope too — the user ratified option 3 of DC-F against the design's own
 > recommendation.
 > **Scope after the second decisions round:** the browser adapter's `write`/`rename` mapping
-> (ADR-816, again ratified against the design's recommendation), the `rename`-into-itself clause
-> (ADR-817), the symlink-leaf write refusal (ADR-818) and the posix-only home for node's strict
-> codes (ADR-819).
-> **Scope after the Windows probe (this revision):** ADR-819's accepted failure mode fired — two
+> (R-816, again ratified against the design's recommendation), the `rename`-into-itself clause
+> (R-817), the symlink-leaf write refusal (R-818) and the posix-only home for node's strict
+> codes (R-819).
+> **Scope after the Windows probe (this revision):** R-819's accepted failure mode fired — two
 > shared contract rows are red on the three `windows-latest` unit cells. The user settled the
 > answer directly, and it is not a candidate: *"Way 1 is the much cleaner way and it is what our
 > architecture allows us easily."* The **node adapter emulates POSIX `rename(2)` kind rules and the
@@ -19,16 +19,16 @@
 > inside this PR; the two red rows must pass on `windows-latest` unchanged. §8 designs that leg
 > against a three-OS probe of the adapter *and* of real `git`.
 > **Scope after the third decisions round (this revision):** the six candidates that leg raised are
-> settled — ADR-820 (a fourth `PathPolicy` flag, `honoursRenameKinds`), ADR-821 (the enumerated
-> root-rename pair), ADR-822 (the Windows ancestor shapes documented and pinned), ADR-823 (the
-> scoped atomicity claim), ADR-824 (every `write` / `rename` refusal row in the shared contract
-> suite asserts its exact code, superseding ADR-819's tolerant clause) and ADR-825 (the replace arm
+> settled — R-820 (a fourth `PathPolicy` flag, `honoursRenameKinds`), R-821 (the enumerated
+> root-rename pair), R-822 (the Windows ancestor shapes documented and pinned), R-823 (the
+> scoped atomicity claim), R-824 (every `write` / `rename` refusal row in the shared contract
+> suite asserts its exact code, superseding R-819's tolerant clause) and R-825 (the replace arm
 > removes the destination with `rmdir` and lets `mapErrno` translate the failure). A second probe
 > run closed two of the three measurement gaps §8i named, and §8 is rewritten against it.
-> Status: draft → self-reviewed ×3 → accepted (ADRs 810–815) → revised (write + rename folded in)
-> → self-reviewed ×3 → accepted (ADRs 816–819) → revised (browser write/rename folded in)
+> Status: draft → self-reviewed ×3 → accepted (R-810–R-815) → revised (write + rename folded in)
+> → self-reviewed ×3 → accepted (R-816–R-819) → revised (browser write/rename folded in)
 > → self-reviewed ×3 → three review cycles folded in → revised (Windows leg folded in)
-> → self-reviewed ×3 → accepted (ADRs 820–825) → revised (Windows decisions folded in)
+> → self-reviewed ×3 → accepted (R-820–R-825) → revised (Windows decisions folded in)
 > → self-reviewed ×3
 
 ## Context
@@ -59,7 +59,7 @@ directory, and it cannot be: `moveNode` recurses into a directory and only ever 
 throwing `EISDIR` there.
 
 Every refusal named above is a **refusal condition** in the prime directive's sense (CLAUDE.md,
-ADR-226): observable behaviour that must match canonical git. A silent success where git refuses is
+R-226): observable behaviour that must match canonical git. A silent success where git refuses is
 exactly the class of divergence the directive exists to prevent.
 
 ### The three first-party adapters and their gates
@@ -80,32 +80,32 @@ pass, which only added a row whose errno (`EEXIST` from `O_EXCL`) is universal.
 
 | ADR / design | What it binds here |
 |---|---|
-| **ADR-226** git-faithfulness prime directive | Refusal conditions are observable behaviour; pin against the real binary. §1a is that pin |
-| **ADR-052** `DIRECTORY_NOT_EMPTY` (`mapErrno` ENOTEMPTY split) | The exact precedent: *"the memory adapter's analogous error path must produce the same code for cross-adapter parity"*. This change is the same move for `FILE_EXISTS`, `PERMISSION_DENIED` and — now — `DIRECTORY_NOT_EMPTY` itself, on `rename` |
-| **ADR-810** one `occupied()` predicate | Settles DC-A. `writeExclusive` and `symlink` share one three-namespace predicate; `exists` is not folded in |
-| **ADR-811** a file at an ancestor keeps memory's own report | Settles DC-B. Memory keeps `NOT_A_DIRECTORY` + ancestor path at every depth; the depth-1 divergence is documented, not fixed. Binds `write` and `rename` too — both funnel through `addDirectoryRecursive` |
-| **ADR-812** cross-adapter proof lives in the contract suite | Settles DC-C. Strict codes, no `test/parity/` scenario, no symlink-occupant row. **Refined by ADR-819** for the two new surfaces: `writeExclusive` stays strict, `write`/`rename` do not |
-| **ADR-813** the port comment names every occupant shape | Settles DC-D. Rewrite the `writeExclusive` JSDoc; correct `ports-and-adapters.md:561` |
-| **ADR-814** browser maps a directory occupant to `FILE_EXISTS` | Settles DC-E for `writeExclusive` **only**. Its `assertDoesNotExist` narrowing and ADR-816's `resolveFileHandle` arm share one `TypeMismatchError` predicate → §3f |
-| **ADR-815** non-exclusive `write` and `rename` refuse a directory occupant | Settles DC-F as **option 3**, against the design's recommendation. Required the `rename` matrix *before* implementation → §1e |
-| **ADR-816** browser `write`/`rename` map a directory occupant to `PERMISSION_DENIED` | Settles DC-G as **option 2**, against the design's recommendation. `resolveFileHandle` gains a `create: true`-**only** arm; the `create: false` mapping `stat`/`exists` depend on is untouched; two Playwright cases pin it → §1f, §3f |
-| **ADR-817** `rename` into itself refuses **before** the destination-kind check | Settles DC-H as **option 1**. One clause throwing `unsupportedOperation('filesystem', <the invalid-argument errno>)`, matching linux; darwin's `NOT_A_DIRECTORY` on the one divergent arrangement is a knowing divergence → §3c |
-| **ADR-818** non-exclusive writes refuse a **symlink** leaf | Settles DC-I as **option 1**. The `write` guard is two terms, so `files`/`directories`/`symlinks` become pairwise disjoint under every port call → §3b, R8a |
-| **ADR-819** node's strict codes live in the posix-only suite | Settles DC-J as **option 2**. Its tolerant-row clause is **superseded by ADR-824**; what survives is the posix-only file as the home of the node codes the contract suite does not carry, and the strict `writeExclusive` rows → §5. Its Context sentence about `MoveFileExW` is measured **false** and its accepted failure mode has **fired** → §8c |
-| **ADR-820** a fourth `PathPolicy` flag gates the emulation | Settles DC-K as **option 1**. `honoursRenameKinds` — `true` on `posixPolicy`, `false` on `windowsPolicy`, set through `PathPolicyCapabilities`; `honoursNoFollow` is not overloaded and `isSymlinkLeaf`'s equivalence note stands → §8e, **R48** |
-| **ADR-821** the root-rename row accepts both codes POSIX allows | Settles DC-M as **option 1**. The posix-only N15 row asserts `PERMISSION_DENIED` **or** `DIRECTORY_NOT_EMPTY` plus non-destructiveness, with a comment naming the axis; memory keeps `PERMISSION_DENIED` → §8g, **R46** |
-| **ADR-822** the Windows ancestor-fault shapes are documented, not normalised | Settles DC-N as **option 1**. N19 and N20 are pinned in their Windows shapes in the win-only file and the `rename` JSDoc calls the ancestor report adapter- **and** platform-chosen → §6, §8h, **R47**, **R49** |
-| **ADR-823** `atomicRename` is atomic where the platform renames in one step | Settles DC-O as **option 1**. The JSDoc scopes the claim rather than dropping it; the emulated replacement is two steps, as git's own is → §6, §8d, **R42** |
-| **ADR-824** the contract suite's `write`/`rename` refusal rows assert exact codes | Settles DC-P as **option 3**, user-ratified. Four rows go strict; `assertRefusedWithoutCode` loses its callers and is deleted; supersedes ADR-819's tolerant clause and refines ADR-812 → §5, **R25** |
-| **ADR-825** the replace arm removes the destination first | Settles DC-L as **option 2**, user-ratified through *"the measurement decides"*. `rmdir(dst)` inside the same errno-mapped operation, `ENOTEMPTY` → `DIRECTORY_NOT_EMPTY(src)` through `mapErrno`, `readdir` never called → §8d, **R50** |
-| **ADR-046** the `PathPolicy` abstraction | The seam the Windows emulation is gated on. Its capability flags are independent *by doctrine* — *"each say exactly what they gate … instead of one flag standing in for all three"* — which is why §8e adds a fourth rather than overloading `honoursNoFollow` (DC-K → ADR-820) |
-| **ADR-047** `FsOperations` dependency injection | The seam the Windows arm is *tested* through: `windowsPolicy` plus a fake `FsOperations` reaches every branch on any host, which is how the linux mutation runner reaches Windows-only code at all → §8h |
-| **ADR-043** errno-mapping placement | The precedent for where a platform discriminator lives: `mapErrno` stays a pure errno lookup and the platform-specific decision sits at the call site holding its inputs. §8d and §8f both follow it |
-| **ADR-041 / ADR-048** Windows testing strategy, platform-segregated test folders | Why the strict Windows codes go in `test/integration/win-only/` rather than in the cross-platform contract suite → §8h |
-| **ADR-721** first-party read containment is single-authority | Governs `node-file-system.ts`'s read path. Untouched: this change adds nothing to the node adapter |
-| **ADR-782** pass-two reads go through `readSlice` | Governs the `readSlice` seam on `ports/file-system.ts`. Untouched |
-| **ADR-789** the `.idx`/`.rev` serializers take the oid slab | Governs `write-pack-artifacts.ts`'s input shape. This change touches that module's **tests** only |
-| **ADR-628** the `.rev` is written exclusively like its siblings | Why the `.rev` is on `writeExclusive` at all, and therefore in this blast radius |
+| **R-226** git-faithfulness prime directive | Refusal conditions are observable behaviour; pin against the real binary. §1a is that pin |
+| **R-052** `DIRECTORY_NOT_EMPTY` (`mapErrno` ENOTEMPTY split) | The exact precedent: *"the memory adapter's analogous error path must produce the same code for cross-adapter parity"*. This change is the same move for `FILE_EXISTS`, `PERMISSION_DENIED` and — now — `DIRECTORY_NOT_EMPTY` itself, on `rename` |
+| **R-810** one `occupied()` predicate | Settles DC-A. `writeExclusive` and `symlink` share one three-namespace predicate; `exists` is not folded in |
+| **R-811** a file at an ancestor keeps memory's own report | Settles DC-B. Memory keeps `NOT_A_DIRECTORY` + ancestor path at every depth; the depth-1 divergence is documented, not fixed. Binds `write` and `rename` too — both funnel through `addDirectoryRecursive` |
+| **R-812** cross-adapter proof lives in the contract suite | Settles DC-C. Strict codes, no `test/parity/` scenario, no symlink-occupant row. **Refined by R-819** for the two new surfaces: `writeExclusive` stays strict, `write`/`rename` do not |
+| **R-813** the port comment names every occupant shape | Settles DC-D. Rewrite the `writeExclusive` JSDoc; correct `ports-and-adapters.md:561` |
+| **R-814** browser maps a directory occupant to `FILE_EXISTS` | Settles DC-E for `writeExclusive` **only**. Its `assertDoesNotExist` narrowing and R-816's `resolveFileHandle` arm share one `TypeMismatchError` predicate → §3f |
+| **R-815** non-exclusive `write` and `rename` refuse a directory occupant | Settles DC-F as **option 3**, against the design's recommendation. Required the `rename` matrix *before* implementation → §1e |
+| **R-816** browser `write`/`rename` map a directory occupant to `PERMISSION_DENIED` | Settles DC-G as **option 2**, against the design's recommendation. `resolveFileHandle` gains a `create: true`-**only** arm; the `create: false` mapping `stat`/`exists` depend on is untouched; two Playwright cases pin it → §1f, §3f |
+| **R-817** `rename` into itself refuses **before** the destination-kind check | Settles DC-H as **option 1**. One clause throwing `unsupportedOperation('filesystem', <the invalid-argument errno>)`, matching linux; darwin's `NOT_A_DIRECTORY` on the one divergent arrangement is a knowing divergence → §3c |
+| **R-818** non-exclusive writes refuse a **symlink** leaf | Settles DC-I as **option 1**. The `write` guard is two terms, so `files`/`directories`/`symlinks` become pairwise disjoint under every port call → §3b, R8a |
+| **R-819** node's strict codes live in the posix-only suite | Settles DC-J as **option 2**. Its tolerant-row clause is **superseded by R-824**; what survives is the posix-only file as the home of the node codes the contract suite does not carry, and the strict `writeExclusive` rows → §5. Its Context sentence about `MoveFileExW` is measured **false** and its accepted failure mode has **fired** → §8c |
+| **R-820** a fourth `PathPolicy` flag gates the emulation | Settles DC-K as **option 1**. `honoursRenameKinds` — `true` on `posixPolicy`, `false` on `windowsPolicy`, set through `PathPolicyCapabilities`; `honoursNoFollow` is not overloaded and `isSymlinkLeaf`'s equivalence note stands → §8e, **R48** |
+| **R-821** the root-rename row accepts both codes POSIX allows | Settles DC-M as **option 1**. The posix-only N15 row asserts `PERMISSION_DENIED` **or** `DIRECTORY_NOT_EMPTY` plus non-destructiveness, with a comment naming the axis; memory keeps `PERMISSION_DENIED` → §8g, **R46** |
+| **R-822** the Windows ancestor-fault shapes are documented, not normalised | Settles DC-N as **option 1**. N19 and N20 are pinned in their Windows shapes in the win-only file and the `rename` JSDoc calls the ancestor report adapter- **and** platform-chosen → §6, §8h, **R47**, **R49** |
+| **R-823** `atomicRename` is atomic where the platform renames in one step | Settles DC-O as **option 1**. The JSDoc scopes the claim rather than dropping it; the emulated replacement is two steps, as git's own is → §6, §8d, **R42** |
+| **R-824** the contract suite's `write`/`rename` refusal rows assert exact codes | Settles DC-P as **option 3**, user-ratified. Four rows go strict; `assertRefusedWithoutCode` loses its callers and is deleted; supersedes R-819's tolerant clause and refines R-812 → §5, **R25** |
+| **R-825** the replace arm removes the destination first | Settles DC-L as **option 2**, user-ratified through *"the measurement decides"*. `rmdir(dst)` inside the same errno-mapped operation, `ENOTEMPTY` → `DIRECTORY_NOT_EMPTY(src)` through `mapErrno`, `readdir` never called → §8d, **R50** |
+| **R-046** the `PathPolicy` abstraction | The seam the Windows emulation is gated on. Its capability flags are independent *by doctrine* — *"each say exactly what they gate … instead of one flag standing in for all three"* — which is why §8e adds a fourth rather than overloading `honoursNoFollow` (DC-K → R-820) |
+| **R-047** `FsOperations` dependency injection | The seam the Windows arm is *tested* through: `windowsPolicy` plus a fake `FsOperations` reaches every branch on any host, which is how the linux mutation runner reaches Windows-only code at all → §8h |
+| **R-043** errno-mapping placement | The precedent for where a platform discriminator lives: `mapErrno` stays a pure errno lookup and the platform-specific decision sits at the call site holding its inputs. §8d and §8f both follow it |
+| **R-041 / R-048** Windows testing strategy, platform-segregated test folders | Why the strict Windows codes go in `test/integration/win-only/` rather than in the cross-platform contract suite → §8h |
+| **R-721** first-party read containment is single-authority | Governs `node-file-system.ts`'s read path. Untouched: this change adds nothing to the node adapter |
+| **R-782** pass-two reads go through `readSlice` | Governs the `readSlice` seam on `ports/file-system.ts`. Untouched |
+| **R-789** the `.idx`/`.rev` serializers take the oid slab | Governs `write-pack-artifacts.ts`'s input shape. This change touches that module's **tests** only |
+| **R-1347** the `.rev` is written exclusively like its siblings | Why the `.rev` is on `writeExclusive` at all, and therefore in this blast radius |
 | `design/ports-and-adapters.md:561` | The line that *codified* the bug: *"**`writeExclusive`:** Checks `Map.has(path)` — throws `FILE_EXISTS` if present."* One map, not three namespaces |
 | `design/ports-and-adapters.md:565` | Now also wrong: *"**`rename`:** Delete old key + insert new key (not atomic, but single-threaded JS is safe)."* It describes exactly the unguarded clobber §1e falsifies |
 | `design/bench-snapshot-summary-adr-lint.md:584` | Asserts *"`exists`, `readSlice` and `writeExclusive` behave identically on both first-party adapters"*. **Two thirds false**: §1c falsifies it for `writeExclusive`, §3a for `exists`. This change makes the `writeExclusive` clause true; the `exists` clause stays false and is in §Out of scope |
@@ -128,13 +128,13 @@ round, R37–R47 by the Windows revision and R48–R50 by the third decisions ro
 block it belongs to rather than at the end, so cross-references from the ADRs and from §1–§8 keep
 pointing at the same statements. Two earlier statements were **rewritten in place** rather than
 renumbered, because the record they carry is superseded and a second number for the same obligation
-would leave the old one live: **R25** (the contract rows are strict now, ADR-824) and **R46** (the
-root-rename row asserts the enumerated pair, ADR-821).
+would leave the old one live: **R25** (the contract rows are strict now, R-824) and **R46** (the
+root-rename row asserts the enumerated pair, R-821).
 
 The Windows block below is the one part of this document that constrains the **node** adapter's
 behaviour. Everything above it still holds: R1–R36 are memory- and browser-side.
 
-**Exclusive create — settled by ADR-810**
+**Exclusive create — settled by R-810**
 
 - **R1** — `MemoryFileSystem.writeExclusive(p, d)` throws `TsgitError` with `data.code === 'FILE_EXISTS'`
   and `data.path === p` when an **empty directory** occupies `p`.
@@ -147,7 +147,7 @@ behaviour. Everything above it still holds: R1–R36 are memory- and browser-sid
   `isDirectory: true` (memory directories carry no timestamps, so none are asserted), and every child under `p/` reads back
   byte-identical. (Stated on the port surface, not on the private `files`/`times` maps.)
 
-**Non-exclusive write — settled by ADR-815, extended by ADR-818**
+**Non-exclusive write — settled by R-815, extended by R-818**
 
 - **R12** — `write(p, d)` throws `PERMISSION_DENIED` with `data.path === p` when an **empty
   directory** occupies `p` (node: `EISDIR` → `mapErrno`; §1d row W1).
@@ -161,14 +161,14 @@ behaviour. Everything above it still holds: R1–R36 are memory- and browser-sid
   `PERMISSION_DENIED` with no partial effect.
 - **R16** — Unchanged: `write` over a regular file overwrites; over an absent path it creates the
   file and its missing parents.
-- **R28** *(ADR-818)* — `write(p, d)` throws `PERMISSION_DENIED` with `data.path === p` when a
+- **R28** *(R-818)* — `write(p, d)` throws `PERMISSION_DENIED` with `data.path === p` when a
   **symlink** occupies `p`, live or dangling, and `readlink(p)` still returns the original target
   and `read` of the target is unchanged (node: `ELOOP` from `O_NOFOLLOW`; §1d row W9).
   `writeUtf8`, `writeStream` and `appendUtf8` inherit it by delegation — one named test each for
   the *directory* term (R15) and one for the *symlink* term, because a single test tripping both
   disjuncts proves neither (§3e).
 
-**Rename — settled by ADR-815, codes pinned by §1e**
+**Rename — settled by R-815, codes pinned by §1e**
 
 Every refusal carries `data.path === src`, matching the node adapter, whose `rename` wraps the whole
 operation in `runFs(op, src)`.
@@ -191,7 +191,7 @@ operation in `runFs(op, src)`.
 - **R23** — `atomicRename` inherits R17–R22 by delegation, and stays atomic: the guard is pure
   inspection with no `await`, so the "no observer sees an intermediate state" claim in the port
   JSDoc survives.
-- **R27** *(ADR-817)* — `rename(s, d)` refuses when `s` is a directory and `d` lies **inside** `s`,
+- **R27** *(R-817)* — `rename(s, d)` refuses when `s` is a directory and `d` lies **inside** `s`,
   throwing `UNSUPPORTED_OPERATION` with `operation: 'filesystem'` and the invalid-argument errno
   name as `reason` (no `path` field — that variant of `AdapterError` has none), for every occupant
   at `d`: absent, an existing directory empty or not, an existing regular file, an existing
@@ -209,7 +209,7 @@ operation in `runFs(op, src)`.
 - **R8a** — After the change, `files`, `directories` and `symlinks` are **pairwise disjoint** under
   every reachable sequence of `FileSystem` port calls — all three pairs, not two. Not a new
   invariant: five committed Stryker equivalence proofs already assume it (§2c), and after
-  ADR-810 + ADR-815 + ADR-817 + ADR-818 every method that could violate it is guarded — so R1–R3,
+  R-810 + R-815 + R-817 + R-818 every method that could violate it is guarded — so R1–R3,
   R12–R14, R17–R19 and R28 are where it is actually enforced. §2d walks the routes and shows each
   is now closed.
 - **R8b** — The invariant is stated over **port calls**, and one route outside them stays open: the
@@ -222,10 +222,10 @@ operation in `runFs(op, src)`.
 **Cross-adapter**
 
 - **R9** — The shared port contract suite carries a directory-occupant `writeExclusive` row that
-  **both** drivers pass, asserting `FILE_EXISTS` strictly (ADR-812).
+  **both** drivers pass, asserting `FILE_EXISTS` strictly (R-812).
 - **R10** — `writeOrKeepArtifact` classifies a directory occupying `pack-<sha>.idx` as
   `PACK_ARTIFACT_MISMATCH` on the memory adapter **with no test-side patch of `writeExclusive`**.
-- **R25** *(ADR-824, superseding ADR-819's tolerant clause)* — The contract suite carries a row for
+- **R25** *(R-824, superseding R-819's tolerant clause)* — The contract suite carries a row for
   each new `write` / `rename` refusal family that both drivers pass, asserting the **exact**
   `data.code` **plus non-destructiveness**: `PERMISSION_DENIED` for a non-exclusive write onto a
   directory and for a non-directory renamed onto a directory, `NOT_A_DIRECTORY` for a directory
@@ -233,7 +233,7 @@ operation in `runFs(op, src)`.
   directory. The instance-only helper `assertRefusedWithoutCode` has no callers afterwards and is
   deleted in the same change — a helper nothing calls is dead code. The `writeExclusive` rows stay
   strict (R9).
-- **R32** *(ADR-819, narrowed by ADR-824)* — A new file under `test/integration/posix-only/` pins the
+- **R32** *(R-819, narrowed by R-824)* — A new file under `test/integration/posix-only/` pins the
   **node** adapter's exact `data.code` (and `data.path` where the variant carries one) for every §1d
   / §1e row on which darwin and linux agree. It runs in the `posix-integration` project only. Four of
   those codes are now also asserted cross-adapter in the contract suite (R25); the posix-only rows
@@ -263,7 +263,7 @@ operation in `runFs(op, src)`.
   `symlinks` are pairwise disjoint on **every** reachable state — seeding and handles included —
   so R8a holds without a footnote.
 
-**Browser — settled by ADR-816**
+**Browser — settled by R-816**
 
 - **R29** — `BrowserFileSystem.write` throws `PERMISSION_DENIED` with `data.path === path` when a
   directory occupies the leaf, and `writeUtf8`, `writeStream` and `appendUtf8` inherit it.
@@ -307,7 +307,7 @@ Every row id is a probe row from §8a.
   promise is the only allocation, ~30 ns against a ~97 µs rename); **one** `lstat` on an emulating
   policy for a non-directory source — every production caller; **two** for a directory source onto
   a fresh name; two `lstat` plus one `realpath` plus one `rmdir` for a directory onto a directory.
-- **R42** *(ADR-823)* — `atomicRename` inherits R37–R41 by delegation. The replace arm (R39) is two
+- **R42** *(R-823)* — `atomicRename` inherits R37–R41 by delegation. The replace arm (R39) is two
   syscalls — `rmdir` then `rename` — so the port's *"no observer ever sees an intermediate state"*
   claim is **scoped**, not dropped: it holds for every arrangement on a non-emulating platform and
   for every non-replace arrangement on an emulating one. If the destination is filled between the
@@ -327,26 +327,26 @@ Every row id is a probe row from §8a.
 - **R45** — `test/unit/ports/file-system.contract.ts:446` and `:494` pass on the `windows-latest`
   unit cells with **no arrangement edited and no assertion weakened**. That is the settled
   constraint. Three refusal rows in that file are additionally *tightened* to exact codes — the
-  opposite move — under R25 / ADR-824, so R45 holds.
-- **R46** *(ADR-821)* — `test/integration/posix-only/node-fs-write-rename-refusals.test.ts`'s "file
+  opposite move — under R25 / R-824, so R45 holds.
+- **R46** *(R-821)* — `test/integration/posix-only/node-fs-write-rename-refusals.test.ts`'s "file
   renamed onto the containment root" row passes on **both** `posix-integration` cells, by accepting
   `PERMISSION_DENIED` **or** `DIRECTORY_NOT_EMPTY` and asserting non-destructiveness, with an
   in-file comment naming the axis that splits the two POSIX kernels. It is measured red on ubuntu
   today (§8g).
-- **R48** *(ADR-820)* — `PathPolicy` carries a fourth capability flag, `honoursRenameKinds`, set
+- **R48** *(R-820)* — `PathPolicy` carries a fourth capability flag, `honoursRenameKinds`, set
   through `PathPolicyCapabilities`: `true` on `posixPolicy`, `false` on `windowsPolicy`. It is the
   only thing the rename arm reads to decide whether to enforce the kind rules itself, so the arm is
   reachable through dependency injection on **every** host — which is what lets the linux mutation
   runner kill its mutants. `honoursNoFollow` is not overloaded to carry it, so `isSymlinkLeaf`'s
   carried equivalence note stays true of that method; every hand-built policy in the suite names the
   fourth flag, and the compiler points at each one.
-- **R49** *(ADR-822)* — The two Windows ancestor-fault reports are **pinned in their Windows shape**
+- **R49** *(R-822)* — The two Windows ancestor-fault reports are **pinned in their Windows shape**
   rather than normalised: N19 refuses `NOT_A_DIRECTORY` carrying `src` where POSIX carries `dst`,
   and N20 refuses `FILE_NOT_FOUND` where POSIX refuses `NOT_A_DIRECTORY`. No adapter behaviour
   changes; a future change to either shape turns a pinned row red instead of drifting. Every path
   expectation in those rows is built with `node:path`, because the adapter reports joined paths and
   Windows joins with `\`.
-- **R50** *(ADR-825)* — On an emulating platform, once two `lstat` probes have proved a directory
+- **R50** *(R-825)* — On an emulating platform, once two `lstat` probes have proved a directory
   source and a directory destination, the arm removes the destination with `rmdir` **inside the same
   errno-mapped operation as the rename** and renames on success. `readdir` is **never** called, on
   any branch. A non-empty destination fails the `rmdir` with `ENOTEMPTY`, which `mapErrno` turns
@@ -368,11 +368,11 @@ Every row id is a probe row from §8a.
 **Documentation**
 
 - **R11** — The `writeExclusive` JSDoc on `src/ports/file-system.ts` states the occupancy rule in
-  terms of *anything at `path`*, not *"the file"* (ADR-813).
+  terms of *anything at `path`*, not *"the file"* (R-813).
 - **R26** — The port JSDoc for `write`, `writeStream`, `writeUtf8`, `appendUtf8`, `rename` and
   `atomicRename` states the directory-occupant refusal and its code. `write`'s current summary —
-  *"Overwrites if exists"* — is the same narrow reading ADR-813 condemns, one method over.
-- **R47** *(ADR-822, ADR-823)* — The port JSDoc becomes **true on Windows**: `rename` and
+  *"Overwrites if exists"* — is the same narrow reading R-813 condemns, one method over.
+- **R47** *(R-822, R-823)* — The port JSDoc becomes **true on Windows**: `rename` and
   `atomicRename` state that the kind matrix holds on the node and memory adapters on **every**
   platform, emulated on Windows in two steps for the empty-directory replacement; that the atomicity
   claim is scoped to the arrangements the platform renames in one step; and that the ancestor-chain
@@ -414,7 +414,7 @@ model, and the memory adapter does not model it.
 
 The `index-pack` file row is *not* a counter-example: git's `.idx` finalisation is
 tmp-write-then-rename, so a regular file is replaced while a directory makes the create fail. tsgit
-places that tolerance one layer up, in `writeOrKeepArtifact` (ADR-804) — the port primitive
+places that tolerance one layer up, in `writeOrKeepArtifact` (R-804) — the port primitive
 underneath stays strictly exclusive. `bench-snapshot-summary-adr-lint.md` already ruled on this
 shape: *"the fix is a tolerant caller, never a permissive file system."*
 
@@ -453,7 +453,7 @@ change's oracle.
 | L | symlink → directory at the immediate parent | **writes** (resolves inside the root) | — |
 
 Rows H and I are the same fault at two depths and produce **two different codes**. That is a
-property of `mkdir -p`, not a considered decision — which is why ADR-811 declined to align to it.
+property of `mkdir -p`, not a considered decision — which is why R-811 declined to align to it.
 Row L is node honouring the port's own containment rule: the symlinked parent resolves *inside* the
 root, so `resolveWrite` admits it.
 
@@ -470,13 +470,13 @@ Same twelve arrangements, `MemoryFileSystem({ rootDir: '/repo' })`.
 | E | symlink → file | `FILE_EXISTS` (requested) | `FILE_EXISTS` | agree |
 | F | symlink → dir | `FILE_EXISTS` (requested) | `FILE_EXISTS` | agree |
 | G | dangling symlink | `FILE_EXISTS` (requested) | `FILE_EXISTS` | agree |
-| H | file at immediate parent | `NOT_A_DIRECTORY` (**ancestor** path) | `FILE_EXISTS` (requested) | diverge — ADR-811 keeps it |
-| I | file at grandparent | `NOT_A_DIRECTORY` (**ancestor** path) | `NOT_A_DIRECTORY` (requested) | code agrees, path differs — ADR-811 keeps it |
-| J | symlink → file at immediate parent | `NOT_A_DIRECTORY` (ancestor path) | `FILE_EXISTS` (requested) | diverge — ADR-811 keeps it |
+| H | file at immediate parent | `NOT_A_DIRECTORY` (**ancestor** path) | `FILE_EXISTS` (requested) | diverge — R-811 keeps it |
+| I | file at grandparent | `NOT_A_DIRECTORY` (**ancestor** path) | `NOT_A_DIRECTORY` (requested) | code agrees, path differs — R-811 keeps it |
+| J | symlink → file at immediate parent | `NOT_A_DIRECTORY` (ancestor path) | `FILE_EXISTS` (requested) | diverge — R-811 keeps it |
 | K | **`path` is `rootDir`** | **writes** | `FILE_EXISTS` | **DIVERGE — worst case, §2b** |
 | L | symlink → dir at immediate parent | `NOT_A_DIRECTORY` | writes | diverge — out of scope |
 
-Rows C, D and K are what ADR-810 closes.
+Rows C, D and K are what R-810 closes.
 
 #### §1d The `write` matrix — composed adapters, both sides
 
@@ -490,13 +490,13 @@ from `fs/promises` on the same arrangements, verified on **two platforms** (see 
 | W1 | `write` | **empty directory** at the leaf | `EISDIR` (open) | `PERMISSION_DENIED` | requested | **writes** — key lands in `files` *and* `directories` | `PERMISSION_DENIED(path)` |
 | W2 | `write` | **directory with children** | `EISDIR` | `PERMISSION_DENIED` | requested | **writes**; children stay readable | `PERMISSION_DENIED(path)` |
 | W3 | `write` | leaf **is** `rootDir` | `EISDIR` | `PERMISSION_DENIED` | requested (the root) | **writes** — bricks the adapter (§2b) | `PERMISSION_DENIED(path)` |
-| W4 | `write` | regular file at the **immediate parent** | `EEXIST` (the adapter's own `mkdir -p`) | `FILE_EXISTS` | requested | `NOT_A_DIRECTORY` (**ancestor** path) | unchanged — ADR-811 |
-| W5 | `write` | regular file at the **grandparent** | `ENOTDIR` | `NOT_A_DIRECTORY` | requested | `NOT_A_DIRECTORY` (**ancestor** path) | unchanged — ADR-811 |
+| W4 | `write` | regular file at the **immediate parent** | `EEXIST` (the adapter's own `mkdir -p`) | `FILE_EXISTS` | requested | `NOT_A_DIRECTORY` (**ancestor** path) | unchanged — R-811 |
+| W5 | `write` | regular file at the **grandparent** | `ENOTDIR` | `NOT_A_DIRECTORY` | requested | `NOT_A_DIRECTORY` (**ancestor** path) | unchanged — R-811 |
 | W6 | `writeUtf8` | empty directory | `EISDIR` | `PERMISSION_DENIED` | requested | **writes** | inherits W1 |
 | W7 | `writeStream` | empty directory / with children | `EISDIR` | `PERMISSION_DENIED` | requested | **writes** | inherits W1 |
 | W8 | `appendUtf8` | empty directory / with children | `EISDIR` (open) | `PERMISSION_DENIED` | requested | **writes** | inherits W1 |
-| W9 | `write` / `writeStream` / `appendUtf8` | **symlink** at the leaf (live or dangling) | `ELOOP` (open, `O_NOFOLLOW`) | `PERMISSION_DENIED` | requested | **writes** — key lands in `files` *and* `symlinks`; `lstat` still says symlink, `read` returns the new bytes, `readlink` returns the old target | `PERMISSION_DENIED(path)` — ADR-818 |
-| W10 | `writeExclusive` | empty directory (control) | `EEXIST` (open, `O_EXCL`) | `FILE_EXISTS` | requested | **writes** | `FILE_EXISTS` — ADR-810 |
+| W9 | `write` / `writeStream` / `appendUtf8` | **symlink** at the leaf (live or dangling) | `ELOOP` (open, `O_NOFOLLOW`) | `PERMISSION_DENIED` | requested | **writes** — key lands in `files` *and* `symlinks`; `lstat` still says symlink, `read` returns the new bytes, `readlink` returns the old target | `PERMISSION_DENIED(path)` — R-818 |
+| W10 | `writeExclusive` | empty directory (control) | `EEXIST` (open, `O_EXCL`) | `FILE_EXISTS` | requested | **writes** | `FILE_EXISTS` — R-810 |
 
 **The four surfaces really are one guard.** `writeStream` (`memory-file-system.ts:93–104`) and
 `writeUtf8` (`:116–118`) both end in `await this.write(...)`; `appendUtf8` (`:120–123`) calls
@@ -506,7 +506,7 @@ single guard at the top of `write` covers all four, and `appendUtf8`'s observabl
 
 #### §1e The `rename` matrix — composed adapters, both sides
 
-The matrix ADR-815 requires before implementation. Same construction as §1d.
+The matrix R-815 requires before implementation. Same construction as §1d.
 
 **Notation.** POSIX's invalid-argument errno is written `INVALID-ARGUMENT` throughout this document.
 Its real six-letter name is not in `cspell.json` — its siblings `EACCES`, `EEXIST`, `EISDIR`,
@@ -514,7 +514,7 @@ Its real six-letter name is not in `cspell.json` — its siblings `EACCES`, `EEX
 a single file, so adding the dictionary entry is an implementation-phase chore, never a
 `cspell:disable` comment. Verified for this revision: `npx cspell` flags both the full errno name
 and its five-letter tail as unknown words, which is why the stand-in survives the fold rather than
-being replaced by the literal now that ADR-817 has settled the clause.
+being replaced by the literal now that R-817 has settled the clause.
 
 It is the errno POSIX defines for *"an attempt was made to make a directory a subdirectory of
 itself"*. `mapErrno` (`node-file-system.ts:217–247`) has **no case for it**, so it falls to the
@@ -546,16 +546,16 @@ carries `src`). This asymmetry is node's observable; it is recorded, not fixed.
 | N8 | empty directory | directory with children | `ENOTEMPTY` | `DIRECTORY_NOT_EMPTY` | `src` | **succeeds** — silently merges | `DIRECTORY_NOT_EMPTY(src)` |
 | N9 | directory with children | directory with children | `ENOTEMPTY` | `DIRECTORY_NOT_EMPTY` | `src` | **succeeds** — silently merges both trees | `DIRECTORY_NOT_EMPTY(src)` |
 | N10 | directory | its own **parent** (dst contains src) | `ENOTEMPTY` | `DIRECTORY_NOT_EMPTY` | `src` | **succeeds** — subtree flattened into the parent, src key vanishes | `DIRECTORY_NOT_EMPTY(src)` |
-| N11 | directory | a path **inside itself** that is **absent or a directory** (direct child, deep child with a missing mid segment, existing empty dir, existing non-empty dir — all four probed) | `INVALID-ARGUMENT` | `UNSUPPORTED_OPERATION` (`operation: 'filesystem'`, `reason: 'INVALID-ARGUMENT'`, **no `path` field**) | — | **succeeds** — `/repo/src.d` disappears from `directories` while `/repo/src.d/inner` remains: `lstat(src)` throws `FILE_NOT_FOUND` yet `readdir(src/inner)` works | `UNSUPPORTED_OPERATION` / `INVALID-ARGUMENT` — ADR-817 |
-| **N11b** | directory | a path **inside itself** that **exists as a non-directory** (regular file or symlink, at any depth) | **darwin `ENOTDIR` · linux `INVALID-ARGUMENT`** | **darwin `NOT_A_DIRECTORY` (`src`) · linux `UNSUPPORTED_OPERATION`/`INVALID-ARGUMENT`** | darwin `src`, linux none | **succeeds** — the directory key lands on the file key *and* the subtree is re-parented under it | `UNSUPPORTED_OPERATION` / `INVALID-ARGUMENT` — ADR-817 picks **linux**; the only platform-divergent row in this design, so it is memory-side only and can never be a strict contract row |
-| N12 | the containment **root** | a fresh name inside it | `INVALID-ARGUMENT` | `UNSUPPORTED_OPERATION` / `INVALID-ARGUMENT` | — | **succeeds** — the root vanishes from `directories` (`lstat(rootDir)` now throws `FILE_NOT_FOUND`) and the **entire repository is silently re-keyed one level deeper** under `dst`. The adapter is not bricked — the next write re-creates the root through `addDirectoryRecursive` — it is relocated, which is quieter and worse | `UNSUPPORTED_OPERATION` / `INVALID-ARGUMENT` — ADR-817, same clause as N11 |
+| N11 | directory | a path **inside itself** that is **absent or a directory** (direct child, deep child with a missing mid segment, existing empty dir, existing non-empty dir — all four probed) | `INVALID-ARGUMENT` | `UNSUPPORTED_OPERATION` (`operation: 'filesystem'`, `reason: 'INVALID-ARGUMENT'`, **no `path` field**) | — | **succeeds** — `/repo/src.d` disappears from `directories` while `/repo/src.d/inner` remains: `lstat(src)` throws `FILE_NOT_FOUND` yet `readdir(src/inner)` works | `UNSUPPORTED_OPERATION` / `INVALID-ARGUMENT` — R-817 |
+| **N11b** | directory | a path **inside itself** that **exists as a non-directory** (regular file or symlink, at any depth) | **darwin `ENOTDIR` · linux `INVALID-ARGUMENT`** | **darwin `NOT_A_DIRECTORY` (`src`) · linux `UNSUPPORTED_OPERATION`/`INVALID-ARGUMENT`** | darwin `src`, linux none | **succeeds** — the directory key lands on the file key *and* the subtree is re-parented under it | `UNSUPPORTED_OPERATION` / `INVALID-ARGUMENT` — R-817 picks **linux**; the only platform-divergent row in this design, so it is memory-side only and can never be a strict contract row |
+| N12 | the containment **root** | a fresh name inside it | `INVALID-ARGUMENT` | `UNSUPPORTED_OPERATION` / `INVALID-ARGUMENT` | — | **succeeds** — the root vanishes from `directories` (`lstat(rootDir)` now throws `FILE_NOT_FOUND`) and the **entire repository is silently re-keyed one level deeper** under `dst`. The adapter is not bricked — the next write re-creates the root through `addDirectoryRecursive` — it is relocated, which is quieter and worse | `UNSUPPORTED_OPERATION` / `INVALID-ARGUMENT` — R-817, same clause as N11 |
 | N13 | file | symlink | — | **succeeds** (link replaced, its target untouched) | — | succeeds, identical | unchanged |
 | N14 | symlink | regular file | — | **succeeds** (dst becomes the link) | — | succeeds, identical | unchanged |
 | **N15** | file | the containment **root** | **darwin `EISDIR` · linux `ENOTEMPTY`** | **darwin `PERMISSION_DENIED` · linux `DIRECTORY_NOT_EMPTY`** | `src` | **succeeds** — the root becomes a file | `PERMISSION_DENIED(src)` — the darwin/Windows shape; §8g |
 | N16 | directory with children | the containment **root** | `ENOTEMPTY` | `DIRECTORY_NOT_EMPTY` | `src` | **succeeds** — merges into the root | `DIRECTORY_NOT_EMPTY(src)` |
 | N17 | absent | anything | `ENOENT` | `FILE_NOT_FOUND` | `src` | `FILE_NOT_FOUND` (`src`) | unchanged |
-| N18 | file | dst whose **immediate parent** is a regular file | `EEXIST` (adapter's `mkdir -p`) | `FILE_EXISTS` | **`src`** | `NOT_A_DIRECTORY` (**ancestor** path) | unchanged — ADR-811 |
-| N19 | file | dst whose **grandparent** is a regular file | `ENOTDIR` (`resolveWrite(dst)`) | `NOT_A_DIRECTORY` | **`dst`** on POSIX, **`src`** on Windows (§8a) | `NOT_A_DIRECTORY` (**ancestor** path) | unchanged — ADR-811 |
+| N18 | file | dst whose **immediate parent** is a regular file | `EEXIST` (adapter's `mkdir -p`) | `FILE_EXISTS` | **`src`** | `NOT_A_DIRECTORY` (**ancestor** path) | unchanged — R-811 |
+| N19 | file | dst whose **grandparent** is a regular file | `ENOTDIR` (`resolveWrite(dst)`) | `NOT_A_DIRECTORY` | **`dst`** on POSIX, **`src`** on Windows (§8a) | `NOT_A_DIRECTORY` (**ancestor** path) | unchanged — R-811 |
 | N20 | src whose **immediate parent** is a regular file | fresh name | `ENOTDIR` (`resolveWrite(src)`) | `NOT_A_DIRECTORY` on POSIX, **`FILE_NOT_FOUND` on Windows** (§8a) | `src` | `FILE_NOT_FOUND` (`src`) | unchanged — §Out of scope |
 | N21 | file | **itself** (`src === dst`) | — | **succeeds**, no-op | — | succeeds | unchanged — **R21** |
 | N22 | directory with children | **itself** | — | **succeeds**, no-op | — | succeeds | unchanged — **R21** |
@@ -591,14 +591,14 @@ both platforms**, and at the composed level on darwin, where `NodeFileSystem.ren
 `NOT_A_DIRECTORY` carrying `src`. The composed linux leg was not run; it follows from the raw errno
 plus `mapErrno`, which is the one inference in this matrix that is not a direct observation. There is
 therefore **no single node behaviour for the memory adapter to match on that row**, exactly the shape
-ADR-811 ruled on for the depth-1 ancestor case. It also decided a *clause-ordering* question inside
-the guard (§3c). **The Windows column has since broken the tie in ADR-817's favour**: N11b, N11c and
+R-811 ruled on for the depth-1 ancestor case. It also decided a *clause-ordering* question inside
+the guard (§3c). **The Windows column has since broken the tie in R-817's favour**: N11b, N11c and
 N11d all report the invalid-argument errno on `windows-latest` (§8a), so darwin is the one platform
-of three that answers `NOT_A_DIRECTORY` there. **ADR-817 resolved it as option 1 —
+of three that answers `NOT_A_DIRECTORY` there. **R-817 resolved it as option 1 —
 reproduce linux** — because linux is the CI platform that gates every merge, so the code has a home
 that actually runs (R32), and because the invalid-argument errno is the *specific* diagnosis where
 darwin's `ENOTDIR` is the incidental one it reaches first. The darwin divergence on N11b is
-knowingly kept, exactly as ADR-811 kept the depth-1 ancestor divergence.
+knowingly kept, exactly as R-811 kept the depth-1 ancestor divergence.
 
 🔴 **Windows is now measured — and this paragraph's predecessor was wrong twice.** It read *"No
 Windows host was available, and node's `fs.rename` on Windows goes through `MoveFileExW`, not
@@ -654,12 +654,12 @@ eight probes the root still listed exactly `d` and `f`, and `d/inner.txt` was st
 Everything below is the adapter's *routing* over those pinned rejections — read off
 `browser-file-system.ts`, not recalled:
 
-**`writeExclusive` — ADR-814, ratified.** `assertDoesNotExist` (`browser-file-system.ts:273–286`)
+**`writeExclusive` — R-814, ratified.** `assertDoesNotExist` (`browser-file-system.ts:273–286`)
 catches every non-`TsgitError` rejection and `return`s, reading `TypeMismatchError` as *"not found,
 safe to create"*. Control reaches `dir.getFileHandle(leaf, { create: true })`, which rejects with
 `TypeMismatchError` again — and **that one escapes unmapped**. A caller sees a bare `DOMException`;
 `errorDataCode(err)` returns `undefined` and `writeOrKeepArtifact` rethrows instead of raising
-`PACK_ARTIFACT_MISMATCH`. ADR-814 fixes this and pins it in `test/browser/opfs-roundtrip.spec.ts`.
+`PACK_ARTIFACT_MISMATCH`. R-814 fixes this and pins it in `test/browser/opfs-roundtrip.spec.ts`.
 
 **`write` (and `writeStream`, `writeUtf8`, `appendUtf8`) — today.** All four route through
 `resolveFileHandle(path, /* create */ true)` (`:226–237`), whose `catch` maps every non-`TsgitError`
@@ -675,8 +675,8 @@ A directory `src` fails at `read` (`getFileHandle(leaf, { create: false })` hits
 `rm(src)` never runs. So the browser adapter **never corrupts** on any §1e arrangement and never
 leaves a half-move — it reports the wrong code, in contract.
 
-**Why this is materially milder than ADR-814's case** — the reasoning the design recommended
-option 1 on, recorded because ADR-816 overrode it and a later reader is owed the argument that lost:
+**Why this is materially milder than R-814's case** — the reasoning the design recommended
+option 1 on, recorded because R-816 overrode it and a later reader is owed the argument that lost:
 
 - The failure stays **inside** the port's error contract. `errorDataCode` works; no caller sees a raw
   `DOMException`. Every `FILE_NOT_FOUND` branch site in `src/application` and `src/repository` sits
@@ -693,7 +693,7 @@ option 1 on, recorded because ADR-816 overrode it and a later reader is owed the
   back** — a strictly worse bug than the one being fixed. Any fix must be scoped to the `create: true`
   arm only.
 
-**ADR-816 ratified option 2 anyway**, and the second bullet is the constraint it carries into §3f
+**R-816 ratified option 2 anyway**, and the second bullet is the constraint it carries into §3f
 rather than an argument against it: the arm is `create: true`-only precisely because the
 `create: false` mapping is load-bearing (R30). The first bullet's finding — no production caller
 branches on `FILE_NOT_FOUND` after a write or a rename — survives as the reason this change is
@@ -739,7 +739,7 @@ bricks the adapter instance. All three guards close this for free, because `root
 Row N12 — `rename(rootDir, x)` — reaches the root by a *different* mechanism with a *different*
 outcome, and the two must not be conflated: `renameDirectory` deletes the root key rather than
 shadowing it, so the adapter is **not** bricked (the next write re-creates the root) — the entire
-repository is silently re-keyed one level deeper instead. ADR-817 closes that row with its own
+repository is silently re-keyed one level deeper instead. R-817 closes that row with its own
 clause (§3c), not with the `rootDir ∈ directories` argument above — the two must not be conflated.
 
 #### §2c The bug falsifies an invariant five equivalence proofs rest on
@@ -768,7 +768,7 @@ were previously conditional on a bug not being hit. Per the repo rule that equiv
 structure-specific, each is re-read during implementation and kept only if its wording still matches
 the code it annotates — §Test strategy carries the per-proof verdict.
 
-#### §2d Every route to a namespace collision, re-derived after ADRs 815–818
+#### §2d Every route to a namespace collision, re-derived after R-815–R-818
 
 The previous revision listed *"two routes to `files ∩ symlinks` this change does not close"*, which
 mis-stated one of them — the constructor route produces a `files ∩ directories` collision, not a
@@ -779,7 +779,7 @@ one line per writer. The list is exhaustive by construction: it is every `files.
 
 | Writer | Keys it can create | Guard after this change | Can it collide? |
 |---|---|---|---|
-| `write` (+ `writeUtf8`, `writeStream`, `appendUtf8`) | `files` | `directories.has(n) \|\| symlinks.has(n)` → `PERMISSION_DENIED` (§3b) | **no** — ADR-815 closes the directory term, ADR-818 the symlink term |
+| `write` (+ `writeUtf8`, `writeStream`, `appendUtf8`) | `files` | `directories.has(n) \|\| symlinks.has(n)` → `PERMISSION_DENIED` (§3b) | **no** — R-815 closes the directory term, R-818 the symlink term |
 | `writeExclusive` | `files` | `occupied(n)` over all three (§3a) | **no** |
 | `symlink` | `symlinks` | already tests all three (`:321–333`) | **no** — pre-existing |
 | `mkdir` | `directories` | `addDirectoryRecursive` re-tests `files`/`symlinks` at **every** segment (§3d) | **no** — pre-existing |
@@ -809,10 +809,10 @@ prevent.
 
 ### §3 The fix
 
-#### §3a `writeExclusive` — ADR-810
+#### §3a `writeExclusive` — R-810
 
 `symlink` in the same file is the in-house precedent — it already tests all three namespaces
-(`memory-file-system.ts:321–333`). ADR-810 extracts the shared predicate:
+(`memory-file-system.ts:321–333`). R-810 extracts the shared predicate:
 
 ```ts
 private occupied(normalized: string): boolean {
@@ -840,7 +840,7 @@ Node's `exists` follows symlinks by design, while `writeExclusive` refuses a dan
 `FILE_EXISTS` (row G) — *not existing* and *occupied* are genuinely different predicates. Sharing a
 helper would cement a coincidence as intent.
 
-#### §3b `write` — ADR-815 and ADR-818
+#### §3b `write` — R-815 and R-818
 
 ```ts
 write = async (path: string, data: Uint8Array): Promise<void> => {
@@ -865,7 +865,7 @@ outright — *"emptying this case's consequent makes ELOOP fall through to the E
 in-house precedent is one method away — `openWithNoFollow` (`:375–385`) refuses a symlink leaf with
 exactly `permissionDenied`, citing `O_NOFOLLOW`.
 
-The guard sits **before** `ensureParentDirs`, which keeps the ancestor-fault behaviour ADR-811
+The guard sits **before** `ensureParentDirs`, which keeps the ancestor-fault behaviour R-811
 ratified: when a file blocks an ancestor, the leaf itself is in no namespace, the guard falls
 through, and `addDirectoryRecursive` throws `NOT_A_DIRECTORY` carrying the ancestor — unchanged, and
 the existing case at `memory-file-system.test.ts:452` still passes.
@@ -875,7 +875,7 @@ a fixture holding both a directory and a symlink is impossible anyway (they are 
 single test that only ever plants a directory leaves the `symlinks` term free to be mutated to
 `false` undetected. §3e and §Test strategy carry the pair.
 
-#### §3c `rename` — ADR-815, shape pinned by §1e
+#### §3c `rename` — R-815, shape pinned by §1e
 
 Today's `rename` (`memory-file-system.ts:246–275`) deletes `files[dst]`, `symlinks[dst]` and
 `times[dst]` **before** consulting anything about `dst`, and never consults `directories[dst]` at
@@ -896,7 +896,7 @@ private assertRenamable(src: string, dst: string, reported: string): void {
     return;                                                          // N13 / N14
   }
   if (dst.startsWith(`${src}/`)) {                                   // N11 / N11b / N12
-    throw unsupportedOperation('filesystem', INVALID_ARGUMENT);      // ADR-817, before the kind check
+    throw unsupportedOperation('filesystem', INVALID_ARGUMENT);      // R-817, before the kind check
   }
   if (!this.directories.has(dst)) {
     if (this.files.has(dst) || this.symlinks.has(dst)) {
@@ -908,15 +908,15 @@ private assertRenamable(src: string, dst: string, reported: string): void {
 }                                                                    // else N7 — empty dst, replace
 ```
 
-**The `dst`-inside-`src` clause's *position* was itself a decision — ADR-817 settled it.** Placed
+**The `dst`-inside-`src` clause's *position* was itself a decision — R-817 settled it.** Placed
 **above** the file/symlink clause, as written, it reproduces **linux** on N11b and contradicts
 **darwin**; below it reproduces darwin and contradicts linux. Every other ordering is equivalent
-because the arrangements are disjoint. §1e proves there is no third answer, and ADR-817 chose linux:
+because the arrangements are disjoint. §1e proves there is no third answer, and R-817 chose linux:
 it is the CI platform that gates every merge, so the strict node-side code has a home that actually
 runs (R32), and the invalid-argument errno is the *specific* diagnosis where darwin's `ENOTDIR` is
 the incidental one it reaches first. The cost taken knowingly: this error carries **no `path`**, so a
 caller cannot name what failed, and an adapter with no errnos now carries an errno name as a string
-literal — the same species of borrowing ADR-811 declined for `mkdir -p`, accepted here because the
+literal — the same species of borrowing R-811 declined for `mkdir -p`, accepted here because the
 literal is one the node adapter already emits.
 
 `INVALID_ARGUMENT` above stands for a module-level `const` holding POSIX's invalid-argument errno
@@ -924,7 +924,7 @@ name — the literal that `mapErrno`'s `default` arm forwards. Naming it once ke
 of the guard and gives the dictionary entry a single point of truth in the file.
 
 `reported` is the caller's raw `src` string, matching node's `runFs(op, src)` anchoring. It is
-**deliberately unused by the ADR-817 clause**, because that error variant has no `path` field; every
+**deliberately unused by the R-817 clause**, because that error variant has no `path` field; every
 other clause consumes it.
 
 The `hasChildren` helper already exists (`:488–501`) and is exactly the predicate node's `ENOTEMPTY`
@@ -953,7 +953,7 @@ parent is not inside its child.
 `rename('/repo/f.txt', '/repo/f.txt/x')` takes the `!srcIsDirectory` branch and returns, then
 `renameLeaf`'s `ensureParentDirs` hits `addDirectoryRecursive('/repo/f.txt')`, which finds the key in
 `files` and throws `NOT_A_DIRECTORY` carrying the ancestor. Node reports `FILE_EXISTS` carrying `src`
-there (its `mkdir -p` sees `EEXIST`, exactly the N18 shape) — so this is the ADR-811 ancestor family
+there (its `mkdir -p` sees `EEXIST`, exactly the N18 shape) — so this is the R-811 ancestor family
 one method over, already ratified and already out of scope, not a hole the new clause leaves.
 
 **N12 needs no clause of its own.** `rename(rootDir, x)` reaches the same test: `rootDir` is seeded
@@ -1002,7 +1002,7 @@ one blanket claim.
 
 - `rm` (`:220–244`) already tests the three namespaces in order and already throws
   `DIRECTORY_NOT_EMPTY` for a non-empty directory, matching `mapErrno`'s `ENOTEMPTY` arm — the
-  ADR-052 precedent. It only ever *removes* keys, so it cannot violate R8a.
+  R-052 precedent. It only ever *removes* keys, so it cannot violate R8a.
 - `rmRecursive` (`:339–346`) is idempotent and also only removes keys.
 - `mkdir` (`:211–218`) **does** create keys, in `directories`, so the "cannot create a key" shortcut
   does not apply to it. It is safe for a different reason: `addDirectoryRecursive` re-tests
@@ -1013,7 +1013,7 @@ one blanket claim.
 None of the three is touched.
 
 `mkdir` over a **symlink** leaf is a pre-existing divergence probed in passing (node `FILE_EXISTS`
-from `EEXIST`, memory `NOT_A_DIRECTORY`) — the ADR-811 family again, a different method, out of
+from `EEXIST`, memory `NOT_A_DIRECTORY`) — the R-811 family again, a different method, out of
 scope.
 
 #### §3e Mutation posture of the new guards
@@ -1026,13 +1026,13 @@ this repo, and it is why the memory unit rows below are one-occupant-per-case ra
 own right — the N7, N13/N14, N21/N22 and N23/N24 *positive* rows are what kill the
 "force the guard to always throw" mutants, so they are as load-bearing as the refusal rows.
 
-Extracting `occupied()` (ADR-810) halves the exclusive-create guard's mutant population by having one
+Extracting `occupied()` (R-810) halves the exclusive-create guard's mutant population by having one
 expression instead of two — not by suppressing anything.
 
 Two guards now carry a `||` and therefore need the isolated-term treatment: `write`'s
 `directories || symlinks` (§3b — one directory-occupant case *and* one symlink-occupant case, R12 and
 R28) and `assertRenamable`'s source-existence and destination-kind disjunctions (§3c). The
-`assertRenamable` clause ADR-817 adds is a single `startsWith`, so its mutants are
+`assertRenamable` clause R-817 adds is a single `startsWith`, so its mutants are
 `ConditionalExpression` and `StringLiteral` (the `/` in `` `${src}/` ``): the string mutant is killed
 by the N10 *parent* row, which must **not** refuse — with the slash dropped, `'/repo'.startsWith('/repo')`
 is true and N10 would flip to `UNSUPPORTED_OPERATION`.
@@ -1048,7 +1048,7 @@ as an unreachable-code survivor, and no comment could honestly call it equivalen
 omits it). Its only proof is the three Playwright cases in §Test strategy, which is why each asserts
 a *code plus a non-destructiveness observation* rather than the fact of throwing.
 
-#### §3f The browser adapter — ADR-814 and ADR-816
+#### §3f The browser adapter — R-814 and R-816
 
 Two changes in `browser-file-system.ts`, sharing one predicate. Nothing else in the file moves.
 
@@ -1074,19 +1074,19 @@ is the literal `'TsgitError'` (`domain/error.ts:85`) — and in both call sites 
 `err instanceof TsgitError` check runs **first** regardless, so the existing propagation is
 untouched.
 
-**(a) `assertDoesNotExist` (`:273–286`) — ADR-814.** Today its `catch` swallows every
+**(a) `assertDoesNotExist` (`:273–286`) — R-814.** Today its `catch` swallows every
 non-`TsgitError` rejection and `return`s, reading `TypeMismatchError` as *"absent, safe to create"*.
 After: a `TypeMismatchError` becomes `fileExists(path)`; a `NotFoundError` still `return`s (absent,
 proceed); every other rejection **propagates** rather than being read as absence.
 
 **One residual, stated so it is not mistaken for an oversight.** After (a), an *unexpected* rejection
 — `NotAllowedError`, a quota failure — leaves `writeExclusive` as a raw `DOMException`, which is the
-shape ADR-814 set out to eliminate. That is the trade ADR-814 ratified and it is the right way round:
+shape R-814 set out to eliminate. That is the trade R-814 ratified and it is the right way round:
 the alternative is what the code does today, silently reading a permission failure as *"absent, safe
 to create"* and then writing. A diagnostic escape on a condition nothing anticipated beats a silent
 misclassification, and it is not a swallowed error — nothing is discarded.
 
-**(b) `resolveFileHandle` (`:226–237`) — ADR-816.** The `catch` gains one arm, gated on `create`:
+**(b) `resolveFileHandle` (`:226–237`) — R-816.** The `catch` gains one arm, gated on `create`:
 
 ```ts
 try {
@@ -1122,12 +1122,12 @@ bug than the one being fixed. `chmod` (`:172–180`) has the same fallback shape
 | **`appendUtf8` (`:75`)** | **`true`** | **yes** |
 
 `writeExclusive` (`:58–68`) does **not** use `resolveFileHandle` at all — it walks and probes by
-hand, which is why ADR-814 needs its own change at (a).
+hand, which is why R-814 needs its own change at (a).
 
 **Ancestor faults keep their current mapping (R31).** `walkToParent(segments, true)` calls
 `getDirectoryHandle(segment, { create: true })`, which §1f pins as rejecting with the **same**
 `TypeMismatchError` when a regular file blocks an ancestor. That would be a genuine mis-mapping
-hazard — node reports `FILE_EXISTS` at depth 1 and `NOT_A_DIRECTORY` deeper (ADR-811), never
+hazard — node reports `FILE_EXISTS` at depth 1 and `NOT_A_DIRECTORY` deeper (R-811), never
 `PERMISSION_DENIED` — except that `walkToParent` (`:255–271`) has its **own** `catch` that converts it
 to `fileNotFound(segments.join('/'))`, and `resolveFileHandle` awaits `walkToParent` **outside** its
 `try` block. So the new arm is structurally unreachable from an ancestor fault: it only ever sees
@@ -1140,7 +1140,7 @@ would silently break it, which is why R31 gets its own Playwright observation.
 > leaf arm remains unreachable from an ancestor fault; the Playwright observation now expects
 > `NOT_A_DIRECTORY`.
 
-**`rename` with a directory *source* is not covered by ADR-816, and does not change.** ADR-816's text
+**`rename` with a directory *source* is not covered by R-816, and does not change.** R-816's text
 is *"plant a directory at the target"* — the destination. A directory `src` still fails at
 `read(src)` → `resolveFileHandle(src, false)` → `TypeMismatchError` → the untouched `create: false`
 arm → `FILE_NOT_FOUND`, where node would **succeed** for a fresh `dst` (N23/N24). That is not a code
@@ -1151,7 +1151,7 @@ alongside browser `rm` on a non-empty directory, which the §1f probe pins as
 `InvalidModificationError` → `FILE_NOT_FOUND` where node gives `DIRECTORY_NOT_EMPTY`. **Consequence to
 state plainly:** after this change the browser reports `PERMISSION_DENIED` for a directory
 *destination* and `FILE_NOT_FOUND` for a directory *source*. The asymmetry is deliberate and bounded
-by ADR-816's wording; it is not a half-applied fix.
+by R-816's wording; it is not a half-applied fix.
 
 #### §3g What the review round changed
 
@@ -1281,7 +1281,7 @@ a slot for raw port calls (`repo.ctx.fs.write` / `read` / `readSlice` / `readdir
 appear throughout the scenario set, and `reftable-refs.scenario.ts:155` branches on
 `ctx.fs.atomicRename === undefined`). What stops a refusal scenario is the browser:
 `test/browser/parity-scenarios.bundle.ts` re-exports the whole `SCENARIOS` registry and
-`test/browser/parity.spec.ts` runs **every** registered scenario against real OPFS. ADR-812 records
+`test/browser/parity.spec.ts` runs **every** registered scenario against real OPFS. R-812 records
 the decision to add none.
 
 `test/unit/ports/file-system.contract.ts` remains the purpose-built home: one exported
@@ -1289,10 +1289,10 @@ the decision to add none.
 `rootDir: '/repo'`) and the node suite (`node-file-system.test.ts:63–96`, real `mkdtemp` root). Its
 four code-checking assertion helpers (`assertFileNotFound` `:78`, `assertPermissionDenied` `:83`,
 `assertFileExists` `:88`, `assertNotADirectory` `:93`) all check the instance and `data.code`, and
-**none** checks `data.path`. There is **no** `DIRECTORY_NOT_EMPTY` helper — ADR-824 adds one in the
+**none** checks `data.path`. There is **no** `DIRECTORY_NOT_EMPTY` helper — R-824 adds one in the
 same shape — and the fifth helper the previous revision added, `assertRefusedWithoutCode` (its
 comment at `:97–104`, its body at `:105–107`), checks the instance only; its four call sites
-(`:277`, `:441`, `:465`, `:487`) are exactly the four rows ADR-824 makes strict, so the helper is
+(`:277`, `:441`, `:465`, `:487`) are exactly the four rows R-824 makes strict, so the helper is
 deleted with the last of them.
 
 **The new constraint the first pass did not have.** The unit project runs on `windows-latest`
@@ -1306,19 +1306,19 @@ for exactly this situation:
 - `Given non-empty directory, When rm, Then throws a TsgitError` — instance only, no code, with its
   own in-body comment saying the code is platform-dependent. It was at `:676` when the previous
   revision cited it and sits at `:871` after the new rows shipped. It asserts inline rather than
-  through a helper, and ADR-824 leaves it alone: it is a different method, and its adapters
+  through a helper, and R-824 leaves it alone: it is a different method, and its adapters
   genuinely disagree.
 
-**ADR-819 settled it as option 2 and ADR-824 has since superseded that clause**, and the table below
+**R-819 settled it as option 2 and R-824 has since superseded that clause**, and the table below
 is the placement, per row. "Code after the change" is what **both** adapters produce once the guards
 land — memory today produces nothing at all on most of these rows.
 
 🔴 **The "platform risk" column is no longer speculation.** Every cell that read *"unverified on
 Windows"* has been measured (§8a) and is replaced by its verdict below. Two of them came back
-**red**, which is exactly the outcome ADR-819 recorded as acceptable; §8 is the design of the
+**red**, which is exactly the outcome R-819 recorded as acceptable; §8 is the design of the
 response the user chose.
 
-🔴 **And the tolerance those measurements were the reason for is gone.** ADR-824 makes every `write`
+🔴 **And the tolerance those measurements were the reason for is gone.** R-824 makes every `write`
 and `rename` **refusal** row assert its exact code, because the premise of the tolerance — an
 unmeasured Windows column — no longer holds. Two of the four rows already refuse identically on all
 three operating systems before any change (`write` onto a directory: W1 / W2 / W3; a file renamed
@@ -1326,28 +1326,28 @@ onto a directory: N1 / N2 / N3). The other two are exactly what the emulation fi
 a regular file, which Windows does not refuse at all, and a directory onto a non-empty directory,
 which it refuses with `PERMISSION_DENIED` where POSIX says `DIRECTORY_NOT_EMPTY`. After §8 all four
 agree, so all four can be asserted strictly, and the instance-only helper the tolerance needed is
-deleted with its last caller. What ADR-819 still governs is the table's right-hand column: the
+deleted with its last caller. What R-819 still governs is the table's right-hand column: the
 posix-only file keeps the node codes the contract suite does **not** carry.
 
 | Row | Code after the change | Windows column, measured (§8a) | Contract strictness | Strict node code pinned in |
 |---|---|---|---|---|
-| `writeExclusive` → directory occupant | `FILE_EXISTS` | **agrees** (W11) — `O_EXCL`/`EEXIST` is universal, and the existing strict `writeExclusive`-over-a-file row already passes Windows CI (W12) | **strict** (ADR-812) | the contract row itself |
-| `writeExclusive` → file at a grandparent segment | `NOT_A_DIRECTORY` | **agrees** (W14); the depth-1 case is the adapter-dependent one and is excluded (W15) | **strict, code only** (ADR-812) | the contract row itself |
-| `write` → directory at the leaf | `PERMISSION_DENIED` | **agrees** (W1 / W2 / W3) | **strict** (ADR-824), via `assertPermissionDenied`, plus non-destructiveness | the contract row itself; the `writeUtf8` / `writeStream` / `appendUtf8` delegations stay posix-only |
+| `writeExclusive` → directory occupant | `FILE_EXISTS` | **agrees** (W11) — `O_EXCL`/`EEXIST` is universal, and the existing strict `writeExclusive`-over-a-file row already passes Windows CI (W12) | **strict** (R-812) | the contract row itself |
+| `writeExclusive` → file at a grandparent segment | `NOT_A_DIRECTORY` | **agrees** (W14); the depth-1 case is the adapter-dependent one and is excluded (W15) | **strict, code only** (R-812) | the contract row itself |
+| `write` → directory at the leaf | `PERMISSION_DENIED` | **agrees** (W1 / W2 / W3) | **strict** (R-824), via `assertPermissionDenied`, plus non-destructiveness | the contract row itself; the `writeUtf8` / `writeStream` / `appendUtf8` delegations stay posix-only |
 | `write` → **symlink** at the leaf | `PERMISSION_DENIED` | **agrees** (W7 live, W8 dangling); symlink creation itself works on the runner (`CAP-symlink`) | **no contract row** — same reasoning as the two `rename` symlink rows below | posix-only file (the existing `node-fs-real-symlinks.test.ts` is its neighbour) |
-| `rename` file → directory | `PERMISSION_DENIED` | **agrees** (N1 / N2 / N3) | **strict** (ADR-824), via `assertPermissionDenied`, plus non-destructiveness | the contract row itself; the root arrangement (N15) stays posix-only, where the two kernels split |
-| `rename` directory → regular file | `NOT_A_DIRECTORY` | 🔴 **RED — Windows *replaces* the file** (N4 / N5 / N6). `:446` is one of the two failing rows; §8d refuses it before the syscall | **strict** (ADR-824), via `assertNotADirectory`, plus non-destructiveness | the contract row itself, on all three OS; the symlink-destination variant is posix-only + win-only (§8h) |
-| `rename` directory → non-empty directory | `DIRECTORY_NOT_EMPTY` | **was passing on the wrong code** — Windows reported `PERMISSION_DENIED` (N8 / N9 / N10 / N16), which the tolerant row admitted; §8d re-codes it and the strict row now says so | **strict** (ADR-824), via a **new** `assertDirectoryNotEmpty` helper, plus non-destructiveness | the contract row itself; the ancestor variants (N10 / N16) posix-only + win-only |
+| `rename` file → directory | `PERMISSION_DENIED` | **agrees** (N1 / N2 / N3) | **strict** (R-824), via `assertPermissionDenied`, plus non-destructiveness | the contract row itself; the root arrangement (N15) stays posix-only, where the two kernels split |
+| `rename` directory → regular file | `NOT_A_DIRECTORY` | 🔴 **RED — Windows *replaces* the file** (N4 / N5 / N6). `:446` is one of the two failing rows; §8d refuses it before the syscall | **strict** (R-824), via `assertNotADirectory`, plus non-destructiveness | the contract row itself, on all three OS; the symlink-destination variant is posix-only + win-only (§8h) |
+| `rename` directory → non-empty directory | `DIRECTORY_NOT_EMPTY` | **was passing on the wrong code** — Windows reported `PERMISSION_DENIED` (N8 / N9 / N10 / N16), which the tolerant row admitted; §8d re-codes it and the strict row now says so | **strict** (R-824), via a **new** `assertDirectoryNotEmpty` helper, plus non-destructiveness | the contract row itself; the ancestor variants (N10 / N16) posix-only + win-only |
 | `rename` directory → **empty** directory (positive, R20) | it succeeds | 🔴 **RED — Windows refuses `PERMISSION_DENIED`** (N7). `:494` is the other failing row; §8d emulates the replacement in two steps, which is what git's own compat layer does (§8b) | **positive row, kept in the contract suite** — see below | posix-only file + the new win-only file |
 | `rename` src === dst, **regular file** (positive, R21) | it succeeds | **agrees** (N21) | **strict** (positive row, no code asserted) | — |
 | `rename` src === dst, **non-empty directory** (positive, R21) | it succeeds | **agrees** (N22) — the `MoveFileEx` worry §8c corrects never applied here | **positive row, kept in the contract suite** | posix-only file |
-| `rename` symlink → directory, directory → symlink | `PERMISSION_DENIED` / `NOT_A_DIRECTORY` | — | **no contract row.** ADR-812's reasoning applies verbatim: the file gates symlink behaviour per adapter through a capability hook, and a row that happens to agree without such a declaration would over-constrain a future adapter | posix-only file; memory-side unit rows too |
+| `rename` symlink → directory, directory → symlink | `PERMISSION_DENIED` / `NOT_A_DIRECTORY` | — | **no contract row.** R-812's reasoning applies verbatim: the file gates symlink behaviour per adapter through a capability hook, and a row that happens to agree without such a declaration would over-constrain a future adapter | posix-only file; memory-side unit rows too |
 | `rename` dst inside src, dst absent or a directory (N11/N12) | `UNSUPPORTED_OPERATION` / `INVALID-ARGUMENT` | — | **no contract row.** The `reason` string is a node errno name and would over-constrain any adapter that has no errnos | posix-only file |
-| `rename` dst inside src, dst an existing file or symlink (N11b) | **darwin and linux disagree** | **proven POSIX-divergent** | **never a strict contract row** | **nowhere on the node side** — memory-side unit row only, asserting ADR-817's linux-shaped choice |
+| `rename` dst inside src, dst an existing file or symlink (N11b) | **darwin and linux disagree** | **proven POSIX-divergent** | **never a strict contract row** | **nowhere on the node side** — memory-side unit row only, asserting R-817's linux-shaped choice |
 
 **The two positive rows stayed in the contract suite even though they carried Windows risk**, and
 that was deliberate: a positive row has no tolerant form — "it succeeds or it throws something"
-asserts nothing. ADR-819's own consequence section said so: if Windows genuinely cannot replace a
+asserts nothing. R-819's own consequence section said so: if Windows genuinely cannot replace a
 directory through `rename`, the row goes red on the `windows-latest` unit cell and becomes a
 **recorded decision** rather than a silent tolerance.
 
@@ -1363,7 +1363,7 @@ assertions unchanged (**R45**), and the refusal rows around them gain the codes 
 withholding (**R25**). All of them are still additionally proven on the memory side, where there is
 no platform.
 
-**The cross-adapter proof for these four refusals is one file again (ADR-824).** Each row asserts the
+**The cross-adapter proof for these four refusals is one file again (R-824).** Each row asserts the
 exact code through the file's own helpers — `assertPermissionDenied` (`:83`), `assertNotADirectory`
 (`:93`) and one new sibling for `DIRECTORY_NOT_EMPTY`, which the file does not have today — plus its
 own non-destructiveness observations, on **both** drivers and on all three operating systems. The
@@ -1374,7 +1374,7 @@ the signal wanted, and it is the same reason the two positive rows were kept str
 What the posix-only file still carries is everything the contract suite deliberately does **not**:
 the symlink-occupant rows, the inside-source `reason` string, the root arrangement's enumerated pair
 (**R46**), the two ancestor oddities, and the delegating write surfaces. So the join point between
-the two files is still this table — but the line between them now runs where ADR-812 always put it,
+the two files is still this table — but the line between them now runs where R-812 always put it,
 between *what every adapter must do* and *what this adapter does on this platform family*, rather
 than between *code* and *no code*.
 
@@ -1386,15 +1386,15 @@ than between *code* and *no code*.
 
 *"the file already exists"* reads as *a file exists at this path*, which is precisely what the memory
 adapter implemented, and `design/ports-and-adapters.md:561` then wrote the narrow reading down as its
-spec. ADR-813 rewrites it.
+spec. R-813 rewrites it.
 
 `write`'s summary has the same defect one method over — *"Write bytes to file, creating parent
 directories as needed. **Overwrites if exists.**"* — which reads as licence to overwrite *anything*.
-R26 extends ADR-813's principle to `write`, `writeStream`, `writeUtf8`, `appendUtf8`, `rename` and
+R26 extends R-813's principle to `write`, `writeStream`, `writeUtf8`, `appendUtf8`, `rename` and
 `atomicRename`: each states the directory-occupant refusal and its code, and `rename`'s obligation
 list gains the §1e kind matrix in one sentence plus the `data.path === src` anchoring rule.
 
-**The three sentences the Windows leg adds — R47, verbatim.** ADR-822 and ADR-823 bind wording, so
+**The three sentences the Windows leg adds — R47, verbatim.** R-822 and R-823 bind wording, so
 the text is fixed here rather than left to the implementation to phrase. Each replaces or extends an
 existing clause in `src/ports/file-system.ts`; nothing else in those blocks moves.
 
@@ -1421,7 +1421,7 @@ existing clause in `src/ports/file-system.ts`; nothing else in those blocks move
    > if the destination is filled in between, the removal fails and the caller sees
    > DIRECTORY_NOT_EMPTY — the refusal the arrangement would have produced anyway.
 
-`writeExclusive`'s summary already says *"a symbolic link, including a dangling one"* after ADR-813,
+`writeExclusive`'s summary already says *"a symbolic link, including a dangling one"* after R-813,
 and that sentence becomes **true on Windows** for the first time with §8f; the JSDoc needs no further
 edit, which is the point of having written it as an occupancy rule rather than a POSIX errno rule.
 
@@ -1469,18 +1469,18 @@ The port contract is the oracle for this change and **no new interop test ships*
   *is* the syscall's, and the syscall was probed on two platforms.
 - The browser adapter's anchor is neither git nor POSIX but the **WHATWG File System Standard**, and
   the rule is the same one: it was **run**, not recalled. §1f records the rejection names measured on
-  chromium and firefox, and the two ADR-816 Playwright cases re-assert them end-to-end on every CI
+  chromium and firefox, and the two R-816 Playwright cases re-assert them end-to-end on every CI
   run so the mapping cannot rot silently. It is one of this design's three external-system pins:
   §1a's `git` run on darwin, this one, and §8b's three-OS `git` run.
 
 ### §8 The Windows leg — the node adapter emulates POSIX kind rules there
 
-ADR-819 accepted a failure mode and it fired: two shared contract rows
+R-819 accepted a failure mode and it fired: two shared contract rows
 (`test/unit/ports/file-system.contract.ts:446` and `:494`) are red on the three `windows-latest` unit
 cells. The user settled the response, and it is therefore **not** a candidate — *"Way 1 is the much
 cleaner way and it is what our architecture allows us easily"*: the **node adapter emulates POSIX
 `rename(2)`'s kind rules and the exclusive-create symlink verdict on Windows**, behind the
-`PathPolicy` / `FsOperations` seam (ADR-046 / ADR-047), inside this PR, with both rows passing
+`PathPolicy` / `FsOperations` seam (R-046 / R-047), inside this PR, with both rows passing
 unchanged (**R45**).
 
 The rejected alternative — loosen the two rows and describe Windows truthfully — is recorded so a
@@ -1536,8 +1536,8 @@ N11d / N12 / N13 / N14 / N17 / N18 / N21 / N22 / N23 / N24 / N25.
 | N9 directory with a child → non-empty directory | `PERMISSION_DENIED(src)` | `DIRECTORY_NOT_EMPTY(src)` | idem | wrong code |
 | N10 directory → its own parent | `PERMISSION_DENIED`, path `p\s` | `DIRECTORY_NOT_EMPTY(p/s)` | idem | wrong code |
 | N16 directory with a child → the containment root | `PERMISSION_DENIED(src)` | `DIRECTORY_NOT_EMPTY(src)` | idem | wrong code |
-| N19 file → destination whose **grandparent** is a file | `NOT_A_DIRECTORY`, path **`src`** | `NOT_A_DIRECTORY`, path `p/m/x` (**`dst`**) | idem | anchoring oddity — ADR-822 |
-| N20 source whose **immediate parent** is a file → fresh | **`FILE_NOT_FOUND`**, path `p\f` | `NOT_A_DIRECTORY(p/f)` | idem | code oddity — ADR-822 |
+| N19 file → destination whose **grandparent** is a file | `NOT_A_DIRECTORY`, path **`src`** | `NOT_A_DIRECTORY`, path `p/m/x` (**`dst`**) | idem | anchoring oddity — R-822 |
+| N20 source whose **immediate parent** is a file → fresh | **`FILE_NOT_FOUND`**, path `p\f` | `NOT_A_DIRECTORY(p/f)` | idem | code oddity — R-822 |
 | W13 `writeExclusive` over a **live** symlink | **`PERMISSION_DENIED(l)`** | `FILE_EXISTS(l)` | `FILE_EXISTS(l)` | §8f |
 | W13b `writeExclusive` over a **dangling** symlink | **`PERMISSION_DENIED(l)`** | `FILE_EXISTS(l)` | `FILE_EXISTS(l)` | §8f — same arm as W13 on every OS, and the raw syscall underneath it is worse than the code suggests |
 
@@ -1546,7 +1546,7 @@ difference:
 
 - **N11b / N11c** — a directory renamed onto an existing **file or symlink inside itself**. §1e
   recorded this as the one platform-divergent family, darwin `NOT_A_DIRECTORY` against linux's
-  invalid-argument errno. Windows reports the **invalid-argument errno** too, so ADR-817's choice of
+  invalid-argument errno. Windows reports the **invalid-argument errno** too, so R-817's choice of
   the linux shape is now the majority of three rather than one of two. No change follows; the
   record does.
 - **N15** — a **file** renamed onto the containment root. darwin and Windows report
@@ -1611,7 +1611,7 @@ Same three OS, same run. **Every row is byte-identical across windows, ubuntu an
   *"Is a directory"* for a directory occupant at `index.lock` because `mingw_open` maps `EACCES` on a
   directory leaf to `EISDIR` (`:898–901`); git-on-POSIX reports *"File exists."*. The node adapter
   reports `FILE_EXISTS` for that arrangement on **all three** OS (W11) — matching git-on-POSIX, the
-  port contract and ADR-813's *"anything occupying the path"* rule. Replicating the Windows compat
+  port contract and R-813's *"anything occupying the path"* rule. Replicating the Windows compat
   layer's incidental `EISDIR` would break a strict cross-adapter row to reproduce a difference git's
   own lockfile code treats identically (*"lock held"*). Recorded, not chased.
 
@@ -1626,15 +1626,15 @@ So **N4 / N5 / N6 have no git oracle on any platform** and rest on POSIX `rename
 the port contract — which is exactly what §7's third bullet says, and why those three rows get no
 interop test and no new golden.
 
-#### §8c ADR-819's premise, corrected
+#### §8c R-819's premise, corrected
 
-ADR-819's Context reads: *"on Windows node's `fs.rename` is `MoveFileExW`, whose replace-existing
+R-819's Context reads: *"on Windows node's `fs.rename` is `MoveFileExW`, whose replace-existing
 flag is documented not to replace directories, so the positive row where a directory replaces an
 empty directory is the likeliest Windows failure."*
 
 The **prediction** was right — N7 is red — and the **reason** does not survive the data:
 
-- Take ADR-819's own premise at face value — that the replace-existing flag *"is documented not to
+- Take R-819's own premise at face value — that the replace-existing flag *"is documented not to
   replace directories"*. Then N4 / N5 / N6, whose **source** is a directory, could not succeed
   either. They **do** succeed (measured). Whatever the primitive is, the refusal tracks the
   *destination's* directory-ness, not a file-only scope on the call.
@@ -1648,7 +1648,7 @@ The **prediction** was right — N7 is red — and the **reason** does not survi
 `windows-latest`, `NodeFileSystem.rename` replaces a non-directory destination with a directory
 source and refuses every directory destination with `EACCES`/`EPERM`. **It makes no claim about
 which Win32 call node or libuv issues** — that was not measured (§8i, gap G3), and nothing in §8d
-depends on it. ADR-819's *consequence* section is the part that binds: the red row is a recorded
+depends on it. R-819's *consequence* section is the part that binds: the red row is a recorded
 decision, and this section plus §8d is that decision executed.
 
 #### §8d The Windows arm of `NodeFileSystem.rename`
@@ -1728,7 +1728,7 @@ private async replaceDirectory(realSrc: string, realDst: string): Promise<void> 
 }
 ```
 
-**The emptiness verdict is the `rmdir`'s, not the plan's (ADR-825, R50).** The plan proves only that
+**The emptiness verdict is the `rmdir`'s, not the plan's (R-825, R50).** The plan proves only that
 both sides are directories; the removal itself decides whether the destination was empty, because
 `rmdir` on a non-empty directory rejects `ENOTEMPTY` on `windows-latest` exactly as it does on linux
 and darwin — that is measured, on node v24.19, and it is what turned this from a guess into a
@@ -1763,7 +1763,7 @@ that holds nothing, which is what makes remove-first safe here in a way it would
 | **N8 / N9 / N10 / N16** | directory | **non-empty directory** | **refuse — the `rmdir` rejects `ENOTEMPTY`, `mapErrno` returns `DIRECTORY_NOT_EMPTY(src)`** | `lstat(src)`, `lstat(dst)`, `realpath(src)`, `rmdir(dst)` **rejecting** — **no `rename`** |
 | **N7** | directory | **empty directory** | **replace** | `lstat(src)`, `lstat(dst)`, `realpath(src)`, then `mkdir -p`, `rmdir(dst)`, `rename` **in that order**; a failing `rename` is followed by a best-effort `mkdir(dst)` |
 
-`readdir` appears in no row: after ADR-825 the arm never calls it, on any branch.
+`readdir` appears in no row: after R-825 the arm never calls it, on any branch.
 
 **Where the `mkdir -p` sits.** It is the operation's own pre-existing step, not the emulation's, and
 it runs between the plan and the removal on both directory-destination arms. On those arms it is a
@@ -1808,7 +1808,7 @@ replace arm — and the syscall budget in §8i counts only what the emulation ad
    precision.
 4. **Containment is asked twice, strictly, and delegates rather than refusing.** Windows already
    reports the invalid-argument errno for N11 / N11b / N11c / N11d / N12 (§8a), so the platform's
-   own answer is the one ADR-817 chose for memory; refusing here would re-code N11b and — the
+   own answer is the one R-817 chose for memory; refusing here would re-code N11b and — the
    destructive case — take the replace arm on N11d, removing an existing empty directory *inside*
    the source before a rename that then fails anyway. The first test is the cheap string one
    (`strictlyContains`, equality excluded — equality belongs to point 3), before any syscall. The
@@ -1843,7 +1843,7 @@ replace arm — and the syscall budget in §8i counts only what the emulation ad
    The order written keeps the diff to two inserted lines and keeps the "nothing is mutated before
    the verdict" posture the memory guard already has (§3c, R22).
 8. **The replace arm is `rmdir` → `rename`, and the emptiness verdict is the platform's own
-   (ADR-825).** `rmdir(dst)` runs inside the same errno-mapped operation as the rename: an empty
+   (R-825).** `rmdir(dst)` runs inside the same errno-mapped operation as the rename: an empty
    destination is removed and the rename proceeds; a non-empty one rejects `ENOTEMPTY`, which
    `mapErrno` turns into `DIRECTORY_NOT_EMPTY(src)`; one that vanished between the probe and the
    removal rejects `ENOENT`, which the arm reads as *already in the state the removal wanted* and
@@ -1857,7 +1857,7 @@ replace arm — and the syscall budget in §8i counts only what the emulation ad
    darwin (§8i, gap G2, now closed). The rejected alternative, `readdir` first, bought independence
    from an errno that turned out not to need it, at one syscall and a second code path for one
    verdict.
-9. **Atomicity is scoped, not silently dropped (ADR-823).** The replace arm is two syscalls with a
+9. **Atomicity is scoped, not silently dropped (R-823).** The replace arm is two syscalls with a
    window between them, so `atomicRename` — which delegates (`:764`) — is no longer a single atomic
    operation for that one arrangement on that one platform. git accepts the identical window in the
    identical place (`mingw.c:2638–2639`), and no `atomicRename` caller renames a directory at all
@@ -1889,13 +1889,13 @@ replace arm — and the syscall budget in §8i counts only what the emulation ad
 
 **What does not change on Windows.** N1 / N2 / N3 keep `PERMISSION_DENIED` (already POSIX-shaped),
 N11–N12 keep the invalid-argument errno, N18 keeps `FILE_EXISTS(src)`, and the two oddities N19 and
-N20 keep their Windows shapes — documented and pinned, not normalised (ADR-822, **R49**).
+N20 keep their Windows shapes — documented and pinned, not normalised (R-822, **R49**).
 
 #### §8e The gate — a fourth `PathPolicy` capability flag
 
 `path-policy.ts`'s own header states the doctrine: the capability flags are independent so *"a
 policy that mixes capabilities … sets each on its own merits instead of one flag standing in for all
-three"*. ADR-820 settles the gate as a fourth flag of exactly that kind (**R48**):
+three"*. R-820 settles the gate as a fourth flag of exactly that kind (**R48**):
 
 ```ts
 /**
@@ -1915,7 +1915,7 @@ to an explicit probe when the answer is `false`.
 **Why not reuse `honoursNoFollow`.** The two flags are `false` on exactly the same policy today, and
 would stay coupled only by accident: one is about `open(2)` and symlink leaves, the other about
 `rename(2)` and directory kinds. A platform could honour one and not the other — and the file was
-built precisely to stop that coincidence from being encoded (ADR-046). Reusing it would also make
+built precisely to stop that coincidence from being encoded (R-046). Reusing it would also make
 `isSymlinkLeaf`'s carried equivalence prose — *"this method is only called when
 `!pathPolicy.honoursNoFollow`"* — quietly wrong, since a second, unrelated caller would appear under
 the same condition. §8f does add a second *reader of the flag* — the new exclusive-create assert —
@@ -1933,7 +1933,7 @@ syscall-semantics flag living there, and it is the precedent: the interface is *
 operation `NodeFileSystem` needs"* in practice, and adding a second seam for one boolean would give
 the adapter two places to ask what platform it is on. The rejected shape — a separate capability
 record injected beside `PathPolicy` — buys interface purity for a second platform seam and a fourth
-constructor parameter, which ADR-820 weighed and declined.
+constructor parameter, which R-820 weighed and declined.
 
 **What the flag buys the test tiers.** Because the emulation is gated on an injectable capability
 rather than on `process.platform`, the Windows arm is reachable on **every** host: the DI rows of
@@ -2061,7 +2061,7 @@ Then throws `PERMISSION_DENIED`"*, with `AssertionError: expected 'DIRECTORY_NOT
 'PERMISSION_DENIED'`. The row is the one named above and the failure is the one predicted; nothing
 else in the file moves.
 
-**ADR-821 settles it as the enumerated pair**, following the contract suite's own precedent at
+**R-821 settles it as the enumerated pair**, following the contract suite's own precedent at
 `:762` (`mkdir` over a file accepts `FILE_EXISTS` **or** `NOT_A_DIRECTORY`, with an in-file comment
 saying the code is platform-dependent): the row asserts `PERMISSION_DENIED` or
 `DIRECTORY_NOT_EMPTY`, plus the non-destructiveness observation, plus a comment naming the axis
@@ -2074,7 +2074,7 @@ POSIX platform — and swapping the arrangement for the sibling non-empty direct
 destination under a non-directory source with `permissionDenied` (§3c), which matches darwin and
 Windows — two of the three node columns — and matches its own N1 / N2 / N3 rule. Reproducing linux
 would mean adding an *is the destination an ancestor of the source* clause that then contradicts
-darwin and Windows on the same row: the ADR-811 / ADR-817 shape exactly, where there is no single
+darwin and Windows on the same row: the R-811 / R-817 shape exactly, where there is no single
 node behaviour to match. The contract row for this family asserts instance plus non-destructiveness,
 so nothing cross-adapter depends on the code. Recorded in §1e's table, not changed.
 
@@ -2103,7 +2103,7 @@ row that trips two of them proves neither (§3e):
 | 11 | a directory source, a **symlink** destination | idem — the second disjunct, alone |
 | 12 | a directory source, a directory destination, `fsOps.rmdir` rejecting `ENOTEMPTY` | `DIRECTORY_NOT_EMPTY` carrying **src**; `rename` never called — the refusal comes from `mapErrno`, not from the arm |
 | 13 | the same, `fsOps.rmdir` rejecting `EACCES` | `PERMISSION_DENIED` carrying **src**; `rename` never called — pins *"every other `rmdir` errno passes through the same map"* (**R50**) rather than only the non-empty one |
-| 14 | a directory source, a directory destination, `fsOps.rmdir` resolving | `rmdir(realDst)` then `rename(realSrc, realDst)`, **in that order** (`mock.invocationCallOrder`), and `readdir` **never called on any arm** — the one row that pins ADR-825's removal of the emptiness probe |
+| 14 | a directory source, a directory destination, `fsOps.rmdir` resolving | `rmdir(realDst)` then `rename(realSrc, realDst)`, **in that order** (`mock.invocationCallOrder`), and `readdir` **never called on any arm** — the one row that pins R-825's removal of the emptiness probe |
 | 15 | row 14 with `fsOps.rename` rejecting | the error surfaces **and** the parent-realpath cache was cleared (a following call re-issues `realpath`) — R43 |
 | 16 | `atomicRename` on row 10's arrangement | the same error — delegation, not a second guard |
 | 17 | `writeExclusive` with a symlink leaf | `FILE_EXISTS` carrying the requested path; `writeFile` never called |
@@ -2111,7 +2111,7 @@ row that trips two of them proves neither (§3e):
 | 19 | `write` with a symlink leaf | still `PERMISSION_DENIED` — the pair that must not collapse |
 | 20 | `posixPolicy` and `writeExclusive` over a symlink leaf, with the fake `writeFile` rejecting `EEXIST` | `FILE_EXISTS` **and no `lstat` at all** — kills the forced-false `honoursNoFollow` gate in the new assert, which is otherwise outcome-equivalent on POSIX and observable only by call count |
 
-Rows 12 and 13 are the pair ADR-825 turns from one branch into one code path: the arm issues the
+Rows 12 and 13 are the pair R-825 turns from one branch into one code path: the arm issues the
 same `rmdir` in both, and what separates the verdicts is the errno `mapErrno` receives. Row 14 is
 where the *absence* of `readdir` is asserted — once, on the arm that used to call it — so a future
 re-introduction of an emptiness probe fails a row instead of passing silently.
@@ -2157,7 +2157,7 @@ child reachable under the destination · N8 / N9 / N10 / N16 → `DIRECTORY_NOT_
 neither tree merged · N1 / N2 / N3 / N15 → `PERMISSION_DENIED` carrying src (unchanged, pinned so a
 regression shows) · N11 / N11b / N11c / N11d / N12 → `UNSUPPORTED_OPERATION`, `operation:
 'filesystem'`, the invalid-argument errno as `reason`, no `path` · N19 / N20 → the two anchoring
-oddities, pinned in their **Windows** shapes (ADR-822, **R49**) · N21 / N22 / N23 / N24 positives ·
+oddities, pinned in their **Windows** shapes (R-822, **R49**) · N21 / N22 / N23 / N24 positives ·
 W13 and W13b → `writeExclusive` over a live **and** over a dangling symlink → `FILE_EXISTS`, and on
 the dangling row the link's target is still **absent** afterwards, which is the half the platform's
 own exclusive open gets wrong (§8f) · W7 / W8 → `write` over the same two leaves →
@@ -2183,10 +2183,10 @@ text normalises separators before matching.
 **(c) The shared contract rows keep their arrangements and gain their codes.** `:446` and `:494` are
 edited in neither arrangement nor assertion and simply go green on Windows (**R45**). The four rows
 that call `assertRefusedWithoutCode` — `:277`, `:441`, `:465`, `:487` — swap that call for a
-code-checking helper (ADR-824, **R25**), and the helper itself is deleted with its last caller. No
+code-checking helper (R-824, **R25**), and the helper itself is deleted with its last caller. No
 row is added, moved or removed; §5's table carries the per-row placement.
 
-**(d) The posix-only file gains the N15 fix** (§8g, ADR-821) and nothing else — every other row in it
+**(d) The posix-only file gains the N15 fix** (§8g, R-821) and nothing else — every other row in it
 is darwin-and-linux agreeing, which the ubuntu column of §8a re-confirms and the direct ubuntu run of
 the file (32 passing rows, one failure, §8g) demonstrates end to end.
 
@@ -2239,7 +2239,7 @@ this design made; the second probe run (same two hosted runners, same harness sh
 | # | Gap | Status |
 |---|---|---|
 | **G1** | `writeExclusive` over a **dangling** symlink, through the adapter, on any OS — the first harness planted a **live** link only. | **Closed.** W13b measures it: `PERMISSION_DENIED` on Windows, `FILE_EXISTS` on ubuntu and darwin — the same arm as the live link on every OS, as the `lstat`-based verdict implied. The inference is now a measurement, and the raw-syscall row beside it (§8f) turned the guard from an error-code question into a correctness one. |
-| **G2** | node's own Windows errno for `rmdir` on a **non-empty** directory. | **Closed.** `ENOTEMPTY` on `windows-latest`, the same as on linux and darwin. That is the fact ADR-825's option 2 rested on, and it is why the replace arm removes first and maps the errno instead of reading the directory. |
+| **G2** | node's own Windows errno for `rmdir` on a **non-empty** directory. | **Closed.** `ENOTEMPTY` on `windows-latest`, the same as on linux and darwin. That is the fact R-825's option 2 rested on, and it is why the replace arm removes first and maps the errno instead of reading the directory. |
 | **G3** | Which Win32 call node/libuv issues for `fs.rename` on Windows. | **Open, and nothing depends on it.** §8c says so explicitly; every claim in §8 is written against measured adapter outcomes and git's own compat source. It stays open deliberately — closing it would add a fact the design has no use for. |
 
 The raw-syscall rows the second run added are recorded where they bind rather than only here: the
@@ -2257,14 +2257,14 @@ row, at the syscall level.
 
 | # | Choice | Outcome |
 |---|---|---|
-| **DC-A** | Shape of the occupancy guard in `memory-file-system.ts` | **→ ADR-810, adopted as recommended (option 2).** One private `occupied(normalized)` predicate over the three namespaces; `writeExclusive` and `symlink` both throw `fileExists(path)` on it; `exists` is not folded in. §3a |
-| **DC-B** | The ancestor-is-a-file case (rows H/I/J, W4/W5, N18/N19) | **→ ADR-811, user ratified option 1.** Memory keeps `NOT_A_DIRECTORY` with the **ancestor** path at every depth; the depth-1 code divergence is documented in the port comment, and the contract suite covers depth ≥ 2 by code only. §1b–§1e |
-| **DC-C** | Where the cross-adapter proof lives, and how strict | **→ ADR-812, adopted as recommended (option 1).** Contract suite only, strict codes, no `test/parity/` scenario, no symlink-occupant row. §5 extends the reasoning to the new rows and adds the Windows constraint the first pass did not have |
-| **DC-D** | Tighten the `writeExclusive` JSDoc on `src/ports/file-system.ts` | **→ ADR-813, adopted as recommended (option 1).** Occupancy stated as *anything at `path`*, plus one ancestor obligation line naming the adapter-dependent depth-1 code; `ports-and-adapters.md:561` corrected in the same change. §6 |
-| **DC-E** | Browser `writeExclusive` lets a `TypeMismatchError` escape as a bare `DOMException` | **→ ADR-814, user ratified option 2.** `assertDoesNotExist` narrows its catch: `TypeMismatchError` → `fileExists(path)`, every other non-`NotFoundError` rejection propagates; one new case in `test/browser/opfs-roundtrip.spec.ts`. Covers `writeExclusive` **only** |
-| **DC-F** | The same defect family in non-exclusive `write` — and in `rename` | **→ ADR-815, user ratified option 3, against the design's recommendation.** `write` throws `permissionDenied(path)` for a directory at the leaf and the three delegating surfaces inherit; `rename` refuses what node refuses, with the codes pinned by §1e before implementation; no memory surface may land a file entry on a directory name |
+| **DC-A** | Shape of the occupancy guard in `memory-file-system.ts` | **→ R-810, adopted as recommended (option 2).** One private `occupied(normalized)` predicate over the three namespaces; `writeExclusive` and `symlink` both throw `fileExists(path)` on it; `exists` is not folded in. §3a |
+| **DC-B** | The ancestor-is-a-file case (rows H/I/J, W4/W5, N18/N19) | **→ R-811, user ratified option 1.** Memory keeps `NOT_A_DIRECTORY` with the **ancestor** path at every depth; the depth-1 code divergence is documented in the port comment, and the contract suite covers depth ≥ 2 by code only. §1b–§1e |
+| **DC-C** | Where the cross-adapter proof lives, and how strict | **→ R-812, adopted as recommended (option 1).** Contract suite only, strict codes, no `test/parity/` scenario, no symlink-occupant row. §5 extends the reasoning to the new rows and adds the Windows constraint the first pass did not have |
+| **DC-D** | Tighten the `writeExclusive` JSDoc on `src/ports/file-system.ts` | **→ R-813, adopted as recommended (option 1).** Occupancy stated as *anything at `path`*, plus one ancestor obligation line naming the adapter-dependent depth-1 code; `ports-and-adapters.md:561` corrected in the same change. §6 |
+| **DC-E** | Browser `writeExclusive` lets a `TypeMismatchError` escape as a bare `DOMException` | **→ R-814, user ratified option 2.** `assertDoesNotExist` narrows its catch: `TypeMismatchError` → `fileExists(path)`, every other non-`NotFoundError` rejection propagates; one new case in `test/browser/opfs-roundtrip.spec.ts`. Covers `writeExclusive` **only** |
+| **DC-F** | The same defect family in non-exclusive `write` — and in `rename` | **→ R-815, user ratified option 3, against the design's recommendation.** `write` throws `permissionDenied(path)` for a directory at the leaf and the three delegating surfaces inherit; `rename` refuses what node refuses, with the codes pinned by §1e before implementation; no memory surface may land a file entry on a directory name |
 
-**One reading ADR-815's wording needs.** It says `rename` refuses *"when a directory occupies the
+**One reading R-815's wording needs.** It says `rename` refuses *"when a directory occupies the
 destination **or** the source and destination differ in kind"*. Taken literally the second clause
 would also cover file → symlink (N13) and symlink → file (N14), on which node **succeeds**. §1e
 settles it: the only axis that produces a refusal is directory-versus-non-directory, so the clause is
@@ -2274,19 +2274,19 @@ read as "differ in kind *where the node adapter refuses*", and R17–R20 are the
 
 | # | Choice | Outcome |
 |---|---|---|
-| **DC-G** | Browser `write` / `writeStream` / `writeUtf8` / `appendUtf8` and `rename` report `FILE_NOT_FOUND` for a directory occupant where node and the memory target say `PERMISSION_DENIED` | **→ ADR-816, user ratified option 2, against the design's recommendation.** `resolveFileHandle` gains a `create: true`-**only** arm mapping `TypeMismatchError` to `permissionDenied(path)`; the `create: false` mapping `stat` and `exists` depend on is untouched (**R30**). Two new Playwright cases — one `write`, one `rename` — join ADR-814's, so `opfs-roundtrip.spec.ts` carries three directory-occupant pins. §1f, §3f |
-| **DC-H** | `rename` where `dst` is inside `src` (N11 / N11b / N12) — the one family ADR-815's text does not reach, and the one row where the two POSIX platforms disagree | **→ ADR-817, user ratified option 1 (as recommended).** One clause **before** the destination-kind check throwing `unsupportedOperation('filesystem', <invalid-argument errno>)` for every inside-source arrangement, including `rename(rootDir, <inside>)`. Reproduces linux exactly; the darwin `NOT_A_DIRECTORY` on N11b is a knowing divergence, documented not chased. Never a strict cross-adapter row. §3c |
-| **DC-I** | `write` and its three delegating surfaces over a **symlink** leaf (row W9) | **→ ADR-818, user ratified option 1 (as recommended).** The `write` guard is `directories.has(n) \|\| symlinks.has(n)` → `permissionDenied(path)`; the three delegating surfaces inherit; one single-occupant test per term. Closes the last open pair of R8a, leaving only the constructor-seeding route (§2d). §3b, **R28** |
-| **DC-J** | How the node-side assertion for the new `write` / `rename` refusals is written, given that the contract suite also runs on `windows-latest` | **→ ADR-819, adopted as recommended (option 2).** Contract rows assert a structured `TsgitError` plus non-destructiveness, no code — the `:676` precedent; the strict node codes move to a new file under `test/integration/posix-only/`, run by the `posix-integration` job on ubuntu + macos. `writeExclusive` rows stay strict per ADR-812. The two **positive** rows (R20, R21) stay in the contract suite, because a positive row has no tolerant form. **The tolerant-row half is superseded by ADR-824** once the Windows column was measured; the posix-only file survives it. §5, **R25**, **R32** |
+| **DC-G** | Browser `write` / `writeStream` / `writeUtf8` / `appendUtf8` and `rename` report `FILE_NOT_FOUND` for a directory occupant where node and the memory target say `PERMISSION_DENIED` | **→ R-816, user ratified option 2, against the design's recommendation.** `resolveFileHandle` gains a `create: true`-**only** arm mapping `TypeMismatchError` to `permissionDenied(path)`; the `create: false` mapping `stat` and `exists` depend on is untouched (**R30**). Two new Playwright cases — one `write`, one `rename` — join R-814's, so `opfs-roundtrip.spec.ts` carries three directory-occupant pins. §1f, §3f |
+| **DC-H** | `rename` where `dst` is inside `src` (N11 / N11b / N12) — the one family R-815's text does not reach, and the one row where the two POSIX platforms disagree | **→ R-817, user ratified option 1 (as recommended).** One clause **before** the destination-kind check throwing `unsupportedOperation('filesystem', <invalid-argument errno>)` for every inside-source arrangement, including `rename(rootDir, <inside>)`. Reproduces linux exactly; the darwin `NOT_A_DIRECTORY` on N11b is a knowing divergence, documented not chased. Never a strict cross-adapter row. §3c |
+| **DC-I** | `write` and its three delegating surfaces over a **symlink** leaf (row W9) | **→ R-818, user ratified option 1 (as recommended).** The `write` guard is `directories.has(n) \|\| symlinks.has(n)` → `permissionDenied(path)`; the three delegating surfaces inherit; one single-occupant test per term. Closes the last open pair of R8a, leaving only the constructor-seeding route (§2d). §3b, **R28** |
+| **DC-J** | How the node-side assertion for the new `write` / `rename` refusals is written, given that the contract suite also runs on `windows-latest` | **→ R-819, adopted as recommended (option 2).** Contract rows assert a structured `TsgitError` plus non-destructiveness, no code — the `:676` precedent; the strict node codes move to a new file under `test/integration/posix-only/`, run by the `posix-integration` job on ubuntu + macos. `writeExclusive` rows stay strict per R-812. The two **positive** rows (R20, R21) stay in the contract suite, because a positive row has no tolerant form. **The tolerant-row half is superseded by R-824** once the Windows column was measured; the posix-only file survives it. §5, **R25**, **R32** |
 
 ### Considered and not candidates — recorded by the second fold
 
-That fold was a pure consequence of ADRs 816–819, and every question it opened resolved inside the
+That fold was a pure consequence of R-816–R-819, and every question it opened resolved inside the
 material those records already decide. Three that a reader might expect to see raised, and why each
 is not a candidate:
 
 - **Browser `rename` with a directory *source*** stays `FILE_NOT_FOUND` where node succeeds for a
-  fresh destination. ADR-816's scope is a directory at the *target*, the fix is `create: true`-only,
+  fresh destination. R-816's scope is a directory at the *target*, the fix is `create: true`-only,
   and the `create: false` path it travels is untouched — so the fold changes nothing here. Making it
   correct means implementing directory rename on OPFS (recursive copy then remove), a capability
   change with no defect behind it: the current behaviour refuses, it does not corrupt. §3f, §Out of
@@ -2308,25 +2308,25 @@ truthfully — was rejected, not deferred.
 
 | # | Choice | Outcome |
 |---|---|---|
-| **DC-K** | Where the Windows-emulation gate lives | **→ ADR-820, adopted as recommended (option 1).** A fourth `PathPolicy` capability flag, `honoursRenameKinds` — `true` on `posixPolicy`, `false` on `windowsPolicy`, set through `PathPolicyCapabilities`. `honoursNoFollow` is not overloaded and `isSymlinkLeaf`'s equivalence note stands; the interface stays `@internal`. Refines ADR-046. §8e, **R48** |
-| **DC-L** | How the emulated replace arm tells an empty destination directory from a non-empty one | **→ ADR-825, ratified by the user through the rule "the measurement decides": option 2.** The measurement was taken — node v24.19 on `windows-latest` rejects `rmdir` of a non-empty directory with `ENOTEMPTY`, as linux and darwin do — so the arm removes the destination with `rmdir` inside the same errno-mapped operation and lets `mapErrno` translate any failure; `readdir` is never called. It is `mingw_rename`'s own sequence. §8d points 8–9, **R50** |
-| **DC-M** | The posix-only N15 row, which pinned `PERMISSION_DENIED` strictly and was red on the ubuntu cell | **→ ADR-821, adopted as recommended (option 1).** The row accepts `PERMISSION_DENIED` **or** `DIRECTORY_NOT_EMPTY`, keeps its non-destructiveness assertion, and names the axis in a comment — the contract suite's own `mkdir`-over-a-file precedent. The memory adapter's target does not change. Refines ADR-819. §8g, **R46** |
-| **DC-N** | The two Windows `data.path` oddities — N19 anchoring `src` where POSIX anchors `dst`, N20 reporting `FILE_NOT_FOUND` where POSIX reports `NOT_A_DIRECTORY` | **→ ADR-822, adopted as recommended (option 1).** Both are documented in their Windows shape, pinned in the win-only file with `node:path`-built expectations, and the `rename` JSDoc calls the ancestor-fault report adapter- **and** platform-chosen. No adapter behaviour changes. Refines ADR-811 and ADR-813. §6, §8h(b), **R47**, **R49** |
-| **DC-O** | What the port says about `atomicRename` once the emulated replace arm is two syscalls | **→ ADR-823, adopted as recommended (option 1).** The JSDoc scopes the atomicity claim — one step wherever the platform's rename honours the kind rules and for every non-replacing arrangement everywhere, two steps for the emulated empty-directory replacement, as git's own is — and states that the race degrades into `DIRECTORY_NOT_EMPTY`. `atomicRename` keeps delegating. Refines ADR-813. §6, §8d point 9, **R42** |
-| **DC-P** | Whether the tolerant contract rows become strict, now that the Windows column is measured | **→ ADR-824, ratified by the user: option 3, as recommended.** Every `write` / `rename` refusal row in the shared contract suite asserts its exact code — `PERMISSION_DENIED`, `NOT_A_DIRECTORY`, `DIRECTORY_NOT_EMPTY` — and `assertRefusedWithoutCode`, left with no callers, is deleted. Supersedes ADR-819's tolerant-row clause and refines ADR-812. §5, **R25** |
+| **DC-K** | Where the Windows-emulation gate lives | **→ R-820, adopted as recommended (option 1).** A fourth `PathPolicy` capability flag, `honoursRenameKinds` — `true` on `posixPolicy`, `false` on `windowsPolicy`, set through `PathPolicyCapabilities`. `honoursNoFollow` is not overloaded and `isSymlinkLeaf`'s equivalence note stands; the interface stays `@internal`. Refines R-046. §8e, **R48** |
+| **DC-L** | How the emulated replace arm tells an empty destination directory from a non-empty one | **→ R-825, ratified by the user through the rule "the measurement decides": option 2.** The measurement was taken — node v24.19 on `windows-latest` rejects `rmdir` of a non-empty directory with `ENOTEMPTY`, as linux and darwin do — so the arm removes the destination with `rmdir` inside the same errno-mapped operation and lets `mapErrno` translate any failure; `readdir` is never called. It is `mingw_rename`'s own sequence. §8d points 8–9, **R50** |
+| **DC-M** | The posix-only N15 row, which pinned `PERMISSION_DENIED` strictly and was red on the ubuntu cell | **→ R-821, adopted as recommended (option 1).** The row accepts `PERMISSION_DENIED` **or** `DIRECTORY_NOT_EMPTY`, keeps its non-destructiveness assertion, and names the axis in a comment — the contract suite's own `mkdir`-over-a-file precedent. The memory adapter's target does not change. Refines R-819. §8g, **R46** |
+| **DC-N** | The two Windows `data.path` oddities — N19 anchoring `src` where POSIX anchors `dst`, N20 reporting `FILE_NOT_FOUND` where POSIX reports `NOT_A_DIRECTORY` | **→ R-822, adopted as recommended (option 1).** Both are documented in their Windows shape, pinned in the win-only file with `node:path`-built expectations, and the `rename` JSDoc calls the ancestor-fault report adapter- **and** platform-chosen. No adapter behaviour changes. Refines R-811 and R-813. §6, §8h(b), **R47**, **R49** |
+| **DC-O** | What the port says about `atomicRename` once the emulated replace arm is two syscalls | **→ R-823, adopted as recommended (option 1).** The JSDoc scopes the atomicity claim — one step wherever the platform's rename honours the kind rules and for every non-replacing arrangement everywhere, two steps for the emulated empty-directory replacement, as git's own is — and states that the race degrades into `DIRECTORY_NOT_EMPTY`. `atomicRename` keeps delegating. Refines R-813. §6, §8d point 9, **R42** |
+| **DC-P** | Whether the tolerant contract rows become strict, now that the Windows column is measured | **→ R-824, ratified by the user: option 3, as recommended.** Every `write` / `rename` refusal row in the shared contract suite asserts its exact code — `PERMISSION_DENIED`, `NOT_A_DIRECTORY`, `DIRECTORY_NOT_EMPTY` — and `assertRefusedWithoutCode`, left with no callers, is deleted. Supersedes R-819's tolerant-row clause and refines R-812. §5, **R25** |
 
 ### New — raised by this fold
 
 **None.**
 
-Every choice this fold makes is dictated by ADRs 820–825 or by a measurement those records already
+Every choice this fold makes is dictated by R-820–R-825 or by a measurement those records already
 weigh. Three places a reader might expect a fresh candidate, and why none is:
 
 - **The plan value's name and the disappearance of the emptiness probe.** With `readdir` gone the
   arm no longer proves emptiness before acting, so `'replace-empty-directory'` would name something
-  the code does not know; it becomes `'replace-directory'`. That is a naming consequence of ADR-825,
+  the code does not know; it becomes `'replace-directory'`. That is a naming consequence of R-825,
   not a choice with alternatives worth weighing.
-- **Where the `DIRECTORY_NOT_EMPTY` assertion helper lives.** ADR-824 requires the code to be
+- **Where the `DIRECTORY_NOT_EMPTY` assertion helper lives.** R-824 requires the code to be
   asserted and the file already has four helpers in one shape at `:78–95`; a fifth in the same shape
   is the only form that does not invent a second convention in the same file.
 - **Whether `assertRefusedWithoutCode` is kept for future use.** It is not: after the four rows go
@@ -2353,7 +2353,7 @@ correction.
 | `test/unit/adapters/memory/memory-file-system.test.ts` **:811–818** | `Given the memory fs has no real symlinks` → `When writeExclusive is called` → `Then succeeds (symlink-safe contract trivially holds)` | **RETITLE.** The premise is false. The body proves parent auto-creation; the title should say so |
 | `test/unit/adapters/memory/memory-file-system.test.ts` **:431–449** | `Given rename of non-existent src` → `Then throws FILE_NOT_FOUND` | **UNAFFECTED.** `assertRenamable` raises the same error from a different line; the assertion is on `data.code` |
 | `test/unit/adapters/memory/memory-file-system.test.ts` **:232–249**, **:250–312** | rename of a symlink; rename of a directory subtree, incl. the two prefix-boundary siblings at **:274** and **:294** | **KEEP, all.** Every one targets a fresh destination — the happy paths the guard must not break (N23/N24) |
-| `test/unit/adapters/memory/memory-file-system.test.ts` **:452–472** | `Given write path whose parent segment is an existing file` → `Then throws NOT_A_DIRECTORY` | **KEEP.** The ADR-811 ancestor posture on `write`; the new leaf guard sits above it and must not shadow it |
+| `test/unit/adapters/memory/memory-file-system.test.ts` **:452–472** | `Given write path whose parent segment is an existing file` → `Then throws NOT_A_DIRECTORY` | **KEEP.** The R-811 ancestor posture on `write`; the new leaf guard sits above it and must not shadow it |
 
 **Nothing breaks.** `data.path` is never asserted on an adapter-produced `NOT_A_DIRECTORY` anywhere in
 the suite. Exactly one test pins a *production-produced* `FILE_EXISTS` path —
@@ -2392,9 +2392,9 @@ adapter, not memory), `test/bench/**` (not a gate), and `test/integration/win-on
 here). `npm run validate` remains the arbiter, not this table.
 
 **Two of those zeroes are now load-bearing rather than informational.** `WRITE_ONTO_SYMLINK: 0` was a
-DC-I data point when the symlink term was still a candidate; ADR-818 shipped that term, so the zero is
+DC-I data point when the symlink term was still a candidate; R-818 shipped that term, so the zero is
 the evidence that no memory-backed test writes through a symlink today. `RENAME_DST_INSIDE_SRC: 0` is
-the same for ADR-817. Both risks are therefore measured, not assumed — but the sweep instrumented the
+the same for R-817. Both risks are therefore measured, not assumed — but the sweep instrumented the
 **memory** adapter only, so neither says anything about the browser adapter or about the node
 adapter's Windows arm. That arm needs no sweep of its own, for a different reason: it is unreachable
 from every tsgit command (§7), and on the two platforms every suite here runs on it is a no-op
@@ -2460,7 +2460,7 @@ tripped alone (§3e):
 | R18 | a directory at src and a **symlink** at dst | `rename` | throws `NOT_A_DIRECTORY` carrying src; `readlink(dst)` unchanged |
 | R19 | a directory at src and a **non-empty directory** at dst | `rename` | throws `DIRECTORY_NOT_EMPTY` carrying src; both trees intact, neither merged |
 | R19 | an **empty** directory at src and a non-empty directory at dst | `rename` | throws `DIRECTORY_NOT_EMPTY` carrying src |
-| R19 | a directory at src and dst = src's own **parent** | `rename` | throws `DIRECTORY_NOT_EMPTY` carrying src — **not** ADR-817's code, because a parent is not inside its child |
+| R19 | a directory at src and dst = src's own **parent** | `rename` | throws `DIRECTORY_NOT_EMPTY` carrying src — **not** R-817's code, because a parent is not inside its child |
 | R20 | a directory with children at src and an **empty directory** at dst | `rename` | succeeds; every child is reachable under dst and none under src |
 | R21 | a **regular file**, src === dst | `rename` | resolves; the bytes are unchanged |
 | R21 | a **non-empty directory**, src === dst | `rename` | resolves; every child is still reachable (the clause that would otherwise refuse) |
@@ -2468,7 +2468,7 @@ tripped alone (§3e):
 | R24 | absent src | `rename` | throws `FILE_NOT_FOUND` carrying src *(existing case at `:431`, retained)* |
 | R27 | a directory at src and an **absent** dst inside src | `rename` | throws `UNSUPPORTED_OPERATION` with `operation === 'filesystem'` and the invalid-argument errno as `reason`; src's subtree is intact |
 | R27 | a directory at src and an **existing non-empty directory** dst inside src | `rename` | same error; both levels intact — proves the clause wins over the `DIRECTORY_NOT_EMPTY` check |
-| R27 (N11b) | a directory at src and an **existing regular file** dst inside src | `rename` | same error, and the file is unchanged — proves the clause sits **above** the file/symlink check (ADR-817's ordering). **Memory-only**: POSIX-divergent, never a contract row, and pinned nowhere on the node side |
+| R27 (N11b) | a directory at src and an **existing regular file** dst inside src | `rename` | same error, and the file is unchanged — proves the clause sits **above** the file/symlink check (R-817's ordering). **Memory-only**: POSIX-divergent, never a contract row, and pinned nowhere on the node side |
 | R27 (N11b) | a directory at src and an **existing symlink** dst inside src | `rename` | same error; `readlink(dst)` unchanged |
 | R27 | src = the adapter's **root**, dst inside it | `rename` | same error, `lstat(rootDir)` still reports a directory, and a later write anywhere still succeeds |
 | R27 | a directory at src, dst a **deep** path inside src whose mid segment is absent | `rename` | same error — the clause is a prefix test, not a lookup |
@@ -2480,13 +2480,13 @@ driver cannot reasonably occupy, so they have no contract counterpart.
 
 `test/unit/ports/file-system.contract.ts`, in that file's existing 1-level
 `it('Given …, When …, Then …')` style, run by **both** drivers. Strictness per §5, settled by
-ADR-824: `writeExclusive` rows keep a strict code, every `write` / `rename` **refusal** row asserts
+R-824: `writeExclusive` rows keep a strict code, every `write` / `rename` **refusal** row asserts
 its exact code **plus** a non-destructiveness observation, and the two **positive** rows assert the
 outcome.
 
 🔴 **These rows have shipped; two of them are red on Windows and four of them are tolerant.** The
 Windows revision changes **no arrangement** here — §8 makes the node adapter satisfy the two red rows
-as written (**R45**) — and ADR-824 changes the assertions of the four tolerant ones, in the
+as written (**R45**) — and R-824 changes the assertions of the four tolerant ones, in the
 tightening direction only (**R25**).
 
 **The helper edit, exactly.** The four rows that call `assertRefusedWithoutCode` (`:277`, `:441`,
@@ -2517,13 +2517,13 @@ rename rows at `:357` / `:373`. None needs an addition to the `pathCalls` securi
 
 **The tolerant `mkdir` row at `:762` stays tolerant**, and does not conflict. It asserts `mkdir` over
 a *regular file*, where node gives `FILE_EXISTS` (its `mkdir -p` sees `EEXIST` — verified on darwin
-and linux) and memory gives `NOT_A_DIRECTORY` from `addDirectoryRecursive`. That is ADR-811's depth-1
+and linux) and memory gives `NOT_A_DIRECTORY` from `addDirectoryRecursive`. That is R-811's depth-1
 reasoning at depth 0: the two adapters genuinely disagree, the tolerance is load-bearing, and it is a
 different method and a different occupant shape from every row above. Probed in passing: `mkdir` over
 a *symlink* has the same split (node `FILE_EXISTS`, memory `NOT_A_DIRECTORY`) and has no row today;
 none is added.
 
-### Node-side strict rows — the new posix-only file (ADR-819)
+### Node-side strict rows — the new posix-only file (R-819)
 
 **`test/integration/posix-only/node-fs-write-rename-refusals.test.ts`** — the name follows the
 directory's own `node-fs-<subject>.test.ts` convention (`node-fs-locked-directory`, `node-fs-mode-bits`,
@@ -2555,10 +2555,10 @@ binding is `const sut = new NodeFileSystem(rootDir)` — the shape
 satisfied without touching its factory allowlist. Tier share is unaffected — the audit counts
 **files**, and integration sits at 146/17.2 % with a 25 % warn-above, so one more file is 147/17.3 %.
 
-**What ADR-824 leaves for this file to do.** Four of its codes are now asserted cross-adapter in the
+**What R-824 leaves for this file to do.** Four of its codes are now asserted cross-adapter in the
 contract suite, and the rows below keep them anyway — because the contract helpers check `data.code`
 and nothing else (§5), while these rows check `data.path`, the `rootDir` arrangements the contract
-driver cannot plant, the symlink occupants ADR-812 keeps out of the shared file, the three delegating
+driver cannot plant, the symlink occupants R-812 keeps out of the shared file, the three delegating
 write surfaces, and the `reason` strings. The overlap is four codes; the rest of the file has no
 counterpart anywhere.
 
@@ -2570,9 +2570,9 @@ where the variant carries one, `data.path`:
 | W1 / W2 / W3 | `write` over an empty directory, a directory with children, the root | `PERMISSION_DENIED`, `path` = requested |
 | W6 / W7 / W8 | `writeUtf8`, `writeStream`, `appendUtf8` over a directory | `PERMISSION_DENIED`, `path` = requested |
 | W9 | `write` over a symlink leaf, live and dangling | `PERMISSION_DENIED`, `path` = requested |
-| W4 / W5 | file at the immediate parent / at the grandparent | `FILE_EXISTS` / `NOT_A_DIRECTORY`, `path` = requested — the ADR-811 depth split, pinned so it cannot move silently |
+| W4 / W5 | file at the immediate parent / at the grandparent | `FILE_EXISTS` / `NOT_A_DIRECTORY`, `path` = requested — the R-811 depth split, pinned so it cannot move silently |
 | N1 / N2 / N3 | leaf → directory destination (empty, with children, from a symlink source) | `PERMISSION_DENIED`, `path` = **src** |
-| **N15** | file → the containment **root** | 🔴 **not one code.** darwin `PERMISSION_DENIED`, ubuntu `DIRECTORY_NOT_EMPTY` — measured in §8a, and measured **red** by a direct ubuntu run of this file (§8g). Fixed per **ADR-821**: the row asserts the enumerated pair, `PERMISSION_DENIED` **or** `DIRECTORY_NOT_EMPTY`, plus non-destructiveness, with a comment naming the axis (a **non-directory** source whose destination is one of its own **ancestors**), the same shape the contract suite's `mkdir` row already uses (**R46**) |
+| **N15** | file → the containment **root** | 🔴 **not one code.** darwin `PERMISSION_DENIED`, ubuntu `DIRECTORY_NOT_EMPTY` — measured in §8a, and measured **red** by a direct ubuntu run of this file (§8g). Fixed per **R-821**: the row asserts the enumerated pair, `PERMISSION_DENIED` **or** `DIRECTORY_NOT_EMPTY`, plus non-destructiveness, with a comment naming the axis (a **non-directory** source whose destination is one of its own **ancestors**), the same shape the contract suite's `mkdir` row already uses (**R46**) |
 | N4 / N5 / N6 | directory → regular file / → symlink destination | `NOT_A_DIRECTORY`, `path` = **src** |
 | N8 / N9 / N10 / N16 | directory → non-empty directory, → its own parent, → the root | `DIRECTORY_NOT_EMPTY`, `path` = **src** |
 | N7 / N20 / N21 / N22 / N23 / N24 | the positive rows: replace an empty directory, `src === dst` for a file and for a non-empty directory, fresh-name moves | they resolve, and the tree is where it should be |
@@ -2581,7 +2581,7 @@ where the variant carries one, `data.path`:
 
 **N11b is excluded** — it is the one row where darwin and linux disagree (§1e), and this job runs on
 both. It is pinned memory-side only. **N15 is now a second such row and is not excluded**: it is
-already in the file, it is the arrangement §2b is about, and ADR-821 settles how it is written.
+already in the file, it is the arrangement §2b is about, and R-821 settles how it is written.
 
 ### Windows-side rows — the DI seam and the new win-only file
 
@@ -2589,7 +2589,7 @@ Two tiers, both specified row by row in **§8h**; only the tier facts are repeat
 
 | Where | File | Runs on | Why it exists |
 |---|---|---|---|
-| **DI unit** | `test/unit/adapters/node/node-file-system-injected.test.ts` (existing, 3 618 lines) | **every** OS, in the `unit` project | 20 rows, one per branch of the new arm, built with `windowsPolicy` + `fakeFsOps` (ADR-046 / ADR-047 / ADR-820). This is the **mutation gate** for the Windows code: Stryker's runner is linux, so without the injected policy every mutant in `planRename` would be an unreachable-code survivor. Several rows assert *which* `fsOps` methods were **not** called, which is what pins the syscall budget of **R41** |
+| **DI unit** | `test/unit/adapters/node/node-file-system-injected.test.ts` (existing, 3 618 lines) | **every** OS, in the `unit` project | 20 rows, one per branch of the new arm, built with `windowsPolicy` + `fakeFsOps` (R-046 / R-047 / R-820). This is the **mutation gate** for the Windows code: Stryker's runner is linux, so without the injected policy every mutant in `planRename` would be an unreachable-code survivor. Several rows assert *which* `fsOps` methods were **not** called, which is what pins the syscall budget of **R41** |
 | **Real NTFS** | **new** `test/integration/win-only/node-fs-windows-rename-refusals.test.ts` | `windows-latest` only, `win-integration` project (`vitest.config.ts:64–65`, `ci.yml:417`) | the strict codes through the *composed* adapter against a real filesystem — the mirror of what the posix-only file does for POSIX, and the only place the emulation meets NTFS. Tier rules apply: `@proves` header, GWT split, AAA, `sut`, and **no `vi.*` at all** (`overMockedIntegration` threshold 0). Symlink rows are guarded by the directory's existing `canCreateSymlinks()` probe with an honest `skip()` |
 
 **One trap, stated where the tests are written as well as in §8h:** on Windows the adapter reports
@@ -2600,7 +2600,7 @@ output normalises separators before matching (**R49**).
 **Tier share.** The win-only file is one more file in the `integration` tier the audit counts by
 file; that tier sits far below its warn-above threshold with or without it, and this adds one.
 
-### Browser Playwright cases — ADR-814 + ADR-816
+### Browser Playwright cases — R-814 + R-816
 
 **File:** `test/browser/opfs-roundtrip.spec.ts`, which after this change carries **three**
 directory-occupant pins. They go in a **second** `test.describe` — the existing one is titled
@@ -2608,7 +2608,7 @@ directory-occupant pins. They go in a **second** `test.describe` — the existin
 repeat the webkit skip**: `test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed
 in Playwright WebKit')`. Playwright's headless WebKit does not expose
 `navigator.storage.getDirectory`, and a `test.skip` on one describe does not reach a sibling. This is
-the whole of the per-driver gating obligation here — ADR-812 adds no parity scenario, so nothing has
+the whole of the per-driver gating obligation here — R-812 adds no parity scenario, so nothing has
 to land in the five dist-bundle drivers.
 
 **How the page gets a `BrowserFileSystem`.** Inside `page.evaluate`, a dynamic
@@ -2635,7 +2635,7 @@ cover the `e2e` tier, so this is house style rather than a gate.
 
 | # | Req | Given → When → Then | Steps |
 |---|---|---|---|
-| 1 | ADR-814 | `Given a directory occupying the target path, When writeExclusive, Then it throws FILE_EXISTS against real OPFS` | the code and the requested path; the directory and its child still there afterwards |
+| 1 | R-814 | `Given a directory occupying the target path, When writeExclusive, Then it throws FILE_EXISTS against real OPFS` | the code and the requested path; the directory and its child still there afterwards |
 | 2 | **R29**, R30, R31 | `Given a directory occupying the target path, When write, Then it throws PERMISSION_DENIED against real OPFS` | (a) the code and the requested path; (b) non-destructiveness — `readdir` still lists the child and the child's bytes are unchanged; (c) **the mappings that must not move** — `stat(dir).isDirectory` is still `true` and `exists(dir)` is still `true` (R30), and a `write` under a path whose ancestor segment is a regular file still reports `FILE_NOT_FOUND`, not `PERMISSION_DENIED` (R31). **Update (2026-09-15):** that ancestor fault now reports `NOT_A_DIRECTORY`, still not `PERMISSION_DENIED` |
 | 3 | **R29** | `Given a file source and a directory destination, When rename, Then it throws PERMISSION_DENIED and the source survives` | the code and the requested path; `read(src)` returns the original bytes — `rm(src)` never ran; the destination directory's child is unchanged |
 
@@ -2661,7 +2661,7 @@ structure-specific and a data-structure or control-flow change falsifies a carri
 | `:186` `readdir` files/dirs disjoint | wording unchanged and now unconditionally true | **KEEP as written.** The annotated line is not edited |
 | `:352` `removeLeafEntry` file arm | same | **KEEP as written** |
 | `:359` `removeLeafEntry` symlink arm (*"symlinks/dirs are disjoint"*) | the premise becomes true only because of the **`rename`** guard, not `writeExclusive` | **KEEP as written**, re-verified: the sentence is about the disjointness, not about which method enforces it, so it still matches the code it annotates |
-| `:515` `addDirectEntry` pairwise disjoint | this is the one proof whose wording names **all three** pairs, so it is the one ADR-818 completes: before it, `write` over a symlink leaf could put a name in `files` *and* `symlinks`, and the two iterators would build `{isFile:true}` and `{isSymbolicLink:true}` for the same first segment | **KEEP as written**, and it becomes unconditionally true only with R28 in place |
+| `:515` `addDirectEntry` pairwise disjoint | this is the one proof whose wording names **all three** pairs, so it is the one R-818 completes: before it, `write` over a symlink leaf could put a name in `files` *and* `symlinks`, and the two iterators would build `{isFile:true}` and `{isSymbolicLink:true}` for the same first segment | **KEEP as written**, and it becomes unconditionally true only with R28 in place |
 | `:343` `rmRecursive` (*"not a directory ⇒ missing entirely"*) | does not name disjointness; the claim is now sound where it was conditional | **KEEP as written** |
 | `:291` `renameDirectory` remap (*"remap only runs when key === src or key startsWith `${src}/` …"*) | the reasoning is about the **key filter**, untouched by a guard sitting in `rename` above the call. **But** if the implementation adds an explicit `directories.delete(dst)` inside `renameDirectory` for the R20 replace path, the directive's anchor line moves — Stryker anchors on the expression line, so the comment must move with `const remap = …` | **KEEP the wording; re-check the anchor** if `renameDirectory` gains a statement |
 | `:213` `mkdir`, `:204` `readdir`, `:392` handle read, `:497` `hasChildren`, `:544` / `:553` collectors | none is on a line this change edits, and none rests on a premise this change moves | **KEEP** |
@@ -2703,19 +2703,19 @@ recorded reason.** Lenses 1 (round-trip) and 3 (total function over a grammar) d
 
 | Surface | Change | Owner |
 |---|---|---|
-| `src/ports/file-system.ts` `writeExclusive` JSDoc | occupancy stated as *anything at `path`* + the ancestor obligation line (R11) | implementation, ADR-813 |
-| `src/ports/file-system.ts` `write` / `writeStream` / `writeUtf8` / `appendUtf8` JSDoc | *"Overwrites if exists"* → overwrites a **regular file**; refuses a **directory or a symlink** at the leaf with `PERMISSION_DENIED` (R26, extended by ADR-818) | implementation |
-| `src/ports/file-system.ts` `rename` / `atomicRename` JSDoc | the §1e kind matrix in one sentence, plus `data.path === src` on every refusal, plus the inside-source refusal and its `UNSUPPORTED_OPERATION` shape (R26, extended by ADR-817) | implementation |
-| `cspell.json` | one word: POSIX's invalid-argument errno, inserted between the `effectful` and `EISDIR` entries (`:288` today). **Never re-sort the file.** Lands in the implementation commit that introduces the literal, never as a `cspell:disable` comment | implementation, ADR-817 |
-| `docs/design/ports-and-adapters.md:561` | the `writeExclusive` line that codified the narrow reading | docs phase, ADR-813 |
+| `src/ports/file-system.ts` `writeExclusive` JSDoc | occupancy stated as *anything at `path`* + the ancestor obligation line (R11) | implementation, R-813 |
+| `src/ports/file-system.ts` `write` / `writeStream` / `writeUtf8` / `appendUtf8` JSDoc | *"Overwrites if exists"* → overwrites a **regular file**; refuses a **directory or a symlink** at the leaf with `PERMISSION_DENIED` (R26, extended by R-818) | implementation |
+| `src/ports/file-system.ts` `rename` / `atomicRename` JSDoc | the §1e kind matrix in one sentence, plus `data.path === src` on every refusal, plus the inside-source refusal and its `UNSUPPORTED_OPERATION` shape (R26, extended by R-817) | implementation |
+| `cspell.json` | one word: POSIX's invalid-argument errno, inserted between the `effectful` and `EISDIR` entries (`:288` today). **Never re-sort the file.** Lands in the implementation commit that introduces the literal, never as a `cspell:disable` comment | implementation, R-817 |
+| `docs/design/ports-and-adapters.md:561` | the `writeExclusive` line that codified the narrow reading | docs phase, R-813 |
 | `docs/design/ports-and-adapters.md:565` | the `rename` line — *"Delete old key + insert new key"* is now an incomplete description of the guarded method | docs phase |
 | `docs/design/ports-and-adapters.md` memory bullet list | has no `write` bullet at all; add one naming the directory refusal | docs phase |
 | `docs/use/errors.md:42` `FILE_EXISTS` | *"Write attempted with `wx` flag against an existing file"* → anything occupying the path (file, directory, or symlink including a dangling one) | docs phase |
 | `docs/use/errors.md:46` `PERMISSION_DENIED` | add: a non-exclusive write whose leaf is a directory, and a `rename` that would replace a directory with a non-directory | docs phase |
 | `docs/use/errors.md:41` `DIRECTORY_NOT_EMPTY` | *"A directory delete on a non-empty target"* → also a `rename` whose destination is a non-empty directory | docs phase |
 | `docs/use/errors.md:44` `NOT_A_DIRECTORY` | *"Directory operation against a non-directory"* → also a `rename` of a directory onto a non-directory | docs phase |
-| `src/ports/file-system.ts` `rename` / `atomicRename` JSDoc — **Windows** | the kind matrix holds on node and memory on **every** platform, emulated on Windows in two steps for the empty-directory replacement, so the atomicity sentence is scoped (ADR-823); the ancestor-chain path is adapter- **and** platform-chosen on node — `dst` on POSIX, **`src`** on Windows — where the text says `dst` flatly today (ADR-822). **The three sentences are written out verbatim in §6**; the implementation copies them rather than re-phrasing. **R47** | implementation |
-| `src/ports/file-system.ts` `writeExclusive` JSDoc — **Windows** | no edit needed: ADR-813's occupancy sentence already names *"a symbolic link, including a dangling one"*, and §8f makes it true on Windows for the first time. Re-read at implementation time to confirm it still says so. **R44**, **R47** | implementation |
+| `src/ports/file-system.ts` `rename` / `atomicRename` JSDoc — **Windows** | the kind matrix holds on node and memory on **every** platform, emulated on Windows in two steps for the empty-directory replacement, so the atomicity sentence is scoped (R-823); the ancestor-chain path is adapter- **and** platform-chosen on node — `dst` on POSIX, **`src`** on Windows — where the text says `dst` flatly today (R-822). **The three sentences are written out verbatim in §6**; the implementation copies them rather than re-phrasing. **R47** | implementation |
+| `src/ports/file-system.ts` `writeExclusive` JSDoc — **Windows** | no edit needed: R-813's occupancy sentence already names *"a symbolic link, including a dangling one"*, and §8f makes it true on Windows for the first time. Re-read at implementation time to confirm it still says so. **R44**, **R47** | implementation |
 | `reports/api.json` | regenerated in the commit that changes the port JSDoc — the `docs:json` pre-push gate refuses a stale report | implementation |
 | `docs/design/ports-and-adapters.md:45` | *"`rename` atomically replaces target … Node adapter on Windows uses `fs.rename` (which does replace on modern Windows + NTFS)"* — **measured false in both halves**: Windows replaces a *file* destination with a *directory* source (N4 / N5 / N6) and refuses **every** directory destination (N7 / N8), and after this change the adapter refuses the first and emulates the second | docs phase |
 | `docs/design/ports-and-adapters.md` §7.1 node bullet list | has no `rename` bullet at all; add one naming the POSIX kind rules, the platforms on which they are the syscall's and the platform on which they are emulated, and the two-step replacement | docs phase |
@@ -2797,7 +2797,7 @@ exclusive-create assert needs a row in the DI suite (§8h(a)) or the gate goes r
 never takes the Windows arm. The mutation gate covers both too (`stryker.config.mjs` mutates all of
 `src` except `index.ts`, `*.d.ts` and `src/adapters/browser/**`).
 
-**What a green `npm run validate` on darwin now proves, and what it still cannot.** ADR-824 moves
+**What a green `npm run validate` on darwin now proves, and what it still cannot.** R-824 moves
 four codes into the shared contract suite, which the `unit` project runs locally with both drivers —
 so a local green run proves the **memory** adapter's codes strictly *and* the node adapter's **POSIX**
 codes strictly, for `PERMISSION_DENIED`, `NOT_A_DIRECTORY` and `DIRECTORY_NOT_EMPTY`, on the same
@@ -2848,7 +2848,7 @@ one documented raise, measured on a **clean** build (`rm -rf dist .wireit`, then
 a stale chunk has produced a false reading here before. §8i.
 
 **One dictionary chore — done.** The memory adapter carries POSIX's invalid-argument errno as a
-string literal (ADR-817), so `cspell.json` gained that one word in the implementation commit that
+string literal (R-817), so `cspell.json` gained that one word in the implementation commit that
 introduced it — inserted between the `effectful` and `EISDIR` entries, file not re-sorted, never a
 `cspell:disable` comment. The Windows arm introduces no new literal: it delegates the inside-source
 arrangement to the platform, which reports the same errno (§8d, point 4). This document keeps the
@@ -2864,22 +2864,22 @@ stand-in spelling for consistency with the rows already written against it.
   N7 replaces, N8 / N9 / N10 / N16 re-code), and `writeExclusive` reports `FILE_EXISTS` rather than
   `PERMISSION_DENIED` for a symlink leaf there (W13 / W13b). What **is** still out of scope on the node side:
   every POSIX outcome in §1b / §1d / §1e is byte-for-byte unchanged and pays no syscall for the new
-  arm (**R41**); ADR-721 (read containment) and ADR-782 (`readSlice` as the pass-2 seam) are
+  arm (**R41**); R-721 (read containment) and R-782 (`readSlice` as the pass-2 seam) are
   untouched; and the two `data.path` anchoring oddities stay as measured, on both platform families —
   N18's `FILE_EXISTS` carrying `src`, and N19's `NOT_A_DIRECTORY` carrying `dst` on POSIX and `src` on
-  Windows (ADR-822, **R49**).
+  Windows (R-822, **R49**).
 - **Normalising the Windows `data.path` oddities.** N19's anchor and N20's code differ from POSIX's
   because a different call fails first inside the adapter, not because of a considered contract. They
-  are documented and pinned, not emulated — ADR-822, option 1.
+  are documented and pinned, not emulated — R-822, option 1.
 - **N15 on the memory adapter.** ubuntu and darwin disagree about a non-directory renamed onto one of
-  its own ancestors (§8g), so there is no single node behaviour to match, exactly the ADR-811 /
-  ADR-817 shape. Memory keeps `PERMISSION_DENIED`; only the posix-only node row is fixed (ADR-821).
+  its own ancestors (§8g), so there is no single node behaviour to match, exactly the R-811 /
+  R-817 shape. Memory keeps `PERMISSION_DENIED`; only the posix-only node row is fixed (R-821).
 - **Replicating git-on-Windows's `EISDIR` for a directory at an exclusive-create leaf** (probe L3).
   The adapter reports `FILE_EXISTS` there on all three OS, matching git-on-POSIX, the port contract
-  and ADR-813; git's own Windows compat layer produces `EISDIR` as an artefact of mapping `EACCES`
+  and R-813; git's own Windows compat layer produces `EISDIR` as an artefact of mapping `EACCES`
   on a directory leaf (`mingw.c:899–901`) and its lockfile code treats the two identically. Recorded
   in §8b as a deliberate non-replication.
-- **`write-pack-artifacts.ts` production code.** ADR-789 governs its input shape; this change edits
+- **`write-pack-artifacts.ts` production code.** R-789 governs its input shape; this change edits
   that module's **tests** only.
 - **A new interop test.** §7 — the port contract is the oracle and the memory adapter has no
   cross-tool surface. The node adapter's Windows behaviour **does** change, but its faithfulness pin
@@ -2890,17 +2890,17 @@ stand-in spelling for consistency with the rows already written against it.
   (`ci.yml:362–365`), so it would assert the leg that was never in doubt.
 - **Row L — memory refusing a symlinked ancestor that node follows.** A real divergence in the
   opposite direction (memory stricter); closing it means teaching `addDirectoryRecursive` to resolve
-  symlinks and re-check containment — a containment-model change belonging with ADR-721's family.
+  symlinks and re-check containment — a containment-model change belonging with R-721's family.
 - **`exists` on a dangling symlink** — node returns `false`, memory returns `true`. Probed in §3a. A
   real divergence in a *different* method with a different correct answer; named here because
-  ADR-810 must not paper over it by sharing a helper.
+  R-810 must not paper over it by sharing a helper.
 - **N20 — `rename` whose *source* has a regular file at an ancestor segment.** Node throws
   `NOT_A_DIRECTORY` from `resolveWrite(src)`; memory throws `FILE_NOT_FOUND` because its source
-  lookup simply finds nothing. ADR-811 ratified memory keeping its own ancestor report on the
+  lookup simply finds nothing. R-811 ratified memory keeping its own ancestor report on the
   surfaces that funnel through `addDirectoryRecursive`; `rename`'s *source* lookup does not, so this
   is a neighbouring divergence the ADR does not cover and this change does not open.
 - **`mkdir` over a symlink or a regular file.** Node `FILE_EXISTS`, memory `NOT_A_DIRECTORY` — the
-  same ADR-811 family, a different method. The contract suite's tolerant row (`:762`) already absorbs
+  same R-811 family, a different method. The contract suite's tolerant row (`:762`) already absorbs
   the file case; the symlink case has no row and gains none.
 - **Constructor-seeded namespace collisions** (§2d, the one surviving route). A `files ∩ directories`
   collision reachable only from test fixtures, not from the port surface; the sweep found zero
@@ -2912,16 +2912,16 @@ stand-in spelling for consistency with the rows already written against it.
   being written** — a pre-existing question about the *caller*, identical on node today, and not
   created by this change.
 - **A `test/parity/` scenario.** A slot *does* exist — the brief's premise was wrong and §5 corrects
-  it — but ADR-812 records the decision to add none, because every registered scenario also runs
+  it — but R-812 records the decision to add none, because every registered scenario also runs
   against real OPFS in `test/browser/parity.spec.ts`.
 - **Browser `rm` on a non-empty directory.** Now *measured*, not derived (§1f): `removeEntry` without
   `recursive` rejects with `InvalidModificationError` on chromium and firefox, which the bare `catch`
   at `browser-file-system.ts:146–150` maps to `FILE_NOT_FOUND` where node gives
-  `DIRECTORY_NOT_EMPTY`. Same class as ADR-816's defect, a third method, not opened here — ADR-816's
+  `DIRECTORY_NOT_EMPTY`. Same class as R-816's defect, a third method, not opened here — R-816's
   scope is `write` and `rename`.
-- **Browser `rename` with a directory *source*.** After ADR-816 the browser reports
+- **Browser `rename` with a directory *source*.** After R-816 the browser reports
   `PERMISSION_DENIED` for a directory *destination* and still `FILE_NOT_FOUND` for a directory
-  *source*, where node succeeds for a fresh destination (N23/N24). ADR-816's wording is *"plant a
+  *source*, where node succeeds for a fresh destination (N23/N24). R-816's wording is *"plant a
   directory at the target"*, the new arm is `create: true`-only, and the source travels the untouched
   `create: false` path — so the fold changes nothing here. It is a **capability** gap, not a mapping
   bug: OPFS has no directory rename, the adapter's read/write/rm emulation is leaf-only, and the

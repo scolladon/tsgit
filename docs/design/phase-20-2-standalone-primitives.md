@@ -50,7 +50,7 @@ Phase 21 (`pull`, `mv`, `stash`) and Phase 22 (`cherry-pick`, `revert`,
 ## 2. Out of scope (does NOT ship in 20.2)
 
 - **Index batch primitive** (single call replays N actions atomically).
-  Three discrete verbs cover today's callers. ADR-164 captures the
+  Three discrete verbs cover today's callers. R-164 captures the
   decision; if 21.3 (`stash`) proves a batch shape is needed we add it
   as 20.2a, not retrofit here.
 - **Tier-1 commands.** No `repo.hashObject` / `repo.checkIgnore` /
@@ -63,7 +63,7 @@ Phase 21 (`pull`, `mv`, `stash`) and Phase 22 (`cherry-pick`, `revert`,
   `git check-ignore` contract: it reports per *exact path* — the caller
   passes the path with the correct `isDirectory` flag, the primitive
   doesn't walk.
-- **Write-event-bus emission.** Per ADR-150's Wave-1 note, the bus is
+- **Write-event-bus emission.** Per R-150's Wave-1 note, the bus is
   wired but no write primitive emits yet. `stageEntry`, `unstageEntry`,
   `setEntryFlags` follow the same posture as `commands/add` — they
   durably commit the index under the lock but do not call `bus.emit`.
@@ -186,7 +186,7 @@ Behaviour:
   consumer ignores extra fields on `IgnoreRule`).
 - `MatchResult === 'unset'` (no rule matched) maps to `ignored:
   false`, `source === undefined`. `MatchResult === 'unignored'` (a
-  negation was the last match) maps to the same shape per ADR-163 —
+  negation was the last match) maps to the same shape per R-163 —
   the user-facing shape collapses the two `false` cases. (If a real
   caller needs to distinguish them later we widen the type, additively.)
 - `git check-ignore -v` parity: it only prints a rule when the verdict
@@ -418,7 +418,7 @@ relationship between `matchInStackVerbose` and `matchInStack`.
 in the existing codebase — `'unset'` (no rule matched) maps to
 `isIgnored`'s `ignored: false` with `source === undefined`.
 `'unignored'` (last match was a negation) maps to the same shape per
-ADR-163 — the caller can't distinguish "no rule matched" from
+R-163 — the caller can't distinguish "no rule matched" from
 "negation rule matched" in the user-facing return. (If a real caller
 later needs that split we widen the type, additively.)
 
@@ -564,7 +564,7 @@ Provably equivalent mutants get the inline `// equivalent-mutant:
   lock. The same hot path `commands/add` already pays per call.
   Bulk-update users go through `commands/add` (which buffers paths
   inside one lock) — we will not optimise the CRUD verbs into a
-  batch shape (ADR-164 is explicit).
+  batch shape (R-164 is explicit).
 
 No new bench scenario this phase; Phase 26 will measure if any of
 these emerge as hot paths.

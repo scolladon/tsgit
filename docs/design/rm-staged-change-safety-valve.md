@@ -121,14 +121,14 @@ Notes:
 - `force` short-circuits the entire valve (no HEAD read, no work hashing) — cheap
   and matches git's `if (!force) check_local_mod(...)`.
 
-## Implementation / reuse — mutualized comparison layer (ADR-209)
+## Implementation / reuse — mutualized comparison layer (R-209)
 
 - **Shared primitive** `primitives/compare-working-tree-entry.ts`:
   `compareWorkingTreeEntry(ctx, entry): Promise<'absent' | 'unchanged' |
   'modified'>` — the single source of truth for "is this index entry dirty in the
   working tree?". `absent` = no working file; `modified` =
   `deriveWorkingMode(stat) ≠ entry.mode` **or** `serializeAndHash(read) ≠ entry.id`
-  (content+mode, ADR-208). Consumed by `status` and `rm`. The hash uses the
+  (content+mode, R-208). Consumed by `status` and `rm`. The hash uses the
   **uncapped** `serializeAndHash` core (not `hashBlob`, whose write-time
   `MAX_WORKING_TREE_BLOB_BYTES` cap would make the read-only comparison throw on a
   huge working file where `status` currently does not — behaviour preservation).
@@ -153,7 +153,7 @@ Notes:
   compares to a changeset id, not an index entry. It adopts the same uncapped
   `serializeAndHash` core (dropping its inline header+hash in `blobMatches`,
   behaviour-preserving — no cap, no read-semantics change) and keeps its
-  changeset-compare semantics (ADR-209 boundary).
+  changeset-compare semantics (R-209 boundary).
 - **HEAD tree map:** `resolveRef(ctx, 'HEAD')` → `readObject` (commit) →
   `commit.data.tree` → `flattenTree(ctx, treeId)` ⇒ `Map<FilePath,{id,mode}>`.
   `flattenTree` is currently `@internal` (only `merge` uses it); rm is the
@@ -164,7 +164,7 @@ Notes:
 
 ## Faithfulness boundaries (→ ADR consequences)
 
-- **Working-tree mode** *is* compared (ADR-208): a `chmod +x` with no `git add`
+- **Working-tree mode** *is* compared (R-208): a `chmod +x` with no `git add`
   is detected as a local modification, matching git. On memory/OPFS the exec bit
   is not represented, so the mode comparison is a consistent no-op there (no false
   positives); the faithfulness gain is realised on Node. Staged mode changes
@@ -210,13 +210,13 @@ Notes:
 
 ## Key decisions
 
-1. **Full valve, not staged-only** (ADR-207) — faithfulness; staged-only diverges
+1. **Full valve, not staged-only** (R-207) — faithfulness; staged-only diverges
    for the `both` and `local-only` cases.
-2. **Three granular `RM_*` codes + atomic precedence throw** (ADR-202 precedent) —
+2. **Three granular `RM_*` codes + atomic precedence throw** (R-202 precedent) —
    mirrors `MV_*`; lets tests assert the exact category.
-3. **`local` detection is content + working-tree mode** (ADR-208) — faithful to
+3. **`local` detection is content + working-tree mode** (R-208) — faithful to
    git's mode-aware check; consistent no-op on adapters without an exec bit.
-4. **Mutualize the work-vs-index comparison into one primitive** (ADR-209) —
+4. **Mutualize the work-vs-index comparison into one primitive** (R-209) —
    `compareWorkingTreeEntry` is the single source of truth; `status` migrates onto
    it (now mode-aware), `rm` consumes it, atoms (`deriveWorkingMode`,
    `readWorkingTreeContent`, `hashBlob`) shared; `apply-changeset` shares the

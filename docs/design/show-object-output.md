@@ -177,12 +177,12 @@ text-oriented kinds (commit / tree / tag block) expose an ergonomic `string`;
 the blob exposes raw `content`. `bytes` is the authoritative deliverable — the
 exact stream `git show` prints — and is the only shape that can faithfully
 carry binary blobs and the multi-object join. Mirrors `diff`'s `{ text, diff }`
-dual return (ADR-240).
+dual return (R-240).
 
 **`objects` is per-arg; `bytes` is deduped.** `objects[i]` always corresponds
 to `input[i]` (every arg gets a structured result). `bytes` applies git's
 commit de-duplication and separators (§5), so a commit listed twice appears
-twice in `objects` but is rendered once in `bytes` (ADR-241).
+twice in `objects` but is rendered once in `bytes` (R-241).
 
 ## 4. Architecture
 
@@ -221,7 +221,7 @@ src/application/commands/show.ts          ← NEW Tier-1 command (orchestration)
 - **Commit patch** — `diffTrees(ctx, parentTree?, commitTree, { detectRenames: true })`
   → `materialisePatchFiles` → `renderPatch(files, { contextLines })`. The
   existing `diff` command already wires this trio; `show` reuses it with
-  rename detection **on** (git's `diff.renames` default — ADR-242) and the
+  rename detection **on** (git's `diff.renames` default — R-242) and the
   caller's `contextLines`.
 
 ## 5. Stream composition — the `shown_one` state machine

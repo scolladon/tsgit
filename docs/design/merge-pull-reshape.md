@@ -9,7 +9,7 @@ other multi-verb porcelain and removes two surface warts on `merge` / `pull`:
 1. **S1 — namespace parity.** `rebase`, `cherryPick`, and `revert` are each a
    frozen nested namespace (`repo.rebase.{run,continue,skip,abort}`, …), but
    `merge` is **three flat methods** — `repo.merge(opts)`, `repo.continueMerge`,
-   `repo.abortMerge`. Merge pre-dates the namespace convention (ADR-172) and is
+   `repo.abortMerge`. Merge pre-dates the namespace convention (R-172) and is
    now the only multi-verb porcelain that does not read as a verb group. Unify it
    to `repo.merge.{run,continue,abort}`.
 2. **S2 — fast-forward tristate.** `MergeOptions` / `PullOptions` carry a boolean
@@ -21,7 +21,7 @@ other multi-verb porcelain and removes two surface warts on `merge` / `pull`:
 3. **S5 — drop `reflogLabel`.** `MergeOptions.reflogLabel` is a public knob whose
    only purpose is internal coupling: `pull` sets it to `'pull'` so the reflog
    reads `pull: Fast-forward` instead of `merge <target>: Fast-forward`
-   (ADR-197). It has **no `git merge` CLI analogue** — it models
+   (R-197). It has **no `git merge` CLI analogue** — it models
    `GIT_REFLOG_ACTION`, which git sets from the *parent* porcelain (pull), never
    from an end-user flag. Remove it from the public option; keep the faithful
    behaviour through an internal-only channel.
@@ -41,7 +41,7 @@ change a single observable git behaviour:
   the merge-commit parents, `MERGE_HEAD` / `MERGE_MSG` / `ORIG_HEAD`, the
   conflicted-index stages, and every reflog message are produced by the same
   code paths, byte-for-byte. In particular `pull`'s reflog still reads
-  `pull: Fast-forward` / `pull: Merge made by the 'ort' strategy.` (ADR-197),
+  `pull: Fast-forward` / `pull: Merge made by the 'ort' strategy.` (R-197),
   because the reflog action is preserved — just routed through an internal
   channel instead of a public field.
 - **`fastForward` maps 1-to-1 onto the existing refusal semantics:**
@@ -73,7 +73,7 @@ repo.merge(opts: MergeOptions): Promise<MergeResult>;
 repo.continueMerge(opts?: ContinueMergeOptions): Promise<ContinueMergeResult>;
 repo.abortMerge(): Promise<AbortMergeResult>;
 
-// after — frozen, non-callable namespace (ADR-193)
+// after — frozen, non-callable namespace (R-193)
 repo.merge.run(input: MergeRunInput): Promise<MergeResult>;
 repo.merge.continue(input?: MergeContinueInput): Promise<MergeContinueResult>;
 repo.merge.abort(): Promise<MergeAbortResult>;
@@ -160,7 +160,7 @@ export const mergeRun = (
 
 This keeps `pull` genuine composition over `merge` (the 20.4 state machine still
 works on pull conflicts for free) while removing the public field. It supersedes
-the `reflogLabel`-as-public-field half of ADR-197 (the resolved-OID passthrough
+the `reflogLabel`-as-public-field half of R-197 (the resolved-OID passthrough
 and whole-prefix-replacement semantics are retained verbatim).
 
 ## File layout
@@ -225,16 +225,16 @@ verbs, enum), `pull.md` (enum), `docs/use/commands/README.md` (drop the
 Three load-bearing choices, each captured as an ADR in the ADR conversation:
 
 1. **Namespace reshape** — `repo.merge.{run,continue,abort}` as a frozen
-   non-callable namespace (ADR-193), **superseding ADR-172**. ADR-172 rejected
+   non-callable namespace (R-193), **superseding R-172**. R-172 rejected
    the namespace because `repo.merge` was *callable* and a callable-object
-   intersection was hard to type; ADR-193's non-callable rule removes that
+   intersection was hard to type; R-193's non-callable rule removes that
    objection entirely (`repo.merge` is now a plain object, never invoked).
 2. **`fastForward` tristate** — `'only' | 'never' | 'allow'`, default `'allow'`,
    on both `MergeRunInput` and `PullOptions`; the contradictory boolean state is
    made unrepresentable.
 3. **Internal reflog channel** — drop public `reflogLabel`; thread the reflog
    action through `MergeInternalOptions`, superseding the public-field half of
-   ADR-197.
+   R-197.
 
 ## Test plan
 

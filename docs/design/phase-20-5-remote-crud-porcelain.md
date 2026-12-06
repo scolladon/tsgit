@@ -54,11 +54,11 @@ without re-cloning.
   the remote by default to surface stale/tracked/local-only branches.
   20.5 ships a local-only structured `show`; the network path is
   reserved for a follow-up (`show --network`) once the v2 surface
-  settles. ADR-180 captures the cut.
+  settles. R-180 captures the cut.
 - **`set-url --add` / `set-url --delete`** — multi-URL remotes (a
   pseudo-load-balancer canonical git supports for HTTP). Deferred:
   tsgit's `fetch`/`push` already pick the single URL, and the
-  multi-URL semantics drag fail-over into the transport layer. ADR-179.
+  multi-URL semantics drag fail-over into the transport layer. R-179.
 - **`remote prune <name>`** — already covered by `repo.fetch({ prune:
   true })`. Adding the verb here would just thin-wrap the existing
   call. Keep the surface narrow.
@@ -130,7 +130,7 @@ await repo.remote({ kind: 'setUrl', name: 'origin', url: 'https://…', push: tr
 await repo.remote({ kind: 'show', name: 'origin' });
 ```
 
-ADR-175 captures the single-method-with-action choice (the same
+R-175 captures the single-method-with-action choice (the same
 precedent `branch`/`tag`/`sparseCheckout` already established).
 
 ### 3.1 Why a single discriminator and not five flat methods?
@@ -184,11 +184,11 @@ surface the field (today it silently drops it).
   that would break line surgery (per `update-config.ts`'s existing
   guard). Full SSRF / scheme validation is deferred to `clone` /
   `fetch` / `push` consumption — canonical git accepts any string
-  too (including local paths, `git://`, `file://`). ADR-176 captures.
+  too (including local paths, `git://`, `file://`). R-176 captures.
 - **`fetch` override** — optional. Defaults to the canonical refspec
   for the new remote. The caller must supply a syntactically valid
   refspec; `parseRefspec` runs at write time and rejects malformed
-  inputs with the existing `REFSPEC_INVALID` code. ADR-176.
+  inputs with the existing `REFSPEC_INVALID` code. R-176.
 - **Duplicate-name** — throws a new `REMOTE_EXISTS` code (§4.7).
 
 ### 4.3 `remove { name }`
@@ -219,7 +219,7 @@ surface the field (today it silently drops it).
 23.          clearedBranches: referrers.map(b => b.ref) };
 ```
 
-Decisions (ADR-177):
+Decisions (R-177):
 
 - **Tracking refs deleted first, config second.** A failure between
   the two leaves the tracking refs dangling but the remote still
@@ -232,7 +232,7 @@ Decisions (ADR-177):
   path and surface `unsupportedOperation` on a packed-only tracking
   ref; in practice `fetch` writes everything loose, so a packed
   remote-tracking ref is the artefact of a prior `git pack-refs`
-  (out-of-band). ADR-177 captures the cut.
+  (out-of-band). R-177 captures the cut.
 - **Referrers cleared, not the whole `[branch "X"]` section.** Canonical
   git removes `branch.<X>.remote` and `branch.<X>.merge` but leaves
   the section header. We match.
@@ -275,7 +275,7 @@ Decisions (ADR-177):
 29.          rewrittenBranches: referrers.map(b => b.ref) };
 ```
 
-Decisions (ADR-178):
+Decisions (R-178):
 
 - **Tracking refs first, config second.** Same recoverability story
   as `remove`. A mid-flight failure leaves some refs at the new path
@@ -291,7 +291,7 @@ Decisions (ADR-178):
   one rewritten, the custom one preserved.
 - **Same packed-ref caveat as `remove`** — a packed-only tracking
   ref under `refs/remotes/<from>/*` surfaces `unsupportedOperation`.
-  ADR-178.
+  R-178.
 
 ### 4.5 `setUrl { name, url, push? }`
 
@@ -310,13 +310,13 @@ Decisions (ADR-178):
 12. return { kind: 'setUrl', remote: toRemoteInfo(name, refreshed) };
 ```
 
-Decisions (ADR-179):
+Decisions (R-179):
 
 - **`push: true` writes `pushurl`; the default writes `url`.** Matches
   `git remote set-url --push`. The two keys coexist; `fetch` reads
   `url`, `push` reads `pushurl ?? url` (Phase 20.5 also extends
   `push.ts` to honour `pushurl`).
-- **`--add` and `--delete` deferred.** ADR-179 explicitly carves them
+- **`--add` and `--delete` deferred.** R-179 explicitly carves them
   out; today's `setUrl` is a single-URL replacer.
 - **No URL validation beyond control-char rejection.** Same rationale
   as `add`.
@@ -334,7 +334,7 @@ tsgit knows:
   with the paired `merge` value (or `undefined` when unset).
 
 No network query, no `HEAD` discovery, no stale-branch detection.
-ADR-180 captures the cut: shipping the local view as v1 of `show`
+R-180 captures the cut: shipping the local view as v1 of `show`
 gets the surface in front of users without a smart-HTTP client; a
 follow-up adds `{ kind: 'show', name, network: true }` once
 demand surfaces.
@@ -689,13 +689,13 @@ Phase 19.5a gates `repo.*` names against parity scenarios + allowlist.
 - **Q2: Should `rename` rewrite `branch.<X>.pushRemote`?** No remote
   consumer of `pushRemote` ships in v1; the config key is read only
   by `push` (which falls back to `branch.<X>.remote`). Adding the
-  rewrite now is premature. ADR-178 §3 captures.
+  rewrite now is premature. R-178 §3 captures.
 - **Q3: Should `remove` archive the dropped tracking refs into
   `refs/archive/<remote>/*` like some tools do?** No. Canonical git
   deletes them outright; we match.
 - **Q4: `show --network` later — do we change the result shape?**
   No. The result will land as `{ kind: 'show', remote: RemoteShow,
-  network?: { … } }` — additive. ADR-180 captures.
+  network?: { … } }` — additive. R-180 captures.
 
 ## 10. Self-review log
 
@@ -729,7 +729,7 @@ Phase 19.5a gates `repo.*` names against parity scenarios + allowlist.
 - §6.6 explained the property-test decision so reviewers don't ask
   again — the four-lens check from CLAUDE.md applied honestly.
 - §4.3 clarified packed-ref handling — earlier draft was silent on
-  packed-only refs, which ADR-177 now spells out as
+  packed-only refs, which R-177 now spells out as
   `unsupportedOperation` with the same precedent `update-ref`'s
   packed-only-delete code uses.
 

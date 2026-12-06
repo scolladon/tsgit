@@ -329,7 +329,7 @@ Implementation: add `ctx.layout.homeDir?: string` (optional) to
 other adapters leave it `undefined`. `expandUserPath` throws if `~`
 is present but `homeDir` is `undefined`.
 
-ADR-033 documents this choice (alternatives: process-env lookup at
+R-033 documents this choice (alternatives: process-env lookup at
 call time vs. layout-level injection — layout wins for testability).
 
 ## 6. Testing strategy
@@ -420,13 +420,13 @@ src/adapters/memory/               MODIFIED (homeDir undefined; settable via opt
 
 ## 9. ADRs
 
-- ADR-033 — `core.excludesFile` resolution: layout-level `homeDir`
+- R-033 — `core.excludesFile` resolution: layout-level `homeDir`
   injection vs. process-env at call time.
-- ADR-034 — Walk-time directory pruning: `walkWorkingTree.ignore`
+- R-034 — Walk-time directory pruning: `walkWorkingTree.ignore`
   becomes async; cache nested rules per directory.
-- ADR-035 — Tracked-vs-ignored invariant pinned: §14.1 `seen` order
+- R-035 — Tracked-vs-ignored invariant pinned: §14.1 `seen` order
   becomes a load-bearing contract.
-- ADR-036 — Bounded `.gitignore` size: 1 MiB cap mirrors the
+- R-036 — Bounded `.gitignore` size: 1 MiB cap mirrors the
   pattern from §13.8/§14.1.
 
 ## 10. Acceptance checklist

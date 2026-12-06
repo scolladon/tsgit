@@ -16,7 +16,7 @@ done
 # dual .d.ts/.d.cts types (both structurally required — dropping either is a
 # breaking change) plus the single-file browser bundle served from the CDN
 # root fields. Since the per-command export split (one rollup entry per
-# `src/application/commands/*.ts`, ADR-640), that runtime/types pair is now
+# `src/application/commands/*.ts`, R-640), that runtime/types pair is now
 # emitted across 60 entries and layer-coarse shared chunks instead of 11
 # entries and 16 chunks, so the honest floor moved with it. Measured:
 # published 3.3.0 packed 94 files / 736 732 B (95.9% of the old 750 KiB cap);
@@ -329,7 +329,7 @@ done
 # one read of a branch or start point per command, one unlink per branch-state
 # file, the rev-list typing walk's shallow set read once) adds 1 678 B more
 # (1 400 978 B, past 1368 KiB), hence 1369. The racily-clean smudge on index writes
-# (git's `do_write_index`, ADR-949) adds 969 B more (1 402 019 B, past 1369 KiB),
+# (git's `do_write_index`, R-949) adds 969 B more (1 402 019 B, past 1369 KiB),
 # hence 1370.
 # Per-row size-limit attribution: docs/design/bundle-size-optimization.md.
 # Raised 1370 -> 1410 KiB by the EOL conversion subsystem: the measured pack
@@ -658,7 +658,7 @@ INVENTORY=$(mktemp -t tsgit-tarball-inventory.XXXXXX)
 BUNDLE=$(mktemp -t tsgit-browser-bundle.XXXXXX)
 SIZE=$(wc -c < "$TARBALL" | tr -d ' ')
 
-# Subpath resolution guard (ADR-644). `attw --pack` enumerates `exports`
+# Subpath resolution guard (R-644). `attw --pack` enumerates `exports`
 # keys literally and prints "(wildcard)" for a pattern without resolving
 # anything behind it — that is precisely how a `./commands/*` wildcard whose
 # only built file was `commands/index` shipped past a green check:exports

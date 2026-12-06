@@ -23,20 +23,20 @@ Faithfulness (prime directive): the marked-up blob bytes in the working tree, th
 stage-1/2/3 index, and the `%L`/`%S`/`%X`/`%Y` a driver receives must match
 canonical `git` byte-for-byte, pinned by cross-tool interop tests.
 
-## Scope decisions (ADR-306, ADR-307)
+## Scope decisions (R-306, R-307)
 
 - **No `merge.conflictMarkerSize` config.** git has **no** such config — only the
   `conflict-marker-size` *attribute* (verified: `git help config` has no key;
   `git help attributes` documents the attribute). Implementing a config would be
-  inventing a divergence. We ship the attribute only. (ADR-306.)
+  inventing a divergence. We ship the attribute only. (R-306.)
 - **Combine the driver `%S`/`%X`/`%Y` placeholders (24.9b) with the built-in
   marker labels (24.9e).** They share the per-operation label computation; both
-  land here. (ADR-307.)
-- **Fixed 7-char abbreviation** for label SHAs, per the project-wide **ADR-169**
+  land here. (R-307.)
+- **Fixed 7-char abbreviation** for label SHAs, per the project-wide **R-169**
   policy (no object-DB walk to auto-extend) and the existing `stash` precedent
   (`base.b.slice(0, 7)`). git's dynamic abbrev is 7 on the small interop repos,
   so this is byte-faithful there; it diverges only on very large histories, an
-  accepted ADR-169 wart, not a new one.
+  accepted R-169 wart, not a new one.
 
 ## git's exact behaviour (pinned against git 2.54.0)
 
@@ -71,7 +71,7 @@ label (driver `%S` only — tsgit writes no diff3 `|||||||` base marker in v1).
 | rebase       | `parent of <abbrev> (<subj>)`   | `HEAD`             | `<abbrev> (<subj>)`             |
 | stash        | `Stash base`                    | `Updated upstream` | `Stashed changes`               |
 
-- `<abbrev>` = the replayed/reverted commit's oid, 7 chars (ADR-169).
+- `<abbrev>` = the replayed/reverted commit's oid, 7 chars (R-169).
 - `<subj>` = git's `find_commit_subject`: the **first line** of the commit
   message body (not the folded `%s`), verbatim (interior tabs/parens/unicode
   kept; trailing/leading whitespace already removed by commit-time stripspace).
@@ -141,7 +141,7 @@ Pure builders (no I/O — the command reads the commit and supplies oid + subjec
 
 ```ts
 const HEAD = 'HEAD';
-const ABBREV_LEN = 7;                                           // ADR-169
+const ABBREV_LEN = 7;                                           // R-169
 export const abbreviateOid = (oid: ObjectId): string => oid.slice(0, ABBREV_LEN);
 const commitLabel = (oid, subj) => `${abbreviateOid(oid)} (${subj})`;
 const parentOf = (label) => `parent of ${label}`;
@@ -240,10 +240,10 @@ GWT/AAA, `sut`, 100% coverage, 0 killable mutants. Error/value assertions specif
 
 ## Out of scope (documented)
 
-- `merge.conflictMarkerSize` config (does not exist in git — ADR-306).
-- Dynamic unique-abbrev (`find_unique_abbrev`) — fixed 7 per ADR-169.
+- `merge.conflictMarkerSize` config (does not exist in git — R-306).
+- Dynamic unique-abbrev (`find_unique_abbrev`) — fixed 7 per R-169.
 - diff3 `|||||||` base marker (no diff3 in v1 — `writeConflictMarkers` still
   refuses it); `%S` is therefore driver-only.
 - Recursive-merge "merged common ancestors" base label (tsgit does single-base
   merges; criss-cross is a separate existing limitation).
-- System `/etc/gitattributes` (parked, ADR-302).
+- System `/etc/gitattributes` (parked, R-302).

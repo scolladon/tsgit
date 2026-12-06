@@ -53,17 +53,17 @@ git's CLI has **no way to write** a valueless entry; writes always emit `key = v
 
 ## Decisions
 
-### D1 — Representation: `value: string | null` (ADR-314)
+### D1 — Representation: `value: string | null` (R-314)
 
 `IniSection` entries widen to `{ key: string; value: string | null }` — `null` is git's internal NULL (key present, no `=`). The widening ripples verbatim through every structured read surface: `collectValues` / `collectScopedValues`, `ConfigEntryView.value`, `ConfigGetResult`'s present arm, `ConfigGetAllResult.values[].value`, `ConfigUnsetResult.previousValue`.
 
-`undefined` keeps its existing meaning — **key absent** (`ConfigGetResult`'s absent arm) — so the three states are distinguishable exactly as in git: absent (`undefined`), valueless (`null`), valued (`string`, possibly `''`). `null` survives JSON serialization, which `undefined` would not — load-bearing for a structured-data library (ADR-249: the caller reconstructs `core.bare` vs `core.bare=` from the field).
+`undefined` keeps its existing meaning — **key absent** (`ConfigGetResult`'s absent arm) — so the three states are distinguishable exactly as in git: absent (`undefined`), valueless (`null`), valued (`string`, possibly `''`). `null` survives JSON serialization, which `undefined` would not — load-bearing for a structured-data library (R-249: the caller reconstructs `core.bare` vs `core.bare=` from the field).
 
 Alternatives rejected: a discriminated entry union (`{kind:'valued'}/{kind:'valueless'}`) taxes every existing consumer for a two-state field; coercing to `'true'` is unfaithful (breaks `--list` reconstruction and the empty-vs-valueless bool distinction).
 
 ### D2 — Grammar enforcement scoped to the no-`=` path
 
-The new key-grammar check (`^[ \t\r]*[a-zA-Z][a-zA-Z0-9-]*[ \t]*\r?$`, the trailing `\r` only as the final char of a CRLF line) applies **only** to lines with no effective `=`. Violations throw `CONFIG_PARSE_ERROR { line, source }` — git's `bad config line N in file F` (same shape as ADR-308 value malformations).
+The new key-grammar check (`^[ \t\r]*[a-zA-Z][a-zA-Z0-9-]*[ \t]*\r?$`, the trailing `\r` only as the final char of a CRLF line) applies **only** to lines with no effective `=`. Violations throw `CONFIG_PARSE_ERROR { line, source }` — git's `bad config line N in file F` (same shape as R-308 value malformations).
 
 The `=`-path stays lenient (no key validation), and lines whose first non-space char is `[` keep their current three-state header handling (header / malformed-quoted / lenient skip) — **evidence-forced**: git's parser is char-wise, so `[a] key = v` and `[a] key` parse as a header *plus* an entry on one line. A line-wise key validator would refuse those, introducing refusals git doesn't have. Same-line header+entry constructs and `=`-path key grammar stay a known divergence, recorded as a backlog follow-up (with the existing line-wise-vs-char-wise bucket).
 
@@ -73,7 +73,7 @@ Within the non-`[` no-`=` class this grammar is exact: everything it accepts git
 
 `parseGitBoolean` widens to `(value: string | null) => boolean` with `null → true` (git's `git_config_bool(NULL) == 1`). Every bool-typed `ParsedConfig` consumer (`core.bare`, `core.sparseCheckout`, `core.sparseCheckoutCone`, `remote.*.promisor`, `submodule.*.active`) and `parseLogAllRefUpdates` inherit `bare ⇒ true` through it.
 
-### D4 — String-typed `ParsedConfig` fields treat valueless as absent (ADR-315)
+### D4 — String-typed `ParsedConfig` fields treat valueless as absent (R-315)
 
 git dies lazily at **use** time for string-typed keys (`missing value for 'user.name'`) while `--list` on the same file succeeds. tsgit's `readConfig` merges eagerly into `ParsedConfig`, so faithful per-use refusal would have to thread a missing-value marker through every consumer — feature-sized. Decision: string-typed merge fields (`user.name`, `remote.*.url`, `branch.*.merge`, `merge.*.driver`, …) **skip** a `null` value (field stays unset), so e.g. `commit` with a valueless `user.name` refuses through the existing identity-not-configured path rather than git's exact `missing value` message. Documented divergence + backlog follow-up; the raw `null` stays visible to porcelain readers, so no data is lost. Multi-value `remote.*.fetch` skips `null` likewise. Int-typed config keys: none are merged today (n/a).
 

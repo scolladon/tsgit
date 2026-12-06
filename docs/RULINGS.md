@@ -1,0 +1,1357 @@
+# Rulings
+
+What is settled, what was refused, for which paths. One line per ruling, append-only; the
+decisions phase writes them, `rulings-lint` checks them. Why a ruling was made is not stored:
+infer it from `DOCTRINE.md` and the code.
+
+- R-001 [] Hexagonal Architecture with Tiered Application Layer.
+- R-002 [] Rollup for Production Builds.
+- R-003 [] Error Extension Strategy — Layered Union with Shared TsgitError.
+- R-004 [] Adapter Error Codes Defined in Domain.
+- R-005 [] Clone Uses Smart-HTTP Protocol v1.
+- R-006 [] Received Packs Are Kept As `.pack` + `.idx`, Not Unpacked to Loose.
+- R-007 [] Restart-Only Resume Semantics; Pack Body Buffered In Memory.
+- R-008 [] Shallow Clone (`depth: N`) Deferred to Phase 12.2.
+- R-009 [] Shallow Handling Lives in `fetchPack`.
+- R-010 [] `haves` Derived From Full Graph Walk, One Round.
+- R-011 [] Ref Updates Are Per-Ref Atomic (No Batch Transaction).
+- R-012 [] Prune Scoped To `refs/remotes/<remote>/*` Only.
+- R-013 [] Push Pack Encoding — Non-Delta v1.
+- R-014 [] Push Refspec Scope — Explicit List, No Globs.
+- R-015 [] Push Force-With-Lease Semantics. Superseded by R-942: the `'auto'` lease refusal on a tag or untracked ref, and the delete exemption.
+- R-016 [] Push Atomic Capability — Negotiate If Advertised, Tolerate Partial. Superseded by R-942: atomic is requested only for `push({ atomic: true })`, as git does for `--atomic`.
+- R-017 [] Bench `git-http-backend` server lifecycle.
+- R-018 [] Checkout atomicity model.
+- R-019 [] Checkout dirty-tree guard.
+- R-020 [] Checkout path-restore API shape.
+- R-021 [] `reset --mixed` stat-cache donor strategy.
+- R-022 [] `reset --mixed` pathspec scope (Phase 13.2).
+- R-023 [] `reset --hard` uses `materializeTree`'s post-write stats, not `buildIndexFromTree`'s donor strategy.
+- R-024 [] Where the `readObject({ maxBytes })` cap fires.
+- R-025 [] `buildContentMerger` reads ours/theirs/base in parallel.
+- R-026 [] Conflicting merges return a `kind: 'conflict'` result, not a thrown error.
+- R-027 [] Conflicting-merge write order — working tree, ORIG_HEAD, MERGE_HEAD, MERGE_MSG, index.
+- R-028 [] MERGE_MSG does not include a "Conflicts:" trailer.
+- R-029 [] `add --all` ships with a no-op ignore predicate.
+- R-030 [] New `walkWorkingTree` primitive (do not reuse `walkTree`).
+- R-031 [] Symlinks stage as `120000`; embedded `.git` directories are skipped. Superseded by R-1054: an embedded repository is skipped by the walk and never becomes a gitlink.
+- R-032 [] Large-file guard aborts the walk with `WORKING_TREE_FILE_TOO_LARGE`.
+- R-033 [] `.gitignore` evaluation honours four sources.
+- R-034 [] Home directory surfaced via `RepositoryLayout.homeDir`.
+- R-035 [] `walkWorkingTree` accepts an async ignore predicate that prunes whole subtrees.
+- R-036 [] `.gitignore` (and friends) reads are capped at 1 MiB.
+- R-037 [] Pathspec strings are classified as glob vs literal by content. Superseded by R-1034: the glob-special character set that classifies a pathspec as a glob.
+- R-038 [] Pathspec exclusion via `!` prefix, last-match-wins.
+- R-039 [] `status` pathspec filtering deferred from §14.2.
+- R-040 [] `compileGlob` extracted from `parseGitignore` into shared domain module. Superseded by R-1033: compileGlob as the engine pathspec globs compile with.
+- R-041 [] Windows support — dev on macOS with platform-mocked unit tests, gate on real `windows-latest` CI.
+- R-042 [] 8.3 short-name canonicalisation via lazy `realpath` cache on `NodeFileSystem`.
+- R-043 [] Errno mapping placement — `ELOOP` first-class in `mapErrno`, Windows symlink discriminator local to `openWithNoFollow`.
+- R-044 [] CI matrix — `unit-tests` × `windows-latest` re-included; mutation / integration / E2E remain Linux-only.
+- R-045 [] Separator normalisation policy at the `NodeFileSystem` boundary — accept mixed, emit platform-native; domain `\` rejection unchanged.
+- R-046 [] `PathPolicy` abstraction — host vs. simulated-platform separation in the Node adapter.
+- R-047 [] `FsOperations` dependency injection — the `node:fs/promises` surface as a constructor argument. Superseded by R-883: the positional constructor signature — fsOps as the optional third parameter after rootDir and pathPolicy.
+- R-048 [] Platform-segregated integration test folders + CI matrix — folder gates, not `skipIf` gates.
+- R-049 [] Phase 14.5 — bundle 14 follow-up items into one PR.
+- R-050 [] Cache invalidation policy for the normalised-root cache + resolveForCreation LRU.
+- R-051 [] Symlink target containment — reject out-of-tree absolutes, accept relatives unconditionally. Superseded by R-632: symlink targets are written verbatim, like git; the absolute-target containment gate is removed.
+- R-052 [] New `DIRECTORY_NOT_EMPTY` error code (mapErrno ENOTEMPTY split).
+- R-053 [] Abandon the skip-`resolve` containment optimization (§14.5.3).
+- R-054 [] Bench fixture generation & caching.
+- R-055 [] Per-OS mutation testing runs nightly, not per-PR. Superseded by R-102: the per-OS nightly is removed.
+- R-056 [] Benchmark-snapshot converter — metric and schema.
+- R-057 [] GitHub Action version management — reject SHA pinning.
+- R-058 [] Reflog write integration — automatic logging in the ref-write primitives.
+- R-059 [] HEAD dual-logging on branch updates.
+- R-060 [] `FileSystem.appendUtf8` port addition.
+- R-061 [] Reflog identity resolution and fallback.
+- R-062 [] approxidate — form subset, git-faithful behaviour.
+- R-063 [] `core.logAllRefUpdates` gating.
+- R-064 [] `reflog` command shape. Superseded by R-865: the expire reachability rule and its fully-faithful claim.
+- R-065 [] Git hooks run through a `HookRunner` port executing scripts.
+- R-066 [] Hooks run by default (git-faithful), not behind a security opt-in.
+- R-067 [] `commit-msg` round-trips the message through `.git/COMMIT_EDITMSG`.
+- R-068 [] Windows hooks are spawned directly, without a bundled shell.
+- R-069 [] Sparse checkout is built on the skip-worktree bit via index v3.
+- R-070 [] Sparse checkout ships both cone and non-cone pattern modes.
+- R-071 [] `repo.sparseCheckout` is one discriminated-action command with full git parity.
+- R-072 [] Narrowing retains dirty files instead of discarding their changes.
+- R-073 [] Phase 17.3 integrates sparse into checkout/status/add; reset/merge deferred.
+- R-074 [] `.git/config` writes use targeted `[core]` line surgery, not a full INI writer. Superseded by R-1188: sparse-checkout keys are persisted to the common config file.
+- R-075 [] `reset` sparse integration — the matcher is authoritative over donor skip-worktree bits.
+- R-076 [] `merge` materialises in-memory-only content even for sparse-excluded paths. Superseded by R-1211: the rule that an excluded resolved-merged outcome is always written.
+- R-077 [] `compileGlob` compiles to a linear, non-backtracking matcher.
+- R-078 [] Partial clone supports `blob:none`, `blob:limit`, and `tree:<depth>`.
+- R-079 [] Lazy-fetch is automatic in `readObject`, plus an explicit batch API.
+- R-080 [] Lazy-fetch requests exact oids with no filter.
+- R-081 [] Lazy-fetch is wired through a `PromisorRemote` port on `Context`.
+- R-082 [] Generalise the `[core]`-only config writer to any `[section]`.
+- R-083 [] Submodules are a tier-1 command over a tier-2 walk primitive.
+- R-084 [] Submodule data is read from a tree-ish, default `HEAD`.
+- R-085 [] Nested-submodule recursion via a child `Context`.
+- R-086 [] `.gitmodules` reuses the `.git/config` INI tokenizer.
+- R-087 [] `cat-file --batch` exposes both a streaming primitive and a collected Tier-1 command.
+- R-088 [] Missing-object hits are yielded per-entry, not thrown.
+- R-089 [] Ship contents-only payload mode; defer `--batch-check` and raw.
+- R-090 [] Strict input order, sequential reads.
+- R-091 [] Abandon the isomorphic-git compatibility shim (17.7).
+- R-092 [] Audience-first documentation structure.
+- R-093 [] Drop `DESIGN.md` and `MIGRATION.md` without redirect stubs.
+- R-094 [] README honesty boundaries.
+- R-095 [] Markdown link checker — lychee over markdown-link-check.
+- R-096 [] API coverage source-of-truth — `src/repository.ts` interface.
+- R-097 [] API coverage parser — regex over TypeScript AST.
+- R-098 [] TypeDoc drift snapshot — JSON over HTML directory.
+- R-099 [] Path-based docs PR gate — warn-then-block ramp.
+- R-100 [] Mutation budgets partition by 4-bucket architecture tier.
+- R-101 [] Per-bucket mutation thresholds (high / low / break).
+- R-102 [] Remove the per-OS nightly mutation job.
+- R-103 [] Skip code-dependent CI jobs when the diff has no code changes.
+- R-104 [] Phase 19.2 testing-pyramid audit is report-only, not a CI gate.
+- R-105 [] Classify tests by directory, not by heuristic.
+- R-106 [] Pyramid target ratio is 80/15/5 with warn bands, not 70/20/10.
+- R-107 [] Pyramid audit heuristics — concrete thresholds, no in-source silencer.
+- R-108 [] Pyramid-audit scripts follow existing `scripts/**` mutation exclusion.
+- R-109 [] Test-pyramid audit gating posture (per-heuristic, default-off).
+- R-110 [] Enforce `sut` naming via deny-list of synonyms.
+- R-111 [] Ban bare-class `.toThrow(Class)` / `.toThrowError(Class)`.
+- R-112 [] AAA body-comment grammar — line-anchored, Arrange + Assert required.
+- R-113 [] GWT title regex — comma-separated, three clauses, no property-test escape hatch.
+- R-114 [] 19.3a posture — detect *and* sweep in the same PR.
+- R-115 [] Empty AAA-section grammar — statement-bearing line, present markers only.
+- R-116 [] Empty-AAA sweep policy — extract `sut`, drop redundant `// Act`.
+- R-117 [] GWT clause partitioning between `describe` and `it`.
+- R-118 [] Two-pass scanner — `scanItBlocks` + `scanDescribeBlocks` with offset-containment join.
+- R-119 [] Cancel-on-merge workflow scope.
+- R-120 [] `skipIf` / `runIf` are non-skipped at scan time.
+- R-121 [] `@proves` header grammar for integration tests.
+- R-122 [] Integration-test bucket taxonomy.
+- R-123 [] Integration-test duplicate detection by `(surface, bucket)` pair.
+- R-124 [] Integration-usefulness heuristic emits three finding classes.
+- R-125 [] Integration audit ships warn-only, promote after one cycle.
+- R-126 [] Sweep policy — append, do not rewrite, the existing JSDoc.
+- R-127 [] Browser parity driver receives scenarios via bundled `window.__tsgitParity`, not function-source serialization.
+- R-128 [] Golden `commit.id` per scenario as the load-bearing determinism signal.
+- R-129 [] Parity scenarios are additive in 19.5; duplicate ad-hoc browser specs are retired in 19.5a.
+- R-130 [] Browser coverage is the union of dedicated specs and parity scenarios.
+- R-131 [] Browser-surface allowlist format.
+- R-132 [] Browser-surface audit is a blocking gate, not warn-only.
+- R-133 [] Transport commands and `runHook` are the opening allowlist entries.
+- R-134 [] Property tests live in sibling `.properties.test.ts` files.
+- R-135 [] Tiered `numRuns` budget for property tests.
+- R-136 [] Property tests are additive — they don't replace example tests.
+- R-137 [] Interop suite uses canonical `git`, not snapshots.
+- R-138 [] Interop comparison has three kinds.
+- R-139 [] Write-surface audit ships warn-only, promotes after one cycle.
+- R-140 [] `@writes` JSDoc tag grammar.
+- R-141 [] Runtime matrix targets `dist/`, not `npm:@scolladon/tsgit`.
+- R-142 [] Workers driver uses `@cloudflare/vitest-pool-workers`.
+- R-143 [] Workers is memory-adapter-only; Deno + Bun cover Node + Memory.
+- R-144 [] Runtime-parity matrix failures are blocking.
+- R-145 [] Runtime drivers live in `test/runtime-parity/`, not `test/parity/`.
+- R-146 [] No bundling step for Deno / Bun / Workers drivers.
+- R-147 [] Runtime-parity matrix runs in CI only, not in `npm run validate`.
+- R-148 [] Pathspec engine reused at the snapshot level.
+- R-149 [] Snapshots are lazy descriptions, not eager parses.
+- R-150 [] Generation-tracking + stat-fallback for cache invalidation.
+- R-151 [] By-consumer migration waves (not by-walker).
+- R-152 [] 2.0.0 semver-major and deprecation cycle for old walkers. Superseded by R-239: the deprecation-cycle half; the ship-as-2.0.0 half stands.
+- R-153 [] Workdir best-effort consistency + opt-in verified mode.
+- R-154 [] Explicit-I/O pipeline operators, not async-getter properties.
+- R-155 [] Named-slot join rows, not positional tuples.
+- R-156 [] Lazy symlink target via readLink().
+- R-157 [] CQS port-triple split for write-event tracking.
+- R-158 [] `excludes` alongside `paths` on WorkdirSnapshotOptions.
+- R-159 [] Inner-join as a separate function, not overloaded mode.
+- R-160 [] `TSGIT_SUPPRESS_DEPRECATIONS` env var + warn-once-per-callsite.
+- R-161 [] Wave-0 harness extension — wire doc-links into validate; mutation-budgets stays CI-only.
+- R-162 [] `hashBlob` takes an optional `write` flag.
+- R-163 [] `isIgnored` returns detailed match info per path.
+- R-164 [] `updateIndex` ships as three discrete verbs.
+- R-165 [] Phase 20.2 ships as one bundled PR.
+- R-166 [] Patch serializer lives in the domain.
+- R-167 [] `diff` API surface — `format` discriminator + `PatchResult` shape.
+- R-168 [] Canonical headers for binary, mode, rename, type-change.
+- R-169 [] OID abbreviation = 7 chars, default context = 3 lines.
+- R-170 [] `abortMerge` uses hard-reset semantics.
+- R-171 [] `NO_OPERATION_IN_PROGRESS` error shape.
+- R-172 [] Flat `abortMerge`/`continueMerge` methods on the Repository surface.
+- R-173 [] `abortMerge` preserves `ORIG_HEAD` on disk.
+- R-174 [] `continueMerge` delegates to `commit`.
+- R-175 [] `repo.remote(action)` as a single action-discriminated method. Superseded by R-181: the action-discriminator shape, replaced by the nested-namespace shape.
+- R-176 [] `remote add` writes the canonical default fetch refspec.
+- R-177 [] `remote remove` deletes config, tracking refs, and branch referrers.
+- R-178 [] `remote rename` conservatively rewrites the canonical refspec only.
+- R-179 [] `remote setUrl` writes `pushurl` for `push: true`; `--add` and `--delete` deferred.
+- R-180 [] `remote show` is local-only; network query deferred.
+- R-181 [] Nested-namespace porcelain for CRUD families.
+- R-182 [] `repo.config` v1 ships all four scopes (local/global/system/worktree).
+- R-183 [] `repo.config.get` throws on a multi-valued key.
+- R-184 [] `repo.config.unset` is idempotent.
+- R-185 [] `repo.config.getRegexp` uses JavaScript regex semantics.
+- R-186 [] `repo.config.set` quotes values containing `#`/`;`/leading-whitespace on write. Superseded by R-309: quoting, escaping and rejection rules; the accept-and-quote direction stands.
+- R-187 [] Config primitives — keep writers exported, add reader family alongside.
+- R-188 [] Rename existing pure text-transform helpers with `*InText` suffix.
+- R-189 [] Multi-base `mergeBase` — single array-returning API.
+- R-190 [] Merge-base via Git's paint-down-to-common algorithm.
+- R-191 [] Single-base merge-base routes through the unified core. Superseded by R-845: the single-base selection rule (lexicographically smallest reduced base).
+- R-192 [] Per-verb result types (strip discriminator) for migrated CRUD families.
+- R-193 [] Hard-remove the callable discriminator form (no transition shim).
+- R-194 [] doc-coverage audit learns namespaces; browser-surface deferred.
+- R-195 [] `config` joins the browser gate via a parity scenario, not an allowlist.
+- R-196 [] `pull` reads strict upstream config; `clone` writes it.
+- R-197 [] `pull` feeds `merge` a resolved OID + a `reflogLabel` for faithful reflog/messages.
+- R-198 [] `pull` omits the `rebase` mode until rebase (22.3) lands. Superseded by R-946: omission of a rebase mode.
+- R-199 [] `merge.resolveTarget` resolves gitrevisions ref-DWIM (shared with rev-parse).
+- R-200 [] `mv` takes an explicit `(sources[], destination)` signature.
+- R-201 [] `mv` v1 ships `force`, `dryRun`, and `skipErrors`.
+- R-202 [] `mv` uses granular per-reason refusal error codes.
+- R-203 [] Commit porcelain applies git `stripspace` message normalization.
+- R-204 [] Model write porcelain as `@writes` surfaces.
+- R-205 [] Porcelain interop scope — `mv`, `add`, `rm`, `reset`.
+- R-206 [] `log` message returns the raw commit-object body, trailing `\n` included.
+- R-207 [] `rm` implements git's full safety valve (three refusal categories).
+- R-208 [] working-tree-vs-index comparison includes mode (not content-only).
+- R-209 [] mutualize work-vs-index comparison into one primitive.
+- R-210 [] `stash` ships as a nested namespace `repo.stash.*`.
+- R-211 [] `stash` v1 scope — verbs, flags, and deferrals.
+- R-212 [] `stash apply`/`pop` use faithful conflict handling.
+- R-213 [] `stash` selector is a numeric stack index.
+- R-214 [] `refs/stash` reflog is force-created by the stash primitive.
+- R-215 [] extract an `applyMergeToWorktree` primitive shared with Phase 22.
+- R-216 [] fix `refCandidates` to the full gitrevisions ref-DWIM ladder.
+- R-217 [] `cherry-pick` as a `repo.cherryPick.{run,continue,abort,skip}` namespace.
+- R-218 [] git-byte-faithful, bidirectionally cross-tool-resumable sequencer.
+- R-219 [] `cherry-pick` v1 flag set — `-x`, `--allow-empty`, `--no-commit`.
+- R-220 [] dedicated `CHERRY_PICK_HEAD` state machine, distinct from `MERGE_HEAD`.
+- R-221 [] git-faithful partial-apply for merge commits in a range.
+- R-222 [] `resolveOidPrefix` — abbreviated-oid resolution primitive. Superseded by R-941: candidate cap.
+- R-223 [] git-faithful empty-revert semantics (markerless stop, no `--allow-empty`).
+- R-224 [] `revert --abort` writes the git-faithful `reset: moving to <oid>` reflog.
+- R-225 [] a no-op ref update skips the direct-ref reflog, keeps the coupled HEAD log.
+- R-226 [] git-faithfulness is the prime directive.
+- R-227 [] detached `reset` routes its `HEAD` write through `updateRef`.
+- R-228 [] non-interactive `rebase` replays on a detached HEAD (merge backend).
+- R-229 [] full byte-faithful `.git/rebase-merge/` state + cross-tool resume.
+- R-230 [] `repo.rebase.{run,continue,skip,abort}` namespace + `run` input.
+- R-231 [] patch-id is an internal equivalence key; drop-set parity, not hex-identity.
+- R-232 [] extract `abortSequencerReset` for cherry-pick + revert; rebase abort diverges.
+- R-233 [] interactive rebase todo is supplied as a `RebaseInstruction[]` data list.
+- R-234 [] reword/squash messages are supplied inline, not via a message-editing stop.
+- R-235 [] replicate git's fast-forward fold + per-instruction fast-forward.
+- R-236 [] `edit` is a conflict-free `stopped` result variant resumed by `continue`.
+- R-237 [] squash/fixup chains are reproduced fully faithfully.
+- R-238 [] `rebase` onto unrelated history replays against the empty-tree base.
+- R-239 [] Keep `walkTree` / `walkWorkingTree` public — the snapshot is additive.
+- R-240 [] `show` returns a structured union plus the faithful byte stream.
+- R-241 [] `show` multi-revision arg list — `shown_one` separator + commit de-duplication.
+- R-242 [] `show` commit patches detect renames by default.
+- R-243 [] `diff` exposes a public `recursive` flag; patch always recurses.
+- R-244 [] `show` v2 option model — additive typed fields, `-s`, fixed-7 abbreviation.
+- R-245 [] `<rev>:<path>` resolves via a new rev-parse grammar branch.
+- R-246 [] pretty-format breadth — named + custom engine + email/mboxrd + decoration.
+- R-247 [] date-mode breadth — absolute modes interop-pinned, relative/human now-dependent.
+- R-248 [] full combined merge diff — dense default fixes the latent merge bug.
+- R-249 [] `describe` returns structured data only — cosmetics are the caller's.
+- R-250 [] Cosmetic-output sweep — `show` becomes structured-only.
+- R-251 [] `diff` returns `TreeDiff` only — no patch text on the surface.
+- R-252 [] `withStat` opt-in line counts, on each `DiffChange`.
+- R-253 [] `show` on a merge carries `perParent` diffs.
+- R-254 [] `status` staged column reuses the coarse `ChangeKind` (type-change folds into `modified`). Superseded by R-255: see R-255.
+- R-255 [] `status` promotes type-change and mode-only change to first-class `ChangeKind` values across both columns.
+- R-256 [] `status` reports unmerged paths as a first-class field carrying the conflict state and per-stage blobs.
+- R-257 [] `blame` returns denormalized per-line authorship records.
+- R-258 [] `blame` targets a committed rev; working-tree pseudo-commit deferred.
+- R-259 [] Shared commit priority-queue lives in `domain/commit/`.
+- R-260 [] De-leak the snapshot wiring internals; defer source accessors.
+- R-261 [] Date-ordered history walk is a dedicated `walkCommitsByDate` primitive.
+- R-262 [] `readFileAt` is a Tier-1 command over the full rev grammar, returning `{ id, mode, content }`.
+- R-263 [] `merge` becomes a `repo.merge.{run,continue,abort}` namespace.
+- R-264 [] `fastForward: 'only' | 'never' | 'allow'` replaces the boolean pair.
+- R-265 [] `pull`'s reflog action moves to an internal channel; public `reflogLabel` is dropped.
+- R-266 [] Standardise the commit-ish parameter on `rev`; `pull` takes a `ref`.
+- R-267 [] Infra/policy off per-call op signatures.
+- R-268 [] Tier-2 primitive audit — delete index-CRUD verbs, demote ref/symref writers.
+- R-269 [] `status` returns one correlated `ChangedPath` record per path, carrying its diff endpoints (endpoints only, no hunks).
+- R-270 [] working-tree `blame` is an explicit opt-in, not the omit-rev default.
+- R-271 [] the "Not Committed Yet" line is a discriminated `BlameLine` variant.
+- R-272 [] Read-model convergence is focused, not a new abstraction layer.
+- R-273 [] `log` defaults to git's committer-date all-parents order.
+- R-274 [] Snapshot source accessors — weighed and declined.
+- R-275 [] Consolidate the date-ordered commit walk onto an internal core.
+- R-276 [] `describe` reproduces git's early-termination for output, not traversal.
+- R-277 [] `shortlog` subject is git's full cleaned oneline; `foldSubject` made faithful.
+- R-278 [] `shortlog` groups by identity name with per-entry email; range + identity surface.
+- R-279 [] `range-diff` returns the correspondence list plus a structured diff-of-diffs.
+- R-280 [] `range-diff` names the two ranges and sides `old` / `new`.
+- R-281 [] `range-diff` ports git's exact assignment and default funcname heuristic.
+- R-282 [] `whatchanged` surface — separate command, exclude merges, `extends LogEntry`.
+- R-283 [] `name-rev` returns a structured path, not a rendered name.
+- R-284 [] `describe --contains` delegates to `name-rev` via an overloaded return.
+- R-285 [] `name-rev` ref patterns use a full-refname fnmatch (`*` crosses `/`).
+- R-286 [] Submodule write side — split local (`init`/`sync`/`deinit`) from network (`add`/`update`).
+- R-287 [] Unified `repo.submodule` namespace; remove flat `repo.submodules`.
+- R-288 [] Relative submodule-URL resolution is a verbatim port of git's `relative_url`.
+- R-289 [] Submodule clone→worktree substrate reuses `clone` + a new `materializeWorktreeFromHead` primitive.
+- R-290 [] `submodule update` implements all four modes (checkout / rebase / merge / none) faithfully.
+- R-291 [] `submodule update` refuses `OBJECT_NOT_FOUND` when the pinned oid is absent after clone.
+- R-292 [] `submodule add` implements `--branch` (track a named branch).
+- R-293 [] `merge` materialises its non-conflict outcomes to the working tree + index.
+- R-294 [] `commonDir` on the repository layout + the per-worktree-ref rule.
+- R-295 [] Reflog codec — empty message ⇔ no tab.
+- R-296 [] Worktree verbs operate from the main Context; `openRepository` discovery deferred.
+- R-297 [] Lock is read-only here; `lock`/`unlock`/`prune` verbs deferred.
+- R-298 [] Worktree FS containment — a contained escape for out-of-workdir paths.
+- R-299 [] Server-side hooks are out of scope (no receive-pack server).
+- R-300 [] New hooks ship by extending the `HookName` union + inserting calls.
+- R-301 [] Informational-hook semantics — ignore exit code; `prepare-commit-msg` bypasses `--no-verify`; `clone` `post-checkout` omitted.
+- R-302 [] `.gitattributes` parsing and attribute resolution.
+- R-303 [] Merge driver selection and built-in coverage.
+- R-304 [] External merge driver invocation — `CommandRunner` port.
+- R-305 [] `union` merge driver lands a full per-region content merge, retiring the whole-file fallback.
+- R-306 [] `conflict-marker-size` attribute only — no `merge.conflictMarkerSize` config.
+- R-307 [] Merge-context conflict-marker & driver labels (combine 24.9b + 24.9e).
+- R-308 [] Malformed config values throw `CONFIG_PARSE_ERROR` (git-faithful refusal).
+- R-309 [] Config value writer adopts git's `write_pair` grammar byte-for-byte (supersedes R-186's quoting rules).
+- R-310 [] add/add conflicts keep `type: 'add-add'` and gain a `contentVerdict` field.
+- R-311 [] distinct-types add/add — implement git's `path~<label>` rename.
+- R-312 [] Malformed quoted-subsection headers refuse, git-faithfully (scoped strict grammar).
+- R-313 [] Per-operation write-path refusal shapes on malformed config files.
+- R-314 [] Valueless config keys are `value: null` on the structured read surfaces.
+- R-315 [] String-typed `ParsedConfig` fields treat a valueless entry as absent.
+- R-316 [] Span-aware config entry surgery with git's insertion point and empty-block pruning.
+- R-317 [] Rename/remove-section surgery stays line-based (span-unaware, like git).
+- R-318 [] with-base distinct types reuse `distinct-types` with an explicit `basePath`.
+- R-319 [] symlink/symlink pairs are bare `content` conflicts — link targets are never merged.
+- R-320 [] `contentVerdict: 'clean'` extends to mode-conflicted `content` conflicts.
+- R-321 [] conflict writes are mode-aware repo-wide — ours'/merged mode, exec bit included.
+- R-322 [] Section ops address the empty subsection via git's trailing-dot name form.
+- R-323 [] Fold the adjacent section-addressing gaps into the empty-subsection fix.
+- R-324 [] Section-op old names match raw header bytes, never a parsed form.
+- R-325 [] Refuse LF/NUL in new subsection names instead of replicating git's self-corruption.
+- R-326 [] Re-shape the exported section-op InText primitives to raw-name form.
+- R-327 [] Valueless string-config refusal detects via a cold-path raw re-read, not `ParsedConfig` threading.
+- R-328 [] `CONFIG_MISSING_VALUE { key, source, line }` carries an absolute `source`.
+- R-329 [] Missing-value refusal scope — identity **and** remote-URL; defer the remaining string fields and int-typed.
+- R-330 [] A same-line entry token carries a `sharesHeaderLine` marker. Refused: Normalise on tokenize · Pre-split the input text.
+- R-331 [] `rename`/`remove-section` move to the token stream (same-line aware, no key validation). Refused: Keep line-based · Hybrid.
+- R-332 [] The unified key scanner preserves the mid-key comment refusal. Refused: Treat any pre-`=` `#`/`;` as a comment.
+- R-333 [] Record orphan (sectionless) keys under an empty section. Refused: Defer orphans to a separate backlog item.
+- R-334 [] A raw-line `scanHeaderPrefix` sibling supplies the same-line end-offset. Refused: Add an `endOffset` to `parseSectionHeader`'s `header` arm · Re-derive the offset in the tokenizer.
+- R-335 [] Chained section headers parse with content under the last header. Refused: Keep refusing chained headers.
+- R-336 [] Enforce git's unquoted section-name grammar. Refused: Keep the trim-accept + lenient skip.
+- R-337 [] Interop helper isolates HOME via a non-existent path. Refused: Guaranteed-empty fixed dir · (chosen) Deterministic non-existent path under `os.tmpdir()`.
+- R-338 [] Interop helper points XDG_CONFIG_HOME inside the isolated HOME.
+- R-339 [] Sweep scope — drop only the duplicated local isolation, retain explicit pins.
+- R-340 [] Consolidate the mode-aware working-tree writers into one shared helper. Refused: Local fix + fix `writeWorkingTreeEntry`'s twin gap · (chosen) Consolidate all four writers into one shared mode-aware helper now.
+- R-341 [] Always unlink before a regular-file working-tree write. Refused: Guard: `rmIfExists` only when an `lstat` shows a symlink.
+- R-342 [] Promote the would-overwrite guard to a shared primitive. Refused: Duplicate the logic inline in `merge` · Call `applyMergeToWorktree` wholesale from `merge`.
+- R-343 [] Fold the untracked overwrite guard into one ordered pass with an lstat presence probe. Refused: Keep `collectUntrackedRenameBlockers` as-is, add tracked-dirty as a separate prior pass · Fold but leave the probe as `fs.exists`.
+- R-344 [] Discriminate the would-overwrite refusal by class. Refused: (chosen) Split the refusal into two path arrays · Add a `reason: 'local-changes' | 'untracked'` enum to the existing flat `{ paths }`.
+- R-345 [] Sort would-overwrite paths ascending, local-changes first. Refused: Preserve discovery (`Set`-iteration) order.
+- R-346 [] `[core]` path-likes refuse a valueless value eagerly, matching git's broad death.
+- R-347 [] `submodule.<name>.update` becomes a real config-sourced mode (config over `.gitmodules`), then refuses when valueless.
+- R-348 [] Valueless `branch.<name>.remote`/`.merge` refuse at `pull`'s upstream resolution only.
+- R-349 [] Single multi-key guard at the consuming site for `merge.<d>.{driver,name}`, `submodule.<n>.url`, `remote.<n>.pushurl`.
+- R-350 [] `core.hooksPath` refuses a valueless value per-accessor (at hook resolution), a documented under-refusal — refines R-346.
+- R-351 [] Cache the config token stream per-Context alongside the parsed config.
+- R-352 [] Eager all-`[merge *]` driver valueless validation at the content-merge chokepoint, replacing `namedChoice`'s per-driver guard.
+- R-353 [] First int-typed config key — `core.loosecompression`/`core.compression` via a faithful `git_config_int`, honoured at loose-object write. Refused: `core.repositoryformatversion` read+validated at repo open · Another int key.
+- R-354 [] Int-typed valueless config refusal — `CONFIG_BAD_NUMERIC_VALUE`, a distinct shape riding the eager-broad gate with cross-class file-line ordering.
+- R-355 [] Eager full validation of core compression keys (full git parity).
+- R-356 [] Guard-then-sweep: retire the redundant interop config pins behind a centralized env tripwire.
+- R-357 [] A dedicated module owns the one working-tree-write `joinPath`.
+- R-358 [] Codebase-wide consolidation of the two path-join families.
+- R-359 [] Exact-slice pack-entry reads via the next-entry offset.
+- R-360 [] Remove `PACK_SLICE_HINT`.
+- R-361 [] Two-adjacent-large-blob interop fixture for next-offset boundaries.
+- R-362 [] Shared `public-types.ts` re-export barrel.
+- R-363 [] Inclusion bar — facade-reachable type closure plus orphans.
+- R-364 [] Expose branded-id value constructors, not just the types.
+- R-365 [] Align `index.ts` surface to the runtime entries.
+- R-366 [] Similarity rename scoring layering — pure-domain scorer + primitive orchestrator.
+- R-367 [] Single `rename` variant carrying both sides + similarity.
+- R-368 [] Similarity reported as raw `{ score, maxScore }`.
+- R-369 [] Ship copy detection, break detection, and configurable threshold with similarity renames.
+- R-370 [] Rename limit skips the inexact pass silently; exact pairing is never limited.
+- R-371 [] Replicate git's greedy inexact selection, not an optimal matching.
+- R-372 [] `CopyChange` mirrors `RenameChange` (two-sided + similarity, source retained).
+- R-373 [] Detection knobs extend `RenameDetectOptions` as one cohesive object. Superseded by R-906: RenameDetectOptions.copyThreshold.
+- R-374 [] A kept-broken rewrite is one `modify` + optional dissimilarity datum.
+- R-375 [] `--find-copies-harder` is the `copies: 'harder'` enum value.
+- R-376 [] Plain `-C` copy sources = files modified in the diff only.
+- R-377 [] The rename limit counts copy sources.
+- R-378 [] Whitespace diff options as a flat enum plus inline toggles. Refused: Independent booleans · (chosen) Flat enum + inline toggles.
+- R-379 [] `--ignore-blank-lines` ships in 24.14 as a hunk-emission filter. Refused: (chosen) In scope now · In scope via a naive line-comparator hook.
+- R-380 [] Whitespace-only file drop reuses the mode-normalized `diffLines`.
+- R-381 [] Whitespace mode threads through the primitive; similarity scoring stays whitespace-agnostic.
+- R-382 [] Whitespace + rename config defaults on `RepositoryConfig`, consumed by diff.
+- R-383 [] Blob streaming is a new `streamBlob` primitive beside `readBlob`.
+- R-384 [] `streamBlob` returns a `BlobStream` — `AsyncIterable<Uint8Array>` plus metadata.
+- R-385 [] `streamBlob` always streams — no size threshold, never keyed off `core.bigFileThreshold`.
+- R-386 [] Deltified blobs are reconstructed in full, then streamed, with `materialised: true`.
+- R-387 [] Streaming inflate reuses the existing `Compressor.createInflateStream` as-is.
+- R-388 [] Loose-blob streaming reads the whole compressed file on every adapter.
+- R-389 [] `streamBlob` verifies the object hash incrementally, default-on. Superseded by R-718: the default-on verification posture and its consistency-with-readObject premise.
+- R-390 [] A new `FileSystem.writeStream(path, source)` is the streaming-write capability.
+- R-391 [] The write side always streams regular-file blobs — no size threshold.
+- R-392 [] Stream every full-blob working-tree materialisation site, not just the checkout hot path.
+- R-393 [] Streamed working-tree writes go straight into the final path (git-faithful, non-atomic).
+- R-394 [] Streamed merge/stash materialisation drops the 256 MiB blob cap (matches git and checkout).
+- R-395 [] gitGrep pattern grammar diverges to JavaScript RegExp.
+- R-396 [] gitGrep v1 command surface — targets, data flags, binary datum, context deferral.
+- R-397 [] gitGrep byte-offset bridge via latin1, with u-flag refusal.
+- R-398 [] LFS pointer diff — the no-filter-port faithfulness baseline.
+- R-399 [] file↔type type-change (`T`) is already faithful — pin the leaf-kind pairs.
+- R-400 [] `log` parent-count filter — numeric min/maxParents, post-walk output filter.
+- R-401 [] re-export the `log` public types from the shared barrel.
+- R-402 [] render a type-change patch as delete + add blocks (file↔symlink).
+- R-403 [] synthesize the gitlink Subproject-commit line in the materialise primitive. Refused: Add a `{ gitlink, oid }` marker to the materialised `PatchFile` · A dedicated `renderGitlinkBlock` in the serializer.
+- R-404 [] gitlink patch rendering spans all diff kinds (add / delete / modify / type-change).
+- R-405 [] rename detection excludes gitlinks from the inexact similarity matrix.
+- R-406 [] active-driver filter support: v1 spans diff (textconv) + checkout/add (clean/smudge). Refused: All three surfaces · clean/smudge only.
+- R-407 [] driver execution: separate resolvers over one CommandRunner port extended for stdin/stdout.
+- R-408 [] off-node driver execution: memory/browser adapters fall back to the no-driver baseline.
+- R-409 [] diff binary-vs-text decision: per-surface override threaded from the application layer.
+- R-410 [] binary attribute override is honoured off-node: provider build decoupled from the runner guard.
+- R-411 [] fsck structured-findings surface: flat discriminated union, projections are caller-filtered.
+- R-412 [] fsck v1 check scope: full refs-verify pass and full object msg-id catalogue. Superseded by R-1108: the out-of-scope bullet excluding alternate object stores from fsck.
+- R-413 [] object enumeration as a public primitive; reachability closure inline via set-difference.
+- R-414 [] fsck gates on assertRepository only, not assertOperationalRepository.
+- R-415 [] archive returns metadata + a lazy tree→entry stream. Refused: Bare `AsyncIterable<ArchiveEntry>` · Aggregated `Promise<{ commit?, commitTime?, entries: ArchiveEntry[] }>`.
+- R-416 [] archive: command emits data, serializers take caller rendering inputs. Refused: Bake `prefix` / `mtime` / `umask` into command options / entries · Command computes nothing; caller supplies everything, including commit metadata.
+- R-417 [] archive ships tar + zip; raw-DEFLATE is a native, zero-dependency port capability. Refused: Entry stream only · tar now, defer zip.
+- R-418 [] archive serializers live in pure `domain/archive/`; zip injects raw DEFLATE. Refused: Everything inline in `commands/archive.ts` · New top-level `serializers/` tree.
+- R-419 [] archive gates on assertRepository only. Refused: `assertOperationalRepository`.
+- R-420 [] bundle is one repo.bundle namespace (create / verify / listHeads). Refused: Three flat commands · Three `bundle-create` … kebab commands.
+- R-421 [] bundle create accepts the full rev-selection grammar.
+- R-422 [] bundle create returns bytes plus structured metadata. Refused: Return metadata only; caller re-serializes.
+- R-423 [] bundle emits v2 and refuses v3. Refused: Emit v2; also read v3-sha1 · Full v3 emit + read.
+- R-424 [] prerequisites computed by a boundary-collecting commit walk. Refused: Use the exclude tips directly as prerequisites · Post-hoc closure diff.
+- R-425 [] bundle verify reports missing prerequisites as a query, not a throw. Refused: Throw on missing prerequisites.
+- R-426 [] bundle adds a discriminated error-code set. Refused: A single `BUNDLE_EMPTY` with no reason and message-only header/version errors.
+- R-427 [] bundle verify fully parses the embedded packfile.
+- R-428 [] bundle read ops take a path; the library opens it. Refused: Caller passes bytes · Bytes or stream.
+- R-429 [] bisect midpoint is a pure Tier-2 primitive returning structured halving data.
+- R-430 [] bisect halving ports git's find_bisection verbatim; skip stays the consumer's.
+- R-431 [] notes command surface returns structured data.
+- R-432 [] notes uses git's full faithful fanout (byte-for-byte at all N). Refused: Flat write + read-any, refuse over a cap · Flat-only, cannot read fanned trees.
+- R-433 [] notes-ref selection honors GIT_NOTES_REF via a new Context env capability. Refused: Explicit `ref` param + `core.notesRef` · Explicit `ref` param only.
+- R-434 [] GitServiceSession seam unifies HTTP and SSH transport dispatch. Refused: Parallel SSH path · Force SSH into `HttpTransport`.
+- R-435 [] SSH port is a thin duplex command spawner. Refused: Rich git-aware port · Reuse `CommandRunner`.
+- R-436 [] SSH duplex channel uses web streams. Refused: `AsyncIterable<Uint8Array>` + sink callback · Node streams.
+- R-437 [] Browser inertness via absent ctx.ssh capability. Refused: Browser adapter whose `open()` rejects · Runtime-sniff in commands.
+- R-438 [] SSH refusals reuse the existing error taxonomy. Refused: Reuse `UNSUPPORTED_OPERATION` for both · New `SSH_UNSUPPORTED` code.
+- R-439 [] Protocol v0/v1 over SSH; GIT_PROTOCOL never set. Refused: Request v2 now.
+- R-440 [] Pure parseRemoteUrl owns ssh/scp parsing; SSRF validation stays HTTP-only. Refused: Extend `validateUrl` to accept ssh.
+- R-441 [] OpenSSH-only argv; ssh-variant detection deferred. Refused: Full variant detection now.
+- R-442 [] Reuse CommandRunner for the signing transport. Refused: New dedicated `Signer` port.
+- R-443 [] Signing formats for v1: OpenPGP and SSH. Refused: OpenPGP only · All three (+ x509/gpgsm).
+- R-444 [] Signed push (push certificates) in scope for v1. Refused: Defer push certs.
+- R-445 [] Narrow the commit-signature injection guard to NUL/CR.
+- R-446 [] Signing success is exit-0 plus a well-formed armor block. Refused: Extend `CommandRunner` with captured stderr · Exit-0 only.
+- R-447 [] Off-node signing hard-refuses. Refused: Silently skip signing · Refuse only in-browser.
+- R-448 [] Signed-tag signature is appended to the tag body. Refused: Fold the armor into `TagData.message` · Dedicated signed-tag serializer in the primitive.
+- R-449 [] Annotated-tag creation is built together with tag signing.
+- R-450 [] Smart-HTTP protocol v2 for discovery and fetch, v1 as fallback. Refused: Framing fix, keep single-round v1 · Full v1 multi-round negotiation.
+- R-451 [] Correct v1 fallback request framing; advertise multi_ack_detailed. Refused: Framing fix only, keep `multi_ack_detailed` stripped.
+- R-452 [] Suppress empty-pack artifacts; short-circuit fully-local fetches. Refused: Do nothing · Suppress the empty-pack write only.
+- R-453 [] Centralize magic literals into concern-colocated named constants.
+- R-454 [] Unify the pending-operation vocabulary into one shared union.
+- R-455 [] Reflog messages as pure builder functions. Refused: Pure builder functions.
+- R-456 [] Shared HEAD-branch & default-remote resolution primitives.
+- R-457 [] fetch default-remote resolution aligned with canonical git.
+- R-458 [] push remote resolution & push.default semantics aligned with canonical git.
+- R-459 [] zero-dependency pure-JS inflate for browser/memory streamInflate bytesConsumed.
+- R-460 [] `describe` early termination via frontier-exposing walk step.
+- R-461 [] `name-rev` date cutoff as pure domain helpers.
+- R-462 [] `name-rev` cutoff target date via one up-front object read.
+- R-463 [] `name-rev` cutoff underflow guard transcribed in full.
+- R-464 [] `name-rev` perf pinned by dedicated bench + read-count assertions.
+- R-465 [] commit priority-queue: comparator-parameterized binary min-heap. Refused: Two named classes · Free-functions over a raw array.
+- R-466 [] bisect midpoint converges onto the shared binary heap. Refused: Heap capable, bisect stays local this PR · Never converge.
+- R-467 [] heap migration ships on the asymptotic argument; no wide-frontier benchmark.
+- R-468 [] stop shipping source maps in the npm package. Refused: Emit-but-exclude · Keep shipping maps.
+- R-469 [] re-tighten the tarball size cap to 550 KiB. Refused: 512 KiB (524 288 bytes) · 600 KiB (614 400 bytes).
+- R-470 [] enforce the tarball cap in the per-PR gate.
+- R-471 [] deep-delta-chain bench fixture: evolving blob at near-cap depth. Superseded by R-1026: the at-or-under-50 constraint and its reason that tsgit refuses deeper chains.
+- R-472 [] large-pack memory-pressure workload: reuse LARGE_FIXTURE, spread read, gated. Refused: Reuse `LARGE_FIXTURE`, single cold read · Purpose-built larger fixture.
+- R-473 [] memory measurement: vitest-bench timing plus a separate RSS/heap probe.
+- R-474 [] bench fixture-generator topology: new 'delta-chain' label + strategy discriminant. Refused: Same, plus a defensive version bump to 2 · Separate generator module.
+- R-475 [] committed per-command profile baseline: normalised hot-function shares in docs/perf/. Refused: Shares + normalised wall-clock ratio · Normalised timing only.
+- R-476 [] profiler command registry: read-only + one-shot write commands.
+- R-477 [] per-command profiler extends tooling/profile.ts; tooling-only, no library surface change. Refused: New `tooling/profile-baseline.ts` · Fold into `bench-summarize.ts`.
+- R-478 [] write-command setup/command frame separation via parser denylist + setupShares. Refused: Documented caveat only · Separate setup-only calibration pass.
+- R-479 [] profiler reads a names-preserved build, not the shipped minified dist.
+- R-480 [] Competitor benchmark set: isomorphic-git peer + labelled reference points.
+- R-481 [] Competitor comparison adds zero library surface; R-249 not in tension.
+- R-482 [] Publish the comparison: README "Why tsgit" slice + performance.md dataset. Superseded by R-624: the README no longer carries the comparison slice; `performance.md` is the single published surface.
+- R-483 [] Published numbers are a committed, hand-transcribed snapshot with provenance.
+- R-484 [] Comparison scenario set: the six small-repo scenarios.
+- R-485 [] status:clean is the containment tax, not a regression; amortise the containment hot path.
+- R-486 [] Validate the status:clean win with a same-host bench and refresh the full profile baseline.
+- R-487 [] The regression gate compares the base branch and PR head on the same runner.
+- R-488 [] The regression gate is advisory (non-blocking).
+- R-489 [] Gate metric: asymmetric per-scenario median-ms delta with a single global threshold. Adopted: as recommended.
+- R-490 [] The gate scopes to tsgit-named benches only. Adopted: as recommended.
+- R-491 [] The comparison logic is an extracted, unit-tested pure function. Adopted: as recommended.
+- R-492 [] The whole-tree mutation sweep runs as a union of per-subdir incremental runs.
+- R-493 [] Post-sweep mutation thresholds tighten conservatively, data-driven.
+- R-494 [] Provable equivalents are annotated with `Stryker disable … equivalent`.
+- R-495 [] `commonAncestor` cross-platform path model (drive letters, mixed separators, UNC). Superseded by R-721: the `commonAncestor` module was deleted; the `PathPolicy` comparison model stands.
+- R-496 [] A user-configured merge driver overrides the built-in of the same name.
+- R-497 [] A registered-but-driverless merge driver refuses lazily.
+- R-498 [] Unit test minimisation: classification, proof model, and thresholds.
+- R-499 [] Integration test minimisation: tier deltas over R-498.
+- R-500 [] E2E test minimisation: tier deltas over R-498/499.
+- R-501 [] Hot-path picking methodology: absolute nightly ranker, revealed-effort cross-check, per-major refresh.
+- R-502 [] Hot-path granularity: per-command operation. Adopted: as recommended.
+- R-503 [] Bench size taxonomy: one generator, packed small/medium/large, loose read preserved as a micro-scenario.
+- R-504 [] Non-hot bench coverage: medium-only reads and writes for all profiled commands.
+- R-505 [] Hot-path gate scoping: hot-paths.json registry, all CI-run tiers gated. Adopted: as recommended.
+- R-506 [] Test-convention conformance sweep: axes, criteria, and count-preservation.
+- R-507 [] Mutation-runner phantom survivors: no local config change; equivalence proofs + upstream fix.
+- R-508 [] Phantom survivors root-caused to bail cancellation; adopt `disableBail`.
+- R-509 [] Keep loose-first object-store precedence; amortise the probe with a per-fanout-dir loose-oid cache. Refused: Pack-first reorder · Loose-first + cheaper per-object probe.
+- R-510 [] Persistent per-pack FileHandles owned by the pack registry. Refused: Windowed per-pack byte cache (mmap-window analogue) · Persistent handles + (packPath, offset) intermediate base cache.
+- R-511 [] Thread the index file's own mtime as an optional racy-guard argument. Refused: Route through `CachingIndexResolver` · Carry the index mtime on `Context`.
+- R-512 [] Honour the declared .d.ts value exports at runtime (documented R-249 exception). Refused: Remove both from the public type surface · Expose raw score only, drop the percent helper.
+- R-513 [] Whitespace diff: streaming rolling-hash predicate + int-array Myers for stat. Refused: Rolling-hash predicate; keep string Myers for `withStat` · Intern lines to ints for both paths.
+- R-514 [] Tree-diff hot loop: diffTrees-local byte comparison, not a global oid representation change. Refused: Internal 20/32-byte Uint8Array oid representation end-to-end.
+- R-515 [] flattenTree is the bulk traversal path; walkTree keeps per-entry streaming. Refused: Add batched yields to `walkTree` · Both.
+- R-516 [] Commit-graph read support: full chain/split format + parent prefetch + header cache.
+- R-517 [] Every published entry's declaration surface matches its runtime exports. Refused: Expose everything.
+- R-518 [] Raw merge-join validation surface: git diff-tree parity, with the five tree fsck checks landed in the same change. Refused: Keep tsgit's stricter checks.
+- R-519 [] cursorsSame mode equality: leading-zero-stripped byte comparison. Refused: Full `canon_mode` byte-level equivalence · Exact byte equality.
+- R-520 [] Tree cursor lives in domain/objects/tree-cursor.ts. Refused: `src/domain/diff/raw-tree-cursor.ts` · `src/application/primitives/internal/tree-cursor.ts`.
+- R-521 [] readRawObject is internal-only. Refused: Barrel-only · Fully public.
+- R-522 [] Caller-supplied Tree objects re-read raw by tree.id. Refused: `serializeTreeContent` to synthesise bytes · Parsed root, raw descent.
+- R-523 [] flattenTree is reimplemented on the raw cursor (no parallel variant). Refused: Parallel `flattenTreeRaw`.
+- R-524 [] Byte-identical change lists proven by a permanent differential property test. Refused: Throwaway scaffold over the bench fixtures · Manual one-shot recorded in the PR body.
+- R-525 [] Single-file browser bundle lives at `dist/browser/tsgit.js`. Adopted: as recommended.
+- R-526 [] CDN exposure via top-level `unpkg`/`jsdelivr` fields, no exports subpath.
+- R-527 [] No sourcemap for the browser bundle. Adopted: as recommended.
+- R-528 [] Raise the tarball `SIZE_CAP` to 750 KiB. Adopted: as recommended.
+- R-529 [] Browser consumption paths documented in README + `docs/get-started/browser.md`. Adopted: as recommended.
+- R-530 [] The bundle is a third config object in the existing `rollup.config.ts`. Adopted: as recommended.
+- R-531 [] The bundle re-exports `src/index.browser.ts` as-is. Adopted: as recommended.
+- R-532 [] Linked-worktree conformance: full write-surface sweep in one change. Refused: Discovery + read surface only; refuse mutating commands when `commonDir !== gitDir` · Discovery only; document the write divergence.
+- R-533 [] Discovery hard-stops on an unusable `.git` file. Refused: Skip and continue the walk · Hard stop only on a dangling target, skip on a format error.
+- R-534 [] `is_git_directory` validation on both discovery branches. Refused: File branch only · No validation (today).
+- R-535 [] Narrow `LayoutProbe` port for repository discovery. Refused: `findLayout(fs: FileSystem, …)` with a temporary root-rooted `NodeFileSystem` for discovery · Keep two copies and port the logic twice.
+- R-536 [] Gitfile/commondir grammar lives in the domain beside its serializer. Refused: Everything in `src/repository/find-layout.ts` · A new `application/primitives/` module.
+- R-537 [] Resolved layout paths: realpath where available, lexical elsewhere. Refused: Always lexical · Always realpath.
+- R-538 [] Discovery walk runs in node + memory; browser resolves its fixed entry pointer-aware. Refused: All three shims run the same walk · Node only.
+- R-539 [] Two distinct error codes for gitfile refusals. Refused: One code with a `reason: 'format' | 'no-path'` discriminant · Reuse `NOT_A_REPOSITORY` for everything.
+- R-540 [] `worktree.list` derives the main entry from the common dir. Refused: Keep `ctx.layout.workDir` · Derive only when `commonDir !== gitDir`.
+- R-541 [] Raw node adapter confined to the layout root set. Superseded by R-721: the facade wrapper's read-path role for first-party adapters.
+- R-542 [] Shallow masking is a grafted commit-read tier, not a walk filter. Refused: Walk primitives only · Graft inside `readObject`.
+- R-543 [] Walk `shallow` option: auto-load with caller-override semantics. Refused: Auto-load; remove the option · Auto-load; always union.
+- R-544 [] Commit-graph reader is disabled by shallow-file presence. Refused: Disable only when the parsed set is non-empty · Keep the graph, mask its parents on top.
+- R-545 [] `.git/shallow` parser: strict git-faithful grammar plus an entry cap. Refused: Strict, no cap · Keep tolerant-skip, fix the comment.
+- R-546 [] Shallow set is memoised per Context with explicit invalidation. Refused: No memo · Memo + mtime revalidation.
+- R-547 [] Masked commits keep their oid: graft in place, no new type. Refused: Keep `Commit` raw + `graftedParentsOf(ctx, commit)` at every site · Distinct `GraftedCommit` type with `parents` + `rawParents`.
+- R-548 [] The buffered/streamed choice lives in a seam below `streamBlob`. Refused: Put the gate inside `streamBlob` itself · No seam — the predicate calls `readRawObject(…, { maxBytes: T })` and falls back to `streamBlob` on `OBJECT_TOO_LARGE`.
+- R-549 [] The buffered-blob gate is 64 KiB of compressed bytes, uniformly. Refused: Inflated bytes where free (pack base `header.size`) + compressed for loose · No numeric threshold — buffer only what is already a buffer.
+- R-550 [] The drop predicate keeps a gated streaming arm. Refused: No — the predicate always buffers · Yes, but pack-base only.
+- R-551 [] One synchronous chunk-fed line-digest scanner, in the domain layer. Refused: Keep it in the predicate and write a second buffered code path beside the streaming one · Keep the async-iterator core; the buffered arm is a single-chunk `AsyncIterable`.
+- R-552 [] Every equivalent-mutant proof is re-proved against the new structure. Refused: Delete the constructs that needed them · Carry the notes forward unchanged.
+- R-553 [] Drop-pass concurrency stays at the existing bounded map. Refused: Raise the bound · Split bounds.
+- R-554 [] The perf slice lands first; the two faithfulness fixes follow it in the same PR. Refused: Fix the divergences first · Pure perf; file C4 and C5 elsewhere.
+- R-555 [] Browser and memory adapters get buffered inflate, gated on a bench.
+- R-556 [] Chunk-boundary cases are tested against the scanner, not through a module spy. Refused: Retarget the module spy to `openBlobSource`.
+- R-557 [] The final-terminator rule lives in `normalizeLine`, mirrored in the digest. Refused: Leave `normalizeLine` byte-stable; apply the rule at the two comparison sites only · Drop-verdict only.
+- R-558 [] An incremental O(1) digest fold replaces per-line buffering and the caps.
+- R-559 [] The incomplete-line CR divergence is fixed as its own ordered commit. Refused: Fold it into the terminator-fix commit · File it; this PR ships the other fixes only.
+- R-560 [] The `withStat` arm takes its drop verdict from the shared scanner. Refused: A `binaryDetection: 'nul-only'` option on `computeStatFields` · Leave it.
+- R-561 [] The line caps leave `isBinary` too, in this change.
+- R-562 [] The incremental fold lives in `whitespace.ts`; `digestNormalizedLine` drives it. Refused: The fold lives in `line-digest-scanner.ts` · The fold lives in the scanner and `digestNormalizedLine`, the four folders and `digestContentEnd` are deleted.
+- R-563 [] Bound the edit distance, not the input size. Refused: Keep the input-size pre-check at 50 000 · Raise `MAX_DIFF_LINES`. Superseded by R-909: edit-distance bail to a whole-file change.
+- R-564 [] A temporary `capsExceeded` scaffold preserves the perf commit's zero verdict movement. Refused: Relax R-554 for the cap family · Fix the caps first.
+- R-565 [] Both predicate arms are exercised via an internal threshold parameter.
+- R-566 [] Promise-memo as a shared internal helper. Refused: Two inline promise-memos · A `LazyResource<T>` class.
+- R-567 [] Clear-on-reject, identity-guarded, at both memo sites. Refused: Clear at `loadAll` only; memoise `offsetTable` rejections · Memoise rejections at both sites.
+- R-568 [] dispose() drains refresh-initiated close batches. Refused: Leave untracked · Make `refresh()` async.
+- R-569 [] dispose() is terminal: refresh() becomes a no-op after it. Refused: Leave as-is · `dispose()` also clears the memo.
+- R-570 [] The promise-memo invariant is codified as ADR only. Refused: ADR + a `check:lazy-memos` scanner · ADR + a CLAUDE.md Domain Invariants bullet.
+- R-571 [] Leak proof via port-level ledger plus a concurrent-burst integration scenario. Refused: Unit-only · Option 1 + an `lsof`/`process.report` fd-counting integration test.
+- R-572 [] Local pack-open gate sits in lookup, at the idx hit. Refused: Eagerly in `loadPack()` during the idx scan · At the pack-file touch points (`offsetTable()` / handle memo).
+- R-573 [] A refused pack degrades per-pack: skip, log, continue. Refused: Propagate the typed `INVALID_PACK_HEADER` · Hybrid. Adopted: as recommended.
+- R-574 [] The local refusal reuses INVALID_PACK_HEADER verbatim. Refused: Extend to `{ reason, version? }` · New `UNSUPPORTED_PACK_VERSION { version, packName }` variant. Adopted: as recommended.
+- R-575 [] Full per-pack registry degradation (header, unopenable pack, corrupt idx).
+- R-576 [] PackHeader.version stays number. Refused: Narrows to `2 | 3` · Drop `version` from the shape. Adopted: as recommended.
+- R-577 [] The local gate cross-checks objectCount against the idx. Refused: Header only · + count + trailer checksum. Adopted: as recommended.
+- R-578 [] v3/v99 pack fixtures are crafted in-test, per tier. Refused: Committed binary fixtures · Always crafted from real git, all tiers. Adopted: as recommended.
+- R-579 [] An orphaned .idx is excluded at scan time via the sibling-pack check. Refused: Leave it to the lookup probe · `exists()` per pack per generation.
+- R-580 [] The orphan-idx filter warns once per generation. Adopted: as recommended.
+- R-581 [] Per-pack health is a registry accessor. Refused: Passive skip ledger · `fsck` probes on its own. Adopted: as recommended.
+- R-582 [] The health probe is eager, via the existing header memo. Refused: Lazy · Synchronous `validated` flag on `RegisteredPack`. Adopted: as recommended.
+- R-583 [] Two pack-finding variants, one per layer. Refused: One variant with a `layer` field · Reuse `bad-object` with a synthetic id. Adopted: as recommended.
+- R-584 [] The finding carries the pack base name. Refused: `path: string` — the derived `.pack` path · Both fields. Adopted: as recommended.
+- R-585 [] fsck narrows its universe via an enumerate-objects knob. Refused: `fsck` composes the universe itself · `enumerateObjects` always filters.
+- R-586 [src/application/commands/internal/fsck] Exit bit 64 is modeled, with an ungated finding. Superseded by R-1107: exit bit 64 as a distinct value and its evaluation in every mode.
+- R-587 [] This change claims accessibility only, not pack-body verification. Refused: Plus the pack trailer checksum · Full `verify_pack`.
+- R-588 [] Unreadable objects classify as dangling unknown in connectivity-only mode.
+- R-589 [] The pack pass lives in internal/fsck. Refused: Inline in `fsck.ts` · A public Tier-2 primitive. Adopted: as recommended.
+- R-590 [] fsck rejects on undecodable loose objects in connectivity-only mode.
+- R-591 [] Unreachable findings type from the recovered header.
+- R-592 [src/application/primitives/pack-registry.ts, src/application/primitives/internal/midx-binding.ts] The midx is authoritative for the packs it names. Refused: Accelerator with `.idx` fallback · Authoritative plus a `Context` opt-out. Superseded by R-1113: a midx hit on an owner pack that cannot be opened is a miss for the whole registry.
+- R-593 [] Midx corruption replicates git's two tiers.
+- R-594 [] Flat and incremental chain ship together. Adopted: as recommended.
+- R-595 [] Large offsets ship, with the optional-LOFF rule. Adopted: as recommended.
+- R-596 [] Midx version accept-set {1, 2}, with v1-only name ordering. Adopted: as recommended.
+- R-597 [] A usable midx defers per-pack .idx loading.
+- R-598 [] Midx discovery lives in an internal midx-source primitive. Adopted: as recommended.
+- R-599 [] INVALID_MULTI_PACK_INDEX carries a closed check discriminant. Adopted: as recommended.
+- R-600 [] Dedicated midx size and chain-length bounds. Adopted: as recommended.
+- R-601 [] fsck reports midx findings.
+- R-602 [] Midx trailer: unverified on read, verified in fsck. Adopted: as recommended.
+- R-603 [] Full read support for both pack auxiliary artefacts.
+- R-604 [] The reverse index is a live accelerator for the pack offset table.
+- R-605 [] An EWAH bitmap parser ships, with real consumers.
+- R-606 [] The reverse-index body is trusted on the read path.
+- R-607 [] A second finding variant separates a `.rev` fault from an `.idx` fault. Refused: Widen the existing variant · Widen plus an optional `position` field. Adopted: as recommended.
+- R-608 [] Per-position body mismatches are individual findings. Refused: One finding per pack, carrying a count · One finding per pack, no detail. Adopted: as recommended.
+- R-609 [] Artefact discovery and fault classification live in a dedicated source module. Refused: Everything inline in the `fsck` passes · New registry accessors, memoised per generation. Adopted: as recommended.
+- R-610 [] A reverse-index refusal carries a closed `check` discriminant. Refused: A dedicated code with `reason` only · Reuse the pack-index code. Adopted: as recommended.
+- R-611 [] Exact-size bound for the reverse index, dedicated constant for the bitmap. Refused: Dedicated constants for both · Reuse the pack-index cap for both. Adopted: as recommended.
+- R-612 [] The midx-bitmap check does not inherit git's config gate. Refused: Add the config key and gate on it · Skip the midx-bitmap arm entirely. Adopted: as recommended.
+- R-613 [] `rev-list` ships the reachability core only.
+- R-614 [] `pack-objects` ships closure-to-pack only.
+- R-615 [] Bitmap closures are trusted, exactly as git does.
+- R-616 [] Bitmap acceleration is automatic, with silent fallback.
+- R-617 [] Midx bitmaps are consumed, via the midx reverse-index chunk.
+- R-618 [] Closure tier selection matches git, per command.
+- R-619 [] The object path is optional, and absent on the bitmap tier.
+- R-620 [] The bitmap tier ignores walk-shaping options, as git does.
+- R-621 [] The bitmap parser declines where git declines. Adopted: as recommended.
+- R-622 [] Bitmap positions are range-validated, and a violation declines the artefact.
+- R-623 [] Exit bit 8 is the index cache-tree check.
+- R-624 [] README links the performance analysis; no comparison table in the README.
+- R-625 [] Relax path containment to git's security model.
+- R-626 [] `add` beyond a symbolic link gets its own error code. Adopted: as recommended.
+- R-627 [] Delete through a symlinked leading directory skips silently. Adopted: as recommended.
+- R-628 [] Checkout writes unlink a symlinked leading component at the command layer. Adopted: as recommended.
+- R-629 [] Shared port contract gains parameterised symlink-escape rows. Adopted: as recommended.
+- R-630 [] `chmod` keeps a write guard and refuses a symlink leaf. Adopted: as recommended.
+- R-631 [] `rename` acts on the link, never the target. Adopted: as recommended.
+- R-632 [] Symlink targets are written verbatim, like git.
+- R-633 [] `walkWorkingTree` derives entry kinds from readdir and fetches stats lazily.
+- R-634 [] `status` shares one stat map across its two passes.
+- R-635 [] The object-store gate is the multi-pack-index load, and nothing else. Refused: Move `assertLoadable` after `tryLoose` · Nest `packs`/`fileNames`/`midx` behind a memo inside `PackGeneration`, leaving `midxLoad` eager.
+- R-636 [] Tree recursion is bounded structurally, not by a cap tuned against V8. Refused: Numeric only · Hybrid.
+- R-637 [] The tree-depth cap is `core.maxTreeDepth`, honoured unclamped. Superseded by R-859: the placement of the invalid-value refusal at the eager operational gate, and the claim that the key is reported first regardless of line order.
+- R-638 [] CI tracks Node release lines by alias, not pinned majors.
+- R-639 [] The five ungated commands join the eager config gate.
+- R-640 [] The per-command export surface is built, in this change.
+- R-641 [] The PR mutation job is label-gated.
+- R-642 [] benchmark-snapshot stays per-merge.
+- R-643 [] The `./commands` barrel subpath is exported.
+- R-644 [] verify-tarball resolves every exports subpath.
+- R-645 [] The commit-graph header cache is entry-capped at 65 536.
+- R-646 [] fsck's object cache stores a structural projection.
+- R-647 [] check:types owns a dedicated incremental tsconfig.
+- R-648 [] The .tsbuildinfo is not a declared wireit output.
+- R-649 [] CI .tsbuildinfo cache keying, and typecheck stays the cold authority.
+- R-650 [] The status-churn fix gate is top-site-or-nothing at 10 %.
+- R-651 [] benchmark-compare is label-gated.
+- R-652 [] No staleness guard for the perf baseline.
+- R-653 [] `workDir` is optional in `RepositoryLayout`.
+- R-654 [] Two work-tree refusal codes; `BARE_REPOSITORY` narrowed to mixed reset.
+- R-655 [] The pure config tokeniser moves to `domain/config/`.
+- R-656 [] Full work-tree-gate sweep in one change.
+- R-657 [] `ceilingDirs` entries are absolute-only and refused otherwise.
+- R-658 [] The layout read surface is a facade field, not a `revParse` extension.
+- R-659 [] `HEAD` content is parsed at discovery (refines R-534).
+- R-660 [] Relative `core.worktree` resolves physically against the gitDir.
+- R-661 [] The layout config read includes `config.worktree` under the extension.
+- R-662 [] `init`/`clone` with `bare: true` do not relocate their gitDir.
+- R-663 [] `opts.bare` overrides `core.bare` outright.
+- R-664 [] Layout-config refusals surface at `openRepository`.
+- R-665 [] `LayoutProbe` gains an optional `readLink`.
+- R-666 [] Repository-format refusals keep git's config-porcelain tier.
+- R-667 [] tsgit accepts every `extensions.*` git knows.
+- R-668 [] Two repository-format refusal codes.
+- R-669 [] Ownership is an optional `LayoutProbe` capability.
+- R-670 [] The ownership gate is POSIX-only; Windows is a named gap.
+- R-671 [] Trust options are named for what they do, not for git's config keys.
+- R-672 [] The ownership gate is on by default.
+- R-673 [] The allowlist models git's grammar minus its string-surface artefacts.
+- R-674 [] Two trust refusal codes, and the implicit-gitdir code keeps git's name.
+- R-675 [] `safe.bareRepository` is modelled now, as `bareRepositories`.
+- R-676 [] The ownership predicate checks the superset of layout paths.
+- R-677 [] No deny-by-default trust mode; the uid comparison is proven in the unit tier.
+- R-678 [] An untrusted repository still exposes its structural layout.
+- R-679 [] An untrusted repository reads as an empty config scope.
+- R-680 [] Reftable ships as a complete read+write backend, compaction included.
+- R-681 [] SHA-256 reaches full write parity.
+- R-682 [] Acceptance refusals attach to a third tier, `assertAcceptedRepository`.
+- R-683 [] Bundle v3 is implemented now.
+- R-684 [] `DUBIOUS_OWNERSHIP` carries an optional `foreignPath`.
+- R-685 [] One generic point-of-use refusal code for accepted-but-unbacked extensions.
+- R-686 [] `RefStore` generalises to a backend-neutral interface.
+- R-687 [] The ref backend reaches `Context` through a `RepositoryLayout` field.
+- R-688 [] A corrupt reftable stack refuses by tier, and does not replicate git's crash.
+- R-689 [] Reflogs route through the same backend seam.
+- R-690 [] `git refs migrate` is not a tsgit surface.
+- R-691 [] The reftable parser lives in `domain/refs/reftable/`.
+- R-692 [] The reftable stack loads eagerly.
+- R-693 [] The object algorithm reaches `Context` by both channels, and the option wins.
+- R-694 [] Width correctness comes from a repository-aware oid predicate.
+- R-695 [] The transport refusal widens `UNSUPPORTED_OBJECT_FORMAT` in place.
+- R-696 [] Extension enum values reuse the config error family.
+- R-697 [] The protocol-v0 `object-format` gap is closed.
+- R-698 [] The assert-tier guard is a verb-granular audit script.
+- R-699 [] The checked set is ordered repository-path first.
+- R-700 [] The foreign path travels on the layout.
+- R-701 [] `bundleCreate` exposes an explicit bundle version.
+- R-702 [] The bundle reader parses and validates the `@filter` capability.
+- R-703 [] A typed refusal for cross-format bundle prerequisites.
+- R-704 [] A written reftable is equivalent-under-readback, with a byte-identical prefix.
+- R-705 [] The `FileSystem` port gains an optional `atomicRename`.
+- R-706 [] Interop asserts the stack invariant, not its shape.
+- R-707 [] tsgit gains a `packRefs` surface, and orphan cleanup lives there.
+- R-708 [] The reftable reader refuses hostile input, including input git accepts.
+- R-709 [src/repository/resolve-layout.ts, src/repository/find-layout.ts, src/application/primitives/path-layout.ts] the `commonDir` argument models the `commondir` file, not the env split.
+- R-710 [src/repository/resolve-layout.ts, src/repository/validate-options.ts] a relative `commonDir` resolves against `cwd`.
+- R-711 [src/repository/resolve-layout.ts, src/repository/find-layout.ts] the `commonDir` argument overrides the `commondir` file.
+- R-712 [src/repository/resolve-layout.ts] a supplied `commonDir` suppresses `core.bare`.
+- R-713 [src/repository/resolve-layout.ts, src/repository/find-layout.ts, src/application/commands/list-worktrees.ts] a `commonDir` equal to `gitDir` is normalised away but remembered.
+- R-714 [src/repository/find-layout.ts, src/repository/resolve-layout.ts, src/repository/validate-options.ts] unusable-`commonDir` handling is route-appropriate.
+- R-715 [src/repository/resolve-layout.ts, src/repository/find-layout.ts] the override applies in the routes, before candidate validation.
+- R-716 [src/repository/resolve-layout.ts] the found-nothing bootstrap ignores `commonDir`.
+- R-717 [src/repository/fixed-entry-layout.ts, src/index.browser.ts] `resolveFixedEntryLayout` takes one overrides object.
+- R-718 [src/application/primitives/read-object.ts, src/application/primitives/object-resolver.ts, src/application/primitives/walk-commits.ts, src/application/primitives/internal/commit-date-walk.ts, src/application/primitives/internal/blob-source.ts, src/application/commands/bundle-verify.ts] Read-path hash verification is opt-in.
+- R-719 [src/domain/concurrency/derive-limits.ts, src/ports/context.ts, src/adapters/node/node-concurrency.ts, src/index.node.ts, src/index.browser.ts, src/index.default.ts] Concurrency limits derive from the limiting resource.
+- R-720 [src/application/primitives/pack-registry.ts, src/application/primitives/internal/pack-offset-table.ts, src/application/primitives/internal/pack-positions.ts, src/domain/storage/pack-index.ts, src/domain/storage/rev-index.ts] Pack successor lookup is lazy and `.rev`-first.
+- R-721 [src/repository/wrap-fs-validator.ts, src/repository/compose-adapters.ts, src/adapters/node/node-file-system.ts] First-party read containment is single-authority.
+- R-722 [src/ports/context.ts, src/application/primitives/read-object.ts, src/application/primitives/config-read.ts, src/application/primitives/config-scoped-read.ts, src/application/primitives/ref-store.ts, src/application/primitives/internal/loose-oid-cache.ts, src/application/primitives/internal/shallow-set.ts, src/application/primitives/internal/read-commit-graph.ts, src/application/commands/fsck.ts] Caches key on a session token.
+- R-723 [src/application/primitives/internal/resolve-tree-path.ts, src/domain/objects/tree-cursor.ts] Cursor descent keeps the duplicate-name refusal. Superseded by R-752: the duplicate-entry-name refusal on read paths and the unpinned premise it rested on.
+- R-724 [src/application/commands/maintenance.ts, src/repository.ts, src/index.ts] `maintenance` command with commit-graph write and gc-lite. Refused: commit-graph + gc-lite · Stay parked. Superseded by R-731: the gc task's prune-loose semantics (replaced by the cruft-pack lifecycle).
+- R-725 [src/application/primitives/apply-changeset.ts] Checkout progress text is completion-ordered.
+- R-726 [src/application/primitives/read-head-tree.ts, src/application/primitives/internal/flatten-raw.ts] FlatTree cache keys on `(rootTreeOid, maxDepth)`. Superseded by R-869: the FlatTree cache's 1/16-of-deltaCacheMaxBytes sizing and its silent over-cap drop.
+- R-727 [src/application/primitives/object-resolver.ts, src/domain/objects/commit.ts] Parsed-commit memo is a byte-capped LRU. Superseded by R-869: the byte cap as the parsed-object memo's primary bound.
+- R-728 [src/application/primitives/fetch-pack.ts] Clone pack quarantine matches git, with tidy unlink.
+- R-729 [tooling/profile-digest.ts, tooling/profile-baseline.ts, docs/perf/baseline.json] Perf baseline records tick totals.
+- R-730 [] Remediation ships as one PR.
+- R-731 [src/application/commands/maintenance.ts, src/domain/storage/cruft-pack.ts] gc uses cruft packs. Refused: Consolidate à la `repack -A -d`, cruft off · Full cruft-pack parity.
+- R-732 [src/application/commands/maintenance.ts] gc consolidates existing packs. Refused: Consolidate despite inflation.
+- R-733 [src/application/commands/maintenance.ts] gc repacks promisor objects separately.
+- R-734 [src/domain/commit/commit-graph-writer.ts, src/domain/commit/commit-graph.ts, src/application/primitives/internal/read-commit-graph.ts] Commit-graph supports the overflow chunk.
+- R-735 [src/adapters/node/node-compressor.ts] The Node compressor's size gate trades event-loop stall, not throughput.
+- R-736 [src/application/primitives/pack-registry.ts, src/application/primitives/object-resolver.ts] The delta-base cache is a separate, additive budget — not a fraction. Superseded by R-869: the delta-base cache's default sizing rule and the documented family total.
+- R-737 [] Reflog lenient read is a RefStore seam verb. Adopted: as recommended.
+- R-738 [] Reftable lenient reflog read aliases the structural read. Adopted: as recommended.
+- R-739 [] Lenient reflog reads extend to every pinned reader.
+- R-740 [] Branch rename moves the reflog through a moveReflog verb.
+- R-741 [] Reflog parsers drop an unterminated final line.
+- R-742 [] Reflog line parser refuses a zero timestamp. Adopted: as recommended.
+- R-743 [] Reflog expire always rewrites. Adopted: as recommended.
+- R-744 [] Reflog delete out-of-range is a silent no-op.
+- R-745 [] Reflog rewrite serializer always emits the message TAB. Adopted: as recommended.
+- R-746 [] Reflog results carry no skipped-line count. Adopted: as recommended.
+- R-747 [] Reflog rewrite channel is byte-faithful.
+- R-748 [src/domain/objects/tree.ts, src/domain/fsck/validate-tree.ts, src/application/primitives/internal/flatten-raw.ts, src/application/primitives/internal/resolve-tree-path.ts, src/domain/diff/tree-diff.ts] Tree byte-sensitivity unification spans every decoding read path. Refused: The two object-parse sites now, fsck separately · `tree.ts` only, as the backlog entry literally says.
+- R-749 [src/domain/objects/tree.ts, src/application/primitives/write-tree.ts, src/public-types.ts] TreeEntry is branded and minted only through its factory.
+- R-750 [src/domain/objects/tree-entry-bytes.ts, src/domain/objects/tree.ts, src/domain/fsck/validate-tree.ts, src/application/primitives/internal/flatten-raw.ts, src/application/primitives/internal/resolve-tree-path.ts] Entry-name byte faults are one classifier the consumers map. Refused: Two exports — a thrower for the parse sites, a boolean for fsck · No shared module; fix each site in place.
+- R-751 [src/domain/objects/tree-entry-bytes.ts, src/domain/fsck/validate-tree.ts] Byte keys are built from char codes, not a text decoder.
+- R-752 [src/domain/objects/tree.ts, src/application/primitives/internal/resolve-tree-path.ts, src/application/primitives/internal/flatten-raw.ts, src/domain/fsck/validate-tree.ts] Tree read paths accept duplicate entry names.
+- R-753 [src/domain/objects/tree.ts, src/application/primitives/internal/flatten-raw.ts, src/application/primitives/internal/resolve-tree-path.ts, src/application/primitives/build-index-from-tree.ts, src/application/primitives/apply-changeset.ts, src/application/commands/merge.ts] Name-shape refusals move to worktree materialisation.
+- R-754 [src/domain/objects/tree.ts, src/domain/fsck/validate-tree.ts, src/domain/objects/tree-entry-bytes.ts] The tree parse tier separates malformed from bad. Refused: Mode tier only · No change.
+- R-755 [src/domain/fsck/msg-ids.ts, src/domain/fsck/severity.ts, src/domain/fsck/validate-tree.ts] The empty-name fsck message id is removed.
+- R-756 [test/integration/tree-entry-bytes-interop.test.ts] Tree byte-parity pins live in one interop suite.
+- R-757 [src/application/primitives/internal/flatten-raw.ts, src/application/primitives/build-index-from-tree.ts] FilePath stays a string and the sibling collapse is asserted.
+- R-758 [src/domain/objects/tree.ts] The tree-entry factory copies its name bytes.
+- R-759 [src/application/primitives/internal/resolve-tree-path.ts] Path descent matches the whole remaining path.
+- R-760 [src/domain/objects/tree-cursor.ts, src/domain/diff/raw-tree-diff.ts, src/application/primitives/internal/walk-raw-subtree.ts, src/application/primitives/internal/flatten-raw.ts] The cursor-name decoder swap widens the emit surface.
+- R-761 [src/application/primitives/internal/resolve-tree-path.ts] Path descent scans the whole directory and returns the first match.
+- R-762 [src/application/primitives/internal/resolve-tree-path.ts] Path descent walks git's prefix boundaries.
+- R-763 [src/domain/fsck/validate-tree.ts, src/domain/objects/tree-entry-bytes.ts] fsck implements git's dotgit alias matrix.
+- R-764 [src/domain/objects/tree.ts] Parsed entries view one private per-tree copy.
+- R-765 [src/application/commands/archive.ts] Archive refuses what git archive refuses.
+- R-766 [src/domain/objects/file-mode.ts] Mode matching canonicalises leading zeros.
+- R-767 [src/application/primitives/build-pack.ts] Delta emission is opt-in per caller.
+- R-768 [src/domain/storage/delta-encode.ts, src/application/primitives/internal/deltify.ts] Selection splits a pure codec from a lazy window.
+- R-769 [src/application/primitives/build-pack.ts, src/domain/storage/pack-writer.ts] Pack entry metas are identified triples in emission order.
+- R-770 [src/domain/storage/delta-encode.ts] The base index is two Int32Arrays over fixed blocks.
+- R-771 [src/application/commands/internal/fsck/object-cache.ts, src/application/primitives/object-resolver.ts] Both delta-chain readers accept git's full depth. Superseded by R-1019: the reader cap at git's default depth and the writer clamp at 50 that served it.
+- R-772 [src/application/primitives/internal/deltify.ts] Window memory bounds residency; there is no per-object cap.
+- R-773 [src/application/primitives/config-read.ts] The pack config surface is window, depth and window memory.
+- R-774 [src/domain/storage/pack-writer.ts] Every emitted delta is an offset delta.
+- R-775 [src/application/primitives/build-pack.ts] Determinism is pinned by two equality tests.
+- R-776 [src/domain/storage/pack-writer.ts] The pack writer entry becomes a discriminated union.
+- R-777 [src/domain/storage/delta-encode.ts] A delta is accepted only when it is smaller deflated.
+- R-778 [src/application/primitives/read-object.ts] Object metadata is read through its own primitive.
+- R-779 [src/application/primitives/internal/index-pack.ts, src/application/primitives/fetch-pack.ts] Pass 2 resolves deltas root-down, not by ordinal sweep.
+- R-780 [src/application/primitives/internal/pack-records.ts] The record arrays grow geometrically, never sized from the declared count. Refused: Allocate up front · An array of objects. Adopted: as recommended.
+- R-781 [src/application/primitives/internal/index-pack.ts, src/ports/hash-service.ts] Base-entry oids are computed through the incremental hasher. Refused: Keep the concatenated buffer · Incremental on Node, concatenated elsewhere, behind a capability probe. Adopted: as recommended.
+- R-782 [src/application/primitives/internal/index-pack.ts, src/ports/file-system.ts] Pass 2 reads at arbitrary offsets through `readSlice`. Refused: Hold one `openWithNoFollow(path, 'read')` `FileHandle` · Add an optional `FileSystem` capability for scoped random reads, with option 1 as fallback. Adopted: as recommended.
+- R-783 [src/application/primitives/internal/index-pack.ts, src/application/commands/bundle-verify.ts] The in-memory walk shares the streaming indexer. Refused: Keep the old pipeline · Replace `walkPackEntries` with a validate-only entry point returning nothing, since its one caller discards the array. Adopted: as recommended.
+- R-784 [src/application/primitives/internal/index-pack.ts] The unresolved-delta refusal adopts git's counting shape. Refused: Keep both strings byte-identical · Option 2 plus structured `unresolvedCount` / `firstUnresolvedOffset` fields on `TsgitError.data`.
+- R-785 [src/application/primitives/internal/index-pack.ts] A zero or forward OFS base offset is refused as out of bound. Refused: Widen the guard · Leave the guard as-is; a zero distance keeps falling through. Adopted: as recommended.
+- R-786 [src/application/primitives/internal/index-pack.ts] The index pass keeps git's uncapped delta depth. Refused: Refuse beyond `MAX_DELTA_CHAIN_DEPTH` · No depth cap, but a path-bytes budget.
+- R-787 [src/application/primitives/internal/index-pack.ts, src/application/primitives/internal/pack-records.ts, src/application/primitives/fetch-pack.ts] The indexer splits an I/O module from a pure record store. Refused: One new module, `internal/index-pack.ts` · Keep everything in `fetch-pack.ts`. Adopted: as recommended.
+- R-788 [src/application/primitives/internal/index-pack.ts, src/application/commands/bundle-verify.ts] One byte-capped base cache, on its own measured budget.
+- R-789 [src/domain/storage/pack-order.ts, src/domain/storage/pack-index.ts, src/domain/storage/rev-index.ts, src/application/primitives/internal/write-pack-artifacts.ts] The idx and rev serializers take the oid slab.
+- R-790 [src/application/primitives/build-pack.ts, src/domain/storage/pack-order.ts, src/application/commands/pack-objects.ts, src/application/commands/internal/gc-pipeline.ts] The oid slab is born in `buildPack`.
+- R-791 [test/bench/support/fixture-scratch.ts, test/bench/checkout.bench.ts, test/bench/maintenance.bench.ts] Bench fixture copies live in `fixture-scratch.ts`. Refused: Extend `test/bench/support/write-scratch.ts` · Put it in `fixture-generator.ts`.
+- R-792 [test/bench/checkout.bench.ts] `checkout.bench.ts` copies the fixture once per scenario per tier. Refused: Small tier only · One copy per tier shared by both scenarios.
+- R-793 [test/bench/support/fixture-generator.ts] The generator replaces a cached fixture that fails its identity probe. Refused: Identity probe, then throw a distinct error · Identity plus `git status --porcelain` cleanliness.
+- R-794 [test/bench/support/fixture-generator.ts] `FIXTURE_GENERATOR_VERSION` stays at 3. Refused: Bump to 4 as briefed.
+- R-795 [test/bench/describe.bench.ts, test/bench/name-rev.bench.ts] Tag-writing benches keep writing to the shared fixture. Refused: Move both onto scratch copies · Leave as-is and add a mechanical no-write check on `fixture.cwd`.
+- R-796 [package.json, .claude/workflow.md] `check:deps` excepts `@cloudflare/workers-types`. Refused: Exception plus a Dependabot `ignore` and a manual cadence · No exception; pin and bump on a cadence.
+- R-797 [.github/workflows/bench.yml] The bench fix is proved by two nightly dispatches before merge. Refused: One dispatch · Label the pull request `bench` so `benchmark-compare` runs.
+- R-798 [test/bench/support/scaled-bench.ts, test/bench/support/fixture-generator.ts, tooling/profile.ts, tooling/bench-memory.ts] Scaled benches skip only when the fixture is unavailable.
+- R-799 [tooling/gen-bench-fixture.ts, test/bench/support/fixture-prune.ts] Stale fixture caches are reclaimed only on an explicit prune.
+- R-800 [test/bench/support/bench-dsl.ts, tooling/bench-to-snapshot.ts] The zero-sample guard lives in both the bench DSL and the snapshot converter. Refused: DSL `throws: true` only · Converter refusal only.
+- R-801 [.github/workflows/ci.yml] The benchmark-snapshot job bounds the run-phase hang with a timeout. Refused: Accept the hang unbounded · Drop `throws` to avoid the hang.
+- R-802 [tooling/bench-to-snapshot.ts] The converter's refusal is a separate exported guard called from main only. Refused: Inside `toSnapshotEntries` · Inline in `main()`, unexported.
+- R-803 [test/bench/fetch-pack.bench.ts] The fetch-pack bench receives into a fresh memory context per iteration. Refused: One context, every artefact removed after each call · One context, a distinct pack per iteration.
+- R-804 [src/application/primitives/fetch-pack.ts] A re-received identical pack is tolerated before the rename, as git does. Refused: Bench-only in this PR; escalate the receive-path fix as a follow-up · Catch `FILE_EXISTS` after the rename and return the existing artefacts.
+- R-805 [docs/adr/724-maintenance-command-with-commit-graph-and-gc-lite.md] R-724 carries one bare superseded-status line plus a bullet naming R-732 and R-733. Refused: One bare status line; the three-ADR nuance only in the block quote · Declare `supersedes: 724` in R-732 and R-733 too.
+- R-806 [docs/BACKLOG.md] The completed backlog entry 30.3 cites R-752. Refused: Waive the whole backlog file as history · Drop the `ADR-` prefix so the sweep stops matching.
+- R-807 [docs/understand/security.md] The security page cites R-721 for the root-set model. Refused: Waive the file · Cite R-721 and refer to R-541 by title only.
+- R-808 [tooling/bench-summarize.ts] bench-summarize exports its pure functions in place and guards main. Refused: A new render module with a thin CLI wrapper · Share the raw-report types with `bench-to-snapshot.ts`.
+- R-809 [tooling/bench-summarize.ts] A tsgit-only row renders an em dash and n/a; a no-tsgit row keeps the missing marker. Refused: tsgit-only: an italic `_not run_` marker; no-tsgit: `_missing entry_` in the tsgit cell with the baseline still rendered · tsgit-only: an empty baseline cell.
+- R-810 [src/adapters/memory/memory-file-system.ts] The memory adapter's exclusive create refuses any occupant through one predicate. Refused: Add `|| this.directories.has(normalized)` inline in `writeExclusive`, mirroring `symlink` · Extract `private assertUnoccupied(normalized, path): void` that throws.
+- R-811 [src/adapters/memory/memory-file-system.ts, src/ports/file-system.ts] A file at an ancestor segment keeps the memory adapter's own report. Refused: Throw `notADirectory(requestedPath)` from `addDirectoryRecursive`, aligning the path across the seven surfaces · Mirror the node adapter exactly, depth-one `FILE_EXISTS` included.
+- R-812 [test/unit/ports/file-system.contract.ts] Cross-adapter exclusive-create refusals are proven in the port contract suite. Refused: Those rows plus a `test/parity/` scenario projecting the refusal code into the golden · Memory-only unit rows.
+- R-813 [src/ports/file-system.ts] The port's exclusive-create comment names every occupant shape. Refused: Tighten only the occupancy sentence · Leave the wording.
+- R-814 [src/adapters/browser/browser-file-system.ts, test/browser/opfs-roundtrip.spec.ts] The browser adapter maps a directory occupant to FILE_EXISTS and pins it in Playwright. Refused: Out of scope; record the derivation and change nothing · Fix with no end-to-end pin.
+- R-815 [src/adapters/memory/memory-file-system.ts] Non-exclusive write and rename refuse a directory occupant on the memory adapter.
+- R-816 [src/adapters/browser/browser-file-system.ts, test/browser/opfs-roundtrip.spec.ts] The browser adapter maps a directory occupant on write and rename to PERMISSION_DENIED.
+- R-817 [src/adapters/memory/memory-file-system.ts] Renaming a directory into itself refuses before the destination-kind check, as linux does. Refused: The same clause after the file-or-symlink check · Out of scope.
+- R-818 [src/adapters/memory/memory-file-system.ts] Non-exclusive writes refuse a symlink leaf with PERMISSION_DENIED on the memory adapter. Refused: Out of scope · Refuse in `write`, `writeStream` and `writeUtf8` but not `appendUtf8`.
+- R-819 [test/unit/ports/file-system.contract.ts, .github/workflows/ci.yml] Node-side write and rename refusal codes are pinned in the posix-only integration suite. Refused: Strict codes in the contract suite; convert any row Windows rejects to the enumerated-pair precedent · Tolerant contract rows only; strict codes memory-side alone. Superseded by R-824: the tolerant write and rename refusal rows in the shared contract suite.
+- R-820 [src/adapters/node/path-policy.ts, src/adapters/node/node-file-system.ts] A fourth `PathPolicy` flag gates the node adapter's rename-kind emulation. Refused: Reuse `honoursNoFollow` · A separate adapter-internal capability record injected beside `PathPolicy`.
+- R-821 [test/integration/posix-only/node-fs-write-rename-refusals.test.ts] The posix-only root-rename row accepts both codes POSIX allows. Refused: A per-platform expectation branching on `process.platform` · Swap the arrangement for the sibling non-empty directory.
+- R-822 [src/ports/file-system.ts, test/integration/win-only/node-fs-windows-rename-refusals.test.ts] Windows ancestor-fault rename reports are documented in their Windows shape. Refused: Normalise them to the POSIX shape inside the adapter · Leave them undocumented.
+- R-823 [src/ports/file-system.ts, src/adapters/node/node-file-system.ts] `atomicRename` is atomic only where the platform renames in one step. Refused: Make `atomicRename` refuse the replacing arrangement · Say nothing.
+- R-824 [test/unit/ports/file-system.contract.ts] Write and rename refusal rows in the shared contract suite assert exact codes. Refused: Keep every row tolerant · Strict codes on the three `rename` refusal rows, `write` stays tolerant.
+- R-825 [src/adapters/node/node-file-system.ts] The Windows replace arm removes the empty destination first and maps its errno.
+- R-826 [src/domain/storage/delta-policy.ts, src/application/primitives/build-pack.ts] Delta emission orders by name hash, with an optional recency tiebreak.
+- R-827 [src/application/primitives/build-pack.ts] buildPack takes identified objects, not a bare oid array.
+- R-828 [src/application/primitives/walk-tree.ts, src/domain/storage/pack-name-hash.ts] Name hashes fold during the tree walk, and walkTree gains opt-in path bytes.
+- R-829 [src/domain/storage/pack-name-hash.ts] tsgit implements name-hash version 1 only.
+- R-830 [src/application/commands/pack-objects.ts] Name hashing is walk-tier only; bitmap-tier objects hash to zero.
+- R-831 [src/application/primitives/internal/deltify.ts] The bound and promotion heuristics ship with ordering, measured in stages.
+- R-832 [src/application/primitives/build-pack.ts, src/domain/storage/delta-policy.ts] Mixed recency presence in one pack input is refused.
+- R-833 [src/application/primitives/internal/deltify.ts] Max-depth non-admission lands with best-base promotion.
+- R-834 [src/application/primitives/internal/deltify.ts] The 50-byte delta floor is a fourth measured stage.
+- R-835 [src/application/primitives/internal/deltify.ts] The search bound replicates git's unsigned underflow.
+- R-836 [src/application/primitives/types.ts, src/application/primitives/walk-tree.ts, src/application/primitives/internal/closure-engine.ts] `skipTree` is an optional member of the public `WalkTreeOptions`.
+- R-837 [src/application/primitives/internal/closure-engine.ts] The closure prune covers uninteresting trees as well as emitted ones.
+- R-838 [src/application/primitives/types.ts, src/application/primitives/walk-commits.ts, src/application/primitives/walk-commits-by-date.ts, src/application/primitives/internal/commit-date-walk.ts] `until` accepts a set as well as an array on both public commit walks.
+- R-839 [src/application/primitives/internal/read-commit-meta.ts] A commit the graph does not serve carries an infinite generation.
+- R-840 [src/application/primitives/merge-base.ts] merge-base orders its paint by generation then date, with or without a graph. Superseded by R-1114: the date-only comparator when min_generation is 0 without corrected commit dates.
+- R-841 [src/application/commands/name-rev.ts, src/domain/name-rev/cutoff.ts] name-rev's generation cutoff replaces the date cutoff when the target has one.
+- R-842 [src/application/commands/push.ts] push drops negatives it does not hold before computing the closure.
+- R-843 [src/application/commands/push.ts] push computes its closure at the bitmap tier.
+- R-844 [src/application/commands/blame.ts] blame -L swaps inverted bounds as git does.
+- R-845 [src/application/primitives/merge-base.ts] The single merge base is the newest, as git prints it.
+- R-846 [src/application/primitives/walk-commits.ts, src/application/primitives/internal/closure-not-marks.ts] The commit walk queues each pending id once and bounds distinct pending ids.
+- R-847 [src/application/primitives/internal/closure-not-marks.ts] A not-side tree below a missing object is left unmarked, as git does.
+- R-848 [src/domain/commit/commit-graph.ts, src/application/primitives/internal/read-commit-graph.ts] Corrected commit dates are a chain-wide verdict.
+- R-849 [src/application/primitives/internal/read-commit-graph.ts] An out-of-range commit-graph parent position degrades the graph to absent.
+- R-850 [src/application/primitives/config-read.ts, src/application/primitives/internal/repo-state.ts] Config is read once per command, at the operational gate.
+- R-851 [src/application/primitives/internal/object-caches.ts, src/application/primitives/read-head-tree.ts, src/domain/storage/lru-cache.ts] Derived object caches are bound by entries, on explicit budgets. Superseded by R-869: the default valve numbers (a 16 MiB parsed-memo valve and an 8 MiB FlatTree valve at every hash width) and the memo's 256 B fixed-overhead charge.
+- R-852 [src/application/primitives/pack-registry.ts, src/application/primitives/internal/object-caches.ts] The delta-base cache honours `core.deltaBaseCacheLimit`, at git's default. Superseded by R-869: the documented ~136 MiB cache family total.
+- R-853 [src/domain/storage/lru-cache.ts] `LruCache.set` reports an over-cap refusal as a boolean.
+- R-854 [src/ports/context.ts, src/application/primitives/object-resolver.ts] The loose-object cache stores `{ type, content }`, not header-prefixed bytes.
+- R-855 [src/application/primitives/internal/repo-state.ts, src/application/primitives/ref-store.ts] HEAD freshness is the gate's `lstat` identity, and adapters without inodes re-read.
+- R-856 [src/application/primitives/ref-store.ts] The HEAD slot is keyed on Context identity, not on the session.
+- R-857 [src/application/commands/reflog.ts] `reflog expire` follows git's reachability rule. Superseded by R-865: the 90-day and 30-day expire defaults it carried forward from R-064.
+- R-858 [src/application/primitives/pack-registry.ts, src/application/primitives/config-read.ts] The explicit delta-base budget option suppresses the config key.
+- R-859 [src/application/primitives/internal/repo-settings-gate.ts, src/application/primitives/internal/repo-state.ts, src/application/primitives/pack-registry.ts] Repo settings are validated at their own tier, not at the operational gate.
+- R-860 [src/application/commands/branch.ts] `branch.create` verifies its start point is a commit.
+- R-861 [src/application/commands/branch.ts] The non-commit branch-point refusal reuses `UNEXPECTED_OBJECT_TYPE`.
+- R-862 [src/application/primitives/write-object.ts, src/application/primitives/internal/repo-settings-gate.ts] The object-write entry is a repo-settings boundary.
+- R-863 [src/domain/objects/git-object.ts, src/application/primitives/object-resolver.ts, src/application/primitives/internal/blob-source.ts, src/application/primitives/read-object.ts, src/application/primitives/cat-file-batch.ts] A size-lying loose header serves a blob's real bytes and refuses a commit, tree or tag. Superseded by R-907: whole-object reads of a size-lying loose blob serve its real bytes.
+- R-864 [src/application/primitives/internal/ref-target.ts, src/domain/objects/parse-acceptance.ts, src/application/primitives/internal/blob-source.ts, src/application/primitives/update-ref.ts, src/application/primitives/read-object.ts, src/application/primitives/stream-blob.ts, src/application/commands/clone.ts, src/application/commands/tag.ts] Ref updates verify their target as git's ref transaction does.
+- R-865 [src/application/commands/reflog.ts] `reflog expire` defaults follow git's binary (30/90), not git's documentation.
+- R-866 [src/domain/reflog/expire-policy.ts, src/domain/refs/ref-glob.ts, src/domain/commands/error.ts, src/application/primitives/config-read.ts, src/application/commands/reflog.ts] `reflog expire` honours `gc.reflogExpire`, `gc.reflogExpireUnreachable` and `gc.<pattern>.*`.
+- R-867 [src/application/commands/reflog.ts, src/application/primitives/resolve-ref.ts, src/domain/refs/ref-candidates.ts] `reflog expire` resolves its target as git's `repo_dwim_log` does, and does nothing without one.
+- R-868 [src/application/primitives/ref-store.ts, src/application/primitives/internal/repo-state.ts] A symlinked `HEAD` whose link text is not a valid refname is read through.
+- R-869 [src/application/primitives/internal/object-caches.ts] Cache byte valves are width-aware and charged at measured cost.
+- R-870 [src/domain/error-data-code.ts, src/domain/objects/error.ts] Structural error classification lives in the domain.
+- R-871 [src/application/primitives/update-ref.ts, src/application/primitives/types.ts, src/application/primitives/ref-store.ts, src/application/primitives/reftable-transaction.ts, src/application/primitives/reftable-ref-store.ts, src/application/primitives/atomic-write.ts, src/domain/refs/packed-refs.ts, src/application/commands/fetch.ts, src/application/commands/branch.ts, src/application/commands/tag.ts, src/application/commands/remote.ts, src/application/commands/commit.ts, src/application/commands/merge.ts, src/application/commands/reset.ts, src/application/commands/abort-merge.ts, src/application/commands/cherry-pick.ts, src/application/commands/revert.ts, src/application/commands/internal/abort-sequencer-reset.ts] `updateRef` dereferences symbolic refs and deletes as git's ref transaction does.
+- R-872 [src/adapters/memory/memory-file-system.ts, src/ports/file-system.ts] The memory adapter follows symlinks and refuses as the Node adapter does.
+- R-873 [src/ports/file-system.ts, src/application/primitives/internal/path-occupied.ts, src/repository/wrap-fs-validator.ts, src/adapters/node/node-file-system.ts, src/adapters/memory/memory-file-system.ts, src/adapters/browser/browser-file-system.ts] The `FileSystem` port gains an optional non-throwing no-follow presence probe.
+- R-874 [src/application/primitives/ref-store.ts, src/domain/refs/reftable/reftable-block.ts, src/domain/refs/reftable/reftable-stack.ts, src/application/primitives/reftable-transaction.ts, src/application/primitives/resolve-ref.ts, src/application/commands/branch.ts, src/application/commands/tag.ts, src/application/commands/checkout.ts, src/application/commands/internal/revision-name.ts, src/application/commands/internal/fsck/refs-verify.ts, src/application/primitives/atomic-write.ts, src/application/primitives/record-ref-update.ts, src/application/primitives/internal/empty-directories.ts, src/application/primitives/internal/transaction-names.ts, src/domain/refs/ref-name-conflict.ts, src/application/commands/rev-parse.ts, src/application/commands/internal/commit-ish.ts] The ref store follows git's backends for symlinked refs, ref-path directories and transaction name conflicts.
+- R-875 [src/application/commands/remote.ts] `remote.rename` transcribes git's two rename bugs.
+- R-876 [src/domain/config/config-ini.ts, src/application/primitives/update-config-sections.ts, src/application/primitives/config-read.ts] A subsection header names one variable in either spelling.
+- R-877 [src/application/primitives/config-read.ts, src/application/commands/internal/fsck/read-configuration.ts, src/application/commands/internal/fsck/skip-list.ts, src/application/commands/fsck.ts] The `[fsck]` configuration is read in one file-order pass.
+- R-878 [package.json] `check:security` enforces the shipped-dependency audit.
+- R-879 [src/adapters/node/node-file-system.ts, src/adapters/node/node-adapter.ts, src/index.node.ts, src/ports/file-system.ts] The Node adapter serves cheap serial reads synchronously under a turn budget.
+- R-880 [src/adapters/node/node-file-system.ts] The sync budget is one millisecond of clock time and reads are gated at 64 KiB.
+- R-881 [src/index.node.ts, src/adapters/node/node-adapter.ts] The I/O strategy option is a named mode, not a boolean.
+- R-882 [src/application/primitives/pack-registry.ts, src/application/primitives/internal/repo-state.ts, src/application/primitives/config-read.ts] The pack window cache honours git's window keys as upper bounds and refuses malformed values.
+- R-883 [src/adapters/node/fs-operations.ts, src/adapters/node/node-file-system.ts] `NodeFileSystem` takes its injectable operations in one options object.
+- R-884 [src/ports/file-system.ts, src/adapters/node/node-file-system.ts, src/adapters/memory/memory-file-system.ts, src/adapters/browser/browser-file-system.ts, src/repository/wrap-fs-validator.ts, src/application/primitives/internal/read-capped-file.ts, src/application/primitives/config-scoped-read.ts, src/application/primitives/shallow-file.ts, src/application/primitives/read-sparse-checkout.ts] The `FileSystem` port gains optional non-throwing `lstat` and UTF-8 read probes.
+- R-885 [src/adapters/node/node-file-system.ts] Held handles open asynchronously and read synchronously through their descriptor.
+- R-886 [src/adapters/node/node-file-system.ts] `readdir` stays on the threadpool.
+- R-887 [src/application/primitives/pack-registry.ts, src/application/primitives/object-resolver.ts, src/application/primitives/internal/blob-source.ts] An unreadable pack directory is an empty listing with a warning once packs are read first.
+- R-888 [src/adapters/browser/browser-file-system.ts, src/adapters/browser/browser-hash-service.ts] Browser riders stop at handle caching and hashing, without sync access handles.
+- R-889 [src/adapters/adler32.ts, src/adapters/inflate.ts] The adler32 and growable-buffer riders land in this slice.
+- R-890 [src/index.node.ts, src/adapters/node/node-adapter.ts] One sync budget per repository.
+- R-891 [src/repository/read-repository-format.ts, src/application/primitives/config-read.ts] The open-time config read does not seed the session cache.
+- R-892 [tooling/profile-registry.ts] The profile tool gains an explicit `open` workload.
+- R-893 [src/domain/diff/rename-detect.ts] The exact rename pass transcribes git's `find_identical_files`.
+- R-894 [src/domain/diff/rename-detect.ts] `RenameDetectOptions.maxSameIdDeletes` is removed; the exact-pass cap is git's fixed 100.
+- R-895 [src/application/commands/blame.ts] Blame detects renames with the blamed path as the sole destination.
+- R-896 [test/integration/rename-exact-interop.test.ts] The exact rename pass is pinned by a dedicated interop suite.
+- R-897 [test/unit/domain/diff/rename-detect.properties.test.ts] `detectRenames` gains a property-test sibling.
+- R-898 [src/application/primitives/detect-similarity-renames.ts] Symlink-to-regular inexact pairing is deferred to its own change. Superseded by R-899: deferral of symlink-to-regular inexact pairing.
+- R-899 [src/application/primitives/detect-similarity-renames.ts] Non-regular files leave the inexact scoring pools.
+- R-900 [src/domain/diff/rename-detect.ts, src/application/primitives/detect-similarity-renames.ts] Copy-aware exact pairing and rename/copy labelling live in a pure domain module.
+- R-901 [src/application/primitives/detect-similarity-renames.ts] Inexact hydration fingerprints and drops each blob, size-gated on large pools.
+- R-902 [src/application/primitives/read-object.ts, src/application/primitives/detect-similarity-renames.ts] A loose object's size is read from its header alone.
+- R-903 [src/application/primitives/detect-similarity-renames.ts, src/domain/diff/diff-change.ts] `-B` follows git on every pair it breaks, including type changes.
+- R-904 [.size-limit.json] Size limits rise to the measured size when git-mandated behaviour crosses them.
+- R-905 [test/integration/rename-similarity-interop.test.ts, test/integration/rename-exact-interop.test.ts] Rename-parity pins extend the existing interop suites.
+- R-906 [src/domain/diff/rename-detect.ts, src/application/primitives/detect-similarity-renames.ts] `RenameDetectOptions.copyThreshold` is removed; one threshold gates renames and copies.
+- R-907 [src/application/primitives/read-object.ts, src/application/primitives/internal/blob-source.ts, src/application/commands/fsck.ts] Whole-object loose reads bound the inflate to the size claim, like git.
+- R-908 [src/ports/compressor.ts] The Compressor port gains a capped inflate and a head inflate.
+- R-909 [src/domain/diff/line-diff.ts] The line diff transcribes git's xdiff for every consumer.
+- R-910 [src/domain/diff/line-diff.ts] Change compaction always applies git's default indent heuristic.
+- R-911 [src/domain/diff/similarity.ts] Similarity hashing wraps to 32 bits and skips the CR of a CRLF pair.
+- R-912 [src/domain/diff/similarity.ts, src/application/primitives/detect-similarity-renames.ts] Similarity fingerprints are typed arrays, built by packed sort or bucket array.
+- R-913 [vitest.bench.config.ts, tooling/typescript-hooks.mjs, tooling/register-typescript-hooks.mjs, tooling/profile.ts] Benchmarks load natively, through a TypeScript transpile hook.
+- R-914 [src/application/primitives/internal/alternate-chain.ts, src/application/primitives/object-store.ts] Unusable alternates surface as structured diagnostics, never as errors. Refused: `ctx.logger.warn` only · Throw.
+- R-915 [src/repository.ts, src/ports/context.ts, src/index.node.ts, src/adapters/node/node-file-system.ts, src/application/primitives/object-store.ts] Alternates are read through a reader confined to each alternate's objects dir. Refused: One unconfined read-only reader for all alternates · Add alternate dirs to the main adapter's root set.
+- R-916 [src/application/primitives/internal/alternate-chain.ts, src/adapters/memory, src/adapters/browser] An alternate the adapter cannot reach is skipped as `unreachable`. Refused: Throw · Report git's `not-a-directory`.
+- R-917 [src/application/primitives/internal/alternate-chain.ts] Alternate paths are canonicalised by a realpath walk through the port. Refused: Runtime-supplied realpath capability · Lexical collapse only.
+- R-918 [src/application/primitives/object-store.ts, src/application/primitives/pack-registry.ts, src/application/primitives/internal/loose-oid-cache.ts, src/application/primitives/internal/midx-source.ts, src/application/primitives/path-layout.ts] Each object directory is an explicit object source. Refused: A per-source derived `Context` via `deriveContext` · One merged registry over all sources.
+- R-919 [src/application/commands/fsck.ts, src/application/commands/internal/fsck] fsck audits every object source. Refused: Alternates count for connectivity only · Primary only. Superseded by R-1108: auditing non-local object sources when full is false.
+- R-920 [src/application/commands/internal/fsck/types.ts] Pack-class fsck findings carry their objects dir. Refused: Base name only · Absolute path in `pack`.
+- R-921 [src/application/primitives/internal/midx-source.ts, src/application/primitives/internal/read-commit-graph.ts, src/application/primitives/pack-registry.ts] Acceleration files are honoured in every source, as git does.
+- R-922 [src/application/primitives/write-object.ts, src/ports/file-system.ts, src/adapters] Writes freshen an existing copy in any source, as git does.
+- R-923 [] `GIT_ALTERNATE_OBJECT_DIRECTORIES` is not supported.
+- R-924 [src/application/primitives/object-store.ts] The alternate chain resolves lazily, once per session. Refused: Eagerly in `openRepository` · Re-read on every miss retry.
+- R-925 [src/adapters/browser, src/ports/file-system.ts] Browser freshen fails and falls back to a local write. Refused: A no-op that reports success · Rewrite the file.
+- R-926 [src/application/primitives/internal/freshen-object.ts, src/application/primitives/internal/loose-oid-cache.ts] Freshen consults the cached loose listing before touching a file. Refused: Call `utimeNow` directly in every source, as git.
+- R-927 [src/application/primitives/internal/read-commit-graph.ts] The commit-graph missing-layer warning goes to the logger only. Refused: Logger and a structured view of the loaded chain · Silent.
+- R-928 [src/application/primitives/internal/blob-source.ts, src/application/primitives/stream-blob.ts] Streamed blob open follows git's per-source stream order.
+- R-929 [src/application/primitives/internal/blob-source.ts] Ref-update object verification reads the type before choosing an order. Refused: Decide inside `locateStream` at the first copy found.
+- R-930 [src/application/primitives/cat-file-batch.ts, src/application/commands/show.ts, src/application/commands/archive.ts, src/application/primitives/build-pack.ts] Every git streaming reader follows the stream order.
+- R-931 [src/application/primitives/internal/write-working-tree-file.ts, src/application/primitives/apply-changeset.ts] A refused streamed checkout leaves git's empty file.
+- R-932 [src/application/primitives/internal/write-working-tree-file.ts] The refused streamed write creates the empty file on refusal. Refused: Create first · Lazy source + a new `writeStream` port contract.
+- R-933 [src/application/commands/archive.ts] `archive` honours `export-ignore` and `export-subst`.
+- R-934 [src/domain/pretty] `export-subst` transcodes through WHATWG decoders, falling back as git's failed iconv. Refused: Byte-transparent · Refuse expansion.
+- R-935 [src/application/primitives/sign-payload.ts, src/application/commands/archive.ts] Signature verification stages the detached signature under the git dir. Refused: Adapter-owned temp file via a `CommandRunner` capability · No verification.
+- R-936 [src/application/commands/internal/gc-pipeline.ts] gc treats an unreadable reflog or worktree gitdir as absent, as git does. Refused: Keep aborting, record a divergence · Faithful plus a logger warning.
+- R-937 [src/application/commands/internal/prune-worktrees.ts] Worktree prune empties a linked admin entry's target, as git does.
+- R-938 [src/ports/command-runner.ts, src/adapters/node, src/application/primitives/internal/run-filter-process.ts] The command runner gains an optional duplex spawn for long-running filters. Refused: Batch every path for a driver into one `run()` · Defer and record the divergence.
+- R-939 [src/application/commands/internal/misspelt-revision.ts] The misspelt-revision filename probe follows `..` outside the worktree, as git does.
+- R-940 [src/application/commands/rev-parse.ts] revParse returns git's ordered revision list.
+- R-941 [src/application/primitives/resolve-oid-prefix.ts, src/application/primitives/internal/ambiguous-candidates.ts] An ambiguous abbreviated id lists every candidate, as git does.
+- R-942 [src/application/commands/push.ts] Push reports client-side rejections per ref, as git does.
+- R-943 [src/application/commands/push.ts, src/application/commands/internal/receive-pack-client.ts] Push speaks report-status-v2 and applies its ref rewrites, as git does.
+- R-944 [src/application/commands/fetch.ts, src/application/commands/pull.ts] Fetch reports rejected ref updates per ref, as push does.
+- R-945 [src/application/commands/merge.ts, src/application/commands/pull.ts] Merge gains git's squash, no-commit, strategy and log options, and honours mergeoptions.
+- R-946 [src/application/commands/pull.ts] Pull refuses divergent branches unless told how to reconcile them, as git does.
+- R-947 [src/domain/merge/three-way-tree.ts, src/application/commands/merge.ts] Merge detects file and directory renames as git's ort does.
+- R-948 [src/domain/regex/extended-regex.ts, src/application/commands/internal/commit-message-search.ts] Message search bounds back-reference matching with a step budget.
+- R-949 [src/application/primitives/internal/index-lock.ts, src/application/primitives/internal/smudge-racily-clean.ts] Index writes smudge racily-clean entries as git's `do_write_index` does. Refused: Explicit up-to-date marker · Pin the clock in the flaky test only.
+- R-950 [src/domain/eol, src/application/primitives/resolve-conversion.ts, src/application/primitives/internal/convert-blob.ts, src/application/primitives/internal/apply-clean-filter.ts, src/application/primitives/internal/apply-smudge-filter.ts, src/application/primitives/resolve-filter-driver.ts] Conversion extends the clean/smudge pipeline into one composed primitive. Refused: A separate EOL primitive beside the filter step at each site · A `FileSystem` port decorator converting on read and write.
+- R-951 [src/application/primitives/internal/read-gitattributes.ts, src/application/primitives/apply-changeset.ts, src/application/commands/add.ts, src/application/commands/archive.ts] Attribute providers take a direction. Refused: Four named factories · Keep the worktree-only provider for checkout writes.
+- R-952 [src/domain/commands/error.ts, src/domain/eol/crlf-conversion.ts, src/application/primitives/internal/convert-blob.ts] The safecrlf refusal carries the path, the loss direction and the line-ending counts.
+- R-953 [src/application/commands/add.ts, src/application/commands/stash.ts] safecrlf warnings are notices on the command result. Refused: `ctx.logger.warn` with a context object · Both.
+- R-954 [src/application/commands/add.ts, src/application/commands/stash.ts, src/application/primitives/internal/clean-order.ts] `core.safecrlf=true` serialises conversion and object writes in index order.
+- R-955 [src/domain/eol/ident.ts, src/domain/eol/ident-transform.ts, src/application/primitives/internal/write-working-tree-file.ts, src/application/primitives/apply-changeset.ts, src/application/commands/archive.ts] `ident` ships in this run with both of git's expanders. Refused: Collapse only · Refuse with `UNSUPPORTED_OPERATION` when `ident` engages.
+- R-956 [src/domain/merge/strategy-options.ts, src/domain/merge/three-way-tree.ts, src/application/primitives/build-content-merger.ts, src/application/primitives/internal/merge-rename-config.ts, src/application/commands/merge.ts, src/application/commands/add.ts, src/application/commands/cherry-pick.ts, src/application/commands/revert.ts, src/application/commands/rebase.ts, src/application/commands/stash.ts, src/application/commands/pull.ts] Renormalization covers every merge-ort consumer and `add --renormalize`. Refused: `merge -X renormalize` and `add --renormalize` only · Full scope without the modify/delete rule.
+- R-957 [src/ports/context.ts, src/adapters/node, src/adapters/browser, src/adapters/memory, src/domain/eol/crlf-action.ts] The native line ending is adapter-supplied. Refused: Always lf · An `openRepository` option.
+- R-958 [src/application/commands/status.ts, src/application/primitives/internal/index-lock.ts] `status` is an occasional index writer under the optional lock.
+- R-959 [src/application/commands/status.ts, src/application/primitives/internal/index-lock.ts] `status` takes the optional lock after the refresh and verifies the trailer. Refused: Lock before the read · git's order, lock only when a write is pending.
+- R-960 [src/application/commands/status.ts, src/application/primitives/internal/is-entry-stat-clean.ts] `status` writes when an entry was refreshed or any entry is racy. Refused: Only moved stat data · Refreshed or racy, nanosecond `isRacy`.
+- R-961 [src/application/commands/status.ts, src/application/primitives/internal/index-lock.ts] Optional-lock and refresh-write failures degrade to a read-only status.
+- R-962 [src/application/commands/status.ts] `GIT_OPTIONAL_LOCKS` is honoured through the context env. Refused: Ignore it · Honour it, treat an invalid value as unset.
+- R-963 [src/domain/git-index/carry-extensions.ts, src/application/primitives/internal/index-lock.ts] Index writes drop unknown extensions. Refused: Forward verbatim · Forward on refresh writes only.
+- R-964 [src/domain/git-index/cache-tree.ts, src/domain/git-index/carry-extensions.ts, src/application/primitives/internal/index-lock.ts] Content-changing writes invalidate the cache-tree along changed paths. Refused: Drop `TREE` · Per-writer transcription. Superseded by R-1009: unpack_trees-class writers leave changed chains invalid where git recomputes the cache-tree.
+- R-965 [src/application/primitives/internal/index-lock.ts, src/domain/git-index/carry-extensions.ts] Index writers declare a write kind that drives extension carry. Refused: Drop `REUC` and `UNTR` on every non-refresh write · An explicit extension list at every call site.
+- R-966 [src/domain/git-index/index-writer.ts] The index orders entries bytewise. Refused: A separate backlog entry.
+- R-967 [src/application/commands/status.ts, src/application/primitives/compare-working-tree-entry.ts] `status` skips filter-driver resolution when no filter is configured. Refused: A literal "no `.gitattributes`" verdict · No memo in this run.
+- R-968 [src/domain/git-index/index-entry.ts, src/domain/git-index/index-parser.ts, src/domain/git-index/index-writer.ts] Index entries carry raw path bytes when the path is lossy. Refused: Lossless escaped string · Refuse.
+- R-969 [src/domain/git-index/index-parser.ts] Index entry paths keep a leading BOM. Refused: Treat a BOM as lossy.
+- R-970 [src/application/commands/commit.ts, src/application/primitives/build-index-from-tree.ts, src/application/primitives/materialize-tree.ts] Raw index path bytes close the tree round trip. Refused: Parse and write only · Option 1 plus the merge engine.
+- R-971 [src/application/primitives/walk-tree.ts] The tree walk yields path bytes only for lossy names. Refused: The existing `pathBytes: true` · A second walk.
+- R-972 [src/domain/git-index/index-path-key.ts] Index writers key entries by path bytes. Refused: Refuse. Superseded by R-981: the NUL-prefixed latin1 encoding of a lossy entry's key.
+- R-973 [src/application/primitives/apply-changeset.ts, src/application/commands/rm.ts, src/application/commands/add.ts] Lossy index entries are never touched on disk. Refused: Refuse on collision only · Leave as is.
+- R-974 [src/application/primitives/apply-changeset.ts, src/application/primitives/internal/write-working-tree-file.ts] Checkout never writes through a leading symlink.
+- R-975 [src/application/primitives/apply-changeset.ts] A skipped lossy write is silent. Refused: Succeed and return a structured list · Throw.
+- R-976 [src/application/primitives/apply-changeset.ts] The write wave creates leading directories sequentially when it writes a symlink. Refused: Always run it · Keep the pool and group writes by the filesystem's folded name.
+- R-977 [src/domain/diff/flat-tree.ts] The merge engine carries raw path bytes.
+- R-978 [src/domain/path/verify-path.ts] The HFS alias check reads raw path bytes. Refused: Write-side callers only · Gate all HFS rules on the platform, as git's `core.protectHFS` default does.
+- R-979 [src/domain/git-index/cache-tree.ts] Cache-tree invalidation cost is accepted. Refused: Precompute lighter projections (gain unmeasured).
+- R-980 [src/domain/pathspec/compile-glob.ts] Pathspecs match lossy entries through a surrogate-escape view. Refused: Exclude lossy entries from literal matches only · A byte-level pathspec matcher. Superseded by R-1033: wildcards matching one code unit of the escape view.
+- R-981 [src/domain/git-index/index-path-key.ts, src/domain/diff/flat-tree.ts] Lossy path keys are escaped paths.
+- R-982 [src/application/commands/merge.ts] Public merge results show the decoded view. Refused: Add `pathBytes?` to every conflict descriptor · Expose the escaped string.
+- R-983 [src/domain/diff/flat-tree.ts] The merge engine switches to escaped paths one consumer group at a time. Refused: One atomic switch · Option 1 without the brand.
+- R-984 [src/domain/git-index/cache-tree.ts] Cache-tree component keys are escaped components. Refused: Keep `latin1` component keys · Option 2 later.
+- R-985 [src/domain/git-index/index-path-key.ts] Caller strings with lone surrogates normalise to the replacement character. Refused: Refuse with a typed error · Accept.
+- R-986 [src/application/commands/add.ts] `add` stages the deletion of a matched tracked path. Refused: Keep lossy entries out of the matching view only.
+- R-987 [src/application/primitives/materialize-tree.ts, src/application/primitives/read-head-tree.ts] Public signatures stay on the decoded view. Refused: Retype the public signatures to escaped keys (breaking).
+- R-988 [src/application/commands/internal/replay-sequence.ts] Cherry-pick and revert refuse staged changes only. Refused: Exempt lossy entries from the clean-tree check for cherry-pick and revert only · Leave the refusal and drop the cherry-pick/revert interop rows.
+- R-989 [src/ports/file-system.ts, src/application/primitives/internal/prune-emptied-directories.ts] The filesystem port removes an empty directory in one call. Refused: Accept the cost · Keep skipping directories that still track an entry, leaving empty directories behind where git removes them.
+- R-990 [src/application/commands/add.ts, src/domain/git-index/directory-file-conflict.ts] add applies git's directory/file replacement on every route. Refused: Fix the fast path only · Route such literals to `addByPathspec`.
+- R-991 [src/application/commands/add.ts, src/domain/git-index/directory-file-conflict.ts] add folds the mirror directory/file replacement. Refused: Leave it out with a backlog entry.
+- R-992 [src/domain/git-index/directory-file-conflict.ts] The directory/file rule is a pure domain module. Refused: Private helpers inside `add.ts`.
+- R-993 [src/application/commands/add.ts] add stages the removal beneath a regular file instead of refusing. Refused: Leave it out with a backlog entry.
+- R-994 [src/application/commands/add.ts] add's removed lists only what git reports. Refused: `removed` holds every dropped entry.
+- R-995 [test/bench/add.bench.ts] add's bench covers a large index. Refused: The existing scenario only.
+- R-996 [src/application/commands/add.ts] add keeps every stage of other unmerged paths.
+- R-997 [src/application/commands/add.ts] add reports a staged unmerged path as modified. Refused: Leave it out.
+- R-998 [src/application/commands/add.ts] An exclusion does not shield an unmerged path from add.
+- R-999 [src/application/commands/add.ts, src/domain/git-index/resolve-undo.ts] add writes resolve-undo when it resolves a conflict.
+- R-1000 [src/application/commands/add.ts, src/domain/pathspec] Only an exact exclusion yields to another cover of an unmerged path.
+- R-1001 [src/application/commands/add.ts] An exact literal silences the drop beneath a resolved unmerged path. Refused: Fast path only; walk rows stay divergent · The design as written; all these rows diverge.
+- R-1002 [src/domain/git-index/carry-extensions.ts, src/application/primitives/internal/index-lock.ts] Resolve-undo merges after the extension carry. Refused: A fifth `resolved` parameter on `carryExtensions`.
+- R-1003 [src/domain/path/verify-path.ts, src/domain/objects/tree-entry-bytes.ts] The `.gitmodules` symlink check ports git's NTFS scan over the rest of the path. Refused: Fix A only, file B and C · Fix A and C, file B.
+- R-1004 [src/domain/path/verify-path.ts, src/domain/working-tree-path.ts] The `.git` alias scan skips a backslash that opens a component.
+- R-1005 [src/domain/git-index/index-parser.ts, test/integration/gitmodules-symlink-alias-interop.test.ts] The parsed-index refusal of a `.gitmodules` symlink alias is pinned as a divergence. Refused: Unit tests only · A new divergence ADR.
+- R-1006 [src/domain/path/verify-path.ts, src/domain/git-index/path-validator.ts, src/application/primitives/internal/index-path-rules.ts] Under Windows path syntax, every index-write surface refuses a backslash.
+- R-1007 [src/application/commands/commit.ts, src/domain/git-index/cache-tree-update.ts, src/application/primitives/internal/update-cache-tree.ts, src/application/primitives/internal/index-lock.ts] commit maintains the cache-tree and writes it into the index before the pre-commit hook. Refused: Keep rebuilding every tree and write no `TREE`: the current defect.
+- R-1008 [src/application/commands/commit.ts, src/application/primitives/internal/index-lock.ts] commit refreshes index stats and rewrites the index when they moved, as git does.
+- R-1009 [src/application/primitives/internal/index-lock.ts, src/domain/git-index/carry-extensions.ts, src/application/primitives/internal/update-cache-tree.ts, src/application/commands/stash.ts] Replace writers repair the cache-tree as unpack_trees does. Refused: Keep R-964's divergence · Prime from the target tree (`prime_cache_tree`): wrong on R1.
+- R-1010 [src/application/primitives/internal/update-cache-tree.ts] A valid cache-tree node is reused on an existence check, without freshening. Refused: Freshen reused subtrees too, keeping today's mtimes · Freshen the root only.
+- R-1011 [src/application/commands/rebase.ts, src/application/commands/internal/replay-sequence.ts] Continuing a stopped pick writes the updated cache-tree. Refused: File a follow-up · Fold `rebase --continue` only.
+- R-1012 [src/application/commands/rm.ts, src/domain/git-index/resolve-undo.ts] rm records resolve-undo and runs during a pending merge, cherry-pick, revert or rebase. Refused: File both as follow-ups.
+- R-1013 [src/ports/file-system.ts, src/adapters/node/node-file-system.ts, src/adapters/memory/memory-file-system.ts, src/adapters/browser/browser-file-system.ts, src/application/primitives/internal/write-working-tree-file.ts, src/application/primitives/apply-changeset.ts] FileSystem.write takes a creation mode and resolves the written file stat. Refused: A new optional `createFile` method with a write+chmod+lstat fallback · Node-only chmod-free creation behind a `PathPolicy` flag.
+- R-1014 [src/domain/git-index/carry-extensions.ts] The untracked cache keeps the forward-or-drop rule. Refused: Maintain `UNTR`: parser, serializer, an EWAH writer, and per-directory invalidation · Drop `UNTR` on every write.
+- R-1015 [test/bench/checkout.bench.ts, test/bench/support/write-scratch.ts] Checkout benches isolate a direction with pre-built copies and a write-scratch mixed fixture.
+- R-1016 [src/application/primitives/internal/write-working-tree-file.ts] Checkout buffers blob writes below 1 MiB. Refused: `core.bigFileThreshold` (default 512 MiB, times the pool width) · Always buffer unless a transform is active.
+- R-1017 [src/application/primitives/compute-changeset.ts, src/domain/diff/index-diff.ts, src/application/commands/status.ts, src/domain/ignore/matcher-stack.ts] Performance parts whose targets are under 1% of the profile ship only on a measured gain. Refused: Implement unconditionally · Defer both.
+- R-1018 [src/application/commands/rebase.ts, src/application/commands/internal/replay-sequence.ts, src/application/primitives/internal/scan-tracked-entries.ts] Continuing a stopped pick refreshes index stats as commit does. Refused: Those routes write `TREE` only, and the refresh becomes a follow-up · Refresh on `rebase --continue` only.
+- R-1019 [src/application/primitives/object-resolver.ts, src/application/primitives/read-object.ts, src/application/commands/internal/fsck/object-cache.ts, src/domain/storage/delta.ts] Readers accept any delta depth; two guards terminate the walk. Refused: Hard bound at 8 191 on top of the guards · Keep 50, add a knob.
+- R-1020 [src/application/primitives/object-resolver.ts, src/application/primitives/read-object.ts, src/application/commands/internal/fsck/object-cache.ts] The cycle guard remembers REF base ids per walk. Refused: Hop counter bounded by the store's total entry count · Per-walk set of every visited (pack instance, offset).
+- R-1021 [src/application/primitives/object-resolver.ts, src/application/primitives/read-object.ts, src/application/commands/internal/fsck/object-cache.ts] A REF delta cycle refuses as an invalid pack entry. Refused: A new `DELTA_BASE_CYCLE { id }` variant · Repurpose `DELTA_CHAIN_TOO_DEEP`.
+- R-1022 [src/application/primitives/object-resolver.ts, src/application/commands/internal/fsck/object-cache.ts] A zero-distance OFS delta refuses as object-not-found. Refused: `INVALID_PACK_ENTRY 'delta base offset is out of bound'`.
+- R-1023 [src/domain/storage/delta-policy.ts] The writer clamps pack.depth at git's 4095 ceiling. Refused: Leave at 50.
+- R-1024 [src/domain/storage/error.ts, src/domain/error.ts, src/application/commands/internal/fsck/stored-corruption.ts] DELTA_CHAIN_TOO_DEEP leaves the error union in 6.0.0. Refused: Keep it as a never-thrown type · Repurpose it for cycles.
+- R-1025 [src/application/primitives/object-resolver.ts, src/application/primitives/pack-registry.ts, src/application/primitives/internal/object-caches.ts] Depth bookkeeping is deleted with the cap. Refused: Leave it computed, never read.
+- R-1026 [test/bench/delta-chain-read.bench.ts, test/bench/support/fixture-generator.ts] The deep-chain bench fixture keeps git's default depth. Refused: Add a deep scenario.
+- R-1027 [src/application/commands/internal/gc-pipeline.ts, src/application/commands/maintenance.ts] gc refuses a corrupt loose object before any durable write. Refused: Refuse, keep today's write order · Skip the liar and pack the rest · Write the real streamed bytes.
+- R-1028 [src/application/primitives/read-object.ts, src/application/primitives/build-pack.ts, src/application/primitives/internal/deltify.ts] The pack-building reader takes the buffered loose tier. Refused: build-pack and deltify drop the carried content and re-read through `readRawObject` · gc-pipeline pre-checks loose candidates.
+- R-1029 [src/domain/error.ts, src/domain/objects/error.ts, src/application/primitives/object-resolver.ts, src/application/primitives/internal/blob-source.ts, src/application/commands/internal/fsck/stored-corruption.ts, src/application/commands/internal/fsck/packed-ref-tips.ts, src/application/commands/internal/fsck/object-cache.ts] A buffered overrun refuses as `LOOSE_OBJECT_CORRUPT` with its id.
+- R-1030 [src/application/commands/internal/gc-pipeline.ts, src/application/commands/maintenance.ts] gc emits no rendered `corrupt loose object` line. Refused: gc logs the `error:` line through `ctx.logger.error({ id })` · The buffered reader logs it at every refusal site.
+- R-1031 [src/application/commands/internal/gc-pipeline.ts] gc packs an in-window truncation and verifies it against the loose copy. Refused: Keep refusing after the write · Refuse before the write, like a past-window overrun.
+- R-1032 [src/application/primitives/internal/object-emit.ts, src/application/primitives/internal/closure-engine.ts, src/application/commands/internal/gc-pipeline.ts] A blob want is typed from its header, never its body. Refused: Pass index entries to the closure as typed blob tips with no read · Keep reading; record the divergence.
+- R-1033 [src/domain/pathspec/compile-pathspec.ts, src/domain/pathspec/match-pathspec.ts, src/domain/refs/ref-glob.ts] Pathspecs match with git's default wildmatch over the escape view's bytes. Refused: A code-unit variant of the same tokenizer and dynamic program · Extend `compileGlob`.
+- R-1034 [src/domain/pathspec/compile-pathspec.ts, src/domain/pathspec/looks-like-pathspec.ts] A pathspec is a wildcard when it holds `*`, `?`, `[` or `\`. Refused: R-037's text, `* ? [` · Today's `* ?`.
+- R-1035 [src/application/commands/add.ts, src/application/commands/internal/resolve-pathspec.ts] `add` refuses an unmatched pathspec under the lock, before any object write. Refused: Refuse after the staging walk, before the index commit · Always buffer the walk.
+- R-1036 [src/application/commands/add.ts] An unmatched glob whose verbatim path exists on disk is not refused. Refused: Globs and literals · Not replicated. Superseded by R-1046: see R-1045.
+- R-1037 [src/domain/commands/error.ts, src/application/commands/checkout.ts] `PATHSPEC_NO_MATCH` carries every unmatched pattern. Refused: First only · A new checkout-specific code.
+- R-1038 [src/application/commands/checkout.ts] `checkout` takes the index lock and reads the index before the pathspec check. Refused: Keep the pre-lock refusal; file K1 as a follow-up.
+- R-1039 [src/domain/describe/match.ts] `describe --match` and `--exclude` use the flags-0 wildmatch on the short tag name. Refused: The new pathspec matcher.
+- R-1040 [src/domain/name-rev/ref-pattern.ts, src/application/commands/name-rev.ts] `name-rev` filters match every `/`-suffix and report abbreviation as data. Refused: No field · Return a pre-shortened name.
+- R-1041 [src/domain/pathspec/compile-glob.ts, src/domain/ignore/parse-gitignore.ts, src/domain/attributes/parse-gitattributes.ts, src/domain/sparse/non-cone.ts] `compileGlob` keeps only the gitignore dialect. Refused: Keep it.
+- R-1042 [src/application/commands/rm.ts] `rm` without `recursive` refuses by match level. Refused: Literals only.
+- R-1043 [.size-limit.json] The browser-bundle cap is raised by the measured delta after the dead-mode offset. Refused: Option 1 plus dropping the ` · Hold the PR at the cap. Superseded by R-1191: the 256-byte and four-double-star pathspec budgets stay.
+- R-1044 [src/domain/working-tree-path.ts, src/application/commands/internal/resolve-pathspec.ts] A pathspec body may hold a backslash on POSIX hosts, for matching only.
+- R-1045 [src/application/commands/add.ts] An unseen literal naming an unignored path on disk is not refused. Superseded by R-1046: see R-1046.
+- R-1046 [src/application/commands/add.ts, src/application/commands/internal/pathspec-intake.ts] `add` reports ignored and sparse entries in additive result fields.
+- R-1047 [src/application/commands/add.ts] `add`'s `force` disables every ignore rule, as git's `-f` does.
+- R-1048 [] The ignored report ships as a `fix`, not a breaking change.
+- R-1049 [src/application/commands/add.ts] A gitlink's HEAD is read from the repository `<path>/.git` leads to.
+- R-1050 [src/application/commands/add.ts] A gitlink whose `<path>/.git` leads to no repository refuses `NOT_A_REPOSITORY`.
+- R-1051 [src/domain/working-tree-path.ts, src/application/primitives/walk-working-tree.ts] The working-tree walk admits a `\`-named entry unless the host uses Windows path syntax.
+- R-1052 [src/application/commands/internal/working-tree.ts] `rm` removes a `\`-named working-tree file under the same host gate.
+- R-1053 [src/application/commands/add.ts, src/application/commands/internal/resolve-pathspec.ts] A literal-only `add` holding an exclusion takes the walk route.
+- R-1054 [src/application/commands/add.ts, src/application/primitives/walk-working-tree.ts] `add` stages an embedded repository as a gitlink, as git does.
+- R-1055 [src/application/primitives/walk-working-tree.ts, src/application/commands/add.ts] A `.git` symlink in an untracked directory is classified by one stat, never walked through.
+- R-1056 [src/application/commands/add.ts] The "adding embedded git repository" hint has no structured analogue.
+- R-1057 [src/domain/commands/error.ts, src/application/commands/add.ts] A selected repository without a resolvable HEAD refuses `NO_COMMIT_CHECKED_OUT`.
+- R-1058 [src/application/commands/add.ts] A type change to a gitlink is reported in `modified`.
+- R-1059 [src/application/primitives/walk-working-tree.ts] The walk yields a directory leaf for a repository through an opt-in hook.
+- R-1060 [src/application/commands/add.ts] A literal beneath an untracked repository stages nothing.
+- R-1061 [src/application/commands/status.ts] `status` lists an untracked repository as its directory.
+- R-1062 [src/application/commands/add.ts] The no-commit refusal comes before any blob write.
+- R-1063 [src/application/primitives/compare-working-tree-entry.ts, src/application/commands/status.ts, src/application/commands/internal/submodule-state.ts] `status` compares a gitlink's HEAD and runs git's dirty check inside the submodule.
+- R-1064 [src/application/commands/status.ts] `status` reports git's submodule flags in an optional `ChangedPath.submodule` field.
+- R-1065 [src/application/primitives/internal/gitlink-head.ts, src/application/commands/add.ts, src/application/commands/internal/embedded-repository.ts] The gitlink reader lives in the primitives tier.
+- R-1066 [src/application/commands/rm.ts] `rm` removes a clean submodule as git does, migrating an embedded `.git` directory.
+- R-1067 [src/application/primitives/compare-working-tree-entry.ts, src/application/primitives/internal/scan-tracked-entries.ts] The symlinked-leading-path check is one memoized scanner per scan.
+- R-1068 [src/application/commands/internal/submodule-state.ts] An invalid submodule ignore value refuses with the config enum error.
+- R-1069 [src/domain/error.ts, src/application/commands/internal/submodule-state.ts] A symlink at a submodule path refuses with its own error code.
+- R-1070 [src/application/commands/internal/submodule-state.ts] A failing child status propagates the child's error unchanged.
+- R-1071 [src/domain/submodule/error.ts, src/application/commands/rm.ts] `rm` refuses while the working `.gitmodules` differs from the index.
+- R-1072 [src/adapters/node/node-file-system.ts, src/domain/error.ts, src/application/primitives/resolve-ref.ts, src/application/commands/status.ts] A loose path too long resolves as unreadable, and `status` reports a broken HEAD as unknown.
+- R-1073 [src/domain/submodule/error.ts, src/application/commands/rm.ts] `rm` refuses to migrate an embedded repository whose path has no `.gitmodules` name.
+- R-1074 [src/application/commands/internal/submodule-absorb.ts, src/application/commands/rm.ts] `rm` absorbs a symlinked `.git` by moving its target and writes the gitfile in place of the link.
+- R-1075 [src/application/primitives/apply-changeset.ts, src/application/primitives/internal/symlinked-leading-path.ts] A checkout write displaces occupants in one serial pass before the write wave.
+- R-1076 [src/application/primitives/apply-changeset.ts, src/application/primitives/find-would-overwrite.ts, src/application/primitives/internal/occupant-clash.ts] The changeset and merge pre-flights share one occupant classifier.
+- R-1077 [src/application/commands/internal/pull-into-void.ts, src/application/primitives/materialize-tree.ts, src/application/primitives/apply-changeset.ts] `pull` into an unborn branch protects ignored occupants.
+- R-1078 [src/application/primitives/apply-changeset.ts, src/application/commands/internal/apply-sparse-checkout.ts] A kept occupant warns through the logger, as git does.
+- R-1079 [src/application/commands/internal/reset-worktree.ts, src/application/commands/abort-merge.ts, src/application/commands/internal/abort-sequencer-reset.ts, src/application/commands/rebase.ts, src/application/commands/internal/rebase-merges-steps.ts, src/application/commands/stash.ts, src/application/commands/merge.ts] The abort, snapshot and refusal-restore callers of the checkout write are fixed here too.
+- R-1080 [src/application/commands/checkout.ts, src/application/primitives/materialize-tree.ts] The forced switch's no-op classification stays a separate fix.
+- R-1081 [src/application/primitives/materialize-tree.ts, src/application/primitives/apply-changeset.ts, src/application/commands/internal/reset-worktree.ts] Reset modes reach the apply as two optional enums.
+- R-1082 [src/application/commands/merge.ts] A true merge snapshots local changes before its strategy, as git does.
+- R-1083 [src/application/commands/rebase.ts] A rebase pick refused by an occupant is rescheduled, as git does.
+- R-1084 [src/application/commands/rebase.ts, src/application/commands/internal/rebase-state.ts] A refused line reschedules on every loop and commit verb.
+- R-1085 [src/application/commands/rebase.ts, src/application/commands/internal/rebase-merges-steps.ts, src/application/commands/internal/reset-worktree.ts] A replay refusal is a typed outcome.
+- R-1086 [src/application/commands/rebase.ts] An emptied interactive pick stays outside this change.
+- R-1087 [src/application/primitives/materialize-tree.ts, src/application/commands/reset.ts, src/application/commands/checkout.ts, src/application/commands/stash.ts, src/application/primitives/internal/reset-worktree.ts] `forceRewriteAll` keeps its name and rewrites only stale entries.
+- R-1088 [src/application/primitives/internal/is-entry-stat-clean.ts, src/application/primitives/internal/occupant-clash.ts] The shared index-stat judge lives in `is-entry-stat-clean.ts`.
+- R-1089 [src/application/primitives/internal/reset-worktree.ts] The merge rewind keeps `unmergedPaths` hidden.
+- R-1090 [src/application/commands/checkout.ts] An unforced switch refreshes a touched entry's stat.
+- R-1091 [src/application/commands/checkout.ts, src/application/commands/stash.ts] Path restore and `stash push` refuse and log as git does.
+- R-1092 [src/application/commands/stash.ts] `stash push` opens with git's index refresh-and-write step.
+- R-1093 [src/application/commands/stash.ts, src/application/commands/reset.ts] `stash push` runs git's whole hard-reset ref tail.
+- R-1094 [src/application/commands/stash.ts] `stash push --keep-index` fires `post-checkout`.
+- R-1095 [src/application/commands/stash.ts] `stash push` has no pending-operation gate.
+- R-1096 [src/application/commands/stash.ts, src/domain/commands/error.ts] `stash apply` reports an unrestored untracked tree with its own error code. Refused: Reuse `STASH_APPLY_WOULD_OVERWRITE { paths }` after the merge · Return `kind: 'applied'` with an `untrackedNotRestored` field.
+- R-1097 [src/application/commands/stash.ts, src/domain/commands/error.ts] A stash merge refusal or conflict carries the unrestored untracked tree. Refused: Report the merge outcome only · The untracked error wins.
+- R-1098 [src/application/commands/stash.ts, src/domain/commands/error.ts] `STASH_APPLY_WOULD_OVERWRITE` keeps git's two refusal classes. Refused: Leave as is, report an impact.
+- R-1099 [src/application/commands/stash.ts] `stash push --include-untracked` writes git's empty-tree untracked commit. Refused: Keep out, report an impact.
+- R-1100 [src/application/commands/stash.ts] `stash apply` and `pop` have no pending-operation gate. Refused: Keep it after the refresh, report an impact.
+- R-1101 [src/application/commands/stash.ts, src/domain/commands/error.ts] `stash apply --index` refuses an index-side conflict before any write.
+- R-1102 [src/application/commands/stash.ts, src/application/primitives/walk-working-tree.ts] `stash push --include-untracked` removes untracked directories holding no file.
+- R-1103 [src/application/commands/stash.ts, src/domain/diff/patch-serializer.ts] The stashed index is judged by git's patch rule, not a three-way merge.
+- R-1104 [src/application/commands/stash.ts] `stash apply --index` resets the index to HEAD and refuses when the index differs from HEAD.
+- R-1105 [src/application/primitives/walk-working-tree.ts] The walker's empty-directory report is an internal hook. Refused: Public: a new `WalkWorkingTreeOptions` field · A second, stash-local walk listing empty directories.
+- R-1106 [src/application/commands/stash.ts] `stash push` keeps the index id of a same-gitlink type change that leads its diff.
+- R-1107 [src/application/commands/fsck.ts, src/application/commands/internal/fsck, docs/use/commands/fsck.md] fsck sets bit 1 for pack, rev-index, bitmap and midx faults, as git 2.56 does.
+- R-1108 [src/application/commands/fsck.ts, src/application/commands/internal/fsck] fsck `full: false` audits the local source only.
+- R-1109 [src/application/commands/stash.ts, docs/use/commands/stash.md] stash apply keeps its result shape when a conflict and an unrestored file coincide.
+- R-1110 [src/application/primitives/internal/gitlink-head.ts, src/application/commands/internal/submodule-absorb.ts, src/application/commands/internal/submodule-state.ts, src/domain/error.ts, docs/use/commands/add.md, docs/use/commands/status.md] a gitfile that names an invalid repository refuses with its own code.
+- R-1111 [src/application/commands/maintenance.ts, src/application/commands/internal/gc-pipeline.ts, src/application/primitives/internal/gc-config-guard.ts, docs/use/commands/maintenance.md, docs/use/commands/gc.md] a malformed lazily-read gc key fails the gc task and the run continues.
+- R-1112 [test/integration/maintenance-interop.test.ts, test/integration/alternates-gc-fsck-interop.test.ts] interop rows rebuild git 2.56's gc failure cascade byte-for-byte.
+- R-1113 [src/application/primitives/pack-registry.ts, src/application/primitives/internal/midx-binding.ts, src/application/primitives/internal/pack-miss-rescan.ts] a midx owner pack that cannot be opened is recovered on the second read.
+- R-1114 [src/application/primitives/merge-base.ts, src/application/primitives/internal/read-commit-meta.ts] merge-base follows git 2.56's paint queue.
+- R-1115 [src/application/commands/branch.ts, src/application/commands/internal/checked-out-branches.ts, src/domain/worktree/error.ts, docs/use/commands/branch.md] `BRANCH_CHECKED_OUT` carries the kind of hold.
+- R-1116 [src/application/commands/fsck.ts] fsck `connectivityOnly` refuses an unreadable loose object, as git 2.56 does.
+- R-1117 [.github/actions/setup-git, .github/workflows/ci.yml] CI installs git from the git-core PPA and asserts 2.56.x on Linux.
+- R-1118 [.github/workflows/ci.yml, .github/actions/setup-git] the macOS interop leg runs on macos-26, and the non-Linux legs assert the version only.
+- R-1119 [.github/actions/setup-git] a runner whose git is not the pinned minor fails the job.
+- R-1120 [test/integration, .github/workflows/ci.yml] the interop suites target one git version.
+- R-1121 [src/application/commands/internal/fsck/types.ts, src/application/commands/internal/fsck/refs-verify.ts, src/application/primitives/ref-store.ts, test/integration/fsck-line-helpers.ts] fsck reports one `bad-ref` finding per git line, with the referent on `badReferentName`. Refused: One finding per broken chain · Per line without `referent`.
+- R-1122 [src/application/primitives/ref-store.ts, src/application/commands/internal/fsck/refs-verify.ts, src/application/commands/internal/fsck/roots.ts, test/unit/application/commands/fsck-symbolic-ref-fault.test.ts] fsck reports an unreadable loose ref file as `cannotReadRef` and continues, as git 2.56 does. Refused: The same finding with a gitdir-relative `path` · Refusal: keep throwing under a diverging ADR.
+- R-1123 [src/application/commands/internal/fsck/refs-verify.ts] the refs-verify snapshot takes broken names from the listing difference. Refused: Resolve every listed name through `resolveRef`, catching the broken set · A new `RefStore` method yielding `{ name, broken: true }`.
+- R-1124 [src/application/primitives/ref-store.ts, src/application/commands/internal/fsck/refs-verify.ts, src/domain/refs/symref-referent.ts] fsck emits `symrefTargetIsNotARef` under git's early-return rule. Refused: Out of scope: pin the severity rows minus that line and file an IMPACT.
+- R-1125 [src/domain/refs/loose-ref.ts, src/application/primitives/ref-store.ts, src/application/primitives/internal/ref-write-chain.ts] loose refs are parsed with git's symref whitespace grammar. Refused: fsck-only: exclude git-accepted bodies from the broken set · Leave it.
+- R-1126 [src/application/primitives/ref-store.ts, src/domain/refs/loose-ref.ts, src/application/commands/internal/fsck/refs-verify.ts, src/application/commands/internal/fsck/types.ts] the adjacent loose-ref gaps fold into the broken-chain change.
+- R-1127 [src/application/commands/internal/fsck/types.ts, src/application/commands/internal/fsck/refs-verify.ts, src/application/primitives/ref-store.ts] fsck reports an unreadable ref path in the walk as a path-keyed finding. Refused: `bad-ref` with tsgit-invented msgIds · `cannotReadRef` at warning with an `operation` field.
+- R-1128 [src/application/commands/internal/fsck/types.ts, src/application/commands/internal/fsck/refs-verify.ts, src/application/primitives/ref-store.ts] fsck ends the refs-verify walk where git's child dies on an unresolvable link. Refused: The same finding, the walk continues · No finding, exit 0.
+- R-1129 [src/application/primitives/ref-store.ts, src/application/primitives/internal] the ref store resolves a symlinked ref's realpath in userland. Refused: An optional port `realpath` · Lexical normalisation.
+- R-1130 [src/application/commands/internal/fsck/types.ts, src/application/primitives/ref-store.ts] `trailingRefContent` carries the trailer of a direct body. Refused: No field · `trailing?` plus `form`.
+- R-1131 [src/application/primitives/ref-store.ts, src/application/primitives/resolve-ref.ts] resolution through an unreadable directory keeps the permission refusal.
+- R-1132 [src/repository/find-layout.ts, src/ports] discovery refuses a gitdir whose refs or objects directory is not searchable.
+- R-1133 [src/ports/file-system.ts, src/adapters/node, src/application/primitives/ref-store.ts] the integrity walk reads directories in the operating system's order.
+- R-1134 [src/application/commands/gc.ts, src/application/primitives/ref-store.ts] gc prunes what only a ref under an unreadable directory reaches, as git does.
+- R-1135 [src/application/primitives/internal/alternate-chain.ts] the realpath walk caps symlink hops per platform, as the C library does. Superseded by R-1140: see R-1140.
+- R-1136 [src/application/primitives/internal/repo-state.ts, src/repository/resolve-layout.ts] a bootstrap layout over an unsearchable gitdir is not a repository for read commands.
+- R-1137 [src/application/primitives/ref-store.ts, src/repository/resolve-layout.ts] the ref walk skips an unreadable refs root as git does.
+- R-1138 [src/application/commands/internal/fsck/types.ts, src/application/commands/internal/fsck/refs-verify.ts, src/application/primitives/ref-store.ts] fsck reports a refs root it cannot open as `refs-walk-failed`.
+- R-1139 [src/repository/resolve-layout.ts, src/application/primitives/ref-store.ts] the gitdir spelling follows git run without a logical PWD.
+- R-1140 [src/application/primitives/internal/alternate-chain.ts, src/adapters/node/node-adapter.ts] the realpath walk caps symlink hops at git's own limit of 32 on every platform.
+- R-1141 [src/application/commands/internal/commit-ish.ts, src/application/commands/internal/sequencer-revisions.ts, src/application/commands/blame.ts, src/application/commands/describe.ts, src/domain/commands/error.ts] a corrupt first commit-ish candidate refuses with git's codes on every route.
+- R-1142 [src/application/primitives/resolve-oid-prefix.ts] an unreadable fanout directory is skipped and logged as structured error data.
+- R-1143 [src/application/primitives/resolve-oid-prefix.ts] fanout log counts follow git's per-process cache and miss rescan.
+- R-1144 [src/application/primitives/resolve-oid-prefix.ts, src/application/primitives/abbreviate-object-id.ts] the fanout fault policy lives in the shared loose scan.
+- R-1145 [src/application/commands/merge.ts] merge maps a peel fault of its parent to "not something we can merge".
+- R-1146 [src/application/commands/internal/sequencer-revisions.ts] the sequencer reads each revision name twice, as git does.
+- R-1147 [src/application/commands/rev-parse.ts, src/application/commands/internal/refname-ambiguity.ts, src/application/commands/internal/revision-name.ts] the misspelt reread is quiet through a read mode threaded to the ladder.
+- R-1148 [src/domain/objects/tree-entry-bytes.ts, src/domain/fsck/validate-tree.ts, src/application/commands/internal/fsck/special-blobs.ts] fsck's HFS alias fold walks raw bytes with git's UTF-8 reader.
+- R-1149 [src/domain/objects/encoding.ts, src/domain/path/verify-path.ts, src/domain/objects/tree-entry-bytes.ts] git's UTF-8 picker lives once in encoding.
+- R-1150 [src/application/primitives/ref-store.ts, src/application/primitives/internal/linked-worktrees.ts, src/application/commands/internal/fsck/refs-verify.ts] fsck's ref-content pass walks every worktree's ref store.
+- R-1151 [src/application/primitives/ref-store.ts, src/application/commands/internal/fsck/refs-verify.ts] the store loop lives inside verifyIntegrity with one run across stores.
+- R-1152 [src/application/primitives/ref-store.ts, src/application/commands/internal/fsck/refs-verify.ts, src/application/commands/internal/fsck/roots.ts, test/integration/fsck-broken-ref-chain-interop.test.ts] a linked store's ref findings carry the worktrees/<id>/ prefix in ref.
+- R-1153 [src/application/primitives/ref-store.ts, src/application/commands/internal/fsck/types.ts] a refs root that is not a directory is refs-walk-failed with NOT_A_DIRECTORY.
+- R-1154 [src/application/primitives/ref-store.ts, src/application/commands/internal/fsck/types.ts, src/application/commands/internal/fsck/refs-verify.ts] a store gitdir whose root refs cannot be listed is its own finding.
+- R-1155 [src/application/commands/internal/fsck/refs-verify.ts, src/application/commands/internal/fsck/roots.ts, src/application/primitives/ref-store.ts] an unreadable HEAD's cannotReadRef comes from the store walk.
+- R-1156 [src/application/commands/internal/fsck/roots.ts] the HEAD snapshot treats an unparseable HEAD as naming nothing.
+- R-1157 [src/application/primitives/internal/linked-worktrees.ts, src/application/commands/internal/fsck/roots.ts] worktrees are enumerated in OS readdir order everywhere.
+- R-1158 [src/application/primitives/resolve-ref.ts, src/application/primitives/ref-store.ts, src/application/commands/internal/fsck/refs-verify.ts] the main-worktree/ namespace resolves on the read side in this change. Superseded by R-1164: the write routes stay out of this change until pinned.
+- R-1159 [src/application/primitives/ref-store.ts, src/application/commands/internal/fsck/refs-verify.ts, src/domain/refs/symref-referent.ts] fsck reports badHeadTarget on every store's HEAD.
+- R-1160 [src/domain/refs/loose-entry-name.ts, src/application/primitives/ref-store.ts] lock and dot-led names are skipped by the ref walk and the listing.
+- R-1161 [src/application/primitives/ref-store.ts, src/application/commands/internal/fsck/refs-verify.ts] fsck reports badRefName with a zero pointer.
+- R-1162 [test/integration/fsck-worktree-private-refs-interop.test.ts, test/integration/fsck-broken-ref-chain-interop.test.ts] the worktree interop rows live in their own suite.
+- R-1163 [src/application/primitives/ref-store.ts, src/application/primitives/resolve-ref.ts, src/application/primitives/internal/ref-write-chain.ts] write routes read refs at today's location through resolveDirectForWrite. Superseded by R-1164: write-route readers read at today's location through resolveDirectForWrite.
+- R-1164 [src/application/primitives/ref-store.ts, src/application/primitives/internal/ref-write-chain.ts, src/application/primitives/path-layout.ts, src/application/primitives/reftable-ref-store.ts, src/application/primitives/update-ref.ts] the per-worktree ref namespace routes writes to the store the name selects.
+- R-1165 [src/application/primitives/reftable-ref-store.ts, src/domain/refs/per-worktree-ref.ts] the reftable store selects the stack by prefix and keys records by the full name.
+- R-1166 [src/application/primitives/ref-store.ts, src/application/primitives/update-ref.ts, src/domain/refs/per-worktree-ref.ts] deletes and symbolic writes refuse every name git's refname_is_safe rejects.
+- R-1167 [src/application/primitives/ref-store.ts, src/application/primitives/update-ref.ts, src/application/primitives/path-layout.ts] the lock collision is keyed by the loose file through the backend table.
+- R-1168 [src/application/primitives/reflog-store.ts, src/application/primitives/internal/record-ref-update.ts, src/application/primitives/path-layout.ts] reflog reads through a prefixed name use the same locator as writes.
+- R-1169 [src/application/primitives/update-ref.ts, src/domain/error.ts] the lock refusal carries REF_LOCKED with the name given.
+- R-1170 [] a filing bar separates the backlog from a divergence ledger.
+- R-1171 [src/application/commands/grep.ts] a blob-target grep result is an optional `blob` field beside `paths`.
+- R-1172 [src/application/commands/grep.ts] a pathspec is validated but not applied to a blob grep target. Adopted: R-226 (git pins the behaviour; the alternatives diverge).
+- R-1173 [src/application/primitives/internal/peel.ts, src/application/commands/internal/resolve-rev.ts] the tree-or-blob peel lives in the peel module beside `peel`.
+- R-1174 [src/application/commands/grep.ts] grep's binary verdict is line-wise with the invert-aware matcher. Adopted: R-226 and the fold rule: same file, same scan path, exposed by this change's own probes, git pins the target behaviour.
+- R-1175 [src/application/commands/grep.ts] grep keeps the `{ treeish }` target key for a blob rev.
+- R-1176 [src/application/commands/grep.ts] a binary grep match carries its returned-line count.
+- R-1177 [src/application/commands/grep.ts, src/application/commands/internal/grep-binary-override.ts] grep reads attributes from the work tree, and from the index only when the target loaded it. Adopted: R-226: the pins decide it.
+- R-1178 [src/application/commands/rev-parse.ts, src/application/commands/internal/resolve-rev.ts, src/application/commands/grep.ts] a blob rev keeps the path it named, for attribute lookup. Adopted: R-226, and no trade-off between the mechanics.
+- R-1179 [src/application/primitives/internal/peel.ts, src/application/commands/grep.ts] the searchable kind tells a commit's tree from a tree object. Adopted: R-1173 (the peel policy lives in `peel.ts`).
+- R-1180 [src/domain/diff/userdiff-binary.ts, src/application/commands/internal/grep-binary-override.ts] grep resolves the diff driver's binary verdict as git's userdiff does. Adopted: R-226 and R-1170 (a change matches git on every path it touches).
+- R-1181 [src/application/commands/grep.ts] `scanBlob` takes the binary override; grep passes a per-path reader. Adopted: no trade-off between the mechanics.
+- R-1182 [src/application/commands/grep.ts] an attribute-forced binary blob is scanned whole.
+- R-1183 [src/application/commands/grep.ts] grep adds no `text` or `textconv` option. Adopted: R-249 and YAGNI: no caller has asked for them and faithfulness does not need them.
+- R-1184 [src/application/primitives/read-sparse-checkout.ts, src/application/primitives/read-sparse-config.ts, src/application/commands/sparse-checkout.ts] sparse keys are read from the worktree config layer. Refused: Merge `config.worktree` into `readConfig` · Option 1 plus a generic layered-core reader. Adopted: R-226 for the faithfulness and R-1170 for the perimeter: the change is scoped to the sparse keys; the other keys go to impact triage.
+- R-1185 [src/application/primitives/internal/repo-state.ts] the worktree sparse boolean check runs after the local gate. Refused: Inside `computeGateVerdict` · In `loadSparseMatcher` only. Adopted: R-850 (the memo key stays local-only) and R-182 (the scoped cache keys on gitDir).
+- R-1186 [src/application/primitives/internal/repo-state.ts] the gate checks only the sparse keys in the worktree file. Refused: Every eager key · None. Adopted: R-1170: the perimeter is the keys tsgit now reads from the file; the wider gap goes to impact triage. Superseded by R-1233: the worktree-file gate leaving core.fileMode unchecked.
+- R-1187 [src/application/primitives/update-config.ts] a scoped config write keeps the key casing. Refused: Sequential `setConfigEntry` calls · An optional scope on `updateConfigEntries`. Adopted: no trade-off: option 1 is the only one that gives git's bytes without changing a public signature.
+- R-1188 [src/application/commands/sparse-checkout.ts, src/application/primitives/internal/enable-worktree-config.ts] sparse checkout writes its keys to the worktree config. Adopted: R-226 (git faithfulness).
+- R-1189 [src/application/commands/sparse-checkout.ts] a non-cone pattern file ends each pattern with a newline. Refused: Report it as an impact only. Adopted: no trade-off: a proven defect the change's own probes exposed in the function it edits is fixed in the change.
+- R-1190 [src/application/commands/sparse-checkout.ts] sparse checkout list refuses a worktree that is not sparse.
+- R-1191 [src/application/commands/internal/resolve-pathspec.ts] Pathspecs carry no length or wildcard budget. Refused: Delete the refusals, add a non-refusing short-circuit · Keep both.
+- R-1192 [src/domain/working-tree-path.ts, src/application/primitives/walk-working-tree.ts] Working-tree paths are not refused for their length. Refused: Remove them for pathspec bodies only · Host-derived caps through a new port method. Adopted: R-226 (refusal conditions follow git).
+- R-1193 [src/application/commands/add.ts] An add probe the host refuses as too long reads as absent. Refused: Surface `PATH_TOO_LONG` · Fold inside `lstatOrBeneathFile` and the scanner's `lstatPrefix`. Adopted: R-226 and the pinned matrix (rows C1, C3, C4, C6).
+- R-1194 [src/application/commands/mv.ts, src/application/commands/internal/working-tree.ts] mv names the destination when the host refuses it as too long. Refused: Leave the scratch behaviour · A new `MV_RENAME_FAILED { source, destination }`. Adopted: R-249 (fields carry the right data) and no trade-off beyond mechanics.
+- R-1195 [src/application/commands/rm.ts, src/application/commands/grep.ts] No structured analogue for a failed-stat warning. Refused: A new result field listing unreadable paths. Adopted: R-249: faithfulness binds data and on-disk state, not stderr.
+- R-1196 [src/application/commands/internal/resolve-pathspec.ts, src/domain/working-tree-path.ts] The long-pathspec change ships as a fix. Refused: `fix!:`.
+- R-1197 [src/application/commands/checkout.ts] checkout's `rev` is optional and an omitted one means HEAD. Refused: Discriminated variant · An `orphan` option.
+- R-1198 [src/application/commands/checkout.ts] checkout on an unborn HEAD without a branch to create refuses `NO_INITIAL_COMMIT`. Refused: A new `CHECKOUT_UNBORN_HEAD` member · `INVALID_OPTION { option: 'rev' }`.
+- R-1199 [src/application/commands/checkout.ts, src/application/primitives/materialize-tree.ts] The unborn-HEAD checkout change ships as a fix. Refused: `fix!:` · `feat:`.
+- R-1200 [src/application/commands/checkout.ts] A checkout that leaves HEAD unborn reports the null oid. Refused: Widen `id` to `ObjectId | undefined`. Adopted: precedent: `pathRestore` reports the null oid for an unborn HEAD; option 2 differs only by breaking readers.
+- R-1201 [src/application/primitives/materialize-tree.ts, src/application/commands/checkout.ts] A switch drops a staged file the target replaces with a directory.
+- R-1202 [src/application/primitives/materialize-tree.ts] The file-to-directory carry follows `core.ignoreCase` as git does. Refused: Only the setting-independent half · Reopen R-1201.
+- R-1203 [src/application/primitives/materialize-tree.ts] A switch replaces a staged directory the target makes a file. Refused: Leave it out.
+- R-1204 [src/application/commands/branch.ts, src/application/commands/checkout.ts] A branch name git refuses is refused on every creation path.
+- R-1205 [src/repository/wrap-fs-validator.ts] The repository wrapper forwards the port's rmdir. Adopted: no trade-off: option 1 fixes the defect where it is (the member is unreachable) for every first-party adapter at once; 2 and 3 patch a symptom.
+- R-1206 [src/application/primitives/internal/empty-directories.ts, src/application/primitives/apply-changeset.ts] A gitlink removal checks the kind when the port has no rmdir. Adopted: no trade-off: the guard exists and only moves; without it the fix holds only for adapters that implement `rmdir`.
+- R-1207 [src/application/primitives/apply-changeset.ts] A kept gitlink occupant is reported through the logger.
+- R-1208 [src/application/primitives/internal/occupant-clash.ts, src/application/primitives/apply-merge-to-worktree.ts, src/application/commands/merge.ts] An added gitlink yields to a directory at its path. Adopted: DOCTRINE(D-2): the divergence sits in the shared judge every consumer uses and this change's own pinned row is red without it; fold it whole with unit rows and an interop pin per consumer.
+- R-1209 [src/application/commands/stash.ts] stash push -u stops its untracked walk at a gitlink. Adopted: DOCTRINE(D-1)/(D-2): the row is pinned by this change on a command it already exercises (`push -u` is named by the entry), and the fix is local to one function.
+- R-1210 [src/repository/wrap-fs-validator.ts] Restoring rmdir is marked breaking.
+- R-1211 [src/application/primitives/apply-merge-to-worktree.ts, src/application/commands/merge.ts] An excluded line-merged path is staged skip-worktree, not written.
+- R-1212 [src/application/primitives/apply-merge-to-worktree.ts, src/application/commands/merge.ts] A conflict stop retires clean out-of-pattern files. Adopted: DOCTRINE(D-2): the shared half is folded whole, with an interop pin per consumer.
+- R-1213 [src/application/primitives/materialize-tree.ts] A dirty out-of-pattern file is left with a warning. Adopted: DOCTRINE(D-2) and R-226; option 3 loses data, option 2 diverges.
+- R-1214 [src/application/primitives/read-sparse-checkout.ts, src/domain/sparse/parse-sparse-checkout.ts, src/domain/pathspec/compile-glob.ts] Sparse patterns fold ASCII case under core.ignorecase. Adopted: DOCTRINE(D-2): the change makes the row reachable and the shared primitive already diverges on main.
+- R-1215 [src/application/primitives/apply-merge-to-worktree.ts] applyMergeToWorktree loads the sparse matcher per call. Adopted: no trade-off: git re-reads the patterns on every `unpack_trees`, so option 1 is the faithful one, and it changes no signature.
+- R-1216 [src/application/commands/stash.ts, src/application/commands/internal/unstage-changes-unless-new.ts] stash apply checks out skipped changes before unstaging. Adopted: no trade-off: only option 1 matches git's sequence on every pinned row.
+- R-1217 [src/ports/file-system.ts, src/application/commands/internal/working-tree.ts, src/repository/wrap-fs-validator.ts] mv renames a directory in one step where the port can.
+- R-1218 [src/application/commands/internal/working-tree.ts] The entry-by-entry directory move reads first and never deletes content.
+- R-1219 [src/application/commands/internal/working-tree.ts] A refused directory rename surfaces the adapter's refusal. Adopted: R-1194: an execution-time rename refusal other than a too-long name rethrows the adapter's own error.
+- R-1220 [src/application/commands/mv.ts, src/application/commands/internal/working-tree.ts] mv with skipErrors copies git when a rename fails, data loss included.
+- R-1221 [src/application/commands/mv.ts] mv accepts a case-only rename under core.ignorecase. Adopted: R-226 and the run's brief, which put the case-only rename family in scope; a pinned refusal mismatch on a well-formed repository.
+- R-1222 [src/application/commands/mv.ts] mv refusing a case-only directory rename ships as breaking. Adopted: DOCTRINE D-3 and R-1190: a pinned refusal mismatch folded into an edited function is marked breaking.
+- R-1223 [src/application/commands/mv.ts] mv reports a rename refused under skipErrors as skipped.
+- R-1224 [src/application/commands/mv.ts, src/application/commands/internal/working-tree.ts] A partial entry-by-entry move under skipErrors ends in git's state.
+- R-1225 [src/application/commands/mv.ts] A partial move that keeps its source keeps its destination. Adopted: R-1218: the entry-by-entry path never deletes content; R-1224's removal exists to reach a state git reaches, and git has none here.
+- R-1226 [src/application/commands/mv.ts] mv refuses a destination beyond a symbolic link as git does.
+- R-1227 [src/application/commands/mv.ts] mv folds two planning refusal mismatches in validateMove. Adopted: DOCTRINE D-3: a pinned refusal mismatch in a function the change edits is folded and marked breaking.
+- R-1228 [src/application/commands/mv.ts] mv index replacement, an empty source directory, and forced moves through a link.
+- R-1229 [src/application/primitives/read-sparse-config.ts, src/application/primitives/read-executable-bit-trust.ts] core.fileMode is read from local and the worktree file through the sparse overlay.
+- R-1230 [src/application/primitives/compare-working-tree-entry.ts, src/application/primitives/internal/is-entry-stat-clean.ts] The executable-bit policy rides the comparison scope. Refused: A mandatory parameter threaded through every caller · A per-entry read inside `compareFile`.
+- R-1231 [src/application/primitives/snapshot/workdir-entry.ts, src/adapters/snapshot-resolvers/fs-workdir-enumerator.ts] Snapshot workdir rows keep the raw stat mode.
+- R-1232 [src/application/primitives/apply-changeset.ts] Switch and merge refuse to overwrite a trusted exec-bit change. Refused: Fix only the `false` side and file the `true` side as a backlog item · Record K1t/K3t/K4t/M1t in `docs/known-divergences.md`.
+- R-1233 [src/application/primitives/internal/repo-state.ts] The eager gate refuses a bad core.fileMode in local and the worktree file. Refused: Gate the local value only and record C6 in the divergence ledger · Record both in the divergence ledger.
+- R-1234 [src/application/primitives/compare-working-tree-entry.ts, src/application/primitives/find-would-overwrite.ts, src/application/commands/status.ts] A directory at a tracked file path reads removed, except to the overwrite check.
+- R-1235 [src/application/primitives/internal/repo-state.ts, src/application/primitives/read-stat-check.ts] The eager gate refuses a bad core.trustctime or core.checkstat.
+- R-1236 [src/application/primitives/read-index.ts, src/application/primitives/internal/clear-skip-worktree-from-present-files.ts] The skip-worktree bit of a present file is cleared at every index read. Refused: A separate primitive each reading command opts into · Clear inside the cached parse.
+- R-1237 [src/application/commands/add.ts] add decides "outside the sparse definition" with git's predicates per route. Refused: Feed `add` the raw on-disk index · Leave `add` unchanged.
+- R-1238 [src/application/primitives/internal/repo-state.ts, src/application/primitives/read-sparse-config.ts] The eager gate refuses a bad sparse.expectFilesOutsideOfPatterns. Refused: Gate local only and ledger the worktree case · Ledger both and read a bad value as `false`.
+- R-1239 [src/application/commands/checkout.ts] checkout -b on the current commit writes no index. Refused: Write the raw bits on that path · Ledger it.
+- R-1240 [src/application/commands/stash.ts] stash retires a clean out-of-pattern file as git does. Refused: Fold the push reset, ledger T2 until traced · Ledger both.
+- R-1241 [src/application/primitives/build-index-from-tree.ts, src/application/commands/reset.ts] reset --mixed keeps the read bit of an unchanged entry. Refused: Ledger it as a pre-existing `buildIndexFromTree` divergence.
+- R-1242 [src/application/primitives/internal/fs-probes.ts, src/application/primitives/internal/clear-skip-worktree-from-present-files.ts] Any lstat failure reads absent when clearing the bit. Refused: Not-found and not-a-directory absent, others rejected.
+- R-1243 [src/application/primitives/internal/clear-skip-worktree-from-present-files.ts, src/domain/sparse/missing-directory.ts] The bit clear walks paths sequentially under a bench gate. Superseded by R-1247: the sequential walk and the main-relative 10% status gate.
+- R-1244 [src/application/primitives/read-index.ts] Public readIndex and snapshot rows carry the cleared bit. Refused: Raw bits for snapshot resolvers, cleared elsewhere.
+- R-1245 [src/application/commands/reset.ts, src/application/primitives/internal/reset-skip-worktree.ts] reset --mixed carries the read bit of every rebuilt stage-0 entry. Refused: Only the unchanged entry keeps its bit · Change `buildIndexFromTree`'s projection for every sparse caller.
+- R-1246 [src/application/commands/checkout.ts] checkout -b on the current commit passes an unmerged index. Refused: Record it in `docs/known-divergences.md`.
+- R-1247 [src/application/primitives/internal/clear-skip-worktree-from-present-files.ts, src/domain/sparse/missing-directory.ts, src/ports/file-system.ts] The bit clear probes presence synchronously under a floor-relative gate. Refused: Keep the concurrent async walk and accept its cost · Reuse the previous clear while the raw index and the skip-worktree directories' mtimes are unchanged, which meets the old gate but departs from git's recompute on every read.
+- R-1248 [src/domain/glob/wildmatch.ts, src/domain/refs/ref-glob.ts, src/domain/pathspec/compile-glob.ts] The ignore-family glob runs on one shared wildmatch core. Refused: Extend `ref-glob.ts` in place with a `{ pathname, caseFold }` entry that `compileGlob` imports · Write a class token into `compile-glob.ts` over UTF-16 units.
+- R-1249 [src/domain/ignore/parse-gitignore.ts, src/domain/attributes/parse-gitattributes.ts, src/domain/sparse/non-cone.ts, src/domain/pathspec/compile-glob.ts] Pattern escapes are resolved by the matcher, not the line parser. Refused: Keep the parser-side unescape and special-case `\*`, `\?` and `\[`.
+- R-1250 [src/domain/ignore/parse-gitignore.ts, src/application/primitives/is-ignored.ts] An ignore rule reports its pattern as written. Refused: Keep the unescaped text.
+- R-1251 [src/domain/glob/wildmatch.ts, src/domain/pathspec/compile-glob.ts, src/domain/ignore/parse-gitignore.ts, src/domain/attributes/parse-gitattributes.ts, src/application/primitives/internal/ignore-evaluator.ts, src/application/primitives/internal/read-gitignore.ts, src/application/primitives/internal/read-gitattributes.ts] Ignore and attribute patterns fold case as wildmatch does. Refused: Each loader reads the configuration · Parse case-exact and re-parse folded on demand.
+- R-1252 [src/domain/pathspec/compile-glob.ts, src/domain/glob/wildmatch.ts] The ignore-family glob matches bytes, encoded once per table fill.
+- R-1253 [src/domain/pathspec/compile-glob.ts] compileGlob keeps the three fast paths git has. Refused: Today's two, redefined on `simple_length` · None: every call fills the table.
+- R-1254 [src/domain/glob/wildmatch.ts] A bracket set compiles to a byte table. Refused: Scan the member list per cell.
+- R-1255 [test/bench/ignore-match.bench.ts, test/perf/domain/pathspec/compile-glob.perf.test.ts] The ignore-match bench gates class rules against a floor twin. Refused: Bound rows only · Add a `.gitignore` to the existing `status` bench.
+- R-1256 [src/domain/attributes/parse-gitattributes.ts] A negative attribute pattern is dropped without a diagnostic. Refused: Drop it and write git's warning through the logger · Drop it and record the dropped line on the parse result.
+- R-1257 [src/domain/pathspec/compile-glob.ts, src/application/primitives/is-ignored.ts] A verdict-only faithfulness fix ships without a breaking mark. Refused: `fix(ignore)!: …`.
+- R-1258 [test/unit/domain/pathspec/compile-glob.properties.test.ts, test/unit/domain/pathspec/arbitraries.ts] The class grammar is property-tested against a recursive reference. Refused: Invariants only · Agreement with `compilePathnameGlob`.
+- R-1259 [src/domain/pathspec/compile-glob.ts] The case fold of a path is computed once across the rules that test it. Refused: Fold once in each rule loop (ignore, attributes, sparse) and give the matcher an entry for text already folded · Keep one fold per rule.
+- R-1260 [src/domain/pathspec/compile-glob.ts] A fixed tail refuses a path, and two paths are remembered. Refused: Fold and encode once in each rule loop and hand the matcher prepared text · Keep the per-rule costs.
+- R-1261 [src/application/primitives/internal/is-entry-stat-clean.ts, src/application/primitives/compare-working-tree-entry.ts] Every stat judge compares whole seconds and the fields the config allows. Refused: Drop the nanoseconds and keep the configuration on the assume-unchanged path only · Keep the nanoseconds, as a `USE_NSEC` build would.
+- R-1262 [src/application/primitives/internal/is-entry-stat-clean.ts, src/application/primitives/internal/smudge-racily-clean.ts] The racy test compares whole seconds for every reader and the index writer. Refused: Whole seconds for the smudge pass only · Keep the nanosecond test.
+- R-1263 [src/application/primitives/internal/is-entry-stat-clean.ts] A zero recorded size on a non-empty blob never matches the work file. Refused: The branch is added to each caller that needs it · No branch; the racy test is trusted to cover the shape.
+- R-1264 [src/application/primitives/compare-working-tree-entry.ts] A refresh rewrites an entry's stat only when the compare fails. Refused: Keep refreshing on any drift.
+- R-1265 [src/application/primitives/compare-working-tree-entry.ts, src/application/primitives/internal/is-entry-stat-clean.ts, src/application/primitives/internal/scan-tracked-entries.ts, src/application/primitives/internal/smudge-racily-clean.ts, src/application/primitives/internal/stale-entries.ts, src/application/primitives/internal/sparse-left-dirty.ts, src/application/primitives/internal/occupant-clash.ts, src/application/primitives/materialize-tree.ts, src/application/commands/add.ts] The stat-check policy rides beside the executable-bit policy. Refused: One `StatPolicy { executableBit, statCheck }` replacing `executableBit` everywhere · A per-session memo inside `readStatCheck`, called from the predicates.
+- R-1266 [src/application/primitives/internal/is-entry-stat-clean.ts] The empty blob is matched under either hash algorithm. Refused: Carry the repository's `HashConfig` into the compare and use `emptyBlobOid(config)`.
+- R-1267 [test/bench/status-racy-window.bench.ts] The racy-window status bench gates against a floor twin. Refused: No new gate: the existing benches and an A/B run after the commit · Option 1 plus an automated ratio row in the perf suite, gated at 2.0.
+- R-1268 [src/application/commands/mv.ts, src/application/primitives/internal/smudge-racily-clean.ts] A moved entry is refreshed and stays a smudge candidate.
+- R-1269 [src/application/commands/add.ts, test/bench/status-racy-window.bench.ts] `add` hashes a racily clean file once, under a floor-twin gate. Refused: The fix without a bench · A unit row counting work-tree reads.
+- R-1270 [src/application/commands/mv.ts] mv writes the index only when an entry moved. Refused: Keep the write and skip the racy smudge when nothing moved · Leave it and record the divergence.
+- R-1271 [src/domain/ignore/matcher-stack.ts, src/application/primitives/internal/ignore-evaluator.ts, src/application/primitives/is-ignored.ts] The ignore judgement stops at the first excluded leading directory. Refused: Keep the full-path match and let a directory rule match every path beneath the directory · Leave the judgement and record the difference.
+- R-1272 [src/domain/ignore/matcher-stack.ts, src/application/primitives/internal/ignore-evaluator.ts, src/application/primitives/is-ignored.ts, src/application/primitives/internal/occupant-clash.ts] The leading-directory rule is a pure domain function behind one session. Refused: The whole walk inside the application session, with no domain function · Fix `isIgnored` and the predicate separately.
+- R-1273 [src/application/primitives/internal/ignore-evaluator.ts, test/bench/ignore-leading-directory.bench.ts] The walk callers share the session predicate under a floor-twin gate. Refused: Keep today's full-path predicate as a separate predicate for the walk callers · Share the predicate, and seed the per-directory verdict from the walk's own directory question so no directory is matched twice.
+- R-1274 [src/application/primitives/internal/occupant-clash.ts, src/application/primitives/apply-changeset.ts, src/application/primitives/find-would-overwrite.ts, src/application/commands/merge.ts] An overwrite pre-flight reads an occupant under an excluded directory as ignored. Refused: Fix `isIgnored` only and schedule the pre-flights · Fold the overwrite but keep the ignored contents of a directory that becomes a file.
+- R-1275 [src/application/primitives/internal/ignore-evaluator.ts] The ignore session keeps one append-only stack. Refused: Build, for each query, the chain of the base levels and the levels of its leading directories that are not excluded.
+- R-1276 [test/integration/is-ignored-leading-directory-interop.test.ts, test/integration/ignored-leading-directory-occupant-interop.test.ts] The leading-directory interop rows live in two files, one per judgement. Refused: Append the rows to `glob-double-star-interop.test.ts` and `checkout-occupant-displacement-interop.test.ts` · One file for every row.
+- R-1277 [src/application/primitives/internal/read-capped-file.ts] An unreadable .gitignore outside an excluded directory stays a ledger row. Refused: File a backlog entry, which is the one entry this run may file · Fold it here: read no rule from the file and report a structured warning.
+- R-1278 [src/domain/ignore/matcher-stack.ts, src/application/primitives/internal/ignore-evaluator.ts, test/bench/ignore-leading-directory.bench.ts] The ignore session keeps one outcome per directory chain. Refused: Keep one verdict per directory, build the list of leading directories once per path and skip the `await` for a directory already judged · Leave the session as landed: the command benches stay inside their threshold.
+- R-1279 [src/application/primitives/is-ignored.ts] isIgnored refuses a path beyond a symbolic link. Refused: Schedule it as a backlog entry · Answer "not ignored" for such a path.
+- R-1280 [src/application/primitives/is-ignored.ts] isIgnored judges the normalized spelling of a query.
+- R-1281 [src/application/commands/checkout.ts] checkout takes a `guess` option for the remote-branch guess.
+- R-1282 [src/application/commands/checkout.ts] checkout reports the branch it created.
+- R-1283 [src/domain/commands/error.ts, src/application/commands/checkout.ts] checkout refuses the guess and detach-argument cases with their own codes.
+- R-1284 [src/application/primitives/internal/repo-state.ts, src/application/commands/checkout.ts] checkout validates `checkout.guess` by config line order.
+- R-1285 [src/application/commands/checkout.ts] a forced checkout of a path argument restores as a plain one.
+- R-1286 [src/application/commands/checkout.ts] the remote-branch guess adds no perf gate.
+- R-1287 [src/application/commands/checkout.ts] an additive optional member is a feature, not a breaking change.
+- R-1288 [src/application/primitives/internal/diff-config-gate.ts, src/application/primitives/config-read.ts, src/application/primitives/internal/repo-state.ts] a diff config refusal covers the keys tsgit reads.
+- R-1289 [src/application/commands/status.ts] status reports a rename as its own change kind.
+- R-1290 [src/application/primitives/internal/diff-config-gate.ts] diffed work-tree verbs refuse a bare repository before config.
+- R-1291 [src/application/commands/status.ts] status hides intent-to-add from the staged column and pairs it in the work tree. Refused: Fold the `.A` visibility only; the ` R` pairing goes to the ledger · Ledger both.
+- R-1292 [src/application/commands/read-file-at.ts] readFileAt loads no diff config. Refused: `userdiff`, as `cat-file blob` does · `ui`, as `show rev:path` does.
+- R-1293 [test/bench/status.bench.ts, src/application/commands/status.ts] status rename pairing is gated by a bench pair against a floor twin.
+- R-1294 [src/application/commands/status.ts] status rename kinds ship as a breaking feature. Refused: Half B as `feat(status):` under R-1287 · Everything in `fix`.
+- R-1295 [src/application/primitives/internal/diff-config-gate.ts, src/application/primitives/config-read.ts] diff.algorithm and diff.ignoreSubmodules join the diff config pass. Refused: Ledger both for the verbs that have no tsgit reader · Fold `diff.ignoreSubmodules` only.
+- R-1296 [src/application/primitives/detect-similarity-renames.ts, src/application/commands/status.ts] status scores an intent-to-add work-tree blob without storing it.
+- R-1297 [src/application/commands/cherry-pick.ts, src/application/commands/revert.ts, src/application/commands/rebase.ts] a sequencer continue validates status config where it commits. Refused: Leave `--continue` unwired for `diff.renames` · Wire `--continue` as `basic` only (a malformed `diff.renames` is still accepted).
+- R-1298 [src/application/commands/rebase.ts, src/application/commands/pull.ts] an interactive empty-pick stop returns its own result kind.
+- R-1299 [src/application/commands/rebase.ts] a resumed rebase reads the empty-pick policy from drop_redundant_commits.
+- R-1300 [src/application/commands/rebase.ts] rebase exposes no empty option. Refused: An `empty` option on interactive runs only · An `empty` option on both.
+- R-1301 [src/application/commands/rebase.ts] a fixup that empties its group stops as git does. Refused: A ledger row in `docs/known-divergences.md` · An impact line only.
+- R-1302 [src/application/commands/rebase.ts, src/application/commands/internal/rebase-state.ts, src/application/primitives/internal/repo-state.ts] REBASE_HEAD outlives the finish, and the state directory marks a rebase.
+- R-1303 [src/application/commands/internal/rebase-state.ts, src/application/commands/rebase.ts] The todo backup gap is at the filing bar on state-file bytes.
+- R-1304 [src/application/commands/internal/rebase-state.ts] One backup carrier pairs the header with its todo.
+- R-1305 [src/application/commands/rebase.ts] The default todo is built at the first stop of a fresh run.
+- R-1306 [src/application/commands/rebase.ts, src/domain/rebase/todo.ts, src/application/commands/internal/original-empty.ts] Interactive instruction lines carry git's ` # empty` mark. Refused: No mark; file M3 as this run's one follow-up · No mark; a ledger row.
+- R-1307 [src/application/commands/rebase.ts] The interactive default todo is built before HEAD moves. Refused: The same, plus a D-7 bench pair for the walk on `-i` start · Keep R-1305 and record the stranding as a known divergence.
+- R-1308 [src/domain/commands/error.ts, src/application/commands/push.ts] A push source refusal is its own code, mirroring the destination refusal. Refused: Widen the `PUSH_REFSPEC_UNMATCHED` entries into a `{ side: 'src' | 'dst' }` union · Reuse `PUSH_REFSPEC_UNMATCHED` with a `src-ambiguous` reason, the source carried in `dst`.
+- R-1309 [src/application/commands/push.ts, src/application/commands/internal/push-explicit-match.ts] Push checks every source, ambiguous or missing, before connecting. Refused: Ambiguous only; a missing source keeps `REF_NOT_FOUND` after connecting · Ambiguous only, with a ledger row for the missing-source rows.
+- R-1310 [src/application/commands/internal/push-explicit-match.ts] A one-level ref is no push source candidate; with no candidate the old fallback stands.
+- R-1311 [src/domain/commands/error.ts, src/application/commands/push.ts] A matching push to a peer with no refs refuses after the hook. Refused: A row in `docs/known-divergences.md`, no new code · Fold with `PUSH_DEFAULT_NOTHING`.
+- R-1312 [src/application/commands/internal/push-refspecs.ts, src/application/commands/push.ts, docs/known-divergences.md] A default push destination goes through the explicit matcher. Refused: Leave the row in the ledger.
+- R-1313 [src/application/commands/rebase.ts] A skipped meld member leaves the group, and a group that ends at the skip is re-committed. Refused: A row in `docs/known-divergences.md`.
+- R-1314 [src/application/commands/rebase.ts] `reword` fires `post-rewrite amend <picked> <reworded>`. Refused: File a backlog item · A row in `docs/known-divergences.md`.
+- R-1315 [src/application/commands/internal/rebase-merges-steps.ts, src/application/commands/rebase.ts, src/application/commands/internal/merge-state.ts] `--rebase-merges` recreates an octopus merge.
+- R-1316 [src/application/commands/merge.ts, src/application/commands/internal/octopus-worktree.ts] The octopus work-tree write moves to a shared internal module.
+- R-1317 [src/application/commands/internal/rebase-merges-steps.ts] The octopus recreation fires git's merge hooks.
+- R-1318 [src/application/commands/internal/rebase-merges-steps.ts, src/application/commands/rebase.ts] A pre-last-head octopus failure returns a conflict stop with no conflicts.
+- R-1319 [src/application/commands/rebase.ts] The group re-commit and the reword amend fire git's commit hooks. Refused: Fire none on these paths.
+- R-1320 [src/application/commands/rebase.ts, src/application/commands/internal/rebase-merges-steps.ts] A hook refusal in the sequencer writes git's stop state, then throws `HOOK_FAILED`.
+- R-1321 [src/application/commands/rebase.ts] A `continue` that commits a resolution fires `prepare-commit-msg` and `post-commit` for every stop kind. Refused: Fire every sequencer commit's hooks here, picks and two-parent `merge -C` included · Fire them for the octopus continue only.
+- R-1322 [src/application/commands/rebase.ts, docs/known-divergences.md] `COMMIT_EDITMSG` on the sequencer's editor paths holds the message without git's editor template.
+- R-1323 [src/application/commands/rebase.ts, src/application/commands/internal/rebase-merges-steps.ts] A change staged by `pre-merge-commit` refuses the next pick.
+- R-1324 [src/application/commands/rebase.ts, src/application/commands/internal/rebase-merges-steps.ts] Sequencer picks and the two-parent `merge -C` fire `prepare-commit-msg` and `post-commit`. Refused: Fire none, and record the gap as a known divergence.
+- R-1325 [src/application/commands/rebase.ts, src/application/commands/internal/rebase-merges-steps.ts, src/application/primitives/config-read.ts] The pick and `merge -C` messages are cleaned per `commit.cleanup`.
+- R-1326 [src/ports/hook-runner.ts, src/application/commands/internal/commit-hooks.ts, src/application/commands/rebase.ts] An optional `HookRunner.find` gates the pick's `COMMIT_EDITMSG` write.
+- R-1327 [src/application/commands/rebase.ts] A refused pick writes the conflict stop with the plain message and `CHERRY_PICK_HEAD`.
+- R-1328 [src/application/commands/rebase.ts] `fixup` and `squash` melds fire the pick's hook pair.
+- R-1329 [src/application/commands/rebase.ts] Firing the pick hooks is a breaking change. Refused: A plain `fix(rebase):`.
+- R-1330 [src/application/commands/rebase.ts] A valueless `commit.cleanup` refuses `rebase`, `continue` and `skip` where git dies.
+- R-1331 [src/application/commands/rebase.ts, docs/known-divergences.md] The last `squash` meld always strips its message.
+- R-1332 [src/application/commands/internal/push-refspecs.ts, src/application/commands/internal/refspec.ts] `push` recognises the matching refspec `:` / `+:` in the planner, not in `parseRefspec`.
+- R-1333 [src/application/commands/internal/push-refspecs.ts, src/application/commands/push.ts] The `matching` push plan carries its force and the explicit refspecs written beside it.
+- R-1334 [src/application/commands/rebase.ts] An interactive todo line replays any commit git resolves, and a faulty todo refuses at git's die point.
+- R-1335 [src/application/commands/rebase.ts, src/domain/error.ts] A faulty rebase todo refuses with one code listing every faulty line.
+- R-1336 [src/application/commands/rebase.ts] Every rebase start fires post-checkout, as git does. Refused: Interactive start only · Leave it out; new rows exclude `post-checkout` from the hook-log compare.
+- R-1337 [src/application/commands/rebase.ts] The todo refusal ships as a breaking fix. Refused: `fix(rebase):` under D-6.
+- R-1338 [src/application/commands/rebase.ts, src/application/commands/internal/rebase-state.ts] A not-started rebase whose todo now parses continues, as git does.
+- R-1339 [src/domain/rebase/todo.ts] A todo line may carry no subject, and a faulty line is written as git writes it.
+- R-1340 [src/application/commands/rebase.ts] A resumed not-started reword uses the commit's own message.
+- R-1341 [src/application/commands/rebase.ts] An empty resumed todo refuses as an invalid todo with no faults.
+- R-1342 [src/application/commands/rebase.ts, docs/known-divergences.md] A resumed not-started todo refuses label, reset and merge lines.
+- R-1343 [] The rev-index serializer lives beside its parser. Adopted: as recommended.
+- R-1344 [] One shared pack-offset sort for idx and rev. Adopted: as recommended.
+- R-1345 [] writePackArtifacts owns assembly and the gate. Adopted: as recommended.
+- R-1346 [] Boolean config values are refused as git refuses them.
+- R-1347 [] The rev file is written exclusively like its siblings. Adopted: as recommended.
+- R-1348 [] The rev write surface gets its own byte-identical interop file. Adopted: as recommended.
+- R-1349 [] A failed rev write fails the operation. Adopted: as recommended.
+- R-1350 [] Read-side pickup is proven at both scales. Adopted: as recommended.
+- R-1351 [] No per-call reverse-index override. Adopted: as recommended.

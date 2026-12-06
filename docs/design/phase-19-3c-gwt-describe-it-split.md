@@ -51,7 +51,7 @@ hierarchy; the runner output mirrors that hierarchy.
 - **No retirement of any other heuristic.** `aaaBody`, `sutNaming`,
   `bareClassToThrow`, `emptyAaaSection`, `underAssertedUnit` are
   untouched.
-- **No AST switch.** Stays regex/brace per ADR-097. We add a second
+- **No AST switch.** Stays regex/brace per R-097. We add a second
   scanner pass for `describe()` openers, mirroring the existing
   paren/brace walker.
 - **No new tier or new gating key.** Same `tier: unit`, same gating
@@ -122,7 +122,7 @@ X')`" case (both fire); we surface the more actionable one
 ### 3.4 Skipped tests
 
 `.skip` / `.todo` / `.fails` blocks are still validated — same posture
-as 19.3 (ADR-113 §Decision bullet 4).
+as 19.3 (R-113 §Decision bullet 4).
 
 ## 4. Algorithm
 
@@ -199,7 +199,7 @@ shape:
 Five string patterns replace the single `regex`. `legacyItGwt` is
 used only to flag legacy titles distinctly during the sweep window —
 it stays in the manifest so the rule's intent is auditable.
-`compileRegex` calls produce stateless `RegExp` objects per ADR-113
+`compileRegex` calls produce stateless `RegExp` objects per R-113
 (no `g` flag).
 
 `parse-manifest.ts` validates all five fields and compiles them. The
@@ -344,15 +344,15 @@ the new scanner pass (mirrors 19.3 baseline), the rewritten detector
 
 - **Order of clauses in 2-level describes.** Decision: combined form
   is `'Given X, When Y'` — same comma + space + capital separator as
-  the legacy `it()` title. Documented in ADR-117.
+  the legacy `it()` title. Documented in R-117.
 - **Should the codemod ship?** No. It's a one-shot. Same line as the
   19.3a sweep.
 
 ## 11. ADRs
 
-- **ADR-117** — GWT-clause partitioning between `describe` and `it`
+- **R-117** — GWT-clause partitioning between `describe` and `it`
   (this design's core convention decision).
-- **ADR-118** — Two-pass scanner (`scanItBlocks` + `scanDescribeBlocks`)
-  with offset-containment join, keeping regex/brace per ADR-097.
-- **ADR-119** — Cancel-on-merge workflow scope (only on PR-close where
+- **R-118** — Two-pass scanner (`scanItBlocks` + `scanDescribeBlocks`)
+  with offset-containment join, keeping regex/brace per R-097.
+- **R-119** — Cancel-on-merge workflow scope (only on PR-close where
   `merged === true`; no close-without-merge cancellation).

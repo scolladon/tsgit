@@ -5,7 +5,7 @@
 > `rebase --rebase-merges` and `stash apply --index` write out-of-pattern paths that git leaves
 > skip-worktree and unwritten. The entry places the defect in `applyMergeToWorktree`'s clean path,
 > which calls `materializeTree` without the `sparse` matcher `materializeTree` already accepts. The
-> re-pin (lesson 033) shows the conflict path diverges too, that ADR-076's "resolved-merged is
+> re-pin (lesson 033) shows the conflict path diverges too, that R-076's "resolved-merged is
 > always written" clause is contradicted by git 2.56.0 for `merge` as well, and that a naive
 > clean-path fix would make two rows newly red: a case-variant path under `core.ignorecase=true`
 > and a dirty out-of-pattern file that the forced apply would delete.
@@ -28,9 +28,9 @@ git side run twice per value, byte-identical):
   path is written by tsgit. git leaves it skip-worktree and unwritten, both when its content is a
   committed blob (cf2) and when it was line-merged (cf3, cf3rb, scf3). For a line-merged path,
   git hashes the merged blob, stages it at stage 0 with skip-worktree, and does not write it.
-- **`merge` diverges on the line-merged row (mcf3).** ADR-076 rules that "in-memory-only
+- **`merge` diverges on the line-merged row (mcf3).** R-076 rules that "in-memory-only
   (`resolved-merged`) content is always written even when excluded". git 2.56.0 does not write
-  it. ADR-076's premise is also stale: both conflict paths already hash the merged bytes
+  it. R-076's premise is also stale: both conflict paths already hash the merged bytes
   (`mergedBlobEntries`, and `merge.ts`'s `merged` argument to `buildConflictIndexEntries`, "already
   written as blobs"). So the working-tree write is not their sole persistence.
 - **git re-applies the patterns to every index path, not only to changed ones.** An
@@ -91,7 +91,7 @@ git side run twice per value, byte-identical):
 | `src/domain/sparse/parse-sparse-checkout.ts`, `cone.ts`, `non-cone.ts` | `buildSparseMatcher(spec)`, `coneMatcher(spec)`, `nonConeMatcher(rules)`, `compileSparseRule` → `compileGlob` (`src/domain/pathspec/compile-glob.ts`, `CompileGlobOptions { anchored, withDirSuffix? }`) | case-sensitive. No case-fold seam exists in `compile-glob.ts` |
 | `src/domain/git-index/index-entry.ts` | `skipWorktreeEntry({ path, id, mode })` | zero-stat stage-0 entry with `skipWorktree: true` |
 | `src/application/primitives/internal/synthetic-index-entry.ts` | `stage0Entry`, `zeroStat` | stage-0 builders used by the conflict path |
-| `src/application/commands/merge.ts` | `writeConflictState`, `persistOctopusConflict` → `writeConflictingWorkingTree(…, matcher)`, `isExcluded`, `isMaterialised`, `survivingFor`, `outcomeWave`, `buildConflictIndexEntries(outcomes, conflicts, matcher, merged)` | ADR-076's rule: `isMaterialised` returns true for `resolved-merged`, and `merged` entries are staged without the bit |
+| `src/application/commands/merge.ts` | `writeConflictState`, `persistOctopusConflict` → `writeConflictingWorkingTree(…, matcher)`, `isExcluded`, `isMaterialised`, `survivingFor`, `outcomeWave`, `buildConflictIndexEntries(outcomes, conflicts, matcher, merged)` | R-076's rule: `isMaterialised` returns true for `resolved-merged`, and `merged` entries are staged without the bit |
 | `src/application/commands/internal/replay-sequence.ts` | `replayMerge` → `applyMergeToWorktree` | cherry-pick, revert, rebase picks |
 | `src/application/commands/internal/rebase-merges-steps.ts` | `mergeIntoLockedIndex` → `applyMergeToWorktree` | `rebase --rebase-merges` `merge -C` |
 | `src/application/commands/stash.ts` | `mergeStash` → `applyMergeToWorktree`. `settleIndex`, `settleCleanIndex` (no `--index` → `unstageChangesUnlessNew`, `--index` → `reinstateIndex` → `buildIndexFromTree` with no `sparse`) | stash apply/pop and every autostash (`applyAutostash`, `applyMergeAutostash` apply without `--index`). `restoreSnapshot` applies with `--index` |
@@ -99,20 +99,20 @@ git side run twice per value, byte-identical):
 
 ### Constraining ADRs and doctrine
 
-- ADR-226 (prime directive), ADR-249 (structured output: no new display field; the dirty-mover
+- R-226 (prime directive), R-249 (structured output: no new display field; the dirty-mover
   warning goes through `ctx.logger?.warn`, as `removeGitlinkDirectory` does).
-- ADR-076 (merge conflict materialisation): its blob-backed and conflict clauses agree with git
+- R-076 (merge conflict materialisation): its blob-backed and conflict clauses agree with git
   (mcf2, cf, dt). Its `resolved-merged` clause is contradicted by mcf3. See D-A.
-- ADR-075 (the matcher is authoritative over donor skip-worktree bits). It applies to the conflict
+- R-075 (the matcher is authoritative over donor skip-worktree bits). It applies to the conflict
   path's stage-0 entries.
-- ADR-1170 (filing bar): every diverging row writes files git leaves out of the work tree, or
+- R-1170 (filing bar): every diverging row writes files git leaves out of the work tree, or
   loses or keeps user bytes git treats otherwise, on a well-formed repository. All are at or
   above the bar.
 - DOCTRINE D-2: a shared-primitive half the change makes reachable is folded whole, with one
   interop pin per affected consumer. It governs D-C (dirty movers in `materializeTree`) and D-D
   (case folding in the matcher).
-- DOCTRINE D-3 / ADR-1190 / ADR-1210: a returning call that now throws is breaking (`!`).
-  ADR-1199: a removed refusal is `fix`. See "Breaking-change classification".
+- DOCTRINE D-3 / R-1190 / R-1210: a returning call that now throws is breaking (`!`).
+  R-1199: a removed refusal is `fix`. See "Breaking-change classification".
 - Lessons 033 (re-pin before design), 038 (consumer table from the primitive), 042 (both
   `core.ignorecase` values, plus a case-variant row), 045 (ignorecase twin wrapper takes the
   Given slot).
@@ -154,8 +154,8 @@ re-runnable scripts live in the session scratchpad (not committed): `probe-git.s
 | cf3 | cherry-pick | `b/f` conflicts, `a/f` (out) line-merged cleanly | `S 1f29e7f a/f`: merged blob in the index, not written | `H 1f29e7f a/f` written | DIVERGE |
 | cf3rb | `rebase main` | cf3 shape as a rebase pick | `S 1f29e7f a/f` unwritten | `H 1f29e7f a/f` written | DIVERGE |
 | scf3 | `stash apply` | cf3 shape via a conflicted stash | `S 1f29e7f a/f` unwritten | `H a/f` written | DIVERGE |
-| mcf2 | `merge other` | cf2 shape | `S a/f` | `S a/f` | MATCH (ADR-076 blob-backed clause) |
-| mcf3 | `merge other` | cf3 shape | `S 1f29e7f a/f` unwritten | `H a/f` written | DIVERGE (ADR-076 resolved-merged clause) |
+| mcf2 | `merge other` | cf2 shape | `S a/f` | `S a/f` | MATCH (R-076 blob-backed clause) |
+| mcf3 | `merge other` | cf3 shape | `S 1f29e7f a/f` unwritten | `H a/f` written | DIVERGE (R-076 resolved-merged clause) |
 
 ### Axis 3 — stash
 
@@ -218,7 +218,7 @@ shared conflict helpers, and `loadSparseMatcher`.
 | `applyMergeToWorktree` conflict → `materialiseConflict` | same | n/a | **the fix** (R2, R3) | cf cf2 cf3 cf3rb scf3 dt pscf dpscf | folded |
 | `stash.ts` `settleCleanIndex` (no `--index`) | `stash apply`/`pop`, `applyAutostash` (rebase/pull autostash), `applyMergeAutostash` | n/a | git's step 2 (R4) | st sta stps stu | folded |
 | `stash.ts` `reinstateIndex` → `buildIndexFromTree` | `stash apply --index`, `restoreSnapshot` | no | keeps donor bits (R5). `buildIndexFromTree` with no `sparse` already passes donor flags through | sp | folded, no code beyond R1 |
-| `merge.ts` `writeConflictState` / `persistOctopusConflict` → `writeConflictingWorkingTree`, `buildConflictIndexEntries` | `merge` conflict, octopus conflict | yes (ADR-076) | D-A: `resolved-merged` excluded → unwritten, `S`. D-B: movers | mcf2 mcf3 mpscf | per D-A / D-B |
+| `merge.ts` `writeConflictState` / `persistOctopusConflict` → `writeConflictingWorkingTree`, `buildConflictIndexEntries` | `merge` conflict, octopus conflict | yes (R-076) | D-A: `resolved-merged` excluded → unwritten, `S`. D-B: movers | mcf2 mcf3 mpscf | per D-A / D-B |
 | `merge.ts` `attemptNonConflictTree` → `materializeTree` | `merge` clean / ff | yes | none, except via D-C (dirty movers) and D-D (case) | mg | unchanged |
 | `checkout.ts` `materializeTreeJudging` (switch) | `checkout`/`switch` | yes (`loadSparseMatcher`) | D-C removes the dpsco refusal. D-D fixes caseco | psco dpsco caseco | per D-C / D-D |
 | `checkout.ts` path restores (`paths` set) | `checkout -- <paths>`, `restore` | no; `paths` mode ignores it | none | — | unchanged |
@@ -446,7 +446,7 @@ carried as a kept `H` entry and leaves the mover set. Its path joins a `leftDirt
 - This only applies when `headTree` is set (two-way), the only mode with movers.
 - One stat (and a racy hash) per out-of-pattern non-`S` entry. In a sane sparse checkout that set
   is empty, so the cost is zero.
-- `checkout`'s dpsco refusal disappears. ADR-1199 says a removed refusal is `fix`.
+- `checkout`'s dpsco refusal disappears. R-1199 says a removed refusal is `fix`.
 
 Context block: `materialize-tree.ts` — `sparseMovers`, `carryHeadAgreement`, `partitionCarry`,
 `carrySplitOf`, `materializeTreeJudging`. `internal/is-entry-stat-clean.ts` —
@@ -513,14 +513,14 @@ return buildSparseMatcher(parsed.spec, { ignoreCase });
 
 ### 7. Docs
 
-- ADR-076: superseded in its `resolved-merged` clause (D-A = A) by a new ADR. ADR-073's note
+- R-076: superseded in its `resolved-merged` clause (D-A = A) by a new ADR. R-073's note
   stays.
 - `docs/design/sparse-reset-merge.md` §5.2 point 1 and §9 decision 3 get a superseded note
   pointing at the new ADR.
 - `docs/known-divergences.md`: nothing removed (32.60 is a backlog item). New ledger lines only
   for what the decisions defer.
 - `docs/BACKLOG.md` 32.60: tick, and record the corrected statement (lesson 033). It lists the
-  pinned consumers, the conflict path and the ADR-076 supersession.
+  pinned consumers, the conflict path and the R-076 supersession.
 
 ## Test plan
 
@@ -586,7 +586,7 @@ describe.each(['false', 'true'])('Given core.ignorecase=%s in both twins', (igno
 ```
 
 Each row compares `ls-files -t -s`, the disk listing, and (st, sta) `status` reconstructed from
-structured fields (ADR-249). The `case` rows assert both twins per value. The ignorecase=`true`
+structured fields (R-249). The `case` rows assert both twins per value. The ignorecase=`true`
 row on a case-sensitive filesystem is still meaningful: git reads the config, not the
 filesystem. Skips go on `it.skipIf`, never `describe.skipIf(…).each(…)`. Run
 `npm run check:test-pyramid` per part.
@@ -604,7 +604,7 @@ Narrowed buckets per module (`.claude/workflow/mutation.md`): `apply-merge-to-wo
   parameter, and `CompileGlobOptions` an optional field. `api.json` moves (check at pre-push).
 - State-only changes on returning calls (files not written, bits set) are `fix`, as every
   previous sparse-awareness change was.
-- D-C = A removes a refusal (`checkout` dpsco) and adds none, so the change is `fix` (ADR-1199).
+- D-C = A removes a refusal (`checkout` dpsco) and adds none, so the change is `fix` (R-1199).
   With D-C = B or C, dpscp/dpscf change from "returns" to "throws `CHECKOUT_OVERWRITE_DIRTY`"
   (B), or the commit has to ship a known silent delete (C). B is `fix!` under D-3.
 - D-D changes `checkout`/`reset`/`merge`/`pull` outcomes under `core.ignorecase=true`. That is a
@@ -612,19 +612,19 @@ Narrowed buckets per module (`.claude/workflow/mutation.md`): `apply-merge-to-wo
 
 ## Decision candidates
 
-- **D-A — ADR-076's `resolved-merged` clause.** mcf3 (merge), cf3/cf3rb/scf3 (sequencer, stash)
+- **D-A — R-076's `resolved-merged` clause.** mcf3 (merge), cf3/cf3rb/scf3 (sequencer, stash)
   show git leaves an out-of-pattern line-merged path unwritten, with its merged blob at stage 0
   `S`. The clause's premise ("sole persistence") is false in today's code: both conflict paths
   hash the bytes.
   - A. Supersede the clause for `merge` and the sequencer/stash conflict path with a new ADR: one
     rule ("a clean outcome is written only inside the patterns; a conflict always is") in the
     shared `isMaterialised`.
-  - B. Apply git's rule to the sequencer/stash conflict path only. Keep ADR-076 for `merge`, and
+  - B. Apply git's rule to the sequencer/stash conflict path only. Keep R-076 for `merge`, and
     record mcf3 in `docs/known-divergences.md`.
-  - C. Keep ADR-076 and extend its clause to the sequencer: blob-backed paths are skipped,
+  - C. Keep R-076 and extend its clause to the sequencer: blob-backed paths are skipped,
     line-merged paths written. cf3/cf3rb/scf3/mcf3 stay red.
-  - **Recommendation: A.** ADR-226 binds. The rows are pinned. The shared predicate removes the
-    two-behaviour rule ADR-076 lists as a negative. The user's brief ("keep ADR-076's
+  - **Recommendation: A.** R-226 binds. The rows are pinned. The shared predicate removes the
+    two-behaviour rule R-076 lists as a negative. The user's brief ("keep R-076's
     conflict-path handling") predates the mcf3 pin.
 - **D-B — movers on a conflict stop (pscf, mpscf).** git removes an out-of-pattern clean `H` file
   the merge did not touch, and marks it `S`.
@@ -637,7 +637,7 @@ Narrowed buckets per module (`.claude/workflow/mutation.md`): `apply-merge-to-wo
   the dirty file `H`, warns and continues. tsgit `checkout` refuses. A sparse-only sequencer fix
   would delete the file, because the clean path is forced.
   - A. Fold into `materializeTree`'s mover partition: a dirty mover is carried `H` and warned
-    about, forced or not. That fixes `checkout` too (`fix`, ADR-1199).
+    about, forced or not. That fixes `checkout` too (`fix`, R-1199).
   - B. Leave `materializeTree` alone and pass `force: false` on the sequencer clean path for
     movers. dpscp/dpscf then refuse where git succeeds (`fix!`, D-3), and dpsco stays red.
   - C. Ship the sparse-only fix and ledger dpsco. This loses user bytes (dpscp): below no bar.

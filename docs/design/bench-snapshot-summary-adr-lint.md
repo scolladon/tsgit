@@ -127,20 +127,20 @@ The eight findings are therefore five formatting defects and two live citations:
 - **389, 541, 724** — the status line exists but carries a trailing parenthetical scope; 724
   additionally names three superseding ADRs on one line. The scope wording must survive the
   fix.
-- **721** — `Carried forward from ADR-541:` exists but sits mid-line, after the
+- **721** — `Carried forward from R-541:` exists but sits mid-line, after the
   `Superseded from` sentence.
-- **752** — both anchors exist but are bold-wrapped (`**Superseded from ADR-723:**`).
+- **752** — both anchors exist but are bold-wrapped (`**Superseded from R-723:**`).
 - **`docs/BACKLOG.md`** — the completed 30.3 entry says `(probed, git 2.55.0 — see
-  ADR-723's addendum)`. ADR-752 explicitly carries that addendum forward, so the sentence is
+  R-723's addendum)`. R-752 explicitly carries that addendum forward, so the sentence is
   substantively true; only the identifier is stale.
-- **`docs/understand/security.md`** — the path-containment paragraph cites `[ADR-541]` for
-  the root-set model. ADR-721 superseded 541 on the facade wrapper's read-path role only and
+- **`docs/understand/security.md`** — the path-containment paragraph cites `[R-541]` for
+  the root-set model. R-721 superseded 541 on the facade wrapper's read-path role only and
   carried the root-set model forward unchanged; the same file's opening paragraph already
-  describes ADR-721's ruling without citing it.
+  describes R-721's ruling without citing it.
 
-ADR-723 is the one file whose superseded status line already passes, and it is the template:
-a bare `- **Status:** superseded by ADR-752` bullet with all the scope nuance pushed up into
-the block quote under the title. ADRs 718 and 731 are the templates for the anchors —
+R-723 is the one file whose superseded status line already passes, and it is the template:
+a bare `- **Status:** superseded by R-752` bullet with all the scope nuance pushed up into
+the block quote under the title. R-718 and R-731 are the templates for the anchors —
 column-zero, no bold, `: ` then prose.
 
 Two properties of the waiver route matter for the decision. `DECISION-CITE-WAIVE(<file>)`
@@ -179,8 +179,8 @@ stating exactly the right reason ("packs are content-addressed, so any `FILE_EXI
 concurrent fetch already landed byte-identical artifacts"). The one existing test for that
 tolerance pre-creates only the `.pack`, which `rename` then overwrites, so the refusal it
 claims to exercise is never reached and its assertion cannot tell the two outcomes apart.
-ADR-728 pinned the quarantine lifecycle but explicitly did not pin the already-present
-destination; ADRs 779 and 787 do not touch it. No ADR sanctions the divergence, and there is
+R-728 pinned the quarantine lifecycle but explicitly did not pin the already-present
+destination; R-779 and R-787 do not touch it. No ADR sanctions the divergence, and there is
 no interop test covering a second receive of the same pack.
 
 Under the prime directive this is a real defect, not a bench artefact — hence decision
@@ -190,21 +190,21 @@ path, so the bench needs a fresh destination under every outcome of D5.
 
 ### Constraining decisions
 
-- **ADR-226** — replicate git's observable behaviour unless an ADR diverges and says why.
-- **ADR-056** — the snapshot metric is `median ?? mean` in milliseconds under
+- **R-226** — replicate git's observable behaviour unless an ADR diverges and says why.
+- **R-056** — the snapshot metric is `median ?? mean` in milliseconds under
   `customSmallerIsBetter`, keyed `"<group fullName> > <bench name>"`, and the converter
   deliberately keeps **its own** minimal view of the vitest schema rather than sharing types
   with `bench-summarize.ts`. Both survive this change.
-- **ADR-480** — the runnable bench set stays at exactly two names, so the two-name keying in
+- **R-480** — the runnable bench set stays at exactly two names, so the two-name keying in
   `bench-dsl.ts` and `bench-summarize.ts` needs no change and no N-competitor renderer ships.
   Part A fixes rendering **inside** that constraint.
-- **ADR-488 / ADR-651** — `benchmark-compare` is label-gated and `continue-on-error`, so a
+- **R-488 / R-651** — `benchmark-compare` is label-gated and `continue-on-error`, so a
   refusal reaching `tooling/bench-check.ts` (which imports `toSnapshotEntries`) can never
   block a merge. Relevant to D3.
-- **ADR-791 / ADR-799** — bench scratch copies live in `fixture-scratch.ts` and leftovers are
+- **R-791 / R-799** — bench scratch copies live in `fixture-scratch.ts` and leftovers are
   reclaimed only by an explicit `--prune`. A scenario that dies in warmup skipping its
   teardown is the already-accepted cost of that posture.
-- **ADR-642** — the snapshot job stays per-merge on `main`.
+- **R-642** — the snapshot job stays per-merge on `main`.
 
 ## Requirements
 
@@ -306,19 +306,19 @@ Part A:
 
 Part B — seven files, all under `docs/`:
 
-- `docs/adr/389-incremental-stream-hash-verification.md`
-- `docs/adr/541-raw-node-adapter-layout-root-set.md`
-- `docs/adr/721-first-party-read-containment-is-single-authority.md`
-- `docs/adr/724-maintenance-command-with-commit-graph-and-gc-lite.md`
-- `docs/adr/752-tree-read-paths-accept-duplicate-entry-names.md`
+- `R-389`
+- `R-541`
+- `R-721`
+- `R-724`
+- `R-752`
 - `docs/BACKLOG.md` (the completed 30.3 entry)
 - `docs/understand/security.md` (the path-containment paragraph)
 
-Under D6(b) two more: `docs/adr/732-gc-consolidates-existing-packs.md` and
-`docs/adr/733-gc-repacks-promisor-objects-separately.md`. The already-conforming templates to
-copy from are `docs/adr/723-cursor-descent-keeps-the-duplicate-name-refusal.md` (status line),
-`docs/adr/718-read-path-hash-verification-is-opt-in.md` and
-`docs/adr/731-gc-uses-cruft-packs.md` (both anchors).
+Under D6(b) two more: `R-732` and
+`R-733`. The already-conforming templates to
+copy from are `R-723` (status line),
+`R-718` and
+`R-731` (both anchors).
 
 ### Part C1 — the fetch-pack scenario receives into a fresh destination
 
@@ -399,7 +399,7 @@ recorded so nobody "tidies" it into a rethrow.
 Two changes in `tooling/bench-to-snapshot.ts`:
 
 - `RawBenchmark.mean` becomes optional, matching reality. `toSnapshotEntries` keeps its
-  `median ?? mean` metric and its `"<group> > <bench>"` naming exactly as ADR-056 fixed them.
+  `median ?? mean` metric and its `"<group> > <bench>"` naming exactly as R-056 fixed them.
 - A new exported, pure guard walks the parsed report and throws when any benchmark yields
   neither `median` nor `mean`, naming every offender as `"<group fullName> > <bench name>"`.
   `main()` calls it before converting, so the refusal happens before `snapshot.json` is
@@ -451,9 +451,9 @@ artefact, in either order.
 Paired rows keep their exact current bytes: the same `toFixed` precisions, the same `ms`,
 `/s` and `±%` decorations, the same `×` suffix on the speedup, the same column order. The footnote gains one clause saying the
 speedup column applies to paired rows only. The two-name keying (`findByName(group, 'tsgit')`
-and `findByName(group, 'isomorphic-git')`) is untouched, as ADR-480 requires.
+and `findByName(group, 'isomorphic-git')`) is untouched, as R-480 requires.
 
-For testability the file keeps its own schema view (ADR-056) and mirrors
+For testability the file keeps its own schema view (R-056) and mirrors
 `bench-to-snapshot.ts`'s shape rather than growing a second module (D9):
 
 - `renderRow(group)` becomes exported and pure — it already is pure.
@@ -474,14 +474,14 @@ output paths, the same "Wrote …" line.
 ### Part B — the eight findings
 
 **Status lines (389, 541, 724).** Each becomes the bare form the lint requires, with the
-scope wording moved into the block quote under the title — the shape ADR-723 already uses.
+scope wording moved into the block quote under the title — the shape R-723 already uses.
 
 - **389** keeps its `## Status` heading and outlier title; only the bullet is trimmed to
-  `- **Status:** superseded by ADR-718`. Its block quote already says "for the default-on
+  `- **Status:** superseded by R-718`. Its block quote already says "for the default-on
   posture … the incremental end-of-stream verification mechanism and the `{ verifyHash }`
   option surface are carried forward", which is the whole of the parenthetical being removed,
   so nothing is lost and nothing needs writing.
-- **541** likewise trims to `- **Status:** superseded by ADR-721`. Its block quote already
+- **541** likewise trims to `- **Status:** superseded by R-721`. Its block quote already
   carries "for the facade wrapper's read-path role on first-party adapters … the adapter's
   root-set containment model, canonical-prefix derivation and write-path posture are carried
   forward unchanged".
@@ -490,11 +490,11 @@ scope wording moved into the block quote under the title — the shape ADR-723 a
 
 **Anchors (721, 752).** Purely positional.
 
-- **721**: `Carried forward from ADR-541:` moves to the start of its own line. The sentence
+- **721**: `Carried forward from R-541:` moves to the start of its own line. The sentence
   is re-wrapped so the paragraph still reads as prose; the wording is unchanged.
-- **752**: the `**` wrappers come off both `Superseded from ADR-723:` and
-  `Carried forward from ADR-723:`. The colon and the prose after it stay — the lint's word
-  boundary permits them, and ADRs 718 and 731 write them exactly that way.
+- **752**: the `**` wrappers come off both `Superseded from R-723:` and
+  `Carried forward from R-723:`. The colon and the prose after it stay — the lint's word
+  boundary permits them, and R-718 and R-731 write them exactly that way.
 
 **Citations.** Both are D7 and D8. Note that the sweep matches the literal `ADR-NNN`
 anywhere in a tracked, non-exempt file, so "cite the superseding ADR **and** keep the old
@@ -514,10 +514,10 @@ not in scope.
 | D3 | Where the converter's refusal sits | (a) inside `toSnapshotEntries`; (b) a separate exported guard called from `main()` only; (c) inline in `main()`, unexported | **(b)** | `tooling/bench-check.ts` also imports `toSnapshotEntries`; (a) makes a valueless entry throw inside the label-gated, `continue-on-error` comparison job, where it is noise, and forecloses that tool's own `missing` verdict. (b) keeps one pure, unit-testable function and puts the policy where the publish contract lives. (c) is untestable — `tooling/` sits outside the coverage and mutation gates, so an unexported guard has no mechanical protection at all. |
 | D4 | The fetch-pack bench's fresh-destination shape | (a) a fresh `createMemoryContext()` inside `sut`; (b) keep one context and remove every artefact the receive wrote after each call; (c) keep one context and receive a distinct pack per iteration | **(a)** | Measured: construction is 0.0011 ms against a 35 ms iteration (0.003%), so it does not distort the series, and it keeps the delta cache cold as a real receive faces it. (b) is coupled to the writer's artefact list — probed: removing `.pack` and `.idx` still throws on `.rev`, and the list grew last phase — and it warms the cache across iterations, quietly changing what the series prices. (c) changes the fixture the scenario is named after and would have to build packs inside the measured region. |
 | D5 | tsgit refuses (and first clobbers) a re-received identical pack where git tolerates it silently — pinned, pre-existing, not introduced here | (a) bench-only in this PR; escalate the receive-path fix as the exception to the no-follow-ups rule; (b) fix it here: `materializePack` treats an occupied `pack-<sha>.*` destination as already done, checked **before** the rename so nothing is clobbered, with a cross-tool interop test pinning git's silent exit 0 and an ADR recording it; (c) fix it here minimally: catch `FILE_EXISTS` inside `materializePack` after the rename and return the existing artefacts | **(b)** | The prime directive binds every change, the divergence is user-visible (`clone` into a directory already holding the pack, and a filtered or shallow re-fetch, both throw where git succeeds), the tolerating pattern already exists in-tree, and the one test that claims to cover it cannot — it pre-creates only the `.pack`, which `rename` overwrites, so its assertion passes either way. (c) keeps the clobber-then-recover ordering git never performs. (a) is the honest option only if the user judges a receive-path behaviour change too large for a PR whose job is to un-red `main` — that judgment is the user's, which is why this is a candidate and not a decision. Under every option part C ships unchanged. |
-| D6 | How ADR-724 expresses three superseding ADRs so the lint and the prose agree | (a) one bare `- **Status:** superseded by ADR-731`, all three-ADR nuance left in the block quote; (b) declare `supersedes: 724` in ADR-732 and ADR-733 too, giving three stacked bare status lines in 724 plus both anchors in each of 732 and 733; (c) (a) plus a separate non-status bullet naming ADR-732 and ADR-733 with their scopes | **(c)** | Only ADR-731 declares the supersession, so the lint demands exactly one line; extra lines are permitted. (c) is one added bullet, keeps the two other superseding ADRs visible at bullet level rather than only in prose, and duplicates nothing. (b) completes the machine-readable graph — the more principled answer — but forces near-identical "carried forward" paragraphs into three ADRs that all carry forward the same body of ADR-724, and asks for new decision prose that only the user can ratify. (a) demotes two real supersessions to prose. |
-| D7 | `docs/BACKLOG.md`'s completed 30.3 entry cites ADR-723 | (a) re-point it at ADR-752, naming the addendum that survived; (b) waive the file with `DECISION-CITE-WAIVE(docs/BACKLOG.md)` on the grounds that a completed entry is history; (c) keep the reference but drop the `ADR-` prefix so the sweep stops matching | **(a)** | ADR-752 explicitly carries that addendum forward, so re-pointing keeps the sentence true and sends the reader to the live ADR. (b) waives the **whole file** — the token has no line granularity — so every future stale citation anywhere in the backlog goes unreported; it also needs a waiver file and a `--waiver-source` invocation contract that do not exist here. (c) defeats the check rather than satisfying it. |
-| D8 | `docs/understand/security.md` cites ADR-541 for the root-set model | (a) cite ADR-721, naming the root-set model as what it carried forward from its predecessor; (b) waive the file; (c) cite ADR-721 and refer to ADR-541 by title only, so the sweep no longer matches | **(a)** | ADR-721 is the single authority for first-party read containment and its own body records the lineage, so one citation is both accurate and shorter; the file's opening paragraph already describes ADR-721's ruling and currently cites nothing for it. (b) is disproportionate for one line in a document that will keep citing ADRs. (c) preserves a pointer at the cost of writing a citation that deliberately evades the sweep. |
-| D9 | The shape of the `bench-summarize.ts` extraction | (a) export the pure functions from `bench-summarize.ts` and guard `main()` — exactly `bench-to-snapshot.ts`'s shape; (b) a new `tooling/bench-summary-render.ts` module with a thin CLI wrapper; (c) share the raw-report types with `bench-to-snapshot.ts` | **(a)** | Smallest diff, one house pattern for two sibling scripts, two new whitelist entries instead of three, no new import specifier to get right under `node --experimental-strip-types`. (b) buys separation this ~100-line script does not need. (c) is foreclosed by ADR-056, which deliberately has each script own its read of the external vitest schema. |
+| D6 | How R-724 expresses three superseding ADRs so the lint and the prose agree | (a) one bare `- **Status:** superseded by R-731`, all three-ADR nuance left in the block quote; (b) declare `supersedes: 724` in R-732 and R-733 too, giving three stacked bare status lines in 724 plus both anchors in each of 732 and 733; (c) (a) plus a separate non-status bullet naming R-732 and R-733 with their scopes | **(c)** | Only R-731 declares the supersession, so the lint demands exactly one line; extra lines are permitted. (c) is one added bullet, keeps the two other superseding ADRs visible at bullet level rather than only in prose, and duplicates nothing. (b) completes the machine-readable graph — the more principled answer — but forces near-identical "carried forward" paragraphs into three ADRs that all carry forward the same body of R-724, and asks for new decision prose that only the user can ratify. (a) demotes two real supersessions to prose. |
+| D7 | `docs/BACKLOG.md`'s completed 30.3 entry cites R-723 | (a) re-point it at R-752, naming the addendum that survived; (b) waive the file with `DECISION-CITE-WAIVE(docs/BACKLOG.md)` on the grounds that a completed entry is history; (c) keep the reference but drop the `ADR-` prefix so the sweep stops matching | **(a)** | R-752 explicitly carries that addendum forward, so re-pointing keeps the sentence true and sends the reader to the live ADR. (b) waives the **whole file** — the token has no line granularity — so every future stale citation anywhere in the backlog goes unreported; it also needs a waiver file and a `--waiver-source` invocation contract that do not exist here. (c) defeats the check rather than satisfying it. |
+| D8 | `docs/understand/security.md` cites R-541 for the root-set model | (a) cite R-721, naming the root-set model as what it carried forward from its predecessor; (b) waive the file; (c) cite R-721 and refer to R-541 by title only, so the sweep no longer matches | **(a)** | R-721 is the single authority for first-party read containment and its own body records the lineage, so one citation is both accurate and shorter; the file's opening paragraph already describes R-721's ruling and currently cites nothing for it. (b) is disproportionate for one line in a document that will keep citing ADRs. (c) preserves a pointer at the cost of writing a citation that deliberately evades the sweep. |
+| D9 | The shape of the `bench-summarize.ts` extraction | (a) export the pure functions from `bench-summarize.ts` and guard `main()` — exactly `bench-to-snapshot.ts`'s shape; (b) a new `tooling/bench-summary-render.ts` module with a thin CLI wrapper; (c) share the raw-report types with `bench-to-snapshot.ts` | **(a)** | Smallest diff, one house pattern for two sibling scripts, two new whitelist entries instead of three, no new import specifier to get right under `node --experimental-strip-types`. (b) buys separation this ~100-line script does not need. (c) is foreclosed by R-056, which deliberately has each script own its read of the external vitest schema. |
 | D10 | How a tsgit-only row's empty baseline cell and a no-tsgit row read | (a) tsgit-only → an em dash in the baseline cell and `n/a` speedup, no-tsgit → today's `_missing entry_` in both cells; (b) tsgit-only → `_not run_` italic marker, no-tsgit → `_missing entry_` in the tsgit cell with the baseline value still rendered; (c) tsgit-only → leave the baseline cell literally empty | **(a)** | An em dash reads as "no peer, by design" where an italic `_not run_` reads as a failure, which is precisely the confusion this part exists to remove; keeping `_missing entry_` for the genuinely anomalous shape preserves today's alarm where it belongs. (b) renders a baseline for a group that has no tsgit entry — a shape that has never occurred and would read as a comparison. (c) makes the two shapes indistinguishable from a truncated table. |
 
 ## Test strategy
@@ -624,10 +624,10 @@ with `WIREIT_PARALLEL=1`, never `--no-verify`.
   byte-identical; a renamed key silently starts a new gh-pages series and orphans the old one.
 - **Any `src/` change beyond what D5 resolves.** If D5 lands on (a), this PR touches no
   production source at all.
-- **An N-competitor summary renderer.** Foreclosed by ADR-480; part A fixes rendering within
+- **An N-competitor summary renderer.** Foreclosed by R-480; part A fixes rendering within
   the two-name keying.
 - **Sharing a raw-report schema between the two bench tooling scripts.** Foreclosed by
-  ADR-056.
+  R-056.
 - **Wiring `adr-lint` into an npm script, a CI job or a hook.** It is invoked manually from
   the craft engine today; making it a gate is its own change with its own waiver-file
   contract.

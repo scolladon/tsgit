@@ -196,4 +196,4 @@ and textconv drivers" section.
 - Primitives: [`materializeTree`](../primitives/internals.md#materializetree), [`buildIndexFromTree`](../primitives/internals.md#buildindexfromtree), [`synthesizeTreeFromIndex`](../primitives/internals.md#synthesizetreefromindex), [`readIndex`](../primitives/read-index.md)
 - Related commands: [`reset`](reset.md), [`add`](add.md), [`rm`](rm.md), [`sparseCheckout`](sparse-checkout.md)
 - Recipes: [clone + checkout](../recipes.md#clone-and-checkout)
-- ADRs: [018](../../adr/018-checkout-atomicity-model.md), [019](../../adr/019-checkout-dirty-tree-guard.md), [020](../../adr/020-checkout-paths-api-shape.md), [627](../../adr/627-boolean-config-values-are-refused-as-git-refuses-them.md)
+- Rulings: [R-018](../../RULINGS.md), [R-019](../../RULINGS.md), [R-020](../../RULINGS.md), [R-1346](../../RULINGS.md)

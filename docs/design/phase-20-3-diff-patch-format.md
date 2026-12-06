@@ -40,7 +40,7 @@ I/O; loading bytes is the caller's job. Domain stays untouched by
   textual envelope is independent of the algorithm.
 - Binary patch encoding (`--binary` / git base85). 20.3 emits
   `Binary files a/foo and b/bar differ` and stops, matching git's
-  default. ADR-168 captures the trade-off.
+  default. R-168 captures the trade-off.
 - Patch *application* (`am` / `apply`). Consumes the same grammar but is
   Phase 21+ work.
 - Combined-diff (`diff --cc` / `diff -c`) for merge commits. Single-parent
@@ -53,7 +53,7 @@ I/O; loading bytes is the caller's job. Domain stays untouched by
   emits no hunks. Inexact rename detection is its own phase.
 - Configuration plumbing for `core.abbrev`, `diff.context`,
   `diff.noprefix`. The serializer accepts options; wiring those options
-  to `gitconfig` is out of scope (ADR-169 freezes defaults).
+  to `gitconfig` is out of scope (R-169 freezes defaults).
 
 ## 3. References
 
@@ -290,7 +290,7 @@ Binary files a/<path> and b/<path> differ
 
 For binary `add`: `--- /dev/null` is omitted; the message becomes
 `Binary files /dev/null and b/<path> differ`. Same shape for `delete`
-on the other side. ADR-168 captures the trade-off vs `--binary` (full
+on the other side. R-168 captures the trade-off vs `--binary` (full
 base85 patch).
 
 ### 6.8 No-newline-at-EOF
@@ -444,7 +444,7 @@ Known equivalent-mutant zones to document inline with
     primitive `diffPatch` is unnecessary; `repo.diff({ format: 'patch'
     })` is the canonical surface.
 - **Q: Configurable OID abbreviation?**
-  - A: No. 7 chars matches git default; ADR-169 freezes it. A future
+  - A: No. 7 chars matches git default; R-169 freezes it. A future
     `core.abbrev` plumbing pass can add the option.
 - **Q: Configurable context lines?**
   - A: Yes via `contextLines`, default 3. Matches `git diff -U3`.
@@ -465,7 +465,7 @@ Known equivalent-mutant zones to document inline with
     (C-escape + leading/trailing `"`) applies when paths contain
     special chars and `core.quotePath` is true. Most paths are
     ASCII-safe; quoting is a follow-up (tracked alongside the
-    `core.abbrev` / `diff.context` config plumbing that ADR-169
+    `core.abbrev` / `diff.context` config plumbing that R-169
     defers). Goldens for non-ASCII paths are marked `// equivalent
     when quoted` until the follow-up lands.
 

@@ -176,7 +176,7 @@ existing `ContentMerger`, so every 3-way consumer (merge / cherry-pick / revert
      non-overlapping base ranges, `union` and `none` produce the **same** clean
      bytes (both just apply the two changesets); no conflict arises either way.
   Shared `arbitraries.ts` (base lines + two disjoint/overlapping edit scripts).
-  Tiered `numRuns` per ADR-135 (100 default).
+  Tiered `numRuns` per R-135 (100 default).
 - **Interop — `merge-driver-interop.test.ts`**: add `merge=union` cases (clean
   overlap, shared-edge trim, coalesced gap, add/add) reconstructing
   `git merge-file --union` / a real `git merge` with a `union` attribute.
@@ -196,7 +196,7 @@ alongside this work (docs-only, no code):
   data-library surface.
 - **24.4 `archive`** — reframed: ship the tree→entry **data stream** as the
   library surface; the tar/zip byte framing is a thin, isolated serializer
-  (interchange format, not display per ADR-249), kept separable.
+  (interchange format, not display per R-249), kept separable.
 
 ## Non-goals (unchanged deferrals)
 

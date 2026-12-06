@@ -2,8 +2,8 @@
 
 > Brief: teach the pack writer to emit `OFS_DELTA` entries — a delta encoder, a window/depth
 > selection policy, and a `pack.window`/`pack.depth` config surface — and use it from
-> `maintenance`'s gc/consolidation path, retiring ADR-732's accepted size-inflation trade.
-> Status: draft → self-reviewed ×3 → **accepted** (decisions ratified, ADRs 767–778)
+> `maintenance`'s gc/consolidation path, retiring R-732's accepted size-inflation trade.
+> Status: draft → self-reviewed ×3 → **accepted** (decisions ratified, R-767–R-778)
 
 ## Context
 
@@ -91,17 +91,17 @@ does not widen that gap; it inherits it.
 
 | ADR / design | What it binds here |
 |---|---|
-| **ADR-732** gc consolidates existing packs | Names *this* work as the follow-up that retires the inflation trade. Pins pack-internal byte layout as a **non-surface**; placement, naming, sibling lifecycle, refusals and expiry are the pinned surfaces |
-| **ADR-731** cruft packs | The cruft `.mtimes` sidecar lifecycle the cruft pack's sha short-circuit sits inside |
-| **ADR-733** promisor repack | A second `buildPack` + `.promisor` marker; same sha-identity treatment |
-| **ADR-720** lazy rev-first successor lookup | The reader path a delta-bearing pack now exercises on every gc-written pack |
-| **ADR-728** clone pack quarantine | `writePackArtifactsViaQuarantine`, unchanged by this design |
-| **ADR-736** delta base cache is additive | The read-side cache a delta-bearing pack now actually populates on gc-written packs |
-| **ADR-471** deep delta chain fixture | `MAX_DELTA_CHAIN_DEPTH = 50` is set to git's default `pack.depth`; the fixture is pinned at max chain 43 |
-| **ADR-353** first int config key | The int-config pattern: `parseGitInt`, `CONFIG_BAD_NUMERIC_VALUE`, `findFirstInvalid*` cold-path finders. Explicitly leaves `pack.compression` untouched |
+| **R-732** gc consolidates existing packs | Names *this* work as the follow-up that retires the inflation trade. Pins pack-internal byte layout as a **non-surface**; placement, naming, sibling lifecycle, refusals and expiry are the pinned surfaces |
+| **R-731** cruft packs | The cruft `.mtimes` sidecar lifecycle the cruft pack's sha short-circuit sits inside |
+| **R-733** promisor repack | A second `buildPack` + `.promisor` marker; same sha-identity treatment |
+| **R-720** lazy rev-first successor lookup | The reader path a delta-bearing pack now exercises on every gc-written pack |
+| **R-728** clone pack quarantine | `writePackArtifactsViaQuarantine`, unchanged by this design |
+| **R-736** delta base cache is additive | The read-side cache a delta-bearing pack now actually populates on gc-written packs |
+| **R-471** deep delta chain fixture | `MAX_DELTA_CHAIN_DEPTH = 50` is set to git's default `pack.depth`; the fixture is pinned at max chain 43 |
+| **R-353** first int config key | The int-config pattern: `parseGitInt`, `CONFIG_BAD_NUMERIC_VALUE`, `findFirstInvalid*` cold-path finders. Explicitly leaves `pack.compression` untouched |
 | `design/int-config-valueless-refusal.md` (≈L332, L508) | Records that `build-pack.ts` stays on the no-level `deflate` because git's pack path uses `pack.compression`, a *different* key — out of scope there, in scope for a decision here |
-| **ADR-249** structured data only | No rendered text, no display-steering options on any surface this adds |
-| **ADR-226** git-faithfulness | Pin against the real binary; byte-identity with git's *packer* is explicitly excluded (see Requirements) |
+| **R-249** structured data only | No rendered text, no display-steering options on any surface this adds |
+| **R-226** git-faithfulness | Pin against the real binary; byte-identity with git's *packer* is explicitly excluded (see Requirements) |
 
 ### The two reader caps disagree with each other by one
 
@@ -259,9 +259,9 @@ Everything below is verifiable by a test named in §Test strategy.
 - **R17** The deltify pass's steady-state residency is **O(window)** uncompressed object
   contents plus their indexes — not O(total inflated size). The bound is stated as a formula in
   §7 and asserted by a bench-side memory scenario.
-- **R18** ADR-732's inflation note is retired: the ratio table in
+- **R18** R-732's inflation note is retired: the ratio table in
   `docs/design/perf-remediation-2026-08.md` §"The size trade, measured", the
-  `docs/use/commands/maintenance.md` §"The size trade" prose, and the ADR-732 consequence line
+  `docs/use/commands/maintenance.md` §"The size trade" prose, and the R-732 consequence line
   are all replaced by re-measured numbers from this change.
 
 ---
@@ -975,7 +975,7 @@ should be `core.bigFileThreshold` rather than a constant, is DC-6.
 
 ### 8. Config surface
 
-Two new int-typed keys, following ADR-353's established pattern exactly — a lenient
+Two new int-typed keys, following R-353's established pattern exactly — a lenient
 `readConfig` merge plus a cold-path finder plus an eager assertion:
 
 | Piece | Shape | Mirrors |
@@ -1019,7 +1019,7 @@ here; it matters only in that the interop tests must set these keys with
 `git config` (local) and not `git config --global`, or they will pin a divergence that has
 nothing to do with the packer.
 
-`pack.windowMemory` and `pack.compression` are **not** introduced here (DC-7). ADR-353 and
+`pack.windowMemory` and `pack.compression` are **not** introduced here (DC-7). R-353 and
 `design/int-config-valueless-refusal.md` both record `pack.compression` as deliberately out of
 scope; adding it would change the emitted pack bytes on the Node adapter for reasons unrelated
 to deltas, and it is a strictly separable change.
@@ -1058,7 +1058,7 @@ smaller-than-expected compression, never as an error.
 
 Two sub-decisions fall out and neither is free:
 
-- **tsgit clamps silently.** git prints a `warning:`; ADR-249 puts rendered text on the
+- **tsgit clamps silently.** git prints a `warning:`; R-249 puts rendered text on the
   caller's side of the line, and `maintenance` returns structured data with no diagnostic
   channel. Adding one for this would be a new surface. The clamp is therefore documented in
   the ADR and in `docs/use/commands/maintenance.md` rather than emitted.
@@ -1077,7 +1077,7 @@ The brief scopes the *use* to gc/consolidation. The other four are not automatic
 | Caller | Site | Delta-safe? | Note |
 |---|---|---|---|
 | `gc-pipeline` normal pack | `:484` | **yes — in scope** | The pack is written to local disk and read back by tsgit and git alike |
-| `gc-pipeline` promisor pack | `:527` | **yes — in scope** | ADR-733's second pack; identical situation |
+| `gc-pipeline` promisor pack | `:527` | **yes — in scope** | R-733's second pack; identical situation |
 | `gc-pipeline` cruft pack | `:560` | **yes — in scope** | Same, plus the `.mtimes` sidecar which is orthogonal to entry encoding |
 | `pack-objects` | `pack-objects.ts:82` | yes, mechanically — but see below | Local pack write. §1f pins that **git's own bare `pack-objects` emits `REF_DELTA`**, not OFS: `repack` is what passes `--delta-base-offset`. A tsgit `packObjects` emitting OFS would therefore be *less* like git's `pack-objects` than staying base-only is. See DC-1 |
 | `bundle-create` | `bundle-create.ts:310` | yes, mechanically | A bundle is index-packed by whoever reads it; `OFS_DELTA` inside a self-contained pack is universally readable |
@@ -1109,9 +1109,9 @@ Four places record the trade, and all four are evidence-bearing rather than deco
 
 | Where | What it says | What retires it |
 |---|---|---|
-| `docs/adr/732-gc-consolidates-existing-packs.md` §Consequences | "A delta-writing pack writer becomes the highest-value follow-up to this command" | A new ADR that **refines 732**, naming this change and carrying the re-measured table. 732's own text is not rewritten — it was true when ratified |
+| `R-732` §Consequences | "A delta-writing pack writer becomes the highest-value follow-up to this command" | A new ADR that **refines 732**, naming this change and carrying the re-measured table. 732's own text is not rewritten — it was true when ratified |
 | `docs/design/perf-remediation-2026-08.md` §"The size trade, measured" (≈L3079-3122) and the DC-17/DC-18 rows (≈L3448-3449) | the ×1.29 / ×3.17 / ×6.91 table and "the single change that would take all three rows of the table above to ×1.00" | A pointer line to this design plus the re-measured ratios. The old table stays as the historical baseline it is |
-| `docs/design/perf-remediation-2026-08.md` §Out of scope (≈L3547-3554) | "A delta-capable pack writer. ⏭️ The follow-up that retires ADR-732's size trade" | struck through and pointed here, in the same style that entry already uses for the two items ADR-731/732 moved into scope |
+| `docs/design/perf-remediation-2026-08.md` §Out of scope (≈L3547-3554) | "A delta-capable pack writer. ⏭️ The follow-up that retires R-732's size trade" | struck through and pointed here, in the same style that entry already uses for the two items R-731/R-732 moved into scope |
 | `docs/use/commands/maintenance.md` §"The size trade" (L210-222) | the user-facing ×1.29…×6.91 prose | rewritten from the new measurements — this is the only *user-facing* copy and the one that must not lag |
 
 **What counts as evidence, and over which corpora.** Not "deltas are now written" — a size
@@ -1174,7 +1174,7 @@ The DC-6 determinism claim about `pack.windowMemory` is measured false and retra
 | **DC-4** | **The base index's data structure and its memory bound** | (a) **Two `Int32Array`s** (`heads` + `next` chain) over fixed 16-byte blocks — ≈ `base.length / 2` bytes, no per-block allocation. (b) A `Map<number, number[]>` keyed by block hash — simpler to read, ~4–6× the memory, and a `Map` in the determinism-critical path. (c) **Index only one window member at a time** — build the index for a single candidate, try it, discard, repeat — O(1) index memory at the cost of rebuilding W indexes per target instead of one per window admission. | **(a)** | (a) is git's own shape, is the only one whose iteration order is trivially deterministic (an array walk), and matches the repo's "zero-copy DataView / typed-array" performance priority. (b) puts a `Map` on the path §6 has to prove deterministic — defensible, but it is exactly the kind of container whose iteration order a reviewer must then argue about. (c) trades the whole point of a sliding window (build each index once, reuse it W times) for memory tsgit does not need to save; it is the escape hatch if the index term ever measures badly, not a starting position. |
 | **DC-5** | **The chain-depth cap, given the two readers disagree by one (§9)** | (a) **Clamp the writer to 49** (`min(pack.depth, 49)`), leave both readers alone. (b) **Fix `walkDeltaChain`** to `depth <= MAX_DELTA_CHAIN_DEPTH` so both readers accept 50, then clamp the writer to 50. (c) Clamp to 49 **and** file the reader disagreement as its own follow-up. | **(a)** | One delta level is an immeasurable size difference, and (a) touches no refusal surface. (b) is the more honest fix — the readers disagreeing is a real latent defect — but it *widens what `fsck` accepts*, which is a faithfulness-relevant behaviour change and wants its own pin against git's own depth handling; folding that into a packer change mixes two risks. Per the repo's "no silent follow-ups" rule, (c) is only viable if the user explicitly wants the split. |
 | **DC-6** | **What bounds the largest deltifiable object** | (a) A **named constant** `MAX_DELTIFY_BYTES` (proposed: 64 MiB) — no config surface. (b) **`core.bigFileThreshold`** (git's own key, documented default 512 MiB) read through the int-config pattern. (c) **`pack.windowMemory`** — bound the *window's total* rather than any single object. | **(a)** | The guard exists to keep §7's residency formula bounded, not to be tunable. (b) is the faithful answer if the user wants git's key honoured, but it is a second new int key with its own refusal pin, and git applies it well beyond delta selection. (c) bounds the right quantity but is the hardest to make deterministic — a memory-driven window that shrinks under pressure would make the pack sha depend on the host, which R9 forbids outright. |
-| **DC-7** | **How wide the config surface is** | (a) **`pack.window` + `pack.depth` only.** (b) Those two **plus `pack.windowMemory`.** (c) Those two **plus `pack.compression`** (the pack-path deflate level ADR-353 deliberately left alone). | **(a)** | The brief names exactly these two, and each new key costs a finder, an eager assertion, an interop refusal pin and an `api.json` field. (b) is refused above on determinism grounds (DC-6c). (c) is a genuine faithfulness gap — git *does* deflate pack entries at `pack.compression` (default `-1`, §1b) rather than at the adapter default — but it changes emitted bytes independently of deltas, so folding it in makes the size measurement ambiguous about which change caused what, and §1c pins that its out-of-range refusal is a **different** message (`fatal: bad pack compression level <n>`) needing its own error arm rather than a reuse of `CONFIG_BAD_NUMERIC_VALUE`. |
+| **DC-7** | **How wide the config surface is** | (a) **`pack.window` + `pack.depth` only.** (b) Those two **plus `pack.windowMemory`.** (c) Those two **plus `pack.compression`** (the pack-path deflate level R-353 deliberately left alone). | **(a)** | The brief names exactly these two, and each new key costs a finder, an eager assertion, an interop refusal pin and an `api.json` field. (b) is refused above on determinism grounds (DC-6c). (c) is a genuine faithfulness gap — git *does* deflate pack entries at `pack.compression` (default `-1`, §1b) rather than at the adapter default — but it changes emitted bytes independently of deltas, so folding it in makes the size measurement ambiguous about which change caused what, and §1c pins that its out-of-range refusal is a **different** message (`fatal: bad pack compression level <n>`) needing its own error arm rather than a reuse of `CONFIG_BAD_NUMERIC_VALUE`. |
 | **DC-8** | **Is `REF_DELTA` ever emitted** | (a) **Never** — every delta is `OFS_DELTA`; packs stay self-contained; `thin-pack` stays un-advertised. (b) **Only for thin packs on the push path**, gated on the server advertising `thin-pack`. (c) Emit `REF_DELTA` for **cross-pack bases** during consolidation, so an existing delta chain can survive a repack without re-encoding. | **(a)** | (a) keeps R8, keeps `build-pack.ts`'s self-contained promise literally true, and keeps every pack readable standalone. (b) is a protocol feature, not a packer feature, and needs its own negotiation design. (c) would produce a pack that depends on another pack — which breaks the "every stored pack is self-contained" invariant `read-object.ts:64-70` relies on to interpret a resolver miss as a genuinely absent object. |
 | **DC-9** | **What *pins* determinism, beyond writing careful code** | (a) **Two tests**: `buildPack` ×2 byte-equality, and a full gc ×2 sha-equality (the three existing Pin V/W/Y assertions). (b) (a) **plus a lint-shaped guard** — a `check:*` script asserting the deltify path contains no `Date.now`/`Math.random`/`Map` iteration. (c) (a) **plus a golden pack fixture** committed to the repo and byte-compared on every run. | **(a)** | The two tests catch the failure that matters, at the boundary that matters. (b) is cheap and catches the *class* rather than the instance — attractive if the user wants a standing guard, but it is a new bespoke audit script to own. (c) is the strongest signal and the worst maintenance: a committed golden pack turns every legitimate heuristic tweak into a fixture regeneration, and the repo already has a "byte-identity is not the contract" ruling for exactly this surface. |
 | **DC-10** | **The public writer-type shape (`PackWriterEntry` is in `api.json`)** | (a) **Additive**: keep `PackWriterEntry` unchanged, add `PackWriterDeltaEntry` and a `PackWriterInput` union; `serializePackfile` takes the union. (b) **Re-shape**: make `PackWriterEntry` itself the union — smaller surface, but a consumer reading `entry.type` as `BasePackEntryType` breaks. (c) **Keep the public writer base-only** and add a separate internal `serializeDeltaPackfile`, leaving `serializePackfile`'s published contract untouched. | **(a)** | (a) is source-compatible in both directions — existing arrays still assign, existing readers still narrow — so it is a minor, not a major. (b) is cleaner to read and is a **breaking** change requiring a major bump. (c) avoids the API question entirely but forks the writer into two near-identical implementations, which is the duplication `check:duplicates` exists to catch. |
@@ -1345,7 +1345,7 @@ notice if they are not.
 - **`REF_DELTA` emission and thin packs.** R8 bans it. Thin packs stay un-advertised on both
   the fetch and push sides; a thin-pack writer is a protocol change with its own negotiation
   surface.
-- **`pack.compression`.** ADR-353 and `design/int-config-valueless-refusal.md` both put it out
+- **`pack.compression`.** R-353 and `design/int-config-valueless-refusal.md` both put it out
   of scope deliberately; it changes emitted bytes for reasons unrelated to deltas and is
   separable. DC-7 offers it if the user wants it now.
 - **`pack.windowMemory`, `pack.threads`, `pack.deltaCacheSize`, `pack.deltaCacheLimit`.** Each

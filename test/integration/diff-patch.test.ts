@@ -3,7 +3,7 @@
  *
  * Drives the end-to-end pipeline: memory adapter → commit history →
  * `repo.diff` → reconstruct the unified patch via the `renderPatch` domain
- * serializer (the `diff` command returns structured data only, ADR-251) →
+ * serializer (the `diff` command returns structured data only, R-251) →
  * canonical unified-diff grammar.
  *
  * @proves

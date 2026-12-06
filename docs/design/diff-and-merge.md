@@ -414,7 +414,7 @@ interface RenameDetectOptions {
 }
 ```
 
-> **Superseded (ADR-893, ADR-894):** `maxSameIdDeletes` has been removed. The exact pass now follows git's `find_identical_files`: each add takes the best unused same-id delete, looking at no more than 100 candidates (a fixed private constant, the same limit git uses). See `docs/design/rename-exact-one-shot-delete.md` §4.1–§4.2.
+> **Superseded (R-893, R-894):** `maxSameIdDeletes` has been removed. The exact pass now follows git's `find_identical_files`: each add takes the best unused same-id delete, looking at no more than 100 candidates (a fixed private constant, the same limit git uses). See `docs/design/rename-exact-one-shot-delete.md` §4.1–§4.2.
 
 **Design decisions — rename detection:**
 
@@ -498,7 +498,7 @@ Algorithm:
 4. For each add, look up deletes with matching `newId`. If exactly one match exists, replace the add+delete pair with a single `rename` change. Otherwise leave them as add+delete.
 5. Return a new `TreeDiff` with rearranged changes, preserving byte-order on the _primary sort key_ per variant: `AddChange.newPath`, `DeleteChange.oldPath`, `RenameChange.newPath` (the "add" side being consumed), `ModifyChange.path`, `TypeChangeChange.path`. This matches the byte-order of the pre-rename diff — a caller that renders output from the post-rename `TreeDiff` sees changes in the same order `diffTrees` would have produced, with each exact-match rename positioned where its "add" was.
 
-> **Superseded (ADR-893, ADR-894):** `maxSameIdDeletes` has been removed. The exact pass now follows git's `find_identical_files`: each add takes the best unused same-id delete, looking at no more than 100 candidates (a fixed private constant, the same limit git uses). See `docs/design/rename-exact-one-shot-delete.md` §4.1–§4.2.
+> **Superseded (R-893, R-894):** `maxSameIdDeletes` has been removed. The exact pass now follows git's `find_identical_files`: each add takes the best unused same-id delete, looking at no more than 100 candidates (a fixed private constant, the same limit git uses). See `docs/design/rename-exact-one-shot-delete.md` §4.1–§4.2.
 
 **Why exact-match only:** Similarity-based rename detection (git's `-M` flag) requires blob reads and string similarity scoring (Levenshtein or histogram). Both are expensive and require I/O. Phase 7 can introduce `detectRenamesWithSimilarity(diff, blobReader, threshold)` as an application-layer primitive.
 
@@ -1007,7 +1007,7 @@ export interface RenameDetectOptions {
 }
 export function detectRenames(diff: TreeDiff, options?: RenameDetectOptions): TreeDiff;
 ```
-> **Superseded (ADR-893, ADR-894):** `maxSameIdDeletes` has been removed. The exact pass now follows git's `find_identical_files`: each add takes the best unused same-id delete, looking at no more than 100 candidates (a fixed private constant, the same limit git uses). See `docs/design/rename-exact-one-shot-delete.md` §4.1–§4.2.
+> **Superseded (R-893, R-894):** `maxSameIdDeletes` has been removed. The exact pass now follows git's `find_identical_files`: each add takes the best unused same-id delete, looking at no more than 100 candidates (a fixed private constant, the same limit git uses). See `docs/design/rename-exact-one-shot-delete.md` §4.1–§4.2.
 
 ### diff/line-diff.ts
 ```typescript
@@ -1102,7 +1102,7 @@ export function writeConflictMarkers(
 - `Given exactly maxSameIdDeletes deletes sharing one ObjectId, When detectRenames called, Then rename detected` (at boundary)
 - `Given maxSameIdDeletes + 1 deletes sharing one ObjectId, When detectRenames called, Then that id is skipped and adds remain unchanged`
 
-> **Superseded (ADR-893, ADR-894):** `maxSameIdDeletes` has been removed. The exact pass now follows git's `find_identical_files`: each add takes the best unused same-id delete, looking at no more than 100 candidates (a fixed private constant, the same limit git uses). See `docs/design/rename-exact-one-shot-delete.md` §4.1–§4.2.
+> **Superseded (R-893, R-894):** `maxSameIdDeletes` has been removed. The exact pass now follows git's `find_identical_files`: each add takes the best unused same-id delete, looking at no more than 100 candidates (a fixed private constant, the same limit git uses). See `docs/design/rename-exact-one-shot-delete.md` §4.1–§4.2.
 
 **index-diff.ts:**
 - Index empty, tree empty → empty diff

@@ -127,7 +127,7 @@ Canonical git supports `git reset --mixed <commit> -- <pathspec>`
 to scope the index rewrite to specific paths only. Phase 13.2
 **does not** add pathspec support — the API stays `{ mode, target }`.
 Adding pathspec is captured as Phase 14.2 (pathspec globs). See
-ADR-022 for the rationale.
+R-022 for the rationale.
 
 ## 4. Atomicity model
 
@@ -217,7 +217,7 @@ filesystem level.
 ## 7. Out of scope (recorded)
 
 - Pathspec scoping (`reset --mixed -- <pathspec>`). Deferred to
-  Phase 14.2. See ADR-022.
+  Phase 14.2. See R-022.
 - `reset --hard`'s working-tree write. Deferred to Phase 13.3.
 - `reset --keep` / `reset --merge`. Not part of v1 surface.
 - Reflog entries for the HEAD move. Deferred to Phase 17.1.

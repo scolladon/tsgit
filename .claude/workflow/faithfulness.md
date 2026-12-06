@@ -1,6 +1,6 @@
 # Git-faithfulness — empirical pinning procedure (design + implement context)
 
-Prime directive (CLAUDE.md, ADR-226): replicate canonical git's observable behaviour byte-for-byte unless an ADR diverges. NEVER describe git behaviour from memory — pin it against the real binary and record the matrix. Interop-test slices obey the same isolation (hence implement context too).
+Prime directive (CLAUDE.md, R-226): replicate canonical git's observable behaviour byte-for-byte unless a ruling diverges. NEVER describe git behaviour from memory — pin it against the real binary and record the matrix. Interop-test slices obey the same isolation (hence implement context too).
 
 ## Pinning procedure
 
@@ -9,4 +9,4 @@ Prime directive (CLAUDE.md, ADR-226): replicate canonical git's observable behav
 - If `.git/config` needs rebuilding, tsgit's `origin` is the SSH remote `git@github.com:scolladon/tsgit.git` (not the https URL `package.json` shows).
 - **conflictStyle trap:** the dev's global git sets `merge.conflictStyle=diff3`; when comparing conflict-marker bytes, pin the peer `-c merge.conflictStyle=merge` (or scrub global config).
 - Record the matrix (command → exact bytes/exit code/state files) in the design doc; each pinned behaviour becomes a cross-tool interop test in `test/integration/*-interop.test.ts` (parity tests are cross-adapter only — they do NOT prove faithfulness; only the interop harness does).
-- Structured-output (ADR-249): faithfulness binds the DATA and on-disk state, not rendered stdout — pin display by reconstructing git's output from the structured fields inside the interop test.
+- Structured-output (R-249): faithfulness binds the DATA and on-disk state, not rendered stdout — pin display by reconstructing git's output from the structured fields inside the interop test.

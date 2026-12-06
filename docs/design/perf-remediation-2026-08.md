@@ -6,20 +6,20 @@
 > every bounded-concurrency pool derives its bound from the actual limiting resource — CPU-bound
 > stages from core count, I/O-bound stages from threadpool width / storage characteristics — never
 > from a single magic constant, with the platform knowledge living in adapters behind a port.
-> Status: draft → self-reviewed ×3 → revised against ADRs 718–730 → revised against ADR-731 →
-> revised against ADR-732 (DC-17's consolidation half folded) →
-> **revised against ADR-733 (DC-18 ratified (b) — full promisor parity)**
+> Status: draft → self-reviewed ×3 → revised against R-718–R-730 → revised against R-731 →
+> revised against R-732 (DC-17's consolidation half folded) →
+> **revised against R-733 (DC-18 ratified (b) — full promisor parity)**
 >
 > **All eighteen decision candidates are settled** and authored as ADRs **718–733**.
 > Every gate resolved to "do it": P5 ships F3 **and** F4, P7's progress shape is completion-ordered,
 > P9 is in scope at **full breadth** (commit-graph write *and* gc), and **DC-17 resolved to (c) plus
-> consolidation** — full cruft-pack parity (ADR-731) *and* full default-gc consolidation of
-> pre-existing packs (ADR-732), both above the designer's recommendation of (a). The
+> consolidation** — full cruft-pack parity (R-731) *and* full default-gc consolidation of
+> pre-existing packs (R-732), both above the designer's recommendation of (a). The
 > Decision-candidates section is retained below as the historical record, each row carrying its
 > settled outcome.
 >
-> **DC-18 is settled as (b): full promisor parity (ADR-733, refining ADR-732).** It surfaced from
-> **Pin Z**, run for the ADR-732 revision: git repacks promisor and non-promisor objects into *two
+> **DC-18 is settled as (b): full promisor parity (R-733, refining R-732).** It surfaced from
+> **Pin Z**, run for the R-732 revision: git repacks promisor and non-promisor objects into *two
 > separate* packs and carries the `.promisor` marker onto the new one. The designer recommended the
 > conservative branch — exclude promisor packs as `*.keep` packs are excluded — and the user took
 > parity instead, for the third time in this document. gc therefore consolidates **per file class**:
@@ -38,7 +38,7 @@
 >
 > DC-17's fold is not cosmetic: gc stops being "gc-lite". It gains a second on-disk format
 > (the cruft pack's `.mtimes` sidecar, read **and** write), an expiry lifecycle with an injectable
-> clock, real — not vacuous — discharge of ADR-724's two carried constraints, and now the
+> clock, real — not vacuous — discharge of R-724's two carried constraints, and now the
 > destruction-adjacent lifecycle of *superseded packs*. The formats and the lifecycle are pinned
 > empirically against git 2.55.0 in **Pins P–AA** below; nothing about them is asserted from memory
 > or from the manual page.
@@ -59,10 +59,10 @@ this document says so and carries the corrected anchor** — the corrections are
 
 This is a **remediation** change, not a feature. It touches roughly 40 source files, 4 tooling
 files and 2 committed artifacts. Two items add public surface — a `maintenance` Tier-1 command
-(F11, ADR-724) and the concurrency-policy seam (the cross-cutting requirement, ADR-719) — and
+(F11, R-724) and the concurrency-policy seam (the cross-cutting requirement, R-719) — and
 both are ratified. The run has no backlog id (the input is a review file), so no
 `docs/BACKLOG.md` tick is owed for the remediation itself; **F11 un-parks the `gc / repack /
-prune` entry at `docs/BACKLOG.md:429`, and that tick is owed by the documentation phase** (ADR-724
+prune` entry at `docs/BACKLOG.md:429`, and that tick is owed by the documentation phase** (R-724
 records the un-parking; the checkbox flip and the reference links are the docs phase's job, under
 guard, not the implementer's).
 
@@ -70,7 +70,7 @@ guard, not the implementer's).
 
 `docs/design/perf-review-remediation.md` (+ `docs/plan/perf-review-remediation.md`) is the
 *2026-08-16* review's remediation, shipped as PR #276. **This document must not be confused with
-it and must not overwrite it** — hence the dated slug. Everything it settled (ADR-640 … ADR-652:
+it and must not overwrite it** — hence the dated slug. Everything it settled (R-640 … R-652:
 per-command export surface, `ObjectId.from` hex validation, `status` allocation probe, the two
 cache bounds, `tsc` incremental, label-gated CI jobs) is upstream context here, not scope.
 
@@ -87,31 +87,31 @@ concurrency-policy seam is a prerequisite for two later parts rather than a tail
 | **P2** | F5, F12, F2.3, F15 (micro batch, less the zlib threshold → P7) | Behaviour-preserving, no ADR, no new surface. |
 | **P3** | F1, F10 | One subsystem (pack), one bench file, one fixture fix. |
 | **P4** | F2 (blame) | One command, pinned by blame interop goldens. |
-| **P5** | F3, F4 | Both ship in full (ADR-718 flips all five `verifyHash` defaults; ADR-727 ratifies the parsed-commit memo). They share a part because they touch the same read path. F15's sync-cache-hit fast path is **enabled** by ADR-718 and rides here as a P5 rider, not in P2 (P2 lands first). |
-| **P6** | F7, F13 | index/status/add I/O shaping; consumes P1's policy. FlatTree key settled by ADR-726. |
-| **P7** | F6, F8 | checkout/clone; consumes P1's policy. Progress is completion-ordered (ADR-725); quarantine is git's layout + tidy unlink (ADR-728). |
-| **P8** | F9, F14 | Structural; ADR-721 (read-side containment) and ADR-722 (session token) each already authored. |
-| **P9** | F11 | **In scope at full breadth** (ADR-724): commit-graph write **and** gc. Since ADR-731 the gc task carries git's full **cruft-pack lifecycle** — a second new on-disk format — and since ADR-732 also **default-gc consolidation**: every reachable object repacks into one new pack and superseded packs are retired. New Tier-1 command; the largest single lift, by a wide margin. |
+| **P5** | F3, F4 | Both ship in full (R-718 flips all five `verifyHash` defaults; R-727 ratifies the parsed-commit memo). They share a part because they touch the same read path. F15's sync-cache-hit fast path is **enabled** by R-718 and rides here as a P5 rider, not in P2 (P2 lands first). |
+| **P6** | F7, F13 | index/status/add I/O shaping; consumes P1's policy. FlatTree key settled by R-726. |
+| **P7** | F6, F8 | checkout/clone; consumes P1's policy. Progress is completion-ordered (R-725); quarantine is git's layout + tidy unlink (R-728). |
+| **P8** | F9, F14 | Structural; R-721 (read-side containment) and R-722 (session token) each already authored. |
+| **P9** | F11 | **In scope at full breadth** (R-724): commit-graph write **and** gc. Since R-731 the gc task carries git's full **cruft-pack lifecycle** — a second new on-disk format — and since R-732 also **default-gc consolidation**: every reachable object repacks into one new pack and superseded packs are retired. New Tier-1 command; the largest single lift, by a wide margin. |
 
 ### What constrains it
 
 | Constraint | Source | Effect on this design |
 |---|---|---|
-| Git-faithfulness prime directive | `CLAUDE.md`, ADR-226 | Object SHAs, refs, state files and **refusal conditions** stay byte-identical unless an ADR diverges. F3 and F9 change refusal behaviour and have their divergences recorded (ADR-718, ADR-721). F11 writes new on-disk artefacts **and deletes existing ones**, and carries its own pinned matrix (Pins C, E–K and **P–AA**). Every other part is in-memory strategy only. The pinned matrix below is the authority — no git behaviour in this document is asserted from memory. |
-| Structured output, not cosmetics | ADR-249 | Engaged only by F11: a `maintenance` command returns counts/oids/booleans, never a rendered line. `MaintenanceResult` carries no message, no formatted size, no rendered summary. |
-| Hexagonal dependency rule | `.dependency-cruiser.cjs`, ADR-001, `docs/design/ports-and-adapters.md` | `ports/ ✗→ adapters/`, `ports/ ✗→ application/`, `domain/ ✗→ *`, `primitives/ ✗→ adapters/`. `tsPreCompilationDeps: true`, so **type-only imports count as edges**. There is no rule restricting `from: ^src/adapters/` — adapters are gated by packaging, not dep-cruiser. |
+| Git-faithfulness prime directive | `CLAUDE.md`, R-226 | Object SHAs, refs, state files and **refusal conditions** stay byte-identical unless an ADR diverges. F3 and F9 change refusal behaviour and have their divergences recorded (R-718, R-721). F11 writes new on-disk artefacts **and deletes existing ones**, and carries its own pinned matrix (Pins C, E–K and **P–AA**). Every other part is in-memory strategy only. The pinned matrix below is the authority — no git behaviour in this document is asserted from memory. |
+| Structured output, not cosmetics | R-249 | Engaged only by F11: a `maintenance` command returns counts/oids/booleans, never a rendered line. `MaintenanceResult` carries no message, no formatted size, no rendered summary. |
+| Hexagonal dependency rule | `.dependency-cruiser.cjs`, R-001, `docs/design/ports-and-adapters.md` | `ports/ ✗→ adapters/`, `ports/ ✗→ application/`, `domain/ ✗→ *`, `primitives/ ✗→ adapters/`. `tsPreCompilationDeps: true`, so **type-only imports count as edges**. There is no rule restricting `from: ^src/adapters/` — adapters are gated by packaging, not dep-cruiser. |
 | `node:`-free default entry | `tooling/verify-tarball.sh:246-276` | The guard walks the packed tarball's transitive static import graph from `dist/esm/index.default.js` and fails on the first `node:` specifier. **`node:os` may only be reached from `src/index.node.ts`.** A sibling grep guards the CDN bundle. |
-| workerd/browser runtime parity is blocking | ADR-143, ADR-144 | `index.default.js` runs on workerd, which has neither `node:os` nor `navigator.hardwareConcurrency`. Any concurrency probe must feature-detect with a hard floor. |
+| workerd/browser runtime parity is blocking | R-143, R-144 | `index.default.js` runs on workerd, which has neither `node:os` nor `navigator.hardwareConcurrency`. Any concurrency probe must feature-detect with a hard floor. |
 | Coverage 100 % on `src/domain/**`, `src/ports/**`, `src/adapters/{node,memory}/**`, `src/operators/**` | `vitest.config.ts:80-98` | A new port file and its node/memory adapters must be 100 % covered. `src/adapters/browser/**` and `src/application/**` are outside the coverage gate but inside Stryker. |
 | Mutation budgets | `mutation-budgets.json` | `domain` break 99 / low 100; `application` break 95 / low 98; `adapters` break 85 / low 90; `infra` (`ports`, `operators`, `transport`, `progress.ts`) break 90 / low 95. A new port lands in `infra`. |
-| Equivalent-mutant proofs are structure-specific | prior-run learning; ADR-552 | Every `// Stryker disable next-line … equivalent` on a line this change rewrites must be re-proved against the new structure or removed. The known blast radius is listed per part. |
+| Equivalent-mutant proofs are structure-specific | prior-run learning; R-552 | Every `// Stryker disable next-line … equivalent` on a line this change rewrites must be re-proved against the new structure or removed. The known blast radius is listed per part. |
 | No suppression directives | `CLAUDE.md` | No new `v8 ignore` / `stryker-disable` / `biome-ignore` / `@ts-ignore`. |
 | Size budgets | `.size-limit.json` | Core 50 kB, Node shim 60 kB, memory shim 60 kB, each adapter 10 kB, browser no-build bundle 175 kB, full library 335 kB (all gzip). `dist/esm/index.browser.js` has **no** dedicated row. `dist/` is not built in this worktree, so headroom must be measured, not assumed. |
 | `reports/api.json` is a **prepush** gate | `.claude/workflow/surface-gates.md` | Any new public type (a `ConcurrencyPolicy` port re-exported from `src/ports/index.ts`; `maintenance` on the facade) changes `reports/api.json`; regenerate with `npm run docs:json` and commit **in the same part**. `validate` will not catch it. |
 | New Tier-1 command trips a **checklist, not a gate** | `.claude/workflow/surface-gates.md` | Command barrel, facade interface + impl, `repository.test.ts` key list, `docs/use/commands/<kebab>.md` + index row, a parity scenario **and** its registration, the "46 Tier-1 commands" line in `README.md`, regenerated `api.json`, `.size-limit.json`, `test-pyramid-budgets.json`. Eleven rows, enumerated with exact anchors in P9; `validate` catches only some of them and `api.json` is a **prepush** gate it does not catch at all. |
 | Test-pyramid allowlist names factories by identifier | `test-pyramid-budgets.json` `sutBindsResult.allowlist` | It names `createConcurrencyLimiter`, `createWorkingTreeStatMap`, `createLeadingPathScanner`, `createPromiseMemo`, … Consolidating or renaming any of them requires updating the allowlist in the same part or `check:test-pyramid` reddens. |
-| Published perf numbers come from the CI nightly bench artifact | ADR-483, ADR-486 | Every number in this document is labelled **local, dev-machine** and is used for sizing and revert rules only. Nothing here is a publishable claim. |
-| Absolute wall-clock main-vs-branch, never self-shares | `CLAUDE.md`, ADR-501 | The verification method is fixed; §P0 builds the driver, because **no local A/B driver exists today**. |
+| Published perf numbers come from the CI nightly bench artifact | R-483, R-486 | Every number in this document is labelled **local, dev-machine** and is used for sizing and revert rules only. Nothing here is a publishable claim. |
+| Absolute wall-clock main-vs-branch, never self-shares | `CLAUDE.md`, R-501 | The verification method is fixed; §P0 builds the driver, because **no local A/B driver exists today**. |
 
 ### Measurement environment (every local number below)
 
@@ -162,9 +162,9 @@ used instead." — verification at transfer time is opt-in too.
 **Reading.** Canonical git's verification lives in `fsck` / `verify-pack` / the object-parsing
 path used by `bundle verify` — **not** in the read path that `cat-file`, `checkout`, `log`,
 `rev-list` and `show` take. tsgit's `verifyHash ?? true` on `readObject`/`readRawObject` is
-therefore **stricter than git**, on the same axis ADR-625 already resolved for path containment
+therefore **stricter than git**, on the same axis R-625 already resolved for path containment
 (a tsgit check stricter than git is a divergence to close, not a property to defend). That is the
-evidence base for DC-1, ratified as **ADR-718**: the default flips to off.
+evidence base for DC-1, ratified as **R-718**: the default flips to off.
 
 ### Pin B — the incoming pack is a temp file renamed after verification
 
@@ -180,7 +180,7 @@ Git streams the received pack into `objects/pack/tmp_pack_<6 mkstemp chars>` and
 git does not clean up on a hard kill. F8's quarantine design is therefore faithfulness-positive
 and inherits the same "a hard kill may leave a temp file" posture.
 
-**Pin B, continued — the *handled*-failure case (ADR-728's owed probe).** Pin B only covered a
+**Pin B, continued — the *handled*-failure case (R-728's owed probe).** Pin B only covered a
 hard kill of the *client*. Killing `git-upload-pack` (the *server* side) mid-stream instead —
 via an `ext::` transport wrapper that throttles the server's stdout so its own pipe backs up and
 `kill -9` lands while `objects/pack/tmp_pack_XXXXXX` is mid-write (observed at 131 029 bytes) —
@@ -200,7 +200,7 @@ ls: dst: No such file or directory
 On this handled path git's `clone` removes the **entire destination it was creating** — not just
 the temp pack — so `tmp_pack_XXXXXX` does not survive, but as a side effect of clone's own
 top-level cleanup rather than a targeted unlink inside the pack-receive step. This confirms
-(rather than falsifies) ADR-728's option (b): git does not want stray pack debris left behind
+(rather than falsifies) R-728's option (b): git does not want stray pack debris left behind
 after an error it could detect, which is exactly what a best-effort `tmp_pack_*` unlink inside
 `fetchPack` gives every caller — `clone`'s own top-level `rmRecursive(gitDir)` catch (pre-existing,
 `clone.ts`) already nukes everything on a fresh-clone failure regardless, so the two mechanisms
@@ -265,7 +265,7 @@ suppresses pruning.
 **Reading.** git 2.55's *default* gc neither leaves unreachable objects loose nor deletes them
 outright: it moves them into a **cruft pack** — a `.pack` whose sibling `pack-<sha>.mtimes` file
 records each object's `mtime` — and deletes them on a later gc once they age past
-`gc.pruneExpire`. Both directions are in scope: **ADR-731 ratified full cruft-pack parity**, so P9
+`gc.pruneExpire`. Both directions are in scope: **R-731 ratified full cruft-pack parity**, so P9
 reads *and* writes the sidecar. Pins P–U below pin the format, the mtime provenance, the expiry
 arithmetic and the lifecycle of an existing cruft pack, byte by byte.
 
@@ -278,7 +278,7 @@ old .pack gone? YES     old .idx gone? YES     old .rev gone? YES
 
 A pack's `.rev` is removed with the pack.
 
-⚠️ **Amended while pinning ADR-732 — the bitmap half of this pin was measured in a *non-bare*
+⚠️ **Amended while pinning R-732 — the bitmap half of this pin was measured in a *non-bare*
 repository and does not generalise.** Re-run with `repack.writeBitmaps` **unset** in both:
 
 ```text
@@ -287,7 +287,7 @@ bare,     git gc   pack-5da6ddae….{bitmap,idx,pack,rev}             ← BITMAP
 ```
 
 So git's default `gc` writes `pack-<sha>.bitmap` in a **bare** repository and not in a working-tree
-one. tsgit has no bitmap writer (out of scope, and not made in-scope by ADR-732), so **a tsgit `gc`
+one. tsgit has no bitmap writer (out of scope, and not made in-scope by R-732), so **a tsgit `gc`
 on a bare repository leaves out an artefact git would have written.** That is a divergence, and it
 is recorded as one rather than glossed: it costs a later `git clone`/`fetch` from that repository
 its counting-objects fast path, and nothing else — no object moves, no refusal changes, `git fsck`
@@ -725,7 +725,7 @@ half is the reason this matters at all: because gc rewrites the normal pack on e
 that is *reachable* has its pack mtime refreshed each time, and only starts aging from the run at
 which it became unreachable.
 
-### Pin Z — a `.promisor` pack is repacked **separately**, keeping its marker (ADR-733)
+### Pin Z — a `.promisor` pack is repacked **separately**, keeping its marker (R-733)
 
 ```text
 $ : > .git/objects/pack/pack-27818d03….promisor    # mark the existing pack promisor
@@ -741,7 +741,7 @@ git produces **two** packs, never one: promisor and non-promisor objects are nev
 `.promisor` marker follows the objects onto the new promisor pack. Merging them — the naive reading
 of "all reachable objects repack into one new pack" — would tell a later `git` that objects it must
 lazily fetch are already present locally, which is a partial-clone correctness break, not a size
-trade. ADR-732 named `*.keep` as the exclusion and was silent on `.promisor`; **ADR-733 settles it
+trade. R-732 named `*.keep` as the exclusion and was silent on `.promisor`; **R-733 settles it
 as (b)** — §P9 consolidates the promisor class in its own right, exactly as this probe shows git
 doing, and `*.keep` stays the only total exclusion.
 
@@ -791,7 +791,7 @@ statements. `Rn` numbers are referenced by the parts.
 - **R2** F3 changes exactly one thing observably: a corrupt object read through
   `readObject`/`readRawObject` propagates instead of throwing `OBJECT_HASH_MISMATCH`.
   `write-object.ts`'s write-side verification, `fsck`'s independent re-hash, and `bundle verify`'s
-  prerequisite check keep verifying. Recorded in ADR-718 (supersedes ADR-389's default posture);
+  prerequisite check keep verifying. Recorded in R-718 (supersedes R-389's default posture);
   amends `docs/understand/security.md:92`.
 - **R3** F9 changes exactly one thing observably: a first-party-adapter path that
   escapes the layout roots refuses with `PERMISSION_DENIED` rather than `PATHSPEC_OUTSIDE_REPO`,
@@ -801,8 +801,8 @@ statements. `Rn` numbers are referenced by the parts.
   throw — `readSingleScopeUncached` catches `FILE_NOT_FOUND` and `PERMISSION_DENIED` only.
 - **R4** F2's cursor-based path descent preserves `parseTreeContent`'s duplicate-entry-name
   refusal — byte-identical error data — and its eager per-entry mode validation on the descended
-  directory (ADR-723; no divergence is taken). **Superseded:** the duplicate-entry-name half of
-  R4 no longer holds — ADR-752 drops that refusal from the read paths after pinning that git
+  directory (R-723; no divergence is taken). **Superseded:** the duplicate-entry-name half of
+  R4 no longer holds — R-752 drops that refusal from the read paths after pinning that git
   accepts duplicates everywhere except `fsck`. The eager mode validation stands.
 - **R5** F12's parallel parent reads keep the date-walk's pop order identical for every input and
   keep `OBJECT_NOT_FOUND` propagation deterministic in **parent-array order**, not
@@ -831,7 +831,7 @@ statements. `Rn` numbers are referenced by the parts.
   1. loose objects present in a pack that survives the call (§P9 step 9's `survivingPacks`);
   2. a superseded **normal** pack's `.pack`/`.idx`/`.rev`/`.bitmap`;
   3. a superseded **cruft** pack's `.pack`/`.idx`/`.rev`/`.mtimes`;
-  4. a superseded **promisor** pack's `.pack`/`.idx`/`.rev`/`.promisor` (ADR-733);
+  4. a superseded **promisor** pack's `.pack`/`.idx`/`.rev`/`.promisor` (R-733);
   5. `objects/pack/multi-pack-index` when it names any pack retired by 2, 3 or 4.
 
   Nothing else, ever. In particular: **no `*.keep`-marked pack, and no file belonging to one, is
@@ -878,13 +878,13 @@ statements. `Rn` numbers are referenced by the parts.
 - **R31** `MaintenanceResult` reports the cruft lifecycle in scalars only: how many objects entered
   the cruft pack, how many were carried forward, how many were destroyed by expiry, and whether a
   cruft pack exists afterwards. No rendered text, no formatted date, no human-readable age
-  (ADR-249).
+  (R-249).
 - **R32** Consolidation is total on the objects it owns, **per file class**, and inert on the ones
   it does not. After a `gc` with a non-empty input set: every reachable object outside a
   `*.keep`-marked pack and outside a promisor pack lives in exactly **one** newly-written normal
   pack, whatever file class it started in; **every object of every promisor pack lives in exactly
   one newly-written promisor pack carrying its own `.promisor` sidecar, and no oid appears in both
-  the new normal pack and the new promisor pack** (ADR-733); every unreachable non-promisor object
+  the new normal pack and the new promisor pack** (R-733); every unreachable non-promisor object
   outside a kept pack is in the cruft pack or was destroyed by R28; every object **inside a kept
   pack** is exactly where it was, in a file whose bytes and inode are unchanged. Superseded packs
   and their siblings are gone (R24). The mtime an
@@ -898,7 +898,7 @@ statements. `Rn` numbers are referenced by the parts.
   R32 already requires), so a caller can compute the inflation without re-stating the directory. A
   bench scenario records the ratio on the delta-chain fixture and it is reported as a **budget**,
   never as a regression gate — the measured bracket is `×1.29` … `×6.91` (§P9) and no CI gate reads
-  it. The pair sums **every** `.pack`, so under ADR-733 a partial clone pays the same bracket on its
+  it. The pair sums **every** `.pack`, so under R-733 a partial clone pays the same bracket on its
   promisor pack too, and the ratio stays readable because both classes are inside both sums. The
   delta-writing pack writer that retires the trade is recorded as the follow-up.
 
@@ -961,11 +961,11 @@ P1 concurrency policy seam    ← P6 and P7 consume it
    ├── P2 quick wins          (independent)
    ├── P3 pack                (independent)
    ├── P4 blame               (independent; overlaps P2's F2.3 one-liner — see P2)
-   ├── P5 read policy         (F3 + F4; ADR-718, ADR-727)
-   ├── P6 status/add/index    (consumes P1; ADR-726)
-   ├── P7 checkout/clone      (consumes P1; ADR-725, ADR-728)
-   └── P8 structural          (ADR-721, ADR-722)
-P9 maintenance                (ADR-724 + ADR-731; largest lift, new command surface,
+   ├── P5 read policy         (F3 + F4; R-718, R-727)
+   ├── P6 status/add/index    (consumes P1; R-726)
+   ├── P7 checkout/clone      (consumes P1; R-725, R-728)
+   └── P8 structural          (R-721, R-722)
+P9 maintenance                (R-724 + R-731; largest lift, new command surface,
                                two new on-disk formats, the only destructive command)
 ```
 
@@ -973,7 +973,7 @@ P9 sits **last** and depends on three earlier parts, which is why it cannot be r
 P1's `ioBound` bucket sizes its loose-object enumeration fan-out; P3's lazy successor lookup is
 what makes reading every object out of an existing pack affordable; and P5's `verifyHash: false`
 default must **not** apply to it — `gc` reads objects it is about to delete the only copy of,
-so it opts back in explicitly (see the part). Since ADR-731 that reasoning covers the **cruft**
+so it opts back in explicitly (see the part). Since R-731 that reasoning covers the **cruft**
 pack too, whose objects have the weakest claim on being kept and the fewest other readers.
 
 P0-before-everything is not a preference. The committed baseline is stale *and* — as P0
@@ -998,7 +998,7 @@ post-canonicalisation re-entry — and record the walk in the part's commit body
 | P8's containment relaxation | the discovery walk (before any adapter exists); `worktreeFs(path)` (a fresh adapter per call); submodule child contexts; the config-scope allowlist paths; `unsafeRawAdapters`; user-supplied `opts.fs` (must be unaffected) |
 | P8's session token | all seven derivation sites, in both directions — write through the derived Context and read through the original, **and** the reverse |
 | P9's loose-object unlink | `internal/loose-oid-cache.ts` states the invariant **"tsgit never prunes loose objects"** twice in prose (`:13-15`, `:61`) and its only mutator is add-only (`invalidateLooseOid :67-69`). `gc` falsifies it: every fanout prefix it unlinks from must go through `forgetLooseOidPrefix` (`:76-78`) — or gain a remove-member helper — **in the same commit that adds the unlink**, and the two prose blocks must be rewritten. Also walk: `object-resolver.ts:197/203` (the probe + stale-HIT recovery), `write-object.ts:49/54`, and `refreshPackRegistry` after **both** new packs land — the cruft pack is a pack registry member like any other, and forgetting it makes step 8's verify read the wrong file |
-| **P9's pack retirement** (ADR-732, ADR-733) | The packs gc deletes — normal, cruft **and, under ADR-733, promisor** — are **guaranteed to be open**: steps 6 and 6b read every object out of them through `RegisteredPack.readSlice`, which holds a persistent `FileHandle` (`pack-registry.ts:113`, closed only by `close()`). Walk: `refresh()` (`:784-802`) — it *does* close the outgoing generation's handles, but it hands the close batch to `trackClose` and returns **`void`**, so the handles are closed *eventually*, and only `dispose()` drains `pendingCloses`; `dispose()` (`:825-844`) is **terminal** (`disposed = true`, `all()` keeps returning the retired set) so gc cannot use it mid-run. **gc must be able to await the drain before steps 10 / 10b / 10c** — the minimal honest change is one new registry member exposing the existing private `drainPendingCloses` (a `settleRefresh(): Promise<void>`), with gc as its only caller. ⚠️ **Pin owed by the implementer on the Windows CI job** (`ci.yml:252` runs `windows-latest`): whether Node's `unlink` refuses a `.pack` with a live `FileHandle`. Draining first is correct on every platform regardless — on POSIX an unlinked-but-open pack keeps its bytes allocated until the fd closes, so `packBytesAfter` would report space the filesystem has not yet reclaimed |
+| **P9's pack retirement** (R-732, R-733) | The packs gc deletes — normal, cruft **and, under R-733, promisor** — are **guaranteed to be open**: steps 6 and 6b read every object out of them through `RegisteredPack.readSlice`, which holds a persistent `FileHandle` (`pack-registry.ts:113`, closed only by `close()`). Walk: `refresh()` (`:784-802`) — it *does* close the outgoing generation's handles, but it hands the close batch to `trackClose` and returns **`void`**, so the handles are closed *eventually*, and only `dispose()` drains `pendingCloses`; `dispose()` (`:825-844`) is **terminal** (`disposed = true`, `all()` keeps returning the retired set) so gc cannot use it mid-run. **gc must be able to await the drain before steps 10 / 10b / 10c** — the minimal honest change is one new registry member exposing the existing private `drainPendingCloses` (a `settleRefresh(): Promise<void>`), with gc as its only caller. ⚠️ **Pin owed by the implementer on the Windows CI job** (`ci.yml:252` runs `windows-latest`): whether Node's `unlink` refuses a `.pack` with a live `FileHandle`. Draining first is correct on every platform regardless — on POSIX an unlinked-but-open pack keeps its bytes allocated until the fd closes, so `packBytesAfter` would report space the filesystem has not yet reclaimed |
 
 Every cache added here is also **write-path symmetric**: the part that adds the read cache adds
 its invalidation in the same commit, never in a follow-up.
@@ -1081,7 +1081,7 @@ its invalidation in the same commit, never in a follow-up.
   `baseline.md`. `renderBaselineJson` is the only writer; `parseDigest` already captures
   `ticks` before discarding them (`normaliseShares`). Add an explicit
   `UNDER_SAMPLED_TICK_FLOOR` (proposal: 500) and mark any command below it in both artifacts.
-  This is a **schema change to a committed artifact**, ratified as **ADR-729** — the schema gains
+  This is a **schema change to a committed artifact**, ratified as **R-729** — the schema gains
   `ticks` and `totalTicks`, the floor is explicit, and the artifact stays ungated.
 - **P0.2 — raise iteration counts until the floor is cleared.** `READ_ITERATIONS = 100`,
   `WRITE_ITERATIONS = 100`, `HEAVY_READ_ITERATIONS = 2`, `FAST_READ_ITERATIONS = 2000`. Raise
@@ -1114,7 +1114,7 @@ its invalidation in the same commit, never in a follow-up.
   returns `sortAscending(raw)` *before reading the artefact* and the bench's "healthy `.rev`
   present" and "`.rev` deleted" scenarios exercise **the identical code path**.
 
-  **ADR-720 retires the threshold**, which changes what the two tiers are for. They are no longer
+  **R-720 retires the threshold**, which changes what the two tiers are for. They are no longer
   below/above a crossover — there is no crossover left. After P3 the two scenarios prove a
   *different* pair of code paths, and that is what the fixture must now guarantee:
 
@@ -1157,7 +1157,7 @@ and `profile-registry.test.ts` pin the current schema and must move with it.
 ### P1 — The concurrency-policy seam (cross-cutting user requirement)
 
 This is the part the user named explicitly, and it is the one place this design introduces new
-architecture. **ADR-719 ratified the composite exactly as recommended** — the pure domain selector,
+architecture. **R-719 ratified the composite exactly as recommended** — the pure domain selector,
 `Context.concurrency` as the home, two buckets, `min(cores, threadpoolWidth)` for `cpuBound` with
 integrator documentation, and an internal type with a public `RepositoryConfig.parallelism`
 override. What follows is therefore the settled shape, not a menu.
@@ -1268,11 +1268,11 @@ Three collaborating pieces, respecting the dependency rule:
    ```
 
    Pure, total, no platform imports — 100 % coverage-testable, and the place R18's matrix is
-   proved. This mirrors ADR-046's shape exactly: a pure `selectNativePolicy(platform)` selector
+   proved. This mirrors R-046's shape exactly: a pure `selectNativePolicy(platform)` selector
    plus a thin host-bound binding.
 
 2. **A capability on the ports side** carrying the *resolved* limits, so nothing below the
-   composition root reads a machine property. **Settled (ADR-719): a new optional
+   composition root reads a machine property. **Settled (R-719): a new optional
    `Context.concurrency?: ConcurrencyLimits` field**, filled by the composition root from
    adapter-supplied facts. It must be **optional**: 215 test files construct a Context, and a
    required field is a 215-file change. `RepositoryLayout` was rejected as a home (it is about
@@ -1295,7 +1295,7 @@ Three collaborating pieces, respecting the dependency rule:
    const limitFor = (ctx: Context, bucket: Bucket): number => …;
    ```
 
-   **Granularity is settled at two buckets** (ADR-719 rejected the five-named-stage taxonomy: the
+   **Granularity is settled at two buckets** (R-719 rejected the five-named-stage taxonomy: the
    per-stage multipliers would have been invented rather than measured — the exact failure mode the
    user requirement exists to prevent). Every one of the twelve inventoried sites classifies
    cleanly into one of the two. A bucket is promoted to its own row only when an A/B shows the
@@ -1313,13 +1313,13 @@ safe answer, never a fast one.**
 **`RepositoryConfig.parallelism` keeps working, keeps winning, and widens to a pair.** Its two
 current consumers (`walk-commits.ts:50`, `internal/commit-date-walk.ts:91`) already read
 `ctx.config?.parallelism ?? DEFAULT_PREFETCH_CONCURRENCY`; after P1 the fallback becomes the
-derived bound instead of the literal `8`. Per ADR-719 the type widens to
+derived bound instead of the literal `8`. Per R-719 the type widens to
 `number | { cpu?: number; io?: number }` — the *knob* is public even though `ConcurrencyLimits`
 is not, which is exactly where `parallelism` already sits. A bare `number` keeps meaning what it
 means today and applies to both buckets. The validated 1..32 range and its
 `invalidOption('parallelism', …)` refusals extend to both members of the object form. Every other
 pool acquires the override for free, which is a behaviour *widening* — a caller who set
-`parallelism: 2` today affects two sites and afterwards affects all of them. ADR-719 calls that
+`parallelism: 2` today affects two sites and afterwards affects all of them. R-719 calls that
 widening deliberate; the implementer must still cover it in `validate-options.test.ts` and in the
 `repository.md` option docs.
 
@@ -1328,10 +1328,10 @@ widening deliberate; the implementer must still cover it in `validate-options.te
 8 if `UV_THREADPOOL_SIZE=1`). That is a measurable change and must be A/B'd, not assumed
 neutral. Sites 7/8/9 (`hash-slot`, `load-blob`, `join`) are on the **public snapshot surface**:
 their `opts.concurrency` option must keep working and keep winning over the policy; `join.ts:9`'s
-dead option is either wired or removed (removing it changes `reports/api.json`) — ADR-719 requires
+dead option is either wired or removed (removing it changes `reports/api.json`) — R-719 requires
 one or the other, not the status quo.
 
-**Integrator documentation is part of the part, not a follow-up.** ADR-719 ratified the
+**Integrator documentation is part of the part, not a follow-up.** R-719 ratified the
 `cpuBound = min(cores, threadpoolWidth)` derivation *together with* the note telling integrators
 that raising `UV_THREADPOOL_SIZE` is theirs to do, in the host application, **before the first
 threadpool use**. tsgit never sets it. The note lands in `docs/understand/performance.md` in P1,
@@ -1398,7 +1398,7 @@ git** — thrown before the five-way `pickLowerLine` reduction, and *last-wins* 
 key is *first-wins*. Any merge-the-walks refactor must preserve which of two malformed keys
 refuses first (interop pin: `test/integration/max-tree-depth-config-interop.test.ts`).
 `pickLowerLine`'s tie-freedom rests on the tokenizer invariant that distinct keys occupy distinct
-physical lines. And ADR-351 already records that the tempting
+physical lines. And R-351 already records that the tempting
 "skip the gate when `ParsedConfig.core` is absent" short-circuit is **unsound**.
 
 **Rider (a real defect, found while verifying).** `invalidateConfigCache`'s docstring
@@ -1474,11 +1474,11 @@ Verified, with anchors:
   of per staged file.
 - Collapse one async-generator layer in `log` (`commitDateWalk` → `walkCommitsByDate` both wrap
   every commit).
-- **A sync fast path for delta-cache hits — now enabled.** ADR-718 flips the default to
+- **A sync fast path for delta-cache hits — now enabled.** R-718 flips the default to
   `verifyHash: false`, so the cache-hit arm (`object-resolver.ts:56-60`) no longer has to await a
   hash and `verifyAndReturn` no longer has to be on the hot path at all. Two obligations ride with
   it. (1) `verifyAndReturn` carries an abort poll (`object-resolver.ts:230`, `checkAborted`
-  between hash and compare) pinned by `docs/design/primitives.md:1229`; ADR-718 requires "an
+  between hash and compare) pinned by `docs/design/primitives.md:1229`; R-718 requires "an
   explicit poll at the same point", so the sync arm must **still** poll before returning — a sync
   return that never yields would make a cache-hot `log` impossible to cancel. (2) The arm stays a
   `Promise`-returning function; only the *body* short-circuits. Changing the signature would ripple
@@ -1551,7 +1551,7 @@ same query; the *behaviour* to match is only "same successor offset, same corrup
 which the existing pack interop suite already pins. Keep the memoised table as the no-`.rev` fallback,
 but build it straight into a `Float64Array` (drop the boxed intermediate).
 
-**`REV_INDEX_MIN_OBJECTS = 5_000` is retired** (ADR-720). Its 24-line docstring justifies it with a
+**`REV_INDEX_MIN_OBJECTS = 5_000` is retired** (R-720). Its 24-line docstring justifies it with a
 measured *gather-vs-sort* crossover table, and the lazy scheme deletes the gather entirely — there
 is no crossover left to protect. After P3 the discriminator is **artefact presence, not object
 count**: a present, loadable `.rev` always wins; a missing or unreadable one falls back. Delete the
@@ -1668,7 +1668,7 @@ does not**: `flatten-raw.ts`'s `validatedName` checks only `.`, `..` and embedde
 `findTreeEntry` onto the cursor would therefore *silently drop* the duplicate-name refusal for
 `blame`, `read-file-at` and `rev-parse <tree-ish>:<path>`.
 
-**ADR-723 keeps the refusal**, re-implemented in the descent: a per-directory `Set` over the names
+**R-723 keeps the refusal**, re-implemented in the descent: a per-directory `Set` over the names
 of the directory being descended (not the whole tree), throwing the same
 `invalidTreeEntry(offset, 'duplicate entry name: …')` with **byte-identical error data**. The
 saving this part exists for comes from *not decoding and not hexing*, not from dropping a check —
@@ -1679,14 +1679,14 @@ refuses lazily at `cursorMode` — so without the explicit eager call a malforme
 refuse later, or never.
 
 Because the refusal is preserved rather than diverged, **no interop re-pin is owed** for this
-behaviour; the unit + property coverage below is the gate. ADR-723 also records the open question
+behaviour; the unit + property coverage below is the gate. R-723 also records the open question
 it deliberately did not answer: whether git itself refuses duplicate entry names outside
 `fsck`/`mktree` is **unpinned**, and if a future probe settles it, the divergence option reopens.
 
 > **That probe was run, and it settled the question against this section.** git accepts duplicate
 > entry names on every read surface — `ls-tree` lists both, `rev-parse` resolves the first,
-> `read-tree` keeps the last, `diff-tree` emits both — and refuses only in `fsck`. ADR-752
-> supersedes ADR-723 for the read-path refusal and removes the per-directory `Set` described
+> `read-tree` keeps the last, `diff-tree` emits both — and refuses only in `fsck`. R-752
+> supersedes R-723 for the read-path refusal and removes the per-directory `Set` described
 > above. Everything else in this section stands.
 Do not assume it here.
 
@@ -1735,7 +1735,7 @@ There are **five** independent `?? true` defaults, not two: `read-object.ts:139`
 `internal/fsck/content-validation.ts:78`, `internal/fsck/object-cache.ts:360`,
 `object-resolver.ts:430` — the REF_DELTA base, already unverified).
 
-**No ADR decides the default.** ADR-389 *inherits* it — its Context reads "`readObject`/`readBlob`
+**No ADR decides the default.** R-389 *inherits* it — its Context reads "`readObject`/`readBlob`
 default `verifyHash` to on", its Decision says "matching `readObject`", and its rejected option 3
 is "inconsistent with `readObject`'s default-on". The nearest normative text is a design doc,
 `docs/design/primitives.md:399`: "`verifyHash` defaults to `true` (safe-by-default). The hot-path
@@ -1743,7 +1743,7 @@ cost is a single hash over bytes already in memory; profiling showed the overhea
 typical workloads" — a claim with **no measurement artifact**, contradicted by the current
 profile's `verifyAndReturn` row.
 
-`streamBlob`'s default is ADR-ratified **twice** (ADR-389's Decision and ADR-394's "keeps its
+`streamBlob`'s default is ADR-ratified **twice** (R-389's Decision and R-394's "keeps its
 ratified `{ verifyHash }` options surface"), so `blob-source.ts:80` needs a *superseding* ADR;
 `read-object.ts:139/151` need only a new one.
 
@@ -1755,11 +1755,11 @@ verifies in `bundle verify` and not in `cat-file`** — so the faithful outcome 
 default *and* pass `verifyHash: true` explicitly in `bundle-verify.ts`, which is strictly more
 faithful than today on both surfaces.
 
-**Settled: ADR-718 flips all five defaults to `false`** and has `bundle-verify.ts` pass
+**Settled: R-718 flips all five defaults to `false`** and has `bundle-verify.ts` pass
 `verifyHash: true` explicitly — the option survives on every surface, `fsck` and the write path keep
 their own independent verification, and the posture now reproduces Pin A's verify/don't-verify
-split exactly. ADR-718 supersedes ADR-389's default posture (and its premise that dropping
-verification "would weaken faithfulness"); ADR-394's option surface is untouched, and ADR-389's
+split exactly. R-718 supersedes R-389's default posture (and its premise that dropping
+verification "would weaken faithfulness"); R-394's option surface is untouched, and R-389's
 incremental end-of-stream verification for `streamBlob` is carried forward for callers who opt in.
 
 **The costs, now obligations rather than trade-offs.** Each is scoped work in this part:
@@ -1767,7 +1767,7 @@ incremental end-of-stream verification for `streamBlob` is carried forward for c
 | Obligation | Anchor | What lands |
 |---|---|---|
 | Amend the published security claim | `docs/understand/security.md:92` | verify-on-read stops being a documented property; detection is `fsck` + `bundle verify`. Same commit as the flip |
-| Replace the abort poll | `object-resolver.ts:230`, pinned by `docs/design/primitives.md:1229` | the hash-then-compare `checkAborted` disappears with the hash; ADR-718 requires "an explicit poll at the same point". Not a silent deletion |
+| Replace the abort poll | `object-resolver.ts:230`, pinned by `docs/design/primitives.md:1229` | the hash-then-compare `checkAborted` disappears with the hash; R-718 requires "an explicit poll at the same point". Not a silent deletion |
 | Re-prove one equivalence | `internal/fsck/object-cache.ts:359` | its justification text **cites the old default**; the proof is falsified by the flip and must be re-written against the new structure or removed |
 | Forestall a newly-equivalent mutant | `fetch.ts:278` | disables only `BooleanLiteral`; under the flipped default the `ObjectLiteral` `{}` mutant on `{ verifyHash: false }` becomes equivalent and will survive un-suppressed. Either the explicit `false` goes (it is now the default) or the proof widens |
 | **Invert, never delete, the mutant-killing tests** | `read-object.test.ts:48-71`, `:514-544`; `walk-commits.test.ts:346-350`; `walk-commits-by-date.test.ts:445-448`; plus `blob-source`'s equivalents | these call the read with **no options** precisely to kill the `?? true → false` mutant. Under the flip the surviving mutant is `?? false → true`, so each test inverts: assert that a corrupt object **is served** by default, and add a sibling asserting explicit `verifyHash: true` **does** refuse. Deleting them would silence the mutant, not kill it |
@@ -1810,17 +1810,17 @@ parsed-commit miss costs a full object read. And `headerCache` is populated only
 today (`read-commit-graph.ts:307`) — a graph-absent repo never fills it, which is precisely the
 repo shape tsgit produces (until P9's writer exists — see F11).
 
-**Settled (ADR-727): a per-session byte-capped `LruCache<CommitData>`**, consulted by the object
+**Settled (R-727): a per-session byte-capped `LruCache<CommitData>`**, consulted by the object
 resolver for commits (and tags), populated on parse, sharing the delta-cache byte budget by
 fraction. Recency ordering repays here for exactly the reason it does not for `headerCache`; a
 *byte* cap is the right axis because message sizes vary by orders of magnitude, which an entry cap
 cannot bound. `CommitData` is deep-readonly, so handing the same parsed object to two callers is
-safe without copying. Two riders ADR-727 attaches: the size fraction is **A/B-measured, not
+safe without copying. Two riders R-727 attaches: the size fraction is **A/B-measured, not
 picked** (the memo competes with P2's loose-read cache for the same 16 MiB, and demand shifts
 before it drops); and "no memo, byte parser only" stays the **recorded fallback** if the
 interaction cannot be sized cleanly — the byte parser alone is the larger and simpler win, so a
 failed sizing exercise must not take the parser down with it. "Per-session" is P8's token
-(ADR-722); until P8 lands the memo is per-Context and re-keys in P8.
+(R-722); until P8 lands the memo is per-Context and re-keys in P8.
 
 **Trusted-oid construction.** `ObjectId.from` (`src/domain/objects/object-id.ts:41-58`) does a
 length check plus a per-code-unit `charCodeAt` scan; `fromRaw` does a length check plus
@@ -1893,7 +1893,7 @@ walks raw bytes and never flattens). Other `flattenTree` consumers that would al
 `merge.ts:324-326`, `apply-merge-to-worktree.ts:241-243`/`:303-305`, `stash.ts:377`/`:387`,
 `internal/clean-work-tree.ts:39`.
 
-**Settled (ADR-726): a Context-scoped byte-capped `LruCache` keyed `(rootTreeOid, maxDepth)`**,
+**Settled (R-726): a Context-scoped byte-capped `LruCache` keyed `(rootTreeOid, maxDepth)`**,
 sized from the existing delta-cache budget, with a floor-at-1 byte sizer. **Three traps, each
 now discharged by the settled shape.**
 (1) A `FlatTree` is built under a specific `maxDepth` resolved from repo config at build time
@@ -1903,12 +1903,12 @@ alone would alias across a config change. The depth is **in the key**, so correc
 `invalidateConfigCache` is added or needed. (2) `LruCache.set` silently drops an entry larger
 than the cap and throws on `byteSize <= 0`, so a monorepo HEAD tree could never cache and an
 empty tree needs a floor-at-1 sizer (`load-reftable-stack.ts:100-109`'s `stackByteSize` is the
-pattern). ADR-726 accepts the over-cap drop as **documented behaviour, not a bug to work around** —
+pattern). R-726 accepts the over-cap drop as **documented behaviour, not a bug to work around** —
 a tree too large to cache simply re-flattens, exactly as today. (3) Gitlinks **are** present in a
 `FlatTree` with mode `160000` (`flatten-raw.ts:181-185`) even though `blobTreeEntry` treats them as
 absent — `status`/`rm` depend on that; a cached tree must preserve it, and a test asserts it.
 Other `flattenTree` consumers may opt in later; this part wires only `status` and `rm`.
-Context-scoped becomes session-scoped in P8 (ADR-722), same as P5's commit memo.
+Context-scoped becomes session-scoped in P8 (R-722), same as P5's commit memo.
 
 **The syscall-budget pins are the real regression surface here**, and they are dense:
 
@@ -1935,7 +1935,7 @@ rejection) and is already in the pyramid-audit allowlist.
 
 ### P7 — Checkout / clone (F6, F8)
 
-Consumes P1's policy. Progress semantics settled by ADR-725; quarantine posture by ADR-728.
+Consumes P1's policy. Progress semantics settled by R-725; quarantine posture by R-728.
 
 **F6 — materialisation is sequential.** Verified in
 `src/application/primitives/apply-changeset.ts`: the dirty prescan is a plain `for` loop over
@@ -1962,7 +1962,7 @@ ctx.progress.update(CHECKOUT_OP, written + deleted, total, entry.path);
 ```
 
 `ProgressReporter.update(op, current, total?, text?)` documents `current` as "the count of items
-processed so far" and `text` as "sideband-style auxiliary text". **ADR-725 settles it as the shared
+processed so far" and `text` as "sideband-style auxiliary text". **R-725 settles it as the shared
 completion counter**: `current` stays **strictly monotone** via one counter incremented as each
 entry finishes, `total` is unchanged, and `text` carries the path of the entry that just
 completed — **in completion order, not changeset order**. The port never promised `text` ordering,
@@ -1975,13 +1975,13 @@ pool (a counter incremented inside each task's completion, never derived from an
 before its write completes would be worse than reordering.
 `test/unit/application/commands/checkout.test.ts:1436-1512` counts post-checkout hook invocations
 via `runner.calls` snapshots and must stay green; hook invocation counts are unaffected by the
-progress change (ADR-725 says so explicitly, and the test is what proves it).
+progress change (R-725 says so explicitly, and the test is what proves it).
 
 **F8 — clone buffers the whole pack.** `fetch-pack.ts:203-229` concatenates the entire sideband
 stream into one `Uint8Array` before trailer verification and indexing; every object then goes
 through `inflateSync` (`node-compressor.ts:56-58`) on the main thread.
 
-**Fix, shaped by Pin B and settled by ADR-728.** Stream the sideband body to
+**Fix, shaped by Pin B and settled by R-728.** Stream the sideband body to
 `objects/pack/tmp_pack_<random>`, hash the trailer incrementally as bytes arrive, verify, then
 rename to `pack-<sha>.pack` and write the sibling `.idx`/`.rev` — which is exactly what git does,
 so this is faithfulness-**positive**, and the "a hard kill may leave a `tmp_pack_*` behind" posture
@@ -1991,7 +1991,7 @@ is git's too. Index from disk through the existing `readSlice`.
 browser/OPFS this is the difference between competing with the origin quota and not. Clone peak
 memory becomes O(window) instead of O(pack) — that is R17's oracle.
 
-**The failure posture, and the pin the implementer still owes.** ADR-728 adopts git's layout
+**The failure posture, and the pin the implementer still owes.** R-728 adopts git's layout
 **plus** a best-effort `try/finally` unlink of the temp file on a *handled* failure. Pin B only
 covered the hard-kill case (where git leaves the partial file, mode `444`, and so does tsgit).
 Whether git also unlinks on a handled failure is **not pinned**, and the ADR makes pinning it an
@@ -2012,7 +2012,7 @@ rides along it. The pools are: the **dirty prescan** and the **materialisation w
 (`ioBound` — blocking `lstat`/`open`/`write`, oversubscribed), and the **indexing pass** that
 inflates each object out of the quarantined pack via `readSlice` (`cpuBound` — deflate/inflate
 dispatched to the libuv threadpool, not oversubscribed). Naming the three separately is the point
-of ADR-719's two-bucket taxonomy: they have different limiting resources and today they would all
+of R-719's two-bucket taxonomy: they have different limiting resources and today they would all
 have taken the same literal.
 
 **The zlib threshold (F15's deferred item) belongs here.** `NodeCompressor` is synchronous inside
@@ -2053,13 +2053,13 @@ Verified. `wrapFsValidator`'s `guard` (`src/repository/wrap-fs-validator.ts:70-7
 `..` segment, then prefix-matches against `layoutRootsOf(layout)`, then consults an `allowSet`.
 `NodeFileSystem.resolveRead` (`:972-986`) makes the path absolute, **collapses** `..` via `policy.resolve`,
 case-folds via `policy.normalizeForCompare`, and prefix-matches the same root set. **Post
-ADR-625 (`docs/adr/625-git-parity-containment-posture.md`) the read path is lexical and
+R-625 (`R-625`) the read path is lexical and
 syscall-free**, so on reads the two layers now perform the same class of check on the same roots
 with zero syscalls each. On **writes** they are genuinely different — the wrapper cannot do the
 realpath post-check — so the wrapper is cheap but not redundant there.
 
 ⚠️ **ADR number collision in the repo:** `625-git-parity-containment-posture.md` and
-`625-one-shared-pack-offset-sort-for-idx-and-rev.md` both exist. Cite by filename.
+`1344-one-shared-pack-offset-sort-for-idx-and-rev.md` both exist. Cite by filename.
 
 **Three things make this harder than the review implies.**
 
@@ -2075,7 +2075,7 @@ realpath post-check — so the wrapper is cheap but not redundant there.
    `docs/use/errors.md` pins them. Interestingly `docs/understand/security.md:11` already asserts
    the *adapter's* behaviour ("all throw `PERMISSION_DENIED` before any I/O"), so skipping the
    wrapper makes the docs **more** accurate — but it is still an observable flip, ratified as
-   **ADR-721**.
+   **R-721**.
 3. **`..` semantics diverge.** The wrapper *rejects* any `..` segment (including the Win32 forms
    `'.. '` / `'...'`, `hasDotDotSegment` at `:23-25`); the adapter *collapses* it. So
    `<workDir>/a/../b` is refused today and would be accepted. Arguably more git-faithful, but it
@@ -2087,12 +2087,12 @@ realpath post-check — so the wrapper is cheap but not redundant there.
    **not** catch `PATHSPEC_OUTSIDE_REPO`. So removing the wrapper preserves the `[]` outcome — but
    removing only the allowlist while keeping the wrapper breaks config-scope reads. Sequence it.
 
-**Settled (ADR-721): brand the first-party adapters in `composeAdapters` and skip
+**Settled (R-721): brand the first-party adapters in `composeAdapters` and skip
 `wrapFsValidator` on *reads* only.** The write path keeps both layers, because there the wrapper is
-not redundant — it cannot do the realpath post-check, and ADR-721 explicitly carries ADR-541's
+not redundant — it cannot do the realpath post-check, and R-721 explicitly carries R-541's
 write-path posture forward unchanged. User-supplied `opts.fs` keeps both layers exactly as today.
-ADR-721 supersedes ADR-541 on one narrow point: the premise that the facade wrapper is a
-load-bearing *read-path* layer for first-party adapters. Everything else in ADR-541 stands.
+R-721 supersedes R-541 on one narrow point: the premise that the facade wrapper is a
+load-bearing *read-path* layer for first-party adapters. Everything else in R-541 stands.
 
 The two observable flips are **confined to branded read escapes**, and both are now ratified rather
 than proposed: the refusal code becomes the adapter's `PERMISSION_DENIED` (which
@@ -2101,7 +2101,7 @@ accurate), and an in-repo `a/../b` read path is collapsed and accepted rather th
 4's `allowSet` sequencing is preserved verbatim — config-scope reads keep resolving to an empty
 scope, never a throw. Sequence the wrapper skip **before** any allowlist change, never the reverse.
 
-**Correctness gate.** ADR-485 records that path containment is a *tsgit security property, not a
+**Correctness gate.** R-485 records that path containment is a *tsgit security property, not a
 git behaviour* — "there is nothing git-observable to diverge from" — so the gate is a
 **verdict-identity proof** (a property test over the containment predicate, lens 2), not an interop
 test. `test/integration/git-parity-containment-interop.test.ts` (1 416 lines) is nonetheless the
@@ -2152,7 +2152,7 @@ problem:
 | `clone.ts:162` | `{ ...ctx, hash, hashConfig }` | **hash algorithm** | same repository — config/ref caches are semantically valid but dropped |
 | `bundle-verify.ts:128` | `{ ...ctx, hash, hashConfig }` | **hash algorithm** | same repository — same |
 
-**Settled (ADR-722).** Promote the `deltaCache` trick to an explicit convention: a frozen
+**Settled (R-722).** Promote the `deltaCache` trick to an explicit convention: a frozen
 `ctx.session` token created at construction and preserved by a `deriveContext(ctx, changes)`
 helper — **the only derivation path** — which documents which dimensions require a **fresh** token:
 **gitDir/commonDir, the fs root set, and the hash algorithm**. All nine caches re-key onto
@@ -2173,7 +2173,7 @@ Mapping the seven derivation sites onto that rule:
 | `clone.ts:162` | **keeps it** | same repository — but see the tension below |
 | `bundle-verify.ts:128` | **keeps it** | same repository — but see the tension below |
 
-⚠️ **A tension inside ADR-722 the implementer must resolve, not paper over.** The ADR lists **the
+⚠️ **A tension inside R-722 the implementer must resolve, not paper over.** The ADR lists **the
 hash algorithm** among the dimensions that force a fresh token, *and* names clone's and
 bundle-verify's hash adoption among the same-repository derivations that **keep** it. Both cannot
 be read literally at once. The reconciliation this design takes: hash algorithm is a fresh-token
@@ -2189,7 +2189,7 @@ the deviation; do **not** keep the token on the strength of this paragraph.
 `{ ...ctx, deltaCache: createNoDeltaCache() }`. That swap has *two* effects today: it stops the
 audit polluting (and benefiting from) the object-byte cache — clearly intended — **and**, because
 `load-reftable-stack.ts:91` keys on `ctx.deltaCache`, it silently gives fsck a fresh
-reftable-stack cache too. **ADR-722 decouples them and keeps the session for fsck, isolating only
+reftable-stack cache too. **R-722 decouples them and keeps the session for fsck, isolating only
 `deltaCache`.** fsck therefore now *shares* ref/config/graph caches with the opening Context. This
 is a stated behaviour change to a verification command, taken deliberately: re-reading the same
 `packed-refs` is redundant work, not safer work — fsck's actual integrity guarantee comes from its
@@ -2208,7 +2208,7 @@ plus a fresh `NodeFileSystem` + validator each — and the loop is sequential.
 
 ---
 
-### P9 — Maintenance (F11) — full breadth (ADR-724, ADR-731, ADR-732, ADR-733)
+### P9 — Maintenance (F11) — full breadth (R-724, R-731, R-732, R-733)
 
 **The situation, verified.** tsgit reads commit-graph, midx, `.rev` and bitmaps. It **writes**
 `.rev` and nothing else: no commit-graph writer, no midx writer, no bitmap writer, no
@@ -2222,21 +2222,21 @@ git; the parked gc/repack entry is their home)."
 **Why the rationale fails for the headline target.** A browser/OPFS repository has no host git.
 Every tsgit-managed repo there accumulates loose objects and unconsolidated packs forever, and the
 commit-graph fast path in `commitDateWalk` — the one that makes the date walk concurrent (F12) — is
-dead code in practice, because tsgit cannot produce a commit-graph. **ADR-724 ratified the full
+dead code in practice, because tsgit cannot produce a commit-graph. **R-724 ratified the full
 answer, above the design's own recommendation**: both tasks ship, explicit-only, in this PR.
 
-**And ADR-731 went one further.** The design recommended DC-17(a) — pack the reachable half, leave
+**And R-731 went one further.** The design recommended DC-17(a) — pack the reachable half, leave
 unreachable objects alone forever. The user ratified **(c)**: git's full cruft-pack lifecycle. That
-supersedes ADR-724's prune semantics and changes this part's centre of gravity. The gc task now
+supersedes R-724's prune semantics and changes this part's centre of gravity. The gc task now
 owns a second on-disk format it must both read and write, an expiry clock that can *destroy* data,
 and the real discharge of the two carried backlog constraints. It is no longer "gc-lite"; this
-document drops the suffix. What ADR-731 pins as faithfulness surfaces is narrow and explicit —
+document drops the suffix. What R-731 pins as faithfulness surfaces is narrow and explicit —
 **object placement by file class, the `.mtimes` sidecar format, file naming, refusal conditions and
 the expiry arithmetic**. Pack-internal byte layout is explicitly *not* a surface (git varies it by
 version and thread count), which is what makes a delta-free packer a documented size trade rather
 than a correctness divergence.
 
-**And ADR-732 closed the last gap.** The previous revision of this section deferred the other half
+**And R-732 closed the last gap.** The previous revision of this section deferred the other half
 of default gc — consolidating pre-existing normal packs — on the delta-free-packer grounds, and
 paid for it with one pinned placement divergence. The user ratified consolidation anyway:
 **all reachable objects, loose *and* previously packed, repack into one new pack; unreachable
@@ -2247,14 +2247,14 @@ The divergence row is therefore gone from the placement table below, replaced by
 `MaintenanceResult` gains the two scalars that make the inflation observable (R33). Nothing else in
 P9 changes shape — the fold is additive, exactly as the deferral note predicted it would be.
 
-**And ADR-733 closed the last row of the table.** ADR-732 named `*.keep` as the exclusion and was
+**And R-733 closed the last row of the table.** R-732 named `*.keep` as the exclusion and was
 silent on `.promisor`; the revision that folded it flagged the gap as DC-18, wrote P9 to the
 conservative branch (exclude promisor packs like kept ones) and carried the delta for the other.
 The user ratified **(b): full promisor parity**. Consolidation is therefore **per file class** — the
 promisor objects repack into their own fresh pack with its `.promisor` sidecar, the superseded
 promisor pack retires with its siblings like any other, and the two output packs are never merged.
 There are now **four** file classes in this task and every lifecycle rule below states which of them
-it covers: **normal** (consolidated), **cruft** (lifecycle per ADR-731), **promisor** (consolidated
+it covers: **normal** (consolidated), **cruft** (lifecycle per R-731), **promisor** (consolidated
 in its own class) and **kept** (untouched — the only total exclusion). The delta is the one this
 document already predicted: one classification branch at step 1b, a second `buildPack` +
 `.promisor` write at step 6b, one more retirement group at step 10c, and one more scalar on the
@@ -2292,7 +2292,7 @@ result. The placement table below is now **all parity, no ⚠️**.
 
 #### Command surface
 
-Explicit-only — **never auto-triggered** (ADR-724). No timer, no threshold check inside `status`,
+Explicit-only — **never auto-triggered** (R-724). No timer, no threshold check inside `status`,
 no write-path hook. A caller decides when maintenance happens.
 
 ```ts
@@ -2313,30 +2313,30 @@ export interface MaintenanceResult {
   readonly packsBefore: number;
   readonly packsAfter: number;
   readonly packId: ObjectId | undefined;
-  // --- cruft lifecycle (ADR-731) ---
+  // --- cruft lifecycle (R-731) ---
   readonly cruftObjectsAdded: number;
   readonly cruftObjectsRetained: number;
   readonly cruftObjectsExpired: number;
   readonly cruftPackId: ObjectId | undefined;
-  // --- consolidation (ADR-732) ---
+  // --- consolidation (R-732) ---
   readonly packsRetired: number;
   readonly packBytesBefore: number;
   readonly packBytesAfter: number;
-  // --- promisor consolidation (ADR-733) ---
+  // --- promisor consolidation (R-733) ---
   readonly promisorPackId: ObjectId | undefined;
 }
 ```
 
 Every field is a count, a boolean, an enum or an oid — **no rendered line, no formatted size, no
-message** (ADR-249). A caller wanting "packed 6 700 objects into 1 pack" composes it.
+message** (R-249). A caller wanting "packed 6 700 objects into 1 pack" composes it.
 
-Three fields are additions to the sketch ADR-724 endorsed, each forced by the expanded design and
+Three fields are additions to the sketch R-724 endorsed, each forced by the expanded design and
 each still a plain scalar: `tasksRun` (the `auto` gate can decline, and the caller must be able to
 tell "declined" from "ran and found nothing"), `looseObjectsBefore` (without the denominator
 `looseObjectsPacked` is the same unreadable share P0 spent a whole part fixing), and `packId` (the
 caller needs a handle on the pack it just created). Nothing was removed from the sketch.
 
-**Four more are forced by ADR-731** (R31), and the split is not arbitrary — it maps one-to-one onto
+**Four more are forced by R-731** (R31), and the split is not arbitrary — it maps one-to-one onto
 Pin S's three-way outcome, which is the only way a caller can tell the three apart:
 
 | Field | Means | Why it cannot be derived from the others |
@@ -2352,21 +2352,21 @@ surviving set is unchanged and the sidecar is left byte-identical (Pin S row 4),
 still reports the existing pack's sha — "no rewrite" is not "no cruft pack", and conflating them
 is the mistake this field exists to prevent.
 
-**Three more are forced by ADR-732** (R32, R33), and the choice of *which* scalars is the part
+**Three more are forced by R-732** (R32, R33), and the choice of *which* scalars is the part
 worth justifying, because the honest alternatives are close:
 
 | Field | Means | Why this one |
 |---|---|---|
 | `packsRetired` | superseded packs deleted by this call (normal **and** cruft) | `packsAfter − packsBefore` cannot express it: consolidating 5 packs into 1 and consolidating 2 into 1 both read `−1`, and only one of them just deleted four files' worth of history. It is also the number a caller alarms on if it is unexpectedly large |
 | `packBytesBefore` | summed `.pack` bytes in `objects/pack/` **before** the call | the denominator. P0 spent an entire part establishing that a share without its denominator is unreadable; a lone "after" or a lone signed delta reproduces exactly that defect |
-| `packBytesAfter` | the same sum **after** | the numerator. `packBytesAfter / packBytesBefore` is the inflation, and the caller composes it — a ratio field would be a *derived presentation*, which ADR-249 puts on the caller's side of the line |
+| `packBytesAfter` | the same sum **after** | the numerator. `packBytesAfter / packBytesBefore` is the inflation, and the caller composes it — a ratio field would be a *derived presentation*, which R-249 puts on the caller's side of the line |
 
 Three deliberate exclusions. **(1) Bytes, not object counts** — consolidation leaves the object set
 unchanged, so every count is flat while the bytes multiply; counts cannot see this trade at all.
 **(2) `.pack` bytes only, not the whole directory** — `.idx`/`.rev`/`.mtimes` sizes are a function
 of object count, which the caller already has, and folding them in blurs the delta-compression
 signal with fixed index overhead. **(3) No ratio, no formatted size, no rendered summary** —
-ADR-249; `MaintenanceResult` carries `number` bytes and nothing that looks like a display string.
+R-249; `MaintenanceResult` carries `number` bytes and nothing that looks like a display string.
 
 The pair is **free**: Pin Y already forces an `lstat` of every pack before it is superseded (to
 source the mtime an object migrating out of it carries), and `FileStat` carries `size` `:10` beside
@@ -2374,7 +2374,7 @@ source the mtime an object migrating out of it carries), and `FileStat` carries 
 a sum over stats gc must take anyway; `packBytesAfter` is a sum over the artefacts it just wrote
 plus the untouched kept/cruft packs it already stat'd. Neither adds a syscall.
 
-**One more is forced by ADR-733** (R32), and the choice follows the rationale already applied above
+**One more is forced by R-733** (R32), and the choice follows the rationale already applied above
 rather than opening a new axis:
 
 | Field | Means | Why this one |
@@ -2390,7 +2390,7 @@ counts are flat where the interesting quantity is bytes, and the bytes are alrea
 `packBytesBefore`/`packBytesAfter`, which sum every `.pack` regardless of class.
 
 **The three pack ids are now a set and must read as one.** `packId` is the **normal** pack's sha —
-it predates the other two and its name stays, because renaming a field on a surface the ADR-724
+it predates the other two and its name stays, because renaming a field on a surface the R-724
 sketch already endorsed would be churn, but the docs page names it *the normal pack* rather than
 *the pack*. Each of the three is `undefined` under its own class's empty-input branch, and the three
 branches are independent: an ordinary repository reports `packId` set and the other two `undefined`;
@@ -2407,7 +2407,7 @@ distinguishable from the counts.
 decisive: **explicit `git gc` ignores `gc.auto` entirely** — with `gc.auto=0` it still packed. Only
 `--auto` consults the threshold. So `auto: true` applies the `gc.auto` gate (default 6700; `0`
 disables every heuristic, Pin D) and `auto` absent/false runs unconditionally, exactly as git
-splits the two. ADR-724's sentence "when loose-object count exceeds `gc.auto`" describes the
+splits the two. R-724's sentence "when loose-object count exceeds `gc.auto`" describes the
 `auto: true` path.
 
 The gate uses an **exact loose count**, not git's estimator. Pin I records why: git's `--auto`
@@ -2444,7 +2444,7 @@ confirmed against real bytes:
 | `EDGE` | variable, **size unvalidated** by the reader | optional `:106` |
 | `BASE` | **not emitted** (`numBaseGraphs = 0`) | `readBaseGraphHashes :177-201` |
 | the two changed-path Bloom chunks | **not emitted** — they appear only under `--changed-paths` (Pin C) and tsgit's reader does not parse them | out of scope |
-| `GDO2` | emitted when a corrected-date offset overflows `GDA2`'s 31-bit field — see below (ADR-734) | `:311-337` |
+| `GDO2` | emitted when a corrected-date offset overflows `GDA2`'s 31-bit field — see below (R-734) | `:311-337` |
 
 **The CDAT entry, byte for byte** (`commitDataAt :242-262`), at
 `_commitDataOffset + localPos × (hashLength + 16)`:
@@ -2472,11 +2472,11 @@ committerDate` per commit as a u32, where `correctedCommitDate = max(committerDa
 max(parents' correctedCommitDate))` — the reader recomposes it as `committerDate + raw`
 (`resolveGeneration :314`).
 
-**`GDO2`, read and written (ADR-734).** When a corrected-date offset exceeds `0x7fffffff`, git
+**`GDO2`, read and written (R-734).** When a corrected-date offset exceeds `0x7fffffff`, git
 sets `GENERATION_OVERFLOW_FLAG` on the `GDA2` entry and appends the true 64-bit offset to a
 `GDO2` overflow chunk. The implementer's first pass refused to write a graph needing `GDO2` (the
 reader didn't parse it either, so refusing kept both sides consistent but diverged from git on
-pathological far-future dates). ADR-734 replaced that refusal with full chunk parity: the reader
+pathological far-future dates). R-734 replaced that refusal with full chunk parity: the reader
 decodes `GDO2` (`resolveGeneration`, `commit-graph.ts:311-337`) and the writer emits it
 byte-identically to `git commit-graph write --reachable` on the same overflow-inducing commit set
 (`writeOverflowGenerationChunk`, `commit-graph-writer.ts:388-396`). `numChunks` becomes 5 (or 6
@@ -2525,7 +2525,7 @@ it 100 %-coverage-testable and property-testable against the existing reader.
 
 ##### The new domain format module
 
-`src/domain/storage/cruft-pack.ts` (ADR-731 names the file). Pure, zero platform dependencies,
+`src/domain/storage/cruft-pack.ts` (R-731 names the file). Pure, zero platform dependencies,
 inside the 100 %-coverage gate, and — critically — a **near-clone of `rev-index.ts`**, which is why
 this is a bounded addition rather than a new subsystem:
 
@@ -2581,9 +2581,9 @@ grammar. Neither substitutes for the other.
 ##### The pipeline
 
 Every step is ordered so that a crash at any point leaves a repository git still reads. **Steps 2,
-5, 7 and 10 arrived with ADR-731**; **steps 1b, 6b and 10b arrived with ADR-732**, and steps 4 and 9
+5, 7 and 10 arrived with R-731**; **steps 1b, 6b and 10b arrived with R-732**, and steps 4 and 9
 were *simplified* by consolidation rather than complicated by it — see the note under step 9.
-**ADR-733 activates step 6b** — it was a placeholder answering "no" under DC-18's conservative
+**R-733 activates step 6b** — it was a placeholder answering "no" under DC-18's conservative
 branch and is now a real pack build — and **adds step 10c**, the promisor pack's retirement. No
 other step gains a branch.
 
@@ -2598,7 +2598,7 @@ other step gains a branch.
 
    ```text
    kept        fileNames.has(`${name}.keep`)        → untouchable            (Pin V)
-   promisor    fileNames.has(`${name}.promisor`)    → CONSOLIDATED, own class (Pin Z / ADR-733)
+   promisor    fileNames.has(`${name}.promisor`)    → CONSOLIDATED, own class (Pin Z / R-733)
    cruft       fileNames.has(`${name}.mtimes`)      → step 2 / step 7
    normal      otherwise                            → CONSOLIDATED
    ```
@@ -2613,7 +2613,7 @@ other step gains a branch.
    `lstat` each `.pack` **now**, before anything is written: the `mtimeMs` is the only source for an
    object that migrates out of a superseded pack (Pin Y — after the rename it is wrong, after the
    unlink it is gone), and the `size` on the same result is `packBytesBefore` (R33). This is the
-   step that makes both ADR-732 requirements free.
+   step that makes both R-732 requirements free.
 2. **Read the existing cruft pack, if any.** Parse its `pack-<sha>.mtimes` with `parseCruftMtimes`
    against its sibling `.idx`'s oid list → `existingCruft: Map<oid, mtime>`.
    Absent sidecar ⇒ empty map, and every downstream branch degenerates correctly. A `.mtimes` whose
@@ -2623,11 +2623,11 @@ other step gains a branch.
    `internal/fsck/roots.ts`'s three collectors are the reusable half.
 4. **Partition by reachability.** Feed the root oids to
    `computeClosure(ctx, { wants: roots, not: [], objects: true, tier })`, then partition the
-   **candidate universe** — which under ADR-732 is everything gc owns, not just the loose half:
+   **candidate universe** — which under R-732 is everything gc owns, not just the loose half:
 
    ```text
    keptOids        = ⋃{ oids of each KEPT pack }                            ← Pin V
-   ownedPromisor   = ⋃{ oids of each PROMISOR pack }                        ← ADR-733
+   ownedPromisor   = ⋃{ oids of each PROMISOR pack }                        ← R-733
    owned           = looseSet ∪ existingCruft.keys ∪ ⋃{ oids of each NORMAL pack }
                      ── kept and promisor packs contribute NOTHING to `owned`
    toPromisorPack  = ownedPromisor                    ← whole, reachability irrelevant
@@ -2648,7 +2648,7 @@ other step gains a branch.
    object lists** — that is the whole of consolidation, and it is what turns the old ⚠️ divergence
    row into a parity row: an object packed while reachable and since made unreachable is now in
    `cruftCandidates` and migrates. **The mtime `max` gained a third source**, the containing pack's
-   `lstat` from step 1b, which is Pin Q row 2 and Pin Y. **And ADR-733 added a second output
+   `lstat` from step 1b, which is Pin Q row 2 and Pin Y. **And R-733 added a second output
    partition** — `toPromisorPack`, the whole promisor set regardless of reachability — but it is
    **not** kept disjoint from `toNormalPack`: pinned against git 2.55.0 (a `.promisor`-marked pack
    holding already-packed reachable content, a further reachable commit added, `git gc` run), a
@@ -2732,7 +2732,7 @@ other step gains a branch.
    gc on an unchanged object set reproduces the same `<sha>` — the same fixed point git reaches, at
    different bytes.
 
-   **Step 6b — build the promisor pack (ADR-733).** Skipped entirely when `toPromisorPack` is empty,
+   **Step 6b — build the promisor pack (R-733).** Skipped entirely when `toPromisorPack` is empty,
    which is every repository that is not a partial clone. Otherwise it is step 6 again, one class
    over: `buildPack(ctx, { oids: toPromisorPack })` → `writePackArtifacts(ctx, { packDir, …,
    promisor: true })`, into the same `objects/pack/` directory. The `promisor` flag already exists on
@@ -2776,10 +2776,10 @@ other step gains a branch.
 8. **Refresh, then verify.** `refreshPackRegistry(ctx)`, then read **every** oid just packed — into
    **any** of the three packs this run can write (normal, cruft, promisor) — back out with
    **`verifyHash: true` passed explicitly**. This is the one place in
-   the codebase that must opt back in after ADR-718's flip: gc is about to delete the only other
-   copy, so "trust the bytes" is exactly wrong here. R23/R24 hang on this step, and under ADR-731 it
+   the codebase that must opt back in after R-718's flip: gc is about to delete the only other
+   copy, so "trust the bytes" is exactly wrong here. R23/R24 hang on this step, and under R-731 it
    covers the **cruft** pack too — the objects with the weakest claim on being kept are exactly
-   the ones nobody else will notice going bad. Under ADR-732 the stake rises again: the copies gc is
+   the ones nobody else will notice going bad. Under R-732 the stake rises again: the copies gc is
    about to delete now include **whole packs**, not just loose files, so this verify is the last
    moment at which a bad re-encode is recoverable. It is also where the crash-safe overlap window of
    Pin X `[166]` lives — old and new coexisting — and it must be a **read through the registry**,
@@ -2799,7 +2799,7 @@ other step gains a branch.
 
    `survivingPacks` is decided, not observed — the retirement at step 10/10b/10c has not happened
    yet — and that is what makes the first clause safe: it names only packs already written and
-   verified (step 8) or excluded from retirement by construction (step 1b). Under ADR-733 the set
+   verified (step 8) or excluded from retirement by construction (step 1b). Under R-733 the set
    gained a member (the new promisor pack) and lost one (the *old* promisor packs, which are now
    retired rather than surviving) — the same substitution consolidation already made for normal
    packs, and the reason the two entries must be written as *"the new one, if written"* rather than
@@ -2844,7 +2844,7 @@ other step gains a branch.
     classification at step 1b is the single gate, so there is one place to get it right and one
     place to test it.
 
-    **Step 10c — retire every superseded promisor pack (ADR-733).** The same unlink set with
+    **Step 10c — retire every superseded promisor pack (R-733).** The same unlink set with
     `.promisor` in place of `.bitmap` — `pack-<oldSha>.{idx,rev,promisor,pack}` — under the same two
     ordering rules, for the same two reasons: the **`.idx` first**, which retires the pack from both
     readers in one unlink (Pin X), and the **`.promisor` last**, which is the `.mtimes` rule of step
@@ -2855,10 +2855,10 @@ other step gains a branch.
     supersede. `.bitmap` is tolerated here too if one is present, on the same "an orphan is litter"
     grounds as step 10b.
 
-    Steps 10, 10b and 10c together discharge ADR-724's two carried constraints, and ADR-732 makes
+    Steps 10, 10b and 10c together discharge R-724's two carried constraints, and R-732 makes
     both routine rather than occasional:
     - the `.rev`-sibling rule (Pin F) fires on **every** consolidating run, not only when the
-      unreachable set happens to change — and under ADR-733 on the promisor pack's `.rev` as well,
+      unreachable set happens to change — and under R-733 on the promisor pack's `.rev` as well,
       which Pin Z's output shows git writing;
     - and `objects/pack/multi-pack-index` is **deleted** whenever it names any retired pack
       (Pin T; Pin G row 1) — which, since consolidation retires every normal **and every promisor**
@@ -2866,7 +2866,7 @@ other step gains a branch.
       (tsgit has no midx writer, and none is in scope), and it is what git does when it removes a
       pack the midx covers. A midx naming **only** surviving **kept** packs is left alone — Pin G
       row 2, and the case is now rare enough to deserve its own test rather than being assumed
-      unreachable. **ADR-733 narrowed that survivor set**: a midx naming a promisor pack used to be
+      unreachable. **R-733 narrowed that survivor set**: a midx naming a promisor pack used to be
       left alone under DC-18's conservative branch and must now be deleted, because that pack is
       retired.
 
@@ -2882,7 +2882,7 @@ other step gains a branch.
 
 ##### The injectable clock
 
-R28 requires it and ADR-731 states it. **The house pattern already exists** and is followed exactly,
+R28 requires it and R-731 states it. **The house pattern already exists** and is followed exactly,
 not invented: `acquireIndexLock` carries
 
 ```ts
@@ -2904,9 +2904,9 @@ a fixed clock will catch only if the test's clock is also in milliseconds; write
 
 ##### Object placement by file class — the pinned surface
 
-ADR-731 names object placement by file class as a faithfulness surface, ADR-732 completes it for the
-normal class and ADR-733 for the promisor one. Here it is, exhaustively. **Every pinned row is a
-parity row and no ⚠️ remains**: the divergence the ADR-732 revision carried — an object packed while
+R-731 names object placement by file class as a faithfulness surface, R-732 completes it for the
+normal class and R-733 for the promisor one. Here it is, exhaustively. **Every pinned row is a
+parity row and no ⚠️ remains**: the divergence the R-732 revision carried — an object packed while
 reachable and since made unreachable staying in its normal pack — is gone, because consolidation
 puts that object in `cruftCandidates` like any other; and the promisor row it left open is now
 parity plus one row that is not a divergence but a probe nobody has run yet.
@@ -2924,7 +2924,7 @@ parity plus one row that is not a divergence but a probe nobody has run yet.
 | **in a normal pack, since become unreachable, newer than cutoff** | → **cruft pack**, carrying the source `.pack`'s mtime (Pins Q row 2, Y) | identical | ✅ |
 | **in a normal pack, since become unreachable, `mtime <= cutoff`** | **destroyed** with the pack | **destroyed** with the pack | ✅ |
 | **anything inside a `*.keep` pack** (reachable or not) | untouched — not repacked, not crufted, not duplicated (Pin V) | identical | ✅ |
-| **reachable, inside a `.promisor` pack** | → a **new promisor pack**, marker carried; old promisor pack deleted (Pin Z) | identical (ADR-733) | ✅ |
+| **reachable, inside a `.promisor` pack** | → a **new promisor pack**, marker carried; old promisor pack deleted (Pin Z) | identical (R-733) | ✅ |
 | **unreachable, inside a `.promisor` pack** | *unpinned by Pin Z* — see below | → the **new promisor pack**, never the cruft pack, never destroyed | ⏳ pin owed |
 
 **No ⚠️ remains in this table.** Every placement row is parity, and the `.promisor` row that
@@ -2937,7 +2937,7 @@ already carries two of (§Cross-cutting), not an open decision.
 
 Two divergences sit **outside** the table because they are not about placement at all: git's default
 `gc` writes a `.bitmap` in a **bare** repository and tsgit has no bitmap writer (Pin F, amended);
-and tsgit's pack bytes are base-only where git's are deltified, which ADR-731 puts outside the
+and tsgit's pack bytes are base-only where git's are deltified, which R-731 puts outside the
 pinned surface and §the size trade measures.
 
 The one thing no branch of this design may ever do is merge promisor and non-promisor objects into
@@ -2946,14 +2946,14 @@ lazily-fetchable objects are present locally. Step 4's `\ ownedPromisor` subtrac
 line that guarantees it, and the interop suite asserts it directly rather than inferring it from
 pack counts.
 
-##### Consolidation — the ADR-732 half, per class under ADR-733
+##### Consolidation — the R-732 half, per class under R-733
 
 Default `git gc` does two things: it runs the cruft lifecycle **and** it repacks every pack it owns
-into one. **ADR-732 ratified both**, over the previous revision's recommendation to defer the
+into one. **R-732 ratified both**, over the previous revision's recommendation to defer the
 second. What follows is the design of that half; the pipeline above already carries it (steps 1b,
 4, 6, 10b) and this section is the argument, the measurement and the boundaries.
 
-**ADR-733 extends this section rather than amending it.** Everything below — the walk, the no-op
+**R-733 extends this section rather than amending it.** Everything below — the walk, the no-op
 boundary, the deletion ordering, the crash table, the size trade — applies to the promisor class
 verbatim, one class over, because the promisor pack is built by the same `buildPack` and written by
 the same `writePackArtifacts`. Where a rule differs by class, the class is named.
@@ -2970,7 +2970,7 @@ extra unlink group (step 10b).
 **The one exclusion, and why it is an exclusion rather than a special case.** `*.keep` is git's own
 opt-out and Pin V shows it is total — a kept pack is not read for repacking, not rewritten, not
 deleted, and its objects are neither duplicated into the new pack nor migrated into the cruft pack
-even when unreachable. Under ADR-733 it is the **only** total exclusion: `.promisor` is not an
+even when unreachable. Under R-733 it is the **only** total exclusion: `.promisor` is not an
 exclusion at all but a *second consolidation class*, which is a materially different thing and
 should not be filed next to `.keep` in a reader's head. Both markers are nevertheless decided in
 the same place — step 1b's `fileNames.has(…)` lookup on the readdir the registry already performs,
@@ -2984,7 +2984,7 @@ one pack, zero loose, `git gc` rewrites the pack (same `<sha>`, **new inode**, n
 run. Skipping it would be observable twice over — the file's `st_mtime` would stay stale, and Pin Y
 makes that mtime the expiry clock for every object in the pack that later becomes unreachable, so a
 skipped rewrite silently ages objects git would have kept young. The **only** genuine no-op is the
-empty-input one, and under ADR-733 it is **per class**: when the reachable set outside kept packs is
+empty-input one, and under R-733 it is **per class**: when the reachable set outside kept packs is
 empty, git writes **no** normal pack at all rather than a zero-object one (Pin V), and step 6 must
 take that branch rather than serialising an empty pack; when there are no promisor packs — every
 repository that is not a partial clone — step 6b takes the identical branch and writes nothing.
@@ -3048,15 +3048,15 @@ branches has to be re-checked against a *consolidating* run rather than a loose-
 The fourth row is the one to guard in review: every other branch degrades safely if the coupling
 creeps in, and that one degrades into per-run sha churn that no unit test would notice.
 
-**The two carried constraints, now discharged twice over.** ADR-731 turned them from vacuous into
-load-bearing; ADR-732 turns them from occasional into routine:
+**The two carried constraints, now discharged twice over.** R-731 turned them from vacuous into
+load-bearing; R-732 turns them from occasional into routine:
 
 - **`.rev` sibling deletion (Pin F)** fires on **every** consolidating run — every superseded normal
   pack takes its `.rev` with it — not only on runs where the unreachable set happened to change.
 - **midx expiry** fires for the same reason: consolidation retires the packs a midx names, so
   `objects/pack/multi-pack-index` is deleted on essentially every run (Pin T; Pin G row 1). The
   surviving Pin G row 2 case — a midx naming only **kept** packs, left alone — is now the rare
-  branch and gets its own test rather than being assumed unreachable. **ADR-733 shrank it further**:
+  branch and gets its own test rather than being assumed unreachable. **R-733 shrank it further**:
   a promisor pack is retired now, so a midx naming one must be deleted, and only `.keep` still puts
   a pack beyond the midx's reach. Deletion remains the only verb
   (no midx writer exists, none is in scope) and it is what git does.
@@ -3070,7 +3070,7 @@ load-bearing; ADR-732 turns them from occasional into routine:
   silent.
 - **`packsAfter` / `packsBefore` became genuinely informative**, and `packsRetired` was added
   because the pair still cannot express "5 packs became 1" versus "2 became 1". The pair now spans
-  a wide range; assert the arithmetic per branch rather than a fixed delta. Under ADR-733 both
+  a wide range; assert the arithmetic per branch rather than a fixed delta. Under R-733 both
   totals and `packsRetired` span **all three** retirable classes — normal, cruft and promisor — so a
   partial clone's steady state is "N packs became 2" (normal + promisor), not 1, and a test asserting
   a hard-coded `packsAfter === 1` would be asserting the absence of a partial clone.
@@ -3079,7 +3079,7 @@ load-bearing; ADR-732 turns them from occasional into routine:
 
 `buildPack` is **delta-free** — `build-pack.ts:1-12` is explicit that every oid becomes a base
 entry — so consolidating means reading existing delta chains and re-emitting them as full bases.
-ADR-732 accepts the resulting inflation. **This design does not estimate it; it measures it.**
+R-732 accepts the resulting inflation. **This design does not estimate it; it measures it.**
 `git repack -adf --window=0 --depth=0` is git's own base-entries-only mode — the exact shape
 `buildPack` produces — so the ratio against git's default deltified pack for the *same object set*
 is a direct, tool-independent read of what tsgit's `gc` costs in bytes:
@@ -3100,7 +3100,7 @@ deltified anyway. **`×3.17` on a real repository is the number to plan against*
 the docs page should quote. The absolute floor is set by zlib, which still runs per object: a
 delta-free pack is not an uncompressed one.
 
-**ADR-733 widens the exposure without changing the bracket.** A partial clone's promisor pack is now
+**R-733 widens the exposure without changing the bracket.** A partial clone's promisor pack is now
 re-emitted base-only too, so its objects pay the same per-object ratio the table measures — the
 DC-18 row predicted exactly this ("it also doubles the inflation exposure"). What it does *not* do
 is move the bracket: the ratio is a property of how deltifiable the content is, not of which class
@@ -3115,14 +3115,14 @@ budget the bench reports (§Oracles scenario 4), never a CI threshold, because a
 number we already know moves by 5× with the corpus is a flake generator.
 
 **The follow-up that retires it.** ⏭️ **A delta-capable pack writer** is now the highest-value
-follow-on to this command, and ADR-732 records it as such. It is not a rider on this change — it
+follow-on to this command, and R-732 records it as such. It is not a rider on this change — it
 is a pack-format encoder (`OFS_DELTA`/`REF_DELTA` emission, a delta-window search, a chain-depth
 cap) with its own interop surface, and it is the single change that would take all three rows of
 the table above to `×1.00`. Until it exists, the inflation is the accepted, measured, observable
 price of placement parity, and the `*.keep` escape hatch (Pin V) is what a caller with a large
 well-deltified pack can use to keep tsgit's `gc` off it entirely.
 
-**Retired.** `docs/design/delta-writing-packer.md` (ADRs 767–778) ships the delta-capable writer
+**Retired.** `docs/design/delta-writing-packer.md` (R-767–R-778) ships the delta-capable writer
 this note called for. Re-measured on the same three corpora: the two synthetic, effectively
 all-reachable ones stay pinned against `git -c pack.threads=1 repack -a -d -f` (`-f` forces a
 fresh delta search rather than reusing whichever deltas the corpus's own pack already carries) —
@@ -3153,11 +3153,11 @@ per-oid `readObject` + deflate loop is `cpuBound`. Neither pool is invented here
 `limitFor(ctx, …)`.
 
 **Consolidation moves the centre of that cost**, and the shift is worth naming before the bench
-measures it. Pre-ADR-732 the dominant term was the loose scan; now it is `buildPack` over **every
+measures it. Pre-R-732 the dominant term was the loose scan; now it is `buildPack` over **every
 reachable object in the repository**, each of which is inflated from its delta chain (a `cpuBound`
 read that may walk up to `--depth` bases) and re-deflated (`cpuBound` again). Pin W removes the
 escape: there is no "nothing changed, skip it" branch, so this is what **every** `gc` costs, not
-just the first. ADR-733 adds a second `buildPack` over the promisor set, so it widens the total
+just the first. R-733 adds a second `buildPack` over the promisor set, so it widens the total
 work by the promisor half's share — plus a small repeated slice, since a reachable promisor oid is
 read and re-deflated into **both** builds rather than partitioning the repository cleanly (the two
 sets are not disjoint; see §P9 above). That makes P1's `cpuBound` bound the one that matters here — a bound derived from
@@ -3265,12 +3265,12 @@ Every row becomes a case in a new `test/integration/maintenance-interop.test.ts`
 | **packed-then-unreachable migrates** | an object packed while reachable, then made unreachable (branch deleted, reflogs expired): tsgit moves it to the **cruft pack** carrying the superseded `.pack`'s `st_mtime` verbatim, matching git (Pins Q row 2, Y). Force the source pack's mtime into the past and assert the sidecar records *that* value, not the run clock — the assertion that catches an implementation stat-ing after the rename |
 | **`*.keep` pack survives** | a `.keep`-marked pack before tsgit `gc`: afterwards its `.pack`/`.idx`/`.rev` bytes **and inode** are unchanged, the `.keep` file is still there, **zero** of its objects appear in the new pack, and an unreachable object inside it is **not** crufted — each assertion mirrored against `git gc` on a twin (Pin V) |
 | **`*.keep` empty-input boundary** | a repo whose only pack is `.keep`-marked with nothing loose: tsgit `gc` writes **nothing** — no pack, no sidecar, no zero-object pack — and the directory listing is byte-identical before and after, as it is for git (Pin V) |
-| **single-pack no-op boundary** | one normal pack, nothing loose: tsgit `gc` **rewrites** it rather than short-circuiting, and a second `gc` reproduces the same `<sha>` (the delta-free pack is deterministic). Against git the assertion is on *behaviour* — that a pack was written — not on sha equality, since tsgit's bytes are base-only and git's are deltified (Pin W; ADR-731 puts pack-internal layout outside the surface) |
+| **single-pack no-op boundary** | one normal pack, nothing loose: tsgit `gc` **rewrites** it rather than short-circuiting, and a second `gc` reproduces the same `<sha>` (the delta-free pack is deterministic). Against git the assertion is on *behaviour* — that a pack was written — not on sha equality, since tsgit's bytes are base-only and git's are deltified (Pin W; R-731 puts pack-internal layout outside the surface) |
 | **cruft no-op compares bytes, not inodes** | Pin S row 4 re-asserted at the right granularity: after a gc that changes nothing about the unreachable set, the `.mtimes` **file name and bytes** are unchanged. The test must **not** assert on inode or `st_mtime` — git rewrites the file with identical content (Pin W) and tsgit leaves it in place; both are correct and an identity assertion would fail one of them for the wrong reason |
 | **deletion ordering / crash safety** | with a fault injected between the new pack's write and the retirement of the old ones, every object is readable through **both** tsgit and `git`, `git fsck` is silent and `rev-list --all --objects` exits 0 — the Pin X `[166]` overlap state. Second case: fault injected mid-retirement after the `.idx` unlink, asserting the half-deleted pack is invisible to the registry and counted by git as `garbage`, never as a pack |
 | **`.bitmap` follows its pack** | a pre-existing `pack-<sha>.bitmap` on a pack tsgit supersedes is deleted with it, matching git (Pin X); no orphan `.bitmap` is left, and tsgit writes none of its own (Pin F) |
 | **`gc.cruftPacks=false` loosens** | unreachable objects living **inside** a superseded pack are written back out as **loose files** and survive; aged ones are destroyed with the pack. Compared against `git -c gc.cruftPacks=false gc` on a twin — the row that catches an implementation which merely skips the cruft steps and silently deletes them (Pin AA) |
-| **`.promisor` pack is rebuilt, not merged** ⭐ (ADR-733) | a partial-clone-shaped repo — one `.promisor`-marked pack plus a normal pack plus loose objects: after tsgit `gc` there are **exactly two** new packs, the second carrying a `pack-<sha>.promisor` sidecar; every promisor oid is in the promisor pack and **no promisor oid is in the normal pack**; the old promisor pack and all its siblings are gone; the object→file-class partition equals `git gc`'s on a twin (Pin Z). The no-merge half is asserted by **oid membership**, never by pack count — a count passes an implementation that writes two packs with the wrong objects in them |
+| **`.promisor` pack is rebuilt, not merged** ⭐ (R-733) | a partial-clone-shaped repo — one `.promisor`-marked pack plus a normal pack plus loose objects: after tsgit `gc` there are **exactly two** new packs, the second carrying a `pack-<sha>.promisor` sidecar; every promisor oid is in the promisor pack and **no promisor oid is in the normal pack**; the old promisor pack and all its siblings are gone; the object→file-class partition equals `git gc`'s on a twin (Pin Z). The no-merge half is asserted by **oid membership**, never by pack count — a count passes an implementation that writes two packs with the wrong objects in them |
 | **`.promisor` retirement ordering** | a fault injected mid-step-10c after the `.idx` unlink: the half-retired pack is invisible to `createPackRegistry`, counted by git as `garbage`, and its `.promisor` is **still present** — the assertion that catches a marker-first unlink, which would leave a findable marker-less pack a later gc would merge |
 | **promisor + `.keep` precedence** | a pack carrying **both** `.keep` and `.promisor`: `.keep` wins, the pack is untouched, and its objects are in neither output pack (Pin V's totality). Its twin case — a `.keep`-marked pack in a partial clone — must not suppress the promisor pack for the *other* promisor packs |
 | **no promisor pack, no promisor output** | an ordinary (non-partial) repository: tsgit `gc` writes **one** pack and **no** `.promisor` file anywhere, proving step 6b's empty-input branch is independent of step 6's |
@@ -3287,13 +3287,13 @@ Every row becomes a case in a new `test/integration/maintenance-interop.test.ts`
 | **`gc.cruftPacks=false` fallback** | unreachable recent objects end up **loose** and aged ones are deleted, matching `git -c gc.cruftPacks=false gc` (Pin E row 5) — for objects that started loose **and** for objects written back out of a superseded pack (Pin AA) |
 | **existing cruft, next gc** | all four Pin S branches, **each on a run that also consolidates a multi-pack repository** — the shape the fold makes ordinary: (1) new garbage ⇒ rewritten under a new sha, **old mtimes byte-identical** in the new sidecar; (2) partial expiry ⇒ rewritten with survivors only, old siblings gone; (3) total expiry ⇒ cruft pack **and all four siblings** absent; (4) unchanged set ⇒ sidecar **content-identical, same file name, even though the normal packs around it were just replaced** — the row that fails an implementation coupling "wrote a new normal pack" to "rewrite the cruft pack". Each mirrored against real git on a twin repository |
 | **resurrection** | an object in the cruft pack made reachable again moves to the normal pack and leaves the cruft set (Pin S) |
-| **`.rev` sibling + midx deletion** | retiring a pack — cruft **or** normal — deletes its `.rev` with it, and deletes `objects/pack/multi-pack-index` when that midx names any retired pack (Pins F, T, G row 1). **This is the row that proves the two carried backlog constraints are discharged for real**, and under ADR-732 it fires on the ordinary consolidating run, not only on a cruft rewrite |
-| midx survival | a pre-existing midx naming **only kept** packs is untouched and still readable by git afterwards (Pin G row 2). Rare under consolidation — which is exactly why it needs its own case rather than being assumed unreachable. Its counter-case is now explicit: a midx naming a **promisor** pack **is** deleted, because ADR-733 retires that pack |
+| **`.rev` sibling + midx deletion** | retiring a pack — cruft **or** normal — deletes its `.rev` with it, and deletes `objects/pack/multi-pack-index` when that midx names any retired pack (Pins F, T, G row 1). **This is the row that proves the two carried backlog constraints are discharged for real**, and under R-732 it fires on the ordinary consolidating run, not only on a cruft rewrite |
+| midx survival | a pre-existing midx naming **only kept** packs is untouched and still readable by git afterwards (Pin G row 2). Rare under consolidation — which is exactly why it needs its own case rather than being assumed unreachable. Its counter-case is now explicit: a midx naming a **promisor** pack **is** deleted, because R-733 retires that pack |
 | **the size trade is real and bounded** | on the delta-chain fixture, `packBytesAfter > packBytesBefore` after tsgit `gc` while the **object set is unchanged** — `git rev-list --all --objects` returns the identical oid set before and after, and `git fsck` is silent. The assertion is directional (inflation happens, nothing is lost), never a threshold on the ratio |
 | **SHA-256 cruft** | the whole lifecycle in an `--object-format=sha256` repository: sidecar hash id `2`, 32-byte trailers, 80-byte file for one entry (Pin U) |
 | **malformed prune expiry** | an unparseable `gc.pruneExpire` refuses with typed data **and writes nothing** — no pack, no sidecar, no deletion — mirroring `fatal: failed to parse prune expiry value bogus` / exit 128 (Pin R) |
 
-Two ⚠️ rows have now been retired the same way, and the pattern is worth stating once: the ADR-732
+Two ⚠️ rows have now been retired the same way, and the pattern is worth stating once: the R-732
 revision retired *"the one divergence, asserted"* and replaced it with the *consolidation placement*
 row; this revision retires *"`.promisor` pack (DC-18)"* and replaces it with the four promisor rows
 above. **Retiring a divergence test is only ever safe because a parity test replaces it in the same
@@ -3312,11 +3312,11 @@ test**. Interop is the only faithfulness proof.
   2. `gc` over a fixture seeded with a few thousand **reachable** loose objects — the pack-and-prune
      path;
   3. **repeat `gc` over a fixture seeded with a few thousand *unreachable* loose objects plus an
-     existing cruft pack** — the cruft path ADR-731 added, which pays an extra pack build, an extra
+     existing cruft pack** — the cruft path R-731 added, which pays an extra pack build, an extra
      `.idx`/`.rev`/`.mtimes` write, and a full re-read of the previous cruft pack for carry-forward.
      Its honest headline is *second-run* cost, so it must measure a **repeat** `gc`; a first-run
      number would flatter the design by skipping the carry-forward entirely;
-  4. **repeat `gc` over `DELTA_CHAIN_FIXTURE`** — the ADR-732 scenario, and the most expensive thing
+  4. **repeat `gc` over `DELTA_CHAIN_FIXTURE`** — the R-732 scenario, and the most expensive thing
      `maintenance` can do. It is the fixture with 43-deep chains, so every one of its objects must be
      inflated through its chain and re-deflated as a base entry.
 - **Scenarios 3 and 4 are cost ceilings, not wins**, and scenario 4's ceiling is now the headline
@@ -3362,7 +3362,7 @@ Recorded so the corrections do not have to be re-derived:
 
 ## Decision candidates
 
-**DC-1 … DC-18 are all settled — see ADRs 718–733.** The table is retained verbatim as the
+**DC-1 … DC-18 are all settled — see R-718–R-733.** The table is retained verbatim as the
 historical record of what was weighed, with a **Settled** column carrying each outcome. The
 designer decided none of them. **There is no open decision left in this document.**
 
@@ -3372,10 +3372,10 @@ concurrency seam's four sub-shapes collapsed into one:
 
 | ADR | Covers | Outcome | Supersedes / refines |
 |---|---|---|---|
-| **718** — read-path hash verification is opt-in | DC-1 | **user-ratified (a)** — all five defaults flip; `bundle-verify` opts in explicitly | **supersedes ADR-389** (default posture and its consistency premise only); ADR-394's option surface unchanged |
+| **718** — read-path hash verification is opt-in | DC-1 | **user-ratified (a)** — all five defaults flip; `bundle-verify` opts in explicitly | **supersedes R-389** (default posture and its consistency premise only); R-394's option surface unchanged |
 | **719** — concurrency limits derive from the limiting resource | DC-5, DC-6, DC-7, DC-8 | **user-ratified composite**, exactly as recommended: `Context.concurrency`, two buckets, `min(cores, threadpoolWidth)` + integrator note, internal type / public `parallelism` override | — |
-| **720** — pack successor lookup is lazy and `.rev`-first | DC-4 | **user-ratified (c)** — threshold **retired** | refines `625-one-shared-pack-offset-sort-for-idx-and-rev.md` |
-| **721** — first-party read containment is single-authority | DC-9 | **user-ratified (c)** — skip the wrapper on **reads** for branded adapters; writes keep both layers | **supersedes ADR-541** (the wrapper's read-path role only); refines `625-git-parity-containment-posture.md` |
+| **720** — pack successor lookup is lazy and `.rev`-first | DC-4 | **user-ratified (c)** — threshold **retired** | refines `1344-one-shared-pack-offset-sort-for-idx-and-rev.md` |
+| **721** — first-party read containment is single-authority | DC-9 | **user-ratified (c)** — skip the wrapper on **reads** for branded adapters; writes keep both layers | **supersedes R-541** (the wrapper's read-path role only); refines `625-git-parity-containment-posture.md` |
 | **722** — caches key on a session token | DC-10 | **user-ratified (a)** — frozen `ctx.session`, `deriveContext`; **fsck keeps the session, isolating only `deltaCache`**; `adoptPackRegistry` removed | — |
 | **723** — cursor descent keeps the duplicate-name refusal | DC-11 | **adopted as recommended (a)** — no user judgment; refusal re-implemented in the descent | — |
 | **724** — `maintenance` with commit-graph write and gc-lite | DC-2 | **user-ratified (b) — above the recommendation.** The design recommended (a), commit-graph only; the user took the full scope | un-parks `docs/BACKLOG.md:429` |
@@ -3383,30 +3383,30 @@ concurrency seam's four sub-shapes collapsed into one:
 | **726** — FlatTree cache keys on `(oid, maxDepth)` | DC-12 | **adopted as recommended (a)** | — |
 | **727** — parsed-commit memo is a byte-capped LRU | DC-13 | **adopted as recommended (a)**; option (c) recorded as the fallback | — |
 | **728** — clone pack quarantine matches git, with tidy unlink | DC-14 | **adopted as recommended (b)**; the handled-failure pin is an explicit implementer obligation | — |
-| **729** — perf baseline records tick totals | DC-15 | **adopted as recommended (a)** | refines ADR-652 (the baseline stays ungated) |
+| **729** — perf baseline records tick totals | DC-15 | **adopted as recommended (a)** | refines R-652 (the baseline stays ungated) |
 | **730** — remediation ships as one PR | DC-16 | **user-ratified (a)** — all ten parts, P9 included | — |
-| **731** — gc uses cruft packs | DC-17 | **user-ratified (c) — above the recommendation.** The design recommended (a), reachable-only; the user took full cruft-pack parity | **supersedes ADR-724** (the gc task's prune-loose semantics only) |
-| **732** — gc consolidates existing packs | DC-17 (clarification) | **user-ratified — above the recommendation again.** The revision that folded 731 read (c) as the cruft lifecycle alone and deferred consolidation of pre-existing normal packs on delta-free-packer grounds; the user took consolidation, inflation and all | **refines ADR-731** (adds the consolidation half of default gc) |
-| **733** — gc repacks promisor objects separately | DC-18 | **user-ratified (b) — above the recommendation, a third time.** The designer recommended (a), exclude promisor packs as `*.keep` packs are excluded; the user took full promisor parity | **refines ADR-732** (promisor packs join the consolidation, in their own class) |
+| **731** — gc uses cruft packs | DC-17 | **user-ratified (c) — above the recommendation.** The design recommended (a), reachable-only; the user took full cruft-pack parity | **supersedes R-724** (the gc task's prune-loose semantics only) |
+| **732** — gc consolidates existing packs | DC-17 (clarification) | **user-ratified — above the recommendation again.** The revision that folded 731 read (c) as the cruft lifecycle alone and deferred consolidation of pre-existing normal packs on delta-free-packer grounds; the user took consolidation, inflation and all | **refines R-731** (adds the consolidation half of default gc) |
+| **733** — gc repacks promisor objects separately | DC-18 | **user-ratified (b) — above the recommendation, a third time.** The designer recommended (a), exclude promisor packs as `*.keep` packs are excluded; the user took full promisor parity | **refines R-732** (promisor packs join the consolidation, in their own class) |
 
-**Three supersessions, all narrow.** ADR-389 → 718 gives up only the *default-on posture* and the
+**Three supersessions, all narrow.** R-389 → 718 gives up only the *default-on posture* and the
 premise that dropping verification weakens faithfulness (Pin A shows that premise is backwards);
 the incremental end-of-stream verification mechanism and the `{ verifyHash }` option surface are
-carried forward. ADR-541 → 721 gives up only the premise that the facade wrapper is a load-bearing
+carried forward. R-541 → 721 gives up only the premise that the facade wrapper is a load-bearing
 **read-path** layer for first-party adapters; the root-set containment model, canonical-prefix
 derivation and the entire write-path posture are carried forward.
 
-**ADR-724 → 731** is the third, and the only one internal to this document's own decision set. It
-gives up exactly one clause: ADR-724's *"prune the packed loose objects"* semantics for
-**unreachable** objects, replaced by git's cruft-pack lifecycle. Everything else in ADR-724 is
+**R-724 → 731** is the third, and the only one internal to this document's own decision set. It
+gives up exactly one clause: R-724's *"prune the packed loose objects"* semantics for
+**unreachable** objects, replaced by git's cruft-pack lifecycle. Everything else in R-724 is
 carried forward verbatim and is **not** re-litigated by 731 — the `maintenance` command itself,
 explicit-only invocation, the commit-graph task in full, the structured-result posture, the
 midx-expiry and `.rev`-sibling constraints (which 731 turns from vacuous into load-bearing), and
-the eleven-row Tier-1 surface gate set. ADR-724's status line reads *superseded by ADR-731 (prune
+the eleven-row Tier-1 surface gate set. R-724's status line reads *superseded by R-731 (prune
 semantics; the command and commit-graph task stand)*, and its header carries the forward pointer,
 so a reader arriving at 724 first is not misled about which parts still bind.
 
-**ADR-732 → 733 is a refinement of a refinement**, and it removes nothing either: the cruft
+**R-732 → 733 is a refinement of a refinement**, and it removes nothing either: the cruft
 lifecycle, the consolidation of normal packs, the `*.keep` exclusion, the deletion ordering and the
 size trade all bind unchanged. What 733 adds is a fourth file class with its own build and its own
 retirement. The clauses it *does* invalidate live in this design, not in an ADR — R24's
@@ -3414,7 +3414,7 @@ retirement. The clauses it *does* invalidate live in this design, not in an ADR 
 exactly where it was", the placement table's ⚠️ row and the "midx naming only kept/promisor packs"
 survivor set — and all four are rewritten above.
 
-**ADR-731 → 732 is a refinement, not a supersession**, and the distinction matters: 732 removes
+**R-731 → 732 is a refinement, not a supersession**, and the distinction matters: 732 removes
 nothing from 731. The cruft lifecycle, the `.mtimes` format, the expiry arithmetic, the injectable
 clock and the four-branch existing-cruft rule all bind unchanged; 732 adds the second half of
 default gc — consolidation — and with it the deletion of superseded normal packs. The one clause it
@@ -3429,8 +3429,8 @@ reachable-only gc (DC-17 (a)), on the grounds that a whole new on-disk format is
 inside that phase; the user took (c). The revision that folded (c) then read it as the cruft
 lifecycle alone and deferred consolidation on delta-free-packer grounds — flagging in that same
 section that *"if the user meant full `repack -A -d` parity, this is the cheap place to say so"* —
-and the user said so; ADR-732 is the answer. The fourth is DC-18: the design recommended excluding
-promisor packs and the user took parity there too, which is ADR-733. All four were product-scope
+and the user said so; R-732 is the answer. The fourth is DC-18: the design recommended excluding
+promisor packs and the user took parity there too, which is R-733. All four were product-scope
 calls and all four went the same way, toward the honest full answer to the parked backlog entry. P9
 above is written to the ratified scope; the recommendations' reasoning is retained in the DC-17 and
 DC-18 rows below only as the record of what was weighed and rejected.
@@ -3441,38 +3441,38 @@ out of four. The prime directive is the tiebreak this document should reach for 
 revision proposing a conservative branch on a faithfulness surface should expect the same answer
 unless the divergence is genuinely unavoidable rather than merely cheaper.
 
-**No ADR is outstanding.** DC-17's outcomes are ADR-731 and ADR-732; DC-18's is ADR-733. All three
+**No ADR is outstanding.** DC-17's outcomes are R-731 and R-732; DC-18's is R-733. All three
 are authored, and every decision this document surfaced has a ratified answer.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why | Settled |
 |---|---|---|---|---|---|
-| **DC-1** | **`verifyHash` default on read** (F3) — the five `?? true` sites | (a) Flip all five to `false`, keep the option, pass `verifyHash: true` explicitly in `bundle-verify.ts`; new ADR for `readObject`/`readRawObject`/the walks, superseding ADR for `streamBlob` (ADR-389/394). (b) Minimum viable: never verify a **delta-cache hit** (one line at `object-resolver.ts:56-60`), leave every default as-is. (c) Keep default-on everywhere. | **(a)** | Pin A shows canonical git serves wrong bytes at exit 0 on `cat-file`, `checkout`, `log`, `rev-list` and `show`, loose **and** packed, and verifies only in `fsck` / `verify-pack` / `bundle verify`. Option (a) reproduces that split exactly — including making `bundle verify` *more* faithful than today. It costs `docs/understand/security.md:92` (a published security claim must be amended), an abort-poll replacement at `object-resolver.ts:230`, inverting four mutant-killing tests, and re-proving two Stryker equivalences. (b) captures ~99 % of profiled `log` reads for one line and no ADR, and is the right answer if the user wants the win without the posture change. (c) leaves the largest single read-path cost on the table and leaves ADR-389's inherited premise ("dropping verification would weaken faithfulness") standing, which Pin A shows is factually backwards. | **(a)** · user-ratified · **ADR-718** (supersedes 389) |
-| **DC-2** | **F11 maintenance scope** | (a) `commit-graph write` only, as a Tier-1 `maintenance` command with `{ task: 'commit-graph' }`, never auto-triggered. (b) (a) plus `gc`-lite (loose-count > `gc.auto` → `packObjects` + prune), still explicit-only. (c) Stay parked; keep `docs/BACKLOG.md:429` as-is. | **(a)** | Pin C makes the commit-graph writer byte-pinnable against git and tsgit's reader already covers git's exact default chunk set — so it is assembly of existing subsystems with a hard oracle. It is also the half that pays for itself twice: it un-deadens the commit-graph fast path that F12's prefetcher needs, and it is the piece a browser/OPFS repo cannot get from a host git. (b) is the honest full answer to the parked entry but drags in midx expiry, `.rev` sibling deletion and pack-lifecycle interop — a phase, not a slice. (c) is defensible for the Node-next-to-git case and indefensible for the browser case, which is the headline target. **This is a product-scope decision; the user owns it.** | **(b)** · user-ratified **above the recommendation** · **ADR-724** |
-| **DC-3** | **F6 progress semantics under parallel materialisation** | (a) Shared completion counter: `current` stays monotone, `text` becomes completion order. (b) Keep `text` in changeset order by buffering and emitting on a sequential drain. (c) Drop `text` entirely for checkout and emit counts only. | **(a)** | `ProgressReporter.update`'s contract documents `current` as "count of items processed so far" and `text` as "sideband-style auxiliary text" — it promises nothing about `text` ordering (git's own checkout progress is a counter, though this design did not pin that). (b) preserves a property nobody promised at the cost of the parallelism the part exists for. (c) is a silent capability removal for consumers rendering a filename. Whichever lands, `checkout.test.ts:1436-1512`'s hook-call snapshots must stay green. | **(a)** · user-ratified · **ADR-725** |
-| **DC-4** | **F1 pack posture** | (a) Lazy `.rev`-backed O(log N) successor lookup; keep the memoised table as the no-`.rev` fallback, built straight into a `Float64Array`. (b) Keep eager tables, only drop the boxed `number[]` intermediate. (c) (a) plus retire `REV_INDEX_MIN_OBJECTS` entirely (always prefer a present `.rev`). | **(c)** | The threshold's own docstring justifies it with a *gather-vs-sort* crossover table that the lazy scheme makes irrelevant — under (a) a present `.rev` is a bounded read plus O(log N), never an O(N) build, so there is no crossover left to protect. Verification found that the eager table has **no bulk consumer** (`packPositions()` and `packPositionMap` serve fsck and the bitmap tier independently), which removes the review's main caveat. (b) is the safe subset and still leaves a full O(N) build per pack per cold open. Whichever lands, the layer split around `INVALID_PACK_INDEX` (`internal/pack-shared.ts:15-19`) must survive, or a corrupt `.idx` becomes a silent miss. | **(c)** · user-ratified · **ADR-720** (threshold retired) |
-| **DC-5** | **Where the concurrency policy lives** | (a) New optional `Context.concurrency?: ConcurrencyLimits`, filled by the composition root from adapter-supplied facts. (b) New `RepositoryLayout.concurrency` field (the ADR-034 `homeDir` / ADR-687 ref-backend precedent: shim reads the platform, layout carries the resolved scalar). (c) Widen `RepositoryConfig.parallelism` to `number \| { cpu?: number; io?: number }` (the ADR-267 precedent) and compute the default at `openRepository`. | **(a)** | The value is a *capability of the host*, not a property of the repository layout (b) and not user configuration (c). (a) reads naturally at the ~12 consumption sites (`ctx.concurrency`), is optional so the 215 Context-constructing tests are untouched, and mirrors how `hooks`/`command`/`env`/`ssh`/`promisor` already ride. (b) is the closest existing precedent for a platform-derived scalar and is cheaper (no new port type), but `RepositoryLayout` is about *where the repository is*, and overloading it invites the next platform fact to land there too. (c) keeps the user override in the right place and should ride **alongside** whichever wins — the caller's explicit number must always beat the derived one. | **(a)** · user-ratified · **ADR-719** |
-| **DC-6** | **Stage taxonomy granularity** | (a) Two buckets: `cpuBound` / `ioBound`. (b) Named stages (`objectRead`, `objectInflate`, `fileStat`, `fileWrite`, `workTreeHash`) each mapping to a bucket + multiplier. (c) One number, as today, but derived. | **(a)** | Two buckets is the smallest thing that expresses the actual physics (the libuv pool ceiling vs the oversubscription that only makes sense when work blocks), and every one of the 12 existing sites classifies cleanly into one of them. (b) is more precise on paper but the multipliers would be invented, not measured — and inventing five numbers is the failure mode the requirement exists to prevent. (c) cannot express that an lstat pool wants oversubscription and a deflate pool does not. Start at (a); promote a stage to its own row only when an A/B shows the bucket is wrong for it. | **(a)** · user-ratified · **ADR-719** |
-| **DC-7** | **The Node CPU bound** — `os.availableParallelism()` reports 11 here, but async zlib/crypto queue on the 4-wide libuv pool | (a) `cpuBound = min(cores, threadpoolWidth)`, reading `UV_THREADPOOL_SIZE` (default 4). (b) `cpuBound = cores`, ignoring the threadpool. (c) (a), plus a documented note telling integrators to raise `UV_THREADPOOL_SIZE` before importing tsgit, and never setting it ourselves. | **(c)** | (b) queues 11 deflates onto a 4-slot pool: the extra 7 add latency and memory, not throughput. (a) is correct but leaves the ceiling invisible to the one party that can raise it — the embedding application, which must set `UV_THREADPOOL_SIZE` **before the first threadpool use**. A library must never set it: mutating `process.env` is hostile and, past first use, inert. (c) is (a) with the knowledge written down where an integrator will find it. Note the reading is Node-only: Deno and Bun accept the variable but are reported not to honour it (they do not use libuv) — **unpinned; verify before the derivation trusts it on those runtimes**, and until then treat a non-Node runtime as "threadpool width unknown" and take the floor. | **(c)** · user-ratified · **ADR-719** |
-| **DC-8** | **Is `ConcurrencyLimits` public?** | (a) Internal: not re-exported from `src/ports/index.ts`; `Context.concurrency` typed by an unexported interface (the ADR-535 `LayoutProbe` precedent). (b) Public: exported and documented, so an embedder can supply its own. (c) Internal type, public **override** only through `RepositoryConfig` (DC-5c). | **(c)** | (b) widens `reports/api.json` and the size budgets for a type whose sole purpose is to carry two integers, and invites support questions about a shape we want free to change. (a) alone gives an integrator on unusual storage (network FS, spinning disk, a Worker pool) no way to say so. (c) keeps the derivation private and the *knob* public, which is exactly where `parallelism` already sits. | **(c)** · user-ratified · **ADR-719** |
-| **DC-9** | **F9 containment single-authority** — the wrapper is now a duplicate on reads | (a) Introduce a first-party provenance brand in `composeAdapters`; skip `wrapFsValidator` for branded adapters; ADR records the `PATHSPEC_OUTSIDE_REPO` → `PERMISSION_DENIED` flip and the `..` reject→collapse change. (b) Keep both layers; only memoise `worktreeFs` and micro-optimise `guard`. (c) Keep the wrapper for **writes** only (where it is not redundant), skip it for reads on branded adapters. | **(c)** | (a) is the clean end state but changes two observable behaviours at once on a security-adjacent surface, and ADR-541 explicitly chose to keep both layers. (b) banks the free rider (`worktreeFs` rebuilds a `NodeFileSystem` **and** a validator on every call, and `listWorktrees` calls it per worktree) with zero surface risk, but leaves the `guard` frame — the top frame of the `merge` profile — in place on every read. (c) targets exactly the layer ADR-625 made redundant, leaves the write path's realpath post-check untouched, and confines the error-code flip to lexical read escapes. All three need the `allowSet` sequencing in P8 respected, or config-scope reads break. | **(c)** · user-ratified · **ADR-721** (supersedes 541) |
-| **DC-10** | **F14 cache keying** | (a) Frozen `ctx.session` token + a `deriveContext(ctx, changes)` helper; all nine caches key on `ctx.session`. (b) Formalise the existing trick: key on `ctx.deltaCache`, documented as the identity anchor. (c) Status quo + widen `adoptPackRegistry` into a general `adoptCaches(from, to)` called at each derivation site. | **(a)** | (b) works today only by accident — `fsck.ts:76` replaces `deltaCache` precisely to isolate itself, so the anchor is already overloaded with a second meaning, and any future code that swaps the cache silently drops eight unrelated memos. (c) is the most conservative but puts the burden on every future derivation site to remember, which is how the current bug family started. (a) makes the invariant explicit and reviewable, lets `deriveContext` *document* which dimensions (gitDir/commonDir, fs root set, hash algorithm) force a fresh token, and makes `adoptPackRegistry` unnecessary. The three same-repository derivations (`fsck`, `clone`, `bundle-verify`) then keep their caches — a win as well as a fix, but note it **decouples** two effects `fsck.ts:76` currently gets from one line (no object-byte cache *and*, incidentally, a fresh reftable-stack cache), so the ADR must say which fsck keeps. See P8. | **(a)** · user-ratified · **ADR-722** |
-| **DC-11** | **F2's duplicate-entry-name refusal** — the cursor path does not have it | (a) Re-implement the duplicate check in the cursor descent (one `Set` on the path being descended, not on the whole tree). (b) Accept the divergence with an ADR (git itself refuses duplicate names only in `fsck` and `mktree`). (c) Keep `parseTreeContent` for the **final** path segment and use the cursor only for intermediate levels. | **(a)** | The refusal is currently observable from `blame`, `read-file-at` and `rev-parse <tree-ish>:<path>`; dropping it silently is the one thing the prime directive forbids. (a) costs a `Set` over one directory's names, which is what `parseTreeContent` already pays — the saving comes from *not decoding and not hexing*, not from dropping the check. (b) may well be the more git-faithful answer — git is believed to refuse duplicate entry names only in `fsck` and `mktree` — but that is **unpinned**: it needs a probe of `git rev-parse HEAD:<path>`, `git cat-file -p`, and `git checkout` against a hand-built duplicate-name tree, which this design has **not** run. (c) keeps the check where it matters least (the leaf) and drops it where trees are widest. | **(a)** · adopted as recommended · **ADR-723**, superseded by **ADR-752** — the probe this row called for was run and git accepts duplicates on every read surface, so the refusal was dropped |
-| **DC-12** | **F13 FlatTree cache — key and eviction** | (a) Key `(rootTreeOid, maxDepth)`, byte-capped `LruCache`, Context-scoped, floor-at-1 sizer. (b) Key `rootTreeOid` only, invalidated by `invalidateConfigCache`. (c) FIFO `Map` with an entry cap, following `headerCache`. | **(a)** | `resolveFlattenBounds` reads `core.maxTreeDepth` per call, so a `FlatTree` is only valid under the depth it was built with; (b) aliases across a config change unless every config write invalidates it, which is a second coupling to get wrong. (c)'s justification does not transfer: `headerCache` chose FIFO because a miss re-derives from an already-parsed graph with **zero** I/O, whereas a FlatTree miss re-walks the whole tree — recency ordering does repay here. (a) must also handle `LruCache.set` silently dropping an over-cap entry (a monorepo HEAD tree would never cache) — size the cap from `deltaCacheMaxBytes`, or accept the drop and document it. | **(a)** · adopted as recommended · **ADR-726** |
-| **DC-13** | **F4 parsed-commit memo — bound and scope** | (a) Per-Context (per-session after DC-10) byte-capped `LruCache<CommitData>`, sized from a fraction of `deltaCacheMaxBytes`. (b) Entry-capped FIFO `Map`, mirroring `headerCache`'s 65 536. (c) No memo; ship only the byte parser. | **(a)** | A commit's parsed form is small and its miss cost is a full object read plus parse, so recency ordering repays — the opposite of `headerCache`'s situation, whose FIFO rationale explicitly rests on hazard-free re-derivation. A *byte* cap is the right axis because commit message sizes vary by orders of magnitude; an entry cap (b) lets a repo of large messages blow the budget. (c) is the honest fallback if the memo's interaction with `deltaCache`'s existing 16 MiB proves hard to size — the byte parser alone is the larger and simpler win. | **(a)** · adopted as recommended · **ADR-727** |
-| **DC-14** | **F8 quarantine failure posture** | (a) Match git exactly: `tmp_pack_<random>` in `objects/pack/`, renamed after trailer verification, no cleanup on hard kill. (b) (a) plus a best-effort `try/finally` unlink on a caught failure. (c) Stream to a `tmp/` sibling directory instead of `objects/pack/`. | **(b)** | Pin B shows git leaves a partial `tmp_pack_*` after `SIGKILL`, so (a) is literally faithful for the un-cleanable case. Whether git also unlinks on a *handled* failure is **not pinned here** — the probe only covered a hard kill — so (b) is proposed on tidiness grounds, not faithfulness grounds, and the implementer should pin the handled-failure case (kill `git-upload-pack` mid-stream rather than the client) before claiming parity. Either way the hard-kill leftover matches git. (c) diverges from git's on-disk layout for no benefit and would confuse a host `git gc` running against the same repository. | **(b)** · adopted as recommended · **ADR-728** |
-| **DC-15** | **P0.1 baseline schema change** — `baseline.json` is a committed artifact | (a) Add `ticks` per frame + `totalTicks` per command, and mark under-sampled commands. (b) Keep the schema; record tick totals in a separate `docs/perf/sampling.md`. (c) Keep the schema; raise iterations until every command clears the floor and say so in the commit message. | **(a)** | The whole defect is that a share with no denominator cannot be read; putting the denominator in a sibling document reproduces the problem for the next reader (b). (c) fixes today's artifact but not the next regeneration on a different machine, where the same command may fall under the floor again. (a) is a one-field change to a file nothing gates on, and `tooling/test/unit/profile-digest.test.ts` already pins the shape so the migration is mechanical. | **(a)** · adopted as recommended · **ADR-729** |
-| **DC-16** | **Delivery shape** | (a) All ten parts in one PR, sequential commits, decision-gated parts dropped if their decision says no. (b) Split: P0–P4 in one PR, P5–P9 in a second. (c) One PR per part. | **(a)** | The repo's workflow is trunk-based with one PR per run, and the parts share oracles: P0's harness fixes are what make P3/P4/P6/P7's numbers readable, and P1's policy is consumed by P6/P7. Splitting (b) means the second PR re-derives the first's measurement context. (c) multiplies the mutation/validate/nightly cost by ten for a change whose parts are individually small. The risk (a) carries is a large diff for the review phase, mitigated by atomic per-part commits. **If DC-2 adopts F11**, P9 alone is plausibly its own PR — it adds a command surface, not a perf fix. | **(a)** · user-ratified · **ADR-730** |
-| **DC-17** 🆕 | **How gc-lite treats unreachable objects** — git 2.55's *default* `gc` writes a **cruft pack** with an mtime sidecar, a format tsgit neither reads nor writes (Pin E) | (a) **Reachable-only, additive**: pack only *reachable* loose objects, prune only those (plus `prune-packable` loose-already-in-a-pack); never touch existing packs; never touch unreachable loose objects; never delete on age. Equivalent to `git -c gc.cruftPacks=false -c gc.pruneExpire=never gc`, restricted to the loose→pack direction. (b) **Consolidating, cruft-free**: `git repack -A -d` with cruft packs off — one new pack of all reachable objects, unreachable objects loosened out of superseded packs first, superseded packs removed with `.idx`/`.rev`/`.bitmap`/`.promisor`, `objects/pack/multi-pack-index` deleted. (c) **Default parity**: (b) plus a cruft-pack writer (mtime sidecar, read **and** write) and `gc.pruneExpire=2.weeks.ago` age-based deletion. | **(a)** | `buildPack` is **delta-free** (`build-pack.ts:1-12`: every oid becomes a base entry). Under (b) gc-lite would read existing packs' delta chains and re-emit them as full base entries — a `gc` that **inflates** the repository, which is the opposite of the point. (b) becomes sane only once a delta-capable pack writer exists, and that is a phase of its own. (a) is strictly more conservative than git in every row of the Pin E table: it never deletes an object git keeps, and it keeps objects git would delete after two weeks — nothing is ever lost, at the cost of unreachable garbage accumulating indefinitely in a tsgit-only repository. (c) is byte-faithful to git's default and is the only option that ever *reclaims* space from unreachable objects, but it adds a whole on-disk format to both the reader and the writer, and its age-based deletion is the one operation in this design that can destroy data. **The cost of (a) is honesty about what it is**: ADR-724's two carried constraints (midx expiry, `.rev` sibling deletion) are then discharged *vacuously* — nothing is removed, so nothing can be orphaned — and `packsBefore`/`packsAfter` only ever differ by one. If that reads as under-delivering against the ratified scope, (b) is the answer and P9 carries the written delta for it. | **(c) + consolidation** · user-ratified **above the recommendation, twice** · **ADR-731** (supersedes 724's prune semantics) **+ ADR-732** (refines 731). The "vacuous discharge" cost the recommendation flagged is exactly what the user declined to accept. The first fold read (c) as the cruft lifecycle alone and deferred consolidation of pre-existing *normal* packs on the delta-free-packer grounds this row gives; **ADR-732 overturned that deferral** — (c) is now taken as *"(b) plus a cruft-pack writer"*, exactly as this row's own option text defines it, so the tension the previous revision recorded between DC-17's wording and ADR-731's is resolved in favour of this table. The inflation the row predicted is real and is now measured rather than feared: **×1.29 … ×6.91**, ×3.17 on real history (§the size trade). It is accepted, exposed through `packBytesBefore`/`packBytesAfter`, and retired by the delta-writing packer follow-up. **Retired** — `docs/design/delta-writing-packer.md` (ADRs 767–778); re-measured on the same corpora: **×1.58** barely-deltifiable and **×5.43** worst-case deep-delta-chain against `git -c pack.threads=1 repack -a -d` (all-reachable, nothing for `-a -d` to drop that `gc` would retain), **×1.42** real history against `git -c pack.threads=1 gc` — real history carries unreachable objects that `repack -a -d` drops but both gc's retain, so `gc` is the peer that keeps the two sides' object counts comparable (§the size trade, measured). |
-| **DC-18** 🆕 | **How consolidation treats a `.promisor`-marked pack.** ADR-732 names `*.keep` as the exclusion and is silent on `.promisor`. **Pin Z** (run for this revision) shows git repacks promisor and non-promisor objects into **two separate** packs, deleting the old promisor pack and carrying its marker onto the new one — it never merges them | (a) **Exclude promisor packs**, exactly as `*.keep` packs are excluded (Pin V): never read for repacking, never rewritten, never deleted, their objects never crufted. (b) **Full parity**: a second `buildPack` over the promisor objects at step 6b, written with its own `.promisor` marker, the old promisor pack retired like any other. (c) Merge everything into one pack. | **(a)**, but the user owns it | **(c) is not an option and is listed only to be excluded**: it would tell a later `git` that lazily-fetchable objects are present locally, which is a partial-clone correctness break, not a size trade — no branch may produce a single merged pack. Between (a) and (b): (a) costs one predicate at step 1b, is the same shape the `*.keep` exclusion already needs, and **satisfies ADR-731/732's pinned surface as written** — "which objects live in which file class" is unchanged, because a promisor object stays in *a promisor pack*. What (a) gives up is pack *identity* parity: tsgit never rebuilds the promisor pack, so its objects are never re-consolidated and a promisor object that becomes unreachable is never crufted — a bounded, conservative shortfall of the same family as the deferral ADR-732 just overturned, which is precisely why the designer must not settle it a second time. (b) is genuinely cheap — one extra `buildPack` and one extra marker write — and is the answer if the user wants placement parity to mean *total* parity. It also doubles the inflation exposure, since the promisor pack is re-emitted base-only too. The size and lifecycle machinery is shared either way, so this is a late-bindable choice: **the design is written to (a) and the delta to (b) is one pipeline step**. | **(b)** · user-ratified **above the recommendation** · **ADR-733** (refines 732). The "bounded, conservative shortfall" this row warned against declining a second time is exactly what the user declined. The delta landed as predicted — one classification verdict at step 1b, a second `buildPack` + `.promisor` write at step 6b, one retirement group at step 10c, one `promisorPackId` scalar — and the placement table's last ⚠️ became a parity row. The doubled inflation exposure the row predicted is real and is absorbed by the same `packBytesBefore`/`packBytesAfter` pair, which sums every class |
+| **DC-1** | **`verifyHash` default on read** (F3) — the five `?? true` sites | (a) Flip all five to `false`, keep the option, pass `verifyHash: true` explicitly in `bundle-verify.ts`; new ADR for `readObject`/`readRawObject`/the walks, superseding ADR for `streamBlob` (R-389/R-394). (b) Minimum viable: never verify a **delta-cache hit** (one line at `object-resolver.ts:56-60`), leave every default as-is. (c) Keep default-on everywhere. | **(a)** | Pin A shows canonical git serves wrong bytes at exit 0 on `cat-file`, `checkout`, `log`, `rev-list` and `show`, loose **and** packed, and verifies only in `fsck` / `verify-pack` / `bundle verify`. Option (a) reproduces that split exactly — including making `bundle verify` *more* faithful than today. It costs `docs/understand/security.md:92` (a published security claim must be amended), an abort-poll replacement at `object-resolver.ts:230`, inverting four mutant-killing tests, and re-proving two Stryker equivalences. (b) captures ~99 % of profiled `log` reads for one line and no ADR, and is the right answer if the user wants the win without the posture change. (c) leaves the largest single read-path cost on the table and leaves R-389's inherited premise ("dropping verification would weaken faithfulness") standing, which Pin A shows is factually backwards. | **(a)** · user-ratified · **R-718** (supersedes 389) |
+| **DC-2** | **F11 maintenance scope** | (a) `commit-graph write` only, as a Tier-1 `maintenance` command with `{ task: 'commit-graph' }`, never auto-triggered. (b) (a) plus `gc`-lite (loose-count > `gc.auto` → `packObjects` + prune), still explicit-only. (c) Stay parked; keep `docs/BACKLOG.md:429` as-is. | **(a)** | Pin C makes the commit-graph writer byte-pinnable against git and tsgit's reader already covers git's exact default chunk set — so it is assembly of existing subsystems with a hard oracle. It is also the half that pays for itself twice: it un-deadens the commit-graph fast path that F12's prefetcher needs, and it is the piece a browser/OPFS repo cannot get from a host git. (b) is the honest full answer to the parked entry but drags in midx expiry, `.rev` sibling deletion and pack-lifecycle interop — a phase, not a slice. (c) is defensible for the Node-next-to-git case and indefensible for the browser case, which is the headline target. **This is a product-scope decision; the user owns it.** | **(b)** · user-ratified **above the recommendation** · **R-724** |
+| **DC-3** | **F6 progress semantics under parallel materialisation** | (a) Shared completion counter: `current` stays monotone, `text` becomes completion order. (b) Keep `text` in changeset order by buffering and emitting on a sequential drain. (c) Drop `text` entirely for checkout and emit counts only. | **(a)** | `ProgressReporter.update`'s contract documents `current` as "count of items processed so far" and `text` as "sideband-style auxiliary text" — it promises nothing about `text` ordering (git's own checkout progress is a counter, though this design did not pin that). (b) preserves a property nobody promised at the cost of the parallelism the part exists for. (c) is a silent capability removal for consumers rendering a filename. Whichever lands, `checkout.test.ts:1436-1512`'s hook-call snapshots must stay green. | **(a)** · user-ratified · **R-725** |
+| **DC-4** | **F1 pack posture** | (a) Lazy `.rev`-backed O(log N) successor lookup; keep the memoised table as the no-`.rev` fallback, built straight into a `Float64Array`. (b) Keep eager tables, only drop the boxed `number[]` intermediate. (c) (a) plus retire `REV_INDEX_MIN_OBJECTS` entirely (always prefer a present `.rev`). | **(c)** | The threshold's own docstring justifies it with a *gather-vs-sort* crossover table that the lazy scheme makes irrelevant — under (a) a present `.rev` is a bounded read plus O(log N), never an O(N) build, so there is no crossover left to protect. Verification found that the eager table has **no bulk consumer** (`packPositions()` and `packPositionMap` serve fsck and the bitmap tier independently), which removes the review's main caveat. (b) is the safe subset and still leaves a full O(N) build per pack per cold open. Whichever lands, the layer split around `INVALID_PACK_INDEX` (`internal/pack-shared.ts:15-19`) must survive, or a corrupt `.idx` becomes a silent miss. | **(c)** · user-ratified · **R-720** (threshold retired) |
+| **DC-5** | **Where the concurrency policy lives** | (a) New optional `Context.concurrency?: ConcurrencyLimits`, filled by the composition root from adapter-supplied facts. (b) New `RepositoryLayout.concurrency` field (the R-034 `homeDir` / R-687 ref-backend precedent: shim reads the platform, layout carries the resolved scalar). (c) Widen `RepositoryConfig.parallelism` to `number \| { cpu?: number; io?: number }` (the R-267 precedent) and compute the default at `openRepository`. | **(a)** | The value is a *capability of the host*, not a property of the repository layout (b) and not user configuration (c). (a) reads naturally at the ~12 consumption sites (`ctx.concurrency`), is optional so the 215 Context-constructing tests are untouched, and mirrors how `hooks`/`command`/`env`/`ssh`/`promisor` already ride. (b) is the closest existing precedent for a platform-derived scalar and is cheaper (no new port type), but `RepositoryLayout` is about *where the repository is*, and overloading it invites the next platform fact to land there too. (c) keeps the user override in the right place and should ride **alongside** whichever wins — the caller's explicit number must always beat the derived one. | **(a)** · user-ratified · **R-719** |
+| **DC-6** | **Stage taxonomy granularity** | (a) Two buckets: `cpuBound` / `ioBound`. (b) Named stages (`objectRead`, `objectInflate`, `fileStat`, `fileWrite`, `workTreeHash`) each mapping to a bucket + multiplier. (c) One number, as today, but derived. | **(a)** | Two buckets is the smallest thing that expresses the actual physics (the libuv pool ceiling vs the oversubscription that only makes sense when work blocks), and every one of the 12 existing sites classifies cleanly into one of them. (b) is more precise on paper but the multipliers would be invented, not measured — and inventing five numbers is the failure mode the requirement exists to prevent. (c) cannot express that an lstat pool wants oversubscription and a deflate pool does not. Start at (a); promote a stage to its own row only when an A/B shows the bucket is wrong for it. | **(a)** · user-ratified · **R-719** |
+| **DC-7** | **The Node CPU bound** — `os.availableParallelism()` reports 11 here, but async zlib/crypto queue on the 4-wide libuv pool | (a) `cpuBound = min(cores, threadpoolWidth)`, reading `UV_THREADPOOL_SIZE` (default 4). (b) `cpuBound = cores`, ignoring the threadpool. (c) (a), plus a documented note telling integrators to raise `UV_THREADPOOL_SIZE` before importing tsgit, and never setting it ourselves. | **(c)** | (b) queues 11 deflates onto a 4-slot pool: the extra 7 add latency and memory, not throughput. (a) is correct but leaves the ceiling invisible to the one party that can raise it — the embedding application, which must set `UV_THREADPOOL_SIZE` **before the first threadpool use**. A library must never set it: mutating `process.env` is hostile and, past first use, inert. (c) is (a) with the knowledge written down where an integrator will find it. Note the reading is Node-only: Deno and Bun accept the variable but are reported not to honour it (they do not use libuv) — **unpinned; verify before the derivation trusts it on those runtimes**, and until then treat a non-Node runtime as "threadpool width unknown" and take the floor. | **(c)** · user-ratified · **R-719** |
+| **DC-8** | **Is `ConcurrencyLimits` public?** | (a) Internal: not re-exported from `src/ports/index.ts`; `Context.concurrency` typed by an unexported interface (the R-535 `LayoutProbe` precedent). (b) Public: exported and documented, so an embedder can supply its own. (c) Internal type, public **override** only through `RepositoryConfig` (DC-5c). | **(c)** | (b) widens `reports/api.json` and the size budgets for a type whose sole purpose is to carry two integers, and invites support questions about a shape we want free to change. (a) alone gives an integrator on unusual storage (network FS, spinning disk, a Worker pool) no way to say so. (c) keeps the derivation private and the *knob* public, which is exactly where `parallelism` already sits. | **(c)** · user-ratified · **R-719** |
+| **DC-9** | **F9 containment single-authority** — the wrapper is now a duplicate on reads | (a) Introduce a first-party provenance brand in `composeAdapters`; skip `wrapFsValidator` for branded adapters; ADR records the `PATHSPEC_OUTSIDE_REPO` → `PERMISSION_DENIED` flip and the `..` reject→collapse change. (b) Keep both layers; only memoise `worktreeFs` and micro-optimise `guard`. (c) Keep the wrapper for **writes** only (where it is not redundant), skip it for reads on branded adapters. | **(c)** | (a) is the clean end state but changes two observable behaviours at once on a security-adjacent surface, and R-541 explicitly chose to keep both layers. (b) banks the free rider (`worktreeFs` rebuilds a `NodeFileSystem` **and** a validator on every call, and `listWorktrees` calls it per worktree) with zero surface risk, but leaves the `guard` frame — the top frame of the `merge` profile — in place on every read. (c) targets exactly the layer R-625 made redundant, leaves the write path's realpath post-check untouched, and confines the error-code flip to lexical read escapes. All three need the `allowSet` sequencing in P8 respected, or config-scope reads break. | **(c)** · user-ratified · **R-721** (supersedes 541) |
+| **DC-10** | **F14 cache keying** | (a) Frozen `ctx.session` token + a `deriveContext(ctx, changes)` helper; all nine caches key on `ctx.session`. (b) Formalise the existing trick: key on `ctx.deltaCache`, documented as the identity anchor. (c) Status quo + widen `adoptPackRegistry` into a general `adoptCaches(from, to)` called at each derivation site. | **(a)** | (b) works today only by accident — `fsck.ts:76` replaces `deltaCache` precisely to isolate itself, so the anchor is already overloaded with a second meaning, and any future code that swaps the cache silently drops eight unrelated memos. (c) is the most conservative but puts the burden on every future derivation site to remember, which is how the current bug family started. (a) makes the invariant explicit and reviewable, lets `deriveContext` *document* which dimensions (gitDir/commonDir, fs root set, hash algorithm) force a fresh token, and makes `adoptPackRegistry` unnecessary. The three same-repository derivations (`fsck`, `clone`, `bundle-verify`) then keep their caches — a win as well as a fix, but note it **decouples** two effects `fsck.ts:76` currently gets from one line (no object-byte cache *and*, incidentally, a fresh reftable-stack cache), so the ADR must say which fsck keeps. See P8. | **(a)** · user-ratified · **R-722** |
+| **DC-11** | **F2's duplicate-entry-name refusal** — the cursor path does not have it | (a) Re-implement the duplicate check in the cursor descent (one `Set` on the path being descended, not on the whole tree). (b) Accept the divergence with an ADR (git itself refuses duplicate names only in `fsck` and `mktree`). (c) Keep `parseTreeContent` for the **final** path segment and use the cursor only for intermediate levels. | **(a)** | The refusal is currently observable from `blame`, `read-file-at` and `rev-parse <tree-ish>:<path>`; dropping it silently is the one thing the prime directive forbids. (a) costs a `Set` over one directory's names, which is what `parseTreeContent` already pays — the saving comes from *not decoding and not hexing*, not from dropping the check. (b) may well be the more git-faithful answer — git is believed to refuse duplicate entry names only in `fsck` and `mktree` — but that is **unpinned**: it needs a probe of `git rev-parse HEAD:<path>`, `git cat-file -p`, and `git checkout` against a hand-built duplicate-name tree, which this design has **not** run. (c) keeps the check where it matters least (the leaf) and drops it where trees are widest. | **(a)** · adopted as recommended · **R-723**, superseded by **R-752** — the probe this row called for was run and git accepts duplicates on every read surface, so the refusal was dropped |
+| **DC-12** | **F13 FlatTree cache — key and eviction** | (a) Key `(rootTreeOid, maxDepth)`, byte-capped `LruCache`, Context-scoped, floor-at-1 sizer. (b) Key `rootTreeOid` only, invalidated by `invalidateConfigCache`. (c) FIFO `Map` with an entry cap, following `headerCache`. | **(a)** | `resolveFlattenBounds` reads `core.maxTreeDepth` per call, so a `FlatTree` is only valid under the depth it was built with; (b) aliases across a config change unless every config write invalidates it, which is a second coupling to get wrong. (c)'s justification does not transfer: `headerCache` chose FIFO because a miss re-derives from an already-parsed graph with **zero** I/O, whereas a FlatTree miss re-walks the whole tree — recency ordering does repay here. (a) must also handle `LruCache.set` silently dropping an over-cap entry (a monorepo HEAD tree would never cache) — size the cap from `deltaCacheMaxBytes`, or accept the drop and document it. | **(a)** · adopted as recommended · **R-726** |
+| **DC-13** | **F4 parsed-commit memo — bound and scope** | (a) Per-Context (per-session after DC-10) byte-capped `LruCache<CommitData>`, sized from a fraction of `deltaCacheMaxBytes`. (b) Entry-capped FIFO `Map`, mirroring `headerCache`'s 65 536. (c) No memo; ship only the byte parser. | **(a)** | A commit's parsed form is small and its miss cost is a full object read plus parse, so recency ordering repays — the opposite of `headerCache`'s situation, whose FIFO rationale explicitly rests on hazard-free re-derivation. A *byte* cap is the right axis because commit message sizes vary by orders of magnitude; an entry cap (b) lets a repo of large messages blow the budget. (c) is the honest fallback if the memo's interaction with `deltaCache`'s existing 16 MiB proves hard to size — the byte parser alone is the larger and simpler win. | **(a)** · adopted as recommended · **R-727** |
+| **DC-14** | **F8 quarantine failure posture** | (a) Match git exactly: `tmp_pack_<random>` in `objects/pack/`, renamed after trailer verification, no cleanup on hard kill. (b) (a) plus a best-effort `try/finally` unlink on a caught failure. (c) Stream to a `tmp/` sibling directory instead of `objects/pack/`. | **(b)** | Pin B shows git leaves a partial `tmp_pack_*` after `SIGKILL`, so (a) is literally faithful for the un-cleanable case. Whether git also unlinks on a *handled* failure is **not pinned here** — the probe only covered a hard kill — so (b) is proposed on tidiness grounds, not faithfulness grounds, and the implementer should pin the handled-failure case (kill `git-upload-pack` mid-stream rather than the client) before claiming parity. Either way the hard-kill leftover matches git. (c) diverges from git's on-disk layout for no benefit and would confuse a host `git gc` running against the same repository. | **(b)** · adopted as recommended · **R-728** |
+| **DC-15** | **P0.1 baseline schema change** — `baseline.json` is a committed artifact | (a) Add `ticks` per frame + `totalTicks` per command, and mark under-sampled commands. (b) Keep the schema; record tick totals in a separate `docs/perf/sampling.md`. (c) Keep the schema; raise iterations until every command clears the floor and say so in the commit message. | **(a)** | The whole defect is that a share with no denominator cannot be read; putting the denominator in a sibling document reproduces the problem for the next reader (b). (c) fixes today's artifact but not the next regeneration on a different machine, where the same command may fall under the floor again. (a) is a one-field change to a file nothing gates on, and `tooling/test/unit/profile-digest.test.ts` already pins the shape so the migration is mechanical. | **(a)** · adopted as recommended · **R-729** |
+| **DC-16** | **Delivery shape** | (a) All ten parts in one PR, sequential commits, decision-gated parts dropped if their decision says no. (b) Split: P0–P4 in one PR, P5–P9 in a second. (c) One PR per part. | **(a)** | The repo's workflow is trunk-based with one PR per run, and the parts share oracles: P0's harness fixes are what make P3/P4/P6/P7's numbers readable, and P1's policy is consumed by P6/P7. Splitting (b) means the second PR re-derives the first's measurement context. (c) multiplies the mutation/validate/nightly cost by ten for a change whose parts are individually small. The risk (a) carries is a large diff for the review phase, mitigated by atomic per-part commits. **If DC-2 adopts F11**, P9 alone is plausibly its own PR — it adds a command surface, not a perf fix. | **(a)** · user-ratified · **R-730** |
+| **DC-17** 🆕 | **How gc-lite treats unreachable objects** — git 2.55's *default* `gc` writes a **cruft pack** with an mtime sidecar, a format tsgit neither reads nor writes (Pin E) | (a) **Reachable-only, additive**: pack only *reachable* loose objects, prune only those (plus `prune-packable` loose-already-in-a-pack); never touch existing packs; never touch unreachable loose objects; never delete on age. Equivalent to `git -c gc.cruftPacks=false -c gc.pruneExpire=never gc`, restricted to the loose→pack direction. (b) **Consolidating, cruft-free**: `git repack -A -d` with cruft packs off — one new pack of all reachable objects, unreachable objects loosened out of superseded packs first, superseded packs removed with `.idx`/`.rev`/`.bitmap`/`.promisor`, `objects/pack/multi-pack-index` deleted. (c) **Default parity**: (b) plus a cruft-pack writer (mtime sidecar, read **and** write) and `gc.pruneExpire=2.weeks.ago` age-based deletion. | **(a)** | `buildPack` is **delta-free** (`build-pack.ts:1-12`: every oid becomes a base entry). Under (b) gc-lite would read existing packs' delta chains and re-emit them as full base entries — a `gc` that **inflates** the repository, which is the opposite of the point. (b) becomes sane only once a delta-capable pack writer exists, and that is a phase of its own. (a) is strictly more conservative than git in every row of the Pin E table: it never deletes an object git keeps, and it keeps objects git would delete after two weeks — nothing is ever lost, at the cost of unreachable garbage accumulating indefinitely in a tsgit-only repository. (c) is byte-faithful to git's default and is the only option that ever *reclaims* space from unreachable objects, but it adds a whole on-disk format to both the reader and the writer, and its age-based deletion is the one operation in this design that can destroy data. **The cost of (a) is honesty about what it is**: R-724's two carried constraints (midx expiry, `.rev` sibling deletion) are then discharged *vacuously* — nothing is removed, so nothing can be orphaned — and `packsBefore`/`packsAfter` only ever differ by one. If that reads as under-delivering against the ratified scope, (b) is the answer and P9 carries the written delta for it. | **(c) + consolidation** · user-ratified **above the recommendation, twice** · **R-731** (supersedes 724's prune semantics) **+ R-732** (refines 731). The "vacuous discharge" cost the recommendation flagged is exactly what the user declined to accept. The first fold read (c) as the cruft lifecycle alone and deferred consolidation of pre-existing *normal* packs on the delta-free-packer grounds this row gives; **R-732 overturned that deferral** — (c) is now taken as *"(b) plus a cruft-pack writer"*, exactly as this row's own option text defines it, so the tension the previous revision recorded between DC-17's wording and R-731's is resolved in favour of this table. The inflation the row predicted is real and is now measured rather than feared: **×1.29 … ×6.91**, ×3.17 on real history (§the size trade). It is accepted, exposed through `packBytesBefore`/`packBytesAfter`, and retired by the delta-writing packer follow-up. **Retired** — `docs/design/delta-writing-packer.md` (R-767–R-778); re-measured on the same corpora: **×1.58** barely-deltifiable and **×5.43** worst-case deep-delta-chain against `git -c pack.threads=1 repack -a -d` (all-reachable, nothing for `-a -d` to drop that `gc` would retain), **×1.42** real history against `git -c pack.threads=1 gc` — real history carries unreachable objects that `repack -a -d` drops but both gc's retain, so `gc` is the peer that keeps the two sides' object counts comparable (§the size trade, measured). |
+| **DC-18** 🆕 | **How consolidation treats a `.promisor`-marked pack.** R-732 names `*.keep` as the exclusion and is silent on `.promisor`. **Pin Z** (run for this revision) shows git repacks promisor and non-promisor objects into **two separate** packs, deleting the old promisor pack and carrying its marker onto the new one — it never merges them | (a) **Exclude promisor packs**, exactly as `*.keep` packs are excluded (Pin V): never read for repacking, never rewritten, never deleted, their objects never crufted. (b) **Full parity**: a second `buildPack` over the promisor objects at step 6b, written with its own `.promisor` marker, the old promisor pack retired like any other. (c) Merge everything into one pack. | **(a)**, but the user owns it | **(c) is not an option and is listed only to be excluded**: it would tell a later `git` that lazily-fetchable objects are present locally, which is a partial-clone correctness break, not a size trade — no branch may produce a single merged pack. Between (a) and (b): (a) costs one predicate at step 1b, is the same shape the `*.keep` exclusion already needs, and **satisfies R-731/R-732's pinned surface as written** — "which objects live in which file class" is unchanged, because a promisor object stays in *a promisor pack*. What (a) gives up is pack *identity* parity: tsgit never rebuilds the promisor pack, so its objects are never re-consolidated and a promisor object that becomes unreachable is never crufted — a bounded, conservative shortfall of the same family as the deferral R-732 just overturned, which is precisely why the designer must not settle it a second time. (b) is genuinely cheap — one extra `buildPack` and one extra marker write — and is the answer if the user wants placement parity to mean *total* parity. It also doubles the inflation exposure, since the promisor pack is re-emitted base-only too. The size and lifecycle machinery is shared either way, so this is a late-bindable choice: **the design is written to (a) and the delta to (b) is one pipeline step**. | **(b)** · user-ratified **above the recommendation** · **R-733** (refines 732). The "bounded, conservative shortfall" this row warned against declining a second time is exactly what the user declined. The delta landed as predicted — one classification verdict at step 1b, a second `buildPack` + `.promisor` write at step 6b, one retirement group at step 10c, one `promisorPackId` scalar — and the placement table's last ⚠️ became a parity row. The doubled inflation exposure the row predicted is real and is absorbed by the same `packBytesBefore`/`packBytesAfter` pair, which sums every class |
 
 **Review-cycle addendum (2026-08-27): the DC-12/DC-13 cache family's true additive total.**
-Neither DC-12 (FlatTree, ADR-726) nor DC-13 (parsed-commit memo, ADR-727) was wrong about its OWN
+Neither DC-12 (FlatTree, R-726) nor DC-13 (parsed-commit memo, R-727) was wrong about its OWN
 fraction of `deltaCacheMaxBytes` — each is exactly the 1/16 share it says. What was missing is
 that `pack-registry.ts`'s `deltaBaseCache` sits alongside them, sized additively at the FULL
 `deltaCacheMaxBytes` rather than a fraction, and no ADR previously said so. With every cache at
 its default the true total a Context retains is **~34 MiB** (16 base + 1 FlatTree + 1
 parsed-commit + 16 delta-base), not the ~16 MiB `deltaCacheMaxBytes` alone would suggest. See
-**ADR-736** for the delta-base cache's own sizing decision (kept additive, not converted to a
+**R-736** for the delta-base cache's own sizing decision (kept additive, not converted to a
 fraction) and its entry-cap and sizer-omission fixes.
 
 ---
@@ -3491,8 +3491,8 @@ fraction) and its entry-cap and sizer-omission fixes.
 | P5 | **the test-inversion sweep** — `read-object.test.ts:48-71`, `:514-544`, `walk-commits.test.ts:346-350`, `walk-commits-by-date.test.ts:445-448` and the `blob-source` equivalents each flip from "no options ⇒ refuses" to "no options ⇒ **serves** the corrupt bytes", each gaining a sibling proving explicit `verifyHash: true` still refuses (**inverted, never deleted**, or the new `?? false → true` mutant survives); `bundle-verify` explicit verification; `catFile` no longer verifying; the sync delta-cache-hit fast path **still polling for abort**; byte commit parser vs the string parser on a differential corpus; `parseIdentity` edge matrix (last-bracket-pair, one-trailing-space, `1e3`, trailing garbage, negative timestamp, non-ASCII digits); parsed-commit LRU hit / miss / evict / byte-cap / over-cap drop | **new** `commit.properties.test.ts` + `author-identity.properties.test.ts` (round-trip, structural compare, `'gpgSignature' in data`) | `commit-interop`, `commit-message-interop`, `blob-streaming-interop`, `loose-corrupt-precedence-interop`; **new rows** mirroring Pin A — `bundle verify` refuses a corrupt prerequisite, `cat-file` serves corrupt bytes at exit 0 | `log`, `cat-file`, `show` |
 | P6 | index cache hit/miss/invalidate keyed on `(size,mtimeMs,mtimeNs,ino)`; every syscall-count pin in the table above re-asserted through the new mechanism; FlatTree cache key incl. `maxDepth`; gitlink preservation | — | `status`/`add` interop suites unchanged; `git-parity-containment-interop` untouched | `status`, `status-dirty`, `add` |
 | P7 | wave ordering (deletes → dirs → children); pool drain on first throw before `lock.commit`; `checkDirty` refusal arrays byte-order-identical under a pool; quarantine rename + failure unlink; zlib threshold both sides | — | clone/fetch network interop (`test/integration/network/*`, real `git-http-backend`); `test/browser/decompression-stream.spec.ts` | **new** `checkout.bench.ts`; `clone-small-repo`; `bench-memory` clone workload at two pack sizes |
-| P8 | provenance brand in `composeAdapters`; verdict identity between wrapper and adapter over a path corpus; `deriveContext` preserving/renewing the session token per dimension; `listWorktrees` ref-store reuse count | **new** containment verdict-identity property (lens 2, ADR-485 already asks for one) | `git-parity-containment-interop`, `worktree-interop`, `linked-worktree-discovery-interop`, `ownership-trust-gate-interop` | `merge` (the `guard` frame), `status` |
-| P9 | **commit-graph writer**: chunk table layout, `numChunks` 4 vs 5 (octopus ⇒ `EDGE`), `OIDF` 1024-byte fanout, oid-sorted `OIDL` positions, `CDAT` field-by-field incl. the `(genWord & 3) << 32 \| dateWord` split, `GDA2` corrected-date offsets, `NO_PARENT` / `OCTOPUS_FLAG` encoding, SHA-1 **and** SHA-256 header, the `GDO2` overflow chunk read+write (ADR-734), the ≥2³⁴ committer-date wrap, lock-file contention on `commit-graph.lock`, refs-only root set. **gc**: `auto` gate on / off × `gc.auto` 0 / default / exceeded; the reachable-vs-unreachable partition; `prune-packable` unlink; unlink-after-verify ordering (a fault injected between write and prune must leave every object readable); `forgetLooseOidPrefix` called for every touched prefix; `ctx.fs.rm` `FILE_NOT_FOUND` narrowed and every other code rethrown; malformed `gc.auto` **and** malformed `gc.pruneExpire` refusals, each asserted on `.data` not on the error class; refs, reflogs and index byte-identical (R26); `MaintenanceResult` carries no rendered text. **cruft (ADR-731)**: `serializeCruftMtimes` header/body/trailer field-by-field incl. both hash widths and the `digestLength ∉ {20,32}` refusal; `.idx`-order (**not** offset-order) indexing, with a fixture whose mtimes are deliberately non-monotonic so an offset-indexed implementation fails; `parseCruftMtimes` on a count/`.idx` mismatch and on a bad self-checksum — **separate tests per guard**, since `if (A \|\| B) throw` needs each condition triggered alone; mtime provenance from loose `lstat` vs carried-forward sidecar entry, **and the `max` when both are present** (a lookup-with-fallback implementation must fail this test in both orderings — carried-newer and loose-newer); the expiry predicate at `cutoff−1` / `cutoff` / `cutoff+1` with an injected clock (the at-cutoff case is its own test — a StringLiteral/boundary mutant survives a two-sided test); `never` / `now` / `@epoch` / `<n>.<unit>.ago` cutoff derivation and the refusal for unsupported grammar; ms→s conversion at the seam; all four Pin S branches incl. the **byte-identical no-op**; the two-cruft-packs crash-recovery state; `.rev`+midx deletion on cruft retirement (R30); every cruft count in `MaintenanceResult` (R31). **consolidation (ADR-732)**: the step-1b classifier over the `fileNames` set — kept / promisor / cruft / normal, one test per class **and** one per pair that could be confused (a cruft pack is not a normal pack; a pack carrying both `.keep` and `.mtimes`; a pack carrying both `.keep` and `.promisor`, where `.keep` must win); `owned` excluding kept packs, asserted by *absence* of their oids from the new pack rather than by a count; the mtime `max` over **three** sources with all three present and each one newest in turn (Pins Q, Y) — a two-source implementation must fail; the empty-input branch writing **no** pack (Pin V) as its own test, distinct from the single-pack branch writing one (Pin W), because a guard collapsing them is exactly the mutant this pair kills; **no** short-circuit on an already-consolidated repo, asserted by a second `gc` still writing (Pin W); `.idx`-first unlink ordering with a fault injected after it, proving the half-retired pack is invisible to `createPackRegistry` and readable-through nowhere; `.bitmap` deleted with its pack and no orphan left; `packsRetired` / `packBytesBefore` / `packBytesAfter` (R32, R33) incl. `packBytesAfter > packBytesBefore` on a deltified fixture; `gc.cruftPacks=false` **loosening** survivors out of a superseded pack rather than dropping them (Pin AA) — its own test, since a skip-the-cruft-steps implementation passes every other case and destroys data in this one. **promisor (ADR-733)**: step 4's partition asserted as disjoint only between `cruftCandidates` and the other two — an unreachable promisor oid never reaches `cruftCandidates` — while `toNormalPack` and `toPromisorPack` are asserted to **overlap** on a reachable promisor oid, with an overlap fixture where the same oid is loose **and** inside a promisor pack (both output packs must carry it; the normal pack does not exclude it); an **unreachable** promisor object landing in `toPromisorPack` and **not** in `cruftCandidates`, and surviving a cutoff that would destroy any other unreachable object — the test that fails a `reachable ∩ ownedPromisor` implementation; step 6b's empty-input branch (no promisor packs ⇒ no `.promisor` written anywhere) as its own test, independent of step 6's, because one guard serving both is exactly the mutant this pair kills; `writePackArtifacts` called with `promisor: true` at 6b and `promisor: false` at 6, asserted on the captured argument rather than on the resulting file list; step 10c's unlink set and its `.idx`-first / `.promisor`-last ordering, with a fault after the `.idx` proving the marker is still present; `promisorPackId` `undefined` on an ordinary repo and equal to the new pack's sha on a partial-clone-shaped one; `packsRetired` spanning all three retirable classes | serializer ↔ parser round-trip for the commit-graph writer over an arbitrary commit DAG — `parseCommitGraphLayer(serializeCommitGraph(dag)) ≡ dag` incl. octopus merges and multi-root DAGs (lens 1); `commit-graph-writer.properties.test.ts`, reusing `test/unit/domain/commit/arbitraries.ts`. **new** `cruft-pack.properties.test.ts` (R27, lens 1): `parseCruftMtimes(serializeCruftMtimes(x)) ≡ x` over arbitrary object counts, arbitrary `u32` mtime vectors and both hash widths; `numRuns` **200** (cheap round-trip tier); generators in the directory's `arbitraries.ts` | **new** `test/integration/maintenance-interop.test.ts` — every row of the "Faithfulness pins this part owes" table: commit-graph byte identity (linear / merge / **octopus**), SHA-256 header, `git commit-graph verify` exit 0, refs-only root set (Pin O), index-only + reflog-only retention (Pin H), ref/reflog immutability (Pin J), artefact siblings (Pins F, T), **cruft creation, `.mtimes` byte format against git's own sidecar, mtime provenance, the expiry boundary, `--prune=never` / `--prune=now` / `gc.cruftPacks=false` equivalences, all four existing-cruft branches, resurrection, `.rev`+midx deletion, SHA-256 cruft, the prune-expiry refusal** (Pins P–U), **plus the ADR-732 rows: consolidation placement (three packs + loose ⇒ one), packed-then-unreachable migrating with its source pack's mtime, `*.keep` survival and its empty-input boundary, the single-pack no-op boundary, the cruft no-op compared on bytes-not-inodes, deletion ordering under injected faults, `.bitmap` following its pack, `gc.cruftPacks=false` loosening and the directional size-trade row, **plus the ADR-733 rows: the promisor pack rebuilt-not-merged (two output packs, oid-membership asserted both ways), step 10c's retirement ordering under an injected fault, `.keep`-over-`.promisor` precedence, and the no-promisor-pack-no-promisor-output boundary** (Pins V–AA). Twin-repository comparison — tsgit on one, real git on its clone — is the shape for every placement row. One shared `beforeAll` repo, 60 s timeout, `GIT_*` scrubbed, `HOME` isolated, signing off | **new** `maintenance.bench.ts`: (1) commit-graph write over `MEDIUM_FIXTURE_WITH_COMMIT_GRAPH`'s commit count; (2) `gc` over a few thousand **reachable** loose objects; (3) **repeat** `gc` over a few thousand **unreachable** loose objects plus an existing cruft pack; (4) **repeat** `gc` over `DELTA_CHAIN_FIXTURE` — the ADR-732 ceiling, where every object is inflated through a chain up to 43 deep and re-deflated as a base entry, and where Pin W's "no skip branch" makes that a **per-run** cost. Scenarios 3 and 4 are cost ceilings, not wins; scenario 4 reports **two** budgets — wall-clock ms *and* `packBytesAfter / packBytesBefore` (measured ×6.91 on this fixture) — neither of which is a gate (R33). Absolute wall-clock through P0.5's driver. Plus the **transitive** oracle — `log.bench.ts` must show the commit-graph fast path engaging on a tsgit-created repo after the write, i.e. F12's prefetcher stops being dead code |
+| P8 | provenance brand in `composeAdapters`; verdict identity between wrapper and adapter over a path corpus; `deriveContext` preserving/renewing the session token per dimension; `listWorktrees` ref-store reuse count | **new** containment verdict-identity property (lens 2, R-485 already asks for one) | `git-parity-containment-interop`, `worktree-interop`, `linked-worktree-discovery-interop`, `ownership-trust-gate-interop` | `merge` (the `guard` frame), `status` |
+| P9 | **commit-graph writer**: chunk table layout, `numChunks` 4 vs 5 (octopus ⇒ `EDGE`), `OIDF` 1024-byte fanout, oid-sorted `OIDL` positions, `CDAT` field-by-field incl. the `(genWord & 3) << 32 \| dateWord` split, `GDA2` corrected-date offsets, `NO_PARENT` / `OCTOPUS_FLAG` encoding, SHA-1 **and** SHA-256 header, the `GDO2` overflow chunk read+write (R-734), the ≥2³⁴ committer-date wrap, lock-file contention on `commit-graph.lock`, refs-only root set. **gc**: `auto` gate on / off × `gc.auto` 0 / default / exceeded; the reachable-vs-unreachable partition; `prune-packable` unlink; unlink-after-verify ordering (a fault injected between write and prune must leave every object readable); `forgetLooseOidPrefix` called for every touched prefix; `ctx.fs.rm` `FILE_NOT_FOUND` narrowed and every other code rethrown; malformed `gc.auto` **and** malformed `gc.pruneExpire` refusals, each asserted on `.data` not on the error class; refs, reflogs and index byte-identical (R26); `MaintenanceResult` carries no rendered text. **cruft (R-731)**: `serializeCruftMtimes` header/body/trailer field-by-field incl. both hash widths and the `digestLength ∉ {20,32}` refusal; `.idx`-order (**not** offset-order) indexing, with a fixture whose mtimes are deliberately non-monotonic so an offset-indexed implementation fails; `parseCruftMtimes` on a count/`.idx` mismatch and on a bad self-checksum — **separate tests per guard**, since `if (A \|\| B) throw` needs each condition triggered alone; mtime provenance from loose `lstat` vs carried-forward sidecar entry, **and the `max` when both are present** (a lookup-with-fallback implementation must fail this test in both orderings — carried-newer and loose-newer); the expiry predicate at `cutoff−1` / `cutoff` / `cutoff+1` with an injected clock (the at-cutoff case is its own test — a StringLiteral/boundary mutant survives a two-sided test); `never` / `now` / `@epoch` / `<n>.<unit>.ago` cutoff derivation and the refusal for unsupported grammar; ms→s conversion at the seam; all four Pin S branches incl. the **byte-identical no-op**; the two-cruft-packs crash-recovery state; `.rev`+midx deletion on cruft retirement (R30); every cruft count in `MaintenanceResult` (R31). **consolidation (R-732)**: the step-1b classifier over the `fileNames` set — kept / promisor / cruft / normal, one test per class **and** one per pair that could be confused (a cruft pack is not a normal pack; a pack carrying both `.keep` and `.mtimes`; a pack carrying both `.keep` and `.promisor`, where `.keep` must win); `owned` excluding kept packs, asserted by *absence* of their oids from the new pack rather than by a count; the mtime `max` over **three** sources with all three present and each one newest in turn (Pins Q, Y) — a two-source implementation must fail; the empty-input branch writing **no** pack (Pin V) as its own test, distinct from the single-pack branch writing one (Pin W), because a guard collapsing them is exactly the mutant this pair kills; **no** short-circuit on an already-consolidated repo, asserted by a second `gc` still writing (Pin W); `.idx`-first unlink ordering with a fault injected after it, proving the half-retired pack is invisible to `createPackRegistry` and readable-through nowhere; `.bitmap` deleted with its pack and no orphan left; `packsRetired` / `packBytesBefore` / `packBytesAfter` (R32, R33) incl. `packBytesAfter > packBytesBefore` on a deltified fixture; `gc.cruftPacks=false` **loosening** survivors out of a superseded pack rather than dropping them (Pin AA) — its own test, since a skip-the-cruft-steps implementation passes every other case and destroys data in this one. **promisor (R-733)**: step 4's partition asserted as disjoint only between `cruftCandidates` and the other two — an unreachable promisor oid never reaches `cruftCandidates` — while `toNormalPack` and `toPromisorPack` are asserted to **overlap** on a reachable promisor oid, with an overlap fixture where the same oid is loose **and** inside a promisor pack (both output packs must carry it; the normal pack does not exclude it); an **unreachable** promisor object landing in `toPromisorPack` and **not** in `cruftCandidates`, and surviving a cutoff that would destroy any other unreachable object — the test that fails a `reachable ∩ ownedPromisor` implementation; step 6b's empty-input branch (no promisor packs ⇒ no `.promisor` written anywhere) as its own test, independent of step 6's, because one guard serving both is exactly the mutant this pair kills; `writePackArtifacts` called with `promisor: true` at 6b and `promisor: false` at 6, asserted on the captured argument rather than on the resulting file list; step 10c's unlink set and its `.idx`-first / `.promisor`-last ordering, with a fault after the `.idx` proving the marker is still present; `promisorPackId` `undefined` on an ordinary repo and equal to the new pack's sha on a partial-clone-shaped one; `packsRetired` spanning all three retirable classes | serializer ↔ parser round-trip for the commit-graph writer over an arbitrary commit DAG — `parseCommitGraphLayer(serializeCommitGraph(dag)) ≡ dag` incl. octopus merges and multi-root DAGs (lens 1); `commit-graph-writer.properties.test.ts`, reusing `test/unit/domain/commit/arbitraries.ts`. **new** `cruft-pack.properties.test.ts` (R27, lens 1): `parseCruftMtimes(serializeCruftMtimes(x)) ≡ x` over arbitrary object counts, arbitrary `u32` mtime vectors and both hash widths; `numRuns` **200** (cheap round-trip tier); generators in the directory's `arbitraries.ts` | **new** `test/integration/maintenance-interop.test.ts` — every row of the "Faithfulness pins this part owes" table: commit-graph byte identity (linear / merge / **octopus**), SHA-256 header, `git commit-graph verify` exit 0, refs-only root set (Pin O), index-only + reflog-only retention (Pin H), ref/reflog immutability (Pin J), artefact siblings (Pins F, T), **cruft creation, `.mtimes` byte format against git's own sidecar, mtime provenance, the expiry boundary, `--prune=never` / `--prune=now` / `gc.cruftPacks=false` equivalences, all four existing-cruft branches, resurrection, `.rev`+midx deletion, SHA-256 cruft, the prune-expiry refusal** (Pins P–U), **plus the R-732 rows: consolidation placement (three packs + loose ⇒ one), packed-then-unreachable migrating with its source pack's mtime, `*.keep` survival and its empty-input boundary, the single-pack no-op boundary, the cruft no-op compared on bytes-not-inodes, deletion ordering under injected faults, `.bitmap` following its pack, `gc.cruftPacks=false` loosening and the directional size-trade row, **plus the R-733 rows: the promisor pack rebuilt-not-merged (two output packs, oid-membership asserted both ways), step 10c's retirement ordering under an injected fault, `.keep`-over-`.promisor` precedence, and the no-promisor-pack-no-promisor-output boundary** (Pins V–AA). Twin-repository comparison — tsgit on one, real git on its clone — is the shape for every placement row. One shared `beforeAll` repo, 60 s timeout, `GIT_*` scrubbed, `HOME` isolated, signing off | **new** `maintenance.bench.ts`: (1) commit-graph write over `MEDIUM_FIXTURE_WITH_COMMIT_GRAPH`'s commit count; (2) `gc` over a few thousand **reachable** loose objects; (3) **repeat** `gc` over a few thousand **unreachable** loose objects plus an existing cruft pack; (4) **repeat** `gc` over `DELTA_CHAIN_FIXTURE` — the R-732 ceiling, where every object is inflated through a chain up to 43 deep and re-deflated as a base entry, and where Pin W's "no skip branch" makes that a **per-run** cost. Scenarios 3 and 4 are cost ceilings, not wins; scenario 4 reports **two** budgets — wall-clock ms *and* `packBytesAfter / packBytesBefore` (measured ×6.91 on this fixture) — neither of which is a gate (R33). Absolute wall-clock through P0.5's driver. Plus the **transitive** oracle — `log.bench.ts` must show the commit-graph fast path engaging on a tsgit-created repo after the write, i.e. F12's prefetcher stops being dead code |
 
 ### Cross-cutting
 
@@ -3501,14 +3501,14 @@ fraction) and its entry-cap and sizer-omission fixes.
   quarantine, P8's containment) and every new on-disk artefact (P9's commit-graph and pack)
   gets an interop pin or an explicit ADR line saying why not.
 - **Two pins remain owed *by implementers*, not by this design**, and each blocks a parity claim
-  until it is run: git's behaviour on a **handled** clone failure (ADR-728 / P7); and **what
-  default `gc` does with an *unreachable* object inside a `.promisor` pack** (ADR-733 / P9 task 2)
+  until it is run: git's behaviour on a **handled** clone failure (R-728 / P7); and **what
+  default `gc` does with an *unreachable* object inside a `.promisor` pack** (R-733 / P9 task 2)
   — Pin Z's probe had only reachable promisor objects, so it pins the rebuild but not the
   reachability filter. The probe is Pin Z's setup with the promisor pack's objects made unreachable
   before `git gc`, asserting whether they land in the new promisor pack, the cruft pack, or
   nowhere. §P9 takes the *retain* direction meanwhile, which is the recoverable way to be wrong; a
   correction is one subtraction at step 4. **A third pin — whether git emits a `GDO2` chunk under
-  corrected-date overflow (P9 task 1) — has since run**: git 2.55.0 does emit it, and ADR-734 ships
+  corrected-date overflow (P9 task 1) — has since run**: git 2.55.0 does emit it, and R-734 ships
   read+write parity, retiring the refusal this design originally chose. Record each matrix in this
   document when run. *(The cruft-pack sidecar layout is
   **discharged** by Pins P–U — format, ordering, mtime provenance, expiry arithmetic,
@@ -3516,9 +3516,9 @@ fraction) and its entry-cap and sizer-omission fixes.
   **discharged** by Pins V–AA — `.keep` exclusion, the no-op boundary, live-observed
   creation/deletion ordering and crash states, migrating-object mtime provenance, the separate
   promisor repack and the `gc.cruftPacks=false` loosening. Both against git 2.55.0.)*
-- **`gc` is the first tsgit command that deletes a file it did not write.** ADR-731 made it destroy
-  aged *objects*; ADR-732 makes it delete whole *packs* — including a `.bitmap` tsgit has no writer
-  for; ADR-733 extends that to promisor packs and their markers. Every deletion in this change is
+- **`gc` is the first tsgit command that deletes a file it did not write.** R-731 made it destroy
+  aged *objects*; R-732 makes it delete whole *packs* — including a `.bitmap` tsgit has no writer
+  for; R-733 extends that to promisor packs and their markers. Every deletion in this change is
   bounded by R24's enumerated set and by the step-1b classification, and both are tested by
   *absence* assertions (the kept pack's inode is unchanged; no promisor oid appears in the new
   **normal** pack), never by counting what was deleted.
@@ -3555,13 +3555,13 @@ fraction) and its entry-cap and sizer-omission fixes.
   parse them today either, so it is a read+write pair, not a rider. They appear only under
   `--changed-paths` (Pin C), so omitting them is what byte-identity with the default write
   *requires*, not a shortfall against it.
-- ~~**Cruft packs and age-based pruning.**~~ **Moved into scope by ADR-731** — P9 reads and writes
+- ~~**Cruft packs and age-based pruning.**~~ **Moved into scope by R-731** — P9 reads and writes
   the `.mtimes` sidecar and runs the expiry lifecycle. Pins P–U carry the format.
-- ~~**Consolidation of pre-existing *normal* packs**~~ **Moved into scope by ADR-732** — P9 repacks
+- ~~**Consolidation of pre-existing *normal* packs**~~ **Moved into scope by R-732** — P9 repacks
   every reachable object it owns into one new pack and retires the superseded ones with all their
   siblings. The pinned divergence the deferral cost is **gone**; Pins V–AA carry the lifecycle.
 - ~~**A delta-capable pack writer.**~~ **Shipped** — `docs/design/delta-writing-packer.md`
-  (ADRs 767–778). `buildPack` now selects and writes `OFS_DELTA` chains; consolidation no longer
+  (R-767–R-778). `buildPack` now selects and writes `OFS_DELTA` chains; consolidation no longer
   re-emits existing delta chains as full bases. Re-measured on the same corpora: **×1.58**
   barely-deltifiable and **×5.43** worst-case deep-delta-chain against
   `git -c pack.threads=1 repack -a -d -f`, **×1.42** real history against `git -c pack.threads=1
@@ -3573,12 +3573,12 @@ fraction) and its entry-cap and sizer-omission fixes.
   midx verb is *delete*, which consolidation now exercises on essentially every run — the midx names
   the normal **and promisor** packs being retired (Pins T, G row 1) — while a midx naming only
   `*.keep` packs is left alone, exactly as `git repack -d` does (Pin G row 2).
-- ~~**Rebuilding a `.promisor` pack.**~~ **Moved into scope by ADR-733** — P9 repacks every promisor
+- ~~**Rebuilding a `.promisor` pack.**~~ **Moved into scope by R-733** — P9 repacks every promisor
   object into a fresh promisor pack with its `.promisor` sidecar (step 6b) and retires the
   superseded one with its siblings (step 10c). Pin Z carries git's behaviour. What stays out of
   scope is *merging* the two classes, which no branch was ever allowed to do.
 - **Pack bitmaps.** tsgit reads them and does not write them. ⚠️ **Pin F, amended** while pinning
-  ADR-732: git's default `gc` writes `pack-<sha>.bitmap` in a **bare** repository with
+  R-732: git's default `gc` writes `pack-<sha>.bitmap` in a **bare** repository with
   `repack.writeBitmaps` unset, and not in a working-tree one — so P9 matches the default only in the
   non-bare case, and on a bare repository it omits an artefact git writes. Recorded as a divergence
   (cost: a later `clone`/`fetch` loses its counting-objects fast path; nothing else moves).
@@ -3587,7 +3587,7 @@ fraction) and its entry-cap and sizer-omission fixes.
   `incremental-repack` (Pin D lists the full task set; Pin J shows `gc` runs the first three).
   `maintenance` touches objects only. `packRefs()` already exists as its own Tier-1 command;
   reflog expiry and worktree pruning are separate features with their own faithfulness surfaces.
-- **Auto-triggered maintenance.** ADR-724 fixes `maintenance` as explicit-only: no timer, no
+- **Auto-triggered maintenance.** R-724 fixes `maintenance` as explicit-only: no timer, no
   threshold check inside `status`, no write-path hook. A scheduler is the embedder's job.
 - **Streaming inflate replacing the successor query entirely** (F1's optional follow-on) — it
   moves corrupt-pack refusals to zlib-level errors and needs its own interop re-pinning.
@@ -3595,12 +3595,12 @@ fraction) and its entry-cap and sizer-omission fixes.
   within; moving inflate off-thread is a different architecture with its own transferable-buffer
   and lifecycle design.
 - **Lazy `openRepository`.** Real (the shim eagerly builds four runners plus two validator
-  wrappers), but ADR-635's DC-6 already considered and declined it, and P0.3 removes the
+  wrappers), but R-635's DC-6 already considered and declined it, and P0.3 removes the
   *measurement* distortion that made it look larger than it is. Revisit with an honest number.
 - **`unsafeRawAdapters` semantics.** F9 narrows what the flag governs; a full rethink of the
   flag (it currently controls fs wrapping *and* SSRF wrapping with one boolean) is its own change.
 - **Retiring `docs/perf/hot-paths.json`'s gate scoping.** P0.5's driver deliberately bypasses the
-  seven-operation filter for local A/B; changing the CI gate's scope is an ADR-501/505
+  seven-operation filter for local A/B; changing the CI gate's scope is an R-501/R-505
   re-derivation, not a perf fix.
-- **The 2026-08-16 review's remediation** (`docs/design/perf-review-remediation.md`, ADR-640 …
-  ADR-652). Shipped; upstream context only.
+- **The 2026-08-16 review's remediation** (`docs/design/perf-review-remediation.md`, R-640 …
+  R-652). Shipped; upstream context only.

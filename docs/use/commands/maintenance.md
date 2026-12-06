@@ -306,8 +306,8 @@ accepted, not gated — `packBytesBefore`/`packBytesAfter` make it observable
 per call. `pack.depth` is honoured up to git's own ceiling of 4095 and
 clamped silently above it, as `git pack-objects` does; tsgit's readers
 accept any chain depth git reads (see
-[ADR-1019](../../adr/1019-readers-accept-any-delta-depth-two-guards-terminate-the-walk.md)
-and [ADR-1023](../../adr/1023-the-writer-clamps-pack-depth-at-gits-4095-ceiling.md)).
+[R-1019](../../RULINGS.md)
+and [R-1023](../../RULINGS.md)).
 `*.keep` a pack to opt it out of consolidation entirely if even the reduced
 cost is unacceptable for that content.
 
@@ -372,10 +372,10 @@ with `error: task 'gc' failed`. Under `auto: true` the gate's refusal is thrown.
 ## See also
 
 - Related commands: [`packObjects`](pack-objects.md), [`packRefs`](pack-refs.md)
-- ADRs: [724](../../adr/724-maintenance-command-with-commit-graph-and-gc-lite.md),
-  [731](../../adr/731-gc-uses-cruft-packs.md),
-  [732](../../adr/732-gc-consolidates-existing-packs.md),
-  [733](../../adr/733-gc-repacks-promisor-objects-separately.md),
-  [767](../../adr/767-delta-emission-is-opt-in-per-caller.md),
-  [1019](../../adr/1019-readers-accept-any-delta-depth-two-guards-terminate-the-walk.md),
-  [1023](../../adr/1023-the-writer-clamps-pack-depth-at-gits-4095-ceiling.md)
+- Rulings: [R-724](../../RULINGS.md),
+  [R-731](../../RULINGS.md),
+  [R-732](../../RULINGS.md),
+  [R-733](../../RULINGS.md),
+  [R-767](../../RULINGS.md),
+  [R-1019](../../RULINGS.md),
+  [R-1023](../../RULINGS.md)

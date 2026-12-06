@@ -6,10 +6,10 @@
 > 1. the inexact pass inflates and keeps every candidate blob before the size prefilter
 >    runs (memory DoS);
 > 2. issue #300 part B, the basename tie-break of the inexact pass;
-> 3. non-regular files in the inexact pools (supersedes ADR-898);
+> 3. non-regular files in the inexact pools (supersedes R-898);
 > 4. copy-aware exact pairing under `-C` / `-C -C` (rows #9/#10 of the first design).
 >
-> Status: revised against ADRs 899–906. D1–D9 are ratified (§11). The revision adds one
+> Status: revised against R-899–R-906. D1–D9 are ratified (§11). The revision adds one
 > new decision candidate, D10 (§12).
 
 ## 1. Context
@@ -20,7 +20,7 @@
 detectSimilarityRenames (primitives/detect-similarity-renames.ts:818)
   ├─ runBreakPass (:765)        -B: scoreModifies hydrates EVERY modify's old+new bytes at once
   ├─ detectRenames(workingDiff) (domain/diff/rename-detect.ts:110)   exact, -M only, deletes only
-  ├─ partitionLeftovers (:347)  gitlinks → other (ADR-405); symlinks stay in the pools
+  ├─ partitionLeftovers (:347)  gitlinks → other (R-405); symlinks stay in the pools
   ├─ resolveCopySources (:699)  copy sources = leftover deletes + modify/type-change preimages
   │                              (+ whole preimage under 'harder'); gitlinks excluded
   ├─ limit gate (:849)          adds × (deletes + copySources) > limit²   ← deletes counted twice
@@ -39,7 +39,7 @@ detectSimilarityRenames (primitives/detect-similarity-renames.ts:818)
 | 2 | No basename pre-pass and no `name_score` tie-break. Equal scores fall to path order. | `recordIfBetter` (`:125`), `sortTriples`, `greedySelect` |
 | 3 | Symlinks enter the inexact pools and score like regular files. Row #11 of the first design, plus copy sources and `-B` halves. | `partitionLeftovers`, `buildCopySourcesFor*` (`:60`, `:84`) |
 | 4 | The exact pass knows nothing of copies. The inexact pass models R vs C as two triple kinds, which is not git's model: git runs one matrix, a rename pass then a copy pass, and labels R vs C from per-source use counts. | `detectRenames`, `buildAllTriples` (`:427`), `greedySelect` |
-| 5 | `-B` diverges beyond item 4: symlink↔regular type changes are never broken (ADR-903 folds them in); a broken delete half is kept when its add half pairs (S2); `should_break`'s small-file and empty-source guards are missing (S0, S1, D10). | `attemptBreaks` (`:599`), `computeBreakScores` (`:519`), `remergeOrKeepBroken` (`:659`) |
+| 5 | `-B` diverges beyond item 4: symlink↔regular type changes are never broken (R-903 folds them in); a broken delete half is kept when its add half pairs (S2); `should_break`'s small-file and empty-source guards are missing (S0, S1, D10). | `attemptBreaks` (`:599`), `computeBreakScores` (`:519`), `remergeOrKeepBroken` (`:659`) |
 
 ### 1.3 Constraining decisions (fixed, not re-litigated)
 
@@ -52,9 +52,9 @@ detectSimilarityRenames (primitives/detect-similarity-renames.ts:818)
 | 370 | The exact pass is never limited; `limit` gates the inexact matrix only; `0` = unlimited. |
 | 371 | git's greedy `record_if_better` matrix, not an optimal assignment. |
 | 405 | Gitlinks are never hydrated; same-oid gitlinks pair exactly. |
-| 373 | One cohesive `RenameDetectOptions`; its `copyThreshold` member is superseded by ADR-906. |
+| 373 | One cohesive `RenameDetectOptions`; its `copyThreshold` member is superseded by R-906. |
 | 893–897 | `-M` exact pass = `find_identical_files` (cap 100, basename, mode class); blame single-follow; interop + property pins. |
-| 898 | Superseded by ADR-899. |
+| 898 | Superseded by R-899. |
 | 899 | Every non-regular mode leaves similarity scoring and hydration; exact pairing, basename uniqueness and limit counts keep it (D1). |
 | 900 | Copy-aware exact pairing and R/C labelling live in the pure domain module `rename-pairing` (D2). |
 | 901 | Fingerprint-and-drop always; size pass only above `SIZE_GATE_MIN_IDS` (D3). |
@@ -202,7 +202,7 @@ return 1;
 - Halves then run through rename detection like any broken pair:
   - the regular half pairs exactly or inexactly with regular files (N7d, N7e, N7j);
   - the symlink half pairs exactly with an identical symlink only (N7g, N7k), because
-    `estimate_similarity` returns 0 for it (ADR-899).
+    `estimate_similarity` returns 0 for it (R-899).
 - Write back (`diffcore-rename.c:1669`): a broken delete half is dropped iff its add half
   was paired (`dst->is_rename`), whatever the delete half's own use count. Otherwise it
   stays, and `merge_broken` joins the two halves back into one pair that keeps
@@ -449,7 +449,7 @@ interface RenameSource {
    the smallest partner ≥ the lower bound, and `!isSizeRejected` on that partner decides.
    Cost is O((S+D) log D) instead of the O(S·D) matrix walk, so the gate stays cheaper
    than the matrix it protects.
-3. Gate threshold: `threshold`, the single `minimum_score` both passes apply (ADR-906).
+3. Gate threshold: `threshold`, the single `minimum_score` both passes apply (R-906).
    The basename pass needs pairs at `min_basename_score`, which is ≥ `threshold`, so its
    candidates are a subset of the needed ids.
 
@@ -510,7 +510,7 @@ for src in sources (order), with base unique in both and the dst still unpaired:
 
 - A pure domain helper, `uniqueBasenamePairs(sources, dests)`, returns the candidate
   `(srcIndex, dstIndex)` list. The primitive scores the pairs, so no bytes enter the
-  domain (ADR-366). `hasSameBasename` (`rename-detect.ts:68`) moves to the new domain
+  domain (R-366). `hasSameBasename` (`rename-detect.ts:68`) moves to the new domain
   module and is shared.
 - It is **not limited** (B3l). The limit gate runs after it, over the leftovers (L2).
 - blame's single-follow diff goes through the same pass (BL1): one destination, uniqueness
@@ -533,7 +533,7 @@ never hydrated. It stays everywhere else.**
 
 | Stage | Non-regular (symlink, gitlink) | Pin |
 |---|---|---|
-| exact pass (`-M` and copies) | eligible, same-mode only (ADR-893 mode class) | #12, N4s, G1, G2 |
+| exact pass (`-M` and copies) | eligible, same-mode only (R-893 mode class) | #12, N4s, G1, G2 |
 | basename uniqueness indexes | counted | N9, N9d |
 | basename / matrix scoring | skipped: never scored, never hydrated | N1–N3, N4, N5, N5r |
 | rename-limit counts (`num_src`, `num_dst`) | counted | derived from source (†) |
@@ -544,17 +544,17 @@ never hydrated. It stays everywhere else.**
 `partitionLeftovers` removes gitlinks before counting today. Part 4 pins a gitlink-count
 row.
 
-Consequence for ADR-405: its predicate `isGitlink` becomes `kindOf(mode) !== 'file'` for
+Consequence for R-405: its predicate `isGitlink` becomes `kindOf(mode) !== 'file'` for
 **scoring and hydration only**. The exact pass and the counts keep gitlinks. D1 covers the
 ADR form.
 
 `-B` type-change breaking (N7b–N7n) builds on this rule: the symlink half of a broken type
-change is never scored, only paired exactly. §4.8 designs it (ADR-903).
+change is never scored, only paired exactly. §4.8 designs it (R-903).
 
 ### 4.5 Item 4: copy-aware exact pass, two-pass selection, use-count labels (D2, D9)
 
 **Exact pass: `pairIdenticalFiles(sources, dests, mode: 'rename' | 'copy')`** (domain,
-pure). It generalises the ADR-893 transcription:
+pure). It generalises the R-893 transcription:
 - Groups are keyed by `exactKey(id, mode)` over **all** `RenameSource`s, in source order.
 - Per destination in order: scan at most `EXACT_CANDIDATE_CAP` (100) candidates.
   `score = (uses === 0 ? 1 : 0) + hasSameBasename`, strict `>`, early exit at 2.
@@ -563,18 +563,18 @@ pure). It generalises the ADR-893 transcription:
   - `'copy'`: used sources are **scored and counted**, and nothing is spliced.
 - It returns the pairs plus the updated use counts.
 - `detectRenames(diff)` (public, `src/public-types.ts:49`) becomes a thin wrapper:
-  deletes → `deleted` sources, `'rename'` mode, output unchanged. ADR-893 through ADR-897
+  deletes → `deleted` sources, `'rename'` mode, output unchanged. R-893 through R-897
   pins hold as they are.
 
 **Selection: `selectPairs(sortedMatrix, uses, { copies, threshold })`** (domain, pure):
 - Pass 1: skip a paired destination, skip a source with `uses > 0`, stop at the first
   `score < threshold`.
 - Pass 2 (copies only): skip a paired destination, stop at `score < threshold`. One
-  threshold for both passes, git's `minimum_score` (ADR-906).
+  threshold for both passes, git's `minimum_score` (R-906).
 - Each recorded pair increments `uses`.
 - This replaces `greedySelect` and the rename/copy triple split. `buildRenameTriples` and
   `buildCopyTriples` merge into one `buildMatrix(sources, dests, …)`. `sortTriples` loses
-  its kind tie-break. The ADR-371 greedy shape is kept.
+  its kind tie-break. The R-371 greedy shape is kept.
 
 **Labels: `labelRenameCopy(pairs, uses)`** (domain, pure):
 - In output order (`primaryPath`, which equals git's queue order per first-design §4.1),
@@ -614,21 +614,21 @@ it.
 ### 4.7 Public surface: what changes, what does not
 
 Changes (both ship in the current major):
-- `RenameDetectOptions.copyThreshold` is removed (ADR-906). `threshold` gates the rename
+- `RenameDetectOptions.copyThreshold` is removed (R-906). `threshold` gates the rename
   pass, the copy pass, the size gate and, through `min_basename_score`, the basename pass.
   Callers that mapped git's `-C<n>` to `copyThreshold` map it to `threshold`, which is
   what git does (`-C<n>` and `-M<n>` both set `minimum_score`).
-- `TypeChangeChange` gains `readonly broken?: SimilarityScore` (ADR-903, §4.8). The field
+- `TypeChangeChange` gains `readonly broken?: SimilarityScore` (R-903, §4.8). The field
   is additive and optional.
 
 Unchanged:
 - `RenameChange`, `CopyChange`, `ModifyChange.broken`, and `detectRenames(diff)` with its
   `-M` behaviour.
 - Scores. `estimateSimilarityFromMaps`, `buildChunkMap` and `isSizeRejected` are unchanged.
-- ADR-370: the exact pass is never limited. ADR-893's `-M` exact semantics are unchanged.
-- blame's single-follow shape (ADR-895).
+- R-370: the exact pass is never limited. R-893's `-M` exact semantics are unchanged.
+- blame's single-follow shape (R-895).
 
-### 4.8 `-B` parity: type-change breaking, write back, `should_break` guards (ADR-903)
+### 4.8 `-B` parity: type-change breaking, write back, `should_break` guards (R-903)
 
 **Public type** (`src/domain/diff/diff-change.ts`):
 
@@ -644,7 +644,7 @@ export interface TypeChangeChange {
 }
 ```
 
-It mirrors `ModifyChange.broken` (ADR-249: a datum; the caller renders `T100`). It is set
+It mirrors `ModifyChange.broken` (R-249: a datum; the caller renders `T100`). It is set
 only when `breakRewrites` is on and the pair is a symlink↔regular type change whose add
 half stayed unpaired. The value is always `{ score: MAX_SCORE, maxScore: MAX_SCORE }`.
 It stays a `SimilarityScore`, not a boolean, for three reasons: git carries a score,
@@ -661,7 +661,7 @@ BrokenRecord { original: TypeChangeChange, del: D a/p (symlink), add: A a/p (reg
                dissimilarity: MAX_SCORE }          ← no blob read
         │ registerCandidates: del → RenameSource{origin:'broken-delete', seedUses:0}
         │                     add → destination
-        ▼ exact / basename(off: broken>0) / matrix — symlink half: exact only (ADR-899)
+        ▼ exact / basename(off: broken>0) / matrix — symlink half: exact only (R-899)
         ├─ add half paired  → emit the R/C for it; drop del          (N7f, N7g, N7j, N7h)
         └─ add half unpaired → rejoin: { ...original, broken: MAX } ; uses[del.source]++
                                                                       (N7b, N7d, N7e, N7m, N7n)
@@ -716,7 +716,7 @@ hydrated. Several existing `-B` unit fixtures are below 400 bytes (for example t
 | basename × limit | basename pass unlimited; the limit counts the leftovers | B3l, L2 |
 | basename × non-regular | counted for uniqueness, never scored | N9, N9d |
 | basename × size gate | gated at `min_basename_score`; fingerprints reused by the matrix | §4.2 |
-| size gate × copies | gate at `threshold`, the one `minimum_score` of both passes | §4.2, ADR-906 |
+| size gate × copies | gate at `threshold`, the one `minimum_score` of both passes | §4.2, R-906 |
 | size gate × limit | limit decides before any matrix blob is read | §4.2 |
 | non-regular × exact | same-mode exact pairing stays, copies included | N4s, G1, G2 |
 | non-regular × `-B` | symlink modifies break; halves pair exactly only | N6, N6b |
@@ -775,7 +775,7 @@ hydrated. Several existing `-B` unit fixtures are below 400 bytes (for example t
     `greedySelect`.
   - Net estimate: +0.6 to +1.2 kB gzip, split between `Chunks: domain` and
     `Chunks: primitives`. The browser bundle has ~50 B headroom under 209.25 kB, and
-    `Chunks: primitives` ~168 B. Both are expected to be crossed; ADR-904 applies.
+    `Chunks: primitives` ~168 B. Both are expected to be crossed; R-904 applies.
 
 ## 8. Implementation parts (pre-chewed context)
 
@@ -785,7 +785,7 @@ the part that first consumes it, and `check:doc-typedoc`, so any public-type cha
 regenerates `reports/api.json` (`npm run docs:json`) in the same commit.
 
 **Faithfulness ordering.** Each part lands the interop rows it fixes, in the suites
-ADR-905 names, in the same commit: first the RED unit row, then the interop row. No commit
+R-905 names, in the same commit: first the RED unit row, then the interop row. No commit
 may turn a §3 row that is ✓ today into ✗. The order is forced by the dependencies below.
 
 | Constraint | Why | Forces |
@@ -796,7 +796,7 @@ may turn a §3 row that is ✓ today into ✗. The order is forced by the depend
 | type-change breaking before the basename pass | B3t pairs like git today only because tsgit has no basename pass. A basename pass that does not count a broken type change regresses it to `R080` | Part 5 < Part 6 |
 | `copyThreshold` removal first | Parts 1 and 3 then build a one-threshold gate and selection directly | Part 0 first |
 
-### Part 0: one threshold, `copyThreshold` removed (ADR-906)
+### Part 0: one threshold, `copyThreshold` removed (R-906)
 
 Commit: `feat(diff)!: gate copies with the rename threshold and remove copyThreshold`.
 - `src/domain/diff/rename-detect.ts:13-14`: delete the `copyThreshold?` member and its doc
@@ -847,7 +847,7 @@ Commit: `feat(diff)!: gate copies with the rename threshold and remove copyThres
     `SIZE_GATE_MIN_IDS`. The gate threshold is `threshold` (Part 0 removed the second one).
   - Pool scope at this commit: every id the matrix still scores. Symlinks are still scored
     here (Part 4 removes them), so they are sized and fingerprinted like regular blobs.
-    Gitlinks are already out (ADR-405).
+    Gitlinks are already out (R-405).
   - `hydrateIds` (`:37`) and `buildFingerprintMap` (`:157`) are removed.
   - `scoreModifies` (`:533`) streams per modify.
 - Tests:
@@ -882,7 +882,7 @@ Commit: `feat(diff)!: gate copies with the rename threshold and remove copyThres
 - Properties: new `rename-pairing.properties.test.ts`; generators extend
   `test/unit/domain/diff/arbitraries.ts` (`arbNonDirMode`, small id/path pools).
   - Lens 4: under `'copy'`, every destination with a same-key source is paired.
-  - The existing `rename-detect.properties.test.ts` stays (ADR-136).
+  - The existing `rename-detect.properties.test.ts` stays (R-136).
 - No interop row changes: the primitive does not call the copy mode yet.
 
 ### Part 3: unified registry, one matrix, two passes, labels, write back (item 4)
@@ -927,7 +927,7 @@ Commit: `feat(diff)!: gate copies with the rename threshold and remove copyThres
     equal scores, basename tie-break).
   Exact rows go in `rename-exact-interop`, the rest in `rename-similarity-interop`.
 
-### Part 4: non-regular exclusion (item 3; ADR-899)
+### Part 4: non-regular exclusion (item 3; R-899)
 
 - `registerCandidates` (Part 3) keeps every mode in the source and destination lists (exact
   pass, counts, uniqueness). Scoring and hydration filter with
@@ -937,11 +937,11 @@ Commit: `feat(diff)!: gate copies with the rename threshold and remove copyThres
 - `attemptBreaks` (`:599`): unchanged here (gitlinks out, symlinks in, §2.6). Part 5 widens
   it.
 - Tests: `test/unit/application/primitives/detect-similarity-renames.test.ts`. The
-  gitlink describes (ADR-405 arms, search `isGitlink`/`160000`) get sibling symlink arms:
+  gitlink describes (R-405 arms, search `isGitlink`/`160000`) get sibling symlink arms:
   N1, N2, N3, N4, N5, N5r, N6b, plus "symlink blob never read" via a readBlob spy.
 - Interop rows fixed here: N1–N5r, N6b, N4s (must stay ✓), gitlink-limit-count row.
 
-### Part 5: `-B` parity: type-change breaking, `should_break` guards (ADR-903, D10)
+### Part 5: `-B` parity: type-change breaking, `should_break` guards (R-903, D10)
 
 Commit: `feat(diff): break symlink↔regular type changes under -B and report them broken`.
 If D10(a), a separate `fix(diff): never break empty or sub-400-byte files under -B` goes
@@ -974,7 +974,7 @@ first.
   - D10(a): S0 and S1, each guard isolated, with the boundary at 399 / 400 bytes.
   - Existing `-B` fixtures under 400 bytes (`:1339` `sharedContent`, 150 B, and any
     `tenLines` fixture used with `breakRewrites`) grow past the gate in the D10 commit.
-- Interop (`rename-similarity-interop.test.ts`, per ADR-905):
+- Interop (`rename-similarity-interop.test.ts`, per R-905):
   - `reconstructNameStatus` (`:86`) gains a `type-change` arm: `T` + `%03d` of
     `broken.score` when set. Today it returns `''`, which would hide every T row;
   - `rename-exact-interop.test.ts:102` and `diff-type-change-interop.test.ts:109` get the
@@ -1008,7 +1008,7 @@ first.
 
 ### Part 7: cross-cutting interop pins
 
-The rows no single part owns, per ADR-905:
+The rows no single part owns, per R-905:
 - the ✓-must-stay rows (C4, C5*, C7, C8, C11–C13, C15n, C17, L3, N3r, N6, N8, B4–B7, K3,
   N7dn/N7fn/N7kn) in `rename-similarity-interop` / `rename-exact-interop`;
 - any row a part deferred.
@@ -1052,24 +1052,24 @@ primitive rows for scoring and hydration), then an interop row against live git.
   table. The size gate removes the hostile case, but a pool of many large, size-compatible
   blobs still holds `Map`s of roughly blob-proportional size. A typed-array fingerprint
   is a separate change.
-- git's stderr rename-limit warning (rendering; ADR-249/370).
+- git's stderr rename-limit warning (rendering; R-249/R-370).
 
 ## 11. Decisions (ratified)
 
 | # | Choice | Outcome | ADR |
 |---|---|---|---|
-| D1 | ADR form for item 3 | (a) new ADR superseding ADR-898, refining ADR-405: every non-regular mode leaves scoring and hydration, and keeps exact pairing, uniqueness and limit counts | [899](../adr/899-non-regular-files-leave-the-inexact-scoring-pools.md) |
-| D2 | Where copy-aware exact pairing and R/C labelling live | (a) pure domain module `rename-pairing.ts`; `detectRenames` is its `-M` wrapper | [900](../adr/900-rename-pairing-is-a-pure-domain-module.md) |
-| D3 | How to bound hydration | (b) fingerprint-and-drop always; size pass above `SIZE_GATE_MIN_IDS` | [901](../adr/901-inexact-hydration-fingerprints-and-drops-with-a-size-gate.md) |
-| D4 | Loose-object size read | (a) header-only route inside `readObjectMetadata` with full-read fallback | [902](../adr/902-loose-object-size-reads-only-the-header.md) |
-| D5 | Scope of `-B` rows | **(b), user-ratified**: every `-B` row follows git, symlink↔regular type changes included (§4.8) | [903](../adr/903-break-detection-covers-type-changes.md) |
-| D6 | Public API changes | **(b), user-ratified**: `TypeChangeChange.broken?: SimilarityScore`, mirroring `ModifyChange.broken` | [903](../adr/903-break-detection-covers-type-changes.md) |
-| D7 | Bundle-size limits | (a) raise each crossed limit to measured + 0.25 kB in the crossing commit | [904](../adr/904-bundle-limits-follow-git-mandated-growth.md) |
-| D8 | Where interop pins live | (a) extend `rename-similarity-interop` / `rename-exact-interop`; blame rows in `blame-interop` | [905](../adr/905-rename-parity-pins-extend-the-existing-interop-suites.md) |
-| D9 | `copyThreshold` | **(b), user-ratified**: removed; `threshold` gates both passes (git's single `minimum_score`) | [906](../adr/906-copy-threshold-is-removed.md) |
+| D1 | ADR form for item 3 | (a) new ADR superseding R-898, refining R-405: every non-regular mode leaves scoring and hydration, and keeps exact pairing, uniqueness and limit counts | [R-899](../RULINGS.md) |
+| D2 | Where copy-aware exact pairing and R/C labelling live | (a) pure domain module `rename-pairing.ts`; `detectRenames` is its `-M` wrapper | [R-900](../RULINGS.md) |
+| D3 | How to bound hydration | (b) fingerprint-and-drop always; size pass above `SIZE_GATE_MIN_IDS` | [R-901](../RULINGS.md) |
+| D4 | Loose-object size read | (a) header-only route inside `readObjectMetadata` with full-read fallback | [R-902](../RULINGS.md) |
+| D5 | Scope of `-B` rows | **(b), user-ratified**: every `-B` row follows git, symlink↔regular type changes included (§4.8) | [R-903](../RULINGS.md) |
+| D6 | Public API changes | **(b), user-ratified**: `TypeChangeChange.broken?: SimilarityScore`, mirroring `ModifyChange.broken` | [R-903](../RULINGS.md) |
+| D7 | Bundle-size limits | (a) raise each crossed limit to measured + 0.25 kB in the crossing commit | [R-904](../RULINGS.md) |
+| D8 | Where interop pins live | (a) extend `rename-similarity-interop` / `rename-exact-interop`; blame rows in `blame-interop` | [R-905](../RULINGS.md) |
+| D9 | `copyThreshold` | **(b), user-ratified**: removed; `threshold` gates both passes (git's single `minimum_score`) | [R-906](../RULINGS.md) |
 
 ## 12. New decision candidates
 
 | # | Choice | Options | Recommendation |
 |---|---|---|---|
-| D10 | `should_break`'s two missing guards, surfaced by this revision (S0: empty source; S1: `max(src, dst) < 400` bytes). Today tsgit breaks both, and the broken halves then pair where git keeps a plain `M` (`D a/d ; M a/s` in git vs `D a/s ; R100 a/d→a/s` in tsgit) | (a) fold them into Part 5 as a separate `fix(diff)` commit under ADR-903 ("every `-B` row follows git"): two early returns plus growing the sub-400-byte `-B` unit fixtures · (b) defer to a follow-up and leave S0/S1 without assertions · (c) fold only the empty-source guard (no fixture churn) | **(a)**: they are `-B` rows in this matrix, and ADR-903 already commits to every one. The code is two guards. The cost is fixture growth in existing `-B` unit tests, which Part 3 rewrites anyway. (b) leaves a known divergence in a pass this change rewrites. (c) splits one git function across two changes |
+| D10 | `should_break`'s two missing guards, surfaced by this revision (S0: empty source; S1: `max(src, dst) < 400` bytes). Today tsgit breaks both, and the broken halves then pair where git keeps a plain `M` (`D a/d ; M a/s` in git vs `D a/s ; R100 a/d→a/s` in tsgit) | (a) fold them into Part 5 as a separate `fix(diff)` commit under R-903 ("every `-B` row follows git"): two early returns plus growing the sub-400-byte `-B` unit fixtures · (b) defer to a follow-up and leave S0/S1 without assertions · (c) fold only the empty-source guard (no fixture churn) | **(a)**: they are `-B` rows in this matrix, and R-903 already commits to every one. The code is two guards. The cost is fixture growth in existing `-B` unit tests, which Part 3 rewrites anyway. (b) leaves a known divergence in a pass this change rewrites. (c) splits one git function across two changes |

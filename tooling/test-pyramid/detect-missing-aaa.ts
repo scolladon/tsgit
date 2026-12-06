@@ -10,7 +10,7 @@
  * `// Arrange + Act` matches BOTH `Arrange` and `Act`, and
  * `// Act + Assert` matches BOTH `Act` and `Assert`. Inline trailing
  * comments (`expect(x) // Assert`) and markers in string literals don't
- * satisfy the rule. Case-sensitive: `// arrange` is not honoured (ADR-112).
+ * satisfy the rule. Case-sensitive: `// arrange` is not honoured (R-112).
  *
  * Skipped blocks (`.skip` / `.todo` / `.fails`) are exempted — their bodies
  * are often empty placeholders.

@@ -5,7 +5,7 @@
 > ~140 KB random-bytes blob → `git gc` → `repo.primitives.readBlob(id)` throws
 > `DECOMPRESS_FAILED: unexpected end of file`. Boundary confirmed empirically at
 > 65,365 OK / 67,618 FAIL (matching the 65536-byte hard cap exactly).
-> Status: draft → self-reviewed ×3 → ADRs 359/360/361 ratified → revised
+> Status: draft → self-reviewed ×3 → R-359/R-360/R-361 ratified → revised
 
 ## Context
 
@@ -19,7 +19,7 @@ remaining in the 64 KiB slice. The resolver never retries with a larger slice,
 so `streamInflate` receives a truncated mid-stream buffer and Node's zlib
 `createInflate` emits `error: unexpected end of file`.
 
-Two structural facts shape the fix (confirmed empirically; recorded in ADR-359):
+Two structural facts shape the fix (confirmed empirically; recorded in R-359):
 
 - The pack-index stores per-entry **offsets** but **not** compressed sizes. A
   single entry's compressed length is not known a priori.
@@ -84,7 +84,7 @@ PASS  test/integration/probe-loose-blob.test.ts > Loose blob >64KB probe
 correctly today. Only the packed path is broken. This design scopes the fix
 to the packed path only.
 
-## Approach (decided: ADR-359)
+## Approach (decided: R-359)
 
 Replace the 64 KiB fixed-read guess with **exact-slice reads via the next-entry
 offset**. The fix is grounded in a structural property of the v2 pack-index
@@ -96,7 +96,7 @@ with the last (highest-offset) entry bounded by `packFileSize − digestLength`
 `object-resolver` computes the exact range, reads exactly that slice, and
 inflates via the size-unbounded whole-buffer `ctx.compressor.inflate`. The
 64 KiB ceiling lifts on Node, browser, and memory alike with no inflate
-rewrite. `PACK_SLICE_HINT` is deleted (ADR-360) because no first-read hint
+rewrite. `PACK_SLICE_HINT` is deleted (R-360) because no first-read hint
 remains.
 
 Three alternative strategies were weighed in the original decision candidates
@@ -297,7 +297,7 @@ or `table.trailerStart` for the last entry. Throws `invalidPackIndex` if
 - `src/application/primitives/object-resolver.ts`
 
 **Current state:**
-- `const PACK_SLICE_HINT = 1 << 16;` — line 28, to be deleted (ADR-360)
+- `const PACK_SLICE_HINT = 1 << 16;` — line 28, to be deleted (R-360)
 - `readEntryHeaderWithChunk(ctx, hit)` — lines 310–322; currently reads
   `PACK_SLICE_HINT` bytes, parses the header, returns `{ header, chunk, headerEndInChunk }`
 - `collectDeltaChain(ctx, registry, hit, targetId, maxBytes)` — lines 184–235;
@@ -433,7 +433,7 @@ Given a single-entry pack
 **Shape:** twin-repo pattern from `interop-helpers.ts` (`makePeerPair`,
 `initBothRepos`, `runGit`, `GIT_AVAILABLE`).
 
-**Fixtures (ADR-361):**
+**Fixtures (R-361):**
 
 | # | Setup | Test | Asserts |
 |---|---|---|---|
@@ -442,7 +442,7 @@ Given a single-entry pack
 | **P3** | pack with two adjacent large blobs (140 KB + 80 KB, both >64 KiB compressed) to exercise the **next-offset boundary for a NON-last large entry**; the first blob's exact slice ends at the second blob's offset | read both blobs | both content byte-identical to `git cat-file -p` |
 | **P4** | loose 140 KB blob (same blob, no gc) | `readBlob(ours, blobId)` | succeeds (regression guard: loose path must not break) |
 
-**P3 rationale (ADR-361):** a single-blob pack only reads the last entry
+**P3 rationale (R-361):** a single-blob pack only reads the last entry
 (bounded by the pack trailer) and never exercises the `[offset, nextOffset)`
 path for a non-last entry. Two adjacent large entries are required to prove the
 sorted-offset table correctly identifies a non-last boundary and that the read
@@ -461,13 +461,13 @@ blobs in P3 to ensure they produce different object ids.
 
 ## Decision candidates
 
-### Decided (ADR-359/360/361)
+### Decided (R-359/R-360/R-361)
 
 | # | Decision | Chosen | ADR |
 |---|---|---|---|
-| **1 — Fix strategy** | How to ensure the slice passed to inflate contains the complete zlib member | **Exact-slice via next-entry offset** — derive `[offset, nextOffset)` from the pack index; read exactly that slice; inflate via the size-unbounded `inflate`. No grow-and-retry, no read-to-EOF. | ADR-359 |
-| **2 — `PACK_SLICE_HINT`** | Keep as first-read hint or remove | **Remove** — with exact-slice reads there is no first-read hint step; the constant's only consumer is replaced. | ADR-360 |
-| **3 — Two-blob interop fixture (P3)** | Include or skip | **Include** — pins next-offset boundary arithmetic on a real pack/filesystem; the only failure mode that silently mis-reads objects. | ADR-361 |
+| **1 — Fix strategy** | How to ensure the slice passed to inflate contains the complete zlib member | **Exact-slice via next-entry offset** — derive `[offset, nextOffset)` from the pack index; read exactly that slice; inflate via the size-unbounded `inflate`. No grow-and-retry, no read-to-EOF. | R-359 |
+| **2 — `PACK_SLICE_HINT`** | Keep as first-read hint or remove | **Remove** — with exact-slice reads there is no first-read hint step; the constant's only consumer is replaced. | R-360 |
+| **3 — Two-blob interop fixture (P3)** | Include or skip | **Include** — pins next-offset boundary arithmetic on a real pack/filesystem; the only failure mode that silently mis-reads objects. | R-361 |
 
 ### Open decision (deferred to review time)
 
@@ -517,7 +517,7 @@ Mutation-resistant per project conventions:
 - Changing the `InflateStreamResult` port interface.
 - Changing `fetch-pack.ts` or its `streamInflate` usage (see open decision 4).
 - Adding a streaming (non-buffering) inflate path to `object-resolver.ts`:
-  that is Option 4 in ADR-359, explicitly deferred.
+  that is Option 4 in R-359, explicitly deferred.
 - Changing `BrowserCompressor.streamInflate` or `MemoryCompressor.streamInflate`:
   these are unchanged; their 64 KiB cap is no longer reachable from the
   `object-resolver` read path.
@@ -550,7 +550,7 @@ Mutation-resistant per project conventions:
   updated.
 - `MAX_SLICE_DOUBLINGS = 8` choice justified.
 
-### Revision pass (post-ADR ratification: ADRs 359/360/361 accepted)
+### Revision pass (post-ADR ratification: R-359/R-360/R-361 accepted)
 
 The ADR conversation ratified Option 3 (exact-slice via next-entry offset),
 replacing Option 1 (grow-and-retry) as the decided approach. This revision
@@ -558,7 +558,7 @@ rewrites the design from the ground up to describe the decided approach only.
 
 Key changes from the grow-and-retry design:
 
-- **Context section:** added the two structural facts from ADR-359 that motivate
+- **Context section:** added the two structural facts from R-359 that motivate
   Option 3; retained the empirical probes unchanged (root cause is the same).
 - **Approach section:** replaced the grow-and-retry narrative with exact-slice
   reads; described the per-pack sorted-offset table, the `packFileSize − digestLength`
@@ -568,13 +568,13 @@ Key changes from the grow-and-retry design:
   three adapters (reads need no adapter changes); noted that `streamInflate` caps
   are untouched and no longer reachable from the `object-resolver` path.
 - **Open fetch-pack decision:** surfaced explicitly as "deferred to review time
-  — not a silent follow-up" (per ADR-359 scope boundary).
+  — not a silent follow-up" (per R-359 scope boundary).
 - **Slices:** all five slices redesigned for Option 3 (domain helper, registry
   offset table, resolver rewrite, unit tests, interop tests); pre-chewed context
   blocks updated with exact file paths and current signatures.
 - **P3 interop rationale:** updated from "bytesConsumed after retry" (grow-and-retry
   framing) to "next-offset boundary correctness for a NON-last large entry"
-  (exact-slice framing), per ADR-361.
+  (exact-slice framing), per R-361.
 - **Decision candidates:** table split into decided (1–3) and open (4); new
   decision candidate 5 (domain-helper seam for `entryOffsets`) surfaced with
   recommendation (a).
@@ -595,7 +595,7 @@ Key changes from the grow-and-retry design:
   + `bytesConsumed` after the resolver change; confirmed by grep.
 - Confirmed `ctx.hashConfig.digestLength` is the correct field (not
   `ctx.hash.digestLength`) from `context.ts:102` and `hash-config.ts:2`.
-- Open decision 4 language aligned with ADR-359's exact wording ("deferred to
+- Open decision 4 language aligned with R-359's exact wording ("deferred to
   review time — not filed as a silent follow-up").
 
 ### Self-review pass 2 (post-revision)

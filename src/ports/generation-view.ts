@@ -1,7 +1,7 @@
 import type { WriteScope } from './write-scope.js';
 
 /**
- * Query side of the write-event triple (ADR-157). Read primitives depend on
+ * Query side of the write-event triple (R-157). Read primitives depend on
  * this interface only — they query the current generation per scope but
  * cannot emit or subscribe.
  *

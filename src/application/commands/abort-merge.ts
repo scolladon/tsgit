@@ -23,14 +23,14 @@ export interface MergeAbortResult {
 /**
  * Abort a conflicting merge. Restores the working tree, index, and branch
  * ref to `ORIG_HEAD`, then clears the branch state as git's `reset --merge` does. `ORIG_HEAD`
- * is preserved on disk as a cross-operation recovery aid (ADR-173).
+ * is preserved on disk as a cross-operation recovery aid (R-173).
  *
  * Refuses when no merge is in progress (`MERGE_HEAD` absent) or when the
  * merge state is incomplete (`ORIG_HEAD` absent — corrupt half-state).
  *
  * The merge-reset machinery is inlined rather than delegated to `reset` so
  * the call can bypass `assertNoPendingOperation` (which would itself
- * fire on the very `MERGE_HEAD` we're about to clear). See ADR-170.
+ * fire on the very `MERGE_HEAD` we're about to clear). See R-170.
  */
 export const mergeAbort = async (ctx: Context): Promise<MergeAbortResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, {
@@ -39,7 +39,7 @@ export const mergeAbort = async (ctx: Context): Promise<MergeAbortResult> => {
     settingsFirst: true,
   });
   const mergeHead = await readMergeHead(ctx);
-  // Load-bearing under the ADR-027 write order: `merge`'s conflict path
+  // Load-bearing under the R-027 write order: `merge`'s conflict path
   // writes `ORIG_HEAD` *before* `MERGE_HEAD`. A crash between the two leaves
   // `ORIG_HEAD` on disk with `MERGE_HEAD` absent — without this guard,
   // `mergeAbort` would silently hard-reset to `ORIG_HEAD` instead of

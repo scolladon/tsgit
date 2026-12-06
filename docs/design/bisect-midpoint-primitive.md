@@ -6,7 +6,7 @@ Expose git's bisection **halving step** as a pure Tier-2 primitive. Given the
 `good` / `bad` endpoints of a search, return the single commit a caller should
 test next — the commit that splits the still-suspect history as close to in half
 as possible — plus the structured counts git derives from it. **Structured data
-only** (ADR-249): the primitive returns `{ nextCommit, candidateCount,
+only** (R-249): the primitive returns `{ nextCommit, candidateCount,
 remainingIfGood, remainingIfBad, remainingSteps }`; the byte string git prints
 (`Bisecting: N revisions left to test after this (roughly M steps)`) is
 reconstructed by the consumer (and by the interop test) from those fields.
@@ -127,7 +127,7 @@ So a single `remainingRevisions` field would be ambiguous. The primitive returns
 the two **half-counts** (`remainingIfGood`, `remainingIfBad`) plus
 `candidateCount`; the caller reconstructs *either* surface (porcelain line =
 `remainingIfGood`; vars `nr` = `max(remainingIfGood, remainingIfBad)`). This keeps
-the library honest to both and free of a baked-in display choice (ADR-249).
+the library honest to both and free of a baked-in display choice (R-249).
 
 ### `estimate_bisect_steps` (verbatim)
 
@@ -282,7 +282,7 @@ interface BisectMidpoint {
 `submodule-walk` treats recursion shortfalls as absence rather than errors. (A
 discriminated `{ kind: 'none' }` is the alternative — Decision B.)
 
-**Caller projections** (not library concerns, ADR-249):
+**Caller projections** (not library concerns, R-249):
 
 - the porcelain line: `Bisecting: ${remainingIfGood} revisions left to test after
   this (roughly ${remainingSteps} steps)` — including the `revision`/`step`
@@ -508,7 +508,7 @@ documented faithful divergence rather than guessing.
 - **`--bisect-all`'s sorted, oid-tie-broken listing** — a different selection from
   the midpoint; out of scope (only the single midpoint is returned).
 - **Rendered output** — the `Bisecting: …` line, abbreviation, singular/plural —
-  all caller projections (ADR-249).
+  all caller projections (R-249).
 
 ---
 

@@ -20,7 +20,7 @@ new hexagonal port:
 
 Hooks are executable scripts. tsgit is portable (Node + browser) and
 hexagonal, so script execution is confined to a new **`HookRunner` port**
-([ADR-065](../adr/065-hook-runner-port.md)): the Node adapter spawns the real
+([R-065](../RULINGS.md)): the Node adapter spawns the real
 `.git/hooks/*` scripts via `node:child_process`; the browser has no runner and
 hooks are inert; the memory adapter takes an injectable runner for tests.
 
@@ -37,7 +37,7 @@ hooks are inert; the memory adapter takes an injectable runner for tests.
   `commit-msg`, exactly as git.
 - A bundled POSIX shell for Windows. tsgit spawns the hook directly; an
   extensionless `#!/bin/sh` hook needs a shell on `PATH`, the same constraint
-  git itself carries on Windows ([ADR-068](../adr/068-windows-hook-execution.md)).
+  git itself carries on Windows ([R-068](../RULINGS.md)).
 - Hook timeouts. Git does not time hooks out; neither do we. `ctx.signal`
   cancels a running hook (§8.1).
 
@@ -287,7 +287,7 @@ export const applyCommitMsgHook = (
 convention permits a hook to re-stage (a formatter runs, then `git add`s its
 edits). Reading the index afterwards honours that. `commit-msg` round-trips
 through `.git/COMMIT_EDITMSG` exactly as git does
-([ADR-067](../adr/067-commit-msg-editmsg-roundtrip.md)).
+([R-067](../RULINGS.md)).
 
 ### 7.2 `push` — `pre-push`
 
@@ -326,14 +326,14 @@ to verify when nothing moves.
 `NodeHookRunner implements HookRunner`. Its `spawn` / `stat` dependencies are
 constructor-injected (`HookRunnerOps`, defaulting to the Node builtins) so unit
 tests exercise every branch against a fake child — the `FsOperations` pattern of
-[ADR-047](../adr/047-fs-operations-dependency-injection.md). Per invocation:
+[R-047](../RULINGS.md). Per invocation:
 
 1. **Resolve & probe.** `scriptPath = nodePath.join(hooksDir, name)`. `stat`
    it (following symlinks — a symlinked hook resolves to its target). `ENOENT`
    or not a regular file → `{ kind: 'skipped' }`. On POSIX, a regular file with
    no executable bit (`(mode & 0o111) === 0`) → `skipped` (git's rule). On
    Windows there is no executable bit — a regular file is considered runnable
-   ([ADR-068](../adr/068-windows-hook-execution.md)).
+   ([R-068](../RULINGS.md)).
 2. **Spawn.** `child_process.spawn(scriptPath, args, { cwd: workDir, env:
    { ...process.env, GIT_DIR: gitDir, GIT_INDEX_FILE: `${gitDir}/index` } })`
    (default `pipe` stdio). Write `stdin`, then `end()` it.
@@ -378,7 +378,7 @@ and every command's hook call is a no-op. Documented, not engineered around.
 
 ## 9. Facade & runtime wiring — "same as git" default-on
 
-The user's directive ([ADR-066](../adr/066-hooks-default-on.md)): behave like
+The user's directive ([R-066](../RULINGS.md)): behave like
 git. Git runs hooks by default; `--no-verify` skips them. So:
 
 - **`createNodeContext`** (`node-adapter.ts`) — `NodeAdapterOptions` gains
@@ -525,10 +525,10 @@ boundary-length inputs.
 
 | ADR | Decision |
 |-----|----------|
-| [065](../adr/065-hook-runner-port.md) | Hooks run through a new `HookRunner` **port**; the Node adapter spawns the real `.git/hooks/*` scripts via `node:child_process`. Chosen over programmatic JS-callback hooks — keeps tsgit git-faithful and hexagonal. |
-| [066](../adr/066-hooks-default-on.md) | Hooks run **by default** when a runner is wired ("same as git"). Opt-outs: per-command `noVerify` (git's `--no-verify`) and `createNodeContext({ hooks: false })` / `openRepository({ hooks: false })`. Supersedes the backlog's "opt-in" wording. |
-| [067](../adr/067-commit-msg-editmsg-roundtrip.md) | `commit-msg` round-trips the message through `.git/COMMIT_EDITMSG` — write, run hook with the path as `argv[1]`, re-read. Git-faithful; lets a hook rewrite the message. |
-| [068](../adr/068-windows-hook-execution.md) | Windows: spawn the hook file directly; no bundled POSIX shell. Native executables and `.bat`/`.cmd` hooks run; extensionless shell-script hooks need a shell on `PATH` — the same constraint git imposes on Windows. |
+| [R-065](../RULINGS.md) | Hooks run through a new `HookRunner` **port**; the Node adapter spawns the real `.git/hooks/*` scripts via `node:child_process`. Chosen over programmatic JS-callback hooks — keeps tsgit git-faithful and hexagonal. |
+| [R-066](../RULINGS.md) | Hooks run **by default** when a runner is wired ("same as git"). Opt-outs: per-command `noVerify` (git's `--no-verify`) and `createNodeContext({ hooks: false })` / `openRepository({ hooks: false })`. Supersedes the backlog's "opt-in" wording. |
+| [R-067](../RULINGS.md) | `commit-msg` round-trips the message through `.git/COMMIT_EDITMSG` — write, run hook with the path as `argv[1]`, re-read. Git-faithful; lets a hook rewrite the message. |
+| [R-068](../RULINGS.md) | Windows: spawn the hook file directly; no bundled POSIX shell. Native executables and `.bat`/`.cmd` hooks run; extensionless shell-script hooks need a shell on `PATH` — the same constraint git imposes on Windows. |
 
 ## 13. Risks & mitigations
 
@@ -553,6 +553,6 @@ boundary-length inputs.
 - **Windows shell-script hooks.** An extensionless `#!/bin/sh` hook will not run
   on Windows without a shell on `PATH`. Same as git-for-Windows' constraint;
   surfaced as `HOOK_FAILED` exitCode 126, not a crash. Documented in
-  [ADR-068](../adr/068-windows-hook-execution.md).
+  [R-068](../RULINGS.md).
 - **Breaking `OpenRepositoryOptions` / `NodeAdapterOptions`.** Both gain an
   optional field only — additive, no migration. 17.x targets v2.0 regardless.

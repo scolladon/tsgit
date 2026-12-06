@@ -101,13 +101,13 @@ occupant (`verify_absent`).
 
 ### Constraining ADRs and doctrine
 
-- ADR-226 (prime directive), ADR-249 (structured output: no rendered text in results).
-- ADR-1170 (filing bar): D1, D2 and D3 all give a wrong result on a well-formed repository. D1
+- R-226 (prime directive), R-249 (structured output: no rendered text in results).
+- R-1170 (filing bar): D1, D2 and D3 all give a wrong result on a well-formed repository. D1
   loses user bytes (`precious` is not in any object for the index-only rows reset by
   `reset --hard`/`checkout -f`). D2 gives a different stash commit. D3 refuses where git
   succeeds.
 - DOCTRINE D-2 (fold a shared-primitive half whole, one interop pin per affected consumer) and
-  D-3 / ADR-1190 / ADR-1204 (a new refusal where tsgit returned is breaking, `!`). ADR-1199 (a
+  D-3 / R-1190 / R-1204 (a new refusal where tsgit returned is breaking, `!`). R-1199 (a
   removed refusal is `fix`).
 - Lesson 038: the consumer table below lists the callers of `removeEmptyDirectory` and
   `ctx.fs.rmdir`, the primitive the wrapper feeds, not only the callers of `materializeTree`.
@@ -259,7 +259,7 @@ symlink, non-empty dir, empty dir, absent) × **`core.ignorecase`** (false, true
 | O12 | — | no `read-tree -u` surface |
 | S1, S2 | R4 | After column. The kept occupant meets `findWouldOverwrite` as an untracked squat |
 | S3, A1–A5 | R6 | one rule, three judges. A1/A2 go through `applyChangeset`'s `evaluateDirtyPath`. A3/A4/A5 go through `findWouldOverwrite` |
-| S4–S6 | — | already match. S6's git `error:` line comes with exit 0 and the same state. Display only (ADR-249) |
+| S4–S6 | — | already match. S6's git `error:` line comes with exit 0 and the same state. Display only (R-249) |
 | L1 | R5 | `clearLogDirectory` → `removeEmptyDirectoryTree`: `readdir` through the link (empty) → `removeEmptyDirectory(link)` → `rmdir` refuses `NOT_A_DIRECTORY` → `false` → `directoryNotEmpty(path)`. Same state as git |
 | L2 | — | unchanged. Out of perimeter |
 
@@ -333,7 +333,7 @@ const warnUnremovedGitlink = (ctx: Context, path: FilePath, stat: FileStat | und
 ```
 
 There is no structured warnings channel on `ResetResult`, `CheckoutResult`, `StashPushResult` or
-`MergeResult`. ADR-249 forbids rendered text in results, but `ctx.logger` is the existing
+`MergeResult`. R-249 forbids rendered text in results, but `ctx.logger` is the existing
 diagnostic side channel (its siblings are `unable to unlink '<p>'` and the directory case above).
 Adding a result field is option C of D-C.
 
@@ -488,9 +488,9 @@ is hand-verified against the full covering set.
 | D-A | Where D1 is fixed | **A** forward `rmdir` through `wrapFsValidator` (§1). **B** leave the wrapper and `lstat`-guard `removeGitlinkDirectory` only. **C** fix inside `materialize-tree.ts`, as the entry says | **A** | The defect is that the port member is unreachable. A fixes every first-party adapter, the main and worktree contexts, the browser, and L1, and saves an `lstat` per pruned directory. B leaves `rmdir` dead in production and L1 diverging. C edits code that already follows git's rule |
 | D-B | An adapter without `rmdir` (third-party `opts.fs`, or `unsafeRawAdapters` over one) | **A** route `removeGitlinkDirectory` through the existing guarded `removeIfEmptyDirectory`, moved to `empty-directories.ts` (§2). **B** leave it: only adapters that omit an optional port member are exposed | **A** | Without A, R1 still fails on such an adapter, and `removeEmptyDirectory`'s documented precondition stays violated by its caller. The guard already exists and A only moves it. Proven by the D1 trace, which is exactly this situation |
 | D-C | How a kept non-directory occupant is reported | **A** `ctx.logger?.warn` with git's `unable to rmdir '<p>': Not a directory`, beside the existing directory-case line (§3). **B** report nothing, as today. **C** a structured `warnings`/`kept` field on reset/checkout/stash/merge results | **A** | Same function, same channel, same git text as the existing sibling. C is new public surface on four results for a diagnostic. B leaves the two arms inconsistent |
-| D-D | D3 — an added gitlink refuses a directory with content (A1–A5, S3) | **A** fold: the mode-aware `classifyOccupant` (§4), interop pins A1–A5. **B** defer: file it in `docs/BACKLOG.md` with these pins (it clears the ADR-1170 bar: a wrong refusal on a well-formed repository) | **A** | This change's own probes exposed it (the 32.44 entry's stash-apply follow-up is S3). It is the same family (a gitlink's directory is the submodule's), and the shared verdict fixes all five consumers. CLAUDE.md: fold, don't file. Cost: it widens the change into the occupant judges, three files plus their mutation runs |
+| D-D | D3 — an added gitlink refuses a directory with content (A1–A5, S3) | **A** fold: the mode-aware `classifyOccupant` (§4), interop pins A1–A5. **B** defer: file it in `docs/BACKLOG.md` with these pins (it clears the R-1170 bar: a wrong refusal on a well-formed repository) | **A** | This change's own probes exposed it (the 32.44 entry's stash-apply follow-up is S3). It is the same family (a gitlink's directory is the submodule's), and the shared verdict fixes all five consumers. CLAUDE.md: fold, don't file. Cost: it widens the change into the occupant judges, three files plus their mutation runs |
 | D-E | D2 — `stash push -u` stashes and cleans files under a gitlink directory (O9) | **A** fold: prune gitlink paths in `listUntracked` (§5). **B** defer to the backlog | **A** | Exposed by this change's own pinned row (the entry names `push -u`). It is a different stash commit on a well-formed repository, it is local to one function, and `status` already shows the faithful set |
-| D-F | Release marking | **A** `fix` throughout. **B** the commit restoring `rmdir` is `fix!`: L1 turns a returning ref update (`branch.create`, any reflog-creating write) into a `DIRECTORY_NOT_EMPTY` throw, which is ADR-1190 / ADR-1204 / D-3's trigger. The rest stays `fix` (D3 only removes refusals, ADR-1199) | **B** | D-3's rule is "a refusal where tsgit returned is breaking". L1 is that, pinned. The trigger is exotic (a symlinked log directory) and the refusal already happens on the memory and raw adapters, which argues for A. Under the ratified precedents that argument is not enough |
+| D-F | Release marking | **A** `fix` throughout. **B** the commit restoring `rmdir` is `fix!`: L1 turns a returning ref update (`branch.create`, any reflog-creating write) into a `DIRECTORY_NOT_EMPTY` throw, which is R-1190 / R-1204 / D-3's trigger. The rest stays `fix` (D3 only removes refusals, R-1199) | **B** | D-3's rule is "a refusal where tsgit returned is breaking". L1 is that, pinned. The trigger is exotic (a symlinked log directory) and the refusal already happens on the memory and raw adapters, which argues for A. Under the ratified precedents that argument is not enough |
 
 ## Out of scope
 

@@ -7,7 +7,7 @@ Close the faithfulness gap in the shared git-config parser and writer (backlog 2
 - **Reader** — `parseKeyValue` currently returns the value text verbatim: surrounding quotes are not stripped, `\n`/`\t`/`\b`/`\"`/`\\` escapes are not decoded, continuation handling diverges from git on two inputs (leading whitespace of a continuation line is dropped; a trailing *escaped* backslash `\\` is misread as a continuation).
 - **Writer** — `renderValue` round-trips through tsgit's own reader-to-be, but its bytes diverge from canonical git's `write_pair`: tsgit quotes for `"`/`\`/LF/TAB where git escapes them *unquoted*, git escapes TAB (`\t`) which tsgit doesn't, and git quotes (and accepts) CR-containing values which tsgit rejects.
 
-Both halves of one grammar; fixing them together restores `parse(render(v)) ≡ v` *and* byte-for-byte on-disk parity (`.git/config` is on-disk state under the prime directive, ADR-226).
+Both halves of one grammar; fixing them together restores `parse(render(v)) ≡ v` *and* byte-for-byte on-disk parity (`.git/config` is on-disk state under the prime directive, R-226).
 
 ## git's exact behaviour (pinned against git 2.54.0)
 
@@ -53,10 +53,10 @@ Examples: `a;b` → `"a;b"` · `a"b` → `a\"b` (unquoted) · `a<TAB>b` → `a\t
 
 ## Current state
 
-- `src/application/primitives/config-read.ts` — `parseIniSections` is the single shared tokenizer (config, scoped config, `.gitmodules` per ADR-086, sequencer-state). Pipeline: `joinContinuations` (global, line-level) → `stripInlineComment` (quote-aware) → `parseSectionHeader` | `parseKeyValue` (verbatim value, `.trim()`).
-- `src/application/primitives/update-config.ts` — `needsQuote` / `renderValue` (ADR-186 grammar), `rejectValueControlChars` (bans CR + NUL), `assertValueSafe` (bans all C0 except TAB/LF, plus DEL).
+- `src/application/primitives/config-read.ts` — `parseIniSections` is the single shared tokenizer (config, scoped config, `.gitmodules` per R-086, sequencer-state). Pipeline: `joinContinuations` (global, line-level) → `stripInlineComment` (quote-aware) → `parseSectionHeader` | `parseKeyValue` (verbatim value, `.trim()`).
+- `src/application/primitives/update-config.ts` — `needsQuote` / `renderValue` (R-186 grammar), `rejectValueControlChars` (bans CR + NUL), `assertValueSafe` (bans all C0 except TAB/LF, plus DEL).
 - No production unquoter exists anywhere; `update-config.properties.test.ts` carries a private test-only `unquoteValue` whose comment wrongly claims a porcelain unquoter exists.
-- ADR-186 asserted "the reader already understands the quoting grammar — no reader change needed"; that was incorrect and is amended by this work.
+- R-186 asserted "the reader already understands the quoting grammar — no reader change needed"; that was incorrect and is amended by this work.
 
 ## Design
 
@@ -77,7 +77,7 @@ Restructure `parseIniSections` to iterate **physical lines by index** (no more g
    - `\` → look at next char: end-of-line → continuation (advance to next physical line — works inside quote spans too; on the *last* line the value simply ends, git fakes an EOL at EOF); `n` → LF; `t` → TAB; `b` → BS; `\` and `"` → themselves; anything else → **parse error**. An escape append resets `trimLen` even when the decoded char is whitespace (`a \t` → `a <TAB>`, pinned).
    - `"` → toggle `inQuotes` **and reset `trimLen`** (`a ""` → `a `, pinned).
    - any other literal char appended resets `trimLen`.
-6. Parse error → throw `CONFIG_PARSE_ERROR` (structured: `{ code, line }`, 1-based physical line of the failure; an optional `source` label parameter on `parseIniSections` lets callers attach the file path). git's refusal (`fatal: bad config line N in file F`) is reconstructed by the consumer per ADR-249 (ADR-308).
+6. Parse error → throw `CONFIG_PARSE_ERROR` (structured: `{ code, line }`, 1-based physical line of the failure; an optional `source` label parameter on `parseIniSections` lets callers attach the file path). git's refusal (`fatal: bad config line N in file F`) is reconstructed by the consumer per R-249 (R-308).
 
 `stripInlineComment`/`indexOfUnquoted` remain for header lines and pre-`=` comment detection. Non-value malformations (orphan keys, malformed headers, valueless keys) keep today's lenient skip — widening refusal parity to the whole grammar is a separate follow-up.
 
@@ -85,7 +85,7 @@ Everything downstream inherits the fix with zero signature changes: `readConfig`
 
 `readConfig`'s per-`Context` cache may now cache a rejected promise; that is correct — git equally fails every command until the file is fixed, and any config write invalidates the cache.
 
-### Writer — adopt `write_pair` byte-for-byte (amends ADR-186)
+### Writer — adopt `write_pair` byte-for-byte (amends R-186)
 
 In `update-config.ts`:
 
@@ -121,5 +121,5 @@ For every NUL-free string `v`: `parseConfigValue(renderValue(v)) ≡ v`, and the
 
 ## Decisions (resolved)
 
-1. **Malformed value → throw, git-faithful** ([ADR-308](../adr/308-config-parse-error-refusal.md)): the shared parser throws structured `CONFIG_PARSE_ERROR { line, source? }` on unknown escapes and unclosed quotes; every reader surface inherits the refusal. Non-value malformations stay lenient.
-2. **Writer adopts `write_pair` byte-for-byte** ([ADR-309](../adr/309-config-value-write-grammar-parity.md), supersedes ADR-186's rules): quote predicate `;`/`#`/CR/leading/trailing space; unconditional escapes; value rejections relaxed to NUL-only.
+1. **Malformed value → throw, git-faithful** ([R-308](../RULINGS.md)): the shared parser throws structured `CONFIG_PARSE_ERROR { line, source? }` on unknown escapes and unclosed quotes; every reader surface inherits the refusal. Non-value malformations stay lenient.
+2. **Writer adopts `write_pair` byte-for-byte** ([R-309](../RULINGS.md), supersedes R-186's rules): quote predicate `;`/`#`/CR/leading/trailing space; unconditional escapes; value rejections relaxed to NUL-only.

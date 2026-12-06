@@ -2,7 +2,7 @@
  * `worktree` porcelain — the `repo.worktree.*` nested namespace. Manages linked
  * working trees over one object store: `list` / `add` / `move` / `remove`.
  *
- * Per ADR-249 the results are structured data — `list` returns the per-worktree
+ * Per R-249 the results are structured data — `list` returns the per-worktree
  * fields (path, head oid, branch, detached, bare, locked, prunable), never a
  * rendered table. The namespace binder lives in
  * `internal/worktree-namespace.ts`.

@@ -10,7 +10,7 @@ export interface Disposable {
 }
 
 /**
- * Subscribe side of the write-event triple (ADR-157). Cache adapters depend
+ * Subscribe side of the write-event triple (R-157). Cache adapters depend
  * on this interface only — they observe events but cannot emit them.
  *
  * Subscribers receive identical event sequences regardless of subscription

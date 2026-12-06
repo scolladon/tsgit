@@ -37,7 +37,7 @@ makeWorktreeFs: (worktreePaths: ReadonlyArray<string>): NodeFileSystem =>
 
 `layout.workDir` is `realpath()`-resolved (L51) — native separators in
 production. The returned root roots a fresh **raw** `NodeFileSystem`. Per
-[ADR-298](../adr/298-worktree-fs-containment-escape.md), the facade then wraps
+[R-298](../RULINGS.md), the facade then wraps
 that raw fs with a **multi-root** validator confined to `[…worktreePaths,
 commonDir]`. So `commonAncestor` only has to be **wide enough** to contain every
 input: on the default (safe) path "too wide" is not a security hole (the
@@ -326,7 +326,7 @@ empirical justification for resolving **before** taking `rootOf`/splitting
 ## Decision candidates
 
 The user decides each of these in the ADR phase (next free ADR: **495**). This
-fix extends/completes [ADR-298](../adr/298-worktree-fs-containment-escape.md).
+fix extends/completes [R-298](../RULINGS.md).
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
@@ -415,11 +415,11 @@ tests), and the fix is pure path algebra exercised by injected-policy unit tests
 - **Live-Windows byte verification of UNC**: no Windows/UNC host in this
   environment; UNC is covered by injected-`windowsPolicy` unit tests against the
   documented `rootOf` contract, flagged not-live-verified (Decision c).
-- **The multi-root validator / `wrapFsValidator`** (ADR-298): unchanged — it
+- **The multi-root validator / `wrapFsValidator`** (R-298): unchanged — it
   remains the real containment gate; this fix only corrects the raw adapter's
   root width.
 - **`NodeFileSystem` containment logic**: unchanged. The fix makes
   `commonAncestor` emit a root the *existing* containment already accepts; no
   change to `checkContainment`/`containmentVerdict`/`pathContains`.
-- **Any rendered/stdout surface** (ADR-249): `commonAncestor` returns a path
+- **Any rendered/stdout surface** (R-249): `commonAncestor` returns a path
   string consumed internally, not displayed.

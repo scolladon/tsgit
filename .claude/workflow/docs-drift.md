@@ -47,3 +47,10 @@ The gate lists files, not gaps. Split its list first:
 
 An entry is a TRUE gap when the subsystem it names has no `internals.md` entry at all,
 or when an existing page now states something the branch made untrue.
+
+## The plan is scaffolding, not a record
+
+`docs/plan/<slug>.md` serves the planning and implementation phases only. Delete it in the
+documentation phase, in its own `docs(<slug>): drop the implementation plan` commit, so the
+squash never carries it; a lesson cites the test or source file, never the plan. At integrate,
+`git ls-files docs/plan` prints nothing before the merge.

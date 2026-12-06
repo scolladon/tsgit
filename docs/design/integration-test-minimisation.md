@@ -6,7 +6,7 @@ Reduce the **integration tier** to **one `it('Then …')` per distinct behaviour
 without losing a single executed assertion or weakening a single cross-tool
 faithfulness pin. This is the integration-tier analog of the shipped 27.1
 unit-tier minimisation (`docs/design/unit-test-minimisation.md`,
-ratified as ADR-498). The same two mechanical moves do the reduction:
+ratified as R-498). The same two mechanical moves do the reduction:
 
 - **Collapse** tests that exercise the *same user journey or code path with
   different fixtures* into one parameterised `it.each`.
@@ -30,7 +30,7 @@ each addressed below:
    convention plus biome*, not by the pyramid gate (§2).
 3. **Cross-tool faithfulness pins live inside the fixtures.** Most
    `test/integration/**` files are `-interop` tests that spawn **real `git`** and
-   compare byte-for-byte against tsgit (ADR-226). A collapse may never drop a
+   compare byte-for-byte against tsgit (R-226). A collapse may never drop a
    fixture that pins a distinct git behaviour, and every surviving `it.each` row
    must **still spawn `git` + tsgit and compare** (§1, §3.2). This is the
    integration-tier's replacement for "no mutant resurrects".
@@ -72,7 +72,7 @@ confused:
   a strict subset (§4).
 - **Cross-tool parity (IN SCOPE, but its byte assertions are inviolable).**
   Within `test/integration/**`, the `-interop` files spawn **canonical git** and
-  compare tsgit's bytes/SHAs/refs/stderr against it (the ADR-226 faithfulness
+  compare tsgit's bytes/SHAs/refs/stderr against it (the R-226 faithfulness
   pins). Cross-tool parity is *the point* of the interop tier; a collapse may
   merge two same-journey interop tests into one `it.each`, but **each surviving
   row must still spawn git + tsgit and keep the byte-exact comparison** — the
@@ -90,7 +90,7 @@ directories is ever touched regardless of its name.
 
 **No `src/` change.** This is a pure test-suite refactor. Production code, object
 SHAs, ref/reflog contents, on-disk state files, refusal conditions and message
-formats are untouched, so the git-faithfulness prime directive (ADR-226) is
+formats are untouched, so the git-faithfulness prime directive (R-226) is
 unaffected by construction. No new git behaviour is pinned here, so the
 empirical-pinning procedure (`.claude/workflow/faithfulness.md`) does not
 apply — every fixture already encodes an *observed* git behaviour; minimisation
@@ -157,7 +157,7 @@ preservation promoted to the primary backstop — is Decision 1.
 
 ## 1. Operational classification — KEEP / COLLAPSE / DELETE
 
-Reuse ADR-498's procedure, with "act/oracle" reinterpreted for integration.
+Reuse R-498's procedure, with "act/oracle" reinterpreted for integration.
 Define, for an integration test `T`:
 
 - its **journey/path** — the sequence of repo operations under test *and* the
@@ -344,7 +344,7 @@ same house standard anyway, enforced by two different mechanisms:
 | `// Arrange` / `// Assert` markers | pyramid `aaaBody`/`emptyAaaSection` | No (unit-scoped) — kept **by convention** |
 | binds `sut` | pyramid `sutNaming` | No (unit-scoped) — kept **by convention** |
 | ≥1 `expect` per row | pyramid `underAssertedUnit` | No (unit-scoped) — kept **by convention** |
-| assert error `.data`, no `.toThrow(Class)` | pyramid `bareClassToThrow` + faithfulness | No (unit-scoped) — kept **by convention + ADR-226** |
+| assert error `.data`, no `.toThrow(Class)` | pyramid `bareClassToThrow` + faithfulness | No (unit-scoped) — kept **by convention + R-226** |
 
 So: `label`-not-`then` is a hard gate; the rest are house style the collapse
 preserves because a minimisation that *degraded* GWT/AAA/`sut`/error-data would
@@ -399,7 +399,7 @@ per-row `git` spawn and per-row refusal isolation (§3).
 
 ## 3. Invariant-preservation proof obligation (per part)
 
-### 3.1 Triple preservation — by construction (primary, unchanged from ADR-498)
+### 3.1 Triple preservation — by construction (primary, unchanged from R-498)
 
 A behaviour is proven by the integration suite **iff at least one executed
 `(Arrange→Act→Assert)` triple exercises it**. The two moves preserve every
@@ -495,7 +495,7 @@ report-only for integration). §3.1 construction + §3.2 cross-tool preservation
   never collapsed, never deleted, never counted as a retained test that could
   make an integration test a strict subset. They prove cross-adapter/runtime
   equivalence, which is destroyed by collapsing across adapters.
-- **`*.properties.test.ts` are out of scope** (ADRs 134–136). None currently live
+- **`*.properties.test.ts` are out of scope** (R-134–R-136). None currently live
   under `test/integration/**`, but the rule stands: a property is never collapsed,
   deleted, nor counted as covering an example. Mechanically identifiable by
   suffix and skipped.
@@ -565,7 +565,7 @@ reviewable together.
 The tier-ratio pyramid budget is file-count based and warn-only; minimisation
 removes no files, so it is not at risk.
 
-## 6. Decision candidates (for the ADR conversation → ADR-499)
+## 6. Decision candidates (for the ADR conversation → R-499)
 
 ### Decision 1 — the integration-tier proof/backstop model (load-bearing)
 
@@ -609,22 +609,22 @@ GWT/AAA heuristics are unit-scoped/report-only:
 - **(C) One mega-part per subsystem theme.** Cons: un-reviewable diffs; a
   regression is hard to localise.
 
-### Decision 4 — does ADR-499 refine ADR-498, or stand alone?
+### Decision 4 — does R-499 refine R-498, or stand alone?
 
-- **(A) ADR-499 *refines* ADR-498 for the integration tier** — records only the
+- **(A) R-499 *refines* R-498 for the integration tier** — records only the
   tier deltas (no coverage gate; pyramid heuristics unit-scoped/report-only;
   cross-tool-preservation as the primary backstop; command-per-row collapse;
   giants-first ordering) and inherits the KEEP/COLLAPSE/DELETE rules, guard-rails,
-  and construction proof verbatim. ADR-498 already names 27.2 as an inheritor.
+  and construction proof verbatim. R-498 already names 27.2 as an inheritor.
   **← recommended.**
-- **(B) ADR-499 restates the full methodology standalone.** Cons: duplicates
-  ADR-498; the two drift.
-- **(C) No new ADR; extend ADR-498 in place.** Cons: muddies a ratified,
+- **(B) R-499 restates the full methodology standalone.** Cons: duplicates
+  R-498; the two drift.
+- **(C) No new ADR; extend R-498 in place.** Cons: muddies a ratified,
   run-specific ADR with a second run's deltas.
 
 ### Decision 5 — minimum sibling count to justify a collapse
 
-- **2 / (B) 3 / 4.** Recommend **3**, mirroring ADR-498: a 2→1 collapse saves
+- **2 / (B) 3 / 4.** Recommend **3**, mirroring R-498: a 2→1 collapse saves
   little and can hurt readability given the heavier interop row boilerplate; at 2
   siblings, COLLAPSE only when the tests are mechanically identical modulo one
   fixture literal (e.g. the earlier-by-line tie-break pair), else KEEP.

@@ -2,13 +2,13 @@
 
 ## Goal
 
-Close the section-identity faithfulness gap in the config writer's two section matchers (backlog 24.9k, surfaced by 24.9g; twin matcher noted by 24.9i), **and** — per ADR-323 — the two adjacent addressing gaps the first revision scoped out:
+Close the section-identity faithfulness gap in the config writer's two section matchers (backlog 24.9k, surfaced by 24.9g; twin matcher noted by 24.9i), **and** — per R-323 — the two adjacent addressing gaps the first revision scoped out:
 
 - git treats an explicitly empty subsection as a **distinct section**: `s.k` never matches `[s ""]`, and `s..k` (empty subsection in the dotted key) never matches `[s]` (pinned below).
 - tsgit's line-based `matchesSection` and token-based `matchesTarget` both conflate the two — a query with `subsection === undefined` matches `[s]` **and** `[s ""]` — so writes targeting `s.k` can replace, insert into, or delete entries belonging to `[s ""]`.
 - The read path is already exact (`matchesSectionHeader`, `qualifyKey`, `parseConfigKey`) — the fix realigns the write matchers with the identity rule the readers already apply, restoring one rule across the whole surface.
-- **Folded in (ADR-323):** plain-name (`s`) and cross-family (`s → t`) section ops, which git supports and tsgit refuses — absorbing backlog 24.9n — and the **empty-section-name axis** (`..k`, `.x.k`, `[ ""]`, `[ "x"]`), which git represents and tsgit's key grammar refuses outright.
-- **Addressing of the empty form (ADR-322):** the trailing-dot section name (`'s.'`) addresses `[s ""]` in rename/remove, exactly as git does.
+- **Folded in (R-323):** plain-name (`s`) and cross-family (`s → t`) section ops, which git supports and tsgit refuses — absorbing backlog 24.9n — and the **empty-section-name axis** (`..k`, `.x.k`, `[ ""]`, `[ "x"]`), which git represents and tsgit's key grammar refuses outright.
+- **Addressing of the empty form (R-322):** the trailing-dot section name (`'s.'`) addresses `[s ""]` in rename/remove, exactly as git does.
 
 Both matchers express one identity rule and are fixed together (the brief's requirement): line-based section ops (rename/remove-section) and token-based entry surgery (set/unset/append) share it.
 
@@ -177,7 +177,7 @@ One identity rule, three implementations — one exact, two conflating — plus 
 | --- | --- | --- |
 | Read matcher | `src/application/primitives/internal/config-key.ts` `matchesSectionHeader` (line 16) | **exact** — `undefined` matches only `undefined`, `''` only `''` |
 | Line-based write matcher | `src/application/primitives/update-config.ts` `matchesSection` (line 41) | **conflating** — `undefined` matches `undefined` OR `''`; also lowercases the section (git's section ops are byte-exact) |
-| Token-based write matcher | `src/application/primitives/update-config.ts` `matchesTarget` (line 140) | **conflating** — same arm, copied verbatim per ADR-316 ("preserved verbatim"); its case-insensitivity is correct for entry writes (pinned above) |
+| Token-based write matcher | `src/application/primitives/update-config.ts` `matchesTarget` (line 140) | **conflating** — same arm, copied verbatim per R-316 ("preserved verbatim"); its case-insensitivity is correct for entry writes (pinned above) |
 | Section-op name parsing | `update-config.ts` `parseSectionName` (line 822) | refuses plain `s`, trailing-dot `s.`, leading-dot `.x`, and `.` — requires an interior dot; its docstring (lines 818–820) falsely claims canonical git cannot rename top-level sections (pinned: it renames and removes them freely) |
 | Family guard | `update-config.ts` `renameConfigSection` (lines 862–867) | refuses cross-family renames with `INVALID_OPTION` — git renames across families freely (pinned) |
 | Key grammar | `src/domain/commands/config-key.ts` `parseConfigKey` (line 65) | refuses an empty section outright (`CONFIG_KEY_INVALID` reason `'empty-section'`) — `..k` and `.x.k` are unrepresentable, though git writes and reads them |
@@ -199,7 +199,7 @@ Call-site inventory (every place the identity/addressing rules reach):
 Observable divergences today (each is a pinned-matrix row tsgit gets wrong):
 
 1. `setConfigEntry('s.k', v)` on `rev.conf` replaces the `k` inside `[s ""]` (first matching block in line order); git rewrites `[s]`.
-2. New-key insertion targets the end of the **last** matching block (ADR-316), so with `both.conf` + a new key, the entry lands inside `[s ""]`; git puts it at the end of `[s]`.
+2. New-key insertion targets the end of the **last** matching block (R-316), so with `both.conf` + a new key, the entry lands inside `[s ""]`; git puts it at the end of `[s]`.
 3. `unsetConfigEntry('s.k')` on `both.conf`: the multiplicity guard (`collectValues`, exact) counts **1** match, but `removeConfigEntry` (conflating) deletes the `k` from **both** blocks and prunes both — silent data loss, and an internal contradiction between counter and surgery.
 4. `setCoreConfigEntryInText` on a file holding only `[core ""]` edits that block in place; git appends a real `[core]`. The unit test at `test/unit/application/primitives/update-config.test.ts` ("Given an explicitly empty `[core ""]` header → Then it is treated as the [core] section") pins the divergence and flips with the fix.
 5. `removeConfigSection` / `renameConfigSection` cannot address `[s ""]` at all: `parseSectionName` refuses the trailing-dot form git uses (`s.`).
@@ -218,7 +218,7 @@ Drop the conflation arm in both matchers; subsection identity becomes strict equ
 - `matchesTarget`: `header.subsection === target.subsection` after the (case-insensitive — pinned correct for entry writes) section check. `undefined === undefined` and `'' === ''` hold, cross-pairs do not.
 - `matchesSection` is **replaced** by raw-name matching for section ops (next subsection); its conflation arm disappears with it.
 
-Everything downstream inherits the fix with zero signature changes on the entry-write side: `findEntry`, `insertionLine`, `appendConfigEntry`, `removeConfigEntry`, `applyConfigOpInText`. The pinned write matrix (replace / insert / append / unset / unset-all / prune, both orders) falls out of ADR-316's existing span machinery once the block matcher is exact. Divergence 3's counter-vs-surgery contradiction closes for free because counter and surgery now share the rule.
+Everything downstream inherits the fix with zero signature changes on the entry-write side: `findEntry`, `insertionLine`, `appendConfigEntry`, `removeConfigEntry`, `applyConfigOpInText`. The pinned write matrix (replace / insert / append / unset / unset-all / prune, both orders) falls out of R-316's existing span machinery once the block matcher is exact. Divergence 3's counter-vs-surgery contradiction closes for free because counter and surgery now share the rule.
 
 `renderSectionHeader(section, '')` already emits `[s ""]` and `parseSectionHeader` round-trips it (24.9g), so from-scratch creation of the empty form needs no writer change.
 
@@ -226,7 +226,7 @@ Everything downstream inherits the fix with zero signature changes on the entry-
 
 The pinned matrices show git's section ops are **asymmetric**: the old side is a raw byte-exact lookup, the new side a validated first-dot parse. The recommended design mirrors both halves and deletes `parseSectionName` and the family guard outright:
 
-- **Old side — `rawSectionName(header)`**: plain header → `section`; subsectioned header → `` `${section}.${subsection}` `` (after subsection unescaping). A header matches when `rawSectionName === oldName`, byte-for-byte. This single rule yields, with no special cases: trailing-dot addressing of `[s ""]` (`'s.'`, ADR-322), plain names (`'s'`), `.`/`.x` for the empty-name family, case-sensitive matching (`[S]` only via `'S'`), deprecated `[s.x]` headers, the no-match of `'s.""'`, and the pinned ambiguity rows (`'a.b'` matching both `[a.b]` and `[a "b"]`).
+- **Old side — `rawSectionName(header)`**: plain header → `section`; subsectioned header → `` `${section}.${subsection}` `` (after subsection unescaping). A header matches when `rawSectionName === oldName`, byte-for-byte. This single rule yields, with no special cases: trailing-dot addressing of `[s ""]` (`'s.'`, R-322), plain names (`'s'`), `.`/`.x` for the empty-name family, case-sensitive matching (`[S]` only via `'S'`), deprecated `[s.x]` headers, the no-match of `'s.""'`, and the pinned ambiguity rows (`'a.b'` matching both `[a.b]` and `[a "b"]`).
 - **New side — `parseNewSectionName(name)`**: refuse when the name is empty or any character before the first dot is not alphanumeric/`-` (pinned: `1num`, `t-x`, `.x`, `.` accepted; `t_x`, `bad!name`, `''` refused with `error: invalid section name: <name>`). Split at the **first** dot: no dot → `{section: name, subsection: undefined}`; dot → `{section: before, subsection: rest}` (rest may be `''` for `'t.'`, may contain dots/anything). `renderSectionHeader` already covers both shapes, escaping `"`/`\` in the subsection.
 - **Surgery**: `removeConfigSectionInText(text, oldName: string)` removes **every** block whose raw name matches (multi-block pinned); `renameConfigSectionInText(text, oldName: string, to: {section, subsection?})` rewrites every matching header to `renderSectionHeader(to.section, to.subsection)`. The porcelain existence check becomes "any header with `rawSectionName === oldName`", else `CONFIG_SECTION_NOT_FOUND` carrying the raw input. The exported `InText` primitive signatures change (decision N3); `findSectionHeader`/`matchesSection` collapse into the raw-name predicate.
 - The family guard, `parseSectionName`, and the false "git cannot rename top-level sections" docstring are deleted.
@@ -243,8 +243,8 @@ Move the empty-section refusal **after** subsection determination: an empty sect
 
 ### Error/refusal shapes
 
-- `CONFIG_SECTION_NOT_FOUND` carries the raw old name exactly as given (`'s.'`, `'.'`, `'bad!name'`, `''`) — byte-equal to git's `no such section: <name>` rendering (ADR-249: the caller renders; the data is the name).
-- Invalid NEW section names throw the existing `INVALID_OPTION` shape with reason `invalid section name: <name>` — byte-equal to git's message text; git's 255-vs-128 exit split is caller rendering (ADR-249) and is not modeled.
+- `CONFIG_SECTION_NOT_FOUND` carries the raw old name exactly as given (`'s.'`, `'.'`, `'bad!name'`, `''`) — byte-equal to git's `no such section: <name>` rendering (R-249: the caller renders; the data is the name).
+- Invalid NEW section names throw the existing `INVALID_OPTION` shape with reason `invalid section name: <name>` — byte-equal to git's message text; git's 255-vs-128 exit split is caller rendering (R-249) and is not modeled.
 - `parseConfigKey` keeps its three reasons; no new error codes anywhere.
 
 ## Ripple inventory
@@ -304,7 +304,7 @@ The production diff *removes* the conflation arm and the family guard, so the pr
 
 ## Risks
 
-- **Behaviour break by design (identity)**: files written by pre-fix tsgit that used `[s ""]` interchangeably with `[s]` (e.g. a `[core ""]` block edited in place) now read/write as distinct sections — exactly git's reading of those bytes, so the break converges with canonical git (ADR-226). The flipped unit test documents it.
+- **Behaviour break by design (identity)**: files written by pre-fix tsgit that used `[s ""]` interchangeably with `[s]` (e.g. a `[core ""]` block edited in place) now read/write as distinct sections — exactly git's reading of those bytes, so the break converges with canonical git (R-226). The flipped unit test documents it.
 - **Behaviour break by design (addressing)**: callers that today get `INVALID_OPTION` for plain-name or cross-family section ops will start mutating files; callers relying on case-insensitive section-op matching (`Remote.origin`) will start getting `CONFIG_SECTION_NOT_FOUND`. Both converge with pinned git behaviour.
 - **Ambiguity rows are faithful but surprising**: `'a.b'` removes/renames both `[a.b]` and `[a "b"]`. Pinned, interop-twinned, and documented on the primitives.
 - **Exported primitive signature break**: `removeConfigSectionInText`/`renameConfigSectionInText` change shape (decision N3); `reports/api.json` regenerates and the pre-push doc gate flags it.
@@ -314,20 +314,20 @@ The production diff *removes* the conflation arm and the family guard, so the pr
 
 ## Scope boundaries (out — pinned here, decided elsewhere)
 
-- **`--unset` exit-code surface (5 vs 1)** — rendering of absence is the caller's concern (ADR-249); tsgit's no-op unset stays.
+- **`--unset` exit-code surface (5 vs 1)** — rendering of absence is the caller's concern (R-249); tsgit's no-op unset stays.
 - **Exit-code split 255 vs 128 vs 1/2 on refusals** — same: refusal *conditions* and message *data* are bound, process exit codes are caller rendering.
-- **Empty-value axis (24.9l) and refusal-shape sweep (24.9m)** — separate backlog items; this fold stops at addressing/identity (ADR-323, Neutral).
-- *(Absorbed into scope by ADR-323 — no longer boundaries:* plain-name + cross-family section ops (backlog 24.9n) and the empty-section-name axis.*)*
+- **Empty-value axis (24.9l) and refusal-shape sweep (24.9m)** — separate backlog items; this fold stops at addressing/identity (R-323, Neutral).
+- *(Absorbed into scope by R-323 — no longer boundaries:* plain-name + cross-family section ops (backlog 24.9n) and the empty-section-name axis.*)*
 
 ## Open decisions
 
 ### Resolved (ADR phase complete for the original scope)
 
-1. **Section-op addressing of the empty form** — **resolved by ADR-322** (accepted): the trailing-dot name `'s.'` addresses `[s ""]`; `'s.""'` keeps its natural no-match. Under the raw-matching design (N1) the substance is unchanged — `'s.'` is simply the raw name of `[s ""]` — and the trailing-dot grammar lives in the new-name parser; if N1 resolves to a parsed model instead, ADR-322's literal `parseSectionName` extension applies as written.
-2. **Follow-up packaging** — **resolved by ADR-323** (accepted): both adjacent gaps are folded into this change; backlog 24.9n is absorbed and closed by the same PR (the backlog edit is owned by the session, not this doc).
+1. **Section-op addressing of the empty form** — **resolved by R-322** (accepted): the trailing-dot name `'s.'` addresses `[s ""]`; `'s.""'` keeps its natural no-match. Under the raw-matching design (N1) the substance is unchanged — `'s.'` is simply the raw name of `[s ""]` — and the trailing-dot grammar lives in the new-name parser; if N1 resolves to a parsed model instead, R-322's literal `parseSectionName` extension applies as written.
+2. **Follow-up packaging** — **resolved by R-323** (accepted): both adjacent gaps are folded into this change; backlog 24.9n is absorbed and closed by the same PR (the backlog edit is owned by the session, not this doc).
 
 ### Resolved (folded-scope ADR phase)
 
-- **N1 — old-name matching model** — **resolved by ADR-324** (accepted): raw byte-exact matching via `rawSectionName`; `parseSectionName` and the family guard are deleted; the design above is written to this model.
-- **N2 — newline/NUL bytes in the NEW subsection** — **resolved by ADR-325** (accepted): `rejectSubsection`'s `\n`/`\0` refusal stays as a documented divergence on git's self-corrupting foot-gun; the interop rename matrix excludes the LF row (refusal-side unit test instead).
-- **N3 — exported `InText` primitive surface** — **resolved by ADR-326** (accepted): both primitives re-shape to `(text, oldName, …)` raw-name form; `reports/api.json` regenerates.
+- **N1 — old-name matching model** — **resolved by R-324** (accepted): raw byte-exact matching via `rawSectionName`; `parseSectionName` and the family guard are deleted; the design above is written to this model.
+- **N2 — newline/NUL bytes in the NEW subsection** — **resolved by R-325** (accepted): `rejectSubsection`'s `\n`/`\0` refusal stays as a documented divergence on git's self-corrupting foot-gun; the interop rename matrix excludes the LF row (refusal-side unit test instead).
+- **N3 — exported `InText` primitive surface** — **resolved by R-326** (accepted): both primitives re-shape to `(text, oldName, …)` raw-name form; `reports/api.json` regenerates.

@@ -52,7 +52,7 @@ established discriminated-union pattern of other `MergeResult` kinds
 thrown from `merge` — it remains for primitives like `applyDelta`
 that want to surface this code without the merge-state machinery.
 
-ADR-026 captures the decision.
+R-026 captures the decision.
 
 ## 3. Behaviour
 
@@ -108,7 +108,7 @@ the user with markers on disk and a clean (pre-merge) index — the
 user can resolve manually and `git add` to recover. The BEST-case
 sequence is all-or-nothing under the index lock.
 
-ADR-027 captures the write-order choice.
+R-027 captures the write-order choice.
 
 ### 3.3 MERGE_HEAD format
 
@@ -126,7 +126,7 @@ allowed; we don't append a "Conflicts:" block today (the unmerged
 index entries already encode the same information, and the user
 will normally rewrite the message before committing).
 
-ADR-028 captures the MERGE_MSG content choice.
+R-028 captures the MERGE_MSG content choice.
 
 ### 3.6 Working-tree file writes
 
@@ -297,9 +297,9 @@ survivors. Equivalent mutants documented inline.
 
 ### Pass 3 → final
 
-- ADR-026 split out from this design: returning vs throwing is a
+- R-026 split out from this design: returning vs throwing is a
   user-influenced decision that warrants its own record.
-- ADR-027 split out: write-order is a load-bearing crash-safety
+- R-027 split out: write-order is a load-bearing crash-safety
   decision.
-- ADR-028 split out: MERGE_MSG content choice (no Conflicts trailer)
+- R-028 split out: MERGE_MSG content choice (no Conflicts trailer)
   diverges from canonical git and deserves rationale.

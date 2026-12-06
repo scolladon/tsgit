@@ -2,7 +2,7 @@
  * Git-byte-faithful `.git/rebase-merge/` state for a non-interactive `rebase`
  * (the merge backend). Every file the backend writes is reproduced exactly so a
  * tsgit-stopped rebase is resumable by `git rebase --continue` and vice-versa
- * (ADR-229). `.git/REBASE_HEAD` is written alongside; like git, only the start of a
+ * (R-229). `.git/REBASE_HEAD` is written alongside; like git, only the start of a
  * todo line (or an abort) deletes it, so it outlives the state directory.
  *
  * Files: `head-name` (`refs/heads/<b>` | `detached HEAD`), `onto`, `orig-head`,

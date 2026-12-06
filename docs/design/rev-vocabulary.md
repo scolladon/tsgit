@@ -21,7 +21,7 @@ A consumer learning the surface must memorise five spellings for one idea. After
 this pass there is **one** spelling for a single commit-ish (`rev`) and **one**
 spelling for a range (`from`/`to`).
 
-After ADR-266 the vocabulary is **two precise words**, not one: **`rev`** for a
+After R-266 the vocabulary is **two precise words**, not one: **`rev`** for a
 **commit-ish** (resolves to a commit — oid, `HEAD`, `~`/`^`, tag, branch, reflog
 selector), **`from`/`to`** for a **range**, and **`ref`** for a **literal ref
 name** (`pull`, whose input is a remote branch short-name, *not* a commit-ish).
@@ -61,7 +61,7 @@ parameter names.
 | `describe` | positional `input?: string`            | `rev?`         | positional |
 | `show`     | positional `input?: ShowInput`         | `rev?`         | positional |
 | `checkout` | `CheckoutSwitchOptions.target`         | `rev`          | option     |
-| `pull`     | `PullOptions.branch`                   | `ref` (ADR-266)| option     |
+| `pull`     | `PullOptions.branch`                   | `ref` (R-266)| option     |
 
 `blame` is already canonical (it defines the target word) — listed for
 completeness, no change. The `MergeRunInput` / `ResetOptions` *type names* are
@@ -159,12 +159,12 @@ Mutation testing re-runs against the renamed shape (Step 8); since logic is
 untouched, scores must hold — any new survivor signals a mechanical edit slip,
 not a real gap.
 
-## `pull`: a `ref`, not a `rev` (ADR-266)
+## `pull`: a `ref`, not a `rev` (R-266)
 
 **`pull`'s `branch`** was the one genuine judgment call. Unlike the other seven,
 `pull`'s parameter is a **remote branch short-name** resolved as
 `refs/remotes/<remote>/<branch>` — it is *not* a general commit-ish (no oid, no
-`HEAD~3`, no arbitrary rev). ADR-266 settles it: rename to **`ref`**, a
+`HEAD~3`, no arbitrary rev). R-266 settles it: rename to **`ref`**, a
 deliberate second vocabulary word whose contract is "a literal ref name, looked
 up — not commit-ish resolution". `pull` is the only `ref` consumer. Internally,
 the resolved `Upstream.branch` field and the `noUpstreamConfigured(branch)` error

@@ -102,7 +102,7 @@ Facade binding: `repo.mv(sources, destination, opts?)` (the `Context` is bound),
 identical to how `repo.rm`/`repo.add` are bound in `repository.ts`.
 
 **Why `(sources[], destination)` and not a trailing-element array or an
-overload** — fixed by ADR-200: an explicit `sources` array + separate
+overload** — fixed by R-200: an explicit `sources` array + separate
 `destination`, uniform with `rm`/`add` taking `ReadonlyArray<string>`, and
 matching the two-arg rename precedent (`branch.rename(old, new)`,
 `remote.rename(old, new)`, `config.renameSection(old, new)`). A single rename
@@ -110,7 +110,7 @@ reads `mv(['a.txt'], 'b.txt')`.
 
 ## Errors
 
-Per ADR-202, each refusal is its own **granular `CommandError` code** (callers
+Per R-202, each refusal is its own **granular `CommandError` code** (callers
 match a single `code`, no nested `reason` narrowing). Seven codes, each
 carrying `source` and `destination` (`FilePath`):
 
@@ -145,7 +145,7 @@ they are always thrown, never collected into `skipped`, even under
 into `MvResult.skipped[].reason` as the kebab-case `MvSkipReason`
 (`'source-not-tracked' | 'bad-source' | 'destination-exists' | 'into-self'`) —
 result *data* keeps its own vocabulary, distinct from the SCREAMING_SNAKE error
-codes (ADR-202).
+codes (R-202).
 
 One factory per code in `domain/commands/error.ts`
 (`mvSourceNotTracked(source, destination)`, …); one exhaustive message arm each
@@ -379,13 +379,13 @@ matching the `reset-rm-reflog` style.
 2. **Validate-all-then-execute (atomic planning)** — matches git's default
    die-on-first-bad. Alternative (move eagerly per source) breaks atomicity.
    `skipErrors` is the opt-out, faithful to `-k`.
-3. **Granular per-reason `MV_*` codes** (ADR-202) — seven distinct codes, one
+3. **Granular per-reason `MV_*` codes** (R-202) — seven distinct codes, one
    per refusal, each `{source, destination}`. Chosen over a consolidated
    `MV_REFUSED{reason}` so callers match a single `code`; trade-off is a larger
    `CommandError` union.
-4. **`(sources[], destination)` API** (ADR-200) vs trailing-element / overload —
+4. **`(sources[], destination)` API** (R-200) vs trailing-element / overload —
    uniform with rm/add + the `(old,new)` rename precedent.
-5. **Options shipped: `force` + `dryRun` + `skipErrors`** (ADR-201) — the three
+5. **Options shipped: `force` + `dryRun` + `skipErrors`** (R-201) — the three
    real `git mv` flags with observable semantics; `--verbose` is subsumed by the
    structured result.
 6. **Pre-check destination parent dir** → clean domain error instead of leaking

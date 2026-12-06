@@ -16,7 +16,7 @@ import {
 } from '../stash.js';
 
 /**
- * The nested-namespace surface for `repo.stash.*` (ADR-181 / ADR-192). Each
+ * The nested-namespace surface for `repo.stash.*` (R-181 / R-192). Each
  * method runs the caller-supplied `guard()` first (so a disposed repository
  * throws before any work) and then forwards to the corresponding Context-aware
  * command in `commands/stash.ts`. The returned object is frozen.

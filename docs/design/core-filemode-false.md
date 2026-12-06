@@ -82,15 +82,15 @@ differ only where a commit timestamp enters them).
 
 ### Constraining ADRs and doctrine
 
-- ADR-226 (prime directive). ADR-249 (structured output: no new field. `worktree.mode` keeps its
+- R-226 (prime directive). R-249 (structured output: no new field. `worktree.mode` keeps its
   meaning, git's `mW`).
-- ADR-1170 (filing bar). Every diverging row below is a wrong result on a well-formed repository
+- R-1170 (filing bar). Every diverging row below is a wrong result on a well-formed repository
   with a setting git's own `init` writes on Windows. All are above the bar.
-- ADR-1184 / ADR-1185 / ADR-1186 and `docs/design/sparse-checkout-worktree-config.md`. These
-  settle the sparse keys' `config.worktree` overlay and its gate (ADR-1186: "the gate checks only
+- R-1184 / R-1185 / R-1186 and `docs/design/sparse-checkout-worktree-config.md`. These
+  settle the sparse keys' `config.worktree` overlay and its gate (R-1186: "the gate checks only
   the sparse keys in the worktree file"). This design extends the same overlay to one more key.
   It does not make `readConfig` layered (32.62 stays open for every other key).
-- ADR-182 + `config-read.ts` `loadConfigEntry`: typed reads are local-only by containment.
+- R-182 + `config-read.ts` `loadConfigEntry`: typed reads are local-only by containment.
 - DOCTRINE D-2: the shared seam (`compareFile`, `matchesCachedStat`) is folded whole, with an
   interop pin per affected consumer. D-3: a pinned refusal mismatch in a function the change
   edits is folded even when it breaks the API. This governs D-B and D-C below.
@@ -344,7 +344,7 @@ refusal on the default configuration, so it is breaking (D-3).
 `repo-state.ts` `CORE_BOOLEAN_KEYS` gains `filemode`. git parses it in the same
 `git_default_core_config` pass as `ignorecase` (C5: `log`, `rev-parse`, `branch --list` all die).
 For `config.worktree` (C6), `assertWorktreeSparseBooleansValid` would widen to `filemode`. That
-reverses ADR-1186's "only the sparse keys" for one key, so it needs its own ADR. Breaking: every
+reverses R-1186's "only the sparse keys" for one key, so it needs its own ADR. Breaking: every
 operational command newly throws on a value it ignored.
 
 ### 8. Snapshot rows (D-D)
@@ -370,7 +370,7 @@ folds, else `fix(add): …`.
 |---|---|---|---|---|
 | D-A | Where the layered `core.fileMode` read lives | A: new `read-executable-bit-trust.ts` reusing `isWorktreeConfigExtensionOn` + `readActiveWorktreeSections`, with its own one-key filter · B: generalise `sparseKeyEntries` into a `coreKeyEntries(sections, keys)` that sparse and fileMode share · C: make `readConfig` layered (fold 32.62 whole) | B | one filter, one overlay rule, no duplicate `[core]` scan. C changes every typed key's scope, outside the perimeter (32.62 remains a ledger entry for the other keys) |
 | D-B | The switch/merge overwrite check under `core.fileMode=true` (K1t, K3t, K4t, M1t) | A: fold here, with a mode test in `evaluateChangedPath`, breaking `!` · B: fix only the `false` side (already matching) and file `true` as a backlog item · C: record in `known-divergences.md` | A | D-3: a pinned refusal mismatch in the predicate this change rewrites. Wrong result on git's default config, and the user's exec bit is silently lost |
-| D-C | Refuse a bogus `core.fileMode` (C5 local, C6 `config.worktree`) | A: fold both (gate key + widen the worktree gate, superseding ADR-1186 for `filemode`) · B: fold local only (C5); ledger C6 · C: ledger both | A | git dies on both from the same parse. The change starts reading the key from both files, so a value it reads but cannot parse must refuse where git does (D-3) |
+| D-C | Refuse a bogus `core.fileMode` (C5 local, C6 `config.worktree`) | A: fold both (gate key + widen the worktree gate, superseding R-1186 for `filemode`) · B: fold local only (C5); ledger C6 · C: ledger both | A | git dies on both from the same parse. The change starts reading the key from both files, so a value it reads but cannot parse must refuse where git does (D-3) |
 | D-D | Snapshot `WorkdirEntryRow.mode` | A: keep raw stat (unchanged) · B: apply the policy with no donor (`ignored` → always `100644`) | A | a raw race-detection mirror. B would hide chmod races and invent a mode git never reports |
 | D-E | How the policy reaches `compareFile` | A: optional `ComparisonScope.executableBit`, resolved by `compareAndRefresh` when absent · B: mandatory parameter threaded through every caller · C: read inside `compareFile` per entry (cached) | A | no public signature change (R11), one resolution per scan, and standalone callers stay correct |
 

@@ -9,8 +9,8 @@ formats. **Match git by default.** When in doubt, verify against real `git`
 guessing its behaviour, and pin the
 result with a cross-tool interop test (see [Write-surface interop
 audit](#write-surface-interop-audit-phase-197)). A deliberate divergence is
-permitted only when it carries its own ADR recording what diverges and why. This is
-the project's prime directive — see [ADR-226](docs/adr/226-git-faithfulness-prime-directive.md).
+permitted only when a ruling in `docs/RULINGS.md` records what diverges. This is
+the project's prime directive — see [R-226](docs/RULINGS.md).
 
 ## Development Workflow
 
@@ -50,7 +50,7 @@ Cluster every test sharing the **same Given and the same When** under one descri
 When. A flat `it('Given …, When …, Then …')` is **not** allowed.
 
 This is enforced by `check:test-pyramid` (the `gwtTitle` heuristic) on **all** test
-tiers — unit, integration, parity, runtime-parity, and perf (see ADR-506).
+tiers — unit, integration, parity, runtime-parity, and perf (see R-506).
 
 ### Test Body Format: AAA (Arrange / Act / Assert)
 
@@ -109,7 +109,7 @@ describe('serializeCommit', () => {
 
 Enforced on all tiers by `sutNaming` (banned aliases `subject`/`objectUnderTest`/…
 are rejected) and `sutBindsResult` (a `const sut = <call>(…)` binding a call *result*
-is flagged — allowlisted object/operator factories aside). See ADR-506.
+is flagged — allowlisted object/operator factories aside). See R-506.
 
 ### Test Organization
 
@@ -140,7 +140,7 @@ guarantee, add a single file under `test/parity/scenarios/<name>.scenario.ts`:
 2. Export `scenario: Scenario<<Name>Result>` with `name`, `inputs` (drawn
    from `test/parity/fixtures.ts` constants — no inline literals; the
    `check:parity-fixtures` audit gates determinism), `expected` (with
-   40-hex `commit.id` literals — see [ADR-128](docs/adr/128-golden-commit-id-as-parity-signal.md)),
+   40-hex `commit.id` literals — see [R-128](docs/RULINGS.md)),
    and `run`.
 3. Append to `SCENARIOS` in `test/parity/scenarios/index.ts`. All three
    drivers and the browser bundle pick it up automatically.
@@ -154,9 +154,9 @@ guarantee, add a single file under `test/parity/scenarios/<name>.scenario.ts`:
 Tests are gated by **folder**, not by `describe.skipIf(process.platform !== '…')`:
 
 - **`test/unit/`** — cross-platform. Platform-aware behaviour is exercised
-  via the `PathPolicy` ([ADR-046](docs/adr/046-path-policy-abstraction.md))
+  via the `PathPolicy` ([R-046](docs/RULINGS.md))
   + `FsOperations` (the constructor takes them in one options object, per
-  [ADR-883](docs/adr/883-node-file-system-takes-its-injectable-operations-in-one-options-object.md))
+  [R-883](docs/RULINGS.md))
   injection seam on `NodeFileSystem`. A simulated-Windows test runs on
   every host because the platform is data, not a `process.platform`
   read.
@@ -167,7 +167,7 @@ Tests are gated by **folder**, not by `describe.skipIf(process.platform !== '…
   (real 8.3 reconciliation, real drive-letter casing). CI: the
   `win-integration` job (`windows-latest`).
 
-See [ADR-048](docs/adr/048-platform-segregated-test-folders.md) for
+See [R-048](docs/RULINGS.md) for
 the rationale. Do not use `describe.skipIf(process.platform !== '…')`
 or `it.skipIf(process.platform !== '…')` to gate platform-specific
 behaviour — put the test in the folder that matches the platform it
@@ -205,8 +205,8 @@ npm run test:parity:workers                             # uses @cloudflare/vites
 ```
 
 The runtime-parity matrix (Deno + Bun + Cloudflare Workers) runs as
-three blocking jobs in CI on every code-touching PR (ADR-144). It does
-**not** join `npm run validate` (ADR-147): contributors who only edit
+three blocking jobs in CI on every code-touching PR (R-144). It does
+**not** join `npm run validate` (R-147): contributors who only edit
 docs or stay within the Node/Browser/Memory adapters never need to
 install Deno or Bun. If you want to validate locally before pushing —
 e.g. you touched `src/index.default.ts` or the Memory adapter — install:
@@ -287,7 +287,7 @@ npm run test:mutation
 npm run check:mutation-budgets
 ```
 
-**CI workflow** (diff-scoped): `.github/scripts/compute-mutation-scope.sh` derives the file list from the PR diff vs `base.sha`; `test:mutation:pr` runs Stryker over that scope; `check:mutation-budgets` evaluates the resulting report. PRs that don't touch `src/` skip mutation entirely — that scope-script skip is unchanged and orthogonal to the label gate below. See `docs/design/phase-19-1-mutation-pyramid.md` and ADRs 100–102.
+**CI workflow** (diff-scoped): `.github/scripts/compute-mutation-scope.sh` derives the file list from the PR diff vs `base.sha`; `test:mutation:pr` runs Stryker over that scope; `check:mutation-budgets` evaluates the resulting report. PRs that don't touch `src/` skip mutation entirely — that scope-script skip is unchanged and orthogonal to the label gate below. See `docs/design/phase-19-1-mutation-pyramid.md` and R-100–R-102.
 
 The PR mutation job itself only runs on a PR carrying the `mutation` label. GitHub's `labeled` event is deliberately not a workflow trigger, so labelling an already-open PR does not by itself start the job — apply the label, then push (any `synchronize` picks it up).
 
@@ -297,12 +297,12 @@ The PR mutation job itself only runs on a PR carrying the `mutation` label. GitH
 
 `npm run check:test-pyramid` (also part of `npm run validate`) counts
 unit/integration/e2e tests, reports their share against an 80/15/5 target
-(ADR-106), and lints unit tests for expressiveness. Source of truth:
+(R-106), and lints unit tests for expressiveness. Source of truth:
 `test-pyramid-budgets.json` at repo root. Tooling lives in `tooling/`
 alongside `src/` and `test/`; tooling tests are at `tooling/test/{unit,
 integration}/` and are scanned by the same audit globs.
 
-**Report-only (ADR-104, ADR-107, ADR-125)** — never blocks merges:
+**Report-only (R-104, R-107, R-125)** — never blocks merges:
 
 - **Over-mocked integration** — any `test/integration/**` (or
   `tooling/test/integration/**`) file matching
@@ -340,38 +340,38 @@ integration}/` and are scanned by the same audit globs.
   | `multi-adapter-parity` | End-to-end flow through the memory adapter. |
   | `coverage-gap` | Code path the unit suite cannot reach. |
 
-**Gating (ADRs 109–116)** — exit code `1` on any finding, fails CI:
+**Gating (R-109–R-116)** — exit code `1` on any finding, fails CI:
 
 - **Under-asserted unit** — `it()`/`test()` blocks in `test/unit/**` whose
   body contains no `expect(...)` / `assert.*(...)` call. Promoted from
   report-only by 19.3. `.skip` / `.todo` / `.fails` exempt.
 - **GWT title** — every unit `it()`/`test()` title must match
   `^Given .+?, When .+?, Then .+$` (case-sensitive). Skipped blocks are
-  still validated (ADR-113).
+  still validated (R-113).
 - **AAA body comments** — every non-skipped unit test body must contain
   both `// Arrange` and `// Assert` markers at the start of a `//`-comment
   line. Compound forms (`// Arrange + Act`, `// Act + Assert`) count as
-  both. `// Act` is optional (ADR-112).
+  both. `// Act` is optional (R-112).
 - **`sut` naming** — declaring any of `subject`, `objectUnderTest`,
   `systemUnderTest`, `cut` as a `const`/`let`/`var` in a unit test body is
-  rejected. The convention is `sut` (ADR-110). Destructured forms
+  rejected. The convention is `sut` (R-110). Destructured forms
   (`const { subject } = …`) bypass the check by design.
 - **Bare-class `.toThrow(Class)`** — `.toThrow(SomeError)` /
   `.toThrowError(SomeError)` where the only argument is a PascalCase
   identifier is rejected. Replace with a data-bearing matcher such as
   `expect.objectContaining({ data: expect.objectContaining({ code: 'X' }) })`
-  or a try/catch with `.data.code` assertions (ADR-111).
+  or a try/catch with `.data.code` assertions (R-111).
 - **Empty AAA section** — every `// Arrange`, `// Act`, or `// Assert`
   marker that is *present* in a non-skipped unit body must be followed
   by at least one statement-bearing line before the next marker (or end
   of body). Markers introduced by an autofix but adjacent to another
   marker with nothing between them are flagged: extract a `sut`
   variable, hoist the act statement, or merge the two markers into a
-  compound `// Arrange + Assert` line (ADRs 114–116).
+  compound `// Arrange + Assert` line (R-114–R-116).
 
 **Per-heuristic gating** — flip `gating.<heuristic>` to `true` in
 `test-pyramid-budgets.json`. Default-off so a newly-added heuristic ships
-report-only until graduated by ADR.
+report-only until graduated by a ruling.
 
 **Self-test exclusions** — files listed in `excludePaths` (e.g. the audit's
 own detector tests, which use intentional anti-pattern fixtures) are
@@ -421,7 +421,7 @@ produce reference bytes and asserts the contract for the declared kind
 **Composite porcelain (`mv`, `add`, `rm`, `reset`, …)** are *also* `@writes`
 surfaces, even though they define no new on-disk format — they compose the
 primitive writers, and their end-to-end faithfulness to `git` is what the
-cross-adapter parity goldens (tsgit-computed) cannot vouch for (ADR-204). Tag
+cross-adapter parity goldens (tsgit-computed) cannot vouch for (R-204). Tag
 the command module (`src/application/commands/<cmd>.ts`) with
 `surface: <cmd>`, `kind: equivalent-under-readback`, `format:
 git-index-tree-state`, and ship `<cmd>-interop.test.ts`. The comparison is the
@@ -453,7 +453,7 @@ are deliberately left undeclared, each for a stated reason:
 both sides and reports gaps, allowlist rot, orphan coverage, and
 malformed headers — including a `@proves` block that is present but
 fails the grammar, whose `interopSurface` claim would otherwise be
-dropped without a word. Ships warn-only (ADR-139) — promotion to blocking
+dropped without a word. Ships warn-only (R-139) — promotion to blocking
 is a follow-up PR after one clean observation cycle. Exemptions live
 in `tooling/audit-write-surfaces.allowlist.json` with a written
 `reason` and a `deferredTo` phase tag.
@@ -484,7 +484,7 @@ Examples:
 - **Small functions** — Single responsibility. Early returns over nesting.
 - **No `any`** — biome enforces `noExplicitAny`. Use `unknown` + type narrowing.
 - **Kebab-case files** — Enforced by ls-lint. All `.ts` files in `src/` and `test/` are kebab-case.
-- **No tracking refs in code or tests** — Don't write `Phase 14.5`, `§14.5.10`, `ADR-046`, or `BACKLOG`-pointer comments inside source files or test titles. Git history records when and why a change happened; references in code duplicate that and rot when the tracking scheme changes. Tracking refs are fine in commit messages, design docs (`docs/design/`), plans (`docs/plan/`), ADRs (`docs/adr/`), and `BACKLOG.md` itself — those documents are the tracking surface.
+- **No tracking refs in code or tests** — Don't write `Phase 14.5`, `§14.5.10`, `R-046`, or `BACKLOG`-pointer comments inside source files or test titles. Git history records when and why a change happened; references in code duplicate that and rot when the tracking scheme changes. Tracking refs are fine in commit messages, design docs (`docs/design/`), plans (`docs/plan/`), the rulings register (`docs/RULINGS.md`), and `BACKLOG.md` itself — those documents are the tracking surface.
 
 ## Architecture Rules
 
@@ -542,7 +542,7 @@ Before merging a feature branch, complete all of these steps:
 4. **Documentation** — update post-implementation state:
    - `docs/BACKLOG.md` — mark all completed items `[x]`
    - `docs/design/*.md` — status line → `Implemented (at <sha>)` if applicable
-   - `docs/adr/*.md` — status → `Accepted (at <sha>)` for new ADRs
+   - `docs/RULINGS.md` — one line per decision settled in the change
    - `README.md` — update the phase-status table if a phase transitions
    - `docs/understand/architecture.md` / `docs/use/recipes.md` / `CONTRIBUTING.md` — reflect any new architectural or testing conventions introduced
 5. **Clean commit history** — squash WIP commits; ensure every commit passes tests (pre-commit hooks enforce this).

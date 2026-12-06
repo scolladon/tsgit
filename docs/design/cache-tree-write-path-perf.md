@@ -2,13 +2,13 @@
 
 > Brief: backlog **31.10** (all) + **31.11** (all), one PR. `commit` maintains the `TREE` extension at O(change)
 > the way git's `cache_tree_update` does, writes it into the index, and stops rebuilding every directory tree on
-> every commit (ADR-1007, ADR-1010). Before that update it refreshes entry stats as git's `prepare_index` does
-> (ADR-1008). `unpack_trees`-class writers produce git's `TREE` bytes, which closes ADR-964's named divergence
-> (ADR-1009). `rm` records `REUC` and runs during a pending operation (ADR-1012). Loose object writes drop the per-write fanout `mkdir`. Checkout writes a file in git's
+> every commit (R-1007, R-1010). Before that update it refreshes entry stats as git's `prepare_index` does
+> (R-1008). `unpack_trees`-class writers produce git's `TREE` bytes, which closes R-964's named divergence
+> (R-1009). `rm` records `REUC` and runs during a pending operation (R-1012). Loose object writes drop the per-write fanout `mkdir`. Checkout writes a file in git's
 > syscall shape (`mode` at create, post-write `fstat`, buffered small writes). Literal-path `add` stats each path
 > once and stages through the pool. Status-family joins, the ignore matcher and `ancestorsOf` lose their
 > avoidable allocations. Benches for each.
-> Status: revised against ADR-1007…ADR-1017 (decisions settled, §Decisions) → self-reviewed
+> Status: revised against R-1007…R-1017 (decisions settled, §Decisions) → self-reviewed
 
 <!-- cspell:ignore fanout utime utimes lstat lstats fstat umask REUC UNTR ewah mkstemp oids oid ITA ita bytewise unpack_trees dirmask rawsz ino inode mtime mtimes mktree subtrees subtree's LIFO fsync lutimes rwxr IFGITLINK ISSPARSEDIR mainc stagedc -->
 
@@ -18,16 +18,16 @@
 
 | Source | Constraint on this design |
 |---|---|
-| ADR-226 / CLAUDE.md (git-faithfulness) | Every rule below comes from the pinned matrix (§D1) or from git `v2.55.0` source read at the cited function. Where the backlog text disagrees with the pins (it claims `writeObject` deflates before probing; it does not), the pin wins. |
-| ADR-249 (structured data only) | No new option steers rendering. The only new data is `FileSystem.write`'s `mode` option and its returned `FileStat`. |
-| ADR-964 / ADR-1009 | Chain invalidation for in-place writers stays. Its named divergence (replace writers leave changed chains invalid where git recomputes) is closed here: ADR-1009 supersedes the divergence clause only (§D3). |
-| ADR-1007 … ADR-1017 | The settled decisions of this design. §Decisions maps each to its section. |
-| ADR-965 | `IndexLock.commit(entries, kind, options)` stays the single index write path. This design adds two options (`cacheTree`, and `verified` for the racy smudge, §D2.5) and changes what `'replace'` does to `TREE`. |
-| ADR-966 | Index entries are bytewise-ordered. The cache-tree update scans contiguous regions of that order (§D2.2). |
-| ADR-623 | `fsck` exit bit 8 = a cache-tree oid that fails to parse. Invariant kept: tsgit never writes a valid `TREE` node whose oid it did not compute, check for existence, or carry unchanged. |
-| ADR-963 | Unknown optional extensions are still dropped on every write. |
-| ADR-511 / 949 | Every index write goes through `makeLock().commit`, which smudges racily-clean entries. The new `commit` index write gets that too, with the refresh's unchanged set passed as `verified` (§D2.5). |
-| ADR-171 | `OPERATION_IN_PROGRESS` is the pending-operation refusal. `add` already excepts merge/cherry-pick/revert/rebase. §D5 gives `rm` the same exceptions. |
+| R-226 / CLAUDE.md (git-faithfulness) | Every rule below comes from the pinned matrix (§D1) or from git `v2.55.0` source read at the cited function. Where the backlog text disagrees with the pins (it claims `writeObject` deflates before probing; it does not), the pin wins. |
+| R-249 (structured data only) | No new option steers rendering. The only new data is `FileSystem.write`'s `mode` option and its returned `FileStat`. |
+| R-964 / R-1009 | Chain invalidation for in-place writers stays. Its named divergence (replace writers leave changed chains invalid where git recomputes) is closed here: R-1009 supersedes the divergence clause only (§D3). |
+| R-1007 … R-1017 | The settled decisions of this design. §Decisions maps each to its section. |
+| R-965 | `IndexLock.commit(entries, kind, options)` stays the single index write path. This design adds two options (`cacheTree`, and `verified` for the racy smudge, §D2.5) and changes what `'replace'` does to `TREE`. |
+| R-966 | Index entries are bytewise-ordered. The cache-tree update scans contiguous regions of that order (§D2.2). |
+| R-623 | `fsck` exit bit 8 = a cache-tree oid that fails to parse. Invariant kept: tsgit never writes a valid `TREE` node whose oid it did not compute, check for existence, or carry unchanged. |
+| R-963 | Unknown optional extensions are still dropped on every write. |
+| R-511 / 949 | Every index write goes through `makeLock().commit`, which smudges racily-clean entries. The new `commit` index write gets that too, with the refresh's unchanged set passed as `verified` (§D2.5). |
+| R-171 | `OPERATION_IN_PROGRESS` is the pending-operation refusal. `add` already excepts merge/cherry-pick/revert/rebase. §D5 gives `rm` the same exceptions. |
 | Port contract `src/ports/file-system.ts` `writeExclusive` | "The adapter MUST ensure parent directories exist ... retries once ... a second ENOENT propagates as FILE_NOT_FOUND." All three adapters honour it today (§D4.1). |
 
 All git pins ran in `mktemp -d` throwaways (scrubbed `GIT_*`, isolated `HOME`, signing off, git 2.55.0), never in
@@ -124,7 +124,7 @@ recipes. "Rewritten" = `.git/index` got a new inode (lock-file rename). git sour
 - **R1** After a successful `commit`, the index carries a `TREE` byte-identical to the one `git commit` writes for
   the same index (§D1.1), and the commit's tree oid is unchanged except where R10 corrects it.
 - **R2** `commit` refreshes entry stats the way git's `refresh_cache` does, then rewrites the index exactly when git
-  does (§D1.2, ADR-1008): iff a stat was refreshed or the `TREE` read is not fully valid. A racy timestamp alone does
+  does (§D1.2, R-1008): iff a stat was refreshed or the `TREE` read is not fully valid. A racy timestamp alone does
   not trigger the write (CW5), unlike `status`. It writes **before** the pre-commit hook and the
   nothing-to-commit/empty-message refusals, so a refused commit still leaves the updated `TREE`. An unmerged index
   refuses before any refresh or write.
@@ -133,7 +133,7 @@ recipes. "Rewritten" = `.git/index` got a new inode (lock-file rename). git sour
 - **R4** Every `'replace'` index write (checkout of a branch, `reset --hard`, merge family, stash, pull, clone,
   worktree add) produces git's `TREE` bytes (§D1.3–§D1.4): carried nodes invalidated along changed paths, then
   repaired by hashing (valid iff the object exists), then the writer's in-place re-staged paths invalidated.
-- **R5** In-place writers (`'update'`) are unchanged (ADR-964, carried forward by ADR-1009).
+- **R5** In-place writers (`'update'`) are unchanged (R-964, carried forward by R-1009).
 - **R6** `rm` of an unmerged path records its stages in `REUC` (git `remove_index_entry_at` → `record_resolve_undo`),
   and `rm` runs during a pending merge/cherry-pick/revert/rebase like git does (§D1.5).
 - **R7** `writeObject` never `mkdir`s the fanout directory before a write. A fanout directory removed concurrently
@@ -142,7 +142,7 @@ recipes. "Rewritten" = `.git/index` got a new inode (lock-file rename). git sour
   platform), writes it, and builds the index entry from the post-write `fstat` (§D1.6, §D6).
 - **R9** Literal-path `add` stats each path once and stages through the bounded pool, in index order (§D7).
 - **R10** `commit` excludes intent-to-add entries from the tree and marks their directory chain invalid, as git does
-  (§D1.1 rows C7/I1). Today tsgit commits them (proven, §D1.1 T2). User-ratified fold, ADR-1007.
+  (§D1.1 rows C7/I1). Today tsgit commits them (proven, §D1.1 T2). User-ratified fold, R-1007.
 - **R11** Joins and the ignore matcher return identical results with fewer allocations (§D8–§D9).
 - **R12** Benches show each targeted path (§D10).
 - **R13** SHA-256 repositories: every `TREE` oid uses `ctx.hashConfig.digestLength`.
@@ -200,7 +200,7 @@ written again.
 | CW4 | unmerged entries | `commit` → refused ("Committing is not possible because you have unmerged files") | no | unchanged |
 | C8 | `b` invalid; hook stages `c` | `commit` | the pre-hook write (b valid), then the hook's own write (c invalid). No third write | as C8 |
 
-tsgit has no commit-time stat refresh today (CW2). ADR-1008 ports it (§D2.5). The rows below pin how git's refresh
+tsgit has no commit-time stat refresh today (CW2). R-1008 ports it (§D2.5). The rows below pin how git's refresh
 meets racy entries (pin-commit-refresh.zsh, pin-commit-smudge.zsh; 2× each, identical, 2026-10-18 ~11:25 Paris).
 
 | Row | Before | Step | Rewritten? | Reading |
@@ -209,7 +209,7 @@ meets racy entries (pin-commit-refresh.zsh, pin-commit-smudge.zsh; 2× each, ide
 | CW5c | same | `status` | **yes** | `repo_update_index_if_able` writes on `has_racy_timestamp`: status's trigger, not commit's |
 | CW6 | fully valid, `b/f` content changed, not staged | `commit --allow-empty` | **no** | a modified entry is not refreshed (quiet) and changes nothing |
 | CW7 | fully valid, index backdated, `touch b/f` | `commit --allow-empty` | **yes** | `b/f` refreshed (`size` intact); the racy unchanged `a/f` is up to date, so not smudged |
-| CW8 | `core.trustctime=false`; `b/f` racy, same size/mtime/inode, new content; `touch a/f` | `commit --allow-empty` | **yes** | `a/f` refreshed; `b/f` not up to date and racy → smudged, `size: 0` (`do_write_index`, ADR-949) |
+| CW8 | `core.trustctime=false`; `b/f` racy, same size/mtime/inode, new content; `touch a/f` | `commit --allow-empty` | **yes** | `a/f` refreshed; `b/f` not up to date and racy → smudged, `size: 0` (`do_write_index`, R-949) |
 
 The pin `pin-continue-refresh.zsh` (2×, identical) shows `cherry-pick --continue` and `rebase --continue` refresh a
 touched clean file's stat too (`a/f` index mtime moves to the file's). tsgit's continue routes do not refresh:
@@ -295,7 +295,7 @@ tsgit), `repair` runs over all directories (U19/U20).
 
 tsgit today: `UNTR` is forwarded iff the tracked set did not change, else dropped (`carryUntracked`). U5 is where they
 differ: git updates, tsgit drops. With the config `true`, the next git `status` rebuilds it (U1). With the config unset,
-an `UNTR` created by `git update-index --untracked-cache` stays lost. ADR-1014 keeps the rule and names the
+an `UNTR` created by `git update-index --untracked-cache` stays lost. R-1014 keeps the rule and names the
 divergence.
 
 #### D1.6 Checkout file creation (pin-umask.zsh, pin-tsgit-umask.mjs; `entry.c`)
@@ -311,7 +311,7 @@ occupant. There is no `chmod`.
 | M2 | 077 | `-rw-------` / `-rwx------` | (not run; same mechanism) |
 
 Creating with git's mode and dropping the `chmod` is both the syscall fix and the faithfulness fix (user-ratified fold,
-ADR-1013).
+R-1013).
 
 ### D2. `commit` maintains `TREE` (31.10 core)
 
@@ -336,7 +336,7 @@ reuses every node, so the bytes are the carried ones (CW2).
 
 #### D2.2 Domain core — `src/domain/git-index/cache-tree-update.ts` (new)
 
-A pure planner over **bytewise-sorted** entries (ADR-966). It transcribes `update_one`'s region scan without a trie: a
+A pure planner over **bytewise-sorted** entries (R-966). It transcribes `update_one`'s region scan without a trie: a
 directory's entries are one contiguous run of the index, found by prefix comparison on the path bytes. There are no
 `Map`s, no `[head, ...rest]`, and no per-segment string splits beyond one `indexOf('/')` per entry per level.
 
@@ -370,7 +370,7 @@ export const toCacheTreeEntry = (plan: CacheTreePlan, ids: ReadonlyArray<ObjectI
 - A subtree present in the carried tree but absent from the entries is discarded (`discard_unused_subtrees`). A new
   directory gets a fresh node at its `compareSubtreeNames` position (`find_subtree(…, create=1)`).
 - `toCacheTreeEntry` emits `-1` and no `id` for `invalid` nodes. Root ordering and counts follow §D1.1.
-- Entries not in index order (an index written by tsgit before ADR-966): the caller sorts a copy with
+- Entries not in index order (an index written by tsgit before R-966): the caller sorts a copy with
   `pathComparatorFor` first. A linear `isIndexOrdered` check avoids the sort in the normal case.
 
 #### D2.3 Application driver — `src/application/primitives/internal/update-cache-tree.ts` (new)
@@ -388,7 +388,7 @@ export const updateCacheTree = (
 export const isCacheTreeFullyValid = (ctx: Context, root: CacheTreeEntry | undefined): Promise<boolean>;
 ```
 
-- Reused node: `hasObject(ctx, id, { mode: 'recheck' })`. **No freshen, no `utime`** (git: `odb_has_object`). ADR-1010.
+- Reused node: `hasObject(ctx, id, { mode: 'recheck' })`. **No freshen, no `utime`** (git: `odb_has_object`). R-1010.
 - Build in `'write'` mode: `writeTree(ctx, treeEntries)` → `writeObject` (probe/freshen/write, unchanged). In
   `'repair'` mode: `serializeAndHash` only, then `hasObject(…, 'recheck')`. Missing → the node and its ancestors become
   `-1`.
@@ -404,7 +404,7 @@ export const isCacheTreeFullyValid = (ctx: Context, root: CacheTreeEntry | undef
 - Delete `buildTreeFromIndex`, `insertEntry`, `writeSubtree`, `componentsOf`, `componentKey`, `SubtreeNode`,
   `TreeName`, and the `boundedMapFor` import.
 - New `prepareIndexTree(ctx): Promise<ObjectId | undefined>` (≤20 lines; split the branch of §D2.1 into a helper):
-  acquire the lock, `readIndex` (under the lock, so `indexMtime` is the racy reference of ADR-949),
+  acquire the lock, `readIndex` (under the lock, so `indexMtime` is the racy reference of R-949),
   `rejectUnmergedIndex`, the stat refresh of §D2.5 (P4b), parse the carried `TREE` (a parse failure counts as no
   `TREE`, as `carryTree` does), then the branch of §D2.1, with `finally lock.release()`. It returns the root oid when
   no hook can change the index. P4 lands it without the refresh (write iff not fully valid); P4b inserts the refresh
@@ -419,7 +419,7 @@ export const isCacheTreeFullyValid = (ctx: Context, root: CacheTreeEntry | undef
 - Refusal order kept: config/pending/hook-config refusals that precede `prepare_index` in git stay before the lock.
   The empty-message and nothing-to-commit refusals now come **after** the index write (C4, C5).
 
-#### D2.5 `commit` refreshes entry stats (ADR-1008)
+#### D2.5 `commit` refreshes entry stats (R-1008)
 
 git (`builtin/commit.c` `prepare_index` → `refresh_cache(REFRESH_QUIET)` → `read-cache.c` `refresh_index` →
 `refresh_cache_ent`), per entry, against tsgit's `compareAndRefresh` + `shouldRefresh` + status's `scanEntry`:
@@ -481,9 +481,9 @@ is 2000 `lstat`s. A micro-measure (2000 `lstat({ bigint: true })` over 500 direc
 3 runs, load 6–12) gave medians of 4.3–6.3 ms. §Evidence's clean status agrees: `lstat` is 13.1% of 52.3 ms ≈ 6.9 ms
 for the same 2000 files. Expected: +5–7 ms per commit on the 22.3 ms add+commit row, which takes back a large share of
 P4's saving. git's 27.3 ms on that row already includes its refresh. `bench:ab` P4→P4b isolates the refresh cost;
-base→P4b shows the net. ADR-1017 does not apply: the refresh is a faithfulness fix and ships whatever it costs.
+base→P4b shows the net. R-1017 does not apply: the refresh is a faithfulness fix and ships whatever it costs.
 
-### D3. `unpack_trees`-class writers produce git's `TREE` (closes ADR-964's divergence, ADR-1009)
+### D3. `unpack_trees`-class writers produce git's `TREE` (closes R-964's divergence, R-1009)
 
 #### D3.1 Rule
 
@@ -516,12 +516,12 @@ The exception is the two stash sites that pass `restagedPaths`.
 | `materialize-worktree-from-head.ts` (~L27), `worktree.ts` (~L212) | None (no previous index → full repair). |
 | `pull.ts` (~L446), `internal/pull-into-void.ts` (~L52), `cherry-pick.ts` (~L257), `revert.ts` (~L147), `internal/replay-sequence.ts` (~L188, ~L250), `internal/rebase-merges-steps.ts` (~L154, ~L157) | None. |
 
-#### D3.4 `write_index_as_tree` routes (ADR-1011)
+#### D3.4 `write_index_as_tree` routes (R-1011)
 
 git's `write_index_as_tree` (`cache-tree.c`) updates the cache tree and **writes the index** when it was not fully
 valid. The sequencer `--continue` commits (Q1, Q2) reach it and leave a fully valid `TREE` with `REUC` kept. tsgit's
 equivalents build the tree through `synthesizeTreeFromIndex` and never write: `rebase.ts` `continueStop` (~L731) and
-the interactive resume (~L1593), `internal/replay-sequence.ts` finalise (~L403). Per ADR-1011, these call
+the interactive resume (~L1593), `internal/replay-sequence.ts` finalise (~L403). Per R-1011, these call
 a shared `writeIndexCacheTree(ctx)` (lock → read → fully-valid check → update + write iff not fully valid; it lives
 in `internal/update-cache-tree.ts`, and `commit`'s `prepareIndexTree` shares its locked core). Whether these routes
 also run §D2.5's refresh, as git's do (pin-continue-refresh.zsh), is DC-10; the recommended (a) passes the same scan
@@ -539,7 +539,7 @@ exists. Every index writer must either keep it (in-place chain invalidation), re
 | `add` ×4 sites, `rm`, `mv`, mixed `reset`, `reset -- <p>`, `checkout [<tree>] -- <p>`, `apply-sparse-checkout`, `submodule add` | chain invalidation (`'update'`) | unchanged | sibling §D1.5, U5/U6/U17/U18 |
 | `commit` | no write | refresh (§D2.5) + update (write) + index write iff refreshed ∨ not fully valid | C1–C9, CW1–CW8 |
 | every `'replace'` site (§D3.3) | chain invalidation only | invalidate → repair → invalidate restaged | U1–U21, R1, S1–S4, Q3 |
-| sequencer `--continue` commits (§D3.4) | no write | update + write (ADR-1011); refresh per DC-10 | Q1, Q2 (+ Q1r, Q2r under DC-10 (a)) |
+| sequencer `--continue` commits (§D3.4) | no write | update + write (R-1011); refresh per DC-10 | Q1, Q2 (+ Q1r, Q2r under DC-10 (a)) |
 | `status` refresh (`commitRefresh`) | `TREE` verbatim | unchanged | sibling E1 |
 | a pre-commit hook that writes the index | n/a | its write wins; commit does not rewrite after the hook | C8 |
 | an index from a third party with a `TREE` whose oid is missing | reused blindly by nobody | `hasObject` miss → rebuilt (write) or `-1` (repair) | covered by unit tests (no git pin: `fsck` territory) |
@@ -569,7 +569,7 @@ which is git's single-retry semantics. Expected effect: one `resolveWrite`+`mkdi
 `odb_freshen_object`). The 17.3% `utimeNow` share drops because valid subtrees are no longer written (§D2.3), not
 because freshen changes.
 
-### D5. `rm` records `REUC` and runs during a pending operation (user-ratified fold, ADR-1012)
+### D5. `rm` records `REUC` and runs during a pending operation (user-ratified fold, R-1012)
 
 - `rm.ts`: `assertNoPendingOperation(ctx, { except: [MERGE, CHERRY_PICK, REVERT, REBASE] })`, the list `add.ts` (L197)
   uses. **Verify** with pin rows E2c/E2r (rm during cherry-pick/revert) in the part. The recipe is in pin-reuc-untr.zsh.
@@ -582,9 +582,9 @@ because freshen changes.
   worktree file differs (a recipe line in pin-reuc-untr.zsh, run during the part) before deciding whether
   `classifyEntries` needs a stage rule.
 
-### D6. Checkout write path and the `FileSystem.write` port (ADR-1013)
+### D6. Checkout write path and the `FileSystem.write` port (R-1013)
 
-#### D6.1 Port (ADR-1013 option 1)
+#### D6.1 Port (R-1013 option 1)
 
 ```ts
 // src/ports/file-system.ts
@@ -615,7 +615,7 @@ Windows: Node passes `mode` to `open`. Windows honours only the write bit, and `
   `ctx.fs.write(fullPath, content, { mode: creationModeOf(mode) })` and **no `chmod`**. It returns the `FileStat`.
   `creationModeOf`: `100755` → `0o777`, else `0o666` (git `create_file`). Without a `mode` (buffered writers that are
   not checkout), there is no option, as today.
-- `writeServedBlob` / `writeStreamedBlob`: below `BUFFERED_WRITE_LIMIT = 1 MiB` (ADR-1016; a named constant; the located blob's
+- `writeServedBlob` / `writeStreamedBlob`: below `BUFFERED_WRITE_LIMIT = 1 MiB` (R-1016; a named constant; the located blob's
   size is known from its header) read whole and call `write`; otherwise `writeStream`. Both take `{ mode }` and return
   the stat. `createEmptyOutput` takes `{ mode }` too, without `chmod`.
 - `writeWorkingTreeEntry` / `writeWorkingTreeEntryStream` / `WorkingTreeWriter.writeBlob` return
@@ -646,10 +646,10 @@ open, write, fstat, close}, the cached realpath aside. Target is git parity (~71
 Expected effect: −2 `lstat`s per path and pooled staging, on `stageLiterals` 2.4% + `lstatOrMissing` 2.5% + the serial
 await chain. **Measured.**
 
-### D8. Merge-joins and the byte-order comparator (benefit unproven: frames < 1%; ADR-1017)
+### D8. Merge-joins and the byte-order comparator (benefit unproven: frames < 1%; R-1017)
 
 - `computeChangeset`: replace `projectIndex`/`projectTarget`/`allKeys` + `.sort()` with a merge-join over the
-  stage-0 index entries and the target entries, both ordered by `compareEntryPath` (bytewise, ADR-966). Verify that
+  stage-0 index entries and the target entries, both ordered by `compareEntryPath` (bytewise, R-966). Verify that
   `materializeTree`'s flattened target is in that order (tree traversal order = full-path byte order), and add a
   linear order check plus a sort fallback, as in §D2.2. The output is in bytewise order, which removes the UTF-16
   divergence named in `apply-changeset.ts`'s comment (~L362).
@@ -658,11 +658,11 @@ await chain. **Measured.**
   Map lookup and drop only `unionPaths`.
 - `status.ts` `buildChanges`: join `stagedKindMap` and `workingMap` (both index-ordered) instead of `Set` + `sort`.
   `trackedEntriesOf` keeps `stage0Map` (random access by `buildChangedPath`).
-- Gate (ADR-1017): `bench:ab`, 5 rounds, on §D10's status row. Keep what beats noise. A change that only moves output
+- Gate (R-1017): `bench:ab`, 5 rounds, on §D10's status row. Keep what beats noise. A change that only moves output
   into git's byte-order sorting stays without a gain, because it is a faithfulness fix (the `computeChangeset` order).
   Drop the rest. The PR reports each piece as kept or dropped, with its numbers.
 
-### D9. Ignore matcher and `ancestorsOf` (benefit unproven: `ancestorsOf` 0.9%; ADR-1017 gate)
+### D9. Ignore matcher and `ancestorsOf` (benefit unproven: `ancestorsOf` 0.9%; R-1017 gate)
 
 - `lastMatch` scans from the last rule backward and returns the first hit (git `last_matching_pattern_from_list`).
   No object is allocated per intermediate match.
@@ -683,9 +683,9 @@ await chain. **Measured.**
 - `add.bench.ts`: new row "literal add of 200 paths". The factory builds once; each iteration rewrites the 200 files'
   content (part of the sut, as in the harness) and calls `add(paths)`.
 - `checkout.bench.ts`: split the alternation into **root→tip** and **tip→root** rows plus a **mixed** row (add +
-  update + delete in one changeset). Reset (ADR-1015): a pool of pre-built scratch copies consumed one per iteration
+  update + delete in one changeset). Reset (R-1015): a pool of pre-built scratch copies consumed one per iteration
   if `bench-dsl` can cap iterations, else checkout+reset pairs minus a reset-only row. The mixed fixture is a
-  write-scratch builder (ADR-1015).
+  write-scratch builder (R-1015).
 - Every row's before/after goes through `npm run bench:ab -- <base> HEAD 5`, run after the commit, with a +10% bound
   (memory hint). §Evidence above is the baseline the parts quote. The 500-directory commit row is read twice: P3→P4
   (the cache-tree saving) and P4→P4b (the refresh cost, §D2.5).
@@ -984,36 +984,36 @@ the `check:size`/`check:tarball` headroom (~80–100 B) adds a `chore(size)` com
 | **P2** cache-tree planner (domain) | `feat(cache-tree): plan a cache-tree update over the sorted index` | New `src/domain/git-index/cache-tree-update.ts`: `compareSubtreeNames`, `planCacheTree`, `toCacheTreeEntry`, `isIndexOrdered`; export via `src/domain/git-index/index.ts`. Tests `test/unit/domain/git-index/cache-tree-update.test.ts` + `.properties.test.ts`; arbitraries `test/unit/domain/git-index/arbitraries.ts` | Examples are the §D1.1 rows as data: C1's order `a, b, c, bb, zzz`; root `6/5`; C3 reuse of `a`/`c`/`bb`/`zzz`; C7/I1 ITA chain `-1`; C9 discarded subtree; an all-ITA directory dropped. Properties: (a) every directory present in the entries has exactly one node; (b) `entryCount(root) = #entries`; (c) children strictly ordered by `compareSubtreeNames`; (d) a carried valid node whose region is unchanged is reused (`reused` set), and any node covering a changed path is a build; (e) `serializeCacheTree(toCacheTreeEntry(…))` round-trips through `parseCacheTree`. Pure: no ctx. |
 | **P3** cache-tree driver | `feat(cache-tree): update the cache-tree in write and repair modes` | New `src/application/primitives/internal/update-cache-tree.ts`: `updateCacheTree`, `isCacheTreeFullyValid`. Uses `writeTree` (`src/application/primitives/write-tree.ts`), `serializeAndHash` (`internal/serialize-and-hash.ts`), `hasObject` (`has-object.ts`), `limiterFor` (`internal/concurrency.ts`). Test `test/unit/application/primitives/internal/update-cache-tree.test.ts` (memory adapter) | `'write'`: built trees exist afterwards; a reused node's object gets **no** `utimeNow` call (spy the fs: zero `utimeNow` on reused paths, ≥1 for a rebuilt one that already existed). `'repair'`: a node whose hashed tree is absent → `-1` with ancestors (R1 shape); present → valid (S2 shape); no object is written (count loose files before/after). Missing reused oid → rebuilt (write) / `-1` (repair). Unmerged entry → its chain `-1` (U9). `rootTree` defined under ITA in write mode. Concurrency: a limiter of size 1 completes a 3-level tree (deadlock guard). SHA-256 twin through `hashConfig`. |
 | **P4** `commit` writes `TREE` (+ ITA fix) | `feat(commit): maintain the cache-tree and write it into the index` | `src/application/commands/commit.ts` (§D2.4: delete the trie, add `prepareIndexTree`, move `runPreCommitHook`); `src/application/primitives/internal/index-lock.ts` `CommitOptions.cacheTree`, `carriedExtensions`/`carriedByRule` override; hook runner return value (locate `runPreCommitHook`). Tests `test/unit/application/commands/commit.test.ts`, `commit.properties.test.ts` (keep green: tree oids unchanged for non-ITA indexes), new `test/unit/application/primitives/internal/index-lock-cache-tree.test.ts`; interop **new** `test/integration/commit-cache-tree-interop.test.ts` (helpers `runGit`/`git`/`makePeerPair` from `test/integration/interop-helpers.ts`) | Interop rows = §D1.1 + §D1.2 executed twice (git peer, tsgit peer) on identical content and dates; assert raw `TREE` payload bytes equal, `REUC`/`UNTR` presence equal, and rewritten-or-not (inode) equal for CW1/CW3/C4/C5/C7/CW4 (CW2 joins in P4b, which adds the refresh). ITA (I1 vs T2): commit tree oid equal to git's. Hook row C8: tsgit's final index `TREE` = git's. The add→commit→add sequence on the 4-file fixture compares the `-1` counts after each step. Unit: `NOTHING_TO_COMMIT` and `EMPTY_COMMIT_MESSAGE` still throw (data asserted) **after** the index was rewritten (read the index back). Unmerged → refusal, index bytes untouched. Run the routes grep from §D3.5. `reports/api.json` if `CommitOptions` (lock) is exported. **Measure**: the 500-dir commit row (P12, landed first per the recommended order), `bench:ab` P3→P4. Expected: −30% or more, per §Evidence. |
-| **P4b** `commit` refreshes stats (ADR-1008) | `feat(commit): refresh index stats before updating the cache-tree, as git does` | **New** `src/application/primitives/internal/scan-tracked-entries.ts`: `TrackedScan`, `scanTrackedEntries(ctx, index, stage0, onScanned)`, `verifiedBy(scan)` (§D2.5). Bodies moved from `src/application/commands/status.ts`: `TrackedScan` (L250), `scanTrackedTree` (L274, minus `createGranularityTracker`), `scanEntry` (L324), `ScannedEntry` (L340), `scanWorkingTree` (L346), `trackedScanOf` (L370). Their imports move with them: `compareAndRefresh` + `WorkingTreeDelta` (`compare-working-tree-entry.ts`), `CleanOrder`/`configuresFilterDriver`/`inIndexOrder` (`internal/clean-order.ts`), `boundedMapFor` (`internal/concurrency.ts`), `AttributeProvider`/`buildCheckinAttributeProvider` (`internal/read-gitattributes.ts`), `IsVerified` (`internal/smudge-racily-clean.ts`), `escapedPathOf` (`src/domain/git-index/index-path-key.ts`). **Changed** `status.ts`: `scanTrackedTree` creates the tracker and calls `scanTrackedEntries(…, tracker.tick)`; `updateIndexIfAble` passes `verifiedBy(scan)` (behaviour unchanged, racy trigger kept). **Changed** `src/application/primitives/internal/index-lock.ts`: export `withRefreshedStat` (L229); `CommitOptions.verified?: IsVerified`, read by `commitLocked` into `smudgeRacilyClean(ctx, entries, previous, options.verified)`. **Changed** `src/application/commands/commit.ts`: `prepareIndexTree` inserts the scan after `rejectUnmergedIndex`, merges with `withRefreshedStat`, writes iff `scan.refreshed.length > 0 \|\| !fullyValid` (fully valid → `cacheTree: carried`), passes `verified`; `commit` wraps the `prepareIndexTree` call in `withFilterProcessPool` (`internal/filter-process-pool.ts`). Tests: new `test/unit/application/primitives/internal/scan-tracked-entries.test.ts` (memory adapter; skip-worktree skipped, refreshed only for drifted stat-same-content entries, `onScanned` called once per scanned entry, `verifiedBy` true only for `unchanged`); `test/unit/application/commands/commit.test.ts`; `test/unit/application/primitives/internal/index-lock.test.ts` (`verified` passthrough); keep green `status.test.ts`, `status-refresh.test.ts`, `status-clean-order.test.ts`, `status-filter-skip.test.ts`, `smudge-racily-clean.test.ts`; interop `test/integration/commit-cache-tree-interop.test.ts` (rows below) with `status-refresh-interop.test.ts`, `status-racy-clean-interop.test.ts`, `index-racy-smudge-interop.test.ts` kept green | RED first, one per guard: (1) CW2: settled commit, `utimes` moves `b/f`'s mtime, same bytes → `commit({ allowEmpty: true })` rewrites the index; `b/f`'s entry stat equals `lstat`; `TREE` bytes unchanged. (2) CW5: index mtime backdated, nothing moved, fully valid `TREE` → index bytes and inode untouched (guards against copying status's racy trigger). (3) CW6: `b/f` content changed, unstaged → no write, entry stat unchanged. (4) CW8 shape on the memory adapter with a fixed clock (ADR-949's repro pattern): a same-size rewrite in the index's tick plus another entry's moved stat → written, the racy modified entry has `fileSize: 0`, the refreshed one keeps its size. (5) skip-worktree entry with a drifted stat is not refreshed (`scanEntry`'s skip, now in the moved code). (6) `verified` passthrough: a racy unchanged entry is read once per commit, not twice (count `fs.read` on its path). (7) Refusal ordering: unmerged index → `MERGE_HAS_CONFLICTS` (`data.count`, `data.paths` asserted), zero `lstat` on worktree paths (no refresh ran). Interop (git peer vs tsgit peer, rewritten-or-not by inode, entry stat vs `lstat`, `TREE` bytes, `git fsck` exit 0): CW1–CW4, C4, C5 re-run under the refresh, plus CW2, CW5, CW6, CW7. CW5 backdates `.git/index` with `utimes` in both peers. `reports/api.json` untouched (all symbols internal). **Measure**: `bench:ab` P4→P4b on the 500-dir commit row = the refresh cost (expected +5–7 ms, §D2.5); base→P4b = the net. |
-| **P5** replace writers repair `TREE` | `feat(index): repair the cache-tree on replace writes as unpack_trees does` | `index-lock.ts` (§D3.2); `src/domain/git-index/carry-extensions.ts` (`carryTree` skips `'replace'`; `withRestagedPaths` scoped to `'update'`); `stash.ts` `resetAfterPush` keep-index `restagedPaths`; verifications in `merge.ts`/`apply-merge-to-worktree.ts` `mergeTreesToTree` (U21) and `checkout.ts` `switchBranch` (U2). ADR-1009 supersedes ADR-964's divergence clause. Tests `carry-extensions.test.ts` (replace no longer touches `TREE`), `index-lock-cache-tree.test.ts`; interop `test/integration/index-extensions-interop.test.ts` (tighten every `'replace'` row from "valid nodes carry git's oid" to **byte equality**) | Interop rows U1–U21, R1, S1–S4, Q3 (pin-unpack/pin-repair/pin-merge-mixed/pin-sequencer). Each row runs the same git-made start state through tsgit's writer and git's writer in twin repos and compares `TREE` bytes. U5/U6 stay `'update'` (regression rows). If U21 or U2 fails on verification, the fix joins this part (same invariant). **Measure**: the checkout rows (repair adds hashing; expect a small cost, offset by P8). |
-| **P6** `write_index_as_tree` routes | `fix(sequencer): write the updated cache-tree when continuing a stopped pick` | `rebase.ts` `continueStop` (~L731), interactive resume (~L1593); `internal/replay-sequence.ts` finalise (~L403). Folded by ADR-1011. Under DC-10 (a), the routes reuse P4b's `scanTrackedEntries` + trigger through `writeIndexCacheTree`, and the part follows P4b | Interop Q1/Q2 in `test/integration/index-extensions-interop.test.ts`: `TREE` bytes and `REUC` kept, equal to git's. Under DC-10 (a), Q1r/Q2r (pin-continue-refresh.zsh): a touched clean file's entry stat equals `lstat` after `--continue`, as with git. |
+| **P4b** `commit` refreshes stats (R-1008) | `feat(commit): refresh index stats before updating the cache-tree, as git does` | **New** `src/application/primitives/internal/scan-tracked-entries.ts`: `TrackedScan`, `scanTrackedEntries(ctx, index, stage0, onScanned)`, `verifiedBy(scan)` (§D2.5). Bodies moved from `src/application/commands/status.ts`: `TrackedScan` (L250), `scanTrackedTree` (L274, minus `createGranularityTracker`), `scanEntry` (L324), `ScannedEntry` (L340), `scanWorkingTree` (L346), `trackedScanOf` (L370). Their imports move with them: `compareAndRefresh` + `WorkingTreeDelta` (`compare-working-tree-entry.ts`), `CleanOrder`/`configuresFilterDriver`/`inIndexOrder` (`internal/clean-order.ts`), `boundedMapFor` (`internal/concurrency.ts`), `AttributeProvider`/`buildCheckinAttributeProvider` (`internal/read-gitattributes.ts`), `IsVerified` (`internal/smudge-racily-clean.ts`), `escapedPathOf` (`src/domain/git-index/index-path-key.ts`). **Changed** `status.ts`: `scanTrackedTree` creates the tracker and calls `scanTrackedEntries(…, tracker.tick)`; `updateIndexIfAble` passes `verifiedBy(scan)` (behaviour unchanged, racy trigger kept). **Changed** `src/application/primitives/internal/index-lock.ts`: export `withRefreshedStat` (L229); `CommitOptions.verified?: IsVerified`, read by `commitLocked` into `smudgeRacilyClean(ctx, entries, previous, options.verified)`. **Changed** `src/application/commands/commit.ts`: `prepareIndexTree` inserts the scan after `rejectUnmergedIndex`, merges with `withRefreshedStat`, writes iff `scan.refreshed.length > 0 \|\| !fullyValid` (fully valid → `cacheTree: carried`), passes `verified`; `commit` wraps the `prepareIndexTree` call in `withFilterProcessPool` (`internal/filter-process-pool.ts`). Tests: new `test/unit/application/primitives/internal/scan-tracked-entries.test.ts` (memory adapter; skip-worktree skipped, refreshed only for drifted stat-same-content entries, `onScanned` called once per scanned entry, `verifiedBy` true only for `unchanged`); `test/unit/application/commands/commit.test.ts`; `test/unit/application/primitives/internal/index-lock.test.ts` (`verified` passthrough); keep green `status.test.ts`, `status-refresh.test.ts`, `status-clean-order.test.ts`, `status-filter-skip.test.ts`, `smudge-racily-clean.test.ts`; interop `test/integration/commit-cache-tree-interop.test.ts` (rows below) with `status-refresh-interop.test.ts`, `status-racy-clean-interop.test.ts`, `index-racy-smudge-interop.test.ts` kept green | RED first, one per guard: (1) CW2: settled commit, `utimes` moves `b/f`'s mtime, same bytes → `commit({ allowEmpty: true })` rewrites the index; `b/f`'s entry stat equals `lstat`; `TREE` bytes unchanged. (2) CW5: index mtime backdated, nothing moved, fully valid `TREE` → index bytes and inode untouched (guards against copying status's racy trigger). (3) CW6: `b/f` content changed, unstaged → no write, entry stat unchanged. (4) CW8 shape on the memory adapter with a fixed clock (R-949's repro pattern): a same-size rewrite in the index's tick plus another entry's moved stat → written, the racy modified entry has `fileSize: 0`, the refreshed one keeps its size. (5) skip-worktree entry with a drifted stat is not refreshed (`scanEntry`'s skip, now in the moved code). (6) `verified` passthrough: a racy unchanged entry is read once per commit, not twice (count `fs.read` on its path). (7) Refusal ordering: unmerged index → `MERGE_HAS_CONFLICTS` (`data.count`, `data.paths` asserted), zero `lstat` on worktree paths (no refresh ran). Interop (git peer vs tsgit peer, rewritten-or-not by inode, entry stat vs `lstat`, `TREE` bytes, `git fsck` exit 0): CW1–CW4, C4, C5 re-run under the refresh, plus CW2, CW5, CW6, CW7. CW5 backdates `.git/index` with `utimes` in both peers. `reports/api.json` untouched (all symbols internal). **Measure**: `bench:ab` P4→P4b on the 500-dir commit row = the refresh cost (expected +5–7 ms, §D2.5); base→P4b = the net. |
+| **P5** replace writers repair `TREE` | `feat(index): repair the cache-tree on replace writes as unpack_trees does` | `index-lock.ts` (§D3.2); `src/domain/git-index/carry-extensions.ts` (`carryTree` skips `'replace'`; `withRestagedPaths` scoped to `'update'`); `stash.ts` `resetAfterPush` keep-index `restagedPaths`; verifications in `merge.ts`/`apply-merge-to-worktree.ts` `mergeTreesToTree` (U21) and `checkout.ts` `switchBranch` (U2). R-1009 supersedes R-964's divergence clause. Tests `carry-extensions.test.ts` (replace no longer touches `TREE`), `index-lock-cache-tree.test.ts`; interop `test/integration/index-extensions-interop.test.ts` (tighten every `'replace'` row from "valid nodes carry git's oid" to **byte equality**) | Interop rows U1–U21, R1, S1–S4, Q3 (pin-unpack/pin-repair/pin-merge-mixed/pin-sequencer). Each row runs the same git-made start state through tsgit's writer and git's writer in twin repos and compares `TREE` bytes. U5/U6 stay `'update'` (regression rows). If U21 or U2 fails on verification, the fix joins this part (same invariant). **Measure**: the checkout rows (repair adds hashing; expect a small cost, offset by P8). |
+| **P6** `write_index_as_tree` routes | `fix(sequencer): write the updated cache-tree when continuing a stopped pick` | `rebase.ts` `continueStop` (~L731), interactive resume (~L1593); `internal/replay-sequence.ts` finalise (~L403). Folded by R-1011. Under DC-10 (a), the routes reuse P4b's `scanTrackedEntries` + trigger through `writeIndexCacheTree`, and the part follows P4b | Interop Q1/Q2 in `test/integration/index-extensions-interop.test.ts`: `TREE` bytes and `REUC` kept, equal to git's. Under DC-10 (a), Q1r/Q2r (pin-continue-refresh.zsh): a touched clean file's entry stat equals `lstat` after `--continue`, as with git. |
 | **P7** `rm` records `REUC` | `fix(rm): record resolve-undo and run during a pending merge, as git rm does` | `src/application/commands/rm.ts` (`assertNoPendingOperation` except list; `byPath` stage-preserving; `resolveUndo` option); `src/domain/git-index/resolve-undo.ts` `resolveUndoRecordOf` (reuse). Tests `test/unit/application/commands/rm.test.ts`; interop `test/integration/rm-interop.test.ts` | First RED: the stage-collapse hunch (§D5) on a memory index with an unrelated conflicted path. Interop E2/E3 (+E2c/E2r/E2d once pinned): `git ls-files --resolve-undo` equal, `REUC` bytes equal, `git fsck` exit 0. T3 flips from `OPERATION_IN_PROGRESS` to success. |
-| **P8** `FileSystem.write` mode + stat; checkout write path | `perf(checkout): create files with git's mode and stat the written descriptor` | Port `src/ports/file-system.ts` (`WriteOptions`, `write`/`writeStream` signatures); adapters `src/adapters/node/node-file-system.ts` (`write`, `writeStream`), `src/adapters/memory/memory-file-system.ts` (`write`, `writeStream`, mode store), `src/adapters/browser/browser-file-system.ts` (`write`, `writeStream`); callers `src/application/primitives/internal/write-working-tree-file.ts` (`writeRegularFile`, `createEmptyOutput`, `writeServedBlob`, `writeStreamedBlob`, `writeWorkingTreeEntry*`), `internal/write-converted-entry.ts` (`WorkingTreeWriter` return types), `apply-changeset.ts` (`applyWriteEntry`, `buildIndexEntry`), `internal/index-entry-from-stat.ts`. ADR-1013 (port shape, umask fold). Tests: adapter contract suites under `test/unit/adapters/{node,memory,browser}/` (find with `grep -rln "writeStream" test/unit/adapters`), `write-working-tree-file.test.ts`, `apply-changeset.test.ts`; interop `test/integration/blob-streaming-checkout-interop.test.ts` (+ a umask row) | Contract rows per adapter: the returned stat's `size`/`isFile` match; Node `mode` → `0o666 & ~umask` / `0o777 & ~umask` (read the current umask; `process.umask(mask)` throws inside worker threads, so the restrictive-umask row lives in the interop test's child process); an existing file keeps its mode (`open` ignores `mode`, so the umask row must start absent); the leaf-symlink refusal is unchanged (`PERMISSION_DENIED`); ENOENT parent → created once. Checkout: no `chmod` call (spy); the index entry stat equals `lstat` afterwards (ino/size/mtime). Interop M1: tsgit checkout under umask 027 → `640`/`750` (POSIX only; skip on Windows by `process.platform`). Windows: no `PathPolicy` flag (§D6.1); the PR must call out the Windows CI legs. `reports/api.json`. **Measure**: checkout rows. Target ~71 µs/file. |
+| **P8** `FileSystem.write` mode + stat; checkout write path | `perf(checkout): create files with git's mode and stat the written descriptor` | Port `src/ports/file-system.ts` (`WriteOptions`, `write`/`writeStream` signatures); adapters `src/adapters/node/node-file-system.ts` (`write`, `writeStream`), `src/adapters/memory/memory-file-system.ts` (`write`, `writeStream`, mode store), `src/adapters/browser/browser-file-system.ts` (`write`, `writeStream`); callers `src/application/primitives/internal/write-working-tree-file.ts` (`writeRegularFile`, `createEmptyOutput`, `writeServedBlob`, `writeStreamedBlob`, `writeWorkingTreeEntry*`), `internal/write-converted-entry.ts` (`WorkingTreeWriter` return types), `apply-changeset.ts` (`applyWriteEntry`, `buildIndexEntry`), `internal/index-entry-from-stat.ts`. R-1013 (port shape, umask fold). Tests: adapter contract suites under `test/unit/adapters/{node,memory,browser}/` (find with `grep -rln "writeStream" test/unit/adapters`), `write-working-tree-file.test.ts`, `apply-changeset.test.ts`; interop `test/integration/blob-streaming-checkout-interop.test.ts` (+ a umask row) | Contract rows per adapter: the returned stat's `size`/`isFile` match; Node `mode` → `0o666 & ~umask` / `0o777 & ~umask` (read the current umask; `process.umask(mask)` throws inside worker threads, so the restrictive-umask row lives in the interop test's child process); an existing file keeps its mode (`open` ignores `mode`, so the umask row must start absent); the leaf-symlink refusal is unchanged (`PERMISSION_DENIED`); ENOENT parent → created once. Checkout: no `chmod` call (spy); the index entry stat equals `lstat` afterwards (ino/size/mtime). Interop M1: tsgit checkout under umask 027 → `640`/`750` (POSIX only; skip on Windows by `process.platform`). Windows: no `PathPolicy` flag (§D6.1); the PR must call out the Windows CI legs. `reports/api.json`. **Measure**: checkout rows. Target ~71 µs/file. |
 | **P9** literal `add` single stat + pool | `perf(add): stat each literal path once and stage literals through the pool` | `src/application/commands/add.ts` `allLiteralsAreFiles`, `stageLiterals`, `stageOne`, `stageFromStat`, `freshStatOfSameKind`, `dispatchInCleanOrder`. Tests `test/unit/application/commands/add.test.ts`, `add-clean-order.test.ts` (slow-lstat proxy pattern for order under `safeCrlf: true`) | RED: an `lstat`-counting proxy → 1 call per literal (today 3). Order: outcomes and loose-object creation order under `safeCrlf: true` stay in index order (reuse the slow-proxy test). `PATHSPEC_NO_MATCH` data asserted for a missing literal. `add-interop` stays green. **Measure**: the literal-add row. |
-| **P10** joins + comparator | `perf(status): merge-join the sorted index and tree sequences` | `src/application/primitives/compute-changeset.ts` `computeChangeset`; `src/domain/diff/index-diff.ts` `diffIndexAgainstTreeBy`; `src/application/commands/status.ts` `buildChanges`; comparator `src/domain/git-index/index-writer.ts` `compareEntryPath`/`pathComparatorFor` | **Benefit unproven** (< 1% frames). Properties: join result = the old Map/Set result over arbitrary sorted pairs (`compute-changeset.properties.test.ts`, `index-diff.properties.test.ts`); `computeChangeset` output bytewise-ordered for surrogate vs U+E000+ paths (example + property). Gate: status/checkout rows. ADR-1017: keep only what `bench:ab` (5 rounds) shows above noise, or what moves output into git's byte-order sorting (a faithfulness fix). The PR reports each piece kept or dropped, with numbers. |
-| **P11** ignore matcher + `ancestorsOf` | `perf(ignore): scan ignore rules backward and stop at the first match` | `src/domain/ignore/match.ts` `lastMatch`; `src/domain/ignore/matcher-stack.ts` `matchInStackVerbose`; new `src/domain/ignore/ancestors-of.ts` used by `internal/ignore-evaluator.ts` and `is-ignored.ts` (delete both private copies; their existing Stryker comments go with the deleted code) | **Benefit unproven** (0.9%). Property tests of §D9. `is-ignored` provenance (`level`, `ruleIndex`) unchanged. Existing ignore interop stays green. ADR-1017 gate: kept only on a measured gain. |
-| **P12** benches | `test(bench): price wide commits, literal add, and directional mixed checkouts` | `test/bench/commit.bench.ts`, `test/bench/add.bench.ts`, `test/bench/checkout.bench.ts`; `test/bench/support/write-scratch.ts` (`buildWideCommitScratch`, `buildLiteralAddScratch`, `buildMixedCheckoutScratch`, ADR-1015) | No per-iteration hooks (memory: vitest bench hooks are dead); setup in the factory; teardown synchronous. Reset strategy per ADR-1015 (pre-built copy pool; checkout+reset pairs minus a reset-only row if iterations cannot be capped). Landing this part **first** (before P1) gives the orchestrator before/after rows for every perf part. Order: P12, P1, P2, P3, P4, P4b, P5, P6, P7, P8, P9, P10, P11. |
+| **P10** joins + comparator | `perf(status): merge-join the sorted index and tree sequences` | `src/application/primitives/compute-changeset.ts` `computeChangeset`; `src/domain/diff/index-diff.ts` `diffIndexAgainstTreeBy`; `src/application/commands/status.ts` `buildChanges`; comparator `src/domain/git-index/index-writer.ts` `compareEntryPath`/`pathComparatorFor` | **Benefit unproven** (< 1% frames). Properties: join result = the old Map/Set result over arbitrary sorted pairs (`compute-changeset.properties.test.ts`, `index-diff.properties.test.ts`); `computeChangeset` output bytewise-ordered for surrogate vs U+E000+ paths (example + property). Gate: status/checkout rows. R-1017: keep only what `bench:ab` (5 rounds) shows above noise, or what moves output into git's byte-order sorting (a faithfulness fix). The PR reports each piece kept or dropped, with numbers. |
+| **P11** ignore matcher + `ancestorsOf` | `perf(ignore): scan ignore rules backward and stop at the first match` | `src/domain/ignore/match.ts` `lastMatch`; `src/domain/ignore/matcher-stack.ts` `matchInStackVerbose`; new `src/domain/ignore/ancestors-of.ts` used by `internal/ignore-evaluator.ts` and `is-ignored.ts` (delete both private copies; their existing Stryker comments go with the deleted code) | **Benefit unproven** (0.9%). Property tests of §D9. `is-ignored` provenance (`level`, `ruleIndex`) unchanged. Existing ignore interop stays green. R-1017 gate: kept only on a measured gain. |
+| **P12** benches | `test(bench): price wide commits, literal add, and directional mixed checkouts` | `test/bench/commit.bench.ts`, `test/bench/add.bench.ts`, `test/bench/checkout.bench.ts`; `test/bench/support/write-scratch.ts` (`buildWideCommitScratch`, `buildLiteralAddScratch`, `buildMixedCheckoutScratch`, R-1015) | No per-iteration hooks (memory: vitest bench hooks are dead); setup in the factory; teardown synchronous. Reset strategy per R-1015 (pre-built copy pool; checkout+reset pairs minus a reset-only row if iterations cannot be capped). Landing this part **first** (before P1) gives the orchestrator before/after rows for every perf part. Order: P12, P1, P2, P3, P4, P4b, P5, P6, P7, P8, P9, P10, P11. |
 
 ## Decisions
 
-Adopted under ADR-226 because the pins settle them, recorded in the ADRs below: subtree order, entry counts, the
+Adopted under R-226 because the pins settle them, recorded in the ADRs below: subtree order, entry counts, the
 commit write timing (before the hook and the refusals, C4/C5/C8), no write when nothing changed (CW1/CW3/CW5/CW6), the
 REPAIR rule for replace writers (§D1.4), `REUC` kept by commit (E5).
 
 | # | Subject | ADR | Chosen |
 |---|---|---|---|
-| — | `commit` maintains `TREE`, writes it before the hook; ITA exclusion (**user-ratified fold**) | ADR-1007 | port `update_one`; ITA left out, chain invalid (§D2, R10) |
-| DC-1 | `FileSystem.write` port shape; checkout creation mode with umask, no `chmod` (**user-ratified fold**) | ADR-1013 | (a) widen `write`/`writeStream`: `options?: { mode }`, resolve `FileStat` (§D6.1) |
-| DC-2 | `commit`'s index-write trigger vs git's refresh | ADR-1008 | (b) port the refresh, reuse `compareAndRefresh`; write iff refreshed ∨ not fully valid (§D2.5, P4b). User-ratified against the designer's (a) |
-| — | Replace writers repair `TREE` | ADR-1009 | git's REPAIR rule; supersedes ADR-964's divergence clause only (§D3) |
-| DC-3 | `UNTR` maintenance | ADR-1014 | (a) keep forward-or-drop; named, bounded divergence (§D1.5) |
-| DC-4 | Freshen on the valid-subtree skip | ADR-1010 | (a) existence check only, no `utime` (§D2.3) |
-| DC-5 | `write_index_as_tree` routes (sequencer `--continue`) | ADR-1011 | (a) fold P6 (§D3.4) |
-| — | `rm` records `REUC`, runs during pending operations (**user-ratified fold**) | ADR-1012 | fold (§D5, P7) |
-| DC-6 | Checkout bench reset strategy | ADR-1015 | (a) pre-built copy pool, falling back to (b) checkout+reset pairs minus a reset-only row (§D10) |
-| DC-7 | Mixed-changeset fixture | ADR-1015 | (a) write-scratch builder (§D10) |
-| DC-8 | Buffered-write threshold | ADR-1016 | (a) `BUFFERED_WRITE_LIMIT = 1 MiB` (§D6.2) |
-| DC-9 | Parts with an unproven benefit (P10, P11) | ADR-1017 | (a) implement, keep only a measured gain or a byte-order fix (§D8, §D9) |
+| — | `commit` maintains `TREE`, writes it before the hook; ITA exclusion (**user-ratified fold**) | R-1007 | port `update_one`; ITA left out, chain invalid (§D2, R10) |
+| DC-1 | `FileSystem.write` port shape; checkout creation mode with umask, no `chmod` (**user-ratified fold**) | R-1013 | (a) widen `write`/`writeStream`: `options?: { mode }`, resolve `FileStat` (§D6.1) |
+| DC-2 | `commit`'s index-write trigger vs git's refresh | R-1008 | (b) port the refresh, reuse `compareAndRefresh`; write iff refreshed ∨ not fully valid (§D2.5, P4b). User-ratified against the designer's (a) |
+| — | Replace writers repair `TREE` | R-1009 | git's REPAIR rule; supersedes R-964's divergence clause only (§D3) |
+| DC-3 | `UNTR` maintenance | R-1014 | (a) keep forward-or-drop; named, bounded divergence (§D1.5) |
+| DC-4 | Freshen on the valid-subtree skip | R-1010 | (a) existence check only, no `utime` (§D2.3) |
+| DC-5 | `write_index_as_tree` routes (sequencer `--continue`) | R-1011 | (a) fold P6 (§D3.4) |
+| — | `rm` records `REUC`, runs during pending operations (**user-ratified fold**) | R-1012 | fold (§D5, P7) |
+| DC-6 | Checkout bench reset strategy | R-1015 | (a) pre-built copy pool, falling back to (b) checkout+reset pairs minus a reset-only row (§D10) |
+| DC-7 | Mixed-changeset fixture | R-1015 | (a) write-scratch builder (§D10) |
+| DC-8 | Buffered-write threshold | R-1016 | (a) `BUFFERED_WRITE_LIMIT = 1 MiB` (§D6.2) |
+| DC-9 | Parts with an unproven benefit (P10, P11) | R-1017 | (a) implement, keep only a measured gain or a byte-order fix (§D8, §D9) |
 
 ### Decision candidates
 
@@ -1021,7 +1021,7 @@ One open, surfaced by this revision.
 
 | # | Subject | Options | Recommendation |
 |---|---|---|---|
-| **DC-10** | Refresh on the sequencer `--continue` routes. ADR-1008 covers `commit`; ADR-1011 folds P6 for `TREE` and `REUC` only. git's `cherry-pick --continue` and `rebase --continue` refresh a touched clean file's stat (pin-continue-refresh.zsh, 2×). tsgit's do not (`compareAndRefresh`'s `refreshed` is consumed only by `status.ts`) | (a) P6 routes run P4b's scan and the same trigger through `writeIndexCacheTree`; interop Q1r/Q2r; (b) P6 writes `TREE` only (write iff not fully valid), refresh-at-continue filed as a follow-up; (c) refresh on `rebase --continue` only | **(a)**: ADR-226 points there, the code is P4b's helper plus a trigger, and P6 already touches each route. Cost: one `lstat` per entry per `--continue`, as git pays. (b) leaves a pinned gap on routes this PR edits. (c) has no basis in the pins: both routes refresh. |
+| **DC-10** | Refresh on the sequencer `--continue` routes. R-1008 covers `commit`; R-1011 folds P6 for `TREE` and `REUC` only. git's `cherry-pick --continue` and `rebase --continue` refresh a touched clean file's stat (pin-continue-refresh.zsh, 2×). tsgit's do not (`compareAndRefresh`'s `refreshed` is consumed only by `status.ts`) | (a) P6 routes run P4b's scan and the same trigger through `writeIndexCacheTree`; interop Q1r/Q2r; (b) P6 writes `TREE` only (write iff not fully valid), refresh-at-continue filed as a follow-up; (c) refresh on `rebase --continue` only | **(a)**: R-226 points there, the code is P4b's helper plus a trigger, and P6 already touches each route. Cost: one `lstat` per entry per `--continue`, as git pays. (b) leaves a pinned gap on routes this PR edits. (c) has no basis in the pins: both routes refresh. |
 
 ## Test strategy
 
@@ -1059,14 +1059,14 @@ One open, surfaced by this revision.
   in-invariant and fixed in P5, which may grow that part.
 - **Port widening.** Every `FileSystem` implementation outside the repo (user adapters) must now return a stat from
   `write`/`writeStream`. It is a breaking change for third-party adapters (semver-major signal for the PR), accepted
-  in ADR-1013.
+  in R-1013.
 - **Windows.** `mode` at create and `handle.stat()` on Windows are verified only by CI's Windows legs (memory hint).
   The PR body must ask for them.
 - **Size caps.** P2/P3 add domain code. Expect a `chore(size)` bump, attributed.
 
 ## Out of scope
 
-- `UNTR` maintenance (ADR-1014).
+- `UNTR` maintenance (R-1014).
 - `core.trustctime` (not read by tsgit; §D11).
 - Partial commits (`commit <paths>`, `-a`, `--only`): tsgit `CommitOptions` has no such mode. git's `COMMIT_PARTIAL`
   path writes a temporary index and is not modelled.

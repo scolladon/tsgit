@@ -8,7 +8,7 @@ trigger: a change adds work per entry to code the tree walk calls, and the comma
 evidence:
   - docs/design/is-ignored-leading-directory.md:628-634
   - test/bench/ignore-leading-directory.bench.ts:17-19
-  - docs/adr/1278-the-ignore-session-keeps-one-outcome-per-directory-chain.md
+  - docs/RULINGS.md:1284
 source: { run: is-ignored-leading-directory, phase: implementation, date: 2026-11-26 }
 status: active
 supersedes: []
@@ -46,5 +46,5 @@ Treat a ratio above 1 at either depth as a regression to fix in the change, what
 same count of ignored entries from each.
 `test/bench/ignore-leading-directory.bench.ts:17-19` — the fixture: 20 packages of 10 libraries of
 100 files, every entry two levels deep.
-`docs/adr/1278-the-ignore-session-keeps-one-outcome-per-directory-chain.md` — the decision the
+`R-1278` — the decision the
 measurement led to.

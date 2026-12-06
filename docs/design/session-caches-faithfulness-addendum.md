@@ -20,8 +20,8 @@
 **Post-review corrections** block, which is authoritative where its body disagrees) was
 implemented, reviewed to convergence, refactored and documented (worktree head `b80d85f9`). The
 user folded eleven more items into the same PR. This addendum designs them; it amends nothing
-in the parent design except where an item names the ADR it re-opens (H → ADR-851, O →
-ADR-851/852, M → ADR-855, D/E → ADR-857's out-of-scope paragraph).
+in the parent design except where an item names the ADR it re-opens (H → R-851, O →
+R-851/R-852, M → R-855, D/E → R-857's out-of-scope paragraph).
 
 Environment for every number below: Apple M3 Pro, macOS, Node 22.22.3, `git version 2.55.0`.
 Every git probe ran in a `mktemp -d` throwaway with `HOME` isolated, `GIT_CONFIG_NOSYSTEM=1`,
@@ -52,18 +52,18 @@ configuration run twice with identical results. Git source quotes are from the `
 
 ### Constraints this design lives under
 
-- **ADR-226** git-faithfulness binds data, on-disk state, refusal conditions and message formats;
-  **ADR-249** structured data only — every refusal below carries fields the caller composes git's
+- **R-226** git-faithfulness binds data, on-disk state, refusal conditions and message formats;
+  **R-249** structured data only — every refusal below carries fields the caller composes git's
   lines from; nothing returns a rendered string.
-- **ADR-850** config epoch (gate-armed; primitive-only sessions keep per-read stats) — N and M
-  are measured against its wording. **ADR-851** entry-first cache bounds, valve-ordering pinned
-  by test — H and O amend its numbers, never its principle. **ADR-852** delta-base cache sized
-  from `core.deltaBaseCacheLimit`, family total 136 MiB — O re-opens the total. **ADR-854**
-  `{ type, content }` cache value — A must not reintroduce a header-prefixed buffer. **ADR-855**
-  "shared only within the command" — M. **ADR-857** git's expire model; its Consequences name D
-  and E as open. **ADR-859/862** the repo-settings class tier — E moves where `reflog expire`
-  reaches it. **ADR-860/861** `branch.create` start-point typing and the
-  `UNEXPECTED_OBJECT_TYPE` reuse — the precedent B and C follow. **ADR-637** (carried forward)
+- **R-850** config epoch (gate-armed; primitive-only sessions keep per-read stats) — N and M
+  are measured against its wording. **R-851** entry-first cache bounds, valve-ordering pinned
+  by test — H and O amend its numbers, never its principle. **R-852** delta-base cache sized
+  from `core.deltaBaseCacheLimit`, family total 136 MiB — O re-opens the total. **R-854**
+  `{ type, content }` cache value — A must not reintroduce a header-prefixed buffer. **R-855**
+  "shared only within the command" — M. **R-857** git's expire model; its Consequences name D
+  and E as open. **R-859/R-862** the repo-settings class tier — E moves where `reflog expire`
+  reaches it. **R-860/R-861** `branch.create` start-point typing and the
+  `UNEXPECTED_OBJECT_TYPE` reuse — the precedent B and C follow. **R-637** (carried forward)
   local-only `readConfig` scope — D inherits it.
 - **Hot-path rule** (Post-review correction 8): no extracted `async` tier on a per-object read.
   A touches `resolveObjectContentWithDepth` and adds no `await`.
@@ -117,9 +117,9 @@ Claims in the brief that the pins or measurements did not bear out:
 8. **(K)** confirmed at 31 lines. It runs once per `reflog expire` command and its loop body
    awaits file and commit reads; it is not a per-object hot path.
 9. **(N) not reproduced.** The verdict is computed **once**. With `deltaBaseCacheMaxBytes`
-   supplied (ADR-858: the budget reads no config) the primitive-only first `readObject` issues
+   supplied (R-858: the budget reads no config) the primitive-only first `readObject` issues
    exactly `stat, readUtf8`; without it the second `stat` belongs to `deltaBaseCacheBudgetFor`'s
-   own `readConfig`, which pays the primitive-only per-read stat ADR-850 documents. The
+   own `readConfig`, which pays the primitive-only per-read stat R-850 documents. The
    `.then` that reconciles the absent sentinel is registered on the verdict promise before the
    caller's `await`, so it runs first and `createPackRegistry`'s check joins the settled entry.
    Same result for `writeObject`, concurrent reads, and an absent config file.
@@ -129,7 +129,7 @@ Claims in the brief that the pins or measurements did not bear out:
     real `flattenTree` output.
 11. **(H) the memo has the same width defect.** A typical commit (216-char message, one parent)
     sizes to 512 B at sha1 but 536 B at sha256; `32 768 × 536 = 17 563 648 > 16 777 216`, so at
-    sha256 the byte valve binds at 31 300 entries — the ordering ADR-851's invariant test pins at
+    sha256 the byte valve binds at 31 300 entries — the ordering R-851's invariant test pins at
     sha1 only.
 
 ---
@@ -162,7 +162,7 @@ Claims in the brief that the pins or measurements did not bear out:
 |---|---|---|
 | I structural `isObjectNotFound` | **Narrow behaviour change** — foreign-graph and duck-typed errors now classify as missing at ten sites; feature-scoped review of those sites | P13 |
 | A size-lying loose header | **Behaviour change** (refusals removed for blobs, a size value changes) | P14 |
-| H width-derived valves | **Tuning fix** — no git-observable change; amends ADR-851's defaults at sha256 | P15 |
+| H width-derived valves | **Tuning fix** — no git-observable change; amends R-851's defaults at sha256 | P15 |
 | O memo accounting | per DC-O1: **tuning change** (a) or **docs-only** (c) | P15 |
 | F symlink fall-through | **Behaviour change** (refusal removed; resolution moves toward git) | P16 |
 | M HEAD-slot epoch | per DC-M1: **docs-only** (a) or **behaviour change** (b) | P16 |
@@ -301,7 +301,7 @@ truncated/padded bytes (or dies). An under-running commit body refuses in tsgit 
 `log`/`show -s`/`status`/`commit` accept its padded buffer. Claims in `(2^53, 2^64)` refuse
 `invalid size` in `parseHeader` (not representable as a `number`) where git's header tier prints
 them. `INVALID_OBJECT_HEADER` carries no `id`; git's `corrupt loose object '<oid>'` line is
-composed by the caller from the id it asked for (ADR-249).
+composed by the caller from the id it asked for (R-249).
 
 **Threat model.** The header claim is attacker-controlled (a planted `.git`, a crafted loose
 file). After this change no tsgit code sizes an allocation from it: the loose arm allocates what
@@ -348,7 +348,7 @@ await updateTagRef(ctx, name, id, input.force === true, `tag: ${input.name}`);  
 ```
 
 Refusal: `OBJECT_NOT_FOUND { id }` — the existing code; git's line needs the ref name, which the
-caller holds (ADR-249, ADR-861's reasoning). No new code, no `api.json` change.
+caller holds (R-249, R-861's reasoning). No new code, no `api.json` change.
 
 ---
 
@@ -615,8 +615,8 @@ materialised body.
   values git prints, travel inside `reason`,
   as the tag parser's `invalid object type: <name>` already does, the name passed through
   `sanitizeForDisplay` (`domain/error.ts:124`); its `fatal:` line composes from the id and the ref
-  name (ADR-249).
-- Non-commit on a branch: `UNEXPECTED_OBJECT_TYPE { expected: 'commit', actual, id }` (ADR-861).
+  name (R-249).
+- Non-commit on a branch: `UNEXPECTED_OBJECT_TYPE { expected: 'commit', actual, id }` (R-861).
 - A size-lying loose object (A) of any type refuses `OBJECT_HASH_MISMATCH`: the buffered arm hashes
   the stored bytes before it splits them, the stream arm hashes the stored header. That git refuses
   such a target follows from `parse_object`; its exact lines for a size-lying target are not among
@@ -708,7 +708,7 @@ clock at probe time). Cells list the entries **kept**.
 | D10f | `[gc "refs/tags/*"] reflogExpire = bogus` (non-matching) | 128 `'bogus' for 'gc.refs/tags/*.reflogExpire' …` (subsection verbatim) | patterns validated whether or not they match |
 | D10g | `bogus` + both flags explicit | 128 | config parsed before options |
 | D10h / D10i | `NEVER` / `120.days.ago` then `never` | all 7 / all 7 | valid duplicates are last-wins |
-| D11 / D11c / D11d | lowercase keys; `-c gc.reflogExpire=never -c …Unreachable=never`; `~/.gitconfig` never/never | all 7 each | all scopes honoured (tsgit: local only — ADR-637 residual) |
+| D11 / D11c / D11d | lowercase keys; `-c gc.reflogExpire=never -c …Unreachable=never`; `~/.gitconfig` never/never | all 7 each | all scopes honoured (tsgit: local only — R-637 residual) |
 | D12 / D12b | `refs/stash` log, no config; global 45/15 | all 7 / all 7 | stash never expires unless configured **by pattern** |
 | D12c / D12d | `[gc "refs/stash"] reflogExpire = 45.days.ago`; `--expire=45.days.ago` | e6 e7 / e6 e7 | |
 | D13 / D13b | `HEAD` log, defaults; `[gc "HEAD"]` never/never | e6 e7 / all 7 | pattern matched against `HEAD` |
@@ -780,10 +780,10 @@ D15), builds the policy. `expireTargets` calls `policy.cutoffsFor(ref)` per targ
 **resolved** refname (E) — `reflog_expire_options_set_refname(&cb.opts, ref)` receives the
 `dwim_log` result.
 
-**Residuals recorded.** Local-only scope (D11c/D11d, ADR-637's recorded divergence). The eager
+**Residuals recorded.** Local-only scope (D11c/D11d, R-637's recorded divergence). The eager
 gate still reports a malformed streaming `[core]` class before a malformed `gc.reflogExpire`
 regardless of line order, where git's `reflog_expire_config` falls back to
-`git_default_config` in file order — the same shape as ADR-859's ordering residual. tsgit's `gc`
+`git_default_config` in file order — the same shape as R-859's ordering residual. tsgit's `gc`
 does not run a reflog expire (git's does); unchanged.
 
 ---
@@ -988,10 +988,10 @@ export const memoByteValve = (ctx: Context): number =>
 ```
 
 The surcharge multiplies the **dial-derived** count, never a caller's explicit
-`parsedObjectMemoMaxEntries`: an explicit entry cap must not grow the byte valve (ADR-851 keeps
+`parsedObjectMemoMaxEntries`: an explicit entry cap must not grow the byte valve (R-851 keeps
 `deltaCacheMaxBytes` as the one dial that scales bytes).
 
-- At sha1 every number is byte-identical to ADR-851's (8 MiB, 16 MiB, 32 768); at sha256 the
+- At sha1 every number is byte-identical to R-851's (8 MiB, 16 MiB, 32 768); at sha256 the
   FlatTree admits 51 002 reference files (sha1: 51 149) and the memo admits its full 32 768
   typical commits with the valve exactly equal to `entries × 536`.
 - `memoMaxEntries` no longer derives from `memoByteValve` (which now depends on it); both derive
@@ -1093,16 +1093,16 @@ returns a trusted slot with zero I/O; nothing at the end of a command clears it.
 therefore **gate to gate** on every adapter — on Node the next gate's `lstat` identity check
 refreshes it; on `ino === 0` adapters the next gate re-reads. Pinned live on the memory adapter:
 after a gated command, a raw HEAD rewrite is invisible to primitive reads until the next gate.
-The docstring (`:120-127`, `:148-155`), ADR-855 ("shared only within the command") and ledger L1
+The docstring (`:120-127`, `:148-155`), R-855 ("shared only within the command") and ledger L1
 ("trusted for the rest of that command") all say *command*. This is the same shape as the config
-epoch, whose own contract (ADR-850, ledger L2) reads "a raw external write is seen at the next
+epoch, whose own contract (R-850, ledger L2) reads "a raw external write is seen at the next
 operational gate".
 
 No "command end" exists to hook: the parent design rejected facade-`guard()` scoping (no
 post-call hook; command functions called directly bypass the facade).
 
 Change per DC-M1. Under (a): the two docstrings, ledger L1, `internals.md`'s HEAD-slot paragraph
-and a correction note on ADR-855 state "trusted from a gate until the next gate, our own HEAD
+and a correction note on R-855 state "trusted from a gate until the next gate, our own HEAD
 write, or an `lstat` failure — primitive reads between commands are served from it"; a
 `head-file.test.ts` case pins exactly that (gate → raw rewrite → `readHeadFile` returns the old
 content → next `validateHead` returns the new). Under (b): `readHeadFile` trusts a slot only when
@@ -1165,11 +1165,11 @@ paths) and 239 B/entry (39-char paths) against the sizer's 163 / 189 B — 1.32�
   there, bounded by the entry cap); the valve and the documented family total become honest
   (136 → ≈ 158 MiB with the FlatTree left as is). One real change: a walk of atypically large
   entries (e.g. 4 KiB messages) now binds at an honest ≈ 37.7 MiB instead of ≈ 18 MiB real.
-  Amends ADR-851 ("16 MiB valve") and ADR-852 (family total). The valve-ordering invariant test
+  Amends R-851 ("16 MiB valve") and R-852 (family total). The valve-ordering invariant test
   keeps its shape with the new constant.
 - **(b) Correct the constants and keep the 16 MiB valve.** The derived cap drops to
   ≈ 13 900 entries: the medium fixture's 5 000-commit walk still fits, a 20 000-commit walk
-  re-enters the LRU cliff ADR-851 removed.
+  re-enters the LRU cliff R-851 removed.
 - **(c) Document the gap.** Constants unchanged; `object-caches.ts` states that the valve is a
   *charged* proxy and records the measured ratios; `internals.md` / `performance.md` state the
   real ceiling (≈ 38 MiB memo, ≈ 1.3× FlatTree) beside the 136 MiB charged total. No behaviour
@@ -1475,7 +1475,7 @@ and precedence, stash, defaults, target resolution, no-ref behaviour, class orde
 `primitives/internals.md` (F RefStore HEAD paragraph; M HEAD-slot epoch; H/O budgets and family
 total); `docs/understand/performance.md:59` (family total); `docs/use/errors.md` rows named in
 each part; a 5.0 migration-note line for every behaviour change a caller can observe (A, B, C,
-D, E, F). ADR-851/852/855/857 correction notes are written by the decisions phase with the new
+D, E, F). R-851/R-852/R-855/R-857 correction notes are written by the decisions phase with the new
 ADRs, not by the docs phase.
 
 ---
@@ -1488,60 +1488,60 @@ The user decided every candidate below. One deviates from this design's recommen
 
 - **DC-A1 (b)** — type-directed: a size-lying loose blob takes git's streaming contract (real bytes
   served, never cached, `verifyHash` hashes the stored header); commit/tree/tag keep the refusal.
-  ADR-863.
+  R-863.
 - **DC-A2 (a)** — `catFile`'s `size` reports the stored header claim; `readObjectMetadata` stays
-  content-derived. ADR-863.
+  content-derived. R-863.
 - **DC-C1 (a)** — full `parse_object` parity, **deviating from the recommended (b)**: the target
   exists and its hash verifies; `HEAD` and `refs/heads/*` also need a commit, a tag object not
   peeled; verification precedes the CAS; the C8 residual is removed. Section C is rewritten for it.
   Follow-up ratified the same day: a commit or tag target must also pass git's
-  `parse_commit_buffer` / `parse_tag_buffer` acceptance, transcribed, not tsgit's parser. ADR-864.
+  `parse_commit_buffer` / `parse_tag_buffer` acceptance, transcribed, not tsgit's parser. R-864.
 - **DC-C2 (c)** — `updateRef` plus `clone`'s `writeRef` and `applyRemoteHead`'s detached arm.
-  ADR-864.
+  R-864.
 - **DC-D1 (a)** — follow the binary: git ≥ 2.50's effective defaults, total 30 days, unreachable
   90 days. Verified in git's source: v2.49.0 `builtin/reflog.c:311-312` set unreachable = now − 30 d
   and total = now − 90 d; v2.50.0, v2.55.0 and `master` `reflog.h:25-28` `REFLOG_EXPIRE_OPTIONS_INIT`
   set total = now − 30 d and unreachable = now − 90 d; `Documentation/config/gc.adoc` on `master`
-  still documents 90/30. An upstream regression; faithfulness binds to the binary (ADR-226).
-  ADR-865.
-- **DC-D2 (a)** — `CONFIG_BAD_DATE_VALUE` gains optional `key`, `source`, `line`. ADR-866.
+  still documents 90/30. An upstream regression; faithfulness binds to the binary (R-226).
+  R-865.
+- **DC-D2 (a)** — `CONFIG_BAD_DATE_VALUE` gains optional `key`, `source`, `line`. R-866.
 - **DC-D3 (b)** — `name-rev`'s matcher promoted to a shared `domain/refs/ref-glob.ts` with bracket
-  expressions and backslash escapes; `name-rev` re-pointed. ADR-866.
-- **DC-E1 (a)** — full `repo_dwim_log` transcription. ADR-867.
+  expressions and backslash escapes; `name-rev` re-pointed. R-866.
+- **DC-E1 (a)** — full `repo_dwim_log` transcription. R-867.
 - **DC-E2 (a)** — `expire` with no ref and no `all` is a no-op `{ removed: 0, kept: 0 }`; the
-  repo-settings class is not reached. ADR-867.
-- **DC-H1 (a)** — width surcharge. ADR-869.
+  repo-settings class is not reached. R-867.
+- **DC-H1 (a)** — width surcharge. R-869.
 - **DC-I1 (a)** — `errorDataCode` moves to `src/domain/`; `isObjectNotFound` becomes structural.
-  ADR-870.
-- **DC-M1 (a)** — document the gate-to-gate epoch and pin it by test; correction note on ADR-855.
+  R-870.
+- **DC-M1 (a)** — document the gate-to-gate epoch and pin it by test; correction note on R-855.
 - **DC-N1 (a)** — regression pin only, no runtime change.
 - **DC-O1 (a)** — parsed-memo constants corrected to the measured overhead, the 32 768
   dial-derived entry count kept, valve = entries × honest typical bytes (≈ 37.7 MiB at sha1),
-  documented cache family total 136 → ≈ 158 MiB. ADR-869.
+  documented cache family total 136 → ≈ 158 MiB. R-869.
 
-F (symlinked `HEAD` fall-through) carried no candidate; it is recorded as ADR-868.
+F (symlinked `HEAD` fall-through) carried no candidate; it is recorded as R-868.
 
 Decided with the user after this design (2026-09-14), specified in
 [Ref write and delete semantics, and memory-adapter parity](#ref-write-and-delete-semantics-and-memory-adapter-parity-u1u6):
 
-- **G1 (b)** — the memory adapter follows symlinks on read. Widened by U1. ADR-872.
-- **G2 (b)** — a null new id deletes the ref. ADR-871.
-- **U1** — the memory adapter resolves every path component; write leaves stay no-follow. ADR-872.
+- **G1 (b)** — the memory adapter follows symlinks on read. Widened by U1. R-872.
+- **G2 (b)** — a null new id deletes the ref. R-871.
+- **U1** — the memory adapter resolves every path component; write leaves stay no-follow. R-872.
 - **U2** — memory read-side and loop refusal codes match the Node adapter's explicit errno mapping (Y4–Y8);
-  create-surface codes stay under ADR-811 (O4 (a)). ADR-872.
-- **U3** — a delete of an absent ref is a no-op; commands keep their own refusals. ADR-871.
+  create-surface codes stay under R-811 (O4 (a)). R-872.
+- **U3** — a delete of an absent ref is a no-op; commands keep their own refusals. R-871.
 - **U4** — a packed ref's delete rewrites `packed-refs` under `packed-refs.lock` (and the loose ref's
-  lock); `fetch --prune`'s special case removed. ADR-871.
+  lock); `fetch --prune`'s special case removed. R-871.
 - **U5** — `updateRef` dereferences symbolic refs as git's transaction splits them, `noDeref` added;
-  callers classified (A 4, B 7, C 10, D 5, E 1). ADR-871.
-- **U6** — every delete path writes the coupled `logs/HEAD` entry. ADR-871.
-- **O1 (a)** — `branch.rename` writes git's two `logs/HEAD` entries (a fix; tsgit writes none). ADR-871.
-- **O2 (a)** — memory `mkdir` follows a symlink leaf as the Node adapter does. ADR-872.
-- **O3 (a)** — `remote.rename`'s packed-only refusal removed with U4. ADR-871.
-- **O4 (a)** — ADR-811 kept; memory create-surface codes unchanged. ADR-872.
+  callers classified (A 4, B 7, C 10, D 5, E 1). R-871.
+- **U6** — every delete path writes the coupled `logs/HEAD` entry. R-871.
+- **O1 (a)** — `branch.rename` writes git's two `logs/HEAD` entries (a fix; tsgit writes none). R-871.
+- **O2 (a)** — memory `mkdir` follows a symlink leaf as the Node adapter does. R-872.
+- **O3 (a)** — `remote.rename`'s packed-only refusal removed with U4. R-871.
+- **O4 (a)** — R-811 kept; memory create-surface codes unchanged. R-872.
 
-- **O5 (a)** — reftable `branch.rename` writes git's reftable branch-log shape; files keeps the files shape. ADR-871.
-- **O6 (a)** — `remote.rename` moves tracking refs, their logs and `<remote>/HEAD` as git does per backend. ADR-871.
+- **O5 (a)** — reftable `branch.rename` writes git's reftable branch-log shape; files keeps the files shape. R-871.
+- **O6 (a)** — `remote.rename` moves tracking refs, their logs and `<remote>/HEAD` as git does per backend. R-871.
 
 ### Candidates as tabled
 
@@ -1551,16 +1551,16 @@ Decided with the user after this design (2026-09-14), specified in
 | DC-A2 | What `catFile`'s entry `size` reports for a size-lying blob | (a) The stored header claim (git `--batch`, `-s`, `ls-tree -l`); `readObjectMetadata` stays content-derived · (b) The body length (today's derivation), residual recorded · (c) The claim on both `catFile` and `readObjectMetadata` | **(a)** | `size.ts`'s own contract is "the `size` field of git's `cat-file --batch` header"; (c) feeds an untrusted number to `deltify` and the pack writer, whose sizes must equal the bytes they write; (b) is lossy data. Cost: one internal read variant and a `declaredSize` slot on the resolver's return literal |
 | DC-C1 | Strength of the ref-target check | (a) `readObject { verifyHash: true }` for every target (`parse_object` parity, corrupt objects refused) · (b) Presence for non-branch refs, header-only type probe for `HEAD`/`refs/heads/*`, no hash · (c) Full `readObject` (no hash) for every target | **(b)** — **ratified: (a)** | Designer's case: (b) never inflates a blob for a presence question and reads one pack header for a branch; (a) as tabled fully inflates and hashes large blobs on every tag/remote write and is the only way to catch C8; (c) pays (a)'s inflate without its benefit. **Ratified (a)** — full parity, C8 refused. C builds it on the verified blob source instead of `readObject`, so bodies above the buffer gate are hashed without being materialised: (a)'s memory objection no longer holds, its hashing cost per update does. Follow-up ratified: git's commit and tag parse acceptance is transcribed into the check (C) |
 | DC-C2 | Where the check lives | (a) `updateRef` only · (b) The `RefStore.applyRefUpdates` seam on both backends (git's transaction-layer placement; every writer) · (c) `updateRef` plus the two direct writers of remote-sourced ids (`clone` `writeRef`, `applyRemoteHead`'s detached arm) | **(c)** | (c) covers every surface whose ids arrive from outside the process; the other direct writers set ids the same command just wrote. (b) is structurally faithful but verifies internal writes git also verifies, touches every store unit test that seeds a synthetic oid (heuristic upper bound: 711 `'x'.repeat(40|64)` literals across 172 test files) and adds a probe to the direct writers too; (a) leaves `clone` planting a tree at `refs/heads/*` |
-| DC-D1 | `reflog expire`'s defaults when nothing is configured | (a) git 2.55's effective defaults — total 30 days, unreachable 90 days (the v2.50.0 `REFLOG_EXPIRE_OPTIONS_INIT` swap, still on `master`), pinned D0/D1 · (b) The documented 90/30 (today's constants; git ≤ 2.49; `git-reflog(1)`), recorded as a divergence from the pinned binary · (c) (b) now, plus an upstream report, switching to whatever upstream ships | **(a)** | ADR-226 pins against the binary; the behaviour is present in every release since 2.50.0. Cold truth for the user: (a) makes tsgit expire reachable entries 30–90 days old that git's documentation promises to keep — exactly what git 2.55 does. (b) keeps the documented contract and diverges from real git on every default expire. This is an upstream regression; the choice is whether faithfulness binds to it |
+| DC-D1 | `reflog expire`'s defaults when nothing is configured | (a) git 2.55's effective defaults — total 30 days, unreachable 90 days (the v2.50.0 `REFLOG_EXPIRE_OPTIONS_INIT` swap, still on `master`), pinned D0/D1 · (b) The documented 90/30 (today's constants; git ≤ 2.49; `git-reflog(1)`), recorded as a divergence from the pinned binary · (c) (b) now, plus an upstream report, switching to whatever upstream ships | **(a)** | R-226 pins against the binary; the behaviour is present in every release since 2.50.0. Cold truth for the user: (a) makes tsgit expire reachable entries 30–90 days old that git's documentation promises to keep — exactly what git 2.55 does. (b) keeps the documented contract and diverges from real git on every default expire. This is an upstream regression; the choice is whether faithfulness binds to it |
 | DC-D2 | Refusal data for an unparseable `gc.reflogExpire*` value | (a) Extend `CONFIG_BAD_DATE_VALUE` with optional `key`, `source`, `line` (present for config-file sources; `gc.pruneExpire` keeps `{ value }`) · (b) Reuse `CONFIG_BAD_DATE_VALUE { value }` as is · (c) New `CONFIG_INVALID_DATE_VALUE { key, source, value, line }` | **(a)** | git's two lines need key, file and line (D10); (b) cannot reconstruct them; (c) adds a code for the same refusal class. (a) is additive — `api.json` and the errors row change, no exhaustiveness switch does |
 | DC-D3 | Pattern matcher for `gc.<pattern>` | (a) Reuse `name-rev`'s `matchRefGlob` (`*`, `?` only) and record `[…]` / `\` as a residual · (b) Promote it to a shared `domain/refs/ref-glob.ts` with bracket expressions and backslash escapes (git's `wildmatch(…, 0)` subset that differs), `name-rev` re-pointed · (c) A dedicated matcher inside the policy module | **(b)** | Both callers are `wildmatch(pattern, refname, 0)` in git; (b) fixes one residual in two commands and keeps one dialect; (a) is cheapest for the tarball (≈ 0.5 KiB less); (c) duplicates a dialect |
 | DC-E1 | How far `expire`'s target resolution transcribes `repo_dwim_log` | (a) Full: `ref_rev_parse_rules` DWIM + must resolve + own log else symref target's log · (b) Verbatim name + must resolve + own log else target's log (no DWIM) · (c) Verbatim name + must resolve + own log only | **(a)** | (a) is one function in git and `refCandidates` already transcribes the rules; for a full refname rule 1 is the name itself, so every call that works today still resolves the same log. (b)/(c) keep `expire side` refusing and (c) keeps E6b/E7 refusing where git succeeds |
 | DC-E2 | `reflog({ action: 'expire' })` with no `ref` and no `all` | (a) No-op `{ removed: 0, kept: 0 }`, class not reached — git (E10, O-d) · (b) Keep expiring `HEAD`, recorded divergence · (c) Type-level: the expire arm requires `ref` or `all: true` | **(a)** | (a) is the pinned behaviour with no public type change. (c) fails loud at compile time but is an `api.json` break with no git counterpart; (b) silently does work git does not. A caller relying on the `HEAD` default loses it silently under (a) — named in the 5.0 migration note |
-| DC-H1 | How the default FlatTree and memo valves derive from hash width | (a) Width surcharge: reference count dial-scaled and width-independent (50 000 files, 32 768 commits per 16 MiB), valve += count × (hexLength − 40) · (b) Per-width literals (FlatTree share ½ / 9⁄16; memo valve 16 / 17 MiB) · (c) Width-proportional scaling by a typical-entry ratio (needs a typical path length constant) | **(a)** | (a) adds exactly what the sizers charge for wider oids (their only width term), leaves every sha1 number byte-identical to ADR-851, admits the same reference workload at both widths, and needs no path-length guess (the constant removed by Post-review correction 5). (b) leaves 197 files of sha256 headroom and hides the rule; (c) reintroduces a typical-path constant |
+| DC-H1 | How the default FlatTree and memo valves derive from hash width | (a) Width surcharge: reference count dial-scaled and width-independent (50 000 files, 32 768 commits per 16 MiB), valve += count × (hexLength − 40) · (b) Per-width literals (FlatTree share ½ / 9⁄16; memo valve 16 / 17 MiB) · (c) Width-proportional scaling by a typical-entry ratio (needs a typical path length constant) | **(a)** | (a) adds exactly what the sizers charge for wider oids (their only width term), leaves every sha1 number byte-identical to R-851, admits the same reference workload at both widths, and needs no path-length guess (the constant removed by Post-review correction 5). (b) leaves 197 files of sha256 headroom and hides the rule; (c) reintroduces a typical-path constant |
 | DC-I1 | Where the shared structural classifier lives | (a) Move `errorDataCode` to `src/domain/`, re-point 15 imports, `isObjectNotFound` uses it · (b) Keep it in application; move `isObjectNotFound` next to it and re-point its 10 call sites · (c) A second structural check inside `domain/objects/error.ts` | **(a)** | A pure `unknown → string` function belongs in the innermost layer; one helper for 16 consumers. (b) evicts a domain-shaped guard from the domain; (c) duplicates the helper the brief asks to reuse |
-| DC-M1 | HEAD-slot epoch: fix the words or the code | (a) Document gate-to-gate (docstrings, ADR-855 note, ledger L1, `internals.md`) and pin it by test — the config epoch's shape · (b) `readHeadFile` trusts a slot only when `identity !== undefined` and re-`lstat`s it (Node +1 hop per `resolveDirect('HEAD')`; memory/browser lose the intra-command share) · (c) Clear `trusted` at command end via the facade | **(a)** | (a) matches ADR-850's config contract, costs nothing, and makes the real contract executable. (b) buys between-command freshness for primitive reads at a per-read cost on every adapter and reverses ADR-855's hop table; (c) has no hook — command functions called directly bypass the facade (rejected in the parent design) |
-| DC-N1 | The "computed twice" finding | (a) No runtime change; pin one compute (finder spy) and the stat count, close as not reproduced · (b) Fold the registry's budget read into the verdict's compute (one `stat` on a primitive-only first touch) · (c) Close without a pin | **(a)** | Measured single compute (correction 9); the remaining `stat` is the budget resolver's primitive-only per-read freshness, which ADR-850 keeps on purpose. (b) couples the budget to the verdict memo for a primitive-only micro-saving; (c) lets the claimed defect appear silently later |
-| DC-O1 | Parsed-memo accounting | (a) Correct the constants to the measured overhead, keep 32 768 entries, valve = entries × honest typical bytes (≈ 37.7 MiB), amend ADR-851/852 numbers · (b) Correct the constants, keep the 16 MiB valve (cap ≈ 13 900 entries) · (c) Document the valve as a charged proxy with the measured ratios; no code change | **(a)** | (a) keeps the workload ADR-851 sized for, makes the stated family total true, and changes real memory only for walks of atypically large entries (≈ 18 → ≈ 37.7 MiB ceiling). (b) re-opens the cliff for > 13 900-commit walks; (c) keeps a documented 16 MiB that is really ≈ 38 MiB |
+| DC-M1 | HEAD-slot epoch: fix the words or the code | (a) Document gate-to-gate (docstrings, R-855 note, ledger L1, `internals.md`) and pin it by test — the config epoch's shape · (b) `readHeadFile` trusts a slot only when `identity !== undefined` and re-`lstat`s it (Node +1 hop per `resolveDirect('HEAD')`; memory/browser lose the intra-command share) · (c) Clear `trusted` at command end via the facade | **(a)** | (a) matches R-850's config contract, costs nothing, and makes the real contract executable. (b) buys between-command freshness for primitive reads at a per-read cost on every adapter and reverses R-855's hop table; (c) has no hook — command functions called directly bypass the facade (rejected in the parent design) |
+| DC-N1 | The "computed twice" finding | (a) No runtime change; pin one compute (finder spy) and the stat count, close as not reproduced · (b) Fold the registry's budget read into the verdict's compute (one `stat` on a primitive-only first touch) · (c) Close without a pin | **(a)** | Measured single compute (correction 9); the remaining `stat` is the budget resolver's primitive-only per-read freshness, which R-850 keeps on purpose. (b) couples the budget to the verdict memo for a primitive-only micro-saving; (c) lets the claimed defect appear silently later |
+| DC-O1 | Parsed-memo accounting | (a) Correct the constants to the measured overhead, keep 32 768 entries, valve = entries × honest typical bytes (≈ 37.7 MiB), amend R-851/R-852 numbers · (b) Correct the constants, keep the 16 MiB valve (cap ≈ 13 900 entries) · (c) Document the valve as a charged proxy with the measured ratios; no code change | **(a)** | (a) keeps the workload R-851 sized for, makes the stated family total true, and changes real memory only for walks of atypically large entries (≈ 18 → ≈ 37.7 MiB ceiling). (b) re-opens the cliff for > 13 900-commit walks; (c) keeps a documented 16 MiB that is really ≈ 38 MiB |
 
 ---
 
@@ -1629,7 +1629,7 @@ six-GC settle) and the config-stat counter behind N, re-run on the branch tip af
   is absent; needs a new `HeadState` arm across every `readHeadRaw` consumer.
 - **`core.warnAmbiguousRefs`** — `repo_dwim_log` stops at the first hit when it is off and keeps
   counting when on; the chosen log is the first hit either way.
-- **Global/system `gc.reflogExpire*`** (D11d) — ADR-637's recorded local-only scope.
+- **Global/system `gc.reflogExpire*`** (D11d) — R-637's recorded local-only scope.
 
 ---
 
@@ -1656,7 +1656,7 @@ folded them into this PR:
   write surfaces keep their leaf no-follow semantics but resolve intermediate components as Node does.
 - **U2** — the memory adapter's refusal codes match the Node adapter's for a symlink loop, a read of a
   directory, `readdir` of a missing path, and every other mismatch in the contract suite's scope that
-  the Node adapter's errno mapping defines — scoped by O4 (a) to read-side and loop codes (ADR-811 keeps the
+  the Node adapter's errno mapping defines — scoped by O4 (a) to read-side and loop codes (R-811 keeps the
   create-surface codes).
 
 This section pins git and Node, then specifies each change. Four questions the pins raised were tabled as
@@ -1811,18 +1811,18 @@ Both adapters driven through their built `dist/esm` entries over the same tree: 
 | Y7 | `read`/`readUtf8`/`readSlice`/`stat`/`lstat`/`readlink`/`openWithNoFollow(read)`/`rm`/`rename` source/`rmRecursive` of `file/x` (beneath a regular file); the same through `filelink/x` | `NOT_A_DIRECTORY` (`ENOTDIR`); `readdir(file/x)` already agrees | `FILE_NOT_FOUND`; `rmRecursive` resolves | **U2** |
 | Y8 | `exists(file/x)`, `exists(filelink/x)` | **throws** `NOT_A_DIRECTORY` | `false` | **U2** |
 | Y9 | `exists(dang)` (dangling leaf) | `false` | `true` | G1 (Part 17, unchanged by U2) |
-| Y10 | create surfaces whose **immediate parent** is a non-directory: `write(file/x)`, `writeExclusive(file/x)`, `symlink(t, file/l)`, `rename(…, file/x)`, `write(filelink/x)`; `mkdir(file)` | `FILE_EXISTS` (`mkdir -p` sees `EEXIST`); deeper ancestors `NOT_A_DIRECTORY` on both | `NOT_A_DIRECTORY` | **no** — ADR-811 ratified keeping memory's report at depth one |
-| Y11 | create surfaces through a **dangling** component: `write(dang/x)`, `writeExclusive(dang/x)` vs `mkdir(dang/x)` | `FILE_NOT_FOUND` vs `NOT_A_DIRECTORY` — the same fault, two codes, decided by `mkdir -p` | `NOT_A_DIRECTORY` | **no** — ADR-811's reasoning (an artefact of `mkdir -p`, no single code to converge on) |
+| Y10 | create surfaces whose **immediate parent** is a non-directory: `write(file/x)`, `writeExclusive(file/x)`, `symlink(t, file/l)`, `rename(…, file/x)`, `write(filelink/x)`; `mkdir(file)` | `FILE_EXISTS` (`mkdir -p` sees `EEXIST`); deeper ancestors `NOT_A_DIRECTORY` on both | `NOT_A_DIRECTORY` | **no** — R-811 ratified keeping memory's report at depth one |
+| Y11 | create surfaces through a **dangling** component: `write(dang/x)`, `writeExclusive(dang/x)` vs `mkdir(dang/x)` | `FILE_NOT_FOUND` vs `NOT_A_DIRECTORY` — the same fault, two codes, decided by `mkdir -p` | `NOT_A_DIRECTORY` | **no** — R-811's reasoning (an artefact of `mkdir -p`, no single code to converge on) |
 | Y12 | `mkdir(linkdir)` (a link to a directory); `mkdir(dang)` | success (`mkdir -p` follows its leaf); `FILE_NOT_FOUND` | `NOT_A_DIRECTORY` | **O2 (a)** — `mkdir` follows its leaf (Y17) |
 | Y13 | `rm` of an empty and of a non-empty directory | `UNSUPPORTED_OPERATION { operation: 'filesystem', reason: 'ERR_FS_EISDIR' }` (default arm; not an errno) | removes the empty one; `DIRECTORY_NOT_EMPTY` | **no** — default arm, and the port documents "Remove file or empty directory" |
 | Y14 | `readlink(file)` (not a link) | `UNSUPPORTED_OPERATION { reason: 'EINVAL' }` (default arm) | `FILE_NOT_FOUND` | **no** — default arm; the port documents `FILE_NOT_FOUND` |
 | Y15 | `openWithNoFollow(dir, 'read')` | opens a handle (no errno) | `FILE_NOT_FOUND` | **no** — operating-system behaviour, not a mapping |
 | Y16 | a chain of 32 / 33 links, `stat` | macOS: 32 ok, 33 `ELOOP`; Linux: 40 | 40 (`SYMLINK_FOLLOW_LIMIT`) | **no** — the limit is the platform's; memory keeps Linux's 40 |
-| Y17 | `mkdir` of a symlink **leaf** (the Node adapter always passes `recursive: true`): to a directory; dangling (target `nope`, and a nested `sub/deeper`); to a file; a loop; to an existing directory outside the root; `mkdir(link-to-dir/child)`; `mkdir(dangling/child)` | success, nothing created, the link kept; `FILE_NOT_FOUND`, the target **not** created; `FILE_EXISTS`; `PERMISSION_DENIED`; success (no-op); creates `dir/child`; `NOT_A_DIRECTORY`. Raw `fs.mkdir` without `recursive` refuses `EEXIST` on every link leaf — not a port surface | `NOT_A_DIRECTORY` for every link leaf | **O2 (a)** — follows as Node does, except the file case keeps ADR-811's `NOT_A_DIRECTORY` (O4) and the out-of-root case keeps structural containment (`PERMISSION_DENIED`) |
+| Y17 | `mkdir` of a symlink **leaf** (the Node adapter always passes `recursive: true`): to a directory; dangling (target `nope`, and a nested `sub/deeper`); to a file; a loop; to an existing directory outside the root; `mkdir(link-to-dir/child)`; `mkdir(dangling/child)` | success, nothing created, the link kept; `FILE_NOT_FOUND`, the target **not** created; `FILE_EXISTS`; `PERMISSION_DENIED`; success (no-op); creates `dir/child`; `NOT_A_DIRECTORY`. Raw `fs.mkdir` without `recursive` refuses `EEXIST` on every link leaf — not a port surface | `NOT_A_DIRECTORY` for every link leaf | **O2 (a)** — follows as Node does, except the file case keeps R-811's `NOT_A_DIRECTORY` (O4) and the out-of-root case keeps structural containment (`PERMISSION_DENIED`) |
 
 "Folded" rule (the user's): the memory adapter takes the Node adapter's code where an explicit
 `mapErrno` arm produces it (`ENOENT`, `EEXIST`, `ENOTDIR`, `ENOTEMPTY`, `EACCES`/`EPERM`, `ELOOP`,
-`EISDIR`), unless a ratified record decides otherwise (Y10, Y11 — ADR-811, kept by O4 (a)). `mkdir` is the one
+`EISDIR`), unless a ratified record decides otherwise (Y10, Y11 — R-811, kept by O4 (a)). `mkdir` is the one
 write surface whose leaf Node follows, and O2 (a) mirrors it (Y12, Y17). U2 is therefore scoped to read-side codes
 and the loop code; create-surface codes are unchanged. Default-arm pass-throughs (Y13, Y14) and non-errno
 outcomes (Y15) are recorded residuals, not folded.
@@ -2021,7 +2021,7 @@ caller audit): `branch.delete` (`branch.ts:147-163`, `refExists` → `branchNotF
 ### Change — U6: every delete path logs the ref `HEAD` points at
 
 The `delete: true` arm and the null id share `deleteUpdates` (U5), so the coupled `HEAD` entry is
-written on both (X2, X3, X9, X15) with `options.reflogMessage ?? ''`. G2's null-id-only entry (ADR-864's
+written on both (X2, X3, X9, X15) with `options.reflogMessage ?? ''`. G2's null-id-only entry (R-864's
 note, Part 18 commit 1 as first planned) becomes the general rule; no path writes it separately.
 
 **`branch.rename` (O1 (a)).** Renaming the branch `HEAD` names writes two `logs/HEAD` entries in git, on both
@@ -2185,8 +2185,8 @@ Linux's 40 (Y16), kept so the existing 40-hop rows stay meaningful.
 | `readdir` | `follow` | **absent or dangling → `FILE_NOT_FOUND` (Y6)**; a file → `NOT_A_DIRECTORY` |
 | `lstat`, `readlink`, `openWithNoFollow` | `no-follow` | as today on the leaf (`openWithNoFollow` refuses a link leaf `PERMISSION_DENIED`); **beneath a file → `NOT_A_DIRECTORY`** |
 | `rm`, `rename`, `atomicRename`, `rmRecursive`, `chmod` | `no-follow` (both `rename` paths) | as today on the leaf; **a source beneath a file → `NOT_A_DIRECTORY`; `rmRecursive` beneath a file stops resolving silently and refuses `NOT_A_DIRECTORY`** |
-| `write`, `writeStream`, `writeUtf8`, `appendUtf8`, `writeExclusive`, `symlink` | `no-follow` | leaf refusals unchanged (ADR-815, ADR-818); parent creation on the walked path, so nothing is ever filed beneath a symlink key; a non-directory at the immediate parent keeps `NOT_A_DIRECTORY` (Y10, ADR-811) and so does a dangling component (Y11) |
-| `mkdir` | `follow` (O2 (a), Y17) | a link to a directory → no-op; a dangling link → `FILE_NOT_FOUND`, nothing created; a link to a file → `NOT_A_DIRECTORY` (ADR-811's code for a file there, O4 (a)); a loop → `PERMISSION_DENIED`; a link leaving the root → `PERMISSION_DENIED` (containment; Node succeeds as a no-op) |
+| `write`, `writeStream`, `writeUtf8`, `appendUtf8`, `writeExclusive`, `symlink` | `no-follow` | leaf refusals unchanged (R-815, R-818); parent creation on the walked path, so nothing is ever filed beneath a symlink key; a non-directory at the immediate parent keeps `NOT_A_DIRECTORY` (Y10, R-811) and so does a dangling component (Y11) |
+| `mkdir` | `follow` (O2 (a), Y17) | a link to a directory → no-op; a dangling link → `FILE_NOT_FOUND`, nothing created; a link to a file → `NOT_A_DIRECTORY` (R-811's code for a file there, O4 (a)); a loop → `PERMISSION_DENIED`; a link leaving the root → `PERMISSION_DENIED` (containment; Node succeeds as a no-op) |
 
 Consumers that name the memory adapter's old `readdir` code in comments keep working (they accept both
 codes) but their words go stale: `src/application/commands/internal/gc-pipeline.ts:157-170`
@@ -2197,7 +2197,7 @@ codes) but their words go stale: `src/application/commands/internal/gc-pipeline.
 (`src/ports/file-system.ts:120`, "Throws NOT_A_DIRECTORY if not a directory") gains the missing-path
 `FILE_NOT_FOUND`; that JSDoc is in `reports/api.json`.
 
-The key-set invariant ADR-818 records (files, directories and symlinks pairwise disjoint; nothing filed
+The key-set invariant R-818 records (files, directories and symlinks pairwise disjoint; nothing filed
 beneath a symlink key) holds: a write through `linkdir/…` files its key at the walked `real/…` path.
 
 ### Caller audit — `updateRef` (U5)
@@ -2287,7 +2287,7 @@ Count: **0** callers change behaviour; the tests that pin the old refusal flip:
 - **Writes (U5).** One `resolveDirect` per chain hop instead of one in total: a direct name costs what it
   does today (the walk ends at the first read); a symref costs one read per hop plus one `recordRefUpdate`
   per link. Class C's switch to `HEAD` adds one `resolveDirect('HEAD')` per commit/merge/reset — served by
-  the HEAD slot (`readHeadFile`, ADR-855) inside a gated command, so no extra syscall there; the coupling
+  the HEAD slot (`readHeadFile`, R-855) inside a gated command, so no extra syscall there; the coupling
   read `resolveHeadForCoupling` is already paid today.
 - **Deletes (U4, U3).** Every files-backend delete now performs: `stat` of the loose parent directory,
   `writeExclusive` + `rm` of `<ref>.lock` (when that directory exists), `writeExclusive` + `rm` of
@@ -2316,7 +2316,7 @@ Count: **0** callers change behaviour; the tests that pin the old refusal flip:
   its failure is swallowed only when no old value is checked (S15, S28).
 - **Lock files (U4).** Both locks are created with `writeExclusive` (`O_EXCL`), so a planted
   `packed-refs.lock` or `<ref>.lock` refuses instead of being truncated or followed (the Node adapter's
-  exclusive create refuses a symlink leaf with `FILE_EXISTS`; the exclusive-create refusals are proven in the port contract suite, ADR-812). A lock this process created is
+  exclusive create refuses a symlink leaf with `FILE_EXISTS`; the exclusive-create refusals are proven in the port contract suite, R-812). A lock this process created is
   removed on every exit path (`finally`), and a failed `rename` leaves the old `packed-refs` intact. A
   stale lock from a crash refuses every later delete until removed — git's behaviour and message.
 - **Rewrite input.** `packed-refs` is parsed by the existing strict `parsePackedRefs`; a malformed file
@@ -2342,7 +2342,7 @@ Count: **0** callers change behaviour; the tests that pin the old refusal flip:
   share an update index; a merged rename of one onto the other would place both at that index. Unpinned.
 - **`git remote rename` ignores `user.name`/`user.email`** for its entries (R18 note); tsgit uses the configured
   identity, so an interop row pins the peer's identity through `GIT_COMMITTER_NAME`/`EMAIL`.
-- **Memory adapter**: Y10, Y11 (ADR-811, O4 (a)); Y13 `rm` of a directory, Y14 `readlink` of a non-link and Y15
+- **Memory adapter**: Y10, Y11 (R-811, O4 (a)); Y13 `rm` of a directory, Y14 `readlink` of a non-link and Y15
   `openWithNoFollow(dir, 'read')` — default-arm or non-errno outcomes where the port documents the memory
   adapter's answer (`src/ports/file-system.ts`: `rm` "Remove file or empty directory", `readlink` "Throws
   FILE_NOT_FOUND if not a symlink"), so the Node adapter is the one that departs from the port; Y16 the hop
@@ -2357,9 +2357,9 @@ Resolved by the user, 2026-09-14:
 | # | Item | Resolution |
 |---|---|---|
 | O1 | `branch.rename`'s `logs/HEAD` entries (U6) | **(a)** — rename writes git's two entries on each backend (R11, R12, R17); tsgit writes none today, so this is a fix (Change — U6). |
-| O2 | `MemoryFileSystem.mkdir` on a symlink leaf | **(a)** — follows its leaf as the Node adapter does (Y17), keeping ADR-811's file code and structural containment. |
+| O2 | `MemoryFileSystem.mkdir` on a symlink leaf | **(a)** — follows its leaf as the Node adapter does (Y17), keeping R-811's file code and structural containment. |
 | O3 | `remote.rename`'s packed-only refusal (`assertRenamableTrackingRef`, `ref-store.ts:288-307`) | **(a)** — removed with U4; packed-only tracking refs rename as git's do (R18). |
-| O4 | Depth-one non-directory parent and dangling component on memory create surfaces | **(a)** — ADR-811 kept; create-surface codes unchanged; U2 covers read-side and loop codes only. |
+| O4 | Depth-one non-directory parent and dangling component on memory create surfaces | **(a)** — R-811 kept; create-surface codes unchanged; U2 covers read-side and loop codes only. |
 
 Found while pinning those resolutions, and resolved (a) by the user the same day:
 
@@ -2372,7 +2372,7 @@ Found while pinning those resolutions, and resolved (a) by the user the same day
 
 Probed against git 2.55.0 on both backends, `mktemp -d`, `HOME` isolated, every `GIT_*` unset,
 `GIT_CONFIG_NOSYSTEM=1`, signing off. Both are copied rather than fixed, on the user's decision; the
-full probe tables, the options weighed and the revisit trigger live in ADR-875.
+full probe tables, the options weighed and the revisit trigger live in R-875.
 
 **The splice.** git rewrites a name it moves by overwriting the bytes at `strlen("refs/remotes/")`
 = 13 for `strlen(<old>)` bytes, replacing them with `<new>`. It applies the same splice to a symbolic
@@ -2555,7 +2555,7 @@ a backslash, a space and every control character are still rejected — the refu
 ### Where this comes from
 
 Five pre-existing ref-store differences, folded into this PR by the user on 2026-09-15 and decided in
-ADR-874: symbolic links as loose refs, an empty directory at a ref path, directories `pack-refs`
+R-874: symbolic links as loose refs, an empty directory at a ref path, directories `pack-refs`
 empties, a symbolic-ref chain deeper than git's reading cap under DWIM, and a transaction whose own
 names collide. Pins below are git 2.55.0, scratch repositories, `HOME` isolated,
 `GIT_CONFIG_NOSYSTEM=1`, every inherited `GIT_*` unset, signing off. `C1`, `C2` commits; `side` = C1,
@@ -2589,9 +2589,9 @@ drops the entry.
 | SL15 | packed `pk`, loose `pk → nowhere` | `rev-parse --verify refs/heads/pk`; `for-each-ref refs/heads/pk` | 128; 0 | does not resolve (no packed fallback); listed from `packed-refs` |
 | SL16 | packed `pk`, loose `pk → refs/heads/main` | `rev-parse --verify refs/heads/pk`; `symbolic-ref` | 0; 0 | C2; `refs/heads/main` — the link shadows the packed line |
 | SL17 | `refs/heads/dl → ../other`, `refs/other/m` = C1 | `for-each-ref`; `rev-parse --verify refs/heads/dl/m` | 0; 0 | `refs/heads/dl/m` listed (the linked directory is descended); C1 |
-| SL18 | SL1 | `reflog show refs/heads/z` | 0 | `side`'s entries, labelled `refs/heads/z@{0}` (`repo_dwim_log`, ADR-867) |
+| SL18 | SL1 | `reflog show refs/heads/z` | 0 | `side`'s entries, labelled `refs/heads/z@{0}` (`repo_dwim_log`, R-867) |
 
-The reftable backend has no loose files; `HEAD` keeps its own reader (ADR-855, ADR-868). OPFS has no
+The reftable backend has no loose files; `HEAD` keeps its own reader (R-855, R-868). OPFS has no
 symbolic links.
 
 ### Pins — an empty directory at a ref or log path (files backend)
@@ -2626,7 +2626,7 @@ subdirectory it met before it in `readdir` order.
 
 `prune_ref` commits a `REF_IS_PRUNING` delete per ref, whose `files_transaction_finish` runs
 `try_remove_empty_parents(…, REMOVE_EMPTY_PARENTS_REF)`: the loose tree only, never a refname's first
-two components (the same rule the delete path follows, ADR-871).
+two components (the same rule the delete path follows, R-871).
 
 ### Pins — DWIM over a chain deeper than the reading cap
 
@@ -2824,7 +2824,7 @@ residual survives, recorded with them: a name conflict against an ED3-shaped blo
 ### Where this comes from
 
 The eight residuals the first ref-store fold left behind, folded in by the user on 2026-09-17 and
-decided in ADR-874. Pins are git 2.55.0, scratch repositories, `HOME` isolated,
+decided in R-874. Pins are git 2.55.0, scratch repositories, `HOME` isolated,
 `GIT_CONFIG_NOSYSTEM=1`, every inherited `GIT_*` unset, signing off. `C1`, `C2` commits; `side` = C1,
 `main` = C2 unless a row says otherwise.
 
@@ -3059,7 +3059,7 @@ the availability check's existence filter (EX), reftable's seek (SK), `checkout`
 
 ### Where this comes from
 
-The six residuals round two left behind, folded in by the user on 2026-09-17 and decided in ADR-874.
+The six residuals round two left behind, folded in by the user on 2026-09-17 and decided in R-874.
 Pins are git 2.55.0 under the same isolated environment as the earlier rounds.
 
 ### Pins — a directory at a ref path takes its turn with the lock (files backend)

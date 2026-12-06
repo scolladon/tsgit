@@ -2,25 +2,25 @@
 
 > Brief: 28.1 gave the pack registry per-pack degradation — a pack refused at the header gate is
 > skipped at lookup, a pack whose `.idx` cannot be read or parsed is excluded at scan. Both are
-> faithful *read-path* semantics (ADR-572/575). What is missing is the *integrity-reporting*
+> faithful *read-path* semantics (R-572/R-575). What is missing is the *integrity-reporting*
 > surface: real git's `fsck` reports `packfile … cannot be accessed` per refused pack and sets
 > exit bit 4, and reports `packfile … index not opened` + `unable to load rev-index` for an
 > unreadable index. tsgit's `fsck` is blind to both. Give `fsck` a per-pack health view of the
-> registry, emit structured findings, and compose the exit bit — without regressing ADR-572's
+> registry, emit structured findings, and compose the exit bit — without regressing R-572's
 > lookup-position gate.
 >
-> Status: **revised against ADR-581 … ADR-591** (2026-08-07). All ten decision candidates are
+> Status: **revised against R-581 … R-591** (2026-08-07). All ten decision candidates are
 > settled — eight adopted as recommended, two ruled by the user against this document's own reading:
-> **DC-8** closes the `--connectivity-only` `dangling unknown` divergence *fully* (ADR-588, option
+> **DC-8** closes the `--connectivity-only` `dangling unknown` divergence *fully* (R-588, option
 > (a)), overriding the design's "leave it, name it"; **DC-10** — raised by the pins that ruling
 > commissioned — makes `fsck` **reject** on the one loose-object fault class git `die()`s on
-> (ADR-590, option (a)), where the design deliberately gave no recommendation. Both are folded in
+> (R-590, option (a)), where the design deliberately gave no recommendation. Both are folded in
 > below as real design content: the classification closure is **§D12**, the reject mechanism
 > **§D13**. The rows they reach are pinned empirically in **§Pin P**, **§Pin Q** and **§Pin R** —
-> the last commissioned by ADR-590, because the ruling's phrase *"opened but undecodable"* has a
+> the last commissioned by R-590, because the ruling's phrase *"opened but undecodable"* has a
 > boundary no code reading fixes.
 >
-> **ADR-591** then closes the one residual those pins left standing (§D11.16): an unreachable object
+> **R-591** then closes the one residual those pins left standing (§D11.16): an unreachable object
 > is typed from its **recovered header**, so `objectType: 'unknown'` becomes a *reserved* verdict —
 > the exact set git prints `dangling unknown` for — rather than tsgit's generic read-failure label.
 > The mechanism is **§D13.8**; it reuses what §D13.1 and §D13.2 already compute and changes no abort
@@ -60,12 +60,12 @@ is attributable to the pack alone.
 | 7 | `.idx` with no `.pack` (orphan) | **0**, silent | **0**, silent — **already faithful** |
 
 **Four distinct divergences, not one.** The first three are the pack axis the brief names; the
-fourth (D-D) is the *unreadable-object classification* axis that ADR-588 pulled into scope.
+fourth (D-D) is the *unreadable-object classification* axis that R-588 pulled into scope.
 
 1. **D-A — the lookup layer reports the wrong thing.** For rows 3–5 git emits exit bit **4** and
    *no object findings whatsoever*: it refuses the pack and skips its object walk entirely (Pin M).
    tsgit instead enumerates the refused pack's object ids from its still-readable `.idx` (via
-   `registry.all()`, which ADR-575 deliberately keeps ungated), then fails to read each one, and
+   `registry.all()`, which R-575 deliberately keeps ungated), then fails to read each one, and
    `tryGetRawObjectBody`'s `catch` (`content-validation.ts:76-81`) turns every failure into
    `bad-object { objectType: 'unknown', msgId: 'badType', severity: 'error' }` — nine findings that
    describe objects as malformed when the truth is that a pack is unusable — plus exit bit **1**,
@@ -74,7 +74,7 @@ fourth (D-D) is the *unreadable-object classification* axis that ADR-588 pulled 
    and exits 0") **understates this row**: the objects do not report missing and the exit is not 0.
    It is `badType` and exit 1. Recorded because the requirements below are written against the
    executed behaviour, not against the brief's description of it.
-2. **D-B — the scan layer reports nothing at all.** For row 6 ADR-575's scan-layer skip removes the
+2. **D-B — the scan layer reports nothing at all.** For row 6 R-575's scan-layer skip removes the
    pack from the generation, so `all()` never lists it, so its ids never enter `fsck`'s universe,
    so `fsck` walks a genuinely clean graph and exits **0**. git exits **68**. *This* is the row the
    brief describes, and it is the one where tsgit is wrong in the most dangerous direction: a
@@ -82,7 +82,7 @@ fourth (D-D) is the *unreadable-object classification* axis that ADR-588 pulled 
    fine.
 3. **D-C — row 7 is already faithful and must stay that way.** git's `fsck` says nothing about an
    orphaned `.idx` (exit 0); only `count-objects -v` warns (`no corresponding .pack`,
-   `garbage: 1`). ADR-579/580's scan-time exclusion + once-per-generation warn already matches this
+   `garbage: 1`). R-579/R-580's scan-time exclusion + once-per-generation warn already matches this
    exactly. The temptation to fold the orphan case into the same finding as row 6 — they share a
    code path in `loadCandidatePack` and both currently end in `return undefined` — would *create* a
    divergence. §D1 keeps them separate on purpose.
@@ -90,11 +90,11 @@ fourth (D-D) is the *unreadable-object classification* axis that ADR-588 pulled 
    enumerates every id it can name and reports each one it cannot type as `dangling unknown <oid>`
    (Pin M7 for a refused pack's ids, **Pin P1/P4** for a loose object). tsgit reports nothing,
    because `collectTypeFindings` (`reachability.ts:204-217`) skips null-cache entries and
-   `FsckFinding['dangling'].objectType` has no `'unknown'` member. **ADR-588 closes this**, and the
+   `FsckFinding['dangling'].objectType` has no `'unknown'` member. **R-588 closes this**, and the
    closure reaches beyond the pack axis: any *loose* object tsgit cannot read is affected too. The
    arrangement that isolates this axis is a repo with **no packs at all** and one damaged loose
    object, so every cell is attributable to the object alone (§Pin P). One sub-class of it is then
-   carved back out by **ADR-590**, because git does not classify that one — it dies (§Pin R, §D13).
+   carved back out by **R-590**, because git does not classify that one — it dies (§Pin R, §D13).
 
 ### Premises of the brief, checked against the code
 
@@ -102,22 +102,22 @@ fourth (D-D) is the *unreadable-object classification* axis that ADR-588 pulled 
 |---|---|---|
 | B-1 | *"a pack refused at the header gate … makes its objects report missing"* | **false, and worse than stated.** They report `bad-object / badType` with exit bit 1 (Pin O row 3). `missing` would at least be a connectivity finding; `badType` asserts the *object* is malformed. |
 | B-2 | *"`fsck` walks a clean graph and exits 0"* | **true for the scan layer only** (D-B, Pin O row 5). For the lookup layer the graph is not clean and the exit is 1. |
-| B-3 | *"real git's `fsck` … sets exit bit 4"* | **correct, and narrower than the whole story.** Bit 4 is git's `ERROR_PACK`. An unusable `.idx` additionally sets bit **64**, so git's exit for that family is **68**, not 4 (Pin K). Bit 64 fires with no `.rev` file on disk (Pin K, isolation row K-a), i.e. it is a function of the index fault, not of reverse-index support. ADR-586 models it. |
-| B-4 | *"Requires deciding how `registry.all()`/a health accessor exposes skip records to `fsck`"* | correct, and it is **two** questions: how the *scan-layer* skips (discarded today) are retained, and how the *lookup-layer* verdicts are obtained for packs no lookup ever touches. ADR-581 and ADR-582. |
-| B-5 | implicit: bit 4 covers exactly the accessibility conditions the registry already computes | **false.** git also folds a full `verify_pack` — per-object CRC, inflate, and the pack trailer checksum — into bit 4 (Pin N). Accessibility is a *subset* of git's bit-4 surface. ADR-587 claims only the subset. |
+| B-3 | *"real git's `fsck` … sets exit bit 4"* | **correct, and narrower than the whole story.** Bit 4 is git's `ERROR_PACK`. An unusable `.idx` additionally sets bit **64**, so git's exit for that family is **68**, not 4 (Pin K). Bit 64 fires with no `.rev` file on disk (Pin K, isolation row K-a), i.e. it is a function of the index fault, not of reverse-index support. R-586 models it. |
+| B-4 | *"Requires deciding how `registry.all()`/a health accessor exposes skip records to `fsck`"* | correct, and it is **two** questions: how the *scan-layer* skips (discarded today) are retained, and how the *lookup-layer* verdicts are obtained for packs no lookup ever touches. R-581 and R-582. |
+| B-5 | implicit: bit 4 covers exactly the accessibility conditions the registry already computes | **false.** git also folds a full `verify_pack` — per-object CRC, inflate, and the pack trailer checksum — into bit 4 (Pin N). Accessibility is a *subset* of git's bit-4 surface. R-587 claims only the subset. |
 | B-6 | implicit: the finding surface is additive to `FsckFinding` | correct, and `FsckFinding` is **public** — 9 occurrences in `reports/api.json`, documented in `docs/use/commands/fsck.md`. `PackRegistry` / `RegisteredPack` are **not** (0 occurrences), so a registry accessor costs zero public surface. |
 
 ### Subsystems this touches
 
 | Part | File / symbol | Tier |
 |------|---------------|------|
-| P1 | `src/application/primitives/pack-registry.ts` → `loadCandidatePack` (`:295-318`) stops collapsing three outcomes into `RegisteredPack \| undefined`; `scanPacks` (`:321-338`) accumulates skip records beside packs; `PackRegistry` (`:118`) gains one accessor (ADR-581). `all()` / `lookup()` / `refresh()` / `dispose()` **unchanged** | primitive |
-| P2 | `src/application/primitives/enumerate-objects.ts` → `EnumerateObjectsOptions` gains an accessibility knob whose default preserves every existing consumer (ADR-585) | primitive (**public**) |
-| P3 | **new** `src/application/commands/internal/fsck/pack-health.ts` → the third sibling of `runContentValidationPass` / `runRefsVerifyPass` (ADR-589) | command-internal |
-| P4 | `src/application/commands/internal/fsck/exit-codes.ts` → `EXIT_PACK = 4` **and** `EXIT_PACK_REV_INDEX = 64` (ADR-586) | command-internal |
-| P5 | `src/application/commands/internal/fsck/types.ts` → three new `FsckFinding` variants (ADR-583, ADR-584, ADR-586); the `dangling` / `unreachable` `objectType` widens to `FsckObjectType \| 'unknown'` (ADR-588, §D12); the shared `UnreadableMode` (`'skip' \| 'classify'`) both §D12 and §D13 key on — **not** re-exported, so it stays out of `api.json`; **and** `FsckResult.exitCode`'s doc-comment, which today reads *"0=clean, 2=missing/broken-link"* and is already stale (it names neither bit 1 nor bit 8) | command-internal (**public**) |
-| P5b | `src/application/commands/internal/fsck/reachability.ts` → `collectTypeFindings` (`:204-217`) stops skipping null-cache entries under the connectivity-only gate (ADR-588, §D12) and both it and `resolveObjectType` (`:220-226`) take the retention map (ADR-591, §D13.8); the stale `// Stryker disable` at `:163` is **removed**, not re-justified (§D12.4) | command-internal |
-| P5c | `src/application/commands/internal/fsck/object-cache.ts` → `buildObjectCache` (`:21-38`) takes the mode, returns `{ cache, unrecoverable, recovered }` instead of the bare map, and its blanket `catch` gains the one probe that answers both the abort question (ADR-590, §D13) and the stored-type question (ADR-591, §D13.8), plus the `assertTypesRecoverable` guard; the `// Stryker disable` at `:32` is **removed** (§D13.6) | command-internal |
+| P1 | `src/application/primitives/pack-registry.ts` → `loadCandidatePack` (`:295-318`) stops collapsing three outcomes into `RegisteredPack \| undefined`; `scanPacks` (`:321-338`) accumulates skip records beside packs; `PackRegistry` (`:118`) gains one accessor (R-581). `all()` / `lookup()` / `refresh()` / `dispose()` **unchanged** | primitive |
+| P2 | `src/application/primitives/enumerate-objects.ts` → `EnumerateObjectsOptions` gains an accessibility knob whose default preserves every existing consumer (R-585) | primitive (**public**) |
+| P3 | **new** `src/application/commands/internal/fsck/pack-health.ts` → the third sibling of `runContentValidationPass` / `runRefsVerifyPass` (R-589) | command-internal |
+| P4 | `src/application/commands/internal/fsck/exit-codes.ts` → `EXIT_PACK = 4` **and** `EXIT_PACK_REV_INDEX = 64` (R-586) | command-internal |
+| P5 | `src/application/commands/internal/fsck/types.ts` → three new `FsckFinding` variants (R-583, R-584, R-586); the `dangling` / `unreachable` `objectType` widens to `FsckObjectType \| 'unknown'` (R-588, §D12); the shared `UnreadableMode` (`'skip' \| 'classify'`) both §D12 and §D13 key on — **not** re-exported, so it stays out of `api.json`; **and** `FsckResult.exitCode`'s doc-comment, which today reads *"0=clean, 2=missing/broken-link"* and is already stale (it names neither bit 1 nor bit 8) | command-internal (**public**) |
+| P5b | `src/application/commands/internal/fsck/reachability.ts` → `collectTypeFindings` (`:204-217`) stops skipping null-cache entries under the connectivity-only gate (R-588, §D12) and both it and `resolveObjectType` (`:220-226`) take the retention map (R-591, §D13.8); the stale `// Stryker disable` at `:163` is **removed**, not re-justified (§D12.4) | command-internal |
+| P5c | `src/application/commands/internal/fsck/object-cache.ts` → `buildObjectCache` (`:21-38`) takes the mode, returns `{ cache, unrecoverable, recovered }` instead of the bare map, and its blanket `catch` gains the one probe that answers both the abort question (R-590, §D13) and the stored-type question (R-591, §D13.8), plus the `assertTypesRecoverable` guard; the `// Stryker disable` at `:32` is **removed** (§D13.6) | command-internal |
 | P6 | `src/application/commands/fsck.ts` → call the pass, OR its bit into `exitCode` (`:101`), narrow the universe (`:35`), compute `UnreadableMode` once and thread it into `buildObjectCache` (`:40`) and `collectTypeFindings` (`:93-94`), thread the retention map into `collectTypeFindings` and `resolveObjectType` (`:87`), call the recoverability guard after `classifyObjects` (`:70`) | command |
 | P7 | `test/unit/application/primitives/pack-registry.test.ts` → the health matrix | test |
 | P8 | `test/unit/application/commands/fsck.test.ts` → pass, gating and composition matrix; `test/unit/application/commands/fsck.properties.test.ts` → two added lens-2 invariants (§Test strategy) | test |
@@ -144,27 +144,27 @@ all (DC-10), and those two rulings are the reason this document was revised twic
 | DC-9 | **589** | (a) the pass lives in `internal/fsck/pack-health.ts` — as recommended |
 | DC-10 | **590** | **(a) `fsck` rejects on an undecodable loose object in `connectivityOnly`** — user-ratified against no recommendation; mechanism in §D13 |
 
-One further ruling is not a decision candidate but a **residual closure**: **ADR-591** settles the
+One further ruling is not a decision candidate but a **residual closure**: **R-591** settles the
 type-resolution residual §D11.16 named, which no DC raised because it only became visible once
-ADR-588's closure started emitting the field. It refines ADR-588 rather than re-opening it —
+R-588's closure started emitting the field. It refines R-588 rather than re-opening it —
 mechanism in **§D13.8**.
 
 ### Constraining prior decisions
 
 | ADR / rule | What it binds | How this design stands to it |
 |---|---|---|
-| **ADR-226** (git-faithfulness prime directive) | observable behaviour byte-for-byte unless an ADR diverges | every accept/refuse/exit cell below is executed, and the tsgit "today" column is executed too, so the before/after claims are falsifiable in both directions |
-| **ADR-249** (structured data, not cosmetics) | the *condition* and the *exit code* are git's; the rendered line is the caller's | the findings carry the pack identity and a structured reason; **no** git stderr text is composed in `src/`. The interop test reconstructs git's line from the fields and compares (§Test strategy) |
-| **ADR-572** (the local pack gate sits in `lookup`) | the gate is lookup-positioned and **lazy** — a pack whose index does not claim a requested object is never opened; `all()` stays ungated | **must not regress.** `lookup`'s body is unchanged. The health probe is a *separate entry point* with exactly one caller (ADR-582); it awaits the **same** `header()` memo rather than duplicating it, so a successful probe makes later lookups cheaper and a failed probe still clears the memo — 28.1's Pin C5 (*no negative cache*) survives untouched, and the refusal reason cannot drift between callers because only one site computes it |
-| **ADR-573** (a refused pack degrades per pack) | a refused pack's objects report `OBJECT_NOT_FOUND`, one logger warn, nothing else fails | unchanged on the read path. `fsck` now *additionally* reports the pack, which is what git does — the read path stays quiet, the integrity command becomes loud |
-| **ADR-575** (full per-pack registry degradation) | an index-layer fault excludes the pack from the generation; `all()` matches git's `packs: 0` | unchanged. The design does **not** put those packs back into `all()`; it retains their *skip records* alongside (§D1), a strictly additive channel |
-| **ADR-577** (the gate cross-checks `objectCount`) | a header/index count disagreement is a skippable pack fault carrying `INVALID_PACK_HEADER` | reused verbatim: one more `unusable` row with one more reason, and git agrees (Pin J4) |
-| **ADR-579 / ADR-580** (orphaned `.idx` excluded at scan, warned once per generation) | an orphan never becomes a `RegisteredPack`; one warn per generation | **must not become a finding** — git's `fsck` is silent and exits 0 (Pin J11). §D1 keeps the orphan arm and the fault arm distinct |
-| **ADR-566 … ADR-571** (promise-memo / handle lifecycle) | every lazy initializer crossing an `await` is a `createPromiseMemo`; no handle may become unreachable; `dispose()` is terminal | the probe calls the existing `header()` memo, which reads via `ctx.fs.readSlice` and owns **no** `FileHandle` (28.1 §D7). Zero new orphaning surface; the accessor obeys the same terminal-disposal rule as `all()` (§D1) |
-| **ADR-510** (persistent per-pack `FileHandle`s) | the registry owns one lazily-opened handle per pack | untouched: the probe never reaches `pack.readSlice` |
-| **ADR-050** (cache-invalidation policy) | event-driven invalidation for caches that can go stale | health is derived from the scan memo and the per-pack header memos; `refresh()` discards both together, so no new invalidation rule appears |
-| **ADR-411** (flat finding union; maximal taxonomy, caller filters) | one `readonly` discriminated union on `type`; selection flags are caller-side projections, not options | the three new pack variants extend the same union; §D12's widening adds no variant, only a member to two existing `objectType` fields. It is also why tsgit emits `unreachable` **and** `dangling` where git prints only `dangling` — a projection difference, not a divergence (§Pin O caveat). **ADR-590 carves the one exception to its always-compute-and-return premise**, and scopes it as narrowly as the pins allow: in `connectivityOnly`, one fault class over one object set withholds the taxonomy entirely rather than returning it (§D13), because git withholds its own (Pin R6) |
-| **ADR-412** (full msg-id catalogue is in v1) | `bad-object` reproduces git's named checks with git's severity classes | §D12 must not let the widened classifier *duplicate* a `bad-object` the content pass already emits for the same id — the two live in modes that are mutually exclusive (Pin P), which is what makes the mode gate load-bearing rather than cosmetic |
+| **R-226** (git-faithfulness prime directive) | observable behaviour byte-for-byte unless an ADR diverges | every accept/refuse/exit cell below is executed, and the tsgit "today" column is executed too, so the before/after claims are falsifiable in both directions |
+| **R-249** (structured data, not cosmetics) | the *condition* and the *exit code* are git's; the rendered line is the caller's | the findings carry the pack identity and a structured reason; **no** git stderr text is composed in `src/`. The interop test reconstructs git's line from the fields and compares (§Test strategy) |
+| **R-572** (the local pack gate sits in `lookup`) | the gate is lookup-positioned and **lazy** — a pack whose index does not claim a requested object is never opened; `all()` stays ungated | **must not regress.** `lookup`'s body is unchanged. The health probe is a *separate entry point* with exactly one caller (R-582); it awaits the **same** `header()` memo rather than duplicating it, so a successful probe makes later lookups cheaper and a failed probe still clears the memo — 28.1's Pin C5 (*no negative cache*) survives untouched, and the refusal reason cannot drift between callers because only one site computes it |
+| **R-573** (a refused pack degrades per pack) | a refused pack's objects report `OBJECT_NOT_FOUND`, one logger warn, nothing else fails | unchanged on the read path. `fsck` now *additionally* reports the pack, which is what git does — the read path stays quiet, the integrity command becomes loud |
+| **R-575** (full per-pack registry degradation) | an index-layer fault excludes the pack from the generation; `all()` matches git's `packs: 0` | unchanged. The design does **not** put those packs back into `all()`; it retains their *skip records* alongside (§D1), a strictly additive channel |
+| **R-577** (the gate cross-checks `objectCount`) | a header/index count disagreement is a skippable pack fault carrying `INVALID_PACK_HEADER` | reused verbatim: one more `unusable` row with one more reason, and git agrees (Pin J4) |
+| **R-579 / R-580** (orphaned `.idx` excluded at scan, warned once per generation) | an orphan never becomes a `RegisteredPack`; one warn per generation | **must not become a finding** — git's `fsck` is silent and exits 0 (Pin J11). §D1 keeps the orphan arm and the fault arm distinct |
+| **R-566 … R-571** (promise-memo / handle lifecycle) | every lazy initializer crossing an `await` is a `createPromiseMemo`; no handle may become unreachable; `dispose()` is terminal | the probe calls the existing `header()` memo, which reads via `ctx.fs.readSlice` and owns **no** `FileHandle` (28.1 §D7). Zero new orphaning surface; the accessor obeys the same terminal-disposal rule as `all()` (§D1) |
+| **R-510** (persistent per-pack `FileHandle`s) | the registry owns one lazily-opened handle per pack | untouched: the probe never reaches `pack.readSlice` |
+| **R-050** (cache-invalidation policy) | event-driven invalidation for caches that can go stale | health is derived from the scan memo and the per-pack header memos; `refresh()` discards both together, so no new invalidation rule appears |
+| **R-411** (flat finding union; maximal taxonomy, caller filters) | one `readonly` discriminated union on `type`; selection flags are caller-side projections, not options | the three new pack variants extend the same union; §D12's widening adds no variant, only a member to two existing `objectType` fields. It is also why tsgit emits `unreachable` **and** `dangling` where git prints only `dangling` — a projection difference, not a divergence (§Pin O caveat). **R-590 carves the one exception to its always-compute-and-return premise**, and scopes it as narrowly as the pins allow: in `connectivityOnly`, one fault class over one object set withholds the taxonomy entirely rather than returning it (§D13), because git withholds its own (Pin R6) |
+| **R-412** (full msg-id catalogue is in v1) | `bad-object` reproduces git's named checks with git's severity classes | §D12 must not let the widened classifier *duplicate* a `bad-object` the content pass already emits for the same id — the two live in modes that are mutually exclusive (Pin P), which is what makes the mode gate load-bearing rather than cosmetic |
 
 ### House patterns this must follow
 
@@ -201,7 +201,7 @@ contaminate them. Probe scripts are under the session scratchpad; the recipe is 
 
 **Reading order.** The sections are grouped by *tool*, not alphabetically: **J, K, L, M, N, P, Q, R**
 pin **git**; **O** and **O′** pin **tsgit today** against the identical fixtures. P and Q were added
-in the ADR-588 revision and R in the ADR-590 one; all three keep the git group contiguous rather than
+in the R-588 revision and R in the R-590 one; all three keep the git group contiguous rather than
 taking the next free letter after O. Two arrangements are in play — the pack rows use the foreign-pack
 recipe above, while **Pin P, Pin R and Pin O′ use a repo with no packs at all** (except Pin R's two
 explicitly packed rows), so the loose-object axis is isolated from it.
@@ -236,7 +236,7 @@ repo — which is how the first run of this matrix produced five false "no diver
   (28.1 Pin C5), and it is the cardinality the findings must have.
 - `cannot be accessed` is a **verdict** line, always preceded by a cause line **except** J5, where
   git is silent about the cause. So the cause is not recoverable from git's output in every row;
-  only the verdict is. That is what makes the structured reason ours to choose under ADR-249, and
+  only the verdict is. That is what makes the structured reason ours to choose under R-249, and
   why the interop test compares the verdict everywhere and a cause only where git emits one.
 - The two layers produce **different messages and different exit integers**: pack-open faults give
   `cannot be accessed` and bit 4; index faults give `index not opened` and bit 4 **plus** bit 64.
@@ -266,7 +266,7 @@ repo — which is how the first run of this matrix produced five false "no diver
 - **Bit 64 is a deterministic consequence of an unusable index, not of `.rev` support.** K-a is the
   probe that forbids the tempting reading *"tsgit has no `.rev`, therefore bit 64 does not apply"*:
   git emits it when there is no `.rev` file either, because it computes the reverse index in memory
-  from the `.idx`. ADR-586 turns on this cell.
+  from the `.idx`. R-586 turns on this cell.
 - `--strict` does not touch the pack bits.
 
 ### Pin L — exit-bit isolation and composition
@@ -283,7 +283,7 @@ repo — which is how the first run of this matrix produced five false "no diver
 
 Bit 4 composes by plain OR with every other bit and is neither absorbed by nor absorbing of them.
 tsgit already models bits 1, 2 and 8 (`internal/fsck/exit-codes.ts`); this change adds the fourth
-and (per ADR-586) fifth independent term to the same OR at `fsck.ts:101`.
+and (per R-586) fifth independent term to the same OR at `fsck.ts:101`.
 
 ### Pin M — the object universe: what an unusable pack contributes
 
@@ -305,9 +305,9 @@ The decisive matrix for D-A, and the one that separates `fsck` from every other 
 - **`fsck`'s object walk is pack-accessibility-gated; every other enumeration surface is
   index-driven.** M1 against its own `cat-file --batch-all-objects` column is the whole point: git
   *does* list a refused pack's ids when asked to enumerate objects, and *does not* walk them in
-  `fsck`. So this change must **not** touch `registry.all()` (ADR-575 pinned it against
+  `fsck`. So this change must **not** touch `registry.all()` (R-575 pinned it against
   `count-objects`) and must **not** make `enumerateObjects` filter by default (M1's `cat-file`
-  column forbids it) — only `fsck`'s own universe narrows. ADR-585.
+  column forbids it) — only `fsck`'s own universe narrows. R-585.
 - **The gate is per pack, not per object** (M3): an object reachable through *any* accessible pack
   is walked normally while a sibling pack is refused. "Build the universe from accessible packs
   only" produces M1, M2 **and** M3 with no special case.
@@ -323,7 +323,7 @@ The decisive matrix for D-A, and the one that separates `fsck` from every other 
 - **`--connectivity-only` inverts the object rule** (M7): there git enumerates from the index and
   reports each unreadable object as `dangling unknown`. tsgit reports nothing in that mode (Pin O),
   because `collectTypeFindings` (`reachability.ts:204-217`) skips null-cache entries and
-  `FsckFinding['dangling'].objectType` has no `'unknown'` member. **ADR-588 closes this** — §D12.
+  `FsckFinding['dangling'].objectType` has no `'unknown'` member. **R-588 closes this** — §D12.
 - **`--no-full` does *not* behave like `--connectivity-only` here** (M8 against M7). The two modes
   are gated independently: `--no-full` removes packed objects from the universe (so a refused pack
   contributes nothing at all), while `--connectivity-only` keeps them and reports them untyped.
@@ -338,12 +338,12 @@ The decisive matrix for D-A, and the one that separates `fsck` from every other 
 
 git's `fsck` runs a full `verify_pack` over every **accessible** pack — pack trailer checksum,
 per-object index CRC, and an inflate of every object — and folds all of it into the same bit 4.
-Accessibility is a **subset** of git's bit-4 surface. ADR-587 takes none of the remainder; the
+Accessibility is a **subset** of git's bit-4 surface. R-587 takes none of the remainder; the
 residual is named in §Out of scope as a capability boundary rather than left implicit.
 
 ### Pin P — unreadable / corrupt **loose** objects, all three modes
 
-Commissioned by ADR-588: the ruling closes the `dangling unknown` divergence *fully*, and option (a)
+Commissioned by R-588: the ruling closes the `dangling unknown` divergence *fully*, and option (a)
 itself flags that the widening "also makes any unreadable LOOSE object produce `dangling unknown`,
 which needs its own git pins". These are those pins. Same isolation discipline as J–N, with one
 change of arrangement: **the repo has no packs at all**, so every cell is attributable to the one
@@ -384,7 +384,7 @@ probe that skips this silently measures a *healthy* repo.
   absence produces `missing` (P9). This is what keeps the closure off the reachable path.
 - **Exit bit 1 is git's verdict for an unreadable loose object in the two full modes.** tsgit already
   sets exactly that bit on the rows where the file opens and the *decode* fails (Pin O12, O13), so this axis
-  needs no exit-code change from ADR-588. It is **not** already faithful on the IO-fault row, where
+  needs no exit-code change from R-588. It is **not** already faithful on the IO-fault row, where
   tsgit throws instead (Pin O11, O15) — a separate, pre-existing gap (§D11.13).
 
 ### Pin Q — M7's cardinality, resolved
@@ -420,7 +420,7 @@ before an interop row could assert a count. It was **probe contamination, not gi
 
 ### Pin R — where `--connectivity-only`'s `die()` fires, exactly
 
-Commissioned by ADR-590. The ruling says `fsck` rejects on an object git can *open* but not
+Commissioned by R-590. The ruling says `fsck` rejects on an object git can *open* but not
 *decode* — and that phrase has a boundary the code cannot supply: which faults abort, over which
 objects, and whether another copy of the object changes the answer. Same isolation discipline as
 Pin P (`chmod u+w` before every mutation, since git writes loose objects `0444` — and copied pack
@@ -474,7 +474,7 @@ plain `git fsck`, the second given because it is what tsgit must keep unchanged.
   types from its pack-entry header, and a garbled loose file whose oid also sits in a healthy pack is
   served from the pack. git aborts only when *no* source can type the object — a property tsgit's
   loose-before-pack read order does not have for free (§D13.2).
-- **The pack-entry type survives delta encoding** (R13, commissioned by ADR-591). A corrupt entry
+- **The pack-entry type survives delta encoding** (R13, commissioned by R-591). A corrupt entry
   whose stored type is `REF_DELTA` or `OFS_DELTA` still prints `dangling blob`: git resolves the type
   by walking base links through **entry headers only** and never inflates the body it cannot read.
   Both encodings were run because they name the base differently (20-byte oid versus back-offset
@@ -489,7 +489,7 @@ plain `git fsck`, the second given because it is what tsgit must keep unchanged.
   equals the `--connectivity-only` column, and alone it equals the default column (Pin P). Requirement
   6's gate on `connectivityOnly` **alone** survives the combination — the one option pair that could
   have falsified it.
-- **The abort outranks every exit bit, including the one ADR-586 makes ungated** (R12). A repo whose
+- **The abort outranks every exit bit, including the one R-586 makes ungated** (R12). A repo whose
   `.idx` is unusable *and* whose unreachable loose object cannot be typed exits **128**, not 64 or
   192: `die()` leaves immediately and the accumulated bits go with the report. So tsgit's reject may
   discard an already-computed bit 64, and the order in which the pack pass and the guard run is
@@ -522,15 +522,15 @@ Three things this column establishes that the code alone would not.
   content-validation read — and vanish once the ids leave the universe. Log volume falls from
   `2 × objects` to O(1) per generation. Noted so the drop is not mistaken for a lost signal.
 - **O8/O9 are uniformly 0**, so the mode-gating requirement is *not* "preserve today's behaviour in
-  the non-default modes" — those modes are wrong in **two** directions at once, and ADR-586 and
-  ADR-588 close one each. On the exit axis git gives 64 where tsgit gives 0 for an index fault
-  (ADR-586); on the findings axis git gives `dangling unknown`×N where tsgit gives none for a
-  *refused* pack in `connectivityOnly` (ADR-588, §D12). O8's single `root` finding is therefore not
+  the non-default modes" — those modes are wrong in **two** directions at once, and R-586 and
+  R-588 close one each. On the exit axis git gives 64 where tsgit gives 0 for an index fault
+  (R-586); on the findings axis git gives `dangling unknown`×N where tsgit gives none for a
+  *refused* pack in `connectivityOnly` (R-588, §D12). O8's single `root` finding is therefore not
   a baseline to preserve in either mode.
 
 **O2/O7 caveat.** tsgit reporting `unreachable`×9 **and** `dangling`×1 where git prints one
 `dangling commit` is not a divergence: tsgit computes the maximal finding taxonomy and the caller
-filters (ADR-411, `docs/use/commands/fsck.md`), where git needs `--unreachable` to print the rest.
+filters (R-411, `docs/use/commands/fsck.md`), where git needs `--unreachable` to print the rest.
 Pin Q6 sharpens this — git's two flags are *alternative projections* of one classification, never a
 sum, so an interop assertion compares tsgit's `dangling` subset against git's default output and its
 `unreachable` superset against git's `--unreachable` output, never one against the other.
@@ -551,7 +551,7 @@ pack axis cannot contaminate). `findings` is shown as a type→count census.
 
 Four things this column establishes.
 
-- **The cells ADR-588 must close are exactly O11, O12 and O13's middle column** — tsgit returns
+- **The cells R-588 must close are exactly O11, O12 and O13's middle column** — tsgit returns
   `root`×1 and nothing else where git reports `dangling unknown` (O11, O12) or dies (O13). Every
   other cell in the `connectivityOnly` column already agrees with git (O10, O14, O15).
 - **O14's `connectivityOnly` column is already faithful and must stay so.** A hash-path mismatch is
@@ -569,7 +569,7 @@ Four things this column establishes.
   `collectTypeFindings` (§D12.1).
 - **O11/O15's `THROWS` is a pre-existing divergence on a different axis** — the content-validation
   pass propagates `PERMISSION_DENIED` from a loose object's raw read where git records exit bit 1.
-  It is not caused by, and not closed by, ADR-588 (the widening is `connectivityOnly`-gated and that
+  It is not caused by, and not closed by, R-588 (the widening is `connectivityOnly`-gated and that
   mode does not throw). Named in §Out of scope and §D11.13 rather than folded in silently.
 
 ## Requirements
@@ -584,7 +584,7 @@ Verifiable at ship time.
    — distinguishable from requirement 1's finding, because git's message and exit composition
    differ (Pin J8–J10 versus J3–J7).
 3. **An orphaned `.idx`, and a `.pack` with no `.idx`, produce no finding and no exit bit.**
-   Pin J11, J12. The existing ADR-580 warn stays; a warn is not a finding.
+   Pin J11, J12. The existing R-580 warn stays; a warn is not a finding.
 4. **Exit bit 1 (2.56; bit 4 in 2.55) is set when and only when at least one finding from requirements 1 or 2 exists**,
    and composes by OR with the existing bits 1, 2 and 8 without absorbing or being absorbed
    (Pin L).
@@ -601,7 +601,7 @@ Verifiable at ship time.
      `UnreadableMode` value computed once, so there is one predicate here, not two.
    Collapsing these into a single "reduced mode" predicate reproduces neither (Pin M7 vs M8).
 7. **The object universe excludes objects contributed *only* by an unusable pack** — *in the modes
-   where the pack pass runs* (requirement 6). Index-layer faults already exclude them via ADR-575's
+   where the pack pass runs* (requirement 6). Index-layer faults already exclude them via R-575's
    scan exclusion; pack-open-layer faults must now exclude them too (Pin M1, M2). An object also
    present loose or in an accessible pack is walked and classified normally (Pin M3). After the
    change, tsgit's **default-mode** findings for Pin O rows O3/O4 contain **zero** object-level
@@ -611,27 +611,27 @@ Verifiable at ship time.
 8. **Root seeding is unchanged.** A ref or index entry pointing into an unusable pack still produces
    `missing` + `broken-link` + bit 2 alongside the pack finding (Pin M5, M6, Pin L).
 9. **`registry.all()`, `lookup()`, `refresh()` and `dispose()` keep their current semantics
-   exactly.** ADR-575's `all()`-lists-a-refused-pack property (git's `packs: 1` / `in-pack: 9`,
+   exactly.** R-575's `all()`-lists-a-refused-pack property (git's `packs: 1` / `in-pack: 9`,
    Pin M1) is unchanged, and so is default `enumerateObjects` (git's `cat-file
    --batch-all-objects` column, Pin M1).
-10. **ADR-572's lookup gate does not regress.** `lookup` still probes only packs whose index claims
+10. **R-572's lookup gate does not regress.** `lookup` still probes only packs whose index claims
     the requested object, and the header memo still clears on rejection, so a refused pack is still
     re-probed per lookup hit (no negative cache). Structural: `lookup`'s body is unchanged and the
     probe uses the *same* memo, not a second one.
 11. **The #263 handle lifecycle is untouched.** The probe opens no `FileHandle`; after `dispose()`,
     opened-minus-closed stays 0 for every row of that lifecycle matrix. The accessor obeys the same
     terminal-disposal rule as `all()`.
-12. **Structured data only** (ADR-249). No production code composes `cannot be accessed`,
+12. **Structured data only** (R-249). No production code composes `cannot be accessed`,
     `index not opened`, `is version N and not supported`, or any other git stderr text.
 13. **No swallowed reason.** Every skip the registry performs stays on the logger channel *and*
     becomes retrievable through the accessor. A fault outside the two allow-lists still propagates
     — the accessor must **reject**, never report an `UNSUPPORTED_OPERATION` as a degraded pack.
 14. **No new public surface beyond the three finding variants, one optional
-    `EnumerateObjectsOptions` field (ADR-585), and the widened `objectType` on two existing finding
-    variants (ADR-588).** `reports/api.json` **will** change for all three; the regenerated report
-    must be committed (prepush `check:doc-typedoc`). **ADR-590 adds nothing to that list** — its
+    `EnumerateObjectsOptions` field (R-585), and the widened `objectType` on two existing finding
+    variants (R-588).** `reports/api.json` **will** change for all three; the regenerated report
+    must be committed (prepush `check:doc-typedoc`). **R-590 adds nothing to that list** — its
     types are command-internal and its reject reuses two existing `TsgitError` codes (§D13.4) — but
-    it is a caller-visible behaviour change and `docs/use/commands/fsck.md` must say so. **ADR-591
+    it is a caller-visible behaviour change and `docs/use/commands/fsck.md` must say so. **R-591
     adds nothing either**: it narrows *when* the already-declared `'unknown'` member occurs and keeps
     its retention map on the command-internal `ObjectCacheResult` (§D13.8) — also a caller-visible
     behaviour change the same page must state.
@@ -639,11 +639,11 @@ Verifiable at ship time.
     allowlist edit (§D8).
 16. **Hash-agnostic.** No branch on `ctx.hashConfig` anywhere in the pass (§D9).
 17. **In `connectivityOnly` mode an object in the universe that cannot be read is classified, not
-    dropped** (ADR-588) — every such object except the one class requirement 19 rejects on. It
+    dropped** (R-588) — every such object except the one class requirement 19 rejects on. It
     appears as `unreachable` and — when no *readable* object references it — also as `dangling`. Its
     `objectType` is **the type its stored header declares** whenever one can be recovered — the loose
     `<type> <size>\0` or the pack-entry header, delta entries resolved through their base
-    (ADR-591, §D13.8; Pin R7, R9, R10c, R10d, R13) — and `'unknown'` when **no** stored header can be
+    (R-591, §D13.8; Pin R7, R9, R10c, R10d, R13) — and `'unknown'` when **no** stored header can be
     obtained at all: an unopenable file, an empty file, or an id only a refused pack supplies
     (Pin P2, P3, R4, M7). That split is git's own, not an approximation of it. The requirement holds
     whichever layer made the object unreadable: a refused pack's ids (Pin M7, cardinality per Pin Q)
@@ -669,7 +669,7 @@ Verifiable at ship time.
     Requirement 19's guard reads `classifyObjects`'s output and writes nothing back to it.
 19. **In `connectivityOnly` mode `fsck` rejects — when and only when — the universe holds an object
     that is all four of: not reached; stored as a loose file that opened **non-empty**; unable to
-    yield a `<type> <size>\0` header from those bytes; and claimed by **no** pack index** (ADR-590).
+    yield a `<type> <size>\0` header from those bytes; and claimed by **no** pack index** (R-590).
     It rejects with the `TsgitError` the header recovery itself produced — `DECOMPRESS_FAILED` or
     `INVALID_OBJECT_HEADER` (§D13.4) — and returns no `FsckResult` at all, which is git's `die()`:
     exit 128, empty stdout, every already-computed finding withheld (Pin R6). Each of the four
@@ -729,9 +729,9 @@ accessible = generation.packs        \  { p ∈ generation.packs | p.header() re
 so `accessible ⊆ all() ⊆ accessible ∪ unusable`, and an orphan appears in **none** of the three
 (requirement 3). Stating it as equations matters because the two layers contribute to `unusable`
 from opposite sides — an index fault never became a `RegisteredPack`, a pack fault is one — and the
-finding must not care which (ADR-584).
+finding must not care which (R-584).
 
-The accessor (its shape is ADR-583/ADR-584; the mechanism is what §D1 fixes):
+The accessor (its shape is R-583/R-584; the mechanism is what §D1 fixes):
 
 ```ts
 /**
@@ -753,10 +753,10 @@ Four properties make this an additive view rather than a second, competing gate.
   re-warns — 28.1's Pin C5 *no negative cache* survives, and the refusal reason cannot drift between
   the two callers because only one site computes it.
 - **It never reaches `pack.readSlice`.** The header memo reads through `ctx.fs.readSlice`, not the
-  persistent-handle path (28.1 §D7, ADR-566…571), so `health()` cannot open a `FileHandle`, cannot
+  persistent-handle path (28.1 §D7, R-566…571), so `health()` cannot open a `FileHandle`, cannot
   touch the `retired`/`inFlight`/`close()` state machine, and adds no orphaning surface
   (requirement 11).
-- **It honours terminal disposal.** ADR-569 makes `dispose()` terminal and `allPacks()` refuses to
+- **It honours terminal disposal.** R-569 makes `dispose()` terminal and `allPacks()` refuses to
   start a scan afterwards (`pack-registry.ts:369-372`). `health()` routes through the same
   `allPacks()` helper, so a disposed registry reports the peeked generation or an empty one — it
   never resurrects a scan whose packs nothing could close.
@@ -765,7 +765,7 @@ Four properties make this an additive view rather than a second, competing gate.
   12-byte probe per pack cannot dominate; introducing bounded concurrency here would add a
   concurrency primitive to a path that has none, for a saving below measurement.
 
-**The orphan branch stays outside the report** (requirement 3, Pin J11). It keeps its ADR-580 warn
+**The orphan branch stays outside the report** (requirement 3, Pin J11). It keeps its R-580 warn
 and contributes nothing. This is the single most inversion-prone line in the change: the orphan arm
 and the fault arm sit five lines apart and both end in `return undefined` today. §Test strategy pins
 them with separate `it`s for exactly that reason.
@@ -778,9 +778,9 @@ them with separate `it`s for exactly that reason.
 | **pack-open** | the `header()` probe — `INVALID_PACK_HEADER`, `FILE_NOT_FOUND`, `PERMISSION_DENIED` | `packfile <p>.pack cannot be accessed`, usually preceded by a cause line | bit 4 (full mode only) | requirement 1's variant |
 | **orphan** | `loadCandidatePack`'s sibling-`.pack` check | *(silent; `count-objects` only)* | none | **no finding** |
 
-Collapsing the first two into one variant is defensible on the *message* axis under ADR-249 (wording
+Collapsing the first two into one variant is defensible on the *message* axis under R-249 (wording
 is ours) but not on the **exit** axis: they compose differently (Pin K), and an exit integer is data
-the prime directive binds. ADR-583 took the two-variant option for exactly that reason.
+the prime directive binds. R-583 took the two-variant option for exactly that reason.
 
 The precedence pin (Pin J15) — a pack that is *both* v99 and index-corrupt reports only the index
 fault — is inherited for free: an index-fault pack never becomes a `RegisteredPack`, so its header
@@ -789,7 +789,7 @@ remember.
 
 ### §D3 — the fsck pack pass
 
-A third pass beside the two that exist, in the file the house pattern implies (ADR-589):
+A third pass beside the two that exist, in the file the house pattern implies (R-589):
 
 ```ts
 export async function runPackHealthPass(
@@ -800,7 +800,7 @@ export async function runPackHealthPass(
 
 `fsck.ts` gains three lines: call it, OR its bit into `exitCode`, spread its findings.
 
-**The signature takes `opts`, not a pre-computed boolean, and that is ADR-586's doing.** Had bit 64
+**The signature takes `opts`, not a pre-computed boolean, and that is R-586's doing.** Had bit 64
 not been modelled, a single `enabled = opts.full !== false && opts.connectivityOnly !== true`
 computed at the call site would have sufficed and the pass could have stayed opinion-free about
 options. Because the bit *is* modelled, the pass carries **two** gates — bit 4 gated by `enabled`,
@@ -816,7 +816,7 @@ const allIds = await enumerateObjects(ctx, { includePacks: opts.full !== false }
 ```
 
 Requirement 7 needs the pack half restricted to accessible packs, and Pin M1's `cat-file
---batch-all-objects` column forbids changing the default for everybody else. ADR-585 landed the
+--batch-all-objects` column forbids changing the default for everybody else. R-585 landed the
 accessibility knob on `EnumerateObjectsOptions`; the semantics are **union(loose ids, ids of every
 accessible pack's index)**, applied under the same `enabled` predicate as the pass (requirement 6) —
 in `connectivityOnly` mode git *includes* a refused pack's ids (Pin M7), so the narrowing must not
@@ -833,7 +833,7 @@ Consequences worth stating rather than discovering:
   absent — including one that was only in the refused pack and is referenced from a loose commit or
   a ref — still produces `missing` + `broken-link` + bit 2, composing with bit 4 exactly as Pin L's
   `v99 + deleted tree` and Pin M5 rows do.
-- **`health()` is consulted twice per `fsck` run** under ADR-585's knob — once inside
+- **`health()` is consulted twice per `fsck` run** under R-585's knob — once inside
   `enumerateObjects`, once by the pass — but the verdict is **memoised per generation** (review
   hardening): both consumers see ONE consistent report, so a pack cannot be excluded from the
   universe by the first consult yet report healthy at the second — the flapping-pack false-clean
@@ -869,14 +869,14 @@ pinned against **2.55.0** and the comment must say so rather than silently widen
 | bad signature | one, reason names the magic | 4 | exit 4 (J6) |
 | pack < 12 bytes | one, reason names the truncation | 4 | exit 4 (J7) |
 | `.pack` unopenable | one, reason carries the io code | 4 | exit 4, git silent about the cause (J5) |
-| `.idx` unparseable | one index-unusable finding **and** one rev-index finding (ADR-586) | 4 \| 64 | exit 68 (J8, J9) |
+| `.idx` unparseable | one index-unusable finding **and** one rev-index finding (R-586) | 4 \| 64 | exit 68 (J8, J9) |
 | `.idx` unreadable | one, reason carries the io code | 4 \| 64 | exit 68, git silent about the cause (J10) |
 | `.idx` over `MAX_PACK_IDX_BYTES` | one, reason `REASON_PACK_IDX_EXCEEDS_MAX`; **no `ctx.fs.read` issued** | 4 \| 64 | no direct analogue — git's own size sanity lands it in the J8 family |
 | orphan `.idx` / idx-less `.pack` | **none** | 0 | exit 0, silent (J11, J12) |
 | two unusable packs | **two** findings | 4 (once) | exit 4, two verdict lines (J14) |
 | v99 **and** unusable `.idx`, same pack | **one** index-unusable finding only | 4 \| 64 | exit 68, no version line (J15) |
 | unusable pack **+** deleted reachable tree | pack finding **and** `missing` + `broken-link` | 2 \| 4 (\| 8) | exit 14 (Pin L, M5) |
-| any of the above, `connectivityOnly` / `full: false` | no pack-inaccessible finding | 0, or 64 for index faults (ADR-586) | 0 / 64 (Pin K) |
+| any of the above, `connectivityOnly` / `full: false` | no pack-inaccessible finding | 0, or 64 for index faults (R-586) | 0 / 64 (Pin K) |
 | refused pack, **`connectivityOnly`** | **`unreachable` + `dangling`, `objectType: 'unknown'`**, one pair per id the pack alone supplies (§D12) | 0 | exit 0, `dangling unknown <oid>` ×N (Pin M7, cardinality per Pin Q) |
 | refused pack, **`full: false`** | **none** — the ids never enter the universe | 0 | exit 0, silent (Pin M8) |
 | **unopenable or empty** loose object, unreferenced, `connectivityOnly` | `unreachable` + `dangling`, `objectType: 'unknown'` | 0 | exit 0, `dangling unknown <oid>` (Pin P2, P3, R4) |
@@ -888,7 +888,7 @@ pinned against **2.55.0** and the comment must say so rather than silently widen
 | loose file garbled, **healthy packed copy**, dangling, `connectivityOnly` | `unreachable` + `dangling` with the **packed copy's** type; **no reject** | 0 | exit 0, `dangling blob` — git reads the packed copy (Pin R9; §D13.8) |
 | a fault outside both allow-lists | `health()` **rejects**; `fsck` propagates | n/a | n/a — tsgit-side guardrail |
 
-Per ADR-249 the wording is ours; the condition and the exit integer are git's.
+Per R-249 the wording is ours; the condition and the exit integer are git's.
 
 ### §D7 — performance
 
@@ -910,13 +910,13 @@ Three non-costs worth naming, because they are what a reviewer will look for.
 - **`fsck` gets *faster* on the refused-pack rows**: nine failed `readObject` calls plus nine failed
   `readRawObject` calls per refused pack disappear with the ids.
 
-ADR-590's header-recovery probe costs nothing on the two modes that carry the traffic and nothing on
+R-590's header-recovery probe costs nothing on the two modes that carry the traffic and nothing on
 a healthy repo in the third: it runs only in `connectivityOnly`, only for an object whose read
 already **failed**, and only for the two error codes a decode fault can produce — so a refused
 pack's N failing `OBJECT_NOT_FOUND` reads add N string comparisons and no syscalls (§D13.5). Only a
 damaged *loose* object pays a second read plus a second inflate of its own bytes.
 
-One **new** cost arrives with ADR-586: because bit 64 is ungated (Pin K), `fsck({ full: false })` —
+One **new** cost arrives with R-586: because bit 64 is ungated (Pin K), `fsck({ full: false })` —
 a mode chosen precisely to avoid touching packs — must consult the registry, so it newly reads and
 parses every `.idx` in the repository. On a many-pack repo that is the difference between a
 loose-only scan and a full index scan. It was the strongest argument for the option not taken, and
@@ -932,7 +932,7 @@ to outweigh it.
 | Does reporting a pack change what a *write* does? | **No.** `buildPack` (`build-pack.ts:38`) still sources every object through `readObject`, so an object hidden by a skip still fails push / `bundle create` loudly with `OBJECT_NOT_FOUND` (28.1 requirement 15). Reporting is strictly additive. |
 | Could a caller act destructively on a finding? | tsgit exposes no `gc` / `repack` / `prune`, so nothing inside the library can. The finding *is* the signal an external caller needs before deciding to repair or re-fetch — the direction of travel this change enables. Any future pruning surface must consult a **non-degraded** view or refuse, exactly as `git gc` does (28.1 §D8 T-8, re-affirmed). |
 | Is there a write-side analogue that should move in step? | **No.** git's `fsck` is read-only; `git repack`/`gc` are the write-side reactions, and tsgit has neither. |
-| Does the finding shape constrain a future writer? | Yes, mildly: whatever identifies a pack (ADR-584) is the identifier a future repair surface would take as input — an argument for the pack's *name* over a rendered path. |
+| Does the finding shape constrain a future writer? | Yes, mildly: whatever identifies a pack (R-584) is the identifier a future repair surface would take as input — an argument for the pack's *name* over a rendered path. |
 
 ### §D9 — hash-width genericity (explicit checklist)
 
@@ -943,7 +943,7 @@ to outweigh it.
 | Where is hash width load-bearing? | Only in the **fixtures**: re-stamping a mutated pack's trailer digests `pack[0 .. len − digestLength)`. The lifted helpers hard-code SHA-1 and say so, exactly as `pack-version-interop.test.ts` already does. |
 | Can the matrix carry a SHA-256 leg? | **No, and not because of this change.** `IDX_SHA_LENGTH = 20` is hard-coded in the idx reader (`pack-index.ts:10`) and writer (`pack-writer.ts:63`); the pack subsystem is SHA-1-only end to end. Unchanged in either direction. |
 | Would a later SHA-256 widening invalidate this design? | No. The pass never sees a digest; only the fixtures would change. |
-| Does ADR-590's header recovery branch on hash width? | **No.** It inflates a loose file and calls `parseHeader`, whose input is `<type> <size>\0` — no digest, no width. The oid it is keyed by is the caller's own `ObjectId`, and `looseObjectPath` already derives its 2/38 split from that string rather than from `hashConfig` (§D13.1). |
+| Does R-590's header recovery branch on hash width? | **No.** It inflates a loose file and calls `parseHeader`, whose input is `<type> <size>\0` — no digest, no width. The oid it is keyed by is the caller's own `ObjectId`, and `looseObjectPath` already derives its 2/38 split from that string rather than from `hashConfig` (§D13.1). |
 
 ### §D10 — threat model
 
@@ -954,16 +954,16 @@ report is a caller who may gate CI on the exit code.
 | # | concern | assessment |
 |---|---|---|
 | T-1 | **Reporting is the security content.** Today an attacker who flips one byte in a pack header makes nine objects vanish from every read *and* makes tsgit's integrity command report `badType` on them (Pin O3), or — at the index layer — report nothing at all (Pin O5) while `git fsck` exits 68. A repository can be silently degraded today and still pass tsgit's own integrity check. Closing that is the point of the change; it strictly *adds* signal. | — |
-| T-2 | **Eager probing is a new I/O surface.** `health()` reads 12 bytes from every registered pack, so an attacker who drops N `.idx`/`.pack` pairs makes `fsck` issue N extra reads. Bounded by the same directory listing `scanPacks` already walks and already reads a full `.idx` from, so the marginal cost is 12 bytes against a multi-KiB index read — not an amplification vector. No new path is constructed: `packPath` is the value `loadPack` already derived. The probe runs in FULL mode only (review hardening: the ungated modes consume `indexFaults()` and open no pack); `connectivityOnly` / `full: false` still pay the `.idx` scan itself — readdir + a bounded read/parse per `.idx` (`MAX_PACK_IDX_BYTES`-capped) — which `full: false` never paid before this change (ADR-586's accepted cost, stated here so T-2's bound covers every mode). | accepted |
-| T-3 | **The finding carries a pack identifier out of the library as data no sanitiser touches.** `RegisteredPack.name` comes from a `readdir` entry an attacker controls, and the Logger port's sanitiser applies to log arguments, **not** to return values. `isSafePackName` (`pack-registry.ts:134`) already rejects `/`, `\`, `..` and every control character below `0x20` at the scan boundary — that is what makes the name safe to hand out, because no newline can be smuggled into a line-oriented sink downstream. **Load-bearing for ADR-584:** the chosen identifier must be one `isSafePackName` has already constrained, and a `path` field would additionally disclose the gitdir layout to a consumer that may not have it. | mitigated by the existing scan-boundary filter; re-state it in the finding's doc-comment |
+| T-2 | **Eager probing is a new I/O surface.** `health()` reads 12 bytes from every registered pack, so an attacker who drops N `.idx`/`.pack` pairs makes `fsck` issue N extra reads. Bounded by the same directory listing `scanPacks` already walks and already reads a full `.idx` from, so the marginal cost is 12 bytes against a multi-KiB index read — not an amplification vector. No new path is constructed: `packPath` is the value `loadPack` already derived. The probe runs in FULL mode only (review hardening: the ungated modes consume `indexFaults()` and open no pack); `connectivityOnly` / `full: false` still pay the `.idx` scan itself — readdir + a bounded read/parse per `.idx` (`MAX_PACK_IDX_BYTES`-capped) — which `full: false` never paid before this change (R-586's accepted cost, stated here so T-2's bound covers every mode). | accepted |
+| T-3 | **The finding carries a pack identifier out of the library as data no sanitiser touches.** `RegisteredPack.name` comes from a `readdir` entry an attacker controls, and the Logger port's sanitiser applies to log arguments, **not** to return values. `isSafePackName` (`pack-registry.ts:134`) already rejects `/`, `\`, `..` and every control character below `0x20` at the scan boundary — that is what makes the name safe to hand out, because no newline can be smuggled into a line-oriented sink downstream. **Load-bearing for R-584:** the chosen identifier must be one `isSafePackName` has already constrained, and a `path` field would additionally disclose the gitdir layout to a consumer that may not have it. | mitigated by the existing scan-boundary filter; re-state it in the finding's doc-comment |
 | T-4 | **A new denial vector on the exit code.** One flipped byte now moves `fsck` from exit 0 to 4 or 68, failing any CI gate keyed on it. This is *faithful* — git does the same — and is the honest signal, not a regression. Suppressing the report requires making the pack healthy again, which is not a suppression. | accepted, and intended |
 | T-5 | **The allow-lists must not widen.** They deliberately differ by one code each (`INVALID_PACK_HEADER` at the pack layer, `INVALID_PACK_INDEX` at the index layer). A DRY pass that unioned them would make a **mid-read** `INVALID_PACK_INDEX` from `nextOffsetForEntry` / `buildOffsetTable` (`pack-registry.ts:279`, `:192`) skippable at the lookup layer, converting a detected corruption into a silent miss (28.1 §D9.9). Reporting gives that mistake a *second* way to be wrong: a corruption detected mid-read would then be reported as a whole-pack accessibility fault. The shared helper stays `isSkippableIoFault` and nothing more. | design constraint, tested by the propagation rows |
 | T-6 | **`UNSUPPORTED_OPERATION` must not be laundered.** `mapErrno` folds `EMFILE`, `EIO` and every unnamed errno into `UNSUPPORTED_OPERATION { operation: 'filesystem' }`. An `fsck` that reported those as unusable packs would raise a *false* integrity alarm across the whole pack set under load — worse than the silence it replaces, because it is actionable and wrong. `health()` must **reject** (requirement 13); the two propagation rows in §Test strategy forbid a future `catch {}`. | design constraint, tested |
 | T-7 | **Alternates.** git sets bit 4 for an inaccessible pack in an *alternate* object directory, printing its absolute path (probed). tsgit's registry scans `packsDir(commonGitDir(ctx))` only. This change neither widens nor narrows that; a repo using alternates gets no pack report for the alternate's packs — a pre-existing enumeration boundary, named in §Out of scope so it is known rather than assumed. | pre-existing, named |
 | T-8 | **Symlinked `.pack`.** git registers a pack whose `.pack` is a symlink to a regular file (its sibling test resolves the target); tsgit's lstat-based regular-files-only listing drops it at scan, so it reports as an orphan — silent, exit 0. A deliberate extension of the no-follow policy (28.1 §D9.1), unchanged here, but the reporting surface makes it observable for the first time. | pre-existing, named |
-| T-9 | **One byte now denies the whole report.** After ADR-590 an attacker with repo-write access can, by garbling a single unreachable loose object, make `fsck({ connectivityOnly: true })` reject — no findings, no exit code, nothing a CI gate can read *except* the failure. That is strictly more disruptive than T-4's exit-bit denial, and it is nonetheless the faithful shape: git `die()`s on the same byte (Pin R3, R6). The mitigation is that the other two modes are untouched — a caller who needs a report from a damaged repo has `fsck()` and `fsck({ full: false })`, both of which classify the same object as a `bad-object` content error and still return everything else. | accepted, and bounded to one mode |
+| T-9 | **One byte now denies the whole report.** After R-590 an attacker with repo-write access can, by garbling a single unreachable loose object, make `fsck({ connectivityOnly: true })` reject — no findings, no exit code, nothing a CI gate can read *except* the failure. That is strictly more disruptive than T-4's exit-bit denial, and it is nonetheless the faithful shape: git `die()`s on the same byte (Pin R3, R6). The mitigation is that the other two modes are untouched — a caller who needs a report from a damaged repo has `fsck()` and `fsck({ full: false })`, both of which classify the same object as a `bad-object` content error and still return everything else. | accepted, and bounded to one mode |
 | T-10 | **The reject must not be reachable from a *reachable* object.** If the guard were fed the universe instead of the `unreachable` array, any repo whose *checked-out* tree holds one damaged blob would stop reporting entirely — a self-inflicted denial on the most common corruption there is, where git says nothing at all (Pin R1). The scoping is what keeps the blast radius equal to git's, and §Test strategy pins it with a row that must assert a *resolved* result. | design constraint, tested |
-| T-11 | **ADR-591 types an object from attacker-controlled bytes.** The retained type comes from a header inside a file or pack entry an attacker with repo-write access wrote. It crosses the boundary as one of four enum values and nothing else: `parseHeader` rejects any type name outside `blob\|tree\|commit\|tag` (it is the `INVALID_OBJECT_HEADER` that makes Pin R10a an *abort* row), and arm 2's walk stops at a non-delta entry whose `PACK_ENTRY_TYPE` is likewise a closed four-value set. So the widest thing an attacker gains is mislabelling a corrupt dangling object as a `tree` instead of a `blob` — which is exactly what git reports for the same bytes. No path, no size and no attacker-chosen string is retained. | bounded by the enum, and git-equal |
+| T-11 | **R-591 types an object from attacker-controlled bytes.** The retained type comes from a header inside a file or pack entry an attacker with repo-write access wrote. It crosses the boundary as one of four enum values and nothing else: `parseHeader` rejects any type name outside `blob\|tree\|commit\|tag` (it is the `INVALID_OBJECT_HEADER` that makes Pin R10a an *abort* row), and arm 2's walk stops at a non-delta entry whose `PACK_ENTRY_TYPE` is likewise a closed four-value set. So the widest thing an attacker gains is mislabelling a corrupt dangling object as a `tree` instead of a `blob` — which is exactly what git reports for the same bytes. No path, no size and no attacker-chosen string is retained. | bounded by the enum, and git-equal |
 
 ### §D11 — blind spots, named
 
@@ -973,29 +973,29 @@ report is a caller who may gate CI on the exit code.
    one arm alone.
 2. **The `--connectivity-only` inversion (Pin M7) points the opposite way from every other row, and
    is now *implemented* rather than merely noted.** Everywhere else this change *removes* object
-   findings for a refused pack; in connectivity-only mode ADR-588 makes it *add* them as
+   findings for a refused pack; in connectivity-only mode R-588 makes it *add* them as
    `dangling unknown` (§D12). A reviewer who reads every other row as *refused pack ⇒ no object
    findings* will read requirement 17 as a bug, and a reviewer who generalises requirement 17 will
    read requirement 7 as one. The two are reconciled only by the mode gate, which is why §D12.2
    states it as its own gate and §D11.11 flags the shared-predicate refactor as a trap.
-3. **Bit 64 names a subsystem tsgit does not have.** Per ADR-586 tsgit emits `EXIT_PACK_REV_INDEX`
+3. **Bit 64 names a subsystem tsgit does not have.** Per R-586 tsgit emits `EXIT_PACK_REV_INDEX`
    with no reverse-index reader anywhere in `src/`. It is exit-faithful (Pin K-a) and will still be
    correct when 28.3 lands a real `.rev` reader — but it is a constant whose *name* is a promise the
    code does not yet keep, and the doc-comment must say so.
 4. **Bit 64 is ungated while bit 4 is gated** (Pin K), which means `full: false` newly triggers a
    full index scan (§D7). Both consequences will look like bugs in review; they are the accepted
-   cost of ADR-586 and were the strongest argument for the option it declined. Note this is a
+   cost of R-586 and were the strongest argument for the option it declined. Note this is a
    *third* mode predicate, distinct from the two in §D11.11 — bit 64 is gated by nothing at all.
 5. **`health()` is a footgun on any path but `fsck`.** It opens every registered pack — precisely
-   what ADR-572 spent a decision avoiding on the read path — and nothing structurally prevents a
+   what R-572 spent a decision avoiding on the read path — and nothing structurally prevents a
    future caller reaching for it. The cheap durability measure is the §D1 doc-comment plus a
-   `find_referencing_symbols` check in review; the structural alternative is ADR-581's cost side.
+   `find_referencing_symbols` check in review; the structural alternative is R-581's cost side.
 6. **git's cause lines are not always available** (Pin J5, J10: git is silent about *why*), so no
    test can reconstruct git's full stderr for those rows — only the verdict line. The interop matrix
    marks which rows compare a cause.
 7. **The `error:` line multiplicity is not stable.** git printed `non-monotonic index` seven times
    in default mode and ten in connectivity-only, because it re-prepares the pack list and retries.
-   Per ADR-249 that is presentation; interop assertions must be *verdict-occurs-once-per-pack* and
+   Per R-249 that is presentation; interop assertions must be *verdict-occurs-once-per-pack* and
    never a whole-stderr equality.
 8. **The roots axis has a pre-existing shape difference** (Pin M5): git splits root failures between
    stdout `missing blob` (index roots) and stderr `invalid sha1 pointer` (ref roots), while tsgit
@@ -1044,7 +1044,7 @@ report is a caller who may gate CI on the exit code.
     **header** (loose) or its **pack-entry header** (packed); tsgit typed it from a successful
     `parseObject`, so an object whose header is fine but whose body tsgit cannot parse (Pin R10d),
     whose body is packed and undecodable (Pin R7, R13), or whose garbled loose copy shadows a healthy
-    packed one (Pin R9) came out `'unknown'` where git prints `tree` / `blob`. **ADR-591 rules that
+    packed one (Pin R9) came out `'unknown'` where git prints `tree` / `blob`. **R-591 rules that
     closed** — §D13.8 retains the recovered header's type — which inverts the rule a reviewer will
     otherwise infer from the null cache entry: after this change `'unknown'` means *no stored header
     could be obtained at all* (unopenable file, empty file, refused pack) and nothing else. The trap
@@ -1053,9 +1053,9 @@ report is a caller who may gate CI on the exit code.
     The two rows that hold the boundary in place are the `chmod 000` row (still `'unknown'`, Pin P2)
     and the R10d row (now `tree`) — dropping either lets the field drift back to a generic label.
 
-### §D12 — the unreadable-object classification closure (ADR-588)
+### §D12 — the unreadable-object classification closure (R-588)
 
-ADR-588 overrode the design's recommendation and ruled DC-8 **closed fully**: widen the
+R-588 overrode the design's recommendation and ruled DC-8 **closed fully**: widen the
 `dangling` / `unreachable` `objectType` to admit `'unknown'` and stop skipping null-cache entries.
 Pin P and Pin Q were commissioned by that ruling, and they shape the closure in three ways the ADR
 could not state in advance.
@@ -1085,7 +1085,7 @@ for (const id of ids) {
 already the one place `fsck.ts:87` resolves a type it may not know — so the closure introduces no new
 concept and no second `'unknown'` derivation. Routing through it also preserves the
 `object-cache.ts:32` equivalence proof, which depends on the cache being read with a **loose**
-`!= null` test (§D12.4). Its third argument is ADR-591's retention map (§D13.8), which is consulted
+`!= null` test (§D12.4). Its third argument is R-591's retention map (§D13.8), which is consulted
 **only** when the cache entry is null and is empty in every mode but `connectivityOnly` — so the
 single-site property survives the later ruling instead of sprouting a second resolver.
 
@@ -1128,7 +1128,7 @@ Three notes on that parameter, in decreasing obviousness.
 
 #### §D12.3 — the type widens on the finding, not in the domain
 
-ADR-588's consequence line reads "`FsckObjectType` gains `'unknown'` **for the dangling/unreachable
+R-588's consequence line reads "`FsckObjectType` gains `'unknown'` **for the dangling/unreachable
 classification**". That qualifier is load-bearing and the design takes it literally: the widening is
 on the two **finding fields**, not on the domain type.
 
@@ -1141,7 +1141,7 @@ on the two **finding fields**, not on the domain type.
 because it is a *domain* type naming the object kinds the validator operates on, and six other sites
 depend on that meaning: `validate-object.ts:11` (`kind: FsckObjectType`), `content-validation.ts:15`,
 `reachability.ts:49`/`:58`/`:108`, and the `tagged` finding. Widening the domain type would make
-`'unknown'` a legal input to the msg-id catalogue and the severity table (ADR-412) and a legal
+`'unknown'` a legal input to the msg-id catalogue and the severity table (R-412) and a legal
 `tagged.objectType`, none of which git can ever produce. The field-level widening is also the
 *existing house idiom* — `missing.objectType`, `broken-link.toType` and `bad-object.objectType` are
 already spelled `FsckObjectType | 'unknown'` — so this adds no new pattern, only two more uses of one.
@@ -1161,7 +1161,7 @@ This is the failure mode the repo has hit before: a data-shape change quietly in
 equivalence argument that was correct when written. Neither directive may be carried forward on the
 strength of its own text.
 
-#### §D12.5 — the end-to-end path for a refused pack, against ADR-585
+#### §D12.5 — the end-to-end path for a refused pack, against R-585
 
 The one path that crosses every decision in this document, stated whole because no single section
 owns it:
@@ -1169,17 +1169,17 @@ owns it:
 1. `fsck({ connectivityOnly: true })` on a repo holding a header-refused pack.
 2. `fsck.ts:35` calls `enumerateObjects(ctx, { includePacks: opts.full !== false })` — `full` is
    unset, so packs are included.
-3. **ADR-585's accessibility knob is NOT set**, because requirement 6 gates the narrowing on
+3. **R-585's accessibility knob is NOT set**, because requirement 6 gates the narrowing on
    `connectivityOnly !== true`. This is the load-bearing negative: the knob exists to drop a refused
    pack's ids, and here it must deliberately not. Pin M7 is the authority (git enumerates them);
    Pin K is why it is safe (no pack bit is set in this mode anyway).
 4. So the refused pack's ids **enter the universe** from its still-readable `.idx`, exactly as
-   ADR-575 keeps `all()` ungated for.
+   R-575 keeps `all()` ungated for.
 5. `buildObjectCache` reads each and fails — the registry refuses the pack at the header gate
-   (ADR-572/573) — and stores `null` for each. No throw: `OBJECT_NOT_FOUND` is caught, and it is the
-   code **both** probe gates exclude — §D13.1's step 0 and §D13.8's `isDecodeFault` — so ADR-590's
+   (R-572/R-573) — and stores `null` for each. No throw: `OBJECT_NOT_FOUND` is caught, and it is the
+   code **both** probe gates exclude — §D13.1's step 0 and §D13.8's `isDecodeFault` — so R-590's
    reject class is unreachable on this path no matter how many of the pack's objects fail, and
-   ADR-591's retention never runs for them either.
+   R-591's retention never runs for them either.
 6. `buildInEdgeMap` records no edges for them; `buildReachableSet` never reaches them (no root
    resolves into a refused pack); `classifyObjects` puts all of them in `unreachable`, and — no
    readable object referencing them — in `dangling` too.
@@ -1187,7 +1187,7 @@ owns it:
    `dangling/unknown` for each — `'unknown'` by *entitlement* rather than by default, since the
    refusal makes the pack unable to type its own ids and git says the same (§D13.8, Pin M7).
 8. Exit code stays **0**: no pack pass runs in this mode (requirement 6), no bit 64 unless the fault
-   was index-layer (ADR-586), and dangling is not an error (Pin K, Pin Q).
+   was index-layer (R-586), and dangling is not an error (Pin K, Pin Q).
 
 Net: tsgit's `dangling`-with-`objectType: 'unknown'` subset equals git's `dangling unknown` lines
 one-for-one, with the cardinality Pin Q pins — provided the fixture has zero donor/target object
@@ -1200,12 +1200,12 @@ own bytes" — which is why one closure covers both layers and Pin P and Pin M7 
 
 | surface | delta |
 |---|---|
-| `FsckFinding` | two existing variants' `objectType` widens; **no new variant** (the three new variants are ADR-583/586's, unrelated to this) |
-| `reports/api.json` | changes for the two widened fields, on top of the three variants and ADR-585's knob — one regeneration covers all of it (requirement 14) |
+| `FsckFinding` | two existing variants' `objectType` widens; **no new variant** (the three new variants are R-583/R-586's, unrelated to this) |
+| `reports/api.json` | changes for the two widened fields, on top of the three variants and R-585's knob — one regeneration covers all of it (requirement 14) |
 | `docs/use/commands/fsck.md` | the union block (lines 19–22), the finding-reference rows for `dangling` and `unreachable` (both currently say plain `objectType`), and the rendering example at line 180 — `` `dangling ${f.objectType} ${f.id}` `` already prints `'unknown'` correctly with no code change, which is worth stating because it is the one place the widening is *free* |
 | existing consumers | a caller that `switch`es on `f.objectType` for a `dangling` finding gains a reachable case. tsgit ships no such consumer; the parity and interop suites read the field as data |
-| ADR-591's retention | **nothing on this table.** It changes *which* of the already-declared members a row carries, never the member set, and its map is command-internal (§D13.8) |
-| `FsckResult.exitCode` | **unchanged by this closure** — every Pin P and Pin M7 cell it touches is exit 0 on both sides. It is a findings-only change, which is why it composes with ADR-586's exit work without interacting |
+| R-591's retention | **nothing on this table.** It changes *which* of the already-declared members a row carries, never the member set, and its map is command-internal (§D13.8) |
+| `FsckResult.exitCode` | **unchanged by this closure** — every Pin P and Pin M7 cell it touches is exit 0 on both sides. It is a findings-only change, which is why it composes with R-586's exit work without interacting |
 
 #### §D12.7 — the residual the pins exposed, and its ruling
 
@@ -1213,13 +1213,13 @@ Pin P4/P5 found one cell the closure does **not** reach: a dangling loose object
 undecodable makes `git fsck --connectivity-only` **die with exit 128 and print nothing**, where tsgit
 after the widening returns exit 0 with a `dangling unknown` finding. It was not a regression — today
 tsgit returns exit 0 with *no* finding, and git dies either way — but it was a cell in the mode this
-change otherwise makes faithful, and exactly the kind of cell ADR-588's ruling was about. That was
+change otherwise makes faithful, and exactly the kind of cell R-588's ruling was about. That was
 DC-10, and **the user ruled option (a): close it — `fsck` rejects.** Closing it means the classifier
 must first tell that cell apart from the ones §D12 classifies, which is a mechanism, not a widening.
 It is **§D13**, and it is the one part of this change that makes `fsck` stop reporting rather than
 report differently.
 
-### §D13 — the reject mechanism (ADR-590)
+### §D13 — the reject mechanism (R-590)
 
 #### §D13.1 — the discriminator re-asks git's question; it does not classify the error
 
@@ -1247,7 +1247,7 @@ type HeaderRecovery =
 async function recoverLooseHeader(ctx: Context, id: ObjectId): Promise<HeaderRecovery>;
 ```
 
-*(ADR-591 splits `tolerated` into `typed` / `untyped` and renames the helper `recoverStoredType`,
+*(R-591 splits `tolerated` into `typed` / `untyped` and renames the helper `recoverStoredType`,
 because the type it recovers is now kept rather than discarded — §D13.8. Everything below is the
 **abort** discriminator and is unchanged by that ruling, which is the whole of the compatibility
 argument between the two ADRs.)*
@@ -1262,19 +1262,19 @@ Five steps, each with the pin that forbids removing it:
    reject instead. It can only shrink the candidate set — every abort row in Pin R arrives with one
    of the two codes. §D13.8 widens the code set that *enters* the probe and leaves this two-code test
    in place as the abort gate, so the widening cannot manufacture an abort.
-1. `looseCompressedBytes(ctx, id)` returns `undefined` ⇒ **tolerated** (ADR-591: `typed` from the
+1. `looseCompressedBytes(ctx, id)` returns `undefined` ⇒ **tolerated** (R-591: `typed` from the
    pack entry — arm 2): the object is not loose, so whatever failed was a pack read (Pin R7). No I/O — `probeLooseOid` answers from the per-prefix
    fanout set, which the very read that just failed already warmed (`loose-oid-cache.ts`, one
    `readdir` per `objects/xx` per `Context`). (A refused pack's ids never get this far: their read
    fails `OBJECT_NOT_FOUND`, which step 0 already excludes.)
-2. `bytes.length === 0` ⇒ **tolerated** — and ADR-591's `untyped`, since there is no header to
+2. `bytes.length === 0` ⇒ **tolerated** — and R-591's `untyped`, since there is no header to
    recover (Pin P3, R4: git treats an empty file as one it could not read, not as one whose type it
    failed to recover).
 3. `parseHeader(await ctx.compressor.inflate(bytes))` throws ⇒ **unrecoverable**, carrying the thrown
    error (Pin P4, P5, R3, R8, R10a, R10b). `parseHeader`, **not** `splitObject` — that one line is
    what keeps Pin R10c out of the class, because `splitObject` adds the size check git does not make
    here.
-4. it returns ⇒ **tolerated** — and ADR-591 keeps the `type` field it just returned (arm 1), which is
+4. it returns ⇒ **tolerated** — and R-591 keeps the `type` field it just returned (arm 1), which is
    what finally makes Pin R10c/R10d's *"a recovered type is a reported type, whatever the body does
    behind it"* true of tsgit and not only of git (P6).
 
@@ -1286,7 +1286,7 @@ strategy exist here for the same reason they exist for `health()`.
 
 #### §D13.2 — one more question: git aborts only when nothing can type the object
 
-Pin R9 is the row ADR-590's one-line description could not anticipate. A garbled loose file whose oid
+Pin R9 is the row R-590's one-line description could not anticipate. A garbled loose file whose oid
 *also* sits in a healthy pack exits 0 in git, because git types it from the pack. tsgit reads
 **loose-before-pack**, so its `readObject` fails on the shadowed copy — a pre-existing read-path
 divergence (§Out of scope, *loose-before-pack read order*) that this mechanism would otherwise
@@ -1295,18 +1295,18 @@ verdict is confirmed by one last question,
 asked only for a genuine abort candidate and therefore never on a healthy path:
 
 ```ts
-(await registry.lookup(id)) === undefined   // ADR-572's ordinary lazy gate — never health()
+(await registry.lookup(id)) === undefined   // R-572's ordinary lazy gate — never health()
 ```
 
-An id a pack index still claims is **tolerated**. ADR-590 bound only the abort axis, so this section
-left the cell divergent on the *type* (`'unknown'` versus git's `blob`); **ADR-591 closes that half**
+An id a pack index still claims is **tolerated**. R-590 bound only the abort axis, so this section
+left the cell divergent on the *type* (`'unknown'` versus git's `blob`); **R-591 closes that half**
 by typing the object from the very `PackLookupHit` this condition produces — one lookup, two answers
 (§D13.8). Three notes on the shape:
 
 - **It lives inside `recoverLooseHeader`**, which reaches the registry through `getPackRegistry(ctx)`
   — the per-`Context` instance `readObject` has already been using, so no scan and no second
   generation appear (§D11.9's "one registry per `Context`" stays true).
-- **It is `lookup`, never `health()`.** `lookup` is the lazy, index-claim-gated read path ADR-572
+- **It is `lookup`, never `health()`.** `lookup` is the lazy, index-claim-gated read path R-572
   positioned there; `health()` opens every pack and is `fsck`'s pack pass's business, not this
   helper's (§D11.5).
 - **It is placed last on purpose**: the only step that can touch a pack, reached only by a damaged,
@@ -1324,13 +1324,13 @@ export interface ObjectCacheResult {
   /** oid → the fault that made its type unrecoverable. Always empty unless `unreadable === 'classify'`. */
   readonly unrecoverable: ReadonlyMap<ObjectId, TsgitError>;
   /** oid → the type its *stored header* declares, for an object whose body would not parse
-   *  (ADR-591, §D13.8). Always empty unless `unreadable === 'classify'`. */
+   *  (R-591, §D13.8). Always empty unless `unreadable === 'classify'`. */
   readonly recovered: ReadonlyMap<ObjectId, FsckObjectType>;
 }
 ```
 
 The cache's `catch` arm keeps its one statement and gains one branch — the probe answers both
-questions in one pass, which is why ADR-591 adds a map and not a second traversal:
+questions in one pass, which is why R-591 adds a map and not a second traversal:
 
 ```ts
 } catch (err) {
@@ -1353,7 +1353,7 @@ assertTypesRecoverable(ctx, unreachable, unrecoverable);
 `UnreadableMode` (`'skip' | 'classify'`) is the **same** value §D12.2 threads into
 `collectTypeFindings`, computed once in `fsck.ts` from `opts.connectivityOnly === true` and passed to
 both consumers. One predicate, one origin — §D11.11's disjoint-gates trap is not made worse by
-ADR-590, because this is the *same* gate §D12 already keys on, not a third one.
+R-590, because this is the *same* gate §D12 already keys on, not a third one.
 
 Four properties fall out of that placement — the first three are requirement 19's mode, scope and
 reachability clauses; the fourth is what makes a rejected promise the right shape at all:
@@ -1380,7 +1380,7 @@ order, which is `universe` order (`enumerateObjects`: loose ids, then packed). g
 reaches first; the two orders are not compared and no test asserts across them — every fixture in the
 matrices damages exactly one object, and the multi-damage row asserts only *that* it rejects.
 
-**Ordering against the pack pass is a non-question.** ADR-586's bit 64 is the one exit term that also
+**Ordering against the pack pass is a non-question.** R-586's bit 64 is the one exit term that also
 fires in `connectivityOnly`, so a repo can qualify for both it and the reject; Pin R12 pins git at
 **128**, not 64 — the `die()` takes the accumulated bits with it. A rejected promise does the same to
 whatever the pack pass computed, so the guard may sit before or after that pass without changing what
@@ -1405,12 +1405,12 @@ boundary). Three reasons for keeping the store's own code, in decreasing weight:
   no structured data at all.
 - **Zero public surface.** A new `TsgitErrorData` arm would widen a public union and add a
   `formatError` case; requirement 14 stays as written and `reports/api.json` gains nothing from
-  ADR-590.
-- ADR-249: git's `fatal: loose object <oid> (stored in <path>) is corrupt` is *presentation*. The
+  R-590.
+- R-249: git's `fatal: loose object <oid> (stored in <path>) is corrupt` is *presentation*. The
   binding datum is that the command aborts, and a rejected promise is that datum.
 
 Its one real cost is that neither code carries the object id, and `error.ts` has no id-bearing
-"corrupt object" arm to reach for: `OBJECT_NOT_FOUND` is refuted by ADR-590 itself (the file exists),
+"corrupt object" arm to reach for: `OBJECT_NOT_FOUND` is refuted by R-590 itself (the file exists),
 `OBJECT_HASH_MISMATCH` and `OBJECT_TOO_LARGE` would each be a lie, and inventing one is the surface
 delta the previous bullet declines. The id therefore leaves on the channel this repo already uses for
 a fault it reports rather than returns: one
@@ -1433,7 +1433,7 @@ the per-pack degradation warns.
   plus — only if it is an abort candidate — one `registry.lookup`. It is the only place in this
   design an object is read twice, it is bounded by the damage, and the run it slows down is the run
   that is about to reject.
-- **ADR-591's retention adds nothing to the first three bullets** and, to the fourth, only what the
+- **R-591's retention adds nothing to the first three bullets** and, to the fourth, only what the
   type actually costs: arm 1 is free (the type is a field of the value step 3 already produced), and
   arms 2 and 3 add one memoised `registry.lookup` — already performed on the arm-3 path — plus one
   small `readSlice` per damaged object and one more per delta link (§D13.8). The widened
@@ -1461,8 +1461,8 @@ the per-pack degradation warns.
 
 #### §D13.7 — the whole class, row by row, as the implementer will need it
 
-The `probe verdict` column carries ADR-591's outcome (§D13.8) as well as ADR-590's, because one probe
-answers both questions. **No row moved into or out of the rejecting set when ADR-591 landed** — only
+The `probe verdict` column carries R-591's outcome (§D13.8) as well as R-590's, because one probe
+answers both questions. **No row moved into or out of the rejecting set when R-591 landed** — only
 the type column of four already-resolving rows changed.
 
 | pinned row | what tsgit's read throws | probe verdict | tsgit result in `connectivityOnly` |
@@ -1487,10 +1487,10 @@ the type column of four already-resolving rows changed.
 Every row now reads **faithful** or **rejects**; the `type residual §D11.16` annotation that stood
 against R7, R9 and R10d is gone, and R10c is the row worth pausing on — the previous revision already
 claimed `blob` for it while the mechanism it described produced `'unknown'` (the read throws inside
-`splitObject`, so the cache entry is null and `resolveObjectType` had nothing else to consult). ADR-591
+`splitObject`, so the cache entry is null and `resolveObjectType` had nothing else to consult). R-591
 is what makes that cell true rather than asserted.
 
-#### §D13.8 — the type the probe already recovered, retained (ADR-591)
+#### §D13.8 — the type the probe already recovered, retained (R-591)
 
 §D11.16 named the last residual: git types an unreachable object from its **stored header**, tsgit
 from a successful `parseObject`, so three rows reported `'unknown'` where git prints a real type. The
@@ -1536,7 +1536,7 @@ export function resolveObjectType(
 }
 ```
 
-so the retained type reaches exactly the two finding kinds ADR-588 widened — `dangling` and
+so the retained type reaches exactly the two finding kinds R-588 widened — `dangling` and
 `unreachable` — and nothing else. `fsck.ts:87`'s `missing` call site passes the same map and is
 unchanged **by construction**: a missing id is by definition outside the universe, so it has neither a
 cache entry nor a recovery entry. One resolver, two call sites, one meaning.
@@ -1548,11 +1548,11 @@ undecodable object into a readable one with no out-edges and change reachability
 Pin R1 / P7 require to stay silent — and `visitObject` would then read fields a stub does not have.
 The map is consulted at emission and nowhere else.
 
-**Retention is monotone, and that is the whole compatibility argument with ADR-590.** It can only
+**Retention is monotone, and that is the whole compatibility argument with R-590.** It can only
 replace `'unknown'` with a real type. It adds no finding, removes none, touches no exit bit, and
 **cannot change an abort verdict**: requirement 19's four conjuncts are computed by §D13.1 steps 1–4
 and §D13.2 exactly as before, and the `unrecoverable` verdict remains gated on §D13.1 step 0's
-unchanged two-code test. A reviewer checking ADR-591 against ADR-590 needs only that sentence and the
+unchanged two-code test. A reviewer checking R-591 against R-590 needs only that sentence and the
 §D13.7 table, in which **no row moved into or out of the rejecting set**.
 
 **The entry gate, and why it may over-approximate but not under-protect.** R10d's read throws
@@ -1566,7 +1566,7 @@ succeeded: `INVALID_TREE_ENTRY`, `INVALID_COMMIT`, `INVALID_TAG`, `INVALID_IDENT
 Three properties make that list safe to write down rather than a drift hazard:
 
 - **It is an allow-list, so it fails toward today.** A parse code missing from it yields
-  `'unknown'` — the pre-ADR-591 answer — never a wrong type and never an abort. A deny-list over I/O
+  `'unknown'` — the pre-R-591 answer — never a wrong type and never an abort. A deny-list over I/O
   codes would fail the other way: one unlisted access code and Pin P2's `chmod 000` object gets its
   read retried inside the probe, the `PERMISSION_DENIED` propagates, and a run git completes rejects.
   That asymmetry, not brevity, is why the longer list wins.
@@ -1579,7 +1579,7 @@ Three properties make that list safe to write down rather than a drift hazard:
 
 **Two boundaries it deliberately does not cross.**
 
-- **A refused pack's ids stay `'unknown'`.** The pack arm goes through `lookup`, ADR-572's
+- **A refused pack's ids stay `'unknown'`.** The pack arm goes through `lookup`, R-572's
   header-gated read path, so a refused pack yields no hit and no type. That is not a shortfall — git
   refuses the pack too and prints `dangling unknown` (Pin M7). The gate is what keeps the two tools
   equal, and routing the arm through `health()` instead would silently *break* M7 (§D11.5).
@@ -1599,21 +1599,21 @@ memoised `registry.lookup` (the `.idx` is already parsed; for arm 3 it is the lo
 anyway) and one small `readSlice` per **damaged** object, plus one more per delta link. Nothing on a
 healthy repo, nothing in `'skip'` mode, and nothing on the refused-pack row (§D13.5).
 
-**Surface.** Zero delta beyond ADR-588's: `FsckObjectType | 'unknown'` is unchanged as a *type* —
-ADR-591 narrows *when* the `'unknown'` member occurs, which is behaviour, not surface. `recovered`
+**Surface.** Zero delta beyond R-588's: `FsckObjectType | 'unknown'` is unchanged as a *type* —
+R-591 narrows *when* the `'unknown'` member occurs, which is behaviour, not surface. `recovered`
 lives on the command-internal `ObjectCacheResult`, and `resolveObjectType` /`collectTypeFindings` are
 command-internal too, so `reports/api.json` gains nothing from this ruling (requirement 14).
 
 ## Decision candidates
 
-Nine load-bearing choices were raised in the original draft and a tenth by ADR-588's pins; all ten
-are settled as ADR-581 … ADR-590 and each is marked below. The option tables are kept verbatim —
+Nine load-bearing choices were raised in the original draft and a tenth by R-588's pins; all ten
+are settled as R-581 … R-590 and each is marked below. The option tables are kept verbatim —
 they are the record the ADRs point into, so a table's present tense describes the choice as it stood
 when it was put, not the design as it now is.
 
 ### DC-1 — How per-pack health reaches `fsck`
 
-> **Settled: ADR-581 — option (a).** Adopted as recommended.
+> **Settled: R-581 — option (a).** Adopted as recommended.
 
 *Constraint:* the scan layer computes the index-fault verdict and discards it; the lookup layer
 computes the pack-open verdict **lazily**, so a pack no read ever touches has no verdict at all —
@@ -1623,15 +1623,15 @@ and Pin M1 requires reporting exactly such a pack.
 |---|---|---|
 | **(a)** | **A `PackRegistry.health()` accessor** returning `{ accessible, unusable }`, fed by the memoised scan (index faults retained) plus an explicit header probe of every registered pack | one accessor, one source of truth, zero public surface (`PackRegistry` is barrel-private); the registry gains a method only `fsck` may call (§D11.5) |
 | (b) | A passive **skip ledger** the registry appends to as faults occur, read by `fsck` afterwards | fails Pin M1 — the lookup layer never probes a pack nothing requests, so the ledger is empty for exactly the case that must be reported. Would need `fsck` to force probing anyway, i.e. (a) with extra state |
-| (c) | `fsck` probes on its **own** — re-reads the pack directory, re-derives paths, re-parses headers | duplicates `scanPacks` / `loadPack` / both allow-lists; guaranteed to drift from the read path's verdicts, which is the bug class ADR-574 closed by giving the gate one representation |
+| (c) | `fsck` probes on its **own** — re-reads the pack directory, re-derives paths, re-parses headers | duplicates `scanPacks` / `loadPack` / both allow-lists; guaranteed to drift from the read path's verdicts, which is the bug class R-574 closed by giving the gate one representation |
 
 **Recommendation: (a).**
 
 ### DC-2 — Does the health probe open packs eagerly?
 
-> **Settled: ADR-582 — option (a).** Adopted as recommended.
+> **Settled: R-582 — option (a).** Adopted as recommended.
 
-*Constraint:* ADR-572 made the gate lazy on purpose and must not regress; but Pin M1/M2 show git's
+*Constraint:* R-572 made the gate lazy on purpose and must not regress; but Pin M1/M2 show git's
 `fsck` opens **every** pack, including ones no object needs.
 
 | | option | consequence |
@@ -1644,10 +1644,10 @@ and Pin M1 requires reporting exactly such a pack.
 
 ### DC-3 — One finding variant, or two?
 
-> **Settled: ADR-583 — option (a).** Adopted as recommended.
+> **Settled: R-583 — option (a).** Adopted as recommended.
 
 *Constraint:* the two layers differ in git's message (`cannot be accessed` vs `index not opened`)
-**and** in exit composition (bit 4 vs bit 4 | 64, Pin K). Message wording is ours under ADR-249; the
+**and** in exit composition (bit 4 vs bit 4 | 64, Pin K). Message wording is ours under R-249; the
 exit integer is not.
 
 | | option | consequence |
@@ -1660,7 +1660,7 @@ exit integer is not.
 
 ### DC-4 — What identifies the pack in the finding?
 
-> **Settled: ADR-584 — option (a).** Adopted as recommended.
+> **Settled: R-584 — option (a).** Adopted as recommended.
 
 *Constraint:* §D10 T-3 — the identifier crosses the library boundary as data no sanitiser
 touches, and `isSafePackName` has already constrained the *name* but not a composed path.
@@ -1675,7 +1675,7 @@ touches, and `isSafePackName` has already constrained the *name* but not a compo
 
 ### DC-5 — How `fsck`'s universe drops inaccessible packs
 
-> **Settled: ADR-585 — option (a),** user-ratified. The layering argument won over the surface delta. §D12.5 adds the constraint the ADR implies but does not spell out: the knob must be **off** in `connectivityOnly` mode.
+> **Settled: R-585 — option (a),** user-ratified. The layering argument won over the surface delta. §D12.5 adds the constraint the ADR implies but does not spell out: the knob must be **off** in `connectivityOnly` mode.
 
 *Constraint:* requirement 7 needs the narrowing; requirement 9 and Pin M1's `cat-file
 --batch-all-objects` column forbid narrowing it for anyone else.
@@ -1691,7 +1691,7 @@ is unwelcome; the choice is a layering-versus-surface trade, not a correctness o
 
 ### DC-6 — Does tsgit model git's exit bit 64?
 
-> **Settled: ADR-586 — option (a),** user-ratified: model the bit *and* the ungated finding variant.
+> **Settled: R-586 — option (a),** user-ratified: model the bit *and* the ungated finding variant.
 
 *Constraint:* Pin K. An unusable `.idx` gives git **68** in full mode and **64** in
 `--connectivity-only` / `--no-full`, and Pin K-a proves bit 64 fires with **no `.rev` file on
@@ -1711,7 +1711,7 @@ no `.rev` on disk.
 
 ### DC-7 — How much of git's bit-4 surface does this change claim?
 
-> **Settled: ADR-587 — option (a),** user-ratified: accessibility only; the pack-body residual is a capability boundary, not deferred work.
+> **Settled: R-587 — option (a),** user-ratified: accessibility only; the pack-body residual is a capability boundary, not deferred work.
 
 *Constraint:* Pin N — git folds a full `verify_pack` (trailer checksum, per-object index CRC,
 inflate of every object) into the same bit 4. The no-follow-ups directive means the boundary must be
@@ -1728,7 +1728,7 @@ affected by the no-follow-ups directive and should be taken explicitly rather th
 
 ### DC-8 — Is the `--connectivity-only` `dangling unknown` divergence closed here?
 
-> **Settled: ADR-588 — option (a), overriding the design's recommendation of (b).** Shipping a known
+> **Settled: R-588 — option (a), overriding the design's recommendation of (b).** Shipping a known
 > divergent cell in a mode this feature otherwise makes faithful was judged to contradict both the
 > prime directive and the no-follow-ups directive. The closure is designed in **§D12**; the
 > loose-object rows option (a) called out as "needing their own git pins" are **§Pin P**, and the
@@ -1744,7 +1744,7 @@ affected by the no-follow-ups directive and should be taken explicitly rather th
 >   `validate-object.ts` and the `tagged` finding depend on keeping to four real object kinds (§D12.3).
 >
 > One cell the closure still does not reach was carried forward as **DC-10**, and is now settled by
-> ADR-590 (option (a), §D13): `fsck` rejects on it rather than classifying it.
+> R-590 (option (a), §D13): `fsck` rejects on it rather than classifying it.
 
 *Constraint:* Pin M7 — git's connectivity-only mode enumerates a refused pack's ids and reports each
 as `dangling unknown`. tsgit reports nothing (Pin O8), because `collectTypeFindings`
@@ -1764,7 +1764,7 @@ means shipping a known divergent cell rather than filing it. *(Superseded: the u
 
 ### DC-9 — Where the pass lives
 
-> **Settled: ADR-589 — option (a).** Adopted as recommended.
+> **Settled: R-589 — option (a).** Adopted as recommended.
 
 | | option | consequence |
 |---|---|---|
@@ -1776,8 +1776,8 @@ means shipping a known divergent cell rather than filing it. *(Superseded: the u
 
 ### DC-10 — Does the closure extend to the loose object git *dies* on?
 
-> **Settled: ADR-590 — option (a),** user-ratified against no designer recommendation. Raised by
-> §Pin P4/P5, executed after ADR-588 was taken; not a re-litigation of DC-8 — that ruling stands and
+> **Settled: R-590 — option (a),** user-ratified against no designer recommendation. Raised by
+> §Pin P4/P5, executed after R-588 was taken; not a re-litigation of DC-8 — that ruling stands and
 > §D12 implements it — but the one cell that ruling's mechanism does not reach. The mechanism is
 > **§D13**; the fault discriminator it needs is pinned in **§Pin R**, which was commissioned by this
 > ruling and refines option (a)'s one-line description in three ways the option table could not
@@ -1794,7 +1794,7 @@ means shipping a known divergent cell rather than filing it. *(Superseded: the u
 > One residual the pins exposed and this ruling does **not** cover was carried forward on a different
 > axis from the abort: git types an unreachable object from its header, tsgit from a successful parse,
 > so three rows kept `objectType: 'unknown'` where git prints a real type. It was a findings-shape
-> residual of ADR-588's closure and is **now settled by ADR-591** — §D13.8 retains the recovered
+> residual of R-588's closure and is **now settled by R-591** — §D13.8 retains the recovered
 > type, §D11.16 states the reserved meaning of `'unknown'` that follows, and Pin R13 pins the one leg
 > (a delta-stored entry) that no earlier row reached. Nothing about the abort moved.
 
@@ -1810,7 +1810,7 @@ so no option here is a regression; the question is which divergence, if any, shi
 
 | | option | consequence |
 |---|---|---|
-| (a) | **Close it** — distinguish "cannot open / empty" from "opened but undecodable" in the object cache, and make `fsck` **reject** on the latter in `connectivityOnly` mode | exact parity on every Pin P cell. But `fsck` — an *integrity-reporting* command — learns to abort instead of report, on one fault class, in one mode. It also needs a new fault discriminator in `buildObjectCache`, whose single `catch` is currently what keeps the command total (ADR-411's premise is that the maximal taxonomy is always computed and returned) |
+| (a) | **Close it** — distinguish "cannot open / empty" from "opened but undecodable" in the object cache, and make `fsck` **reject** on the latter in `connectivityOnly` mode | exact parity on every Pin P cell. But `fsck` — an *integrity-reporting* command — learns to abort instead of report, on one fault class, in one mode. It also needs a new fault discriminator in `buildObjectCache`, whose single `catch` is currently what keeps the command total (R-411's premise is that the maximal taxonomy is always computed and returned) |
 | (b) | **Classify it like the others** — `dangling unknown`, exit 0 | what §D12 does if nothing is added; one uniform rule, no abort concept, no new discriminator. Ships a known divergent cell (git 128 / tsgit 0) on the corrupt-loose-object row — the same shape of residual DC-8 was ruled against, which is exactly why this is not a designer's call |
 | (c) | **Report it, differently** — classify it `dangling unknown` **and** set exit bit 1, matching git's *default-mode* verdict for the same damage (Pin P4 default column) | a nonzero exit that a finding explains, and no abort; but 1 ≠ 128 and git sets no bit in this mode, so it is a third behaviour matching neither tool's connectivity-only cell |
 
@@ -1835,7 +1835,7 @@ Existing fixtures: `buildSeededContext` (`./fixtures.js`), `buildSyntheticPack` 
 |---|---|---|
 | healthy | one good pack | `accessible` = [that pack]; `unusable` = `[]` |
 | v99 | version field 99, trailer restamped | one `unusable` entry, pack layer, `INVALID_PACK_HEADER`, reason names the version |
-| count disagreement | header count = `index.objectCount + 1` | **its own `it`** — a row that also breaks the version proves nothing about ADR-577's comparison; reason names **both** counts |
+| count disagreement | header count = `index.objectCount + 1` | **its own `it`** — a row that also breaks the version proves nothing about R-577's comparison; reason names **both** counts |
 | bad signature | `PACX` | pack layer; reason contains `magic` |
 | short pack | truncated to 8 bytes | pack layer; reason contains `truncated` |
 | `.pack` unopenable — `FILE_NOT_FOUND` | probe rejects ENOENT | pack layer; **own `it`** (isolated-guard rule over `isSkippableIoFault`'s `\|\|`) |
@@ -1852,7 +1852,7 @@ Existing fixtures: `buildSeededContext` (`./fixtures.js`), `buildSyntheticPack` 
 | memo warming | healthy pack, `health()` then `lookup` | **one** header read total (requirement 10) |
 | no negative cache | v99, `health()` then `lookup` | **two** probes — the memo cleared on rejection (28.1 Pin C5) |
 | `all()` unchanged | v99 pack | `all()` still lists it (requirement 9) — fails if the filter is wired into the wrong accessor |
-| disposed registry | `dispose()`, then `health()` | resolves against the peeked generation; starts no scan (ADR-569) |
+| disposed registry | `dispose()`, then `health()` | resolves against the peeked generation; starts no scan (R-569) |
 | handle ledger | any row | opened-minus-closed after `dispose()` is 0 (requirement 11) |
 | `refresh()` | fault → repair the file → `refresh()` → `health()` | the pack moves from `unusable` to `accessible`; nothing remembers it as bad |
 | two unusable packs | one v99 + one corrupt `.idx` | **two** entries, one per layer — kills `ArrayDeclaration -> []` and a `break`-for-`continue` mutant |
@@ -1867,7 +1867,7 @@ opposite directions (Pin O: nine findings must disappear as the bit appears).
 | healthy pack | no pack finding; bit 4 absent |
 | v99 pack, objects only there | exactly one pack finding; bit 4 set; **zero** findings carrying an id from that pack — asserted positively, not as "no `bad-object`" |
 | header/index count disagreement | same shape |
-| `.idx` corrupt | one index-layer finding; bits 4 \| 64 (ADR-586) |
+| `.idx` corrupt | one index-layer finding; bits 4 \| 64 (R-586) |
 | **orphan `.idx`** | **no finding, `exitCode` 0** — own `it` |
 | two unusable packs | two findings; bit 4 set once |
 | v99 **+** healthy twin (Pin M3) | the objects are still classified `dangling`/`unreachable` **and** the pack is reported |
@@ -1875,13 +1875,13 @@ opposite directions (Pin O: nine findings must disappear as the bit appears).
 | `connectivityOnly: true` | no pack finding; bit 4 absent — own `it` |
 | `full: false` | no pack finding; bit 4 absent — own `it`, because one test setting both options proves neither gate |
 | `strict: true` | bit 4 unchanged (Pin K) |
-| `connectivityOnly` + corrupt `.idx` | bit 64 present, bit 4 absent — the row that isolates ADR-586's ungated term |
+| `connectivityOnly` + corrupt `.idx` | bit 64 present, bit 4 absent — the row that isolates R-586's ungated term |
 
 #### The §D12 classification rows — `test/unit/application/commands/fsck.test.ts`
 
 `sut` = `fsck`. Every row asserts the `objectType` **value**, never just the finding's presence: the
 whole change is that one field can now be `'unknown'`, and a presence-only assertion passes on the
-old code for the typed rows and on a mis-keyed widening for the untyped ones. After ADR-591 the
+old code for the typed rows and on a mis-keyed widening for the untyped ones. After R-591 the
 `'unknown'` rows below are also the *boundary* rows for §D13.8's retention — an unopenable file and a
 refused pack's ids must stay `'unknown'` because no store can type them, and a retention that reached
 them would pass every other row in the matrix (§D13.8's two boundaries).
@@ -1907,7 +1907,7 @@ type-only assertion passes on either. Every tolerating row asserts a **resolved*
 passes on a run that rejected for a different reason. Each row is its own `it`: they are the four
 conjuncts of requirement 19 and no two may share an arrangement.
 
-After ADR-591 the `objectType` assertion is doing **two** jobs on the tolerating rows: it proves the
+After R-591 the `objectType` assertion is doing **two** jobs on the tolerating rows: it proves the
 run resolved *and* it proves which store typed the object. The three rows that must stay `'unknown'`
 — unopenable (P2), empty (P3/R4) and the refused-pack ids (M7) — are that claim's boundary and are
 already in this matrix and the §D12 one; they are what stops a retention that types everything, just
@@ -1933,7 +1933,7 @@ as the retention rows are what stops a `'unknown'` that means "read failed".
 | **loose garbled + healthy packed copy**, dangling, `connectivityOnly` | same oid loose (garbled) and in a healthy pack | **resolves**; `dangling`/**`blob`**, `exitCode` 0 — the **only** row that kills the §D13.2 lookup condition, and arm 3's only row (Pin R9) |
 | **two damaged objects**, `connectivityOnly` | one healthy dangling blob + one undecodable dangling blob | **rejects**, and the healthy object's findings are unobservable (Pin R6) — asserts the abort, not which oid |
 | refused pack, `connectivityOnly` (existing row above) | v99 pack, ids supplied by nothing else | **resolves** with `dangling`/`'unknown'` ×N — doubles as the proof that `OBJECT_NOT_FOUND` never enters the candidate set (Pin M7) |
-| corrupt `.idx` **+** undecodable dangling object, `connectivityOnly` | both faults in one repo | **rejects** — the bit-64 term ADR-586 computes in this mode is not observable through a reject (Pin R12); the row exists to forbid a test that asserts `exitCode === 64` here |
+| corrupt `.idx` **+** undecodable dangling object, `connectivityOnly` | both faults in one repo | **rejects** — the bit-64 term R-586 computes in this mode is not observable through a reject (Pin R12); the row exists to forbid a test that asserts `exitCode === 64` here |
 
 `buildObjectCache` keeps being exercised **through `fsck`** rather than gaining a dedicated
 `object-cache.test.ts`: it has exactly one caller, its new return shape is meaningful only in
@@ -2000,7 +2000,7 @@ two interop suites drift on the one recipe that must stay identical.
 | K-23 | **same fixture, default mode** (Pin P2, P-a) | exit 1, **no** `dangling` and **no** `unreachable` line even with `--dangling --unreachable` | no `dangling` / `unreachable` finding for that oid — git's side of this row is asserted *with the projection flags on*, because that is what makes it a computation difference rather than a print filter |
 | K-24 | **reachable unreadable object, `--connectivity-only`** (Pin P7) | exit 0, stdout empty | no finding for that oid; node tier only |
 | K-25 | **hash-path mismatch, `--connectivity-only`** (Pin P6) | exit 0, `dangling blob <oid>` | one `dangling` finding with `objectType === 'blob'` — the negative row for the widening |
-| K-26 | **undecodable loose object, dangling, `--connectivity-only`** (Pin P4, R3) | exit **128**, **stdout empty** | `fsck({ connectivityOnly: true })` **rejects**, `.data.code === 'DECOMPRESS_FAILED'` — the headline ADR-590 row |
+| K-26 | **undecodable loose object, dangling, `--connectivity-only`** (Pin P4, R3) | exit **128**, **stdout empty** | `fsck({ connectivityOnly: true })` **rejects**, `.data.code === 'DECOMPRESS_FAILED'` — the headline R-590 row |
 | K-27 | **same fixture, default mode** (Pin R3 default column) | exit 1 | resolves; exit bit 1 and a `bad-object` finding — the mode boundary, asserted on the *same* bytes as K-26 |
 | K-28 | **reachable** undecodable object, `--connectivity-only` (Pin R1) | exit 0, stdout **and stderr** empty | resolves; no finding for that oid, `exitCode` 0 |
 | K-29 | **unreachable-but-referenced** undecodable object, `--connectivity-only` (Pin R2) | exit 128, stdout empty | rejects — proves both tools scope the abort to the unreached set, not to the dangling subset |
@@ -2008,10 +2008,10 @@ two interop suites drift on the one recipe that must stay identical.
 | K-31 | **valid zlib / unrecoverable header** (`widget 5\0`), `--connectivity-only` (Pin R10a) | exit 128 | rejects, `.data.code === 'INVALID_OBJECT_HEADER'` |
 | K-32 | **valid header / size disagreement** (`blob 99\0`), `--connectivity-only` (Pin R10c) | exit 0, `dangling blob <oid>` | resolves; `dangling` with `objectType === 'blob'` — the row that pins the split as header-recovery, not error code |
 | K-33 | **healthy dangling object + undecodable dangling object**, `--connectivity-only` (Pin R6) | exit 128 and the healthy `dangling` line is **absent** from stdout | rejects — neither tool emits a partial report |
-| K-34 | **packed-only object with a corrupt entry body**, `--connectivity-only` (Pin R7) | exit 0, `dangling blob <oid>` | resolves, `exitCode` 0 **and `objectType === 'blob'`** — after ADR-591 this row is a full match on id, verdict, type and exit; the `'unknown'` caveat the previous revision carried here is gone |
+| K-34 | **packed-only object with a corrupt entry body**, `--connectivity-only` (Pin R7) | exit 0, `dangling blob <oid>` | resolves, `exitCode` 0 **and `objectType === 'blob'`** — after R-591 this row is a full match on id, verdict, type and exit; the `'unknown'` caveat the previous revision carried here is gone |
 | K-35 | **garbled loose copy + healthy packed copy**, `--connectivity-only` (Pin R9) | exit 0, `dangling blob <oid>` | resolves, `exitCode` 0 **and `objectType === 'blob'`** — full match, same as K-34 |
 | K-36 | **packed *delta* entry with a corrupt body**, `--connectivity-only` (Pin R13) — run for `OFS_DELTA` **and** `REF_DELTA` | exit 0, `dangling blob <oid>` | resolves, `objectType === 'blob'`, `exitCode` 0 — the base-link walk against real git-written deltas, which no synthetic single-entry fixture exercises. Fixture per Pin R13's recipe: `git pack-objects --no-reuse-delta [--delta-base-offset]` over two near-identical blob oids, dropped into a fresh repo so both entries are dangling |
-| K-37 | **valid header over an unparseable body**, `--connectivity-only` (Pin R10d) | exit 0, `dangling tree <oid>` | resolves, `objectType === 'tree'` — the loose arm of the retention, and the row where git's `too-short tree object` stderr is *not* compared (ADR-249: verdict line only) |
+| K-37 | **valid header over an unparseable body**, `--connectivity-only` (Pin R10d) | exit 0, `dangling tree <oid>` | resolves, `objectType === 'tree'` — the loose arm of the retention, and the row where git's `too-short tree object` stderr is *not* compared (R-249: verdict line only) |
 
 **Fixture precondition for K-20 (Pin Q).** The donor repo's file bodies must be **distinct** from the
 target repo's. Both are built by the same helper, so the default is *identical* content, which makes
@@ -2022,7 +2022,7 @@ against `git cat-file --batch-all-objects` on the donor rather than against a li
 
 **Assertion discipline.** Per §D11.7 the cause lines repeat a non-deterministic number of times;
 every git-side assertion is *the verdict line occurs exactly once per unusable pack*, never a
-whole-stderr equality. Per ADR-249 the verdict line is **reconstructed inside the test** from the
+whole-stderr equality. Per R-249 the verdict line is **reconstructed inside the test** from the
 finding's fields (e.g. `` `packfile ${packDir}/${finding.pack}.pack cannot be accessed` ``) and
 compared — the library composes no string.
 
@@ -2036,7 +2036,7 @@ explicit `fileNotFound` throw, browser via `resolveFileHandle`), and a *reportin
 adapter-specific code difference into a **missing finding** rather than a thrown error — silent
 where the old behaviour was loud. The `chmod`-based rows (K-7, K-10) stay node-only.
 
-The scenario runs in **both** `connectivityOnly: true` and default mode, because ADR-588 makes the
+The scenario runs in **both** `connectivityOnly: true` and default mode, because R-588 makes the
 two modes disagree on the *same* fixture by design (§D12): default yields pack findings and no object
 findings; connectivity-only yields `dangling`/`unreachable` with `objectType: 'unknown'` and no pack
 finding. A single-mode scenario would prove cross-adapter agreement on exactly the half of the
@@ -2044,7 +2044,7 @@ behaviour the widening does not touch. The `'unknown'` classification is the mor
 two, because it is reached only when a read *fails* — precisely where the three adapters' error paths
 differ.
 
-The fixture also carries **one undecodable dangling loose object** (ADR-590), asserting that all
+The fixture also carries **one undecodable dangling loose object** (R-590), asserting that all
 three adapters *reject* in connectivity-only mode and resolve with a `bad-object` in default mode.
 This is the leg with the largest cross-adapter exposure in the whole change: the verdict is reached
 through `ctx.compressor.inflate` and every adapter has its own decoder — node's `zlib`, the memory
@@ -2053,11 +2053,11 @@ three must map a dead stream to `DECOMPRESS_FAILED` for the discriminator to see
 A decoder that returned empty bytes instead of throwing would silently move the object from the
 reject class into `dangling unknown` on that adapter alone.
 
-ADR-591's retention rides the same fixture with one added assertion rather than a fourth leg: the
+R-591's retention rides the same fixture with one added assertion rather than a fourth leg: the
 v99 pack's ids must come back `'unknown'` on all three adapters (the pack is refused, so `lookup`
 yields nothing — §D13.8's first boundary), while the scenario's healthy pack contributes the arm-2
 read, which is the one place the retention touches `pack.readSlice` and therefore the browser tier's
-handle-less fallback (ADR-510/28.1 §D7). Asserting the type *value* per adapter is what makes an
+handle-less fallback (R-510/28.1 §D7). Asserting the type *value* per adapter is what makes an
 adapter that silently returns short bytes from `readSlice` fail here instead of downgrading one
 finding to `'unknown'` in production.
 
@@ -2080,7 +2080,7 @@ I6 and I7 are **default-mode** properties; I8 is the one that spans the mode gat
   `[1, 4]`, `N` unusable packs add **exactly `N`** pack findings while bit 4 is set exactly once
   (`|` is idempotent). No finite example table proves this for arbitrary `N`; the two-pack example
   row only proves it for `N = 2`.
-- **I8 — mode complementarity (ADR-588, §D12).** For an arbitrary healthy repo plus one unusable
+- **I8 — mode complementarity (R-588, §D12).** For an arbitrary healthy repo plus one unusable
   pack, let `S` be the id set the pack's `.idx` names that the repo does not otherwise hold. Then the
   **default** run contains ≥ 1 pack finding and **zero** findings carrying an id in `S`, while the
   **`connectivityOnly`** run contains **zero** pack findings and exactly one `dangling`/`'unknown'`
@@ -2095,7 +2095,7 @@ classifier. `numRuns: 50` — each run constructs a repo and crafts a pack fixtu
 expensive tier, and all three invariants are structural rather than statistical. I8 runs `fsck`
 twice per case; it stays in the same tier because the second run reuses the fixture.
 
-**No property can trip ADR-590's reject or ADR-591's retention, and that is a precondition rather
+**No property can trip R-590's reject or R-591's retention, and that is a precondition rather
 than a coincidence.** All three arbitraries damage a *pack* and leave every loose object intact, so a
 generated repo's failing reads are `OBJECT_NOT_FOUND` — excluded by §D13.1's step 0 **and** by
 §D13.8's `isDecodeFault`. That is what makes I8's literal `'unknown'` expectation stable across
@@ -2129,7 +2129,7 @@ sweep is clearer than an arbitrary); no **idempotence** axis beyond I7's bit fol
   that has an orphan and nothing else — K-11 is the only test that kills it.
 - **The health accumulation** needs the two-unusable-packs row to stop `ArrayDeclaration -> []` and
   a `break`-for-`continue` mutant surviving against a single-pack matrix.
-- The bit-64 term (ADR-586) is a second `ArithmeticOperator` needing its own isolating row —
+- The bit-64 term (R-586) is a second `ArithmeticOperator` needing its own isolating row —
   K-17's connectivity-only leg, where bit 4 is absent and 64 must still appear.
 - **§D12's mode gate** is a `ConditionalExpression` producing `'classify' | 'skip'`, plus two
   `StringLiteral` mutants. Each needs a row where the *other* value is wrong: the connectivity-only
@@ -2175,7 +2175,7 @@ sweep is clearer than an arbitrary); no **idempotence** axis beyond I7's bit fol
   (which must stay `'blob'`), and one replacing it with `obj.type` is killed by the unreadable rows.
   Both directions need a row; only one of them is the "interesting" case, which is why the negative
   row is listed in the unit matrix rather than left to the interop suite.
-- **ADR-591's retention adds three mutation targets and no new class of row** (§D13.8):
+- **R-591's retention adds three mutation targets and no new class of row** (§D13.8):
   - `resolveObjectType`'s new fallback is one `ConditionalExpression` plus the `??` operand. Forcing
     it to `'unknown'` is killed by any retention row (R7, R9, R10c, R10d, R13); deleting the
     `?? 'unknown'` and returning `undefined` is killed by the rows that must **stay** `'unknown'`
@@ -2196,18 +2196,18 @@ sweep is clearer than an arbitrary); no **idempotence** axis beyond I7's bit fol
 `npm run validate`, plus:
 
 - **`reports/api.json` will change**, from **three** independent causes this time: the three new
-  `FsckFinding` variants (ADR-583, ADR-586), ADR-585's `EnumerateObjectsOptions` field, and
-  **ADR-588's widened `objectType` on the `dangling` and `unreachable` variants** (§D12.6). One
+  `FsckFinding` variants (R-583, R-586), R-585's `EnumerateObjectsOptions` field, and
+  **R-588's widened `objectType` on the `dangling` and `unreachable` variants** (§D12.6). One
   regeneration covers all three, but a reviewer diffing the report should expect edits in the two
   *existing* variants and not only additions. The regenerated report must be committed or the
-  prepush `check:doc-typedoc` gate fails; a large typedoc-id diff is normal. **ADR-590 adds nothing
+  prepush `check:doc-typedoc` gate fails; a large typedoc-id diff is normal. **R-590 adds nothing
   to this list** — `UnreadableMode`, `ObjectCacheResult` and the guard are command-internal and the
   reject reuses two existing error codes (§D13.4), so the reject is a documented behaviour with no
-  type-surface delta at all. **ADR-591 adds nothing either**, for the same reason: the retention map
-  hangs off `ObjectCacheResult` and the widened member it narrows was already declared by ADR-588
+  type-surface delta at all. **R-591 adds nothing either**, for the same reason: the retention map
+  hangs off `ObjectCacheResult` and the widened member it narrows was already declared by R-588
   (§D13.8).
 - **`docs/use/commands/fsck.md`** — six places, not three, and the sixth is new prose rather than a
-  table edit: **`fsck` can now reject** in `connectivityOnly` mode (ADR-590), which is the first
+  table edit: **`fsck` can now reject** in `connectivityOnly` mode (R-590), which is the first
   input-independent failure the command has, so the page needs a short "when `fsck` throws" section
   naming the condition, the two error codes, and the fact that the other two modes report the same
   damage as a `bad-object` with exit bit 1. A caller that treats `fsck` as total will otherwise meet
@@ -2218,13 +2218,13 @@ sweep is clearer than an arbitrary); no **idempotence** axis beyond I7's bit fol
   the mode in which it occurs), the new pack-finding rows, and the rendering example at line 180 —
   which already prints `` `dangling ${f.objectType} ${f.id}` `` and therefore reproduces git's
   `dangling unknown` line with no change, worth stating so nobody "fixes" it. The finding-reference
-  rows must also carry ADR-591's rule, because it is the caller-facing half of the widening: for a
+  rows must also carry R-591's rule, because it is the caller-facing half of the widening: for a
   `dangling` / `unreachable` finding, `objectType` is the type the object's **stored header**
   declares, and `'unknown'` means no header could be obtained at all (unreadable file, empty file, or
   an id only an unusable pack supplies) — not "tsgit failed to read it".
-- **`docs/use/primitives/internals.md`** — for ADR-585's knob.
-- **`check:doc-coverage`** for any newly public symbol — **none**: ADR-589 keeps the pass
-  command-internal, and ADR-588's widening touches existing documented fields only.
+- **`docs/use/primitives/internals.md`** — for R-585's knob.
+- **`check:doc-coverage`** for any newly public symbol — **none**: R-589 keeps the pass
+  command-internal, and R-588's widening touches existing documented fields only.
 - `tooling/audit-write-surfaces.ts` unchanged (requirement 15).
 - Per the cached-validate note: re-run `cspell` fresh and regenerate `api.json` before pushing — a
   green wireit-cached `validate` can still precede a red prepush.
@@ -2232,11 +2232,11 @@ sweep is clearer than an arbitrary); no **idempotence** axis beyond I7's bit fol
 ## Out of scope
 
 - **Pack-body integrity verification** — git's bit 4 also covers the pack trailer checksum,
-  per-object index CRC and inflate failures (Pin N). Per ADR-587 this change reports *accessibility*
+  per-object index CRC and inflate failures (Pin N). Per R-587 this change reports *accessibility*
   only. The residual is a distinct capability (a `git verify-pack` analogue, which 28.1 §Out of
   scope already recorded tsgit as lacking), not a deferred slice of this feature — the boundary is
-  drawn by ADR-587 rather than assumed.
-- **Reverse-index (`.rev`) and bitmap reading** — 28.3. Per ADR-586 this change emits git's
+  drawn by R-587 rather than assumed.
+- **Reverse-index (`.rev`) and bitmap reading** — 28.3. Per R-586 this change emits git's
   rev-index *exit bit* without reading a `.rev` file, which is exit-faithful (Pin K-a) and leaves
   28.3 with nothing to correct.
 - **Multi-pack-index health** — 28.2. git has its own `ERROR_MULTI_PACK_INDEX` bit (32); tsgit reads
@@ -2247,12 +2247,12 @@ sweep is clearer than an arbitrary); no **idempotence** axis beyond I7's bit fol
 - **Symlinked `.pack`** — tsgit's regular-files-only scan drops it as an orphan where git resolves
   and registers it (§D10 T-8). A deliberate extension of the no-follow policy, unchanged here.
 - ~~**Aborting `fsck` on a loose object git dies on**~~ — **in scope now.** DC-10 was ruled option
-  (a) (ADR-590): `fsck` rejects on that class in `connectivityOnly`, the mechanism is §D13 and the
+  (a) (R-590): `fsck` rejects on that class in `connectivityOnly`, the mechanism is §D13 and the
   boundary is §Pin R. The entry is kept struck through rather than deleted because the previous
   revision of this document listed it here as open, and a reader comparing revisions must be able to
   see it moved rather than vanished.
 - ~~**Type recovery for an object tsgit cannot parse**~~ (§D11.16) — **in scope now.** The user ruled
-  it closed (ADR-591): an unreachable object is typed from its recovered header — loose, pack-entry,
+  it closed (R-591): an unreachable object is typed from its recovered header — loose, pack-entry,
   or the pack-entry of a delta's base — so Pin R10c, R10d, R7, R13 and R9 all carry a real type and
   `'unknown'` is reserved for the objects git reserves it for. The mechanism is §D13.8 and the
   delta leg is §Pin R13. Kept struck through rather than deleted for the same reason the entry below
@@ -2268,13 +2268,13 @@ sweep is clearer than an arbitrary); no **idempotence** axis beyond I7's bit fol
   these pins and neither touched by this change: tsgit propagates `PERMISSION_DENIED` out of `fsck`
   where git records exit bit 1 (Pin O11, O15), and tsgit reports a hash-mismatched object as
   `dangling`/`unreachable` where git drops it from the graph (Pin O14 default column). Both sit on
-  the content pass's handling of failed reads, a different axis from ADR-588's classification
+  the content pass's handling of failed reads, a different axis from R-588's classification
   question, and both are unreachable from §D12's `connectivityOnly`-gated path.
 - **The roots-axis reporting shape** — git splits root failures between stdout `missing blob` and
   stderr `invalid sha1 pointer` (Pin M5); tsgit models both as `missing`. Pre-existing, unchanged,
   and the reason the composition interop rows assert differentially (§D11.8).
-- **Stderr transcript parity** — per ADR-249 git's `error:` lines are presentation; tsgit emits none
+- **Stderr transcript parity** — per R-249 git's `error:` lines are presentation; tsgit emits none
   and is not expected to. The interop tests reconstruct them from structured fields.
-- **Changing `registry.all()` semantics** — ADR-575 pinned it against `count-objects`
+- **Changing `registry.all()` semantics** — R-575 pinned it against `count-objects`
   (`packs: 1` / `in-pack: 9` for a refused pack) and Pin M1 re-confirms it against `cat-file
   --batch-all-objects`. Only `fsck`'s universe narrows.

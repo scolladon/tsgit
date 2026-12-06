@@ -41,10 +41,10 @@ blobs: 20000, blobBytes: 2560 }`.
 | Tree walk | `src/application/primitives/walk-tree.ts` | Explicit-stack pre-order walk; `resolveWalkConfig` (`:125-137`) calls `resolveMaxTreeDepth(ctx)` when `options.maxDepth` is absent — one `readConfig` (+ `findLastInvalidMaxTreeDepth`) per call, hence the 10 010 stats. Descent decision at `:264-269`, **after** the `yield` at `:263`. |
 | Commit walk | `src/application/primitives/walk-commits.ts` | FIFO frontier drained with `queue.shift()` (`:110`), pushed at `:156`, overflow guard `state.queue.length >= MAX_WALK_QUEUE_SIZE` (`:153`, `MAX_WALK_QUEUE_SIZE = 65 536`, `types.ts:30`). `until` built as `new Set(options.until ?? [])` (`:48`). |
 | Push enumerator | `src/application/primitives/enumerate-push-objects.ts` | Its own weaker engine: `walkCommits(until: haves)` then a full `walkTree` per commit (`:70`); **no** not-side tree marking, so every tree/blob reachable from a pushed commit is sent unless already emitted in this push. Consumed only by `push.ts:460` (`collectObjects`). Public export (`primitives/index.ts:45`, 10 hits in `reports/api.json`). |
-| Commit-graph reader | `src/application/primitives/internal/read-commit-graph.ts` | `commitHeader(ctx, id)` → `{ rootTree, parents, committerDate, generation }` (`:33-38`, `:286-317`); `generation` produced (`:303`) and **never read** by any consumer. Two callers: `walk-commits.ts:80`, `commit-date-walk.ts:176`. Graph gated off on `.git/shallow` presence (`:180-181`, ADR-544). |
-| merge-base | `src/application/primitives/merge-base.ts` | `makeReadCommit` (`:24-38`) reads + parses full commits and awaits `loadShallowSet` per read; `paint` (`:57-90`) is git's `paint_down_to_common` over a **date-ordered** heap. Default result = lexicographically smallest reduced base (ADR-191). |
+| Commit-graph reader | `src/application/primitives/internal/read-commit-graph.ts` | `commitHeader(ctx, id)` → `{ rootTree, parents, committerDate, generation }` (`:33-38`, `:286-317`); `generation` produced (`:303`) and **never read** by any consumer. Two callers: `walk-commits.ts:80`, `commit-date-walk.ts:176`. Graph gated off on `.git/shallow` presence (`:180-181`, R-544). |
+| merge-base | `src/application/primitives/merge-base.ts` | `makeReadCommit` (`:24-38`) reads + parses full commits and awaits `loadShallowSet` per read; `paint` (`:57-90`) is git's `paint_down_to_common` over a **date-ordered** heap. Default result = lexicographically smallest reduced base (R-191). |
 | bisect | `src/application/primitives/bisect-midpoint.ts` | `readCommitEntry` (`:17-22`) full read per commit; head-cursor BFS already (`:33-36`). |
-| name-rev | `src/application/commands/name-rev.ts` | Target read `:55`; refs serial `:58-60`; LIFO flood `:68-84`; `expandParents` (`:112-133`) reads parents serially and awaits `loadShallowSet` per expanded commit (`:119`). Date cutoff only (ADRs 461–463). |
+| name-rev | `src/application/commands/name-rev.ts` | Target read `:55`; refs serial `:58-60`; LIFO flood `:68-84`; `expandParents` (`:112-133`) reads parents serially and awaits `loadShallowSet` per expanded commit (`:119`). Date cutoff only (R-461–R-463). |
 | blame | `src/application/commands/blame.ts` | Seeds the whole file (`:292`, `:197-199`), walks, then `applyRange` filters (`:169`, `:256-271`). |
 | Date walk | `src/application/primitives/internal/commit-date-walk.ts` | Per-pop step object + `frontier` closure (`:114-118`); `enqueueParents` (`:145-162`) `Promise.allSettled` fan-out even for one parent. `walk-commits-by-date.ts:49-67` projects `.commit`. `describe.ts:281,289` is the only `frontier`/`frontierEmpty` consumer. |
 | whatchanged / range-diff | `src/application/commands/whatchanged.ts:54-71`, `src/application/commands/range-diff.ts:66-104` | Tree diff awaited inside the walk loop; `hydrate` keeps `PatchFile.oldContent/newContent` for every commit of both series until `rangeDiffEntries` renders. |
@@ -52,22 +52,22 @@ blobs: 20000, blobBytes: 2560 }`.
 
 ### Constraints this design lives under
 
-- **ADR-226** git-faithfulness (data and on-disk state, not stdout) and **ADR-249** structured
+- **R-226** git-faithfulness (data and on-disk state, not stdout) and **R-249** structured
   output — nothing here adds a rendering option or a rendered string.
-- **ADR-618** tier selection is per command (`rev-list` walks, `pack-objects` prefers a bitmap);
-  **ADR-614** `pack-objects` ships closure-to-pack only. The walk's over-report with haves is git's
+- **R-618** tier selection is per command (`rev-list` walks, `pack-objects` prefers a bitmap);
+  **R-614** `pack-objects` ships closure-to-pack only. The walk's over-report with haves is git's
   own and stays.
-- **ADR-637** the tree-depth cap is `core.maxTreeDepth`, unclamped, refused when malformed — the
+- **R-637** the tree-depth cap is `core.maxTreeDepth`, unclamped, refused when malformed — the
   hoist below changes *where* it is resolved, never *what*.
-- **ADR-544** the commit-graph reader is disabled by `.git/shallow` presence — `readCommitMeta`
+- **R-544** the commit-graph reader is disabled by `.git/shallow` presence — `readCommitMeta`
   inherits the gate for free.
-- **ADR-460** `commitDateWalk` yields `DateWalkStep { commit, frontierEmpty, frontier() }`; the
+- **R-460** `commitDateWalk` yields `DateWalkStep { commit, frontierEmpty, frontier() }`; the
   fast path keeps that contract.
-- **ADR-461/462/463** name-rev cutoff helpers are pure domain code; the generation cutoff extends
+- **R-461/R-462/R-463** name-rev cutoff helpers are pure domain code; the generation cutoff extends
   them there.
-- **ADR-189/191** merge-base array API and the single-base rule — P5 below shows ADR-191's
+- **R-189/R-191** merge-base array API and the single-base rule — P5 below shows R-191's
   "lexicographically smallest, mirroring git" is **not** git's rule; see DC-10.
-- **ADR-645** the graph header cache is entry-capped; `readCommitMeta` reads through it.
+- **R-645** the graph header cache is entry-capped; `readCommitMeta` reads through it.
 - `.claude/workflow/surface-gates.md`: `WalkTreeOptions` (6 hits) and `WalkCommitsOptions`
   (17 hits) are in `reports/api.json` → both option additions regenerate it (prepush gate).
 
@@ -101,7 +101,7 @@ in the design below.
    divergence surfaced by the pin — DC-9.
 8. **`git merge-base` single result**: git prints the **first of the date-sorted result list**, the
    newest base (`builtin/merge-base.c` `show_merge_base`, Pin P5); tsgit returns the
-   lexicographically smallest (ADR-191). Pre-existing divergence — DC-10; the 31.1 interop pin uses
+   lexicographically smallest (R-191). Pre-existing divergence — DC-10; the 31.1 interop pin uses
    `--all` set equality.
 9. **"300 commits × 2000-entry tree … flat after"** — not flat, in tsgit or in git. Every commit
    that changes a file has a distinct root tree, and git visits every distinct tree once, so the
@@ -304,7 +304,7 @@ fixture; the medium entry-list snapshot diff (all in [Test strategy](#test-strat
 in `markNotSide`, which `walkClosure` awaits first at `:252`). The hoist is a single option:
 `walkTree(ctx, treeId, { …, maxDepth: scope.maxDepth })` from `emitTree` (D1's `TreeEmitScope`),
 which makes `resolveWalkConfig:132` skip `resolveMaxTreeDepth`. No new resolution, no new
-parameter on `computeClosure`, no change to `resolveMaxTreeDepth` (ADR-637's refusal still fires,
+parameter on `computeClosure`, no change to `resolveMaxTreeDepth` (R-637's refusal still fires,
 once, in `markNotSide`). The config-stat count per closure becomes the two reads `resolveMaxTreeDepth`
 issues (`findLastInvalidMaxTreeDepth` + `readConfig`, `resolve-max-tree-depth.ts:17,21`) plus the
 command gate's — O(1). `enumeratePushObjects` (`:70`) keeps its per-call resolution: it leaves `push`'s
@@ -325,7 +325,7 @@ marking). A one-file push on a 20 000-file tree sends the whole tree.
 **Mechanism (git).** `send-pack.c:45-55` `feed_object` (Pin G5): a **negative** oid the local
 repository does **not** have is dropped before it reaches `pack-objects`; every remote ref's
 `old_oid` is fed negative (`:104-112`), `new_oid`s positive. `pack-objects --revs` then computes
-the closure with the bitmap when usable (its default; ADR-618).
+the closure with the bitmap when usable (its default; R-618).
 
 **Change.**
 
@@ -486,7 +486,7 @@ export const readCommitMeta = async (ctx: Context, id: ObjectId): Promise<Commit
 /** For a `Commit` already in hand (a peeled ref tip): the graph supplies only the generation. */
 export const commitMetaOf = async (ctx: Context, commit: Commit): Promise<CommitMeta> => {
   const header = await commitHeader(ctx, commit.id);              // cache hit or a graph lookup; no object read
-  const grafted = applyGraft(commit, await loadShallowSet(ctx));  // a no-op whenever a graph is on (ADR-544)
+  const grafted = applyGraft(commit, await loadShallowSet(ctx));  // a no-op whenever a graph is on (R-544)
   return {
     parents: grafted.data.parents,
     committerDate: commit.data.committer.timestamp,
@@ -495,7 +495,7 @@ export const commitMetaOf = async (ctx: Context, commit: Commit): Promise<Commit
 };
 ```
 
-Graft consistency: the graph is disabled when `.git/shallow` exists (ADR-544), so a graph hit never
+Graft consistency: the graph is disabled when `.git/shallow` exists (R-544), so a graph hit never
 needs grafting; the fallback grafts. Shallow probing is one memoised promise per session
 (`shallow-set.ts:31,61-74`) — the "hoist `loadShallowSet`" items are discharged by construction
 (`merge-base.ts:33` and `name-rev.ts:119` disappear; the fallback awaits an already-resolved
@@ -507,7 +507,7 @@ promise only when the graph misses). DC-4 covers the graph-absent `generation` s
 |---|---|---|
 | `merge-base.ts` `makeReadCommit` (`:24-38`) | `readObject` + `loadShallowSet` per read, memo of `Commit \| undefined` | memo of `CommitMeta \| undefined` over `readCommitMeta`; `paint` reads `.parents`, `.committerDate`, `.generation`. The `Stryker disable … all: equivalent` at `:27-30` is re-proven against the new memo (same shape, same argument) or dropped if the memo goes. |
 | `bisect-midpoint.ts` `readCommitEntry` (`:17-22`) | `readObject` + graft → `{ date, parents }` | `readCommitMeta`; `undefined` → the existing `invalidWalkInput` refusal (message verbatim). `paintReachable`/`makeEntryReader` unchanged. |
-| `name-rev.ts` target (`:55-56`) | `readObject` → committer date | `readCommitMeta(ctx, target)` → date + generation for the cutoff (ADR-462's one-read pin holds without a graph). |
+| `name-rev.ts` target (`:55-56`) | `readObject` → committer date | `readCommitMeta(ctx, target)` → date + generation for the cutoff (R-462's one-read pin holds without a graph). |
 | `name-rev.ts` `seedRef` (`:97-98`) | `tip.commit` + `applyGraft(loadShallowSet)` | `commitMetaOf(ctx, tip.commit)`; stack nodes become `{ id, parents, committerDate, generation }`. |
 | `name-rev.ts` `expandParents` (`:126-128`) | `readObject` + graft per parent | `readCommitMeta` through the bounded reader (D11). |
 
@@ -591,7 +591,7 @@ generation_cutoff && commit_graph_generation(commit) < generation_cutoff; return
 guard is `--all`'s disable path (`:46-50`), which tsgit has no surface for.
 
 ```ts
-// src/domain/name-rev/cutoff.ts (pure; ADR-461)
+// src/domain/name-rev/cutoff.ts (pure; R-461)
 export interface NameRevCutoff { readonly date: number; readonly generation: number }
 export const nameRevCutoff = (target: { committerDate: number; generation: number }): NameRevCutoff =>
   ({ date: adjustForSlop(target.committerDate), generation: target.generation });   // today's slop rule, unchanged
@@ -677,7 +677,7 @@ reconstruction), refusals compared as `INVALID_OPTION` + message vs git's `fatal
 const parents = selectParents(commit, walk.firstParent).filter(claimUnseen(walk));   // today's :146-150
 if (parents.length === 0) return;
 if (parents.length === 1) return enqueueCommit(ctx, walk, parents[0]!);              // no allSettled, no promise array
-… today's allSettled arm, unchanged, for ≥ 2 parents (array-order invariant, ADR-460) …
+… today's allSettled arm, unchanged, for ≥ 2 parents (array-order invariant, R-460) …
 ```
 
 `enqueueCommit` (`:164-169`) already awaits `resolveHeapEntry` and pushes — the single-parent arm
@@ -830,7 +830,7 @@ Under the prune: c2's root `372ae389` is already emitted (short-circuit); in c1'
 `a` = `636c8321` is skipped (its blobs are emitted), `b` = `ada2bddb` is entered and `b/one` is
 rejected; in c0's root `a` = `8cca9a1d` is entered, `b` = `e5d9693f` is skipped. Surviving sequence
 identical. With a `not` side (`HEAD ^HEAD~2`) git emits `6cfc0592 db9b60f9 372ae389 "" e5d9693f b
-e6bfff5c b/two` — the over-report shape ADR-618 documents (`b` re-emitted because c1's tree was
+e6bfff5c b/two` — the over-report shape R-618 documents (`b` re-emitted because c1's tree was
 never marked).
 
 #### P4 — a commit whose tree equals its parent's (c3 = `commit --allow-empty` on c2)
@@ -866,7 +866,7 @@ Bases of `d1`/`e1` are `B = d5169463…` (date 1700000100) and `C = f1123af6…`
 | `merge-base d1 e1` | `f1123af60b53751ca2e82884e3ff12435c1d8b0a` (**C, the newest**) | identical |
 | `merge-base --all d1 e1` | `f1123af6…` then `d5169463…` (date-sorted, newest first) | identical |
 
-Lexicographic order puts `d5169463…` (B) first — tsgit's ADR-191 rule returns **B** here; git
+Lexicographic order puts `d5169463…` (B) first — tsgit's R-191 rule returns **B** here; git
 returns **C**. `show_merge_base` prints the head of `commit_list_sort_by_date`'s result
 (`builtin/merge-base.c`; `commit-reach.c:189,236`). DC-10.
 
@@ -924,12 +924,12 @@ following, each with a recommendation. Rejected candidates (not decisions) follo
 | DC-2 | Prune predicate | (a) `emitted.has(id)` (brief's text); (b) `emitted.has(id) \|\| marked.has(id)` (git's `UNINTERESTING \| SEEN`) | **(b)** | Output-identical either way (equivalence argument covers both); (b) also stops descending uninteresting subtrees on every `not`-bearing closure (push, `--not`). |
 | DC-3 | `until` widening | (a) union `ReadonlyArray \| ReadonlySet` on both `WalkCommitsOptions` and `WalkCommitsByDateOptions`; (b) set-only replacement (breaking, every array caller changes); (c) `walkCommits` only | **(a)** | Non-breaking, removes every `[...set]` round trip, symmetric across the two public walks; (c) leaves `commitDateWalk`'s `new Set(options.until ?? [])` inconsistent. |
 | DC-4 | `CommitMeta.generation` when no graph serves the commit | (a) `GENERATION_INFINITY = Number.POSITIVE_INFINITY` (git's `GENERATION_NUMBER_INFINITY` role, incl. graph value 0); (b) `generation?: number` optional; (c) `{ source: 'graph' \| 'object' }` discriminant | **(a)** | Both cutoffs are literal transcriptions when infinity is a number (`x < Infinity`, `Infinity < Infinity`); (b)/(c) push `undefined` branches into every comparator and comparator mutants multiply. |
-| DC-5 | merge-base heap comparator with a graph | (a) generation-then-date always (degenerates to today's date order without a graph); (b) replicate git's switch exactly (`minGeneration === 0 && !correctedDates` → date only), needing a graph-metadata probe on `readCommitMeta` | **(a)** as recommended; **(b) shipped** | The review's git probe on a `commitGraph.generationVersion=1` graph (`deep` at topological level 4 with date …103, `shallow` at level 1 with date …500) showed `git merge-base d e` answers `shallow` — the DATE order — where (a) would answer `deep`: the plain-`merge-base` early break makes traversal order result-bearing with a graph, so (a)'s premise ("results are order-independent") was false. The interop row pins it; ADR-840 records the refinement. |
+| DC-5 | merge-base heap comparator with a graph | (a) generation-then-date always (degenerates to today's date order without a graph); (b) replicate git's switch exactly (`minGeneration === 0 && !correctedDates` → date only), needing a graph-metadata probe on `readCommitMeta` | **(a)** as recommended; **(b) shipped** | The review's git probe on a `commitGraph.generationVersion=1` graph (`deep` at topological level 4 with date …103, `shallow` at level 1 with date …500) showed `git merge-base d e` answers `shallow` — the DATE order — where (a) would answer `deep`: the plain-`merge-base` early break makes traversal order result-bearing with a graph, so (a)'s premise ("results are order-independent") was false. The interop row pins it; R-840 records the refinement. |
 | DC-6 | name-rev cutoff semantics with a graph | (a) git's rule: generation **replaces** the date test when the target has a generation (`commit_is_before_cutoff`); (b) the brief's "alongside": prune when either test says so | **(a)** | (b) is not git's mechanism; on skewed clocks it prunes commits git visits and can name differently. Recorded as a candidate only because the brief's wording differs from the source. |
 | DC-7 | Absent `haves` for push's `not` side | (a) `hasObject` pre-filter in `push.ts` (git's `feed_object`, send-pack side); (b) engine-level `ignoreMissingNot` tolerance inside `markNotSide` | **(a)** | Places the rule where git places it; keeps `computeClosure` strict for `rev-list`/`pack-objects` where an absent `not` is a user error git refuses. |
-| DC-8 | push closure tier | (a) `'bitmap'` (git's `pack-objects` default, exact difference when a bitmap is usable, silent walk fallback); (b) `'walk'` | **(a)** | ADR-618 per-command rule: `push` runs `pack-objects --revs`, whose default is the bitmap. |
-| DC-9 | `blame -L` with `end < start` | (a) swap like git (`parse_range_arg` SWAP; P3 `-L 4,2` = `-L 2,4`) — removes the `range end … precedes start …` refusal, updates `BlameOptions.range` doc + `blame.md:88-89`; (b) keep the refusal as a recorded divergence (needs an ADR line); (c) defer to a separate item | **(a)** | Faithfulness (ADR-226); the range code is rewritten anyway; the interop matrix pins it directly. |
-| DC-10 | `mergeBase` single-result rule (P5: git prints the newest base; ADR-191 picks the lexicographically smallest) | (a) fix in this PR — newest committer date first, ties in RESULT-discovery order (git's `commit_list_sort_by_date` over the paint's append order), superseding ADR-191, pinned by a criss-cross interop; (b) separate backlog item, this PR pins `--all` set equality only and asserts the single result where unique; (c) keep ADR-191 as a recorded divergence | **(a)**, with its own ADR | It is a faithfulness defect found by this design's pin, the paint is being touched anyway, and the default is "everything rides in the current PR"; (b) is the honest fallback if the user wants the perf PR behaviour-preserving to the letter. |
+| DC-8 | push closure tier | (a) `'bitmap'` (git's `pack-objects` default, exact difference when a bitmap is usable, silent walk fallback); (b) `'walk'` | **(a)** | R-618 per-command rule: `push` runs `pack-objects --revs`, whose default is the bitmap. |
+| DC-9 | `blame -L` with `end < start` | (a) swap like git (`parse_range_arg` SWAP; P3 `-L 4,2` = `-L 2,4`) — removes the `range end … precedes start …` refusal, updates `BlameOptions.range` doc + `blame.md:88-89`; (b) keep the refusal as a recorded divergence (needs an ADR line); (c) defer to a separate item | **(a)** | Faithfulness (R-226); the range code is rewritten anyway; the interop matrix pins it directly. |
+| DC-10 | `mergeBase` single-result rule (P5: git prints the newest base; R-191 picks the lexicographically smallest) | (a) fix in this PR — newest committer date first, ties in RESULT-discovery order (git's `commit_list_sort_by_date` over the paint's append order), superseding R-191, pinned by a criss-cross interop; (b) separate backlog item, this PR pins `--all` set equality only and asserts the single result where unique; (c) keep R-191 as a recorded divergence | **(a)**, with its own ADR | It is a faithfulness defect found by this design's pin, the paint is being touched anyway, and the default is "everything rides in the current PR"; (b) is the honest fallback if the user wants the perf PR behaviour-preserving to the letter. |
 
 **Rejected candidates — not decisions:**
 
@@ -941,7 +941,7 @@ following, each with a recommendation. Rejected candidates (not decisions) follo
   have. Both consume `readCommitMeta`; nothing else is shared.
 - *How the `maxTreeDepth` hoist is threaded* — `NotMarks.maxDepth` and `WalkTreeOptions.maxDepth`
   already exist; passing one to the other is the whole change.
-- *`DateWalkStep` shape* — ADR-460 fixed it; the fast path keeps it and hoists only the closure.
+- *`DateWalkStep` shape* — R-460 fixed it; the fast path keeps it and hoists only the closure.
 - *Wide-tree bench fixture source* — in-process synthetic (no git, no shared-cache mutation) is
   the only shape compatible with the read-only fixture rule.
 - *`enumeratePushObjects` deletion* — 31.6's by the backlog's own wiring.
@@ -968,7 +968,7 @@ parameterised example sweep is the clearer proof).
 | (e) buffer/until | `closure-engine.test.ts`: `markBoundaryTrees` receives `{ id, tree, parents }`; a boundary discovered by a later commit still gates an earlier tree (existing over-report tests). `walk-commits.test.ts` / `walk-commits-by-date.test.ts`: `until` as a `Set` and as an array give identical yields; the set is used by reference (mutating it before iteration starts is observed — pins the no-copy path). | Copy-vs-reference mutant. |
 | (f) `readCommitMeta` | new `read-commit-meta.test.ts`: graph hit (parents/date/generation from `writeCommitGraph`), graph value 0 → `GENERATION_INFINITY`, graph miss → object read + graft (shallow file), non-commit → `undefined`, missing → `OBJECT_NOT_FOUND`; `commitMetaOf` reads no object. `merge-base.test.ts`/`bisect-midpoint.test.ts`/`name-rev.test.ts`: results unchanged with and without a graph; **zero** `objects/` reads after the graph load (`instrumentedContext`). | Each branch isolated. |
 | (g) merge-base | `merge-base.test.ts`: `paint` pops in generation order with a graph (a skewed-date fixture where date order and generation order differ); `removeRedundant` breaks at the min generation (read count stops growing); `mergeBasesMany` passes 0 (no break even when generations are finite); no graph → identical reads/results as today. | Comparator mutants via the skewed fixture; break-condition mutants via read counts. |
-| (g) name-rev | `test/unit/domain/name-rev/cutoff.test.ts`: `commitIsBeforeCutoff` truth table over `{generation finite/∞} × {cutoff generation finite/∞} × {date below/above}`; `name-rev.test.ts`: with a graph a parent below the target's generation is not expanded (read count), a graph-absent parent is; ADR-464's read-count pins hold. | Branch mutants via the table. |
+| (g) name-rev | `test/unit/domain/name-rev/cutoff.test.ts`: `commitIsBeforeCutoff` truth table over `{generation finite/∞} × {cutoff generation finite/∞} × {date below/above}`; `name-rev.test.ts`: with a graph a parent below the target's generation is not expanded (read count), a graph-absent parent is; R-464's read-count pins hold. | Branch mutants via the table. |
 | (h) blame | `blame.test.ts`: P3 matrix as parameterised cases over committed and worktree seeds: window, clamp, swap (DC-9), each refusal with its exact message and `data.option === '-L'`, empty file with/without range, staged-new file with a range. | Message assertions, check-order (a `-L 0,9` on a 5-line file must say `invalid line number: 0`, not `has only 5 lines`). |
 | (i) date walk | `commit-date-walk.test.ts`: linear history yields the same order with zero `allSettled` (spy) and a rejecting single parent rethrows; existing diamond frontier tests. | `length === 1` boundary mutants (`<= 1` swallows the empty case — assert `enqueueCommit` not called for 0 parents). |
 | (j) whatchanged/range-diff | `whatchanged.test.ts`: order and `limit` preserved; `boundedMapFor` called once with the selected commits. `range-diff.test.ts` + `test/unit/domain/range-diff`: `rangeDiffEntries` over rendered patches equals today's entries; `hydrate` returns no `oldContent`/`newContent`. | Order/limit assertions. |

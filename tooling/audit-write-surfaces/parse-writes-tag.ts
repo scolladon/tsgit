@@ -3,7 +3,7 @@
  * AST. Mirrors `parseProvesHeader`'s discipline so contributors switching
  * between the two audits read the same grammar.
  *
- * Grammar (ADR-140):
+ * Grammar (R-140):
  *   - the `@writes` block lives in the first JSDoc of the file (after an
  *     optional shebang).
  *   - exactly three keys: `surface`, `kind`, `format`.

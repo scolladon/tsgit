@@ -22,7 +22,7 @@ export type MergeContinueResult = CommitResult;
  * progress, then delegates to `commit` — which already reads
  * `MERGE_HEAD` for the second parent, falls back to `MERGE_MSG` when the
  * message is empty, runs hooks, and clears merge state on success
- * (ADR-174).
+ * (R-174).
  *
  * Refuses when no merge is in progress (`MERGE_HEAD` absent). Refuses
  * (via `commit`) when the index still has stage-1/2/3 entries.

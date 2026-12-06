@@ -53874,7 +53874,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "git's fixed 7-char abbreviation (ADR-169 — no object-DB walk to auto-extend)."
+										"text": "git's fixed 7-char abbreviation (R-169 — no object-DB walk to auto-extend)."
 									}
 								]
 							},
@@ -94899,7 +94899,7 @@
 							},
 							{
 								"kind": "text",
-								"text": " (ADR-181/192/210). Each\nmethod runs the caller-supplied "
+								"text": " (R-181/R-192/R-210). Each\nmethod runs the caller-supplied "
 							},
 							{
 								"kind": "code",
@@ -98107,7 +98107,7 @@
 							},
 							{
 								"kind": "text",
-								"text": " (ADR-181). Each method\nruns the caller-supplied "
+								"text": " (R-181). Each method\nruns the caller-supplied "
 							},
 							{
 								"kind": "code",
@@ -100185,7 +100185,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " confined to one or more\nlinked worktree paths AND the common dir (ADR-298). The worktree commands\nroute worktree-directory I/O through it so worktrees outside "
+										"text": " confined to one or more\nlinked worktree paths AND the common dir (R-298). The worktree commands\nroute worktree-directory I/O through it so worktrees outside "
 									},
 									{
 										"kind": "code",
@@ -107693,7 +107693,7 @@
 						"summary": [
 							{
 								"kind": "text",
-								"text": "Query side of the write-event triple (ADR-157). Read primitives depend on\nthis interface only — they query the current generation per scope but\ncannot emit or subscribe.\n\n"
+								"text": "Query side of the write-event triple (R-157). Read primitives depend on\nthis interface only — they query the current generation per scope but\ncannot emit or subscribe.\n\n"
 							},
 							{
 								"kind": "code",
@@ -111655,7 +111655,7 @@
 							},
 							{
 								"kind": "text",
-								"text": " parsing — byte-identical grammar — reuses one\ntokenizer (ADR-086).\n\nEntry "
+								"text": " parsing — byte-identical grammar — reuses one\ntokenizer (R-086).\n\nEntry "
 							},
 							{
 								"kind": "code",
@@ -115102,7 +115102,7 @@
 							},
 							{
 								"kind": "text",
-								"text": " (ADR-181/192/263). Each method\nruns the caller-supplied "
+								"text": " (R-181/R-192/R-263). Each method\nruns the caller-supplied "
 							},
 							{
 								"kind": "code",
@@ -123864,7 +123864,7 @@
 						"summary": [
 							{
 								"kind": "text",
-								"text": "Outcome of a promisor-remote lazy fetch (ADR-081)."
+								"text": "Outcome of a promisor-remote lazy fetch (R-081)."
 							}
 						]
 					},
@@ -126250,7 +126250,7 @@
 							},
 							{
 								"kind": "text",
-								"text": " (ADR-181/192/230). Each method\nruns the caller-supplied "
+								"text": " (R-181/R-192/R-230). Each method\nruns the caller-supplied "
 							},
 							{
 								"kind": "code",
@@ -130234,7 +130234,7 @@
 							},
 							{
 								"kind": "text",
-								"text": " (ADR-181/192/210/217 lineage).\nEach method runs the caller-supplied "
+								"text": " (R-181/R-192/R-210/R-217 lineage).\nEach method runs the caller-supplied "
 							},
 							{
 								"kind": "code",
@@ -132319,7 +132319,7 @@
 						"summary": [
 							{
 								"kind": "text",
-								"text": "Lazy, atomic-iteration view of a row source (tree / index / workdir / …).\nSnapshots are descriptions, not data — no I/O happens until the consumer\nstarts iterating. See ADR-149.\n\nIteration-stability invariant: once a snapshot's "
+								"text": "Lazy, atomic-iteration view of a row source (tree / index / workdir / …).\nSnapshots are descriptions, not data — no I/O happens until the consumer\nstarts iterating. See R-149.\n\nIteration-stability invariant: once a snapshot's "
 							},
 							{
 								"kind": "code",
@@ -134591,7 +134591,7 @@
 							},
 							{
 								"kind": "text",
-								"text": " (ADR-181 / ADR-192). Each\nmethod runs the caller-supplied "
+								"text": " (R-181 / R-192). Each\nmethod runs the caller-supplied "
 							},
 							{
 								"kind": "code",
@@ -134995,7 +134995,7 @@
 						"summary": [
 							{
 								"kind": "text",
-								"text": "A point-in-time view of a stash entry. The trio (index, workdir,\nuntracked) is exposed as plain properties — discoverable at hand-out\ntime, not behind a method (ADR-156).\n\n"
+								"text": "A point-in-time view of a stash entry. The trio (index, workdir,\nuntracked) is exposed as plain properties — discoverable at hand-out\ntime, not behind a method (R-156).\n\n"
 							},
 							{
 								"kind": "code",
@@ -144002,7 +144002,7 @@
 						"summary": [
 							{
 								"kind": "text",
-								"text": "Command side of the write-event triple (ADR-157). Write-boundary primitives\ndepend on this interface only — they cannot observe events, only emit them.\n\nImplementations MUST be called AFTER a successful write but BEFORE\nreleasing any acquired lock. See "
+								"text": "Command side of the write-event triple (R-157). Write-boundary primitives\ndepend on this interface only — they cannot observe events, only emit them.\n\nImplementations MUST be called AFTER a successful write but BEFORE\nreleasing any acquired lock. See "
 							},
 							{
 								"kind": "code",
@@ -144070,7 +144070,7 @@
 						"summary": [
 							{
 								"kind": "text",
-								"text": "Subscribe side of the write-event triple (ADR-157). Cache adapters depend\non this interface only — they observe events but cannot emit them.\n\nSubscribers receive identical event sequences regardless of subscription\norder. Disposing a subscription removes the listener; the next event is\nnot delivered to that listener."
+								"text": "Subscribe side of the write-event triple (R-157). Cache adapters depend\non this interface only — they observe events but cannot emit them.\n\nSubscribers receive identical event sequences regardless of subscription\norder. Disposing a subscription removes the listener; the next event is\nnot delivered to that listener."
 							}
 						]
 					},
@@ -158460,7 +158460,7 @@
 							},
 							{
 								"kind": "text",
-								"text": " (query). See ADR-157 for the rationale of splitting\nthose three concerns across separate port files; "
+								"text": " (query). See R-157 for the rationale of splitting\nthose three concerns across separate port files; "
 							},
 							{
 								"kind": "code",
@@ -158812,7 +158812,7 @@
 							},
 							{
 								"kind": "code",
-								"text": "`docs/adr/036-gitignore-bounded-read.md`"
+								"text": "`R-036`"
 							},
 							{
 								"kind": "text",
@@ -159202,7 +159202,7 @@
 							},
 							{
 								"kind": "code",
-								"text": "`docs/adr/032-add-all-large-file-guard.md`"
+								"text": "`R-032`"
 							},
 							{
 								"kind": "text",
@@ -170091,7 +170091,7 @@
 									},
 									{
 										"kind": "text",
-										"text": "\nis preserved on disk as a cross-operation recovery aid (ADR-173).\n\nRefuses when no merge is in progress ("
+										"text": "\nis preserved on disk as a cross-operation recovery aid (R-173).\n\nRefuses when no merge is in progress ("
 									},
 									{
 										"kind": "code",
@@ -170131,7 +170131,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " we're about to clear). See ADR-170."
+										"text": " we're about to clear). See R-170."
 									}
 								]
 							},
@@ -170391,7 +170391,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " when the\nmessage is empty, runs hooks, and clears merge state on success\n(ADR-174).\n\nRefuses when no merge is in progress ("
+										"text": " when the\nmessage is empty, runs hooks, and clears merge state on success\n(R-174).\n\nRefuses when no merge is in progress ("
 									},
 									{
 										"kind": "code",
@@ -190171,7 +190171,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " (ADR-181)."
+										"text": " (R-181)."
 									}
 								]
 							},
@@ -194619,7 +194619,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " handle that performs no I/O until iterated;\nin-flight iterations are isolated from concurrent writes by the\niteration-stability invariant (ADR-150)."
+										"text": " handle that performs no I/O until iterated;\nin-flight iterations are isolated from concurrent writes by the\niteration-stability invariant (R-150)."
 									}
 								]
 							},

@@ -12,11 +12,11 @@ design instead of adding scope.
 - `fetch` reuses the Phase 12.1 `fetchPack` primitive end-to-end. The new code
   in this phase is: ref discovery, want/have negotiation, shallow handling,
   ref-update transaction, prune. None of those belongs inside `fetchPack` — it
-  stays a pure pack-write primitive. See ADR-009 for the location decision on
+  stays a pure pack-write primitive. See R-009 for the location decision on
   shallow.
 - `clone({ url, depth })` delegates to the same shallow negotiation code via
   the `fetchPack` extension introduced here. The depth-rejection guard in
-  `clone.ts` opens. ADR-008's reopening clause is honored.
+  `clone.ts` opens. R-008's reopening clause is honored.
 - `parseUploadPackResponse` grows a single, additive, opt-in extension:
   consume `shallow <oid>` / `unshallow <oid>` pkt-lines emitted by the server
   BEFORE the ACK/NAK block. The extension is gated on `expectShallow` so the
@@ -33,8 +33,8 @@ design instead of adding scope.
   reader (`status`, `log`) would either see the previous content or the new
   content — never a half-written line.
 - Ref updates are written through `updateRef` (atomic per-ref). The
-  decision in ADR-011 is to write each ref atomically as it is processed
-  rather than stage every ref and flip them in one batch — see ADR-011 for
+  decision in R-011 is to write each ref atomically as it is processed
+  rather than stage every ref and flip them in one batch — see R-011 for
   the trade-off analysis.
 - `validateRefName` rejects every path-traversal vector before the loose ref
   hits disk (Phase 3 invariant). No new sanitization is required.
@@ -46,7 +46,7 @@ design instead of adding scope.
 - `parseShallowResponse` enforces the same `SHA_ANY_RE` (40 or 64 hex chars)
   that `parseAdvertisedRefs` uses, so a malicious server cannot smuggle a
   non-oid token through `shallow <line>`.
-- Prune (ADR-012) honors `opts.prune === true` ONLY for remote-tracking refs
+- Prune (R-012) honors `opts.prune === true` ONLY for remote-tracking refs
   under `refs/remotes/<remote>/*`. Local refs (`refs/heads/*`,
   `refs/tags/*`) are never deleted — the wrong remote advertising fewer refs
   must not lose local work.
@@ -93,7 +93,7 @@ After Phase 12.2, the same call:
    call).
 3. Discovers refs over `git-upload-pack` (smart-HTTP v1).
 4. Computes `haves` from the local object graph (every commit reachable from
-   `refs/remotes/<remote>/*`, see ADR-010).
+   `refs/remotes/<remote>/*`, see R-010).
 5. Sends a `want / have / done` request for the advertised refs that differ
    from `haves`, plus `deepen N` when `opts.depth` is set.
 6. Receives the packfile (via the Phase 12.1 `fetchPack` primitive), verifies
@@ -101,9 +101,9 @@ After Phase 12.2, the same call:
 7. Parses `shallow <oid>` / `unshallow <oid>` pkt-lines if `deepen` was sent
    and writes `.git/shallow` accordingly.
 8. Writes each fetched ref under `refs/remotes/<remote>/*` (atomically, one
-   `updateRef` per ref — ADR-011).
+   `updateRef` per ref — R-011).
 9. When `opts.prune === true`, deletes any `refs/remotes/<remote>/*` ref the
-   server no longer advertises (ADR-012).
+   server no longer advertises (R-012).
 10. Returns `FetchResult` with the resolved remote, URL, and a list of every
     ref that was created, advanced, or deleted.
 
@@ -397,14 +397,14 @@ Helpers (private):
   recent N). The cap keeps the request body bounded for repos with very
   long histories and matches the order-of-magnitude that canonical git
   sends in a single-round negotiation. Duplicates are deduplicated via the
-  visited set. See ADR-010.
+  visited set. See R-010.
 - `applyRemoteRefs` — for each branch the server advertises, writes a
-  remote-tracking ref via `updateRef` (atomic per-ref, ADR-011). Tags are
+  remote-tracking ref via `updateRef` (atomic per-ref, R-011). Tags are
   written under `refs/tags/<tag>`. Returns the list of `FetchUpdate` rows
   with old and new ids.
 - `prune` — diffs `refs/remotes/<remote>/*` on disk against the
   advertisement; deletes refs the server no longer carries via
-  `updateRef(..., { delete: true })`. See ADR-012.
+  `updateRef(..., { delete: true })`. See R-012.
 
 ### 3.6 `application/commands/clone.ts` — depth re-enabled
 
@@ -441,7 +441,7 @@ just an optimization.
 
 ### 3.7 Capability negotiation policy (fetch)
 
-Mirrors clone exactly per ADR-005:
+Mirrors clone exactly per R-005:
 
 | Capability            | Behavior                                                            |
 |-----------------------|---------------------------------------------------------------------|
@@ -524,7 +524,7 @@ Sorted lexicographically. LF-terminated. Empty file ≡ delete the file.
 | Shallow line with non-oid token                          | `INVALID_REF_LINE` (reuse)    | `upload-pack.ts`|
 | Shallow line with unknown verb                           | `INVALID_REF_LINE` (reuse)    | `upload-pack.ts`|
 | Server ignores `deepen` (no shallow block returned)      | Empty `shallow`/`unshallow`; no error; `.git/shallow` not written. | `fetch-pack.ts` |
-| `updateRef` fails partway through                        | Surfaces as-is; partial refs already written remain (ADR-011). | `fetch.ts` |
+| `updateRef` fails partway through                        | Surfaces as-is; partial refs already written remain (R-011). | `fetch.ts` |
 | Network error / non-2xx HTTP                             | `NETWORK_ERROR` / `HTTP_ERROR`| (existing)      |
 
 No new error variants are added.
@@ -614,7 +614,7 @@ New tests with a fake transport:
   stale ref is preserved.
 - **Shallow fetch (`depth: 1`):** server response carries one shallow oid;
   assert `result.shallow` matches and `.git/shallow` contains that oid.
-- **Ref-update transaction (ADR-011):** mock `updateRef` to throw on the
+- **Ref-update transaction (R-011):** mock `updateRef` to throw on the
   second of three ref updates. Assert refs already written are NOT rolled
   back; the throw propagates; `result` is undefined.
 - **Local refs untouched:** seed `refs/heads/main` and `refs/tags/v0` with
@@ -685,15 +685,15 @@ The dense new control flow:
 
 Four user-facing choices are settled in dedicated ADRs:
 
-- **ADR-009** — Shallow handling lives in `fetchPack` (generalized) rather
+- **R-009** — Shallow handling lives in `fetchPack` (generalized) rather
   than in a fetch-specific wrapper. Clone reuses the same code path.
-- **ADR-010** — `haves` are derived from a full graph walk over
-  `refs/remotes/<remote>/*` tips. One-round negotiation per ADR-005;
+- **R-010** — `haves` are derived from a full graph walk over
+  `refs/remotes/<remote>/*` tips. One-round negotiation per R-005;
   multi-round (`multi_ack_detailed`) is deferred.
-- **ADR-011** — Each ref is written atomically as it is processed
+- **R-011** — Each ref is written atomically as it is processed
   (per-ref `updateRef`). No staging + flip-all transaction; partial state
   on mid-flight failure is the trade-off.
-- **ADR-012** — Prune scoped to `refs/remotes/<remote>/*` only. Local
+- **R-012** — Prune scoped to `refs/remotes/<remote>/*` only. Local
   branches and tags are NEVER deleted by fetch, regardless of `prune`.
 
 ## 8. Cross-cutting impact
@@ -738,8 +738,8 @@ mechanical.
   on the type but the implementation ignores it (default refspec
   `+refs/heads/*:refs/remotes/<remote>/*` is hardcoded). A future phase
   parses refspecs properly.
-- **Multi-round negotiation (`multi_ack_detailed`)** — see ADR-010.
-- **Staging + flip-all transactions** — see ADR-011.
+- **Multi-round negotiation (`multi_ack_detailed`)** — see R-010.
+- **Staging + flip-all transactions** — see R-011.
 - **`fetch.prune.<remote>` config knob** — only the `opts.prune` boolean
   is honored; config-driven prune is deferred.
 

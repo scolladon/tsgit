@@ -5,7 +5,7 @@ memory. This page documents the invalidation contract — the protocol that
 keeps cached data fresh in the face of in-process writes, external writes,
 and racy filesystem metadata.
 
-## The CQS triple (ADR-157)
+## The CQS triple (R-157)
 
 Three small ports separate the write side from the read side:
 
@@ -44,7 +44,7 @@ own resolver-lock will see either the OLD generation (and re-validate via
 stat / trailer) or the NEW generation (and re-parse). It cannot see a
 stale snapshot with the new generation already published.
 
-## Three-tier index invalidation (ADR-150)
+## Three-tier index invalidation (R-150)
 
 `CachingIndexResolver` validates each call in three tiers:
 
@@ -121,4 +121,4 @@ Three escape hatches:
 `warnDeprecated` (used by Wave 8 legacy walkers) honours the
 `TSGIT_SUPPRESS_DEPRECATIONS=1` env variable. Per-callsite dedup is
 default-on; the env var fully silences output. See
-[ADR-160](../adr/160-suppress-deprecations-env-var.md).
+[R-160](../RULINGS.md).

@@ -12,7 +12,7 @@
 > functions, keep the no-attribute path byte- and cost-identical to today. Lifts the
 > **binary** part of the `text`/`eol`/`binary` parking note in
 > [`lfs-filter-driver-port.md` §6](lfs-filter-driver-port.md).
-> Status: draft → self-reviewed ×3 → decision candidates → **ratified by [ADR-409](../adr/409-diff-binary-decision-override-threaded-from-application-layer.md) + [ADR-410](../adr/410-binary-attribute-override-honoured-off-node.md)** (§4 is the resolved decision trail).
+> Status: draft → self-reviewed ×3 → decision candidates → **ratified by [R-409](../RULINGS.md) + [R-410](../RULINGS.md)** (§4 is the resolved decision trail).
 
 This design has no requirements phase upstream; §1.1 supplies a short brief. It
 follows the house format of its direct precedent
@@ -27,10 +27,10 @@ decision candidates → out of scope.
 
 | Source | Binding constraint on this design |
 |---|---|
-| ADR-226 / CLAUDE.md (git-faithfulness) | Replicate canonical git's observable DATA + on-disk state byte-for-byte: the `diff`/`binary` attribute's effect on the binary-vs-text decision must reproduce git's `Binary files … differ` / numstat `-\t-` / text-hunk choice for the same `.gitattributes`. Pinned against real `git 2.54.0` (§3.4), scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, isolated `HOME`, signing off, `mktemp -d` throwaway, `--no-ext-diff` on every scripted `git diff`. Every pinned behaviour becomes a cross-tool interop test in `test/integration/*-interop.test.ts`. |
-| ADR-249 (structured-data-only) | The library ships the structured `binary: boolean` (already on `StatFields`) and `PatchFile` content; it emits **no** rendered `Binary files … differ` line or `-\t-` row. The override changes how `binary`/the patch's binary branch is **computed**, never adds a rendering knob. The interop test reconstructs git's display from the structured fields and compares to real `git`. The `--raw`/`--name-status`/`index`-line OIDs stay the **raw** tree OIDs, untouched by the attribute (§3.4 row R). |
+| R-226 / CLAUDE.md (git-faithfulness) | Replicate canonical git's observable DATA + on-disk state byte-for-byte: the `diff`/`binary` attribute's effect on the binary-vs-text decision must reproduce git's `Binary files … differ` / numstat `-\t-` / text-hunk choice for the same `.gitattributes`. Pinned against real `git 2.54.0` (§3.4), scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, isolated `HOME`, signing off, `mktemp -d` throwaway, `--no-ext-diff` on every scripted `git diff`. Every pinned behaviour becomes a cross-tool interop test in `test/integration/*-interop.test.ts`. |
+| R-249 (structured-data-only) | The library ships the structured `binary: boolean` (already on `StatFields`) and `PatchFile` content; it emits **no** rendered `Binary files … differ` line or `-\t-` row. The override changes how `binary`/the patch's binary branch is **computed**, never adds a rendering knob. The interop test reconstructs git's display from the structured fields and compares to real `git`. The `--raw`/`--name-status`/`index`-line OIDs stay the **raw** tree OIDs, untouched by the attribute (§3.4 row R). |
 | CLAUDE.md (architecture) | Hexagonal: `repository → commands → primitives → domain`. `src/domain/diff/` is **pure** — no `Context`, no `AttributeProvider`, cannot resolve attributes. The override is **resolved in the application layer** (`materialise-patch-files.ts`, reusing #195's provider) and **threaded into** the domain diff functions as an optional value, exactly as #195 threaded textconv content. Domain stays platform-free. |
-| Performance / regression boundary | The default path (no `diff`/`binary` attribute) must be **byte- and cost-identical** to today: a path with no attribute resolves to `unspecified` ⇒ both overrides `undefined` ⇒ every domain function falls back to today's `isBinary` content-sniff. Content-stable callers (no `applyTextconv` opt-in) build no provider at all (ADR-410). |
+| Performance / regression boundary | The default path (no `diff`/`binary` attribute) must be **byte- and cost-identical** to today: a path with no attribute resolves to `unspecified` ⇒ both overrides `undefined` ⇒ every domain function falls back to today's `isBinary` content-sniff. Content-stable callers (no `applyTextconv` opt-in) build no provider at all (R-410). |
 
 All empirical pins in §3.4 were run in `mktemp -d` throwaways with the faithfulness
 procedure (`.claude/workflow/faithfulness.md`); none touched the worktree's `.git`
@@ -54,7 +54,7 @@ git's binary-vs-text **display** decision in diff is **not** purely content-snif
   while the **numstat / `--stat`** binary decision stays on the **raw** content
   (pinned §3.4 rows N3/N3s). tsgit reproduces this raw-blob numstat decision faithfully —
   the application layer holds the raw bytes and threads the decision down (ratified
-  **D-NAMED = (b)**, ADR-409); N3s is faithful, not a divergence.
+  **D-NAMED = (b)**, R-409); N3s is faithful, not a divergence.
 - unspecified (no rule) → content sniff (NUL → binary) — **today's behaviour**, the
   regression boundary.
 
@@ -88,10 +88,10 @@ feature reuses:
 | `.gitattributes` resolve | `domain/attributes/` (`resolveAttribute(sources, path, 'diff', macros)`, `AttributeValue` four-state `true`/`false`/`'unspecified'`/`{set}`, `macros.ts` `BUILTIN_MACROS` `binary = -diff -merge -text`) | **Reuse verbatim.** `resolveAttribute` for `'diff'` already yields the four-state value; the `binary` macro already expands to `diff:false`. The binary-override resolver maps that value to `'binary'`/`'text'`/`undefined` (§3.3). |
 | Attribute provider | `primitives/internal/read-gitattributes.ts` `buildAttributeProvider(ctx)` → `sourcesForPath(path)` | **Reuse the SAME instance** #195 builds in `materialisePatchFiles`. Do **not** build a second provider — resolve the binary-override in the **same** per-path lookup that already resolves textconv (§3.2). |
 | Textconv resolver | `primitives/resolve-textconv-driver.ts` `resolveTextconvDriver(ctx, provider, path) → TextconvChoice` over `resolveAttribute(…, 'diff', …)` | **Sibling / compose.** The new resolver reads the **same** `diff` attribute value. §3.2 shows it can share `provider.sourcesForPath(path)` to avoid a second lookup. |
-| Diff content chokepoint | `primitives/materialise-patch-files.ts` `materialisePatchFiles(ctx, changes, { applyTextconv })` → `PatchFile{change, oldContent?, newContent?, patchBinaryOverride?, numstatBinaryOverride?}` | **Hook point.** The single place #195 resolves the provider + `diff` attribute per path and transforms content. **Both** binary overrides are resolved here in the **same** `maybeTextconv` per-path pass and attached to the `PatchFile`; the numstat side is `isBinary(raw)` over the raw bytes still in hand before textconv replaces them (§3.2; resolved D-SHAPE (c) / D-NAMED (b), ADR-409). |
+| Diff content chokepoint | `primitives/materialise-patch-files.ts` `materialisePatchFiles(ctx, changes, { applyTextconv })` → `PatchFile{change, oldContent?, newContent?, patchBinaryOverride?, numstatBinaryOverride?}` | **Hook point.** The single place #195 resolves the provider + `diff` attribute per path and transforms content. **Both** binary overrides are resolved here in the **same** `maybeTextconv` per-path pass and attached to the `PatchFile`; the numstat side is `isBinary(raw)` over the raw bytes still in hand before textconv replaces them (§3.2; resolved D-SHAPE (c) / D-NAMED (b), R-409). |
 | Numstat + drop chokepoint | `primitives/diff-trees.ts` `applyLinePassAndStat` (l.99–110): `materialisePatchFiles(ctx, diff.changes, { applyTextconv: true })` then `computeStatFields(file.oldContent, file.newContent, statOptionsFor(…))` per file | **Single numstat call site.** The `numstatBinaryOverride` attached to each `PatchFile` (§3.2) feeds `computeStatFields` here. `shouldDrop` (whitespace drop) reads `stats.binary` — the override must reach it consistently. |
-| Patch reconstruction (interop) | `test/integration/diff-reconstruct.ts` `reconstructPatch(ctx, treeDiff, opts?)` = `renderPatch(materialisePatchFiles(ctx, changes, { applyTextconv: true }), opts)` | **The display reconstructor (ADR-249).** Once `PatchFile` carries `patchBinaryOverride` and `renderPatch` honours it, the interop test reconstructs git's binary/text choice from the structured data. |
-| Content-stable callers (must NOT get the override) | `primitives/patch-id.ts` l.59–60, `commands/range-diff.ts` l.74, `commands/rebase.ts` l.301 — all call `materialisePatchFiles(ctx, changes)` **without** `applyTextconv` | **Boundary.** These need content-stable raw bytes (patch-id stability, rebase `.git/rebase-merge/patch`). They must **not** receive either override — both ride the **same opt-in** as textconv (`applyTextconv: true`), so they are absent on these paths by construction (§3.2, R4). The opt-in (not the runner) is the boundary (ADR-410). |
+| Patch reconstruction (interop) | `test/integration/diff-reconstruct.ts` `reconstructPatch(ctx, treeDiff, opts?)` = `renderPatch(materialisePatchFiles(ctx, changes, { applyTextconv: true }), opts)` | **The display reconstructor (R-249).** Once `PatchFile` carries `patchBinaryOverride` and `renderPatch` honours it, the interop test reconstructs git's binary/text choice from the structured data. |
+| Content-stable callers (must NOT get the override) | `primitives/patch-id.ts` l.59–60, `commands/range-diff.ts` l.74, `commands/rebase.ts` l.301 — all call `materialisePatchFiles(ctx, changes)` **without** `applyTextconv` | **Boundary.** These need content-stable raw bytes (patch-id stability, rebase `.git/rebase-merge/patch`). They must **not** receive either override — both ride the **same opt-in** as textconv (`applyTextconv: true`), so they are absent on these paths by construction (§3.2, R4). The opt-in (not the runner) is the boundary (R-410). |
 
 `isBinary` is also exported through the domain diff barrel and used by `patch-id.ts`
 (content-stable) — **unchanged**; the override never touches `isBinary` itself, only
@@ -101,12 +101,12 @@ who calls it and whether a caller short-circuits it.
 
 | Source | Decision this design must honour |
 |---|---|
-| ADR-302 | `.gitattributes` source model, precedence, macros, `AttributeValue` four-state — reuse verbatim. The `binary` macro is `-diff -merge -text`. |
-| ADR-406 / ADR-407 / ADR-408 (#195) | The active-driver port: `diff=<name>` textconv resolution + the `AttributeProvider` build in `materialisePatchFiles`. This feature **composes with** that resolution, reusing the same provider; it does **not** re-open it. **[ADR-410](../adr/410-binary-attribute-override-honoured-off-node.md) refines ADR-408**: the provider build is decoupled from the runner guard (built whenever `applyTextconv: true`, regardless of `ctx.command`); only textconv *execution* stays runner-gated. ADR-408's inert fallback still covers the spawning textconv driver. |
-| ADR-249 | Library emits structured data; display (`Binary files … differ`, `-\t-`) is reconstructed in the interop test. The `binary` boolean already exists on `StatFields`; this feature changes its computation, adds no field. |
-| ADR-398 | The no-driver / no-attribute baseline (content-sniff) is the faithful target and the regression boundary the override must not silently cross. |
-| **[ADR-409](../adr/409-diff-binary-decision-override-threaded-from-application-layer.md)** (this feature) | The override is **per-surface** (patch decision and numstat decision carried independently on `PatchFile`; `computeStatFields` options carry the numstat override). The named-driver **numstat** decision is taken on the **RAW** blob in the application layer (which holds both raw and transformed bytes at the single resolve point) and passed down as a resolved enum — **fully faithful**, no divergence. |
-| **[ADR-410](../adr/410-binary-attribute-override-honoured-off-node.md)** (this feature) | The provider build is decoupled from `ctx.command`; `-diff` / bare `diff` / the raw-numstat decision are honoured off-node (memory/browser) too. The content-stable boundary stays the `applyTextconv` opt-in. |
+| R-302 | `.gitattributes` source model, precedence, macros, `AttributeValue` four-state — reuse verbatim. The `binary` macro is `-diff -merge -text`. |
+| R-406 / R-407 / R-408 (#195) | The active-driver port: `diff=<name>` textconv resolution + the `AttributeProvider` build in `materialisePatchFiles`. This feature **composes with** that resolution, reusing the same provider; it does **not** re-open it. **[R-410](../RULINGS.md) refines R-408**: the provider build is decoupled from the runner guard (built whenever `applyTextconv: true`, regardless of `ctx.command`); only textconv *execution* stays runner-gated. R-408's inert fallback still covers the spawning textconv driver. |
+| R-249 | Library emits structured data; display (`Binary files … differ`, `-\t-`) is reconstructed in the interop test. The `binary` boolean already exists on `StatFields`; this feature changes its computation, adds no field. |
+| R-398 | The no-driver / no-attribute baseline (content-sniff) is the faithful target and the regression boundary the override must not silently cross. |
+| **[R-409](../RULINGS.md)** (this feature) | The override is **per-surface** (patch decision and numstat decision carried independently on `PatchFile`; `computeStatFields` options carry the numstat override). The named-driver **numstat** decision is taken on the **RAW** blob in the application layer (which holds both raw and transformed bytes at the single resolve point) and passed down as a resolved enum — **fully faithful**, no divergence. |
+| **[R-410](../RULINGS.md)** (this feature) | The provider build is decoupled from `ctx.command`; `-diff` / bare `diff` / the raw-numstat decision are honoured off-node (memory/browser) too. The content-stable boundary stays the `applyTextconv` opt-in. |
 
 ## 2. Requirements
 
@@ -124,7 +124,7 @@ What must be true when this ships (verifiable statements). All firm for v1:
    bytes (#195's behaviour, unchanged); the **numstat** binary decision is taken on the
    **RAW** (pre-textconv) blob, exactly like git (`diff_filespec_is_binary` sniffs the
    raw blob) — **fully faithful** across clean-text, NUL-keeping, and NUL-stripping
-   textconv (§3.4 rows N3 **and N3s**, ratified **D-NAMED = (b)** per ADR-409).
+   textconv (§3.4 rows N3 **and N3s**, ratified **D-NAMED = (b)** per R-409).
 4. A path with **`diff=<name>`** and **no** `[diff "<name>"].textconv` (or empty)
    falls back to the **raw content-sniff** on both surfaces — a text hunk + line
    counts over clean content, `Binary files … differ` + `-\t-` over NUL content —
@@ -141,8 +141,8 @@ What must be true when this ships (verifiable statements). All firm for v1:
    (memory / browser / node-without-runner), byte-identical to node-with-a-runner and
    to real git: the provider build is **decoupled** from `ctx.command` (built whenever
    `applyTextconv: true`), and only textconv *execution* stays runner-gated (ratified
-   **D-OPTIN = (b)** per ADR-410). The `diff=<name>` textconv driver still no-ops
-   off-node (ADR-408, refined), and the override then applies faithfully to the raw
+   **D-OPTIN = (b)** per R-410). The `diff=<name>` textconv driver still no-ops
+   off-node (R-408, refined), and the override then applies faithfully to the raw
    bytes it leaves behind.
 8. **Default path (no `diff`/`binary` attribute) is byte- and cost-identical to today:**
    both overrides are `undefined`, every domain site calls `isBinary` exactly as before,
@@ -154,7 +154,7 @@ What must be true when this ships (verifiable statements). All firm for v1:
 
 ## 3. Design
 
-### 3.1 Shape: per-surface overrides threaded from the application layer (ratified D-SHAPE = (c), ADR-409)
+### 3.1 Shape: per-surface overrides threaded from the application layer (ratified D-SHAPE = (c), R-409)
 
 The domain stays pure. Because git's two diff surfaces **genuinely disagree** for named
 drivers (the patch follows the textconv output, the numstat follows the raw blob — §3.4
@@ -186,7 +186,7 @@ application/primitives/
 **Why two fields, not one.** A single tri-state field (the pre-ADR recommendation)
 cannot express the per-surface disagreement: for `diff=<name>` + configured textconv over
 NUL-keeping content git wants `patch = text` but `numstat = binary` (raw-blob decision).
-ADR-409 ratified **(c) per-surface override**; `PatchFile` carries both, the 6 patch-serializer
+R-409 ratified **(c) per-surface override**; `PatchFile` carries both, the 6 patch-serializer
 sites read `patchBinaryOverride`, and `computeStatFields` reads `numstatBinaryOverride`.
 
 **Dependency rule** honoured exactly as #195: `domain/diff` gains plain optional
@@ -249,7 +249,7 @@ this is exactly why the override is **not** a separate `materialisePatchFiles` o
 coupling it to `applyTextconv` makes the content-stable boundary automatic and impossible
 to mis-wire.
 
-**Off-node: the runner guard is decoupled (ratified D-OPTIN = (b), ADR-410).** The
+**Off-node: the runner guard is decoupled (ratified D-OPTIN = (b), R-410).** The
 provider build is gated on the **display opt-in only** (`applyTextconv: true`),
 **not** on `ctx.command`. The `AttributeProvider` needs only the `FileSystem` port —
 available on every adapter — so it is built and the binary overrides are resolved
@@ -257,10 +257,10 @@ available on every adapter — so it is built and the binary overrides are resol
 and the raw-blob numstat decision spawn **nothing**, so they are git-faithful off-node:
 a `*.bin -diff` textual file shows `Binary files … differ` in the browser exactly as on
 node. **Only textconv *driver execution* stays runner-gated** — a `diff=<name>` textconv
-driver still no-ops off-node (ADR-407/408 unchanged for the spawning part), leaving raw
-bytes to which the ADR-409 override then applies faithfully.
+driver still no-ops off-node (R-407/R-408 unchanged for the spawning part), leaving raw
+bytes to which the R-409 override then applies faithfully.
 
-This **refines ADR-408's inert fallback** rather than contradicting it: the inert
+This **refines R-408's inert fallback** rather than contradicting it: the inert
 fallback still scopes to the **spawning textconv driver**; the pure binary override is
 intentionally **live** off-node. The cross-adapter parity claim is correspondingly
 refined — memory ≡ node-without-runner still agree with **each other**, and now **both
@@ -272,7 +272,7 @@ only) and the same single lazily-memoised provider build.
 ### 3.3 Attribute → override mapping (the crux — pinned §3.4)
 
 `resolve-binary-override.ts` maps the resolved `diff` `AttributeValue` to a **per-surface**
-override pair `{ patch, numstat }`. This is the **ratified ADR-409 mapping** — the named-driver
+override pair `{ patch, numstat }`. This is the **ratified R-409 mapping** — the named-driver
 **numstat** side is the **RAW-blob** decision (`isBinary(raw)`) computed in the application
 layer, exactly like git, so there is **no divergence** (N3 *and* N3s are faithful):
 
@@ -285,7 +285,7 @@ layer, exactly like git, so there is **no divergence** (N3 *and* N3s are faithfu
 | `'unspecified'` (no rule) | **`undefined`** | **`undefined`** | content-sniff — today's behaviour |
 
 The named-configured rows are where the two surfaces **genuinely disagree** and the reason
-ADR-409 ratified **D-NAMED = (b)** (sniff the raw blob) and the **per-surface** D-SHAPE = (c).
+R-409 ratified **D-NAMED = (b)** (sniff the raw blob) and the **per-surface** D-SHAPE = (c).
 Two observations make the implementation tractable:
 
 - **Patch side.** When a `textconv` is configured, #195 already replaces
@@ -339,11 +339,11 @@ Scrubbed `GIT_*`, `GIT_CONFIG_NOSYSTEM=1`, isolated `HOME`, signing off,
 | **N3s** | as N3 but textconv **strips NUL** (`tr -d '\0' \| tr a-z A-Z`) | **patch**: text hunk `-HELLOX` / `+WORLDX` (clean); **numstat**: **`-\t-`** (still binary!) | numstat is **`-\t-`** regardless of whether the textconv output has NUL — it is decided on the **raw** blob, not the transformed bytes. tsgit threads `isBinary(raw)` from the app layer (ratified D-NAMED (b)) ⇒ **`-\t-`** ⇒ **FAITHFUL** (no longer a divergence). |
 | **N4** | `f diff=unk` with **no** `[diff "unk"]` section; **NUL content** modify | **patch**: `Binary files … differ`; numstat `-\t-` | a named-but-**unconfigured** driver over NUL ⇒ patch falls back to the raw content-sniff (NUL ⇒ binary). Compose with #195 T2 (raw fallback). (Over **clean** content, N4 would show a raw text hunk — #195 T2.) |
 
-#### Structured-data invariance (ADR-249)
+#### Structured-data invariance (R-249)
 
 | # | Setup | `git` result | Load-bearing fact |
 |---|---|---|---|
-| **R** | any of B1/T2/N3 | `git diff --raw --abbrev=40` shows the **raw tree OIDs** unchanged (`:100644 100644 f0e9ea9… 703f9bc… M f`) | the `diff` attribute (binary override or textconv) never enters `--raw`/`--name-status`/`index`-line OIDs — structured data is raw (ADR-249). |
+| **R** | any of B1/T2/N3 | `git diff --raw --abbrev=40` shows the **raw tree OIDs** unchanged (`:100644 100644 f0e9ea9… 703f9bc… M f`) | the `diff` attribute (binary override or textconv) never enters `--raw`/`--name-status`/`index`-line OIDs — structured data is raw (R-249). |
 
 **Divergence summary (today vs git), the bugs this fixes:**
 
@@ -380,7 +380,7 @@ so the two are guaranteed consistent and computed from one `sourcesForPath` pass
 
 No new trust surface. This feature reads `.gitattributes` (already read by #195 and the
 merge driver) and resolves an attribute to an enum — it spawns **nothing new**.
-Textconv spawning is #195's established boundary (ADR-407); the binary-override is a
+Textconv spawning is #195's established boundary (R-407); the binary-override is a
 pure in-process decision with no command execution. The `binary`-macro / `-diff` path
 spawns no driver at all.
 
@@ -388,20 +388,20 @@ spawns no driver at all.
 
 > This section is the resolved decision trail. The candidates below were taken to the ADR
 > conversation; the user **ratified** the outcomes recorded in
-> [ADR-409](../adr/409-diff-binary-decision-override-threaded-from-application-layer.md) and
-> [ADR-410](../adr/410-binary-attribute-override-honoured-off-node.md). Each row records the
+> [R-409](../RULINGS.md) and
+> [R-410](../RULINGS.md). Each row records the
 > alternatives weighed and the ratified choice — which in two cases **deviates** from the
 > draft's recommendation (D-SHAPE, D-NAMED) toward fuller faithfulness.
 
-ADRs 226/249/302/406/407/408 fix faithfulness, structured-data, the attribute model,
+R-226/R-249/R-302/R-406/R-407/R-408 fix faithfulness, structured-data, the attribute model,
 and #195's textconv port. The load-bearing choices **this** feature introduced:
 
 | # | Choice | Alternatives weighed (≤3) | **Ratified outcome** |
 |---|---|---|---|
-| **D-SHAPE** | The override type threaded into `computeStatFields` + `PatchFile` | (a) **one** optional tri-state `binaryOverride?: 'binary' \| 'text'` on both `StatFieldsOptions` and `PatchFile`; (b) a **boolean** `forceBinary?` (loses the `'text'`-force-over-NUL case); (c) **per-surface** overrides (patch vs numstat carried independently) | **RESOLVED → (c) per-surface override** ([ADR-409](../adr/409-diff-binary-decision-override-threaded-from-application-layer.md)). Forced by D-NAMED (b): git's two surfaces genuinely disagree for named drivers, so `PatchFile` carries **both** `patchBinaryOverride` and `numstatBinaryOverride`; the 6 patch-serializer sites read the patch override, `computeStatFields` reads the numstat override. (a) cannot express the disagreement; (b) cannot force text over NUL. **Deviates from the draft recommendation of (a).** |
-| **D-NAMED** | How `diff=<name>` maps to the **numstat** binary decision, given the pinned raw-vs-transformed asymmetry (N3/N3s) | (a) **sniff the transformed bytes** (no change to the numstat path) — faithful for clean text + NUL-keeping textconv, **diverges** only for NUL-stripping textconv (N3s); (b) **sniff the RAW blob** — faithful for **every** named-driver case; (c) **force `'binary'`** for any `diff=name` — diverges over clean text (N1) | **RESOLVED → (b) sniff the RAW blob** ([ADR-409](../adr/409-diff-binary-decision-override-threaded-from-application-layer.md)). The application layer holds both raw and transformed bytes at the single resolve point; it computes `isBinary(raw)` and threads the resulting enum down — **no raw bytes enter the pure domain**. Faithful across clean-text (N1), NUL-keeping (N3), **and NUL-stripping (N3s)** textconv. **N3s is now faithful, not a divergence.** **Deviates from the draft recommendation of (a)** — the prime directive (ADR-226) forbids divergence absent a documented exception, and the user declined to carve one. |
-| **D-OPTIN** | How the override is gated so (i) content-stable callers never get it, and (ii) the off-node guard is set | (a) **runner-gated** — ride #195's `applyTextconv: true && ctx.command !== undefined` (off-node ⇒ inert content-sniff, mirrors #195; a narrow off-node divergence); (b) **decouple the runner guard** — build the provider whenever the display opt-in is set, keep only textconv *execution* runner-gated, so `-diff`/bare `diff` are honoured off-node; (c) a **separate** `resolveBinaryAttr?` option | **RESOLVED → (b) decouple the runner guard** ([ADR-410](../adr/410-binary-attribute-override-honoured-off-node.md)). The provider needs only `FileSystem`; `-diff`/bare `diff`/the raw-numstat decision are pure and honoured on node, in-memory, and browser alike. The content-stable boundary stays the `applyTextconv` opt-in (R4 preserved); only textconv *execution* stays runner-gated (ADR-408 refined, scoped to the spawning driver). **Matches draft option (b), deviating from the draft recommendation of (a).** |
-| **D-ADR** | ADR set for the ADR phase | (a) **one** ADR deciding D-SHAPE + D-OPTIN + the §3.3 mapping; (b) **two** ADRs — one for threading (D-SHAPE/D-NAMED), one for the off-node gating (D-OPTIN); (c) fold into a #195 follow-up amendment | **RESOLVED → (b) two ADRs**: [ADR-409](../adr/409-diff-binary-decision-override-threaded-from-application-layer.md) (per-surface override + raw-blob numstat threading — D-SHAPE/D-NAMED) and [ADR-410](../adr/410-binary-attribute-override-honoured-off-node.md) (off-node decoupling — D-OPTIN). Split because the off-node faithfulness decision (refining ADR-408) is independently load-bearing and deserves its own record. |
+| **D-SHAPE** | The override type threaded into `computeStatFields` + `PatchFile` | (a) **one** optional tri-state `binaryOverride?: 'binary' \| 'text'` on both `StatFieldsOptions` and `PatchFile`; (b) a **boolean** `forceBinary?` (loses the `'text'`-force-over-NUL case); (c) **per-surface** overrides (patch vs numstat carried independently) | **RESOLVED → (c) per-surface override** ([R-409](../RULINGS.md)). Forced by D-NAMED (b): git's two surfaces genuinely disagree for named drivers, so `PatchFile` carries **both** `patchBinaryOverride` and `numstatBinaryOverride`; the 6 patch-serializer sites read the patch override, `computeStatFields` reads the numstat override. (a) cannot express the disagreement; (b) cannot force text over NUL. **Deviates from the draft recommendation of (a).** |
+| **D-NAMED** | How `diff=<name>` maps to the **numstat** binary decision, given the pinned raw-vs-transformed asymmetry (N3/N3s) | (a) **sniff the transformed bytes** (no change to the numstat path) — faithful for clean text + NUL-keeping textconv, **diverges** only for NUL-stripping textconv (N3s); (b) **sniff the RAW blob** — faithful for **every** named-driver case; (c) **force `'binary'`** for any `diff=name` — diverges over clean text (N1) | **RESOLVED → (b) sniff the RAW blob** ([R-409](../RULINGS.md)). The application layer holds both raw and transformed bytes at the single resolve point; it computes `isBinary(raw)` and threads the resulting enum down — **no raw bytes enter the pure domain**. Faithful across clean-text (N1), NUL-keeping (N3), **and NUL-stripping (N3s)** textconv. **N3s is now faithful, not a divergence.** **Deviates from the draft recommendation of (a)** — the prime directive (R-226) forbids divergence absent a documented exception, and the user declined to carve one. |
+| **D-OPTIN** | How the override is gated so (i) content-stable callers never get it, and (ii) the off-node guard is set | (a) **runner-gated** — ride #195's `applyTextconv: true && ctx.command !== undefined` (off-node ⇒ inert content-sniff, mirrors #195; a narrow off-node divergence); (b) **decouple the runner guard** — build the provider whenever the display opt-in is set, keep only textconv *execution* runner-gated, so `-diff`/bare `diff` are honoured off-node; (c) a **separate** `resolveBinaryAttr?` option | **RESOLVED → (b) decouple the runner guard** ([R-410](../RULINGS.md)). The provider needs only `FileSystem`; `-diff`/bare `diff`/the raw-numstat decision are pure and honoured on node, in-memory, and browser alike. The content-stable boundary stays the `applyTextconv` opt-in (R4 preserved); only textconv *execution* stays runner-gated (R-408 refined, scoped to the spawning driver). **Matches draft option (b), deviating from the draft recommendation of (a).** |
+| **D-ADR** | ADR set for the ADR phase | (a) **one** ADR deciding D-SHAPE + D-OPTIN + the §3.3 mapping; (b) **two** ADRs — one for threading (D-SHAPE/D-NAMED), one for the off-node gating (D-OPTIN); (c) fold into a #195 follow-up amendment | **RESOLVED → (b) two ADRs**: [R-409](../RULINGS.md) (per-surface override + raw-blob numstat threading — D-SHAPE/D-NAMED) and [R-410](../RULINGS.md) (off-node decoupling — D-OPTIN). Split because the off-node faithfulness decision (refining R-408) is independently load-bearing and deserves its own record. |
 
 ## 5. Test strategy
 
@@ -448,13 +448,13 @@ enum, so property generators add no value (CLAUDE.md "small enum ⇒ parameteris
   `computeStatFields`; `shouldDrop` consistency (a `'text'`-forced path with zero real
   hunks still drops correctly; a `'binary'`-forced path never drops — `stats.binary`).
 
-**Cross-adapter (the decoupled guard — ADR-410):**
+**Cross-adapter (the decoupled guard — R-410):**
 - `-diff` / bare `diff` are honoured **off-node** with no `CommandRunner`: a memory- (and
   browser-, in the e2e suite) adapter repo with `f -diff` over textual content renders the
   binary patch + `-\t-` numstat — identical to node-without-runner **and** to real git,
   **not** the content-sniff fallback. This is the live assertion that the provider is built on
   the opt-in, not the runner.
-- A `diff=<name>` textconv driver still no-ops off-node (ADR-408 refined): the override applies
+- A `diff=<name>` textconv driver still no-ops off-node (R-408 refined): the override applies
   to the raw bytes the inert driver leaves behind, so the numstat raw-blob decision is still
   faithful with no runner.
 
@@ -486,16 +486,16 @@ left untested per-side.
   decision in diff + numstat (patch `Binary files … differ` line, numstat `-\t-`
   short-circuit), and its correct composition with #195's textconv.
 - **IN:** the `diff=name` numstat **raw-vs-transformed** faithfulness (N3s) — now in scope
-  and **faithful** via the ratified raw-blob decision (D-NAMED (b), ADR-409). No longer a v1
+  and **faithful** via the ratified raw-blob decision (D-NAMED (b), R-409). No longer a v1
   divergence.
 - **IN:** `-diff` / bare `diff` honoured **off-node** (memory/browser) via the decoupled
-  runner guard (D-OPTIN (b), ADR-410).
+  runner guard (D-OPTIN (b), R-410).
 - **`text` / `eol` / `autocrlf` / `working-tree-encoding`** line-ending normalisation —
   still parked exactly as `lfs-filter-driver-port.md §6` parks it. tsgit has zero
   line-ending transformation today; this feature lifts only the **binary** part of the
   `text`/`eol`/`binary` parking note, not the eol part.
 - **`--stat` cosmetic graph** (`Bin 0 -> N bytes`, bar widths) — the caller renders it
-  from the structured `binary` boolean + blob sizes (ADR-249); the library emits no
+  from the structured `binary` boolean + blob sizes (R-249); the library emits no
   `--stat` text. `--stat`'s binary decision tracks numstat's `binary` field, so it
   follows the ratified raw-blob numstat decision (D-NAMED (b)) automatically.
 - **`grep`/`blame`/`merge` binary decisions** — other commands also consult `isBinary`;

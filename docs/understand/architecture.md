@@ -48,7 +48,7 @@ See [`../use/commands/`](../use/commands/) and [`../use/primitives/`](../use/pri
 
 | Principle | Application |
 |---|---|
-| **Git-faithfulness (prime directive)** | Replicate canonical git's observable behaviour byte-for-byte — object SHAs, ref & reflog contents, on-disk state files, refusal conditions, message formats — unless an ADR explicitly diverges. See [Git-faithfulness](#git-faithfulness) below and [ADR-226](../adr/226-git-faithfulness-prime-directive.md). |
+| **Git-faithfulness (prime directive)** | Replicate canonical git's observable behaviour byte-for-byte — object SHAs, ref & reflog contents, on-disk state files, refusal conditions, message formats — unless a ruling explicitly diverges. See [Git-faithfulness](#git-faithfulness) below and [R-226](../RULINGS.md). |
 | **FP-first** | Pure functions, immutable data, function composition. |
 | **Hexagonal** | Domain isolated from infrastructure via ports. |
 | **Object Calisthenics for the domain** | Branded types for domain concepts; no primitives crossing boundaries. |
@@ -58,25 +58,25 @@ See [`../use/commands/`](../use/commands/) and [`../use/primitives/`](../use/pri
 
 ## Git-faithfulness
 
-The prime directive ([ADR-226](../adr/226-git-faithfulness-prime-directive.md)):
+The prime directive ([R-226](../RULINGS.md)):
 tsgit replicates canonical git's **observable behaviour byte-for-byte** — object
 SHAs, ref & reflog contents, on-disk state files (`sequencer/`, `MERGE_HEAD`,
-`CHERRY_PICK_HEAD`, …), refusal conditions, and message formats — **unless an ADR
-explicitly diverges and says why.**
+`CHERRY_PICK_HEAD`, …), refusal conditions, and message formats — **unless a ruling
+explicitly diverges.**
 
 It is enforced mechanically, not by review opinion — a divergence fails the build:
 
 - **Cross-tool interop** (`test/integration/*-interop.test.ts`) invokes real `git`
-  and asserts byte-parity ([ADR-137](../adr/137-interop-real-git-over-snapshot.md)).
+  and asserts byte-parity ([R-137](../RULINGS.md)).
 - **Cross-adapter parity goldens** use the 40-hex commit id as the load-bearing
-  signal ([ADR-128](../adr/128-golden-commit-id-as-parity-signal.md)).
+  signal ([R-128](../RULINGS.md)).
 - **The write-surface audit** forces every write surface to ship interop coverage
-  ([ADR-204](../adr/204-porcelain-commands-as-write-surfaces.md)).
+  ([R-204](../RULINGS.md)).
 
 When in doubt, verify against real `git` (scrubbed `GIT_*`, isolated `HOME`,
 `GIT_CONFIG_NOSYSTEM`, signing off) rather than guessing its behaviour. A deliberate divergence is permitted only when it
-carries its own ADR recording what diverges and why
-([ADR-206](../adr/206-log-message-returns-raw-body-with-trailing-newline.md) is the
+carries its own ruling recording what diverges
+([R-206](../RULINGS.md) is the
 template: a conscious, documented, interop-pinned divergence).
 
 ## Context
@@ -160,7 +160,7 @@ inputs)` body), and three drivers — Node (`test/parity/node.test.ts`),
 Memory (`test/parity/memory.test.ts`), and Browser/OPFS (`test/browser/parity.spec.ts`)
 — run the scenario against their adapter and assert against the same
 `expected`. The golden's 40-hex `commit.id` is the load-bearing signal
-([ADR-128](../adr/128-golden-commit-id-as-parity-signal.md)): a single
+([R-128](../RULINGS.md)): a single
 non-deterministic byte anywhere in object serialization, hash framing, or
 author-identity encoding mutates the SHA-1 and the assertion fails.
 
@@ -169,7 +169,7 @@ A determinism lint (`npm run check:parity-fixtures`) bans `Date.now()` /
 constants stay reproducible across runs and runners. The Browser driver
 crosses the `page.evaluate` boundary by name lookup against
 `window.__tsgitParity`, populated by a small bundled module
-([ADR-127](../adr/127-parity-scenarios-bundled-not-serialized.md)).
+([R-127](../RULINGS.md)).
 
 Phase 19.5a closes the loop with a **browser-surface coverage audit**
 (`npm run check:browser-surface`): it parses `src/repository.ts` for
@@ -178,12 +178,12 @@ every bound command / primitive, scans `test/browser/*.spec.ts` and
 `repo.primitives.<name>(` call sites, and exits non-zero if any name is
 neither covered nor named in the
 `tooling/audit-browser-surface.allowlist.json` exemption file. The gate
-is blocking ([ADR-132](../adr/132-browser-surface-audit-blocking-gate.md)):
+is blocking ([R-132](../RULINGS.md)):
 binary signal, no warn-only grace period. The opening allowlist holds
 the four transport commands (`clone` / `fetch` / `push` /
 `fetchMissing` — exercised by the network integration suite, not the
 browser parity surface) and `runHook` (structurally Node-only;
-[ADR-133](../adr/133-transport-and-runHook-exemptions.md)).
+[R-133](../RULINGS.md)).
 
 The audit is **namespace-aware**: nested-namespace commands bound as
 `readonly X: commands.XNamespace` (`config`, `remote`, `branch`, `tag`,
@@ -193,16 +193,16 @@ granularity — one verb call covers the namespace, mirroring how the
 doc-coverage audit maps one page per namespace. `config` carries a
 dedicated parity scenario rather than an allowlist entry, because
 local-scope config is fully browser-capable
-([ADR-195](../adr/195-config-parity-scenario-over-allowlist.md)).
+([R-195](../RULINGS.md)).
 
 Property-based tests sit alongside the example-based suite as
 `*.properties.test.ts` siblings co-located with per-family
 `arbitraries.ts` (added in Phase 19.6 across `header`, `file-mode`,
 `index-parser`, `compile-pathspec`/`match-pathspec` and
 `parse-gitignore`/`matcher-stack`). Properties are additive — they
-never replace example tests ([ADR-136](../adr/136-properties-additive-not-replacing-examples.md)) —
-and use a tiered `numRuns` budget (200/100/50, [ADR-135](../adr/135-tiered-numruns-budget.md)).
+never replace example tests ([R-136](../RULINGS.md)) —
+and use a tiered `numRuns` budget (200/100/50, [R-135](../RULINGS.md)).
 
-## ADRs
+## Rulings
 
-For the receipts behind each major design choice, see [`design-decisions.md`](design-decisions.md) — a curated, subsystem-grouped index of the [ADR collection](../adr/).
+Every settled design choice is one line in the [rulings register](../RULINGS.md); [`design-decisions.md`](design-decisions.md) groups the major ones by subsystem.

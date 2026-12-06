@@ -55,12 +55,12 @@ fails on any CI checkout with a limited fetch depth — the single most common C
 
 ### Constraining prior decisions
 
-- **ADR-226** (git-faithfulness prime directive) — observable behaviour byte-for-byte.
-- **ADR-249** (structured data only) — mask the *data* (`parents` arrays, refusals), never a
+- **R-226** (git-faithfulness prime directive) — observable behaviour byte-for-byte.
+- **R-249** (structured data only) — mask the *data* (`parents` arrays, refusals), never a
   rendered string.
-- **ADR-532 / 540** (linked-worktree write-surface sweep) — `shallow` already resolves through
+- **R-532 / 540** (linked-worktree write-surface sweep) — `shallow` already resolves through
   `commonGitDir(ctx)` (`shallow-file.ts:33`). Pinned below as correct.
-- **ADR-275 / 261** — one shared date-ordered walk core (`commitDateWalk`); `walkCommitsByDate`
+- **R-275 / 261** — one shared date-ordered walk core (`commitDateWalk`); `walkCommitsByDate`
   is a thin projection. Any masking must land in the core, not be copied per consumer.
 - Per-`Context` memoised state is the house pattern:
   `read-object.ts:15 registryCache`, `read-commit-graph.ts graphCache/headerCache`,
@@ -203,7 +203,7 @@ missing object. The gate is **file presence**, not set non-emptiness (C6, C11), 
 > on D9/D11/D12 and *stricter* on D6 (its `SHA_ANY_RE` is `$`-anchored after `.trim()`, so it
 > drops a line git accepts). Addressed as decision candidate **#4**.
 
-**E. Linked worktree (ADR-532 confirmation)**
+**E. Linked worktree (R-532 confirmation)**
 
 | # | Case | Result |
 |---|---|---|
@@ -396,7 +396,7 @@ a fetch persists (`fetch.ts:172` → `updateShallow`).
 | History concealment — a planted `.git/shallow` makes tsgit report a truncated history, so an "is X an ancestor of Y" check answers `false` | **Matches git exactly** (pins C2/C3: masking applies even when the parents are present locally). Faithful, therefore not a divergence — but it is a property callers must know | Document on `readShallow` / the walk options: a shallow set is *trusted repository state*, and reachability answers are relative to it |
 | Grafted commit written back ⇒ new oid | A masked `Commit` carries the raw `id` with masked `data`, so `writeObject(graftedCommit)` would mint a different oid | The core reason candidate **#1**'s shape matters; whichever variant is chosen must state the `id ≡ hash(data)` contract explicitly |
 | Path traversal / worktree escape via the shallow path | None — the path is derived from `commonGitDir(ctx)`, never from file content, and passes the adapter's containment gate | Pinned by E1–E3 |
-| Symlinked `.git/shallow` | Handled by the existing `NodeFileSystem` root-set realpath gate (ADR-541) | No change |
+| Symlinked `.git/shallow` | Handled by the existing `NodeFileSystem` root-set realpath gate (R-541) | No change |
 
 ## Decision candidates
 
@@ -405,7 +405,7 @@ a fetch persists (`fetch.ts:172` → `updateShallow`).
 | 1 | **Breadth of the graft surface** | **(a) Walk primitives only** — mask inside `walkCommits`/`commitDateWalk`; `log`/`describe`/`shortlog` fixed, everything reading `readObject` directly (`show`, `rev-parse`, `blame`, `merge-base`, `bisect`, `name-rev`) stays divergent. **(b) Grafted read tier** — `readCommit` + `readCommitGraph` + `history-rewrite.readCommitData` + the seven direct `readObject` parent sites; `readObject`/`catFile` stay raw. **(c) Graft inside `readObject`** — every consumer masked, including `catFile` | **(b)** | (a) leaves requirement 2 met but pins A13/A23/A24/A27/A35/A36 unfixed — `rev-parse HEAD~2` still returns a phantom oid and `blame` still throws. (c) breaks pin A8/A9 (`cat-file` must show the true parent) and the whole "grafts apply to traversal, not object content" invariant. (b) is git's own layering, and its cost is bounded — seven mechanical call-site redirects |
 | 2 | **Fate of the public `shallow` walk option** | **(a) Auto-load, option becomes an override** — omitted ⇒ load from `.git/shallow`; explicit (incl. `new Set()`) ⇒ caller wins. **(b) Auto-load, remove the option** — union of repo state only; public-API removal. **(c) Auto-load, always union** with any caller-supplied set | **(a)** | (a) is source-compatible (`reports/api.json` diff is doc-only) and keeps an explicit no-masking escape hatch for tooling that deliberately wants raw ancestry (fsck-style audits). (b) is cleaner but a breaking public-surface removal for a bug fix, and deletes that escape hatch. (c) silently makes an explicit `new Set()` mean "auto-load", which is a surprising override semantics |
 | 3 | **Commit-graph gate under shallow** | **(a) Disable the graph whenever the shallow file exists** (git's `commit_graph_compatible`, pins C5/C6/C11). **(b) Disable only when the parsed set is non-empty** — keeps the graph for a 0-byte file. **(c) Keep the graph and mask its parents on top** | **(a)** | Pin C6 is unambiguous: an *empty* shallow file already makes git abandon the graph, and C5/C6 show the observable consequence (a graph-only traversal that succeeds without shallow **fails** with it). (c) would make tsgit *succeed* where git exits 128 — a divergence in exactly the stale-graph case the brief asks about. (b) is a half-measure that diverges on the empty-file case for no real gain. Accepted cost: no graph acceleration in shallow repos (§6) |
-| 4 | **`.git/shallow` parser strictness** | **(a) Strict, git-faithful** — refuse any line whose first 40 chars are not hex (pins D9–D12), accept trailing junk after 40 hex (D6), plus an entry/size cap; new structured refusal code (e.g. `SHALLOW_FILE_MALFORMED`). **(b) Keep tolerant-skip**, only correct the false doc comment. **(c) Strict on the walk path, tolerant on the fetch path** | **(a)** | The current comment claims git-parity that pins D9–D12 disprove, so *something* must change. Under ADR-226, silently skipping a line git dies on means tsgit reports a history git refuses to report at all — a data divergence, not a cosmetic one. (a) also gives the natural home for the §7 threat-model cap. (c) makes two readers of one file disagree — the worst outcome. Note (a) is a behaviour change on the existing `readShallow` public export |
+| 4 | **`.git/shallow` parser strictness** | **(a) Strict, git-faithful** — refuse any line whose first 40 chars are not hex (pins D9–D12), accept trailing junk after 40 hex (D6), plus an entry/size cap; new structured refusal code (e.g. `SHALLOW_FILE_MALFORMED`). **(b) Keep tolerant-skip**, only correct the false doc comment. **(c) Strict on the walk path, tolerant on the fetch path** | **(a)** | The current comment claims git-parity that pins D9–D12 disprove, so *something* must change. Under R-226, silently skipping a line git dies on means tsgit reports a history git refuses to report at all — a data divergence, not a cosmetic one. (a) also gives the natural home for the §7 threat-model cap. (c) makes two readers of one file disagree — the worst outcome. Note (a) is a behaviour change on the existing `readShallow` public export |
 | 5 | **Shallow-set caching** | **(a) Per-`Context` `WeakMap` memo + `invalidateShallowSet` from `updateShallow`** (mirrors `loose-oid-cache`/`graphCache`). **(b) No memo** — read the file at each walk/graft-read entry point. **(c) Memo + `mtime` revalidation** | **(a)** | (a) is the established house pattern and keeps requirement 8's "one probe per `Context`". (b) is untenable once candidate 1(b) puts grafting on the *per-commit* `readCommitData` path. (c) adds a `stat` per read to close a window (foreign process mutating `.git/shallow` mid-`Context`) that the object-store caches already leave open — inconsistent, and the interop-test discipline (fresh `Context` after git-side writes) already covers it |
 | 6 | **Masked-`Commit` shape** | **(a) Mask in place** — `applyGraft` returns `{…commit, data:{…data, parents: []}}`; `id` keeps the true oid. **(b) Keep `Commit` raw everywhere**, expose an application-tier `graftedParentsOf(ctx, commit)` and call it at every traversal/report site. **(c) Distinct `GraftedCommit` type** carrying both `parents` and `rawParents` | **(a)** | (a) is git's own representation and makes every downstream consumer (`log.parents`, `blame`'s `parents.length === 0`, `show`'s parent-diff) correct with no edit — the reason breadth (b) in candidate 1 is affordable. Its cost is the `id ≡ hash(data)` desync flagged in §7, mitigated because no code path writes a walked commit back. (b) is invariant-safe but re-opens every one of ~20 sites and will silently rot as new ones land. (c) doubles the type surface and forces a public-API decision for a bug fix |
 
@@ -415,7 +415,7 @@ a fetch persists (`fetch.ts:172` → `updateShallow`).
 Follows `shallow-file-interop.test.ts`'s shape: `mkdtemp` bare + source + shallow clone,
 `runGit`/`runGitEnv` from `interop-helpers.ts` (scrubbed `GIT_*`, pinned author/committer
 dates, signing off), one shared `beforeAll` repo set with a 60s timeout (heavy git-spawning
-interop under `validate` concurrency otherwise trips hook timeouts). Per ADR-249 the test
+interop under `validate` concurrency otherwise trips hook timeouts). Per R-249 the test
 reconstructs git's stdout from tsgit's structured fields and compares to real `git`.
 
 Fixtures: `F1` linear 5-commit `--depth 2`; `F2` `--depth 1`; `F3` merge history `--depth 2`
@@ -450,7 +450,7 @@ for a graph-covered oid.
 Per the "guard clauses need isolated tests" rule, the `shallow.size === 0 || !shallow.has(id)`
 short-circuit gets one test per disjunct.
 
-**Property tests** (`shallow-file.properties.test.ts`, sibling per ADR-134): the parser is a
+**Property tests** (`shallow-file.properties.test.ts`, sibling per R-134): the parser is a
 grammar over an algebraic input, so lens 1 and lens 3 both fit.
 Round-trip (`numRuns: 200`): `readShallow(updateShallow(S)) ≡ S` over arbitrary oid sets,
 modulo the documented sort. Totality (`numRuns: 100`): over the safe subset (LF-separated
@@ -470,7 +470,7 @@ comment anchored on the expression line, not a suppression of the whole guard.
 
 ## Out of scope
 
-- **Writing `.git/shallow` from the walk side.** Only `clone`/`fetch` mutate it (ADRs 008–009);
+- **Writing `.git/shallow` from the walk side.** Only `clone`/`fetch` mutate it (R-008–R-009);
   this change is read-only with respect to repository state.
 - **`fetch --deepen` / `--unshallow` semantics.** Pinned (A38/A39) only to prove the reader
   reacts to a rewritten file; the negotiation itself is unchanged.

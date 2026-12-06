@@ -81,6 +81,6 @@ Every page follows the same shape — in this order:
 3. `## Behaviour` — semantics worth narrating (when applicable; some pages skip)
 4. `## Examples` (plural) — 2-4 minimal happy-path snippets, comments imperative
 5. `## Throws` — error codes raised by this call; each cites the canonical `TsgitError.data.code` from [`../errors.md`](../errors.md)
-6. `## See also` — bulleted: `Primitives:` · `Related commands:` · `Recipes:` · `ADRs:` · `Roadmap:`
+6. `## See also` — bulleted: `Primitives:` · `Related commands:` · `Recipes:` · `Rulings:` · `Roadmap:`
 
 For Tier-2 building blocks see [`../primitives/`](../primitives/). For composed flows see [`../recipes.md`](../recipes.md). For error codes see [`../errors.md`](../errors.md).

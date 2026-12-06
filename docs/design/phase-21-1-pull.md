@@ -241,7 +241,7 @@ consistency.
 ### 5.3 `pull` still passes a resolved OID
 
 Independently of 5.2, `pull` resolves the tracking ref → OID itself (early
-`REF_NOT_FOUND` check) and passes the OID to `merge` (ADR-197). The 5.2
+`REF_NOT_FOUND` check) and passes the OID to `merge` (R-197). The 5.2
 broadening benefits **direct** `merge` callers; `pull`'s wiring stays decoupled
 from merge's resolver order.
 
@@ -432,19 +432,19 @@ example sweep than a property.
 
 ## 10. Key decisions (→ ADRs)
 
-1. **Strict upstream + clone writes tracking config** (ADR-196). Alternatives:
+1. **Strict upstream + clone writes tracking config** (R-196). Alternatives:
    pull-infers-with-no-clone-change; hybrid lenient. Chosen: strict + clone
    writes upstream — most git-faithful on both ends; closes the latent
    normal-clone `[remote "origin"]` gap.
 2. **OID passthrough + additive `merge.reflogLabel`** for the most git-faithful
-   reflog/message (ADR-197). pull resolves the tip to an OID, passes a faithful
+   reflog/message (R-197). pull resolves the tip to an OID, passes a faithful
    commit message, and a `reflogLabel` so the reflog reads `pull:` exactly like
    git — merge stays the single integration engine.
-3. **Broaden `merge.resolveTarget` to gitrevisions ref-DWIM** (ADR-199). Chosen
-   alongside ADR-197 (user directive): `merge({ target: 'origin/main' })` now
+3. **Broaden `merge.resolveTarget` to gitrevisions ref-DWIM** (R-199). Chosen
+   alongside R-197 (user directive): `merge({ target: 'origin/main' })` now
    resolves like `git merge origin/main`, reusing rev-parse's candidate ladder
    (extracted to a shared helper) + tag peeling.
-4. **Omit `rebase` until 22.3** (ADR-198). Alternative: present-but-throws.
+4. **Omit `rebase` until 22.3** (R-198). Alternative: present-but-throws.
    Chosen: omit — YAGNI, no dead path, add it with the feature.
 
 ## 11. Out of scope

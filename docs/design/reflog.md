@@ -3,7 +3,7 @@
 > Status: Implemented (v2.0). Backlog item **17.1** complete — "Reflog
 > (`HEAD@{N}`, `<branch>@{N}` syntax, `.git/logs/` writers)". See
 > [docs/BACKLOG.md](../BACKLOG.md#phase-v20--larger-semantic-surface) for
-> acceptance summary and ADRs 058–064.
+> acceptance summary and R-058–R-064.
 
 ## 1. Goal & scope
 
@@ -126,7 +126,7 @@ Shared by `@{date}` resolution (§8) and `reflog expire` (§9). Pure.
 export function parseApproxidate(text: string, now: number): number | undefined;
 ```
 
-Supported forms (documented in [ADR-062](../adr/062-approxidate-subset.md)):
+Supported forms (documented in [R-062](../RULINGS.md)):
 
 | Form | Example |
 |------|---------|
@@ -210,7 +210,7 @@ to the constant in passing.
 
 The reflog is append-structured; the `FileSystem` port has no append. Adding
 one method is cleaner than read-modify-write under a lock (see
-[ADR-060](../adr/060-append-utf8-port.md)).
+[R-060](../RULINGS.md)).
 
 ```ts
 /** Append UTF-8 to a file, creating parent directories and the file as
@@ -287,7 +287,7 @@ Internally:
 
 `recordRefUpdate` is the *only* place a reflog line is born. It reads
 `.git/config` through `readConfig`, which is why `config-read` moves down into
-the primitive tier ([ADR-058](../adr/058-reflog-integration-point.md), §9) —
+the primitive tier ([R-058](../RULINGS.md), §9) —
 config reading is a low-level repo-file operation and a primitive importing
 from `commands/internal/` would violate the dependency direction anyway.
 
@@ -304,7 +304,7 @@ Unlike `commit`, reflog logging **never throws `AUTHOR_UNCONFIGURED`**: git
 keeps logging even with no `user.*`. Git's fallback is the system
 `username@hostname`, which is not portable (the browser adapter has no such
 notion); tsgit uses a fixed portable fallback — `name = 'tsgit'`,
-`email = 'tsgit@localhost'` ([ADR-061](../adr/061-reflog-identity.md)). When
+`email = 'tsgit@localhost'` ([R-061](../RULINGS.md)). When
 `user.*` *is* set, the identity matches git exactly.
 
 ### 5.4 `path-layout.ts` additions
@@ -364,7 +364,7 @@ hand a human-readable message to the ref-write call.
 
 `updateRef`'s options become a discriminated union — a write requires a
 `reflogMessage` (git's builtins always supply one); a delete does not
-([ADR-058](../adr/058-reflog-integration-point.md)):
+([R-058](../RULINGS.md)):
 
 ```ts
 export type UpdateRefOptions =
@@ -391,7 +391,7 @@ the ref moved. New behaviour:
    - **HEAD coupling** — `getRefStore(ctx).resolveDirect('HEAD')`; if it is
      symbolic with `target === name`, also
      `recordRefUpdate(ctx, 'HEAD', oldId, newId, reflogMessage)`
-     ([ADR-059](../adr/059-head-dual-logging.md)). Reproduces git logging both
+     ([R-059](../RULINGS.md)). Reproduces git logging both
      `.git/logs/refs/heads/main` and `.git/logs/HEAD` when you commit on `main`.
 4. **On a delete:** `deleteReflog(ctx, name)` — git drops the reflog file when
    the ref is deleted.
@@ -455,7 +455,7 @@ later resolving `commit` logs `commit (merge): …`.
 
 `src/application/commands/reflog.ts`. One command, discriminated `action`
 (default `'show'`) — same shape pattern as `branch` / `tag`
-([ADR-064](../adr/064-reflog-command-shape.md)):
+([R-064](../RULINGS.md)):
 
 ```ts
 export type ReflogAction =
@@ -653,7 +653,7 @@ Each slice lands as one or more atomic conventional commits.
 Git logs ref updates only when `core.logAllRefUpdates` allows it — default
 `true` for repos with a working tree, `false` for bare repos, and `always`
 to log every ref including tags and pseudo-refs.
-[ADR-063](../adr/063-log-all-ref-updates.md):
+[R-063](../RULINGS.md):
 
 - A new `ParsedConfig.core.logAllRefUpdates` field, typed `boolean | 'always'`.
   `config-read.ts`'s `mergeCore` parses the `logallrefupdates` key: literal

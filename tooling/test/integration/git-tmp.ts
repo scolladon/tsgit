@@ -6,7 +6,7 @@
  * git child processes inherit those vars and use them INSTEAD of falling back
  * to `cwd`. Without scrubbing, a `git init` + `git commit` cycle in a tmp
  * directory silently targets the HOST repo's `.git`, corrupting the user's
- * branch. ADR-103 documents the incident that motivated this helper.
+ * branch. R-103 documents the incident that motivated this helper.
  *
  * Always use `spawnGitInTmp` instead of calling `execFile('git', ...)` from
  * a `tooling/test/integration/` test.

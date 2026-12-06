@@ -55,7 +55,7 @@ The harness from 19.5 gives us three drivers that run an identical
 - `test/parity/memory.test.ts` — in-memory FS via `openRepository`
   from `tsgit/auto/memory`.
 - `test/browser/parity.spec.ts` — OPFS-backed via Playwright; scenarios
-  are looked up by name on `window.__tsgitParity` (ADR-127), inputs
+  are looked up by name on `window.__tsgitParity` (R-127), inputs
   pass as structured-cloneable data.
 
 That means a single scenario added under `test/parity/scenarios/`
@@ -100,7 +100,7 @@ and the same PR must drive it down.
 measured a fuzzy property (test pyramid ratios, integration
 usefulness, fixture determinism) where a single noisy run shouldn't
 block. Browser coverage is binary: a name is either reachable from a
-spec or it is not. There is no noise to absorb. ADR-099's posture
+spec or it is not. There is no noise to absorb. R-099's posture
 ("warn first, promote later") only applies when the signal is fuzzy;
 when the signal is crisp and the cost of regression is high (a command
 silently loses browser coverage on a refactor), promoting straight to
@@ -324,16 +324,16 @@ validate` and the corresponding CI job both run it.
 
 ## 5. Key design decisions (ADRs)
 
-- **ADR-130** — Browser coverage is the union of dedicated
+- **R-130** — Browser coverage is the union of dedicated
   `test/browser/*.spec.ts` and parity scenarios (the latter are
   browser-reachable via `test/browser/parity.spec.ts`). Both
   contribute to coverage equally; the audit makes no preference.
-- **ADR-131** — Allowlist file format and discipline (per-entry
+- **R-131** — Allowlist file format and discipline (per-entry
   `reason` + `deferredTo`, validated against bound surfaces).
-- **ADR-132** — Blocking gate, not warn-only. Coverage is a binary
-  property; the warn-then-promote pattern from ADR-099 / ADR-125
+- **R-132** — Blocking gate, not warn-only. Coverage is a binary
+  property; the warn-then-promote pattern from R-099 / R-125
   doesn't apply.
-- **ADR-133** — Transport commands (`clone`, `fetch`, `push`,
+- **R-133** — Transport commands (`clone`, `fetch`, `push`,
   `fetchMissing`) and `runHook` are the only opening exemptions, each
   with a dated rationale.
 

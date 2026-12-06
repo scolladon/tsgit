@@ -107,7 +107,7 @@ describe('detectOverMocked', () => {
     ]);
   });
 
-  it('Given a file whose vi.mock(...) call sits inside a comment, When scanned, Then a finding is still reported (false positive accepted per ADR-107)', () => {
+  it('Given a file whose vi.mock(...) call sits inside a comment, When scanned, Then a finding is still reported (false positive accepted per R-107)', () => {
     // Arrange
     const files = [
       {

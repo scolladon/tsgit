@@ -1,7 +1,7 @@
-# Filing bar — impact-triage context (ADR-1170)
+# Filing bar — impact-triage context (R-1170)
 
 A deferred impact that reproduces gets a `backlog:*` verdict only when it is at or above the
-bar. Below the bar its verdict is `reject`, rationale `below filing bar (ADR-1170): <class>`,
+bar. Below the bar its verdict is `reject`, rationale `below filing bar (R-1170): <class>`,
 and the session appends the drafted entry, proof included, under that class's heading in
 `docs/known-divergences.md` in the same `docs(<slug>): file triaged impacts` commit.
 
@@ -29,8 +29,20 @@ and the session appends the drafted entry, proof included, under that class's he
 A spike whose mechanism is unknown follows the same split: below the bar it is a ledger row,
 not a `backlog:spike`.
 
+## Attach before filing
+
+A `backlog:*` verdict does not get a new id by default. Match it against the open rows of
+`docs/BACKLOG.md` § Release order first:
+
+1. It changes the same files and is pinned by the same suites as an open row → it joins that
+   row's item as a part (`id (part)`), and the row is sized again. No new id.
+2. Otherwise → a new id, inserted at its rank.
+
+A row that reaches **L** through attachment is split into parts, each with its own pins or
+bench. An attached part counts as a filed entry for the net-zero cap below.
+
 ## Net-zero cap
 
 Count the backlog ids this run ships (ticked `[x]`). If the `backlog:*` verdicts outnumber
 them, keep the highest-ranked ones (rank rule in `docs/BACKLOG.md` § Release order) and
-re-verdict the rest `reject`, rationale `over net-zero cap (ADR-1170)`, ledger row included.
+re-verdict the rest `reject`, rationale `over net-zero cap (R-1170)`, ledger row included.
