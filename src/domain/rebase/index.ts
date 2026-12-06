@@ -23,7 +23,6 @@ export {
   type RebaseTodoAction,
   type RebaseTodoEntry,
   type RebaseTodoLine,
-  type RebaseUnsupportedLine,
   type SourcedTodoLine,
   serializeRebaseTodo,
   sourceTextOf,
