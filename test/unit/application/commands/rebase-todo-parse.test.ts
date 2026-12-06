@@ -1686,6 +1686,26 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe('Given a repaired todo with comments and a blank line after the pick that is refused', () => {
+    describe('When continue meets an untracked file at that pick', () => {
+      it('Then the live todo keeps the comments before the later line', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `pick ${s.t1}\npick ${s.t2}\n# c\n\npick ${s.t1}\n`);
+        await s.ctx.fs.writeUtf8(`${s.ctx.layout.workDir}/t2`, 'occupant\n');
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx).catch(() => undefined);
+
+        // Assert
+        expect(await readMerge(s.ctx, 'git-rebase-todo')).toBe(
+          `pick ${s.t2}\n# c\n\npick ${s.t1}\n`,
+        );
+      });
+    });
+  });
+
   describe('Given an edit stop whose live todo was rewritten by hand', () => {
     describe('When continue stops on the next edit', () => {
       it('Then done keeps the earlier lines and the hand-written one as written', async () => {
