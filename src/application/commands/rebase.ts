@@ -547,7 +547,7 @@ interface FinishSides {
   readonly reflogAction: string;
 }
 
-/** What a fresh run builds at its first stop, and only then: a run that never stops pays nothing. */
+/** What a fresh run builds when it starts: git writes the backup then, and marks every line it writes after. */
 interface FreshStop {
   readonly backup: RebaseTodoBackup;
   /** git's generator text for the lines of a fresh run: a commit empty by origin carries its mark. */
@@ -569,18 +569,18 @@ const freshStopOf = async (
 };
 
 /** The lines a stop writes. A fresh run stops once with git's generator text and the backup git writes
- *  then; a resume has no thunk and writes back the lines it read, marks already in their subjects. */
-const freshStopLines = async (
-  sides: { readonly fresh?: () => Promise<FreshStop> },
+ *  at its start; a resume has none and writes back the lines it read, marks already in their subjects. */
+const freshStopLines = (
+  sides: { readonly fresh?: FreshStop },
   done: ReadonlyArray<RebaseTodoLine>,
   remaining: ReadonlyArray<RebaseTodoLine>,
-): Promise<{
+): {
   readonly done: ReadonlyArray<RebaseTodoLine>;
   readonly remaining: ReadonlyArray<RebaseTodoLine>;
   readonly backup?: RebaseTodoBackup;
-}> => {
+} => {
   if (sides.fresh === undefined) return { done, remaining };
-  const { backup, mark } = await sides.fresh();
+  const { backup, mark } = sides.fresh;
   return { done: mark(done), remaining: mark(remaining), backup };
 };
 
@@ -591,8 +591,8 @@ interface ReplayContext extends FinishSides {
   readonly doneBefore: ReadonlyArray<PlannedLine>;
   /** Instructions to replay in this loop (the live `git-rebase-todo`). */
   readonly todo: ReadonlyArray<PlannedLine>;
-  /** Set on a fresh run only: git writes the backup once, at the first stop. */
-  readonly fresh?: () => Promise<FreshStop>;
+  /** Set on a fresh run only: git writes the backup once, at the start. */
+  readonly fresh?: FreshStop;
   /** Set by a flat start only: git writes its `--empty=drop` default once and reads it back on `continue`. */
   readonly redundantCommits?: RedundantCommitPolicy;
   /** What the loop does with a pick that became empty. */
@@ -626,11 +626,11 @@ const persistStop = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    ...(await freshStopLines(
+    ...freshStopLines(
       rc,
       [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
       rc.todo.slice(index + 1),
-    )),
+    ),
     stoppedSha: source,
     stoppedAuthor: cData.author,
     message,
@@ -722,11 +722,7 @@ const refuseResetStep = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    ...(await freshStopLines(
-      rc,
-      [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
-      rc.todo.slice(index),
-    )),
+    ...freshStopLines(rc, [...rc.doneBefore, ...rc.todo.slice(0, index + 1)], rc.todo.slice(index)),
     ...policyOf(rc),
   });
   throw workingTreeDirty(refusal);
@@ -814,11 +810,11 @@ const refuseDirtyIndexBeforePick = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    ...(await freshStopLines(
+    ...freshStopLines(
       rc,
       [...rc.doneBefore, ...rc.todo.slice(0, at.index + 1)],
       rc.todo.slice(at.index),
-    )),
+    ),
     pickSha: line.oid,
     rewritten,
     ...policyOf(rc),
@@ -831,7 +827,7 @@ interface RescheduleSides {
   readonly branch: RefName | undefined;
   readonly onto: ObjectId;
   readonly origHead: ObjectId;
-  readonly fresh?: () => Promise<FreshStop>;
+  readonly fresh?: FreshStop;
   readonly redundantCommits?: RedundantCommitPolicy;
 }
 
@@ -863,7 +859,7 @@ const refuseRescheduled = async (
     origHead: run.origHead,
     ...policyOf(run),
     ...rest,
-    ...(await freshStopLines(run, line.done, line.remaining)),
+    ...freshStopLines(run, line.done, line.remaining),
     pickSha,
     stoppedAuthor,
   });
@@ -1194,7 +1190,7 @@ const startReplay = async (
   await assertCommitCleanupValued(ctx);
   const todo = await planTodo(ctx, mode, { upstream, head: headCommit });
   const carried = await gitlinksToCarry(ctx, headCommit, onto, preflight.carried);
-  const fresh = once(() => freshStopOf(ctx, backupHeaderOf(upstream, headCommit, onto), todo));
+  const fresh = await freshStopOf(ctx, backupHeaderOf(upstream, headCommit, onto), todo);
   const rc: ReplayContext = {
     branch: sides.branch,
     onto,
@@ -1212,14 +1208,6 @@ const startReplay = async (
   return replayFrom(ctx, rc, onto, { applied: [], rewritten: [] });
 };
 
-const once = <T>(thunk: () => Promise<T>): (() => Promise<T>) => {
-  let started: Promise<T> | undefined;
-  return () => {
-    started ??= thunk();
-    return started;
-  };
-};
-
 /**
  * git writes the rebase's basic state before it checks `onto` out, so a `post-checkout` hook already
  * sees a rebase in progress. The lines are those the first stop would write; a later stop rewrites them.
@@ -1227,13 +1215,13 @@ const once = <T>(thunk: () => Promise<T>): (() => Promise<T>) => {
 const recordStart = async (
   ctx: Context,
   start: Pick<ReplayContext, 'branch' | 'onto' | 'origHead' | 'redundantCommits'>,
-  fresh: () => Promise<FreshStop>,
+  fresh: FreshStop,
   lines: {
     readonly done: ReadonlyArray<RebaseTodoLine>;
     readonly todo: ReadonlyArray<RebaseTodoLine>;
   },
 ): Promise<void> => {
-  const { backup, mark } = await fresh();
+  const { backup, mark } = fresh;
   await writeRebaseBegun(ctx, {
     headName: start.branch ?? 'detached HEAD',
     onto: start.onto,
@@ -1642,35 +1630,35 @@ export const rebaseAbort = async (ctx: Context): Promise<RebaseAbortResult> => {
  *  detached rebase moves HEAD back to the original oid (`returning to <oid>`). A HEAD still
  *  on the branch, as a todo whose revision died git's parser leaves it, is first reset to the
  *  original tip, which logs on HEAD and on a branch that moved. */
-const returnHeadFromRebase = async (
-  ctx: Context,
-  heads: {
-    readonly branch: RefName | undefined;
-    readonly origHead: ObjectId;
-    readonly currentHead: ObjectId;
-    readonly attached: boolean;
-  },
-): Promise<void> => {
+const returnHeadFromRebase = async (ctx: Context, heads: AbortHeads): Promise<void> => {
   const { branch, origHead } = heads;
-  const returning = (oldId: ObjectId) => ({
+  const returning = (oldId: ObjectId): ReflogAppend => ({
     oldId,
     newId: origHead,
-    message:
-      branch !== undefined ? rebaseAbortReturningTo(branch) : rebaseAbortReturningTo(origHead),
+    message: rebaseAbortReturningTo(branch ?? origHead),
   });
-  const reset: ReadonlyArray<RefUpdate> =
+  const reset =
     heads.attached && branch !== undefined ? resetAttached(branch, heads, returning) : [];
-  await getRefStore(ctx).applyRefUpdates([
-    ...reset,
-    branch !== undefined
-      ? {
-          kind: 'setSymbolic',
-          name: HEAD,
-          target: branch,
-          reflog: returning(heads.attached ? origHead : heads.currentHead),
-        }
-      : { kind: 'set', name: HEAD, id: origHead, reflog: returning(heads.currentHead) },
-  ]);
+  await getRefStore(ctx).applyRefUpdates([...reset, returnedHead(heads, returning)]);
+};
+
+interface AbortHeads {
+  readonly branch: RefName | undefined;
+  readonly origHead: ObjectId;
+  readonly currentHead: ObjectId;
+  readonly attached: boolean;
+}
+
+const returnedHead = (
+  heads: AbortHeads,
+  returning: (oldId: ObjectId) => ReflogAppend,
+): RefUpdate => {
+  const { branch, origHead, currentHead, attached } = heads;
+  if (branch === undefined) {
+    return { kind: 'set', name: HEAD, id: origHead, reflog: returning(currentHead) };
+  }
+  const reflog = returning(attached ? origHead : currentHead);
+  return { kind: 'setSymbolic', name: HEAD, target: branch, reflog };
 };
 
 const resetAttached = (
@@ -2117,7 +2105,7 @@ interface InteractiveContext {
   readonly origHead: ObjectId;
   readonly doneBefore: ReadonlyArray<PlannedInstruction>;
   readonly todo: ReadonlyArray<PlannedInstruction>;
-  readonly fresh?: () => Promise<FreshStop>;
+  readonly fresh?: FreshStop;
   /** Set by an interactive start only: git's `rebase -i` default writes no policy file. */
   readonly redundantCommits?: RedundantCommitPolicy;
   /** What the loop does with a pick that became empty: a start stops, a resume reads git's policy file. */
@@ -2153,11 +2141,11 @@ const persistInteractiveStop = async (
     headName: ic.branch ?? 'detached HEAD',
     onto: ic.onto,
     origHead: ic.origHead,
-    ...(await freshStopLines(
+    ...freshStopLines(
       ic,
       [...ic.doneBefore, ...ic.todo.slice(0, stopIndex + 1)],
       ic.todo.slice(stopIndex + 1),
-    )),
+    ),
     stoppedSha: fields.stoppedSha,
     stoppedAuthor: fields.author,
     message: fields.message,
@@ -2745,7 +2733,7 @@ const interactiveContextOf = (
   plan: InteractivePlan,
   todo: ReadonlyArray<PlannedInstruction>,
   foldCount: number,
-  fresh: () => Promise<FreshStop>,
+  fresh: FreshStop,
 ): InteractiveContext => ({
   branch: plan.branch,
   onto: plan.onto,
@@ -2770,8 +2758,10 @@ const refuseNotStarted = async (
 const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promise<RebaseResult> => {
   assertInstructionsWellFormed(plan.instructions);
   const defaultTodo = await defaultTodoOf(ctx, plan);
-  const fresh = once(() =>
-    freshStopOf(ctx, backupHeaderOf(plan.upstream, plan.headCommit, plan.onto), defaultTodo),
+  const fresh = await freshStopOf(
+    ctx,
+    backupHeaderOf(plan.upstream, plan.headCommit, plan.onto),
+    defaultTodo,
   );
   const start = { branch: plan.branch, onto: plan.onto, origHead: plan.headCommit };
   const written = plan.instructions.map(({ action, oid }) => ({ action, oid }));
