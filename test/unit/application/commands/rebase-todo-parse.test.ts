@@ -1638,6 +1638,50 @@ describe('rebase resuming a todo that refused', () => {
     });
   });
 
+  describe.each([
+    ['without a final newline', '', ''],
+    ['with a trailing comment', '\n# tail', '\n# tail'],
+  ])('Given a repaired todo ending in a pick %s', (_name, written, kept) => {
+    describe('When continue passes the edit stop and meets an untracked file at the pick', () => {
+      it('Then the pick stays rescheduled with its tail as read and done keeps it as read', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `edit ${s.t1}\npick ${s.t2}${written}`);
+        const sut = rebaseContinue;
+        await sut(s.ctx);
+        await s.ctx.fs.writeUtf8(`${s.ctx.layout.workDir}/t2`, 'occupant\n');
+
+        // Act
+        await sut(s.ctx).catch(() => undefined);
+
+        // Assert
+        expect(await readMerge(s.ctx, 'done')).toBe(
+          `edit ${s.t1}\npick ${s.t2}${written === '' ? '' : '\n'}`,
+        );
+        expect(await readMerge(s.ctx, 'git-rebase-todo')).toBe(`pick ${s.t2}${kept}`);
+      });
+    });
+  });
+
+  describe('Given a repaired todo with comments and a blank line before the pick that is refused', () => {
+    describe('When continue meets an untracked file at that pick', () => {
+      it('Then the live todo drops the consumed comments and done keeps them', async () => {
+        // Arrange
+        const s = await refusedPickT2();
+        await repair(s, `pick ${s.t1}\n# c\n\npick ${s.t2} # sub\n# tail\n`);
+        await s.ctx.fs.writeUtf8(`${s.ctx.layout.workDir}/t2`, 'occupant\n');
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(s.ctx).catch(() => undefined);
+
+        // Assert
+        expect(await readMerge(s.ctx, 'git-rebase-todo')).toBe(`pick ${s.t2} # sub\n# tail\n`);
+        expect(await readMerge(s.ctx, 'done')).toBe(`pick ${s.t1}\n# c\n\npick ${s.t2} # sub\n`);
+      });
+    });
+  });
+
   describe('Given an edit stop whose live todo was rewritten by hand', () => {
     describe('When continue stops on the next edit', () => {
       it('Then done keeps the earlier lines and the hand-written one as written', async () => {

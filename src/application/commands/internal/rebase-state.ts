@@ -272,6 +272,12 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
 /** Files a conflict or `edit` stop writes and a refused line must not inherit. */
 const STALE_STOP_FILES = ['message', 'patch', 'stopped-sha'] as const;
 
+/** A resumed line's `text` opens with the comments before it; git writes back only the line itself. */
+const ownLineOf = (line: RebaseTodoLine): RebaseTodoLine =>
+  line.text === undefined
+    ? line
+    : { ...line, text: line.text.slice(line.text.lastIndexOf('\n') + 1) };
+
 const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<void> => {
   const fullTodo = [...stop.done.slice(0, -1), ...stop.remaining];
   const write = (name: string, body: string): Promise<void> =>
@@ -280,11 +286,10 @@ const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<vo
   await write('onto', `${stop.onto}\n`);
   await write('orig-head', `${stop.origHead}\n`);
   const previous = await readLiveTodoText(ctx);
-  // git consumed the blank line that opens a block when it reached the rescheduled line.
-  await write(
-    'git-rebase-todo',
-    withTodoTail(serializeRebaseTodo(stop.remaining).replace(/^\n/, ''), previous),
-  );
+  // git consumed the comments and blank lines before the rescheduled line when it reached it.
+  const unconsumed = stop.remaining.map((line, index) => (index === 0 ? ownLineOf(line) : line));
+  const live = serializeRebaseTodo(unconsumed).replace(/^\n/, '');
+  await write('git-rebase-todo', withTodoTail(live, previous));
   if (stop.backup !== undefined) {
     await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));
   }

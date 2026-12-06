@@ -812,6 +812,48 @@ describe.skipIf(!GIT_AVAILABLE)('rebase todo refusals interop', () => {
     });
   });
 
+  describe.each([
+    [
+      'comments and a blank line before the pick',
+      (t1: string, t2: string) => `pick ${t1}\n# c\n\npick ${t2} # sub\n# tail\n`,
+      false,
+    ],
+    [
+      'an unterminated pick after an edit and a trailing comment',
+      (t1: string, t2: string) => `edit ${t1}\npick ${t2}\n# tail`,
+      true,
+    ],
+  ])('Given a repaired refused todo with %s', (_name, todoOf, editFirst) => {
+    describe('When both tools meet an untracked file at the pick', () => {
+      it(
+        'Then both reschedule it and hold the same todo and done bytes',
+        async () => {
+          // Arrange
+          const { theirs, ours } = await refuseBoth(around1(line('pick', TREE)));
+          for (const dir of [theirs, ours]) {
+            const text = todoOf(oidOf(dir, 'topic~1'), oidOf(dir, 'topic'));
+            writeFileSync(path.join(dir, '.git', 'rebase-merge', 'git-rebase-todo'), text);
+          }
+          if (editFirst) {
+            gitResume(theirs, 'continue');
+            await tsgitResume(ours, 'continue');
+          }
+          for (const dir of [theirs, ours]) writeFileSync(path.join(dir, 't2'), 'occ\n');
+
+          // Act
+          const git = gitResume(theirs, 'continue');
+          const data = await tsgitResume(ours, 'continue');
+
+          // Assert
+          expect(git.exitCode).toBe(1);
+          expect(data).toBeDefined();
+          expect(refusalState(ours)).toEqual(refusalState(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
   describe('Given staged changes on a repaired refused state', () => {
     describe('When both tools continue', () => {
       it(
