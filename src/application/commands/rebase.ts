@@ -1742,9 +1742,9 @@ const todoLineCommit = async (ctx: Context, revision: string): Promise<TodoLineV
   }
 };
 
-const TODO_WHITESPACE = /[ \t\n\v\f\r]/;
+const TODO_WHITESPACE = /[ \t\n\v\f\r\0]/;
 
-/** A todo line carries its revision as the first whitespace-delimited word, so no other revision can reach a todo file. */
+/** A todo line carries its revision as the first whitespace-delimited word, and git's todo parser stops at a NUL, so no other revision can reach a todo file. */
 const assertSingleWordRevision = (inst: RebaseInstruction, index: number): void => {
   if (inst.oid === '' || TODO_WHITESPACE.test(inst.oid)) {
     throw invalidOption(

@@ -898,6 +898,7 @@ describe('rebaseRun refusing a revision git cannot read back from a todo', () =>
     ['a comment marker', 'main # x'],
     ['a leading space', ' main'],
     ['a tab', 'main\tx'],
+    ['a NUL', 'main~1\u0000'],
     ['an empty string', ''],
   ];
 
