@@ -256,8 +256,8 @@ await repo.rebase.run({
   `rebase-merge/` with HEAD still attached. A resumed `reword` or `squash`
   uses the commit's own message: the not-started state keeps no supplied
   message, so the route after a refusal that must keep a message is `abort()`
-  then `run()` again. A resumed todo holding no line (no byte, or only comments) refuses
-  `REBASE_TODO_INVALID` with an empty `faults` list, as git's `no commits parsed`;
+  then `run()` again. A resumed todo file left empty (zero bytes) refuses
+  `REBASE_TODO_INVALID` with an empty `faults` list, as git's `no commits parsed` (a todo holding only comments or blank lines finishes, as in git);
   one repaired to hold `label`, `reset` or `merge` lines (or their aliases), a
   `fixup -C` or `fixup -c` line, or an `exec`, `break` or `update-ref` line,
   refuses `INVALID_OPTION` (`abort` still works; see [known divergences](../../known-divergences.md)).
@@ -354,7 +354,7 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
 - `NO_INITIAL_COMMIT` — `run` on an unborn branch.
 - `CONFIG_MISSING_VALUE` — a valueless `commit.cleanup` once `run`, `continue` or `skip` has work due (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); `run` keeps a recorded autostash and `skip` keeps its reset, as git does.
 - `HOOK_FAILED` — a blocking hook the sequencer fires refused (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); git's stop state is already written.
-- `REBASE_TODO_INVALID` — an interactive todo git's parser faults, or a resumed todo holding no line: `faults` lists every faulty line (reason, 1-based line number; empty for an empty todo). git's not-started state is left; `abort()` restores.
+- `REBASE_TODO_INVALID` — an interactive todo git's parser faults, or a resumed todo file left empty: `faults` lists every faulty line (reason, 1-based line number; empty for an empty todo). git's not-started state is left; `abort()` restores.
 - `OBJECT_NOT_FOUND` — an interactive `run` whose generated todo meets an object missing from the upstream side; nothing is written.
 - `WORK_TREE_REQUIRED` — `run`/`continue`/`skip`/`abort` against a repository with no work tree (bare, or opened without one).
 - `NO_OPERATION_IN_PROGRESS` — `continue`/`skip`/`abort` with no rebase in progress.

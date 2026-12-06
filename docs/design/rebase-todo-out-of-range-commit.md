@@ -396,7 +396,7 @@ rows.
 Behaviour the review added or corrected after the design:
 
 - A resumed not-started `reword` keeps the commit's own message (ADR-1340).
-- A resumed todo holding no line refuses `REBASE_TODO_INVALID` with an empty `faults` list (ADR-1341).
+- A resumed todo file left empty (zero bytes) refuses `REBASE_TODO_INVALID` with an empty `faults` list (ADR-1341).
 - A resumed todo holding `label`, `reset` or `merge` (aliases included), `fixup -C`/`-c`, `exec`, `break` or `update-ref` refuses `INVALID_OPTION` (ADR-1342 and its amendment).
 - A todo revision holding whitespace or a NUL refuses `INVALID_OPTION` before anything is written.
 - A revision on which git's parser dies (`@{u}` with no upstream, `@{N}` out of range) propagates its own error, leaving the rebase-merge files with HEAD attached.
