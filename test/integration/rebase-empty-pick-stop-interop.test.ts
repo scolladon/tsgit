@@ -15,7 +15,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -27,6 +26,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { Repository } from '../../src/index.node.js';
 import { openRepository } from '../../src/index.node.js';
 import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import { readDirBytes } from './rebase-hook-log.js';
 
 const ROW_TIMEOUT = 60_000;
 const HOOK_OUT = 'post-rewrite-out';
@@ -386,23 +386,6 @@ const gitResume = (dir: string, resume: Resume): number =>
   tryRunGitWithExit(['-C', dir, 'rebase', `--${resume}`], { env: DATED_ENV }).exitCode;
 
 const RESUMES: ReadonlyArray<Resume> = ['continue', 'skip'];
-
-const walkFiles = (base: string, rel = ''): ReadonlyArray<string> =>
-  readdirSync(path.join(base, rel), { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory()
-      ? walkFiles(base, path.join(rel, entry.name))
-      : [path.join(rel, entry.name)],
-  );
-
-const readDirBytes = (dir: string, sub: string): Record<string, string> =>
-  Object.fromEntries(
-    existsSync(path.join(dir, '.git', sub))
-      ? walkFiles(path.join(dir, '.git', sub)).map((f) => [
-          f,
-          readFileSync(path.join(dir, '.git', sub, f), 'utf8'),
-        ])
-      : [],
-  );
 
 const gitFileBytes = (dir: string, name: string): string | undefined =>
   gitMarker(dir, name) ? readFileSync(path.join(dir, '.git', name), 'utf8') : undefined;

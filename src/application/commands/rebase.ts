@@ -11,10 +11,12 @@ import {
   invalidOption,
   noOperationInProgress,
   operationInProgress,
+  type RebaseTodoFault,
+  rebaseTodoInvalid,
   workingTreeDirty,
 } from '../../domain/commands/error.js';
 import { renderPatch, sortedRecordedPaths } from '../../domain/diff/index.js';
-import type { TsgitError } from '../../domain/error.js';
+import { TsgitError } from '../../domain/error.js';
 import type { IndexEntry } from '../../domain/git-index/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import { amendedExtraHeaders } from '../../domain/objects/amend-headers.js';
@@ -25,7 +27,9 @@ import {
   emptyTreeOid,
   type FileMode,
   type FilePath,
+  isOid,
   type ObjectId,
+  type ObjectType,
   type RefName,
 } from '../../domain/objects/index.js';
 import {
@@ -36,7 +40,9 @@ import {
   type RebaseLabelLine,
   type RebaseResetLine,
   type RebaseTodoAction,
+  type RebaseTodoEntry,
   type RebaseTodoLine,
+  sourceTextOf,
 } from '../../domain/rebase/index.js';
 import {
   REBASE_FAST_FORWARD,
@@ -65,6 +71,7 @@ import {
   assertOperationalRepositoryWithDiffConfig,
 } from '../primitives/internal/diff-config-gate.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
+import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import {
   amInProgress,
   assertNoPendingOperation,
@@ -74,17 +81,16 @@ import {
 } from '../primitives/internal/repo-state.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
-import { mergeBasesOf } from '../primitives/merge-base.js';
 import {
   assertEverySourceLoadable,
   assertPrimarySourceLoadable,
 } from '../primitives/object-store.js';
 import { readIndex } from '../primitives/read-index.js';
-import { getRefStore } from '../primitives/ref-store.js';
+import { readObject } from '../primitives/read-object.js';
+import { getRefStore, type ReflogAppend, type RefUpdate } from '../primitives/ref-store.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { runHook, runInformationalHook } from '../primitives/run-hook.js';
 import { updateRef } from '../primitives/update-ref.js';
-import { walkCommits, walkCommitsStoppingAt } from '../primitives/walk-commits.js';
 import { configuredAutostash } from './internal/autostash-config.js';
 import { removeBranchState, removeCommittedState } from './internal/branch-state.js';
 import {
@@ -109,12 +115,13 @@ import {
   runPreCommitHook,
   sequencerCleanup,
 } from './internal/commit-hooks.js';
-import { resolveCommitIsh } from './internal/commit-ish.js';
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
 import { clearMergeMsg, readMergeHeads, writeOrigHead } from './internal/merge-state.js';
+import { namesNoObject } from './internal/misspelt-revision.js';
 import { isOriginallyEmpty, originallyEmptyOids } from './internal/original-empty.js';
+import { BRANCH_FLAG } from './internal/post-checkout.js';
 import { previousCheckoutArg } from './internal/prior-checkout.js';
 import { canFastForward } from './internal/rebase-fast-forward.js';
 import {
@@ -133,6 +140,7 @@ import {
   clearRebaseState,
   deleteRebaseHead,
   dropFixupGroup,
+  liveTodoHoldsNoLine,
   type MeldMarkers,
   type RebaseProgress,
   type RebaseState,
@@ -141,6 +149,7 @@ import {
   type RedundantCommitPolicy,
   readAutostash,
   readCurrentFixups,
+  readLiveTodoLines,
   readMessageSquash,
   readRebaseProgress,
   readRebaseState,
@@ -150,6 +159,7 @@ import {
   serializeRewritten,
   writeAutostash,
   writeCurrentFixups,
+  writeRebaseBegun,
   writeRebaseHead,
   writeRebaseStop,
   writeRescheduledLine,
@@ -164,6 +174,7 @@ import {
 } from './internal/reset-worktree.js';
 import { rejectUnmergedIndex } from './internal/unmerged-index.js';
 import { writeContinuedIndex } from './internal/write-index-cache-tree.js';
+import { evaluateRevision } from './rev-parse.js';
 import { applyAutostash, createAutostash } from './stash.js';
 
 export type { ConflictType } from '../../domain/merge/index.js';
@@ -180,7 +191,7 @@ export type RebaseInteractiveAction = RebaseTodoAction;
 /** One post-`$EDITOR` interactive instruction — the edited-todo line as data. */
 export interface RebaseInstruction {
   readonly action: RebaseInteractiveAction;
-  /** A commit-ish in the `onto..HEAD` range. */
+  /** Any revision naming a commit, in or out of `onto..HEAD`, as git's todo accepts it; a merge commit only on `drop`. */
   readonly oid: string;
   /** reword: the new message (required). squash: the combined message
    *  (optional — defaults to git's combination template). Ignored otherwise. */
@@ -268,7 +279,7 @@ type ReplayOutcome =
 interface PlannedPick {
   readonly action: RebaseTodoAction;
   readonly oid: ObjectId;
-  readonly subject: string;
+  readonly subject?: string;
 }
 
 /** A resolved `merge -C` line. */
@@ -283,26 +294,6 @@ interface PlannedMerge {
 type PlannedLine = PlannedPick | PlannedMerge | RebaseLabelLine | RebaseResetLine;
 
 const shortOid = (oid: ObjectId): string => oid.slice(0, 7);
-
-/** Commits in `base..head`, oldest-first (the rebase work-list). `base`'s whole
- *  ancestor set is excluded so a shared root reached down a divergent branch
- *  cannot leak in. */
-const commitsToReplay = async (
-  ctx: Context,
-  base: ObjectId | undefined,
-  head: ObjectId,
-): Promise<ReadonlyArray<ObjectId>> => {
-  const excluded = new Set<ObjectId>();
-  // An undefined base means unrelated histories: nothing is shared, so the whole
-  // `head` history is the replay set (`∅..head`).
-  if (base !== undefined) {
-    for await (const c of walkCommits(ctx, { from: [base] })) excluded.add(c.id);
-  }
-  const ids: ObjectId[] = [];
-  for await (const c of walkCommitsStoppingAt(ctx, { from: [head], until: excluded }))
-    ids.push(c.id);
-  return ids.reverse();
-};
 
 const buildTodoEntries = async (
   ctx: Context,
@@ -388,6 +379,20 @@ const restageCarried = async (
   }
 };
 
+/** A checkout of `onto` that refuses ends the rebase git had begun — state gone, autostash re-applied — HEAD staying where it was. */
+const checkoutOntoOrEnd = async (ctx: Context, onto: ObjectId): Promise<void> => {
+  try {
+    await checkoutWorktreeToCommit(ctx, onto);
+  } catch (error) {
+    await endRebaseState(ctx);
+    throw error;
+  }
+};
+
+/** git's `reset_head` runs post-checkout once HEAD is detached at the rebase start. */
+const firePostCheckoutAtStart = (ctx: Context, from: ObjectId, to: ObjectId): Promise<void> =>
+  runInformationalHook(ctx, 'post-checkout', { args: [from, to, BRANCH_FLAG] });
+
 /**
  * Detach HEAD onto `onto` — git's `rebase (start): checkout <onto>`. As a real
  * checkout it also resets the index + working tree to `onto`'s tree, so the
@@ -402,7 +407,8 @@ const detachHead = async (
   reflogAction: string,
   carried: ReadonlyArray<CarriedGitlink>,
 ): Promise<void> => {
-  await checkoutWorktreeToCommit(ctx, onto);
+  await checkoutOntoOrEnd(ctx, onto);
+  await writeOrigHead(ctx, fromHead);
   await getRefStore(ctx).applyRefUpdates([
     {
       kind: 'set',
@@ -416,6 +422,7 @@ const detachHead = async (
     },
   ]);
   await restageCarried(ctx, carried);
+  await firePostCheckoutAtStart(ctx, fromHead, onto);
 };
 
 /**
@@ -517,10 +524,12 @@ const commitPick = async (
   return id;
 };
 
-/** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`. */
+/** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`;
+ *  git's log-tree shows no diff for a root commit, so its patch is empty. */
 const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<string> => {
   const parentId = cData.parents[0];
-  const parentTree = parentId !== undefined ? await treeOf(ctx, parentId) : undefined;
+  if (parentId === undefined) return '';
+  const parentTree = await treeOf(ctx, parentId);
   // Recurse like git: the patch file must render nested changes per-file, not
   // choke on a sub-tree the patch hydration would read as a blob.
   const diff = await diffTrees(ctx, parentTree, cData.tree, { recursive: true });
@@ -537,7 +546,7 @@ interface FinishSides {
   readonly reflogAction: string;
 }
 
-/** What a fresh run builds at its first stop, and only then: a run that never stops pays nothing. */
+/** What a fresh run builds when it starts: git writes the backup then, and marks every line it writes after. */
 interface FreshStop {
   readonly backup: RebaseTodoBackup;
   /** git's generator text for the lines of a fresh run: a commit empty by origin carries its mark. */
@@ -559,18 +568,18 @@ const freshStopOf = async (
 };
 
 /** The lines a stop writes. A fresh run stops once with git's generator text and the backup git writes
- *  then; a resume has no thunk and writes back the lines it read, marks already in their subjects. */
-const freshStopLines = async (
-  sides: { readonly fresh?: () => Promise<FreshStop> },
+ *  at its start; a resume has none and writes back the lines it read, marks already in their subjects. */
+const freshStopLines = (
+  sides: { readonly fresh?: FreshStop },
   done: ReadonlyArray<RebaseTodoLine>,
   remaining: ReadonlyArray<RebaseTodoLine>,
-): Promise<{
+): {
   readonly done: ReadonlyArray<RebaseTodoLine>;
   readonly remaining: ReadonlyArray<RebaseTodoLine>;
   readonly backup?: RebaseTodoBackup;
-}> => {
+} => {
   if (sides.fresh === undefined) return { done, remaining };
-  const { backup, mark } = await sides.fresh();
+  const { backup, mark } = sides.fresh;
   return { done: mark(done), remaining: mark(remaining), backup };
 };
 
@@ -581,8 +590,8 @@ interface ReplayContext extends FinishSides {
   readonly doneBefore: ReadonlyArray<PlannedLine>;
   /** Instructions to replay in this loop (the live `git-rebase-todo`). */
   readonly todo: ReadonlyArray<PlannedLine>;
-  /** Set on a fresh run only: git writes the backup once, at the first stop. */
-  readonly fresh?: () => Promise<FreshStop>;
+  /** Set on a fresh run only: git writes the backup once, at the start. */
+  readonly fresh?: FreshStop;
   /** Set by a flat start only: git writes its `--empty=drop` default once and reads it back on `continue`. */
   readonly redundantCommits?: RedundantCommitPolicy;
   /** What the loop does with a pick that became empty. */
@@ -616,11 +625,11 @@ const persistStop = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    ...(await freshStopLines(
+    ...freshStopLines(
       rc,
       [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
       rc.todo.slice(index + 1),
-    )),
+    ),
     stoppedSha: source,
     stoppedAuthor: cData.author,
     message,
@@ -712,11 +721,7 @@ const refuseResetStep = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    ...(await freshStopLines(
-      rc,
-      [...rc.doneBefore, ...rc.todo.slice(0, index + 1)],
-      rc.todo.slice(index),
-    )),
+    ...freshStopLines(rc, [...rc.doneBefore, ...rc.todo.slice(0, index + 1)], rc.todo.slice(index)),
     ...policyOf(rc),
   });
   throw workingTreeDirty(refusal);
@@ -804,11 +809,11 @@ const refuseDirtyIndexBeforePick = async (
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
-    ...(await freshStopLines(
+    ...freshStopLines(
       rc,
       [...rc.doneBefore, ...rc.todo.slice(0, at.index + 1)],
       rc.todo.slice(at.index),
-    )),
+    ),
     pickSha: line.oid,
     rewritten,
     ...policyOf(rc),
@@ -821,7 +826,7 @@ interface RescheduleSides {
   readonly branch: RefName | undefined;
   readonly onto: ObjectId;
   readonly origHead: ObjectId;
-  readonly fresh?: () => Promise<FreshStop>;
+  readonly fresh?: FreshStop;
   readonly redundantCommits?: RedundantCommitPolicy;
 }
 
@@ -853,7 +858,7 @@ const refuseRescheduled = async (
     origHead: run.origHead,
     ...policyOf(run),
     ...rest,
-    ...(await freshStopLines(run, line.done, line.remaining)),
+    ...freshStopLines(run, line.done, line.remaining),
     pickSha,
     stoppedAuthor,
   });
@@ -1034,20 +1039,18 @@ const replayFrom = async (
 
 /**
  * An interactive rebase always has todo work (the caller supplies it), so it is
- * never the no-op "up to date" case — pre-rebase fires. No common ancestor
- * (unrelated histories) leaves `base` undefined and the whole branch replays
- * onto `onto` — faithful to `git rebase <unrelated>`.
+ * never the no-op "up to date" case — pre-rebase fires.
  */
 const startInteractive = async (
   ctx: Context,
   upstreamName: string,
   instructions: ReadonlyArray<RebaseInstruction>,
-  sides: Omit<InteractivePlan, 'instructions' | 'base'>,
+  sides: Omit<InteractivePlan, 'instructions'>,
 ): Promise<RebaseResult> => {
-  const [base] = await mergeBasesOf(ctx, [sides.upstream, sides.headCommit]);
   await assertEverySourceLoadable(ctx);
   await firePreRebase(ctx, upstreamName);
-  return rebaseRunInteractive(ctx, { ...sides, instructions, base });
+  await assertCommitCleanupValued(ctx);
+  return rebaseRunInteractive(ctx, { ...sides, instructions });
 };
 
 /** git's `--autostash` / `rebase.autostash`: stash a dirty tree before the rebase. */
@@ -1107,7 +1110,6 @@ export const rebaseRun = async (
   if (input.interactive !== undefined) {
     await assertDiffConfigValid(ctx, 'basic');
     if (stash !== undefined) await writeAutostash(ctx, stash);
-    await assertCommitCleanupValued(ctx);
     const { branch, headCommit, upstream, onto, ontoName } = sides;
     const interactiveSides = { branch, headCommit, upstream, onto, ontoName };
     return startInteractive(ctx, sides.upstreamName, input.interactive, interactiveSides);
@@ -1136,12 +1138,11 @@ const replayUnlessUpToDate = async (
   }
   await assertDiffConfigValid(ctx, 'basic');
   if (run.stash !== undefined) await writeAutostash(ctx, run.stash);
-  await assertCommitCleanupValued(ctx);
   return startReplay(ctx, mode, sides, run);
 };
 
 /** git reads `commit.cleanup` when its sequencer starts, so a valueless key dies once work is due:
- *  after the autostash is recorded, after `--continue`'s unstaged and unmerged checks, after
+ *  after the autostash is recorded and `pre-rebase` has run, after `--continue`'s unstaged and unmerged checks, after
  *  `--skip`'s reset. */
 const assertCommitCleanupValued = (ctx: Context): Promise<void> =>
   assertNoValuelessConfig(ctx, 'commit', undefined, ['cleanup']);
@@ -1185,10 +1186,10 @@ const startReplay = async (
   const { headCommit, upstream, onto } = sides;
   await assertEverySourceLoadable(ctx);
   await firePreRebase(ctx, sides.upstreamName);
+  await assertCommitCleanupValued(ctx);
   const todo = await planTodo(ctx, mode, { upstream, head: headCommit });
   const carried = await gitlinksToCarry(ctx, headCommit, onto, preflight.carried);
-  await writeOrigHead(ctx, headCommit);
-  await detachHead(ctx, headCommit, onto, sides.ontoName, reflogAction, carried);
+  const fresh = await freshStopOf(ctx, backupHeaderOf(upstream, headCommit, onto), todo);
   const rc: ReplayContext = {
     branch: sides.branch,
     onto,
@@ -1196,12 +1197,39 @@ const startReplay = async (
     origHead: headCommit,
     doneBefore: [],
     todo,
-    fresh: () => freshStopOf(ctx, backupHeaderOf(upstream, headCommit, onto), todo),
+    fresh,
     redundantCommits: 'drop',
     onEmpty: 'drop',
     submoduleIgnores: preflight.modes,
   };
+  await recordStart(ctx, rc, fresh, { done: [], todo });
+  await detachHead(ctx, headCommit, onto, sides.ontoName, reflogAction, carried);
   return replayFrom(ctx, rc, onto, { applied: [], rewritten: [] });
+};
+
+/**
+ * git writes the rebase's basic state before it checks `onto` out, so a `post-checkout` hook already
+ * sees a rebase in progress. The lines are those the first stop would write; a later stop rewrites them.
+ */
+const recordStart = async (
+  ctx: Context,
+  start: Pick<ReplayContext, 'branch' | 'onto' | 'origHead' | 'redundantCommits'>,
+  fresh: FreshStop,
+  lines: {
+    readonly done: ReadonlyArray<RebaseTodoLine>;
+    readonly todo: ReadonlyArray<RebaseTodoLine>;
+  },
+): Promise<void> => {
+  const { backup, mark } = fresh;
+  await writeRebaseBegun(ctx, {
+    headName: start.branch ?? 'detached HEAD',
+    onto: start.onto,
+    origHead: start.origHead,
+    ...(lines.done.length > 0 ? { done: mark(lines.done) } : {}),
+    todo: mark(lines.todo),
+    backup,
+    ...policyOf(start),
+  });
 };
 
 const backupHeaderOf = (upstream: ObjectId, origHead: ObjectId, onto: ObjectId) => ({
@@ -1235,11 +1263,13 @@ export const rebaseContinue = async (ctx: Context): Promise<RebaseResult> => {
   });
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
+  assertNoFixupMessageFlag([...progress.done, ...progress.remaining]);
   await assertNothingUnstaged(ctx);
   await assertNothingUnmerged(ctx);
   await assertPrimarySourceLoadable(ctx);
   await assertCommitCleanupValued(ctx);
   await assertEverySourceLoadable(ctx);
+  if (!progress.started) return continueNotStarted(ctx, progress);
   if (progress.rescheduled) return continueRescheduled(ctx, progress);
   const state = (await readRebaseState(ctx)) as RebaseState;
   if (isInteractiveState(state)) return rebaseContinueInteractive(ctx, state);
@@ -1261,6 +1291,71 @@ const continueRescheduled = async (
   const staged = await stagedChangePaths(ctx, await treeOf(ctx, head));
   if (staged.length > 0) throw workingTreeDirty({ localChanges: staged, untracked: [] });
   return retryRescheduledPick(ctx, progress, head);
+};
+
+/** A todo that refused leaves no `done`: `--continue` parses the live todo again, then replays it from HEAD. */
+const continueNotStarted = async (ctx: Context, progress: RebaseProgress): Promise<RebaseResult> =>
+  continueRescheduled(ctx, await replanNotStarted(ctx, progress));
+
+/** git's `--skip` hard-resets before its sequencer parses the todo, so a refusal leaves the tree reset. */
+const skipNotStarted = async (ctx: Context, progress: RebaseProgress): Promise<RebaseResult> => {
+  const head = await resolveRef(ctx, HEAD);
+  await protectedResetWorktreeToCommit(ctx, head);
+  await assertCommitCleanupValued(ctx);
+  return retryRescheduledPick(ctx, await replanNotStarted(ctx, progress), head);
+};
+
+/** The live todo's commit lines, parsed as a start parses them: every fault refuses, nothing written. */
+const replanNotStarted = async (
+  ctx: Context,
+  progress: RebaseProgress,
+): Promise<RebaseProgress> => {
+  if (await liveTodoHoldsNoLine(ctx)) throw rebaseTodoInvalid([]);
+  const sourced = await readLiveTodoLines(ctx);
+  const lines = commitLines(sourced.map(({ line }) => line));
+  const parse = await parseTodoInstructions(
+    ctx,
+    lines.map(({ action, oid }) => ({ action, oid })),
+    sourced.map(({ number }) => number),
+  );
+  if (parse.kind === 'faulty') throw rebaseTodoInvalid(parse.faults);
+  const remaining = parse.planned.map(({ oid }, index) => {
+    const line = lines[index]!;
+    const text = sourceTextOf(line, oid);
+    return { ...line, oid, ...(text === undefined ? {} : { text }) };
+  });
+  return { ...progress, remaining };
+};
+
+/** git replays label, reset and merge lines; the resume has no machinery for them, so it refuses rather than drop them. */
+const commitLines = (lines: ReadonlyArray<RebaseTodoLine>): ReadonlyArray<RebaseTodoEntry> => {
+  assertNoUnsupportedVerb(lines);
+  const entries = lines.filter((line): line is RebaseTodoEntry => COMMIT_ACTIONS.has(line.action));
+  if (entries.length !== lines.length) {
+    throw invalidOption('interactive', 'interactive instructions cannot carry merges');
+  }
+  assertNoFixupMessageFlag(entries);
+  return entries;
+};
+
+/** git runs `exec`, `break` and `update-ref` lines; the replay has no machinery for them, so it refuses rather than drop them. */
+const assertNoUnsupportedVerb = (lines: ReadonlyArray<RebaseTodoLine>): void => {
+  if (lines.some((line) => line.action === 'unsupported')) {
+    throw invalidOption(
+      'interactive',
+      'interactive instructions cannot carry exec, break or update-ref',
+    );
+  }
+};
+
+/** git's `fixup -C` / `-c` take the folded commit's message; the replay has no such meld, so it refuses rather than keep the wrong one. */
+const assertNoFixupMessageFlag = (lines: ReadonlyArray<RebaseTodoLine>): void => {
+  if (lines.some((line) => 'fixupMessage' in line)) {
+    throw invalidOption(
+      'interactive',
+      'interactive instructions cannot carry fixup -C or fixup -c',
+    );
+  }
 };
 
 /** The rescheduled pick sits in `done` and in the live todo; the retry replays it from the todo, which lists it in `done` once more as git does. */
@@ -1472,7 +1567,9 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
   });
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) throw noOperationInProgress('rebase');
+  assertNoFixupMessageFlag([...progress.done, ...progress.remaining]);
   await assertEverySourceLoadable(ctx);
+  if (!progress.started) return skipNotStarted(ctx, progress);
   if (progress.rescheduled) return skipRescheduled(ctx, progress);
   const state = (await readRebaseState(ctx)) as RebaseState;
   if (isInteractiveState(state)) return rebaseSkipInteractive(ctx, state);
@@ -1510,9 +1607,11 @@ export const rebaseAbort = async (ctx: Context): Promise<RebaseAbortResult> => {
   const state = await readRebaseProgress(ctx);
   if (state === undefined) throw noOperationInProgress('rebase');
   const branch = branchOf(state.headName);
+  const head = await readHeadRaw(ctx);
+  const attached = head.kind === 'symbolic' && head.target === branch;
   const currentHead = await resolveRef(ctx, HEAD);
   await protectedResetWorktreeToCommit(ctx, state.origHead);
-  await returnHeadFromRebase(ctx, { branch, origHead: state.origHead, currentHead });
+  await returnHeadFromRebase(ctx, { branch, origHead: state.origHead, currentHead, attached });
   await removeBranchState(ctx, 'silent');
   await deleteRewrittenRefs(ctx, state.done);
   await deleteRebaseHead(ctx);
@@ -1521,28 +1620,57 @@ export const rebaseAbort = async (ctx: Context): Promise<RebaseAbortResult> => {
 };
 
 /** A branch rebase reattaches HEAD to the ref (`returning to <branch>`); a
- *  detached rebase moves HEAD back to the original oid (`returning to <oid>`). */
-const returnHeadFromRebase = async (
-  ctx: Context,
-  heads: {
-    readonly branch: RefName | undefined;
-    readonly origHead: ObjectId;
-    readonly currentHead: ObjectId;
-  },
-): Promise<void> => {
+ *  detached rebase moves HEAD back to the original oid (`returning to <oid>`). A HEAD still
+ *  on the branch, as a todo whose revision died git's parser leaves it, is first reset to the
+ *  original tip, which logs on HEAD and on a branch that moved. */
+const returnHeadFromRebase = async (ctx: Context, heads: AbortHeads): Promise<void> => {
   const { branch, origHead } = heads;
-  const reflog = {
-    oldId: heads.currentHead,
+  const returning = (oldId: ObjectId): ReflogAppend => ({
+    oldId,
     newId: origHead,
-    message:
-      branch !== undefined ? rebaseAbortReturningTo(branch) : rebaseAbortReturningTo(origHead),
-  };
-  await getRefStore(ctx).applyRefUpdates([
-    branch !== undefined
-      ? { kind: 'setSymbolic', name: HEAD, target: branch, reflog }
-      : { kind: 'set', name: HEAD, id: origHead, reflog },
-  ]);
+    message: rebaseAbortReturningTo(branch ?? origHead),
+  });
+  const reset =
+    heads.attached && branch !== undefined ? resetAttached(branch, heads, returning) : [];
+  await getRefStore(ctx).applyRefUpdates([...reset, returnedHead(heads, returning)]);
 };
+
+interface AbortHeads {
+  readonly branch: RefName | undefined;
+  readonly origHead: ObjectId;
+  readonly currentHead: ObjectId;
+  readonly attached: boolean;
+}
+
+const returnedHead = (
+  heads: AbortHeads,
+  returning: (oldId: ObjectId) => ReflogAppend,
+): RefUpdate => {
+  const { branch, origHead, currentHead, attached } = heads;
+  if (branch === undefined) {
+    return { kind: 'set', name: HEAD, id: origHead, reflog: returning(currentHead) };
+  }
+  const reflog = returning(attached ? origHead : currentHead);
+  return { kind: 'setSymbolic', name: HEAD, target: branch, reflog };
+};
+
+const resetAttached = (
+  branch: RefName,
+  heads: { readonly origHead: ObjectId; readonly currentHead: ObjectId },
+  returning: (oldId: ObjectId) => ReflogAppend,
+): ReadonlyArray<RefUpdate> => [
+  ...(heads.currentHead === heads.origHead
+    ? []
+    : [
+        {
+          kind: 'set',
+          name: branch,
+          id: heads.origHead,
+          reflog: returning(heads.currentHead),
+        } as const,
+      ]),
+  { kind: 'reflogOnly', name: HEAD, reflog: returning(heads.currentHead) },
+];
 
 // ── interactive (`rebase -i`) ───────────────────────────────────────────────
 
@@ -1550,9 +1678,11 @@ const returnHeadFromRebase = async (
 interface PlannedInstruction {
   readonly action: RebaseTodoAction;
   readonly oid: ObjectId;
-  readonly subject: string;
+  readonly subject?: string;
   /** reword/squash message override. */
   readonly message?: string;
+  /** The line as a resumed todo held it, kept for the `done` and todo files git copies verbatim. */
+  readonly text?: string;
 }
 
 interface InteractivePlan {
@@ -1562,58 +1692,156 @@ interface InteractivePlan {
   readonly upstream: ObjectId;
   readonly onto: ObjectId;
   readonly ontoName: string;
-  readonly base: ObjectId | undefined;
 }
 
+/** git's get_oid on a todo revision: a full-width hex is taken as is, anything else is evaluated. */
+const todoLineId = async (ctx: Context, revision: string): Promise<ObjectId> =>
+  isOid(revision, ctx.hashConfig) ? (revision as ObjectId) : evaluateRevision(ctx, revision);
+
+type TodoFaultDetail =
+  | { readonly reason: 'unresolvable' | 'missing-object' | 'merge-commit' | 'no-previous-commit' }
+  | { readonly reason: 'not-a-commit'; readonly type: ObjectType };
+
+interface TodoFault {
+  readonly kind: 'fault';
+  readonly detail: TodoFaultDetail;
+}
+
+type TodoLineVerdict = { readonly kind: 'commit'; readonly id: ObjectId } | TodoFault;
+
+const todoFault = (detail: TodoFaultDetail): TodoFault => ({ kind: 'fault', detail });
+
+/** A todo revision's object id, or the fault git's parser reports for a name that resolves to nothing. */
+const resolveTodoId = async (ctx: Context, revision: string): Promise<ObjectId | TodoFault> => {
+  try {
+    return await todoLineId(ctx, revision);
+  } catch (error) {
+    if (namesNoObject(error)) return todoFault({ reason: 'unresolvable' });
+    throw error;
+  }
+};
+
+/** A todo revision's peeled object: a commit, or the fault git's parser reports for it — any object it cannot read, absent or corrupt, is a faulty line. */
+const todoLineCommit = async (ctx: Context, revision: string): Promise<TodoLineVerdict> => {
+  const id = await resolveTodoId(ctx, revision);
+  if (typeof id !== 'string') return id;
+  try {
+    const peeled = await peelChain(ctx, id, readObject, tagHop);
+    if (peeled.result.type === 'commit') return { kind: 'commit', id: peeled.id };
+    return todoFault({ reason: 'not-a-commit', type: peeled.result.type });
+  } catch (error) {
+    if (error instanceof TsgitError) return todoFault({ reason: 'missing-object' });
+    throw error;
+  }
+};
+
+const TODO_WHITESPACE = /[ \t\n\v\f\r\0]/;
+
+/** A todo line carries its revision as the first whitespace-delimited word, and git's todo parser stops at a NUL, so no other revision can reach a todo file. */
+const assertSingleWordRevision = (inst: RebaseInstruction, index: number): void => {
+  if (inst.oid === '' || TODO_WHITESPACE.test(inst.oid)) {
+    throw invalidOption(
+      'interactive',
+      `instruction ${index + 1} revision must be one word without whitespace`,
+    );
+  }
+};
+
+const assertReword = (inst: RebaseInstruction): void => {
+  if (inst.action === 'reword' && inst.message === undefined) {
+    throw invalidOption('interactive', 'reword requires a message (no editor in a library)');
+  }
+  if (
+    (inst.action === 'reword' || inst.action === 'squash') &&
+    inst.message !== undefined &&
+    sanitizeMessage(inst.message, { allowEmpty: true }) === ''
+  ) {
+    throw invalidOption('interactive', `${inst.action} message must not be empty`);
+  }
+};
+
 /**
- * Resolve + validate the supplied todo against the `base..head` candidate set,
- * surfacing git's refusals before any state change: nothing-to-do (empty or
- * all-drop), a leading squash/fixup, a reword without a message, and an oid
- * outside the replayed range.
+ * The refusals a library has no editor to repair, surfaced before any state
+ * change: an empty list, a revision that is not one word, a reword without a
+ * message and an empty reword/squash message.
  */
-const planInteractive = async (
+const assertInstructionsWellFormed = (instructions: ReadonlyArray<RebaseInstruction>): void => {
+  if (instructions.length === 0) throw invalidOption('interactive', 'nothing to do');
+  for (const [index, inst] of instructions.entries()) {
+    assertSingleWordRevision(inst, index);
+    assertReword(inst);
+  }
+};
+
+const plannedOf = (
+  inst: RebaseInstruction,
+  id: ObjectId,
+  data: CommitData,
+): PlannedInstruction => ({
+  action: inst.action,
+  oid: id,
+  subject: subjectLine(data.message),
+  // Stryker disable next-line ConditionalExpression: equivalent — forcing this to `true` spreads `{ message: undefined }`, and every downstream reader (`inst.message ?? …`, `inst.message !== undefined`) treats an explicit `undefined` exactly like an absent key.
+  ...(inst.message !== undefined ? { message: inst.message } : {}),
+});
+
+type TodoParse =
+  | { readonly kind: 'parsed'; readonly planned: ReadonlyArray<PlannedInstruction> }
+  | { readonly kind: 'faulty'; readonly faults: ReadonlyArray<RebaseTodoFault> };
+
+const MELD_ACTIONS: ReadonlySet<RebaseTodoAction> = new Set(['squash', 'fixup']);
+
+/** The merge fault git's parser reports for a line that resolved to a commit: a `drop` accepts a merge. */
+const commitLineFault = (inst: RebaseInstruction, data: CommitData): TodoFaultDetail | undefined =>
+  data.parents.length > 1 && inst.action !== 'drop' ? { reason: 'merge-commit' } : undefined;
+
+type TodoLineOutcome =
+  | { readonly kind: 'planned'; readonly planned: PlannedInstruction }
+  | TodoFault;
+
+const classifyTodoLine = async (
+  ctx: Context,
+  inst: RebaseInstruction,
+): Promise<TodoLineOutcome> => {
+  const verdict = await todoLineCommit(ctx, inst.oid);
+  if (verdict.kind === 'fault') return verdict;
+  const data = await readCommitData(ctx, verdict.id);
+  const detail = commitLineFault(inst, data);
+  if (detail !== undefined) return todoFault(detail);
+  return { kind: 'planned', planned: plannedOf(inst, verdict.id, data) };
+};
+
+const faultAt = (
+  line: number,
+  inst: RebaseInstruction,
+  detail: TodoFaultDetail,
+): RebaseTodoFault => ({ line, action: inst.action, revision: inst.oid, ...detail });
+
+/** git's todo-list parser: every line, every fault, no throw. A fault is numbered by the
+ *  line's place in the todo file when the caller read one, else by its place in the list. */
+const parseTodoInstructions = async (
   ctx: Context,
   instructions: ReadonlyArray<RebaseInstruction>,
-  base: ObjectId | undefined,
-  head: ObjectId,
-): Promise<ReadonlyArray<PlannedInstruction>> => {
-  if (instructions.every((i) => i.action === 'drop')) {
-    throw invalidOption('interactive', 'nothing to do (every instruction drops a commit)');
-  }
-  const firstApplied = instructions.find((i) => i.action !== 'drop');
-  if (firstApplied?.action === 'squash' || firstApplied?.action === 'fixup') {
-    throw invalidOption('interactive', `cannot '${firstApplied.action}' without a previous commit`);
-  }
-  const candidates = new Set(await commitsToReplay(ctx, base, head));
+  fileLines: ReadonlyArray<number> = instructions.map((_, index) => index + 1),
+): Promise<TodoParse> => {
   const planned: PlannedInstruction[] = [];
-  for (const inst of instructions) {
-    if (inst.action === 'reword' && inst.message === undefined) {
-      throw invalidOption('interactive', 'reword requires a message (no editor in a library)');
+  const faults: RebaseTodoFault[] = [];
+  let opened = false;
+  for (const [index, inst] of instructions.entries()) {
+    const classified = await classifyTodoLine(ctx, inst);
+    const meldsIntoNothing = MELD_ACTIONS.has(inst.action) && !opened;
+    const outcome =
+      classified.kind === 'planned' && meldsIntoNothing
+        ? todoFault({ reason: 'no-previous-commit' })
+        : classified;
+    if (outcome.kind === 'fault') {
+      faults.push(faultAt(fileLines[index]!, inst, outcome.detail));
+      continue;
     }
-    if (
-      (inst.action === 'reword' || inst.action === 'squash') &&
-      inst.message !== undefined &&
-      sanitizeMessage(inst.message, { allowEmpty: true }) === ''
-    ) {
-      throw invalidOption('interactive', `${inst.action} message must not be empty`);
-    }
-    const oid = await resolveCommitIsh(ctx, inst.oid);
-    if (!candidates.has(oid)) {
-      throw invalidOption(
-        'interactive',
-        `commit ${oid} is not in the list of commits to be rebased`,
-      );
-    }
-    const subject = subjectLine((await readCommitData(ctx, oid)).message);
-    planned.push({
-      action: inst.action,
-      oid,
-      subject,
-      // Stryker disable next-line ConditionalExpression: equivalent — forcing this to `true` spreads `{ message: undefined }`, and every downstream reader (`inst.message ?? …`, `inst.message !== undefined`) treats an explicit `undefined` exactly like an absent key.
-      ...(inst.message !== undefined ? { message: inst.message } : {}),
-    });
+    planned.push(outcome.planned);
+    opened = opened || inst.action !== 'drop';
   }
-  return planned;
+  return faults.length > 0 ? { kind: 'faulty', faults } : { kind: 'parsed', planned };
 };
 
 /** Count the leading run of `pick` instructions that linearly continue from
@@ -1641,7 +1869,8 @@ const detachInteractive = async (
   ontoName: string,
   foldedHead: ObjectId,
 ): Promise<void> => {
-  await checkoutWorktreeToCommit(ctx, foldedHead);
+  await checkoutOntoOrEnd(ctx, foldedHead);
+  await writeOrigHead(ctx, fromHead);
   await getRefStore(ctx).applyRefUpdates([
     {
       kind: 'set',
@@ -1650,6 +1879,7 @@ const detachInteractive = async (
       reflog: { oldId: fromHead, newId: foldedHead, message: rebaseStartCheckout(ontoName) },
     },
   ]);
+  await firePostCheckoutAtStart(ctx, fromHead, foldedHead);
 };
 
 /** Fast-forward the detached HEAD onto `target` (kept verbatim — its first parent
@@ -1843,7 +2073,7 @@ const rewordMessage = (
     source: 'commit',
     noVerify: false,
     allowEmptyMessage: false,
-    // Stryker disable next-line BooleanLiteral: equivalent — planInteractive refuses an empty reword message up front, so the supplied text is never empty here
+    // Stryker disable next-line BooleanLiteral: equivalent — assertInstructionsWellFormed refuses an empty reword message up front, so the supplied text is never empty here
     ...(supplied === undefined ? {} : { edited: sanitizeMessage(supplied, { allowEmpty: false }) }),
   });
 
@@ -1868,7 +2098,7 @@ interface InteractiveContext {
   readonly origHead: ObjectId;
   readonly doneBefore: ReadonlyArray<PlannedInstruction>;
   readonly todo: ReadonlyArray<PlannedInstruction>;
-  readonly fresh?: () => Promise<FreshStop>;
+  readonly fresh?: FreshStop;
   /** Set by an interactive start only: git's `rebase -i` default writes no policy file. */
   readonly redundantCommits?: RedundantCommitPolicy;
   /** What the loop does with a pick that became empty: a start stops, a resume reads git's policy file. */
@@ -1904,11 +2134,11 @@ const persistInteractiveStop = async (
     headName: ic.branch ?? 'detached HEAD',
     onto: ic.onto,
     origHead: ic.origHead,
-    ...(await freshStopLines(
+    ...freshStopLines(
       ic,
       [...ic.doneBefore, ...ic.todo.slice(0, stopIndex + 1)],
       ic.todo.slice(stopIndex + 1),
-    )),
+    ),
     stoppedSha: fields.stoppedSha,
     stoppedAuthor: fields.author,
     message: fields.message,
@@ -2493,36 +2723,56 @@ const defaultTodoOf = async (
   );
 
 const interactiveContextOf = (
-  ctx: Context,
   plan: InteractivePlan,
   todo: ReadonlyArray<PlannedInstruction>,
   foldCount: number,
-  defaultTodo: ReadonlyArray<PlannedLine>,
+  fresh: FreshStop,
 ): InteractiveContext => ({
   branch: plan.branch,
   onto: plan.onto,
   origHead: plan.headCommit,
   doneBefore: todo.slice(0, foldCount),
   todo: todo.slice(foldCount),
-  fresh: () =>
-    freshStopOf(ctx, backupHeaderOf(plan.upstream, plan.headCommit, plan.onto), defaultTodo),
+  fresh,
   redundantCommits: 'stop',
   onEmpty: 'stop',
 });
 
+/** git dies on a faulty todo after it started the rebase: HEAD detached at onto, the state files written. */
+const refuseNotStarted = async (
+  ctx: Context,
+  plan: InteractivePlan,
+  faults: ReadonlyArray<RebaseTodoFault>,
+): Promise<never> => {
+  await detachInteractive(ctx, plan.headCommit, plan.ontoName, plan.onto);
+  throw rebaseTodoInvalid(faults);
+};
+
 const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promise<RebaseResult> => {
-  const todo = await planInteractive(ctx, plan.instructions, plan.base, plan.headCommit);
+  assertInstructionsWellFormed(plan.instructions);
+  const defaultTodo = await defaultTodoOf(ctx, plan);
+  const fresh = await freshStopOf(
+    ctx,
+    backupHeaderOf(plan.upstream, plan.headCommit, plan.onto),
+    defaultTodo,
+  );
+  const start = { branch: plan.branch, onto: plan.onto, origHead: plan.headCommit };
+  const written = plan.instructions.map(({ action, oid }) => ({ action, oid }));
+  // git holds the todo as written until its parser has read every line, so a line that dies it leaves this state.
+  await recordStart(ctx, start, fresh, { done: [], todo: written });
+  const parse = await parseTodoInstructions(ctx, plan.instructions);
+  if (parse.kind === 'faulty') return refuseNotStarted(ctx, plan, parse.faults);
+  const todo = parse.planned;
   const foldCount = await leadingFold(ctx, todo, plan.onto);
   const foldedHead = foldCount > 0 ? todo[foldCount - 1]!.oid : plan.onto;
-  const defaultTodo = await defaultTodoOf(ctx, plan);
-  await writeOrigHead(ctx, plan.headCommit);
+  const started = interactiveContextOf(plan, todo, foldCount, fresh);
+  await recordStart(ctx, start, fresh, { done: started.doneBefore, todo: started.todo });
   await detachInteractive(ctx, plan.headCommit, plan.ontoName, foldedHead);
-  const ic = interactiveContextOf(ctx, plan, todo, foldCount, defaultTodo);
   const seed: ReplaySeed = {
-    applied: ic.doneBefore.map((t) => ({ source: t.oid, created: t.oid })),
+    applied: started.doneBefore.map((t) => ({ source: t.oid, created: t.oid })),
     rewritten: [],
   };
-  return replayInteractive(ctx, ic, foldedHead, seed);
+  return replayInteractive(ctx, started, foldedHead, seed);
 };
 
 /** The stopped line's commit: a rebase stops only on a commit-carrying line. */

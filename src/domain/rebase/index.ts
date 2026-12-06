@@ -14,13 +14,20 @@ export {
   firstCommitMessage,
 } from './squash-message.js';
 export {
+  type FixupMessage,
   markOriginallyEmpty,
   parseRebaseTodo,
+  parseRebaseTodoLines,
   type RebaseLabelLine,
   type RebaseResetLine,
   type RebaseTodoAction,
   type RebaseTodoEntry,
   type RebaseTodoLine,
+  type SourcedTodoLine,
   serializeRebaseTodo,
+  sourceTextOf,
+  trailingOfTodo,
+  withConsumedTodo,
+  withTodoTail,
 } from './todo.js';
 export { type RebaseBackupHeader, rebaseTodoBackup } from './todo-help.js';

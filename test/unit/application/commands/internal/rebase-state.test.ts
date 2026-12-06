@@ -26,12 +26,14 @@ const {
   deleteRebaseHead,
   readRebaseHead,
   readRebaseProgress,
+  readLiveTodo,
   readRebaseState,
   readRedundantCommitPolicy,
   readRewrittenList,
   rebaseInProgress,
   writeCurrentFixups,
   writeRebaseStop,
+  writeRebaseBegun,
   writeRescheduledLine,
   writeRescheduledPick,
 } = await import('../../../../../src/application/commands/internal/rebase-state.js');
@@ -414,6 +416,136 @@ describe('rebase-state', () => {
     });
   });
 
+  describe('Given a not-started state', () => {
+    describe('When writeRebaseBegun persists it', () => {
+      it('Then the directory holds exactly the seven files with their bytes', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRebaseBegun;
+        const todo = [{ action: 'pick', oid: T1 }] as const;
+
+        // Act
+        await sut(ctx, {
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          todo,
+          backup: STOP.backup,
+        });
+
+        // Assert
+        expect(
+          (await ctx.fs.readdir(`${ctx.layout.gitDir}/rebase-merge`)).map((e) => e.name).sort(),
+        ).toEqual([
+          'git-rebase-todo',
+          'git-rebase-todo.backup',
+          'head-name',
+          'interactive',
+          'no-reschedule-failed-exec',
+          'onto',
+          'orig-head',
+        ]);
+        expect(await read(ctx, 'head-name')).toBe('refs/heads/topic\n');
+        expect(await read(ctx, 'onto')).toBe(`${ONTO}\n`);
+        expect(await read(ctx, 'orig-head')).toBe(`${ORIG}\n`);
+        expect(await read(ctx, 'git-rebase-todo')).toBe(`pick ${T1}\n`);
+        expect(await read(ctx, 'git-rebase-todo.backup')).toBe(
+          rebaseTodoBackup(STOP.backup.todo, STOP.backup.header),
+        );
+        expect(await read(ctx, 'interactive')).toBe('');
+        expect(await read(ctx, 'no-reschedule-failed-exec')).toBe('');
+      });
+    });
+
+    describe('When readRebaseProgress reads a line naming no commit', () => {
+      it('Then started is false and done and remaining are empty', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseBegun(ctx, {
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          todo: [{ action: 'pick', oid: 'nosuch' as ObjectId }],
+          backup: STOP.backup,
+        });
+
+        // Act
+        const result = await readRebaseProgress(ctx);
+
+        // Assert
+        expect(result).toEqual({
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          done: [],
+          remaining: [],
+          stoppedSha: undefined,
+          rescheduled: true,
+          started: false,
+        });
+      });
+    });
+
+    describe('When readLiveTodo reads it', () => {
+      it('Then the raw lines come back', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseBegun(ctx, {
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          todo: [
+            { action: 'pick', oid: 'nosuch' as ObjectId },
+            { action: 'edit', oid: T1 },
+          ],
+          backup: STOP.backup,
+        });
+
+        // Act
+        const result = await readLiveTodo(ctx);
+
+        // Assert
+        expect(result).toEqual([
+          { action: 'pick', oid: 'nosuch' },
+          { action: 'edit', oid: T1 },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a started state', () => {
+    describe('When readRebaseProgress reads a started rebase whose remaining todo holds an exec line', () => {
+      it('Then it refuses the line as an invalid sequencer todo', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseBegun(ctx, {
+          headName: 'refs/heads/topic',
+          onto: ONTO,
+          origHead: ORIG,
+          todo: [{ action: 'pick', oid: T1 }],
+          backup: STOP.backup,
+        });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/done`, '');
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/rebase-merge/git-rebase-todo`,
+          'exec echo hi\n',
+        );
+        const sut = readRebaseProgress;
+
+        // Act
+        let reason: unknown;
+        try {
+          await sut(ctx);
+        } catch (error) {
+          reason = (error as { data: unknown }).data;
+        }
+
+        // Assert
+        expect(reason).toEqual({ code: 'INVALID_SEQUENCER_TODO', reason: 'exec echo hi' });
+      });
+    });
+  });
+
   describe('Given a reset step refused before it ran', () => {
     const PICK = { action: 'pick', oid: T1, subject: 't1' } as const;
     const RESET = { action: 'reset', label: 'x' } as const;
@@ -722,6 +854,7 @@ describe('rebase-state', () => {
           ],
           stoppedSha: T2,
           rescheduled: true,
+          started: true,
         });
       });
     });

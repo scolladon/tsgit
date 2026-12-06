@@ -620,7 +620,16 @@ done
 # runtime code in every distribution form, none removable without dropping the
 # behaviour. Raised again to 1579 KiB (1 616 189 B measured) by the head-tree index view
 # a recreated two-parent merge -C builds and the refused-pick translation.
-SIZE_CAP=$((1579 * 1024))
+# Raised 1579 -> 1582 KiB by the rebase todo parser: the measured pack landed at
+# 1 619 051 B, 2 155 B over the old cap, attributable to the per-line todo fault
+# pass, the not-started state writer and its resume, and the start post-checkout —
+# runtime code in every distribution form, none removable without dropping the behaviour.
+# Raised 1582 -> 1585 KiB by the todo review round: the measured pack landed at
+# 1 622 688 B, 2 720 B over the old cap, attributable to git's todo line forms,
+# the verbatim done/todo text, the begun state written before post-checkout and the
+# resume refusals — runtime code in every distribution form, none removable without
+# dropping the behaviour.
+SIZE_CAP=$((1585 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders

@@ -18,16 +18,22 @@ import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../domain/objects/index.js';
 import {
   type AuthorIdentity,
+  type FixupMessage,
   parseAuthorScript,
   parseRebaseTodo,
+  parseRebaseTodoLines,
   type RebaseBackupHeader,
   type RebaseLabelLine,
   type RebaseResetLine,
   type RebaseTodoAction,
   type RebaseTodoLine,
   rebaseTodoBackup,
+  type SourcedTodoLine,
   serializeAuthorScript,
   serializeRebaseTodo,
+  sourceTextOf,
+  withConsumedTodo,
+  withTodoTail,
 } from '../../../domain/rebase/index.js';
 import { MERGE_MSG, REBASE_HEAD } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
@@ -40,7 +46,9 @@ export type ResolvedRebaseTodoEntry =
   | {
       readonly action: RebaseTodoAction;
       readonly oid: ObjectId;
-      readonly subject: string;
+      readonly subject?: string;
+      readonly fixupMessage?: FixupMessage;
+      readonly text?: string;
     }
   | {
       readonly action: 'merge';
@@ -169,6 +177,8 @@ export interface RebaseProgress {
   readonly stoppedSha: ObjectId | undefined;
   /** True when the stop is a refused pick (no `message`): `continue` retries it. */
   readonly rescheduled: boolean;
+  /** The `done` file exists, so a line has run; a rebase whose todo parser died has none. */
+  readonly started: boolean;
 }
 
 /** The aggregated read used by `continue` / `skip` / `abort`. */
@@ -218,6 +228,12 @@ const writeRefsToDelete = async (
   );
 };
 
+/** The live todo as the file being replaced held it: git copies what it has not consumed on as read. */
+const readLiveTodoText = async (ctx: Context): Promise<string> => {
+  const name = file(ctx, 'git-rebase-todo');
+  return (await ctx.fs.exists(name)) ? ctx.fs.readUtf8(name) : '';
+};
+
 export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<void> => {
   const fullTodo = [...stop.done, ...stop.remaining];
   const write = (name: string, body: string): Promise<void> =>
@@ -225,11 +241,13 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
   await write('head-name', `${stop.headName}\n`);
   await write('onto', `${stop.onto}\n`);
   await write('orig-head', `${stop.origHead}\n`);
-  await write('git-rebase-todo', serializeRebaseTodo(stop.remaining));
+  const previous = await readLiveTodoText(ctx);
+  const remaining = serializeRebaseTodo(stop.remaining);
+  await write('git-rebase-todo', withTodoTail(remaining, previous));
   if (stop.backup !== undefined) {
     await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));
   }
-  await write('done', serializeRebaseTodo(stop.done));
+  await write('done', withConsumedTodo(serializeRebaseTodo(stop.done), remaining, previous));
   await write('message', stop.message);
   await write('author-script', serializeAuthorScript(stop.stoppedAuthor));
   await write('end', `${fullTodo.length}\n`);
@@ -254,6 +272,12 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
 /** Files a conflict or `edit` stop writes and a refused line must not inherit. */
 const STALE_STOP_FILES = ['message', 'patch', 'stopped-sha'] as const;
 
+/** A resumed line's `text` opens with the comments before it; git writes back only the line itself. */
+const ownLineOf = (line: RebaseTodoLine): RebaseTodoLine =>
+  line.text === undefined
+    ? line
+    : { ...line, text: line.text.slice(line.text.lastIndexOf('\n') + 1) };
+
 const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<void> => {
   const fullTodo = [...stop.done.slice(0, -1), ...stop.remaining];
   const write = (name: string, body: string): Promise<void> =>
@@ -261,12 +285,17 @@ const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<vo
   await write('head-name', `${stop.headName}\n`);
   await write('onto', `${stop.onto}\n`);
   await write('orig-head', `${stop.origHead}\n`);
-  // git consumed the blank line that opens a block when it reached the rescheduled line.
-  await write('git-rebase-todo', serializeRebaseTodo(stop.remaining).replace(/^\n/, ''));
+  const previous = await readLiveTodoText(ctx);
+  // git consumed the comments and blank lines before the rescheduled line when it reached it.
+  const unconsumed = stop.remaining.map((line, index) => (index === 0 ? ownLineOf(line) : line));
+  const live = serializeRebaseTodo(unconsumed).replace(/^\n/, '');
+  await write('git-rebase-todo', withTodoTail(live, previous));
   if (stop.backup !== undefined) {
     await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));
   }
-  await write('done', serializeRebaseTodo(stop.done));
+  // The rescheduled line stays in the todo, so what follows it is what git has left to read.
+  const afterRescheduled = serializeRebaseTodo(stop.remaining.slice(1));
+  await write('done', withConsumedTodo(serializeRebaseTodo(stop.done), afterRescheduled, previous));
   await write('end', `${fullTodo.length}\n`);
   await write('msgnum', `${stop.done.length}\n`);
   await write('interactive', '');
@@ -297,6 +326,32 @@ const writeRefusedLineFiles = async (ctx: Context, stop: RescheduledPick): Promi
     await ctx.fs.writeUtf8(file(ctx, 'message-squash'), stop.meld.messageSquash);
   }
   for (const stale of STALE_STOP_FILES) await writeOrRemove(ctx, stale, undefined);
+};
+
+/** What git has written once it started the rebase and before it checks `onto` out: the todo not yet replayed, nothing run. */
+export interface RebaseBegun {
+  readonly headName: string;
+  readonly onto: ObjectId;
+  readonly origHead: ObjectId;
+  /** The leading picks git folded into the start, absent when none folded. */
+  readonly done?: ReadonlyArray<RebaseTodoLine>;
+  readonly todo: ReadonlyArray<RebaseTodoLine>;
+  readonly backup: RebaseTodoBackup;
+  readonly redundantCommits?: RedundantCommitPolicy;
+}
+
+export const writeRebaseBegun = async (ctx: Context, state: RebaseBegun): Promise<void> => {
+  const write = (name: string, body: string): Promise<void> =>
+    ctx.fs.writeUtf8(file(ctx, name), body);
+  await write('head-name', `${state.headName}\n`);
+  await write('onto', `${state.onto}\n`);
+  await write('orig-head', `${state.origHead}\n`);
+  await write('git-rebase-todo', serializeRebaseTodo(state.todo));
+  await write('git-rebase-todo.backup', rebaseTodoBackup(state.backup.todo, state.backup.header));
+  if (state.done !== undefined) await write('done', serializeRebaseTodo(state.done));
+  await write('interactive', '');
+  if (state.redundantCommits === 'drop') await write(REDUNDANT_COMMITS_FILE, '');
+  await write('no-reschedule-failed-exec', '');
 };
 
 /** Persist git's state for a `reset` step refused before it ran: no `REBASE_HEAD`, it names no commit. */
@@ -361,9 +416,12 @@ const resolveEntry = async (
   entry: RebaseTodoLine,
 ): Promise<ResolvedRebaseTodoEntry> => {
   if (entry.action === 'label' || entry.action === 'reset') return entry;
+  if (entry.action === 'unsupported') throw invalidSequencerTodo(entry.command);
   const oid = await resolveOidPrefix(ctx, entry.oid);
   if (oid === undefined) throw invalidSequencerTodo(`cannot resolve commit ${entry.oid}`);
-  return { ...entry, oid };
+  if (entry.action === 'merge') return { ...entry, oid };
+  const text = sourceTextOf(entry, oid);
+  return { ...entry, oid, ...(text === undefined ? {} : { text }) };
 };
 
 const resolveEntries = async (
@@ -380,21 +438,39 @@ export const readRebaseProgress = async (ctx: Context): Promise<RebaseProgress |
   const headName = (await ctx.fs.readUtf8(file(ctx, 'head-name'))).trimEnd();
   const onto = (await readOptionalOidFile(ctx, file(ctx, 'onto'))) as ObjectId;
   const origHead = (await readOptionalOidFile(ctx, file(ctx, 'orig-head'))) as ObjectId;
-  const done = await resolveEntries(ctx, parseRebaseTodo(await ctx.fs.readUtf8(file(ctx, 'done'))));
-  const remaining = await resolveEntries(
-    ctx,
-    parseRebaseTodo(await ctx.fs.readUtf8(file(ctx, 'git-rebase-todo'))),
-  );
+  const started = await ctx.fs.exists(file(ctx, 'done'));
   return {
     headName,
     onto,
     origHead,
-    done,
-    remaining,
+    ...(started ? await readTodoSides(ctx) : { done: [], remaining: [] }),
     stoppedSha: await readRebaseHead(ctx),
     rescheduled: !(await ctx.fs.exists(file(ctx, 'message'))),
+    started,
   };
 };
+
+const readTodoSides = async (
+  ctx: Context,
+): Promise<{
+  readonly done: ReadonlyArray<ResolvedRebaseTodoEntry>;
+  readonly remaining: ReadonlyArray<ResolvedRebaseTodoEntry>;
+}> => ({
+  done: await resolveEntries(ctx, parseRebaseTodo(await ctx.fs.readUtf8(file(ctx, 'done')))),
+  remaining: await resolveEntries(ctx, await readLiveTodo(ctx)),
+});
+
+/** The live todo as written, its lines unresolved: a not-started rebase may name no commit. */
+export const readLiveTodo = async (ctx: Context): Promise<ReadonlyArray<RebaseTodoLine>> =>
+  (await readLiveTodoLines(ctx)).map(({ line }) => line);
+
+/** The live todo's lines, each with its line in the file: git numbers a parser fault by it. */
+export const readLiveTodoLines = async (ctx: Context): Promise<ReadonlyArray<SourcedTodoLine>> =>
+  parseRebaseTodoLines(await ctx.fs.readUtf8(file(ctx, 'git-rebase-todo')));
+
+/** git counts a comment or a blank line as a todo item: only a file of no byte holds no line. */
+export const liveTodoHoldsNoLine = async (ctx: Context): Promise<boolean> =>
+  (await ctx.fs.readUtf8(file(ctx, 'git-rebase-todo'))) === '';
 
 export const readRebaseState = async (ctx: Context): Promise<RebaseState | undefined> => {
   const progress = await readRebaseProgress(ctx);

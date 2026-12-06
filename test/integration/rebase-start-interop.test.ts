@@ -10,7 +10,7 @@
  *   unique:         rebase start and fast-forward check out onto unforced and leave no state on refusal as canonical git
  *   interopSurface: working-tree
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TsgitError } from '../../src/domain/error.js';
@@ -72,9 +72,9 @@ const buildHistory = (dir: string, form: Form, { head, target }: Sides): void =>
   runGit(['-C', dir, 'reset', '-q', '--hard', 'main']);
 };
 
-const gitRebase = (dir: string, form: Form): StartVerdict => {
+const gitRebase = (dir: string, form: Form, extra: ReadonlyArray<string> = []): StartVerdict => {
   const interactive = form === 'interactive' ? ['-i'] : [];
-  const result = tryRunGitWithExit(['-C', dir, 'rebase', ...interactive, 't'], {
+  const result = tryRunGitWithExit(['-C', dir, 'rebase', ...extra, ...interactive, 't'], {
     env: { ...COMMIT_ENV, GIT_SEQUENCE_EDITOR: 'true', GIT_EDITOR: 'true' },
   });
   if (result.exitCode === 0) return 'ok';
@@ -91,11 +91,20 @@ const verdictOf = (outcome: Outcome): StartVerdict => {
   return { untracked: outcome.untracked };
 };
 
-const tsgitRebase = async (dir: string, repo: Repository, form: Form): Promise<StartVerdict> => {
+const tsgitRebase = async (
+  dir: string,
+  repo: Repository,
+  form: Form,
+  autostash = false,
+): Promise<StartVerdict> => {
   const oid = runGit(['-C', dir, 'rev-parse', 'HEAD']).trim();
   const interactive = form === 'interactive' ? [{ action: 'pick' as const, oid }] : undefined;
   try {
-    await repo.rebase.run({ upstream: 't', ...(interactive !== undefined && { interactive }) });
+    await repo.rebase.run({
+      upstream: 't',
+      ...(autostash && { autostash }),
+      ...(interactive !== undefined && { interactive }),
+    });
     return verdictOf(OK);
   } catch (err) {
     if (!(err instanceof TsgitError)) throw err;
@@ -109,12 +118,18 @@ const tsgitRebase = async (dir: string, repo: Repository, form: Form): Promise<S
   }
 };
 
+const origHeadOf = (dir: string): string | null => {
+  const file = path.join(dir, '.git', 'ORIG_HEAD');
+  return existsSync(file) ? readFileSync(file, 'utf8') : null;
+};
+
 const startState = (dir: string): ReadonlyArray<unknown> => [
   listing(dir),
   indexState(dir),
   tryRunGit(['-C', dir, 'rev-parse', 'HEAD^{tree}']).stdout,
   tryRunGit(['-C', dir, 'symbolic-ref', '-q', 'HEAD']).stdout,
   existsSync(path.join(dir, '.git', 'rebase-merge')),
+  origHeadOf(dir),
 ];
 
 const ROWS = REBASE_START_ROWS.flatMap((row) => row.variants.map((variant) => ({ row, variant })));
@@ -159,4 +174,33 @@ describe.skipIf(!GIT_AVAILABLE)('rebase start checkout interop', { timeout: 60_0
       },
     );
   });
+  describe.each(['start', 'interactive'] as const)(
+    'Given a %s rebase onto t with a tracked edit and an untracked occupant of onto',
+    (form) => {
+      describe('When it runs with autostash', () => {
+        it('Then both tools refuse, re-apply the autostash and leave no state', async () => {
+          // Arrange
+          for (const dir of [pair.peer, pair.ours]) {
+            buildHistory(dir, form, { head: [], target: [regular('o', 'o\n')] });
+            writeFileSync(path.join(dir, 'keep'), 'edited\n');
+            writeFileSync(path.join(dir, 'o'), 'mine\n');
+          }
+          repo = await openRepository({ cwd: pair.ours });
+          const stashState = (dir: string): string =>
+            tryRunGit(['-C', dir, 'rev-parse', '-q', '--verify', 'refs/stash']).stdout;
+
+          // Act
+          const expected = gitRebase(pair.peer, form, ['--autostash']);
+          const result = await tsgitRebase(pair.ours, repo, form, true);
+
+          // Assert
+          expect(expected).toEqual({ untracked: ['o'] });
+          expect(result).toEqual(expected);
+          expect(listing(pair.ours)).toContain('keep=edited\n');
+          expect(startState(pair.ours)).toEqual(startState(pair.peer));
+          expect(stashState(pair.ours)).toEqual(stashState(pair.peer));
+        });
+      });
+    },
+  );
 });

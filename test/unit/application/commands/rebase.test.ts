@@ -2164,45 +2164,69 @@ describe('rebaseRun (interactive)', () => {
     });
   });
 
-  describe('Given an invalid interactive todo', () => {
+  describe('Given a todo whose instructions all drop', () => {
     describe('When every instruction is a drop', () => {
-      it('Then it refuses with INVALID_OPTION (nothing to do)', async () => {
+      it('Then it finishes with main at onto', async () => {
         // Arrange
         const { ctx, base, c1, c2, c3 } = await seedLinear();
+        const sut = rebaseRun;
 
         // Act
-        const result = await dataReason(() =>
-          rebaseRun(ctx, {
-            upstream: base,
-            interactive: [
-              { action: 'drop', oid: c1 },
-              { action: 'drop', oid: c2 },
-              { action: 'drop', oid: c3 },
-            ],
-          }),
-        );
+        const result = await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'drop', oid: c1 },
+            { action: 'drop', oid: c2 },
+            { action: 'drop', oid: c3 },
+          ],
+        });
 
         // Assert
-        expect(result.code).toBe('INVALID_OPTION');
-        expect(result.option).toBe('interactive');
-        expect(result.reason).toContain('nothing to do');
+        expect(result).toEqual({ kind: 'rebased', commits: [] });
+        expect(await mainTipOid(ctx)).toBe(base);
+        expect((await reflogMessages(ctx, 'HEAD'))[0]).toBe(
+          'rebase (finish): returning to refs/heads/main',
+        );
       });
     });
+  });
 
-    describe('When an instruction names a commit outside the range', () => {
-      it('Then it refuses with INVALID_OPTION (not in the list)', async () => {
+  describe('Given a todo naming a commit outside the replayed range', () => {
+    describe('When the only instruction picks the onto commit itself', () => {
+      it('Then it stops on the empty pick', async () => {
         // Arrange
         const { ctx, base } = await seedLinear();
+        const sut = rebaseRun;
 
         // Act
-        const result = await dataReason(() =>
-          rebaseRun(ctx, { upstream: base, interactive: [{ action: 'pick', oid: base }] }),
-        );
+        const result = await sut(ctx, {
+          upstream: base,
+          interactive: [{ action: 'pick', oid: base }],
+        });
 
         // Assert
-        expect(result.code).toBe('INVALID_OPTION');
-        expect(result.option).toBe('interactive');
-        expect(result.reason).toContain('is not in the list');
+        expect(result).toEqual({ kind: 'empty', commit: base, remaining: 0 });
+      });
+    });
+  });
+
+  describe('Given an empty todo', () => {
+    describe('When the list is empty', () => {
+      it('Then it refuses with nothing to do before any write', async () => {
+        // Arrange
+        const { ctx, base } = await seedLinear();
+        const sut = rebaseRun;
+
+        // Act
+        const data = await dataReason(() => sut(ctx, { upstream: base, interactive: [] }));
+
+        // Assert
+        expect(data).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'interactive',
+          reason: 'nothing to do',
+        });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
       });
     });
   });
@@ -2337,6 +2361,7 @@ describe('rebaseRun (interactive reword)', () => {
         expect(result.code).toBe('INVALID_OPTION');
         expect(result.option).toBe('interactive');
         expect(result.reason).toContain('reword requires a message');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
       });
     });
   });
@@ -2386,7 +2411,8 @@ describe('rebaseRun (interactive reword commit hooks)', () => {
 
         // Assert
         const amendHooks = log.filter(
-          (call) => call.name !== 'pre-rebase' && !rebaseRewriteCall(call),
+          (call) =>
+            call.name !== 'pre-rebase' && call.name !== 'post-checkout' && !rebaseRewriteCall(call),
         );
         expect(amendHooks.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
           { name: 'pre-commit', args: [], file: undefined },
@@ -2664,6 +2690,7 @@ describe('rebaseRun (interactive) — empty reword/squash message', () => {
         expect(result.code).toBe('INVALID_OPTION');
         expect(result.option).toBe('interactive');
         expect(result.reason).toContain('reword message must not be empty');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
         expect(await mainTipOid(ctx)).toBe(before); // HEAD never moved
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
       });
@@ -2692,6 +2719,7 @@ describe('rebaseRun (interactive) — empty reword/squash message', () => {
         expect(result.code).toBe('INVALID_OPTION');
         expect(result.option).toBe('interactive');
         expect(result.reason).toContain('squash message must not be empty');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
         expect(await mainTipOid(ctx)).toBe(before);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
       });
@@ -2900,6 +2928,56 @@ const planOf = (
     const [action, name] = line.split(' ') as ['pick' | 'squash' | 'fixup', keyof Oids];
     return { action, oid: oids[name] };
   });
+
+describe('rebase — an edit stop whose todo lines carry no subject', () => {
+  const stopSubjectless = async () => {
+    const seeded = await seedLinear();
+    const { ctx, base, c1, c2, c3 } = seeded;
+    await rebaseRun(ctx, {
+      upstream: base,
+      interactive: [
+        { action: 'pick', oid: c1 },
+        { action: 'edit', oid: c2 },
+        { action: 'pick', oid: c3 },
+      ],
+    });
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/done`, `pick ${c1}\nedit ${c2}\n`);
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/git-rebase-todo`, `pick ${c3}\n`);
+    return seeded;
+  };
+
+  describe('Given an edit stop whose done and todo lines carry no subject', () => {
+    describe('When continue runs', () => {
+      it('Then the rebase finishes with main at c3', async () => {
+        // Arrange
+        const { ctx, c3 } = await stopSubjectless();
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await mainTipOid(ctx)).toBe(c3);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+      });
+    });
+
+    describe('When abort runs', () => {
+      it('Then HEAD returns to refs/heads/main at c3', async () => {
+        // Arrange
+        const { ctx, c3 } = await stopSubjectless();
+        const sut = rebaseAbort;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(c3);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/HEAD`)).toBe('ref: refs/heads/main\n');
+      });
+    });
+  });
+});
 
 describe('rebaseRun (interactive edit / continue / skip)', () => {
   describe('Given an edit instruction that fast-forwards', () => {
@@ -3480,7 +3558,7 @@ describe('rebaseRun (interactive squash / fixup)', () => {
 
   describe('Given a leading squash', () => {
     describe('When the first non-drop instruction is a squash', () => {
-      it('Then it refuses with INVALID_OPTION (no previous commit)', async () => {
+      it('Then it refuses with the todo-invalid error (no previous commit)', async () => {
         // Arrange
         const { ctx, base, c1 } = await seedLinear();
 
@@ -3490,9 +3568,10 @@ describe('rebaseRun (interactive squash / fixup)', () => {
         );
 
         // Assert
-        expect(result.code).toBe('INVALID_OPTION');
-        expect(result.option).toBe('interactive');
-        expect(result.reason).toContain("cannot 'squash' without a previous commit");
+        expect(result).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [{ line: 1, action: 'squash', revision: c1, reason: 'no-previous-commit' }],
+        });
       });
     });
   });
@@ -3760,7 +3839,7 @@ describe('rebaseRun (interactive squash / fixup)', () => {
 
   describe('Given a drop before a squash', () => {
     describe('When the squash becomes the first applied instruction', () => {
-      it('Then it refuses with INVALID_OPTION (no previous commit)', async () => {
+      it('Then it refuses with the todo-invalid error (no previous commit)', async () => {
         // Arrange
         const { ctx, base, c1, c2 } = await seedLinear();
 
@@ -3776,16 +3855,17 @@ describe('rebaseRun (interactive squash / fixup)', () => {
         );
 
         // Assert
-        expect(result.code).toBe('INVALID_OPTION');
-        expect(result.option).toBe('interactive');
-        expect(result.reason).toContain("cannot 'squash' without a previous commit");
+        expect(result).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [{ line: 2, action: 'squash', revision: c2, reason: 'no-previous-commit' }],
+        });
       });
     });
   });
 
   describe('Given a leading fixup', () => {
     describe('When the first non-drop instruction is a fixup', () => {
-      it('Then it refuses with INVALID_OPTION (no previous commit)', async () => {
+      it('Then it refuses with the todo-invalid error (no previous commit)', async () => {
         // Arrange
         const { ctx, base, c1, c2 } = await seedLinear();
 
@@ -3801,9 +3881,10 @@ describe('rebaseRun (interactive squash / fixup)', () => {
         );
 
         // Assert
-        expect(result.code).toBe('INVALID_OPTION');
-        expect(result.option).toBe('interactive');
-        expect(result.reason).toContain("cannot 'fixup' without a previous commit");
+        expect(result).toEqual({
+          code: 'REBASE_TODO_INVALID',
+          faults: [{ line: 1, action: 'fixup', revision: c1, reason: 'no-previous-commit' }],
+        });
       });
     });
   });
@@ -4268,6 +4349,79 @@ describe('rebase — hooks', () => {
         const preRebase = runner.calls.filter((c) => c.name === 'pre-rebase');
         expect(preRebase).toHaveLength(1);
         expect(preRebase[0]?.args).toEqual(['main']);
+      });
+    });
+  });
+
+  describe('Given a flat rebase of topic onto main', () => {
+    describe('When run starts', () => {
+      it('Then post-checkout fires once with orig head, onto and 1 after pre-rebase', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const ctx = await seedDivergentHooked(runner);
+        const origHead = await resolveRef(ctx, 'refs/heads/topic' as RefName);
+        const onto = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        const fired = runner.calls.length;
+
+        // Act
+        await rebaseRun(ctx, { upstream: 'main' });
+
+        // Assert
+        const started = runner.calls.slice(fired);
+        expect(started.map((call) => call.name).slice(0, 2)).toEqual([
+          'pre-rebase',
+          'post-checkout',
+        ]);
+        const checkouts = started.filter((call) => call.name === 'post-checkout');
+        expect(checkouts.map((call) => call.args)).toEqual([[origHead, onto, '1']]);
+      });
+    });
+  });
+
+  describe('Given a rebaseMerges run of topic onto main', () => {
+    describe('When it starts', () => {
+      it('Then post-checkout fires once with orig head, onto and 1 after pre-rebase', async () => {
+        // Arrange
+        const runner = new MemoryHookRunner();
+        const ctx = await seedDivergentHooked(runner);
+        const origHead = await resolveRef(ctx, 'refs/heads/topic' as RefName);
+        const onto = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        const fired = runner.calls.length;
+
+        // Act
+        await rebaseRun(ctx, { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        const started = runner.calls.slice(fired);
+        expect(started.map((call) => call.name).slice(0, 2)).toEqual([
+          'pre-rebase',
+          'post-checkout',
+        ]);
+        const checkouts = started.filter((call) => call.name === 'post-checkout');
+        expect(checkouts.map((call) => call.args)).toEqual([[origHead, onto, '1']]);
+      });
+    });
+  });
+
+  describe('Given an interactive run whose first pick folds', () => {
+    describe('When it starts', () => {
+      it('Then post-checkout fires with orig head, the folded head and 1', async () => {
+        // Arrange
+        const { ctx, log, base, c1, c2 } = await seedScriptedReword({});
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c1 },
+            { action: 'drop', oid: c2 },
+          ],
+        });
+
+        // Assert
+        const checkouts = log.filter((call) => call.name === 'post-checkout');
+        expect(checkouts.map((call) => call.args)).toEqual([[c2, c1, '1']]);
       });
     });
   });
@@ -5219,11 +5373,12 @@ describe('rebase start over an untracked occupant', () => {
     expect(await resolveRef(ctx, 'refs/heads/topic' as RefName)).toBe(topicTip);
     expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/HEAD`)).toBe('ref: refs/heads/topic\n');
     expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+    expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
   };
 
   describe('Given an untracked file where onto adds a path', () => {
     describe('When the flat rebase starts', () => {
-      it('Then it refuses, HEAD stays on the branch and no rebase state is left', async () => {
+      it('Then it refuses, HEAD stays on the branch and no rebase state or ORIG_HEAD is left', async () => {
         // Arrange
         const { ctx } = await seedDivergent();
         const topicTip = await resolveRef(ctx, 'refs/heads/topic' as RefName);
@@ -5240,7 +5395,7 @@ describe('rebase start over an untracked occupant', () => {
     });
 
     describe('When the interactive rebase starts', () => {
-      it('Then it refuses, HEAD stays on the branch and no rebase state is left', async () => {
+      it('Then it refuses, HEAD stays on the branch and no rebase state or ORIG_HEAD is left', async () => {
         // Arrange
         const { ctx } = await seedDivergent();
         const topicTip = await resolveRef(ctx, 'refs/heads/topic' as RefName);
@@ -7183,7 +7338,9 @@ describe('rebaseRun (flat pick commit hooks)', () => {
         await sut(ctx, { upstream: 'main' });
 
         // Assert
-        const fired = log.filter((call) => call.name !== 'pre-rebase');
+        const fired = log.filter(
+          (call) => call.name !== 'pre-rebase' && call.name !== 'post-checkout',
+        );
         expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
           { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't1\n' },
           { name: 'post-commit', args: [], file: undefined },
@@ -7239,7 +7396,7 @@ describe('rebaseRun (flat pick commit hooks)', () => {
           runner.calls
             .slice(seeded)
             .map((call) => call.name)
-            .filter((name) => name !== 'pre-rebase'),
+            .filter((name) => name !== 'pre-rebase' && name !== 'post-checkout'),
         ).toEqual(['post-commit', 'post-commit', 'post-rewrite']);
       });
     });
@@ -7394,6 +7551,30 @@ describe('rebaseRun (flat pick commit hooks)', () => {
         expect(await resolveRef(ctx, 'refs/heads/topic' as RefName)).toBe(topic);
         expect(topic).not.toBe(mainTip);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+      });
+    });
+
+    describe('When the plain or the interactive rebase starts', () => {
+      it.each([
+        ['plain', (): Partial<RebaseRunInput> => ({})],
+        [
+          'interactive',
+          (t1: ObjectId): Partial<RebaseRunInput> => ({
+            interactive: [{ action: 'pick', oid: t1 }],
+          }),
+        ],
+      ])('Then the %s run fires pre-rebase before it refuses', async (_mode, todo) => {
+        // Arrange
+        const { ctx, log, t1 } = await seedFlatPicks({}, '\n[commit]\n\tcleanup\n');
+        const sut = rebaseRun;
+
+        // Act
+        const error = await dataOfError(() => sut(ctx, { upstream: 'main', ...todo(t1) }));
+
+        // Assert
+        expect(error).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup' });
+        expect(log.map((call) => [call.name, ...call.args])).toEqual([['pre-rebase', 'main']]);
+        expect(await headIsSymbolic(ctx)).toBe(true);
       });
     });
 
@@ -7583,7 +7764,9 @@ describe('rebaseRun (interactive pick-step commit hooks)', () => {
         });
 
         // Assert
-        const fired = log.filter((call) => call.name !== 'pre-rebase');
+        const fired = log.filter(
+          (call) => call.name !== 'pre-rebase' && call.name !== 'post-checkout',
+        );
         expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
           { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't1\n' },
           { name: 'post-commit', args: [], file: undefined },
@@ -7628,10 +7811,11 @@ describe('rebaseRun (interactive pick-step commit hooks)', () => {
 
         // Assert
         expect(result.kind).toBe('stopped');
-        expect(log.filter((call) => call.name !== 'pre-rebase').map((call) => call.name)).toEqual([
-          'prepare-commit-msg',
-          'post-commit',
-        ]);
+        expect(
+          log
+            .filter((call) => call.name !== 'pre-rebase' && call.name !== 'post-checkout')
+            .map((call) => call.name),
+        ).toEqual(['prepare-commit-msg', 'post-commit']);
         expect((await reflogMessages(ctx, 'HEAD'))[0]).toBe('rebase (edit): t1');
       });
     });
@@ -7652,7 +7836,10 @@ describe('rebaseRun (interactive pick-step commit hooks)', () => {
         });
 
         // Assert
-        const fired = log.filter((call) => call.name !== 'pre-rebase' && !rebaseRewriteCall(call));
+        const fired = log.filter(
+          (call) =>
+            call.name !== 'pre-rebase' && call.name !== 'post-checkout' && !rebaseRewriteCall(call),
+        );
         expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
           { name: 'prepare-commit-msg', args: [editMsg, 'message'], file: 't1\n' },
           { name: 'post-commit', args: [], file: undefined },
@@ -7826,7 +8013,9 @@ describe('rebaseRun (meld commit hooks)', () => {
         await sut(ctx, { upstream: base, interactive: meldTodo(seed, 'fixup') });
 
         // Assert
-        const fired = log.filter((call) => call.name !== 'pre-rebase');
+        const fired = log.filter(
+          (call) => call.name !== 'pre-rebase' && call.name !== 'post-checkout',
+        );
         expect(fired.map(({ name, args, file }) => ({ name, args, file }))).toEqual([
           {
             name: 'prepare-commit-msg',

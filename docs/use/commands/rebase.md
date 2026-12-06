@@ -35,7 +35,7 @@ interface RebaseNamespace {
 
 interface RebaseInstruction {
   action: 'pick' | 'reword' | 'edit' | 'squash' | 'fixup' | 'drop';
-  oid: string; // a commit-ish in the `onto..HEAD` range
+  oid: string; // any revision naming a commit, in or out of `onto..HEAD`; a merge only on `drop`
   message?: string; // reword (required) / squash (optional combined message)
 }
 
@@ -120,9 +120,9 @@ type RebaseResult =
   rest; `abort` restores the branch and hard-resets the index. A todo opening
   with a `label` or a `reset` (`--rebase-merges`) never refuses: the reset sets
   the index to `onto`'s tree, carried change included, before any pick runs.
-- **Start checks out before HEAD moves.** `run` (flat or interactive, and the fast-forward onto `onto`) checks out `onto`'s tree as an unforced two-way checkout, before HEAD moves and before any rebase state is written. An untracked file or symlink in the way refuses (`untracked`; ignored ones are overwritten, including one beneath a directory an ignore rule excludes), leaving HEAD on the branch, the work tree and the absence of `rebase-merge/` as they were.
+- **Start checks out before HEAD moves.** `run` (flat or interactive, and the fast-forward onto `onto`) checks out `onto`'s tree as an unforced two-way checkout, before HEAD moves and before any rebase state is written. An untracked file or symlink in the way refuses (`untracked`; ignored ones are overwritten, including one beneath a directory an ignore rule excludes), leaving HEAD on the branch, the work tree, the absence of `rebase-merge/` and of `ORIG_HEAD` as they were; a recorded autostash is re-applied.
 - **Interactive start builds git's list first.** An interactive `run` builds git's generated todo before HEAD moves. An object missing from the upstream side refuses with `OBJECT_NOT_FOUND`, leaving HEAD on the branch, no `ORIG_HEAD` and no `rebase-merge/`, as git exits 128.
-- **`git-rebase-todo.backup`.** The first stop of a fresh rebase writes `rebase-merge/git-rebase-todo.backup` once, as git does: one `pick <oid> # <subject>` per commit of git's generated list (oldest first, upstream patch-identical commits excluded), under the `# Rebase <up>..<head> onto <onto> (<n> commands)` header and the help block, whatever the interactive instructions say (verbs and order). `continue` and `skip` never rewrite it.
+- **`git-rebase-todo.backup`.** The first stop of a fresh rebase writes `rebase-merge/git-rebase-todo.backup` once, as git does: one `pick <oid> # <subject>` per commit of git's generated list (oldest first, upstream patch-identical commits excluded), under the `# Rebase <up>..<head> onto <onto> (<n> commands)` header and the help block, whatever the interactive instructions say (verbs and order). `continue` and `skip` never rewrite it. A refused todo writes it too.
 - **`# empty` mark.** A commit empty by origin carries git's ` # empty` after its subject in the backup, `done` and `git-rebase-todo`, flat, under `rebaseMerges` and interactive.
 - **`abort`, `skip` and the `reset` step protect untracked files.** These reset like git's untracked-protecting hard reset: tracked paths are rewritten, an occupant is displaced as in [`reset`](reset.md#behaviour), and an untracked file or symlink where the reset adds a path (at the path or in a leading component), a directory holding an untracked file where it adds or deletes one, refuse with `WORKING_TREE_DIRTY`, every offending path listed in `untracked`. Ignored occupants are overwritten, including those beneath a directory an ignore rule excludes. A refused `abort` or `skip` keeps `rebase-merge/` and HEAD; a refused `reset <label>` step stays at the head of `git-rebase-todo` and at the end of `done`. The `skip` of an `edit` stop and of a rescheduled pick resets the same way. An unmerged path holding a directory with an untracked file refuses; a file there is overwritten.
 - **A refused line is rescheduled.** A `pick`, `edit`, `reword`, `squash` or `fixup` line whose merge or checkout an untracked occupant refuses (fast-forwards included; on `run`, `continue` and `skip`, flat or interactive) throws `WORKING_TREE_DIRTY` and leaves git's rescheduled state: HEAD stays on the last replayed commit, the line heads `git-rebase-todo` and is appended to `done` (`msgnum` counts `done`; `end` counts `done` plus the todo minus one), `REBASE_HEAD` names the line's commit and `author-script` holds its author, and `amend`, `message`, `patch` and `stopped-sha` are removed. Under `rebaseMerges` it also writes `refs-to-delete`, so a later `git rebase --abort` deletes `refs/rewritten/*`. Inside a squash/fixup group the group files (`current-fixups` with the refused member, `rewritten-pending`, `message-squash`, and `message-fixup` for a fixup-only group) take their place. `continue` refuses a staged change (`localChanges`) and otherwise retries the line, which a second refusal appends to `done` once more; `skip` resets as above and retries it. A `merge -C` line keeps throwing without rescheduling.
@@ -144,7 +144,7 @@ aborts, or turns out up to date, the stash is re-applied (`Applied autostash.`);
 conflicting or refused re-apply (any `TsgitError`, such as `MERGE_HAS_CONFLICTS` or
 `STASH_APPLY_WOULD_OVERWRITE`) stores the stash in `refs/stash` with the reflog
 message `autostash` and logs git's warning, carrying the refusal's `code` when
-there was one. An intent-to-add entry whose path is present in the work tree refuses the autostash with `WORKING_TREE_DIRTY`, as `stash push` does (see [`stash`](stash.md#throws)).
+there was one. A start whose checkout of `onto` refuses re-applies the autostash too. An intent-to-add entry whose path is present in the work tree refuses the autostash with `WORKING_TREE_DIRTY`, as `stash push` does (see [`stash`](stash.md#throws)).
 
 ## Recreating merges (`--rebase-merges`)
 
@@ -237,16 +237,41 @@ await repo.rebase.run({
   `message-fixup` for a fixup-only group), `MERGE_MSG`, `REBASE_HEAD` and
   `AUTO_MERGE`, the meld staged. `continue` amends the group commit to the empty
   tree; `skip` keeps it as it was.
-- **Refusals.** An `oid` outside the replayed range, a leading `squash`/`fixup`
-  (nothing to meld into), an empty/all-`drop` list, a `reword` without a
-  `message`, or a `reword`/`squash` whose `message` cleans to empty all throw
-  `INVALID_OPTION` — **before any state change** (HEAD never moves).
+- **Any commit may be named.** A line takes any commit git resolves, including
+  one outside the range, an ancestor of `onto` (it stops empty), a tag (peeled)
+  or a revision expression.
+- **Refusals.** An empty list, a revision that is empty or holds whitespace or a NUL, a
+  `reword` without a `message`, or a
+  `reword`/`squash` whose `message` cleans to empty throw `INVALID_OPTION`,
+  leaving nothing. git's todo faults (an unresolvable revision, a missing
+  object, a non-commit by peeled type, a merge commit on any verb but `drop`, a
+  `squash`/`fixup` before any applied line) throw `REBASE_TODO_INVALID` listing
+  every faulty line (`faults`: a reason and a 1-based line number each), after
+  `pre-rebase`, `ORIG_HEAD`, the detach at `onto` and `post-checkout`, leaving git's
+  not-started state (the seven files; `autostash` kept). `abort()` is the exit.
+  `continue` and `skip` re-refuse while the todo still has a fault; once
+  `git-rebase-todo` is repaired (for example by `git rebase --edit-todo`) they
+  replay it from HEAD. A revision on which git's parser itself dies (`@{u}` with
+  no upstream, `@{N}` past the reflog) propagates that error instead, leaving
+  `rebase-merge/` with HEAD still attached. A resumed `reword` or `squash`
+  uses the commit's own message: the not-started state keeps no supplied
+  message, so the route after a refusal that must keep a message is `abort()`
+  then `run()` again. A resumed todo file left empty (zero bytes) refuses
+  `REBASE_TODO_INVALID` with an empty `faults` list, as git's `no commits parsed` (a todo holding only comments or blank lines finishes, as in git);
+  one repaired to hold `label`, `reset` or `merge` lines (or their aliases), a
+  `fixup -C` or `fixup -c` line, or an `exec`, `break` or `update-ref` line,
+  refuses `INVALID_OPTION` (`abort` still works; see [known divergences](../../known-divergences.md)).
+  A resumed todo reads every line form git does (one-letter verbs, indentation,
+  text after the object name, an unterminated last line), numbers a fault by its
+  line in the file, and keeps each line and the comments before it as written in
+  `done` and the todo. An all-`drop` list finishes with the branch at `onto`.
 - **`post-rewrite amend`.** Each `squash` or `fixup` amends the group commit, so the `post-rewrite` hook also runs with `amend`, fed `<previous> <created>` for that commit, once per meld commit, besides the `rebase` call at the end. A `reword` amend, and the group re-commit that follows a skipped meld member, fire it too.
 
 ## Hooks the sequencer fires
 
 | Step | Hooks, in order |
 |------|-----------------|
+| Rebase start (flat, `rebaseMerges`, interactive, a refused todo, `pull` rebasing), once the rebase state is written | `post-checkout` (`<orig head> <start> 1`) |
 | `reword` amend | `pre-commit`, `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`), `commit-msg`, `post-commit`, `post-rewrite amend` |
 | Group re-commit after a skipped meld member | `prepare-commit-msg` (`COMMIT_EDITMSG commit HEAD`) … `post-commit`, `post-rewrite amend` |
 | `continue` commit, including the amend of an `edit` stop | `prepare-commit-msg` (`COMMIT_EDITMSG message`) … `post-commit`, plus `post-rewrite amend` for the amend of an `edit` stop |
@@ -291,7 +316,7 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
   template, the given message then replaces the hook's text, and its `#` lines are
   stripped (earlier versions kept an inline squash message's comment lines).
   A valueless `commit.cleanup` refuses `run`, `continue` and `skip` with
-  `CONFIG_MISSING_VALUE` once work is due, where git dies: `run` after the autostash
+  `CONFIG_MISSING_VALUE` once work is due, where git dies: `run` after `pre-rebase` and the autostash
   is recorded (`rebase-merge/` then holds only `autostash`), `continue` after its
   unstaged and unmerged checks, `skip` after its hard reset (the stop's
   `AUTO_MERGE`, `CHERRY_PICK_HEAD` and `MERGE_MSG` are gone; `REBASE_HEAD`,
@@ -329,14 +354,14 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
 - `NO_INITIAL_COMMIT` — `run` on an unborn branch.
 - `CONFIG_MISSING_VALUE` — a valueless `commit.cleanup` once `run`, `continue` or `skip` has work due (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); `run` keeps a recorded autostash and `skip` keeps its reset, as git does.
 - `HOOK_FAILED` — a blocking hook the sequencer fires refused (see [Hooks the sequencer fires](#hooks-the-sequencer-fires)); git's stop state is already written.
+- `REBASE_TODO_INVALID` — an interactive todo git's parser faults, or a resumed todo file left empty: `faults` lists every faulty line (reason, 1-based line number; empty for an empty todo). git's not-started state is left; `abort()` restores.
 - `OBJECT_NOT_FOUND` — an interactive `run` whose generated todo meets an object missing from the upstream side; nothing is written.
 - `WORK_TREE_REQUIRED` — `run`/`continue`/`skip`/`abort` against a repository with no work tree (bare, or opened without one).
 - `NO_OPERATION_IN_PROGRESS` — `continue`/`skip`/`abort` with no rebase in progress.
 - `MERGE_HAS_CONFLICTS` — `continue` while the index still has unmerged entries.
 - `AMBIGUOUS_OID_PREFIX` — an abbreviated `upstream`/`onto` matched more than one object.
-- `INVALID_OPTION` — an interactive todo with an out-of-range `oid`, a leading
-  `squash`/`fixup`, an empty/all-`drop` list, a `reword` without a `message`, or a
-  `reword`/`squash` whose `message` cleans to empty.
+- `INVALID_OPTION` — an interactive todo with an empty `oid` or one holding whitespace or a NUL (nothing written), an empty list, a `reword` without a `message`, or a
+  `reword`/`squash` whose `message` cleans to empty; a resumed todo holding `label`/`reset`/`merge`, `fixup -C`/`-c`, `exec`, `break` or `update-ref` lines.
 - `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` — the diff config the sequencer loads, read once `run` is past the up-to-date check and before an autostash is made (a dirty tree is left as it was, with no stash, as git's `Cannot autostash`), git's `basic` class: a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`); or a `diff.renameLimit` that is not an integer (`CONFIG_BAD_NUMERIC_VALUE`, `value: ''` when valueless). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renames`, `diff.algorithm` and `diff.ignoreSubmodules` are not read.
 - `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_UNKNOWN_VALUE` / `CONFIG_INVALID_ENUM_VALUE` — a pick or meld that stops empty (or a `continue` that commits) runs the `status` class check where git's `commit` child would, and a `continue` over a resolution committed by hand does not; see [`status`](status.md#behaviour).
 

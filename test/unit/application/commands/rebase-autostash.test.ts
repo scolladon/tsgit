@@ -170,6 +170,48 @@ describe('rebaseRun with autostash', () => {
     });
   });
 
+  describe('Given an untracked file where the onto checkout writes, When a run with autostash starts', () => {
+    const RUNS: ReadonlyArray<readonly [string, Parameters<typeof rebaseRun>[1]]> = [
+      ['a plain run', { upstream: 'main', autostash: true }],
+      [
+        'an interactive run',
+        { upstream: 'main', autostash: true, interactive: [{ action: 'pick', oid: 'topic' }] },
+      ],
+    ];
+
+    it.each(RUNS)(
+      'Then %s refuses, re-applies the autostash and leaves no state',
+      async (_run, input) => {
+        // Arrange
+        const { ctx, logger } = await seed();
+        await write(ctx, 'u1', 'mine\n');
+        const sut = rebaseRun;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut(ctx, input);
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual({
+          code: 'WORKING_TREE_DIRTY',
+          localChanges: [],
+          untracked: ['u1'],
+        });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('dirty\n');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/u1`)).toBe('mine\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
+        expect(await stashRef(ctx)).toBe('missing');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/HEAD`)).toBe('ref: refs/heads/topic\n');
+        expect(logger.info).toHaveBeenLastCalledWith('Applied autostash.');
+      },
+    );
+  });
+
   describe('Given a dirty tree and a basic diff key git cannot read', () => {
     const BROKEN_DIFF_KEYS = [
       { key: 'diff.x.textconv', config: '[diff "x"]\n\ttextconv\n', code: 'CONFIG_MISSING_VALUE' },
