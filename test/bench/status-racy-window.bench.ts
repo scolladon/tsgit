@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { openRepository, type Repository } from '../../src/index.node.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { removeSync } from './support/fixture-scratch.js';
 
 const FILE_COUNT = 5_000;
@@ -102,18 +102,19 @@ const settledAdd: Scan = async ({ cwd, files, repo }) => {
 };
 
 const racyWindowScenario = (given: string, whenThen: string, scan: Scan): void => {
-  benchScenario(given, whenThen, async () => {
-    const fixture = await buildFixture();
+  benchScenario(given, whenThen, () => {
+    const fixture = prepared(buildFixture);
     let lastCall: Promise<unknown> = Promise.resolve();
     return {
+      setup: fixture.setup,
       // A scan still in flight would recreate files under the directory being removed.
-      teardown: async (): Promise<void> => {
+      teardown: fixture.release(async ({ cwd, repo }) => {
         await lastCall;
-        removeSync(fixture.cwd);
-        await fixture.repo.dispose();
-      },
+        removeSync(cwd);
+        await repo.dispose();
+      }),
       sut: async (): Promise<void> => {
-        lastCall = scan(fixture);
+        lastCall = scan(fixture.get());
         await lastCall;
       },
     };

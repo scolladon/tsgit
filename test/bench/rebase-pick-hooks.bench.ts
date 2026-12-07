@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { openRepository, type Repository } from '../../src/index.node.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { removeSync } from './support/fixture-scratch.js';
 
 const PICK_COUNT = 200;
@@ -93,18 +93,19 @@ const pickHooksScenario = (
   hooks: boolean,
   replay: Replay,
 ): void => {
-  benchScenario(given, whenThen, async () => {
-    const fixture = await buildFixture(hooks);
+  benchScenario(given, whenThen, () => {
+    const fixture = prepared(() => buildFixture(hooks));
     let lastCall: Promise<unknown> = Promise.resolve();
     return {
+      setup: fixture.setup,
       // A rebase still in flight would recreate files under the directory being removed.
-      teardown: async (): Promise<void> => {
+      teardown: fixture.release(async ({ cwd, repo }) => {
         await lastCall;
-        removeSync(fixture.cwd);
-        await fixture.repo.dispose();
-      },
+        removeSync(cwd);
+        await repo.dispose();
+      }),
       sut: async (): Promise<void> => {
-        lastCall = replay(fixture);
+        lastCall = replay(fixture.get());
         await lastCall;
       },
     };

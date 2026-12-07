@@ -11,7 +11,7 @@ import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
 import { openRepository, type Repository } from '../../src/index.node.js';
 import type { Context } from '../../src/ports/context.js';
 import { setupSmallRepo, writeManyRefs } from './fixtures.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { removeSync } from './support/fixture-scratch.js';
 
 const TAGS_DIR = 'refs/tags';
@@ -55,15 +55,16 @@ const tagListScenario = (tagCount: number): void => {
   benchScenario(
     `Given a repository with ${tagCount} packed tags`,
     `When tag.list() lists ${tagCount} packed tags, Then measure tsgit`,
-    async () => {
-      const fixture = await setupPackedTagsFixture(tagCount);
+    () => {
+      const fixture = prepared(() => setupPackedTagsFixture(tagCount));
       return {
-        teardown: async (): Promise<void> => {
-          removeSync(fixture.cwd);
-          await fixture.repo.dispose();
-        },
+        setup: fixture.setup,
+        teardown: fixture.release(async ({ cwd, repo }) => {
+          removeSync(cwd);
+          await repo.dispose();
+        }),
         sut: async (): Promise<void> => {
-          await fixture.repo.tag.list();
+          await fixture.get().repo.tag.list();
         },
       };
     },
