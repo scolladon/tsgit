@@ -9,7 +9,7 @@ import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import type { Blob, ObjectId } from '../../src/domain/objects/index.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import {
   buildAddManyScratch,
   buildAddScratch,
@@ -95,14 +95,15 @@ const blobOf = (text: string): Blob => ({
 benchScenario(
   'Given a scratch repo that never saw the object being written',
   'When writeObject() stores a brand-new blob, Then measure tsgit',
-  async () => {
-    const scratch = await buildCommitScratch();
+  () => {
+    const scratch = prepared(() => buildCommitScratch());
     let counter = 0;
     return {
-      teardown: (): void => scratch.disposeSync(),
+      setup: scratch.setup,
+      teardown: scratch.release((fixture) => fixture.disposeSync()),
       sut: async (): Promise<void> => {
         counter += 1;
-        await scratch.repo.primitives.writeObject(blobOf(`brand new ${counter}\n`));
+        await scratch.get().repo.primitives.writeObject(blobOf(`brand new ${counter}\n`));
       },
     };
   },
@@ -111,14 +112,18 @@ benchScenario(
 benchScenario(
   'Given a scratch repo that already holds the object being written',
   'When writeObject() re-writes the present blob, Then measure tsgit',
-  async () => {
-    const scratch = await buildCommitScratch();
+  () => {
     const present = blobOf('already present\n');
-    await scratch.repo.primitives.writeObject(present);
+    const scratch = prepared(async () => {
+      const built = await buildCommitScratch();
+      await built.repo.primitives.writeObject(present);
+      return built;
+    });
     return {
-      teardown: (): void => scratch.disposeSync(),
+      setup: scratch.setup,
+      teardown: scratch.release((fixture) => fixture.disposeSync()),
       sut: async (): Promise<void> => {
-        await scratch.repo.primitives.writeObject(present);
+        await scratch.get().repo.primitives.writeObject(present);
       },
     };
   },
@@ -127,14 +132,15 @@ benchScenario(
 benchScenario(
   'Given a scratch repo whose committed file is unchanged on disk',
   'When add() re-stages the unchanged file, Then measure tsgit',
-  async () => {
-    const scratch = await buildCommitScratch();
+  () => {
+    const scratch = prepared(() => buildCommitScratch());
     return {
-      teardown: (): void => scratch.disposeSync(),
+      setup: scratch.setup,
+      teardown: scratch.release((fixture) => fixture.disposeSync()),
       sut: async (): Promise<void> => {
         // Rewriting identical bytes bumps the mtime, so add() re-hashes a file whose blob is stored.
-        await writeFile(path.join(scratch.cwd, 'a.txt'), 'a\n');
-        await scratch.repo.add(['a.txt']);
+        await writeFile(path.join(scratch.get().cwd, 'a.txt'), 'a\n');
+        await scratch.get().repo.add(['a.txt']);
       },
     };
   },
@@ -145,16 +151,17 @@ const LARGE_INDEX_FILE_COUNT = 10_000;
 benchScenario(
   'Given a scratch repo with 10 000 committed files',
   'When add() re-stages one modified tracked file, Then measure tsgit',
-  async () => {
-    const scratch = await buildManyLooseObjectsScratch(LARGE_INDEX_FILE_COUNT);
+  () => {
+    const scratch = prepared(() => buildManyLooseObjectsScratch(LARGE_INDEX_FILE_COUNT));
     let counter = 0;
     return {
-      teardown: (): void => scratch.disposeSync(),
+      setup: scratch.setup,
+      teardown: scratch.release((fixture) => fixture.disposeSync()),
       sut: async (): Promise<void> => {
         counter += 1;
         // A per-iteration payload forces a re-hash of the tracked file every time.
-        await writeFile(path.join(scratch.cwd, 'f005000.txt'), `modified ${counter}\n`);
-        await scratch.repo.add(['f005000.txt']);
+        await writeFile(path.join(scratch.get().cwd, 'f005000.txt'), `modified ${counter}\n`);
+        await scratch.get().repo.add(['f005000.txt']);
       },
     };
   },
@@ -163,16 +170,17 @@ benchScenario(
 benchScenario(
   'Given a scratch repo with 10 000 committed files',
   'When add() stages one new file, Then measure tsgit',
-  async () => {
-    const scratch = await buildManyLooseObjectsScratch(LARGE_INDEX_FILE_COUNT);
+  () => {
+    const scratch = prepared(() => buildManyLooseObjectsScratch(LARGE_INDEX_FILE_COUNT));
     let counter = 0;
     return {
-      teardown: (): void => scratch.disposeSync(),
+      setup: scratch.setup,
+      teardown: scratch.release((fixture) => fixture.disposeSync()),
       sut: async (): Promise<void> => {
         counter += 1;
         const name = `new-${counter}.txt`;
-        await writeFile(path.join(scratch.cwd, name), `new ${counter}\n`);
-        await scratch.repo.add([name]);
+        await writeFile(path.join(scratch.get().cwd, name), `new ${counter}\n`);
+        await scratch.get().repo.add([name]);
       },
     };
   },
@@ -181,19 +189,22 @@ benchScenario(
 benchScenario(
   'Given a committed scratch repo with 200 tracked files across nested directories',
   'When add() stages the 200 rewritten files by literal path, Then measure tsgit',
-  async () => {
-    const scratch = await buildLiteralAddScratch(MANY_FILE_COUNT);
+  () => {
+    const scratch = prepared(() => buildLiteralAddScratch(MANY_FILE_COUNT));
     let counter = 0;
     return {
-      teardown: (): void => scratch.disposeSync(),
+      setup: scratch.setup,
+      teardown: scratch.release((fixture) => fixture.disposeSync()),
       sut: async (): Promise<void> => {
         counter += 1;
         await Promise.all(
-          scratch.paths.map((file) =>
-            writeFile(path.join(scratch.cwd, file), `rewrite ${counter} ${file}\n`),
-          ),
+          scratch
+            .get()
+            .paths.map((file) =>
+              writeFile(path.join(scratch.get().cwd, file), `rewrite ${counter} ${file}\n`),
+            ),
         );
-        await scratch.repo.add(scratch.paths);
+        await scratch.get().repo.add(scratch.get().paths);
       },
     };
   },

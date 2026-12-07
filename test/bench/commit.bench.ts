@@ -8,7 +8,7 @@
 import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import {
   buildCommitScratch,
   buildWideCommitScratch,
@@ -47,17 +47,21 @@ const WIDE_FILES_PER_DIRECTORY = 4;
 benchScenario(
   'Given a committed scratch repo of 500 directories with 4 files each',
   'When add() and commit() record one rewritten file per iteration, Then measure tsgit',
-  async () => {
-    const scratch = await buildWideCommitScratch(WIDE_DIRECTORY_COUNT, WIDE_FILES_PER_DIRECTORY);
+  () => {
+    const scratch = prepared(() =>
+      buildWideCommitScratch(WIDE_DIRECTORY_COUNT, WIDE_FILES_PER_DIRECTORY),
+    );
     let counter = 0;
     return {
-      teardown: (): void => scratch.disposeSync(),
+      setup: scratch.setup,
+      teardown: scratch.release((fixture) => fixture.disposeSync()),
       sut: async (): Promise<void> => {
         const target = wideFilePath(counter % WIDE_DIRECTORY_COUNT, 0);
         counter += 1;
-        await writeFile(path.join(scratch.cwd, target), `rewrite ${counter}\n`);
-        await scratch.repo.add([target]);
-        await scratch.repo.commit({
+        const { cwd, repo } = scratch.get();
+        await writeFile(path.join(cwd, target), `rewrite ${counter}\n`);
+        await repo.add([target]);
+        await repo.commit({
           message: `bench ${counter}`,
           author: SCRATCH_AUTHOR,
           committer: SCRATCH_AUTHOR,
