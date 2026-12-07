@@ -142,7 +142,7 @@ const backreferencePattern: fc.Arbitrary<Spelling> = fc
     ),
   );
 
-const answers = (ecma: string, subject: string): boolean => new RegExp(ecma, 'su').test(subject);
+const answers = (ecma: string, subject: string): boolean => new RegExp(ecma, 'sv').test(subject);
 
 /**
  * Checks a backtracking run on a small subject consults once its steps are
