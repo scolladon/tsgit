@@ -56,7 +56,7 @@ export interface BenchComparison {
    * Builds the scenario's fixture: awaited and unmeasured, before the bench's
    * first call, and never for a filtered-out bench. With a baseline, BOTH
    * benches carry the same `setup` and `teardown`, so each builds its own
-   * fixture and removes it, whichever one a filter keeps. Without a baseline
+   * fixture and removes it, whichever one a filter keeps. Without a `setup`,
    * the teardown rides on the last bench only.
    */
   readonly setup?: () => Promise<void> | void;

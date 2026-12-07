@@ -276,10 +276,11 @@ describe('prepared', () => {
     describe('When get is called', () => {
       it('Then it throws the read-before-setup message', () => {
         // Arrange
-        const sut = prepared(async () => 'value');
+        const sut = prepared;
+        const fixture = sut(async () => 'value');
 
         // Act
-        const act = (): string => sut.get();
+        const act = (): string => fixture.get();
 
         // Assert
         expect(act).toThrow('bench fixture read before its setup ran');
@@ -290,10 +291,11 @@ describe('prepared', () => {
       it('Then the disposer is not called', async () => {
         // Arrange
         const dispose = vi.fn();
-        const sut = prepared(async () => 'value');
+        const sut = prepared;
+        const fixture = sut(async () => 'value');
 
         // Act
-        await sut.release(dispose)();
+        await fixture.release(dispose)();
 
         // Assert
         expect(dispose).not.toHaveBeenCalled();
@@ -306,12 +308,13 @@ describe('prepared', () => {
       it('Then it returns the built value and build ran once', async () => {
         // Arrange
         const build = vi.fn(async () => ({ id: 1 }));
-        const sut = prepared(build);
-        await sut.setup();
+        const sut = prepared;
+        const fixture = sut(build);
+        await fixture.setup();
 
         // Act
-        const first = sut.get();
-        const second = sut.get();
+        const first = fixture.get();
+        const second = fixture.get();
 
         // Assert
         expect(first).toBe(second);
@@ -324,11 +327,12 @@ describe('prepared', () => {
       it('Then the disposer receives the built value', async () => {
         // Arrange
         const dispose = vi.fn();
-        const sut = prepared(async () => 'value');
-        await sut.setup();
+        const sut = prepared;
+        const fixture = sut(async () => 'value');
+        await fixture.setup();
 
         // Act
-        await sut.release(dispose)();
+        await fixture.release(dispose)();
 
         // Assert
         expect(dispose).toHaveBeenCalledTimes(1);
@@ -340,9 +344,10 @@ describe('prepared', () => {
       it('Then the disposer runs once and get then throws', async () => {
         // Arrange
         const dispose = vi.fn();
-        const sut = prepared(async () => 'value');
-        await sut.setup();
-        const release = sut.release(dispose);
+        const sut = prepared;
+        const fixture = sut(async () => 'value');
+        await fixture.setup();
+        const release = fixture.release(dispose);
 
         // Act
         await release();
@@ -350,7 +355,7 @@ describe('prepared', () => {
 
         // Assert
         expect(dispose).toHaveBeenCalledTimes(1);
-        expect(() => sut.get()).toThrow('bench fixture read before its setup ran');
+        expect(() => fixture.get()).toThrow('bench fixture read before its setup ran');
       });
     });
 
@@ -358,17 +363,18 @@ describe('prepared', () => {
       it('Then the fixture is rebuilt and get returns the new value', async () => {
         // Arrange
         let counter = 0;
-        const sut = prepared(async () => {
+        const sut = prepared;
+        const fixture = sut(async () => {
           counter += 1;
           return counter;
         });
-        await sut.setup();
+        await fixture.setup();
 
         // Act
-        await sut.setup();
+        await fixture.setup();
 
         // Assert
-        expect(sut.get()).toBe(2);
+        expect(fixture.get()).toBe(2);
       });
     });
   });
