@@ -33,9 +33,9 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 ## D-5 — A divergence review proves in a seam the change edits is folded whole, even when its cause predates the change
 
-- **Trigger:** review proves a git divergence whose locus is a line or function the change already edits, but whose cause predates the change and lies outside the brief's subject; the design recommends deferring it to impact triage.
-- **Rule:** fold it in the current change, per consumer of the seam, with a ruling and an interop pin per consumer; do not defer a proven divergence in an edited seam because it is off-subject.
-- **Evidence:** R-1234
+- **Trigger:** review proves a git divergence whose locus is a line or function the change already edits, but whose cause predates the change and lies outside the brief's subject; the design recommends deferring it to impact triage; or the design recommends the ledger because the divergence needs a rare state, such as a corrupt store.
+- **Rule:** fold it in the current change, per consumer of the seam, with a ruling and an interop pin per consumer; do not defer a proven divergence in an edited seam because it is off-subject; rarity is not a reason to leave it.
+- **Evidence:** R-1234, R-1359
 - **Counter-cases:** none
 
 ## D-6 — A faithfulness fix that only changes verdicts or returned values is not marked breaking
