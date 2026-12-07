@@ -26,6 +26,12 @@ if [[ -z "$ROOT" || ! -f "$ROOT/cspell.json" || ! -x "$ROOT/node_modules/.bin/cs
   exit 0
 fi
 
+# Another checkout's cspell is its own executable: run only the one of a
+# worktree this repository registered.
+if ! git -C "$(dirname "$0")" worktree list --porcelain | grep -xF "worktree $ROOT" >/dev/null; then
+  exit 0
+fi
+
 OUT=$("$ROOT/node_modules/.bin/cspell" --no-progress --no-summary --no-color "$FILE_PATH" 2>/dev/null || true)
 
 if [[ -n "$OUT" ]]; then
