@@ -18,6 +18,7 @@ import {
   type ClosureTier,
   computeClosure,
 } from '../../src/application/primitives/internal/closure-engine.js';
+import { disposePackRegistry } from '../../src/application/primitives/read-object.js';
 import type { ObjectId } from '../../src/domain/objects/index.js';
 import type { Repository } from '../../src/index.node.js';
 import { openRepository } from '../../src/index.node.js';
@@ -49,16 +50,20 @@ const openBenchContext = (fixture: BitmapClosureFixture): Context =>
  */
 async function assertClosureAnsweredByBitmap(fixture: BitmapClosureFixture): Promise<void> {
   const ctx = openBenchContext(fixture);
-  const result = await computeClosure(ctx, {
-    wants: [fixture.headCommitId as ObjectId],
-    not: [],
-    objects: true,
-    tier: 'bitmap',
-  });
-  if (result.tier !== 'bitmap') {
-    throw new Error(
-      'bitmap-closure fixture: the bitmap tier fell back to the walk — both scenarios would measure the same code',
-    );
+  try {
+    const result = await computeClosure(ctx, {
+      wants: [fixture.headCommitId as ObjectId],
+      not: [],
+      objects: true,
+      tier: 'bitmap',
+    });
+    if (result.tier !== 'bitmap') {
+      throw new Error(
+        'bitmap-closure fixture: the bitmap tier fell back to the walk — both scenarios would measure the same code',
+      );
+    }
+  } finally {
+    await disposePackRegistry(ctx);
   }
 }
 
@@ -92,8 +97,9 @@ const directTierComparison = (tier: ClosureTier) => async (): Promise<BenchCompa
   const wants = [fixture.headCommitId as ObjectId];
 
   return {
-    teardown: (): void => {
+    teardown: async (): Promise<void> => {
       removeSync(fixture.cwd);
+      await disposePackRegistry(ctx);
     },
     sut: async (): Promise<void> => {
       await computeClosure(ctx, { wants, not: [], objects: true, tier });

@@ -40,6 +40,7 @@ import * as path from 'node:path';
 
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import { maintenance } from '../../src/application/commands/maintenance.js';
+import { disposePackRegistry } from '../../src/application/primitives/read-object.js';
 import { writeObject } from '../../src/application/primitives/write-object.js';
 import type { ObjectId } from '../../src/domain/objects/index.js';
 import { benchScenario } from './support/bench-dsl.js';
@@ -76,8 +77,9 @@ scaledScenario(
     };
     return {
       sut,
-      teardown: (): void => {
+      teardown: async (): Promise<void> => {
         scratch.disposeSync();
+        await disposePackRegistry(ctx);
       },
     };
   },
@@ -190,8 +192,9 @@ scaledScenario(
     };
     return {
       sut,
-      teardown: (): void => {
+      teardown: async (): Promise<void> => {
         scratch.disposeSync();
+        await disposePackRegistry(ctx);
       },
     };
   },

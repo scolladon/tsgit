@@ -12,7 +12,10 @@
  * this measurement is not about.
  */
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
-import { getPackRegistry } from '../../src/application/primitives/read-object.js';
+import {
+  disposePackRegistry,
+  getPackRegistry,
+} from '../../src/application/primitives/read-object.js';
 import {
   MANY_OBJECT_COUNT,
   MANY_SMALL_PACK_COUNT,
@@ -33,9 +36,13 @@ import { removeSync } from './support/fixture-scratch.js';
  */
 const measureAllOffsetTables = async (cwd: string): Promise<void> => {
   const ctx = createNodeContext({ workDir: cwd, hooks: false, command: false, ssh: false });
-  const packs = await (await getPackRegistry(ctx)).all();
-  for (const pack of packs) {
-    await pack.offsetTable();
+  try {
+    const packs = await (await getPackRegistry(ctx)).all();
+    for (const pack of packs) {
+      await pack.offsetTable();
+    }
+  } finally {
+    await disposePackRegistry(ctx);
   }
 };
 
