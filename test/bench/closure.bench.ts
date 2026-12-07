@@ -18,13 +18,14 @@ import {
   type ClosureTier,
   computeClosure,
 } from '../../src/application/primitives/internal/closure-engine.js';
+import { disposePackRegistry } from '../../src/application/primitives/read-object.js';
 import type { ObjectId } from '../../src/domain/objects/index.js';
 import type { Repository } from '../../src/index.node.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Context } from '../../src/ports/context.js';
 import { type BitmapClosureFixture, setupBitmapClosureFixture } from './fixtures.js';
 import type { BenchComparison } from './support/bench-dsl.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { MEDIUM_FIXTURE, MEDIUM_FIXTURE_WITH_COMMIT_GRAPH } from './support/fixture-generator.js';
 import { removeSync } from './support/fixture-scratch.js';
 import { resolveScaledContext, scaledScenario } from './support/scaled-bench.js';
@@ -49,33 +50,42 @@ const openBenchContext = (fixture: BitmapClosureFixture): Context =>
  */
 async function assertClosureAnsweredByBitmap(fixture: BitmapClosureFixture): Promise<void> {
   const ctx = openBenchContext(fixture);
-  const result = await computeClosure(ctx, {
-    wants: [fixture.headCommitId as ObjectId],
-    not: [],
-    objects: true,
-    tier: 'bitmap',
-  });
-  if (result.tier !== 'bitmap') {
-    throw new Error(
-      'bitmap-closure fixture: the bitmap tier fell back to the walk — both scenarios would measure the same code',
-    );
+  try {
+    const result = await computeClosure(ctx, {
+      wants: [fixture.headCommitId as ObjectId],
+      not: [],
+      objects: true,
+      tier: 'bitmap',
+    });
+    if (result.tier !== 'bitmap') {
+      throw new Error(
+        'bitmap-closure fixture: the bitmap tier fell back to the walk — both scenarios would measure the same code',
+      );
+    }
+  } finally {
+    await disposePackRegistry(ctx);
   }
 }
 
 const closureComparison =
   (buildSut: (repo: Repository, headCommitId: string, cwd: string) => () => Promise<void>) =>
-  async (): Promise<BenchComparison> => {
-    const fixture = await setupBitmapClosureFixture(CLOSURE_FIXTURE_COMMITS);
-    await assertClosureAnsweredByBitmap(fixture);
-
-    const repo = await openRepository({ cwd: fixture.cwd });
+  (): BenchComparison => {
+    const opened = prepared(async () => {
+      const fixture = await setupBitmapClosureFixture(CLOSURE_FIXTURE_COMMITS);
+      await assertClosureAnsweredByBitmap(fixture);
+      const repo = await openRepository({ cwd: fixture.cwd });
+      return { fixture, repo, run: buildSut(repo, fixture.headCommitId, fixture.cwd) };
+    });
 
     return {
-      teardown: async (): Promise<void> => {
+      setup: opened.setup,
+      teardown: opened.release(async ({ fixture, repo }) => {
         removeSync(fixture.cwd);
         await repo.dispose();
+      }),
+      sut: async (): Promise<void> => {
+        await opened.get().run();
       },
-      sut: buildSut(repo, fixture.headCommitId, fixture.cwd),
     };
   };
 
@@ -84,18 +94,25 @@ const closureComparison =
  * built `Context` (built once here, never per iteration) — isolates the
  * tier's own cost from either command's surrounding work.
  */
-const directTierComparison = (tier: ClosureTier) => async (): Promise<BenchComparison> => {
-  const fixture = await setupBitmapClosureFixture(CLOSURE_FIXTURE_COMMITS);
-  await assertClosureAnsweredByBitmap(fixture);
-
-  const ctx = openBenchContext(fixture);
-  const wants = [fixture.headCommitId as ObjectId];
+const directTierComparison = (tier: ClosureTier) => (): BenchComparison => {
+  const opened = prepared(async () => {
+    const fixture = await setupBitmapClosureFixture(CLOSURE_FIXTURE_COMMITS);
+    await assertClosureAnsweredByBitmap(fixture);
+    return {
+      fixture,
+      ctx: openBenchContext(fixture),
+      wants: [fixture.headCommitId as ObjectId],
+    };
+  });
 
   return {
-    teardown: (): void => {
+    setup: opened.setup,
+    teardown: opened.release(async ({ fixture, ctx }) => {
       removeSync(fixture.cwd);
-    },
+      await disposePackRegistry(ctx);
+    }),
     sut: async (): Promise<void> => {
+      const { ctx, wants } = opened.get();
       await computeClosure(ctx, { wants, not: [], objects: true, tier });
     },
   };

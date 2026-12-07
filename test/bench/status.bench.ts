@@ -28,9 +28,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import * as git from 'isomorphic-git';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
-import type { BenchComparison } from './support/bench-dsl.js';
+import { type BenchComparison, prepared } from './support/bench-dsl.js';
 import type { ScaledFixture } from './support/fixture-generator.js';
-import { copyFixtureToScratch } from './support/fixture-scratch.js';
+import { copyFixtureToScratch, type FixtureScratch } from './support/fixture-scratch.js';
 import { MULTI_TIERS, tieredScenario } from './support/tiered-bench.js';
 
 // The copy's mtimes must leave the index's second, or the refresh write is
@@ -56,27 +56,38 @@ const assertIndexUntouched = async (
   if (indexInode(cwd) !== before) throw new Error(`${scenario}: status rewrote the index`);
 };
 
-const buildTierScenario = async (
+interface StatusFixture {
+  readonly scratch: FixtureScratch;
+  readonly repo: Repository;
+}
+
+const releaseStatusFixture = async ({ scratch, repo }: StatusFixture): Promise<void> => {
+  scratch.disposeSync();
+  await repo.dispose();
+};
+
+const buildTierScenario = (
   fixture: ScaledFixture,
   scenario: string,
   prepare: (repo: Repository) => Promise<void>,
   measured: (repo: Repository) => Promise<unknown>,
   baselineOptions: StatusMatrixOptions = {},
-): Promise<BenchComparison> => {
-  const scratch = await copyFixtureToScratch(fixture.cwd);
-  const repo = await openRepository({ cwd: scratch.cwd });
-  await prepare(repo);
-  await assertIndexUntouched(scratch.cwd, scenario, () => measured(repo));
+): BenchComparison => {
+  const built = prepared(async () => {
+    const scratch = await copyFixtureToScratch(fixture.cwd);
+    const repo = await openRepository({ cwd: scratch.cwd });
+    await prepare(repo);
+    await assertIndexUntouched(scratch.cwd, scenario, () => measured(repo));
+    return { scratch, repo };
+  });
   return {
-    teardown: async (): Promise<void> => {
-      scratch.disposeSync();
-      await repo.dispose();
-    },
+    setup: built.setup,
+    teardown: built.release(releaseStatusFixture),
     sut: async (): Promise<void> => {
-      await measured(repo);
+      await measured(built.get().repo);
     },
     baseline: async (): Promise<void> => {
-      await git.statusMatrix({ fs, dir: scratch.cwd, ...baselineOptions });
+      await git.statusMatrix({ fs, dir: built.get().scratch.cwd, ...baselineOptions });
     },
   };
 };
@@ -109,30 +120,34 @@ await tieredScenario(
     ),
 );
 
-/** `RENAME_COUNT` staged exact renames inside one shard, with pairing steered by `status.renames`. */
-const buildRenameScenario = async (
+/** Stages `RENAME_COUNT` exact renames inside one shard on a fresh copy, then settles the index. */
+const buildRenameFixture = async (
   fixture: ScaledFixture,
   renames: RenameMode,
-): Promise<BenchComparison> => {
+): Promise<StatusFixture> => {
   const scratch = await copyFixtureToScratch(fixture.cwd);
-  const setup = await openRepository({ cwd: scratch.cwd });
-  await setup.config.set({ key: 'status.renames', value: renames, scope: 'local' });
+  const staging = await openRepository({ cwd: scratch.cwd });
+  await staging.config.set({ key: 'status.renames', value: renames, scope: 'local' });
   const names = fs.readdirSync(path.join(scratch.cwd, RENAME_SHARD)).sort();
   for (const name of names.slice(0, RENAME_COUNT)) {
-    await setup.mv([`${RENAME_SHARD}/${name}`], `${RENAME_SHARD}/renamed-${name}`);
+    await staging.mv([`${RENAME_SHARD}/${name}`], `${RENAME_SHARD}/renamed-${name}`);
   }
   await sleep(SETTLE_DELAY_MS);
-  await setup.status();
-  await setup.dispose();
+  await staging.status();
+  await staging.dispose();
   const repo = await openRepository({ cwd: scratch.cwd });
   await assertIndexUntouched(scratch.cwd, `renames-${renames}`, () => repo.status());
+  return { scratch, repo };
+};
+
+/** `RENAME_COUNT` staged exact renames inside one shard, with pairing steered by `status.renames`. */
+const buildRenameScenario = (fixture: ScaledFixture, renames: RenameMode): BenchComparison => {
+  const built = prepared(() => buildRenameFixture(fixture, renames));
   return {
-    teardown: async (): Promise<void> => {
-      scratch.disposeSync();
-      await repo.dispose();
-    },
+    setup: built.setup,
+    teardown: built.release(releaseStatusFixture),
     sut: async (): Promise<void> => {
-      await repo.status();
+      await built.get().repo.status();
     },
   };
 };

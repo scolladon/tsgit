@@ -22,7 +22,7 @@ import { FILE_MODE } from '../../src/domain/objects/index.js';
 import { treeEntry } from '../../src/domain/objects/tree.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Context } from '../../src/ports/context.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { removeSync } from './support/fixture-scratch.js';
 import { MULTI_TIERS, tieredScenario } from './support/tiered-bench.js';
 
@@ -170,15 +170,19 @@ const setupManyTagsFixture = async (): Promise<ManyTagsFixture> => {
 benchScenario(
   `Given an in-process repository with ${MANY_TAGS_COMMITS} commits and ${MANY_TAGS_COMMITS} lightweight tags spread over the history`,
   'When name-rev() names a commit under 200 tags all within the cutoff slop, Then measure tsgit',
-  async () => {
-    const fixture = await setupManyTagsFixture();
-    const repo = await openRepository({ cwd: fixture.cwd });
+  () => {
+    const opened = prepared(async () => {
+      const fixture = await setupManyTagsFixture();
+      return { fixture, repo: await openRepository({ cwd: fixture.cwd }) };
+    });
     return {
-      teardown: async (): Promise<void> => {
+      setup: opened.setup,
+      teardown: opened.release(async ({ fixture, repo }) => {
         removeSync(fixture.cwd);
         await repo.dispose();
-      },
+      }),
       sut: async (): Promise<void> => {
+        const { fixture, repo } = opened.get();
         await repo.nameRev(fixture.headCommitId);
       },
     };

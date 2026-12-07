@@ -125,11 +125,25 @@ async function buildContractEnv(
   };
 }
 
+/** A policy whose clock outruns the budget at every reading. */
+const spentSyncIoPolicy = (): SyncIoPolicy => {
+  let now = 0;
+  const clock = (): number => {
+    now += 2;
+    return now;
+  };
+  return { ...createSyncIoPolicy(), budget: createTurnBudget(1, clock) };
+};
+
 describe('NodeFileSystem', () => {
   fileSystemContractTests(() => buildContractEnv());
 
   describe('NodeFileSystem with the sync fast path', () => {
     fileSystemContractTests(() => buildContractEnv({ syncIo: createSyncIoPolicy() }));
+  });
+
+  describe('NodeFileSystem with a sync budget spent at every reading', () => {
+    fileSystemContractTests(() => buildContractEnv({ syncIo: spentSyncIoPolicy() }));
   });
 
   describe('node-specific behaviors', () => {

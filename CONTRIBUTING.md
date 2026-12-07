@@ -227,7 +227,9 @@ Given/When/Then discipline as unit tests. Hot-path operations (`log`,
 `status`, `pack-read`, `blame`, `describe`, `name-rev`) each get a single
 `<op>.bench.ts` that runs at every size tier — small + medium always, large
 under `TSGIT_BENCH_LARGE` — via the shared `tieredScenario` helper
-(`test/bench/support/tiered-bench.ts`) — see RUNBOOK.md.
+(`test/bench/support/tiered-bench.ts`) — see RUNBOOK.md. A scenario that writes
+to disk builds its fixture in `setup`, through `prepared`, never in its factory:
+a filtered run calls every factory.
 
 ### Contract Test Pattern
 

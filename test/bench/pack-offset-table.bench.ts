@@ -12,7 +12,10 @@
  * this measurement is not about.
  */
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
-import { getPackRegistry } from '../../src/application/primitives/read-object.js';
+import {
+  disposePackRegistry,
+  getPackRegistry,
+} from '../../src/application/primitives/read-object.js';
 import {
   MANY_OBJECT_COUNT,
   MANY_SMALL_PACK_COUNT,
@@ -22,7 +25,7 @@ import {
   setupManySmallPacksFixture,
 } from './fixtures.js';
 import type { BenchComparison } from './support/bench-dsl.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { removeSync } from './support/fixture-scratch.js';
 
 /**
@@ -33,39 +36,48 @@ import { removeSync } from './support/fixture-scratch.js';
  */
 const measureAllOffsetTables = async (cwd: string): Promise<void> => {
   const ctx = createNodeContext({ workDir: cwd, hooks: false, command: false, ssh: false });
-  const packs = await (await getPackRegistry(ctx)).all();
-  for (const pack of packs) {
-    await pack.offsetTable();
+  try {
+    const packs = await (await getPackRegistry(ctx)).all();
+    for (const pack of packs) {
+      await pack.offsetTable();
+    }
+  } finally {
+    await disposePackRegistry(ctx);
   }
 };
 
-const offsetTableComparison = (fixture: OffsetTablePackFixture): BenchComparison => {
-  return {
-    sut: () => measureAllOffsetTables(fixture.cwd),
-    teardown: () => removeSync(fixture.cwd),
+const offsetTableComparison =
+  (build: () => Promise<OffsetTablePackFixture>) => (): BenchComparison => {
+    const fixture = prepared(build);
+    return {
+      setup: fixture.setup,
+      sut: async () => {
+        await measureAllOffsetTables(fixture.get().cwd);
+      },
+      teardown: fixture.release(({ cwd }) => removeSync(cwd)),
+    };
   };
-};
 
 benchScenario(
   `Given a many-object pack (${MANY_OBJECT_COUNT} objects) with a healthy .rev present`,
   'When buildOffsetTable() runs on every registered pack, Then measure tsgit',
-  async () => offsetTableComparison(await setupManyObjectPackFixture(true)),
+  offsetTableComparison(() => setupManyObjectPackFixture(true)),
 );
 
 benchScenario(
   `Given the same many-object pack with its .rev deleted`,
   'When buildOffsetTable() runs on every registered pack, Then measure tsgit',
-  async () => offsetTableComparison(await setupManyObjectPackFixture(false)),
+  offsetTableComparison(() => setupManyObjectPackFixture(false)),
 );
 
 benchScenario(
   `Given many small packs (${MANY_SMALL_PACK_COUNT} packs, ${MANY_SMALL_PACK_OBJECTS_PER_PACK} objects each) with a healthy .rev in every pack`,
   'When buildOffsetTable() runs on every registered pack, Then measure tsgit',
-  async () => offsetTableComparison(await setupManySmallPacksFixture(true)),
+  offsetTableComparison(() => setupManySmallPacksFixture(true)),
 );
 
 benchScenario(
   'Given the same many-small-packs repository with every .rev deleted',
   'When buildOffsetTable() runs on every registered pack, Then measure tsgit',
-  async () => offsetTableComparison(await setupManySmallPacksFixture(false)),
+  offsetTableComparison(() => setupManySmallPacksFixture(false)),
 );

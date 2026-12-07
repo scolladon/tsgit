@@ -25,7 +25,7 @@
 
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { type BenchComparison, benchScenario, prepared } from './support/bench-dsl.js';
 import type { ScaledFixture } from './support/fixture-generator.js';
 import { copyFixtureToScratch, type FixtureScratch } from './support/fixture-scratch.js';
 import { MULTI_TIERS, tieredScenario } from './support/tiered-bench.js';
@@ -47,105 +47,81 @@ const openFixtureCopy = async (fixture: ScaledFixture): Promise<OpenedCopy> => {
   }
 };
 
+/**
+ * The copy is removed synchronously so the un-awaited teardown still
+ * completes; the handle close may float — the process exit closes it too.
+ */
+const releaseCopy = async ({ repo, scratch }: OpenedCopy): Promise<void> => {
+  scratch.disposeSync();
+  await repo.dispose();
+};
+
+const alternatingCheckout =
+  (options: { readonly force: boolean }) =>
+  (fixture: ScaledFixture): BenchComparison => {
+    const copy = prepared(async () => {
+      const opened = await openFixtureCopy(fixture);
+      const history = await opened.repo.log({ order: 'first-parent' });
+      return { ...opened, rootCommitId: history.at(-1)?.id ?? fixture.headCommitId };
+    });
+    let atTip = true;
+    const sut = async (): Promise<void> => {
+      const { repo, rootCommitId } = copy.get();
+      const rev = atTip ? rootCommitId : fixture.headCommitId;
+      atTip = !atTip;
+      // Without force, every prior checkout in this alternation left the tree
+      // exactly at its target, so `checkDirty`'s probe pool always finds a
+      // clean tree — this measures its overhead, never a refusal.
+      await repo.checkout({ rev, ...options });
+    };
+    return {
+      setup: copy.setup,
+      sut,
+      teardown: copy.release(releaseCopy),
+    };
+  };
+
+const cleanTreeScenario =
+  (action: (repo: Repository) => Promise<unknown>) =>
+  (fixture: ScaledFixture): BenchComparison => {
+    const copy = prepared(() => openFixtureCopy(fixture));
+    return {
+      setup: copy.setup,
+      sut: async (): Promise<void> => {
+        await action(copy.get().repo);
+      },
+      teardown: copy.release(releaseCopy),
+    };
+  };
+
 await tieredScenario(
   MULTI_TIERS,
   'When checkout() alternates tip and root with force, Then measure tsgit',
-  async (fixture) => {
-    const { repo, scratch } = await openFixtureCopy(fixture);
-    // The copy is removed synchronously so the un-awaited teardown still
-    // completes; the handle close may float — the process exit closes it too.
-    const teardown = async (): Promise<void> => {
-      scratch.disposeSync();
-      await repo.dispose();
-    };
-
-    const history = await repo.log({ order: 'first-parent' });
-    const rootCommitId = history.at(-1)?.id ?? fixture.headCommitId;
-    let atTip = true;
-
-    const sut = async (): Promise<void> => {
-      const rev = atTip ? rootCommitId : fixture.headCommitId;
-      atTip = !atTip;
-      await repo.checkout({ rev, force: true });
-    };
-    return { sut, teardown };
-  },
+  alternatingCheckout({ force: true }),
 );
 
 await tieredScenario(
   MULTI_TIERS,
   'When checkout() alternates tip and root without force, Then measure tsgit',
-  async (fixture) => {
-    const { repo, scratch } = await openFixtureCopy(fixture);
-    // The copy is removed synchronously so the un-awaited teardown still
-    // completes; the handle close may float — the process exit closes it too.
-    const teardown = async (): Promise<void> => {
-      scratch.disposeSync();
-      await repo.dispose();
-    };
-
-    const history = await repo.log({ order: 'first-parent' });
-    const rootCommitId = history.at(-1)?.id ?? fixture.headCommitId;
-    let atTip = true;
-
-    const sut = async (): Promise<void> => {
-      const rev = atTip ? rootCommitId : fixture.headCommitId;
-      atTip = !atTip;
-      // No force: every prior checkout in this alternation left the tree
-      // exactly at its target, so `checkDirty`'s probe pool always finds a
-      // clean tree — this measures its overhead, never a refusal.
-      await repo.checkout({ rev, force: false });
-    };
-    return { sut, teardown };
-  },
+  alternatingCheckout({ force: false }),
 );
 
 await tieredScenario(
   MULTI_TIERS,
   'When checkout() forces HEAD on a clean tree, Then measure tsgit',
-  async (fixture) => {
-    const { repo, scratch } = await openFixtureCopy(fixture);
-    const teardown = async (): Promise<void> => {
-      scratch.disposeSync();
-      await repo.dispose();
-    };
-    const sut = async (): Promise<void> => {
-      await repo.checkout({ rev: 'HEAD', force: true });
-    };
-    return { sut, teardown };
-  },
+  cleanTreeScenario((repo) => repo.checkout({ rev: 'HEAD', force: true })),
 );
 
 await tieredScenario(
   MULTI_TIERS,
   'When checkout() switches to the current branch without force on a clean tree, Then measure tsgit',
-  async (fixture) => {
-    const { repo, scratch } = await openFixtureCopy(fixture);
-    const teardown = async (): Promise<void> => {
-      scratch.disposeSync();
-      await repo.dispose();
-    };
-    const sut = async (): Promise<void> => {
-      await repo.checkout({ rev: 'main' });
-    };
-    return { sut, teardown };
-  },
+  cleanTreeScenario((repo) => repo.checkout({ rev: 'main' })),
 );
 
 await tieredScenario(
   MULTI_TIERS,
   'When reset() hard-resets HEAD on a clean tree, Then measure tsgit',
-  async (fixture) => {
-    const { repo, scratch } = await openFixtureCopy(fixture);
-    const teardown = async (): Promise<void> => {
-      scratch.disposeSync();
-      await repo.dispose();
-    };
-    const sut = async (): Promise<void> => {
-      await repo.reset({ mode: 'hard', rev: 'HEAD' });
-    };
-    return { sut, teardown };
-  },
+  cleanTreeScenario((repo) => repo.reset({ mode: 'hard', rev: 'HEAD' })),
 );
 
 const POOL_SIZE = 12;
@@ -191,12 +167,13 @@ const checkoutScenario = (given: string, whenThen: string, startRev: string, rev
   benchScenario(
     given,
     whenThen,
-    async () => {
-      const pool = await buildCheckoutPool(startRev);
+    () => {
+      const pool = prepared(() => buildCheckoutPool(startRev));
       return {
-        teardown: pool.teardown,
+        setup: pool.setup,
+        teardown: pool.release(({ teardown }) => teardown()),
         sut: async (): Promise<void> => {
-          await pool.next().checkout({ rev, force: true });
+          await pool.get().next().checkout({ rev, force: true });
         },
       };
     },

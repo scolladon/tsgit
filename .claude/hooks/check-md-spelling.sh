@@ -7,7 +7,7 @@
 
 set -euo pipefail
 
-FILE_PATH="${CLAUDE_FILE_PATH:-}"
+FILE_PATH=$(jq -r '.tool_input.file_path // empty')
 
 if [[ -z "$FILE_PATH" || "$FILE_PATH" != *.md ]]; then
   exit 0
@@ -23,6 +23,12 @@ fi
 # cspell.json and node_modules.
 ROOT=$(git -C "$(dirname "$FILE_PATH")" rev-parse --show-toplevel 2>/dev/null || true)
 if [[ -z "$ROOT" || ! -f "$ROOT/cspell.json" || ! -x "$ROOT/node_modules/.bin/cspell" ]]; then
+  exit 0
+fi
+
+# Another checkout's cspell is its own executable: run only the one of a
+# worktree this repository registered.
+if ! git -C "$(dirname "$0")" worktree list --porcelain | grep -xF "worktree $ROOT" >/dev/null; then
   exit 0
 fi
 

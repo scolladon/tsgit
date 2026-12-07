@@ -42,7 +42,8 @@ export interface BenchComparison {
    */
   readonly baseline?: () => Promise<void> | void;
   /**
-   * Runs once after the scenario's last measurement. This is the ONLY cleanup
+   * Runs after the measured run of each bench that carries it: both when a
+   * `setup` is given, the scenario's last one otherwise. This is the ONLY cleanup
    * that fires under `vitest bench`: the benchmark runner never calls
    * `afterAll`, so a handle or scratch copy released there is never released.
    * tinybench does not await it — remove directories synchronously. It also
@@ -52,10 +53,30 @@ export interface BenchComparison {
    * `bench:fixture -- --prune` once its process is gone.
    */
   readonly teardown?: () => Promise<void> | void;
+  /**
+   * Builds the scenario's fixture: awaited and unmeasured, before the bench's
+   * first call, and never for a filtered-out bench. With a baseline, BOTH
+   * benches carry the same `setup` and `teardown`, so each builds its own
+   * fixture and removes it, whichever one a filter keeps. Without a `setup`,
+   * the teardown rides on the last bench only.
+   */
+  readonly setup?: () => Promise<void> | void;
 }
 
-type Teardown = () => Promise<void> | void;
+type Hook = () => Promise<void> | void;
+type Teardown = Hook;
 type HookMode = 'warmup' | 'run';
+
+interface BenchHooks {
+  readonly setup: Hook | undefined;
+  readonly teardown: Hook | undefined;
+}
+
+/** tinybench calls the hook before warmup and before the measured run; the fixture is built once, at warmup. */
+const onWarmup =
+  (setup: Hook) =>
+  (mode: HookMode): Promise<void> | void =>
+    mode === 'warmup' ? setup() : undefined;
 
 /** tinybench calls the hook after warmup and after the measured run; cleanup waits for the run. */
 export const onMeasuredRun =
@@ -71,6 +92,7 @@ export const onMeasuredRun =
  */
 export interface MeasuredRunOptions extends BenchOptions {
   readonly throws: true;
+  readonly setup?: (task: unknown, mode: HookMode) => Promise<void> | void;
   readonly teardown?: (task: unknown, mode: HookMode) => Promise<void> | void;
 }
 
@@ -89,9 +111,15 @@ export const fixedRunOptions = (
   warmupIterations: fixed.warmup,
 });
 
-const throwingOptions = (teardown?: Teardown, fixed?: FixedIterations): MeasuredRunOptions => ({
+const throwingOptions = (
+  { setup, teardown }: BenchHooks,
+  fixed?: FixedIterations,
+): MeasuredRunOptions => ({
   ...(fixed === undefined ? {} : fixedRunOptions(fixed)),
   throws: true,
+  ...(setup === undefined
+    ? {}
+    : { setup: (_task: unknown, mode: HookMode) => onWarmup(setup)(mode) }),
   ...(teardown === undefined
     ? {}
     : { teardown: (_task: unknown, mode: HookMode) => onMeasuredRun(teardown)(mode) }),
@@ -102,17 +130,62 @@ export interface ScenarioHooks {
   readonly baseline: MeasuredRunOptions;
 }
 
-/** Every bench gets throwing options; the teardown rides on the scenario's LAST bench, so a baseline still measures on an intact scratch. */
-export const hooksFor = (comparison: BenchComparison, fixed?: FixedIterations): ScenarioHooks =>
-  comparison.baseline === undefined
-    ? {
-        tsgit: throwingOptions(comparison.teardown, fixed),
-        baseline: throwingOptions(undefined, fixed),
-      }
-    : {
-        tsgit: throwingOptions(undefined, fixed),
-        baseline: throwingOptions(comparison.teardown, fixed),
-      };
+const NO_HOOKS: BenchHooks = { setup: undefined, teardown: undefined };
+
+/**
+ * Every bench gets throwing options. With a `setup`, both benches carry the same
+ * `setup` and `teardown`: each builds its own fixture and removes it, so a filter
+ * that keeps one bench neither runs without a fixture nor strands one. Without a
+ * `setup` the teardown rides on the scenario's LAST bench, so a baseline still
+ * measures on the resource the factory built.
+ */
+export const hooksFor = (comparison: BenchComparison, fixed?: FixedIterations): ScenarioHooks => {
+  const { setup, teardown } = comparison;
+  if (comparison.baseline === undefined) {
+    return {
+      tsgit: throwingOptions({ setup, teardown }, fixed),
+      baseline: throwingOptions(NO_HOOKS, fixed),
+    };
+  }
+  if (setup !== undefined) {
+    return {
+      tsgit: throwingOptions({ setup, teardown }, fixed),
+      baseline: throwingOptions({ setup, teardown }, fixed),
+    };
+  }
+  return {
+    tsgit: throwingOptions(NO_HOOKS, fixed),
+    baseline: throwingOptions({ setup: undefined, teardown }, fixed),
+  };
+};
+
+/** A fixture built on demand: pass `setup` to the scenario, read `get` inside the measured calls. */
+export interface Prepared<T> {
+  /** Builds the fixture, replacing any previous one. */
+  readonly setup: () => Promise<void>;
+  /** Throws when read before `setup`, or after `release`. */
+  readonly get: () => T;
+  /** The scenario's `teardown`: disposes the fixture and forgets it, or does nothing when none is built. */
+  readonly release: (dispose: (fixture: T) => Promise<void> | void) => () => Promise<void> | void;
+}
+
+export const prepared = <T>(build: () => Promise<T>): Prepared<T> => {
+  let built: { readonly value: T } | undefined;
+  return {
+    setup: async () => {
+      built = { value: await build() };
+    },
+    get: () => {
+      if (built === undefined) throw new Error('bench fixture read before its setup ran');
+      return built.value;
+    },
+    release: (dispose) => () => {
+      const current = built;
+      built = undefined;
+      return current === undefined ? undefined : dispose(current.value);
+    },
+  };
+};
 
 export interface BenchScenarioOptions {
   /** Skip the whole scenario (missing fixture, Stryker sandbox, …). */
@@ -124,9 +197,10 @@ export interface BenchScenarioOptions {
 /**
  * Declare a benchmark scenario. `given` is the context phrase, `whenThen` the
  * action + expectation phrase; together they form the describe title. `build`
- * runs inside the describe body — it may boot fixtures, and must release them
- * through the returned `teardown`, since `afterAll` never fires under
- * `vitest bench` — and returns the `sut` (plus optional `baseline`) to measure.
+ * runs inside the describe body, for filtered-out scenarios too, so it must
+ * leave nothing behind: scratch directories and servers belong in the returned
+ * `setup` (see `prepared`), released through `teardown`, since `afterAll` never
+ * fires under `vitest bench`. Completing the shared cached fixture is fine. It returns the `sut` (plus optional `baseline`) to measure.
  */
 export const benchScenario = (
   given: string,

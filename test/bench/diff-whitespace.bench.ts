@@ -23,10 +23,10 @@
  * blob-level changes instead.
  */
 import { openRepository } from '../../src/index.node.js';
-import { benchScenario } from './support/bench-dsl.js';
-import { MEDIUM_FIXTURE } from './support/fixture-generator.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
+import { gitAvailable, MEDIUM_FIXTURE } from './support/fixture-generator.js';
 import { resolveScaledContext, scaledScenario } from './support/scaled-bench.js';
-import { buildWhitespacePairsScratch, type ScratchRepo } from './support/write-scratch.js';
+import { buildWhitespacePairsScratch } from './support/write-scratch.js';
 
 const ctx = await resolveScaledContext(MEDIUM_FIXTURE);
 
@@ -46,47 +46,44 @@ scaledScenario(
 benchScenario(
   'Given a scratch repo of 2,500 whitespace-only-modified file pairs, loose (as committed)',
   "When diff() compares HEAD~1 against HEAD recursively with ignoreWhitespace:'all', Then measure tsgit",
-  async () => {
-    const scratch = await buildWhitespacePairsScratch();
+  () => {
+    const scratch = prepared(() => buildWhitespacePairsScratch());
 
     const sut = async (): Promise<void> => {
-      await scratch.repo.diff({
+      await scratch.get().repo.diff({
         from: 'HEAD~1',
         to: 'HEAD',
         recursive: true,
         ignoreWhitespace: 'all',
       });
     };
-    return { teardown: (): void => scratch.disposeSync(), sut };
+    return {
+      setup: scratch.setup,
+      teardown: scratch.release((fixture) => fixture.disposeSync()),
+      sut,
+    };
   },
 );
-
-const resolvePackedScratch = async (): Promise<{ readonly scratch?: ScratchRepo }> => {
-  try {
-    return { scratch: await buildWhitespacePairsScratch({ packed: true }) };
-  } catch {
-    return {};
-  }
-};
-
-const packedScratchCtx = await resolvePackedScratch();
 
 benchScenario(
   'Given a scratch repo of 2,500 whitespace-only-modified file pairs, packed via `git repack -ad`',
   "When diff() compares HEAD~1 against HEAD recursively with ignoreWhitespace:'all', Then measure tsgit",
   () => {
-    const scratch = packedScratchCtx.scratch;
-    if (scratch === undefined) throw new Error('packed whitespace-pairs scratch unavailable');
+    const scratch = prepared(() => buildWhitespacePairsScratch({ packed: true }));
 
     const sut = async (): Promise<void> => {
-      await scratch.repo.diff({
+      await scratch.get().repo.diff({
         from: 'HEAD~1',
         to: 'HEAD',
         recursive: true,
         ignoreWhitespace: 'all',
       });
     };
-    return { teardown: (): void => scratch.disposeSync(), sut };
+    return {
+      setup: scratch.setup,
+      teardown: scratch.release((fixture) => fixture.disposeSync()),
+      sut,
+    };
   },
-  { skip: packedScratchCtx.scratch === undefined },
+  { skip: ctx.fixture === undefined || !(await gitAvailable()) },
 );

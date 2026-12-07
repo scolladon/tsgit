@@ -24,50 +24,56 @@ import * as git from 'isomorphic-git';
 import type { ObjectId } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import { setupSmallRepo } from './fixtures.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { removeSync } from './support/fixture-scratch.js';
-
-const fixture = await setupSmallRepo({ commits: 50 });
-const blobId = fixture.firstBlobId as ObjectId;
 
 benchScenario(
   'Given a fresh repository opened per call (cold LRU cache)',
   'When readBlob() reads a blob, Then compare tsgit against isomorphic-git',
   () => {
+    const fixture = prepared(() => setupSmallRepo({ commits: 50 }));
     const sut = async (): Promise<void> => {
-      const repo = await openRepository({ cwd: fixture.cwd });
+      const { cwd, firstBlobId } = fixture.get();
+      const repo = await openRepository({ cwd });
       try {
-        await repo.primitives.readBlob(blobId);
+        await repo.primitives.readBlob(firstBlobId as ObjectId);
       } finally {
         await repo.dispose();
       }
     };
     return {
+      setup: fixture.setup,
+      teardown: fixture.release(({ cwd }) => removeSync(cwd)),
       sut,
       baseline: async (): Promise<void> => {
-        await git.readBlob({ fs, dir: fixture.cwd, oid: fixture.firstBlobId });
+        const { cwd, firstBlobId } = fixture.get();
+        await git.readBlob({ fs, dir: cwd, oid: firstBlobId });
       },
     };
   },
 );
 
-// This scenario owns the shared fixture's removal, so it must stay the last
-// one in the file: a scenario added after it would read a deleted directory.
 benchScenario(
   'Given a repository handle opened once and reused across calls',
   'When readBlob() reads a blob on the open handle, Then compare tsgit against isomorphic-git',
-  async () => {
-    const repo = await openRepository({ cwd: fixture.cwd });
+  () => {
+    const opened = prepared(async () => {
+      const fixture = await setupSmallRepo({ commits: 50 });
+      return { fixture, repo: await openRepository({ cwd: fixture.cwd }) };
+    });
 
     return {
-      teardown: async (): Promise<void> => {
+      setup: opened.setup,
+      teardown: opened.release(async ({ fixture, repo }) => {
         removeSync(fixture.cwd);
         await repo.dispose();
-      },
+      }),
       sut: async (): Promise<void> => {
-        await repo.primitives.readBlob(blobId);
+        const { fixture, repo } = opened.get();
+        await repo.primitives.readBlob(fixture.firstBlobId as ObjectId);
       },
       baseline: async (): Promise<void> => {
+        const { fixture } = opened.get();
         await git.readBlob({ fs, dir: fixture.cwd, oid: fixture.firstBlobId });
       },
     };

@@ -9,7 +9,7 @@ import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
 import { openRepository, type Repository } from '../../src/index.node.js';
 import { setupSmallRepo, writeManyRefs } from './fixtures.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { removeSync } from './support/fixture-scratch.js';
 
 const BRANCH_COUNT = 1_000;
@@ -38,15 +38,16 @@ const setupLooseBranchesFixture = async (): Promise<LooseBranchesFixture> => {
 benchScenario(
   `Given a repository with ${BRANCH_COUNT} loose branches`,
   `When branch.list() lists ${BRANCH_COUNT} loose branches, Then measure tsgit`,
-  async () => {
-    const fixture = await setupLooseBranchesFixture();
+  () => {
+    const fixture = prepared(setupLooseBranchesFixture);
     return {
-      teardown: async (): Promise<void> => {
-        removeSync(fixture.cwd);
-        await fixture.repo.dispose();
-      },
+      setup: fixture.setup,
+      teardown: fixture.release(async ({ cwd, repo }) => {
+        removeSync(cwd);
+        await repo.dispose();
+      }),
       sut: async (): Promise<void> => {
-        await fixture.repo.branch.list();
+        await fixture.get().repo.branch.list();
       },
     };
   },

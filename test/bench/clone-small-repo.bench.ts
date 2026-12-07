@@ -6,8 +6,8 @@
  * is apples-to-apples.
  *
  * Lifecycle:
- *  - The `http.Server` is booted once in the scenario body and closed in
- *  the scenario's teardown. Per-iter server boot would dominate the measurement.
+ *  - The `http.Server` is booted once in the scenario's setup and closed in
+ *  its teardown. Per-iter server boot would dominate the measurement.
  *  - Each iter mkdtemps a fresh target dir; tmpdirs are collected and
  *  removed in bulk by the scenario's teardown so cleanup time does not enter the
  *  sampled distribution.
@@ -24,7 +24,7 @@ import * as path from 'node:path';
 import * as git from 'isomorphic-git';
 import gitHttp from 'isomorphic-git/http/node';
 import { openRepository } from '../../src/index.node.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { removeSync } from './support/fixture-scratch.js';
 import { findGitHttpBackend, startGitHttpBackend } from './support/http-backend-server.js';
 
@@ -50,9 +50,11 @@ const SKIP = RUNNING_UNDER_STRYKER || !GIT_HTTP_BACKEND_AVAILABLE || !FIXTURE_AV
 benchScenario(
   'Given a local git-http-backend serving a 5-commit repo',
   'When clone() fetches the full pack, Then compare tsgit against isomorphic-git',
-  async () => {
-    const server = await startGitHttpBackend({ projectRoot: FIXTURE_DIR });
-    const url = `http://127.0.0.1:${server.port}/source.git`;
+  () => {
+    const backend = prepared(async () => {
+      const server = await startGitHttpBackend({ projectRoot: FIXTURE_DIR });
+      return { server, url: `http://127.0.0.1:${server.port}/source.git` };
+    });
     const tmpdirs: string[] = [];
 
     const sut = async (): Promise<void> => {
@@ -68,21 +70,22 @@ benchScenario(
         },
       });
       try {
-        await repo.clone({ url });
+        await repo.clone({ url: backend.get().url });
       } finally {
         await repo.dispose();
       }
     };
     return {
-      teardown: async (): Promise<void> => {
-        for (const dir of tmpdirs) removeSync(dir);
+      setup: backend.setup,
+      teardown: backend.release(async ({ server }) => {
+        for (const dir of tmpdirs.splice(0)) removeSync(dir);
         await server.close();
-      },
+      }),
       sut,
       baseline: async (): Promise<void> => {
         const dir = await mkdtemp(path.join(os.tmpdir(), 'iso-bench-clone-'));
         tmpdirs.push(dir);
-        await git.clone({ fs, http: gitHttp, dir, url, singleBranch: true });
+        await git.clone({ fs, http: gitHttp, dir, url: backend.get().url, singleBranch: true });
       },
     };
   },
