@@ -3,7 +3,7 @@
 > Brief: backlog 32.43 — a path whose mode changed on one side and whose content changed on the
 > other must merge as git's ort merges it: blob id and mode resolved separately, with no content
 > merge and no driver call when the blob ids settle the content.
-> Status: revised against R-1356–R-1359; no decision open
+> Status: revised against R-1356–R-1360; one decision open (DC6)
 
 ## Context
 
@@ -55,9 +55,9 @@ DOCTRINE D-2 and D-5 (fold whole, however rare the state), D-6 (a verdict change
 4. Sides of different kinds keep today's outcomes (distinct types, type change).
 5. The `octopus` and `resolve` strategies keep today's outcomes: git's `git-merge-one-file`
    conflicts on these paths, and tsgit already matches it through other code.
-6. A mode-clash conflict settled on the entry our tree holds at that path leaves the file alone: not
-   judged for local changes, not written, its blob not read (R-1359). A skip-worktree file is the
-   exception, as in git.
+6. A conflicted path whose merge result equals our tree's entry leaves the file alone, whatever the
+   conflict type: not judged for local changes, not written, its blob not read (R-1359, R-1360). A
+   skip-worktree file is the exception, as in git.
 
 ## Design
 
@@ -143,36 +143,59 @@ An autostash conflict today leaves stages 1-3 behind a successful merge or rebas
 one: git conflicts with stages 1-3; tsgit matches today and in the prototype. They go through
 `octopus-entry.ts`, which this change does not touch. `-s ours` matches.
 
-**The file of a mode-clash conflict (R-1359).** git's ort checks out HEAD's tree against the result's, and
-an equal entry is no change: the file is neither checked nor written. Two groups follow:
+**Which conflicted paths are held (R-1359, R-1360).** git's ort checks out HEAD's tree against the
+result's, the tree `AUTO_MERGE` names. A path with an equal entry is no change: neither checked, written
+nor read. Such a path is **held**; any other is **changed**. 490 rows: 58 shapes, summed up below, through `merge`
+and `cherry-pick`, work file clean, edited, deleted, exec bit only, and our blob missing where git
+reads none. main matches 291, the prototype 443; the 47 others differ on main too and are in *Out of scope*.
 
-- **held**: the settled entry equals ours. A1, K3, and K2 with ours `B644` / theirs `A755`;
-- **changed**: it does not. K2 with ours `A644` / theirs `B755`.
+| Conflict | Held path | Changed path |
+|---|---|---|
+| content with markers; add/add text | none | the path |
+| binary, `-merge`, with or without a base | the path, when the merged mode is ours | the path, when theirs alone set the exec bit |
+| driver exiting non-zero | the path, when the driver left our bytes | the path, when it wrote others |
+| mode clash (A1, K3, K2 with ours `B644` / theirs `A755`) | the path | K2 with ours `A644` / theirs `B755` |
+| two symlinks, any base | the path | none |
+| modify/delete | ours kept, regular, executable or link | theirs kept |
+| distinct types (file, symlink) | our **link** at `f`; their file still goes to `f~<theirs>` | our **file**: it moves to `f~HEAD` |
+| rename/delete | ours renamed, edited or not | theirs renamed |
+| rename/rename 1to2 | our destination, when the merged blob and mode are ours; the vacated source | their destination; ours when theirs edited or changed the mode |
+| rename/add | the path, when binary | the path, when text (markers) |
+| rename/rename 2to1, text | none | the path |
+| rename and content | the path, when ours renamed and the merge is binary | otherwise |
+| file/directory | none | our file moves to `f~HEAD`: refused when edited. Their file to `f~<theirs>` |
+| file location | none | both spellings |
+| gitlink modify/delete | a gitlink is never judged: same before and after | same |
+| gitlink / file (`type-change`, `add-add`) | ours gitlink | **ours file**: git moves it to `f~HEAD`, refused when edited |
+| two gitlinks | ours | tsgit refuses the type (`UNSUPPORTED_OPERATION`), before and after |
 
-210 rows: the settled blob present and missing; clean, edited, deleted and exec-bit-only work file;
-`merge`, `cherry-pick`, `revert`, `stash apply`, `rebase`. Prototype: 199 match; the 11 others are named
-below. tsgit on main: 44 match.
+A vacated rename source is in neither tree, so an untracked file there no longer refuses; git keeps it.
+Of a distinct-types conflict one path may be held and the other not, so the rule is per path.
 
-| Row | Group, work file, blob | git 2.56.1 | tsgit today | Prototype |
+360 more rows: `revert`, `stash apply`, skip-worktree and sparse states, `--abort`, `--autostash`,
+renormalization, `-s resolve`, `-s octopus`. main matches 184, the prototype 332; the 28 others differ on main too. And the
+210 rows of the mode clash alone: main 44, the prototype 202; the 8 others are H2 and H8 under `rebase`, and the debris of H8.
+
+| Row | Held path: work file, blob | git 2.56.1, all held types | tsgit today | Prototype |
 |---|---|---|---|---|
-| H1 | held, clean, present | exit 1; the unmerged stages; file = ours; `AUTO_MERGE` = settled id at our mode; status `AA` (A1) or `UU` | same (K2: markers) | match |
-| H2 | held, clean, **missing** | as H1 | `OBJECT_NOT_FOUND`, no stages | match, but `rebase` |
-| H3 | held, **edited**, present or missing | as H1, **the edit is kept** | `WORKING_TREE_DIRTY`, nothing written | match |
-| H4 | held, **exec bit only**, either | as H1, the file keeps its own bit | `WORKING_TREE_DIRTY` | match |
-| H5 | held, **deleted**, either | as H1, **the file stays absent** | file written again; missing: `OBJECT_NOT_FOUND` | match |
-| H6 | changed, clean or deleted, present | exit 1; stages 1-3; file = B at our mode | markers | match |
-| H7 | changed, edited or exec bit only, either | refused, nothing written | refused when both blobs are present | match |
-| H8 | changed, clean, **missing** | dies reading B | `OBJECT_NOT_FOUND` | refused too; git leaves other debris |
-| H9 | `rebase`, held or changed, dirty | refused before it starts | same | match |
+| H1 | clean, present | exit 1; the unmerged stages; file = ours; `AUTO_MERGE` = our entry at the path | same (K2: markers) | match |
+| H2 | clean, **missing** | as H1 | `OBJECT_NOT_FOUND`, no stages | match, but `rebase` |
+| H3 | **edited**, present or missing | as H1, **the edit is kept** | `WORKING_TREE_DIRTY`, nothing written | match |
+| H4 | **exec bit only**, either | as H1, the file keeps its own bit | `WORKING_TREE_DIRTY` | match |
+| H5 | **deleted**, either | as H1, **the file stays absent** | file written again; missing: `OBJECT_NOT_FOUND` | match |
+| H6 | changed path, clean or deleted | exit 1; stages; file = the result | same (K2: markers) | match |
+| H7 | changed path, edited or exec bit only | refused, nothing written | same when the blobs are present | match |
+| H8 | changed path, blob **missing** | dies reading it | `OBJECT_NOT_FOUND` | refused too; git leaves other debris |
+| H9 | `rebase`, dirty | refused before it starts | same | match |
 
-Unmerged stages carry no stat data in either tool, so there is none to compare. H2 under `rebase`: git
-stops with the conflict; tsgit throws while computing patch ids, before it merges (see *Out of scope*).
-The 11 rows are H2 and H8 under `rebase`, and the debris of H8.
+Unmerged stages carry no stat data in either tool. git reads both sides of a binary or driver merge, so
+H2 concerns the other held types. H2 under `rebase`: git stops; tsgit throws while computing patch ids,
+before it merges (see *Out of scope*).
 
 Where the file would have to be put back or removed (`merge` and `cherry-pick`, some with
-`stash apply`; all match in the prototype unless said):
+`stash apply`; all match in the prototype unless said). H10-H16 hold for every held type:
 
-| Row | State, held | git 2.56.1 |
+| Row | State, held path | git 2.56.1 |
 |---|---|---|
 | H10 | skip-worktree bit, no sparse checkout, or a path outside the patterns; file absent | file **written**; blob missing → refused |
 | H11 | as H10, the file present and edited (bit set by hand, or `sparse.expectFilesOutsideOfPatterns`) | file **overwritten**, no refusal |
@@ -191,8 +214,28 @@ Where the file would have to be put back or removed (`merge` and `cherry-pick`, 
 | H24 | directory rename brings our `d/n` onto their `e/n` | `e/n` written: HEAD has no `e/n`. Missing → refused |
 | H25 | rename/add: we moved `f` to `g`; theirs edits `f` to B and adds `g` = B at 755 | **changed**: our *side* is B, HEAD's `g` is A. Edited `g` → refused |
 
-When a missing blob does stop `merge` (H10, H12, H24), tsgit leaves an `AUTO_MERGE` that git clears;
-that is so for any unreadable blob, today and after.
+When a missing blob does stop `merge` (H8, H10, H12, H24), tsgit leaves an `AUTO_MERGE` that git clears;
+that is so for any unreadable blob, today and after. On a mode clash today's throw comes earlier, from the
+content merge, so four `merge` rows that match today gain this difference.
+
+**Local edits: what stops being protected.** Today tsgit refuses every row of this table.
+
+| Row | git 2.56.1, and tsgit after | Edits |
+|---|---|---|
+| H3, H4, every held type, every command; an untracked file at a vacated rename source | stops with the conflict | **kept** |
+| H13, H15, H17 | stops with the conflict | **kept** |
+| **L1** = H11: a skip-worktree file present and edited, with no sparse checkout, or outside the patterns under `sparse.expectFilesOutsideOfPatterns` | overwritten by our blob at the stop | **lost** |
+| **L2**: H3 followed by `merge --abort` or `cherry-pick --abort` | the file goes back to HEAD's; the untracked file at the vacated source is deleted | **lost at the abort** |
+
+Proofs: L1, 16 rows (binary, add/add binary, driver, symlinks, modify/delete, distinct types,
+rename/delete, rename/rename; each with the bit set by hand and out of the patterns) through both commands;
+git exits 1 and the file holds our blob, `loc\n` gone. L2, 6 shapes through both commands; git exits 0,
+`status` is empty, the file holds HEAD's blob. Both losses are copied from git (D-4).
+The abort code does not change; only the state it can now meet is new. `merge` saves the edits in an unreachable stash commit before it starts, as git does.
+
+**`AUTO_MERGE` after a refused `merge`.** It holds the *edited* file, in git and in tsgit alike: git's
+`restore_state` runs `stash apply --index` after the failed strategy, and that merge writes `AUTO_MERGE`.
+tsgit's `rewind` does the same. `cherry-pick` restores nothing and leaves none, in both. Not a defect.
 
 ### The rule, shared
 
@@ -252,106 +295,133 @@ precedes the gitlink, symlink and kind-changed arms but never a distinct-types o
 
 `applyMergeToWorktree` runs `rejectUnsupported` over the conflicts; a settled path is no longer one.
 
+### The file a conflict leaves, in one place
+
+Today six functions in two writers each restate which blob and mode a conflict leaves at which path. The
+held test needs that same answer, so it gets one home, `src/domain/merge/conflict-files.ts` (pure, not in
+the public barrel):
+
+```ts
+/** What a checkout of the merge result writes: a named blob, or bytes the domain cannot name. */
+export type ConflictFile = Extract<MergeOutcome, { status: 'resolved-known' | 'resolved-merged' }>;
+
+const knownFile = (path?: FilePath, id?: ObjectId, mode?: FileMode): ReadonlyArray<ConflictFile> =>
+  path === undefined || id === undefined || mode === undefined
+    ? []
+    : [{ status: 'resolved-known', path, id, mode }];
+
+/** The entries a conflict leaves in the merge result. */
+export const conflictFiles = (conflict: MergeConflict): ReadonlyArray<ConflictFile> => {
+  const { path, ourId, theirId, ourMode, theirMode, conflictContent: bytes } = conflict;
+  if (recordsOwnPaths(conflict)) {
+    return [
+      ...knownFile(conflict.ourPath, ourId, ourMode),
+      ...knownFile(conflict.theirPath, theirId, theirMode),
+    ];
+  }
+  const mode = conflict.mergedMode ?? ourMode ?? theirMode;
+  if (bytes !== undefined && mode !== undefined) {
+    return [{ status: 'resolved-merged', path, bytes, mode }];
+  }
+  return knownFile(path, conflict.mergedId ?? ourId ?? theirId, mode);
+};
+```
+
+A `ConflictFile` is a `MergeOutcome`, so the writers of clean outcomes write it and the index-entry
+builders name it:
+
+| Reader | Becomes |
+|---|---|
+| `conflictResultTree` (`AUTO_MERGE`) | `blobBackedEntries([...outcomes, ...files])`, `merged`, `mergedBlobEntries(ctx, files)` |
+| `resultAttributeLookup` | the attribute filter over `[...outcomes, ...files]` |
+| `writeConflictWorktree` (`apply-merge-to-worktree.ts`) | `writeChangedOutcome` per file |
+| `writeConflictingWorkingTree` (`merge-worktree-write.ts`) | one `WaveWrite` per conflict, running `writeOutcomeToTree(file, undefined, …)` over its files **in order**: our file reaches `f~HEAD` before `f` is replaced. No matcher: a conflict is written outside the patterns too |
+| `survivingPathsOf` | takes the files for the conflicts; a vacated rename source keeps no directory alive |
+
+Deleted: `conflictBytes`, `writeMarkedConflict`, `writeValidatedConflict`, `gitlinkSurvivorId`,
+`conflictBlobId`, `distinctTypesLeaves`, `conflictLeaves`, both `SURVIVOR_CONFLICT_TYPES`, `conflictWave`,
+`writeConflictToTree`, `readOursBlob`, `READ_BLOB_OPTS`, `materialiseMarkedOrOurs`,
+`materialiseConflictBytes`, and `write-distinct-types-sides.ts`, with their Stryker markers. The prototype
+of the whole change is about 120 lines shorter than main. One row changes: `merge -X renormalize` of a `-merge`
+file now writes the normalized bytes, as git does; it wrote our raw blob.
+
 ### `mergedId` (R-1357)
 
-`MergeConflict` gains, beside `mergedMode`:
+Still needed, for K2 and G2 **changed** only: there the result is *theirs'* blob at *our* mode, our id
+equals the base's, and the domain, which holds no bytes, cannot say so in `conflictContent`. Held clashes
+would do without it (`ourId` is the settled id). `MergeConflict` gains, beside `mergedMode`:
 
 ```ts
 /** Blob settled without a content merge when only the modes clash; the file holds it, the stages keep their own. */
 readonly mergedId?: ObjectId;
 ```
 
-Readers, each `conflict.mergedId ?? conflict.ourId` where it reads `conflict.ourId` today, after the
-`conflictContent` test:
+One reader, `conflictFiles`. It takes no part in the held test.
 
-- `src/application/commands/internal/merge-worktree-write.ts` `readOursBlob` — the file, for `merge`;
-- `src/application/primitives/apply-merge-to-worktree.ts` `conflictBytes` (final arm) — the file, other consumers;
-- the same file, `conflictBlobId` (final return) — `AUTO_MERGE` and the result's `.gitattributes`.
+### A file left alone (R-1359, R-1360)
 
-Without it the domain, which holds no bytes, cannot say "theirs' blob" when ours' id equals the
-base's (K2, G2): those readers fall back to ours.
+New `src/application/primitives/internal/left-alone.ts`, two functions.
 
-`conflictBytes` carries a Stryker marker claiming that skipping its final arm changes nothing, because
-the file already holds ours. H6 makes the claim false: delete the marker.
-
-### A file left alone (R-1359)
-
-**Every reach for the blob, on the way to the conflict:**
-
-| Step | Today | After |
-|---|---|---|
-| content merge, driver | reads both sides | not reached (R-1356) |
-| `findWouldOverwrite` → `compareAndRefresh`, over `changed` | judges the file, so refuses H3 and H4 | path not in `changed` |
-| `materialiseConflictBytes` → `readOursBlob` (`merge`) | reads it | conflict not handed to the write wave |
-| `conflictBytes` (other commands) | reads it | same |
-| `writer.writeBytes`: attributes, EOL, smudge | converts | same |
-| `conflictResultTree` → `conflictBlobId` → `AUTO_MERGE` | id only; trees are written without reading blobs | unchanged |
-| `createMergeResultWriter` → `resultAttributeLookup` | id only, unless the path is `.gitattributes` (H21, right as it is) | unchanged: keeps the **whole** conflict list |
-| `withConflictStopStats` | stage 0 only | unchanged |
-| `retireSparseMovers` | skips every conflicted path | skips only the written ones (H14) |
-| `computePatchId` (`rebase`) | reads it | unchanged, out of scope |
-
-**Change 1 — not judged.** `changedPaths` (`src/application/primitives/find-would-overwrite.ts`),
-signature unchanged, skips such a conflict:
+**1. The predicate**, before the local-change judgment:
 
 ```ts
-/** A mode clash settled on the entry ours' tree holds there: git's checkout sees no change. */
-const leavesOurFile = (conflict: MergeConflict, ours: ReadonlyMap<FilePath, TreeSide>): boolean => {
-  if (conflict.mergedId === undefined) return false;
-  const held = ours.get(conflict.path);
-  return held?.id === conflict.mergedId && held.mode === conflict.ourMode;
-};
+/** The conflicted paths whose merge result is the entry ours' tree already holds: git's checkout sees no change there. */
+export const pathsKeptAsOurs = async (
+  ctx: Context, conflicts: ReadonlyArray<MergeConflict>, ours: ReadonlyMap<FilePath, TreeSide>,
+): Promise<ReadonlySet<FilePath>>;
 ```
 
-`TreeSide` names the existing inline `{ readonly id: ObjectId; readonly mode: FileMode }`. The test
-reads **our tree at the path**, never `conflict.ourId`: H24 and H25 have equal ids and a file to write.
+For each path of `conflictedPaths(conflict)` — `conflict.path` and its recorded paths — it compares the
+`ConflictFile` there with `ours.get(path)`: mode first, then id; two absences are equal. No type list, and
+the mode clash is one case. It reads **our tree**, never `conflict.ourId`: in H24 and H25 the ids agree and
+there is a file to write.
 
-**Change 2 — not written.** New `src/application/primitives/internal/written-conflicts.ts`:
+A `resolved-known` file has its id. A `resolved-merged` one (`binary`, whose bytes are ours', and a driver's
+output) is named by `serializeAndHash`, reading and writing nothing. Writing the blob here instead would
+probe the object store before the first file is written, which a unit test about an unreadable alternate
+forbids.
+
+One guard: a conflict that keeps **sides of two kinds at one path** (`type-change`, and `add-add` of a
+gitlink and a file) is never held. There git moves our file aside and so refuses an edited one; tsgit keeps
+it at the path, and the bare predicate would drop that refusal (DC6):
 
 ```ts
-interface ConflictStop {
-  readonly changed: ReadonlySet<FilePath>;
-  readonly currentIndex: GitIndex;
-  readonly sparse: SparseMatcher | undefined;
-}
-
-/** The conflicts whose file the stop writes: all but a mode clash our file already settles. */
-export const writtenConflicts = (
-  ctx: Context, conflicts: ReadonlyArray<MergeConflict>, stop: ConflictStop,
-): Promise<ReadonlyArray<MergeConflict>>;
+const mixesKinds = ({ ourMode, theirMode, ...conflict }: MergeConflict): boolean => …
+// !recordsOwnPaths, both modes defined, !isSameKind(ourMode, theirMode)
 ```
 
-A conflict is written when:
+**2. The skip-worktree exception**, at the stop:
 
-1. `mergedId === undefined`, or `changed` holds its path; else
-2. its index entry has the skip-worktree bit, and either `isExcluded` holds or there is no `sparse`
-   (H10, H11); else
-3. it has the bit and `lstatIfPresent` finds nothing at the path (H12).
+```ts
+/** Those the stop leaves alone: a skip-worktree file is written all the same, as git's merge checks it out. */
+export const pathsLeftAlone = async (
+  ctx: Context, kept: ReadonlySet<FilePath>,
+  stop: { readonly index: () => Promise<GitIndex>; readonly sparse: SparseMatcher | undefined },
+): Promise<ReadonlySet<FilePath>>;
+```
 
-Otherwise it is not (H2-H5, H13-H17). With no conflict past test 1 it returns `conflicts` before it
-looks at the index. `sparse` is the judging matcher both writers already hold.
+It returns `kept` at once when empty (a unit test forbids the index read otherwise). Else it drops a path
+whose index entry has the bit and which is outside the patterns, or without any (H10, H11), or absent from
+disk by `lstatIfPresent` (H12). `sparse` is the judging matcher both writers already hold.
 
-**Change 3 — the callers.**
+**Callers:**
 
 | Caller | Change |
 |---|---|
-| `materialiseConflict` (`apply-merge-to-worktree.ts`) | computes `written` after `mergeEntryKinds`; passes it to `writeConflictWorktree` and as `retireSparseMovers`' `conflicts`. The path gate, `conflictResultTree` and `buildUnmergedIndex` keep `merged.conflicts` |
-| `writeConflictWorktree` (private) | its `conflicts` become `{ recorded, written }`: `recorded` goes to `createMergeResultWriter`, `written` to everything else, `survivingPathsOf` included (H19) |
-| `writeConflictState` (`merge.ts`) | computes `written` under the index lock; passes it to `writeConflictingWorkingTree` and `retireOnConflictStop`. `conflictResultTree`, `writeStopState` and `buildConflictIndexEntries` keep `result.conflicts` |
-| `writeConflictingWorkingTree` (`merge-worktree-write.ts`) | same `{ recorded, written }` parameter |
-| `writeOctopusConflict` (`octopus-worktree.ts`) | passes its `marked` list as both: it never builds a `mergedId` |
+| `changedPaths` (`find-would-overwrite.ts`) | takes `kept`, a fourth parameter that defaults to the empty set; a conflict adds `conflictedPaths(conflict)` minus `kept`. `displacesOurFile` goes |
+| `conflictedPaths` | the private helper of `sparse-movers.ts` moves beside `recordedPaths` (`src/domain/diff/index-diff.ts`), per conflict |
+| `applyMergeToWorktree` | `kept` before `changedPaths`; passed to `materialiseConflict` |
+| `materialiseConflict` | `leftAlone` after `mergeEntryKinds`; passed to `writeConflictWorktree` and `retireSparseMovers` |
+| `persistConflictState`, `writeConflictState` (`merge.ts`) | the same, `leftAlone` computed under the index lock |
+| both writers | gain `leftAlone`, and filter the files they write. `conflicts` stays whole for `createMergeResultWriter` (H21) and `removeDisplacedFile` |
+| `retireSparseMovers`, `retireOnConflictStop` | gain `leftAlone`: such a path may retire (H14) |
+| `writeOctopusConflict` | no `kept`, an empty `leftAlone`: `git-merge-one-file` writes these files, and tsgit matches it |
 
-`writeConflictToTree`, `writeMarkedConflict`, `readOursBlob` and `conflictBytes` need nothing more than
-`mergedId`: an unwritten conflict does not reach them. H11 needs no force flag, since the path is not
-judged and the writer replaces what it finds.
+`validateMergeWritePaths`, the unmerged index, `AUTO_MERGE` and `withConflictStopStats` are unchanged.
 
 Comments that become wrong: "a conflict is always written" (`isMaterialised`), "A conflicted path is
-always written, so it never retires" (`conflictedPaths` in `sparse-movers.ts`), "Conflicted paths are
-materialised even when sparse-excluded" (`writeConflictingWorkingTree`), and the header of
-`find-would-overwrite.ts`.
-
-The prototype of all three changes passes 4 932 of 4 933 unit tests (`test/unit/domain/merge`, the merge,
-sequencer, stash and sparse suites); the one failure is the re-expected row named below.
+always written, so it never retires" (`sparse-movers.ts`), "Conflicted paths are materialised even when
+sparse-excluded" (`writeConflictingWorkingTree`), and the header of `find-would-overwrite.ts`.
 
 ### rename/add source (R-1358)
 
@@ -375,22 +445,26 @@ source's type. Argument order is immaterial: a rename keeps its source's kind, s
 
 | Surface | Change |
 |---|---|
-| Result kinds | `conflict` → the clean kind on P2, P3, P9, P14, P16, K1, K4, G1, G3, R1-R4; a throw → clean on P12, P13, P15; a throw → `conflict` on H2-H5 and H11 |
-| Work file | held mode clash: kept as found (H3-H5), removed when outside the sparse patterns (H14) |
-| Local changes | a held mode clash no longer raises `WORKING_TREE_DIRTY` / `would-overwrite`; it does on K2 changed (H7), and whenever another path the merge changes is dirty |
+| Result kinds | `conflict` → the clean kind on P2, P3, P9, P14, P16, K1, K4, G1, G3, R1-R4; a throw → clean on P12, P13, P15; a throw → `conflict` on H2-H4, H11, H13, H15 |
+| Work file | held path: kept as found (H3-H5), removed when outside the sparse patterns (H14), overwritten when skip-worktree (L1) |
+| Local changes | a held path no longer raises `WORKING_TREE_DIRTY` / `would-overwrite`; a changed one does (H7). An `--abort` can now discard edits the merge let stand (L2): say so in the `merge` and `cherry-pick` docs |
 | `conflicts[].type` | no new value; on K2, K3 and A1 the type stays `content` / `add-add` |
 | `contentVerdict` | `'clean'` on every mode clash. Today a binary one says `'binary'` (or its type is `binary`). No code in `src` reads it |
-| `conflictContent` | absent on a mode clash; readers fall back to `mergedId` |
+| `conflictContent` | absent on a mode clash |
 | Public types | `mergedId?` added; no public signature changes |
-| Cost | strictly fewer blob reads; one kind test and at most three string compares per path both sides hold and changed. A conflict stop holding a held mode clash reads the index once more; others read nothing more |
+| Cost | strictly fewer blob reads; one kind test and at most three string compares per path both sides hold and changed. A conflict whose bytes are in memory is hashed once more; a `merge` stop with a held path reads the index once more |
 
 ### Documents and tests that pin the old behaviour
 
-- `test/unit/domain/merge/merge-renames.test.ts`, "Given a rename whose source the other side only
-  made executable, onto its own addition" expects `mergedSource`. It is the only unit test of the
-  merge families that fails under the prototype (1 120 others pass: `test/unit/domain/merge`,
-  `merge.test.ts`, `apply-merge*`, `merge-colliding*`, `build-content*`). New expectation:
-  theirs holds `{ id: ID_OTHER, mode: EXECUTABLE }`.
+- Unit tests, from the prototype over 4 933 of them (merge, sequencer, stash, sparse suites). 37 call a
+  deleted function directly (`materialiseConflictBytes`, `writeConflictToTree`, `writeMarkedConflict`):
+  one table over `conflictFiles` replaces them. Three more fail:
+  - `merge-renames.test.ts`, "Given a rename whose source the other side only made executable, onto its
+    own addition": theirs now holds `{ id: ID_OTHER, mode: EXECUTABLE }`;
+  - `apply-merge-to-worktree.test.ts`, "distinct types (symlink ours, regular theirs)": put our link on
+    disk in the fixture, the merge no longer writes it;
+  - `conflictResultTree`, "a type whose path no side survives": a state no merge builds; delete it.
+- `find-would-overwrite.test.ts`, "where theirs moved its file aside": pass `kept` holding the directory's path.
 - `docs/design/diff-and-merge.md` section 8: the `ContentMergeContext` comment leaves the mode-only
   short-circuit to the caller, and the "invoked iff" comment does not mention ids. Correct both.
 - `three-way-tree.ts`: the `resolveMode` precondition comment goes with the function.
@@ -400,17 +474,23 @@ source's type. Argument order is immaterial: a rename keeps its source's kind, s
 
 ## Decision candidates
 
-None open. Settled:
+Settled:
 
 | # | Choice | Ruling |
 |---|---|---|
 | DC1 | The short-circuit stands after the same-kind test, for any base | R-1356 |
-| DC2 | Optional `MergeConflict.mergedId`, three readers | R-1357 |
+| DC2 | Optional `MergeConflict.mergedId` | R-1357 |
 | DC3 | A rename/add source settles by id and mode | R-1358 |
-| DC4 | A held mode clash leaves the file alone and reads no blob | R-1359, against the recommendation (the ledger); D-5 amended |
+| DC4 | A held mode clash leaves the file alone and reads no blob | R-1359; D-5 amended |
+| DC5 | So does any conflict whose result is our entry | R-1360 |
 
-R-1359 raised no new choice: git's answer is taken on every row, local edits (H3) and the overwritten
-skip-worktree file (H11) included. Commit type `fix(merge):` without `!` (D-6).
+Open:
+
+| # | Choice | Options |
+|---|---|---|
+| DC6 | A gitlink against a file, where tsgit keeps our file at the path and git moves it to `f~HEAD` | (a) **recommended**: the `mixesKinds` guard, so today's refusal over edits stays and nothing else changes. (b) fold the real cause: make those conflicts distinct-types, as git does; drops the guard, changes a public conflict type and its stages, and its 24 differing rows then match |
+
+Commit type `fix(merge):` without `!` (D-6).
 
 ## Test strategy
 
@@ -432,13 +512,14 @@ No call-count spy (lesson 011).
 | same, add/add group | A1 → `add-add`, `mergedId`, `contentVerdict: 'clean'`; same id, gitlink / regular → bare `add-add` | add/add group |
 | `test/unit/domain/merge/three-way-tree.properties.test.ts` | see below | `arbitraries.ts` gains `arbMergeSides` |
 | `test/unit/domain/merge/merge-renames.test.ts` | the pinned row above, re-expected; `collidingSourceMerges` lists nothing for a mode-only source, nor for equal ids; a source whose kind the other side changed keeps today's result | `tree`, `entry`, `RENAME`, `listed` |
-| `test/unit/application/commands/merge.test.ts` | `materialiseConflictBytes` with `mergedId` reads that blob; with both, `conflictContent` wins | its existing `materialiseConflictBytes` rows |
+| new `test/unit/domain/merge/conflict-files.test.ts` | one `it.each` row per source: marked bytes at the merged mode; `mergedId` over `ourId`; ours alone; theirs alone; a side with no mode → none; distinct types, both paths and one; file/directory | — |
 | `test/unit/application/primitives/apply-merge-to-worktree.test.ts` | K2 end to end: the file and `AUTO_MERGE` hold `mergedId`, the stages their own ids | existing conflict rows |
-| same suite, "held mode clash" (R-1359) | over A1, K3, K2 held, each with the settled blob never written to the store: `conflict`, stages, file bytes unchanged (H2); edited file kept (H3); deleted file absent (H5). K2 changed, edited → `would-overwrite` (H7) | `writeBlob`, `treeWith`, `indexEntry`, `index`, `readWork`; for a missing blob, put its computed id in the tree |
-| `merge.test.ts`, the `merge` twin | the same rows through `merge`: result `conflict`, never `WORKING_TREE_DIRTY` or `OBJECT_NOT_FOUND`; and one held clash beside an ordinary conflict, which is still written | its conflict-stop rows |
-| `find-would-overwrite.test.ts`, `changedPaths` | held → path absent from the set. One row per condition: no `mergedId` but ours' id → present; our tree lacks the path (H24) → present; `ourId` equals `mergedId` but our tree's id differs (H25) → present; tree mode differs from `ourMode` → present | `changedPaths` is imported there |
-| `apply-merge-to-worktree.test.ts`, sparse | H10, H11, H12, H13, H14, H15; `merge.test.ts` repeats H10 and H14 | its sparse rows; they cover `written-conflicts.ts`, no new file |
-| same | H19 (the directory goes); H21 (`.gitattributes` deleted on disk, `n.txt` still CRLF) | same |
+| same suite, "held path" | `it.each` over A1, K3, K2 held, two symlinks, modify/delete, rename/delete, distinct types with our link, each with our blob **never written to the store**: `conflict`, stages, file unchanged (H2). Over those plus `binary` and a driver leaving our bytes: edited kept (H3), deleted absent (H5) | `writeBlob`, `treeWith`, `indexEntry`, `index`, `readWork`; for a missing blob, put its computed id in the tree |
+| same | changed → `would-overwrite` on an edit, one row per condition: text markers; binary with theirs' exec bit (mode differs, id equal); K2 changed; our file moved to `f~HEAD`; theirs kept; our tree lacks the path (H24); our tree's id differs from `ourId` (H25); a gitlink against our file | same |
+| same | distinct types with our link edited: the link's replacement stays **and** their file is at `f~<theirs>` | same |
+| same | an untracked file at a vacated rename source is kept | same |
+| same, sparse | H10, H11 (L1), H12, H13, H14, H15; H19; H21 (`.gitattributes` deleted on disk, `n.txt` still CRLF) | its sparse rows; they cover `left-alone.ts` |
+| `merge.test.ts`, the `merge` twin | H2, H3, H5 for A1, modify/delete, distinct types: result `conflict`, never `WORKING_TREE_DIRTY` or `OBJECT_NOT_FOUND`; one held path beside an ordinary conflict, which is still written; H10, H14; our file reaches `f~HEAD` before `f` is replaced (our blob missing → `f` intact) | its conflict-stop rows |
 
 Property lens 2 (an aggregator with an invariant), `numRuns` 100. For arbitrary sides of one kind in
 which two of the three ids agree:
@@ -471,58 +552,71 @@ mode change" row tests no mode change; fix the helper in this change, since R1-R
 | `rebase-merges-interop.test.ts` | binary as a pick, and as the merge line itself; one driver row | a `Shape` beside `twoParentMerge`; `rebaseBoth`, `state` |
 | `merge-autostash-interop.test.ts`, `rebase-autostash-interop.test.ts` | HEAD made executable upstream, binary edit dirty in the work tree; a driver twin | `shape`, `setUp`, `mergeBoth` / `rebaseBoth`, `state` |
 | `stash-interop.test.ts` | `apply` and `pop`: binary, text, driver | `seed`, `writeBoth`, `readBoth` |
-| **held mode clash, writer 1**: `merge-interop.test.ts` | H2 (unlink the loose blob), H3, H4, H5 for A1; H2 for K3 and K2 held; H7 and H6 for K2 changed; H23, H25 in `merge-renames-interop.test.ts` | `writeBoth`, `commitBothStaged`, `branchBoth`, `mergeBoth`, `snapshot` |
-| **held mode clash, writer 2**: `cherry-pick-interop.test.ts`, `revert-interop.test.ts`, `stash-interop.test.ts` | H2, H3, H5 for A1; H2 for K2 held. `rebase-interop.test.ts`: H1 only for K2 held, upstream and the branch tip holding the same `f` | as above, per suite |
-| `sequencer-sparse-cone-writes-interop.test.ts`, `skip-worktree-present-files-stash-interop.test.ts` | H10, H11, H14, H15; `merge` and `cherry-pick` in the first, `stash apply` in the second | `gitIn`, `tagsOf`, `diskOf` of `skip-worktree-present-files-fixtures.ts` |
+| **held path, writer 1**: `merge-interop.test.ts` | binary, modify/delete, two symlinks, A1: H3, H4, H5, and H2 but for binary (unlink the loose blob); distinct types with our link: H3, H2; K3 and K2 held: H2; changed controls H7: text, binary with theirs' exec bit; **L2**: H3 then `abort` | `writeBoth`, `commitBothStaged`, `branchBoth`, `mergeBoth`, `snapshot` |
+| `merge-driver-interop.test.ts` | a driver that exits 1 leaving our bytes: H3, H5; writing others: H7 | `configureDriverBoth` |
+| `merge-renames-interop.test.ts` | rename/delete with ours renamed: H2, H3; rename/rename 1to2: H3 at our destination, and an untracked file at the source; H23, H25 | `buildScenario`, `mv`, `put`, `snapshot` |
+| **held path, writer 2**: `cherry-pick-interop.test.ts` | the same shapes as writer 1: H3, H5, H2; **L2** | `writeWork`, `gitCommit`, `configGit` |
+| `revert-interop.test.ts`, `stash-interop.test.ts` | binary and modify/delete: H3, H5. `rebase-interop.test.ts`: H1 for K2 held, upstream and the branch tip holding the same `f` | as above, per suite |
+| `sequencer-sparse-cone-writes-interop.test.ts`, `skip-worktree-present-files-stash-interop.test.ts` | H10, H11 (**L1**), H14, H15 for A1 and modify/delete; `merge` and `cherry-pick` in the first, `stash apply` in the second | `gitIn`, `tagsOf`, `diskOf` of `skip-worktree-present-files-fixtures.ts` |
+| `merge-octopus-interop.test.ts` | a binary conflict, deleted on disk: as today | its existing pair runner |
 | `stash-apply-index-interop.test.ts` | `apply --index`: binary, text | `seed`, `put` |
 
 Text rows without a driver are green today; they guard against a regression and are not the red step.
 K2 and K3 need a symlink entry in the base: write it with `update-index --cacheinfo 120000`, then let the
-side replace it, so no row creates a link on disk. H4, and any exec bit read from disk, are POSIX only.
+side replace it, so no row creates a link on disk. The two-symlinks and distinct-types rows do create one,
+so they are POSIX only. H4, and any exec bit read from disk, are POSIX only.
 Remove one loose object by exact path, with the commits made before any gc.
 A stash or autostash whose *stashed* change is the mode needs a real exec bit: POSIX only.
 
 After the change, run the whole interop families named above, then the scoped mutation run on
-`three-way-tree.ts`, `settled-sides.ts`, `merge-renames.ts`, `find-would-overwrite.ts` (`changedPaths`)
-and `written-conflicts.ts`.
+`three-way-tree.ts`, `settled-sides.ts`, `merge-renames.ts`, `conflict-files.ts`, `left-alone.ts`,
+`find-would-overwrite.ts` (`changedPaths`) and the two writers.
 
 ### Parts
 
 | Part | Content | Files |
 |---|---|---|
-| 1 | `settled-sides.ts`, `settleById` (R-1356); unit, property and merge/driver interop rows | `three-way-tree.ts` (`resolveBothPresent`, `resolveAddAdd`, `resolveMode`, `splitMode`, `splitContent`) |
-| 2 | `mergedId` (R-1357). Part 1 alone would write ours' blob on K2, so it lands first or in the same commit | `merge-types.ts`, `merge-worktree-write.ts`, `apply-merge-to-worktree.ts`, `reports/api.json` |
-| 3 | a file left alone (R-1359): `leavesOurFile`, `writtenConflicts`, the two writers; unit and interop rows H1-H25. Needs part 2 | `find-would-overwrite.ts` (`changedPaths`), new `internal/written-conflicts.ts`, `apply-merge-to-worktree.ts` (`materialiseConflict`, `writeConflictWorktree`), `merge.ts` (`writeConflictState`), `merge-worktree-write.ts` (`writeConflictingWorkingTree`), `octopus-worktree.ts` (`writeOctopusConflict`), `sparse-movers.ts` (comment) |
+| 1 | `conflict-files.ts`, without `mergedId`: both writers, `AUTO_MERGE` and the attribute lookup read it; the 37 direct tests become its table. Behaviour-preserving but for the renormalize row, its red step | new `conflict-files.ts`; `apply-merge-to-worktree.ts`, `merge-worktree-write.ts`; delete `write-distinct-types-sides.ts` |
+| 2 | `settled-sides.ts`, `settleById` (R-1356) **and** `mergedId` (R-1357), one commit: without `mergedId` K2 would write ours' blob. Unit, property and merge/driver interop rows | `three-way-tree.ts` (`resolveBothPresent`, `resolveAddAdd`, `resolveMode`, `splitMode`, `splitContent`), `merge-types.ts`, `conflict-files.ts`, `reports/api.json` |
+| 3 | a file left alone (R-1359, R-1360): `left-alone.ts`, its callers; unit and interop rows H1-H25, L1, L2. Needs parts 1 and 2 | new `internal/left-alone.ts`; `find-would-overwrite.ts` (`changedPaths`), `index-diff.ts` (`conflictedPaths`), `apply-merge-to-worktree.ts`, `merge.ts` (`persistConflictState`, `writeConflictState`), `merge-worktree-write.ts`, `octopus-worktree.ts`, `sparse-movers.ts` |
 | 4 | rename/add (R-1358); rename interop rows, `chmodX` | `merge-renames.ts` (`sourceResult`, `threeWayMode`) |
 | 5 | consumer interop twins; document corrections | the suites above |
 
-Current signatures being changed: `resolveMode(base, our, their: FlatTreeEntry): FileMode` (removed),
-`splitMode({ base, ours, theirs }: SplitRename): FileMode` (removed),
-`threeWayMode(base, our, their: FlatTreeEntry): FileMode` (removed). `mergeTrees`,
-`mergeEscapedTrees`, `ContentMerger`, `sourceResult` and `collidingSourceMerges` keep theirs.
+Parts 2 and 4, signatures removed: `resolveMode(base, our, their: FlatTreeEntry): FileMode`,
+`splitMode({ base, ours, theirs }: SplitRename): FileMode`,
+`threeWayMode(base, our, their: FlatTreeEntry): FileMode`. `mergeTrees`, `mergeEscapedTrees`,
+`ContentMerger`, `sourceResult` and `collidingSourceMerges` keep theirs.
 
-Part 3, current signatures:
+Parts 1 and 3, signatures today → after:
 
 ```ts
-// find-would-overwrite.ts — unchanged
-changedPaths(outcomes, conflicts, ours: ReadonlyMap<FilePath, { id; mode }>): ReadonlySet<FilePath>
-// apply-merge-to-worktree.ts, private: conflicts → { recorded, written }
-writeConflictWorktree(ctx, outcomes, conflicts, changed): Promise<void>
-// merge-worktree-write.ts: conflicts → { recorded, written }; two callers: merge.ts, octopus-worktree.ts
-writeConflictingWorkingTree(ctx, outcomes, conflicts, changed, matcher): Promise<void>
-// unchanged; now given the written conflicts
-retireOnConflictStop(ctx, conflicts, kinds): Promise<SparseRetirement>
-retireSparseMovers(ctx, { currentIndex, conflicts, assumed }, rawSparse): Promise<SparseRetirement>
+// unchanged; conflicts.flatMap(conflictFiles) inside
+conflictResultTree(ctx, outcomes, conflicts, merged): Promise<ObjectId>
+createMergeResultWriter(ctx, outcomes, conflicts): Promise<WorkingTreeWriter>
+// part 1
+survivingPathsOf(outcomes, conflicts) → survivingPathsOf(outcomes, files: ReadonlyArray<ConflictFile>)
+// part 3
+changedPaths(outcomes, conflicts, ours) → (…, kept: ReadonlySet<FilePath> = NOTHING_KEPT)
+writeConflictWorktree(ctx, outcomes, conflicts, changed) → (…, leftAlone)            // private
+writeConflictingWorkingTree(ctx, outcomes, conflicts, changed, matcher) → (…, leftAlone)  // merge.ts, octopus-worktree.ts
+retireOnConflictStop(ctx, conflicts, kinds) → (…, leftAlone)                         // same two
+retireSparseMovers(ctx, { currentIndex, conflicts, assumed }, rawSparse) → { …, leftAlone }
 ```
+
+Traps: `merge.ts` `writeConflictState` already has a local named `kept`. `lstatIfPresent` is in
+`internal/fs-probes.ts`.
 
 ## Out of scope
 
 - **Virtual merge bases.** On a criss-cross history git merges the bases first; tsgit takes one. One
   binary criss-cross row conflicts in tsgit for that reason, before and after this change.
-- **`octopus` and `resolve` strategies.** Already match git.
-- **The not-rewritten rule on other conflicts.** git applies it to every conflict whose result equals
-  HEAD's entry: `binary`, binary add/add, two symlinks, modify/delete with ours kept. tsgit refuses an
-  edited file, restores a deleted one, and needs the blob. R-1359 covers mode clashes only.
+- **`octopus` and `resolve` strategies.** Outcomes unchanged: 42 rows, the same verdict before and after.
+- **A gitlink against a file, and two gitlinks.** 24 and 8 rows differ from git, before and after (DC6 for the first).
+- **Rename/rename 1to2.** Binary: their destination gets our blob. Through `cherry-pick`: the stages keep
+  the sides' blobs where git stages the merged one. Both as on main.
+- **A changed conflict outside the sparse patterns.** With no skip-worktree bit git leaves it unwritten;
+  with the bit and `sparse.expectFilesOutsideOfPatterns` git overwrites an edited file. tsgit writes the
+  first and refuses the second, as on main.
 - **`rebase` reading blobs for patch ids.** `computePatchId` reads every blob of every commit on both
   sides; git compares headers first. So H2 cannot be reached through `rebase` in tsgit.
 - **What a failed `merge` leaves.** `AUTO_MERGE` stays when a blob cannot be read; git clears it.
