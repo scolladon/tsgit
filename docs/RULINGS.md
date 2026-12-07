@@ -1355,3 +1355,4 @@ infer it from `DOCTRINE.md` and the code.
 - R-1349 [] A failed rev write fails the operation. Adopted: as recommended.
 - R-1350 [] Read-side pickup is proven at both scales. Adopted: as recommended.
 - R-1351 [] No per-call reverse-index override. Adopted: as recommended.
+- R-1352 [test/bench/pack-offset-table.bench.ts, test/bench/closure.bench.ts, test/bench/maintenance.bench.ts] A bench closes its pack handles where each context ends: in the measured call for a per-call context, in a `finally` for a setup check, in `teardown` for a long-lived one. Refused: Collect every context and close them all in `teardown` · Close inside the call without awaiting.
