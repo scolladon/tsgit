@@ -398,6 +398,46 @@ describe('fixedRunOptions', () => {
 });
 
 describe('hooksFor with fixed iterations', () => {
+  describe('Given a tsgit-only comparison with a setup, a teardown and a fixed budget', () => {
+    describe('When hooksFor routes it', () => {
+      it('Then the tsgit bench carries the budget and both hooks, and the unused slot carries none', () => {
+        // Arrange
+        const sut = hooksFor;
+
+        // Act
+        const result = sut({ sut: noop, setup: noop, teardown: noop }, { warmup: 1, measured: 3 });
+
+        // Assert
+        const budget = { time: 0, warmupTime: 0, iterations: 3, warmupIterations: 1 };
+        expect(result.tsgit).toMatchObject({ ...budget, throws: true });
+        expect(result.tsgit).toHaveProperty('setup');
+        expect(result.tsgit).toHaveProperty('teardown');
+        expect(result.baseline).not.toHaveProperty('setup');
+        expect(result.baseline).not.toHaveProperty('teardown');
+      });
+    });
+  });
+
+  describe('Given a baseline, a setup, a teardown and a fixed budget', () => {
+    describe('When hooksFor routes it', () => {
+      it('Then both benches carry the budget and throws', () => {
+        // Arrange
+        const sut = hooksFor;
+
+        // Act
+        const result = sut(
+          { sut: noop, baseline: noop, setup: noop, teardown: noop },
+          { warmup: 1, measured: 3 },
+        );
+
+        // Assert
+        const budget = { time: 0, warmupTime: 0, iterations: 3, warmupIterations: 1 };
+        expect(result.tsgit).toMatchObject({ ...budget, throws: true });
+        expect(result.baseline).toMatchObject({ ...budget, throws: true });
+      });
+    });
+  });
+
   describe('Given a baseline, a teardown and a fixed budget', () => {
     describe('When hooksFor routes it', () => {
       it('Then both benches carry the budget and throws, and the teardown rides on the baseline', async () => {
