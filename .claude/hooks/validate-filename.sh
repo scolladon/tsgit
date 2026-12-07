@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-FILE_PATH="$CLAUDE_FILE_PATH"
+FILE_PATH=$(jq -r '.tool_input.file_path // empty')
 
 if [[ -z "$FILE_PATH" ]]; then
   exit 0
@@ -19,16 +19,15 @@ if [[ "$FILE_PATH" != */src/* ]] && [[ "$FILE_PATH" != */test/* ]]; then
   exit 0
 fi
 
-# Extract filename without extension
 BASENAME=$(basename "$FILE_PATH")
-NAME="${BASENAME%.ts}"
-NAME="${NAME%.test}"
-NAME="${NAME%.bench}"
 
-# Check kebab-case: lowercase letters, digits, hyphens only
-if [[ ! "$NAME" =~ ^[a-z][a-z0-9-]*$ ]]; then
-  echo "BLOCKED: File '$BASENAME' violates kebab-case naming convention."
-  echo "Expected: lowercase letters, digits, and hyphens (e.g., 'read-object.ts')"
-  echo "Got: '$BASENAME'"
-  exit 1
+# Dotted segments are allowed (a.properties.test.ts, index.node.ts), each in
+# kebab case: lowercase letters, digits and hyphens, starting with a letter.
+if [[ ! "${BASENAME%.ts}" =~ ^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$ ]]; then
+  {
+    echo "BLOCKED: File '$BASENAME' violates kebab-case naming convention."
+    echo "Expected: lowercase letters, digits, and hyphens (e.g., 'read-object.ts')"
+    echo "Got: '$BASENAME'"
+  } >&2
+  exit 2
 fi

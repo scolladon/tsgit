@@ -7,7 +7,7 @@
 
 set -euo pipefail
 
-FILE_PATH="${CLAUDE_FILE_PATH:-}"
+FILE_PATH=$(jq -r '.tool_input.file_path // empty')
 
 if [[ -z "$FILE_PATH" || "$FILE_PATH" != *.md ]]; then
   exit 0
