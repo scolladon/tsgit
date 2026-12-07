@@ -199,10 +199,16 @@ describe.skipIf(RUNNING_UNDER_STRYKER || !HAS_GIT)('ensureScaledFixture', () => 
         execFileSync('git', ['-C', original.cwd, 'checkout', '-q', '--detach', rootCommitId], {
           env: gitEnv(),
         });
+        const stderr = captureStderr();
         const sut = ensureScaledFixture;
 
         // Act
-        const result = await sut(SMALL_FIXTURE);
+        let result: Awaited<ReturnType<typeof sut>>;
+        try {
+          result = await sut(SMALL_FIXTURE);
+        } finally {
+          stderr.restore();
+        }
 
         // Assert
         const headSymbolicName = execFileSync(
@@ -233,10 +239,16 @@ describe.skipIf(RUNNING_UNDER_STRYKER || !HAS_GIT)('ensureScaledFixture', () => 
         execFileSync('git', ['-C', original.cwd, 'update-ref', 'refs/heads/main', rootCommitId], {
           env: gitEnv(),
         });
+        const stderr = captureStderr();
         const sut = ensureScaledFixture;
 
         // Act
-        const result = await sut(SMALL_FIXTURE);
+        let result: Awaited<ReturnType<typeof sut>>;
+        try {
+          result = await sut(SMALL_FIXTURE);
+        } finally {
+          stderr.restore();
+        }
 
         // Assert
         const mainCommitId = execFileSync(
@@ -719,10 +731,15 @@ describe.skipIf(RUNNING_UNDER_STRYKER || !HAS_GIT)('ensureScaledFixture', () => 
         // Arrange
         const original = await ensureScaledFixture(SMALL_FIXTURE);
         detachAtRoot(original.cwd);
+        const stderr = captureStderr();
         const sut = ensureScaledFixture;
 
         // Act
-        await sut(SMALL_FIXTURE);
+        try {
+          await sut(SMALL_FIXTURE);
+        } finally {
+          stderr.restore();
+        }
 
         // Assert
         const cacheRootEntries = await readdir(path.dirname(original.cwd));
