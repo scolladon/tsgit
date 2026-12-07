@@ -249,12 +249,15 @@ async function lstatIfReachable(fs: FileSystem, path: string): Promise<FileStat 
   return fs.lstatIfReachable(path);
 }
 
-/**
- * The optional synchronous presence probe, `undefined` for an adapter that declines to offer it. A
- * root set the adapter has not resolved yet answers `undefined`, so one async read settles it first.
- */
-async function lstatReachableSync(fs: FileSystem, path: string): Promise<boolean | undefined> {
+/** Settles the root set, then waits out the turn whose sync budget that read spent. */
+async function settleSyncProbe(fs: FileSystem, path: string): Promise<void> {
   await fs.exists(path).catch(() => false);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+/** The optional synchronous presence probe, `undefined` for an adapter that declines to offer it. */
+async function lstatReachableSync(fs: FileSystem, path: string): Promise<boolean | undefined> {
+  await settleSyncProbe(fs, path);
   return fs.lstatReachableSync?.(path);
 }
 
@@ -2180,9 +2183,8 @@ export function fileSystemContractTests(createSut: () => Promise<FileSystemContr
           await env.fs.mkdir(dir);
 
           // Act
-          const result = await Promise.all(
-            [file, link, dir].map((p) => lstatReachableSync(env.fs, p)),
-          );
+          await settleSyncProbe(env.fs, file);
+          const result = [file, link, dir].map((p) => env.fs.lstatReachableSync?.(p));
 
           // Assert
           expect(result).toEqual(Array(3).fill(syncProbeAnswer(env, true)));
