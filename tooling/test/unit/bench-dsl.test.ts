@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { fixedRunOptions, hooksFor, onMeasuredRun } from '../../../test/bench/support/bench-dsl.ts';
+import {
+  fixedRunOptions,
+  hooksFor,
+  onMeasuredRun,
+  prepared,
+} from '../../../test/bench/support/bench-dsl.ts';
 
 const noop = (): void => undefined;
 // The hook never reads its task argument, so no tinybench task is built for it.
@@ -114,6 +119,256 @@ describe('hooksFor', () => {
         expect(result.tsgit?.throws).toBe(true);
         expect(result.baseline?.throws).toBe(true);
         expect(result.tsgit?.teardown).toBeUndefined();
+      });
+    });
+  });
+});
+
+describe('hooksFor with a setup', () => {
+  describe('Given a tsgit-only comparison with a setup', () => {
+    describe('When its hooks fire for the warmup then the run', () => {
+      it('Then the setup is called once, at the warmup', async () => {
+        // Arrange
+        const setup = vi.fn();
+        const sut = hooksFor;
+
+        // Act
+        const result = sut({ sut: noop, setup });
+        await result.tsgit?.setup?.(noTask, 'warmup');
+        const callsAfterWarmup = setup.mock.calls.length;
+        await result.tsgit?.setup?.(noTask, 'run');
+
+        // Assert
+        expect(callsAfterWarmup).toBe(1);
+        expect(setup).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+
+  describe('Given a baseline, a setup and a teardown', () => {
+    describe('When only the tsgit bench runs', () => {
+      it('Then the setup and the teardown each fire once', async () => {
+        // Arrange
+        const setup = vi.fn();
+        const teardown = vi.fn();
+        const sut = hooksFor;
+
+        // Act
+        const result = sut({ sut: noop, baseline: noop, setup, teardown });
+        await result.tsgit?.setup?.(noTask, 'warmup');
+        await result.tsgit?.setup?.(noTask, 'run');
+        await result.tsgit?.teardown?.(noTask, 'warmup');
+        await result.tsgit?.teardown?.(noTask, 'run');
+
+        // Assert
+        expect(setup).toHaveBeenCalledTimes(1);
+        expect(teardown).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('When only the baseline runs', () => {
+      it('Then the setup and the teardown each fire once', async () => {
+        // Arrange
+        const setup = vi.fn();
+        const teardown = vi.fn();
+        const sut = hooksFor;
+
+        // Act
+        const result = sut({ sut: noop, baseline: noop, setup, teardown });
+        await result.baseline?.setup?.(noTask, 'warmup');
+        await result.baseline?.setup?.(noTask, 'run');
+        await result.baseline?.teardown?.(noTask, 'warmup');
+        await result.baseline?.teardown?.(noTask, 'run');
+
+        // Assert
+        expect(setup).toHaveBeenCalledTimes(1);
+        expect(teardown).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('When both run in order', () => {
+      it('Then the calls are setup, teardown, setup, teardown', async () => {
+        // Arrange
+        const calls: string[] = [];
+        const setup = (): void => {
+          calls.push('setup');
+        };
+        const teardown = (): void => {
+          calls.push('teardown');
+        };
+        const sut = hooksFor;
+
+        // Act
+        const result = sut({ sut: noop, baseline: noop, setup, teardown });
+        for (const bench of [result.tsgit, result.baseline]) {
+          await bench?.setup?.(noTask, 'warmup');
+          await bench?.setup?.(noTask, 'run');
+          await bench?.teardown?.(noTask, 'warmup');
+          await bench?.teardown?.(noTask, 'run');
+        }
+
+        // Assert
+        expect(calls).toEqual(['setup', 'teardown', 'setup', 'teardown']);
+      });
+    });
+  });
+
+  describe('Given a baseline and a teardown but no setup', () => {
+    describe('When hooksFor routes it', () => {
+      it('Then only the baseline carries the teardown and neither carries a setup', () => {
+        // Arrange
+        const sut = hooksFor;
+
+        // Act
+        const result = sut({ sut: noop, baseline: noop, teardown: noop });
+
+        // Assert
+        expect(result.tsgit?.teardown).toBeUndefined();
+        expect(result.baseline?.teardown).toBeDefined();
+        expect(result.tsgit).not.toHaveProperty('setup');
+        expect(result.baseline).not.toHaveProperty('setup');
+      });
+    });
+  });
+
+  describe('Given a setup that rejects', () => {
+    describe('When the hook fires for the warmup', () => {
+      it('Then it rejects with that same error', async () => {
+        // Arrange
+        const failure = new Error('fixture build failed');
+        const setup = (): Promise<void> => Promise.reject(failure);
+        const sut = hooksFor;
+
+        // Act
+        const result = sut({ sut: noop, setup });
+        let caught: unknown;
+        try {
+          await result.tsgit?.setup?.(noTask, 'warmup');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(failure);
+      });
+    });
+  });
+
+  describe('Given no setup', () => {
+    describe('When hooksFor routes it', () => {
+      it('Then neither bench carries a setup option', () => {
+        // Arrange
+        const sut = hooksFor;
+
+        // Act
+        const result = sut({ sut: noop, baseline: noop });
+
+        // Assert
+        expect(result.tsgit).not.toHaveProperty('setup');
+        expect(result.baseline).not.toHaveProperty('setup');
+      });
+    });
+  });
+});
+
+describe('prepared', () => {
+  describe('Given a fixture not set up', () => {
+    describe('When get is called', () => {
+      it('Then it throws the read-before-setup message', () => {
+        // Arrange
+        const sut = prepared(async () => 'value');
+
+        // Act
+        const act = (): string => sut.get();
+
+        // Assert
+        expect(act).toThrow('bench fixture read before its setup ran');
+      });
+    });
+
+    describe('When its release hook fires', () => {
+      it('Then the disposer is not called', async () => {
+        // Arrange
+        const dispose = vi.fn();
+        const sut = prepared(async () => 'value');
+
+        // Act
+        await sut.release(dispose)();
+
+        // Assert
+        expect(dispose).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Given a fixture set up', () => {
+    describe('When get is called twice', () => {
+      it('Then it returns the built value and build ran once', async () => {
+        // Arrange
+        const build = vi.fn(async () => ({ id: 1 }));
+        const sut = prepared(build);
+        await sut.setup();
+
+        // Act
+        const first = sut.get();
+        const second = sut.get();
+
+        // Assert
+        expect(first).toBe(second);
+        expect(first).toEqual({ id: 1 });
+        expect(build).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('When its release hook fires', () => {
+      it('Then the disposer receives the built value', async () => {
+        // Arrange
+        const dispose = vi.fn();
+        const sut = prepared(async () => 'value');
+        await sut.setup();
+
+        // Act
+        await sut.release(dispose)();
+
+        // Assert
+        expect(dispose).toHaveBeenCalledTimes(1);
+        expect(dispose).toHaveBeenCalledWith('value');
+      });
+    });
+
+    describe('When its release hook fires twice', () => {
+      it('Then the disposer runs once and get then throws', async () => {
+        // Arrange
+        const dispose = vi.fn();
+        const sut = prepared(async () => 'value');
+        await sut.setup();
+        const release = sut.release(dispose);
+
+        // Act
+        await release();
+        await release();
+
+        // Assert
+        expect(dispose).toHaveBeenCalledTimes(1);
+        expect(() => sut.get()).toThrow('bench fixture read before its setup ran');
+      });
+    });
+
+    describe('When setup runs again', () => {
+      it('Then the fixture is rebuilt and get returns the new value', async () => {
+        // Arrange
+        let counter = 0;
+        const sut = prepared(async () => {
+          counter += 1;
+          return counter;
+        });
+        await sut.setup();
+
+        // Act
+        await sut.setup();
+
+        // Assert
+        expect(sut.get()).toBe(2);
       });
     });
   });
