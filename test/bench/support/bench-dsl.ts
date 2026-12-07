@@ -42,7 +42,8 @@ export interface BenchComparison {
    */
   readonly baseline?: () => Promise<void> | void;
   /**
-   * Runs once after the scenario's last measurement. This is the ONLY cleanup
+   * Runs after the measured run of each bench that carries it: both when a
+   * `setup` is given, the scenario's last one otherwise. This is the ONLY cleanup
    * that fires under `vitest bench`: the benchmark runner never calls
    * `afterAll`, so a handle or scratch copy released there is never released.
    * tinybench does not await it — remove directories synchronously. It also
@@ -197,9 +198,9 @@ export interface BenchScenarioOptions {
  * Declare a benchmark scenario. `given` is the context phrase, `whenThen` the
  * action + expectation phrase; together they form the describe title. `build`
  * runs inside the describe body, for filtered-out scenarios too, so it must
- * touch nothing outside memory: disk and servers belong in the returned `setup`
- * (see `prepared`), released through `teardown`, since `afterAll` never fires
- * under `vitest bench`. It returns the `sut` (plus optional `baseline`) to measure.
+ * leave nothing behind: scratch directories and servers belong in the returned
+ * `setup` (see `prepared`), released through `teardown`, since `afterAll` never
+ * fires under `vitest bench`. Completing the shared cached fixture is fine. It returns the `sut` (plus optional `baseline`) to measure.
  */
 export const benchScenario = (
   given: string,

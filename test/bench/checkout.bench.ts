@@ -64,7 +64,6 @@ const alternatingCheckout =
       const history = await opened.repo.log({ order: 'first-parent' });
       return { ...opened, rootCommitId: history.at(-1)?.id ?? fixture.headCommitId };
     });
-    // Reset by every build: a second build of this scenario starts at the tip again.
     let atTip = true;
     const sut = async (): Promise<void> => {
       const { repo, rootCommitId } = copy.get();
@@ -76,10 +75,7 @@ const alternatingCheckout =
       await repo.checkout({ rev, ...options });
     };
     return {
-      setup: async () => {
-        atTip = true;
-        await copy.setup();
-      },
+      setup: copy.setup,
       sut,
       teardown: copy.release(releaseCopy),
     };

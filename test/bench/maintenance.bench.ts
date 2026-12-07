@@ -166,7 +166,10 @@ benchScenario(
     return {
       setup: seeded.setup,
       sut,
-      teardown: seeded.release(({ cwd }) => removeSync(cwd)),
+      teardown: seeded.release(async ({ cwd, ctx }) => {
+        removeSync(cwd);
+        await disposePackRegistry(ctx);
+      }),
     };
   },
 );

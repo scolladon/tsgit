@@ -24,7 +24,7 @@
  */
 import { openRepository } from '../../src/index.node.js';
 import { benchScenario, prepared } from './support/bench-dsl.js';
-import { MEDIUM_FIXTURE } from './support/fixture-generator.js';
+import { gitAvailable, MEDIUM_FIXTURE } from './support/fixture-generator.js';
 import { resolveScaledContext, scaledScenario } from './support/scaled-bench.js';
 import { buildWhitespacePairsScratch } from './support/write-scratch.js';
 
@@ -85,5 +85,5 @@ benchScenario(
       sut,
     };
   },
-  { skip: ctx.fixture === undefined },
+  { skip: ctx.fixture === undefined || !(await gitAvailable()) },
 );

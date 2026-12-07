@@ -589,7 +589,7 @@ const readCacheVerdict = async (cacheDir: string, meta: FixtureMeta): Promise<Ca
 };
 
 /** Predicate half of `assertGitAvailable`, which is its throwing wrapper. */
-const gitAvailable = async (): Promise<boolean> => {
+export const gitAvailable = async (): Promise<boolean> => {
   try {
     await execFileAsync('git', ['--version'], { env: gitEnv() });
     return true;
