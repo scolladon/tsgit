@@ -112,7 +112,7 @@ export interface BenchComparison {
 export const prepared = <T>(build: () => Promise<T>): Prepared<T>;
 ```
 
-`setup` rides on both benches and is memoised, so a filter keeping only `isomorphic-git` still gets a fixture. A rejected `setup` rejects the warmup and fails the file. A setup that fails halfway strands its own directory, as a throwing warmup does today.
+With a `setup`, both benches carry it and the `teardown`: each builds and removes its own fixture, so a filter that keeps one bench neither runs without a fixture nor leaves one behind. Without a `setup`, the `teardown` stays on the last bench. `prepared` also gives the `release` hook that becomes the `teardown`. A rejected `setup` rejects the warmup and fails the file. A setup that fails halfway strands its own directory, as a throwing warmup does today.
 
 The `sut` functions stay declared `async`. tinybench makes one extra call per phase to a function that is not, and the 12-copy checkout pool would run dry.
 
@@ -195,6 +195,8 @@ if [[ ! "${BASENAME%.ts}" =~ ^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$ ]]; then
 | `/x/src/Bad_Name.ts` | exit 1, unbound variable | exit 2, reason on stderr |
 | `/x/src/good-name.ts` | exit 1, unbound variable | exit 0 |
 | `/x/test/a.properties.test.ts` | exit 1, unbound variable | exit 0 |
+
+`check-md-spelling.sh` runs the `cspell` of the edited file's checkout. Now that it has a path, it does so only in a worktree this repository registered: another checkout's `cspell` is an executable of its own.
 
 For the other two: a badly formatted `.ts` is rewritten, and a misspelt `.md` exits 2.
 
