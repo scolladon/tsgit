@@ -15,20 +15,30 @@ import type { ObjectId } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import { setupWideTreeClosureFixture, type WideTreeClosureFixture } from './fixtures.js';
 import type { BenchComparison } from './support/bench-dsl.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { removeSync } from './support/fixture-scratch.js';
 
-const wideTreeComparison = (commits: number) => async (): Promise<BenchComparison> => {
-  const fixture: WideTreeClosureFixture = await setupWideTreeClosureFixture(commits);
-  const repo = await openRepository({ cwd: fixture.cwd });
-  const ctx = createNodeContext({ workDir: fixture.cwd, hooks: false, command: false, ssh: false });
+const wideTreeComparison = (commits: number) => (): BenchComparison => {
+  const opened = prepared(async () => {
+    const fixture: WideTreeClosureFixture = await setupWideTreeClosureFixture(commits);
+    const repo = await openRepository({ cwd: fixture.cwd });
+    const ctx = createNodeContext({
+      workDir: fixture.cwd,
+      hooks: false,
+      command: false,
+      ssh: false,
+    });
+    return { fixture, repo, ctx };
+  });
 
   return {
-    teardown: async (): Promise<void> => {
+    setup: opened.setup,
+    teardown: opened.release(async ({ fixture, repo }) => {
       removeSync(fixture.cwd);
       await repo.dispose();
-    },
+    }),
     sut: async (): Promise<void> => {
+      const { fixture, ctx } = opened.get();
       await computeClosure(ctx, {
         wants: [fixture.headCommitId as ObjectId],
         not: [],

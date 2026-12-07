@@ -25,7 +25,7 @@ import { openRepository } from '../../src/index.node.js';
 import type { Context } from '../../src/ports/context.js';
 import { type BitmapClosureFixture, setupBitmapClosureFixture } from './fixtures.js';
 import type { BenchComparison } from './support/bench-dsl.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { MEDIUM_FIXTURE, MEDIUM_FIXTURE_WITH_COMMIT_GRAPH } from './support/fixture-generator.js';
 import { removeSync } from './support/fixture-scratch.js';
 import { resolveScaledContext, scaledScenario } from './support/scaled-bench.js';
@@ -69,18 +69,23 @@ async function assertClosureAnsweredByBitmap(fixture: BitmapClosureFixture): Pro
 
 const closureComparison =
   (buildSut: (repo: Repository, headCommitId: string, cwd: string) => () => Promise<void>) =>
-  async (): Promise<BenchComparison> => {
-    const fixture = await setupBitmapClosureFixture(CLOSURE_FIXTURE_COMMITS);
-    await assertClosureAnsweredByBitmap(fixture);
-
-    const repo = await openRepository({ cwd: fixture.cwd });
+  (): BenchComparison => {
+    const opened = prepared(async () => {
+      const fixture = await setupBitmapClosureFixture(CLOSURE_FIXTURE_COMMITS);
+      await assertClosureAnsweredByBitmap(fixture);
+      const repo = await openRepository({ cwd: fixture.cwd });
+      return { fixture, repo, run: buildSut(repo, fixture.headCommitId, fixture.cwd) };
+    });
 
     return {
-      teardown: async (): Promise<void> => {
+      setup: opened.setup,
+      teardown: opened.release(async ({ fixture, repo }) => {
         removeSync(fixture.cwd);
         await repo.dispose();
+      }),
+      sut: async (): Promise<void> => {
+        await opened.get().run();
       },
-      sut: buildSut(repo, fixture.headCommitId, fixture.cwd),
     };
   };
 
@@ -89,19 +94,25 @@ const closureComparison =
  * built `Context` (built once here, never per iteration) — isolates the
  * tier's own cost from either command's surrounding work.
  */
-const directTierComparison = (tier: ClosureTier) => async (): Promise<BenchComparison> => {
-  const fixture = await setupBitmapClosureFixture(CLOSURE_FIXTURE_COMMITS);
-  await assertClosureAnsweredByBitmap(fixture);
-
-  const ctx = openBenchContext(fixture);
-  const wants = [fixture.headCommitId as ObjectId];
+const directTierComparison = (tier: ClosureTier) => (): BenchComparison => {
+  const opened = prepared(async () => {
+    const fixture = await setupBitmapClosureFixture(CLOSURE_FIXTURE_COMMITS);
+    await assertClosureAnsweredByBitmap(fixture);
+    return {
+      fixture,
+      ctx: openBenchContext(fixture),
+      wants: [fixture.headCommitId as ObjectId],
+    };
+  });
 
   return {
-    teardown: async (): Promise<void> => {
+    setup: opened.setup,
+    teardown: opened.release(async ({ fixture, ctx }) => {
       removeSync(fixture.cwd);
       await disposePackRegistry(ctx);
-    },
+    }),
     sut: async (): Promise<void> => {
+      const { ctx, wants } = opened.get();
       await computeClosure(ctx, { wants, not: [], objects: true, tier });
     },
   };

@@ -10,20 +10,23 @@
 import { openRepository } from '../../src/index.node.js';
 import { MANY_OBJECT_COUNT, setupFsckArtefactFixture } from './fixtures.js';
 import type { BenchComparison } from './support/bench-dsl.js';
-import { benchScenario } from './support/bench-dsl.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import { removeSync } from './support/fixture-scratch.js';
 
-const fsckComparison = (withArtefacts: boolean) => async (): Promise<BenchComparison> => {
-  const fixture = await setupFsckArtefactFixture(withArtefacts);
-  const repo = await openRepository({ cwd: fixture.cwd });
+const fsckComparison = (withArtefacts: boolean) => (): BenchComparison => {
+  const opened = prepared(async () => {
+    const fixture = await setupFsckArtefactFixture(withArtefacts);
+    return { cwd: fixture.cwd, repo: await openRepository({ cwd: fixture.cwd }) };
+  });
 
   return {
-    teardown: async (): Promise<void> => {
-      removeSync(fixture.cwd);
+    setup: opened.setup,
+    teardown: opened.release(async ({ cwd, repo }) => {
+      removeSync(cwd);
       await repo.dispose();
-    },
+    }),
     sut: async (): Promise<void> => {
-      await repo.fsck();
+      await opened.get().repo.fsck();
     },
   };
 };
