@@ -31,6 +31,18 @@ import {
   runGitEnv,
   tryRunGit,
 } from './interop-helpers.js';
+import {
+  buildTwins,
+  DELETED,
+  EDITED,
+  entryIn,
+  mergeTwins,
+  onDisk,
+  POSIX,
+  stagesOf,
+  twinState,
+  withRest,
+} from './merge-twin-fixtures.js';
 
 const AUTHOR: AuthorIdentity = {
   name: 'Ada',
@@ -383,6 +395,207 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — custom merge drivers', () => 
         expect(result.kind).toBe('conflict');
         expect(stageOf(pair.ours)).toBe(stageOf(pair.peer));
         expect(await read(pair.ours, 'data.txt')).toBe(await read(pair.peer, 'data.txt'));
+      });
+    });
+  });
+});
+
+/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' states hold. */
+const MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
+
+const TEXTS = {
+  text: { A: 'a\n', B: 'b\n', C: 'c\n' },
+  binary: { A: 'a\0\n', B: 'b\0\n', C: 'c\0\n' },
+} as const;
+
+const SIDES = [
+  { who: 'we change the mode and they the content', us: ['exec', 'A'], them: ['plain', 'B'] },
+  { who: 'we change the content and they the mode', us: ['plain', 'B'], them: ['exec', 'A'] },
+  { who: 'both change the content and we the mode', us: ['exec', 'B'], them: ['plain', 'B'] },
+  { who: 'both change the content and they the mode', us: ['plain', 'B'], them: ['exec', 'B'] },
+] as const;
+
+describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver the modes and blobs leave unused', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-driver-mode-only');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  describe.each([
+    { attributes: 'f merge=custom', kind: 'text' },
+    { attributes: 'f merge=custom', kind: 'binary' },
+    { attributes: 'f -merge', kind: 'text' },
+    { attributes: 'f -merge', kind: 'binary' },
+    { attributes: 'f merge=binary', kind: 'text' },
+    { attributes: 'f merge=binary', kind: 'binary' },
+    { attributes: 'f merge=nameless', kind: 'text' },
+    { attributes: 'f merge=nameless', kind: 'binary' },
+  ] as const)('Given a $kind file under the attributes "$attributes"', ({ attributes, kind }) => {
+    const texts = TEXTS[kind];
+
+    describe.each(SIDES)('When $who', ({ us, them }) => {
+      it('Then both tools commit the new content as an executable and run no driver', async () => {
+        // Arrange
+        await buildTwins(
+          pair,
+          withRest(
+            { f: ['plain', texts.A] },
+            { f: [us[0], texts[us[1]]] },
+            { f: [them[0], texts[them[1]]] },
+            attributes,
+          ),
+          [
+            ['merge.custom.driver', MARKING_DRIVER],
+            ['merge.nameless.name', 'a section with no driver'],
+          ],
+        );
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 0, outcome: 'merge' });
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+        expect(onDisk(pair.peer, 'ran.txt')).toBeUndefined();
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    { who: 'we add it as an executable', us: 'exec', them: 'plain' },
+    { who: 'they add it as an executable', us: 'plain', them: 'exec' },
+  ] as const)('Given both add one blob under a driver and $who', ({ us, them }) => {
+    describe.each(['text', 'binary'] as const)('When both tools merge it as %s', (kind) => {
+      it('Then both stop on the modes with the blob kept and run no driver', async () => {
+        // Arrange
+        const text = TEXTS[kind].A;
+        await buildTwins(
+          pair,
+          withRest({}, { f: [us, text] }, { f: [them, text] }, 'f merge=custom'),
+          [['merge.custom.driver', MARKING_DRIVER]],
+        );
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe('23');
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? us : 'plain'} ${text}`);
+        expect(onDisk(pair.peer, 'ran.txt')).toBeUndefined();
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    { who: 'we also change the mode', us: 'exec', them: 'plain' },
+    { who: 'they also change the mode', us: 'plain', them: 'exec' },
+  ] as const)('Given both change the content apart under a driver and $who', ({ us, them }) => {
+    describe('When both tools merge', () => {
+      it('Then both run the driver and commit its output as an executable', async () => {
+        // Arrange
+        await buildTwins(
+          pair,
+          withRest(
+            { f: ['plain', TEXTS.text.A] },
+            { f: [us, TEXTS.text.B] },
+            { f: [them, TEXTS.text.C] },
+            'f merge=custom',
+          ),
+          [['merge.custom.driver', MARKING_DRIVER]],
+        );
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 0, outcome: 'merge' });
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} driven\n`);
+        expect(onDisk(pair.peer, 'ran.txt')).toBe('plain ran\n');
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('merge interop — local changes under a conflicting driver', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-driver-held');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const buildDriven = (driver: string): Promise<void> =>
+    buildTwins(
+      pair,
+      withRest(
+        { f: ['plain', 'b\n'] },
+        { f: ['plain', 'o\n'] },
+        { f: ['plain', 't\n'] },
+        'f merge=custom',
+      ),
+      [['merge.custom.driver', driver]],
+    );
+
+  describe.each([EDITED, DELETED])(
+    'Given a driver leaving our bytes and our file $state',
+    (change) => {
+      describe('When both tools merge', () => {
+        it('Then both stop on the conflict and leave the file as it stands', async () => {
+          // Arrange
+          await buildDriven('echo ran >> ran.txt; exit 1');
+          change.apply(pair, 'f');
+          const sut = mergeTwins;
+
+          // Act
+          const result = await sut(pair);
+
+          // Assert
+          expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+          expect(stagesOf(pair.peer, 'f')).toBe('123');
+          expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+          expect(onDisk(pair.peer, 'f')).toBe(change.expected);
+          expect(onDisk(pair.peer, 'ran.txt')).toBe('plain ran\n');
+          expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+        });
+      });
+    },
+  );
+
+  describe('Given a driver leaving bytes of its own and our file edited', () => {
+    describe('When both tools merge', () => {
+      it('Then both refuse and the edit stays', async () => {
+        // Arrange
+        await buildDriven(`${MARKING_DRIVER}; exit 1`);
+        EDITED.apply(pair, 'f');
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result.stderr).toContain('would be overwritten by merge:\n\tf\n');
+        expect(result.outcome).toBe('WORKING_TREE_DIRTY');
+        expect(stagesOf(pair.peer, 'f')).toBe('0');
+        expect(onDisk(pair.peer, 'f')).toBe(EDITED.expected);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
       });
     });
   });

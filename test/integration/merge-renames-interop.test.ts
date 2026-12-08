@@ -20,12 +20,14 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { errorDataCode } from '../../src/domain/error-data-code.js';
 import type { AuthorIdentity } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
@@ -115,6 +117,25 @@ const chmodX =
   (dir) => {
     dated(['-C', dir, 'update-index', '--chmod=+x', file]);
     if (process.platform !== 'win32') chmodSync(path.join(dir, file), 0o755);
+  };
+
+const addExecutable =
+  (file: string, content: string): Step =>
+  (dir) => {
+    put(file, content)(dir);
+    dated(['-C', dir, 'add', file]);
+    chmodX(file)(dir);
+  };
+const unlink =
+  (file: string): Step =>
+  (dir) =>
+    unlinkSync(path.join(dir, file));
+/** Removes the one loose object HEAD's `file` names. */
+const forgetBlob =
+  (file: string): Step =>
+  (dir) => {
+    const id = git(dir, 'rev-parse', `HEAD:${file}`).trim();
+    unlinkSync(path.join(dir, '.git', 'objects', id.slice(0, 2), id.slice(2)));
   };
 
 /** `big` and `y` at the base; `side` then `main` each apply their steps in one commit. */
@@ -616,6 +637,115 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
       });
     },
   );
+
+  const RENAME_DELETE = [[rm('big')], [mv('big', 'big2')], []] as const;
+  const RENAMED_APART = [[mv('big', 'b')], [mv('big', 'a')], []] as const;
+  const DIRECTORY_RENAME = [
+    [addExecutable('dir/n', 'new\n')],
+    [mv('dir', 'newdir'), put('newdir/n', 'new\n')],
+    IN_DIR,
+  ] as const;
+  const LOCAL = 'local\n';
+  describe.each([
+    [
+      'the file we renamed and they deleted, edited',
+      RENAME_DELETE,
+      'big2',
+      put('big2', LOCAL),
+      LOCAL,
+    ],
+    [
+      'the file we renamed and they deleted, its blob missing',
+      RENAME_DELETE,
+      'big2',
+      forgetBlob('big2'),
+      LINES,
+    ],
+    ['our destination of two renames, edited', RENAMED_APART, 'a', put('a', LOCAL), LOCAL],
+    [
+      'an untracked file at the source of two renames',
+      RENAMED_APART,
+      'big',
+      put('big', LOCAL),
+      LOCAL,
+    ],
+    [
+      'our file a directory rename brings theirs onto, edited',
+      DIRECTORY_RENAME,
+      'newdir/n',
+      put('newdir/n', LOCAL),
+      LOCAL,
+    ],
+    [
+      'our file a directory rename brings theirs onto, deleted',
+      DIRECTORY_RENAME,
+      'newdir/n',
+      unlink('newdir/n'),
+      undefined,
+    ],
+    [
+      'our file a directory rename brings theirs onto, its blob missing',
+      DIRECTORY_RENAME,
+      'newdir/n',
+      forgetBlob('newdir/n'),
+      'new\n',
+    ],
+  ] as const)('Given %s', (_label, [sideSteps, mainSteps, baseSteps], file, disturb, expected) => {
+    describe('When both tools merge the side', () => {
+      it('Then both stop on the conflict and leave the file as it stands', async () => {
+        // Arrange
+        const theirs = buildScenario(sideSteps, mainSteps, baseSteps);
+        const ours = await copyOf(theirs);
+        for (const dir of [theirs, ours]) disturb(dir);
+        const peer = tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
+        const repo = await openRepository({ cwd: ours });
+        const sut = repo.merge.run;
+
+        // Act
+        const result = await sut({ rev: 'side', author: IDENTITY, committer: IDENTITY });
+        await repo.dispose();
+
+        // Assert
+        expect([peer.exitCode, result.kind]).toEqual([1, 'conflict']);
+        expect(git(theirs, 'ls-tree', 'AUTO_MERGE', file)).toBe(
+          git(theirs, 'ls-tree', 'HEAD', file),
+        );
+        expect(worktreeFiles(theirs)[path.normalize(file)]).toBe(expected);
+        expect(snapshot(ours)).toEqual(snapshot(theirs));
+        expect(autoMergeOf(ours)).toBe(autoMergeOf(theirs));
+      });
+    });
+  });
+
+  describe('Given a renamed file, edited, where they edit its source and add that blob there as an executable', () => {
+    describe('When both tools merge the side', () => {
+      it('Then both refuse and the edit stays', async () => {
+        // Arrange
+        const theirs = buildScenario(
+          [change('big', '1\n', 'one\n'), addExecutable('g', LINES.replace('1\n', 'one\n'))],
+          [mv('big', 'g')],
+        );
+        const ours = await copyOf(theirs);
+        for (const dir of [theirs, ours]) put('g', LOCAL)(dir);
+        const peer = tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
+        const repo = await openRepository({ cwd: ours });
+        const sut = repo.merge.run;
+
+        // Act
+        const result = await sut({ rev: 'side', author: IDENTITY, committer: IDENTITY }).catch(
+          errorDataCode,
+        );
+        await repo.dispose();
+
+        // Assert
+        expect(peer.stderr).toContain('would be overwritten by merge:\n\tg\n');
+        expect(result).toBe('WORKING_TREE_DIRTY');
+        expect(worktreeFiles(theirs).g).toBe(LOCAL);
+        expect(snapshot(ours)).toEqual(snapshot(theirs));
+        expect(autoMergeOf(ours)).toBe(autoMergeOf(theirs));
+      });
+    });
+  });
 
   describe('Given a content-merged path beside a conflicting one', () => {
     describe('When both tools resolve the conflict and commit the merge', () => {

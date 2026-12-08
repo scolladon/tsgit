@@ -30,6 +30,24 @@ import {
   tryRunGit,
   tryRunGitWithExit,
 } from './interop-helpers.js';
+import {
+  abortTwins,
+  buildTwins,
+  DELETED,
+  EDITED,
+  entryIn,
+  forgetBlob,
+  type LocalChange,
+  madeExecutable,
+  mergeTwins,
+  onDisk,
+  POSIX,
+  RETARGETED,
+  stagesOf,
+  type TwinHistory,
+  twinState,
+  withRest,
+} from './merge-twin-fixtures.js';
 
 const AUTHOR: AuthorIdentity = {
   name: 'Ada',
@@ -684,6 +702,306 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — non-conflict materialisation'
         expect(result).toBe(kind);
         expect(peerResult.ok).toBe(kind !== 'NON_FAST_FORWARD');
         expect(snapshot(pair.ours)).toEqual(snapshot(pair.peer));
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('merge interop — a side that changes the mode only', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-mode-only');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const SIDES = [
+    { who: 'we change the mode and they the content', us: ['exec', 'A'], them: ['plain', 'B'] },
+    { who: 'we change the content and they the mode', us: ['plain', 'B'], them: ['exec', 'A'] },
+    { who: 'both change the content and we the mode', us: ['exec', 'B'], them: ['plain', 'B'] },
+    { who: 'both change the content and they the mode', us: ['plain', 'B'], them: ['exec', 'B'] },
+  ] as const;
+
+  describe.each([
+    { kind: 'text', attributes: '', texts: { A: 'a\n', B: 'b\n' } },
+    { kind: 'text', attributes: 'f merge=union', texts: { A: 'a\n', B: 'b\n' } },
+    { kind: 'binary', attributes: '', texts: { A: 'a\0\n', B: 'b\0\n' } },
+    { kind: 'binary', attributes: 'f merge=union', texts: { A: 'a\0\n', B: 'b\0\n' } },
+  ])('Given a $kind file under the attributes "$attributes"', ({ attributes, texts }) => {
+    const historyOf = ({ us, them }: (typeof SIDES)[number]): TwinHistory =>
+      withRest(
+        { f: ['plain', texts.A] },
+        { f: [us[0], texts[us[1]]] },
+        { f: [them[0], texts[them[1]]] },
+        attributes,
+      );
+
+    describe.each(SIDES)('When $who', (sides) => {
+      it('Then both tools commit the new content as an executable', async () => {
+        // Arrange
+        await buildTwins(pair, historyOf(sides));
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 0, outcome: 'merge' });
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+
+    describe.each(SIDES.slice(0, 2))('When $who and the base blob is missing', (sides) => {
+      it('Then both tools merge without reading it', async () => {
+        // Arrange
+        await buildTwins(pair, historyOf(sides));
+        forgetBlob(pair, texts.A);
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 0, outcome: 'merge' });
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('merge interop — local changes to a conflicted file', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-held');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const MODE_CLASH = withRest({}, { f: ['plain', 'A\n'] }, { f: ['exec', 'A\n'] });
+  const BINARY = withRest(
+    { f: ['plain', 'b\0'] },
+    { f: ['plain', 'o\0'] },
+    { f: ['plain', 't\0'] },
+  );
+  const MODIFY_DELETE = withRest({ f: ['plain', 'A\n'] }, { f: ['plain', 'B\n'] }, {});
+
+  interface HeldShape {
+    readonly label: string;
+    readonly history: TwinHistory;
+    readonly stages: string;
+    readonly changes: ReadonlyArray<LocalChange>;
+    /** Our file, and the blob it needs no read of; a binary merge reads both sides. */
+    readonly unread?: { readonly blob: string; readonly file: string };
+    readonly posixOnly?: boolean;
+  }
+
+  const EVERY_SHAPE: ReadonlyArray<HeldShape> = [
+    {
+      label: 'both add one blob at two modes',
+      history: MODE_CLASH,
+      stages: '23',
+      changes: [EDITED, DELETED, madeExecutable('A\n')],
+      unread: { blob: 'A\n', file: 'plain A\n' },
+    },
+    {
+      label: 'both change a binary file',
+      history: BINARY,
+      stages: '123',
+      changes: [EDITED, DELETED, madeExecutable('o\0')],
+    },
+    {
+      label: 'they delete the file we change',
+      history: MODIFY_DELETE,
+      stages: '12',
+      changes: [EDITED, DELETED, madeExecutable('B\n')],
+      unread: { blob: 'B\n', file: 'plain B\n' },
+    },
+    {
+      label: 'both add a symlink',
+      history: withRest({}, { f: ['link', 'to-ours'] }, { f: ['link', 'to-theirs'] }),
+      stages: '23',
+      changes: [RETARGETED, DELETED],
+      unread: { blob: 'to-ours', file: 'link to-ours' },
+      posixOnly: true,
+    },
+    {
+      label: 'we add a symlink where they add a file',
+      history: withRest({}, { f: ['link', 'to-ours'] }, { f: ['plain', 'theirs\n'] }),
+      stages: '2',
+      changes: [RETARGETED],
+      unread: { blob: 'to-ours', file: 'link to-ours' },
+      posixOnly: true,
+    },
+    {
+      label: 'both turn a symlink into one blob at two modes',
+      history: withRest({ f: ['link', 'A'] }, { f: ['plain', 'B\n'] }, { f: ['exec', 'B\n'] }),
+      stages: '123',
+      changes: [],
+      unread: { blob: 'B\n', file: 'plain B\n' },
+    },
+    {
+      label: 'both turn a symlink into a file and only we change the blob',
+      history: withRest({ f: ['link', 'A'] }, { f: ['plain', 'B\n'] }, { f: ['exec', 'A'] }),
+      stages: '123',
+      changes: [],
+      unread: { blob: 'B\n', file: 'plain B\n' },
+    },
+  ];
+  const SHAPES = EVERY_SHAPE.filter((shape) => POSIX || shape.posixOnly !== true);
+
+  const CHANGED_ROWS = SHAPES.flatMap(({ changes, ...shape }) =>
+    changes
+      .filter((change) => POSIX || change.posixOnly !== true)
+      .map((change) => ({ ...shape, ...change })),
+  );
+
+  describe.each(CHANGED_ROWS)('Given $label and our file $state', (row) => {
+    describe('When both tools merge', () => {
+      it('Then both stop on the conflict and leave the file as it stands', async () => {
+        // Arrange
+        await buildTwins(pair, row.history);
+        row.apply(pair, 'f');
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe(row.stages);
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+        expect(onDisk(pair.peer, 'f')).toBe(row.expected);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  const UNREAD_ROWS = SHAPES.flatMap(({ unread, ...shape }) =>
+    unread === undefined ? [] : [{ ...shape, ...unread }],
+  );
+
+  describe.each(UNREAD_ROWS)('Given $label and our blob is missing', (row) => {
+    describe('When both tools merge', () => {
+      it('Then both stop on the conflict without reading it', async () => {
+        // Arrange
+        await buildTwins(pair, row.history);
+        forgetBlob(pair, row.blob);
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe(row.stages);
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+        expect(onDisk(pair.peer, 'f')).toBe(row.file);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  const REFUSED_ROWS = [
+    {
+      label: 'both change a text file',
+      history: withRest({ f: ['plain', 'b\n'] }, { f: ['plain', 'o\n'] }, { f: ['plain', 't\n'] }),
+      text: 'o\n',
+    },
+    {
+      label: 'both change a binary file and they make it executable',
+      history: withRest({ f: ['plain', 'b\0'] }, { f: ['plain', 'o\0'] }, { f: ['exec', 't\0'] }),
+      text: 'o\0',
+    },
+  ].flatMap(({ text, ...row }) =>
+    [EDITED, madeExecutable(text)]
+      .filter((change) => POSIX || change.posixOnly !== true)
+      .map((change) => ({ ...row, ...change })),
+  );
+
+  describe.each(REFUSED_ROWS)('Given $label and our file $state', (row) => {
+    describe('When both tools merge', () => {
+      it('Then both refuse and the local change stays', async () => {
+        // Arrange
+        await buildTwins(pair, row.history);
+        row.apply(pair, 'f');
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result.stderr).toContain(localChangesBlock(['f']));
+        expect(result.outcome).toBe('WORKING_TREE_DIRTY');
+        expect(stagesOf(pair.peer, 'f')).toBe('0');
+        expect(onDisk(pair.peer, 'f')).toBe(row.expected);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'both add one blob at two modes', history: MODE_CLASH, file: 'plain A\n' },
+    { label: 'both change a binary file', history: BINARY, file: 'plain o\0' },
+    { label: 'they delete the file we change', history: MODIFY_DELETE, file: 'plain B\n' },
+  ])('Given $label and the merge kept our edited file', ({ history, file }) => {
+    describe('When both tools abort the merge', () => {
+      it('Then both put the committed file back and the edit is lost', async () => {
+        // Arrange
+        await buildTwins(pair, history);
+        EDITED.apply(pair, 'f');
+        const { outcome } = await mergeTwins(pair);
+        const sut = abortTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect([outcome, result]).toEqual(['conflict', 0]);
+        expect(onDisk(pair.peer, 'f')).toBe(file);
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(runGit(['-C', dir, 'status', '--porcelain'])).toBe('');
+        }
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe('Given both rename one file apart and an untracked file stands at its old path', () => {
+    describe('When both tools abort the merge', () => {
+      it('Then both keep it at the stop and delete it at the abort', async () => {
+        // Arrange
+        const text = '1\n2\n3\n4\n';
+        await buildTwins(
+          pair,
+          withRest({ f: ['plain', text] }, { a: ['plain', text] }, { b: ['plain', text] }),
+        );
+        EDITED.apply(pair, 'f');
+        const stop = await mergeTwins(pair);
+        const atStop = [pair.peer, pair.ours].map((dir) => [stagesOf(dir, 'f'), onDisk(dir, 'f')]);
+        const sut = abortTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(stop).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(atStop).toEqual([
+          ['1', EDITED.expected],
+          ['1', EDITED.expected],
+        ]);
+        expect(result).toBe(0);
+        expect(onDisk(pair.peer, 'f')).toBeUndefined();
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
       });
     });
   });

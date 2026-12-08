@@ -11,7 +11,7 @@
  *   unique:         merge of several heads follows git's reduce_heads and octopus strategy
  *   interopSurface: merge
  */
-import { writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { cp, readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -357,6 +357,74 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — several heads', () => {
         expect(head).toBe(expectedHead);
         const [origHead, expectedOrigHead] = await gitFile('ORIG_HEAD');
         expect(origHead).toBe(expectedOrigHead);
+      });
+    });
+  });
+
+  describe('Given a binary file the last head also changes', () => {
+    const [BASE, OURS, THEIRS] = ['b\0\n', 'o\0\n', 't\0\n'];
+
+    /** `x1` adds a file and `x2` writes THEIRS at f; `ourChange` is then committed on main. */
+    const addBinary = (ourChange: (dir: string) => void): void => {
+      for (const dir of [pair.ours, pair.peer]) {
+        commitFile(dir, 'f', BASE);
+        git(dir, 'branch', 'x2');
+        git(dir, 'checkout', '-q', '-b', 'x1');
+        commitFile(dir, 'x1', 'x1\n');
+        git(dir, 'checkout', '-q', 'x2');
+        commitFile(dir, 'f', THEIRS);
+        git(dir, 'checkout', '-q', 'main');
+        ourChange(dir);
+      }
+    };
+
+    const makeExecutable = (dir: string): void => {
+      git(dir, 'update-index', '--chmod=+x', 'f');
+      chmodSync(path.join(dir, 'f'), 0o755);
+      git(dir, 'commit', '-q', '-m', 'mode');
+    };
+
+    const fileModeAndBytes = (dir: string): string => {
+      const at = path.join(dir, 'f');
+      return `${statSync(at).mode & 0o100} ${readFileSync(at, 'latin1')}`;
+    };
+
+    const expectConflictAlike = (result: unknown): void => {
+      expect((result as { readonly kind: string }).kind).toBe('conflict');
+      const [index, expectedIndex] = both('ls-files', '-s');
+      expect(expectedIndex).toMatch(/ 1\tf\n.* 2\tf\n.* 3\tf\n/);
+      expect(index).toBe(expectedIndex);
+      expect(fileModeAndBytes(pair.ours)).toBe(fileModeAndBytes(pair.peer));
+    };
+
+    describe('When both tools merge it against a mode change', () => {
+      it.skipIf(process.platform === 'win32')('Then both still conflict', async () => {
+        // Arrange
+        addBinary(makeExecutable);
+        const sut = mergeBoth;
+
+        // Act
+        const result = await sut(['x1', 'x2']);
+
+        // Assert
+        expectConflictAlike(result);
+      });
+    });
+
+    describe('When both tools merge it against a change deleted from disk', () => {
+      it('Then both conflict and write the file alike', async () => {
+        // Arrange
+        addBinary((dir) => {
+          commitFile(dir, 'f', OURS);
+          unlinkSync(path.join(dir, 'f'));
+        });
+        const sut = mergeBoth;
+
+        // Act
+        const result = await sut(['x1', 'x2']);
+
+        // Assert
+        expectConflictAlike(result);
       });
     });
   });

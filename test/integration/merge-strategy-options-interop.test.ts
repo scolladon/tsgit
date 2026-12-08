@@ -11,6 +11,7 @@
  *   interopSurface: merge
  */
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -70,6 +71,9 @@ const dated = (args: ReadonlyArray<string>): void => {
 /** A file whose content starts with this is written as a symlink to the rest. */
 const SYMLINK = '-> ';
 
+/** A file whose content starts with this is written as an executable holding the rest: POSIX only. */
+const EXECUTABLE = '+x ';
+
 /** A file whose content is this is deleted. */
 const DELETED = '<deleted>';
 
@@ -77,7 +81,10 @@ const writeEntry = (target: string, content: string): void => {
   rmSync(target, { force: true });
   if (content === DELETED) return;
   if (content.startsWith(SYMLINK)) symlinkSync(content.slice(SYMLINK.length), target);
-  else writeFileSync(target, content);
+  else if (content.startsWith(EXECUTABLE)) {
+    writeFileSync(target, content.slice(EXECUTABLE.length));
+    chmodSync(target, 0o755);
+  } else writeFileSync(target, content);
 };
 
 const writeAll = (dir: string, files: Files): void => {
@@ -122,10 +129,11 @@ const copyOf = async (dir: string): Promise<string> => {
   return target;
 };
 
-const readEntry = (target: string): string =>
-  lstatSync(target).isSymbolicLink()
-    ? `${SYMLINK}${readlinkSync(target)}`
-    : readFileSync(target, 'latin1');
+const readEntry = (target: string): string => {
+  const stat = lstatSync(target);
+  if (stat.isSymbolicLink()) return `${SYMLINK}${readlinkSync(target)}`;
+  return `${(stat.mode & 0o100) === 0 ? '' : EXECUTABLE}${readFileSync(target, 'latin1')}`;
+};
 
 const worktreeFiles = (dir: string): Record<string, string> =>
   Object.fromEntries(
@@ -141,6 +149,9 @@ const snapshot = (dir: string) => ({
   index: git(dir, 'ls-files', '--stage'),
   files: worktreeFiles(dir),
   state: STATE_FILES.filter((name) => existsSync(path.join(dir, '.git', name))),
+  autoMerge: existsSync(path.join(dir, '.git', 'AUTO_MERGE'))
+    ? git(dir, 'ls-tree', '-r', 'AUTO_MERGE')
+    : undefined,
 });
 
 const mergeBoth = async (
@@ -604,4 +615,121 @@ describe.skipIf(!GIT_AVAILABLE)('merge strategy options interop', () => {
       });
     });
   });
+
+  describe.skipIf(process.platform === 'win32')(
+    'a mode-only side and a base of another kind',
+    () => {
+      const [A, B] = ['a\0\n', 'b\0\n'];
+      const exec = (text: string): string => `${EXECUTABLE}${text}`;
+      const link = (target: string): string => `${SYMLINK}${target}`;
+      const f = (base: string, main: string, side: string): Scenario => ({
+        base: { f: base, rest: 'rest\n' },
+        main: { f: main },
+        side: { f: side },
+      });
+      const stagesOf = (index: string): string =>
+        index
+          .split('\n')
+          .filter((line) => line.endsWith('\tf'))
+          .map((line) => line.split(/[ \t]/)[2])
+          .join('');
+
+      describe.each([
+        ['-X ours, our mode change and their binary content', f(A, exec(A), B), ['ours']],
+        ['-X theirs, our binary content and their mode change', f(A, B, exec(A)), ['theirs']],
+        ['-X renormalize, our mode change and their binary', f(A, exec(A), B), ['renormalize']],
+        ['-X renormalize, our binary and their mode change', f(A, B, exec(A)), ['renormalize']],
+      ])('Given %s', (_label, scenario, options) => {
+        describe('When both tools merge the side', () => {
+          it('Then both commit the new content as an executable', async () => {
+            // Arrange
+            const sut = mergeBoth;
+
+            // Act
+            const result = await sut(scenario, options);
+
+            // Assert
+            expect(result.theirs).toMatchObject({ state: [], files: { f: exec(B) } });
+            expect(stagesOf(result.theirs.index)).toBe('0');
+            expect(result.ours).toEqual(result.theirs);
+          });
+        });
+      });
+
+      describe('Given our mode change and their CRLF blob under a text attribute', () => {
+        describe('When both tools merge the side with -X renormalize', () => {
+          it('Then both commit the CRLF blob as it is', async () => {
+            // Arrange
+            const crlf = 'a\r\nb\r\n';
+            const id = runGit(['hash-object', '--stdin'], { input: crlf }).trim();
+            const sut = mergeBoth;
+
+            // Act
+            const result = await sut(
+              f('a\nb\n', exec('a\nb\n'), crlf),
+              ['renormalize'],
+              undefined,
+              { [ATTRIBUTES]: 'f text\n' },
+            );
+
+            // Assert
+            expect(result.theirs.state).toEqual([]);
+            expect(result.theirs.index).toContain(`100755 ${id} 0\tf\n`);
+            expect(result.ours).toEqual(result.theirs);
+          });
+        });
+      });
+
+      describe.each([
+        ['a base symlink and only their blob new', f(link('A'), 'A', 'B'), [], 'B'],
+        ['a base symlink and only our blob new', f(link('A'), 'B', 'A'), [], 'B'],
+        ['a base file and only their link new', f('A', link('A'), link('B')), [], link('B')],
+        ['a base file and only our link new', f('A', link('B'), link('A')), [], link('B')],
+        ['a base executable, their link new', f(exec('A'), link('A'), link('B')), [], link('B')],
+        ['a base executable, our link new', f(exec('A'), link('B'), link('A')), [], link('B')],
+        ['-X ours over their new link', f('A', link('A'), link('B')), ['ours'], link('B')],
+        ['-X theirs over our new link', f('A', link('B'), link('A')), ['theirs'], link('B')],
+      ])('Given %s', (_label, scenario, options, expected) => {
+        describe('When both tools merge the side', () => {
+          it('Then both commit the new blob', async () => {
+            // Arrange
+            const sut = mergeBoth;
+
+            // Act
+            const result = await sut(scenario, options);
+
+            // Assert
+            expect(result.theirs).toMatchObject({ state: [], files: { f: expected } });
+            expect(stagesOf(result.theirs.index)).toBe('0');
+            expect(result.ours).toEqual(result.theirs);
+          });
+        });
+      });
+
+      describe.each([
+        ['they bring the new blob and the mode', f(link('A'), 'A', exec('B')), 'B'],
+        ['they bring the new blob, we the mode', f(link('A'), exec('A'), 'B'), exec('B')],
+        ['we bring the new blob, they the mode', f(link('A'), 'B', exec('A')), 'B'],
+        ['we bring the new blob and the mode', f(link('A'), exec('B'), 'A'), exec('B')],
+      ])('Given a base symlink, files at two modes, and %s', (_label, scenario, expected) => {
+        describe('When both tools merge the side', () => {
+          it('Then both stop with the new blob at our mode, in the file and AUTO_MERGE', async () => {
+            // Arrange
+            const id = runGit(['hash-object', '--stdin'], { input: 'B' }).trim();
+            const mode = expected === 'B' ? '100644' : '100755';
+            const sut = mergeBoth;
+
+            // Act
+            const result = await sut(scenario, []);
+
+            // Assert
+            expect(result.theirs).toMatchObject({ state: STATE_FILES, files: { f: expected } });
+            expect(stagesOf(result.theirs.index)).toBe('123');
+            expect(result.theirs.autoMerge).toContain(`${mode} blob ${id}\tf\n`);
+            expect(result.ours).toEqual(result.theirs);
+          });
+        });
+      });
+    },
+  );
 });
