@@ -10,6 +10,7 @@ import {
   indexPathKey,
   isLossy,
 } from '../../../domain/git-index/index-path-key.js';
+import { conflictFiles } from '../../../domain/merge/conflict-files.js';
 import type { MergeConflict } from '../../../domain/merge/index.js';
 import { FILE_MODE, type FilePath } from '../../../domain/objects/index.js';
 import type { SparseMatcher } from '../../../domain/sparse/index.js';
@@ -39,26 +40,32 @@ export const NOTHING_RETIRED: SparseRetirement = { retired: new Set(), leftDirty
 interface RetirementScope {
   readonly currentIndex: GitIndex;
   readonly conflicts: ReadonlyArray<MergeConflict>;
+  /** The conflicted paths the stop did not write: they retire as any other path does. */
+  readonly leftAlone?: ReadonlySet<FilePath>;
   /** What git took as up to date before looking at the work tree. */
   readonly assumed?: AssumedKinds;
 }
 
-/** A conflicted path is always written, so it never retires. */
-const conflictedPathsOf = (conflicts: ReadonlyArray<MergeConflict>): ReadonlySet<FilePath> =>
-  new Set(conflicts.flatMap((conflict) => [...conflictedPaths(conflict)]));
+/** A conflicted path the stop wrote must stay in view, so it never retires. */
+const writtenConflictPaths = ({ conflicts, leftAlone }: RetirementScope): ReadonlySet<FilePath> =>
+  new Set(
+    conflicts
+      .flatMap((conflict) => [...conflictedPaths(conflict)])
+      .filter((path) => leftAlone?.has(path) !== true),
+  );
 
 const moverCandidates = (
   scope: RetirementScope,
   sparse: SparseMatcher,
 ): ReadonlyArray<IndexEntry> => {
-  const conflicted = conflictedPathsOf(scope.conflicts);
+  const written = writtenConflictPaths(scope);
   return scope.currentIndex.entries.filter(
     (entry) =>
       entry.flags.stage === 0 &&
       !entry.flags.skipWorktree &&
       !isLossy(entry) &&
       !sparse(escapedPathOf(entry)) &&
-      !conflicted.has(escapedPathOf(entry)),
+      !written.has(escapedPathOf(entry)),
   );
 };
 
@@ -74,21 +81,36 @@ const reachableCandidates = async (
   return candidates.filter((_, position) => !throughLink[position]);
 };
 
-/** git's unlink_entry: a gitlink goes by rmdir, so a populated directory stays; the leading directories it empties are pruned either way. */
+/** The paths git removes as gitlinks: an entry's own, or a merge result's, whatever our entry there is. */
+const gitlinkPaths = (
+  retired: ReadonlyArray<IndexEntry>,
+  conflicts: ReadonlyArray<MergeConflict>,
+): ReadonlySet<FilePath> => {
+  const entries = retired.map((entry) => ({ path: escapedPathOf(entry), mode: entry.mode }));
+  return new Set(
+    [...entries, ...conflicts.flatMap(conflictFiles)]
+      .filter(({ mode }) => mode === FILE_MODE.GITLINK)
+      .map(({ path }) => path),
+  );
+};
+
+/** git's unlink_entry: a gitlink goes by rmdir, so a populated directory or a file stays; the leading directories it empties are pruned either way. */
 const removeRetired = async (
   ctx: Context,
   workdir: string,
   retired: ReadonlyArray<IndexEntry>,
+  conflicts: ReadonlyArray<MergeConflict>,
 ): Promise<void> => {
-  for (const entry of retired) {
-    const path = escapedPathOf(entry);
-    if (entry.mode === FILE_MODE.GITLINK) {
+  const gitlinks = gitlinkPaths(retired, conflicts);
+  const paths = retired.map(escapedPathOf);
+  for (const path of paths) {
+    if (gitlinks.has(path)) {
       await removeGitlinkDirectory(ctx, joinPath(workdir, path), path);
     } else {
       await removeWorkingTreeFile(ctx, path);
     }
   }
-  await pruneEmptiedDirectories(ctx, workdir, retired.map(escapedPathOf), NO_SURVIVING_DIRECTORIES);
+  await pruneEmptiedDirectories(ctx, workdir, paths, NO_SURVIVING_DIRECTORIES);
 };
 
 /** git's sparse loop on a conflict stop: an out-of-pattern file the patterns now hide leaves the work tree unless it holds local changes. */
@@ -110,7 +132,7 @@ export const retireSparseMovers = async (
   const leftDirty = await notUpToDate(ctx, workdir, candidates, scope.currentIndex.indexMtime);
   const isClean = (entry: IndexEntry): boolean => !leftDirty.has(indexPathKey(entry));
   const clean = candidates.filter(isClean);
-  await removeRetired(ctx, workdir, clean);
+  await removeRetired(ctx, workdir, clean, scope.conflicts);
   warnLeftDespiteSparse(ctx, candidates.filter((entry) => !isClean(entry)).map(escapedPathOf));
   return { retired: new Set(clean.map(indexPathKey)), leftDirty };
 };

@@ -268,7 +268,7 @@ const writeConflictWorktree = async (
 export const isExcluded = (sparse: SparseMatcher | undefined, path: FilePath): boolean =>
   sparse !== undefined && !sparse(path);
 
-/** git writes a clean outcome only inside the patterns; a conflict is always written. */
+/** git writes a clean outcome only inside the patterns; a conflict is not judged by it. */
 export const isMaterialised = (
   outcome: ChangedOutcome,
   sparse: SparseMatcher | undefined,
@@ -416,7 +416,7 @@ const materialiseConflict = async (
   );
   const retirement = await retireSparseMovers(
     ctx,
-    { currentIndex, conflicts: merged.conflicts, assumed },
+    { currentIndex, conflicts: merged.conflicts, leftAlone, assumed },
     rawSparse,
   );
   return {

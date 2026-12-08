@@ -137,15 +137,19 @@ export const loadConflictStopKinds = async (
   return { matcher: judging, rawMatcher, assumed };
 };
 
+/** The octopus merge leaves nothing alone: `git-merge-one-file` writes every file it conflicts. */
+const NOTHING_LEFT_ALONE: ReadonlySet<FilePath> = new Set();
+
 /** The index is read only when sparse is on: without a matcher nothing can retire. */
 export const retireOnConflictStop = async (
   ctx: Context,
   conflicts: ReadonlyArray<MergeConflict>,
   { rawMatcher, assumed }: ConflictStopKinds,
+  leftAlone: ReadonlySet<FilePath> = NOTHING_LEFT_ALONE,
 ): Promise<SparseRetirement> => {
   if (rawMatcher === undefined) return NOTHING_RETIRED;
   const currentIndex = await readIndex(ctx);
-  return retireSparseMovers(ctx, { currentIndex, conflicts, assumed }, rawMatcher);
+  return retireSparseMovers(ctx, { currentIndex, conflicts, leftAlone, assumed }, rawMatcher);
 };
 
 /** A dirty out-of-pattern file stays in the work tree, so its entry keeps no skip-worktree bit. */
@@ -248,9 +252,6 @@ const displaceIgnoredLeadingFiles = async (
   }
 };
 
-/** The octopus merge leaves nothing alone: `git-merge-one-file` writes every file it conflicts. */
-const NOTHING_LEFT_ALONE: ReadonlySet<FilePath> = new Set();
-
 export const writeConflictingWorkingTree = async (
   ctx: Context,
   outcomes: ReadonlyArray<MergeOutcome>,
@@ -295,8 +296,8 @@ export const writeConflictingWorkingTree = async (
   // Bounded parallelism — independent path writes overlap, but the pool
   // caps in-flight at the ioBound policy so a 10k-path merge doesn't
   // exhaust file descriptors.
-  // Conflicted paths are materialised even when sparse-excluded — a conflict
-  // the user cannot see is unresolvable, so its wave takes no matcher.
+  // A conflict's wave takes no matcher: the patterns hide a conflicted path
+  // only through `leftAlone`, which its files were already filtered by.
   await runLinkFirstWave(
     ctx,
     [

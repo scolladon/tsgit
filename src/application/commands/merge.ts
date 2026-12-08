@@ -1818,7 +1818,7 @@ const writeConflictState = async (
         matcher,
         leftAlone,
       );
-      const retirement = await retireOnConflictStop(ctx, result.conflicts, kinds);
+      const retirement = await retireOnConflictStop(ctx, result.conflicts, kinds, leftAlone);
       await writeStopState(ctx, opts, ourId, [theirId], sortedRecordedPaths(result.conflicts));
       const kept = keepingLeftDirty(matcher, retirement.leftDirty);
       return buildConflictIndexEntries(result.outcomes, result.conflicts, kept, merged);

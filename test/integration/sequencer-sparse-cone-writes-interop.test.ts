@@ -15,6 +15,7 @@ import {
   mkdtempSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -893,6 +894,93 @@ const KEPT_STATES: ReadonlyArray<KeptState> = [
   },
 ];
 
+const RETIRED = ['b/', 'b/f=f1\n', 'top=t\n'];
+
+/** A file outside the patterns with no bit, as an edit or a checkout of the path leaves it. */
+const presentKept = (dir: string): void => {
+  runGit(['-C', dir, 'update-index', '--no-skip-worktree', 'a/f']);
+  runGit(['-C', dir, 'checkout', '--', 'a/f']);
+};
+
+const unlinkBlob = (dir: string, content: string): void => {
+  const id = runGit(['-C', dir, 'hash-object', '--stdin'], { input: content }).trim();
+  unlinkSync(join(dir, '.git', 'objects', id.slice(0, 2), id.slice(2)));
+};
+
+// A stat match settles the file as clean, so nothing has to read the blob that is gone; a file
+// backdated before the index is written is never racy.
+const presentKeptWithoutBlob = (dir: string): void => {
+  presentKept(dir);
+  utimesSync(join(dir, 'a', 'f'), BACKDATED_SECONDS, BACKDATED_SECONDS);
+  runGit(['-C', dir, 'update-index', '--refresh']);
+  unlinkBlob(dir, 'ours\n');
+};
+
+const UNSELECTED_STATES: ReadonlyArray<KeptState> = [
+  {
+    state: 'clean-outside-removed',
+    hide: hideOutsideCone,
+    afterSparse: presentKept,
+    listed: RETIRED,
+  },
+  {
+    state: 'clean-outside-removed-without-its-blob',
+    hide: hideOutsideCone,
+    afterSparse: presentKeptWithoutBlob,
+    listed: RETIRED,
+  },
+  {
+    state: 'edited-outside-kept',
+    hide: hideOutsideCone,
+    afterSparse: (dir) => {
+      presentKept(dir);
+      editedKept(dir);
+    },
+    listed: EDIT_KEPT,
+  },
+  {
+    state: 'deleted-outside',
+    hide: hideOutsideCone,
+    afterSparse: (dir) => {
+      presentKept(dir);
+      removeDirectoryA(dir);
+    },
+    listed: RETIRED,
+  },
+  {
+    state: 'deleted-outside-beside-untracked',
+    hide: hideOutsideCone,
+    afterSparse: (dir) => {
+      presentKept(dir);
+      rmSync(join(dir, 'a', 'f'));
+      writeFiles(dir, { 'a/mine': 'mine\n' });
+    },
+    listed: ['a/', 'a/mine=mine\n', ...RETIRED],
+  },
+  {
+    state: 'directory-outside-kept',
+    hide: hideOutsideCone,
+    afterSparse: (dir) => {
+      presentKept(dir);
+      rmSync(join(dir, 'a', 'f'));
+      writeFiles(dir, { 'a/f/mine': 'mine\n' });
+    },
+    listed: ['a/', 'a/f/', 'a/f/mine=mine\n', ...RETIRED],
+  },
+  {
+    state: 'clean-outside-marked-removed',
+    hide: hideOutsideCone,
+    afterSparse: (dir) => writeFiles(dir, { 'a/f': 'ours\n' }),
+    listed: RETIRED,
+  },
+  {
+    state: 'edited-outside-marked-kept',
+    hide: hideOutsideCone,
+    afterSparse: editedKept,
+    listed: EDIT_KEPT,
+  },
+];
+
 const KEPT_GITLINK_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
   ({ verb, gitArgs, operation }) =>
     [
@@ -914,9 +1002,30 @@ const KEPT_GITLINK_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
     ),
 );
 
+const UNSELECTED_GITLINK_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
+  ({ verb, gitArgs, operation }) =>
+    [
+      { state: 'empty-removed', inside: {} },
+      { state: 'populated-kept', inside: { 'a/f/mine': 'mine\n' } },
+    ].map(({ state, inside }) =>
+      conflictRow({
+        id: `${verb}-gitlink-${state}-outside`,
+        seed: { main: BASE_OF_KEPT, other: [regular('a/f', 'theirs\n'), ...BASE_OF_KEPT] },
+        prepare: advanceAndReset([gitlink('a/f'), ...BASE_OF_KEPT]),
+        afterSparse: (dir) => {
+          runGit(['-C', dir, 'update-index', '--no-skip-worktree', 'a/f']);
+          mkdirSync(join(dir, 'a', 'f'), { recursive: true });
+          writeFiles(dir, inside);
+        },
+        gitArgs,
+        operation,
+      }),
+    ),
+);
+
 const KEPT_ROWS: ReadonlyArray<ConflictRow> = KEPT_SEEDS.flatMap(({ type, seed }) =>
   KEPT_VERBS.flatMap(({ verb, gitArgs, operation }) =>
-    KEPT_STATES.map(({ state, ...row }) =>
+    [...KEPT_STATES, ...UNSELECTED_STATES].map(({ state, ...row }) =>
       conflictRow({
         id: `${verb}-${type}-${state}`,
         seed,
@@ -932,6 +1041,7 @@ const KEPT_ROWS: ReadonlyArray<ConflictRow> = KEPT_SEEDS.flatMap(({ type, seed }
 const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
   ...KEPT_ROWS,
   ...KEPT_GITLINK_ROWS,
+  ...UNSELECTED_GITLINK_ROWS,
   conflictRow({
     id: 'pick-conflict-take-theirs-outside-cone',
     seed: TAKE_THEIRS_SEED,

@@ -278,7 +278,7 @@ describe('retireSparseMovers', () => {
   });
 
   describe('Given a conflict recorded at the out-of-pattern path, When the stop retires movers', () => {
-    it('Then the path is left alone', async () => {
+    it('Then its clean file stays', async () => {
       // Arrange
       const ctx = await buildSeededContext();
       const id = await writeBlob(ctx, 'g1\n');
@@ -291,6 +291,121 @@ describe('retireSparseMovers', () => {
       // Assert
       expect([...result.retired]).toEqual([]);
       expect(await present(ctx, 'a/g')).toBe(true);
+    });
+  });
+
+  describe('Given a conflict at an out-of-pattern path the stop left alone', () => {
+    describe('When the stop retires a clean file there', () => {
+      it('Then the file is removed, retired and its emptied directory pruned', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const id = await writeBlob(ctx, 'g1\n');
+        await writeWork(ctx, 'a/g', 'g1\n');
+        const scope = {
+          currentIndex: indexOf([entryOf('a/g', id)]),
+          conflicts: [conflictAt('a/g')],
+          leftAlone: new Set(['a/g' as FilePath]),
+        };
+
+        // Act
+        const result = await sut(ctx, scope, CONE);
+
+        // Assert
+        expect([...result.retired]).toEqual(['a/g']);
+        expect([...result.leftDirty]).toEqual([]);
+        expect(await present(ctx, 'a')).toBe(false);
+      });
+    });
+
+    describe('When the stop retires an edited file there', () => {
+      it('Then the file stays and is left dirty', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const id = await writeBlob(ctx, 'g1\n');
+        await writeWork(ctx, 'a/g', 'edited\n');
+        const scope = {
+          currentIndex: indexOf([entryOf('a/g', id)]),
+          conflicts: [conflictAt('a/g')],
+          leftAlone: new Set(['a/g' as FilePath]),
+        };
+
+        // Act
+        const result = await sut(ctx, scope, CONE);
+
+        // Assert
+        expect([...result.retired]).toEqual([]);
+        expect([...result.leftDirty]).toEqual(['a/g']);
+        expect(await present(ctx, 'a/g')).toBe(true);
+      });
+    });
+
+    describe('When the stop wrote another conflicted path', () => {
+      it('Then the file at the other path stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const id = await writeBlob(ctx, 'g1\n');
+        await writeWork(ctx, 'a/g', 'g1\n');
+        await writeWork(ctx, 'a/h', 'g1\n');
+        const scope = {
+          currentIndex: indexOf([entryOf('a/g', id), entryOf('a/h', id)]),
+          conflicts: [conflictAt('a/g'), conflictAt('a/h')],
+          leftAlone: new Set(['a/g' as FilePath]),
+        };
+
+        // Act
+        const result = await sut(ctx, scope, CONE);
+
+        // Assert
+        expect([...result.retired]).toEqual(['a/g']);
+        expect(await present(ctx, 'a/h')).toBe(true);
+      });
+    });
+
+    describe('When the index holds no entry there', () => {
+      it('Then the untracked file stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'a/g', 'mine\n');
+        const scope = {
+          currentIndex: indexOf([]),
+          conflicts: [conflictAt('a/g')],
+          leftAlone: new Set(['a/g' as FilePath]),
+        };
+
+        // Act
+        const result = await sut(ctx, scope, CONE);
+
+        // Assert
+        expect([...result.retired]).toEqual([]);
+        expect(await present(ctx, 'a/g')).toBe(true);
+      });
+    });
+
+    describe('When the merge result there is a gitlink and our entry a clean file', () => {
+      it('Then the path is retired and the file stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const id = await writeBlob(ctx, 'g1\n');
+        await writeWork(ctx, 'a/g', 'g1\n');
+        const toGitlink = {
+          type: 'modify-delete',
+          path: 'a/g',
+          theirId: GITLINK_ID,
+          theirMode: FILE_MODE.GITLINK,
+        } as MergeConflict;
+        const scope = {
+          currentIndex: indexOf([entryOf('a/g', id)]),
+          conflicts: [toGitlink],
+          leftAlone: new Set(['a/g' as FilePath]),
+        };
+
+        // Act
+        const result = await sut(ctx, scope, CONE);
+
+        // Assert
+        expect([...result.retired]).toEqual(['a/g']);
+        expect(await present(ctx, 'a/g')).toBe(true);
+      });
     });
   });
 
