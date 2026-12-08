@@ -162,12 +162,14 @@ export const keepingLeftDirty = (
 /**
  * The refusal, before any write, when materialising the merge would clobber a
  * tracked working file with local changes, or squat an untracked file on a
- * path the merge adds — pure, lock-free reads, so the refusal is atomic.
+ * path the merge adds — pure, lock-free reads, so the refusal is atomic. A
+ * skip-worktree file `sparse` leaves out is not judged.
  */
 export const findOverwriteRefusal = async (
   ctx: Context,
   changed: ReadonlySet<FilePath>,
   outcomes: ReadonlyArray<MergeOutcome>,
+  sparse?: SparseMatcher,
 ): Promise<WorktreeRefusal | undefined> => {
   const currentIndex = await readIndex(ctx);
   await assertNoneBeyondSymlink(ctx, changed, currentIndex);
@@ -178,6 +180,7 @@ export const findOverwriteRefusal = async (
     currentIndex,
     removed,
     resultModesOf(outcomes),
+    sparse,
   );
   if (localChanges.length === 0 && untracked.length === 0) return undefined;
   return { kind: 'refused', localChanges, untracked };

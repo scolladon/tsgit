@@ -761,6 +761,8 @@ interface ConflictRow {
   readonly skipOnWindows: boolean;
   /** The lines both listings must hold, when the row states them itself. */
   readonly listed?: ReadonlyArray<string>;
+  /** Whether the local edit of a/f outlives git's stop, when the row makes one. */
+  readonly editKept?: boolean;
 }
 
 const hideOutsideCone = (dir: string): void => enableSparse(dir, { cone: true });
@@ -1136,31 +1138,140 @@ const CHANGED_ROWS: ReadonlyArray<ConflictRow> = CHANGED_SEEDS.flatMap(
     ),
 );
 
-/** Local work at the path of a conflict that changes it: the merge is refused before it writes. */
-const CHANGED_REFUSALS = CHANGED_SEEDS.flatMap(({ type, seed, skipOnWindows = false }) =>
-  KEPT_VERBS.flatMap(({ verb, gitArgs, operation }) =>
+/** The edit of a hidden file at which the merge itself conflicts. */
+const HIDDEN_CONTENT_SEED: Seed = {
+  main: [regular('a/f', 'base\n'), ...BASE_OF_KEPT],
+  other: [regular('a/f', 'theirs\n'), ...BASE_OF_KEPT],
+};
+
+/** Theirs changes, deletes or renames a/f, and the merge conflicts at b/f alone. */
+const besideConflict = (theirs: ReadonlyArray<TreeEntry>): Seed => ({
+  main: [regular('a/f', 'f1\n'), ...BASE_OF_KEPT],
+  other: [...theirs, regular('b/f', 'f2\n'), regular('top', 't\n')],
+});
+
+const BESIDE_SEEDS = [
+  { theirs: 'changed', seed: besideConflict([regular('a/f', 'f2\n')]), editKept: true },
+  { theirs: 'deleted', seed: besideConflict([]), editKept: false },
+  { theirs: 'renamed', seed: besideConflict([regular('a/g', 'f1\n')]), editKept: false },
+];
+
+const EDITED_HIDDEN_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
+  ({ verb, gitArgs, operation }) =>
     [
-      { state: 'edited', occupy: editedKept },
       {
-        state: 'directory',
-        occupy: (dir: string) => {
-          rmSync(join(dir, 'a', 'f'));
-          writeFiles(dir, { 'a/f/mine': 'mine\n' });
-        },
+        id: `${verb}-edited-hidden-conflicted`,
+        seed: HIDDEN_CONTENT_SEED,
+        prepare: advanceAndReset(OURS_KEPT),
+        editKept: false,
       },
-    ].map(({ state, occupy }) => ({
-      id: `${verb}-changed-${type}-${state}`,
-      seed,
-      occupy,
-      gitArgs,
-      operation,
-      skipOnWindows,
-    })),
-  ),
+      ...BESIDE_SEEDS.map(({ theirs, seed, editKept }) => ({
+        id: `${verb}-edited-hidden-${theirs}-beside-a-conflict`,
+        seed,
+        prepare: advanceAndReset(IN_CONE_CONFLICT),
+        editKept,
+      })),
+    ].map((row) =>
+      conflictRow({
+        ...row,
+        hide: expectingFilesOutside,
+        afterSparse: editedKept,
+        gitArgs,
+        operation,
+      }),
+    ),
 );
+
+interface RefusedRow {
+  readonly id: string;
+  readonly seed: Seed;
+  readonly prepare: (dir: string) => void;
+  readonly occupy: (dir: string) => void;
+  readonly gitArgs: ReadonlyArray<string>;
+  readonly operation: (repo: Repository) => Promise<unknown>;
+  readonly skipOnWindows: boolean;
+}
+
+/** Theirs deletes or renames an edited a/f that the patterns do not hide, whatever its bit says. */
+const NOT_HIDDEN_REFUSALS: ReadonlyArray<RefusedRow> = KEPT_VERBS.flatMap(
+  ({ verb, gitArgs, operation }) =>
+    [
+      { state: 'by-hand', hide: markedByHand, seeds: BESIDE_SEEDS },
+      {
+        state: 'inside',
+        hide: selectedAgain,
+        seeds: BESIDE_SEEDS.filter(({ theirs }) => theirs === 'deleted'),
+      },
+      {
+        state: 'outside-without-the-option',
+        hide: hideOutsideCone,
+        seeds: BESIDE_SEEDS.filter(({ theirs }) => theirs === 'deleted'),
+      },
+    ].flatMap(({ state, hide, seeds }) =>
+      seeds
+        .filter(({ editKept }) => !editKept)
+        .map(({ theirs, seed }) => ({
+          id: `${verb}-edited-${theirs}-${state}`,
+          seed,
+          prepare: advanceAndReset(IN_CONE_CONFLICT),
+          occupy: (dir: string) => {
+            hide(dir);
+            editedKept(dir);
+          },
+          gitArgs,
+          operation,
+          skipOnWindows: false,
+        })),
+    ),
+);
+
+/** Local work at the path of a conflict that changes it: the merge is refused before it writes. */
+const CHANGED_REFUSALS: ReadonlyArray<RefusedRow> = CHANGED_SEEDS.flatMap(
+  ({ type, seed, skipOnWindows = false }) =>
+    KEPT_VERBS.flatMap(({ verb, gitArgs, operation }) =>
+      [
+        { state: 'edited', occupy: editedKept },
+        {
+          state: 'directory',
+          occupy: (dir: string) => {
+            rmSync(join(dir, 'a', 'f'));
+            writeFiles(dir, { 'a/f/mine': 'mine\n' });
+          },
+        },
+      ].map(({ state, occupy }) => ({
+        id: `${verb}-changed-${type}-${state}`,
+        seed,
+        prepare: advanceAndReset(OURS_KEPT),
+        occupy: (dir: string) => {
+          hideOutsideCone(dir);
+          presentKept(dir);
+          occupy(dir);
+        },
+        gitArgs,
+        operation,
+        skipOnWindows,
+      })),
+    ),
+);
+
+const REFUSED_ROWS = [...CHANGED_REFUSALS, ...NOT_HIDDEN_REFUSALS];
 
 const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
   ...CHANGED_ROWS,
+  ...EDITED_HIDDEN_ROWS,
+  conflictRow({
+    id: 'pick-hidden-content-under-link-outside',
+    seed: HIDDEN_CONTENT_SEED,
+    prepare: advanceAndReset(OURS_KEPT),
+    hide: expectingFilesOutside,
+    afterSparse: (dir) => {
+      writeFiles(dir, { 'e/f': 'behind\n' });
+      symlinkSync('e', join(dir, 'a'));
+    },
+    gitArgs: ['cherry-pick', 'other'],
+    operation: pick(['other']),
+    skipOnWindows: true,
+  }),
   conflictRow({
     id: 'pick-changed-content-under-link-outside',
     seed: {
@@ -1509,6 +1620,7 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           gitArgs,
           operation,
           listed,
+          editKept,
         }: ConflictRow) => {
           // Arrange
           for (const dir of [pair.peer, pair.ours]) {
@@ -1528,6 +1640,9 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           expect(tagged(pair.ours)).toBe(tagged(pair.peer));
           expect(listing(pair.ours)).toEqual(listing(pair.peer));
           if (listed !== undefined) expect(listing(pair.peer)).toEqual(listed);
+          if (editKept !== undefined) {
+            expect(listing(pair.peer).includes('a/f=edited\n')).toBe(editKept);
+          }
           const warned = leftWarnings(run.warnings);
           expect(warned).toHaveLength(leftWarning(git.stderr).length);
           for (const warning of warned) expect(git.stderr).toContain(`warning: ${warning}\n`);
@@ -1549,19 +1664,12 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
         );
       });
 
-      describe('When a conflict would change a path outside the cone that holds local work', () => {
-        const refusedRow = async ({
-          seed,
-          occupy,
-          gitArgs,
-          operation,
-        }: (typeof CHANGED_REFUSALS)[number]) => {
+      describe('When a conflict would change a path that holds local work', () => {
+        const refusedRow = async ({ seed, prepare, occupy, gitArgs, operation }: RefusedRow) => {
           // Arrange
           for (const dir of [pair.peer, pair.ours]) {
             seedTwin(dir, ignoreCase, seed);
-            advanceAndReset(OURS_KEPT)(dir);
-            hideOutsideCone(dir);
-            presentKept(dir);
+            prepare(dir);
             occupy(dir);
           }
 
@@ -1577,7 +1685,7 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           expect(listing(pair.ours)).toEqual(listing(pair.peer));
         };
 
-        it.skipIf(!GIT_AVAILABLE).each(CHANGED_REFUSALS.filter((row) => !row.skipOnWindows))(
+        it.skipIf(!GIT_AVAILABLE).each(REFUSED_ROWS.filter((row) => !row.skipOnWindows))(
           'Then $id is refused and leaves the same index tags and work tree as git',
           refusedRow,
           ROW_TIMEOUT,
@@ -1585,7 +1693,7 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
 
         it
           .skipIf(!GIT_AVAILABLE || process.platform === 'win32')
-          .each(CHANGED_REFUSALS.filter((row) => row.skipOnWindows))(
+          .each(REFUSED_ROWS.filter((row) => row.skipOnWindows))(
           'Then $id is refused and leaves the same index tags and work tree as git',
           refusedRow,
           ROW_TIMEOUT,

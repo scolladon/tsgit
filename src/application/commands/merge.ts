@@ -123,6 +123,7 @@ import {
   assertNoneBeyondSymlink,
   attemptNonConflictTree,
   buildConflictIndexEntries,
+  type ConflictStopKinds,
   failedWrite,
   findOverwriteRefusal,
   keepingLeftDirty,
@@ -1761,10 +1762,12 @@ const persistConflictState = async (
   rejectUnsupportedConflicts(result.conflicts);
   const unmoved = await pathsKeptAsOurs(ctx, result.conflicts, result.ours);
   const changed = changedPaths(result.outcomes, result.conflicts, result.ours, unmoved);
-  const refusal = await findOverwriteRefusal(ctx, changed, result.outcomes);
+  const kinds = await loadConflictStopKinds(ctx, result.outcomes);
+  const refusal = await findOverwriteRefusal(ctx, changed, result.outcomes, kinds.matcher);
   if (refusal !== undefined) return refusal;
   validateMergeWritePaths(indexPathRulesOf(ctx), result.outcomes, result.conflicts, changed);
-  const failed = await writeConflictState(ctx, { opts, result, ourId, theirId }, changed, unmoved);
+  const conflict = { opts, result, ourId, theirId, kinds };
+  const failed = await writeConflictState(ctx, conflict, changed, unmoved);
   if (failed !== undefined) return failed;
   return conflictOutcome(opts, result.conflicts, theirId, ourId);
 };
@@ -1773,8 +1776,7 @@ type ConflictedTree = Extract<MergeTreeResult, { readonly kind: 'conflict' }>;
 
 /**
  * AUTO_MERGE, then — under the index lock — the working tree, the stop state
- * and the conflicted index. loadSparseMatcher is a pure config/pattern-file
- * read — no lock needed. A defined matcher keeps excluded blob-backed paths
+ * and the conflicted index. A defined matcher keeps excluded blob-backed paths
  * out of the working tree and marks their stage-0 conflict-state entries
  * skip-worktree.
  */
@@ -1785,16 +1787,17 @@ const writeConflictState = async (
     result,
     ourId,
     theirId,
+    kinds,
   }: {
     readonly opts: SettledMerge;
     readonly result: ConflictedTree;
     readonly ourId: ObjectId;
     readonly theirId: ObjectId;
+    readonly kinds: ConflictStopKinds;
   },
   changed: ReturnType<typeof changedPaths>,
   unmoved: ReadonlySet<FilePath>,
 ): Promise<WorktreeRefusal | undefined> => {
-  const kinds = await loadConflictStopKinds(ctx, result.outcomes);
   const { matcher } = kinds;
   const merged = await mergedBlobEntries(ctx, result.outcomes);
   // Recorded before the first write: a broken AUTO_MERGE fails the merge as git's does.

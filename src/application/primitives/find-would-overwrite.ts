@@ -23,6 +23,7 @@ import type { MergeConflict, MergeOutcome } from '../../domain/merge/index.js';
 import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { FILE_MODE } from '../../domain/objects/file-mode.js';
 import type { FileMode, FilePath, ObjectId } from '../../domain/objects/index.js';
+import type { SparseMatcher } from '../../domain/sparse/index.js';
 import type { Context } from '../../ports/context.js';
 import {
   type ComparisonScope,
@@ -30,6 +31,7 @@ import {
   isWorkingTreeModified,
   scopeOf,
 } from './compare-working-tree-entry.js';
+import { lstatIfReachable } from './internal/fs-probes.js';
 import type { IndexMtime } from './internal/is-entry-stat-clean.js';
 import { joinPath } from './internal/join-working-tree-path.js';
 import {
@@ -188,15 +190,37 @@ const holdsUntrackedAtDeletion = async (
   return verdict.kind === 'clash' && verdict.clash.class === 'untracked';
 };
 
+interface TrackedPath {
+  readonly path: FilePath;
+  readonly entry: IndexEntry;
+  readonly hidden: boolean;
+}
+
+/** A skip-worktree entry the sparse patterns leave out; without patterns nothing is hidden. */
+const isHidden = (path: FilePath, entry: IndexEntry, sparse: SparseMatcher | undefined): boolean =>
+  entry.flags.skipWorktree && sparse !== undefined && !sparse(path);
+
+/** A hidden file is never compared with its entry, but a directory in its place, or a file in the place of a leading one, is the user's own. */
+const isHiddenPathOccupied = async (
+  ctx: Context,
+  path: FilePath,
+  { workdir, scanner }: ClashScope,
+): Promise<boolean> => {
+  if (hasEscapedBytes(path)) return false;
+  if ((await scanner.obstructingLeadingComponent(path))?.kind === 'file') return true;
+  return (await lstatIfReachable(ctx.fs, joinPath(workdir, path)))?.isDirectory === true;
+};
+
 const isLocalChange = async (
   ctx: Context,
-  tracked: { readonly path: FilePath; readonly entry: IndexEntry },
+  tracked: TrackedPath,
   clashScope: ClashScope,
   scope: ComparisonScope,
 ): Promise<boolean> => {
-  const { path, entry } = tracked;
+  const { path, entry, hidden } = tracked;
   // git's `verify_uptodate_1` returns early for a gitlink: a moved checkout is not local work.
   if (entry.mode === FILE_MODE.GITLINK) return false;
+  if (hidden) return isHiddenPathOccupied(ctx, path, clashScope);
   if (await isBlockedByObstruction(ctx, path, clashScope)) return true;
   const { delta, directoryInPlace } = await compareAndRefresh(ctx, entry, scope);
   // git's `verify_uptodate` counts a directory where a file is tracked as a change, though `check_removed` reads it as gone.
@@ -213,6 +237,8 @@ const isLocalChange = async (
  * Any other tracked path is reported as a local change only.
  * `resultModes` gives the mode each added path takes; an added gitlink never
  * counts a directory at its path as untracked data.
+ * A skip-worktree path `sparse` leaves out is not judged, unless a directory stands
+ * there or a file at one of its leading directories.
  * Each class is returned sorted ascending.
  */
 export const findWouldOverwrite = async (
@@ -221,6 +247,7 @@ export const findWouldOverwrite = async (
   currentIndex: GitIndex,
   removed: ReadonlySet<FilePath> = NOTHING_REMOVED,
   resultModes: ReadonlyMap<FilePath, FileMode> = NO_RESULT_MODES,
+  sparse?: SparseMatcher,
 ): Promise<WouldOverwrite> => {
   const byPath = stage0ByPath(currentIndex);
   const provider = await buildCheckinAttributeProvider(ctx);
@@ -246,7 +273,14 @@ export const findWouldOverwrite = async (
         clashScope,
       );
       if (squat !== undefined) untracked.push(squat);
-    } else if (await isLocalChange(ctx, { path, entry }, clashScope, scope)) {
+    } else if (
+      await isLocalChange(
+        ctx,
+        { path, entry, hidden: isHidden(path, entry, sparse) },
+        clashScope,
+        scope,
+      )
+    ) {
       const held = removed.has(path) && (await holdsUntrackedAtDeletion(ctx, path, clashScope));
       (held ? untracked : localChanges).push(path);
     }

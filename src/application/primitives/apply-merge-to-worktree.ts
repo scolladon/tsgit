@@ -69,7 +69,7 @@ import {
 } from './internal/read-gitattributes.js';
 import { renormalizeAttributeLookup } from './internal/renormalize-attributes.js';
 import { requireWorkTree } from './internal/repo-state.js';
-import { mergeEntryKinds } from './internal/sparse-entry-kinds.js';
+import { type MergeEntryKinds, mergeEntryKinds } from './internal/sparse-entry-kinds.js';
 import { retireSparseMovers, withRetiredSkipped } from './internal/sparse-movers.js';
 import { stagingSplitRenames } from './internal/split-rename-blobs.js';
 import { withConflictStopStats } from './internal/stat-conflict-index.js';
@@ -385,18 +385,9 @@ const materialiseConflict = async (
   changed: ReadonlySet<FilePath>,
   currentIndex: GitIndex,
   kept: ReadonlySet<FilePath>,
-  {
-    sparse: rawSparse,
-    refreshedIndex,
-  }: { sparse: SparseMatcher | undefined; refreshedIndex: boolean },
+  rawSparse: SparseMatcher | undefined,
+  { judging: sparse, assumed }: MergeEntryKinds,
 ): Promise<ApplyMergeResult> => {
-  const { judging: sparse, assumed } = await mergeEntryKinds(
-    ctx,
-    rawSparse,
-    currentIndex.entries,
-    merged.outcomes,
-    refreshedIndex,
-  );
   // Whole-set path gate, hoisted above the write wave: a hostile name
   // anywhere in the batch refuses before the FIRST byte is written, not
   // partway through it.
@@ -487,12 +478,22 @@ export const applyMergeToWorktree = async (
 
   const kept = await pathsKeptAsOurs(ctx, merged.conflicts, ours.entries);
   const changed = changedPaths(merged.outcomes, merged.conflicts, ours.entries, kept);
+  const refreshedIndex = input.refreshedIndex === true;
+  const sparse = await loadSparseMatcher(ctx);
+  const kinds = await mergeEntryKinds(
+    ctx,
+    sparse,
+    input.currentIndex.entries,
+    merged.outcomes,
+    refreshedIndex,
+  );
   const overwrite = await findWouldOverwrite(
     ctx,
     changed,
     input.currentIndex,
     new Set(merged.outcomes.filter(isDeleted).map((outcome) => outcome.path)),
     resultModesOf(merged.outcomes),
+    kinds.judging,
   );
   if (overwrite.localChanges.length > 0 || overwrite.untracked.length > 0) {
     return {
@@ -502,7 +503,6 @@ export const applyMergeToWorktree = async (
     };
   }
 
-  const sparse = await loadSparseMatcher(ctx);
   if (merged.cleanMerge) {
     const mergedTree = await synthesiseMergedTree(ctx, merged.outcomes);
     const materialized = await materializeTree(ctx, {
@@ -511,8 +511,8 @@ export const applyMergeToWorktree = async (
       ...(sparse !== undefined ? { sparse } : {}),
       // git's two-way rule: a path ours and the result agree on keeps its index entry and work file.
       headTree: input.oursTree,
-      ...(input.refreshedIndex === true ? { refreshedIndex: true } : {}),
-      // Stryker disable next-line BooleanLiteral: equivalent — `findWouldOverwrite` has already returned every dirty path as `would-overwrite` above, so by here no changed path is dirty and `force: false` would behave identically (nothing to refuse).
+      ...(refreshedIndex ? { refreshedIndex } : {}),
+      // Stryker disable next-line BooleanLiteral: equivalent — `findWouldOverwrite` has either returned each dirty path as `would-overwrite` above or let it pass because the sparse patterns hide it and `materializeTree` leaves it out, so `force: false` would behave identically (nothing to refuse).
       force: true,
     });
     await writeAutoMerge(ctx, mergedTree);
@@ -521,10 +521,7 @@ export const applyMergeToWorktree = async (
       : mergedTree;
     return { kind: 'clean', mergedTree, indexTree, result: materialized };
   }
-  return materialiseConflict(ctx, merged, changed, input.currentIndex, kept, {
-    sparse,
-    refreshedIndex: input.refreshedIndex === true,
-  });
+  return materialiseConflict(ctx, merged, changed, input.currentIndex, kept, sparse, kinds);
 };
 
 /**
