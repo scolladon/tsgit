@@ -238,22 +238,16 @@ function resolveKindDispatch(
   contentMerger: ContentMerger,
   scope: PathScope,
 ): MergeOutcome | Promise<MergeOutcome> {
-  if (isGitlink(our.mode) || isGitlink(their.mode)) {
-    if (isGitlink(our.mode) && isGitlink(their.mode) && isGitlink(base.mode)) {
-      return gitlinkConflict(path, base, our, their);
-    }
-    return typeChangeConflict(path, base, our, their);
+  if (!isSameKind(our.mode, their.mode)) {
+    return distinctTypesConflict(path, base, our, their, scope);
   }
-  const ourSymlink = isSymlinkKind(our.mode);
-  const theirSymlink = isSymlinkKind(their.mode);
-  if (ourSymlink && theirSymlink) {
+  if (isGitlink(our.mode)) {
+    return isGitlink(base.mode)
+      ? gitlinkConflict(path, base, our, their)
+      : typeChangeConflict(path, base, our, their);
+  }
+  if (isSymlinkKind(our.mode)) {
     return symlinkPair(path, base, our, their, scope.variant);
-  }
-  if (ourSymlink || theirSymlink) {
-    if (isGitlink(base.mode)) {
-      return typeChangeConflict(path, base, our, their);
-    }
-    return distinctTypesConflict(path, our, their, scope.labels, scope.reserved, base);
   }
   if (!isSameKind(base.mode, our.mode)) {
     return resolveKindChangedBase(path, base, our, their, contentMerger);
@@ -348,44 +342,65 @@ export function uniquePath(reserved: Set<FilePath>, base: FilePath, label: strin
   return candidate;
 }
 
-function distinctTypesConflict(
+interface DistinctTypesPaths {
+  readonly ourPath: FilePath;
+  readonly theirPath: FilePath;
+}
+
+/** A regular file gives way to anything else; a gitlink and a symlink both move, as neither can share the path. */
+function distinctTypesPaths(
   path: FilePath,
   our: FlatTreeEntry,
   their: FlatTreeEntry,
-  labels: MergeLabels,
-  reserved: Set<FilePath>,
-  base?: FlatTreeEntry,
+  scope: PathScope,
+): DistinctTypesPaths {
+  const ourMoves = isRegularKind(our.mode) || !isRegularKind(their.mode);
+  const theirMoves = !isRegularKind(our.mode);
+  return {
+    ourPath: ourMoves ? uniquePath(scope.reserved, path, scope.labels.ours) : path,
+    theirPath: theirMoves ? uniquePath(scope.reserved, path, scope.labels.theirs) : path,
+  };
+}
+
+function distinctTypesBase(
+  base: FlatTreeEntry | undefined,
+  our: FlatTreeEntry,
+  their: FlatTreeEntry,
+  paths: DistinctTypesPaths,
+): Pick<MergeConflict, 'baseId' | 'baseMode' | 'basePath'> {
+  if (base === undefined) return {};
+  const basePath = basePathOf(base, our, their, paths);
+  return { baseId: base.id, baseMode: base.mode, ...(basePath === undefined ? {} : { basePath }) };
+}
+
+function basePathOf(
+  base: FlatTreeEntry,
+  our: FlatTreeEntry,
+  their: FlatTreeEntry,
+  paths: DistinctTypesPaths,
+): FilePath | undefined {
+  if (isSameKind(base.mode, our.mode)) return paths.ourPath;
+  if (isSameKind(base.mode, their.mode)) return paths.theirPath;
+  return undefined;
+}
+
+function distinctTypesConflict(
+  path: FilePath,
+  base: FlatTreeEntry | undefined,
+  our: FlatTreeEntry,
+  their: FlatTreeEntry,
+  scope: PathScope,
 ): MergeOutcome {
-  const ourIsRegular = isRegularKind(our.mode);
-  const regularLabel = ourIsRegular ? labels.ours : labels.theirs;
-  const renamedPath = uniquePath(reserved, path, regularLabel);
-  const ourPath = ourIsRegular ? renamedPath : path;
-  const theirPath = ourIsRegular ? path : renamedPath;
-  if (base === undefined) {
-    return conflictOutcome({
-      type: 'distinct-types',
-      path,
-      ourId: our.id,
-      ourMode: our.mode,
-      theirId: their.id,
-      theirMode: their.mode,
-      ourPath,
-      theirPath,
-    });
-  }
-  const basePath = isRegularKind(base.mode) ? renamedPath : path;
+  const paths = distinctTypesPaths(path, our, their, scope);
   return conflictOutcome({
     type: 'distinct-types',
     path,
-    baseId: base.id,
-    baseMode: base.mode,
-    basePath,
+    ...distinctTypesBase(base, our, their, paths),
     ourId: our.id,
     ourMode: our.mode,
     theirId: their.id,
     theirMode: their.mode,
-    ourPath,
-    theirPath,
+    ...paths,
   });
 }
 
@@ -526,20 +541,16 @@ async function resolveAddAdd(
 ): Promise<MergeOutcome> {
   const settled = settleById(path, undefined, our, their);
   if (settled !== undefined) return settled;
-  const ourRegular = isRegularKind(our.mode);
-  const theirRegular = isRegularKind(their.mode);
-  const ourSymlink = isSymlinkKind(our.mode);
-  const theirSymlink = isSymlinkKind(their.mode);
-  if ((ourRegular && theirSymlink) || (ourSymlink && theirRegular)) {
-    return distinctTypesConflict(path, our, their, scope.labels, scope.reserved);
+  if (!isSameKind(our.mode, their.mode)) {
+    return distinctTypesConflict(path, undefined, our, their, scope);
   }
-  if (ourSymlink && theirSymlink && scope.variant !== undefined) {
+  if (isRegularKind(our.mode)) {
+    return mergeAddAddContent(path, our, their, contentMerger);
+  }
+  if (isSymlinkKind(our.mode) && scope.variant !== undefined) {
     return favouredSymlink(path, our, their, scope.variant);
   }
-  if (!ourRegular || !theirRegular) {
-    return addAddConflict(path, our, their);
-  }
-  return mergeAddAddContent(path, our, their, contentMerger);
+  return addAddConflict(path, our, their);
 }
 
 /** Two regular files added at one path: merge their content without a base. */

@@ -1051,6 +1051,242 @@ describe('mergeTrees — mode handling', () => {
     });
   });
 
+  describe('Given a gitlink against a file or a symlink', () => {
+    describe('When mergeTrees called with labels {ours:"HEAD", theirs:"side"}', () => {
+      const F = FILE_MODE.REGULAR;
+      const X = FILE_MODE.EXECUTABLE;
+      const L = FILE_MODE.SYMLINK;
+      const G = FILE_MODE.GITLINK;
+      const taken = ['f~HEAD', 'f~side'];
+      it.each([
+        {
+          label: 'ours gitlink, theirs file, base gitlink',
+          b: G,
+          o: G,
+          t: F,
+          op: 'f',
+          tp: 'f~side',
+          bp: 'f',
+        },
+        {
+          label: 'ours gitlink, theirs file, base file',
+          b: F,
+          o: G,
+          t: F,
+          op: 'f',
+          tp: 'f~side',
+          bp: 'f~side',
+        },
+        {
+          label: 'ours gitlink, theirs file, base executable',
+          b: X,
+          o: G,
+          t: F,
+          op: 'f',
+          tp: 'f~side',
+          bp: 'f~side',
+        },
+        {
+          label: 'ours gitlink, theirs file, base symlink',
+          b: L,
+          o: G,
+          t: F,
+          op: 'f',
+          tp: 'f~side',
+          bp: undefined,
+        },
+        {
+          label: 'ours gitlink, theirs file, no base',
+          b: undefined,
+          o: G,
+          t: F,
+          op: 'f',
+          tp: 'f~side',
+          bp: undefined,
+        },
+        {
+          label: 'ours file, theirs gitlink, base gitlink',
+          b: G,
+          o: F,
+          t: G,
+          op: 'f~HEAD',
+          tp: 'f',
+          bp: 'f',
+        },
+        {
+          label: 'ours file, theirs gitlink, base file',
+          b: F,
+          o: F,
+          t: G,
+          op: 'f~HEAD',
+          tp: 'f',
+          bp: 'f~HEAD',
+        },
+        {
+          label: 'ours file, theirs gitlink, base symlink',
+          b: L,
+          o: F,
+          t: G,
+          op: 'f~HEAD',
+          tp: 'f',
+          bp: undefined,
+        },
+        {
+          label: 'ours file, theirs gitlink, no base',
+          b: undefined,
+          o: F,
+          t: G,
+          op: 'f~HEAD',
+          tp: 'f',
+          bp: undefined,
+        },
+        {
+          label: 'ours gitlink, theirs symlink, base gitlink',
+          b: G,
+          o: G,
+          t: L,
+          op: 'f~HEAD',
+          tp: 'f~side',
+          bp: 'f~HEAD',
+        },
+        {
+          label: 'ours gitlink, theirs symlink, base symlink',
+          b: L,
+          o: G,
+          t: L,
+          op: 'f~HEAD',
+          tp: 'f~side',
+          bp: 'f~side',
+        },
+        {
+          label: 'ours gitlink, theirs symlink, base file',
+          b: F,
+          o: G,
+          t: L,
+          op: 'f~HEAD',
+          tp: 'f~side',
+          bp: undefined,
+        },
+        {
+          label: 'ours gitlink, theirs symlink, no base',
+          b: undefined,
+          o: G,
+          t: L,
+          op: 'f~HEAD',
+          tp: 'f~side',
+          bp: undefined,
+        },
+        {
+          label: 'ours symlink, theirs gitlink, base symlink',
+          b: L,
+          o: L,
+          t: G,
+          op: 'f~HEAD',
+          tp: 'f~side',
+          bp: 'f~HEAD',
+        },
+        {
+          label: 'ours symlink, theirs gitlink, base gitlink',
+          b: G,
+          o: L,
+          t: G,
+          op: 'f~HEAD',
+          tp: 'f~side',
+          bp: 'f~side',
+        },
+        {
+          label: 'ours symlink, theirs gitlink, base file',
+          b: F,
+          o: L,
+          t: G,
+          op: 'f~HEAD',
+          tp: 'f~side',
+          bp: undefined,
+        },
+        {
+          label: 'ours symlink, theirs gitlink, no base',
+          b: undefined,
+          o: L,
+          t: G,
+          op: 'f~HEAD',
+          tp: 'f~side',
+          bp: undefined,
+        },
+        {
+          label: 'ours file, theirs symlink, base gitlink',
+          b: G,
+          o: F,
+          t: L,
+          op: 'f~HEAD',
+          tp: 'f',
+          bp: undefined,
+        },
+        {
+          label: 'ours symlink, theirs file, base gitlink',
+          b: G,
+          o: L,
+          t: F,
+          op: 'f',
+          tp: 'f~side',
+          bp: undefined,
+        },
+      ])('Then $label is a distinct-types conflict', async ({ b, o, t, op, tp, bp }) => {
+        // Arrange
+        const base = tree(b === undefined ? [] : [['f', entry(ID_A, b)]]);
+        const ours = tree([['f', entry(ID_B, o)]]);
+        const theirs = tree([['f', entry(ID_C, t)]]);
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, throwingMerger, {
+          ours: 'HEAD',
+          theirs: 'side',
+          base: '',
+        });
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          {
+            type: 'distinct-types',
+            path: 'f',
+            ...(b === undefined ? {} : { baseId: ID_A, baseMode: b, basePath: bp }),
+            ourId: ID_B,
+            ourMode: o,
+            theirId: ID_C,
+            theirMode: t,
+            ourPath: op,
+            theirPath: tp,
+          },
+        ]);
+      });
+
+      it.each([
+        { label: 'ours gitlink, theirs symlink', o: G, t: L },
+        { label: 'ours symlink, theirs gitlink', o: L, t: G },
+      ])('Then $label moves both sides past taken names', async ({ o, t }) => {
+        // Arrange
+        const base = tree([['f', entry(ID_A, G)]]);
+        const ours = tree([
+          ['f', entry(ID_B, o)],
+          ...taken.map((n) => [n, entry(ID_D, F)] as const),
+        ]);
+        const theirs = tree([['f', entry(ID_C, t)]]);
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, throwingMerger, {
+          ours: 'HEAD',
+          theirs: 'side',
+          base: '',
+        });
+
+        // Assert
+        expect(result.conflicts[0]?.ourPath).toBe('f~HEAD_0');
+        expect(result.conflicts[0]?.theirPath).toBe('f~side_0');
+      });
+    });
+  });
+
   describe('Given a modify-modify kind change (file vs symlink) with a base entry present', () => {
     describe('When mergeTrees called with labels {ours:"HEAD", theirs:"side"}', () => {
       it.each([
@@ -1160,18 +1396,6 @@ describe('mergeTrees — mode handling', () => {
     describe('When mergeTrees called', () => {
       it.each([
         {
-          label: 'ours gitlink, theirs regular, base regular',
-          baseMode: FILE_MODE.REGULAR,
-          ourMode: FILE_MODE.GITLINK,
-          theirMode: FILE_MODE.REGULAR,
-        },
-        {
-          label: 'ours regular, theirs symlink, base gitlink',
-          baseMode: FILE_MODE.GITLINK,
-          ourMode: FILE_MODE.REGULAR,
-          theirMode: FILE_MODE.SYMLINK,
-        },
-        {
           label: 'ours gitlink, theirs gitlink, base regular',
           baseMode: FILE_MODE.REGULAR,
           ourMode: FILE_MODE.GITLINK,
@@ -1204,7 +1428,7 @@ describe('mergeTrees — mode handling', () => {
 
   describe('Given ours gitlink and theirs regular and base gitlink', () => {
     describe('When mergeTrees called', () => {
-      it('Then type-change conflict, not a gitlink conflict', async () => {
+      it('Then distinct-types conflict, not a gitlink conflict', async () => {
         // Arrange
         const base = tree([['p', entry(ID_A, FILE_MODE.GITLINK)]]);
         const ours = tree([['p', entry(ID_B, FILE_MODE.GITLINK)]]);
@@ -1217,14 +1441,14 @@ describe('mergeTrees — mode handling', () => {
         // Assert
         expect(spy.ctxs).toHaveLength(0);
         expect(result.conflicts).toHaveLength(1);
-        expect(result.conflicts[0]?.type).toBe('type-change');
+        expect(result.conflicts[0]?.type).toBe('distinct-types');
       });
     });
   });
 
   describe('Given ours regular and theirs gitlink and base gitlink', () => {
     describe('When mergeTrees called', () => {
-      it('Then type-change conflict, not a gitlink conflict', async () => {
+      it('Then distinct-types conflict, not a gitlink conflict', async () => {
         // Arrange
         const base = tree([['p', entry(ID_A, FILE_MODE.GITLINK)]]);
         const ours = tree([['p', entry(ID_B, FILE_MODE.REGULAR)]]);
@@ -1237,7 +1461,7 @@ describe('mergeTrees — mode handling', () => {
         // Assert
         expect(spy.ctxs).toHaveLength(0);
         expect(result.conflicts).toHaveLength(1);
-        expect(result.conflicts[0]?.type).toBe('type-change');
+        expect(result.conflicts[0]?.type).toBe('distinct-types');
       });
     });
   });
@@ -1642,7 +1866,7 @@ describe('mergeTrees — property laws', () => {
 describe('mergeTrees — add/add regular-file content merge', () => {
   describe('Given a both-added path, one a gitlink and one a regular file of the same id', () => {
     describe('When mergeTrees called with a merger that must not run', () => {
-      it('Then the path is an add-add conflict, not settled', async () => {
+      it('Then the path is a distinct-types conflict, not settled', async () => {
         // Arrange
         const ours = tree([['f', entry(ID_A, FILE_MODE.GITLINK)]]);
         const theirs = tree([['f', entry(ID_A, FILE_MODE.REGULAR)]]);
@@ -1652,7 +1876,7 @@ describe('mergeTrees — add/add regular-file content merge', () => {
 
         // Assert
         const [outcome] = result.outcomes;
-        expect(outcome?.status === 'conflict' && outcome.conflict.type).toBe('add-add');
+        expect(outcome?.status === 'conflict' && outcome.conflict.type).toBe('distinct-types');
       });
     });
   });
@@ -1825,16 +2049,6 @@ describe('mergeTrees — add/add regular-file content merge', () => {
           label: 'both sides add a symlink/symlink pair with differing entries',
           ourMode: FILE_MODE.SYMLINK,
           theirMode: FILE_MODE.SYMLINK,
-        },
-        {
-          label: 'ours adds a gitlink and theirs adds a regular file',
-          ourMode: FILE_MODE.GITLINK,
-          theirMode: FILE_MODE.REGULAR,
-        },
-        {
-          label: 'ours adds a regular file and theirs adds a gitlink',
-          ourMode: FILE_MODE.REGULAR,
-          theirMode: FILE_MODE.GITLINK,
         },
       ])(
         'Then $label — merger is never invoked and bare add-add conflict is returned without contentVerdict',
@@ -2187,16 +2401,6 @@ describe('mergeTrees — distinct-types add/add rename conflict', () => {
           label: 'a symlink/symlink add pair',
           ourMode: FILE_MODE.SYMLINK,
           theirMode: FILE_MODE.SYMLINK,
-        },
-        {
-          label: 'a gitlink/symlink add pair',
-          ourMode: FILE_MODE.GITLINK,
-          theirMode: FILE_MODE.SYMLINK,
-        },
-        {
-          label: 'a regular/gitlink add pair',
-          ourMode: FILE_MODE.REGULAR,
-          theirMode: FILE_MODE.GITLINK,
         },
       ])(
         'Then $label yields a bare add-add conflict (not distinct-types)',

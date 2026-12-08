@@ -13,14 +13,21 @@
  */
 import {
   chmodSync,
+  existsSync,
   lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AuthorIdentity } from '../../src/domain/objects/index.js';
@@ -34,6 +41,7 @@ import {
   runGit,
   runGitEnv,
   tryRunGit,
+  tryRunGitWithExit,
 } from './interop-helpers.js';
 
 const AUTHOR: AuthorIdentity = {
@@ -1317,5 +1325,358 @@ describe.skipIf(!GIT_AVAILABLE)(
         });
       });
     });
+  },
+);
+
+// ── a gitlink against a file or a symlink ────────────────────────────────────
+//
+// Both repositories are built by canonical git with the same dated commands, so
+// every object id matches; only the operation under test differs between them.
+
+type PathKind = 'file' | 'executable' | 'symlink' | 'gitlink';
+
+const GITLINK_OIDS: Readonly<Record<string, string>> = {
+  base: 'a'.repeat(40),
+  ours: 'b'.repeat(40),
+  theirs: 'c'.repeat(40),
+};
+
+const KIND_MODES: Readonly<Record<PathKind, string>> = {
+  file: '100644',
+  executable: '100755',
+  symlink: '120000',
+  gitlink: '160000',
+};
+
+const DATED_ENV: NodeJS.ProcessEnv = {
+  ...COMMIT_ENV,
+  GIT_AUTHOR_NAME: 'Ada',
+  GIT_COMMITTER_NAME: 'Ada',
+};
+
+const inDir = (dir: string, ...args: ReadonlyArray<string>): string =>
+  runGit(['-C', dir, ...args], { env: DATED_ENV });
+
+const stageKind = (dir: string, kind: PathKind, role: string): void => {
+  const blob =
+    kind === 'gitlink'
+      ? (GITLINK_OIDS[role] as string)
+      : runGit(['-C', dir, 'hash-object', '-w', '--stdin'], {
+          input: kind === 'symlink' ? `${role}-target` : `${role}\n`,
+          env: DATED_ENV,
+        }).trim();
+  inDir(dir, 'update-index', '--force-remove', 'p');
+  inDir(dir, 'update-index', '--add', '--cacheinfo', `${KIND_MODES[kind]},${blob},p`);
+};
+
+const commitStaged = (dir: string, message: string): void => {
+  inDir(dir, 'commit', '-q', '--allow-empty', '-m', message);
+  inDir(dir, 'checkout', '-q', '-f', 'HEAD');
+  inDir(dir, 'reset', '-q', '--hard');
+};
+
+type Operation = 'merge' | 'cherry-pick' | 'revert' | 'stash';
+
+interface GitlinkScenario {
+  readonly label: string;
+  readonly base: PathKind | undefined;
+  readonly ours: PathKind;
+  readonly theirs: PathKind;
+}
+
+const buildHistory = (dir: string, scenario: GitlinkScenario, operation: Operation): void => {
+  runGit(['init', '-q', '-b', 'main', dir], { env: DATED_ENV });
+  inDir(dir, 'config', 'user.name', 'Ada');
+  inDir(dir, 'config', 'user.email', 'ada@example.com');
+  writeFileSync(path.join(dir, 'root.txt'), 'root\n');
+  inDir(dir, 'add', 'root.txt');
+  if (scenario.base !== undefined) stageKind(dir, scenario.base, 'base');
+  commitStaged(dir, 'base');
+  if (operation === 'stash') {
+    stageKind(dir, scenario.theirs, 'theirs');
+    const tree = inDir(dir, 'write-tree').trim();
+    const index = inDir(dir, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'index').trim();
+    const stashed = inDir(
+      dir,
+      'commit-tree',
+      tree,
+      '-p',
+      'HEAD',
+      '-p',
+      index,
+      '-m',
+      'stashed',
+    ).trim();
+    inDir(dir, 'reset', '-q', '--hard');
+    inDir(dir, 'stash', 'store', '-m', 'stashed', stashed);
+  } else {
+    inDir(dir, 'checkout', '-q', '-b', 'side');
+    stageKind(dir, scenario.theirs, 'theirs');
+    commitStaged(dir, 'side-change');
+    inDir(dir, 'checkout', '-q', '-f', 'main');
+  }
+  stageKind(dir, scenario.ours, 'ours');
+  commitStaged(dir, 'main-change');
+};
+
+const GIT_ARGS: Readonly<Record<Operation, ReadonlyArray<string>>> = {
+  merge: ['merge', '--no-ff', '-m', 'm', 'side'],
+  'cherry-pick': ['cherry-pick', 'side'],
+  revert: ['revert', '--no-edit', 'side'],
+  stash: ['stash', 'apply'],
+};
+
+const runTsgit = (repo: Repository, operation: Operation): Promise<unknown> => {
+  switch (operation) {
+    case 'merge':
+      return repo.merge.run({ rev: 'side', message: 'm', author: AUTHOR });
+    case 'cherry-pick':
+      return repo.cherryPick.run({ commits: ['side'] });
+    case 'revert':
+      return repo.revert.run({ commits: ['side'] });
+    case 'stash':
+      return repo.stash.apply();
+  }
+};
+
+const snapshotOf = (dir: string, relative = ''): ReadonlyArray<string> =>
+  readdirSync(path.join(dir, relative), { withFileTypes: true })
+    .filter((entry) => relative !== '' || entry.name !== '.git')
+    .flatMap((entry) => {
+      const at = path.join(relative, entry.name);
+      const stat = lstatSync(path.join(dir, at));
+      if (stat.isSymbolicLink()) return [`${at} -> ${readlinkSync(path.join(dir, at))}`];
+      if (stat.isDirectory()) return [`${at}/`, ...snapshotOf(dir, at)];
+      const bytes = readFileSync(path.join(dir, at)).toString('hex');
+      return [`${at} ${stat.mode & 0o111 ? 'x' : '-'} ${bytes}`];
+    })
+    .sort();
+
+const autoMergeOf = (dir: string): string | undefined => {
+  const at = path.join(dir, '.git', 'AUTO_MERGE');
+  return existsSync(at) ? readFileSync(at, 'utf8') : undefined;
+};
+
+const FILE_BASES: ReadonlyArray<PathKind | undefined> = [
+  'file',
+  'executable',
+  'gitlink',
+  'symlink',
+  undefined,
+];
+
+const withEachBase = (
+  ours: PathKind,
+  theirs: PathKind,
+  bases: ReadonlyArray<PathKind | undefined> = FILE_BASES,
+): ReadonlyArray<GitlinkScenario> =>
+  bases.map((base) => ({
+    label: `ours ${ours}, theirs ${theirs}, base ${base ?? 'none'}`,
+    base,
+    ours,
+    theirs,
+  }));
+
+const MERGE_SCENARIOS: ReadonlyArray<GitlinkScenario> = [
+  ...withEachBase('gitlink', 'file'),
+  ...withEachBase('file', 'gitlink'),
+  ...withEachBase('gitlink', 'symlink'),
+  ...withEachBase('symlink', 'gitlink'),
+  ...withEachBase('file', 'symlink', ['gitlink']),
+  ...withEachBase('symlink', 'file', ['gitlink']),
+];
+
+const FILE_BASE_SCENARIOS: ReadonlyArray<GitlinkScenario> = [
+  ...withEachBase('gitlink', 'file', ['file']),
+  ...withEachBase('file', 'gitlink', ['file']),
+  ...withEachBase('gitlink', 'symlink', ['file']),
+  ...withEachBase('symlink', 'gitlink', ['file']),
+];
+
+const OPERATION_ROWS: ReadonlyArray<{
+  readonly operation: Operation;
+  readonly scenarios: ReadonlyArray<GitlinkScenario>;
+}> = [
+  { operation: 'merge', scenarios: MERGE_SCENARIOS },
+  { operation: 'cherry-pick', scenarios: FILE_BASE_SCENARIOS },
+  { operation: 'revert', scenarios: FILE_BASE_SCENARIOS },
+  { operation: 'stash', scenarios: FILE_BASE_SCENARIOS },
+];
+
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'merge interop — a gitlink against a file or a symlink',
+  { timeout: 60_000 },
+  () => {
+    let root: string;
+
+    beforeEach(() => {
+      root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tsgit-interop-gitlink-')));
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    describe.each(OPERATION_ROWS)('Given a $operation', ({ operation, scenarios }) => {
+      describe('When both tools stop on the conflict', () => {
+        it.each(scenarios)(
+          'Then the index, the files and AUTO_MERGE match git ($label)',
+          async (scenario) => {
+            // Arrange
+            const peer = path.join(root, 'peer');
+            const ours = path.join(root, 'ours');
+            for (const dir of [peer, ours]) buildHistory(dir, scenario, operation);
+            const repo = await openRepository({ cwd: ours });
+            const sut = runTsgit;
+
+            // Act
+            const peerResult = tryRunGitWithExit(['-C', peer, ...GIT_ARGS[operation]], {
+              env: DATED_ENV,
+            });
+            await sut(repo, operation);
+            await repo.dispose();
+
+            // Assert
+            expect(peerResult.exitCode).not.toBe(0);
+            expect(lsStage(ours)).toBe(lsStage(peer));
+            expect(snapshotOf(ours)).toEqual(snapshotOf(peer));
+            expect(autoMergeOf(ours)).toBe(autoMergeOf(peer));
+          },
+        );
+      });
+    });
+  },
+);
+
+interface LocalStateRow {
+  readonly label: string;
+  readonly operation: Operation;
+  readonly scenario: GitlinkScenario;
+  readonly disturb: (dir: string) => void;
+  readonly survivor: string | undefined;
+}
+
+const editFile = (dir: string): void => writeFileSync(path.join(dir, 'p'), 'edited\n');
+
+const fillDirectory = (dir: string): void => {
+  writeFileSync(path.join(dir, 'p', 'inner.txt'), 'inner\n');
+};
+
+const replaceByDirectory = (dir: string): void => {
+  unlinkSync(path.join(dir, 'p'));
+  mkdirSync(path.join(dir, 'p'));
+  fillDirectory(dir);
+};
+
+const FILE_AGAINST_GITLINK: GitlinkScenario = {
+  label: 'file against gitlink',
+  base: 'file',
+  ours: 'file',
+  theirs: 'gitlink',
+};
+const GITLINK_AGAINST_FILE: GitlinkScenario = {
+  ...FILE_AGAINST_GITLINK,
+  ours: 'gitlink',
+  theirs: 'file',
+};
+const GITLINK_AGAINST_SYMLINK: GitlinkScenario = {
+  ...FILE_AGAINST_GITLINK,
+  ours: 'gitlink',
+  theirs: 'symlink',
+};
+
+const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
+  {
+    label: 'an edited file moved aside for a gitlink',
+    operation: 'merge',
+    scenario: FILE_AGAINST_GITLINK,
+    disturb: editFile,
+    survivor: 'p',
+  },
+  {
+    label: 'files in our submodule directory against their file',
+    operation: 'merge',
+    scenario: GITLINK_AGAINST_FILE,
+    disturb: fillDirectory,
+    survivor: 'p/inner.txt',
+  },
+  {
+    label: 'files in our submodule directory against their symlink',
+    operation: 'merge',
+    scenario: GITLINK_AGAINST_SYMLINK,
+    disturb: fillDirectory,
+    survivor: 'p/inner.txt',
+  },
+  {
+    label: 'a directory of files where our file is tracked, merge',
+    operation: 'merge',
+    scenario: FILE_AGAINST_GITLINK,
+    disturb: replaceByDirectory,
+    survivor: undefined,
+  },
+  {
+    label: 'a directory of files where our file is tracked, cherry-pick',
+    operation: 'cherry-pick',
+    scenario: FILE_AGAINST_GITLINK,
+    disturb: replaceByDirectory,
+    survivor: 'p/inner.txt',
+  },
+];
+
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'merge interop — a gitlink conflict over local state',
+  { timeout: 60_000 },
+  () => {
+    let root: string;
+
+    beforeEach(() => {
+      root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tsgit-interop-gitlink-local-')));
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    describe.each(LOCAL_STATE_ROWS)(
+      'Given $label',
+      ({ operation, scenario, disturb, survivor }) => {
+        describe('When both tools run the operation', () => {
+          it('Then the index and the files match git and the survivor is kept', async () => {
+            // Arrange
+            const peer = path.join(root, 'peer');
+            const ours = path.join(root, 'ours');
+            for (const dir of [peer, ours]) {
+              buildHistory(dir, scenario, operation);
+              disturb(dir);
+            }
+            const repo = await openRepository({ cwd: ours });
+            const sut = runTsgit;
+
+            // Act
+            const peerResult = tryRunGitWithExit(['-C', peer, ...GIT_ARGS[operation]], {
+              env: DATED_ENV,
+            });
+            const refusal = await sut(repo, operation).then(
+              () => undefined,
+              (error: unknown) => error,
+            );
+            await repo.dispose();
+
+            // Assert
+            expect(peerResult.exitCode).not.toBe(0);
+            expect(
+              refusal === undefined ||
+                typeof (refusal as { data?: { code?: unknown } }).data?.code === 'string',
+            ).toBe(true);
+            expect(lsStage(ours)).toBe(lsStage(peer));
+            expect(snapshotOf(ours)).toEqual(snapshotOf(peer));
+            if (survivor !== undefined) {
+              expect(existsSync(path.join(peer, survivor))).toBe(true);
+              expect(existsSync(path.join(ours, survivor))).toBe(true);
+            }
+          });
+        });
+      },
+    );
   },
 );
