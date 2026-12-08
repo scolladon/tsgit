@@ -56,6 +56,8 @@ interface Scenario {
   readonly base: Files;
   readonly side: Files;
   readonly main: Files;
+  /** Commit the base file as written: its attribute reaches the index after it, so `add` never converts it. */
+  readonly raw?: boolean;
 }
 
 let root: string;
@@ -91,10 +93,22 @@ const commitAll = (dir: string, files: Files, message: string): void => {
   dated(['-C', dir, 'commit', '-q', '-m', message]);
 };
 
-const buildScenario = ({ base, side, main }: Scenario): string => {
+const ATTRIBUTES = '.gitattributes';
+
+/** The attribute reaches the index after the files it governs: `add` would normalize them. */
+const commitUnconverted = (dir: string, files: Files, message: string): void => {
+  const { [ATTRIBUTES]: attributes = '', ...governed } = files;
+  commitAll(dir, governed, message);
+  const blob = runGit(['-C', dir, 'hash-object', '-w', '--stdin'], { input: attributes }).trim();
+  dated(['-C', dir, 'update-index', '--add', '--cacheinfo', `100644,${blob},${ATTRIBUTES}`]);
+  dated(['-C', dir, 'commit', '-q', '--amend', '--no-edit']);
+  writeAll(dir, { [ATTRIBUTES]: attributes });
+};
+
+const buildScenario = ({ base, side, main, raw = false }: Scenario): string => {
   const dir = path.join(root, `scenario-${copies++}`);
   runGit(['init', '-q', '-b', 'main', dir]);
-  commitAll(dir, base, 'base');
+  (raw ? commitUnconverted : commitAll)(dir, base, 'base');
   dated(['-C', dir, 'checkout', '-q', '-b', 'side']);
   commitAll(dir, side, 'side');
   dated(['-C', dir, 'checkout', '-q', 'main']);
@@ -334,6 +348,14 @@ const COMMITTED_BINARY_RENORMALIZING: Scenario = {
   main: { f: 'a\r\nb\r\nC\r\n' },
 };
 
+/** `f` is stored with CRLFs under `text=auto -merge`; both sides edit it. */
+const RENORMALIZED_BINARY: Scenario = {
+  base: { '.gitattributes': 'f text=auto -merge\n', f: 'a\r\nb\r\n' },
+  side: { f: 'a\r\nB\r\n' },
+  main: { f: 'A\r\nb\r\n' },
+  raw: true,
+};
+
 const RENORMALIZED_BLOB = '24938456d42b76634c499d30bb6db8c59df815ec';
 
 describe.skipIf(!GIT_AVAILABLE)('merge strategy options interop', () => {
@@ -409,6 +431,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge strategy options interop', () => {
       ['renormalize'],
     ],
     ['nothing over a renormalized-then-deleted file', RENORMALIZED_THEN_DELETED, []],
+    ['renormalize over a binary conflict', RENORMALIZED_BINARY, ['renormalize']],
     ['ignore-space-at-eol and ours over space runs', SPACE_RUNS, ['ignore-space-at-eol', 'ours']],
     ['nothing over symlinks both sides changed', SYMLINKS, []],
     ['ours over symlinks both sides changed', SYMLINKS, ['ours']],

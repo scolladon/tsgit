@@ -10,8 +10,6 @@ import { treeOf as commitTreeOf } from '../../../../src/application/commands/int
 import { asMergeDirtyError } from '../../../../src/application/commands/internal/merge-dirty-error.js';
 import {
   buildConflictIndexEntries,
-  materialiseConflictBytes,
-  writeConflictToTree,
   writeOutcomeToTree,
 } from '../../../../src/application/commands/internal/merge-worktree-write.js';
 import * as resetWorktreeMod from '../../../../src/application/commands/internal/reset-worktree.js';
@@ -35,7 +33,9 @@ import { flattenEscapedTree } from '../../../../src/application/primitives/flatt
 import { survivingDirectoriesOf } from '../../../../src/application/primitives/internal/prune-emptied-directories.js';
 import * as sparseMoversMod from '../../../../src/application/primitives/internal/sparse-movers.js';
 import { createLeadingPathScanner } from '../../../../src/application/primitives/internal/symlinked-leading-path.js';
+import { validateConflictWritePaths } from '../../../../src/application/primitives/internal/validate-merge-write-paths.js';
 import * as writeFileMod from '../../../../src/application/primitives/internal/write-working-tree-file.js';
+import { looseObjectPath } from '../../../../src/application/primitives/path-layout.js';
 import { readBlob } from '../../../../src/application/primitives/read-blob.js';
 import {
   invalidateIndexCache,
@@ -58,7 +58,10 @@ import * as writeTreeMod from '../../../../src/application/primitives/write-tree
 import { checkoutOverwriteDirty } from '../../../../src/domain/commands/error.js';
 import { DEFAULT_MAX_TREE_DEPTH } from '../../../../src/domain/diff/flat-tree.js';
 import { TsgitError } from '../../../../src/domain/error.js';
-import { NO_PARSER_OFFSET } from '../../../../src/domain/git-index/path-validator.js';
+import {
+  NO_PARSER_OFFSET,
+  posixIndexPathRules,
+} from '../../../../src/domain/git-index/path-validator.js';
 import type { MergeConflict, MergeOutcome } from '../../../../src/domain/merge/index.js';
 import type {
   AuthorIdentity,
@@ -3560,151 +3563,6 @@ describe('writeOutcomeToTree (direct) — streaming', () => {
   });
 });
 
-describe('materialiseConflictBytes (direct)', () => {
-  const seedBlob = async (
-    ctx: ReturnType<typeof createMemoryContext>,
-    text: string,
-  ): Promise<ObjectId> =>
-    writeObject(ctx, {
-      type: 'blob',
-      content: new TextEncoder().encode(text),
-      id: '' as ObjectId,
-    });
-  const conflictOf = (over: Partial<MergeConflict>): MergeConflict =>
-    ({ path: 'c.txt' as FilePath, ...over }) as MergeConflict;
-  const decode = (b: Uint8Array | undefined): string =>
-    b === undefined ? '<undefined>' : new TextDecoder().decode(b);
-
-  describe('Given a conflict with resolvable bytes (conflictContent, ours, or theirs)', () => {
-    describe('When materialiseConflictBytes runs', () => {
-      it.each([
-        {
-          label: 'it returns that conflictContent verbatim',
-          expected: 'PRECOMPUTED-CONFLICT-CONTENT',
-          build: async (_ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({
-              type: 'content',
-              conflictContent: new TextEncoder().encode('PRECOMPUTED-CONFLICT-CONTENT'),
-            }),
-        },
-        {
-          label: 'conflictContent is NOT used (the type===content operand matters)',
-          expected: 'OURS-TYPECHANGE',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({
-              type: 'type-change',
-              conflictContent: new TextEncoder().encode('SHOULD-NOT-BE-USED'),
-              ourId: await seedBlob(ctx, 'OURS-TYPECHANGE'),
-            }),
-        },
-        {
-          label: 'a binary conflict returns the ours blob bytes',
-          expected: 'OURS-BINARY',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({ type: 'binary', ourId: await seedBlob(ctx, 'OURS-BINARY') }),
-        },
-        {
-          label: 'an add-add conflict returns the ours blob bytes',
-          expected: 'OURS-ADDADD',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({ type: 'add-add', ourId: await seedBlob(ctx, 'OURS-ADDADD') }),
-        },
-        {
-          label: 'a type-change conflict returns the ours blob bytes',
-          expected: 'OURS-TYPE-CHANGE',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({ type: 'type-change', ourId: await seedBlob(ctx, 'OURS-TYPE-CHANGE') }),
-        },
-        {
-          label: 'a modify-delete conflict with only ourId returns the ours blob bytes',
-          expected: 'OURS-MODDEL',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({ type: 'modify-delete', ourId: await seedBlob(ctx, 'OURS-MODDEL') }),
-        },
-        {
-          label:
-            'a modify-delete conflict with only theirId returns the theirs blob bytes (?? falls through)',
-          expected: 'THEIRS-MODDEL',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({ type: 'modify-delete', theirId: await seedBlob(ctx, 'THEIRS-MODDEL') }),
-        },
-        {
-          label: 'a bare content conflict with both ids returns the ours blob bytes',
-          expected: 'OURS-LINE',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({
-              type: 'content',
-              ourId: await seedBlob(ctx, 'OURS-LINE'),
-              theirId: await seedBlob(ctx, 'THEIRS-LINE'),
-            }),
-        },
-        {
-          label: 'a bare content conflict with only ourId returns the ours blob bytes',
-          expected: 'OURS-ONLY',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({ type: 'content', ourId: await seedBlob(ctx, 'OURS-ONLY') }),
-        },
-      ])('Then $label', async ({ expected, build }) => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const conflict = await build(ctx);
-
-        // Act
-        const result = await materialiseConflictBytes(ctx, conflict);
-
-        // Assert
-        expect(decode(result)).toBe(expected);
-      });
-    });
-  });
-
-  describe('Given a conflict with no resolvable bytes', () => {
-    describe('When materialiseConflictBytes runs', () => {
-      it.each([
-        {
-          label: 'a binary conflict with no ourId returns undefined',
-          build: async (_ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({ type: 'binary' }),
-        },
-        {
-          label: 'an add-add conflict with no ourId returns undefined',
-          build: async (_ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({ type: 'add-add' }),
-        },
-        {
-          label: 'a modify-delete conflict with neither id returns undefined',
-          build: async (_ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({ type: 'modify-delete' }),
-        },
-        {
-          // A gitlink conflict reaches the final `if` block; the `type === 'content'`
-          // operand must keep it out, returning undefined even with both ids present.
-          label:
-            'an unhandled conflict type carrying both ids returns undefined (the second type===content guard matters)',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({
-              type: 'gitlink',
-              ourId: await seedBlob(ctx, 'OURS-GITLINK'),
-              theirId: await seedBlob(ctx, 'THEIRS-GITLINK'),
-            }),
-        },
-      ])('Then $label', async ({ build }) => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const conflict = await build(ctx);
-
-        // Act
-        const result = await materialiseConflictBytes(ctx, conflict);
-
-        // Assert
-        expect(result).toBeUndefined();
-      });
-    });
-  });
-});
-
 describe('buildConflictIndexEntries (direct)', () => {
   const fakeId = (c: string): ObjectId => c.repeat(40) as ObjectId;
 
@@ -4469,73 +4327,6 @@ describe('merge — post-merge hook', () => {
 
 // ── Slice 4 tests ──────────────────────────────────────────────────────────────
 
-describe('materialiseConflictBytes — add-add with conflictContent (slice 4)', () => {
-  const seedBlob = async (
-    ctx: ReturnType<typeof createMemoryContext>,
-    text: string,
-  ): Promise<ObjectId> =>
-    writeObject(ctx, {
-      type: 'blob',
-      content: new TextEncoder().encode(text),
-      id: '' as ObjectId,
-    });
-  const decode = (b: Uint8Array | undefined): string =>
-    b === undefined ? '<undefined>' : new TextDecoder().decode(b);
-
-  describe('Given an add-add conflict WITH conflictContent', () => {
-    describe('When materialiseConflictBytes runs', () => {
-      it('Then it returns conflictContent (not ours blob)', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const oursId = await seedBlob(ctx, 'OURS-BYTES');
-        const markerBytes = new TextEncoder().encode(
-          '<<<<<<< HEAD\nOURS\n=======\nTHEIRS\n>>>>>>> feature\n',
-        );
-        const conflict: MergeConflict = {
-          type: 'add-add',
-          path: 'f.txt' as FilePath,
-          ourId: oursId,
-          ourMode: FILE_MODE.REGULAR,
-          theirMode: FILE_MODE.REGULAR,
-          conflictContent: markerBytes,
-          contentVerdict: 'content',
-        };
-
-        // Act
-        const result = await materialiseConflictBytes(ctx, conflict);
-
-        // Assert — conflictContent is preferred over ours blob
-        expect(decode(result)).toBe('<<<<<<< HEAD\nOURS\n=======\nTHEIRS\n>>>>>>> feature\n');
-      });
-    });
-  });
-
-  describe('Given a bare add-add conflict (no conflictContent)', () => {
-    describe('When materialiseConflictBytes runs', () => {
-      it('Then it returns the ours blob (existing behaviour)', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const oursId = await seedBlob(ctx, 'OURS-SYMLINK-TARGET');
-        const conflict: MergeConflict = {
-          type: 'add-add',
-          path: 'link' as FilePath,
-          ourId: oursId,
-          ourMode: FILE_MODE.SYMLINK,
-          theirMode: FILE_MODE.SYMLINK,
-        };
-
-        // Act
-        const result = await materialiseConflictBytes(ctx, conflict);
-
-        // Assert — ours blob fallback
-        expect(decode(result)).toBe('OURS-SYMLINK-TARGET');
-      });
-    });
-  });
-});
-
 describe('merge — add-add content merge (slice 4, end-to-end)', () => {
   describe('Given two branches adding the same path with overlapping text', () => {
     describe('When merge runs', () => {
@@ -4817,6 +4608,40 @@ describe('merge — distinct-types conflict (slice 4, end-to-end)', () => {
       });
     });
   });
+
+  describe('Given ours adds a file whose blob is missing and theirs adds a symlink at the same path', () => {
+    describe('When merge runs', () => {
+      it('Then it rejects with OBJECT_NOT_FOUND and the file at the path keeps its bytes', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f.txt`, 'ours-regular-content\n');
+        await add(ctx, ['f.txt']);
+        await commit(ctx, { message: 'ours-root', author });
+        await buildUnrelatedCommit(ctx, 'theirs', [
+          { name: 'f.txt', content: 'some-target', mode: FILE_MODE.SYMLINK },
+        ]);
+        const oursBlob = (await readIndex(ctx)).entries.find((e) => e.path === 'f.txt')?.id;
+        if (oursBlob === undefined) throw new Error('expected an indexed blob');
+        await ctx.fs.rm(looseObjectPath(ctx.layout.gitDir, oursBlob));
+        const sut = mergeRun;
+
+        // Act
+        const outcome = await sut(ctx, {
+          rev: 'theirs',
+          author,
+          allowUnrelatedHistories: true,
+        }).then(
+          () => undefined,
+          (e: unknown) => e as TsgitError,
+        );
+
+        // Assert
+        expect(outcome?.data).toMatchObject({ code: 'OBJECT_NOT_FOUND', id: oursBlob });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f.txt`)).toBe('ours-regular-content\n');
+      });
+    });
+  });
 });
 
 describe('merge — labels threading (slice 4)', () => {
@@ -4867,172 +4692,55 @@ describe('merge — labels threading (slice 4)', () => {
   });
 });
 
-describe('writeConflictToTree (direct)', () => {
-  const SUBMODULE_COMMIT = '2'.repeat(40) as ObjectId;
-  const seedBlob = async (
-    ctx: ReturnType<typeof createMemoryContext>,
-    text: string,
-  ): Promise<ObjectId> =>
-    writeObject(ctx, {
-      type: 'blob',
-      content: new TextEncoder().encode(text),
-      id: '' as ObjectId,
-    });
+// A merged tree carrying a hostile name reaches the writers for the first time here:
+// the gate must refuse it before any blob is read or any bytes are written.
+describe('validateConflictWritePaths (direct)', () => {
   const conflictOf = (over: Partial<MergeConflict>): MergeConflict =>
     ({ path: 'p' as FilePath, ...over }) as MergeConflict;
+  const refusalOf = (conflict: MergeConflict): unknown => {
+    try {
+      validateConflictWritePaths(posixIndexPathRules, conflict);
+    } catch (err) {
+      return (err as TsgitError).data;
+    }
+    return undefined;
+  };
 
-  // Symlink survivor — writeConflictToTree recreates the symlink rather than writing bytes
-  describe('Given a conflict whose winning side is a symlink', () => {
-    describe('When writeConflictToTree runs', () => {
-      it.each([
-        {
-          label: 'ours symlink is re-created at the path (not target bytes as a regular file)',
-          expectedTarget: 'ours-target',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) => {
-            const oursId = await seedBlob(ctx, 'ours-target');
-            const theirsId = await seedBlob(ctx, 'theirs-target');
-            const baseId = await seedBlob(ctx, 'base-file-content');
-            return conflictOf({
-              type: 'content',
-              ourId: oursId,
-              theirId: theirsId,
-              baseId,
-              ourMode: FILE_MODE.SYMLINK,
-              theirMode: FILE_MODE.SYMLINK,
-              baseMode: FILE_MODE.REGULAR,
-            });
-          },
-        },
-        {
-          label: 'the survivor symlink is re-created at the path (modify-delete)',
-          expectedTarget: 'survivor-target',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({
-              type: 'modify-delete',
-              theirId: await seedBlob(ctx, 'survivor-target'),
-              theirMode: FILE_MODE.SYMLINK,
-              // ourId/ourMode are undefined: ours deleted the path
-            }),
-        },
-        {
-          label:
-            'ours symlink is re-created at the path (useMode generalised beyond add-add, bare type-change)',
-          expectedTarget: 'symlink-target',
-          build: async (ctx: ReturnType<typeof createMemoryContext>) =>
-            conflictOf({
-              type: 'type-change',
-              ourId: await seedBlob(ctx, 'symlink-target'),
-              ourMode: FILE_MODE.SYMLINK,
-            }),
-        },
-      ])('Then $label', async ({ expectedTarget, build }) => {
+  describe.each([
+    ['.', "'.' segment rejected"],
+    ['..', "'..' segment rejected"],
+  ])('Given a conflict path named "%s"', (path, reason) => {
+    describe('When the conflict path is validated', () => {
+      it('Then it throws INVALID_INDEX_ENTRY', () => {
         // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const conflict = await build(ctx);
-
-        // Act
-        await writeConflictToTree(ctx, conflict, await createMergeResultWriter(ctx, [], []));
-
-        // Assert — lstat reveals a symlink pointing at the expected target
-        const stat = await ctx.fs.lstat(`${ctx.layout.workDir}/p`);
-        expect(stat.isSymbolicLink).toBe(true);
-        const target = await ctx.fs.readlink(`${ctx.layout.workDir}/p`);
-        expect(target).toBe(expectedTarget);
-      });
-    });
-  });
-
-  // Marker-bytes conflict with ourMode 100755 — exec bit preserved
-  describe('Given a content conflict with conflictContent and executable ourMode', () => {
-    describe('When writeConflictToTree runs', () => {
-      it('Then the marker file is written with exec mode (created with 0o777, no chmod)', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const chmodSpy = vi.spyOn(ctx.fs, 'chmod');
-        const writeSpy = vi.spyOn(ctx.fs, 'write');
+        const sut = refusalOf;
         const conflict = conflictOf({
-          type: 'content',
-          conflictContent: new TextEncoder().encode(
-            '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n',
-          ),
-          ourMode: FILE_MODE.EXECUTABLE,
-        });
-
-        // Act
-        await writeConflictToTree(ctx, conflict, await createMergeResultWriter(ctx, [], []));
-
-        // Assert — exec creation mode, no chmod
-        expect(chmodSpy).not.toHaveBeenCalled();
-        expect(writeSpy).toHaveBeenCalledWith(`${ctx.layout.workDir}/p`, expect.anything(), {
-          mode: 0o777,
-        });
-      });
-    });
-  });
-
-  // Marker bytes carry the three-way-merged mode, not ours' stage mode
-  describe('Given a content conflict where mergedMode is executable but ourMode is regular', () => {
-    describe('When writeConflictToTree runs', () => {
-      it('Then the marker file is written with the merged exec mode', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const chmodSpy = vi.spyOn(ctx.fs, 'chmod');
-        const writeSpy = vi.spyOn(ctx.fs, 'write');
-        const conflict = conflictOf({
-          type: 'content',
-          conflictContent: new TextEncoder().encode(
-            '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n',
-          ),
+          path: path as FilePath,
+          type: 'add-add',
           ourMode: FILE_MODE.REGULAR,
-          theirMode: FILE_MODE.EXECUTABLE,
-          mergedMode: FILE_MODE.EXECUTABLE,
+          theirMode: FILE_MODE.REGULAR,
         });
 
         // Act
-        await writeConflictToTree(ctx, conflict, await createMergeResultWriter(ctx, [], []));
+        const result = sut(conflict);
 
-        // Assert — merged mode wins over ours' stage mode
-        expect(chmodSpy).not.toHaveBeenCalled();
-        expect(writeSpy).toHaveBeenCalledWith(`${ctx.layout.workDir}/p`, expect.anything(), {
-          mode: 0o777,
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_INDEX_ENTRY',
+          reason,
+          offset: NO_PARSER_OFFSET,
         });
-      });
-    });
-  });
-
-  // Refusal seam: no mode at all — nothing is written, no blob is read
-  describe('Given a conflict carrying conflictContent but no mode on any field', () => {
-    describe('When writeConflictToTree runs', () => {
-      it('Then nothing is written at the path', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const conflict = conflictOf({
-          type: 'content',
-          conflictContent: new TextEncoder().encode('marker-bytes\n'),
-        });
-
-        // Act
-        await writeConflictToTree(ctx, conflict, await createMergeResultWriter(ctx, [], []));
-
-        // Assert — no file materialised
-        expect(await ctx.fs.exists(`${ctx.layout.workDir}/p`)).toBe(false);
       });
     });
   });
 
   // A conflict's path still reaches `.git/index` via `conflictsToIndexEntries`
-  // even when no mode can be derived — the mode-derived guard must not also
-  // skip path validation.
+  // even when no mode can be derived.
   describe('Given a hostile-named conflict carrying conflictContent but no mode on any field', () => {
-    describe('When writeConflictToTree runs', () => {
-      it('Then throws INVALID_INDEX_ENTRY before any write is attempted', async () => {
+    describe('When the conflict path is validated', () => {
+      it('Then it throws INVALID_INDEX_ENTRY', () => {
         // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
+        const sut = refusalOf;
         const conflict = conflictOf({
           path: '..' as FilePath,
           type: 'content',
@@ -5040,152 +4748,14 @@ describe('writeConflictToTree (direct)', () => {
         });
 
         // Act
-        let caught: unknown;
-        try {
-          await writeConflictToTree(ctx, conflict, await createMergeResultWriter(ctx, [], []));
-        } catch (err) {
-          caught = err;
-        }
+        const result = sut(conflict);
 
         // Assert
-        const data = (caught as { data?: { code?: string; reason?: string; offset?: number } })
-          ?.data;
-        expect(data?.code).toBe('INVALID_INDEX_ENTRY');
-        expect(data?.reason).toBe("'..' segment rejected");
-        expect(data?.offset).toBe(NO_PARSER_OFFSET);
-      });
-    });
-  });
-
-  // Refusal seam: mode defined but no derivable bytes — no write, no throw
-  describe('Given a bare add-add conflict with only theirId and theirMode', () => {
-    describe('When writeConflictToTree runs', () => {
-      it('Then nothing is written at the path', async () => {
-        // Arrange — conflictContent absent and ourId absent, so no bytes can be derived
-        // while the theirs mode is present
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const theirsId = await seedBlob(ctx, 'theirs-only');
-        const conflict = conflictOf({
-          type: 'add-add',
-          theirId: theirsId,
-          theirMode: FILE_MODE.REGULAR,
+        expect(result).toEqual({
+          code: 'INVALID_INDEX_ENTRY',
+          reason: "'..' segment rejected",
+          offset: NO_PARSER_OFFSET,
         });
-
-        // Act
-        await writeConflictToTree(ctx, conflict, await createMergeResultWriter(ctx, [], []));
-
-        // Assert — no file materialised
-        expect(await ctx.fs.exists(`${ctx.layout.workDir}/p`)).toBe(false);
-      });
-    });
-  });
-
-  // Once flatten-raw stops refusing `.`/`..` at parse, a merged tree carrying
-  // such a name reaches this writer for the first time — it must refuse
-  // before any blob is read or any bytes are written.
-  describe('Given a conflict path named "."', () => {
-    describe('When writeConflictToTree runs', () => {
-      it('Then throws INVALID_INDEX_ENTRY before any write is attempted', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const writeSpy = vi.spyOn(writeFileMod, 'writeWorkingTreeEntry');
-        const conflict = conflictOf({
-          path: '.' as FilePath,
-          type: 'add-add',
-          ourId: await seedBlob(ctx, 'ours'),
-          ourMode: FILE_MODE.REGULAR,
-          theirId: await seedBlob(ctx, 'theirs'),
-          theirMode: FILE_MODE.REGULAR,
-        });
-
-        // Act
-        let caught: unknown;
-        let writeCallCount: number;
-        try {
-          await writeConflictToTree(ctx, conflict, await createMergeResultWriter(ctx, [], []));
-        } catch (err) {
-          caught = err;
-        } finally {
-          writeCallCount = writeSpy.mock.calls.length;
-          writeSpy.mockRestore();
-        }
-
-        // Assert
-        const data = (caught as { data?: { code?: string; reason?: string; offset?: number } })
-          ?.data;
-        expect(data?.code).toBe('INVALID_INDEX_ENTRY');
-        expect(data?.reason).toBe("'.' segment rejected");
-        expect(data?.offset).toBe(NO_PARSER_OFFSET);
-        expect(writeCallCount).toBe(0);
-      });
-    });
-  });
-
-  describe('Given a conflict path named ".."', () => {
-    describe('When writeConflictToTree runs', () => {
-      it('Then throws INVALID_INDEX_ENTRY before any write is attempted', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const writeSpy = vi.spyOn(writeFileMod, 'writeWorkingTreeEntry');
-        const conflict = conflictOf({
-          path: '..' as FilePath,
-          type: 'add-add',
-          ourId: await seedBlob(ctx, 'ours'),
-          ourMode: FILE_MODE.REGULAR,
-          theirId: await seedBlob(ctx, 'theirs'),
-          theirMode: FILE_MODE.REGULAR,
-        });
-
-        // Act
-        let caught: unknown;
-        let writeCallCount: number;
-        try {
-          await writeConflictToTree(ctx, conflict, await createMergeResultWriter(ctx, [], []));
-        } catch (err) {
-          caught = err;
-        } finally {
-          writeCallCount = writeSpy.mock.calls.length;
-          writeSpy.mockRestore();
-        }
-
-        // Assert
-        const data = (caught as { data?: { code?: string; reason?: string; offset?: number } })
-          ?.data;
-        expect(data?.code).toBe('INVALID_INDEX_ENTRY');
-        expect(data?.reason).toBe("'..' segment rejected");
-        expect(data?.offset).toBe(NO_PARSER_OFFSET);
-        expect(writeCallCount).toBe(0);
-      });
-    });
-  });
-
-  describe('Given a modify-delete conflict whose surviving side is a gitlink absent from the object store', () => {
-    describe('When writeConflictToTree runs', () => {
-      it.each([
-        {
-          label: 'theirs survives',
-          over: { theirId: SUBMODULE_COMMIT, theirMode: FILE_MODE.GITLINK },
-        },
-        {
-          label: 'ours survives',
-          over: { ourId: SUBMODULE_COMMIT, ourMode: FILE_MODE.GITLINK },
-        },
-      ])('Then an empty directory is left at the path when $label', async ({ over }) => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await init(ctx);
-        const conflict = conflictOf({ type: 'modify-delete', ...over });
-
-        // Act
-        await writeConflictToTree(ctx, conflict, await createMergeResultWriter(ctx, [], []));
-
-        // Assert
-        const stat = await ctx.fs.lstat(`${ctx.layout.workDir}/p`);
-        expect(stat.isDirectory).toBe(true);
-        expect(await ctx.fs.readdir(`${ctx.layout.workDir}/p`)).toEqual([]);
       });
     });
   });
@@ -7600,27 +7170,23 @@ describe('merge — trees holding a non-UTF-8 path', () => {
   });
 
   describe('Given a conflict whose escaped path is .git followed by a raw byte', () => {
-    describe('When writeConflictToTree runs', () => {
-      it('Then it refuses the path with the HFS reason before writing', async () => {
+    describe('When the conflict path is validated', () => {
+      it('Then it refuses the path with the HFS reason', () => {
         // Arrange
-        const ctx = createMemoryContext();
-        const writer = {
-          writeBlob: vi.fn(),
-          writeBytes: vi.fn(),
-          removePath: vi.fn(),
-        } as unknown as Parameters<typeof writeConflictToTree>[2];
         const conflict = {
           type: 'content',
           path: '.git\uDCFF/x' as FilePath,
           ourMode: FILE_MODE.REGULAR,
         } as MergeConflict;
-        const sut = writeConflictToTree;
+        const sut = validateConflictWritePaths;
 
         // Act
-        const caught = await sut(ctx, conflict, writer).then(
-          () => undefined,
-          (err: unknown) => (err as TsgitError).data,
-        );
+        let caught: unknown;
+        try {
+          sut(posixIndexPathRules, conflict);
+        } catch (err) {
+          caught = (err as TsgitError).data;
+        }
 
         // Assert
         expect(caught).toMatchObject({

@@ -13,29 +13,17 @@ import {
   indexPathOfEscaped,
   keyOfPath,
 } from '../../../domain/git-index/index-path-key.js';
-import { posixIndexPathRules, validateTreePath } from '../../../domain/git-index/path-validator.js';
-import { conflictFiles } from '../../../domain/merge/conflict-files.js';
-import {
-  type ConflictType,
-  MAX_CONFLICT_OUTPUT_BYTES,
-  type MergeConflict,
-  type MergeOutcome,
-  recordsOwnPaths,
-} from '../../../domain/merge/index.js';
+import { validateTreePath } from '../../../domain/git-index/path-validator.js';
+import { type ConflictFile, conflictFiles } from '../../../domain/merge/conflict-files.js';
+import type { MergeConflict, MergeOutcome } from '../../../domain/merge/index.js';
 import { hasEscapedBytes } from '../../../domain/objects/encoding.js';
-import {
-  FILE_MODE,
-  type FileMode,
-  type FilePath,
-  type ObjectId,
-} from '../../../domain/objects/index.js';
+import type { FileMode, FilePath, ObjectId } from '../../../domain/objects/index.js';
 import type { SparseMatcher } from '../../../domain/sparse/index.js';
 import type { Context } from '../../../ports/context.js';
 import {
   type ChangedOutcome,
   createMergeResultWriter,
   type DeletedOutcome,
-  gitlinkSurvivorId,
   isDeleted,
   isExcluded,
   isMaterialised,
@@ -73,24 +61,13 @@ import {
   createLeadingPathScanner,
   type LeadingPathScanner,
 } from '../../primitives/internal/symlinked-leading-path.js';
-import { validateConflictWritePaths } from '../../primitives/internal/validate-merge-write-paths.js';
 import type { WorkingTreeWriter } from '../../primitives/internal/write-converted-entry.js';
-import { writeDistinctTypesSides } from '../../primitives/internal/write-distinct-types-sides.js';
 import { materializeTree } from '../../primitives/materialize-tree.js';
-import { readBlob } from '../../primitives/read-blob.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { loadSparseMatcher } from '../../primitives/read-sparse-checkout.js';
 import { acquireIndexLock } from './index-update.js';
 import { requireWorkTree } from './repo-state.js';
 import type { WorktreeRefusal } from './reset-worktree.js';
-
-/** Conflicts whose working-tree file is the one side that still holds the path. */
-const SURVIVOR_CONFLICT_TYPES: ReadonlySet<ConflictType> = new Set([
-  'modify-delete',
-  'rename-delete',
-  'rename-rename',
-  'file-location',
-]);
 
 /**
  * Materialise a non-conflict merge result (clean true-merge or fast-forward) to
@@ -226,7 +203,7 @@ export const underIndexLock = async (
 const survivingFor = (
   deleted: ReadonlyArray<DeletedOutcome>,
   touched: ReadonlyArray<ChangedOutcome>,
-  conflicts: ReadonlyArray<MergeConflict>,
+  files: ReadonlyArray<ConflictFile>,
   matcher: SparseMatcher | undefined,
 ): SurvivingDirectories =>
   survivingDirectoriesOf(
@@ -234,7 +211,7 @@ const survivingFor = (
       ? []
       : survivingPathsOf(
           touched.filter((outcome) => isMaterialised(outcome, matcher)),
-          conflicts.flatMap(conflictFiles),
+          files,
         ),
   );
 
@@ -286,25 +263,26 @@ export const writeConflictingWorkingTree = async (
   // Every deletion lands before the writer reads attributes, as git unlinks
   // before its first checkout: a deleted `.gitattributes` must not govern the writes.
   const deleted = touched.filter(isDeleted);
-  const surviving = survivingFor(deleted, touched, conflicts, matcher);
+  const groups = conflicts.map(conflictFiles).filter(isFileGroup);
+  const files = groups.flat();
+  const surviving = survivingFor(deleted, touched, files, matcher);
   await runBounded(ctx, deleted, (outcome) =>
     removeChangedOutcome(ctx, outcome, scanner, surviving),
   );
   await runBounded(ctx, conflicts, (conflict) => removeDisplacedFile(ctx, conflict));
   // Stryker disable next-line MethodExpression: equivalent — a deleted path's leading file would be refused by the pre-flight (git's `d/x` ENOTDIR 'local changes'), so a deletion never finds an ignored leading file to displace and the filter only narrows the scan.
-  await displaceIgnoredLeadingFiles(ctx, [...touched.filter(isWrite), ...conflicts], scanner);
+  await displaceIgnoredLeadingFiles(ctx, [...touched.filter(isWrite), ...files], scanner);
   const writer = await createMergeResultWriter(ctx, outcomes, conflicts);
   // Bounded parallelism — independent path writes overlap, but the pool
   // caps in-flight at the ioBound policy so a 10k-path merge doesn't
   // exhaust file descriptors.
   // Conflicted paths are materialised even when sparse-excluded — a conflict
-  // the user cannot see is unresolvable, so `writeConflictToTree` takes no
-  // matcher.
+  // the user cannot see is unresolvable, so its wave takes no matcher.
   await runLinkFirstWave(
     ctx,
     [
       touched.filter(isWrite).map((outcome) => outcomeWave(outcome, matcher, writer, scanner)),
-      conflicts.map((conflict) => conflictWave(ctx, conflict, writer, scanner)),
+      groups.map((group) => conflictWave(group, writer, scanner)),
     ],
     scanner,
   );
@@ -326,23 +304,22 @@ const outcomeWave = (
   run: () => writeOutcomeToTree(outcome, matcher, writer, scanner),
 });
 
+/** The files one conflict leaves sit in one directory; ours is written first, so a failure reading it leaves the path intact. */
+type FileGroup = readonly [ConflictFile, ...ConflictFile[]];
+
+const isFileGroup = (files: ReadonlyArray<ConflictFile>): files is FileGroup => files.length > 0;
+
 const conflictWave = (
-  ctx: Context,
-  conflict: MergeConflict,
+  group: FileGroup,
   writer: WorkingTreeWriter,
   scanner: LeadingPathScanner,
-): WaveWrite => {
-  const modes = [conflict.mergedMode, conflict.ourMode, conflict.theirMode];
-  const mode = conflict.mergedMode ?? conflict.ourMode ?? conflict.theirMode;
-  return {
-    path: conflict.path,
-    isLink: hasLinkMode(modes),
-    // Stryker disable next-line ArrowFunction: equivalent — every conflict wave runs after the merge write gate, which already validated this conflict under the host's rules (a superset of the posix rules), so this re-check never throws.
-    validate: () => validateConflictWritePaths(posixIndexPathRules, conflict),
-    needsDirectories: isWritablePath(conflict.path) && mode !== undefined,
-    run: () => writeConflictToTree(ctx, conflict, writer, scanner),
-  };
-};
+): WaveWrite => ({
+  ...outcomeWave(group[0], undefined, writer, scanner),
+  isLink: hasLinkMode(group.map(({ mode }) => mode)),
+  run: async () => {
+    for (const file of group) await writeOutcomeToTree(file, undefined, writer, scanner);
+  },
+});
 
 /**
  * Bounded parallel for-each: run side-effecting `fn` over `items` with at
@@ -393,75 +370,6 @@ export const writeOutcomeToTree = async (
     return;
   }
   await writer.writeBlob(outcome.path, outcome.id, outcome.mode, scanner);
-};
-
-export const writeConflictToTree = async (
-  ctx: Context,
-  conflict: MergeConflict,
-  writer: WorkingTreeWriter,
-  scanner?: LeadingPathScanner,
-): Promise<void> => {
-  // Materialise with the merged mode when the merge resolved one, else the
-  // surviving side's (ours, or theirs for modify-delete with ours deleted) so
-  // the kind (symlink / exec bit) is preserved. Every conflict constructor
-  // pairs ids with modes, so bytes being derivable implies a mode exists; the
-  // guard checks anyway and skips the blob read when no mode is present.
-  //
-  // Path validation runs unconditionally, whether or not a mode is derivable:
-  // `conflictsToIndexEntries` still writes an index entry for a mode-less
-  // conflict, so its path reaches `.git/index` regardless of whether this
-  // function goes on to write working-tree bytes. REGULAR stands in when no
-  // mode is derivable — the only mode-sensitive rule is the write-time-only
-  // `.gitmodules`-symlink rejection, inapplicable when nothing is written.
-  const mode = conflict.mergedMode ?? conflict.ourMode ?? conflict.theirMode;
-  validateConflictWritePaths(posixIndexPathRules, conflict);
-  if (recordsOwnPaths(conflict)) {
-    await writeDistinctTypesSides(writer, conflict, scanner);
-    return;
-  }
-  if (mode === undefined) return;
-  const survivorId = gitlinkSurvivorId(conflict);
-  if (survivorId !== undefined) {
-    await writer.writeBlob(conflict.path, survivorId, FILE_MODE.GITLINK, scanner);
-    return;
-  }
-  const bytes = await materialiseConflictBytes(ctx, conflict);
-  if (bytes === undefined) return;
-  await writer.writeBytes(conflict.path, bytes, mode, scanner);
-};
-
-// Stryker disable next-line ObjectLiteral: equivalent — the 256 MiB cap is unobservable without a 256 MiB fixture; cap mechanics covered by read-blob.test.ts.
-const READ_BLOB_OPTS = { maxBytes: MAX_CONFLICT_OUTPUT_BYTES } as const;
-
-const readOursBlob = (ctx: Context, conflict: MergeConflict): Promise<Uint8Array> | undefined => {
-  if (conflict.ourId === undefined) return undefined;
-  return readBlob(ctx, conflict.ourId, READ_BLOB_OPTS).then((b) => b.content);
-};
-
-const materialiseMarkedOrOurs = async (
-  ctx: Context,
-  conflict: MergeConflict,
-): Promise<Uint8Array | undefined> => {
-  if (conflict.conflictContent !== undefined) return conflict.conflictContent;
-  return readOursBlob(ctx, conflict);
-};
-
-/** Derive the working-tree bytes for a conflicting path. Exported for direct unit testing. */
-export const materialiseConflictBytes = async (
-  ctx: Context,
-  conflict: MergeConflict,
-): Promise<Uint8Array | undefined> => {
-  if (conflict.type === 'content') return materialiseMarkedOrOurs(ctx, conflict);
-  if (conflict.type === 'add-add') return materialiseMarkedOrOurs(ctx, conflict);
-  if (conflict.type === 'binary') return readOursBlob(ctx, conflict);
-  if (conflict.type === 'type-change') return readOursBlob(ctx, conflict);
-  if (SURVIVOR_CONFLICT_TYPES.has(conflict.type)) {
-    // Preserve the surviving side's bytes (whichever has an id).
-    const survivorId = conflict.ourId ?? conflict.theirId;
-    if (survivorId === undefined) return undefined;
-    return (await readBlob(ctx, survivorId, READ_BLOB_OPTS)).content;
-  }
-  return undefined;
 };
 
 const zeroStat = (mode: FileMode): StatData => ({

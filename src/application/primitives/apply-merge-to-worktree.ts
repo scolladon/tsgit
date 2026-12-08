@@ -135,16 +135,6 @@ const synthesiseMergedTree = async (
   return synthesizeTreeFromIndex(ctx, leaves);
 };
 
-/**
- * The commit a one-sided conflict leaves at a gitlink path. A submodule commit lives in the
- * submodule's own store: git leaves an empty directory and never reads the id from this one.
- */
-export const gitlinkSurvivorId = (conflict: MergeConflict): ObjectId | undefined => {
-  const survivorMode = conflict.ourId === undefined ? conflict.theirMode : conflict.ourMode;
-  if (survivorMode !== FILE_MODE.GITLINK) return undefined;
-  return conflict.ourId ?? conflict.theirId;
-};
-
 /** A `MergeOutcome` known to change a path the merge actually writes — the
  *  'conflict' variant is excluded before this type is ever reached (its own
  *  path lives on `MergeConflict`, handled separately). */
