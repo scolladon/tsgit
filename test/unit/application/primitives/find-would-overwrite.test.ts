@@ -1037,24 +1037,28 @@ describe('findTrackedBeyondSymlink', () => {
   });
 });
 
+const SOME_ID = 'b'.repeat(40) as ObjectId;
+
 describe('resultModesOf', () => {
   describe('Given conflict outcomes of every side shape', () => {
     describe('When resultModesOf runs', () => {
       it.each([
         {
           label: 'the theirs side ours deleted',
-          conflict: { theirMode: FILE_MODE.GITLINK },
+          conflict: { theirId: SOME_ID, theirMode: FILE_MODE.GITLINK },
           mode: FILE_MODE.GITLINK,
         },
         {
           label: 'the ours side theirs deleted',
-          conflict: { ourMode: FILE_MODE.SYMLINK },
+          conflict: { ourId: SOME_ID, ourMode: FILE_MODE.SYMLINK },
           mode: FILE_MODE.SYMLINK,
         },
         {
           label: 'the merged mode over both sides',
           conflict: {
+            ourId: SOME_ID,
             ourMode: FILE_MODE.REGULAR,
+            theirId: SOME_ID,
             theirMode: FILE_MODE.REGULAR,
             mergedMode: FILE_MODE.EXECUTABLE,
           },
@@ -1075,6 +1079,38 @@ describe('resultModesOf', () => {
 
         // Assert
         expect(result).toEqual(new Map([['k', mode]]));
+      });
+
+      it('Then a gitlink moved aside by a distinct-types conflict maps its new path', () => {
+        // Arrange
+        const id = 'a'.repeat(40) as ObjectId;
+        const outcomes = [
+          {
+            status: 'conflict',
+            conflict: {
+              type: 'distinct-types',
+              path: 'f' as FilePath,
+              ourId: id,
+              ourMode: FILE_MODE.GITLINK,
+              ourPath: 'f~HEAD' as FilePath,
+              theirId: id,
+              theirMode: FILE_MODE.REGULAR,
+              theirPath: 'f' as FilePath,
+            },
+          },
+        ] as const;
+        const sut = resultModesOf;
+
+        // Act
+        const result = sut(outcomes);
+
+        // Assert
+        expect(result).toEqual(
+          new Map([
+            ['f~HEAD', FILE_MODE.GITLINK],
+            ['f', FILE_MODE.REGULAR],
+          ]),
+        );
       });
 
       it('Then a conflict with both sides and no merged mode leaves its path out', () => {

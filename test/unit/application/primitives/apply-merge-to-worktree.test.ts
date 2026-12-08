@@ -2846,6 +2846,17 @@ describe('removeChangedOutcome', () => {
   });
 });
 
+const gitlinkAgainstFileConflict = (path: string): MergeConflict => ({
+  type: 'distinct-types',
+  path: path as FilePath,
+  ourId: '' as ObjectId,
+  ourMode: FILE_MODE.GITLINK,
+  ourPath: `${path}~HEAD` as FilePath,
+  theirId: '' as ObjectId,
+  theirMode: FILE_MODE.REGULAR,
+  theirPath: `${path}~side` as FilePath,
+});
+
 describe('removeDisplacedFile', () => {
   describe('Given a distinct-types conflict whose ours side is moved aside', () => {
     describe('When removeDisplacedFile runs', () => {
@@ -2871,6 +2882,107 @@ describe('removeDisplacedFile', () => {
 
         // Assert
         expect(await ctx.fs.exists(file)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a distinct-types conflict that moves both sides aside and our side is a symlink on disk', () => {
+    describe('When removeDisplacedFile runs', () => {
+      it('Then the link at the conflict path is gone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const link = `${ctx.layout.workDir}/p`;
+        await ctx.fs.symlink('target', link);
+        const conflict: MergeConflict = {
+          type: 'distinct-types',
+          path: 'p' as FilePath,
+          ourId: '' as ObjectId,
+          ourMode: FILE_MODE.SYMLINK,
+          ourPath: 'p~HEAD' as FilePath,
+          theirId: '' as ObjectId,
+          theirMode: FILE_MODE.GITLINK,
+          theirPath: 'p~side' as FilePath,
+        };
+        const sut = removeDisplacedFile;
+
+        // Act
+        await sut(ctx, conflict);
+
+        // Assert
+        expect(await ctx.fs.lstat(link).catch(() => undefined)).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a distinct-types conflict that moves both sides aside and our side is a gitlink', () => {
+    describe('When removeDisplacedFile runs with an empty directory at the conflict path', () => {
+      it('Then the directory is gone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const directory = `${ctx.layout.workDir}/p`;
+        await ctx.fs.mkdir(directory);
+        const sut = removeDisplacedFile;
+
+        // Act
+        await sut(ctx, gitlinkAgainstFileConflict('p'));
+
+        // Assert
+        expect(await ctx.fs.exists(directory)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a gitlink conflict whose path holds a populated directory', () => {
+    describe('When removeDisplacedFile runs', () => {
+      it('Then the directory and its file stay', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const file = `${ctx.layout.workDir}/p/inside`;
+        await ctx.fs.write(file, new TextEncoder().encode('inside\n'));
+        const sut = removeDisplacedFile;
+
+        // Act
+        await sut(ctx, gitlinkAgainstFileConflict('p'));
+
+        // Assert
+        expect(await ctx.fs.exists(file)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a gitlink conflict whose path holds a regular file', () => {
+    describe('When removeDisplacedFile runs', () => {
+      it('Then the file stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const file = `${ctx.layout.workDir}/p`;
+        await ctx.fs.write(file, new TextEncoder().encode('p\n'));
+        const sut = removeDisplacedFile;
+
+        // Act
+        await sut(ctx, gitlinkAgainstFileConflict('p'));
+
+        // Assert
+        expect(await ctx.fs.exists(file)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a gitlink conflict at a path holding an escaped byte', () => {
+    describe('When removeDisplacedFile runs', () => {
+      it('Then the empty directory at that path stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const escaped = 'p\uDC80';
+        const directory = `${ctx.layout.workDir}/${escaped}`;
+        await ctx.fs.mkdir(directory);
+        const sut = removeDisplacedFile;
+
+        // Act
+        await sut(ctx, gitlinkAgainstFileConflict(escaped));
+
+        // Assert
+        expect(await ctx.fs.exists(directory)).toBe(true);
       });
     });
   });

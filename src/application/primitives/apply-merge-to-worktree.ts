@@ -25,17 +25,19 @@ import { escapedPathOf, viewOfEscaped } from '../../domain/git-index/index-path-
 import { pathComparatorFor } from '../../domain/git-index/index-writer.js';
 import { validateTreePath } from '../../domain/git-index/path-validator.js';
 import { type ConflictFile, conflictFiles } from '../../domain/merge/conflict-files.js';
-import type {
-  ConflictType,
-  MergeConflict,
-  MergeLabels,
-  MergeOutcome,
+import {
+  type ConflictType,
+  type MergeConflict,
+  type MergeLabels,
+  type MergeOutcome,
+  recordsOwnPaths,
 } from '../../domain/merge/index.js';
 import { mergeEscapedTrees } from '../../domain/merge/three-way-tree.js';
 import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { FILE_MODE, type FilePath, type ObjectId } from '../../domain/objects/index.js';
 import type { SparseMatcher } from '../../domain/sparse/index.js';
 import type { Context } from '../../ports/context.js';
+import { removeGitlinkDirectory } from './apply-changeset.js';
 import {
   buildBlobUnchanged,
   buildContentMerger,
@@ -48,6 +50,7 @@ import { flattenEscapedTree } from './flatten-tree.js';
 import { writeAutoMerge } from './internal/auto-merge-ref.js';
 import { limiterFor } from './internal/concurrency.js';
 import { indexPathRulesOf } from './internal/index-path-rules.js';
+import { joinPath } from './internal/join-working-tree-path.js';
 import { lazily } from './internal/lazily.js';
 import { forgetAfterLink } from './internal/link-first-wave.js';
 import { readMergeRenormalize, readUiDiffAlgorithm } from './internal/merge-rename-config.js';
@@ -185,11 +188,26 @@ export function* survivingPathsOf(
   for (const file of files) yield file.path;
 }
 
-/** The file a directory displaces leaves its path before the directory is written; its moved copy is written with the conflict. */
+const leavesNothingAtItsPath = (conflict: MergeConflict): boolean =>
+  recordsOwnPaths(conflict) &&
+  conflict.ourPath !== undefined &&
+  !conflictFiles(conflict).some((file) => file.path === conflict.path);
+
+/** The path a conflict leaves nothing at is vacated before the conflict's files are written; each moved copy is written with the conflict. */
 export const removeDisplacedFile = async (ctx: Context, conflict: MergeConflict): Promise<void> => {
-  if (conflict.type !== 'file-directory' || conflict.ourPath === undefined) return;
+  if (!leavesNothingAtItsPath(conflict)) return;
   validateTreePath(conflict.path, FILE_MODE.REGULAR);
+  if (conflict.ourMode === FILE_MODE.GITLINK) {
+    await removeGitlinkAt(ctx, conflict.path);
+    return;
+  }
   await removeWorkingTreeFile(ctx, conflict.path);
+};
+
+// A submodule's directory goes only when empty: its files are the user's, as in git's remove_or_warn.
+const removeGitlinkAt = async (ctx: Context, path: FilePath): Promise<void> => {
+  if (hasEscapedBytes(path)) return;
+  await removeGitlinkDirectory(ctx, joinPath(requireWorkTree(ctx, 'merge'), path), path);
 };
 
 /** Materialise one changed clean outcome that is not a deletion; its path is gated upfront by `validateMergeWritePaths`. */

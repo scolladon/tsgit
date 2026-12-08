@@ -17,6 +17,7 @@
 import { comparePaths, recordedPaths } from '../../domain/diff/index.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import { escapedPathOf, viewOfEscaped } from '../../domain/git-index/index-path-key.js';
+import { conflictFiles } from '../../domain/merge/conflict-files.js';
 import type { MergeConflict, MergeOutcome } from '../../domain/merge/index.js';
 import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { FILE_MODE } from '../../domain/objects/file-mode.js';
@@ -97,21 +98,12 @@ export const changedPaths = (
   return paths;
 };
 
-// git judges a conflicted path by the entry its result tree leaves there: the merged mode, else
-// the one side still present (a modify/delete leaves the surviving side in tree).
-const conflictTreeMode = (conflict: MergeConflict): FileMode | undefined => {
-  if (conflict.mergedMode !== undefined) return conflict.mergedMode;
-  if (conflict.ourMode === undefined) return conflict.theirMode;
-  return conflict.theirMode === undefined ? conflict.ourMode : undefined;
-};
+type PlacedMode = { readonly path: FilePath; readonly mode: FileMode };
 
-const treeModeOf = (outcome: MergeOutcome): FileMode | undefined => {
-  if (outcome.status === 'conflict') return conflictTreeMode(outcome.conflict);
-  return 'mode' in outcome ? outcome.mode : undefined;
+const placedModesOf = (outcome: MergeOutcome): ReadonlyArray<PlacedMode> => {
+  if (outcome.status === 'conflict') return conflictFiles(outcome.conflict);
+  return 'mode' in outcome ? [outcome] : [];
 };
-
-const pathOf = (outcome: MergeOutcome): FilePath =>
-  outcome.status === 'conflict' ? outcome.conflict.path : outcome.path;
 
 /** The mode each outcome's result tree leaves at its path; a deleted path has none. */
 export const resultModesOf = (
@@ -119,8 +111,7 @@ export const resultModesOf = (
 ): ReadonlyMap<FilePath, FileMode> => {
   const modes = new Map<FilePath, FileMode>();
   for (const outcome of outcomes) {
-    const mode = treeModeOf(outcome);
-    if (mode !== undefined) modes.set(pathOf(outcome), mode);
+    for (const placed of placedModesOf(outcome)) modes.set(placed.path, placed.mode);
   }
   return modes;
 };
