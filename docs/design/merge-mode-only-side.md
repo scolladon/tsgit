@@ -622,12 +622,7 @@ Settled:
 | DC5 | So does any conflict whose result is our entry | R-1360 |
 | DC6 | A gitlink against a file is distinct types, as in git; no guard | R-1361 |
 | DC7 | 1to2 edited on both sides, and a changed conflict on a sparse file, as in git | R-1362 |
-
-Open:
-
-| # | Choice | Options |
-|---|---|---|
-| DC8 | A `merge` whose write fails rewinds as git does: F1-F4 match, and L5 loses a directory | R-1363, as recommended (D-4) |
+| DC8 | A `merge` whose write fails rewinds as git does: F1-F4 match, and L5 loses a directory | R-1363 |
 
 Commit type `fix(merge):` without `!` (D-6): `stash push` and `merge` already throw `OBJECT_NOT_FOUND`.
 
