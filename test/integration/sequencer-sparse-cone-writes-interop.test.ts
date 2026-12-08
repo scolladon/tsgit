@@ -763,6 +763,8 @@ interface ConflictRow {
   readonly listed?: ReadonlyArray<string>;
   /** Whether the local edit of a/f outlives git's stop, when the row makes one. */
   readonly editKept?: boolean;
+  /** Whether the user's directory at a/f outlives git's stop, when the row makes one. */
+  readonly directoryKept?: boolean;
   /** What the directory beside each repository holds after the stop, when the row links to it. */
   readonly behind?: ReadonlyArray<string>;
 }
@@ -1177,6 +1179,11 @@ const KEPT_ROWS: ReadonlyArray<ConflictRow> = KEPT_SEEDS.flatMap(({ type, seed }
   ),
 );
 
+const FILE_DIRECTORY_SEED: Seed = {
+  main: [regular('a/f', 'base\n'), ...BASE_OF_KEPT],
+  other: [regular('a/f/x', 'theirs\n'), ...BASE_OF_KEPT],
+};
+
 /** Each conflict stops at a/f, where our file holds `ours` and the merge result is another entry. */
 const CHANGED_SEEDS: ReadonlyArray<{
   readonly type: string;
@@ -1209,10 +1216,7 @@ const CHANGED_SEEDS: ReadonlyArray<{
   },
   {
     type: 'file-directory',
-    seed: {
-      main: [regular('a/f', 'base\n'), ...BASE_OF_KEPT],
-      other: [regular('a/f/x', 'theirs\n'), ...BASE_OF_KEPT],
-    },
+    seed: FILE_DIRECTORY_SEED,
   },
 ];
 
@@ -1319,6 +1323,106 @@ const EDITED_HIDDEN_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
     ),
 );
 
+/** The merge conflicts at a hidden a/f itself, so git deletes the user's directory and writes the result. */
+const HIDDEN_DIRECTORY_LOST_ROWS: ReadonlyArray<ConflictRow> = [
+  ...KEPT_VERBS.map(({ verb, gitArgs, operation }) => ({
+    id: `${verb}-hidden-directory-lost-at-a-content-conflict`,
+    afterSparse: directoryAtKept,
+    gitArgs,
+    operation,
+  })),
+  ...[
+    { state: 'repository', afterSparse: repositoryAtKept },
+    {
+      state: 'directory-beside-a-link',
+      afterSparse: linkInsideDirectoryAtKept,
+      behind: ['keep=keep\n'],
+    },
+    {
+      state: 'link-above-a-directory',
+      afterSparse: linkAboveDirectoryAtKept,
+      behind: ['f/', 'f/keep=keep\n'],
+    },
+  ].map(({ state, ...row }) => ({
+    id: `pick-hidden-${state}-lost-at-a-content-conflict`,
+    gitArgs: ['cherry-pick', 'other'],
+    operation: pick(['other']),
+    skipOnWindows: true,
+    ...row,
+  })),
+].map((row) =>
+  conflictRow({
+    seed: TAKE_THEIRS_SEED,
+    prepare: advanceAndReset(BOTH_CONFLICT),
+    hide: expectingFilesOutside,
+    directoryKept: false,
+    ...row,
+  }),
+);
+
+/** Theirs changes, deletes or renames a hidden a/f beside a conflict: git leaves a directory there alone. */
+const HIDDEN_DIRECTORY_KEPT_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
+  ({ verb, gitArgs, operation }) =>
+    [
+      { theirs: 'changed', state: 'directory', afterSparse: directoryAtKept },
+      { theirs: 'deleted', state: 'directory-of-ignored-files', afterSparse: ignoredFilesAtKept },
+      { theirs: 'deleted', state: 'empty-directory', afterSparse: emptyDirectoryAtKept },
+      { theirs: 'renamed', state: 'directory-of-ignored-files', afterSparse: ignoredFilesAtKept },
+    ].flatMap(({ theirs, state, afterSparse }) =>
+      BESIDE_SEEDS.filter((beside) => beside.theirs === theirs).map(({ seed }) =>
+        conflictRow({
+          id: `${verb}-hidden-${state}-kept-${theirs}-beside-a-conflict`,
+          seed,
+          prepare: advanceAndReset(IN_CONE_CONFLICT),
+          hide: expectingFilesOutside,
+          afterSparse,
+          gitArgs,
+          operation,
+          directoryKept: true,
+        }),
+      ),
+    ),
+);
+
+/** Our hidden a/f moves aside for a link, which takes the directory's place, or for a submodule, which keeps it. */
+const HIDDEN_DIRECTORY_TYPE_ROWS: ReadonlyArray<ConflictRow> = [
+  { type: 'distinct-types', outcome: 'lost', directoryKept: false, skipOnWindows: true },
+  { type: 'gitlink', outcome: 'kept', directoryKept: true, skipOnWindows: false },
+].flatMap(({ type, outcome, ...row }) =>
+  CHANGED_SEEDS.filter((changed) => changed.type === type).map(({ seed }) =>
+    conflictRow({
+      id: `pick-hidden-directory-${outcome}-at-a-${type}-conflict`,
+      seed,
+      prepare: advanceAndReset(OURS_KEPT),
+      hide: expectingFilesOutside,
+      afterSparse: directoryAtKept,
+      gitArgs: ['cherry-pick', 'other'],
+      operation: pick(['other']),
+      ...row,
+    }),
+  ),
+);
+
+/** The conflict moves our hidden a/f aside and leaves no file there, so a directory stays as at a deletion. */
+const HIDDEN_DIRECTORY_VACATED_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
+  ({ verb, gitArgs, operation }) =>
+    [
+      { state: 'directory-of-ignored-files', afterSparse: ignoredFilesAtKept },
+      { state: 'empty-directory', afterSparse: emptyDirectoryAtKept },
+    ].map(({ state, afterSparse }) =>
+      conflictRow({
+        id: `${verb}-hidden-${state}-kept-at-a-file-moved-aside`,
+        seed: FILE_DIRECTORY_SEED,
+        prepare: advanceAndReset(OURS_KEPT),
+        hide: expectingFilesOutside,
+        afterSparse,
+        gitArgs,
+        operation,
+        directoryKept: true,
+      }),
+    ),
+);
+
 interface RefusedRow {
   readonly id: string;
   readonly seed: Seed;
@@ -1391,11 +1495,76 @@ const CHANGED_REFUSALS: ReadonlyArray<RefusedRow> = CHANGED_SEEDS.flatMap(
     ),
 );
 
-const REFUSED_ROWS = [...CHANGED_REFUSALS, ...NOT_HIDDEN_REFUSALS];
+const DELETED_BESIDE = besideConflict([]);
+
+/** The user's directory at a/f, where git refuses and keeps it: hidden and deleted, or not hidden at all. */
+const DIRECTORY_REFUSALS: ReadonlyArray<RefusedRow> = KEPT_VERBS.flatMap(
+  ({ verb, gitArgs, operation }) => [
+    ...[
+      {
+        state: 'directory-deleted-beside-a-conflict',
+        seed: DELETED_BESIDE,
+        ours: IN_CONE_CONFLICT,
+        occupy: directoryAtKept,
+      },
+      {
+        state: 'repository-deleted-beside-a-conflict',
+        seed: DELETED_BESIDE,
+        ours: IN_CONE_CONFLICT,
+        occupy: repositoryAtKept,
+        skipOnWindows: true,
+      },
+      {
+        state: 'directory-at-a-file-moved-aside',
+        seed: FILE_DIRECTORY_SEED,
+        ours: OURS_KEPT,
+        occupy: directoryAtKept,
+      },
+    ].map(({ state, seed, ours, occupy, skipOnWindows = false }) => ({
+      id: `${verb}-hidden-${state}`,
+      seed,
+      prepare: advanceAndReset(ours),
+      occupy: (dir: string) => {
+        expectingFilesOutside(dir);
+        occupy(dir);
+      },
+      gitArgs,
+      operation,
+      skipOnWindows,
+    })),
+    ...[
+      { state: 'by-hand', hide: markedByHand },
+      { state: 'inside', hide: selectedAgain },
+      { state: 'outside-without-the-option', hide: hideOutsideCone },
+    ].flatMap(({ state, hide }) =>
+      [
+        { theirs: 'conflicted', seed: TAKE_THEIRS_SEED, ours: BOTH_CONFLICT },
+        { theirs: 'deleted', seed: DELETED_BESIDE, ours: IN_CONE_CONFLICT },
+      ].map(({ theirs, seed, ours }) => ({
+        id: `${verb}-directory-${theirs}-${state}`,
+        seed,
+        prepare: advanceAndReset(ours),
+        occupy: (dir: string) => {
+          hide(dir);
+          directoryAtKept(dir);
+        },
+        gitArgs,
+        operation,
+        skipOnWindows: false,
+      })),
+    ),
+  ],
+);
+
+const REFUSED_ROWS = [...CHANGED_REFUSALS, ...NOT_HIDDEN_REFUSALS, ...DIRECTORY_REFUSALS];
 
 const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
   ...CHANGED_ROWS,
   ...EDITED_HIDDEN_ROWS,
+  ...HIDDEN_DIRECTORY_LOST_ROWS,
+  ...HIDDEN_DIRECTORY_KEPT_ROWS,
+  ...HIDDEN_DIRECTORY_TYPE_ROWS,
+  ...HIDDEN_DIRECTORY_VACATED_ROWS,
   conflictRow({
     id: 'pick-hidden-content-under-link-outside',
     seed: HIDDEN_CONTENT_SEED,
@@ -1760,6 +1929,7 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           operation,
           listed,
           editKept,
+          directoryKept,
           behind,
         }: ConflictRow) => {
           // Arrange
@@ -1783,6 +1953,9 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           if (listed !== undefined) expect(listing(pair.peer)).toEqual(listed);
           if (editKept !== undefined) {
             expect(listing(pair.peer).includes('a/f=edited\n')).toBe(editKept);
+          }
+          if (directoryKept !== undefined) {
+            expect(listing(pair.peer).includes('a/f/')).toBe(directoryKept);
           }
           if (behind !== undefined) {
             expect(listing(behindOf(pair.peer))).toEqual(behind);

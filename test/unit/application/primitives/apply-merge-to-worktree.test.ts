@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryCommandRunner } from '../../../../src/adapters/memory/memory-command-runner.js';
 import {
+  type ApplyMergeInput,
   applyMergeToWorktree,
   conflictResultTree,
   removeChangedOutcome,
@@ -3416,6 +3417,8 @@ describe('applyMergeToWorktree writes through the working-tree writer', () => {
   });
 });
 
+const SUBMODULE_HEAD = '1'.repeat(40) as ObjectId;
+
 describe('removeChangedOutcome', () => {
   describe('Given a deleted outcome under a directory whose name is not valid UTF-8', () => {
     describe('When removeChangedOutcome runs', () => {
@@ -3437,6 +3440,49 @@ describe('removeChangedOutcome', () => {
 
         // Assert
         expect(spies.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0, 0]);
+      });
+    });
+  });
+
+  describe.each([
+    [
+      'an empty directory at a tracked submodule',
+      [indexEntry('p', SUBMODULE_HEAD, FILE_MODE.GITLINK)],
+      [],
+      false,
+    ],
+    [
+      'a populated directory at a tracked submodule',
+      [indexEntry('p', SUBMODULE_HEAD, FILE_MODE.GITLINK)],
+      ['p/mine'],
+      true,
+    ],
+    [
+      'an empty directory at a tracked file beside a submodule',
+      [indexEntry('p', SUBMODULE_HEAD), indexEntry('q', SUBMODULE_HEAD, FILE_MODE.GITLINK)],
+      [],
+      true,
+    ],
+  ] as const)('Given %s', (_label, entries, files, kept) => {
+    describe('When removeChangedOutcome runs', () => {
+      it(`Then the directory ${kept ? 'stays' : 'is gone'}`, async () => {
+        // Arrange
+        const ctx = await buildSeededContext({ index: index(entries) });
+        const directory = `${ctx.layout.workDir}/p`;
+        await ctx.fs.mkdir(directory);
+        for (const file of files) await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${file}`, 'mine\n');
+        const sut = removeChangedOutcome;
+
+        // Act
+        await sut(
+          ctx,
+          { status: 'resolved-deleted', path: 'p' as FilePath },
+          createLeadingPathScanner(ctx),
+          survivingDirectoriesOf([]),
+        );
+
+        // Assert
+        expect(await ctx.fs.exists(directory)).toBe(kept);
       });
     });
   });
@@ -3506,6 +3552,66 @@ describe('removeDisplacedFile', () => {
 
         // Assert
         expect(await ctx.fs.lstat(link).catch(() => undefined)).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a conflict that moves our file aside', () => {
+    const fileMovedAside = (path: string): MergeConflict => ({
+      type: 'file-directory',
+      path: path as FilePath,
+      ourId: '' as ObjectId,
+      ourMode: FILE_MODE.REGULAR,
+      ourPath: `${path}~HEAD` as FilePath,
+    });
+
+    describe('When removeDisplacedFile runs with an empty directory at the conflict path', () => {
+      it('Then the directory stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const directory = `${ctx.layout.workDir}/p`;
+        await ctx.fs.mkdir(directory);
+        const sut = removeDisplacedFile;
+
+        // Act
+        await sut(ctx, fileMovedAside('p'));
+
+        // Assert
+        expect(await ctx.fs.exists(directory)).toBe(true);
+      });
+    });
+
+    describe('When removeDisplacedFile runs with a link at a leading directory', () => {
+      it('Then the file beyond the link stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const beyond = `${ctx.layout.workDir}/target/p`;
+        await ctx.fs.writeUtf8(beyond, 'mine\n');
+        await ctx.fs.symlink('target', `${ctx.layout.workDir}/d`);
+        const sut = removeDisplacedFile;
+
+        // Act
+        await sut(ctx, fileMovedAside('d/p'));
+
+        // Assert
+        expect(await ctx.fs.exists(beyond)).toBe(true);
+      });
+    });
+
+    describe('When removeDisplacedFile runs at a path holding an escaped byte', () => {
+      it('Then a file literally named like it stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const escaped = 'p\uDC80';
+        const file = `${ctx.layout.workDir}/${escaped}`;
+        await ctx.fs.writeUtf8(file, 'mine\n');
+        const sut = removeDisplacedFile;
+
+        // Act
+        await sut(ctx, fileMovedAside(escaped));
+
+        // Assert
+        expect(await ctx.fs.exists(file)).toBe(true);
       });
     });
   });
@@ -3959,6 +4065,56 @@ describe('Given sparse checkout selects b only', () => {
         result.indexEntries.filter((entry) => entry.path === 'b/f').map((e) => e.flags.stage),
       ).toEqual([1, 2, 3]);
       expect(await readWork(ctx, 'b/f')).toContain('<<<<<<<');
+    });
+  });
+
+  describe('When b/f conflicts and theirs deletes a path outside the cone where a directory stands', () => {
+    const deletionInput = async (ctx: Context): Promise<ApplyMergeInput> => {
+      await configure(ctx, CONE_CONFIG, B_ONLY);
+      const base = await treeOf(ctx, { 'a/f': 'f1\n', 'b/f': 'f1\n' });
+      const ours = await treeOf(ctx, { 'a/f': 'f1\n', 'b/f': 'o1\n' });
+      const theirs = await treeOf(ctx, { 'b/f': 'f2\n' });
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b/f`, 'o1\n');
+      return {
+        baseTree: base.tree,
+        oursTree: ours.tree,
+        theirsTree: theirs.tree,
+        currentIndex: index([
+          skipped('a/f', base.ids['a/f'] as ObjectId),
+          indexEntry('b/f', ours.ids['b/f'] as ObjectId),
+        ]),
+      };
+    };
+
+    it('Then a directory of ignored files stays with its file', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const input = await deletionInput(ctx);
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/exclude`, 'mine\n');
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a/f/mine`, 'mine\n');
+      const sut = applyMergeToWorktree;
+
+      // Act
+      const result = await sut(ctx, input);
+
+      // Assert
+      expect(result.kind).toBe('conflict');
+      expect(await readWork(ctx, 'a/f/mine')).toBe('mine\n');
+    });
+
+    it('Then an empty directory stays', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const input = await deletionInput(ctx);
+      await ctx.fs.mkdir(`${ctx.layout.workDir}/a/f`);
+      const sut = applyMergeToWorktree;
+
+      // Act
+      const result = await sut(ctx, input);
+
+      // Assert
+      expect(result.kind).toBe('conflict');
+      expect(await exists(ctx, 'a/f')).toBe(true);
     });
   });
 

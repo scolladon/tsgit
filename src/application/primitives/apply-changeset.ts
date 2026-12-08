@@ -506,7 +506,11 @@ const warnUnremovedGitlink = (ctx: Context, path: FilePath, stat: FileStat | und
 
 // git's unlink_entry leaves a directory standing where the entry was (warning); a file
 // already gone is no failure, so its directory is still scheduled for removal.
-const removeDeletedFile = async (ctx: Context, abs: string, path: FilePath): Promise<boolean> => {
+export const removeDeletedFile = async (
+  ctx: Context,
+  abs: string,
+  path: FilePath,
+): Promise<boolean> => {
   const stat = await lstatIfReachable(ctx.fs, abs);
   if (stat === undefined) return true;
   if (stat.isDirectory) {

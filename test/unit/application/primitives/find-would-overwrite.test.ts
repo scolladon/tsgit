@@ -7,6 +7,7 @@ import {
   changedPaths,
   findTrackedBeyondSymlink,
   findWouldOverwrite,
+  removedPathsOf,
   resultModesOf,
 } from '../../../../src/application/primitives/find-would-overwrite.js';
 import { indexEntryFromStat } from '../../../../src/application/primitives/internal/index-entry-from-stat.js';
@@ -15,7 +16,7 @@ import { readIndex } from '../../../../src/application/primitives/read-index.js'
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import type { GitIndex, IndexEntry } from '../../../../src/domain/git-index/index.js';
 import { STAGE0_FLAGS } from '../../../../src/domain/git-index/index.js';
-import type { MergeConflict } from '../../../../src/domain/merge/index.js';
+import type { MergeConflict, MergeOutcome } from '../../../../src/domain/merge/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { FileMode, FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
 import type { SparseMatcher } from '../../../../src/domain/sparse/index.js';
@@ -545,10 +546,32 @@ describe('findWouldOverwrite', () => {
     });
   });
 
+  describe.each([
+    ['with the skip-worktree bit inside the sparse patterns', 'b/f', skipped, onlyInB],
+    ['without the skip-worktree bit outside the sparse patterns', 'a/f', asIs, onlyInB],
+    ['with the skip-worktree bit and no sparse patterns', 'a/f', skipped, undefined],
+  ] as const)('Given a directory holding a file at a path %s', (_label, path, flag, sparse) => {
+    describe('When the changed set names the path', () => {
+      it('Then it is a local change', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await work(ctx, `${path}/mine`, 'mine\n');
+        const entry = flag(entryOf(path, await blob(ctx, 'committed\n')));
+        const sut = findWouldOverwrite;
+
+        // Act
+        const result = await sut(ctx, set(path), indexOf([entry]), set(), undefined, sparse);
+
+        // Assert
+        expect(result).toEqual({ localChanges: [path], untracked: [] });
+      });
+    });
+  });
+
   describe('Given a directory holding a file at a skip-worktree path outside the sparse patterns', () => {
     describe('When the changed set names the path', () => {
       it.each([
-        ['updates it finds a local change', set(), { localChanges: ['a/f'], untracked: [] }],
+        ['updates it loses nothing', set(), { localChanges: [], untracked: [] }],
         [
           'deletes it finds an untracked file',
           set('a/f'),
@@ -566,6 +589,58 @@ describe('findWouldOverwrite', () => {
 
         // Assert
         expect(result).toEqual(expected);
+      });
+    });
+  });
+
+  describe.each([
+    ['an empty directory', (ctx: Context) => ctx.fs.mkdir(`${ctx.layout.workDir}/a/f`)],
+    [
+      'a directory of ignored files',
+      async (ctx: Context) => {
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/exclude`, 'mine\n');
+        await work(ctx, 'a/f/mine', 'mine\n');
+      },
+    ],
+  ] as const)('Given %s at a skip-worktree path outside the sparse patterns', (_label, occupy) => {
+    describe('When the merge deletes the path', () => {
+      it('Then nothing is lost', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await occupy(ctx);
+        const entry = skipped(entryOf('a/f', await blob(ctx, 'committed\n')));
+        const sut = findWouldOverwrite;
+
+        // Act
+        const result = await sut(ctx, set('a/f'), indexOf([entry]), set('a/f'), undefined, onlyInB);
+
+        // Assert
+        expect(result).toEqual({ localChanges: [], untracked: [] });
+      });
+    });
+  });
+
+  describe('Given a populated submodule with the skip-worktree bit outside the sparse patterns', () => {
+    describe('When the merge deletes the path', () => {
+      it('Then nothing is lost, as its directory stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await work(ctx, 'a/sub/mine', 'mine\n');
+        const entry = skipped(entryOf('a/sub', A_COMMIT, FILE_MODE.GITLINK));
+        const sut = findWouldOverwrite;
+
+        // Act
+        const result = await sut(
+          ctx,
+          set('a/sub'),
+          indexOf([entry]),
+          set('a/sub'),
+          undefined,
+          onlyInB,
+        );
+
+        // Assert
+        expect(result).toEqual({ localChanges: [], untracked: [] });
       });
     });
   });
@@ -590,23 +665,36 @@ describe('findWouldOverwrite', () => {
 
   describe('Given a directory whose name is the escaped name of a hidden entry', () => {
     describe('When the changed set carries that name', () => {
-      it('Then nothing is lost, as the entry itself is never on disk', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        const escaped = '\uDCFF.txt';
-        await work(ctx, `${escaped}/mine`, 'mine\n');
-        const entry: IndexEntry = {
-          ...skipped(entryOf('\uFFFD.txt', await blob(ctx, 'committed\n'))),
-          pathBytes: Uint8Array.from([0xff, 0x2e, 0x74, 0x78, 0x74]),
-        };
-        const sut = findWouldOverwrite;
+      it.each([
+        ['updates', []],
+        ['deletes', ['\uDCFF.txt']],
+      ] as const)(
+        'Then a merge that %s it loses nothing, as the entry itself is never on disk',
+        async (_verb, removed) => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const escaped = '\uDCFF.txt';
+          await work(ctx, `${escaped}/mine`, 'mine\n');
+          const entry: IndexEntry = {
+            ...skipped(entryOf('\uFFFD.txt', await blob(ctx, 'committed\n'))),
+            pathBytes: Uint8Array.from([0xff, 0x2e, 0x74, 0x78, 0x74]),
+          };
+          const sut = findWouldOverwrite;
 
-        // Act
-        const result = await sut(ctx, set(escaped), indexOf([entry]), set(), undefined, onlyInB);
+          // Act
+          const result = await sut(
+            ctx,
+            set(escaped),
+            indexOf([entry]),
+            set(...removed),
+            undefined,
+            onlyInB,
+          );
 
-        // Assert
-        expect(result).toEqual({ localChanges: [], untracked: [] });
-      });
+          // Assert
+          expect(result).toEqual({ localChanges: [], untracked: [] });
+        },
+      );
     });
   });
 });
@@ -1189,6 +1277,45 @@ describe('findTrackedBeyondSymlink', () => {
 });
 
 const SOME_ID = 'b'.repeat(40) as ObjectId;
+
+describe('removedPathsOf', () => {
+  describe('Given a deletion, a kept file and conflicts that leave or vacate their path', () => {
+    describe('When removedPathsOf runs', () => {
+      it('Then the deletion and the vacated path are listed', () => {
+        // Arrange
+        const id = 'a'.repeat(40) as ObjectId;
+        const movedAside = (path: string, ourPath: string): MergeOutcome => ({
+          status: 'conflict',
+          conflict: {
+            type: 'file-directory',
+            path: path as FilePath,
+            ourId: id,
+            ourMode: FILE_MODE.REGULAR,
+            ourPath: ourPath as FilePath,
+          },
+        });
+        const outcomes: ReadonlyArray<MergeOutcome> = [
+          { status: 'resolved-deleted', path: 'deleted' as FilePath },
+          {
+            status: 'unchanged',
+            path: 'kept' as FilePath,
+            id,
+            mode: FILE_MODE.REGULAR,
+          },
+          movedAside('vacated', 'vacated~HEAD'),
+          movedAside('left', 'left'),
+        ];
+        const sut = removedPathsOf;
+
+        // Act
+        const result = sut(outcomes);
+
+        // Assert
+        expect([...result]).toEqual(['deleted', 'vacated']);
+      });
+    });
+  });
+});
 
 describe('resultModesOf', () => {
   describe('Given conflict outcomes of every side shape', () => {

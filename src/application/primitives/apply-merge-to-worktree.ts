@@ -24,20 +24,23 @@ import { type GitIndex, type IndexEntry, skipWorktreeEntry } from '../../domain/
 import { escapedPathOf, viewOfEscaped } from '../../domain/git-index/index-path-key.js';
 import { pathComparatorFor } from '../../domain/git-index/index-writer.js';
 import { validateTreePath } from '../../domain/git-index/path-validator.js';
-import { type ConflictFile, conflictFiles } from '../../domain/merge/conflict-files.js';
 import {
-  type ConflictType,
-  type MergeConflict,
-  type MergeLabels,
-  type MergeOutcome,
-  recordsOwnPaths,
+  type ConflictFile,
+  conflictFiles,
+  leavesNothingAtItsPath,
+} from '../../domain/merge/conflict-files.js';
+import type {
+  ConflictType,
+  MergeConflict,
+  MergeLabels,
+  MergeOutcome,
 } from '../../domain/merge/index.js';
 import { mergeEscapedTrees } from '../../domain/merge/three-way-tree.js';
 import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { FILE_MODE, type FilePath, type ObjectId } from '../../domain/objects/index.js';
 import type { SparseMatcher } from '../../domain/sparse/index.js';
 import type { Context } from '../../ports/context.js';
-import { removeGitlinkDirectory } from './apply-changeset.js';
+import { removeDeletedFile, removeGitlinkDirectory } from './apply-changeset.js';
 import {
   buildBlobUnchanged,
   buildContentMerger,
@@ -45,10 +48,16 @@ import {
   type RenormalizeSettings,
 } from './build-content-merger.js';
 import { detectMergeRenames } from './detect-merge-renames.js';
-import { changedPaths, findWouldOverwrite, resultModesOf } from './find-would-overwrite.js';
+import {
+  changedPaths,
+  findWouldOverwrite,
+  removedPathsOf,
+  resultModesOf,
+} from './find-would-overwrite.js';
 import { flattenEscapedTree } from './flatten-tree.js';
 import { writeAutoMerge } from './internal/auto-merge-ref.js';
 import { limiterFor } from './internal/concurrency.js';
+import { lstatIfReachable } from './internal/fs-probes.js';
 import { indexPathRulesOf } from './internal/index-path-rules.js';
 import { joinPath } from './internal/join-working-tree-path.js';
 import { lazily } from './internal/lazily.js';
@@ -86,6 +95,7 @@ import {
 import { removeWorkingTreeFile } from './internal/write-working-tree-file.js';
 import { type MaterializeTreeResult, materializeTree } from './materialize-tree.js';
 import { mergeCollidingRenameSources } from './merge-colliding-rename-sources.js';
+import { readIndex } from './read-index.js';
 import { loadSparseMatcher } from './read-sparse-checkout.js';
 import { readEolSettings } from './resolve-conversion.js';
 import { synthesizeResultTree, synthesizeTreeFromIndex } from './synthesize-tree-from-index.js';
@@ -150,6 +160,20 @@ type WrittenOutcome = Exclude<ChangedOutcome, { readonly status: 'resolved-delet
 export const isDeleted = (outcome: MergeOutcome): outcome is DeletedOutcome =>
   outcome.status === 'resolved-deleted';
 
+const isTrackedGitlink = async (ctx: Context, path: FilePath): Promise<boolean> => {
+  const { entries } = await readIndex(ctx);
+  return entries.some((entry) => entry.mode === FILE_MODE.GITLINK && escapedPathOf(entry) === path);
+};
+
+/** git's unlink_entry: a directory stays where a file is deleted, even an empty one; where a submodule is, it goes when empty. */
+const removeDeleted = async (ctx: Context, path: FilePath): Promise<void> => {
+  const abs = joinPath(requireWorkTree(ctx, 'merge'), path);
+  const occupant = await lstatIfReachable(ctx.fs, abs);
+  if (occupant?.isDirectory !== true) return removeWorkingTreeFile(ctx, path);
+  if (await isTrackedGitlink(ctx, path)) await removeGitlinkDirectory(ctx, abs, path);
+  else await removeDeletedFile(ctx, abs, path);
+};
+
 /**
  * Validate then remove one deleted outcome. Every outcome path is sourced from
  * a tree walk (the merge's `ours`/`theirs` flatten), never from a parsed
@@ -169,7 +193,7 @@ export const removeChangedOutcome = async (
   validateTreePath(outcome.path, FILE_MODE.REGULAR);
   if (hasEscapedBytes(outcome.path)) return;
   if (await scanner.hasSymlinkedLeadingPath(outcome.path)) return;
-  await removeWorkingTreeFile(ctx, outcome.path);
+  await removeDeleted(ctx, outcome.path);
   await pruneEmptiedDirectories(
     ctx,
     // Stryker disable next-line StringLiteral: equivalent — removeWorkingTreeFile above already required the work tree and threw under its own operation name.
@@ -190,11 +214,6 @@ export function* survivingPathsOf(
   for (const file of files) yield file.path;
 }
 
-const leavesNothingAtItsPath = (conflict: MergeConflict): boolean =>
-  recordsOwnPaths(conflict) &&
-  conflict.ourPath !== undefined &&
-  !conflictFiles(conflict).some((file) => file.path === conflict.path);
-
 /** The path a conflict leaves nothing at is vacated before the conflict's files are written; each moved copy is written with the conflict. */
 export const removeDisplacedFile = async (ctx: Context, conflict: MergeConflict): Promise<void> => {
   if (!leavesNothingAtItsPath(conflict)) return;
@@ -203,7 +222,14 @@ export const removeDisplacedFile = async (ctx: Context, conflict: MergeConflict)
     await removeGitlinkAt(ctx, conflict.path);
     return;
   }
-  await removeWorkingTreeFile(ctx, conflict.path);
+  await removeFileAt(ctx, conflict.path);
+};
+
+// git's unlink_entry: a directory standing at the file's path stays, and so does what lies beyond a link.
+const removeFileAt = async (ctx: Context, path: FilePath): Promise<void> => {
+  if (hasEscapedBytes(path)) return;
+  if (await createLeadingPathScanner(ctx).hasSymlinkedLeadingPath(path)) return;
+  await removeDeletedFile(ctx, joinPath(requireWorkTree(ctx, 'merge'), path), path);
 };
 
 // A submodule's directory goes only when empty: its files are the user's, as in git's remove_or_warn.
@@ -489,7 +515,7 @@ export const applyMergeToWorktree = async (
     ctx,
     changed,
     input.currentIndex,
-    new Set(merged.outcomes.filter(isDeleted).map((outcome) => outcome.path)),
+    removedPathsOf(merged.outcomes),
     resultModesOf(merged.outcomes),
     kinds.judging,
   );

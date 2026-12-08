@@ -24,3 +24,9 @@ export const conflictFiles = (conflict: MergeConflict): ReadonlyArray<ConflictFi
   }
   return knownFile(path, conflict.mergedId ?? ourId ?? theirId, mode);
 };
+
+/** A conflict that moves our file aside and puts nothing in its place. */
+export const leavesNothingAtItsPath = (conflict: MergeConflict): boolean =>
+  recordsOwnPaths(conflict) &&
+  conflict.ourPath !== undefined &&
+  !conflictFiles(conflict).some((file) => file.path === conflict.path);

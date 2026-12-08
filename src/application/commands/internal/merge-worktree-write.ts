@@ -34,6 +34,7 @@ import {
 import {
   findTrackedBeyondSymlink,
   findWouldOverwrite,
+  removedPathsOf,
   resultModesOf,
 } from '../../primitives/find-would-overwrite.js';
 import { boundedMapFor } from '../../primitives/internal/concurrency.js';
@@ -173,12 +174,11 @@ export const findOverwriteRefusal = async (
 ): Promise<WorktreeRefusal | undefined> => {
   const currentIndex = await readIndex(ctx);
   await assertNoneBeyondSymlink(ctx, changed, currentIndex);
-  const removed = new Set(outcomes.filter(isDeleted).map((outcome) => outcome.path));
   const { localChanges, untracked } = await findWouldOverwrite(
     ctx,
     changed,
     currentIndex,
-    removed,
+    removedPathsOf(outcomes),
     resultModesOf(outcomes),
     sparse,
   );
