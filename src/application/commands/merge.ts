@@ -77,6 +77,7 @@ import { mergedBlobEntries } from '../primitives/internal/merged-blob-entries.js
 import { type PeelOutcome, peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import { renormalizeAttributeLookup } from '../primitives/internal/renormalize-attributes.js';
 import { resolveMaxTreeDepth } from '../primitives/internal/resolve-max-tree-depth.js';
+import type { SparseRetirement } from '../primitives/internal/sparse-movers.js';
 import { stagingSplitRenames } from '../primitives/internal/split-rename-blobs.js';
 import { validateMergeWritePaths } from '../primitives/internal/validate-merge-write-paths.js';
 import type { HiddenDeletions } from '../primitives/materialize-tree.js';
@@ -95,7 +96,7 @@ import { configuredAutostash } from './internal/autostash-config.js';
 import { branchMarkRef } from './internal/branch-mark.js';
 import { branchMergeOptions } from './internal/branch-merge-options.js';
 import { removeMergeBranchState } from './internal/branch-state.js';
-import { conflictMergeMsg, conflictsHint } from './internal/cherry-pick-state.js';
+import { conflictsHint } from './internal/cherry-pick-state.js';
 import { indexDifferences } from './internal/clean-work-tree.js';
 import { refusingObjectReadFault } from './internal/commit-ish.js';
 import { resolveAuthor, resolveCommitter, sanitizeMessage } from './internal/commit-message.js';
@@ -135,7 +136,6 @@ import {
   keepingLeftDirty,
   loadConflictStopKinds,
   retireOnConflictStop,
-  underIndexLock,
   writeConflictingWorkingTree,
 } from './internal/merge-worktree-write.js';
 import {
@@ -1248,7 +1248,7 @@ const squashInto = async (
 /**
  * The state a conflicted merge stops in: `--squash` keeps `SQUASH_MSG` and a
  * bare conflicts hint in `MERGE_MSG`, else `MERGE_HEAD`, `MERGE_MODE` and the
- * message followed by that hint.
+ * message as given, even an empty one, followed by that hint.
  */
 const writeStopState = async (
   ctx: Context,
@@ -1264,8 +1264,7 @@ const writeStopState = async (
   }
   await writeMergeHeads(ctx, heads);
   await writeMergeMode(ctx, opts.fastForward);
-  const message = sanitizeMessage(opts.message, { allowEmpty: false });
-  await writeMergeMsg(ctx, conflictMergeMsg(message, paths));
+  await writeMergeMsg(ctx, `${opts.message}\n${conflictsHint(paths)}`);
 };
 
 /** git's `--no-commit`: stage the result and keep `write_merge_state`'s files, leaving HEAD where it is. */
@@ -1770,7 +1769,7 @@ export const writeNestedTree = async (
 
 /**
  * Persist the conflicting-merge state on disk's write order:
- * working-tree files → ORIG_HEAD → MERGE_HEAD → MERGE_MSG → index.
+ * AUTO_MERGE → working-tree files → index → MERGE_HEAD → MERGE_MODE → MERGE_MSG.
  *
  * Unsupported conflict types, would-overwrite refusals, and hostile
  * entry-path refusals are checked upfront BEFORE any disk write so the
@@ -1791,75 +1790,80 @@ const persistConflictState = async (
   const refusal = await findOverwriteRefusal(ctx, changed, result.outcomes, kinds.matcher);
   if (refusal !== undefined) return refusal;
   validateMergeWritePaths(indexPathRulesOf(ctx), result.outcomes, result.conflicts, changed);
-  const conflict = { opts, result, ourId, theirId, kinds };
-  const failed = await writeConflictState(ctx, conflict, changed, unmoved);
+  const failed = await writeConflictState(ctx, { result, kinds, changed, unmoved });
   if (failed !== undefined) return failed;
+  // git has its conflicted index on disk by now: from here an error leaves the stop as it stands.
+  await writeStopState(ctx, opts, ourId, [theirId], sortedRecordedPaths(result.conflicts));
   return conflictOutcome(opts, result.conflicts, theirId, ourId);
 };
 
 type ConflictedTree = Extract<MergeTreeResult, { readonly kind: 'conflict' }>;
 
+/** A conflicted result, what the sparse patterns make of it, and the paths it changes or keeps as ours. */
+interface ConflictStop {
+  readonly result: ConflictedTree;
+  readonly kinds: ConflictStopKinds;
+  readonly changed: ReturnType<typeof changedPaths>;
+  readonly unmoved: ReadonlySet<FilePath>;
+}
+
 /**
- * AUTO_MERGE, then — under the index lock — the working tree, the stop state
- * and the conflicted index. A defined matcher keeps excluded blob-backed paths
- * out of the working tree and marks their stage-0 conflict-state entries
- * skip-worktree.
+ * Under the index lock: AUTO_MERGE, the working tree, then the conflicted
+ * index. A defined matcher keeps excluded blob-backed paths out of the working
+ * tree and marks their stage-0 conflict-state entries skip-worktree.
  */
 const writeConflictState = async (
   ctx: Context,
-  {
-    opts,
-    result,
-    ourId,
-    theirId,
-    kinds,
-  }: {
-    readonly opts: SettledMerge;
-    readonly result: ConflictedTree;
-    readonly ourId: ObjectId;
-    readonly theirId: ObjectId;
-    readonly kinds: ConflictStopKinds;
-  },
-  changed: ReturnType<typeof changedPaths>,
-  unmoved: ReadonlySet<FilePath>,
+  stop: ConflictStop,
 ): Promise<WorktreeRefusal | undefined> => {
-  const { matcher } = kinds;
-  const merged = await mergedBlobEntries(ctx, result.outcomes);
-  // Recorded before the first write: a broken AUTO_MERGE fails the merge as git's does.
-  const putBack = await recordAutoMerge(
-    ctx,
-    await conflictResultTree(ctx, result.outcomes, result.conflicts, merged),
-  );
+  const { outcomes, conflicts } = stop.result;
+  const merged = await mergedBlobEntries(ctx, outcomes);
+  const autoMerge = await conflictResultTree(ctx, outcomes, conflicts, merged);
+  const lock = await acquireIndexLock(ctx);
   try {
-    await underIndexLock(ctx, async () => {
-      const { conflicts } = result;
-      const index = lazily(() => readIndex(ctx));
-      const leftAlone = await pathsLeftAlone(ctx, {
-        conflicts,
-        kept: unmoved,
-        index,
-        sparse: matcher,
-      });
-      await removeHiddenDirectories(ctx, { conflicts, leftAlone, index });
-      await writeConflictingWorkingTree(
-        ctx,
-        result.outcomes,
-        result.conflicts,
-        changed,
-        matcher,
-        leftAlone,
-      );
-      const retirement = await retireOnConflictStop(ctx, result.conflicts, kinds, leftAlone);
-      await writeStopState(ctx, opts, ourId, [theirId], sortedRecordedPaths(result.conflicts));
-      const kept = keepingLeftDirty(matcher, retirement.leftDirty);
-      return buildConflictIndexEntries(result.outcomes, result.conflicts, kept, merged);
-    });
+    const written = await attemptConflictWorkTree(ctx, stop, autoMerge);
+    if (written.kind === 'refused') return written;
+    const kept = keepingLeftDirty(stop.kinds.matcher, written.leftDirty);
+    await lock.commit(buildConflictIndexEntries(outcomes, conflicts, kept, merged), 'replace');
+    return undefined;
+  } finally {
+    await lock.release();
+  }
+};
+
+/**
+ * Record AUTO_MERGE, then write the working tree; a write that fails is the
+ * refusal the strategies rewind from, AUTO_MERGE back as it was.
+ */
+const attemptConflictWorkTree = async (
+  ctx: Context,
+  stop: ConflictStop,
+  autoMerge: ObjectId,
+): Promise<
+  { readonly kind: 'written'; readonly leftDirty: SparseRetirement['leftDirty'] } | WorktreeRefusal
+> => {
+  // Recorded before the first write: a broken AUTO_MERGE fails the merge as git's does.
+  const putBack = await recordAutoMerge(ctx, autoMerge);
+  try {
+    return { kind: 'written', leftDirty: await writeConflictWorkTree(ctx, stop) };
   } catch (cause) {
     const failed = failedWrite(ctx, cause);
     await putBack();
     return failed;
   }
-  return undefined;
+};
+
+/** Write the conflicted working tree; the dirty out-of-pattern paths it left come back. */
+const writeConflictWorkTree = async (
+  ctx: Context,
+  { result: { outcomes, conflicts }, kinds, changed, unmoved }: ConflictStop,
+): Promise<SparseRetirement['leftDirty']> => {
+  const { matcher } = kinds;
+  const index = lazily(() => readIndex(ctx));
+  const leftAlone = await pathsLeftAlone(ctx, { conflicts, kept: unmoved, index, sparse: matcher });
+  await removeHiddenDirectories(ctx, { conflicts, leftAlone, index });
+  await writeConflictingWorkingTree(ctx, outcomes, conflicts, changed, matcher, leftAlone);
+  return (await retireOnConflictStop(ctx, conflicts, kinds, leftAlone)).leftDirty;
 };
 
 const conflictOutcome = (

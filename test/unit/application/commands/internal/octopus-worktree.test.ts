@@ -261,6 +261,36 @@ describe('octopus-worktree', () => {
     });
   });
 
+  describe('Given an octopus conflict whose stop state cannot be written', () => {
+    describe('When the conflict is written', () => {
+      it('Then the conflicted index is already on disk as the error comes back', async () => {
+        // Arrange
+        const { ctx, head, r1, r2 } = await diverged();
+        const result = await octopusMerge(ctx, head, [
+          { id: r1, name: 'r1' },
+          { id: r2, name: 'r2' },
+        ]);
+        if (result.kind !== 'conflict') throw new Error('expected a conflict');
+        const sut = writeOctopusConflict;
+
+        // Act
+        const attempt = sut(ctx, { ours: await flatOf(ctx, head), result }, () =>
+          Promise.reject(new Error('no stop state')),
+        );
+
+        // Assert
+        await expect(attempt).rejects.toThrow('no stop state');
+        const { entries } = await readIndex(ctx);
+        expect(entries.map(({ path, flags }) => [path, flags.stage])).toEqual([
+          ['a', 0],
+          ['r1', 0],
+          ['x', 2],
+          ['x', 3],
+        ]);
+      });
+    });
+  });
+
   describe('Given an untracked file where the octopus conflict writes', () => {
     describe('When the conflict is written', () => {
       it('Then the refusal comes back before writeStop runs or any file is written', async () => {

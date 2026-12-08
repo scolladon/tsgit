@@ -72,9 +72,9 @@ interface OctopusConflictStop {
 /**
  * The octopus's last head left conflicts: the working tree takes the merged
  * entries (and, for a path `git-merge-one-file` refused, what it held), each
- * content conflict its marked bytes. `writeStop` records the stop state under
- * the index lock, given the sorted recorded paths; the refusal comes back
- * before any write.
+ * content conflict its marked bytes. `writeStop` records the stop state once
+ * the conflicted index is on disk, given the sorted recorded paths; the refusal
+ * comes back before any write.
  */
 export const writeOctopusConflict = async (
   ctx: Context,
@@ -93,10 +93,10 @@ export const writeOctopusConflict = async (
   await underIndexLock(ctx, async () => {
     await writeConflictingWorkingTree(ctx, outcomes, marked, changed, matcher);
     const retirement = await retireOnConflictStop(ctx, result.conflicts, kinds);
-    await writeStop(sortedRecordedPaths(result.conflicts));
     const kept = keepingLeftDirty(matcher, retirement.leftDirty);
     return buildConflictIndexEntries(merged, result.conflicts, kept, []);
   });
+  await writeStop(sortedRecordedPaths(result.conflicts));
   return undefined;
 };
 

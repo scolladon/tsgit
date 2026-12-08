@@ -12,6 +12,7 @@
  *   unique:         merge fast-forward + clean true-merge materialise worktree+index like git
  *   interopSurface: merge
  */
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -37,6 +38,7 @@ import {
   EDITED,
   entryIn,
   forgetBlob,
+  inBoth,
   type LocalChange,
   madeExecutable,
   mergeTwins,
@@ -1005,4 +1007,109 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — local changes to a conflicted
       });
     });
   });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('merge interop — the state a conflict stop leaves', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-stop-state');
+    await buildTwins(
+      pair,
+      withRest(
+        { f: ['plain', 'b\n'] },
+        { f: ['plain', 'o\n'] },
+        { f: ['plain', 't\n'], n: ['plain', 'n\n'] },
+      ),
+    );
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const STATE_FILES = ['MERGE_HEAD', 'MERGE_MODE', 'MERGE_MSG', 'SQUASH_MSG'];
+
+  const stateFiles = (dir: string): Readonly<Record<string, string>> =>
+    Object.fromEntries(
+      STATE_FILES.map((name) => path.join(dir, '.git', name))
+        .filter((file) => statSync(file, { throwIfNoEntry: false })?.isFile() === true)
+        .map((file) => [path.basename(file), readFileSync(file, 'utf8')]),
+    );
+
+  describe.each([
+    { message: '' },
+    { message: ' \n' },
+    { message: 'm  ' },
+    { message: 'm\n\n\n' },
+    { message: '\n  lead\n\n\n# c' },
+  ])('Given a conflict and the message $message', ({ message }) => {
+    describe('When both tools merge', () => {
+      it('Then both stop on the conflict with the same message', async () => {
+        // Arrange
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair, { message });
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stateFiles(pair.peer)['MERGE_MSG']).toBe(`${message}\n\n# Conflicts:\n#\tf\n`);
+        expect(stateFiles(pair.ours)).toEqual(stateFiles(pair.peer));
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    { name: 'MERGE_MSG', squash: false, left: ['MERGE_HEAD', 'MERGE_MODE'] },
+    { name: 'MERGE_MODE', squash: false, left: ['MERGE_HEAD'] },
+    { name: 'MERGE_MSG', squash: true, left: ['SQUASH_MSG'] },
+    { name: 'SQUASH_MSG', squash: true, left: [] },
+  ])('Given a directory at $name and a conflict, squashing $squash', ({ name, squash, left }) => {
+    describe.each([
+      { local: 'a clean work tree', edit: false },
+      { local: 'an edit the merge does not touch', edit: true },
+    ])('When both tools merge over $local', ({ edit }) => {
+      it('Then both fail and keep the conflicted index and the markers', async () => {
+        // Arrange
+        inBoth(pair, (dir) => mkdirSync(path.join(dir, '.git', name)));
+        if (edit) EDITED.apply(pair, 'rest');
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair, { squash });
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 128, outcome: 'PERMISSION_DENIED' });
+        expect(stagesOf(pair.peer, 'f')).toBe('123');
+        expect(onDisk(pair.peer, 'rest')).toBe(edit ? EDITED.expected : 'plain rest\n');
+        expect(Object.keys(stateFiles(pair.peer))).toEqual(left);
+        expect(Object.keys(stateFiles(pair.ours))).toEqual(left);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([{ name: 'MERGE_MSG' }, { name: 'MERGE_MODE' }])(
+    'Given a directory at $name and a conflict of the resolve strategy',
+    ({ name }) => {
+      describe('When both tools merge', () => {
+        it('Then both fail and keep the conflicted index', async () => {
+          // Arrange
+          inBoth(pair, (dir) => mkdirSync(path.join(dir, '.git', name)));
+          const sut = mergeTwins;
+
+          // Act
+          const result = await sut(pair, { strategy: 'resolve' });
+
+          // Assert
+          expect(result).toMatchObject({ exitCode: 128, outcome: 'PERMISSION_DENIED' });
+          expect(stagesOf(pair.peer, 'f')).toBe('123');
+          expect(lsStage(pair.ours)).toBe(lsStage(pair.peer));
+          expect(stateFiles(pair.ours)).toEqual(stateFiles(pair.peer));
+        });
+      });
+    },
+  );
 });

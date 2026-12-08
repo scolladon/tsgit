@@ -161,13 +161,24 @@ export interface TwinRuns {
   readonly outcome: string | undefined;
 }
 
-export const mergeTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
-  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'merge', '-q', '-m', 'm', 'side'], {
+/** How both tools merge `side`: git's `-m`, `-s` and `--squash`. */
+export interface TwinMerge {
+  readonly message?: string;
+  readonly strategy?: 'ort' | 'resolve';
+  readonly squash?: boolean;
+}
+
+export const mergeTwins = async (
+  { peer, ours }: PeerPair,
+  { message = 'm', strategy = 'ort', squash = false }: TwinMerge = {},
+): Promise<TwinRuns> => {
+  const flags = ['-q', '-s', strategy, ...(squash ? ['--squash'] : []), '-m', message];
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'merge', ...flags, 'side'], {
     env: DATED_ENV,
   });
   const repo = await openRepository({ cwd: ours });
   const outcome = await repo.merge
-    .run({ rev: 'side', message: 'm', author: IDENTITY, committer: IDENTITY })
+    .run({ rev: 'side', message, strategy, squash, author: IDENTITY, committer: IDENTITY })
     .then((result) => result.kind, errorDataCode);
   await repo.dispose();
   return { exitCode, stderr, outcome };
@@ -181,7 +192,7 @@ export const abortTwins = async ({ peer, ours }: PeerPair): Promise<number> => {
   return exitCode;
 };
 
-const inBoth = ({ peer, ours }: PeerPair, act: (dir: string) => void): void => {
+export const inBoth = ({ peer, ours }: PeerPair, act: (dir: string) => void): void => {
   act(peer);
   act(ours);
 };

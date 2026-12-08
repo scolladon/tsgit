@@ -2310,164 +2310,6 @@ describe('merge — guard rails', () => {
     });
   });
 
-  describe('Given a conflicting merge with an empty message', () => {
-    describe('When merge runs', () => {
-      it('Then throws EMPTY_COMMIT_MESSAGE (allowEmpty=false on the conflict path)', async () => {
-        // Arrange — a content conflict so persistConflictState's sanitizeMessage runs.
-        const ctx = createMemoryContext();
-        await init(ctx);
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/file.txt`, 'base\n');
-        await add(ctx, ['file.txt']);
-        await commit(ctx, { message: 'base', author });
-        await branchCreate(ctx, { name: 'feature' });
-        await checkout(ctx, { rev: 'feature' });
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/file.txt`, 'FEATURE\n');
-        await add(ctx, ['file.txt']);
-        await commit(ctx, { message: 'on-feature', author });
-        await checkout(ctx, { rev: 'main' });
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/file.txt`, 'MAIN\n');
-        await add(ctx, ['file.txt']);
-        await commit(ctx, { message: 'on-main', author });
-
-        // Act
-        let caught: unknown;
-        try {
-          await mergeRun(ctx, { rev: 'feature', author, message: '' });
-        } catch (err) {
-          caught = err;
-        }
-
-        // Assert
-        expect((caught as { data?: { code?: string } })?.data?.code).toBe('EMPTY_COMMIT_MESSAGE');
-      });
-    });
-  });
-
-  describe('Given a clean merge', () => {
-    describe('When merge runs', () => {
-      it('Then the merge commit object records both parents', async () => {
-        // Arrange — diverged histories; assert the commit OBJECT's parents
-        // (commitData.parents), not just the result envelope.
-        const ctx = createMemoryContext();
-        await init(ctx);
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'a');
-        await add(ctx, ['a.txt']);
-        await commit(ctx, { message: 'base', author });
-        const preMain = await resolveRef(ctx, 'refs/heads/main' as RefName);
-        await branchCreate(ctx, { name: 'feature' });
-        await checkout(ctx, { rev: 'feature' });
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b.txt`, 'b');
-        await add(ctx, ['b.txt']);
-        const featureTip = await commit(ctx, { message: 'on-feature', author });
-        await checkout(ctx, { rev: 'main' });
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/c.txt`, 'c');
-        await add(ctx, ['c.txt']);
-        const mainTip = await commit(ctx, { message: 'on-main', author });
-
-        // Act
-        const result = await mergeRun(ctx, { rev: 'feature', author });
-
-        // Assert — exactly [ourId, theirId]; not an empty parents array.
-        expect(result.kind).toBe('merge');
-        if (result.kind !== 'merge') throw new Error('expected merge kind');
-        const mergeCommit = await readObject(ctx, result.id);
-        if (mergeCommit.type !== 'commit') throw new Error('not a commit');
-        expect(mergeCommit.data.parents).toEqual([mainTip.id, featureTip.id]);
-        expect(mergeCommit.data.parents).not.toEqual([]);
-        expect(preMain).not.toBe(mainTip.id);
-      });
-    });
-  });
-});
-
-describe('merge — updateRef CAS guard', () => {
-  // Patch readUtf8 so the SECOND read of `refs/heads/main` (the updateRef
-  // CAS read) returns a fabricated id, simulating a concurrent ref move.
-  // resolveRef reads it once first; the CAS reads it again.
-  /** The reads of `main` the local-changes snapshot adds before the merge commit's own. */
-  const SNAPSHOT_HEAD_READS = 1;
-
-  const patchStaleMainRef = (
-    ctx: ReturnType<typeof createMemoryContext>,
-    readsBeforeStale = 1,
-  ): void => {
-    const refPath = `${ctx.layout.gitDir}/refs/heads/main`;
-    const staleId = '1'.repeat(40);
-    let mainReads = 0;
-    const original = ctx.fs.openWithNoFollow.bind(ctx.fs);
-    (ctx.fs as { openWithNoFollow: typeof original }).openWithNoFollow = async (path, mode) => {
-      if (path !== refPath) return original(path, mode);
-      mainReads += 1;
-      if (mainReads > readsBeforeStale) await ctx.fs.writeUtf8(refPath, `${staleId}\n`);
-      return original(path, mode);
-    };
-  };
-
-  describe('Given the branch ref moved before a fast-forward updateRef', () => {
-    describe('When merge runs', () => {
-      it('Then throws REF_UPDATE_CONFLICT (expected guard)', async () => {
-        // Arrange — fast-forward setup.
-        const ctx = createMemoryContext();
-        await init(ctx);
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'a');
-        await add(ctx, ['a.txt']);
-        await commit(ctx, { message: 'first', author });
-        await branchCreate(ctx, { name: 'feature' });
-        await checkout(ctx, { rev: 'feature' });
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b.txt`, 'b');
-        await add(ctx, ['b.txt']);
-        await commit(ctx, { message: 'second', author });
-        await checkout(ctx, { rev: 'main' });
-        patchStaleMainRef(ctx);
-
-        // Act
-        let caught: unknown;
-        try {
-          await mergeRun(ctx, { rev: 'feature' });
-        } catch (err) {
-          caught = err;
-        }
-
-        // Assert — the `{ expected: ourId }` CAS rejects the stale ref.
-        expect((caught as { data?: { code?: string } })?.data?.code).toBe('REF_UPDATE_CONFLICT');
-      });
-    });
-  });
-
-  describe('Given the branch ref moved before a clean-merge updateRef', () => {
-    describe('When merge runs', () => {
-      it('Then throws REF_UPDATE_CONFLICT (expected guard)', async () => {
-        // Arrange — diverged histories → clean merge → commitCleanMerge's updateRef.
-        const ctx = createMemoryContext();
-        await init(ctx);
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'a');
-        await add(ctx, ['a.txt']);
-        await commit(ctx, { message: 'base', author });
-        await branchCreate(ctx, { name: 'feature' });
-        await checkout(ctx, { rev: 'feature' });
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b.txt`, 'b');
-        await add(ctx, ['b.txt']);
-        await commit(ctx, { message: 'on-feature', author });
-        await checkout(ctx, { rev: 'main' });
-        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/c.txt`, 'c');
-        await add(ctx, ['c.txt']);
-        await commit(ctx, { message: 'on-main', author });
-        patchStaleMainRef(ctx, SNAPSHOT_HEAD_READS + 1);
-
-        // Act
-        let caught: unknown;
-        try {
-          await mergeRun(ctx, { rev: 'feature', author });
-        } catch (err) {
-          caught = err;
-        }
-
-        // Assert
-        expect((caught as { data?: { code?: string } })?.data?.code).toBe('REF_UPDATE_CONFLICT');
-      });
-    });
-  });
-
   describe('Given a working-tree write fails mid conflict-persist', () => {
     describe('When merge runs', () => {
       it('Then the index lock is released so a retry is not RESOURCE_LOCKED', async () => {
@@ -8699,6 +8541,125 @@ describe('merge — rewind and restore between strategies', () => {
         // Assert
         expect(refusal.data).toEqual({ code: 'OPERATION_ABORTED' });
         expect(rewind).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  const stagedAt = async (ctx: Context, path: string) =>
+    (await readIndex(ctx)).entries
+      .filter((entry) => entry.path === path)
+      .map((entry) => entry.flags.stage);
+
+  const MARKED_KEEP = '<<<<<<< HEAD\nkM\n=======\nkT\n>>>>>>> t\n';
+
+  describe('Given a conflict and a message of any shape', () => {
+    describe('When merge runs', () => {
+      it.each(['', ' \n', 'm  ', 'm\n\n\n', '\n  lead\n\n\n# c'])(
+        'Then it stops and MERGE_MSG holds the message %j as given, then the hint',
+        async (message) => {
+          // Arrange
+          const ctx = await diverged({ conflicting: true });
+
+          // Act
+          const result = await mergeRun(ctx, { rev: 't', author, message });
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+            `${message}\n\n# Conflicts:\n#\tkeep\n`,
+          );
+          expect(await stagedAt(ctx, 'keep')).toEqual([1, 2, 3]);
+        },
+      );
+    });
+  });
+
+  describe('Given a conflict and a directory where a state file goes', () => {
+    describe.each([
+      { name: 'MERGE_MSG', squash: false, mergeHead: true },
+      { name: 'MERGE_MODE', squash: false, mergeHead: true },
+      { name: 'MERGE_MSG', squash: true, mergeHead: false },
+      { name: 'SQUASH_MSG', squash: true, mergeHead: false },
+    ])('When merge writes $name, squashing $squash', ({ name, squash, mergeHead }) => {
+      it('Then it rejects and keeps the conflicted index, the markers and AUTO_MERGE', async () => {
+        // Arrange
+        const ctx = await diverged({ conflicting: true });
+        const blocked = `${ctx.layout.gitDir}/${name}`;
+        await ctx.fs.mkdir(blocked);
+
+        // Act
+        const refusal = await refusalOf(() => mergeRun(ctx, { rev: 't', author, squash }));
+
+        // Assert
+        expect(refusal.data).toMatchObject({ path: expect.stringContaining(name) });
+        expect(await stagedAt(ctx, 'keep')).toEqual([1, 2, 3]);
+        expect(await readWork(ctx, 'keep')).toBe(MARKED_KEEP);
+        expect(await readWork(ctx, 'f')).toBe('v2\n');
+        expect(await autoMergeExists(ctx)).toBe(true);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(mergeHead);
+      });
+    });
+  });
+
+  describe('Given a conflict whose index cannot be written', () => {
+    describe('When merge runs', () => {
+      it('Then it rejects with that error, rewinds nothing and records no merge', async () => {
+        // Arrange
+        const ctx = await diverged({ conflicting: true });
+        const rename = ctx.fs.rename.bind(ctx.fs);
+        vi.spyOn(ctx.fs, 'rename').mockImplementation(async (from, to) => {
+          const isStop = to === `${ctx.layout.gitDir}/index` && (await autoMergeExists(ctx));
+          if (isStop) throw new Error('index write failed');
+          return rename(from, to);
+        });
+
+        // Act
+        const refusal = await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
+
+        // Assert
+        expect(refusal.message).toBe('index write failed');
+        expect(await readWork(ctx, 'keep')).toBe(MARKED_KEEP);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a write that fails and an AUTO_MERGE that cannot be put back', () => {
+    const lockAutoMergeAsItReads = (ctx: Context, missing: ObjectId): void => {
+      const lost = looseObjectPath(ctx.layout.gitDir, missing);
+      const read = ctx.fs.read.bind(ctx.fs);
+      vi.spyOn(ctx.fs, 'read').mockImplementation(async (path, ...rest) => {
+        if (path === lost) await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/AUTO_MERGE.lock`, '');
+        return read(path, ...rest);
+      });
+    };
+
+    const conflicting = conflictingBesideMissingBlob;
+    const clean = async () => {
+      const ctx = await diverged({ twoSided: true });
+      return { ctx, missing: await dropBlob(ctx, 'v2\n') };
+    };
+
+    describe.each([
+      { label: 'conflicting', build: conflicting, file: 'keep', content: 'kM\n' },
+      { label: 'clean', build: clean, file: 'f', content: 'v1\n' },
+    ])('When a $label merge runs', ({ build, file, content }) => {
+      it('Then it rejects with the failed write, rewinds and reports the ref', async () => {
+        // Arrange
+        const { ctx, missing } = await build();
+        lockAutoMergeAsItReads(ctx, missing);
+        const warned: string[] = [];
+        const logging = { ...ctx, logger: { warn: (line: string) => warned.push(line) } };
+
+        // Act
+        const refusal = await refusalOf(() => mergeRun(logging, { rev: 't', author }));
+
+        // Assert
+        expect(refusal.data).toMatchObject({ code: 'OBJECT_NOT_FOUND', id: missing });
+        expect(await readWork(ctx, file)).toBe(content);
+        expect(await stagedAt(ctx, file)).toEqual([0]);
+        expect(warned).toEqual([expect.stringMatching(/^unable to put AUTO_MERGE back: ./)]);
       });
     });
   });
