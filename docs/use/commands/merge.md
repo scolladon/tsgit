@@ -103,7 +103,7 @@ A gitlink the merge, cherry-pick, revert or stash apply adds never counts a dire
 
 **A true merge snapshots local changes first.** When the merge is not a fast-forward, not up to date and not a successful trivial in-index merge, and the index or a tracked work-tree path differs from HEAD, the merge writes the objects `git stash create` writes (an `index on` commit, then the `WIP on` commit; no ref, no reset) before its first strategy. The snapshot's author and committer are the merge's. `--squash`, `--no-commit` and any strategy list take it too; untracked files and stat-only changes write nothing, and a tracked path beyond a symlink refuses `PATHSPEC_BEYOND_SYMLINK` after the snapshot's index commit, before any strategy. Between strategies, before re-running a best conflicting strategy that was not the last one tried, and after no strategy handled the merge, the work tree and index are reset hard to HEAD and the snapshot is re-applied with its index: an occupant a stash cannot record is replaced by HEAD content, while local modifications and staged changes survive. A strategy-level refusal (would-overwrite, dirty index) hands over to the next strategy. A staged change refuses a trivial-branch merge (one head, one base, committing, every strategy allowing the trivial merge) with `WORKING_TREE_DIRTY` before any snapshot; otherwise every strategy fails on it: one `ort`-family strategy (`ort`, `recursive`, `subtree`) gives `WORKING_TREE_DIRTY` with the staged paths, one `ours`, `octopus` or `resolve` gives `MERGE_STRATEGY_FAILED`, several give `NO_MERGE_STRATEGY_HANDLED`. A fast-forward never snapshots.
 
-**A failed merge rewinds.** When the write of a true merge fails part-way, for example on a blob missing from the store (`OBJECT_NOT_FOUND`), the merge rewinds the same way and then throws that error. `AUTO_MERGE` is left as it was found, unless re-applying the snapshot writes its own. **The rewind deletes an untracked directory standing at a tracked file**, after a failed write and after a refusal alike, as git's does.
+**A failed write rewinds.** When writing the work tree of a true merge fails part-way, for example on a blob missing from the store (`OBJECT_NOT_FOUND`), the merge rewinds the same way and then throws that error, or `NO_MERGE_STRATEGY_HANDLED` when several strategies were given. An error outside that write rewinds nothing: once the conflicted index is written, an error writing `MERGE_HEAD`, `MERGE_MODE` or `MERGE_MSG` leaves the stop as it stands. Nor does a failed write at a conflict stop of `resolve` or `octopus`. `AUTO_MERGE` is left as it was found, unless re-applying the snapshot writes its own. **The rewind deletes an untracked directory standing at a tracked file**, after a failed write and after a refusal alike, as git's does.
 
 The snapshot also refuses `OBJECT_NOT_FOUND`, before any strategy, when a blob is missing beside a local change (see [`stash`](stash.md#throws)).
 
@@ -121,8 +121,13 @@ When the merge cannot resolve cleanly, `run` returns `{ kind: 'conflict', confli
   working tree. The open marker is labelled `HEAD` and the close marker the merged
   rev (`>>>>>>> <rev>`), exactly as git labels them. A path's
   `conflict-marker-size` gitattributes value sets the marker run length (default 7).
-- The index gains stage-1/2/3 entries for each conflict.
+- The index gains stage-1/2/3 entries for each conflict. A path that does not conflict
+  keeps the flags set by hand: assume-unchanged when the merge does not change it, and,
+  without sparse checkout, skip-worktree unless `resolve` or `octopus` merged its content.
 - `.git/MERGE_HEAD`, `.git/MERGE_MSG`, `.git/ORIG_HEAD` persist the merge state.
+  `MERGE_MSG` holds the message as given, then the `# Conflicts:` block. An empty or
+  blank message stops on the conflict too: only a clean merge that commits refuses it,
+  with `EMPTY_COMMIT_MESSAGE`.
 
 Resolve the working-tree files, `repo.add` the resolved paths, then `repo.merge.continue({ message })` (equivalently `repo.commit({ message })`, which reads `MERGE_HEAD` for the second parent and clears the merge-state files atomically).
 
@@ -391,6 +396,7 @@ switch (result.kind) {
 - `INVALID_INDEX_ENTRY` — a conflicting merge's outcome or conflict path fails git's own index-entry name rules (absolute path; `.`, `..`, or empty segment; `.git`/`.gitmodules` alias). Every path the write is about to touch is checked in one pass before any of them is written, so a hostile path anywhere in the batch refuses the whole conflict write, atomically.
 - `REF_NOT_FOUND` — `target` does not resolve, or names an object that does not read, whose tag chain does not peel, or that peels to no commit (git's `merge: <name> - not something we can merge`).
 - `MERGE_STRATEGY_FAILED` — the one strategy given failed, including on a staged change after the snapshot (`ours`, `octopus`, `resolve`).
+- `EMPTY_COMMIT_MESSAGE` — a clean merge was to be committed with an empty or blank `message`.
 - `NO_MERGE_STRATEGY_HANDLED` — several strategies were given and none handled the merge.
 - `PATHSPEC_BEYOND_SYMLINK` — a tracked path with local changes lies beyond a symlinked directory, found while the merge snapshots them.
 - `NO_OPERATION_IN_PROGRESS` — `merge.continue` / `merge.abort` called outside an in-progress merge.

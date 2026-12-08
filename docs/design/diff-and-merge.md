@@ -321,7 +321,7 @@ interface MergeConflict {
    * Phase 7 synthesizes bytes from the relevant ObjectId via `readObject` when materializing.
    */
   readonly conflictContent?: Uint8Array;
-  /** The blob the ids settled when only the modes clash; the file holds it, with no `conflictContent`. */
+  /** The blob settled without a content merge, when only the modes clash or a directory rename moved the file; the file holds it, with no `conflictContent`. */
   readonly mergedId?: ObjectId;
 }
 

@@ -102,7 +102,7 @@ Rulings are ordered by id in the register. This page groups them by subsystem so
 - [R-073 — Sparse integration scope](../RULINGS.md)
 - [R-1188 — Sparse checkout writes its keys to the worktree config](../RULINGS.md) — supersedes the minimal `[core]` config writer's target file for the sparse keys
 - [R-075 — Reset sparse integration](../RULINGS.md)
-- [R-1211 — An excluded line-merged path is staged skip-worktree, not written](../RULINGS.md) — the sparse rule for both conflict paths: a clean outcome is written only inside the patterns, a conflict always is
+- [R-1211 — An excluded line-merged path is staged skip-worktree, not written](../RULINGS.md) — the sparse rule for both conflict paths: a clean outcome is written only inside the patterns; a conflict is written outside them too, unless the patterns newly hide it or its result is our own entry (R-1360, R-1362)
 - [R-1236 — The skip-worktree bit of a present file is cleared at every index read](../RULINGS.md)
 - [R-1237 — Add decides "outside the sparse definition" with git's predicates per route](../RULINGS.md)
 - [R-1238 — The eager gate refuses a bad sparse.expectFilesOutsideOfPatterns](../RULINGS.md)
