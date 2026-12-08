@@ -5725,6 +5725,27 @@ describe('a snapshot of local changes beside a missing blob', () => {
     });
   });
 
+  describe('Given a blob that is present but unreadable beside the edited file', () => {
+    describe('When stash push runs', () => {
+      it('Then it saves, since the blob is there', async () => {
+        // Arrange
+        const ctx = await setUpTree();
+        const id = await blobIdOf(ctx, 'd/g');
+        const object = `${ctx.layout.gitDir}/objects/${id.slice(0, 2)}/${id.slice(2)}`;
+        await ctx.fs.writeUtf8(object, 'garbage');
+        await write(ctx, 'd/f', 'edited\n');
+        const sut = stashPush;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(result.kind).toBe('saved');
+        expect(await read(ctx, 'd/f')).toBe('d/f\n');
+      });
+    });
+  });
+
   describe('Given a blob missing in a directory above the edited file', () => {
     describe('When stash push runs', () => {
       it.each([
