@@ -5845,6 +5845,8 @@ describe('a snapshot of local changes beside a missing blob', () => {
         await updateConfigEntries(ctx, [
           { section: 'remote', subsection: 'o', key: 'promisor', value: 'true' },
         ]);
+        // The clock names the stash commits: let none of them fall into the directory that cannot be listed.
+        vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
         const fanout = `${ctx.layout.gitDir}/objects/${missing.slice(0, 2)}`;
         const readdir = ctx.fs.readdir.bind(ctx.fs);
         vi.spyOn(ctx.fs, 'readdir').mockImplementation((directory, ...rest) => {
@@ -5869,6 +5871,57 @@ describe('a snapshot of local changes beside a missing blob', () => {
 
         // Act
         const data = await refusalDataOf(() => sut(ctx, {}));
+
+        // Assert
+        expect(data).toEqual({ code: 'OBJECT_NOT_FOUND', id: missing });
+      });
+    });
+  });
+
+  describe('Given a visible blob missing beside an edit in a partial clone', () => {
+    const arrange = async (): Promise<{ ctx: Context; missing: ObjectId }> => {
+      const ctx = await setUpTree();
+      await updateConfigEntries(ctx, [
+        { section: 'remote', subsection: 'o', key: 'promisor', value: 'true' },
+      ]);
+      const missing = await loseBlob(ctx, 'd/g');
+      await write(ctx, 'd/f', 'edited\n');
+      return { ctx, missing };
+    };
+
+    describe('When stash push runs and the promisor supplies the blob', () => {
+      it('Then it saves and the blob is in the store', async () => {
+        // Arrange
+        const { ctx, missing } = await arrange();
+        const supplying: PromisorRemote = {
+          fetch: async (ids) => {
+            const content = new TextEncoder().encode('d/g\n');
+            await writeObject(ctx, { type: 'blob', content, id: '' as ObjectId });
+            return { attempted: true, requested: ids.length, fetched: 1 };
+          },
+        };
+        const sut = stashPush;
+
+        // Act
+        const result = await sut({ ...ctx, promisor: supplying }, {});
+
+        // Assert
+        expect(result.kind).toBe('saved');
+        expect((await readObject(ctx, missing)).type).toBe('blob');
+      });
+    });
+
+    describe('When stash push runs and the promisor has no such blob', () => {
+      it('Then it refuses with the missing id', async () => {
+        // Arrange
+        const { ctx, missing } = await arrange();
+        const emptyHanded: PromisorRemote = {
+          fetch: async (ids) => ({ attempted: true, requested: ids.length, fetched: 0 }),
+        };
+        const sut = stashPush;
+
+        // Act
+        const data = await refusalDataOf(() => sut({ ...ctx, promisor: emptyHanded }, {}));
 
         // Assert
         expect(data).toEqual({ code: 'OBJECT_NOT_FOUND', id: missing });
