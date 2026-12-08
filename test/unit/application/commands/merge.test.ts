@@ -8482,13 +8482,17 @@ describe('merge — rewind and restore between strategies', () => {
 
   const autoMergeExists = (ctx: Context) => ctx.fs.exists(`${ctx.layout.gitDir}/AUTO_MERGE`);
 
+  // A rewind writes the files again, so the entries' stat data may move on; what they record may not.
+  const recordedEntries = async (ctx: Context) =>
+    (await readIndex(ctx)).entries.map(({ path, id, mode, flags }) => ({ path, id, mode, flags }));
+
   describe('Given theirs changes a file whose new blob is missing', () => {
     describe('When a clean merge runs', () => {
       it('Then it rejects with that blob, the tree and index are as before and no AUTO_MERGE is left', async () => {
         // Arrange
         const ctx = await diverged({ twoSided: true });
         const missing = await dropBlob(ctx, 'v2\n');
-        const indexBefore = await readIndex(ctx);
+        const indexBefore = await recordedEntries(ctx);
 
         // Act
         const refusal = await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
@@ -8496,7 +8500,7 @@ describe('merge — rewind and restore between strategies', () => {
         // Assert
         expect(refusal.data).toMatchObject({ code: 'OBJECT_NOT_FOUND', id: missing });
         expect(await readWork(ctx, 'f')).toBe('v1\n');
-        expect(await readIndex(ctx)).toEqual(indexBefore);
+        expect(await recordedEntries(ctx)).toEqual(indexBefore);
         expect(await autoMergeExists(ctx)).toBe(false);
       });
     });
