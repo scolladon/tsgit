@@ -391,51 +391,35 @@ export const conflictResultTree = async (
 };
 
 /** Materialise a conflicted merge: working tree, `AUTO_MERGE`, and the unmerged index it stages. */
-const materialiseConflict = async (
-  ctx: Context,
-  merged: {
-    readonly outcomes: ReadonlyArray<MergeOutcome>;
-    readonly conflicts: ReadonlyArray<MergeConflict>;
-  },
-  changed: ReadonlySet<FilePath>,
-  currentIndex: GitIndex,
-  kept: ReadonlySet<FilePath>,
-  rawSparse: SparseMatcher | undefined,
-  { judging: sparse, assumed }: MergeEntryKinds,
-): Promise<ApplyMergeResult> => {
+interface ConflictStop {
+  readonly outcomes: ReadonlyArray<MergeOutcome>;
+  readonly conflicts: ReadonlyArray<MergeConflict>;
+  readonly changed: ReadonlySet<FilePath>;
+  readonly kept: ReadonlySet<FilePath>;
+  readonly currentIndex: GitIndex;
+  readonly rawSparse: SparseMatcher | undefined;
+  readonly kinds: MergeEntryKinds;
+}
+
+const materialiseConflict = async (ctx: Context, stop: ConflictStop): Promise<ApplyMergeResult> => {
+  const { outcomes, conflicts, changed, kept, currentIndex } = stop;
+  const { judging: sparse, assumed } = stop.kinds;
   // Whole-set path gate, hoisted above the write wave: a hostile name
   // anywhere in the batch refuses before the FIRST byte is written, not
   // partway through it.
-  validateMergeWritePaths(indexPathRulesOf(ctx), merged.outcomes, merged.conflicts, changed);
-  const materialised = materialisedPaths(merged.outcomes, changed, sparse);
+  validateMergeWritePaths(indexPathRulesOf(ctx), outcomes, conflicts, changed);
+  const materialised = materialisedPaths(outcomes, changed, sparse);
   const index = async (): Promise<GitIndex> => currentIndex;
-  const { conflicts } = merged;
   const leftAlone = await pathsLeftAlone(ctx, { conflicts, kept, index, sparse });
   await removeHiddenDirectories(ctx, { conflicts, leftAlone, index });
-  await writeConflictWorktree(ctx, merged.outcomes, merged.conflicts, materialised, leftAlone);
-  const mergedBlobs = await mergedBlobEntries(ctx, merged.outcomes);
-  await writeAutoMerge(
-    ctx,
-    await conflictResultTree(ctx, merged.outcomes, merged.conflicts, mergedBlobs),
-  );
-  const retirement = await retireSparseMovers(
-    ctx,
-    { currentIndex, conflicts: merged.conflicts, leftAlone, assumed },
-    rawSparse,
-  );
-  return {
-    kind: 'conflict',
-    conflicts: merged.conflicts,
-    indexEntries: withRetiredSkipped(
-      await withConflictStopStats(
-        ctx,
-        buildUnmergedIndex(merged.outcomes, merged.conflicts, mergedBlobs, sparse),
-        currentIndex,
-        materialised,
-      ),
-      retirement,
-    ),
-  };
+  await writeConflictWorktree(ctx, outcomes, conflicts, materialised, leftAlone);
+  const mergedBlobs = await mergedBlobEntries(ctx, outcomes);
+  await writeAutoMerge(ctx, await conflictResultTree(ctx, outcomes, conflicts, mergedBlobs));
+  const scope = { currentIndex, conflicts, leftAlone, assumed };
+  const retirement = await retireSparseMovers(ctx, scope, stop.rawSparse);
+  const unmerged = buildUnmergedIndex(outcomes, conflicts, mergedBlobs, sparse);
+  const stated = await withConflictStopStats(ctx, unmerged, currentIndex, materialised);
+  return { kind: 'conflict', conflicts, indexEntries: withRetiredSkipped(stated, retirement) };
 };
 
 /** git's sequencer and stash read `merge.renormalize` through `merge_recursive_config`; there is no `-X` to override it. */
@@ -539,7 +523,17 @@ export const applyMergeToWorktree = async (
       : mergedTree;
     return { kind: 'clean', mergedTree, indexTree, result: { newIndexEntries, written, deleted } };
   }
-  return materialiseConflict(ctx, merged, changed, input.currentIndex, kept, sparse, kinds);
+  const { outcomes, conflicts } = merged;
+  const { currentIndex } = input;
+  return materialiseConflict(ctx, {
+    outcomes,
+    conflicts,
+    changed,
+    kept,
+    currentIndex,
+    rawSparse: sparse,
+    kinds,
+  });
 };
 
 /**
