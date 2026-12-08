@@ -663,6 +663,53 @@ describe('findWouldOverwrite', () => {
     });
   });
 
+  describe('Given a symlink at the leading directory of a skip-worktree path outside the sparse patterns', () => {
+    describe('When the changed set names the path', () => {
+      it('Then nothing is lost, as what lies beyond the link is not in the work tree', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await work(ctx, 'elsewhere/f', 'mine\n');
+        await ctx.fs.symlink('elsewhere', `${ctx.layout.workDir}/a`);
+        const entry = skipped(entryOf('a/f', await blob(ctx, 'committed\n')));
+        const sut = findWouldOverwrite;
+
+        // Act
+        const result = await sut(ctx, set('a/f'), indexOf([entry]), set(), undefined, onlyInB);
+
+        // Assert
+        expect(result).toEqual({ localChanges: [], untracked: [] });
+      });
+    });
+  });
+
+  describe('Given a file at the leading directory of a hidden entry with an escaped name', () => {
+    describe('When the changed set carries that name', () => {
+      it('Then nothing is lost, as the entry is never written to disk', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await work(ctx, 'a', 'mine\n');
+        const entry: IndexEntry = {
+          ...skipped(entryOf('a/\uFFFD.txt', await blob(ctx, 'committed\n'))),
+          pathBytes: Uint8Array.from([0x61, 0x2f, 0xff, 0x2e, 0x74, 0x78, 0x74]),
+        };
+        const sut = findWouldOverwrite;
+
+        // Act
+        const result = await sut(
+          ctx,
+          set('a/\uDCFF.txt'),
+          indexOf([entry]),
+          set(),
+          undefined,
+          onlyInB,
+        );
+
+        // Assert
+        expect(result).toEqual({ localChanges: [], untracked: [] });
+      });
+    });
+  });
+
   describe('Given a directory whose name is the escaped name of a hidden entry', () => {
     describe('When the changed set carries that name', () => {
       it.each([

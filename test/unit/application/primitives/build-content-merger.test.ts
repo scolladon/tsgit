@@ -103,6 +103,28 @@ describe('buildContentMerger', () => {
     });
   });
 
+  describe('Given binary sides and no merge attribute', () => {
+    describe('When merging', () => {
+      it('Then the conflict names our blob', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = buildContentMerger(ctx);
+        const mergeCtx = await mergeCtxFor(ctx, { base: '\0b', ours: '\0o', theirs: '\0t' });
+
+        // Act
+        const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+        // Assert
+        expect(result).toEqual({
+          status: 'conflict',
+          conflictType: 'binary',
+          markedBytes: enc('\0o'),
+          id: mergeCtx.ourId,
+        });
+      });
+    });
+  });
+
   describe('Given an external driver exiting 1 and leaving our bytes', () => {
     describe('When merging', () => {
       it('Then the conflict names our blob', async () => {

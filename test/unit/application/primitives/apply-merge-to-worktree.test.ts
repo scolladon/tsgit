@@ -4265,6 +4265,31 @@ describe('Given sparse checkout selects b only', () => {
     });
   });
 
+  describe('When a hidden path conflicts where a directory holding a file stands', () => {
+    it('Then the directory gives way to the marked file', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      await configure(ctx, CONE_CONFIG, B_ONLY);
+      const base = await treeOf(ctx, { 'a/f': 'f1\n' });
+      const ours = await treeOf(ctx, { 'a/f': 'o1\n' });
+      const theirs = await treeOf(ctx, { 'a/f': 'f2\n' });
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a/f/mine`, 'mine\n');
+      const sut = applyMergeToWorktree;
+
+      // Act
+      const result = await sut(ctx, {
+        baseTree: base.tree,
+        oursTree: ours.tree,
+        theirsTree: theirs.tree,
+        currentIndex: index([skipped('a/f', ours.ids['a/f'] as ObjectId)]),
+      });
+
+      // Assert
+      expect(result.kind).toBe('conflict');
+      expect(await readWork(ctx, 'a/f')).toContain('<<<<<<<');
+    });
+  });
+
   describe('When a path outside the cone itself conflicts and its entry has no skip-worktree bit', () => {
     const conflictAtOutside = async (
       ctx: Context,
