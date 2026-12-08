@@ -33,20 +33,29 @@ import {
 } from './interop-helpers.js';
 import {
   abortTwins,
+  BINARY_CLASH,
   buildTwins,
   DELETED,
   EDITED,
   entryIn,
   forgetBlob,
+  type HeldShape,
+  heldChanges,
+  heldUnread,
   inBoth,
-  type LocalChange,
+  MODE_CLASH,
+  MODIFY_DELETE,
   madeExecutable,
   mergeTwins,
+  modeOnlyHistory,
+  modeOnlySides,
   onDisk,
   POSIX,
   RETARGETED,
+  SYMLINK_CLASH,
+  SYMLINK_OVER_FILE,
   stagesOf,
-  type TwinHistory,
+  TEXTS,
   twinState,
   withRest,
 } from './merge-twin-fixtures.js';
@@ -720,30 +729,19 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a side that changes the mode 
     await pair.dispose();
   });
 
-  const SIDES = [
-    { who: 'we change the mode and they the content', us: ['exec', 'A'], them: ['plain', 'B'] },
-    { who: 'we change the content and they the mode', us: ['plain', 'B'], them: ['exec', 'A'] },
-    { who: 'both change the content and we the mode', us: ['exec', 'B'], them: ['plain', 'B'] },
-    { who: 'both change the content and they the mode', us: ['plain', 'B'], them: ['exec', 'B'] },
-  ] as const;
+  const SIDES = modeOnlySides('they');
 
   describe.each([
-    { kind: 'text', attributes: '', texts: { A: 'a\n', B: 'b\n' } },
-    { kind: 'binary', attributes: '', texts: { A: 'a\0\n', B: 'b\0\n' } },
-    { kind: 'binary', attributes: 'f merge=union', texts: { A: 'a\0\n', B: 'b\0\n' } },
-  ])('Given a $kind file under the attributes "$attributes"', ({ attributes, texts }) => {
-    const historyOf = ({ us, them }: (typeof SIDES)[number]): TwinHistory =>
-      withRest(
-        { f: ['plain', texts.A] },
-        { f: [us[0], texts[us[1]]] },
-        { f: [them[0], texts[them[1]]] },
-        attributes,
-      );
+    { kind: 'text', attributes: '' },
+    { kind: 'binary', attributes: '' },
+    { kind: 'binary', attributes: 'f merge=union' },
+  ] as const)('Given a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
+    const texts = TEXTS[kind];
 
     describe.each(SIDES)('When $who', (sides) => {
       it('Then both tools commit the new content as an executable', async () => {
         // Arrange
-        await buildTwins(pair, historyOf(sides));
+        await buildTwins(pair, modeOnlyHistory(sides, texts, attributes));
         const sut = mergeTwins;
 
         // Act
@@ -760,7 +758,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a side that changes the mode 
     describe.each(SIDES.slice(0, 2))('When $who and the base blob is missing', (sides) => {
       it('Then both tools merge without reading it', async () => {
         // Arrange
-        await buildTwins(pair, historyOf(sides));
+        await buildTwins(pair, modeOnlyHistory(sides, texts, attributes));
         forgetBlob(pair, texts.A);
         const sut = mergeTwins;
 
@@ -788,61 +786,12 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — local changes to a conflicted
     await pair.dispose();
   });
 
-  const MODE_CLASH = withRest({}, { f: ['plain', 'A\n'] }, { f: ['exec', 'A\n'] });
-  const BINARY = withRest(
-    { f: ['plain', 'b\0'] },
-    { f: ['plain', 'o\0'] },
-    { f: ['plain', 't\0'] },
-  );
-  const MODIFY_DELETE = withRest({ f: ['plain', 'A\n'] }, { f: ['plain', 'B\n'] }, {});
-
-  interface HeldShape {
-    readonly label: string;
-    readonly history: TwinHistory;
-    readonly stages: string;
-    readonly changes: ReadonlyArray<LocalChange>;
-    /** Our file, and the blob it needs no read of; a binary merge reads both sides. */
-    readonly unread?: { readonly blob: string; readonly file: string };
-    readonly posixOnly?: boolean;
-  }
-
-  const EVERY_SHAPE: ReadonlyArray<HeldShape> = [
-    {
-      label: 'both add one blob at two modes',
-      history: MODE_CLASH,
-      stages: '23',
-      changes: [EDITED, DELETED, madeExecutable('A\n')],
-      unread: { blob: 'A\n', file: 'plain A\n' },
-    },
-    {
-      label: 'both change a binary file',
-      history: BINARY,
-      stages: '123',
-      changes: [EDITED, DELETED, madeExecutable('o\0')],
-    },
-    {
-      label: 'they delete the file we change',
-      history: MODIFY_DELETE,
-      stages: '12',
-      changes: [EDITED, DELETED, madeExecutable('B\n')],
-      unread: { blob: 'B\n', file: 'plain B\n' },
-    },
-    {
-      label: 'both add a symlink',
-      history: withRest({}, { f: ['link', 'to-ours'] }, { f: ['link', 'to-theirs'] }),
-      stages: '23',
-      changes: [RETARGETED, DELETED],
-      unread: { blob: 'to-ours', file: 'link to-ours' },
-      posixOnly: true,
-    },
-    {
-      label: 'we add a symlink where they add a file',
-      history: withRest({}, { f: ['link', 'to-ours'] }, { f: ['plain', 'theirs\n'] }),
-      stages: '2',
-      changes: [RETARGETED],
-      unread: { blob: 'to-ours', file: 'link to-ours' },
-      posixOnly: true,
-    },
+  const SHAPES: ReadonlyArray<HeldShape> = [
+    { ...MODE_CLASH, changes: [EDITED, DELETED, madeExecutable('A\n')] },
+    { ...BINARY_CLASH, changes: [EDITED, DELETED, madeExecutable('o\0')] },
+    { ...MODIFY_DELETE, changes: [EDITED, DELETED, madeExecutable('B\n')] },
+    { ...SYMLINK_CLASH, changes: [RETARGETED, DELETED] },
+    { ...SYMLINK_OVER_FILE, changes: [RETARGETED] },
     {
       label: 'both turn a symlink into one blob at two modes',
       history: withRest({ f: ['link', 'A'] }, { f: ['plain', 'B\n'] }, { f: ['exec', 'B\n'] }),
@@ -858,15 +807,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — local changes to a conflicted
       unread: { blob: 'B\n', file: 'plain B\n' },
     },
   ];
-  const SHAPES = EVERY_SHAPE.filter((shape) => POSIX || shape.posixOnly !== true);
-
-  const CHANGED_ROWS = SHAPES.flatMap(({ changes, ...shape }) =>
-    changes
-      .filter((change) => POSIX || change.posixOnly !== true)
-      .map((change) => ({ ...shape, ...change })),
-  );
-
-  describe.each(CHANGED_ROWS)('Given $label and our file $state', (row) => {
+  describe.each(heldChanges(SHAPES))('Given $label and our file $state', (row) => {
     describe('When both tools merge', () => {
       it('Then both stop on the conflict and leave the file as it stands', async () => {
         // Arrange
@@ -887,11 +828,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — local changes to a conflicted
     });
   });
 
-  const UNREAD_ROWS = SHAPES.flatMap(({ unread, ...shape }) =>
-    unread === undefined ? [] : [{ ...shape, ...unread }],
-  );
-
-  describe.each(UNREAD_ROWS)('Given $label and our blob is missing', (row) => {
+  describe.each(heldUnread(SHAPES))('Given $label and our blob is missing', (row) => {
     describe('When both tools merge', () => {
       it('Then both stop on the conflict without reading it', async () => {
         // Arrange
@@ -951,9 +888,9 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — local changes to a conflicted
   });
 
   describe.each([
-    { label: 'both add one blob at two modes', history: MODE_CLASH, file: 'plain A\n' },
-    { label: 'both change a binary file', history: BINARY, file: 'plain o\0' },
-    { label: 'they delete the file we change', history: MODIFY_DELETE, file: 'plain B\n' },
+    { ...MODE_CLASH, file: 'plain A\n' },
+    { ...BINARY_CLASH, file: 'plain o\0' },
+    { ...MODIFY_DELETE, file: 'plain B\n' },
   ])('Given $label and the merge kept our edited file', ({ history, file }) => {
     describe('When both tools abort the merge', () => {
       it('Then both put the committed file back and the edit is lost', async () => {

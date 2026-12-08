@@ -31,6 +31,7 @@ import { errorDataCode } from '../../src/domain/error-data-code.js';
 import type { AuthorIdentity } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import { forgetRevision } from './merge-twin-fixtures.js';
 
 const EPOCH = 1_700_000_000;
 const IDENTITY: AuthorIdentity = {
@@ -130,13 +131,10 @@ const unlink =
   (file: string): Step =>
   (dir) =>
     unlinkSync(path.join(dir, file));
-/** Removes the one loose object HEAD's `file` names. */
 const forgetBlob =
   (file: string): Step =>
-  (dir) => {
-    const id = git(dir, 'rev-parse', `HEAD:${file}`).trim();
-    unlinkSync(path.join(dir, '.git', 'objects', id.slice(0, 2), id.slice(2)));
-  };
+  (dir) =>
+    forgetRevision(dir, `HEAD:${file}`);
 
 /** `big` and `y` at the base; `side` then `main` each apply their steps in one commit. */
 const buildScenario = (

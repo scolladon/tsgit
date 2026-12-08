@@ -53,9 +53,14 @@ import {
 import {
   buildTwins,
   entryIn,
+  IDENTITY_CONFIG,
+  MARKING_DRIVER,
+  modeOnlyHistory,
+  modeOnlySides,
   onDisk,
   POSIX,
   stagesOf,
+  TEXTS,
   type TwinRuns,
   twinState,
   withRest,
@@ -4210,43 +4215,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase continue commit hooks interop', () => {
 
 // ── mode-only sides and held paths, against twin histories ──────────────────
 
-const IDENTITY_CONFIG = [
-  ['user.name', 'Ada'],
-  ['user.email', 'ada@example.com'],
-] as const;
-
-/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' states hold. */
-const MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
-
-const REBASE_TEXTS = {
-  text: { A: 'a\n', B: 'b\n' },
-  binary: { A: 'a\0\n', B: 'b\0\n' },
-} as const;
-
 /** `main` is the branch and holds the picked commit; `side` is the upstream the pick is replayed onto. */
-const REBASE_SIDES = [
-  {
-    who: 'upstream changes the mode and the branch the content',
-    onto: ['exec', 'A'],
-    picked: ['plain', 'B'],
-  },
-  {
-    who: 'upstream changes the content and the branch the mode',
-    onto: ['plain', 'B'],
-    picked: ['exec', 'A'],
-  },
-  {
-    who: 'both change the content and upstream the mode',
-    onto: ['exec', 'B'],
-    picked: ['plain', 'B'],
-  },
-  {
-    who: 'both change the content and the branch the mode',
-    onto: ['plain', 'B'],
-    picked: ['exec', 'B'],
-  },
-] as const;
-
 const rebaseTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
   const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'rebase', 'side']);
   const repo = await openRepository({ cwd: ours });
@@ -4279,25 +4248,21 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interop — a side that changes the mode
     await pair.dispose();
   });
 
+  const SIDES = modeOnlySides('the branch', { name: 'upstream', verb: 'changes' });
+
   describe.each([
     { kind: 'binary', attributes: '' },
     { kind: 'text', attributes: 'f merge=custom' },
   ] as const)('Given a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
-    const texts = REBASE_TEXTS[kind];
+    const texts = TEXTS[kind];
 
-    describe.each(REBASE_SIDES)('When $who', ({ onto, picked }) => {
+    describe.each(SIDES)('When $who', ({ us, them }) => {
       it('Then both tools keep the new content as an executable and run no driver', async () => {
         // Arrange
-        await buildTwins(
-          pair,
-          withRest(
-            { f: ['plain', texts.A] },
-            { f: [picked[0], texts[picked[1]]] },
-            { f: [onto[0], texts[onto[1]]] },
-            attributes,
-          ),
-          [...IDENTITY_CONFIG, ['merge.custom.driver', MARKING_DRIVER]],
-        );
+        await buildTwins(pair, modeOnlyHistory({ us: them, them: us }, texts, attributes), [
+          ...IDENTITY_CONFIG,
+          ['merge.custom.driver', MARKING_DRIVER],
+        ]);
         const sut = rebaseTwins;
 
         // Act

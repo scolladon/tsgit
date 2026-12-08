@@ -29,6 +29,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import { rebaseAbort, rebaseRun } from '../../src/application/commands/rebase.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import { commitBinary, commitExecutable, editBinary } from './merge-twin-fixtures.js';
 
 const EPOCH = 1_700_000_000;
 const DATED_ENV = {
@@ -78,28 +79,15 @@ const shape = (dir: string, upstream: 'u1' | 'f' | 't1'): void => {
   writeFileSync(path.join(dir, 'f'), 'dirty\n');
 };
 
-const BINARY_BASE = Buffer.from([0, 98, 97, 115, 101, 10]);
-const BINARY_DIRTY = Buffer.from([0, 100, 105, 114, 116, 121, 10]);
-
 /** main makes the binary f executable; topic adds t1; the work tree holds a binary edit of f. */
 const modeOnlyShape = (dir: string, withDriver: boolean): void => {
-  if (withDriver) {
-    writeFileSync(path.join(dir, '.gitattributes'), 'f merge=custom\n');
-    dated(dir, 'config', 'merge.custom.driver', 'touch driver-ran');
-    dated(dir, 'add', '.gitattributes');
-    dated(dir, 'commit', '-q', '-m', 'attributes');
-  }
-  writeFileSync(path.join(dir, 'f'), BINARY_BASE);
-  dated(dir, 'add', 'f');
-  dated(dir, 'commit', '-q', '-m', 'f base');
+  commitBinary(dated, dir, withDriver);
   dated(dir, 'checkout', '-q', '-b', 'topic');
   commitFile(dir, 't1');
   dated(dir, 'checkout', '-q', 'main');
-  chmodSync(path.join(dir, 'f'), 0o755);
-  dated(dir, 'update-index', '--chmod=+x', 'f');
-  dated(dir, 'commit', '-q', '-m', 'f executable');
+  commitExecutable(dated, dir);
   dated(dir, 'checkout', '-q', 'topic');
-  writeFileSync(path.join(dir, 'f'), BINARY_DIRTY);
+  editBinary(dir);
 };
 
 const setUpModeOnly = (label: string, withDriver: boolean) => {

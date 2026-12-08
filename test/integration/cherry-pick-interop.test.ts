@@ -48,17 +48,28 @@ import {
   writeTreeOf,
 } from './interop-helpers.js';
 import {
+  BINARY_CLASH,
   buildTwins,
   DELETED,
   EDITED,
   entryIn,
   forgetBlob,
-  type LocalChange,
+  type HeldShape,
+  heldChanges,
+  heldUnread,
+  IDENTITY_CONFIG,
+  MARKING_DRIVER,
+  MODE_CLASH,
+  MODIFY_DELETE,
+  modeOnlyHistory,
+  modeOnlySides,
   onDisk,
   POSIX,
   RETARGETED,
+  SYMLINK_CLASH,
+  SYMLINK_OVER_FILE,
   stagesOf,
-  type TwinHistory,
+  TEXTS,
   type TwinRuns,
   twinState,
   withRest,
@@ -453,50 +464,6 @@ describe.skipIf(!GIT_AVAILABLE)(
 
 // ── mode-only sides and held paths, against twin histories ──────────────────
 
-const IDENTITY_CONFIG = [
-  ['user.name', 'Ada'],
-  ['user.email', 'ada@example.com'],
-] as const;
-
-/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' states hold. */
-const MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
-
-const PICK_TEXTS = {
-  text: { A: 'a\n', B: 'b\n' },
-  binary: { A: 'a\0\n', B: 'b\0\n' },
-} as const;
-
-const PICK_SIDES = [
-  {
-    who: 'we change the mode and they the content',
-    us: ['exec', 'A'],
-    them: ['plain', 'B'],
-    exitCode: 0,
-    outcome: 'picked',
-  },
-  {
-    who: 'we change the content and they the mode',
-    us: ['plain', 'B'],
-    them: ['exec', 'A'],
-    exitCode: 0,
-    outcome: 'picked',
-  },
-  {
-    who: 'both change the content and we the mode',
-    us: ['exec', 'B'],
-    them: ['plain', 'B'],
-    exitCode: 1,
-    outcome: 'empty',
-  },
-  {
-    who: 'both change the content and they the mode',
-    us: ['plain', 'B'],
-    them: ['exec', 'B'],
-    exitCode: 0,
-    outcome: 'picked',
-  },
-] as const;
-
 const pickTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
   const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'cherry-pick', 'side']);
   const repo = await openRepository({ cwd: ours });
@@ -541,28 +508,24 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — a side that changes the
     { kind: 'text', attributes: 'f merge=custom' },
     { kind: 'binary', attributes: 'f merge=custom' },
   ] as const)('Given a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
-    const texts = PICK_TEXTS[kind];
+    const texts = TEXTS[kind];
 
-    describe.each(PICK_SIDES)('When $who', ({ us, them, exitCode, outcome }) => {
+    describe.each(modeOnlySides('they'))('When $who', (sides) => {
       it('Then both tools keep the new content as an executable and run no driver', async () => {
         // Arrange
-        await buildTwins(
-          pair,
-          withRest(
-            { f: ['plain', texts.A] },
-            { f: [us[0], texts[us[1]]] },
-            { f: [them[0], texts[them[1]]] },
-            attributes,
-          ),
-          [...IDENTITY_CONFIG, ['merge.custom.driver', MARKING_DRIVER]],
-        );
+        await buildTwins(pair, modeOnlyHistory(sides, texts, attributes), [
+          ...IDENTITY_CONFIG,
+          ['merge.custom.driver', MARKING_DRIVER],
+        ]);
         const sut = pickTwins;
 
         // Act
         const result = await sut(pair);
 
         // Assert
-        expect(result).toMatchObject({ exitCode, outcome });
+        expect(result).toMatchObject(
+          sides.settled ? { exitCode: 1, outcome: 'empty' } : { exitCode: 0, outcome: 'picked' },
+        );
         expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
         expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
         expect(onDisk(pair.peer, 'ran.txt')).toBeUndefined();
@@ -625,71 +588,15 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — local changes to a conf
     await pair.dispose();
   });
 
-  const MODE_CLASH = withRest({}, { f: ['plain', 'A\n'] }, { f: ['exec', 'A\n'] });
-  const BINARY = withRest(
-    { f: ['plain', 'b\0'] },
-    { f: ['plain', 'o\0'] },
-    { f: ['plain', 't\0'] },
-  );
-  const MODIFY_DELETE = withRest({ f: ['plain', 'A\n'] }, { f: ['plain', 'B\n'] }, {});
-
-  interface HeldShape {
-    readonly label: string;
-    readonly history: TwinHistory;
-    readonly stages: string;
-    readonly changes: ReadonlyArray<LocalChange>;
-    /** Our file, and the blob it needs no read of; a binary merge reads both sides. */
-    readonly unread?: { readonly blob: string; readonly file: string };
-    readonly posixOnly?: boolean;
-  }
-
-  const EVERY_SHAPE: ReadonlyArray<HeldShape> = [
-    {
-      label: 'both add one blob at two modes',
-      history: MODE_CLASH,
-      stages: '23',
-      changes: [EDITED, DELETED],
-      unread: { blob: 'A\n', file: 'plain A\n' },
-    },
-    {
-      label: 'both change a binary file',
-      history: BINARY,
-      stages: '123',
-      changes: [EDITED, DELETED],
-    },
-    {
-      label: 'they delete the file we change',
-      history: MODIFY_DELETE,
-      stages: '12',
-      changes: [EDITED, DELETED],
-      unread: { blob: 'B\n', file: 'plain B\n' },
-    },
-    {
-      label: 'both add a symlink',
-      history: withRest({}, { f: ['link', 'to-ours'] }, { f: ['link', 'to-theirs'] }),
-      stages: '23',
-      changes: [RETARGETED, DELETED],
-      unread: { blob: 'to-ours', file: 'link to-ours' },
-      posixOnly: true,
-    },
-    {
-      label: 'we add a symlink where they add a file',
-      history: withRest({}, { f: ['link', 'to-ours'] }, { f: ['plain', 'theirs\n'] }),
-      stages: '2',
-      changes: [RETARGETED, DELETED],
-      unread: { blob: 'to-ours', file: 'link to-ours' },
-      posixOnly: true,
-    },
+  const SHAPES: ReadonlyArray<HeldShape> = [
+    { ...MODE_CLASH, changes: [EDITED, DELETED] },
+    { ...BINARY_CLASH, changes: [EDITED, DELETED] },
+    { ...MODIFY_DELETE, changes: [EDITED, DELETED] },
+    { ...SYMLINK_CLASH, changes: [RETARGETED, DELETED] },
+    { ...SYMLINK_OVER_FILE, changes: [RETARGETED, DELETED] },
   ];
-  const SHAPES = EVERY_SHAPE.filter((shape) => POSIX || shape.posixOnly !== true);
 
-  const CHANGED_ROWS = SHAPES.flatMap(({ changes, ...shape }) =>
-    changes
-      .filter((change) => POSIX || change.posixOnly !== true)
-      .map((change) => ({ ...shape, ...change })),
-  );
-
-  describe.each(CHANGED_ROWS)('Given $label and our file $state', (row) => {
+  describe.each(heldChanges(SHAPES))('Given $label and our file $state', (row) => {
     describe('When both tools pick', () => {
       it('Then both stop on the conflict and leave the file as it stands', async () => {
         // Arrange
@@ -710,11 +617,7 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — local changes to a conf
     });
   });
 
-  const UNREAD_ROWS = SHAPES.flatMap(({ unread, ...shape }) =>
-    unread === undefined ? [] : [{ ...shape, ...unread }],
-  );
-
-  describe.each(UNREAD_ROWS)('Given $label and our blob is missing', (row) => {
+  describe.each(heldUnread(SHAPES))('Given $label and our blob is missing', (row) => {
     describe('When both tools pick', () => {
       it('Then both stop on the conflict without reading it', async () => {
         // Arrange
@@ -736,9 +639,9 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — local changes to a conf
   });
 
   describe.each([
-    { label: 'both add one blob at two modes', history: MODE_CLASH, file: 'plain A\n' },
-    { label: 'both change a binary file', history: BINARY, file: 'plain o\0' },
-    { label: 'they delete the file we change', history: MODIFY_DELETE, file: 'plain B\n' },
+    { ...MODE_CLASH, file: 'plain A\n' },
+    { ...BINARY_CLASH, file: 'plain o\0' },
+    { ...MODIFY_DELETE, file: 'plain B\n' },
   ])('Given $label and the pick kept our edited file', ({ history, file }) => {
     describe('When both tools abort the pick', () => {
       it('Then both put the committed file back and the edit is lost', async () => {

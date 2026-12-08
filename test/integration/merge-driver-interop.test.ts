@@ -36,10 +36,14 @@ import {
   DELETED,
   EDITED,
   entryIn,
+  MARKING_DRIVER,
   mergeTwins,
+  modeOnlyHistory,
+  modeOnlySides,
   onDisk,
   POSIX,
   stagesOf,
+  TEXTS,
   twinState,
   withRest,
 } from './merge-twin-fixtures.js';
@@ -400,21 +404,6 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — custom merge drivers', () => 
   });
 });
 
-/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' states hold. */
-const MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
-
-const TEXTS = {
-  text: { A: 'a\n', B: 'b\n', C: 'c\n' },
-  binary: { A: 'a\0\n', B: 'b\0\n', C: 'c\0\n' },
-} as const;
-
-const SIDES = [
-  { who: 'we change the mode and they the content', us: ['exec', 'A'], them: ['plain', 'B'] },
-  { who: 'we change the content and they the mode', us: ['plain', 'B'], them: ['exec', 'A'] },
-  { who: 'both change the content and we the mode', us: ['exec', 'B'], them: ['plain', 'B'] },
-  { who: 'both change the content and they the mode', us: ['plain', 'B'], them: ['exec', 'B'] },
-] as const;
-
 describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver the modes and blobs leave unused', () => {
   let pair: PeerPair;
 
@@ -438,22 +427,13 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver the modes and blobs 
   ] as const)('Given a $kind file under the attributes "$attributes"', ({ attributes, kind }) => {
     const texts = TEXTS[kind];
 
-    describe.each(SIDES)('When $who', ({ us, them }) => {
+    describe.each(modeOnlySides('they'))('When $who', (sides) => {
       it('Then both tools commit the new content as an executable and run no driver', async () => {
         // Arrange
-        await buildTwins(
-          pair,
-          withRest(
-            { f: ['plain', texts.A] },
-            { f: [us[0], texts[us[1]]] },
-            { f: [them[0], texts[them[1]]] },
-            attributes,
-          ),
-          [
-            ['merge.custom.driver', MARKING_DRIVER],
-            ['merge.nameless.name', 'a section with no driver'],
-          ],
-        );
+        await buildTwins(pair, modeOnlyHistory(sides, texts, attributes), [
+          ['merge.custom.driver', MARKING_DRIVER],
+          ['merge.nameless.name', 'a section with no driver'],
+        ]);
         const sut = mergeTwins;
 
         // Act

@@ -14,7 +14,7 @@
  *   unique:         stash push/apply index+tree state matches canonical git stash
  *   interopSurface: stash
  */
-import { existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -43,16 +43,23 @@ import {
   tryRunGitWithExit,
 } from './interop-helpers.js';
 import {
+  BINARY_CLASH,
   buildTwins,
   DELETED,
   EDITED,
+  forgetRevision,
+  IDENTITY_CONFIG,
+  MARKING_DRIVER,
+  MODIFY_DELETE,
+  modeOnlyHistory,
+  modeOnlySides,
   onDisk,
   POSIX,
   stagesOf,
   stashTheSide,
+  TEXTS,
   type TwinRuns,
   twinState,
-  withRest,
 } from './merge-twin-fixtures.js';
 import {
   buildHistory,
@@ -1164,11 +1171,6 @@ describe.skipIf(!GIT_AVAILABLE)('stash push beside a missing blob interop', () =
     await pair.dispose();
   });
 
-  const lose = (dir: string, rel: string): void => {
-    const id = git(dir, 'rev-parse', `HEAD:${rel}`).trim();
-    unlinkSync(path.join(dir, '.git', 'objects', id.slice(0, 2), id.slice(2)));
-  };
-
   const arrange = async (row: MissingBlobRow): Promise<void> => {
     for (const dir of [pair.peer, pair.ours]) {
       runGit(['init', '-q', '-b', 'main', dir]);
@@ -1177,7 +1179,7 @@ describe.skipIf(!GIT_AVAILABLE)('stash push beside a missing blob interop', () =
       for (const [rel, content] of Object.entries(MISSING_BLOB_TREE)) setFile(dir, rel, content);
       git(dir, 'add', '-A');
       git(dir, 'commit', '-q', '-m', 'base');
-      lose(dir, row.lost);
+      forgetRevision(dir, `HEAD:${row.lost}`);
       row.change(dir);
     }
     repo = await openRepository({ cwd: pair.ours });
@@ -1217,18 +1219,7 @@ describe.skipIf(!GIT_AVAILABLE)('stash push beside a missing blob interop', () =
 
 // ── mode-only sides and held paths, against twin histories ──────────────────
 
-const STASH_IDENTITY_CONFIG = [
-  ['user.name', 'Ada'],
-  ['user.email', 'ada@example.com'],
-] as const;
-
-/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' states hold. */
-const STASH_MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
-
-const STASH_TEXTS = {
-  text: { A: 'a\n', B: 'b\n' },
-  binary: { A: 'a\0\n', B: 'b\0\n' },
-} as const;
+const VERBS = ['apply', 'pop'] as const;
 
 const stashTwins = async ({ peer, ours }: PeerPair, verb: 'apply' | 'pop'): Promise<TwinRuns> => {
   const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'stash', verb]);
@@ -1255,46 +1246,25 @@ describe.skipIf(!GIT_AVAILABLE)('stash interop — a side that changes the mode 
     await pair.dispose();
   });
 
-  const SIDES = [
-    {
-      who: 'we change the mode and the stash the content',
-      us: ['exec', 'A'],
-      them: ['plain', 'B'],
-    },
-    {
-      who: 'we change the content and the stash the mode',
-      us: ['plain', 'B'],
-      them: ['exec', 'A'],
-    },
-    { who: 'both change the content and we the mode', us: ['exec', 'B'], them: ['plain', 'B'] },
-    {
-      who: 'both change the content and the stash the mode',
-      us: ['plain', 'B'],
-      them: ['exec', 'B'],
-    },
+  const FILES = [
+    { kind: 'binary', attributes: '' },
+    { kind: 'text', attributes: 'f merge=custom' },
+    { kind: 'binary', attributes: 'f merge=custom' },
   ] as const;
+  const ROWS = VERBS.flatMap((verb) => FILES.map((file) => ({ verb, ...file })));
 
-  describe.each(['apply', 'pop'] as const)('Given a stash %s', (verb) => {
-    describe.each([
-      { kind: 'binary', attributes: '' },
-      { kind: 'text', attributes: 'f merge=custom' },
-      { kind: 'binary', attributes: 'f merge=custom' },
-    ] as const)('and a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
-      const texts = STASH_TEXTS[kind];
+  describe.each(ROWS)(
+    'Given a stash $verb and a $kind file under the attributes "$attributes"',
+    ({ verb, kind, attributes }) => {
+      const texts = TEXTS[kind];
 
-      describe.each(SIDES)('When $who', ({ us, them }) => {
+      describe.each(modeOnlySides('the stash'))('When $who', (sides) => {
         it('Then both tools keep the new content as an executable and run no driver', async () => {
           // Arrange
-          await buildTwins(
-            pair,
-            withRest(
-              { f: ['plain', texts.A] },
-              { f: [us[0], texts[us[1]]] },
-              { f: [them[0], texts[them[1]]] },
-              attributes,
-            ),
-            [...STASH_IDENTITY_CONFIG, ['merge.custom.driver', STASH_MARKING_DRIVER]],
-          );
+          await buildTwins(pair, modeOnlyHistory(sides, texts, attributes), [
+            ...IDENTITY_CONFIG,
+            ['merge.custom.driver', MARKING_DRIVER],
+          ]);
           stashTheSide(pair.peer);
           stashTheSide(pair.ours);
           const sut = stashTwins;
@@ -1309,8 +1279,8 @@ describe.skipIf(!GIT_AVAILABLE)('stash interop — a side that changes the mode 
           expect(stashState(pair.ours)).toEqual(stashState(pair.peer));
         });
       });
-    });
-  });
+    },
+  );
 });
 
 describe.skipIf(!GIT_AVAILABLE)('stash interop — local changes to a conflicted file', () => {
@@ -1324,38 +1294,34 @@ describe.skipIf(!GIT_AVAILABLE)('stash interop — local changes to a conflicted
     await pair.dispose();
   });
 
-  const BINARY = withRest(
-    { f: ['plain', 'b\0'] },
-    { f: ['plain', 'o\0'] },
-    { f: ['plain', 't\0'] },
+  const CONFLICTS = [
+    BINARY_CLASH,
+    { ...MODIFY_DELETE, label: 'the stash deletes the file we change' },
+  ];
+  const ROWS = VERBS.flatMap((verb) =>
+    CONFLICTS.flatMap((conflict) =>
+      [EDITED, DELETED].map((change) => ({ verb, ...conflict, ...change })),
+    ),
   );
-  const MODIFY_DELETE = withRest({ f: ['plain', 'A\n'] }, { f: ['plain', 'B\n'] }, {});
 
-  describe.each(['apply', 'pop'] as const)('Given a stash %s', (verb) => {
-    describe.each([
-      { label: 'both change a binary file', history: BINARY, stages: '123' },
-      { label: 'the stash deletes the file we change', history: MODIFY_DELETE, stages: '12' },
-    ])('and $label', ({ history, stages }) => {
-      describe.each([EDITED, DELETED])('with our file $state', (change) => {
-        describe('When both tools apply it', () => {
-          it('Then both stop on the conflict and leave the file as it stands', async () => {
-            // Arrange
-            await buildTwins(pair, history, STASH_IDENTITY_CONFIG);
-            stashTheSide(pair.peer);
-            stashTheSide(pair.ours);
-            change.apply(pair, 'f');
-            const sut = stashTwins;
+  describe.each(ROWS)('Given a stash $verb, $label and our file $state', (row) => {
+    describe('When both tools apply it', () => {
+      it('Then both stop on the conflict and leave the file as it stands', async () => {
+        // Arrange
+        await buildTwins(pair, row.history, IDENTITY_CONFIG);
+        stashTheSide(pair.peer);
+        stashTheSide(pair.ours);
+        row.apply(pair, 'f');
+        const sut = stashTwins;
 
-            // Act
-            const result = await sut(pair, verb);
+        // Act
+        const result = await sut(pair, row.verb);
 
-            // Assert
-            expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
-            expect(stagesOf(pair.peer, 'f')).toBe(stages);
-            expect(onDisk(pair.peer, 'f')).toBe(change.expected);
-            expect(stashState(pair.ours)).toEqual(stashState(pair.peer));
-          });
-        });
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe(row.stages);
+        expect(onDisk(pair.peer, 'f')).toBe(row.expected);
+        expect(stashState(pair.ours)).toEqual(stashState(pair.peer));
       });
     });
   });

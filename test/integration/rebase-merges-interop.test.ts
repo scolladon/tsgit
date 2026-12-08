@@ -38,6 +38,7 @@ import {
 } from '../../src/application/commands/rebase.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import { MARKING_DRIVER } from './merge-twin-fixtures.js';
 import {
   indexState,
   listing,
@@ -2682,9 +2683,6 @@ describe.skipIf(!GIT_AVAILABLE)(
     });
   },
 );
-
-/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' trees hold. */
-const MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
 
 const BINARY_A = 'a\0\n';
 const BINARY_B = 'b\0\n';

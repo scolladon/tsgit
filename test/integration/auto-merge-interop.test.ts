@@ -28,6 +28,7 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { openRepository, type Repository } from '../../src/index.node.js';
 import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import { forgetRevision } from './merge-twin-fixtures.js';
 
 const ROW_TIMEOUT = 60_000;
 const EPOCH = 1_700_000_000;
@@ -133,12 +134,6 @@ const setUpFailing = (dir: string, conflicting: boolean): void => {
   }
   dated(dir, 'add', '-A');
   dated(dir, 'commit', '-q', '-m', 'main');
-};
-
-/** Removes the one loose object `revision` names, as a store that lost it. */
-const dropLooseBlob = (dir: string, revision: string): void => {
-  const id = dated(dir, 'rev-parse', revision).trim();
-  unlinkSync(path.join(dir, '.git', 'objects', id.slice(0, 2), id.slice(2)));
 };
 
 const workTreeOf = (dir: string, relative = ''): ReadonlyArray<string> =>
@@ -295,7 +290,7 @@ describe.skipIf(!GIT_AVAILABLE)('AUTO_MERGE interop', () => {
             const ours = path.join(root, `failing-${label}-ts`);
             for (const dir of [theirs, ours]) {
               setUpFailing(dir, conflicting);
-              if (dropsBlob) dropLooseBlob(dir, conflicting ? 'side:gone' : 'side:f');
+              if (dropsBlob) forgetRevision(dir, conflicting ? 'side:gone' : 'side:f');
               local(dir);
             }
             const repo = await openRepository({ cwd: ours });

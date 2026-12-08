@@ -17,7 +17,6 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
-  unlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -38,6 +37,7 @@ import {
   runGit,
   tryRunGitWithExit,
 } from './interop-helpers.js';
+import { forgetText } from './merge-twin-fixtures.js';
 import {
   COMMIT_ENV,
   commitOn,
@@ -927,18 +927,13 @@ const presentKept = (dir: string): void => {
   runGit(['-C', dir, 'checkout', '--', 'a/f']);
 };
 
-const unlinkBlob = (dir: string, content: string): void => {
-  const id = runGit(['-C', dir, 'hash-object', '--stdin'], { input: content }).trim();
-  unlinkSync(join(dir, '.git', 'objects', id.slice(0, 2), id.slice(2)));
-};
-
 // A stat match settles the file as clean, so nothing has to read the blob that is gone; a file
 // backdated before the index is written is never racy.
 const presentKeptWithoutBlob = (dir: string): void => {
   presentKept(dir);
   utimesSync(join(dir, 'a', 'f'), BACKDATED_SECONDS, BACKDATED_SECONDS);
   runGit(['-C', dir, 'update-index', '--refresh']);
-  unlinkBlob(dir, 'ours\n');
+  forgetText(dir, 'ours\n');
 };
 
 const UNSELECTED_STATES: ReadonlyArray<KeptState> = [

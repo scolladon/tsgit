@@ -26,11 +26,14 @@ import {
 } from './interop-helpers.js';
 import {
   buildTwins,
+  IDENTITY_CONFIG,
+  modeOnlyHistory,
+  modeOnlySides,
   onDisk,
   POSIX,
   stashTheSide,
+  TEXTS,
   twinState,
-  withRest,
 } from './merge-twin-fixtures.js';
 
 const ROW_TIMEOUT_MS = 60_000;
@@ -276,19 +279,6 @@ describe.skipIf(!GIT_AVAILABLE)('stash apply index interop', () => {
   });
 });
 
-const BINARY = { A: 'a\0\n', B: 'b\0\n' } as const;
-
-const SIDES = [
-  { who: 'we change the mode and the stash the content', us: ['exec', 'A'], them: ['plain', 'B'] },
-  { who: 'we change the content and the stash the mode', us: ['plain', 'B'], them: ['exec', 'A'] },
-  { who: 'both change the content and we the mode', us: ['exec', 'B'], them: ['plain', 'B'] },
-  {
-    who: 'both change the content and the stash the mode',
-    us: ['plain', 'B'],
-    them: ['exec', 'B'],
-  },
-] as const;
-
 describe.skipIf(!GIT_AVAILABLE)(
   'stash apply index interop — a side that changes the mode only',
   () => {
@@ -303,23 +293,12 @@ describe.skipIf(!GIT_AVAILABLE)(
     });
 
     describe('Given a binary file', () => {
-      describe.each(SIDES)(
+      describe.each(modeOnlySides('the stash'))(
         'When both tools apply the stash with the index flag and $who',
-        ({ us, them }) => {
+        (sides) => {
           it('Then both keep the new content as an executable and stage what git stages', async () => {
             // Arrange
-            await buildTwins(
-              pair,
-              withRest(
-                { f: ['plain', BINARY.A] },
-                { f: [us[0], BINARY[us[1]]] },
-                { f: [them[0], BINARY[them[1]]] },
-              ),
-              [
-                ['user.name', 'Ada'],
-                ['user.email', 'ada@example.com'],
-              ],
-            );
+            await buildTwins(pair, modeOnlyHistory(sides, TEXTS.binary), IDENTITY_CONFIG);
             stashTheSide(pair.peer);
             stashTheSide(pair.ours);
             const gitRun = tryRunGitWithExit(['-C', pair.peer, 'stash', 'apply', '--index']);
@@ -333,7 +312,7 @@ describe.skipIf(!GIT_AVAILABLE)(
             const { head: _head, stopped: _stopped, ...peerState } = twinState(pair.peer);
             const { head: _oursHead, stopped: _oursStopped, ...oursState } = twinState(pair.ours);
             expect([gitRun.exitCode, result.kind]).toEqual([0, 'applied']);
-            expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${BINARY.B}`);
+            expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${TEXTS.binary.B}`);
             expect(oursState).toEqual(peerState);
           });
         },
