@@ -20,6 +20,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EolNotice } from '../../src/domain/eol/crlf-conversion.js';
 import { TsgitError } from '../../src/domain/error.js';
+import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import {
@@ -41,6 +42,18 @@ import {
   tryRunGit,
   tryRunGitWithExit,
 } from './interop-helpers.js';
+import {
+  buildTwins,
+  DELETED,
+  EDITED,
+  onDisk,
+  POSIX,
+  stagesOf,
+  stashTheSide,
+  type TwinRuns,
+  twinState,
+  withRest,
+} from './merge-twin-fixtures.js';
 import {
   buildHistory,
   COMMIT_ENV,
@@ -1193,6 +1206,153 @@ describe.skipIf(!GIT_AVAILABLE)('stash push beside a missing blob interop', () =
         expect(tryRunGit(['-C', pair.ours, 'rev-parse', '--verify', '-q', 'refs/stash']).ok).toBe(
           row.exit === 0,
         );
+      });
+    });
+  });
+});
+
+// ── mode-only sides and held paths, against twin histories ──────────────────
+
+const STASH_IDENTITY_CONFIG = [
+  ['user.name', 'Ada'],
+  ['user.email', 'ada@example.com'],
+] as const;
+
+/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' states hold. */
+const STASH_MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
+
+const STASH_TEXTS = {
+  text: { A: 'a\n', B: 'b\n' },
+  binary: { A: 'a\0\n', B: 'b\0\n' },
+} as const;
+
+const stashTwins = async ({ peer, ours }: PeerPair, verb: 'apply' | 'pop'): Promise<TwinRuns> => {
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'stash', verb]);
+  const repo = await openRepository({ cwd: ours });
+  const outcome = await repo.stash[verb]().then((result) => result.kind, errorDataCode);
+  await repo.dispose();
+  return { exitCode, stderr, outcome };
+};
+
+/** The stop state without the commit ids, plus the stash stack. */
+const stashState = (dir: string) => {
+  const { head: _head, stopped: _stopped, ...rest } = twinState(dir);
+  return { ...rest, stack: git(dir, 'stash', 'list') };
+};
+
+describe.skipIf(!GIT_AVAILABLE)('stash interop — a side that changes the mode only', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('stash-mode-only');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const SIDES = [
+    {
+      who: 'we change the mode and the stash the content',
+      us: ['exec', 'A'],
+      them: ['plain', 'B'],
+    },
+    {
+      who: 'we change the content and the stash the mode',
+      us: ['plain', 'B'],
+      them: ['exec', 'A'],
+    },
+    { who: 'both change the content and we the mode', us: ['exec', 'B'], them: ['plain', 'B'] },
+    {
+      who: 'both change the content and the stash the mode',
+      us: ['plain', 'B'],
+      them: ['exec', 'B'],
+    },
+  ] as const;
+
+  describe.each(['apply', 'pop'] as const)('Given a stash %s', (verb) => {
+    describe.each([
+      { kind: 'text', attributes: '' },
+      { kind: 'binary', attributes: '' },
+      { kind: 'text', attributes: 'f merge=custom' },
+      { kind: 'binary', attributes: 'f merge=custom' },
+    ] as const)('and a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
+      const texts = STASH_TEXTS[kind];
+
+      describe.each(SIDES)('When $who', ({ us, them }) => {
+        it('Then both tools keep the new content as an executable and run no driver', async () => {
+          // Arrange
+          await buildTwins(
+            pair,
+            withRest(
+              { f: ['plain', texts.A] },
+              { f: [us[0], texts[us[1]]] },
+              { f: [them[0], texts[them[1]]] },
+              attributes,
+            ),
+            [...STASH_IDENTITY_CONFIG, ['merge.custom.driver', STASH_MARKING_DRIVER]],
+          );
+          stashTheSide(pair.peer);
+          stashTheSide(pair.ours);
+          const sut = stashTwins;
+
+          // Act
+          const result = await sut(pair, verb);
+
+          // Assert
+          expect(result).toMatchObject({ exitCode: 0, outcome: 'applied' });
+          expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+          expect(onDisk(pair.peer, 'ran.txt')).toBeUndefined();
+          expect(stashState(pair.ours)).toEqual(stashState(pair.peer));
+        });
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('stash interop — local changes to a conflicted file', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('stash-held');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const BINARY = withRest(
+    { f: ['plain', 'b\0'] },
+    { f: ['plain', 'o\0'] },
+    { f: ['plain', 't\0'] },
+  );
+  const MODIFY_DELETE = withRest({ f: ['plain', 'A\n'] }, { f: ['plain', 'B\n'] }, {});
+
+  describe.each(['apply', 'pop'] as const)('Given a stash %s', (verb) => {
+    describe.each([
+      { label: 'both change a binary file', history: BINARY, stages: '123' },
+      { label: 'the stash deletes the file we change', history: MODIFY_DELETE, stages: '12' },
+    ])('and $label', ({ history, stages }) => {
+      describe.each([EDITED, DELETED])('with our file $state', (change) => {
+        describe('When both tools apply it', () => {
+          it('Then both stop on the conflict and leave the file as it stands', async () => {
+            // Arrange
+            await buildTwins(pair, history, STASH_IDENTITY_CONFIG);
+            stashTheSide(pair.peer);
+            stashTheSide(pair.ours);
+            change.apply(pair, 'f');
+            const sut = stashTwins;
+
+            // Act
+            const result = await sut(pair, verb);
+
+            // Assert
+            expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+            expect(stagesOf(pair.peer, 'f')).toBe(stages);
+            expect(onDisk(pair.peer, 'f')).toBe(change.expected);
+            expect(stashState(pair.ours)).toEqual(stashState(pair.peer));
+          });
+        });
       });
     });
   });

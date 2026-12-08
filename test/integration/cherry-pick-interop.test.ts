@@ -27,10 +27,11 @@
  *   unique:         a pick sequencer either tool starts is resumable and abortable by the other, with the original author preserved
  *   interopSurface: sequencer, reflog
  */
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import {
@@ -43,8 +44,25 @@ import {
   runGitEnv,
   topReflogSubject,
   tryRunGit,
+  tryRunGitWithExit,
   writeTreeOf,
 } from './interop-helpers.js';
+import {
+  buildTwins,
+  DELETED,
+  EDITED,
+  entryIn,
+  forgetBlob,
+  type LocalChange,
+  onDisk,
+  POSIX,
+  RETARGETED,
+  stagesOf,
+  type TwinHistory,
+  type TwinRuns,
+  twinState,
+  withRest,
+} from './merge-twin-fixtures.js';
 import {
   buildHistory,
   indexState,
@@ -432,3 +450,316 @@ describe.skipIf(!GIT_AVAILABLE)(
     );
   },
 );
+
+// ── mode-only sides and held paths, against twin histories ──────────────────
+
+const IDENTITY_CONFIG = [
+  ['user.name', 'Ada'],
+  ['user.email', 'ada@example.com'],
+] as const;
+
+/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' states hold. */
+const MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
+
+const PICK_TEXTS = {
+  text: { A: 'a\n', B: 'b\n' },
+  binary: { A: 'a\0\n', B: 'b\0\n' },
+} as const;
+
+const PICK_SIDES = [
+  {
+    who: 'we change the mode and they the content',
+    us: ['exec', 'A'],
+    them: ['plain', 'B'],
+    exitCode: 0,
+    outcome: 'picked',
+  },
+  {
+    who: 'we change the content and they the mode',
+    us: ['plain', 'B'],
+    them: ['exec', 'A'],
+    exitCode: 0,
+    outcome: 'picked',
+  },
+  {
+    who: 'both change the content and we the mode',
+    us: ['exec', 'B'],
+    them: ['plain', 'B'],
+    exitCode: 1,
+    outcome: 'empty',
+  },
+  {
+    who: 'both change the content and they the mode',
+    us: ['plain', 'B'],
+    them: ['exec', 'B'],
+    exitCode: 0,
+    outcome: 'picked',
+  },
+] as const;
+
+const pickTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'cherry-pick', 'side']);
+  const repo = await openRepository({ cwd: ours });
+  const outcome = await repo.cherryPick
+    .run({ commits: ['side'] })
+    .then((result) => result.kind, errorDataCode);
+  await repo.dispose();
+  return { exitCode, stderr, outcome };
+};
+
+const abortPickTwins = async ({ peer, ours }: PeerPair): Promise<number> => {
+  const { exitCode } = tryRunGitWithExit(['-C', peer, 'cherry-pick', '--abort']);
+  const repo = await openRepository({ cwd: ours });
+  await repo.cherryPick.abort();
+  await repo.dispose();
+  return exitCode;
+};
+
+/** The stop state without the commit ids, which carry the committer's clock. */
+const pickState = (dir: string) => {
+  const { head: _head, stopped: _stopped, ...rest } = twinState(dir);
+  return {
+    ...rest,
+    tree: git(dir, 'rev-parse', 'HEAD^{tree}'),
+    pickHead: existsSync(path.join(dir, '.git', 'CHERRY_PICK_HEAD')),
+  };
+};
+
+describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — a side that changes the mode only', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('cherry-pick-mode-only');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  describe.each([
+    { kind: 'text', attributes: '' },
+    { kind: 'binary', attributes: '' },
+    { kind: 'text', attributes: 'f merge=custom' },
+    { kind: 'binary', attributes: 'f merge=custom' },
+  ] as const)('Given a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
+    const texts = PICK_TEXTS[kind];
+
+    describe.each(PICK_SIDES)('When $who', ({ us, them, exitCode, outcome }) => {
+      it('Then both tools keep the new content as an executable and run no driver', async () => {
+        // Arrange
+        await buildTwins(
+          pair,
+          withRest(
+            { f: ['plain', texts.A] },
+            { f: [us[0], texts[us[1]]] },
+            { f: [them[0], texts[them[1]]] },
+            attributes,
+          ),
+          [...IDENTITY_CONFIG, ['merge.custom.driver', MARKING_DRIVER]],
+        );
+        const sut = pickTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode, outcome });
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+        expect(onDisk(pair.peer, 'ran.txt')).toBeUndefined();
+        expect(pickState(pair.ours)).toEqual(pickState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    { who: 'we hold the plain file', us: ['plain', 'B'], them: ['exec', 'A'], mode: '100644' },
+    { who: 'we hold the executable', us: ['exec', 'B'], them: ['plain', 'A'], mode: '100755' },
+    { who: 'we hold the other blob', us: ['plain', 'A'], them: ['exec', 'B'], mode: '100644' },
+    {
+      who: 'we hold the other executable',
+      us: ['exec', 'A'],
+      them: ['plain', 'B'],
+      mode: '100755',
+    },
+  ] as const)('Given a symlink turned into a file by both and $who', ({ us, them, mode }) => {
+    describe('When both tools pick', () => {
+      it('Then both stop on the conflict with the other blob at our mode and no marker', async () => {
+        // Arrange
+        const texts = { A: 'A', B: 'B\n' };
+        await buildTwins(
+          pair,
+          withRest(
+            { f: ['link', 'A'] },
+            { f: [us[0], texts[us[1]]] },
+            { f: [them[0], texts[them[1]]] },
+          ),
+          IDENTITY_CONFIG,
+        );
+        const sut = pickTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        const blob = runGit(['-C', pair.peer, 'hash-object', '--stdin'], {
+          input: 'B\n',
+        }).trim();
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe('123');
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(`${mode} blob ${blob}\tf\n`);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX && mode === '100755' ? 'exec' : 'plain'} B\n`);
+        expect(pickState(pair.ours)).toEqual(pickState(pair.peer));
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — local changes to a conflicted file', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('cherry-pick-held');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const MODE_CLASH = withRest({}, { f: ['plain', 'A\n'] }, { f: ['exec', 'A\n'] });
+  const BINARY = withRest(
+    { f: ['plain', 'b\0'] },
+    { f: ['plain', 'o\0'] },
+    { f: ['plain', 't\0'] },
+  );
+  const MODIFY_DELETE = withRest({ f: ['plain', 'A\n'] }, { f: ['plain', 'B\n'] }, {});
+
+  interface HeldShape {
+    readonly label: string;
+    readonly history: TwinHistory;
+    readonly stages: string;
+    readonly changes: ReadonlyArray<LocalChange>;
+    /** Our file, and the blob it needs no read of; a binary merge reads both sides. */
+    readonly unread?: { readonly blob: string; readonly file: string };
+    readonly posixOnly?: boolean;
+  }
+
+  const EVERY_SHAPE: ReadonlyArray<HeldShape> = [
+    {
+      label: 'both add one blob at two modes',
+      history: MODE_CLASH,
+      stages: '23',
+      changes: [EDITED, DELETED],
+      unread: { blob: 'A\n', file: 'plain A\n' },
+    },
+    {
+      label: 'both change a binary file',
+      history: BINARY,
+      stages: '123',
+      changes: [EDITED, DELETED],
+    },
+    {
+      label: 'they delete the file we change',
+      history: MODIFY_DELETE,
+      stages: '12',
+      changes: [EDITED, DELETED],
+      unread: { blob: 'B\n', file: 'plain B\n' },
+    },
+    {
+      label: 'both add a symlink',
+      history: withRest({}, { f: ['link', 'to-ours'] }, { f: ['link', 'to-theirs'] }),
+      stages: '23',
+      changes: [RETARGETED, DELETED],
+      unread: { blob: 'to-ours', file: 'link to-ours' },
+      posixOnly: true,
+    },
+    {
+      label: 'we add a symlink where they add a file',
+      history: withRest({}, { f: ['link', 'to-ours'] }, { f: ['plain', 'theirs\n'] }),
+      stages: '2',
+      changes: [RETARGETED, DELETED],
+      unread: { blob: 'to-ours', file: 'link to-ours' },
+      posixOnly: true,
+    },
+  ];
+  const SHAPES = EVERY_SHAPE.filter((shape) => POSIX || shape.posixOnly !== true);
+
+  const CHANGED_ROWS = SHAPES.flatMap(({ changes, ...shape }) =>
+    changes
+      .filter((change) => POSIX || change.posixOnly !== true)
+      .map((change) => ({ ...shape, ...change })),
+  );
+
+  describe.each(CHANGED_ROWS)('Given $label and our file $state', (row) => {
+    describe('When both tools pick', () => {
+      it('Then both stop on the conflict and leave the file as it stands', async () => {
+        // Arrange
+        await buildTwins(pair, row.history, IDENTITY_CONFIG);
+        row.apply(pair, 'f');
+        const sut = pickTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe(row.stages);
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+        expect(onDisk(pair.peer, 'f')).toBe(row.expected);
+        expect(pickState(pair.ours)).toEqual(pickState(pair.peer));
+      });
+    });
+  });
+
+  const UNREAD_ROWS = SHAPES.flatMap(({ unread, ...shape }) =>
+    unread === undefined ? [] : [{ ...shape, ...unread }],
+  );
+
+  describe.each(UNREAD_ROWS)('Given $label and our blob is missing', (row) => {
+    describe('When both tools pick', () => {
+      it('Then both stop on the conflict without reading it', async () => {
+        // Arrange
+        await buildTwins(pair, row.history, IDENTITY_CONFIG);
+        forgetBlob(pair, row.blob);
+        const sut = pickTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe(row.stages);
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+        expect(onDisk(pair.peer, 'f')).toBe(row.file);
+        expect(pickState(pair.ours)).toEqual(pickState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'both add one blob at two modes', history: MODE_CLASH, file: 'plain A\n' },
+    { label: 'both change a binary file', history: BINARY, file: 'plain o\0' },
+    { label: 'they delete the file we change', history: MODIFY_DELETE, file: 'plain B\n' },
+  ])('Given $label and the pick kept our edited file', ({ history, file }) => {
+    describe('When both tools abort the pick', () => {
+      it('Then both put the committed file back and the edit is lost', async () => {
+        // Arrange
+        await buildTwins(pair, history, IDENTITY_CONFIG);
+        EDITED.apply(pair, 'f');
+        const { outcome } = await pickTwins(pair);
+        const sut = abortPickTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect([outcome, result]).toEqual(['conflict', 0]);
+        expect(onDisk(pair.peer, 'f')).toBe(file);
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(runGit(['-C', dir, 'status', '--porcelain'])).toBe('');
+        }
+        expect(pickState(pair.ours)).toEqual(pickState(pair.peer));
+      });
+    });
+  });
+});

@@ -29,6 +29,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import {
   GIT_AVAILABLE,
@@ -39,8 +40,21 @@ import {
   runGitEnv,
   topReflogSubject,
   tryRunGit,
+  tryRunGitWithExit,
   writeTreeOf,
 } from './interop-helpers.js';
+import {
+  buildTwins,
+  DELETED,
+  EDITED,
+  entryIn,
+  onDisk,
+  POSIX,
+  stagesOf,
+  type TwinRuns,
+  twinState,
+  withRest,
+} from './merge-twin-fixtures.js';
 
 const AUTHOR = {
   name: 'Ada',
@@ -310,3 +324,163 @@ function buildMergeRepo(dir: string): string {
   git(dir, 'checkout', '-q', 'main');
   return mergeId;
 }
+
+// ── mode-only sides and held paths, against twin histories ──────────────────
+
+const IDENTITY_CONFIG = [
+  ['user.name', 'Ada'],
+  ['user.email', 'ada@example.com'],
+] as const;
+
+/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' states hold. */
+const MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
+
+const REVERT_TEXTS = {
+  text: { A: 'a\n', B: 'b\n' },
+  binary: { A: 'a\0\n', B: 'b\0\n' },
+} as const;
+
+/** `side` is the commit to revert and `main` holds ours; the reverted commit's parent is the base. */
+const REVERT_SIDES = [
+  {
+    who: 'we change the mode and the revert the content',
+    parent: ['plain', 'B'],
+    ours: ['exec', 'A'],
+    exitCode: 0,
+    outcome: 'reverted',
+  },
+  {
+    who: 'we change the content and the revert the mode',
+    parent: ['exec', 'A'],
+    ours: ['plain', 'B'],
+    exitCode: 0,
+    outcome: 'reverted',
+  },
+  {
+    who: 'both change the content and we the mode',
+    parent: ['plain', 'B'],
+    ours: ['exec', 'B'],
+    exitCode: 1,
+    outcome: 'empty',
+  },
+  {
+    who: 'both change the content and the revert the mode',
+    parent: ['exec', 'B'],
+    ours: ['plain', 'B'],
+    exitCode: 0,
+    outcome: 'reverted',
+  },
+] as const;
+
+const revertTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'revert', '--no-edit', 'side']);
+  const repo = await openRepository({ cwd: ours });
+  const outcome = await repo.revert
+    .run({ commits: ['side'] })
+    .then((result) => result.kind, errorDataCode);
+  await repo.dispose();
+  return { exitCode, stderr, outcome };
+};
+
+/** The stop state without the commit ids, which carry the committer's clock. */
+const revertState = (dir: string) => {
+  const { head: _head, stopped: _stopped, ...rest } = twinState(dir);
+  return {
+    ...rest,
+    tree: git(dir, 'rev-parse', 'HEAD^{tree}'),
+    revertHead: existsSync(path.join(dir, '.git', 'REVERT_HEAD')),
+  };
+};
+
+describe.skipIf(!GIT_AVAILABLE)('revert interop — a side that changes the mode only', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('revert-mode-only');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  describe.each([
+    { kind: 'text', attributes: '' },
+    { kind: 'binary', attributes: '' },
+    { kind: 'text', attributes: 'f merge=custom' },
+    { kind: 'binary', attributes: 'f merge=custom' },
+  ] as const)('Given a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
+    const texts = REVERT_TEXTS[kind];
+
+    describe.each(REVERT_SIDES)('When $who', ({ parent, ours, exitCode, outcome }) => {
+      it('Then both tools keep the new content as an executable and run no driver', async () => {
+        // Arrange
+        await buildTwins(
+          pair,
+          withRest(
+            { f: [parent[0], texts[parent[1]]] },
+            { f: [ours[0], texts[ours[1]]] },
+            { f: ['plain', texts.A] },
+            attributes,
+          ),
+          [...IDENTITY_CONFIG, ['merge.custom.driver', MARKING_DRIVER]],
+        );
+        const sut = revertTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode, outcome });
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+        expect(onDisk(pair.peer, 'ran.txt')).toBeUndefined();
+        expect(revertState(pair.ours)).toEqual(revertState(pair.peer));
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('revert interop — local changes to a conflicted file', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('revert-held');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const BINARY = withRest(
+    { f: ['plain', 't\0'] },
+    { f: ['plain', 'o\0'] },
+    { f: ['plain', 'b\0'] },
+  );
+  const MODIFY_DELETE = withRest({}, { f: ['plain', 'B\n'] }, { f: ['plain', 'A\n'] });
+
+  describe.each([
+    { label: 'both change a binary file', history: BINARY, stages: '123' },
+    { label: 'the revert deletes the file we change', history: MODIFY_DELETE, stages: '12' },
+  ])('Given $label', ({ history, stages }) => {
+    describe.each([EDITED, DELETED])('And our file $state', (change) => {
+      describe('When both tools revert', () => {
+        it('Then both stop on the conflict and leave the file as it stands', async () => {
+          // Arrange
+          await buildTwins(pair, history, IDENTITY_CONFIG);
+          change.apply(pair, 'f');
+          const sut = revertTwins;
+
+          // Act
+          const result = await sut(pair);
+
+          // Assert
+          expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+          expect(stagesOf(pair.peer, 'f')).toBe(stages);
+          expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+          expect(onDisk(pair.peer, 'f')).toBe(change.expected);
+          expect(revertState(pair.ours)).toEqual(revertState(pair.peer));
+        });
+      });
+    });
+  });
+});

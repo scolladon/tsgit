@@ -135,6 +135,25 @@ export const buildTwins = async (
   await cp(peer, ours, { recursive: true, verbatimSymlinks: true });
 };
 
+/** The tree of `side` becomes the stashed work tree, over the base `side` grew from. */
+export const stashTheSide = (dir: string): void => {
+  const base = git(dir, 'rev-parse', 'side^').trim();
+  const index = runGit(['-C', dir, 'commit-tree', `${base}^{tree}`, '-p', base, '-m', 'index']);
+  const work = runGit([
+    '-C',
+    dir,
+    'commit-tree',
+    'side^{tree}',
+    '-p',
+    base,
+    '-p',
+    index.trim(),
+    '-m',
+    'WIP on main: c',
+  ]);
+  git(dir, 'stash', 'store', '-m', 'WIP on main: c', work.trim());
+};
+
 export interface TwinRuns {
   readonly exitCode: number;
   readonly stderr: string;
