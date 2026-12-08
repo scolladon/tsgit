@@ -57,7 +57,6 @@ import {
 import { flattenEscapedTree } from './flatten-tree.js';
 import { writeAutoMerge } from './internal/auto-merge-ref.js';
 import { limiterFor } from './internal/concurrency.js';
-import { lstatIfReachable } from './internal/fs-probes.js';
 import { indexPathRulesOf } from './internal/index-path-rules.js';
 import { joinPath } from './internal/join-working-tree-path.js';
 import { lazily } from './internal/lazily.js';
@@ -92,7 +91,6 @@ import {
   createWorkingTreeWriter,
   type WorkingTreeWriter,
 } from './internal/write-converted-entry.js';
-import { removeWorkingTreeFile } from './internal/write-working-tree-file.js';
 import { type MaterializeTreeResult, materializeTreeJudging } from './materialize-tree.js';
 import { mergeCollidingRenameSources } from './merge-colliding-rename-sources.js';
 import { readIndex } from './read-index.js';
@@ -160,19 +158,14 @@ type WrittenOutcome = Exclude<ChangedOutcome, { readonly status: 'resolved-delet
 export const isDeleted = (outcome: MergeOutcome): outcome is DeletedOutcome =>
   outcome.status === 'resolved-deleted';
 
-const isTrackedGitlink = async (ctx: Context, path: FilePath): Promise<boolean> => {
-  const { entries } = await readIndex(ctx);
-  return entries.some((entry) => entry.mode === FILE_MODE.GITLINK && escapedPathOf(entry) === path);
-};
-
-/** git's unlink_entry: a directory stays where a file is deleted, even an empty one; where a submodule is, it goes when empty. */
-const removeDeleted = async (ctx: Context, path: FilePath): Promise<void> => {
-  const abs = joinPath(requireWorkTree(ctx, 'merge'), path);
-  const occupant = await lstatIfReachable(ctx.fs, abs);
-  if (occupant?.isDirectory !== true) return removeWorkingTreeFile(ctx, path);
-  if (await isTrackedGitlink(ctx, path)) await removeGitlinkDirectory(ctx, abs, path);
-  else await removeDeletedFile(ctx, abs, path);
-};
+/** The paths the index tracks as gitlinks, read once and only if asked. */
+export const trackedGitlinks = (ctx: Context): (() => Promise<ReadonlySet<FilePath>>) =>
+  lazily(async () => {
+    const { entries } = await readIndex(ctx);
+    return new Set(
+      entries.filter(({ mode }) => mode === FILE_MODE.GITLINK).map((entry) => escapedPathOf(entry)),
+    );
+  });
 
 /**
  * Validate then remove one deleted outcome. Every outcome path is sourced from
@@ -189,18 +182,18 @@ export const removeChangedOutcome = async (
   outcome: DeletedOutcome,
   scanner: LeadingPathScanner,
   surviving: SurvivingDirectories,
+  gitlinks = trackedGitlinks(ctx),
 ): Promise<void> => {
   validateTreePath(outcome.path, FILE_MODE.REGULAR);
   if (hasEscapedBytes(outcome.path)) return;
   if (await scanner.hasSymlinkedLeadingPath(outcome.path)) return;
-  await removeDeleted(ctx, outcome.path);
-  await pruneEmptiedDirectories(
-    ctx,
-    // Stryker disable next-line StringLiteral: equivalent — removeWorkingTreeFile above already required the work tree and threw under its own operation name.
-    requireWorkTree(ctx, 'removeChangedOutcome'),
-    [outcome.path],
-    surviving,
-  );
+  // Stryker disable next-line StringLiteral: equivalent — a merge refuses a repository with no work tree before any write, so the operation name is never rendered.
+  const workdir = requireWorkTree(ctx, 'merge');
+  // git's unlink_entry: a deleted submodule's directory goes when empty and nothing else there does; a directory stays where a file is deleted.
+  const isSubmodule = (await gitlinks()).has(outcome.path);
+  const remove = isSubmodule ? removeGitlinkDirectory : removeDeletedFile;
+  await remove(ctx, joinPath(workdir, outcome.path), outcome.path);
+  await pruneEmptiedDirectories(ctx, workdir, [outcome.path], surviving);
 };
 
 /** The paths the merge writes: every written outcome, and each file a conflict leaves. An outcome the merge leaves alone may be absent from disk. */
@@ -224,6 +217,7 @@ export const removeDisplacedFile = async (ctx: Context, conflict: MergeConflict)
   // path; a submodule's directory goes only when empty, its files being the user's.
   if (await createLeadingPathScanner(ctx).hasSymlinkedLeadingPath(path)) return;
   const remove = ourMode === FILE_MODE.GITLINK ? removeGitlinkDirectory : removeDeletedFile;
+  // Stryker disable next-line StringLiteral: equivalent — a merge refuses a repository with no work tree before any write, so the operation name is never rendered.
   await remove(ctx, joinPath(requireWorkTree(ctx, 'merge'), path), path);
 };
 
@@ -269,7 +263,10 @@ const writeConflictWorktree = async (
     // Stryker disable next-line ArrayDeclaration: equivalent — with no deletion the surviving set is never read.
     deleted.length === 0 ? [] : survivingPathsOf(touched, files),
   );
-  for (const outcome of deleted) await removeChangedOutcome(ctx, outcome, scanner, surviving);
+  const gitlinks = trackedGitlinks(ctx);
+  for (const outcome of deleted) {
+    await removeChangedOutcome(ctx, outcome, scanner, surviving, gitlinks);
+  }
   const displacing = conflicts.filter(({ path }) => !leftAlone.has(path));
   for (const conflict of displacing) await removeDisplacedFile(ctx, conflict);
   const writer = await createMergeResultWriter(ctx, outcomes, conflicts);

@@ -108,6 +108,7 @@ const newlyHiddenPaths = (
         .filter((path) => !sparse(path));
 
 const occupantScopeOf = (ctx: Context): ClashScope => ({
+  // Stryker disable next-line StringLiteral: equivalent — a merge refuses a repository with no work tree before any write, so the operation name is never rendered.
   workdir: requireWorkTree(ctx, 'merge'),
   removed: new Set(),
   isIgnoredPath: createIgnoredProbe(ctx),
@@ -185,6 +186,7 @@ const hiddenWrites = async ({
  * with all it holds. One beyond a link at a leading directory stays: it is not in the work tree.
  */
 export const removeHiddenDirectories = async (ctx: Context, stop: WrittenStop): Promise<void> => {
+  // Stryker disable next-line StringLiteral: equivalent — a merge refuses a repository with no work tree before any write, so the operation name is never rendered.
   const workdir = requireWorkTree(ctx, 'merge');
   const scanner = createLeadingPathScanner(ctx);
   for (const path of await hiddenWrites(stop)) {

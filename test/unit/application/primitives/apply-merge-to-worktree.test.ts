@@ -3486,6 +3486,34 @@ describe('removeChangedOutcome', () => {
       });
     });
   });
+
+  describe.each([
+    ['a submodule', FILE_MODE.GITLINK, true],
+    ['a file', FILE_MODE.REGULAR, false],
+  ] as const)('Given a file standing where the index tracks %s', (_label, mode, kept) => {
+    describe('When removeChangedOutcome runs', () => {
+      it(`Then the file ${kept ? 'stays' : 'is gone'}`, async () => {
+        // Arrange
+        const ctx = await buildSeededContext({
+          index: index([indexEntry('p', SUBMODULE_HEAD, mode)]),
+        });
+        const file = `${ctx.layout.workDir}/p`;
+        await ctx.fs.writeUtf8(file, 'mine\n');
+        const sut = removeChangedOutcome;
+
+        // Act
+        await sut(
+          ctx,
+          { status: 'resolved-deleted', path: 'p' as FilePath },
+          createLeadingPathScanner(ctx),
+          survivingDirectoriesOf([]),
+        );
+
+        // Assert
+        expect(await ctx.fs.exists(file)).toBe(kept);
+      });
+    });
+  });
 });
 
 const gitlinkAgainstFileConflict = (path: string): MergeConflict => ({

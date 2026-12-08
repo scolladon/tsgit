@@ -30,6 +30,7 @@ import {
   removeChangedOutcome,
   removeDisplacedFile,
   survivingPathsOf,
+  trackedGitlinks,
 } from '../../primitives/apply-merge-to-worktree.js';
 import {
   findTrackedBeyondSymlink,
@@ -294,8 +295,9 @@ export const writeConflictingWorkingTree = async (
     .filter(isFileGroup);
   const files = groups.flat();
   const surviving = survivingFor(deleted, touched, files, matcher);
+  const gitlinks = trackedGitlinks(ctx);
   await runBounded(ctx, deleted, (outcome) =>
-    removeChangedOutcome(ctx, outcome, scanner, surviving),
+    removeChangedOutcome(ctx, outcome, scanner, surviving, gitlinks),
   );
   const displacing = conflicts.filter(({ path }) => !leftAlone.has(path));
   await runBounded(ctx, displacing, (conflict) => removeDisplacedFile(ctx, conflict));
