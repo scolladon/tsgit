@@ -11,6 +11,7 @@
  *   interopSurface: merge
  */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -19,15 +20,18 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { errorDataCode } from '../../src/domain/error-data-code.js';
 import type { AuthorIdentity } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import { forgetRevision } from './merge-twin-fixtures.js';
 
 const EPOCH = 1_700_000_000;
 const IDENTITY: AuthorIdentity = {
@@ -111,8 +115,26 @@ const change =
     edit(dir, file, from, to);
 const chmodX =
   (file: string): Step =>
-  (dir) =>
+  (dir) => {
     dated(['-C', dir, 'update-index', '--chmod=+x', file]);
+    if (process.platform !== 'win32') chmodSync(path.join(dir, file), 0o755);
+  };
+
+const addExecutable =
+  (file: string, content: string): Step =>
+  (dir) => {
+    put(file, content)(dir);
+    dated(['-C', dir, 'add', file]);
+    chmodX(file)(dir);
+  };
+const unlink =
+  (file: string): Step =>
+  (dir) =>
+    unlinkSync(path.join(dir, file));
+const forgetBlob =
+  (file: string): Step =>
+  (dir) =>
+    forgetRevision(dir, `HEAD:${file}`);
 
 /** `big` and `y` at the base; `side` then `main` each apply their steps in one commit. */
 const buildScenario = (
@@ -466,6 +488,359 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
 
         // Assert
         expect(snapshot(ours)).toEqual(snapshot(theirs));
+      });
+    });
+  });
+
+  const stagesIn = (dir: string): ReadonlyArray<string> =>
+    git(dir, 'ls-files', '--format=%(objectmode) %(stage) %(path)').split('\n');
+  const BINARY = [put('big', '1\n2\n3\n4\0\n5\n6\n7\n8\n')] as const;
+  const RENAME_AND_EDIT = [mv('big', 'g'), change('g', '1\n', 'one\n')] as const;
+  const EDIT_SOURCE = [change('big', '1\n', 'one\n')] as const;
+  describe.each([
+    ['a mode-only source against a rename with an edit', [chmodX('big')], RENAME_AND_EDIT, 'g'],
+    ['a rename with an edit against a mode-only source', RENAME_AND_EDIT, [chmodX('big')], 'g'],
+    [
+      'a rename with a mode change against an edit',
+      [mv('big', 'g'), chmodX('g')],
+      EDIT_SOURCE,
+      'g',
+    ],
+    [
+      'an edit against a rename with a mode change',
+      EDIT_SOURCE,
+      [mv('big', 'g'), chmodX('g')],
+      'g',
+    ],
+    [
+      'two renames to one path, one mode-only',
+      [mv('big', 'g'), chmodX('g')],
+      [mv('big', 'g'), change('g', '1\n', 'one\n')],
+      'g',
+    ],
+    [
+      'two renames to one path, the edit first',
+      [mv('big', 'g'), change('g', '1\n', 'one\n')],
+      [mv('big', 'g'), chmodX('g')],
+      'g',
+    ],
+    [
+      'a renamed directory against a mode-only file inside it',
+      [mv('dir', 'newdir'), change('newdir/a', '1\n', 'one\n')],
+      [chmodX('dir/a')],
+      'newdir/a',
+    ],
+    [
+      'a mode-only file inside a directory the other side renamed',
+      [chmodX('dir/a')],
+      [mv('dir', 'newdir'), change('newdir/a', '1\n', 'one\n')],
+      'newdir/a',
+    ],
+  ] as const)('Given %s, binary', (_label, sideSteps, mainSteps, merged) => {
+    describe('When both tools merge the side', () => {
+      it("Then the tree, index stages and files match git's", async () => {
+        // Arrange
+        const theirs = buildScenario(sideSteps, mainSteps, [
+          ...IN_DIR,
+          put('dir/a', '1\n2\n3\n4\0\n5\n6\n7\n8\n'),
+          ...BINARY,
+        ]);
+        const ours = await copyOf(theirs);
+        const peer = tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
+        const repo = await openRepository({ cwd: ours });
+        const sut = repo.merge.run;
+
+        // Act
+        await sut({ rev: 'side', author: IDENTITY, committer: IDENTITY });
+        await repo.dispose();
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(stagesIn(theirs)).toContain(`100755 0 ${merged}`);
+        expect(snapshot(ours)).toEqual(snapshot(theirs));
+      });
+    });
+  });
+
+  const SOURCE_DRIVER = [
+    put('.gitattributes', 'big merge=custom\n'),
+    configure('merge.custom.driver', 'echo ran > ran.txt; cp %B %A'),
+  ] as const;
+  const ADD_AT_TARGET = [change('big', '1\n', 'one\n'), put('g', 'x\ny\n')] as const;
+  describe.each([
+    ['binary', BINARY],
+    ['driven', SOURCE_DRIVER],
+  ] as const)('Given a rename/add whose source is settled by mode, %s', (_kind, baseSteps) => {
+    describe.each([
+      ['they rename', [mv('big', 'g'), chmodX('g')], ADD_AT_TARGET, '100755 3 g'],
+      ['we rename', ADD_AT_TARGET, [mv('big', 'g'), chmodX('g')], '100755 2 g'],
+    ] as const)('When %s and both tools merge the side', (_who, sideSteps, mainSteps, renamed) => {
+      it("Then the tree, index stages and files match git's", async () => {
+        // Arrange
+        const theirs = buildScenario(sideSteps, mainSteps, baseSteps);
+        const ours = await copyOf(theirs);
+        const peer = tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
+        const repo = await openRepository({ cwd: ours });
+        const sut = repo.merge.run;
+
+        // Act
+        await sut({ rev: 'side', author: IDENTITY, committer: IDENTITY });
+        await repo.dispose();
+
+        // Assert
+        expect(peer.exitCode).toBe(1);
+        expect(stagesIn(theirs)).toContain(renamed);
+        expect(snapshot(ours)).toEqual(snapshot(theirs));
+      });
+    });
+  });
+
+  const autoMergeOf = (dir: string): string | undefined =>
+    existsSync(path.join(dir, '.git', 'AUTO_MERGE'))
+      ? readFileSync(path.join(dir, '.git', 'AUTO_MERGE'), 'utf8')
+      : undefined;
+  const BOTH_EDIT = [
+    [mv('big', 'b'), change('b', '7\n', 'SEVEN\n')],
+    [mv('big', 'a'), change('a', '7\n', 'seven\n')],
+  ] as const;
+  const APART_EDIT = [
+    [mv('big', 'b'), change('b', '1\n', 'one\n')],
+    [mv('big', 'a'), change('a', '7\n', 'seven\n')],
+  ] as const;
+  const THEIRS_EXEC = [
+    [mv('big', 'b'), change('b', '7\n', 'SEVEN\n'), chmodX('b')],
+    [mv('big', 'a'), change('a', '7\n', 'seven\n')],
+  ] as const;
+  const MERGED_BY_DRIVER = [
+    put('.gitattributes', 'big merge=custom\n'),
+    configure('merge.custom.driver', 'echo driven >> %A; exit 1'),
+  ] as const;
+  const KEEPS_OURS_BY_DRIVER = [
+    put('.gitattributes', 'big merge=custom\n'),
+    configure('merge.custom.driver', 'exit 1'),
+  ] as const;
+  describe.each([
+    ['both edited the same line', BOTH_EDIT, [], false, '100644 2 a'],
+    ['both edited apart, merged clean', APART_EDIT, [], false, '100644 2 a'],
+    ['both edited a binary', BOTH_EDIT, BINARY, false, '100644 2 a'],
+    [
+      'both edited, a driver conflicting with bytes of its own',
+      BOTH_EDIT,
+      MERGED_BY_DRIVER,
+      false,
+      '100644 2 a',
+    ],
+    [
+      'both edited, a driver conflicting with our bytes',
+      BOTH_EDIT,
+      KEEPS_OURS_BY_DRIVER,
+      false,
+      '100644 2 a',
+    ],
+    ['a binary whose exec bit only they set', THEIRS_EXEC, BINARY, true, '100755 2 a'],
+  ] as const)(
+    'Given rename/rename to two paths, %s',
+    (_label, [sideSteps, mainSteps], baseSteps, posixOnly, ourStage) => {
+      describe.each(['merge', 'cherry-pick'] as const)('When both tools run %s', (command) => {
+        it.skipIf(posixOnly && process.platform === 'win32')(
+          "Then the stages, files and AUTO_MERGE match git's",
+          async () => {
+            // Arrange
+            const theirs = buildScenario(sideSteps, mainSteps, baseSteps);
+            const ours = await copyOf(theirs);
+            const peer = tryRunGitWithExit(['-C', theirs, command, 'side'], { env: DATED_ENV });
+            const repo = await openRepository({ cwd: ours });
+
+            // Act
+            if (command === 'merge') {
+              await repo.merge.run({ rev: 'side', author: IDENTITY, committer: IDENTITY });
+            } else {
+              await repo.cherryPick.run({ commits: ['side'] });
+            }
+            await repo.dispose();
+
+            // Assert
+            expect(peer.exitCode).toBe(1);
+            expect(stagesIn(theirs)).toContain(ourStage);
+            expect(snapshot(ours)).toEqual(snapshot(theirs));
+            expect(autoMergeOf(ours)).toBe(autoMergeOf(theirs));
+          },
+        );
+      });
+    },
+  );
+
+  const WITH_E = [...IN_DIR, put('e/y', 'A\nB\nC\nD\nE\nF\nG\nH\n')] as const;
+  const MOVE_INTO_DIR = [mv('e/y', 'dir/n')] as const;
+  const MOVE_DIR = [mv('dir', 'newdir')] as const;
+  describe.each([
+    [
+      'theirs edits the file and renames the directory',
+      [...MOVE_DIR, change('e/y', 'H\n', 'theirs\n')],
+      MOVE_INTO_DIR,
+      false,
+    ],
+    [
+      'theirs makes the file executable and renames the directory',
+      [...MOVE_DIR, chmodX('e/y')],
+      MOVE_INTO_DIR,
+      true,
+    ],
+    [
+      'both edit the file apart and theirs renames the directory',
+      [...MOVE_DIR, change('e/y', 'H\n', 'theirs\n')],
+      [...MOVE_INTO_DIR, change('dir/n', 'A\n', 'ours\n')],
+      false,
+    ],
+    [
+      'ours edits the file and renames the directory',
+      MOVE_INTO_DIR,
+      [...MOVE_DIR, change('e/y', 'H\n', 'ours\n')],
+      false,
+    ],
+    [
+      'ours makes the file executable and renames the directory',
+      MOVE_INTO_DIR,
+      [...MOVE_DIR, chmodX('e/y')],
+      true,
+    ],
+  ] as const)(
+    'Given one side renames a file into a directory the other renames, where %s',
+    (_label, sideSteps, mainSteps, posixOnly) => {
+      describe.each(['merge', 'cherry-pick'] as const)('When both tools run %s', (command) => {
+        it.skipIf(posixOnly && process.platform === 'win32')(
+          'Then both stop with the same stages and the merged file at its moved path',
+          async () => {
+            // Arrange
+            const theirs = buildScenario(sideSteps, mainSteps, WITH_E);
+            const ours = await copyOf(theirs);
+            const peer = tryRunGitWithExit(['-C', theirs, command, 'side'], { env: DATED_ENV });
+            const repo = await openRepository({ cwd: ours });
+            const sut = {
+              merge: () => repo.merge.run({ rev: 'side', author: IDENTITY, committer: IDENTITY }),
+              'cherry-pick': () => repo.cherryPick.run({ commits: ['side'] }),
+            }[command];
+
+            // Act
+            const result = await sut();
+            await repo.dispose();
+
+            // Assert
+            expect([peer.exitCode, result.kind]).toEqual([1, 'conflict']);
+            expect(existsSync(path.join(theirs, 'newdir/n'))).toBe(true);
+            expect(snapshot(ours)).toEqual(snapshot(theirs));
+            expect(autoMergeOf(ours)).toBe(autoMergeOf(theirs));
+          },
+        );
+      });
+    },
+  );
+
+  const RENAME_DELETE = [[rm('big')], [mv('big', 'big2')], []] as const;
+  const RENAMED_APART = [[mv('big', 'b')], [mv('big', 'a')], []] as const;
+  const DIRECTORY_RENAME = [
+    [addExecutable('dir/n', 'new\n')],
+    [mv('dir', 'newdir'), put('newdir/n', 'new\n')],
+    IN_DIR,
+  ] as const;
+  const LOCAL = 'local\n';
+  describe.each([
+    [
+      'the file we renamed and they deleted, edited',
+      RENAME_DELETE,
+      'big2',
+      put('big2', LOCAL),
+      LOCAL,
+    ],
+    [
+      'the file we renamed and they deleted, its blob missing',
+      RENAME_DELETE,
+      'big2',
+      forgetBlob('big2'),
+      LINES,
+    ],
+    ['our destination of two renames, edited', RENAMED_APART, 'a', put('a', LOCAL), LOCAL],
+    [
+      'an untracked file at the source of two renames',
+      RENAMED_APART,
+      'big',
+      put('big', LOCAL),
+      LOCAL,
+    ],
+    [
+      'our file a directory rename brings theirs onto, edited',
+      DIRECTORY_RENAME,
+      'newdir/n',
+      put('newdir/n', LOCAL),
+      LOCAL,
+    ],
+    [
+      'our file a directory rename brings theirs onto, deleted',
+      DIRECTORY_RENAME,
+      'newdir/n',
+      unlink('newdir/n'),
+      undefined,
+    ],
+    [
+      'our file a directory rename brings theirs onto, its blob missing',
+      DIRECTORY_RENAME,
+      'newdir/n',
+      forgetBlob('newdir/n'),
+      'new\n',
+    ],
+  ] as const)('Given %s', (_label, [sideSteps, mainSteps, baseSteps], file, disturb, expected) => {
+    describe('When both tools merge the side', () => {
+      it('Then both stop on the conflict and leave the file as it stands', async () => {
+        // Arrange
+        const theirs = buildScenario(sideSteps, mainSteps, baseSteps);
+        const ours = await copyOf(theirs);
+        for (const dir of [theirs, ours]) disturb(dir);
+        const peer = tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
+        const repo = await openRepository({ cwd: ours });
+        const sut = repo.merge.run;
+
+        // Act
+        const result = await sut({ rev: 'side', author: IDENTITY, committer: IDENTITY });
+        await repo.dispose();
+
+        // Assert
+        expect([peer.exitCode, result.kind]).toEqual([1, 'conflict']);
+        expect(git(theirs, 'ls-tree', 'AUTO_MERGE', file)).toBe(
+          git(theirs, 'ls-tree', 'HEAD', file),
+        );
+        expect(worktreeFiles(theirs)[path.normalize(file)]).toBe(expected);
+        expect(snapshot(ours)).toEqual(snapshot(theirs));
+        expect(autoMergeOf(ours)).toBe(autoMergeOf(theirs));
+      });
+    });
+  });
+
+  describe('Given a renamed file, edited, where they edit its source and add that blob there as an executable', () => {
+    describe('When both tools merge the side', () => {
+      it('Then both refuse and the edit stays', async () => {
+        // Arrange
+        const theirs = buildScenario(
+          [change('big', '1\n', 'one\n'), addExecutable('g', LINES.replace('1\n', 'one\n'))],
+          [mv('big', 'g')],
+        );
+        const ours = await copyOf(theirs);
+        for (const dir of [theirs, ours]) put('g', LOCAL)(dir);
+        const peer = tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
+        const repo = await openRepository({ cwd: ours });
+        const sut = repo.merge.run;
+
+        // Act
+        const result = await sut({ rev: 'side', author: IDENTITY, committer: IDENTITY }).catch(
+          errorDataCode,
+        );
+        await repo.dispose();
+
+        // Assert
+        expect(peer.stderr).toContain('would be overwritten by merge:\n\tg\n');
+        expect(result).toBe('WORKING_TREE_DIRTY');
+        expect(worktreeFiles(theirs).g).toBe(LOCAL);
+        expect(snapshot(ours)).toEqual(snapshot(theirs));
+        expect(autoMergeOf(ours)).toBe(autoMergeOf(theirs));
       });
     });
   });

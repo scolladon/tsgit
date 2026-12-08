@@ -79,7 +79,11 @@ import {
 } from './internal/read-gitattributes.js';
 import { requireWorkTree } from './internal/repo-state.js';
 import { type IsVerified, NOTHING_VERIFIED } from './internal/smudge-racily-clean.js';
-import { upToDateKinds, withEntryKinds } from './internal/sparse-entry-kinds.js';
+import {
+  isHiddenByPatterns,
+  upToDateKinds,
+  withEntryKinds,
+} from './internal/sparse-entry-kinds.js';
 import { judgeMovers, warnLeftDespiteSparse } from './internal/sparse-left-dirty.js';
 import { type StaleRule, upgradeStaleNoops } from './internal/stale-entries.js';
 import { carryStagedChanges } from './internal/two-way-carry.js';
@@ -425,7 +429,7 @@ interface CarriedOpts {
   readonly allTarget: ReadonlyArray<TargetEntry>;
   /** Stage-0 entries git keeps untouched. */
   readonly carried: ReadonlyArray<IndexEntry>;
-  /** Work files a directory replaces without a content check, as git does under sparse checkout. */
+  /** Work files removed without a content check, as git does under sparse checkout: a directory replaces them, or the target deletes a hidden one. */
   readonly removals: ReadonlyArray<ChangesetEntry>;
   /** Out-of-pattern entries whose work file is not up to date: kept in place, then warned about. */
   readonly leftDirty: ReadonlyArray<IndexEntry>;
@@ -725,7 +729,17 @@ const shadowedByFile = async (
   return shadowed;
 };
 
-/** The replaced files still on disk, each as a deletion with no previous version to compare. */
+/** The deletion of an entry, with no previous version to compare. */
+const deletionOf = (entry: IndexEntry): ChangesetEntry => ({
+  kind: 'delete',
+  ...pathFields(entry),
+  mode: entry.mode,
+  id: undefined,
+  previousId: undefined,
+  previousMode: entry.mode,
+});
+
+/** The replaced files still on disk, as deletions. */
 const removalsOf = async (
   ctx: Context,
   workdir: string,
@@ -735,14 +749,7 @@ const removalsOf = async (
   for (const entry of replaced) {
     const stat = await lstatIfReachable(ctx.fs, joinPath(workdir, escapedPathOf(entry)));
     if (stat === undefined || stat.isDirectory) continue;
-    removals.push({
-      kind: 'delete',
-      ...pathFields(entry),
-      mode: entry.mode,
-      id: undefined,
-      previousId: undefined,
-      previousMode: entry.mode,
-    });
+    removals.push(deletionOf(entry));
   }
   return removals;
 };
@@ -909,12 +916,41 @@ const judgeCarry = async (
   };
 };
 
+/**
+ * What becomes of a skip-worktree file outside the sparse patterns where the target deletes its
+ * path: git's checkout unlinks it without comparing its content, its plumbing leaves it behind.
+ */
+export type HiddenDeletions = 'leave' | 'remove';
+
+interface HiddenScope {
+  readonly opts: MaterializeTreeOpts;
+  readonly stageZero: ReadonlyArray<IndexEntry>;
+  readonly allTarget: ReadonlyArray<TargetEntry>;
+  readonly agreed: (key: IndexPathKey) => boolean;
+}
+
+/** The entries the sparse patterns hide whose path HEAD has and the target lacks. */
+const hiddenDeletedEntries = ({
+  opts: { sparse },
+  stageZero,
+  allTarget,
+  agreed,
+}: HiddenScope): ReadonlyArray<IndexEntry> => {
+  if (sparse === undefined) return [];
+  const inTarget = keysOf(allTarget);
+  return stageZero.filter((e) => {
+    const key = indexPathKey(e);
+    return isHiddenByPatterns(e, sparse) && !agreed(key) && !inTarget.has(key);
+  });
+};
+
 /** Applies the two-way merge of a branch switch: refuses, or sets the kept paths aside. */
 const carryHeadAgreement = async (
   ctx: Context,
   workdir: string,
   opts: MaterializeTreeOpts,
   allTarget: ReadonlyArray<TargetEntry>,
+  hidden: HiddenDeletions,
 ): Promise<CarriedOpts> => {
   if (opts.headTree === undefined) return nothingCarried(opts, allTarget);
   const stageZero = opts.currentIndex.entries.filter((e) => e.flags.stage === 0);
@@ -930,8 +966,12 @@ const carryHeadAgreement = async (
     allTarget,
   });
   const resolved = await resolveCarryCollisions(ctx, workdir, opts, partition);
+  const hiddenDeleted =
+    hidden === 'remove' ? hiddenDeletedEntries({ opts, stageZero, allTarget, agreed }) : [];
+  const carried = carriedOptsOf(opts, allTarget, carrySplitOf(stageZero, partition, resolved));
   return {
-    ...carriedOptsOf(opts, allTarget, carrySplitOf(stageZero, partition, resolved)),
+    ...carried,
+    removals: [...carried.removals, ...hiddenDeleted.map(deletionOf)],
     leftDirty,
     verifiedClean,
   };
@@ -1055,16 +1095,17 @@ const assembleIndexEntries = (
   return sortIndexEntries([...inScope, ...carried, ...plan.excluded.map(skipWorktreeEntry)]);
 };
 
-/** `materializeTree` with the routine that judges a stale entry named; not part of the public surface. */
+/** `materializeTree` with the routine that judges a stale entry and the fate of hidden deletions named; not part of the public surface. */
 export const materializeTreeJudging = async (
   ctx: Context,
   requested: MaterializeTreeOpts,
   staleRule: StaleRule,
+  hidden: HiddenDeletions = 'leave',
 ): Promise<JudgedMaterialization> => {
   const workdir = requireWorkTree(ctx, 'materializeTree');
   const fullTarget = await collectTargetEntries(ctx, requested.targetTree);
   const options = await withGitlinkDirectories(ctx, requested, fullTarget);
-  const carry = await carryHeadAgreement(ctx, workdir, options, fullTarget);
+  const carry = await carryHeadAgreement(ctx, workdir, options, fullTarget, hidden);
   const { opts, allTarget, carried, removals, leftDirty, verifiedClean } = carry;
   const plan = planMaterialize(allTarget, opts);
   validateExcludedPaths(ctx, plan.excluded);

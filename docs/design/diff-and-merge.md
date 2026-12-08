@@ -321,6 +321,8 @@ interface MergeConflict {
    * Phase 7 synthesizes bytes from the relevant ObjectId via `readObject` when materializing.
    */
   readonly conflictContent?: Uint8Array;
+  /** The blob settled without a content merge, when only the modes clash or a directory rename moved the file; the file holds it, with no `conflictContent`. */
+  readonly mergedId?: ObjectId;
 }
 
 /** The per-path outcome of a three-way tree merge. */
@@ -373,7 +375,13 @@ type ContentMergeResult =
        */
       readonly id?: ObjectId;
     }
-  | { readonly status: 'conflict'; readonly markedBytes: Uint8Array; readonly conflictType: 'content' | 'binary' };
+  | {
+      readonly status: 'conflict';
+      readonly markedBytes: Uint8Array;
+      readonly conflictType: 'content' | 'binary';
+      /** Ours' blob, when `markedBytes` are its own. */
+      readonly id?: ObjectId;
+    };
 ```
 
 **Design decisions — Merge types:**
@@ -669,11 +677,10 @@ interface ContentMergeContext {
   readonly ourId: ObjectId;
   readonly theirId: ObjectId;
   /**
-   * Modes for the three sides. Included so Phase 7 `merge` primitive can short-circuit
-   * mode-only changes (skip content merge when ourId === baseId but mode differs), route
-   * symlinks (`120000`) through target-validation logic, and log accurate context.
-   * Gitlinks (`160000`) never reach this callback (see §8.4), so modes here are always
-   * `100644`, `100755`, or `120000`.
+   * Modes for the three sides, for context. The caller has no mode-only change to
+   * short-circuit: `mergeTrees` settles a path by blob id before it calls the merger.
+   * Only two regular files reach this callback, so the sides' modes are `100644` or
+   * `100755`. A base of another kind is withheld.
    */
   readonly baseMode?: FileMode;   // absent for add-add
   readonly ourMode: FileMode;
@@ -685,8 +692,9 @@ function mergeTrees(
   ours: FlatTree | undefined,
   theirs: FlatTree | undefined,
   /**
-   * Content merger — invoked iff (base is present) AND (ours and theirs both differ from base)
-   * AND (ours differs from theirs) AND (entry kind is a regular file or symlink — NOT gitlink).
+   * Content merger — invoked iff ours and theirs are both regular files AND no two of the
+   * three blob ids (base, ours, theirs) agree; with no base, iff ours' and theirs' ids differ.
+   * When two ids agree `mergeTrees` takes the settled id, and the modes merge on their own.
    * For gitlinks (mode '160000'), `mergeTrees` records a 'gitlink' conflict without invoking
    * the callback (see §8.4).
    *
@@ -752,8 +760,8 @@ Where X/Y/Z denote distinct (id, mode) tuples. "resolved" means the outcome has 
 - If all three sides share the same mode → that mode is used.
 - If exactly one side changed mode and the other agrees with base → the changed side's mode is used.
 - If both sides changed mode identically → the new mode is used.
-- If both sides changed mode differently **within the same kind** (e.g., `100644` vs `100755` on a regular file) → mode sub-conflict, represented as `ConflictType: 'type-change'` (the row's content resolution is discarded; no `resolved-*` outcome is produced for this path).
-- If the kinds differ at all (file ↔ symlink, file ↔ gitlink, etc.) → `ConflictType: 'type-change'` (handled before the content-id table; see `isSameKind` in §5.1).
+- If both sides took different modes **within the same kind**, neither of them the base's (a base of another kind, or none) → a `content` or `add-add` conflict whose `mergedId` is the id the blobs settled on.
+- If the two sides are of different kinds (file, symlink, gitlink) → `ConflictType: 'distinct-types'`. Two gitlinks over a base of another kind are the one `type-change` left.
 
 ### 8.2 Mode-Only Changes
 
@@ -761,7 +769,7 @@ Two same-id entries with different modes (e.g., `100644` vs `100755`) within the
 
 - Same kind, both ours and theirs changed mode identically → `resolved` with the new mode.
 - Same kind, ours changed mode, theirs didn't → `resolved` with ours' mode.
-- Same kind, ours changed mode one way, theirs another → mode sub-conflict. Phase 5 represents this as a `type-change` conflict since conflict markers don't express mode changes.
+- Same kind, ours changed mode one way, theirs another → the mode conflict of §8.1. Conflict markers don't express mode changes, so the file holds the settled blob at ours' mode.
 
 ### 8.3 Directory vs File at Same Path
 
@@ -774,7 +782,7 @@ Gitlinks reference a commit in a sub-repository by SHA. They have no byte conten
 - **Unchanged / one-side-changed / same-side-change:** classified and resolved like any other entry (no `contentMerger` invocation needed).
 - **Modify-modify with same new id on both sides:** `resolved-known` with that id.
 - **Modify-modify with different new ids on both sides:** `ConflictType: 'gitlink'`. The callback is NEVER invoked for gitlinks, even in the otherwise-content-mergeable "base + both sides modified differently" row of the decision table.
-- **Mode change involving gitlink:** mode `160000` is its own kind — changing between `160000` and any file/symlink mode is a `type-change`. This is already covered by §5.1's `isSameKind`.
+- **Mode change involving gitlink:** mode `160000` is its own kind — a gitlink on one side and a file or a symlink on the other is a `distinct-types` conflict (§8.1).
 
 **PRD alignment:** The v1 scope (PRD §3) excludes submodule _commands_ (no `submodule add`, `submodule update`, etc.), but the domain must still handle trees that contain gitlinks sanely — a repo might already have gitlink entries when tsgit clones or reads it. Phase 5's behavior: structurally correct, no auto-merge of commit SHAs, conflicts recorded with enough data for a tool/human to resolve.
 

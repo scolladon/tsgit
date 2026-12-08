@@ -29,6 +29,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import {
   GIT_AVAILABLE,
@@ -39,8 +40,25 @@ import {
   runGitEnv,
   topReflogSubject,
   tryRunGit,
+  tryRunGitWithExit,
   writeTreeOf,
 } from './interop-helpers.js';
+import {
+  buildTwins,
+  DELETED,
+  EDITED,
+  entryIn,
+  IDENTITY_CONFIG,
+  MARKING_DRIVER,
+  modeOnlySides,
+  onDisk,
+  POSIX,
+  stagesOf,
+  TEXTS,
+  type TwinRuns,
+  twinState,
+  withRest,
+} from './merge-twin-fixtures.js';
 
 const AUTHOR = {
   name: 'Ada',
@@ -310,3 +328,125 @@ function buildMergeRepo(dir: string): string {
   git(dir, 'checkout', '-q', 'main');
   return mergeId;
 }
+
+// ── mode-only sides and held paths, against twin histories ──────────────────
+
+const revertTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'revert', '--no-edit', 'side']);
+  const repo = await openRepository({ cwd: ours });
+  const outcome = await repo.revert
+    .run({ commits: ['side'] })
+    .then((result) => result.kind, errorDataCode);
+  await repo.dispose();
+  return { exitCode, stderr, outcome };
+};
+
+/**
+ * The stop state without the commit ids, which carry the committer's clock. An empty revert leaves
+ * git's message behind and none of tsgit's, so only a conflict's message counts.
+ */
+const revertState = (dir: string) => {
+  const { head: _head, stopped: _stopped, message, ...rest } = twinState(dir);
+  const revertHead = existsSync(path.join(dir, '.git', 'REVERT_HEAD'));
+  return {
+    ...rest,
+    tree: git(dir, 'rev-parse', 'HEAD^{tree}'),
+    revertHead,
+    message: revertHead ? message : undefined,
+  };
+};
+
+describe.skipIf(!GIT_AVAILABLE)('revert interop — a side that changes the mode only', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('revert-mode-only');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  describe.each([
+    { kind: 'binary', attributes: '' },
+    { kind: 'text', attributes: 'f merge=custom' },
+    { kind: 'binary', attributes: 'f merge=custom' },
+  ] as const)('Given a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
+    const texts = TEXTS[kind];
+
+    // `side`, the commit to revert, is the merge base, and its parent holds what the revert brings back.
+    describe.each(modeOnlySides('the revert'))('When $who', ({ us, them, settled }) => {
+      it('Then both tools keep the new content as an executable and run no driver', async () => {
+        // Arrange
+        await buildTwins(
+          pair,
+          withRest(
+            { f: [them[0], texts[them[1]]] },
+            { f: [us[0], texts[us[1]]] },
+            { f: ['plain', texts.A] },
+            attributes,
+          ),
+          [...IDENTITY_CONFIG, ['merge.custom.driver', MARKING_DRIVER]],
+        );
+        const sut = revertTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject(
+          settled ? { exitCode: 1, outcome: 'empty' } : { exitCode: 0, outcome: 'reverted' },
+        );
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+        expect(onDisk(pair.peer, 'ran.txt')).toBeUndefined();
+        expect(revertState(pair.ours)).toEqual(revertState(pair.peer));
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('revert interop — local changes to a conflicted file', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('revert-held');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const BINARY = withRest(
+    { f: ['plain', 't\0'] },
+    { f: ['plain', 'o\0'] },
+    { f: ['plain', 'b\0'] },
+  );
+  const MODIFY_DELETE = withRest({}, { f: ['plain', 'B\n'] }, { f: ['plain', 'A\n'] });
+
+  const HELD_ROWS = [
+    { label: 'both change a binary file', history: BINARY, stages: '123' },
+    { label: 'the revert deletes the file we change', history: MODIFY_DELETE, stages: '12' },
+  ].flatMap((shape) => [EDITED, DELETED].map((change) => ({ ...shape, ...change })));
+
+  describe.each(HELD_ROWS)('Given $label and our file $state', (row) => {
+    describe('When both tools revert', () => {
+      it('Then both stop on the conflict and leave the file as it stands', async () => {
+        // Arrange
+        await buildTwins(pair, row.history, IDENTITY_CONFIG);
+        row.apply(pair, 'f');
+        const sut = revertTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe(row.stages);
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+        expect(onDisk(pair.peer, 'f')).toBe(row.expected);
+        expect(revertState(pair.ours)).toEqual(revertState(pair.peer));
+      });
+    });
+  });
+});

@@ -5,7 +5,8 @@
  * run the same dirtiness predicate before any write.
  *
  * `changedPaths` collects every path the merge touches in the working tree
- * (clean outcomes that change ours + every conflict's recorded paths).
+ * (clean outcomes that change ours + every conflict's paths, except those the
+ * merge keeps as ours, which stay as the work tree holds them).
  * `findWouldOverwrite` classifies each changed path that would lose working-tree
  * content: a tracked path whose working file is modified vs its stage-0 index
  * entry is a **local change**; a path absent from the index but present on disk
@@ -14,13 +15,16 @@
  * Each class is returned sorted ascending; a path that is both classes is
  * reported as a local change only.
  */
-import { comparePaths, recordedPaths } from '../../domain/diff/index.js';
+import { comparePaths } from '../../domain/diff/index.js';
+import { conflictedPaths } from '../../domain/diff/index-diff.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import { escapedPathOf, viewOfEscaped } from '../../domain/git-index/index-path-key.js';
+import { conflictFiles, leavesNothingAtItsPath } from '../../domain/merge/conflict-files.js';
 import type { MergeConflict, MergeOutcome } from '../../domain/merge/index.js';
 import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { FILE_MODE } from '../../domain/objects/file-mode.js';
 import type { FileMode, FilePath, ObjectId } from '../../domain/objects/index.js';
+import type { SparseMatcher } from '../../domain/sparse/index.js';
 import type { Context } from '../../ports/context.js';
 import {
   type ComparisonScope,
@@ -38,6 +42,7 @@ import {
 } from './internal/occupant-clash.js';
 import { buildCheckinAttributeProvider } from './internal/read-gitattributes.js';
 import { requireWorkTree } from './internal/repo-state.js';
+import { isHiddenByPatterns } from './internal/sparse-entry-kinds.js';
 import {
   createLeadingPathScanner,
   type LeadingPathScanner,
@@ -77,41 +82,31 @@ const outcomeChangesOurs = (
   return outcome.status === 'resolved-deleted' && ours.has(outcome.path);
 };
 
-/** Whether ours' file is recorded at a path of its own: the work-tree file at `conflict.path` is then lost. Re-adding an already recorded path is harmless. */
-const displacesOurFile = (conflict: MergeConflict): boolean => conflict.ourPath !== undefined;
+const NOTHING_KEPT: ReadonlySet<FilePath> = new Set();
 
-/** Every path the merge would touch in the working tree (changed clean + conflicts). */
+/** Every path the merge would touch in the working tree (changed clean + conflicts), less the conflicted paths it keeps as ours: git leaves those files alone. */
 export const changedPaths = (
   outcomes: ReadonlyArray<MergeOutcome>,
   conflicts: ReadonlyArray<MergeConflict>,
   ours: ReadonlyMap<FilePath, { readonly id: ObjectId; readonly mode: FileMode }>,
+  kept: ReadonlySet<FilePath> = NOTHING_KEPT,
 ): ReadonlySet<FilePath> => {
   const paths = new Set<FilePath>();
   for (const outcome of outcomes) {
     if (outcome.status !== 'conflict' && outcomeChangesOurs(outcome, ours)) paths.add(outcome.path);
   }
   for (const conflict of conflicts) {
-    for (const path of recordedPaths(conflict)) paths.add(path);
-    if (displacesOurFile(conflict)) paths.add(conflict.path);
+    for (const path of conflictedPaths(conflict)) if (!kept.has(path)) paths.add(path);
   }
   return paths;
 };
 
-// git judges a conflicted path by the entry its result tree leaves there: the merged mode, else
-// the one side still present (a modify/delete leaves the surviving side in tree).
-const conflictTreeMode = (conflict: MergeConflict): FileMode | undefined => {
-  if (conflict.mergedMode !== undefined) return conflict.mergedMode;
-  if (conflict.ourMode === undefined) return conflict.theirMode;
-  return conflict.theirMode === undefined ? conflict.ourMode : undefined;
-};
+type PlacedMode = { readonly path: FilePath; readonly mode: FileMode };
 
-const treeModeOf = (outcome: MergeOutcome): FileMode | undefined => {
-  if (outcome.status === 'conflict') return conflictTreeMode(outcome.conflict);
-  return 'mode' in outcome ? outcome.mode : undefined;
+const placedModesOf = (outcome: MergeOutcome): ReadonlyArray<PlacedMode> => {
+  if (outcome.status === 'conflict') return conflictFiles(outcome.conflict);
+  return 'mode' in outcome ? [outcome] : [];
 };
-
-const pathOf = (outcome: MergeOutcome): FilePath =>
-  outcome.status === 'conflict' ? outcome.conflict.path : outcome.path;
 
 /** The mode each outcome's result tree leaves at its path; a deleted path has none. */
 export const resultModesOf = (
@@ -119,11 +114,21 @@ export const resultModesOf = (
 ): ReadonlyMap<FilePath, FileMode> => {
   const modes = new Map<FilePath, FileMode>();
   for (const outcome of outcomes) {
-    const mode = treeModeOf(outcome);
-    if (mode !== undefined) modes.set(pathOf(outcome), mode);
+    for (const placed of placedModesOf(outcome)) modes.set(placed.path, placed.mode);
   }
   return modes;
 };
+
+const isVacated = (outcome: MergeOutcome): boolean =>
+  outcome.status === 'conflict' && leavesNothingAtItsPath(outcome.conflict);
+
+/** The paths the merge leaves nothing at: those it deletes, and those a conflict moves our file away from. */
+export const removedPathsOf = (outcomes: ReadonlyArray<MergeOutcome>): ReadonlySet<FilePath> =>
+  new Set(
+    outcomes
+      .filter((outcome) => outcome.status === 'resolved-deleted' || isVacated(outcome))
+      .map((outcome) => (outcome.status === 'conflict' ? outcome.conflict.path : outcome.path)),
+  );
 
 /** Index entries keyed by path, stage-0 only. */
 const stage0ByPath = (currentIndex: GitIndex): Map<FilePath, IndexEntry> => {
@@ -193,23 +198,50 @@ const holdsUntrackedAtDeletion = async (
   path: FilePath,
   clashScope: ClashScope,
 ): Promise<boolean> => {
+  if (hasEscapedBytes(path)) return false;
   const verdict = await classifyOccupant(ctx, { kind: 'delete', path }, clashScope);
   return verdict.kind === 'clash' && verdict.clash.class === 'untracked';
 };
 
+interface TrackedPath {
+  readonly path: FilePath;
+  readonly entry: IndexEntry;
+  readonly hidden: boolean;
+  readonly deleted: boolean;
+}
+
+/** A hidden file is never compared with its entry, but a file in the place of a leading directory is the user's own. */
+const isBeneathFile = async (path: FilePath, { scanner }: ClashScope): Promise<boolean> =>
+  !hasEscapedBytes(path) && (await scanner.obstructingLeadingComponent(path))?.kind === 'file';
+
 const isLocalChange = async (
   ctx: Context,
-  tracked: { readonly path: FilePath; readonly entry: IndexEntry },
+  tracked: TrackedPath,
   clashScope: ClashScope,
   scope: ComparisonScope,
 ): Promise<boolean> => {
-  const { path, entry } = tracked;
-  // git's `verify_uptodate_1` returns early for a gitlink: a moved checkout is not local work.
-  if (entry.mode === FILE_MODE.GITLINK) return false;
+  const { path, entry, hidden } = tracked;
+  if (hidden) return isBeneathFile(path, clashScope);
   if (await isBlockedByObstruction(ctx, path, clashScope)) return true;
   const { delta, directoryInPlace } = await compareAndRefresh(ctx, entry, scope);
   // git's `verify_uptodate` counts a directory where a file is tracked as a change, though `check_removed` reads it as gone.
   return directoryInPlace === true || isWorkingTreeModified(delta.status);
+};
+
+/** What the merge would lose at a tracked path: a hidden one is not judged, but for what git does not track in a directory standing where the merge deletes a file. */
+const lossAt = async (
+  ctx: Context,
+  tracked: TrackedPath,
+  clashScope: ClashScope,
+  scope: ComparisonScope,
+): Promise<keyof WouldOverwrite | undefined> => {
+  const { path, entry, hidden, deleted } = tracked;
+  // git's `verify_uptodate_1` returns early for a gitlink: a moved checkout is not local work, and its deletion leaves a populated directory.
+  if (entry.mode === FILE_MODE.GITLINK) return undefined;
+  const changed = await isLocalChange(ctx, tracked, clashScope, scope);
+  if (!changed && !hidden) return undefined;
+  if (deleted && (await holdsUntrackedAtDeletion(ctx, path, clashScope))) return 'untracked';
+  return changed ? 'localChanges' : undefined;
 };
 
 /**
@@ -222,6 +254,8 @@ const isLocalChange = async (
  * Any other tracked path is reported as a local change only.
  * `resultModes` gives the mode each added path takes; an added gitlink never
  * counts a directory at its path as untracked data.
+ * A skip-worktree path `sparse` leaves out is not judged, unless a file stands at one of its
+ * leading directories, or the merge deletes it where a directory holds untracked files.
  * Each class is returned sorted ascending.
  */
 export const findWouldOverwrite = async (
@@ -230,6 +264,7 @@ export const findWouldOverwrite = async (
   currentIndex: GitIndex,
   removed: ReadonlySet<FilePath> = NOTHING_REMOVED,
   resultModes: ReadonlyMap<FilePath, FileMode> = NO_RESULT_MODES,
+  sparse?: SparseMatcher,
 ): Promise<WouldOverwrite> => {
   const byPath = stage0ByPath(currentIndex);
   const provider = await buildCheckinAttributeProvider(ctx);
@@ -242,8 +277,7 @@ export const findWouldOverwrite = async (
     statCheck: await readStatCheck(ctx),
   };
   const clashScope = clashScopeOf(ctx, removed, scanner, byPath, currentIndex.indexMtime);
-  const localChanges: FilePath[] = [];
-  const untracked: FilePath[] = [];
+  const found = { localChanges: [] as FilePath[], untracked: [] as FilePath[] };
   for (const path of paths) {
     const entry = byPath.get(path);
     if (entry === undefined) {
@@ -254,15 +288,21 @@ export const findWouldOverwrite = async (
         byPath,
         clashScope,
       );
-      if (squat !== undefined) untracked.push(squat);
-    } else if (await isLocalChange(ctx, { path, entry }, clashScope, scope)) {
-      const held = removed.has(path) && (await holdsUntrackedAtDeletion(ctx, path, clashScope));
-      (held ? untracked : localChanges).push(path);
+      if (squat !== undefined) found.untracked.push(squat);
+    } else {
+      const tracked = {
+        path,
+        entry,
+        hidden: isHiddenByPatterns(entry, sparse),
+        deleted: removed.has(path),
+      };
+      const loss = await lossAt(ctx, tracked, clashScope, scope);
+      if (loss !== undefined) found[loss].push(path);
     }
   }
   return {
-    localChanges: [...localChanges].sort(comparePaths).map(viewOfEscaped),
-    untracked: [...untracked].sort(comparePaths).map(viewOfEscaped),
+    localChanges: [...found.localChanges].sort(comparePaths).map(viewOfEscaped),
+    untracked: [...found.untracked].sort(comparePaths).map(viewOfEscaped),
   };
 };
 

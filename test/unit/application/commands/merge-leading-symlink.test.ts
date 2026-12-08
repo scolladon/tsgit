@@ -63,7 +63,7 @@ const seedConflictedMerge = async (
   return ctx;
 };
 
-const seedSymlinkAddAddConflict = async (): Promise<Context> => {
+const seedFileAgainstSymlinkConflict = async (): Promise<Context> => {
   const ctx = createMemoryContext();
   const root = ctx.layout.workDir;
   await init(ctx);
@@ -76,8 +76,30 @@ const seedSymlinkAddAddConflict = async (): Promise<Context> => {
   await add(ctx, ['L']);
   await commit(ctx, { message: 'theirs', author });
   await checkout(ctx, { rev: 'main' });
-  await ctx.fs.symlink('ours-target', `${root}/L`);
+  await ctx.fs.writeUtf8(`${root}/L`, 'ours');
   await add(ctx, ['L']);
+  await commit(ctx, { message: 'ours', author });
+  return ctx;
+};
+
+/** Ours adds file A where theirs adds symlink A, beside its own a/f: our file moves aside. */
+const seedLinkOfTheirsConflict = async (): Promise<Context> => {
+  const ctx = createMemoryContext();
+  const root = ctx.layout.workDir;
+  await init(ctx);
+  await ctx.fs.writeUtf8(`${root}/base.txt`, 'base');
+  await add(ctx, ['base.txt']);
+  await commit(ctx, { message: 'base', author });
+  await branchCreate(ctx, { name: 'theirs' });
+  await checkout(ctx, { rev: 'theirs' });
+  await ctx.fs.symlink(OUTSIDE, `${root}/A`);
+  await ctx.fs.mkdir(`${root}/a`);
+  await ctx.fs.writeUtf8(`${root}/a/f`, 'payload');
+  await add(ctx, ['A', 'a/f']);
+  await commit(ctx, { message: 'theirs', author });
+  await checkout(ctx, { rev: 'main' });
+  await ctx.fs.writeUtf8(`${root}/A`, 'regular');
+  await add(ctx, ['A']);
   await commit(ctx, { message: 'ours', author });
   return ctx;
 };
@@ -214,6 +236,28 @@ describe('conflicted merge leading-symlink safety', () => {
       it('Then a/f never lands through the link', async () => {
         // Arrange
         const inner = await seedDistinctTypesConflict();
+        await inner.fs.mkdir(OUTSIDE);
+        const { fs, recorded } = createInterleavingFs(inner.fs, {
+          foldUnder: WORKDIR,
+        });
+        const sut = mergeRun;
+
+        // Act
+        const result = await sut({ ...inner, fs }, { rev: 'theirs', author });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(recorded).toEqual([]);
+        expect(await inner.fs.readdir(OUTSIDE)).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given ours holds a file where theirs holds symlink A, and theirs adds a/f', () => {
+    describe('When the distinct-types conflict is written on a case-insensitive disk', () => {
+      it('Then a/f never lands through the link', async () => {
+        // Arrange
+        const inner = await seedLinkOfTheirsConflict();
         await inner.fs.mkdir(OUTSIDE);
         const { fs, recorded } = createInterleavingFs(inner.fs, {
           foldUnder: WORKDIR,
@@ -382,10 +426,10 @@ describe('conflicted merge leading-symlink safety', () => {
       });
     });
 
-    describe('When applyMergeToWorktree writes a conflict whose sides are symlinks', () => {
+    describe('When applyMergeToWorktree writes a conflict whose theirs side is a symlink', () => {
       it('Then every memoised verdict is dropped after it', async () => {
         // Arrange
-        const ctx = await seedSymlinkAddAddConflict();
+        const ctx = await seedFileAgainstSymlinkConflict();
         const invalidations = spyOnScanners();
         const input = {
           baseTree: undefined,

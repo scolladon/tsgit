@@ -36,6 +36,7 @@ import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TsgitError } from '../../src/domain/error.js';
+import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import {
   GIT_AVAILABLE,
@@ -49,6 +50,21 @@ import {
   tryRunGitWithExit,
   writeTreeOf,
 } from './interop-helpers.js';
+import {
+  buildTwins,
+  entryIn,
+  IDENTITY_CONFIG,
+  MARKING_DRIVER,
+  modeOnlyHistory,
+  modeOnlySides,
+  onDisk,
+  POSIX,
+  stagesOf,
+  TEXTS,
+  type TwinRuns,
+  twinState,
+  withRest,
+} from './merge-twin-fixtures.js';
 import { mutateMidxOrThrow } from './midx-fixture-helpers.js';
 import { outcomeOfGitStderr } from './occupant-displacement-fixtures.js';
 import {
@@ -4192,6 +4208,99 @@ describe.skipIf(!GIT_AVAILABLE)('rebase continue commit hooks interop', () => {
           'post-commit',
           'post-rewrite amend',
         ]);
+      });
+    });
+  });
+});
+
+// ── mode-only sides and held paths, against twin histories ──────────────────
+
+/** `main` is the branch and holds the picked commit; `side` is the upstream the pick is replayed onto. */
+const rebaseTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'rebase', 'side']);
+  const repo = await openRepository({ cwd: ours });
+  const outcome = await repo.rebase
+    .run({ upstream: 'side' })
+    .then((result) => result.kind, errorDataCode);
+  await repo.dispose();
+  return { exitCode, stderr, outcome };
+};
+
+/** The stop state without the commit ids, which carry the committer's clock. */
+const rebaseState = (dir: string) => {
+  const { head: _head, stopped: _stopped, ...rest } = twinState(dir);
+  return {
+    ...rest,
+    tree: git(dir, 'rev-parse', 'HEAD^{tree}'),
+    rebasing: existsSync(path.join(dir, '.git', 'rebase-merge')),
+    rebaseHead: existsSync(path.join(dir, '.git', 'REBASE_HEAD')),
+  };
+};
+
+describe.skipIf(!GIT_AVAILABLE)('rebase interop — a side that changes the mode only', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('rebase-mode-only');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const SIDES = modeOnlySides('the branch', { name: 'upstream', verb: 'changes' });
+
+  describe.each([
+    { kind: 'binary', attributes: '' },
+    { kind: 'text', attributes: 'f merge=custom' },
+  ] as const)('Given a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
+    const texts = TEXTS[kind];
+
+    describe.each(SIDES)('When $who', ({ us, them }) => {
+      it('Then both tools keep the new content as an executable and run no driver', async () => {
+        // Arrange
+        await buildTwins(pair, modeOnlyHistory({ us: them, them: us }, texts, attributes), [
+          ...IDENTITY_CONFIG,
+          ['merge.custom.driver', MARKING_DRIVER],
+        ]);
+        const sut = rebaseTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 0, outcome: 'rebased' });
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+        expect(onDisk(pair.peer, 'ran.txt')).toBeUndefined();
+        expect(rebaseState(pair.ours)).toEqual(rebaseState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    { who: 'upstream holds the plain file', onto: 'plain', picked: 'exec' },
+    { who: 'upstream holds the executable', onto: 'exec', picked: 'plain' },
+  ] as const)('Given a symlink turned into one blob each way and $who', ({ onto, picked }) => {
+    describe('When both tools rebase the branch onto upstream', () => {
+      it('Then both stop on the conflict with the blob of upstream kept at its mode', async () => {
+        // Arrange
+        await buildTwins(
+          pair,
+          withRest({ f: ['link', 'A'] }, { f: [picked, 'A'] }, { f: [onto, 'B\n'] }),
+          IDENTITY_CONFIG,
+        );
+        const sut = rebaseTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe('123');
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX && onto === 'exec' ? 'exec' : 'plain'} B\n`);
+        expect(rebaseState(pair.ours)).toEqual(rebaseState(pair.peer));
       });
     });
   });

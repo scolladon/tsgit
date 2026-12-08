@@ -85,6 +85,90 @@ describe('buildContentMerger', () => {
     });
   });
 
+  describe('Given the merge attribute unset (`-merge`) and a conflict', () => {
+    describe('When merging', () => {
+      it('Then the conflict names our blob', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, '* -merge\n');
+        const sut = buildContentMerger(ctx);
+        const mergeCtx = await mergeCtxFor(ctx, { base: 'b', ours: 'OURS', theirs: 'THEIRS' });
+
+        // Act
+        const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+        // Assert
+        expect(result.status === 'conflict' && result.id).toBe(mergeCtx.ourId);
+      });
+    });
+  });
+
+  describe('Given binary sides and no merge attribute', () => {
+    describe('When merging', () => {
+      it('Then the conflict names our blob', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = buildContentMerger(ctx);
+        const mergeCtx = await mergeCtxFor(ctx, { base: '\0b', ours: '\0o', theirs: '\0t' });
+
+        // Act
+        const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+        // Assert
+        expect(result).toEqual({
+          status: 'conflict',
+          conflictType: 'binary',
+          markedBytes: enc('\0o'),
+          id: mergeCtx.ourId,
+        });
+      });
+    });
+  });
+
+  describe('Given an external driver exiting 1 and leaving our bytes', () => {
+    describe('When merging', () => {
+      it('Then the conflict names our blob', async () => {
+        // Arrange
+        const ctx = createMemoryContext({ command: new MemoryCommandRunner(async () => 1) });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, '* merge=custom\n');
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          '[merge "custom"]\n  driver = x %A\n',
+        );
+        const sut = buildContentMerger(ctx);
+        const mergeCtx = await mergeCtxFor(ctx, { base: 'b', ours: 'OURS', theirs: 'THEIRS' });
+
+        // Act
+        const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+        // Assert
+        expect(result.status === 'conflict' && result.id).toBe(mergeCtx.ourId);
+      });
+    });
+  });
+
+  describe('Given an overlapping change merged with markers', () => {
+    describe('When the built-in merge conflicts', () => {
+      it('Then the conflict names no blob', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = buildContentMerger(ctx);
+        const mergeCtx = await mergeCtxFor(ctx, {
+          base: 'a\nb\nc\n',
+          ours: 'a\nX\nc\n',
+          theirs: 'a\nY\nc\n',
+        });
+
+        // Act
+        const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+        // Assert
+        expect(result.status).toBe('conflict');
+        expect(result.status === 'conflict' && result.id).toBeUndefined();
+      });
+    });
+  });
+
   describe('Given merge=union on an overlapping change', () => {
     describe('When merging', () => {
       it('Then it resolves cleanly by concatenating both sides', async () => {
@@ -857,6 +941,26 @@ describe('buildContentMerger renormalize', () => {
 
         // Assert
         expect(result.status).toBe('conflict');
+      });
+    });
+  });
+
+  describe('Given a binary conflict whose normalized ours differs from its raw blob', () => {
+    describe('When the merger runs with renormalize', () => {
+      it('Then the conflict names no blob', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, '* -merge\n');
+        const attributes = await attributesLookup(ctx, TEXT_AUTO);
+        const sut = buildContentMerger(ctx, undefined, { renormalize: { attributes } });
+        const mergeCtx = await mergeCtxFor(ctx, { base: 'b\r\n', ours: 'O\r\n', theirs: 'T\n' });
+
+        // Act
+        const result = await sut(mergeCtx, undefined, none, none);
+
+        // Assert
+        expect(result.status === 'conflict' && dec(result.markedBytes)).toBe('O\n');
+        expect(result.status === 'conflict' && result.id).toBeUndefined();
       });
     });
   });

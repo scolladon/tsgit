@@ -26,11 +26,16 @@ export interface MergeConflict {
   readonly conflictContent?: Uint8Array;
   readonly contentVerdict?: 'clean' | 'content' | 'binary';
   /**
-   * Three-way-merged mode for `content` conflicts (theirs' mode when only
-   * theirs diverged from the base, ours' otherwise). The working tree is
-   * materialised with this mode; the per-side stage entries keep their own.
+   * Three-way-merged mode for `content` and `file-location` conflicts (theirs'
+   * mode when only theirs diverged from the base, ours' otherwise). The working
+   * tree is materialised with this mode; the per-side stage entries keep their own.
    */
   readonly mergedMode?: FileMode;
+  /**
+   * Blob settled without a content merge, when only the modes clash or a directory
+   * rename moved the file; the file holds it, the stages keep their own.
+   */
+  readonly mergedId?: ObjectId;
   /** Recorded path for our side; populated only on `distinct-types` conflicts. */
   readonly ourPath?: FilePath;
   /** Recorded path for their side; populated only on `distinct-types` conflicts. */
@@ -73,6 +78,8 @@ export type ContentMergeResult =
       readonly status: 'conflict';
       readonly markedBytes: Uint8Array;
       readonly conflictType: 'content' | 'binary';
+      /** Ours' blob, when the marked bytes are its own. */
+      readonly id?: ObjectId;
     };
 
 export interface ContentMergeContext {

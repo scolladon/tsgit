@@ -51,6 +51,8 @@ const resetWorktreeToCommit = async (
         ...(matcher !== undefined ? { sparse: matcher } : {}),
       },
       'oneway',
+      // Takes effect with a `headTree` only, which of the modes below rebase's checkout alone gives.
+      'remove',
     );
     await lock.commit(result.newIndexEntries, 'replace', { verified: result.verified });
   } finally {
@@ -64,6 +66,8 @@ export const hardResetWorktreeToCommit = (ctx: Context, commitId: ObjectId): Pro
 /** A reset that stopped short because an untracked or dirty path would be overwritten. */
 export interface WorktreeRefusal extends WouldOverwriteClasses {
   readonly kind: 'refused';
+  /** What stopped a write part-way, when no path is in the way. */
+  readonly cause?: unknown;
 }
 
 export type ResetOutcome = { readonly kind: 'reset' } | WorktreeRefusal;

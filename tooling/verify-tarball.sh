@@ -629,7 +629,12 @@ done
 # the verbatim done/todo text, the begun state written before post-checkout and the
 # resume refusals — runtime code in every distribution form, none removable without
 # dropping the behaviour.
-SIZE_CAP=$((1585 * 1024))
+# Raised 1585 -> 1590 KiB by the kept-conflict work: the measured pack landed at
+# 1 626 797 B, 3 757 B over the old cap, attributable to the paths a conflict stop
+# leaves alone, the hidden-file deletions, the gitlink distinct types, the failed-merge
+# rewind and the stash blob check — runtime code in every distribution form, none
+# removable without dropping the behaviour.
+SIZE_CAP=$((1590 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders

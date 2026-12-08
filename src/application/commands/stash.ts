@@ -64,9 +64,10 @@ import {
   scopeOf,
   type WorkingTreeComparison,
 } from '../primitives/compare-working-tree-entry.js';
-import { readConfig } from '../primitives/config-read.js';
+import { readConfig, readPromisorRemoteNames } from '../primitives/config-read.js';
 import { createCommit } from '../primitives/create-commit.js';
 import { flattenEscapedTree } from '../primitives/flatten-tree.js';
+import { hasObject } from '../primitives/has-object.js';
 import { hashBlob } from '../primitives/hash-blob.js';
 import {
   admitWrite,
@@ -115,6 +116,7 @@ import {
 } from '../primitives/internal/write-converted-entry.js';
 import { removeWorkingTreeFile } from '../primitives/internal/write-working-tree-file.js';
 import { materializeTreeJudging } from '../primitives/materialize-tree.js';
+import { readBlob } from '../primitives/read-blob.js';
 import { readExecutableBitTrust } from '../primitives/read-executable-bit-trust.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readObject } from '../primitives/read-object.js';
@@ -595,6 +597,9 @@ interface LocalChanges {
   readonly iTree: ObjectId;
   /** Whether the index differs from the base tree anywhere but at gitlinks, which stash ignores. */
   readonly stagedBeyondGitlinks: boolean;
+  readonly indexEntries: ReadonlyArray<IndexEntry>;
+  /** Where the index differs from the base tree, gitlinks included: git rebuilds those directories. */
+  readonly stagedPaths: ReadonlyArray<FilePath>;
   readonly scope: ConversionScope;
   readonly tracked: ReadonlyArray<TrackedEntry>;
   readonly untrackedFiles: ReadonlyArray<UntrackedFile>;
@@ -615,9 +620,15 @@ const countsAsLocalChange = (change: DiffChange): boolean => {
   }
 };
 
-const differsBeyondGitlinks = (index: GitIndex, head: EscapedFlatTree | undefined): boolean => {
-  if (head === undefined) return false;
-  return diffIndexAgainstTreeKeyed(index, head).changes.some(countsAsLocalChange);
+const stagedChangesOf = (
+  index: GitIndex,
+  head: EscapedFlatTree | undefined,
+): ReadonlyArray<DiffChange> =>
+  head === undefined ? [] : diffIndexAgainstTreeKeyed(index, head).changes;
+
+const changedPathOf = (change: DiffChange): FilePath => {
+  if (change.type === 'delete') return change.oldPath;
+  return 'newPath' in change ? change.newPath : change.path;
 };
 
 const untrackedChanges = async (
@@ -641,9 +652,17 @@ const findLocalChanges = async (
   const iTree = await synthesizeTreeFromIndex(ctx, index.entries);
   const head = iTree === base.bTree ? undefined : await flattenEscapedTree(ctx, base.bTree);
   const tracked = await classifyTracked(ctx, index, scope, head);
-  const stagedBeyondGitlinks = differsBeyondGitlinks(index, head);
+  const staged = stagedChangesOf(index, head);
   const untracked = await untrackedChanges(ctx, opts, index);
-  return { iTree, stagedBeyondGitlinks, scope, tracked, ...untracked };
+  return {
+    iTree,
+    stagedBeyondGitlinks: staged.some(countsAsLocalChange),
+    indexEntries: index.entries,
+    stagedPaths: staged.map(changedPathOf),
+    scope,
+    tracked,
+    ...untracked,
+  };
 };
 
 /** git's `--ignore-submodules` check drops every gitlink: it is snapshotted, yet not a change by itself. */
@@ -914,6 +933,41 @@ const stashCommitWriter = async (
   };
 };
 
+const directoryOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+
+/**
+ * git builds a tree by checking the blobs of every directory it rebuilds: a missing one beside
+ * a changed path stops the snapshot before any stash is written.
+ */
+const rebuiltDirectories = (changed: ReadonlyArray<FilePath>): ReadonlySet<string> => {
+  const rebuilt = new Set<string>();
+  for (const path of changed) {
+    rebuilt.add('');
+    for (let dir = directoryOf(path); dir !== ''; dir = directoryOf(dir)) rebuilt.add(dir);
+  }
+  return rebuilt;
+};
+
+const refuseMissingBlobs = async (
+  ctx: Context,
+  entries: ReadonlyArray<IndexEntry>,
+  changed: ReadonlyArray<FilePath>,
+): Promise<void> => {
+  const rebuilt = rebuiltDirectories(changed);
+  const isPartialClone = lazily(async () => (await readPromisorRemoteNames(ctx)).length > 0);
+  for (const { path, id, mode, flags } of entries) {
+    if (isGitlink(mode) || flags.intentToAdd || !rebuilt.has(directoryOf(path))) continue;
+    // git does not look for a sparse-excluded blob of a partial clone while it writes a tree.
+    if (flags.skipWorktree && (await isPartialClone())) continue;
+    if (!(await hasObject(ctx, id, { mode: 'recheck' }))) await readBlob(ctx, id);
+  }
+};
+
+const unstagedPaths = (tracked: ReadonlyArray<TrackedEntry>): ReadonlyArray<FilePath> =>
+  tracked
+    .filter(({ state }) => state !== 'unchanged' && state !== 'occluded')
+    .map(({ entry }) => entry.path);
+
 /**
  * Write the index, untracked and WIP commits in git's order, so a refusal while hashing
  * leaves the same unreachable commits git leaves.
@@ -925,6 +979,7 @@ const createStashCommits = async (
 ): Promise<StashWrite> => {
   const { base, found, opts, identities } = inputs;
   const writer = await stashCommitWriter(ctx, base, opts, identities);
+  await refuseMissingBlobs(ctx, found.indexEntries, found.stagedPaths);
   const i = await writer.index(found.iTree);
   const untracked = await hashUntracked(ctx, workDir, found.untrackedFiles, found.scope);
   const u =
@@ -937,6 +992,7 @@ const createStashCommits = async (
     found.tracked.map(({ entry }) => entry),
   );
   const working = await projectWorkingTree(ctx, workDir, found.tracked, found.scope);
+  await refuseMissingBlobs(ctx, working.entries, unstagedPaths(found.tracked));
   const wTree = await synthesizeTreeFromIndex(ctx, working.entries);
   const stash = await writer.stash(wTree, [base.b, i, ...u]);
   return { stash, message: writer.stashMessage, working, untracked };

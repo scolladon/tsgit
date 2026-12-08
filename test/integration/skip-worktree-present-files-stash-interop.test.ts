@@ -181,6 +181,101 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
   },
 );
 
+/** A stash deleting "a/f", over a commit that edits it: the conflict keeps our file. */
+const stashDeletingKept = async (repo: string): Promise<void> => {
+  runGit(['init', '-q', '-b', 'main', repo]);
+  gitIn(repo, ['config', 'user.name', 'A']);
+  gitIn(repo, ['config', 'user.email', 'a@a']);
+  await writeFiles(repo, COMMITTED);
+  gitIn(repo, ['add', '-A']);
+  gitIn(repo, ['commit', '-qm', 'c']);
+  gitIn(repo, ['rm', '-q', 'a/f']);
+  gitIn(repo, ['stash']);
+  await writeFiles(repo, { 'a/f': 'ours\n' });
+  gitIn(repo, ['commit', '-qam', 'ours']);
+};
+
+describe.skipIf(!GIT_AVAILABLE)('stash apply over a kept skip-worktree file', () => {
+  let root = '';
+
+  beforeAll(async () => {
+    root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-stash-kept-')));
+  });
+
+  afterAll(async () => {
+    await removeTree(root, { recursive: true, force: true });
+  });
+
+  describe.each([
+    {
+      label: 'marked by hand with no sparse checkout',
+      name: 'hand',
+      hide: (repo: string) => gitIn(repo, ['update-index', '--skip-worktree', 'a/f']),
+    },
+    {
+      label: 'outside the patterns, where files are expected',
+      name: 'outside',
+      hide: (repo: string) => {
+        gitIn(repo, ['sparse-checkout', 'set', '--cone', 'b']);
+        gitIn(repo, ['config', 'sparse.expectFilesOutsideOfPatterns', 'true']);
+      },
+    },
+  ])('Given an edited file $label', ({ name, hide }) => {
+    describe('When git and tsgit apply a stash deleting it', () => {
+      it('Then both stop on the conflict with our blob written over the edit', async () => {
+        // Arrange
+        const gitRepo = path.join(root, `git-${name}`);
+        const tsgitRepo = path.join(root, `tsgit-${name}`);
+        for (const repo of [gitRepo, tsgitRepo]) {
+          await stashDeletingKept(repo);
+          hide(repo);
+          await writeFiles(repo, { 'a/f': 'edited\n' });
+        }
+        const sut = stashApply;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', gitRepo, 'stash', 'apply', '-q']);
+        const result = await sut(createNodeContext({ workDir: tsgitRepo }), {});
+
+        // Assert
+        expect(gitRun.exitCode).toBe(1);
+        expect(result.kind).toBe('conflict');
+        const left = await snapshotOf(gitRepo);
+        expect(left.af).toBe('ours\n');
+        expect(await snapshotOf(tsgitRepo)).toEqual(left);
+      });
+    });
+  });
+
+  describe('Given a directory standing at a file marked by hand with no sparse checkout', () => {
+    describe('When git and tsgit apply a stash deleting the file', () => {
+      it('Then both delete the directory and write our blob', async () => {
+        // Arrange
+        const gitRepo = path.join(root, 'git-directory');
+        const tsgitRepo = path.join(root, 'tsgit-directory');
+        for (const repo of [gitRepo, tsgitRepo]) {
+          await stashDeletingKept(repo);
+          gitIn(repo, ['update-index', '--skip-worktree', 'a/f']);
+          await removeTree(path.join(repo, 'a/f'));
+          await writeFiles(repo, { 'a/f/u': 'mine\n' });
+        }
+        const sut = stashApply;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', gitRepo, 'stash', 'apply', '-q']);
+        const result = await sut(createNodeContext({ workDir: tsgitRepo }), {});
+
+        // Assert
+        expect(gitRun.exitCode).toBe(1);
+        expect(result.kind).toBe('conflict');
+        const left = await snapshotOf(gitRepo);
+        expect(left.af).toBe('ours\n');
+        expect(await snapshotOf(tsgitRepo)).toEqual(left);
+      });
+    });
+  });
+});
+
 const NON_CONE_FILES: Readonly<Record<string, string>> = {
   'top.txt': 't\n',
   'd0/keep': 'k\n',

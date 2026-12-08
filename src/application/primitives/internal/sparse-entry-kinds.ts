@@ -1,5 +1,5 @@
 import type { IndexEntry } from '../../../domain/git-index/index.js';
-import { isLossy } from '../../../domain/git-index/index-path-key.js';
+import { escapedPathOf, isLossy } from '../../../domain/git-index/index-path-key.js';
 import type { MergeOutcome } from '../../../domain/merge/index.js';
 import { FILE_MODE, type FilePath } from '../../../domain/objects/index.js';
 import type { SparseMatcher } from '../../../domain/sparse/index.js';
@@ -7,6 +7,10 @@ import type { Context } from '../../../ports/context.js';
 import { lstatIfReachable } from './fs-probes.js';
 import { joinPath } from './join-working-tree-path.js';
 import { requireWorkTree } from './repo-state.js';
+
+/** A skip-worktree entry the sparse patterns leave out; without patterns nothing is hidden. */
+export const isHiddenByPatterns = (entry: IndexEntry, sparse: SparseMatcher | undefined): boolean =>
+  entry.flags.skipWorktree && sparse !== undefined && !sparse(escapedPathOf(entry));
 
 /** The part of an index entry or tree leaf that tells its kind and where it lies. */
 export interface KindCandidate {

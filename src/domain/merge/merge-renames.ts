@@ -1,7 +1,9 @@
 import type { FlatTree, FlatTreeEntry } from '../diff/flat-tree.js';
+import { isSameKind } from '../diff/mode-kind.js';
 import type { FileMode, FilePath } from '../objects/index.js';
 import type { DirectoryRenameMode } from './directory-renames.js';
 import type { ContentMergeContext, MergeConflict } from './merge-types.js';
+import { settledId, settledMode } from './settled-sides.js';
 
 /** One side's rename of a merge-base path, as git's ort pairs it. */
 export interface MergeRename {
@@ -125,6 +127,10 @@ const sourceResult = (
 ): FlatTreeEntry | undefined => {
   if (sameEntry(kept, original)) return renamed;
   if (sameEntry(renamed, original)) return kept;
+  const id = isSameKind(kept.mode, renamed.mode)
+    ? settledId(original.id, kept.id, renamed.id)
+    : undefined;
+  if (id !== undefined) return { id, mode: settledMode(original.mode, kept.mode, renamed.mode) };
   return rename.mergedSource;
 };
 
@@ -291,9 +297,6 @@ interface SideTrees {
 // ort's `1 + 2 * call_depth` at the outermost merge: the source's markers outgrow the add/add's.
 const SOURCE_MERGE_EXTRA_MARKER_SIZE = 1;
 
-const threeWayMode = (base: FlatTreeEntry, our: FlatTreeEntry, their: FlatTreeEntry): FileMode =>
-  our.mode === base.mode ? their.mode : our.mode;
-
 const sourceMerge = (
   trees: SideTrees,
   rename: MergeRename,
@@ -313,7 +316,7 @@ const sourceMerge = (
     sidePaths: sidePathsFor(trees.side, rename),
     extraMarkerSize: SOURCE_MERGE_EXTRA_MARKER_SIZE,
   };
-  return { rename, merge, mode: threeWayMode(original, our, their) };
+  return { rename, merge, mode: settledMode(original.mode, our.mode, their.mode) };
 };
 
 const collidesWithAddition = (trees: SideTrees, rename: MergeRename): boolean =>

@@ -29,6 +29,7 @@ import type {
   TreeMergeResult,
 } from './merge-types.js';
 import { MAX_CONFLICT_OUTPUT_BYTES } from './merge-types.js';
+import { modesClash, settledId, settledMode } from './settled-sides.js';
 import type { OrtVariant } from './strategy-options.js';
 
 export type ContentMerger = (
@@ -229,15 +230,6 @@ async function resolveContentMerge(
   });
 }
 
-function resolveMode(base: FlatTreeEntry, our: FlatTreeEntry, their: FlatTreeEntry): FileMode {
-  // Precondition: base, our, their share isSameKind. Within a kind at most two distinct
-  // modes exist (file kind: 100644 / 100755), so at least two of the three agree.
-  // Stryker disable next-line ConditionalExpression: equivalent — when our.mode === their.mode the fall-through path also yields our.mode (it returns their.mode if our.mode === base.mode, else our.mode); this branch is a fast-path only.
-  if (our.mode === their.mode) return our.mode;
-  if (our.mode === base.mode) return their.mode;
-  return our.mode;
-}
-
 function resolveKindDispatch(
   path: FilePath,
   base: FlatTreeEntry,
@@ -246,28 +238,60 @@ function resolveKindDispatch(
   contentMerger: ContentMerger,
   scope: PathScope,
 ): MergeOutcome | Promise<MergeOutcome> {
-  if (isGitlink(our.mode) || isGitlink(their.mode)) {
-    if (isGitlink(our.mode) && isGitlink(their.mode) && isGitlink(base.mode)) {
-      return gitlinkConflict(path, base, our, their);
-    }
-    return typeChangeConflict(path, base, our, their);
+  if (!isSameKind(our.mode, their.mode)) {
+    return distinctTypesConflict(path, base, our, their, scope);
   }
-  const ourSymlink = isSymlinkKind(our.mode);
-  const theirSymlink = isSymlinkKind(their.mode);
-  if (ourSymlink && theirSymlink) {
+  if (isGitlink(our.mode)) {
+    return isGitlink(base.mode)
+      ? gitlinkConflict(path, base, our, their)
+      : typeChangeConflict(path, base, our, their);
+  }
+  if (isSymlinkKind(our.mode)) {
     return symlinkPair(path, base, our, their, scope.variant);
-  }
-  if (ourSymlink || theirSymlink) {
-    if (isGitlink(base.mode)) {
-      return typeChangeConflict(path, base, our, their);
-    }
-    return distinctTypesConflict(path, our, their, scope.labels, scope.reserved, base);
   }
   if (!isSameKind(base.mode, our.mode)) {
     return resolveKindChangedBase(path, base, our, their, contentMerger);
   }
-  const mode = resolveMode(base, our, their);
+  const mode = settledMode(base.mode, our.mode, their.mode);
   return resolveContentMerge(path, base, our, their, mode, contentMerger);
+}
+
+function modeClashConflict(
+  path: FilePath,
+  base: FlatTreeEntry | undefined,
+  our: FlatTreeEntry,
+  their: FlatTreeEntry,
+  mergedId: ObjectId,
+): MergeOutcome {
+  return conflictOutcome({
+    type: base === undefined ? 'add-add' : 'content',
+    path,
+    ...sideIdsAt('base', base),
+    ...sideIdsAt('our', our),
+    ...sideIdsAt('their', their),
+    mergedId,
+    contentVerdict: 'clean',
+  });
+}
+
+function settleById(
+  path: FilePath,
+  base: FlatTreeEntry | undefined,
+  our: FlatTreeEntry,
+  their: FlatTreeEntry,
+): MergeOutcome | undefined {
+  if (!isSameKind(our.mode, their.mode)) return undefined;
+  const id = settledId(base?.id, our.id, their.id);
+  if (id === undefined) return undefined;
+  if (modesClash(base?.mode, our.mode, their.mode)) {
+    return modeClashConflict(path, base, our, their, id);
+  }
+  return {
+    status: 'resolved-known',
+    path,
+    id,
+    mode: settledMode(base?.mode, our.mode, their.mode),
+  };
 }
 
 async function resolveBothPresent(
@@ -289,9 +313,8 @@ async function resolveBothPresent(
   if (theirUnchanged) {
     return { status: 'resolved-known', path, id: our.id, mode: our.mode };
   }
-  if (entriesEqual(our, their)) {
-    return { status: 'resolved-known', path, id: our.id, mode: our.mode };
-  }
+  const settled = settleById(path, base, our, their);
+  if (settled !== undefined) return settled;
   return resolveKindDispatch(path, base, our, their, contentMerger, scope);
 }
 
@@ -319,44 +342,65 @@ export function uniquePath(reserved: Set<FilePath>, base: FilePath, label: strin
   return candidate;
 }
 
-function distinctTypesConflict(
+interface DistinctTypesPaths {
+  readonly ourPath: FilePath;
+  readonly theirPath: FilePath;
+}
+
+/** A regular file gives way to anything else; a gitlink and a symlink both move, as neither can share the path. */
+function distinctTypesPaths(
   path: FilePath,
   our: FlatTreeEntry,
   their: FlatTreeEntry,
-  labels: MergeLabels,
-  reserved: Set<FilePath>,
-  base?: FlatTreeEntry,
+  scope: PathScope,
+): DistinctTypesPaths {
+  const ourMoves = isRegularKind(our.mode) || !isRegularKind(their.mode);
+  const theirMoves = !isRegularKind(our.mode);
+  return {
+    ourPath: ourMoves ? uniquePath(scope.reserved, path, scope.labels.ours) : path,
+    theirPath: theirMoves ? uniquePath(scope.reserved, path, scope.labels.theirs) : path,
+  };
+}
+
+function distinctTypesBase(
+  base: FlatTreeEntry | undefined,
+  our: FlatTreeEntry,
+  their: FlatTreeEntry,
+  paths: DistinctTypesPaths,
+): Pick<MergeConflict, 'baseId' | 'baseMode' | 'basePath'> {
+  if (base === undefined) return {};
+  const basePath = basePathOf(base, our, their, paths);
+  return { baseId: base.id, baseMode: base.mode, ...(basePath === undefined ? {} : { basePath }) };
+}
+
+function basePathOf(
+  base: FlatTreeEntry,
+  our: FlatTreeEntry,
+  their: FlatTreeEntry,
+  paths: DistinctTypesPaths,
+): FilePath | undefined {
+  if (isSameKind(base.mode, our.mode)) return paths.ourPath;
+  if (isSameKind(base.mode, their.mode)) return paths.theirPath;
+  return undefined;
+}
+
+function distinctTypesConflict(
+  path: FilePath,
+  base: FlatTreeEntry | undefined,
+  our: FlatTreeEntry,
+  their: FlatTreeEntry,
+  scope: PathScope,
 ): MergeOutcome {
-  const ourIsRegular = isRegularKind(our.mode);
-  const regularLabel = ourIsRegular ? labels.ours : labels.theirs;
-  const renamedPath = uniquePath(reserved, path, regularLabel);
-  const ourPath = ourIsRegular ? renamedPath : path;
-  const theirPath = ourIsRegular ? path : renamedPath;
-  if (base === undefined) {
-    return conflictOutcome({
-      type: 'distinct-types',
-      path,
-      ourId: our.id,
-      ourMode: our.mode,
-      theirId: their.id,
-      theirMode: their.mode,
-      ourPath,
-      theirPath,
-    });
-  }
-  const basePath = isRegularKind(base.mode) ? renamedPath : path;
+  const paths = distinctTypesPaths(path, our, their, scope);
   return conflictOutcome({
     type: 'distinct-types',
     path,
-    baseId: base.id,
-    baseMode: base.mode,
-    basePath,
+    ...distinctTypesBase(base, our, their, paths),
     ourId: our.id,
     ourMode: our.mode,
     theirId: their.id,
     theirMode: their.mode,
-    ourPath,
-    theirPath,
+    ...paths,
   });
 }
 
@@ -495,23 +539,18 @@ async function resolveAddAdd(
   contentMerger: ContentMerger,
   scope: PathScope,
 ): Promise<MergeOutcome> {
-  if (entriesEqual(our, their)) {
-    return { status: 'resolved-known', path, id: our.id, mode: our.mode };
+  const settled = settleById(path, undefined, our, their);
+  if (settled !== undefined) return settled;
+  if (!isSameKind(our.mode, their.mode)) {
+    return distinctTypesConflict(path, undefined, our, their, scope);
   }
-  const ourRegular = isRegularKind(our.mode);
-  const theirRegular = isRegularKind(their.mode);
-  const ourSymlink = isSymlinkKind(our.mode);
-  const theirSymlink = isSymlinkKind(their.mode);
-  if ((ourRegular && theirSymlink) || (ourSymlink && theirRegular)) {
-    return distinctTypesConflict(path, our, their, scope.labels, scope.reserved);
+  if (isRegularKind(our.mode)) {
+    return mergeAddAddContent(path, our, their, contentMerger);
   }
-  if (ourSymlink && theirSymlink && scope.variant !== undefined) {
+  if (isSymlinkKind(our.mode) && scope.variant !== undefined) {
     return favouredSymlink(path, our, their, scope.variant);
   }
-  if (!ourRegular || !theirRegular) {
-    return addAddConflict(path, our, their);
-  }
-  return mergeAddAddContent(path, our, their, contentMerger);
+  return addAddConflict(path, our, their);
 }
 
 /** Two regular files added at one path: merge their content without a base. */
@@ -618,7 +657,7 @@ function asFileLocation(
   path: FilePath,
   entries: ReadonlyArray<FlatTreeEntry | undefined>,
 ): MergeOutcome {
-  if (outcome.status === 'conflict') return outcome;
+  if (outcome.status === 'conflict' || outcome.status === 'resolved-deleted') return outcome;
   const [base, our, their] = entries;
   return conflictOutcome({
     type: 'file-location',
@@ -626,6 +665,10 @@ function asFileLocation(
     ...sideIdsAt('base', base),
     ...sideIdsAt('our', our),
     ...sideIdsAt('their', their),
+    ...(outcome.status === 'resolved-merged'
+      ? { conflictContent: outcome.bytes }
+      : { mergedId: outcome.id }),
+    mergedMode: outcome.mode,
   });
 }
 
@@ -673,9 +716,18 @@ function withSidePaths(
 
 /** git's `merge_modes` for a split: a side that kept the base mode yields the other's. */
 const splitMode = ({ base, ours, theirs }: SplitRename): FileMode =>
-  ours.mode === base.mode ? theirs.mode : ours.mode;
+  settledMode(base.mode, ours.mode, theirs.mode);
 
-type SplitContent = { readonly id: ObjectId } | { readonly bytes: Uint8Array };
+type SplitContent =
+  | { readonly id: ObjectId }
+  | { readonly bytes: Uint8Array }
+  | { readonly kind: 'own-sides' };
+
+const OWN_SIDES: SplitContent = { kind: 'own-sides' };
+
+/** ort's `was_binary_blob`: a conflict whose result is our blob at our mode leaves each destination as it is. */
+const isOursUntouched = (id: ObjectId | undefined, { base, ours, theirs }: SplitRename): boolean =>
+  id === ours.id && settledMode(base.mode, ours.mode, theirs.mode) === ours.mode;
 
 /** ort's `handle_content_merge`: an unchanged side yields the other, else the sides merge. */
 async function splitContent(
@@ -683,8 +735,8 @@ async function splitContent(
   contentMerger: ContentMerger,
 ): Promise<SplitContent> {
   const { base, ours, theirs } = split;
-  if (ours.id === theirs.id || ours.id === base.id) return { id: theirs.id };
-  if (theirs.id === base.id) return { id: ours.id };
+  const settled = settledId(base.id, ours.id, theirs.id);
+  if (settled !== undefined) return { id: settled };
   const ctx: ContentMergeContext = {
     path: split.paths.base,
     baseId: base.id,
@@ -697,7 +749,9 @@ async function splitContent(
     extraMarkerSize: 1,
   };
   const result = await contentMerger(ctx, undefined, EMPTY_BYTES, EMPTY_BYTES);
-  if (result.status === 'conflict') return { bytes: result.markedBytes };
+  if (result.status === 'conflict') {
+    return isOursUntouched(result.id, split) ? OWN_SIDES : { bytes: result.markedBytes };
+  }
   return result.id === undefined ? { bytes: result.bytes } : { id: result.id };
 }
 
@@ -715,6 +769,7 @@ async function settleSplitRenames(
   const settled = new Map(forced);
   for (const split of splits) {
     const content = await splitContent(split, contentMerger);
+    if ('kind' in content) continue;
     const mode = splitMode(split);
     const staged = (id: 'ourId' | 'theirId') =>
       'id' in content ? { [id]: content.id } : { conflictContent: content.bytes };

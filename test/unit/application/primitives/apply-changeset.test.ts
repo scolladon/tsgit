@@ -5180,6 +5180,108 @@ describe('Given an update of a path reached through a symlinked leading director
   });
 });
 
+describe('applyChangeset deleting a path with no previous version', () => {
+  describe('Given a delete with no previous version at a directory holding an untracked file', () => {
+    describe('When applyChangeset runs without force', () => {
+      it('Then it refuses the path as untracked and keeps the file', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.write(`${WORKDIR}/d/u`, enc('mine'));
+        const sut = applyChangeset;
+
+        // Act
+        const outcome = await outcomeOf(
+          sut(ctx, {
+            changeset: makeChangeset([unmergedDelete('d')]),
+            force: false,
+            workdir: WORKDIR,
+          }),
+        );
+
+        // Assert
+        expect(outcome).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: [],
+          untracked: ['d'],
+        });
+        expect(dec(await ctx.fs.read(`${WORKDIR}/d/u`))).toBe('mine');
+      });
+    });
+  });
+
+  describe('Given a delete with no previous version at a directory holding ignored files only', () => {
+    describe('When applyChangeset runs without force', () => {
+      it('Then the path is not refused and the directory stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.write(`${WORKDIR}/.gitignore`, enc('*.o\n'));
+        await ctx.fs.write(`${WORKDIR}/d/a.o`, enc('mine'));
+        const sut = applyChangeset;
+
+        // Act
+        const outcome = await outcomeOf(
+          sut(ctx, {
+            changeset: makeChangeset([unmergedDelete('d')]),
+            force: false,
+            workdir: WORKDIR,
+          }),
+        );
+
+        // Assert
+        expect(outcome).toBeUndefined();
+        expect(dec(await ctx.fs.read(`${WORKDIR}/d/a.o`))).toBe('mine');
+      });
+    });
+  });
+
+  describe('Given a gitlink delete with no previous version at a populated directory', () => {
+    describe('When applyChangeset runs without force', () => {
+      it('Then the path is not refused and the directory stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.write(`${WORKDIR}/sub/u`, enc('mine'));
+        const entry = { ...unmergedDelete('sub'), previousMode: FILE_MODE.GITLINK };
+        const sut = applyChangeset;
+
+        // Act
+        const outcome = await outcomeOf(
+          sut(ctx, { changeset: makeChangeset([entry]), force: false, workdir: WORKDIR }),
+        );
+
+        // Assert
+        expect(outcome).toBeUndefined();
+        expect(dec(await ctx.fs.read(`${WORKDIR}/sub/u`))).toBe('mine');
+      });
+    });
+  });
+
+  describe('Given a delete with no previous version at a directory of untracked files beyond a symlinked parent', () => {
+    describe('When applyChangeset runs without force', () => {
+      it('Then the path is not refused and nothing is touched', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.write(`${WORKDIR}/behind/d/u`, enc('mine'));
+        await ctx.fs.symlink('behind', `${WORKDIR}/a`);
+        const sut = applyChangeset;
+
+        // Act
+        const outcome = await outcomeOf(
+          sut(ctx, {
+            changeset: makeChangeset([unmergedDelete('a/d')]),
+            force: false,
+            workdir: WORKDIR,
+          }),
+        );
+
+        // Assert
+        expect(outcome).toBeUndefined();
+        expect(await ctx.fs.readlink(`${WORKDIR}/a`)).toBe('behind');
+        expect(dec(await ctx.fs.read(`${WORKDIR}/behind/d/u`))).toBe('mine');
+      });
+    });
+  });
+});
+
 describe('applyChangeset leaving occupants its pre-flight does not judge', () => {
   describe('Given an unmerged update at a directory holding an untracked file', () => {
     describe('When applyChangeset runs without force and without unmergedPaths', () => {

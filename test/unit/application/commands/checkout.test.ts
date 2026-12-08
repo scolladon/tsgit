@@ -1434,6 +1434,52 @@ describe('checkout — sparse checkout', () => {
       });
     });
   });
+
+  describe('Given an edited skip-worktree file that the target deletes', () => {
+    const seedHidden = async () => {
+      const ctx = await seedRepoOnTwoBranches();
+      await checkout(ctx, { rev: 'feature' });
+      await rm(ctx, ['docs/b.txt']);
+      await commit(ctx, { message: 'on-feature', author });
+      await enableSparseSrcOnly(ctx);
+      await checkout(ctx, { rev: 'main' });
+      await updateConfigEntries(ctx, [
+        { section: 'sparse', key: 'expectFilesOutsideOfPatterns', value: 'true' },
+      ]);
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/docs/b.txt`, 'edited');
+      return ctx;
+    };
+
+    describe('When checkout switches to the target and the patterns hide the file', () => {
+      it('Then the file is deleted', async () => {
+        // Arrange
+        const ctx = await seedHidden();
+        const sut = checkout;
+
+        // Act
+        await sut(ctx, { rev: 'feature' });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs/b.txt`)).toBe(false);
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(['src/a.txt']);
+      });
+    });
+
+    describe('When checkout switches to the target and is forced', () => {
+      it('Then the edit stays and the path leaves the index', async () => {
+        // Arrange
+        const ctx = await seedHidden();
+        const sut = checkout;
+
+        // Act
+        await sut(ctx, { rev: 'feature', force: true });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/docs/b.txt`)).toBe('edited');
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(['src/a.txt']);
+      });
+    });
+  });
 });
 
 import { asBareContext, recordingProgress, withProgress } from './fixtures.js';

@@ -45,6 +45,16 @@ const labelsFor = (labels: MergeLabels, mergeCtx: ContentMergeContext): MergeLab
   };
 };
 
+/** A conflict whose marked bytes are our raw blob names it, so a caller keeps the blob, not a copy. */
+const namingOurBlob = (
+  result: ContentMergeResult,
+  mergeCtx: ContentMergeContext,
+  rawOurs: Uint8Array,
+): ContentMergeResult =>
+  result.status === 'conflict' && bytesEqual(result.markedBytes, rawOurs)
+    ? { ...result, id: mergeCtx.ourId }
+    : result;
+
 /** The `-X` settings that steer the built-in merge of every path. */
 export interface ContentMergeSettings {
   readonly variant?: OrtVariant;
@@ -180,11 +190,11 @@ export const buildContentMerger = (
       throw mergeDriverMissingCommand(driver.name);
     }
     if (driver.kind === 'binary') {
-      return mergeBinary(ours, theirs, settings.variant);
+      return namingOurBlob(mergeBinary(ours, theirs, settings.variant), mergeCtx, rawOurs.content);
     }
     const pathLabels = labelsFor(labels, mergeCtx);
     if (driver.kind === 'external' && ctx.command !== undefined) {
-      return runMergeDriver(ctx, ctx.command, {
+      const driven = await runMergeDriver(ctx, ctx.command, {
         command: driver.command,
         base,
         ours,
@@ -193,8 +203,9 @@ export const buildContentMerger = (
         markerSize,
         labels: pathLabels,
       });
+      return namingOurBlob(driven, mergeCtx, rawOurs.content);
     }
-    return mergeContent(base, ours, theirs, {
+    const merged = mergeContent(base, ours, theirs, {
       favor: favorFor(driver.kind, settings),
       lineKey: settings.lineKey,
       diffAlgorithm: settings.diffAlgorithm ?? ORT_DIFF_ALGORITHM,
@@ -202,5 +213,6 @@ export const buildContentMerger = (
       labels: pathLabels,
       conflictStyle: (await conflictStyle()) ?? 'merge',
     });
+    return namingOurBlob(merged, mergeCtx, rawOurs.content);
   };
 };

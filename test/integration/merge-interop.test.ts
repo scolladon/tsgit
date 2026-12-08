@@ -12,6 +12,7 @@
  *   unique:         merge fast-forward + clean true-merge materialise worktree+index like git
  *   interopSurface: merge
  */
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -30,6 +31,34 @@ import {
   tryRunGit,
   tryRunGitWithExit,
 } from './interop-helpers.js';
+import {
+  abortTwins,
+  BINARY_CLASH,
+  buildTwins,
+  DELETED,
+  EDITED,
+  entryIn,
+  forgetBlob,
+  type HeldShape,
+  heldChanges,
+  heldUnread,
+  inBoth,
+  MODE_CLASH,
+  MODIFY_DELETE,
+  madeExecutable,
+  mergeTwins,
+  modeOnlyHistory,
+  modeOnlySides,
+  onDisk,
+  POSIX,
+  RETARGETED,
+  SYMLINK_CLASH,
+  SYMLINK_OVER_FILE,
+  stagesOf,
+  TEXTS,
+  twinState,
+  withRest,
+} from './merge-twin-fixtures.js';
 
 const AUTHOR: AuthorIdentity = {
   name: 'Ada',
@@ -687,4 +716,432 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — non-conflict materialisation'
       });
     });
   });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('merge interop — a side that changes the mode only', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-mode-only');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const SIDES = modeOnlySides('they');
+
+  describe.each([
+    { kind: 'text', attributes: '' },
+    { kind: 'binary', attributes: '' },
+    { kind: 'binary', attributes: 'f merge=union' },
+  ] as const)('Given a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
+    const texts = TEXTS[kind];
+
+    describe.each(SIDES)('When $who', (sides) => {
+      it('Then both tools commit the new content as an executable', async () => {
+        // Arrange
+        await buildTwins(pair, modeOnlyHistory(sides, texts, attributes));
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 0, outcome: 'merge' });
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+
+    describe.each(SIDES.slice(0, 2))('When $who and the base blob is missing', (sides) => {
+      it('Then both tools merge without reading it', async () => {
+        // Arrange
+        await buildTwins(pair, modeOnlyHistory(sides, texts, attributes));
+        forgetBlob(pair, texts.A);
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 0, outcome: 'merge' });
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('merge interop — local changes to a conflicted file', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-held');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const SHAPES: ReadonlyArray<HeldShape> = [
+    { ...MODE_CLASH, changes: [EDITED, DELETED, madeExecutable('A\n')] },
+    { ...BINARY_CLASH, changes: [EDITED, DELETED, madeExecutable('o\0')] },
+    { ...MODIFY_DELETE, changes: [EDITED, DELETED, madeExecutable('B\n')] },
+    { ...SYMLINK_CLASH, changes: [RETARGETED, DELETED] },
+    { ...SYMLINK_OVER_FILE, changes: [RETARGETED] },
+    {
+      label: 'both turn a symlink into one blob at two modes',
+      history: withRest({ f: ['link', 'A'] }, { f: ['plain', 'B\n'] }, { f: ['exec', 'B\n'] }),
+      stages: '123',
+      changes: [],
+      unread: { blob: 'B\n', file: 'plain B\n' },
+    },
+    {
+      label: 'both turn a symlink into a file and only we change the blob',
+      history: withRest({ f: ['link', 'A'] }, { f: ['plain', 'B\n'] }, { f: ['exec', 'A'] }),
+      stages: '123',
+      changes: [],
+      unread: { blob: 'B\n', file: 'plain B\n' },
+    },
+  ];
+  describe.each(heldChanges(SHAPES))('Given $label and our file $state', (row) => {
+    describe('When both tools merge', () => {
+      it('Then both stop on the conflict and leave the file as it stands', async () => {
+        // Arrange
+        await buildTwins(pair, row.history);
+        row.apply(pair, 'f');
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe(row.stages);
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+        expect(onDisk(pair.peer, 'f')).toBe(row.expected);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe.each(heldUnread(SHAPES))('Given $label and our blob is missing', (row) => {
+    describe('When both tools merge', () => {
+      it('Then both stop on the conflict without reading it', async () => {
+        // Arrange
+        await buildTwins(pair, row.history);
+        forgetBlob(pair, row.blob);
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe(row.stages);
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+        expect(onDisk(pair.peer, 'f')).toBe(row.file);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  const REFUSED_ROWS = [
+    {
+      label: 'both change a text file',
+      history: withRest({ f: ['plain', 'b\n'] }, { f: ['plain', 'o\n'] }, { f: ['plain', 't\n'] }),
+      text: 'o\n',
+    },
+    {
+      label: 'both change a binary file and they make it executable',
+      history: withRest({ f: ['plain', 'b\0'] }, { f: ['plain', 'o\0'] }, { f: ['exec', 't\0'] }),
+      text: 'o\0',
+    },
+  ].flatMap(({ text, ...row }) =>
+    [EDITED, madeExecutable(text)]
+      .filter((change) => POSIX || change.posixOnly !== true)
+      .map((change) => ({ ...row, ...change })),
+  );
+
+  describe.each(REFUSED_ROWS)('Given $label and our file $state', (row) => {
+    describe('When both tools merge', () => {
+      it('Then both refuse and the local change stays', async () => {
+        // Arrange
+        await buildTwins(pair, row.history);
+        row.apply(pair, 'f');
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result.stderr).toContain(localChangesBlock(['f']));
+        expect(result.outcome).toBe('WORKING_TREE_DIRTY');
+        expect(stagesOf(pair.peer, 'f')).toBe('0');
+        expect(onDisk(pair.peer, 'f')).toBe(row.expected);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    { ...MODE_CLASH, file: 'plain A\n' },
+    { ...BINARY_CLASH, file: 'plain o\0' },
+    { ...MODIFY_DELETE, file: 'plain B\n' },
+  ])('Given $label and the merge kept our edited file', ({ history, file }) => {
+    describe('When both tools abort the merge', () => {
+      it('Then both put the committed file back and the edit is lost', async () => {
+        // Arrange
+        await buildTwins(pair, history);
+        EDITED.apply(pair, 'f');
+        const { outcome } = await mergeTwins(pair);
+        const sut = abortTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect([outcome, result]).toEqual(['conflict', 0]);
+        expect(onDisk(pair.peer, 'f')).toBe(file);
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(runGit(['-C', dir, 'status', '--porcelain'])).toBe('');
+        }
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe('Given both rename one file apart and an untracked file stands at its old path', () => {
+    describe('When both tools abort the merge', () => {
+      it('Then both keep it at the stop and delete it at the abort', async () => {
+        // Arrange
+        const text = '1\n2\n3\n4\n';
+        await buildTwins(
+          pair,
+          withRest({ f: ['plain', text] }, { a: ['plain', text] }, { b: ['plain', text] }),
+        );
+        EDITED.apply(pair, 'f');
+        const stop = await mergeTwins(pair);
+        const atStop = [pair.peer, pair.ours].map((dir) => [stagesOf(dir, 'f'), onDisk(dir, 'f')]);
+        const sut = abortTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(stop).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(atStop).toEqual([
+          ['1', EDITED.expected],
+          ['1', EDITED.expected],
+        ]);
+        expect(result).toBe(0);
+        expect(onDisk(pair.peer, 'f')).toBeUndefined();
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('merge interop — a file hidden by hand at a conflict stop', () => {
+  let pair: PeerPair;
+  const LINES = '1\n2\n3\n4\n5\n6\n7\n8\n9\n';
+
+  /** `f` conflicts, theirs alone changes `taken`, both change `mixed` apart, and `first` is a second head. */
+  const buildHidden = async (): Promise<void> => {
+    await buildTwins(
+      pair,
+      withRest(
+        { f: ['plain', 'b\n'], taken: ['plain', 'b\n'], mixed: ['plain', LINES] },
+        {
+          f: ['plain', 'o\n'],
+          taken: ['plain', 'b\n'],
+          mixed: ['plain', LINES.replace('1', 'ours')],
+        },
+        {
+          f: ['plain', 't\n'],
+          taken: ['plain', 't\n'],
+          mixed: ['plain', LINES.replace('9', 'theirs')],
+        },
+      ),
+    );
+    inBoth(pair, (dir) => {
+      const first = runGit(['-C', dir, 'commit-tree', 'side^^{tree}', '-p', 'side^', '-m', 'f'], {
+        env: COMMIT_ENV,
+      });
+      runGit(['-C', dir, 'update-ref', 'refs/heads/first', first.trim()]);
+    });
+  };
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-hidden');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const ORT = { tool: 'ort', how: { strategy: 'ort' } } as const;
+  const SCRIPTED = [
+    { tool: 'resolve', how: { strategy: 'resolve' } },
+    { tool: 'octopus', how: { strategy: 'octopus', heads: ['first', 'side'] } },
+  ] as const;
+  const EVERY = [ORT, ...SCRIPTED];
+  const EDIT_REST = { file: 'rest', edit: true };
+  const ROWS = [
+    ...EVERY.map((how) => ({ ...how, ...EDIT_REST, flag: '--skip-worktree', tag: 'S' })),
+    ...EVERY.map((how) => ({ ...how, ...EDIT_REST, flag: '--assume-unchanged', tag: 'h' })),
+    ...EVERY.map((how) => ({ ...how, file: 'taken', flag: '--skip-worktree', tag: 'S' })),
+    ...EVERY.map((how) => ({ ...how, file: 'taken', flag: '--assume-unchanged', tag: 'H' })),
+    { ...ORT, file: 'mixed', flag: '--skip-worktree', tag: 'S' },
+    ...SCRIPTED.map((how) => ({ ...how, file: 'mixed', flag: '--skip-worktree', tag: 'H' })),
+    ...EVERY.map((how) => ({ ...how, file: 'mixed', flag: '--assume-unchanged', tag: 'H' })),
+    ...EVERY.map((how) => ({
+      ...how,
+      ...EDIT_REST,
+      flag: '--assume-unchanged',
+      tag: 'h',
+      checkout: 'sparse',
+    })),
+  ].map((row) => ({ edit: false, checkout: 'full', ...row }));
+
+  describe.each(ROWS)(
+    'Given $flag on $file in a $checkout checkout, a conflict elsewhere',
+    (row) => {
+      describe(`When both tools merge by ${row.tool}`, () => {
+        it('Then both give the file the same index flags, bytes and status', async () => {
+          // Arrange
+          await buildHidden();
+          inBoth(pair, (dir) => {
+            // The copied files hold other stat data, and no refresh reaches a path assumed unchanged.
+            runGit(['-C', dir, 'update-index', '--refresh']);
+            if (row.checkout === 'sparse')
+              runGit(['-C', dir, 'sparse-checkout', 'set', '--no-cone', '/*']);
+            runGit(['-C', dir, 'update-index', row.flag, row.file]);
+          });
+          if (row.edit) EDITED.apply(pair, row.file);
+          const sut = mergeTwins;
+
+          // Act
+          const result = await sut(pair, row.how);
+
+          // Assert
+          const tags = (dir: string) => runGit(['-C', dir, 'ls-files', '-v']);
+          const status = (dir: string) => runGit(['-C', dir, 'status', '--porcelain']);
+          expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+          expect(tags(pair.peer).split('\n')).toContain(`${row.tag} ${row.file}`);
+          expect(tags(pair.ours)).toBe(tags(pair.peer));
+          expect(onDisk(pair.ours, row.file)).toBe(onDisk(pair.peer, row.file));
+          expect(status(pair.ours)).toBe(status(pair.peer));
+        });
+      });
+    },
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)('merge interop — the state a conflict stop leaves', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-stop-state');
+    await buildTwins(
+      pair,
+      withRest(
+        { f: ['plain', 'b\n'] },
+        { f: ['plain', 'o\n'] },
+        { f: ['plain', 't\n'], n: ['plain', 'n\n'] },
+      ),
+    );
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const STATE_FILES = ['MERGE_HEAD', 'MERGE_MODE', 'MERGE_MSG', 'SQUASH_MSG'];
+
+  const stateFiles = (dir: string): Readonly<Record<string, string>> =>
+    Object.fromEntries(
+      STATE_FILES.map((name) => path.join(dir, '.git', name))
+        .filter((file) => statSync(file, { throwIfNoEntry: false })?.isFile() === true)
+        .map((file) => [path.basename(file), readFileSync(file, 'utf8')]),
+    );
+
+  describe.each([
+    { message: '' },
+    { message: ' \n' },
+    { message: 'm  ' },
+    { message: 'm\n\n\n' },
+    { message: '\n  lead\n\n\n# c' },
+  ])('Given a conflict and the message $message', ({ message }) => {
+    describe('When both tools merge', () => {
+      it('Then both stop on the conflict with the same message', async () => {
+        // Arrange
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair, { message });
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stateFiles(pair.peer)['MERGE_MSG']).toBe(`${message}\n\n# Conflicts:\n#\tf\n`);
+        expect(stateFiles(pair.ours)).toEqual(stateFiles(pair.peer));
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    { name: 'MERGE_MSG', squash: false, left: ['MERGE_HEAD', 'MERGE_MODE'] },
+    { name: 'MERGE_MODE', squash: false, left: ['MERGE_HEAD'] },
+    { name: 'MERGE_MSG', squash: true, left: ['SQUASH_MSG'] },
+    { name: 'SQUASH_MSG', squash: true, left: [] },
+  ])('Given a directory at $name and a conflict, squashing $squash', ({ name, squash, left }) => {
+    describe.each([
+      { local: 'a clean work tree', edit: false },
+      { local: 'an edit the merge does not touch', edit: true },
+    ])('When both tools merge over $local', ({ edit }) => {
+      it('Then both fail and keep the conflicted index and the markers', async () => {
+        // Arrange
+        inBoth(pair, (dir) => mkdirSync(path.join(dir, '.git', name)));
+        if (edit) EDITED.apply(pair, 'rest');
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair, { squash });
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 128, outcome: 'PERMISSION_DENIED' });
+        expect(stagesOf(pair.peer, 'f')).toBe('123');
+        expect(onDisk(pair.peer, 'rest')).toBe(edit ? EDITED.expected : 'plain rest\n');
+        expect(Object.keys(stateFiles(pair.peer))).toEqual(left);
+        expect(Object.keys(stateFiles(pair.ours))).toEqual(left);
+        expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([{ name: 'MERGE_MSG' }, { name: 'MERGE_MODE' }])(
+    'Given a directory at $name and a conflict of the resolve strategy',
+    ({ name }) => {
+      describe('When both tools merge', () => {
+        it('Then both fail and keep the conflicted index', async () => {
+          // Arrange
+          inBoth(pair, (dir) => mkdirSync(path.join(dir, '.git', name)));
+          const sut = mergeTwins;
+
+          // Act
+          const result = await sut(pair, { strategy: 'resolve' });
+
+          // Assert
+          expect(result).toMatchObject({ exitCode: 128, outcome: 'PERMISSION_DENIED' });
+          expect(stagesOf(pair.peer, 'f')).toBe('123');
+          expect(lsStage(pair.ours)).toBe(lsStage(pair.peer));
+          expect(stateFiles(pair.ours)).toEqual(stateFiles(pair.peer));
+        });
+      });
+    },
+  );
 });

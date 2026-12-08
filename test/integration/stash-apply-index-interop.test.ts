@@ -12,7 +12,7 @@
  */
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import { stashApply, stashPop, stashPush } from '../../src/application/commands/stash.js';
 import {
@@ -24,6 +24,17 @@ import {
   type PeerPair,
   tryRunGitWithExit,
 } from './interop-helpers.js';
+import {
+  buildTwins,
+  IDENTITY_CONFIG,
+  modeOnlyHistory,
+  modeOnlySides,
+  onDisk,
+  POSIX,
+  stashTheSide,
+  TEXTS,
+  twinState,
+} from './merge-twin-fixtures.js';
 
 const ROW_TIMEOUT_MS = 60_000;
 const ZERO_STAT_LINE = '  ctime: 0:0';
@@ -267,3 +278,45 @@ describe.skipIf(!GIT_AVAILABLE)('stash apply index interop', () => {
     });
   });
 });
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'stash apply index interop — a side that changes the mode only',
+  () => {
+    let pair: PeerPair;
+
+    beforeEach(async () => {
+      pair = await makePeerPair('stash-apply-index-mode-only');
+    });
+
+    afterEach(async () => {
+      await pair.dispose();
+    });
+
+    describe('Given a binary file', () => {
+      describe.each(modeOnlySides('the stash'))(
+        'When both tools apply the stash with the index flag and $who',
+        (sides) => {
+          it('Then both keep the new content as an executable and stage what git stages', async () => {
+            // Arrange
+            await buildTwins(pair, modeOnlyHistory(sides, TEXTS.binary), IDENTITY_CONFIG);
+            stashTheSide(pair.peer);
+            stashTheSide(pair.ours);
+            const gitRun = tryRunGitWithExit(['-C', pair.peer, 'stash', 'apply', '--index']);
+            const ctx = createNodeContext({ workDir: pair.ours });
+            const sut = stashApply;
+
+            // Act
+            const result = await sut(ctx, { restoreIndex: true });
+
+            // Assert
+            const { head: _head, stopped: _stopped, ...peerState } = twinState(pair.peer);
+            const { head: _oursHead, stopped: _oursStopped, ...oursState } = twinState(pair.ours);
+            expect([gitRun.exitCode, result.kind]).toEqual([0, 'applied']);
+            expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${TEXTS.binary.B}`);
+            expect(oursState).toEqual(peerState);
+          });
+        },
+      );
+    });
+  },
+);

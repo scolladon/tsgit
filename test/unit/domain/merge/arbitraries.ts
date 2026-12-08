@@ -1,4 +1,7 @@
 import fc from 'fast-check';
+import type { FlatTreeEntry } from '../../../../src/domain/diff/flat-tree.js';
+import type { FileMode, ObjectId } from '../../../../src/domain/objects/index.js';
+import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 
 export interface ThreeWay {
   readonly base: string;
@@ -89,4 +92,59 @@ export const arbUniquePathInput = (): fc.Arbitrary<UniquePathInput> =>
         }
       }
       return { base, label, stem, reserved };
+    });
+
+export interface MergeSides {
+  readonly base: FlatTreeEntry | undefined;
+  readonly ours: FlatTreeEntry;
+  readonly theirs: FlatTreeEntry;
+}
+
+const SIDE_MODES: ReadonlyArray<FileMode> = [FILE_MODE.REGULAR, FILE_MODE.EXECUTABLE];
+const BASE_MODES: ReadonlyArray<FileMode> = [
+  FILE_MODE.REGULAR,
+  FILE_MODE.EXECUTABLE,
+  FILE_MODE.SYMLINK,
+];
+const arbBlobId = (): fc.Arbitrary<ObjectId> =>
+  fc.constantFrom('a', 'b', 'c', 'd').map((digit) => digit.repeat(40) as ObjectId);
+
+// Each shape names which of (base, ours, theirs) share the first id; the others hold the second.
+const AGREEMENTS: ReadonlyArray<readonly [boolean, boolean, boolean]> = [
+  [true, true, true],
+  [true, true, false],
+  [true, false, true],
+  [true, false, false],
+];
+
+/**
+ * Both sides hold one kind, the base is optional and of any kind, and two of
+ * the three blob ids agree, so the ids alone settle the path.
+ */
+export const arbMergeSides = (): fc.Arbitrary<MergeSides> =>
+  fc
+    .record({
+      first: arbBlobId(),
+      second: arbBlobId(),
+      agreement: fc.constantFrom(...AGREEMENTS),
+      withBase: fc.boolean(),
+      baseMode: fc.constantFrom(...BASE_MODES),
+      ourMode: fc.constantFrom(...SIDE_MODES),
+      theirMode: fc.constantFrom(...SIDE_MODES),
+    })
+    .filter(({ first, second }) => first !== second)
+    .map(({ first, second, agreement, withBase, baseMode, ourMode, theirMode }) => {
+      const pick = (agrees: boolean): ObjectId => (agrees ? first : second);
+      const [baseAgrees, oursAgrees, theirsAgrees] = agreement;
+      return withBase
+        ? {
+            base: { id: pick(baseAgrees), mode: baseMode },
+            ours: { id: pick(oursAgrees), mode: ourMode },
+            theirs: { id: pick(theirsAgrees), mode: theirMode },
+          }
+        : {
+            base: undefined,
+            ours: { id: first, mode: ourMode },
+            theirs: { id: first, mode: theirMode },
+          };
     });

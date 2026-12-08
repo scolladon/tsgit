@@ -46,6 +46,8 @@ export type OctopusResult =
       /** The working tree, conflicted paths aside: the merged entries plus what an unmerged path held. */
       readonly worktree: FlatEntries;
       readonly conflicts: ReadonlyArray<MergeConflict>;
+      /** The paths some head content-merged: `git-merge-one-file` stages them afresh, dropping their flags. */
+      readonly restaged: ReadonlySet<FilePath>;
     };
 
 interface StepResult {
@@ -53,7 +55,7 @@ interface StepResult {
   readonly kept: FlatEntries;
   readonly conflicts: ReadonlyArray<MergeConflict>;
   /** The merged blobs the step hashed but has not written: git writes them only once the work tree takes the result. */
-  readonly unwritten: ReadonlyArray<Uint8Array>;
+  readonly unwritten: ReadonlyMap<FilePath, Uint8Array>;
 }
 
 /** Decides, over a clean result's entries, whether the work tree can take it. */
@@ -63,6 +65,7 @@ export type Admit = (entries: FlatEntries) => Promise<boolean>;
 interface Running {
   readonly commits: readonly ObjectId[];
   readonly entries: FlatEntries;
+  readonly restaged: ReadonlySet<FilePath>;
   /** The latest head's merge step; absent while every head so far fast-forwarded. */
   readonly step?: StepResult;
 }
@@ -83,7 +86,7 @@ const writeBlob = (ctx: Context, content: Uint8Array): Promise<ObjectId> =>
   writeObject(ctx, { type: 'blob', content, id: '' as ObjectId });
 
 const flushUnwritten = async (ctx: Context, step: StepResult): Promise<void> => {
-  for (const content of step.unwritten) await writeBlob(ctx, content);
+  for (const content of step.unwritten.values()) await writeBlob(ctx, content);
 };
 
 /**
@@ -189,12 +192,12 @@ const mergeStep = async (ctx: Context, input: StepInput): Promise<StepResult> =>
   const merged = new Map<FilePath, FlatTreeEntry>();
   const kept = new Map<FilePath, FlatTreeEntry>();
   const conflicts: MergeConflict[] = [];
-  const unwritten: Uint8Array[] = [];
+  const unwritten = new Map<FilePath, Uint8Array>();
   for (const path of unionPaths([...input.bases, input.current, input.remote])) {
     const outcome = await mergePath(ctx, input, path);
     if (outcome.kind === 'merged') merged.set(path, outcome.entry);
     if (outcome.kind === 'merged' && outcome.unwritten !== undefined) {
-      unwritten.push(outcome.unwritten);
+      unwritten.set(path, outcome.unwritten);
     }
     if (outcome.kind !== 'conflict') continue;
     conflicts.push(outcome.conflict);
@@ -224,13 +227,14 @@ const advance = async (
   const remoteEntries = await flatOfCommit(ctx, remote.id);
   if (running.step === undefined && common[0] === running.commits[0]) {
     ctx.logger?.info?.(`Fast-forwarding to: ${remote.name}`);
-    return { commits: [remote.id], entries: remoteEntries };
+    return { ...running, commits: [remote.id], entries: remoteEntries };
   }
   ctx.logger?.info?.(`Trying simple merge with ${remote.name}`);
   const bases = await Promise.all(common.map((id) => flatOfCommit(ctx, id)));
   const input = { bases, current: running.entries, remote: remoteEntries, remoteName: remote.name };
   const step = await mergeStep(ctx, input);
-  return { commits: [...running.commits, remote.id], entries: step.merged, step };
+  const restaged = new Set([...running.restaged, ...step.unwritten.keys()]);
+  return { commits: [...running.commits, remote.id], entries: step.merged, restaged, step };
 };
 
 /**
@@ -239,7 +243,8 @@ const advance = async (
  */
 const stopAtUnrelated = (ctx: Context, running: Running, remote: OctopusRemote): OctopusResult => {
   ctx.logger?.error?.(`Unable to find common commit with ${remote.name}`);
-  return { kind: 'conflict', merged: running.entries, worktree: running.entries, conflicts: [] };
+  const { entries, restaged } = running;
+  return { kind: 'conflict', merged: entries, worktree: entries, conflicts: [], restaged };
 };
 
 /** The strategy's outcome: the merged tree, or the last head's conflicts. */
@@ -255,7 +260,8 @@ const settle = async (
     return { kind: 'clean', tree: await writeFlatTree(ctx, running.entries) };
   }
   const worktree = new Map([...step.merged, ...step.kept]);
-  return { kind: 'conflict', merged: step.merged, worktree, conflicts: step.conflicts };
+  const { merged, conflicts } = step;
+  return { kind: 'conflict', merged, worktree, conflicts, restaged: running.restaged };
 };
 
 const isLast = (index: number, remotes: ReadonlyArray<OctopusRemote>): boolean =>
@@ -273,7 +279,11 @@ export const octopusMerge = async (
   remotes: ReadonlyArray<OctopusRemote>,
   admit?: Admit,
 ): Promise<OctopusResult> => {
-  let running: Running = { commits: [headId], entries: await flatOfCommit(ctx, headId) };
+  let running: Running = {
+    commits: [headId],
+    entries: await flatOfCommit(ctx, headId),
+    restaged: new Set(),
+  };
   for (const [index, remote] of remotes.entries()) {
     const next = await advance(ctx, running, remote);
     if (next === undefined) return stopAtUnrelated(ctx, running, remote);

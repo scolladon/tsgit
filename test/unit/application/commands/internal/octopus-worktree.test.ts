@@ -12,11 +12,13 @@ import {
   writeOctopusConflict,
   writeOctopusTree,
 } from '../../../../../src/application/commands/internal/octopus-worktree.js';
+import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
 import { flattenEscapedTree } from '../../../../../src/application/primitives/flatten-tree.js';
 import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../../src/application/primitives/read-object.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
+import { updateCoreConfig } from '../../../../../src/application/primitives/update-config.js';
 import {
   FILE_MODE,
   type FilePath,
@@ -82,6 +84,22 @@ const diverged = async (): Promise<Repo> => {
 
 const flatOf = async (ctx: Context, commitId: ObjectId) =>
   (await flattenEscapedTree(ctx, await treeOfCommit(ctx, commitId))).entries;
+
+/** Sets skip-worktree on `path`, kept though the file is present. */
+const hideFromWorkTree = async (ctx: Context, path: string): Promise<void> => {
+  const { entries } = await readIndex(ctx);
+  const lock = await acquireIndexLock(ctx);
+  await lock.commit(
+    entries.map((e) => (e.path === path ? { ...e, flags: { ...e.flags, skipWorktree: true } } : e)),
+    'replace',
+  );
+  const config = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+  await ctx.fs.writeUtf8(
+    `${ctx.layout.gitDir}/config`,
+    `${config}[sparse]\n\texpectFilesOutsideOfPatterns = true\n`,
+  );
+  invalidateConfigCache(ctx);
+};
 
 const entry = (id: string) => ({ id: id as ObjectId, mode: FILE_MODE.REGULAR });
 
@@ -212,6 +230,32 @@ describe('octopus-worktree', () => {
     });
   });
 
+  describe('Given a hidden file outside the sparse patterns that the target deletes', () => {
+    describe('When the tree is written', () => {
+      it('Then the file stays and leaves the index', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx, { initialBranch: 'main' });
+        await commitFile(ctx, 'a', 'a\n');
+        const target = await treeOfCommit(ctx, await tipOf(ctx, 'main'));
+        await commitFile(ctx, 'docs/b', 'b\n');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '/*\n!/*/\n');
+        await updateCoreConfig(ctx, { sparseCheckout: 'true', sparseCheckoutCone: 'true' });
+        const head = await treeOfCommit(ctx, await tipOf(ctx, 'main'));
+        await hideFromWorkTree(ctx, 'docs/b');
+        const sut = writeOctopusTree;
+
+        // Act
+        const result = await sut(ctx, { target, head });
+
+        // Assert
+        expect(result).toBeUndefined();
+        expect(await readWork(ctx, 'docs/b')).toBe('b\n');
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(['a']);
+      });
+    });
+  });
+
   describe('Given a refused tree write', () => {
     describe('When the index lock is acquired afterwards', () => {
       it('Then the acquisition succeeds because no index.lock was left behind', async () => {
@@ -257,6 +301,36 @@ describe('octopus-worktree', () => {
         expect(stops).toEqual([['x']]);
         expect(await readWork(ctx, 'x')).toBe('<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> r2\n');
         expect(await readWork(ctx, 'r1')).toBe('r1\n');
+      });
+    });
+  });
+
+  describe('Given an octopus conflict whose stop state cannot be written', () => {
+    describe('When the conflict is written', () => {
+      it('Then the conflicted index is already on disk as the error comes back', async () => {
+        // Arrange
+        const { ctx, head, r1, r2 } = await diverged();
+        const result = await octopusMerge(ctx, head, [
+          { id: r1, name: 'r1' },
+          { id: r2, name: 'r2' },
+        ]);
+        if (result.kind !== 'conflict') throw new Error('expected a conflict');
+        const sut = writeOctopusConflict;
+
+        // Act
+        const attempt = sut(ctx, { ours: await flatOf(ctx, head), result }, () =>
+          Promise.reject(new Error('no stop state')),
+        );
+
+        // Assert
+        await expect(attempt).rejects.toThrow('no stop state');
+        const { entries } = await readIndex(ctx);
+        expect(entries.map(({ path, flags }) => [path, flags.stage])).toEqual([
+          ['a', 0],
+          ['r1', 0],
+          ['x', 2],
+          ['x', 3],
+        ]);
       });
     });
   });

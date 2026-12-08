@@ -13,38 +13,29 @@ import {
   indexPathOfEscaped,
   keyOfPath,
 } from '../../../domain/git-index/index-path-key.js';
-import { posixIndexPathRules, validateTreePath } from '../../../domain/git-index/path-validator.js';
-import {
-  type ConflictType,
-  MAX_CONFLICT_OUTPUT_BYTES,
-  type MergeConflict,
-  type MergeOutcome,
-  recordsOwnPaths,
-} from '../../../domain/merge/index.js';
+import { validateTreePath } from '../../../domain/git-index/path-validator.js';
+import { type ConflictFile, conflictFiles } from '../../../domain/merge/conflict-files.js';
+import type { MergeConflict, MergeOutcome } from '../../../domain/merge/index.js';
 import { hasEscapedBytes } from '../../../domain/objects/encoding.js';
-import {
-  FILE_MODE,
-  type FileMode,
-  type FilePath,
-  type ObjectId,
-} from '../../../domain/objects/index.js';
+import type { FileMode, FilePath, ObjectId } from '../../../domain/objects/index.js';
 import type { SparseMatcher } from '../../../domain/sparse/index.js';
 import type { Context } from '../../../ports/context.js';
 import {
   type ChangedOutcome,
   createMergeResultWriter,
   type DeletedOutcome,
-  gitlinkSurvivorId,
   isDeleted,
   isExcluded,
   isMaterialised,
   removeChangedOutcome,
   removeDisplacedFile,
   survivingPathsOf,
+  trackedGitlinks,
 } from '../../primitives/apply-merge-to-worktree.js';
 import {
   findTrackedBeyondSymlink,
   findWouldOverwrite,
+  removedPathsOf,
   resultModesOf,
 } from '../../primitives/find-would-overwrite.js';
 import { boundedMapFor } from '../../primitives/internal/concurrency.js';
@@ -72,24 +63,13 @@ import {
   createLeadingPathScanner,
   type LeadingPathScanner,
 } from '../../primitives/internal/symlinked-leading-path.js';
-import { validateConflictWritePaths } from '../../primitives/internal/validate-merge-write-paths.js';
 import type { WorkingTreeWriter } from '../../primitives/internal/write-converted-entry.js';
-import { writeDistinctTypesSides } from '../../primitives/internal/write-distinct-types-sides.js';
-import { materializeTree } from '../../primitives/materialize-tree.js';
-import { readBlob } from '../../primitives/read-blob.js';
+import { type HiddenDeletions, materializeTreeJudging } from '../../primitives/materialize-tree.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { loadSparseMatcher } from '../../primitives/read-sparse-checkout.js';
 import { acquireIndexLock } from './index-update.js';
 import { requireWorkTree } from './repo-state.js';
 import type { WorktreeRefusal } from './reset-worktree.js';
-
-/** Conflicts whose working-tree file is the one side that still holds the path. */
-const SURVIVOR_CONFLICT_TYPES: ReadonlySet<ConflictType> = new Set([
-  'modify-delete',
-  'rename-delete',
-  'rename-rename',
-  'file-location',
-]);
 
 /**
  * Materialise a non-conflict merge result (clean true-merge or fast-forward) to
@@ -103,6 +83,7 @@ export const attemptNonConflictTree = async (
   ctx: Context,
   targetTree: ObjectId,
   headTree: ObjectId,
+  hidden: HiddenDeletions = 'leave',
 ): Promise<
   { readonly kind: 'written'; readonly entries: ReadonlyArray<IndexEntry> } | WorktreeRefusal
 > => {
@@ -110,14 +91,19 @@ export const attemptNonConflictTree = async (
   const matcher = await loadSparseMatcher(ctx);
   try {
     // git's two-way rule: a path HEAD and the target agree on keeps its index entry and work file.
-    const result = await materializeTree(ctx, {
-      targetTree,
-      currentIndex,
-      headTree,
-      refreshedIndex: true,
-      force: false,
-      ...(matcher !== undefined ? { sparse: matcher } : {}),
-    });
+    const result = await materializeTreeJudging(
+      ctx,
+      {
+        targetTree,
+        currentIndex,
+        headTree,
+        refreshedIndex: true,
+        force: false,
+        ...(matcher !== undefined ? { sparse: matcher } : {}),
+      },
+      'oneway',
+      hidden,
+    );
     return { kind: 'written', entries: result.newIndexEntries };
   } catch (err) {
     if (err instanceof TsgitError && err.data.code === 'CHECKOUT_OVERWRITE_DIRTY') {
@@ -129,6 +115,15 @@ export const attemptNonConflictTree = async (
     }
     throw err;
   }
+};
+
+/**
+ * A write that failed part-way is a refusal the caller rewinds from; an abort is the caller's own
+ * and stops everything as it is.
+ */
+export const failedWrite = (ctx: Context, cause: unknown): WorktreeRefusal => {
+  if (ctx.signal?.aborted) throw cause;
+  return { kind: 'refused', localChanges: [], untracked: [], cause };
 };
 
 /** The sparse matcher a conflict stop writes by, with the raw one and what a retirement must judge alike. */
@@ -150,15 +145,19 @@ export const loadConflictStopKinds = async (
   return { matcher: judging, rawMatcher, assumed };
 };
 
+/** The octopus merge leaves nothing alone: `git-merge-one-file` writes every file it conflicts. */
+const NOTHING_LEFT_ALONE: ReadonlySet<FilePath> = new Set();
+
 /** The index is read only when sparse is on: without a matcher nothing can retire. */
 export const retireOnConflictStop = async (
   ctx: Context,
   conflicts: ReadonlyArray<MergeConflict>,
   { rawMatcher, assumed }: ConflictStopKinds,
+  leftAlone: ReadonlySet<FilePath> = NOTHING_LEFT_ALONE,
 ): Promise<SparseRetirement> => {
   if (rawMatcher === undefined) return NOTHING_RETIRED;
   const currentIndex = await readIndex(ctx);
-  return retireSparseMovers(ctx, { currentIndex, conflicts, assumed }, rawMatcher);
+  return retireSparseMovers(ctx, { currentIndex, conflicts, leftAlone, assumed }, rawMatcher);
 };
 
 /** A dirty out-of-pattern file stays in the work tree, so its entry keeps no skip-worktree bit. */
@@ -171,22 +170,24 @@ export const keepingLeftDirty = (
 /**
  * The refusal, before any write, when materialising the merge would clobber a
  * tracked working file with local changes, or squat an untracked file on a
- * path the merge adds — pure, lock-free reads, so the refusal is atomic.
+ * path the merge adds — pure, lock-free reads, so the refusal is atomic. A
+ * skip-worktree file `sparse` leaves out is not judged.
  */
 export const findOverwriteRefusal = async (
   ctx: Context,
   changed: ReadonlySet<FilePath>,
   outcomes: ReadonlyArray<MergeOutcome>,
+  sparse?: SparseMatcher,
 ): Promise<WorktreeRefusal | undefined> => {
   const currentIndex = await readIndex(ctx);
   await assertNoneBeyondSymlink(ctx, changed, currentIndex);
-  const removed = new Set(outcomes.filter(isDeleted).map((outcome) => outcome.path));
   const { localChanges, untracked } = await findWouldOverwrite(
     ctx,
     changed,
     currentIndex,
-    removed,
+    removedPathsOf(outcomes),
     resultModesOf(outcomes),
+    sparse,
   );
   if (localChanges.length === 0 && untracked.length === 0) return undefined;
   return { kind: 'refused', localChanges, untracked };
@@ -225,7 +226,7 @@ export const underIndexLock = async (
 const survivingFor = (
   deleted: ReadonlyArray<DeletedOutcome>,
   touched: ReadonlyArray<ChangedOutcome>,
-  conflicts: ReadonlyArray<MergeConflict>,
+  files: ReadonlyArray<ConflictFile>,
   matcher: SparseMatcher | undefined,
 ): SurvivingDirectories =>
   survivingDirectoriesOf(
@@ -233,7 +234,7 @@ const survivingFor = (
       ? []
       : survivingPathsOf(
           touched.filter((outcome) => isMaterialised(outcome, matcher)),
-          conflicts,
+          files,
         ),
   );
 
@@ -267,6 +268,7 @@ export const writeConflictingWorkingTree = async (
   conflicts: ReadonlyArray<MergeConflict>,
   changed: ReadonlySet<FilePath>,
   matcher: SparseMatcher | undefined,
+  leftAlone: ReadonlySet<FilePath> = NOTHING_LEFT_ALONE,
 ): Promise<void> => {
   // Only outcomes the merge actually changes reach the working tree; an
   // outcome the merge leaves alone (e.g. `unchanged` on both sides) must
@@ -285,25 +287,33 @@ export const writeConflictingWorkingTree = async (
   // Every deletion lands before the writer reads attributes, as git unlinks
   // before its first checkout: a deleted `.gitattributes` must not govern the writes.
   const deleted = touched.filter(isDeleted);
-  const surviving = survivingFor(deleted, touched, conflicts, matcher);
+  const groups = conflicts
+    .map(
+      (conflict): ReadonlyArray<ConflictFile> =>
+        conflictFiles(conflict).filter((file) => !leftAlone.has(file.path)),
+    )
+    .filter(isFileGroup);
+  const files = groups.flat();
+  const surviving = survivingFor(deleted, touched, files, matcher);
+  const gitlinks = trackedGitlinks(ctx);
   await runBounded(ctx, deleted, (outcome) =>
-    removeChangedOutcome(ctx, outcome, scanner, surviving),
+    removeChangedOutcome(ctx, outcome, scanner, surviving, gitlinks),
   );
-  await runBounded(ctx, conflicts, (conflict) => removeDisplacedFile(ctx, conflict));
+  const displacing = conflicts.filter(({ path }) => !leftAlone.has(path));
+  await runBounded(ctx, displacing, (conflict) => removeDisplacedFile(ctx, conflict));
   // Stryker disable next-line MethodExpression: equivalent — a deleted path's leading file would be refused by the pre-flight (git's `d/x` ENOTDIR 'local changes'), so a deletion never finds an ignored leading file to displace and the filter only narrows the scan.
-  await displaceIgnoredLeadingFiles(ctx, [...touched.filter(isWrite), ...conflicts], scanner);
+  await displaceIgnoredLeadingFiles(ctx, [...touched.filter(isWrite), ...files], scanner);
   const writer = await createMergeResultWriter(ctx, outcomes, conflicts);
   // Bounded parallelism — independent path writes overlap, but the pool
   // caps in-flight at the ioBound policy so a 10k-path merge doesn't
   // exhaust file descriptors.
-  // Conflicted paths are materialised even when sparse-excluded — a conflict
-  // the user cannot see is unresolvable, so `writeConflictToTree` takes no
-  // matcher.
+  // A conflict's wave takes no matcher: the patterns hide a conflicted path
+  // only through `leftAlone`, which its files were already filtered by.
   await runLinkFirstWave(
     ctx,
     [
       touched.filter(isWrite).map((outcome) => outcomeWave(outcome, matcher, writer, scanner)),
-      conflicts.map((conflict) => conflictWave(ctx, conflict, writer, scanner)),
+      groups.map((group) => conflictWave(group, writer, scanner)),
     ],
     scanner,
   );
@@ -325,23 +335,22 @@ const outcomeWave = (
   run: () => writeOutcomeToTree(outcome, matcher, writer, scanner),
 });
 
+/** The files one conflict leaves sit in one directory; ours is written first, so a failure reading it leaves the path intact. */
+type FileGroup = readonly [ConflictFile, ...ConflictFile[]];
+
+const isFileGroup = (files: ReadonlyArray<ConflictFile>): files is FileGroup => files.length > 0;
+
 const conflictWave = (
-  ctx: Context,
-  conflict: MergeConflict,
+  group: FileGroup,
   writer: WorkingTreeWriter,
   scanner: LeadingPathScanner,
-): WaveWrite => {
-  const modes = [conflict.mergedMode, conflict.ourMode, conflict.theirMode];
-  const mode = conflict.mergedMode ?? conflict.ourMode ?? conflict.theirMode;
-  return {
-    path: conflict.path,
-    isLink: hasLinkMode(modes),
-    // Stryker disable next-line ArrowFunction: equivalent — every conflict wave runs after the merge write gate, which already validated this conflict under the host's rules (a superset of the posix rules), so this re-check never throws.
-    validate: () => validateConflictWritePaths(posixIndexPathRules, conflict),
-    needsDirectories: isWritablePath(conflict.path) && mode !== undefined,
-    run: () => writeConflictToTree(ctx, conflict, writer, scanner),
-  };
-};
+): WaveWrite => ({
+  ...outcomeWave(group[0], undefined, writer, scanner),
+  isLink: hasLinkMode(group.map(({ mode }) => mode)),
+  run: async () => {
+    for (const file of group) await writeOutcomeToTree(file, undefined, writer, scanner);
+  },
+});
 
 /**
  * Bounded parallel for-each: run side-effecting `fn` over `items` with at
@@ -394,73 +403,43 @@ export const writeOutcomeToTree = async (
   await writer.writeBlob(outcome.path, outcome.id, outcome.mode, scanner);
 };
 
-export const writeConflictToTree = async (
+/** No path: no strategy but octopus and resolve stages an entry afresh. */
+const NONE_RESTAGED: ReadonlySet<FilePath> = new Set();
+
+/**
+ * The flags a conflict stop keeps from the current index: a merged entry keeps assume-unchanged
+ * while it holds what it held, and, where no sparse patterns decide it, skip-worktree unless the
+ * strategy `restaged` it.
+ */
+export const withHandSetFlags = async (
   ctx: Context,
-  conflict: MergeConflict,
-  writer: WorkingTreeWriter,
-  scanner?: LeadingPathScanner,
-): Promise<void> => {
-  // Materialise with the merged mode when the merge resolved one, else the
-  // surviving side's (ours, or theirs for modify-delete with ours deleted) so
-  // the kind (symlink / exec bit) is preserved. Every conflict constructor
-  // pairs ids with modes, so bytes being derivable implies a mode exists; the
-  // guard checks anyway and skips the blob read when no mode is present.
-  //
-  // Path validation runs unconditionally, whether or not a mode is derivable:
-  // `conflictsToIndexEntries` still writes an index entry for a mode-less
-  // conflict, so its path reaches `.git/index` regardless of whether this
-  // function goes on to write working-tree bytes. REGULAR stands in when no
-  // mode is derivable — the only mode-sensitive rule is the write-time-only
-  // `.gitmodules`-symlink rejection, inapplicable when nothing is written.
-  const mode = conflict.mergedMode ?? conflict.ourMode ?? conflict.theirMode;
-  validateConflictWritePaths(posixIndexPathRules, conflict);
-  if (recordsOwnPaths(conflict)) {
-    await writeDistinctTypesSides(writer, conflict, scanner);
-    return;
-  }
-  if (mode === undefined) return;
-  const survivorId = gitlinkSurvivorId(conflict);
-  if (survivorId !== undefined) {
-    await writer.writeBlob(conflict.path, survivorId, FILE_MODE.GITLINK, scanner);
-    return;
-  }
-  const bytes = await materialiseConflictBytes(ctx, conflict);
-  if (bytes === undefined) return;
-  await writer.writeBytes(conflict.path, bytes, mode, scanner);
+  entries: ReadonlyArray<IndexEntry>,
+  matcher: SparseMatcher | undefined,
+  restaged: ReadonlySet<FilePath> = NONE_RESTAGED,
+): Promise<ReadonlyArray<IndexEntry>> => {
+  const hidden = await handFlaggedEntries(ctx);
+  if (hidden.size === 0) return entries;
+  return entries.map((entry) => {
+    const path = escapedPathOf(entry);
+    const before = entry.flags.stage === 0 ? hidden.get(path) : undefined;
+    if (before === undefined) return entry;
+    const skipWorktree =
+      matcher === undefined
+        ? before.flags.skipWorktree && !restaged.has(path)
+        : entry.flags.skipWorktree;
+    const assumeValid =
+      before.flags.assumeValid && before.id === entry.id && before.mode === entry.mode;
+    return { ...entry, flags: { ...entry.flags, skipWorktree, assumeValid } };
+  });
 };
 
-// Stryker disable next-line ObjectLiteral: equivalent — the 256 MiB cap is unobservable without a 256 MiB fixture; cap mechanics covered by read-blob.test.ts.
-const READ_BLOB_OPTS = { maxBytes: MAX_CONFLICT_OUTPUT_BYTES } as const;
-
-const readOursBlob = (ctx: Context, conflict: MergeConflict): Promise<Uint8Array> | undefined => {
-  if (conflict.ourId === undefined) return undefined;
-  return readBlob(ctx, conflict.ourId, READ_BLOB_OPTS).then((b) => b.content);
-};
-
-const materialiseMarkedOrOurs = async (
-  ctx: Context,
-  conflict: MergeConflict,
-): Promise<Uint8Array | undefined> => {
-  if (conflict.conflictContent !== undefined) return conflict.conflictContent;
-  return readOursBlob(ctx, conflict);
-};
-
-/** Derive the working-tree bytes for a conflicting path. Exported for direct unit testing. */
-export const materialiseConflictBytes = async (
-  ctx: Context,
-  conflict: MergeConflict,
-): Promise<Uint8Array | undefined> => {
-  if (conflict.type === 'content') return materialiseMarkedOrOurs(ctx, conflict);
-  if (conflict.type === 'add-add') return materialiseMarkedOrOurs(ctx, conflict);
-  if (conflict.type === 'binary') return readOursBlob(ctx, conflict);
-  if (conflict.type === 'type-change') return readOursBlob(ctx, conflict);
-  if (SURVIVOR_CONFLICT_TYPES.has(conflict.type)) {
-    // Preserve the surviving side's bytes (whichever has an id).
-    const survivorId = conflict.ourId ?? conflict.theirId;
-    if (survivorId === undefined) return undefined;
-    return (await readBlob(ctx, survivorId, READ_BLOB_OPTS)).content;
-  }
-  return undefined;
+const handFlaggedEntries = async (ctx: Context): Promise<ReadonlyMap<FilePath, IndexEntry>> => {
+  const { entries } = await readIndex(ctx);
+  return new Map(
+    entries
+      .filter(({ flags }) => flags.skipWorktree || flags.assumeValid)
+      .map((entry) => [escapedPathOf(entry), entry]),
+  );
 };
 
 const zeroStat = (mode: FileMode): StatData => ({

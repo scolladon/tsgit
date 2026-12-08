@@ -100,10 +100,18 @@ const buildIndexed = (
   writeFileSync(path.join(dir, 'a.txt'), 'edited\n');
 };
 
+type History = 'linear' | 'diverged' | 'conflicting';
+
+const commitText = (dir: string, file: string, text: string): void => {
+  writeFileSync(path.join(dir, file), text);
+  git(dir, 'add', file);
+  commit(dir, file);
+};
+
 const buildRemoval = (
   dir: string,
   ignorecase: string,
-  diverged: boolean,
+  history: History,
   occupant: Occupant,
 ): void => {
   initTwin(dir, ignorecase);
@@ -116,13 +124,14 @@ const buildRemoval = (
   git(dir, 'branch', 'G');
   git(dir, 'checkout', '-q', '-b', 'rmg');
   git(dir, 'rm', '-q', '--cached', GITLINK_PATH);
+  if (history === 'conflicting') {
+    writeFileSync(path.join(dir, 'a.txt'), 'theirs\n');
+    git(dir, 'add', 'a.txt');
+  }
   commit(dir, 'drop');
   git(dir, 'checkout', '-q', 'main');
-  if (diverged) {
-    writeFileSync(path.join(dir, 'b.txt'), 'b\n');
-    git(dir, 'add', 'b.txt');
-    commit(dir, 'b');
-  }
+  if (history !== 'linear') commitText(dir, 'b.txt', 'b\n');
+  if (history === 'conflicting') commitText(dir, 'a.txt', 'ours\n');
   placeOccupant(dir, occupant);
 };
 
@@ -419,8 +428,9 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
             ];
             it.each(TARGET_OPS)('Then $id keeps it as git does', async (row) => {
               // Arrange
-              buildRemoval(pair.peer, ignorecase, row.diverged, occupant);
-              buildRemoval(pair.ours, ignorecase, row.diverged, occupant);
+              for (const dir of [pair.peer, pair.ours]) {
+                buildRemoval(dir, ignorecase, row.diverged ? 'diverged' : 'linear', occupant);
+              }
 
               // Act
               const result = await compareTwins(pair, row.git, row.tsgit);
@@ -428,6 +438,32 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
               // Assert
               expect(result.tsgit).toEqual(result.git);
               expect(result.git.occupant).not.toBe('absent');
+            });
+
+            it.each([
+              {
+                id: 'a merge',
+                git: ['merge', '--no-edit', 'rmg'],
+                tsgit: (repo: Repository) => repo.merge.run({ rev: 'rmg' }),
+              },
+              {
+                id: 'a cherry-pick',
+                git: ['cherry-pick', 'rmg'],
+                tsgit: (repo: Repository) => repo.cherryPick.run({ commits: ['rmg'] }),
+              },
+            ])('Then $id that conflicts elsewhere keeps it as git does', async (row) => {
+              // Arrange
+              for (const dir of [pair.peer, pair.ours]) {
+                buildRemoval(dir, ignorecase, 'conflicting', occupant);
+              }
+
+              // Act
+              const result = await compareTwins(pair, row.git, row.tsgit);
+
+              // Assert
+              expect(result.git.stage).toMatch(/ 3\ta\.txt/);
+              expect(result.git.occupant).not.toBe('absent');
+              expect({ ...result.tsgit, succeeded: false }).toEqual(result.git);
             });
           },
         );

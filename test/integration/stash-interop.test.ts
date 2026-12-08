@@ -14,12 +14,13 @@
  *   unique:         stash push/apply index+tree state matches canonical git stash
  *   interopSurface: stash
  */
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EolNotice } from '../../src/domain/eol/crlf-conversion.js';
 import { TsgitError } from '../../src/domain/error.js';
+import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import {
@@ -41,6 +42,25 @@ import {
   tryRunGit,
   tryRunGitWithExit,
 } from './interop-helpers.js';
+import {
+  BINARY_CLASH,
+  buildTwins,
+  DELETED,
+  EDITED,
+  forgetRevision,
+  IDENTITY_CONFIG,
+  MARKING_DRIVER,
+  MODIFY_DELETE,
+  modeOnlyHistory,
+  modeOnlySides,
+  onDisk,
+  POSIX,
+  stagesOf,
+  stashTheSide,
+  TEXTS,
+  type TwinRuns,
+  twinState,
+} from './merge-twin-fixtures.js';
 import {
   buildHistory,
   COMMIT_ENV,
@@ -944,3 +964,365 @@ describe.skipIf(!GIT_AVAILABLE)(
     });
   },
 );
+
+const MISSING_BLOB_TREE: Readonly<Record<string, string>> = {
+  'd/f': 'f\n',
+  'd/g': 'g\n',
+  'd/s/h': 'h\n',
+  q: 'q\n',
+  'e/y': 'y\n',
+  z: 'z\n',
+};
+
+const setFile = (dir: string, rel: string, content: string): void => {
+  mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+  writeFileSync(path.join(dir, rel), content);
+};
+
+const stageFile = (dir: string, rel: string): void => {
+  setFile(dir, rel, 'local\n');
+  git(dir, 'add', rel);
+};
+
+const asPartialClone = (dir: string): void => {
+  git(dir, 'config', 'remote.o.url', '/nonexistent/remote');
+  git(dir, 'config', 'remote.o.promisor', 'true');
+  git(dir, 'config', 'core.repositoryformatversion', '1');
+  git(dir, 'config', 'extensions.partialClone', 'o');
+};
+
+const skipWorktree = (dir: string, rel: string): void => {
+  git(dir, 'update-index', '--skip-worktree', rel);
+};
+
+interface MissingBlobRow {
+  readonly title: string;
+  readonly lost: string;
+  readonly change: (dir: string) => void;
+  readonly exit: 0 | 128;
+}
+
+const MISSING_BLOB_ROWS: ReadonlyArray<MissingBlobRow> = [
+  {
+    title: 'an edit beside the lost blob',
+    lost: 'd/g',
+    change: (dir) => setFile(dir, 'd/f', 'local\n'),
+    exit: 128,
+  },
+  {
+    title: 'an edit below the lost blob',
+    lost: 'd/g',
+    change: (dir) => setFile(dir, 'd/s/h', 'local\n'),
+    exit: 128,
+  },
+  {
+    title: 'an edit in the root, the blob lost there',
+    lost: 'z',
+    change: (dir) => setFile(dir, 'd/f', 'local\n'),
+    exit: 128,
+  },
+  {
+    title: 'a deletion beside the lost blob',
+    lost: 'd/g',
+    change: (dir) => rmSync(path.join(dir, 'd/f')),
+    exit: 128,
+  },
+  {
+    title: 'a staged edit beside the lost blob',
+    lost: 'd/g',
+    change: (dir) => stageFile(dir, 'd/f'),
+    exit: 128,
+  },
+  {
+    title: 'a staged edit, the blob lost in the root',
+    lost: 'z',
+    change: (dir) => stageFile(dir, 'd/f'),
+    exit: 128,
+  },
+  {
+    title: 'a staged addition beside the lost blob',
+    lost: 'd/g',
+    change: (dir) => stageFile(dir, 'd/n'),
+    exit: 128,
+  },
+  {
+    title: 'a staged removal beside the lost blob',
+    lost: 'd/g',
+    change: (dir) => git(dir, 'rm', '-q', 'd/f'),
+    exit: 128,
+  },
+  {
+    title: 'a removal from the index beside the lost blob',
+    lost: 'd/g',
+    change: (dir) => git(dir, 'rm', '-q', '--cached', 'd/f'),
+    exit: 128,
+  },
+  {
+    title: 'a staged mode change beside the lost blob',
+    lost: 'd/g',
+    change: (dir) => git(dir, 'update-index', '--chmod=+x', 'd/f'),
+    exit: 128,
+  },
+  {
+    title: 'a staged edit below the lost blob',
+    lost: 'd/g',
+    change: (dir) => stageFile(dir, 'd/s/h'),
+    exit: 128,
+  },
+  {
+    title: 'a skip-worktree lost blob beside an edit',
+    lost: 'd/g',
+    change: (dir) => {
+      skipWorktree(dir, 'd/g');
+      setFile(dir, 'd/f', 'local\n');
+    },
+    exit: 128,
+  },
+  {
+    title: 'a skip-worktree lost blob beside a staged edit',
+    lost: 'd/g',
+    change: (dir) => {
+      skipWorktree(dir, 'd/g');
+      stageFile(dir, 'd/f');
+    },
+    exit: 128,
+  },
+  {
+    title: 'a skip-worktree lost blob of a partial clone beside an edit',
+    lost: 'd/g',
+    change: (dir) => {
+      skipWorktree(dir, 'd/g');
+      asPartialClone(dir);
+      setFile(dir, 'd/f', 'local\n');
+    },
+    exit: 0,
+  },
+  {
+    title: 'a skip-worktree lost blob of a partial clone beside a staged edit',
+    lost: 'd/g',
+    change: (dir) => {
+      skipWorktree(dir, 'd/g');
+      asPartialClone(dir);
+      stageFile(dir, 'd/f');
+    },
+    exit: 0,
+  },
+  {
+    title: 'an edit of a root file, the blob lost in a directory',
+    lost: 'd/g',
+    change: (dir) => setFile(dir, 'q', 'local\n'),
+    exit: 0,
+  },
+  {
+    title: 'a staged edit of another directory, the blob lost elsewhere',
+    lost: 'd/g',
+    change: (dir) => stageFile(dir, 'e/y'),
+    exit: 0,
+  },
+  {
+    title: 'a deleted root file, the blob lost in a directory',
+    lost: 'd/g',
+    change: (dir) => rmSync(path.join(dir, 'q')),
+    exit: 0,
+  },
+  {
+    title: 'an edit beside a blob lost below it',
+    lost: 'd/s/h',
+    change: (dir) => setFile(dir, 'd/f', 'local\n'),
+    exit: 0,
+  },
+  {
+    title: 'a staged edit beside a blob lost below it',
+    lost: 'd/s/h',
+    change: (dir) => stageFile(dir, 'd/f'),
+    exit: 0,
+  },
+  {
+    title: 'a directory standing where the edited file was',
+    lost: 'd/g',
+    change: (dir) => {
+      rmSync(path.join(dir, 'd/f'));
+      setFile(dir, 'd/f/u', 'untracked\n');
+    },
+    exit: 0,
+  },
+  {
+    title: 'a directory standing where the edited file was, a root edit staged',
+    lost: 'd/g',
+    change: (dir) => {
+      rmSync(path.join(dir, 'd/f'));
+      setFile(dir, 'd/f/u', 'untracked\n');
+      stageFile(dir, 'q');
+    },
+    exit: 0,
+  },
+];
+
+describe.skipIf(!GIT_AVAILABLE)('stash push beside a missing blob interop', () => {
+  let pair: PeerPair;
+  let repo: Repository | undefined;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('stash-missing-blob');
+  });
+
+  afterEach(async () => {
+    await repo?.dispose();
+    await pair.dispose();
+  });
+
+  const arrange = async (row: MissingBlobRow): Promise<void> => {
+    for (const dir of [pair.peer, pair.ours]) {
+      runGit(['init', '-q', '-b', 'main', dir]);
+      git(dir, 'config', 'user.name', 'Ada');
+      git(dir, 'config', 'user.email', 'ada@example.com');
+      for (const [rel, content] of Object.entries(MISSING_BLOB_TREE)) setFile(dir, rel, content);
+      git(dir, 'add', '-A');
+      git(dir, 'commit', '-q', '-m', 'base');
+      forgetRevision(dir, `HEAD:${row.lost}`);
+      row.change(dir);
+    }
+    repo = await openRepository({ cwd: pair.ours });
+  };
+
+  const savedTrees = (dir: string): string =>
+    tryRunGitWithExit(['-C', dir, 'rev-parse', 'refs/stash^{tree}', 'refs/stash^2^{tree}']).stdout;
+
+  describe.each(MISSING_BLOB_ROWS)('Given $title', (row) => {
+    describe('When stash push runs in each', () => {
+      it('Then tsgit answers as git does and a refusal leaves the changes where they were', async () => {
+        // Arrange
+        await arrange(row);
+
+        // Act
+        const peerResult = tryRunGitWithExit(['-C', pair.peer, 'stash', 'push', '-q']);
+        const error = await (repo as Repository).stash.push().then(
+          () => undefined,
+          (e: unknown) => e as TsgitError,
+        );
+
+        // Assert
+        expect(peerResult.exitCode).toBe(row.exit);
+        expect(error?.data.code).toBe(row.exit === 0 ? undefined : 'OBJECT_NOT_FOUND');
+        expect(lsStage(pair.ours)).toEqual(lsStage(pair.peer));
+        expect(git(pair.ours, 'status', '--porcelain')).toEqual(
+          git(pair.peer, 'status', '--porcelain'),
+        );
+        expect(tryRunGit(['-C', pair.ours, 'rev-parse', '--verify', '-q', 'refs/stash']).ok).toBe(
+          row.exit === 0,
+        );
+        expect(savedTrees(pair.ours)).toBe(savedTrees(pair.peer));
+      });
+    });
+  });
+});
+
+// ── mode-only sides and held paths, against twin histories ──────────────────
+
+const VERBS = ['apply', 'pop'] as const;
+
+const stashTwins = async ({ peer, ours }: PeerPair, verb: 'apply' | 'pop'): Promise<TwinRuns> => {
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'stash', verb]);
+  const repo = await openRepository({ cwd: ours });
+  const outcome = await repo.stash[verb]().then((result) => result.kind, errorDataCode);
+  await repo.dispose();
+  return { exitCode, stderr, outcome };
+};
+
+/** The stop state without the commit ids, plus the stash stack. */
+const stashState = (dir: string) => {
+  const { head: _head, stopped: _stopped, ...rest } = twinState(dir);
+  return { ...rest, stack: git(dir, 'stash', 'list') };
+};
+
+describe.skipIf(!GIT_AVAILABLE)('stash interop — a side that changes the mode only', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('stash-mode-only');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const FILES = [
+    { kind: 'binary', attributes: '' },
+    { kind: 'text', attributes: 'f merge=custom' },
+    { kind: 'binary', attributes: 'f merge=custom' },
+  ] as const;
+  const ROWS = VERBS.flatMap((verb) => FILES.map((file) => ({ verb, ...file })));
+
+  describe.each(ROWS)(
+    'Given a stash $verb and a $kind file under the attributes "$attributes"',
+    ({ verb, kind, attributes }) => {
+      const texts = TEXTS[kind];
+
+      describe.each(modeOnlySides('the stash'))('When $who', (sides) => {
+        it('Then both tools keep the new content as an executable and run no driver', async () => {
+          // Arrange
+          await buildTwins(pair, modeOnlyHistory(sides, texts, attributes), [
+            ...IDENTITY_CONFIG,
+            ['merge.custom.driver', MARKING_DRIVER],
+          ]);
+          stashTheSide(pair.peer);
+          stashTheSide(pair.ours);
+          const sut = stashTwins;
+
+          // Act
+          const result = await sut(pair, verb);
+
+          // Assert
+          expect(result).toMatchObject({ exitCode: 0, outcome: 'applied' });
+          expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+          expect(onDisk(pair.peer, 'ran.txt')).toBeUndefined();
+          expect(stashState(pair.ours)).toEqual(stashState(pair.peer));
+        });
+      });
+    },
+  );
+});
+
+describe.skipIf(!GIT_AVAILABLE)('stash interop — local changes to a conflicted file', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('stash-held');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const CONFLICTS = [
+    BINARY_CLASH,
+    { ...MODIFY_DELETE, label: 'the stash deletes the file we change' },
+  ];
+  const ROWS = VERBS.flatMap((verb) =>
+    CONFLICTS.flatMap((conflict) =>
+      [EDITED, DELETED].map((change) => ({ verb, ...conflict, ...change })),
+    ),
+  );
+
+  describe.each(ROWS)('Given a stash $verb, $label and our file $state', (row) => {
+    describe('When both tools apply it', () => {
+      it('Then both stop on the conflict and leave the file as it stands', async () => {
+        // Arrange
+        await buildTwins(pair, row.history, IDENTITY_CONFIG);
+        stashTheSide(pair.peer);
+        stashTheSide(pair.ours);
+        row.apply(pair, 'f');
+        const sut = stashTwins;
+
+        // Act
+        const result = await sut(pair, row.verb);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe(row.stages);
+        expect(onDisk(pair.peer, 'f')).toBe(row.expected);
+        expect(stashState(pair.ours)).toEqual(stashState(pair.peer));
+      });
+    });
+  });
+});
