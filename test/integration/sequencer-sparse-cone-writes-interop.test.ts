@@ -11,8 +11,10 @@
  */
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -93,6 +95,35 @@ const enableSparse = (dir: string, { cone }: { readonly cone: boolean }): void =
 const tagged = (dir: string): string =>
   runGit(['-C', dir, '-c', 'sparse.expectFilesOutsideOfPatterns=true', 'ls-files', '-t', '-s']);
 
+const STOP_FILES = [
+  'MERGE_HEAD',
+  'MERGE_MSG',
+  'MERGE_MODE',
+  'CHERRY_PICK_HEAD',
+  'REVERT_HEAD',
+  'rebase-merge',
+  'refs/stash',
+];
+
+/** What HEAD holds and what a stopped operation left to resume from. */
+const stopState = (dir: string) => {
+  const [headTree, gitDir = ''] = runGit([
+    '-C',
+    dir,
+    'rev-parse',
+    'HEAD^{tree}',
+    '--absolute-git-dir',
+  ]).split('\n');
+  const textOf = (name: string): string | undefined =>
+    existsSync(join(gitDir, name)) ? readFileSync(join(gitDir, name), 'utf8') : undefined;
+  return {
+    headTree,
+    autoMerge: textOf('AUTO_MERGE'),
+    message: textOf('MERGE_MSG'),
+    stopFiles: STOP_FILES.filter((name) => existsSync(join(gitDir, name))),
+  };
+};
+
 type Outcome = { readonly kind: 'ok' } | { readonly kind: 'error'; readonly code: string };
 
 const outcomeOf = async (run: () => Promise<unknown>): Promise<Outcome> => {
@@ -162,7 +193,7 @@ const CASE_ROWS: ReadonlyArray<CaseRow> = [
   },
   {
     id: 'case-merge',
-    gitArgs: ['merge', '-q', 'other'],
+    gitArgs: ['merge', '-q', '-m', 'm', 'other'],
     operation: (repo) => repo.merge.run({ rev: 'other', message: 'm', author: AUTHOR }),
   },
 ];
@@ -639,7 +670,7 @@ const REPLAY_ROWS: ReadonlyArray<ReplayRow> = [
     id: 'merge-clean-present-clean-mover',
     afterSparse: presentMover,
     skipped: ['a/f', 'a/g'],
-    gitArgs: ['merge', '-q', 'other'],
+    gitArgs: ['merge', '-q', '-m', 'm', 'other'],
     operation: (repo) => repo.merge.run({ rev: 'other', message: 'm', author: AUTHOR }),
   }),
   replayRow({
@@ -805,7 +836,11 @@ const KEPT_SEEDS: ReadonlyArray<{ readonly type: string; readonly seed: Seed }> 
   },
 ];
 
-const MERGE_VERB = { verb: 'merge', gitArgs: ['merge', '-q', 'other'], operation: mergeOther };
+const MERGE_VERB = {
+  verb: 'merge',
+  gitArgs: ['merge', '-q', '-m', 'm', 'other'],
+  operation: mergeOther,
+};
 const PICK_VERB = { verb: 'pick', gitArgs: ['cherry-pick', 'other'], operation: pick(['other']) };
 const KEPT_VERBS = [MERGE_VERB, PICK_VERB];
 
@@ -1002,6 +1037,11 @@ const repositoryAtKept = (dir: string): void => {
   runGit(['init', '-q', inner]);
   runGit(['-C', inner, 'add', 'u']);
   runGit(['-C', inner, 'commit', '-q', '-m', 'mine'], { env: COMMIT_ENV });
+};
+
+const linkedWorktreeAtKept = (dir: string): void => {
+  removeDirectoryA(dir);
+  runGit(['-C', dir, 'worktree', 'add', '-q', '--detach', join(dir, 'a', 'f'), 'main']);
 };
 
 const ignoredFilesAtKept = (dir: string): void => {
@@ -1299,6 +1339,12 @@ const BESIDE_SEEDS = [
   { theirs: 'renamed', seed: besideConflict([regular('a/g', 'f1\n')]), editKept: false },
 ];
 
+/** Their entry at a/f moves our file aside, and git takes the file to move from our commit. */
+const MOVED_ASIDE_SEEDS: ReadonlyArray<{ readonly by: string; readonly seed: Seed }> = [
+  { by: 'gitlink', seed: { main: BASE_OF_KEPT, other: [gitlink('a/f'), ...BASE_OF_KEPT] } },
+  { by: 'directory', seed: FILE_DIRECTORY_SEED },
+];
+
 const EDITED_HIDDEN_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
   ({ verb, gitArgs, operation }) =>
     [
@@ -1308,6 +1354,12 @@ const EDITED_HIDDEN_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
         prepare: advanceAndReset(OURS_KEPT),
         editKept: false,
       },
+      ...MOVED_ASIDE_SEEDS.map(({ by, seed }) => ({
+        id: `${verb}-edited-hidden-moved-aside-by-a-${by}`,
+        seed,
+        prepare: advanceAndReset(OURS_KEPT),
+        editKept: false,
+      })),
       ...BESIDE_SEEDS.map(({ theirs, seed, editKept }) => ({
         id: `${verb}-edited-hidden-${theirs}-beside-a-conflict`,
         seed,
@@ -1335,6 +1387,7 @@ const HIDDEN_DIRECTORY_LOST_ROWS: ReadonlyArray<ConflictRow> = [
   })),
   ...[
     { state: 'repository', afterSparse: repositoryAtKept },
+    { state: 'linked-worktree', afterSparse: linkedWorktreeAtKept },
     {
       state: 'directory-beside-a-link',
       afterSparse: linkInsideDirectoryAtKept,
@@ -1588,7 +1641,7 @@ const HIDDEN_LEFT_ROWS: ReadonlyArray<ReplayRow> = [
     seed: DELETED_SEED,
     afterSparse: cleanHidden,
     fileKept: true,
-    gitArgs: ['merge', '-q', '-s', 'resolve', 'other'],
+    gitArgs: ['merge', '-q', '-m', 'm', '-s', 'resolve', 'other'],
     operation: (repo) =>
       repo.merge.run({ rev: 'other', strategy: 'resolve', message: 'm', author: AUTHOR }),
   }),
@@ -1598,7 +1651,7 @@ const HIDDEN_LEFT_ROWS: ReadonlyArray<ReplayRow> = [
     prepare: withThirdHead,
     afterSparse: cleanHidden,
     fileKept: true,
-    gitArgs: ['merge', '-q', '-s', 'octopus', 'other', 'third'],
+    gitArgs: ['merge', '-q', '-m', 'm', '-s', 'octopus', 'other', 'third'],
     operation: (repo) =>
       repo.merge.run({
         rev: ['other', 'third'],
@@ -1657,15 +1710,26 @@ const ALL_REPLAY_ROWS = [
   ...HIDDEN_IGNORED_DIRECTORY_ROWS,
 ];
 
+type LocalWork = 'kept' | 'lost';
+
 interface RefusedRow {
   readonly id: string;
   readonly seed: Seed;
   readonly prepare: (dir: string) => void;
   readonly occupy: (dir: string) => void;
+  /** What becomes of the local work at a/f in git's own refusal. */
+  readonly localWork: LocalWork;
   readonly gitArgs: ReadonlyArray<string>;
   readonly operation: (repo: Repository) => Promise<unknown>;
   readonly skipOnWindows: boolean;
 }
+
+/**
+ * git's merge undoes a refusal with a hard reset, which writes over what stands at a path the
+ * patterns select again although its entry is hidden. Its cherry-pick undoes nothing.
+ */
+const localWorkAfter = (verb: string, state: string): LocalWork =>
+  verb === 'merge' && state === 'inside' ? 'lost' : 'kept';
 
 /** Theirs deletes or renames an edited a/f that the patterns do not hide, whatever its bit says. */
 const NOT_HIDDEN_REFUSALS: ReadonlyArray<RefusedRow> = KEPT_VERBS.flatMap(
@@ -1693,6 +1757,7 @@ const NOT_HIDDEN_REFUSALS: ReadonlyArray<RefusedRow> = KEPT_VERBS.flatMap(
             hide(dir);
             editedKept(dir);
           },
+          localWork: localWorkAfter(verb, state),
           gitArgs,
           operation,
           skipOnWindows: false,
@@ -1736,6 +1801,7 @@ const CLEAN_REFUSALS: ReadonlyArray<RefusedRow> = [
     hide(dir);
     place(dir);
   },
+  localWork: localWorkAfter(verb, state),
   gitArgs,
   operation,
   skipOnWindows: false,
@@ -1763,6 +1829,7 @@ const CHANGED_REFUSALS: ReadonlyArray<RefusedRow> = CHANGED_SEEDS.flatMap(
           presentKept(dir);
           occupy(dir);
         },
+        localWork: 'kept' as const,
         gitArgs,
         operation,
         skipOnWindows,
@@ -1772,7 +1839,7 @@ const CHANGED_REFUSALS: ReadonlyArray<RefusedRow> = CHANGED_SEEDS.flatMap(
 
 const DELETED_BESIDE = besideConflict([]);
 
-/** The user's directory at a/f, where git refuses and keeps it: hidden and deleted, or not hidden at all. */
+/** The user's directory at a/f, hidden and deleted or not hidden at all: git refuses, but not always in time to keep it. */
 const DIRECTORY_REFUSALS: ReadonlyArray<RefusedRow> = KEPT_VERBS.flatMap(
   ({ verb, gitArgs, operation }) => [
     ...[
@@ -1803,6 +1870,7 @@ const DIRECTORY_REFUSALS: ReadonlyArray<RefusedRow> = KEPT_VERBS.flatMap(
         expectingFilesOutside(dir);
         occupy(dir);
       },
+      localWork: 'kept' as const,
       gitArgs,
       operation,
       skipOnWindows,
@@ -1823,6 +1891,7 @@ const DIRECTORY_REFUSALS: ReadonlyArray<RefusedRow> = KEPT_VERBS.flatMap(
           hide(dir);
           directoryAtKept(dir);
         },
+        localWork: localWorkAfter(verb, state),
         gitArgs,
         operation,
         skipOnWindows: false,
@@ -1842,6 +1911,7 @@ const SQUASH = {
 const HIDDEN_DELETION_REFUSALS: ReadonlyArray<RefusedRow> = [
   { ...MERGE_VERB, state: 'directory', place: directoryAtKept },
   { ...MERGE_VERB, state: 'repository', place: repositoryAtKept, skipOnWindows: true },
+  { ...MERGE_VERB, state: 'linked-worktree', place: linkedWorktreeAtKept, skipOnWindows: true },
   { ...FAST_FORWARD, state: 'directory', place: directoryAtKept },
   { ...SQUASH, state: 'directory', place: directoryAtKept },
   { ...REBASE_VERB, state: 'directory', place: directoryAtKept },
@@ -1854,6 +1924,7 @@ const HIDDEN_DELETION_REFUSALS: ReadonlyArray<RefusedRow> = [
     expectingFilesOutside(dir);
     place(dir);
   },
+  localWork: 'kept' as const,
   gitArgs,
   operation,
   ...row,
@@ -1966,7 +2037,7 @@ const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
     seed: SYMLINKED_DIR_SEED,
     prepare: advanceAndReset(SYMLINKED_DIR_VS_EDIT),
     afterSparse: presentOutsideFile,
-    gitArgs: ['merge', '-q', 'other'],
+    gitArgs: ['merge', '-q', '-m', 'm', 'other'],
     operation: mergeOther,
     skipOnWindows: true,
   }),
@@ -2002,21 +2073,21 @@ const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
     id: 'merge-conflict-line-merged-outside-cone',
     seed: LINE_MERGE_SEED,
     prepare: advanceAndReset(LINE_MERGED),
-    gitArgs: ['merge', '-q', 'other'],
+    gitArgs: ['merge', '-q', '-m', 'm', 'other'],
     operation: mergeOther,
   }),
   conflictRow({
     id: 'merge-conflict-take-theirs-outside-cone',
     seed: TAKE_THEIRS_SEED,
     prepare: advanceAndReset(IN_CONE_CONFLICT),
-    gitArgs: ['merge', '-q', 'other'],
+    gitArgs: ['merge', '-q', '-m', 'm', 'other'],
     operation: mergeOther,
   }),
   conflictRow({
     id: 'merge-conflict-retires-clean-mover',
     prepare: advanceAndReset(CONE_CONFLICT),
     afterSparse: presentMover,
-    gitArgs: ['merge', '-q', 'other'],
+    gitArgs: ['merge', '-q', '-m', 'm', 'other'],
     operation: mergeOther,
   }),
   conflictRow({
@@ -2026,7 +2097,7 @@ const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
       presentMover(dir);
       writeFileSync(join(dir, 'a', 'g'), 'dirty\n');
     },
-    gitArgs: ['merge', '-q', 'other'],
+    gitArgs: ['merge', '-q', '-m', 'm', 'other'],
     operation: mergeOther,
   }),
   ...([true, false] as const).flatMap((populated) => {
@@ -2045,7 +2116,7 @@ const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
         seed: GITLINK_SEED,
         prepare: advanceAndReset(GITLINK_CONFLICT),
         afterSparse: presentGitlink(populated),
-        gitArgs: ['merge', '-q', 'other'],
+        gitArgs: ['merge', '-q', '-m', 'm', 'other'],
         operation: mergeOther,
       }),
     ];
@@ -2069,10 +2140,13 @@ const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
       advanceAndReset(CONE_CONFLICT)(dir);
     },
     afterSparse: presentMover,
-    gitArgs: ['merge', '-q', 'first', 'last'],
+    gitArgs: ['merge', '-q', '-m', 'm', 'first', 'last'],
     operation: (repo) => repo.merge.run({ rev: ['first', 'last'], message: 'm', author: AUTHOR }),
   }),
 ];
+
+const localWorkAt = (dir: string): ReadonlyArray<string> =>
+  listing(dir).filter((line) => line.startsWith('a/f'));
 
 const expectedCaseListing = (ignoreCase: string): ReadonlyArray<string> =>
   ignoreCase === 'true' ? ['B/', 'B/f=f2\n', 'top=t\n'] : ['top=t\n'];
@@ -2227,6 +2301,7 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           expect(run.outcome).toEqual({ kind: 'ok' });
           expect(tagged(target(pair.ours))).toBe(tagged(target(pair.peer)));
           expect(listing(target(pair.ours))).toEqual(listing(target(pair.peer)));
+          expect(stopState(target(pair.ours))).toEqual(stopState(target(pair.peer)));
           if (skipped !== undefined) expect(skippedPaths(target(pair.peer))).toEqual(skipped);
           if (fileKept !== undefined) {
             const kept = listing(pair.peer).some((line) => line.startsWith('a/f='));
@@ -2283,9 +2358,10 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           expect(run.outcome).toEqual({ kind: 'ok' });
           expect(tagged(pair.ours)).toBe(tagged(pair.peer));
           expect(listing(pair.ours)).toEqual(listing(pair.peer));
+          expect(stopState(pair.ours)).toEqual(stopState(pair.peer));
           if (listed !== undefined) expect(listing(pair.peer)).toEqual(listed);
           if (editKept !== undefined) {
-            expect(listing(pair.peer).includes('a/f=edited\n')).toBe(editKept);
+            expect(listing(pair.peer).some((line) => line.endsWith('=edited\n'))).toBe(editKept);
           }
           if (directoryKept !== undefined) {
             expect(listing(pair.peer).includes('a/f/')).toBe(directoryKept);
@@ -2316,13 +2392,21 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
       });
 
       describe('When a merge would change a path that holds local work', () => {
-        const refusedRow = async ({ seed, prepare, occupy, gitArgs, operation }: RefusedRow) => {
+        const refusedRow = async ({
+          seed,
+          prepare,
+          occupy,
+          localWork,
+          gitArgs,
+          operation,
+        }: RefusedRow) => {
           // Arrange
           for (const dir of [pair.peer, pair.ours]) {
             seedTwin(dir, ignoreCase, seed);
             prepare(dir);
             occupy(dir);
           }
+          const work = localWorkAt(pair.peer);
 
           // Act
           const git = gitExitOf(pair.peer, gitArgs);
@@ -2333,7 +2417,10 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           expect(runGit(['-C', pair.peer, 'ls-files', '-u'])).toBe('');
           expect(run.outcome).toEqual({ kind: 'error', code: 'WORKING_TREE_DIRTY' });
           expect(tagged(pair.ours)).toBe(tagged(pair.peer));
-          expect(listing(pair.ours)).toEqual(listing(pair.peer));
+          const left = listing(pair.peer);
+          expect(work.every((line) => left.includes(line)) ? 'kept' : 'lost').toBe(localWork);
+          expect(listing(pair.ours)).toEqual(left);
+          expect(stopState(pair.ours)).toEqual(stopState(pair.peer));
         };
 
         it.skipIf(!GIT_AVAILABLE).each(REFUSED_ROWS.filter((row) => !row.skipOnWindows))(

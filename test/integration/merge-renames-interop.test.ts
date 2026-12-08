@@ -494,35 +494,51 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
     });
   });
 
+  const stagesIn = (dir: string): ReadonlyArray<string> =>
+    git(dir, 'ls-files', '--format=%(objectmode) %(stage) %(path)').split('\n');
   const BINARY = [put('big', '1\n2\n3\n4\0\n5\n6\n7\n8\n')] as const;
   const RENAME_AND_EDIT = [mv('big', 'g'), change('g', '1\n', 'one\n')] as const;
   const EDIT_SOURCE = [change('big', '1\n', 'one\n')] as const;
   describe.each([
-    ['a mode-only source against a rename with an edit', [chmodX('big')], RENAME_AND_EDIT],
-    ['a rename with an edit against a mode-only source', RENAME_AND_EDIT, [chmodX('big')]],
-    ['a rename with a mode change against an edit', [mv('big', 'g'), chmodX('g')], EDIT_SOURCE],
-    ['an edit against a rename with a mode change', EDIT_SOURCE, [mv('big', 'g'), chmodX('g')]],
+    ['a mode-only source against a rename with an edit', [chmodX('big')], RENAME_AND_EDIT, 'g'],
+    ['a rename with an edit against a mode-only source', RENAME_AND_EDIT, [chmodX('big')], 'g'],
+    [
+      'a rename with a mode change against an edit',
+      [mv('big', 'g'), chmodX('g')],
+      EDIT_SOURCE,
+      'g',
+    ],
+    [
+      'an edit against a rename with a mode change',
+      EDIT_SOURCE,
+      [mv('big', 'g'), chmodX('g')],
+      'g',
+    ],
     [
       'two renames to one path, one mode-only',
       [mv('big', 'g'), chmodX('g')],
       [mv('big', 'g'), change('g', '1\n', 'one\n')],
+      'g',
     ],
     [
       'two renames to one path, the edit first',
       [mv('big', 'g'), change('g', '1\n', 'one\n')],
       [mv('big', 'g'), chmodX('g')],
+      'g',
     ],
     [
       'a renamed directory against a mode-only file inside it',
       [mv('dir', 'newdir'), change('newdir/a', '1\n', 'one\n')],
       [chmodX('dir/a')],
+      'newdir/a',
     ],
     [
       'a mode-only file inside a directory the other side renamed',
       [chmodX('dir/a')],
       [mv('dir', 'newdir'), change('newdir/a', '1\n', 'one\n')],
+      'newdir/a',
     ],
-  ] as const)('Given %s, binary', (_label, sideSteps, mainSteps) => {
+  ] as const)('Given %s, binary', (_label, sideSteps, mainSteps, merged) => {
     describe('When both tools merge the side', () => {
       it("Then the tree, index stages and files match git's", async () => {
         // Arrange
@@ -532,7 +548,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
           ...BINARY,
         ]);
         const ours = await copyOf(theirs);
-        tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
+        const peer = tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
         const repo = await openRepository({ cwd: ours });
         const sut = repo.merge.run;
 
@@ -541,6 +557,8 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
         await repo.dispose();
 
         // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(stagesIn(theirs)).toContain(`100755 0 ${merged}`);
         expect(snapshot(ours)).toEqual(snapshot(theirs));
       });
     });
@@ -556,14 +574,14 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
     ['driven', SOURCE_DRIVER],
   ] as const)('Given a rename/add whose source is settled by mode, %s', (_kind, baseSteps) => {
     describe.each([
-      ['we rename', [mv('big', 'g'), chmodX('g')], ADD_AT_TARGET],
-      ['they rename', ADD_AT_TARGET, [mv('big', 'g'), chmodX('g')]],
-    ] as const)('When %s and both tools merge the side', (_who, sideSteps, mainSteps) => {
+      ['they rename', [mv('big', 'g'), chmodX('g')], ADD_AT_TARGET, '100755 3 g'],
+      ['we rename', ADD_AT_TARGET, [mv('big', 'g'), chmodX('g')], '100755 2 g'],
+    ] as const)('When %s and both tools merge the side', (_who, sideSteps, mainSteps, renamed) => {
       it("Then the tree, index stages and files match git's", async () => {
         // Arrange
         const theirs = buildScenario(sideSteps, mainSteps, baseSteps);
         const ours = await copyOf(theirs);
-        tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
+        const peer = tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
         const repo = await openRepository({ cwd: ours });
         const sut = repo.merge.run;
 
@@ -572,6 +590,8 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
         await repo.dispose();
 
         // Assert
+        expect(peer.exitCode).toBe(1);
+        expect(stagesIn(theirs)).toContain(renamed);
         expect(snapshot(ours)).toEqual(snapshot(theirs));
       });
     });
@@ -602,15 +622,27 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
     configure('merge.custom.driver', 'exit 1'),
   ] as const;
   describe.each([
-    ['both edited the same line', BOTH_EDIT, [], false],
-    ['both edited apart, merged clean', APART_EDIT, [], false],
-    ['both edited a binary', BOTH_EDIT, BINARY, false],
-    ['both edited, a driver conflicting with bytes of its own', BOTH_EDIT, MERGED_BY_DRIVER, false],
-    ['both edited, a driver conflicting with our bytes', BOTH_EDIT, KEEPS_OURS_BY_DRIVER, false],
-    ['a binary whose exec bit only they set', THEIRS_EXEC, BINARY, true],
+    ['both edited the same line', BOTH_EDIT, [], false, '100644 2 a'],
+    ['both edited apart, merged clean', APART_EDIT, [], false, '100644 2 a'],
+    ['both edited a binary', BOTH_EDIT, BINARY, false, '100644 2 a'],
+    [
+      'both edited, a driver conflicting with bytes of its own',
+      BOTH_EDIT,
+      MERGED_BY_DRIVER,
+      false,
+      '100644 2 a',
+    ],
+    [
+      'both edited, a driver conflicting with our bytes',
+      BOTH_EDIT,
+      KEEPS_OURS_BY_DRIVER,
+      false,
+      '100644 2 a',
+    ],
+    ['a binary whose exec bit only they set', THEIRS_EXEC, BINARY, true, '100755 2 a'],
   ] as const)(
     'Given rename/rename to two paths, %s',
-    (_label, [sideSteps, mainSteps], baseSteps, posixOnly) => {
+    (_label, [sideSteps, mainSteps], baseSteps, posixOnly, ourStage) => {
       describe.each(['merge', 'cherry-pick'] as const)('When both tools run %s', (command) => {
         it.skipIf(posixOnly && process.platform === 'win32')(
           "Then the stages, files and AUTO_MERGE match git's",
@@ -618,7 +650,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
             // Arrange
             const theirs = buildScenario(sideSteps, mainSteps, baseSteps);
             const ours = await copyOf(theirs);
-            tryRunGitWithExit(['-C', theirs, command, 'side'], { env: DATED_ENV });
+            const peer = tryRunGitWithExit(['-C', theirs, command, 'side'], { env: DATED_ENV });
             const repo = await openRepository({ cwd: ours });
 
             // Act
@@ -630,6 +662,8 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
             await repo.dispose();
 
             // Assert
+            expect(peer.exitCode).toBe(1);
+            expect(stagesIn(theirs)).toContain(ourStage);
             expect(snapshot(ours)).toEqual(snapshot(theirs));
             expect(autoMergeOf(ours)).toBe(autoMergeOf(theirs));
           },

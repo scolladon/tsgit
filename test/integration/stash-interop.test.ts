@@ -1183,6 +1183,9 @@ describe.skipIf(!GIT_AVAILABLE)('stash push beside a missing blob interop', () =
     repo = await openRepository({ cwd: pair.ours });
   };
 
+  const savedTrees = (dir: string): string =>
+    tryRunGitWithExit(['-C', dir, 'rev-parse', 'refs/stash^{tree}', 'refs/stash^2^{tree}']).stdout;
+
   describe.each(MISSING_BLOB_ROWS)('Given $title', (row) => {
     describe('When stash push runs in each', () => {
       it('Then tsgit answers as git does and a refusal leaves the changes where they were', async () => {
@@ -1206,6 +1209,7 @@ describe.skipIf(!GIT_AVAILABLE)('stash push beside a missing blob interop', () =
         expect(tryRunGit(['-C', pair.ours, 'rev-parse', '--verify', '-q', 'refs/stash']).ok).toBe(
           row.exit === 0,
         );
+        expect(savedTrees(pair.ours)).toBe(savedTrees(pair.peer));
       });
     });
   });

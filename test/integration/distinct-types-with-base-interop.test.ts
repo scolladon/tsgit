@@ -1553,7 +1553,8 @@ interface LocalStateRow {
   readonly operation: Operation;
   readonly scenario: GitlinkScenario;
   readonly disturb: (dir: string) => void;
-  readonly survivor: string | undefined;
+  readonly localFile: string;
+  readonly gitKeepsIt: boolean;
   readonly refusal: 'WORKING_TREE_DIRTY' | undefined;
 }
 
@@ -1592,7 +1593,8 @@ const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
     operation: 'merge',
     scenario: FILE_AGAINST_GITLINK,
     disturb: editFile,
-    survivor: 'p',
+    localFile: 'p',
+    gitKeepsIt: true,
     refusal: 'WORKING_TREE_DIRTY',
   },
   {
@@ -1600,7 +1602,8 @@ const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
     operation: 'merge',
     scenario: GITLINK_AGAINST_FILE,
     disturb: fillDirectory,
-    survivor: 'p/inner.txt',
+    localFile: 'p/inner.txt',
+    gitKeepsIt: true,
     refusal: undefined,
   },
   {
@@ -1608,7 +1611,8 @@ const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
     operation: 'merge',
     scenario: GITLINK_AGAINST_SYMLINK,
     disturb: fillDirectory,
-    survivor: 'p/inner.txt',
+    localFile: 'p/inner.txt',
+    gitKeepsIt: true,
     refusal: undefined,
   },
   {
@@ -1616,7 +1620,8 @@ const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
     operation: 'merge',
     scenario: FILE_AGAINST_GITLINK,
     disturb: replaceByDirectory,
-    survivor: undefined,
+    localFile: 'p/inner.txt',
+    gitKeepsIt: false,
     refusal: 'WORKING_TREE_DIRTY',
   },
   {
@@ -1624,7 +1629,8 @@ const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
     operation: 'cherry-pick',
     scenario: FILE_AGAINST_GITLINK,
     disturb: replaceByDirectory,
-    survivor: 'p/inner.txt',
+    localFile: 'p/inner.txt',
+    gitKeepsIt: true,
     refusal: 'WORKING_TREE_DIRTY',
   },
 ];
@@ -1645,9 +1651,9 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
 
     describe.each(LOCAL_STATE_ROWS)(
       'Given $label',
-      ({ operation, scenario, disturb, survivor, refusal }) => {
+      ({ operation, scenario, disturb, localFile, gitKeepsIt, refusal }) => {
         describe('When both tools run the operation', () => {
-          it('Then the index and the files match git and the survivor is kept', async () => {
+          it(`Then the index and the files match git, which ${gitKeepsIt ? 'keeps' : 'loses'} the local file`, async () => {
             // Arrange
             const peer = path.join(root, 'peer');
             const ours = path.join(root, 'ours');
@@ -1655,6 +1661,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
               buildHistory(dir, scenario, operation);
               disturb(dir);
             }
+            const local = snapshotOf(peer).find((line) => line.startsWith(`${localFile} `));
             const repo = await openRepository({ cwd: ours });
             const sut = runTsgit;
 
@@ -1673,10 +1680,8 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
             expect(thrown).toBe(refusal);
             expect(lsStage(ours)).toBe(lsStage(peer));
             expect(snapshotOf(ours)).toEqual(snapshotOf(peer));
-            if (survivor !== undefined) {
-              expect(existsSync(path.join(peer, survivor))).toBe(true);
-              expect(existsSync(path.join(ours, survivor))).toBe(true);
-            }
+            expect(local).toBeDefined();
+            expect(snapshotOf(peer).some((line) => line === local)).toBe(gitKeepsIt);
           });
         });
       },

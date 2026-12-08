@@ -81,6 +81,7 @@ export const twinState = (dir: string) => ({
       .map((name) => [name, onDisk(dir, name)]),
   ),
   stopped: existsSync(path.join(dir, '.git', 'MERGE_HEAD')),
+  message: messageOf(dir),
   autoMerge: autoMergeOf(dir),
 });
 
@@ -91,6 +92,12 @@ export const onDisk = (dir: string, name: string): string | undefined => {
   if (stat === undefined) return undefined;
   if (stat.isSymbolicLink()) return `link ${readlinkSync(at)}`;
   return `${(stat.mode & 0o100) === 0 ? 'plain' : 'exec'} ${readFileSync(at, 'latin1')}`;
+};
+
+const messageOf = (dir: string): string | undefined => {
+  const at = path.join(dir, '.git', 'MERGE_MSG');
+  const isFile = lstatSync(at, { throwIfNoEntry: false })?.isFile() === true;
+  return isFile ? readFileSync(at, 'utf8') : undefined;
 };
 
 const autoMergeOf = (dir: string): string | undefined =>

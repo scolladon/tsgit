@@ -8523,7 +8523,7 @@ describe('merge — rewind and restore between strategies', () => {
 
   describe('Given the signal is aborted as a write fails', () => {
     describe('When merge runs', () => {
-      it('Then it rewinds nothing and rethrows the failure', async () => {
+      it('Then it rethrows the failure and leaves the half-written tree and AUTO_MERGE', async () => {
         // Arrange
         const ctx = await diverged({ twoSided: true });
         const missing = await dropBlob(ctx, 'v2\n');
@@ -8534,7 +8534,6 @@ describe('merge — rewind and restore between strategies', () => {
           if (path === lost) controller.abort();
           return read(path, ...rest);
         });
-        const rewind = spyOnRewind();
 
         // Act
         const refusal = await refusalOf(() =>
@@ -8543,7 +8542,8 @@ describe('merge — rewind and restore between strategies', () => {
 
         // Assert
         expect(refusal.data).toEqual({ code: 'OPERATION_ABORTED' });
-        expect(rewind).not.toHaveBeenCalled();
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/f`)).toBe(false);
+        expect(await autoMergeExists(ctx)).toBe(true);
       });
     });
   });
@@ -8785,17 +8785,16 @@ describe('merge — rewind and restore between strategies', () => {
 
   describe('Given a clean merge whose commit fails after the checkout', () => {
     describe('When merge runs', () => {
-      it('Then it is not rewound and AUTO_MERGE stays', async () => {
+      it('Then the merged file and AUTO_MERGE stay', async () => {
         // Arrange
         const ctx = await diverged({ twoSided: true });
         await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/heads/main.lock`, '');
-        const rewind = spyOnRewind();
 
         // Act
-        await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
+        const refusal = await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
 
         // Assert
-        expect(rewind).not.toHaveBeenCalled();
+        expect(refusal.data).toEqual({ code: 'REF_LOCKED', name: 'refs/heads/main' });
         expect(await autoMergeExists(ctx)).toBe(true);
         expect(await readWork(ctx, 'f')).toBe('v2\n');
       });

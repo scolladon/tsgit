@@ -164,6 +164,8 @@ interface FailingRow {
   readonly dropsBlob: boolean;
   readonly local: (dir: string) => void;
   readonly outcome: { readonly code: string; readonly gitExit: number };
+  /** Whether git's run leaves the untracked files of `q`, when the row puts them there. */
+  readonly untrackedKept?: boolean;
 }
 
 const NOT_FOUND = { code: 'OBJECT_NOT_FOUND', gitExit: 2 };
@@ -173,6 +175,8 @@ const directoryOverQ = (dir: string): void => {
   write(dir, 'q/a', 'untracked-a\n');
   write(dir, 'q/b', 'untracked-b\n');
 };
+
+const UNTRACKED_IN_Q = ['q/a=untracked-a\n', 'q/b=untracked-b\n'];
 
 const FAILING_ROWS: ReadonlyArray<FailingRow> = [
   {
@@ -223,6 +227,7 @@ const FAILING_ROWS: ReadonlyArray<FailingRow> = [
     dropsBlob: true,
     local: directoryOverQ,
     outcome: NOT_FOUND,
+    untrackedKept: false,
   },
   {
     label: 'a directory of untracked files over a tracked path, merge succeeds',
@@ -230,6 +235,7 @@ const FAILING_ROWS: ReadonlyArray<FailingRow> = [
     dropsBlob: false,
     local: directoryOverQ,
     outcome: { code: 'merged', gitExit: 0 },
+    untrackedKept: true,
   },
 ];
 
@@ -279,7 +285,7 @@ describe.skipIf(!GIT_AVAILABLE)('AUTO_MERGE interop', () => {
 
   describe.each(FAILING_ROWS)(
     'Given a merge whose write fails part-way: $label',
-    ({ label, conflicting, dropsBlob, local, outcome }) => {
+    ({ label, conflicting, dropsBlob, local, outcome, untrackedKept }) => {
       describe('When both tools run it', () => {
         it(
           'Then work tree, index, AUTO_MERGE and merge state are alike',
@@ -308,6 +314,10 @@ describe.skipIf(!GIT_AVAILABLE)('AUTO_MERGE interop', () => {
             expect(tsCode).toBe(outcome.code);
             expect(gitResult.exitCode).toBe(outcome.gitExit);
             expect(stateOf(ours)).toEqual(stateOf(theirs));
+            if (untrackedKept !== undefined) {
+              const left = UNTRACKED_IN_Q.filter((line) => workTreeOf(theirs).includes(line));
+              expect(left).toEqual(untrackedKept ? UNTRACKED_IN_Q : []);
+            }
           },
           ROW_TIMEOUT,
         );

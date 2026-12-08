@@ -382,13 +382,18 @@ const revertTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
   return { exitCode, stderr, outcome };
 };
 
-/** The stop state without the commit ids, which carry the committer's clock. */
+/**
+ * The stop state without the commit ids, which carry the committer's clock. An empty revert leaves
+ * git's message behind and none of tsgit's, so only a conflict's message counts.
+ */
 const revertState = (dir: string) => {
-  const { head: _head, stopped: _stopped, ...rest } = twinState(dir);
+  const { head: _head, stopped: _stopped, message, ...rest } = twinState(dir);
+  const revertHead = existsSync(path.join(dir, '.git', 'REVERT_HEAD'));
   return {
     ...rest,
     tree: git(dir, 'rev-parse', 'HEAD^{tree}'),
-    revertHead: existsSync(path.join(dir, '.git', 'REVERT_HEAD')),
+    revertHead,
+    message: revertHead ? message : undefined,
   };
 };
 
