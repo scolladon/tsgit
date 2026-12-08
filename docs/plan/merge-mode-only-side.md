@@ -1,13 +1,13 @@
 # Plan — merge a mode-only side
 
-> Source: design doc `docs/design/merge-mode-only-side.md` · Rulings R-1356–R-1363
+> Source: design doc `docs/design/merge-mode-only-side.md` · Rulings R-1356–R-1365
 > Row names (P1, K2, H3, T1, S1, F1, L1 …) are the rows of the design's pinned matrix: each is git 2.56.1's observed answer.
 
 ## Read first, in every part
 
 - **One RED per function, run before its code.** Write one test, run it, read the failure, then write the GREEN. Never batch REDs and never write GREEN first.
 - A GUARD passes at its step. If one fails, or a RED passes, stop and report; do not bend the test.
-- The design holds the code of every new function. `<probes>/r1361/src.patch` is the diff of a full prototype against main (`<probes>` is named in your invocation). It is unformatted and stands in for nothing: read it for shape only. Its `trivialId` is our `settledId`, its `removeDisplacedEntry` is our `removeDisplacedFile`.
+- The design holds the code of every new function. `<probes>/plan/src.patch` is the diff of a full prototype against main (`<probes>` is named in your invocation). It is unformatted and stands in for nothing: read it for shape only. Its `trivialId` is our `settledId`, its `removeDisplacedEntry` is our `removeDisplacedFile`.
 - Tests: describe Given, describe When, it Then; Arrange / Act / Assert comments; the system under test is `sut`. No call-count spy: "no content merge" is a merger that throws, "no blob read" is a blob absent from the store. No suppression comment of any kind. 100% coverage.
 - A thrown error is asserted on `.data`, never on its class alone.
 - Interop: local git is 2.56.1. Run git only through `runGit`, `tryRunGit`, `tryRunGitWithExit` of test/integration/interop-helpers.ts, which scrub the `GIT_` environment. No other flag is needed: `vitest run <file>` finds the integration project by itself.
@@ -18,12 +18,7 @@
 
 ### Order, and why no part destroys edits
 
-A file stops being judged for local changes (Part 13) only after both writers stop writing it (Part 12). The paths a merge *may* overwrite as git does (L1 in Part 15, L3 in Part 18) come last. The stash snapshot refuses a missing blob (Part 9) before a failed merge starts to rewind (Part 10).
-
-### Open decisions
-
-- **DC-1, blocks Part 18.** The local-change exemption of L3 also covers a path theirs *deletes* or *renames*. See that part.
-- **DC-2, blocks Part 9.** git's `stash create` also refuses a missing blob beside a *staged* change. See that part.
+A file stops being judged for local changes (Part 13) only after both writers stop writing it (Part 12). The paths a merge *may* overwrite or delete as git does (L1 in Part 15, L3 in Part 18, R-1364 in Parts 18 and 19) come last. The stash snapshot refuses a missing blob (Part 9) before a failed merge starts to rewind (Part 10).
 
 ## Part 1 — one home for the file a conflict leaves, sequencer side
 
@@ -313,35 +308,42 @@ R-1362, row S3.
 
 ### Context
 
-R-1363, rows F5 and F6. **Do not start before DC-2 is ruled.**
+R-1363 (rows F5 and F6) and R-1365.
 
-The design did not probe `stash push` and autostash, so **step 1 pins git**. If git answers anything but this table, stop and report. History: base, then `main` adds `o` and `side` adds `m`. Tree: d/f, d/g, d/s/h, `q`, e/y. "Missing" is one loose blob unlinked.
+The design did not probe `stash push` and autostash, so **step 1 pins git**. If git answers anything but this table, stop and report. History: base, then `main` adds `o` and `side` adds `m`. Tree: d/f, d/g, d/s/h, `q`, e/y, `z`. "Missing" is one loose blob unlinked. The three commands answer alike, and so does `stash push --keep-index`.
 
-| Missing | Local change | `stash push` | `merge --autostash side` | `rebase --autostash side` |
-|---|---|---|---|---|
-| d/g | d/f edited, or deleted; d/s/h edited | 128 | 128 | 128 |
-| d/g | `q` edited; e/y edited or deleted | 0 | 0 | 0 |
-| d/s/h | d/f edited | 0 | 0 | 0 |
-| d/g | d/f **replaced by a directory** of untracked files | **0** | **0** | **0** |
-| d/g | d/f edited and staged, or d/n added and staged: DC-2 | 128 | 128 | 128 |
+| Missing | Local change | git 2.56.1 | main |
+|---|---|---|---|
+| d/g | d/f edited, or deleted; d/s/h edited | 128 | saves |
+| `z` (above) | d/f edited, or edited and staged | 128 | saves |
+| d/g | d/f **edited and staged**; d/n **added and staged**; `rm d/f`, `rm --cached d/f`, `chmod +x` staged; d/s/h staged | 128 | saves |
+| d/g, **skip-worktree** | d/f edited, or staged | 128 | saves |
+| d/g, skip-worktree, in a **partial clone** | d/f edited, or staged | 0, nothing fetched | saves |
+| d/g | `q` or e/y edited, deleted or staged | 0 | saves |
+| d/s/h | d/f edited, or staged | 0 | saves |
+| d/g | d/f **replaced by a directory** of untracked files, alone or with `q` staged | 0 | saves |
 
-A path replaced by a directory has the state `occluded`: the stash keeps its index entry (`projectEntry`), so its tree is not rebuilt and it must **not** count as changed. The prototype counts it and refuses; that is a regression against main.
+git writes two trees, each checking the blobs of the directories it rebuilds: the index's (the staged changes against HEAD), then the work tree's (the unstaged changes against the index).
 
-DC-2: the last row differs on main too. The design's rule looks only at the work tree's tree, git also writes the *index's* tree. Ruling needed: fold (probe, before `writer.index`, the entries beside a path the index changed against HEAD), or record it in the ledger.
-
-- EDIT `src/application/commands/stash.ts`, `createStashCommits` (921): between `projectWorkingTree` and `synthesizeTreeFromIndex`, a new private `refuseMissingBlobs(ctx, found.tracked, working.entries)`. The directories rebuilt are those holding a path whose `state` is neither `unchanged` nor `occluded`, and every directory above one. For each entry directly in a rebuilt directory, not a gitlink and not skip-worktree: `hasObject(ctx, id, { mode: 'recheck' })`; on a miss `await readBlob(ctx, id)`, which throws `OBJECT_NOT_FOUND` or, in a partial clone, fetches. `ctx.promisor` is always wired, so it does not tell a partial clone. Sequential, in index order: git dies at the first.
-- EDIT `test/unit/application/commands/stash.test.ts`: `setupRepo`, `write`, `commitFile`, `refusalDataOf`, `replaceIndexEntries`, `stageGitlink`, `looseObjectIds`; blocks "stash push" (323) and "snapshotLocalChanges" (4968). Remove a blob with `ctx.fs.rm` of its loose path.
+- EDIT `src/application/commands/stash.ts`:
+  - new private `refuseMissingBlobs(ctx, entries: ReadonlyArray<IndexEntry>, changed: ReadonlyArray<FilePath>)`. The rebuilt directories are those holding a changed path and every directory above one, the root included. For each entry **directly** in a rebuilt directory and not a gitlink: `hasObject(ctx, id, { mode: 'recheck' })`. On a miss: a skip-worktree entry of a partial clone (`readPromisorRemoteNames` not empty, from config-read) is passed over; else `await readBlob(ctx, id)`, which throws `OBJECT_NOT_FOUND` or, in a partial clone, fetches. Read the promisor names only on such a miss. The design exempts every skip-worktree entry: git 2.56.1 does not. `ctx.promisor` is always wired, so it does not tell a partial clone. Sequential, in index order: git dies at the first;
+  - `findLocalChanges` (634): `LocalChanges` gains `indexEntries` (`index.entries`) and `stagedPaths`, the paths of `diffIndexAgainstTreeKeyed(index, head).changes` (`newPath` of an add, `oldPath` of a delete, else `path`; none when `head` is undefined). `differsBeyondGitlinks` (618) computes that diff: share it;
+  - `createStashCommits` (921): `refuseMissingBlobs(ctx, found.indexEntries, found.stagedPaths)` before `writer.index`; `refuseMissingBlobs(ctx, working.entries, unstaged)` between `projectWorkingTree` and `synthesizeTreeFromIndex`, where `unstaged` is the paths of `found.tracked` whose `state` is neither `unchanged` nor `occluded`. **`occluded`** is a path replaced by a directory: `projectEntry` keeps its index entry, so its tree is not rebuilt. The prototype counts it and refuses, a regression against main.
+- EDIT `test/unit/application/commands/stash.test.ts`: `setupRepo`, `write`, `commitFile`, `refusalDataOf`, `replaceIndexEntries`, `stageGitlink`, `unstagePath`, `looseObjectIds`; blocks "stash push" (323) and "snapshotLocalChanges" (4968). Remove a blob with `ctx.fs.rm` of its loose path.
 - EDIT `test/integration/stash-interop.test.ts` (`writeBoth`, `readBoth`, `pair`).
 - EDIT `test/integration/merge-autostash-interop.test.ts` and `test/integration/rebase-autostash-interop.test.ts` (`shape`, `setUp`, `state`, `mergeBoth` and `rebaseBoth`, `refusalOf`).
+- Breaking: a call that returned now throws, hence the `!`. A plain `merge` with a staged change beside a missing blob changes its error too (`WORKING_TREE_DIRTY` → `OBJECT_NOT_FOUND`): it falls out of `snapshotLocalChanges`, and is git's 128.
+- Out, for the known-divergences row of the documentation phase (both tools fail, other debris, as on main): `stash push`, `push --keep-index`, `merge --autostash` and `rebase --autostash` with d/s/h missing, and d deleted or now a file. The same row names one more case, also as on main: a path staged then staged back to HEAD's version, whose directory git still rebuilds because its cached tree is gone; git refuses, tsgit saves.
 
 ### TDD steps
 
-1. Pin the table on git 2.56.1 in the three interop suites: each row asserts git's exit code, and that after a refusal the work file holds its edit. Compare tsgit in the same rows. The 128 rows fail today (tsgit saves and goes on); the 0 rows are GUARDs, the replaced-directory one above all.
-2. RED unit: a blob missing in the edited file's own directory → `stashPush` throws `OBJECT_NOT_FOUND` with that id; no stash ref, the edit still on disk. Fails: it saves. GREEN, same directory only.
+1. Pin the table on git 2.56.1: every row through `stash push` in the stash suite, the bold rows through the two autostash suites. Each asserts git's exit code and, after a refusal, that index and work file hold the change. Compare tsgit in the same rows. The 128 rows are RED: tsgit saves and goes on. The 0 rows are GUARDs, the replaced-directory ones above all.
+2. RED unit: a blob missing in the edited file's own directory → `stashPush` throws `OBJECT_NOT_FOUND` with that id; no stash ref, the edit still on disk. Fails: it saves. GREEN the work tree's tree, same directory only.
 3. RED: missing **above** the edited file. Fails: no refusal. GREEN the walk up.
-4. GUARD: missing below, and elsewhere (F6); a skip-worktree sibling; a gitlink sibling; nothing changed; the `occluded` path.
-5. RED: `snapshotLocalChanges` refuses the same way (F5 of a plain `merge`). Green after step 2 makes it a GUARD.
-6. Autostash twins of P5, in the two autostash suites, POSIX only: HEAD made executable upstream, a binary edit dirty in the work tree, then the same with a driver. GUARDs since Part 3: no stage 1-3 left, no marker file.
+4. RED: the edited file is **staged**; a new file staged; a file removed from the index. Fails: no refusal. GREEN `stagedPaths` and the index's tree.
+5. RED: a skip-worktree sibling missing in a partial clone (`remote.o.promisor = true`) is passed over, with a `promisor` that throws when asked. Fails: it is asked. GREEN the exemption. GUARD: the same with no promisor remote refuses.
+6. GUARD: missing below, and elsewhere (F6); a gitlink sibling; nothing changed; the `occluded` path; `snapshotLocalChanges` refuses as `stashPush` does.
+7. Autostash twins of P5, in the two autostash suites, POSIX only: HEAD made executable upstream, a binary edit dirty in the work tree, then the same with a driver. GUARDs since Part 3: no stage 1-3 left, no marker file.
 
 ### Gate
 
@@ -351,7 +353,7 @@ DC-2: the last row differs on main too. The design's rule looks only at the work
 
 ### Commit
 
-`fix(merge): refuse to snapshot local changes beside a missing blob`
+`fix(stash)!: refuse to snapshot local changes beside a missing blob`
 
 ## Part 10 — a merge that fails part-way rewinds
 
@@ -369,6 +371,7 @@ R-1363, rows F1-F4 and L5. A failed write becomes a refusal, so `runStrategies` 
   - `unhandledMerge` (892): after the several-strategies line, a `cause` is what is thrown; `refusalAsError` (344) throws `cause ?? workingTreeDirty(outcome)`. Narrow `cause` by type, no cast: widen the return to `unknown`.
 - EDIT `test/unit/application/commands/merge.test.ts`: block "merge — rewind and restore between strategies" (8584) has `diverged({ conflicting, twoSided })`, `directoryOverTrackedF`, `commitPath`, `readWork`, `refusalOf`. Remove theirs' loose blob to fail a write.
 - EDIT `test/integration/auto-merge-interop.test.ts`: `setUp`, `dated`, `autoMerge`, `ROWS`.
+- What it takes from Part 9: `snapshotBeforeStrategies` runs first and now throws when it cannot save a change whole, staged or not, so a rewind never resets a tree it cannot restore. A plain `merge` that throws there has written nothing and rewinds nothing. So a test that wants a *failed write* must remove a blob the index does not hold (theirs' new one): a blob of ours beside an edit is refused by the snapshot.
 - All internal. Probed: 22 rows of local state around a failed merge (skip-worktree, assume-unchanged, staged, intent-to-add, replaced by a link or a repository) match git with this code.
 
 ### TDD steps
@@ -544,7 +547,7 @@ Rows H10-H13, **L1**. This is git's own data loss, copied on purpose (D-4): an e
   ): Promise<ReadonlySet<FilePath>>
   ```
 
-  `conflicts` is first read in Part 17: add it there. Returns `kept` when it is empty, reading no index: a unit test forbids the read. Else, for each index entry at a kept path (`escapedPathOf(entry)`) with the skip-worktree bit, drop the path when there is no matcher, or the path is outside it, or nothing stands at it (`lstatIfPresent`, internal/fs-probes.ts; skip an escaped name).
+  `conflicts` is first read in Part 17: add it there. Returns `kept` when it is empty, reading no index: a unit test forbids the read. Else, for each index entry at a kept path (`escapedPathOf(entry)`) with the skip-worktree bit, drop the path when nothing stands at it (`lstatIfPresent`, internal/fs-probes.ts; skip an escaped name), or when a file or link does and there is no matcher or the path is outside it. **A directory standing there is left alone**: git deletes it with all it holds, which no ruling covers.
 - EDIT `src/application/primitives/apply-merge-to-worktree.ts`, `materialiseConflict` (498): after `mergeEntryKinds`, `leftAlone = await pathsLeftAlone(ctx, { kept, index: async () => currentIndex, sparse })`, where `sparse` is the judging matcher.
 - EDIT `src/application/commands/merge.ts`, `writeConflictState`: the same, under the index lock, with `index: () => readIndex(ctx)` and `sparse: matcher`.
 - EDIT `test/unit/application/primitives/internal/left-alone.test.ts`.
@@ -554,7 +557,7 @@ Rows H10-H13, **L1**. This is git's own data loss, copied on purpose (D-4): an e
 ### TDD steps
 
 1. RED "pathsLeftAlone": kept, bit set, no matcher → dropped (H10, H11). Fails: no function. GREEN.
-2. RED: bit set, matcher, outside → dropped; inside and absent from disk → dropped (H12). GUARD: inside and present → stays (H13); no bit → stays; `kept` empty → returned as is with an `index` that throws.
+2. RED: bit set, matcher, outside → dropped; inside and absent from disk → dropped (H12). GUARD: inside and present → stays (H13); a directory at the path → stays, with its files; no bit → stays; `kept` empty → returned as is with an `index` that throws.
 3. RED interop H10 for A1 and modify/delete, `merge` and `cherry-pick`: git writes the absent file. Fails: left absent.
 4. RED interop **L1** (H11): the bit set by hand with no sparse checkout, and outside the patterns under `sparse.expectFilesOutsideOfPatterns`: git exits 1 and the file holds **our blob, the edit gone**; `merge` and `cherry-pick` here, `stash apply` in the stash suite. Fails: the edit is kept. GREEN both callers; steps 3 and 4 pass.
 5. GUARD interop: H13.
@@ -634,31 +637,32 @@ R-1362, rows H26-H31 but L3.
 
 ### Context
 
-R-1362, row **L3**. **Do not start before DC-1 is ruled.**
+R-1362 (row **L3**) and R-1364 at a conflict stop. Both are git's own data loss, copied on purpose (D-4). State, in every row: `f` skip-worktree, outside the patterns, edited, kept by `sparse.expectFilesOutsideOfPatterns`.
 
-DC-1, proved with the prototype on git 2.56.1. State: `f` skip-worktree, outside the patterns, edited, kept by `sparse.expectFilesOutsideOfPatterns`; theirs **deletes or renames** `f`:
+| Theirs | git 2.56.1 | main |
+|---|---|---|
+| `f` itself conflicts (L3) | the result over the edit | refused |
+| changes `f`, another path conflicts | the edit kept | refused |
+| **deletes or renames** `f`, another path conflicts | **`f` deleted, the edit lost** | refused |
+| any of these, the bit set by hand with **no** sparse checkout | refused | refused |
 
-| Case | git | tsgit today | The design's rule |
-|---|---|---|---|
-| another path conflicts; `merge`, `cherry-pick` | **`f` deleted, the edit lost** | refused, edit kept | as git: the edit is lost |
-| no conflict; `cherry-pick` | **`f` deleted, the edit lost** | refused, edit kept | `f` stays, untracked |
+The conflict writers already remove a deleted path with no look at the patterns (`removeChangedOutcome`), so the third row needs only the judge. Part 19 does the clean merge; until then a clean `cherry-pick` leaves `f` untracked, edit kept.
 
-The design says only that a clean *change* leaves the file. This loss is in no row of its table. Variant A, the design's rule as written. Variant B, a path in `removed` stays judged and refuses as today: the guard below gains `!removed.has(path)`.
-
-- EDIT `src/application/primitives/find-would-overwrite.ts`, `findWouldOverwrite(ctx, paths, currentIndex, removed?, resultModes?)` (227) → `(…, sparse?: SparseMatcher)`: a tracked path with the skip-worktree bit, outside the matcher, is not judged. No matcher → judged as today.
+- EDIT `src/application/primitives/find-would-overwrite.ts`, `findWouldOverwrite(ctx, paths, currentIndex, removed?, resultModes?)` (227) → `(…, sparse?: SparseMatcher)`: a tracked path with the skip-worktree bit, outside the matcher, at which **no directory stands** (`lstatIfPresent`), is not judged. No matcher → judged as today. The directory condition keeps the refusal of main: where theirs deletes the path git refuses too (a row main matches), and elsewhere git deletes the whole directory, which no ruling covers.
 - EDIT `src/application/primitives/apply-merge-to-worktree.ts`: `loadSparseMatcher` and `mergeEntryKinds` move above `findWouldOverwrite`, which takes the judging matcher; hand the kinds to `materialiseConflict` instead of computing them twice.
 - EDIT `src/application/commands/internal/merge-worktree-write.ts`: `findOverwriteRefusal(ctx, changed, outcomes)` → `(…, sparse?: SparseMatcher)`; octopus-worktree.ts passes none.
 - EDIT `src/application/commands/merge.ts`: `persistConflictState` loads `loadConflictStopKinds` before the refusal, passes `kinds.matcher`, and hands `kinds` to `writeConflictState`.
 - EDIT `test/unit/application/primitives/find-would-overwrite.test.ts`: `entryOf`, `indexOf`, `work`, `set`.
-- EDIT `test/integration/sequencer-sparse-cone-writes-interop.test.ts`.
+- EDIT `test/integration/sequencer-sparse-cone-writes-interop.test.ts`. No `skipOnWindows`: no link, no exec bit.
 
 ### TDD steps
 
-1. RED "findWouldOverwrite": bit and outside, edited → nothing. Fails: `localChanges`. GREEN.
+1. RED "findWouldOverwrite": bit and outside, edited → nothing; the same path in `removed` → nothing. Fails: `localChanges`. GREEN the matcher.
 2. GUARD, all `localChanges`: bit and inside; no bit and outside; bit and no matcher.
-3. RED interop **L3**: a content conflict at the file, `cherry-pick` and `merge`: git exits 1, stages 1-3, the file holds markers, **the edit is gone**. Fails: refused. GREEN both callers.
-4. RED interop: theirs changes the file cleanly beside another conflict → the edit is kept, nothing refused. Fails: refused.
-5. The DC-1 rows, as ruled. Variant A: the file is deleted as in git, at a conflict stop. Variant B: refused, the edit kept; say in the test title that git deletes it.
+3. RED: bit and outside, a directory holding a file at the path → `localChanges`; in `removed` too → `untracked`. Fails: not judged. GREEN the directory condition.
+4. RED interop **L3**: a content conflict at the file, `cherry-pick` and `merge`: git exits 1, stages 1-3, the file holds markers, **the edit is gone**. Fails: refused.
+5. RED interop, another path conflicting, `cherry-pick` and `merge`: theirs changes the file → the edit kept; **theirs deletes it, and theirs renames it → the file is gone**. Fails: refused. GREEN both callers; steps 4 and 5 pass.
+6. GUARD interop: theirs deletes or renames it, the bit set by hand with no sparse checkout → both tools refuse, the edit kept.
 
 ### Gate
 
@@ -670,7 +674,42 @@ The design says only that a clean *change* leaves the file. This loss is in no r
 
 `fix(merge): judge no skip-worktree file outside the sparse patterns`
 
-## Part 19 — cherry-pick, revert and stash twins
+## Part 19 — a clean merge deletes a hidden file theirs deleted
+
+### Context
+
+R-1364 on a clean merge or pick: git deletes `f` (Part 18's state) when theirs deletes or renames it; tsgit leaves it behind, untracked.
+
+**The writer that leaves it** is `planMaterialize` in materialize-tree.ts (369): under a sparse matcher it drops every skip-worktree entry from `indexForDiff`, so a path the target lacks never becomes a deletion. The module already knows deletions with no content check: `removalsOf` (729) turns entries into `delete` changes, skipping an absent path and a directory, and `CarriedOpts.removals` carries them to `withRemovals`.
+
+- EDIT `src/application/primitives/materialize-tree.ts`:
+  - `materializeTreeJudging(ctx, requested, staleRule)` → `(…, hidden: HiddenDeletions = 'leave')`, with the internal `type HiddenDeletions = 'leave' | 'remove'`, handed to `carryHeadAgreement`. **Not** an option of `MaterializeTreeOpts`: that type is public. Other callers (`checkout`, `reset`) keep the default, and `reset --hard` keeps the file, as git does;
+  - `carryHeadAgreement` (840): under `'remove'` and a matcher, `removals` also takes `removalsOf` of the stage-0 entries with the bit, outside the matcher (`escapedPathOf`), that HEAD and the target do not agree on and the target lacks.
+- EDIT `src/application/primitives/apply-merge-to-worktree.ts`: the clean branch (615) calls `materializeTreeJudging(ctx, …, 'oneway', 'remove')`, keeping only the public result's three fields.
+- EDIT `src/application/commands/internal/merge-worktree-write.ts`: `attemptNonConflictTree(ctx, targetTree, headTree)` → `(…, hidden: HiddenDeletions = 'leave')`. octopus-worktree.ts keeps the default.
+- EDIT `src/application/commands/merge.ts`: the `trees` of `attemptMaterialiseAndApply` and `materialiseAndApply` gain `readonly hidden: HiddenDeletions`. `'remove'` for a fast-forward (`fastForward`, `squashInto`), the trivial in-index merge and an ort result; `'leave'` for any other strategy: **`-s resolve` and `-s octopus` keep the file in git**, and tsgit matches today. `commitCleanAttempt` knows: `tried.autoMerge` is set for ort alone. It goes through `commitCleanMerge` to its three writes (`attemptSquashInto`, `stopBeforeCommit`, the commit).
+- EDIT `test/unit/application/primitives/materialize-tree.test.ts`: block "Given a sparse switch and c skip-worktree in the index, deleted by the target" (2127): `buildFixture`, `flatTree`, `makeIndexEntry`, `indexOf`.
+- EDIT `test/integration/sequencer-sparse-cone-writes-interop.test.ts`.
+
+### TDD steps
+
+1. RED interop, `merge`, `cherry-pick` and a fast-forward, no conflict: theirs deletes the edited file, and theirs renames it: git exits 0, **the file is gone, not left untracked**, in index and `status` too. Fails: it stands, untracked.
+2. RED unit, `materializeTreeJudging` with `'remove'`: c present and edited → gone, and out of `newIndexEntries`. Fails: it stays. GREEN both source changes; step 1 passes.
+3. GUARD unit: `'leave'` → c stays; c inside the patterns → unchanged from today; c absent → no failure; a directory at c → it stays, with its files; HEAD and the target agree on c → it stays.
+4. GUARD interop: `merge -s resolve`, theirs deletes the file, the file clean → git keeps it, and so does tsgit. It goes red if `'remove'` reaches every strategy.
+5. GUARD interop: the bit set by hand with no sparse checkout, clean merge and pick, deletion and rename → both refuse.
+
+### Gate
+
+```bash
+./node_modules/.bin/vitest run test/unit/application/primitives test/unit/application/commands/merge.test.ts test/unit/application/commands/checkout.test.ts test/unit/application/commands/reset.test.ts test/unit/application/commands/internal test/integration/sequencer-sparse-cone-writes-interop.test.ts test/integration/checkout-skip-worktree-interop.test.ts test/integration/merge-octopus-interop.test.ts && ./node_modules/.bin/tsc --noEmit -p tsconfig.json && ./node_modules/.bin/biome check src/application/primitives src/application/commands/merge.ts src/application/commands/internal test/unit/application/primitives/materialize-tree.test.ts test/integration/sequencer-sparse-cone-writes-interop.test.ts && npm run check:spelling && npm run check:test-pyramid
+```
+
+### Commit
+
+`fix(merge): delete a hidden skip-worktree file the other side deleted`
+
+## Part 20 — cherry-pick, revert and stash twins
 
 ### Context
 
@@ -701,16 +740,16 @@ All GUARD. Text rows without a driver were green on main too.
 
 `test(merge): pin mode-only and held paths in cherry-pick, revert and stash`
 
-## Part 20 — rebase twins and document corrections
+## Part 21 — rebase twins and document corrections
 
 ### Context
 
-The documentation phase, not this part, ticks the backlog.
+The documentation phase, not this part, ticks the backlog and adds the known-divergences row Part 9 names.
 
 - EDIT `test/integration/rebase-interop.test.ts`: a `build…` function beside `buildClean` (371); `writeWork`, `gitCommit`, `configGit`.
 - EDIT `test/integration/rebase-merges-interop.test.ts`: a `Shape` beside `twoParentMerge`; `setUp`, `rebaseBoth`, `state`.
-- EDIT `docs/use/commands/merge.md`: line 102 says "Every conflicted path is written", wrong since Parts 12, 16 and 17. The refusal paragraphs gain: a file the merge does not change is kept with its edits; git's losses L1 and L3 (and DC-1 as ruled); an abort can now discard edits the merge let stand (L2); a failed merge rewinds, and an untracked directory standing at a tracked file is deleted (L5). The paragraph on gitlink conflicts gains T1-T5.
-- EDIT `docs/use/commands/cherry-pick.md`: line 79 (`skip` and `abort` follow `reset --merge`) and line 91 (the would-overwrite check): the same L1, L2 and L3 sentences.
+- EDIT `docs/use/commands/merge.md`: line 102 says "Every conflicted path is written", wrong since Parts 12, 16 and 17. The refusal paragraphs gain: a file the merge does not change is kept with its edits; git's losses L1, L3 and R-1364 (under `sparse.expectFilesOutsideOfPatterns` a merge deletes an edited skip-worktree file theirs deleted or renamed; write it without the ruling id); an abort can now discard edits the merge let stand (L2); a failed merge rewinds, and an untracked directory standing at a tracked file is deleted (L5). The paragraph on gitlink conflicts gains T1-T5.
+- EDIT `docs/use/commands/cherry-pick.md`: line 79 (`skip` and `abort` follow `reset --merge`) and line 91 (the would-overwrite check): the same sentences on L1, L2, L3 and the deleted file.
 - EDIT `docs/design/diff-and-merge.md`, section 8: the comment at line 673 leaves the mode-only short-circuit to the caller, and the "invoked iff" comment at 688 does not mention ids. The tree merge settles by id; the merger runs only when no two of the three ids agree.
 - EDIT `reports/api.json` if `npm run docs:json` changes it: the pre-push hook checks it.
 
