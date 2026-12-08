@@ -760,32 +760,46 @@ describe('mergeTrees — mode handling', () => {
       const R = FILE_MODE.REGULAR;
       const X = FILE_MODE.EXECUTABLE;
       it.each([
-        { label: 'P1 ours mode-only', our: [ID_A, X], their: [ID_A, R], id: ID_A, mode: X },
-        { label: 'P1 theirs mode-only', our: [ID_A, R], their: [ID_A, X], id: ID_A, mode: X },
+        { label: 'ours mode, theirs content', was: R, our: [ID_A, X], their: [ID_B, R], mode: X },
+        { label: 'ours content, theirs mode', was: R, our: [ID_B, R], their: [ID_A, X], mode: X },
         {
-          label: 'P5 ours mode, theirs content',
-          our: [ID_A, X],
+          label: 'one new blob, ours executable',
+          was: R,
+          our: [ID_B, X],
           their: [ID_B, R],
-          id: ID_B,
           mode: X,
         },
         {
-          label: 'P5 ours content, theirs mode',
+          label: 'one new blob, theirs executable',
+          was: R,
           our: [ID_B, R],
-          their: [ID_A, X],
-          id: ID_B,
+          their: [ID_B, X],
           mode: X,
         },
         {
-          label: 'P6 both modes, one content',
+          label: 'both executable, theirs content',
+          was: R,
           our: [ID_A, X],
           their: [ID_B, X],
-          id: ID_B,
           mode: X,
         },
-      ])('Then $label settles by id and mode', async ({ our, their, id, mode }) => {
+        {
+          label: 'ours drops the bit, theirs content',
+          was: X,
+          our: [ID_A, R],
+          their: [ID_B, X],
+          mode: R,
+        },
+        {
+          label: 'one new blob, ours drops the bit',
+          was: X,
+          our: [ID_B, R],
+          their: [ID_B, X],
+          mode: R,
+        },
+      ])('Then $label settles by id and mode', async ({ was, our, their, mode }) => {
         // Arrange
-        const base = tree([['p', entry(ID_A, R)]]);
+        const base = tree([['p', entry(ID_A, was)]]);
         const ours = tree([['p', entry(our[0] as ObjectId, our[1] as FileMode)]]);
         const theirs = tree([['p', entry(their[0] as ObjectId, their[1] as FileMode)]]);
 
@@ -794,7 +808,7 @@ describe('mergeTrees — mode handling', () => {
 
         // Assert
         expect(result.cleanMerge).toBe(true);
-        expect(result.outcomes).toEqual([{ status: 'resolved-known', path: 'p', id, mode }]);
+        expect(result.outcomes).toEqual([{ status: 'resolved-known', path: 'p', id: ID_B, mode }]);
       });
     });
   });
@@ -806,7 +820,7 @@ describe('mergeTrees — mode handling', () => {
       const G = FILE_MODE.GITLINK;
       it.each([
         {
-          label: 'K1 symlink base',
+          label: 'symlink base',
           base: [ID_A, L],
           our: [ID_A, R],
           their: [ID_B, R],
@@ -814,7 +828,7 @@ describe('mergeTrees — mode handling', () => {
           mode: R,
         },
         {
-          label: 'K1 mirrored',
+          label: 'mirrored',
           base: [ID_A, L],
           our: [ID_B, R],
           their: [ID_A, R],
@@ -822,7 +836,7 @@ describe('mergeTrees — mode handling', () => {
           mode: R,
         },
         {
-          label: 'K4 regular base',
+          label: 'regular base',
           base: [ID_A, R],
           our: [ID_A, L],
           their: [ID_B, L],
@@ -830,7 +844,7 @@ describe('mergeTrees — mode handling', () => {
           mode: L,
         },
         {
-          label: 'K4 mirrored',
+          label: 'mirrored',
           base: [ID_A, R],
           our: [ID_B, L],
           their: [ID_A, L],
@@ -838,7 +852,7 @@ describe('mergeTrees — mode handling', () => {
           mode: L,
         },
         {
-          label: 'G1 gitlink base',
+          label: 'gitlink base',
           base: [ID_A, G],
           our: [ID_A, R],
           their: [ID_B, R],
@@ -846,7 +860,7 @@ describe('mergeTrees — mode handling', () => {
           mode: R,
         },
         {
-          label: 'G3 gitlink sides',
+          label: 'gitlink sides',
           base: [ID_A, R],
           our: [ID_A, G],
           their: [ID_B, G],
@@ -871,7 +885,7 @@ describe('mergeTrees — mode handling', () => {
       });
 
       it.each(['ours', 'theirs'] as const)(
-        'Then K5 the %s variant does not pick the unchanged side',
+        'Then the %s variant does not pick the unchanged side',
         async (variant) => {
           // Arrange
           const base = tree([['p', entry(ID_A, R)]]);
@@ -953,10 +967,10 @@ describe('mergeTrees — mode handling', () => {
       const R = FILE_MODE.REGULAR;
       const X = FILE_MODE.EXECUTABLE;
       it.each([
-        { label: 'K2 ours kept the id', our: [ID_A, R], their: [ID_B, X], id: ID_B },
-        { label: 'K2 mirrored', our: [ID_A, X], their: [ID_B, R], id: ID_B },
-        { label: 'K3 theirs changed the id', our: [ID_B, R], their: [ID_B, X], id: ID_B },
-        { label: 'K3 the base id', our: [ID_A, R], their: [ID_A, X], id: ID_A },
+        { label: 'ours kept the id', our: [ID_A, R], their: [ID_B, X], id: ID_B },
+        { label: 'mirrored', our: [ID_A, X], their: [ID_B, R], id: ID_B },
+        { label: 'theirs changed the id', our: [ID_B, R], their: [ID_B, X], id: ID_B },
+        { label: 'the base id', our: [ID_A, R], their: [ID_A, X], id: ID_A },
       ])(
         'Then $label is a content conflict holding the settled blob',
         async ({ our, their, id }) => {
@@ -1648,7 +1662,7 @@ describe('mergeTrees — add/add regular-file content merge', () => {
       it.each([
         { label: 'ours regular', our: FILE_MODE.REGULAR, their: FILE_MODE.EXECUTABLE },
         { label: 'ours executable', our: FILE_MODE.EXECUTABLE, their: FILE_MODE.REGULAR },
-      ])('Then A1 $label is an add-add conflict holding the blob', async ({ our, their }) => {
+      ])('Then $label is an add-add conflict holding the blob', async ({ our, their }) => {
         // Arrange
         const ours = tree([['f', entry(ID_A, our)]]);
         const theirs = tree([['f', entry(ID_A, their)]]);
