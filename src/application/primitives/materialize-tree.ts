@@ -79,7 +79,11 @@ import {
 } from './internal/read-gitattributes.js';
 import { requireWorkTree } from './internal/repo-state.js';
 import { type IsVerified, NOTHING_VERIFIED } from './internal/smudge-racily-clean.js';
-import { upToDateKinds, withEntryKinds } from './internal/sparse-entry-kinds.js';
+import {
+  isHiddenByPatterns,
+  upToDateKinds,
+  withEntryKinds,
+} from './internal/sparse-entry-kinds.js';
 import { judgeMovers, warnLeftDespiteSparse } from './internal/sparse-left-dirty.js';
 import { type StaleRule, upgradeStaleNoops } from './internal/stale-entries.js';
 import { carryStagedChanges } from './internal/two-way-carry.js';
@@ -936,8 +940,7 @@ const hiddenDeletedEntries = ({
   const inTarget = keysOf(allTarget);
   return stageZero.filter((e) => {
     const key = indexPathKey(e);
-    const hidden = e.flags.skipWorktree && !sparse(escapedPathOf(e));
-    return hidden && !agreed(key) && !inTarget.has(key);
+    return isHiddenByPatterns(e, sparse) && !agreed(key) && !inTarget.has(key);
   });
 };
 

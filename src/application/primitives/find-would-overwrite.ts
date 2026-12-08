@@ -42,6 +42,7 @@ import {
 } from './internal/occupant-clash.js';
 import { buildCheckinAttributeProvider } from './internal/read-gitattributes.js';
 import { requireWorkTree } from './internal/repo-state.js';
+import { isHiddenByPatterns } from './internal/sparse-entry-kinds.js';
 import {
   createLeadingPathScanner,
   type LeadingPathScanner,
@@ -209,10 +210,6 @@ interface TrackedPath {
   readonly deleted: boolean;
 }
 
-/** A skip-worktree entry the sparse patterns leave out; without patterns nothing is hidden. */
-const isHidden = (path: FilePath, entry: IndexEntry, sparse: SparseMatcher | undefined): boolean =>
-  entry.flags.skipWorktree && sparse !== undefined && !sparse(path);
-
 /** A hidden file is never compared with its entry, but a file in the place of a leading directory is the user's own. */
 const isBeneathFile = async (path: FilePath, { scanner }: ClashScope): Promise<boolean> =>
   !hasEscapedBytes(path) && (await scanner.obstructingLeadingComponent(path))?.kind === 'file';
@@ -296,7 +293,7 @@ export const findWouldOverwrite = async (
       const tracked = {
         path,
         entry,
-        hidden: isHidden(path, entry, sparse),
+        hidden: isHiddenByPatterns(entry, sparse),
         deleted: removed.has(path),
       };
       const loss = await lossAt(ctx, tracked, clashScope, scope);
