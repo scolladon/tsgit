@@ -14,6 +14,7 @@ import {
 } from '../../../../../src/application/commands/internal/reset-worktree.js';
 import { mergeRun } from '../../../../../src/application/commands/merge.js';
 import { rm } from '../../../../../src/application/commands/rm.js';
+import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
 import { updateCoreConfig } from '../../../../../src/application/primitives/update-config.js';
@@ -604,6 +605,33 @@ describe('attemptCheckoutWorktreeToCommit', () => {
 });
 
 describe('checkoutWorktreeToCommit', () => {
+  describe('Given an edited hidden file that the target deletes', () => {
+    describe('When the checkout runs', () => {
+      it('Then the file is gone and leaves the index', async () => {
+        // Arrange
+        const { ctx, c1 } = await seedSrcAndDocs();
+        await rm(ctx, ['docs/b.txt']);
+        const { id: target } = await commit(ctx, { message: 'drop b', author });
+        await enableSparseSrcOnly(ctx);
+        await checkout(ctx, { rev: c1 });
+        const config = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          `${config}[sparse]\n\texpectFilesOutsideOfPatterns = true\n`,
+        );
+        invalidateConfigCache(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/docs/b.txt`, 'edited\n');
+
+        // Act
+        await checkoutWorktreeToCommit(ctx, target);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs/b.txt`)).toBe(false);
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(['src/a.txt']);
+      });
+    });
+  });
+
   describe('Given an untracked file where the target adds f', () => {
     describe('When the checkout runs', () => {
       it('Then it refuses naming f and leaves HEAD, the index and the work tree untouched', async () => {

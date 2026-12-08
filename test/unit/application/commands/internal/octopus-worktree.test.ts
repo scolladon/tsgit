@@ -12,11 +12,13 @@ import {
   writeOctopusConflict,
   writeOctopusTree,
 } from '../../../../../src/application/commands/internal/octopus-worktree.js';
+import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
 import { flattenEscapedTree } from '../../../../../src/application/primitives/flatten-tree.js';
 import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../../src/application/primitives/read-object.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
+import { updateCoreConfig } from '../../../../../src/application/primitives/update-config.js';
 import {
   FILE_MODE,
   type FilePath,
@@ -82,6 +84,22 @@ const diverged = async (): Promise<Repo> => {
 
 const flatOf = async (ctx: Context, commitId: ObjectId) =>
   (await flattenEscapedTree(ctx, await treeOfCommit(ctx, commitId))).entries;
+
+/** Sets skip-worktree on `path`, kept though the file is present. */
+const hideFromWorkTree = async (ctx: Context, path: string): Promise<void> => {
+  const { entries } = await readIndex(ctx);
+  const lock = await acquireIndexLock(ctx);
+  await lock.commit(
+    entries.map((e) => (e.path === path ? { ...e, flags: { ...e.flags, skipWorktree: true } } : e)),
+    'replace',
+  );
+  const config = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+  await ctx.fs.writeUtf8(
+    `${ctx.layout.gitDir}/config`,
+    `${config}[sparse]\n\texpectFilesOutsideOfPatterns = true\n`,
+  );
+  invalidateConfigCache(ctx);
+};
 
 const entry = (id: string) => ({ id: id as ObjectId, mode: FILE_MODE.REGULAR });
 
@@ -208,6 +226,32 @@ describe('octopus-worktree', () => {
         // Assert
         expect(result).toEqual({ kind: 'refused', localChanges: ['x'], untracked: [] });
         expect(await readWork(ctx, 'x')).toBe('LOCAL\n');
+      });
+    });
+  });
+
+  describe('Given a hidden file outside the sparse patterns that the target deletes', () => {
+    describe('When the tree is written', () => {
+      it('Then the file stays and leaves the index', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx, { initialBranch: 'main' });
+        await commitFile(ctx, 'a', 'a\n');
+        const target = await treeOfCommit(ctx, await tipOf(ctx, 'main'));
+        await commitFile(ctx, 'docs/b', 'b\n');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '/*\n!/*/\n');
+        await updateCoreConfig(ctx, { sparseCheckout: 'true', sparseCheckoutCone: 'true' });
+        const head = await treeOfCommit(ctx, await tipOf(ctx, 'main'));
+        await hideFromWorkTree(ctx, 'docs/b');
+        const sut = writeOctopusTree;
+
+        // Act
+        const result = await sut(ctx, { target, head });
+
+        // Assert
+        expect(result).toBeUndefined();
+        expect(await readWork(ctx, 'docs/b')).toBe('b\n');
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(['a']);
       });
     });
   });
