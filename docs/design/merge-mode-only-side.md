@@ -3,7 +3,7 @@
 > Brief: backlog 32.43 — a path whose mode changed on one side and whose content changed on the
 > other must merge as git's ort merges it: blob id and mode resolved separately, with no content
 > merge and no driver call when the blob ids settle the content.
-> Status: revised against R-1356–R-1362; one decision open (DC8)
+> Status: revised against R-1356–R-1363; no decision open
 
 ## Context
 
@@ -627,7 +627,7 @@ Open:
 
 | # | Choice | Options |
 |---|---|---|
-| DC8 | What a `merge` whose write fails leaves | (a) **recommended**, and designed here: git's rewind, so F1-F4 match and L5 loses a directory (D-4). (b) put `AUTO_MERGE` back and read the blob before removing the old file, no rewind: keeps the four rows that match today, keeps L5's directory, and leaves the files already written when the failure comes later, as today |
+| DC8 | A `merge` whose write fails rewinds as git does: F1-F4 match, and L5 loses a directory | R-1363, as recommended (D-4) |
 
 Commit type `fix(merge):` without `!` (D-6): `stash push` and `merge` already throw `OBJECT_NOT_FOUND`.
 
