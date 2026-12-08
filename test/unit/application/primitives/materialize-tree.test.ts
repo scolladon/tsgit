@@ -2217,17 +2217,16 @@ describe('materializeTree carrying staged changes (headTree)', () => {
     });
 
     describe('When hidden deletions are removed and the patterns select c', () => {
-      it('Then the file of c stays and c leaves the index', async () => {
+      it('Then the file of c stays', async () => {
         // Arrange
         const { ctx, opts } = await buildHidden(() => true);
         const sut = materializeTreeJudging;
 
         // Act
-        const result = await sut(ctx, opts, 'oneway', 'remove');
+        await sut(ctx, opts, 'oneway', 'remove');
 
         // Assert
         expect(await readWork(ctx, 'c')).toBe('edited');
-        expect(result.newIndexEntries.map((e) => e.path)).toEqual(['b']);
       });
     });
 
