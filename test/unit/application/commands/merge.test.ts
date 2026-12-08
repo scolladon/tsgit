@@ -8471,4 +8471,181 @@ describe('merge — rewind and restore between strategies', () => {
       });
     });
   });
+
+  const dropBlob = async (ctx: Context, content: string): Promise<ObjectId> => {
+    const id = await writeBlob(ctx, content);
+    await ctx.fs.rm(looseObjectPath(ctx.layout.gitDir, id));
+    return id;
+  };
+
+  const autoMergeExists = (ctx: Context) => ctx.fs.exists(`${ctx.layout.gitDir}/AUTO_MERGE`);
+
+  describe('Given theirs changes a file whose new blob is missing', () => {
+    describe('When a clean merge runs', () => {
+      it('Then it rejects with that blob, the tree and index are as before and no AUTO_MERGE is left', async () => {
+        // Arrange
+        const ctx = await diverged({ twoSided: true });
+        const missing = await dropBlob(ctx, 'v2\n');
+        const indexBefore = await readIndex(ctx);
+
+        // Act
+        const refusal = await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
+
+        // Assert
+        expect(refusal.data).toMatchObject({ code: 'OBJECT_NOT_FOUND', id: missing });
+        expect(await readWork(ctx, 'f')).toBe('v1\n');
+        expect(await readIndex(ctx)).toEqual(indexBefore);
+        expect(await autoMergeExists(ctx)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a clean merge refused for an untracked directory', () => {
+    describe('When merge runs', () => {
+      it('Then no AUTO_MERGE is left', async () => {
+        // Arrange
+        const ctx = await diverged({ twoSided: true });
+        await ctx.fs.rm(`${ctx.layout.workDir}/f`);
+        await put(ctx, 'f/u', 'untracked\n');
+
+        // Act
+        await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
+
+        // Assert
+        expect(await autoMergeExists(ctx)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an AUTO_MERGE an earlier pick left and a merge whose write fails', () => {
+    describe('When merge runs', () => {
+      it('Then AUTO_MERGE keeps the value it had', async () => {
+        // Arrange
+        const ctx = await diverged({ twoSided: true });
+        const earlier = await resolveRef(ctx, 'HEAD' as RefName);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`, `${earlier}\n`);
+        await dropBlob(ctx, 'v2\n');
+
+        // Act
+        await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(`${earlier}\n`);
+      });
+    });
+  });
+
+  /** `keep` conflicts by content, and `dirty` by modify/delete: theirs keeps it, its blob is missing. */
+  const conflictingBesideMissingBlob = async (): Promise<{ ctx: Context; missing: ObjectId }> => {
+    const ctx = await diverged({ conflicting: true });
+    await checkout(ctx, { rev: 't' });
+    await commitPath(ctx, 'dirty', 'kept-by-theirs\n', 'on-t-dirty');
+    await checkout(ctx, { rev: 'main' });
+    await rm(ctx, ['dirty']);
+    await commit(ctx, { message: 'delete-dirty', author });
+    return { ctx, missing: await dropBlob(ctx, 'kept-by-theirs\n') };
+  };
+
+  describe('Given a conflict whose kept blob of theirs is missing, beside another conflict', () => {
+    describe('When merge runs', () => {
+      it('Then it rejects with that blob and leaves the tree, the index and the refs as before', async () => {
+        // Arrange
+        const { ctx, missing } = await conflictingBesideMissingBlob();
+        const indexBefore = await readIndex(ctx);
+
+        // Act
+        const refusal = await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
+
+        // Assert
+        expect(refusal.data).toMatchObject({ code: 'OBJECT_NOT_FOUND', id: missing });
+        expect(await readWork(ctx, 'keep')).toBe('kM\n');
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/dirty`)).toBe(false);
+        expect(await readIndex(ctx)).toEqual(indexBefore);
+        expect(await autoMergeExists(ctx)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given local edits and a deletion beside a conflict that fails to write', () => {
+    describe('When merge runs', () => {
+      it('Then both are as the user left them after the rewind', async () => {
+        // Arrange
+        const { ctx } = await conflictingBesideMissingBlob();
+        await put(ctx, 'o-file', 'edited\n');
+        await ctx.fs.rm(`${ctx.layout.workDir}/two`);
+
+        // Act
+        await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
+
+        // Assert
+        expect(await readWork(ctx, 'o-file')).toBe('edited\n');
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/two`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given two strategies and a write that fails', () => {
+    describe('When merge runs', () => {
+      it('Then it fails with no strategy handled', async () => {
+        // Arrange
+        const ctx = await diverged({ twoSided: true });
+        await dropBlob(ctx, 'v2\n');
+
+        // Act
+        const refusal = await refusalOf(() =>
+          mergeRun(ctx, { rev: 't', strategy: ['ort', 'ort'], author }),
+        );
+
+        // Assert
+        expect(refusal.data).toMatchObject({ code: 'NO_MERGE_STRATEGY_HANDLED' });
+      });
+    });
+  });
+
+  describe('Given the signal is aborted as a write fails', () => {
+    describe('When merge runs', () => {
+      it('Then it rewinds nothing and rethrows the failure', async () => {
+        // Arrange
+        const ctx = await diverged({ twoSided: true });
+        const missing = await dropBlob(ctx, 'v2\n');
+        const controller = new AbortController();
+        const lost = looseObjectPath(ctx.layout.gitDir, missing);
+        const read = ctx.fs.read.bind(ctx.fs);
+        vi.spyOn(ctx.fs, 'read').mockImplementation((path, ...rest) => {
+          if (path === lost) controller.abort();
+          return read(path, ...rest);
+        });
+        const rewind = spyOnRewind();
+
+        // Act
+        const refusal = await refusalOf(() =>
+          mergeRun({ ...ctx, signal: controller.signal }, { rev: 't', author }),
+        );
+
+        // Assert
+        expect(refusal.data).toEqual({ code: 'OPERATION_ABORTED' });
+        expect(rewind).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Given a clean merge whose commit fails after the checkout', () => {
+    describe('When merge runs', () => {
+      it('Then it is not rewound and AUTO_MERGE stays', async () => {
+        // Arrange
+        const ctx = await diverged({ twoSided: true });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/heads/main.lock`, '');
+        const rewind = spyOnRewind();
+
+        // Act
+        await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
+
+        // Assert
+        expect(rewind).not.toHaveBeenCalled();
+        expect(await autoMergeExists(ctx)).toBe(true);
+        expect(await readWork(ctx, 'f')).toBe('v2\n');
+      });
+    });
+  });
 });

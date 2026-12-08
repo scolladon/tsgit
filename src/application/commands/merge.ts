@@ -8,7 +8,6 @@ import {
 } from '../../domain/commands/error.js';
 import type { EscapedFlatTree, FlatTreeEntry } from '../../domain/diff/flat-tree.js';
 import { sortedRecordedPaths } from '../../domain/diff/index.js';
-import type { TsgitError } from '../../domain/error.js';
 import { errorDataCode } from '../../domain/error-data-code.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import { escapedPathOf, viewOfEscaped } from '../../domain/git-index/index-path-key.js';
@@ -60,7 +59,7 @@ import { createCommitWithStoredHeaders } from '../primitives/create-commit.js';
 import { detectMergeRenames } from '../primitives/detect-merge-renames.js';
 import { changedPaths } from '../primitives/find-would-overwrite.js';
 import { flattenEscapedTree } from '../primitives/flatten-tree.js';
-import { writeAutoMerge } from '../primitives/internal/auto-merge-ref.js';
+import { recordAutoMerge } from '../primitives/internal/auto-merge-ref.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
 import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { indexPathRulesOf } from '../primitives/internal/index-path-rules.js';
@@ -123,6 +122,7 @@ import {
   assertNoneBeyondSymlink,
   attemptNonConflictTree,
   buildConflictIndexEntries,
+  failedWrite,
   findOverwriteRefusal,
   keepingLeftDirty,
   loadConflictStopKinds,
@@ -343,7 +343,7 @@ const isRefusal = (outcome: { readonly kind: string }): outcome is WorktreeRefus
   outcome.kind === 'refused';
 
 const refusalAsError = <T extends { readonly kind: string }>(outcome: T | WorktreeRefusal): T => {
-  if (isRefusal(outcome)) throw workingTreeDirty(outcome);
+  if (isRefusal(outcome)) throw outcome.cause ?? workingTreeDirty(outcome);
   return outcome;
 };
 
@@ -893,9 +893,10 @@ const rewind = async (
 const unhandledMerge = (
   strategies: ReadonlyArray<string>,
   refusal: WorktreeRefusal | undefined,
-): TsgitError => {
+): unknown => {
   const [only] = strategies;
   if (strategies.length > 1) return noMergeStrategyHandled(strategies);
+  if (refusal?.cause !== undefined) return refusal.cause;
   if (refusal !== undefined && ORT_STRATEGIES.has(only!)) return workingTreeDirty(refusal);
   return mergeStrategyFailed(only!);
 };
@@ -909,8 +910,11 @@ const commitCleanAttempt = async (
   if (tried.changed !== undefined) {
     await assertNoneBeyondSymlink(ctx, tried.changed, await readIndex(ctx));
   }
-  if (tried.autoMerge !== undefined) await writeAutoMerge(ctx, tried.autoMerge);
-  return commitCleanMerge(ctx, commit, tried.tree, tried.note);
+  const putBack =
+    tried.autoMerge === undefined ? undefined : await recordAutoMerge(ctx, tried.autoMerge);
+  const ending = await commitCleanMerge(ctx, commit, tried.tree, tried.note);
+  if (isRefusal(ending)) await putBack?.();
+  return ending;
 };
 
 interface TwoHeadTry {
@@ -1159,7 +1163,9 @@ const attemptMaterialiseAndApply = async <T extends MergeEnding>(
 ): Promise<T | WorktreeRefusal> => {
   const lock = await acquireIndexLock(ctx);
   try {
-    const written = await attemptNonConflictTree(ctx, trees.target, trees.head);
+    const written = await attemptNonConflictTree(ctx, trees.target, trees.head).catch(
+      (cause: unknown) => failedWrite(ctx, cause),
+    );
     if (written.kind === 'refused') return written;
     await lock.commit(written.entries, 'replace');
     return await apply();
@@ -1756,7 +1762,8 @@ const persistConflictState = async (
   const refusal = await findOverwriteRefusal(ctx, changed, result.outcomes);
   if (refusal !== undefined) return refusal;
   validateMergeWritePaths(indexPathRulesOf(ctx), result.outcomes, result.conflicts, changed);
-  await writeConflictState(ctx, { opts, result, ourId, theirId }, changed);
+  const failed = await writeConflictState(ctx, { opts, result, ourId, theirId }, changed);
+  if (failed !== undefined) return failed;
   return conflictOutcome(opts, result.conflicts, theirId, ourId);
 };
 
@@ -1783,22 +1790,29 @@ const writeConflictState = async (
     readonly theirId: ObjectId;
   },
   changed: ReturnType<typeof changedPaths>,
-): Promise<void> => {
+): Promise<WorktreeRefusal | undefined> => {
   const kinds = await loadConflictStopKinds(ctx, result.outcomes);
   const { matcher } = kinds;
   const merged = await mergedBlobEntries(ctx, result.outcomes);
   // Recorded before the first write: a broken AUTO_MERGE fails the merge as git's does.
-  await writeAutoMerge(
+  const putBack = await recordAutoMerge(
     ctx,
     await conflictResultTree(ctx, result.outcomes, result.conflicts, merged),
   );
-  await underIndexLock(ctx, async () => {
-    await writeConflictingWorkingTree(ctx, result.outcomes, result.conflicts, changed, matcher);
-    const retirement = await retireOnConflictStop(ctx, result.conflicts, kinds);
-    await writeStopState(ctx, opts, ourId, [theirId], sortedRecordedPaths(result.conflicts));
-    const kept = keepingLeftDirty(matcher, retirement.leftDirty);
-    return buildConflictIndexEntries(result.outcomes, result.conflicts, kept, merged);
-  });
+  try {
+    await underIndexLock(ctx, async () => {
+      await writeConflictingWorkingTree(ctx, result.outcomes, result.conflicts, changed, matcher);
+      const retirement = await retireOnConflictStop(ctx, result.conflicts, kinds);
+      await writeStopState(ctx, opts, ourId, [theirId], sortedRecordedPaths(result.conflicts));
+      const kept = keepingLeftDirty(matcher, retirement.leftDirty);
+      return buildConflictIndexEntries(result.outcomes, result.conflicts, kept, merged);
+    });
+  } catch (cause) {
+    const failed = failedWrite(ctx, cause);
+    await putBack();
+    return failed;
+  }
+  return undefined;
 };
 
 const conflictOutcome = (

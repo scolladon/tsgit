@@ -64,6 +64,8 @@ export const hardResetWorktreeToCommit = (ctx: Context, commitId: ObjectId): Pro
 /** A reset that stopped short because an untracked or dirty path would be overwritten. */
 export interface WorktreeRefusal extends WouldOverwriteClasses {
   readonly kind: 'refused';
+  /** What stopped a write part-way, when no path is in the way. */
+  readonly cause?: unknown;
 }
 
 export type ResetOutcome = { readonly kind: 'reset' } | WorktreeRefusal;

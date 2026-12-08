@@ -109,6 +109,15 @@ export const attemptNonConflictTree = async (
   }
 };
 
+/**
+ * A write that failed part-way is a refusal the caller rewinds from; an abort is the caller's own
+ * and stops everything as it is.
+ */
+export const failedWrite = (ctx: Context, cause: unknown): WorktreeRefusal => {
+  if (ctx.signal?.aborted) throw cause;
+  return { kind: 'refused', localChanges: [], untracked: [], cause };
+};
+
 /** The sparse matcher a conflict stop writes by, with the raw one and what a retirement must judge alike. */
 export interface ConflictStopKinds {
   readonly matcher: SparseMatcher | undefined;
