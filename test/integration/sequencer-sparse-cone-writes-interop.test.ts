@@ -752,17 +752,186 @@ interface ConflictRow {
   readonly id: string;
   readonly seed: Seed;
   readonly prepare: (dir: string) => void;
+  /** Hides files from the work tree; by default all outside the cone of `b/`. */
+  readonly hide: (dir: string) => void;
   readonly afterSparse: (dir: string) => void;
   readonly gitArgs: ReadonlyArray<string>;
   readonly operation: (repo: Repository) => Promise<unknown>;
   readonly skipOnWindows: boolean;
+  /** The lines both listings must hold, when the row states them itself. */
+  readonly listed?: ReadonlyArray<string>;
 }
+
+const hideOutsideCone = (dir: string): void => enableSparse(dir, { cone: true });
 
 const conflictRow = (
   row: Partial<ConflictRow> & Pick<ConflictRow, 'id' | 'prepare' | 'gitArgs' | 'operation'>,
-): ConflictRow => ({ seed: BASE_SEED, afterSparse: nothing, skipOnWindows: false, ...row });
+): ConflictRow => ({
+  seed: BASE_SEED,
+  hide: hideOutsideCone,
+  afterSparse: nothing,
+  skipOnWindows: false,
+  ...row,
+});
+
+const OURS_KEPT = [regular('a/f', 'ours\n'), regular('b/f', 'f1\n'), regular('top', 't\n')];
+const BASE_OF_KEPT = [regular('b/f', 'f1\n'), regular('top', 't\n')];
+
+/** Each conflict stops at a/f alone and its result there is our entry. */
+const KEPT_SEEDS: ReadonlyArray<{ readonly type: string; readonly seed: Seed }> = [
+  {
+    type: 'modify-delete',
+    seed: {
+      main: [regular('a/f', 'base\n'), ...BASE_OF_KEPT],
+      other: BASE_OF_KEPT,
+    },
+  },
+  {
+    type: 'mode-clash',
+    seed: {
+      main: BASE_OF_KEPT,
+      other: [{ ...regular('a/f', 'ours\n'), mode: '100755' }, ...BASE_OF_KEPT],
+    },
+  },
+];
+
+const KEPT_VERBS = [
+  { verb: 'merge', gitArgs: ['merge', '-q', 'other'], operation: mergeOther },
+  { verb: 'pick', gitArgs: ['cherry-pick', 'other'], operation: pick(['other']) },
+];
+
+const markedByHand = (dir: string): void => {
+  runGit(['-C', dir, 'update-index', '--skip-worktree', 'a/f']);
+};
+
+const removeDirectoryA = (dir: string): void =>
+  rmSync(join(dir, 'a'), { recursive: true, force: true });
+
+const expectingFilesOutside = (dir: string): void => {
+  hideOutsideCone(dir);
+  runGit(['-C', dir, 'config', 'sparse.expectFilesOutsideOfPatterns', 'true']);
+};
+
+const selectedAgain = (dir: string): void => {
+  expectingFilesOutside(dir);
+  writeFileSync(join(dir, '.git', 'info', 'sparse-checkout'), `${CONE_FILE}/a/\n`);
+};
+
+// Another size than our blob: an equal one can pass for clean when the index is racy.
+const editedKept = (dir: string): void => writeFiles(dir, { 'a/f': 'edited\n' });
+
+const CHECKED_OUT = ['a/', 'a/f=ours\n', 'b/', 'b/f=f1\n', 'top=t\n'];
+const EDIT_KEPT = ['a/', 'a/f=edited\n', 'b/', 'b/f=f1\n', 'top=t\n'];
+
+interface KeptState {
+  readonly state: string;
+  readonly hide: (dir: string) => void;
+  readonly afterSparse: (dir: string) => void;
+  readonly listed: ReadonlyArray<string>;
+  readonly skipOnWindows?: boolean;
+}
+
+const KEPT_STATES: ReadonlyArray<KeptState> = [
+  {
+    state: 'absent-by-hand',
+    hide: markedByHand,
+    afterSparse: removeDirectoryA,
+    listed: CHECKED_OUT,
+  },
+  {
+    state: 'absent-outside',
+    hide: hideOutsideCone,
+    afterSparse: nothing,
+    listed: CHECKED_OUT,
+  },
+  {
+    state: 'edit-lost-by-hand',
+    hide: markedByHand,
+    afterSparse: editedKept,
+    listed: CHECKED_OUT,
+  },
+  {
+    state: 'edit-lost-outside',
+    hide: expectingFilesOutside,
+    afterSparse: editedKept,
+    listed: CHECKED_OUT,
+  },
+  {
+    state: 'absent-inside',
+    hide: selectedAgain,
+    afterSparse: nothing,
+    listed: CHECKED_OUT,
+  },
+  {
+    state: 'edit-kept-inside',
+    hide: selectedAgain,
+    afterSparse: editedKept,
+    listed: EDIT_KEPT,
+  },
+  {
+    state: 'under-file-inside',
+    hide: selectedAgain,
+    afterSparse: (dir) => writeFiles(dir, { a: 'mine\n' }),
+    listed: ['a=mine\n', 'b/', 'b/f=f1\n', 'top=t\n'],
+  },
+  {
+    state: 'under-link-inside',
+    hide: selectedAgain,
+    afterSparse: (dir) => symlinkSync('nowhere', join(dir, 'a')),
+    listed: ['a@->nowhere', 'b/', 'b/f=f1\n', 'top=t\n'],
+    skipOnWindows: true,
+  },
+  {
+    state: 'under-link-outside',
+    hide: expectingFilesOutside,
+    afterSparse: (dir) => {
+      writeFiles(dir, { 'e/f': 'behind\n' });
+      symlinkSync('e', join(dir, 'a'));
+    },
+    listed: ['a/', 'a/f=ours\n', 'b/', 'b/f=f1\n', 'e/', 'e/f=behind\n', 'top=t\n'],
+    skipOnWindows: true,
+  },
+];
+
+const KEPT_GITLINK_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
+  ({ verb, gitArgs, operation }) =>
+    [
+      { state: 'absent', occupy: nothing },
+      { state: 'file-lost', occupy: editedKept },
+    ].map(({ state, occupy }) =>
+      conflictRow({
+        id: `${verb}-gitlink-${state}-by-hand`,
+        seed: { main: BASE_OF_KEPT, other: [regular('a/f', 'theirs\n'), ...BASE_OF_KEPT] },
+        prepare: advanceAndReset([gitlink('a/f'), ...BASE_OF_KEPT]),
+        hide: markedByHand,
+        afterSparse: (dir) => {
+          removeDirectoryA(dir);
+          occupy(dir);
+        },
+        gitArgs,
+        operation,
+      }),
+    ),
+);
+
+const KEPT_ROWS: ReadonlyArray<ConflictRow> = KEPT_SEEDS.flatMap(({ type, seed }) =>
+  KEPT_VERBS.flatMap(({ verb, gitArgs, operation }) =>
+    KEPT_STATES.map(({ state, ...row }) =>
+      conflictRow({
+        id: `${verb}-${type}-${state}`,
+        seed,
+        prepare: advanceAndReset(OURS_KEPT),
+        gitArgs,
+        operation,
+        ...row,
+      }),
+    ),
+  ),
+);
 
 const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
+  ...KEPT_ROWS,
+  ...KEPT_GITLINK_ROWS,
   conflictRow({
     id: 'pick-conflict-take-theirs-outside-cone',
     seed: TAKE_THEIRS_SEED,
@@ -1086,15 +1255,17 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
         const conflictRow = async ({
           seed,
           prepare,
+          hide,
           afterSparse,
           gitArgs,
           operation,
+          listed,
         }: ConflictRow) => {
           // Arrange
           for (const dir of [pair.peer, pair.ours]) {
             seedTwin(dir, ignoreCase, seed);
             prepare(dir);
-            enableSparse(dir, { cone: true });
+            hide(dir);
             afterSparse(dir);
           }
 
@@ -1107,6 +1278,7 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           expect(run.outcome).toEqual({ kind: 'ok' });
           expect(tagged(pair.ours)).toBe(tagged(pair.peer));
           expect(listing(pair.ours)).toEqual(listing(pair.peer));
+          if (listed !== undefined) expect(listing(pair.peer)).toEqual(listed);
           const warned = leftWarnings(run.warnings);
           expect(warned).toHaveLength(leftWarning(git.stderr).length);
           for (const warning of warned) expect(git.stderr).toContain(`warning: ${warning}\n`);

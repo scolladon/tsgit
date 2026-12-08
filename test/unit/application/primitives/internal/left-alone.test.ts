@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { pathsKeptAsOurs } from '../../../../../src/application/primitives/internal/left-alone.js';
+import {
+  pathsKeptAsOurs,
+  pathsLeftAlone,
+} from '../../../../../src/application/primitives/internal/left-alone.js';
+import { requireWorkTree } from '../../../../../src/application/primitives/internal/repo-state.js';
 import { serializeAndHash } from '../../../../../src/application/primitives/internal/serialize-and-hash.js';
 import type { FlatTreeEntry } from '../../../../../src/domain/diff/flat-tree.js';
+import {
+  type GitIndex,
+  type IndexEntry,
+  STAGE0_FLAGS,
+} from '../../../../../src/domain/git-index/index.js';
+import { escapedPathOf } from '../../../../../src/domain/git-index/index-path-key.js';
 import type { MergeConflict } from '../../../../../src/domain/merge/index.js';
 import { FILE_MODE } from '../../../../../src/domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../../../src/domain/objects/index.js';
@@ -209,6 +219,261 @@ describe('pathsKeptAsOurs', () => {
 
         // Act
         const result = await sut(ctx, [], treeOf([['f', OUR_FILE]]));
+
+        // Assert
+        expect([...result]).toEqual([]);
+      });
+    });
+  });
+});
+
+type SeededContext = Awaited<ReturnType<typeof buildSeededContext>>;
+
+const SKIP_WORKTREE = { ...STAGE0_FLAGS, skipWorktree: true };
+const OUTSIDE = (): boolean => false;
+const INSIDE = (): boolean => true;
+
+const entryOf = (name: string, flags: IndexEntry['flags']): IndexEntry => ({
+  ctimeSeconds: 0,
+  ctimeNanoseconds: 0,
+  mtimeSeconds: 0,
+  mtimeNanoseconds: 0,
+  dev: 0,
+  ino: 0,
+  mode: FILE_MODE.REGULAR,
+  uid: 0,
+  gid: 0,
+  fileSize: 0,
+  id: OURS_ID,
+  flags,
+  path: path(name),
+});
+
+const indexOf =
+  (...entries: ReadonlyArray<IndexEntry>) =>
+  async (): Promise<GitIndex> => ({
+    version: 2,
+    entries,
+    extensions: [],
+    trailerSha: new Uint8Array(),
+  });
+
+const keptConflict = (name: string): MergeConflict =>
+  ({
+    type: 'modify-delete',
+    path: path(name),
+    ourId: OURS_ID,
+    ourMode: FILE_MODE.REGULAR,
+  }) as MergeConflict;
+
+const absoluteOf = (ctx: SeededContext, name: string): string =>
+  `${requireWorkTree(ctx, 'test')}/${name}`;
+
+const writeWork = async (ctx: SeededContext, name: string): Promise<void> => {
+  await ctx.fs.write(absoluteOf(ctx, name), new TextEncoder().encode('edited\n'));
+};
+
+describe('pathsLeftAlone', () => {
+  const sut = pathsLeftAlone;
+
+  describe('Given a kept skip-worktree file with no sparse checkout', () => {
+    describe('When the stop picks what it leaves alone', () => {
+      it.each([
+        { title: 'absent', seed: async () => undefined },
+        { title: 'present', seed: (ctx: SeededContext) => writeWork(ctx, 'd/f') },
+      ])('Then one $title is checked out', async ({ seed }) => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await seed(ctx);
+
+        // Act
+        const result = await sut(ctx, {
+          conflicts: [keptConflict('d/f')],
+          kept: new Set([path('d/f')]),
+          index: indexOf(entryOf('d/f', SKIP_WORKTREE)),
+          sparse: undefined,
+        });
+
+        // Assert
+        expect([...result]).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a kept skip-worktree file under sparse checkout', () => {
+    const atDf = async (
+      ctx: SeededContext,
+      sparse: () => boolean,
+      flags: IndexEntry['flags'] = SKIP_WORKTREE,
+    ): Promise<ReadonlyArray<FilePath>> => [
+      ...(await sut(ctx, {
+        conflicts: [keptConflict('d/f')],
+        kept: new Set([path('d/f')]),
+        index: indexOf(entryOf('d/f', flags)),
+        sparse,
+      })),
+    ];
+
+    describe('When the patterns hide it', () => {
+      it('Then a present one is checked out', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'd/f');
+
+        // Act
+        const result = await atDf(ctx, OUTSIDE);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+
+      it('Then a present one the index marks as checked out is left alone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'd/f');
+
+        // Act
+        const result = await atDf(ctx, OUTSIDE, STAGE0_FLAGS);
+
+        // Assert
+        expect(result).toEqual(['d/f']);
+      });
+
+      it('Then a directory standing at it is left alone with its files', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'd/f/x');
+
+        // Act
+        const result = await atDf(ctx, OUTSIDE);
+
+        // Assert
+        expect(result).toEqual(['d/f']);
+        expect(await ctx.fs.exists(absoluteOf(ctx, 'd/f/x'))).toBe(true);
+      });
+
+      it('Then a file standing at its parent directory is left alone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'd');
+
+        // Act
+        const result = await atDf(ctx, OUTSIDE);
+
+        // Assert
+        expect(result).toEqual(['d/f']);
+      });
+
+      it('Then a link standing at its parent directory does not stop the checkout', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'elsewhere/f/x');
+        await ctx.fs.symlink('elsewhere', absoluteOf(ctx, 'd'));
+
+        // Act
+        const result = await atDf(ctx, OUTSIDE);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+
+    describe('When the patterns select it', () => {
+      it('Then an absent one is checked out', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+
+        // Act
+        const result = await atDf(ctx, INSIDE);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+
+      it('Then a present one is left alone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'd/f');
+
+        // Act
+        const result = await atDf(ctx, INSIDE);
+
+        // Assert
+        expect(result).toEqual(['d/f']);
+      });
+
+      it('Then a link standing at its parent directory is left alone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.symlink('nowhere', absoluteOf(ctx, 'd'));
+
+        // Act
+        const result = await atDf(ctx, INSIDE);
+
+        // Assert
+        expect(result).toEqual(['d/f']);
+      });
+    });
+  });
+
+  describe('Given a kept path the work tree cannot name', () => {
+    describe('When its entry is skip-worktree', () => {
+      it('Then it is left alone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const lossy = {
+          ...entryOf('d/\uFFFD', SKIP_WORKTREE),
+          pathBytes: new Uint8Array([0x64, 0x2f, 0xff]),
+        };
+        const name = escapedPathOf(lossy);
+
+        // Act
+        const result = await sut(ctx, {
+          conflicts: [keptConflict(name)],
+          kept: new Set([name]),
+          index: indexOf(lossy),
+          sparse: undefined,
+        });
+
+        // Assert
+        expect([...result]).toEqual([name]);
+      });
+    });
+  });
+
+  describe('Given a kept path at which the merge leaves no file', () => {
+    describe('When the index holds a skip-worktree entry there', () => {
+      it('Then it is left alone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+
+        // Act
+        const result = await sut(ctx, {
+          conflicts: [keptConflict('elsewhere')],
+          kept: new Set([path('d/f')]),
+          index: indexOf(entryOf('d/f', SKIP_WORKTREE)),
+          sparse: undefined,
+        });
+
+        // Assert
+        expect([...result]).toEqual(['d/f']);
+      });
+    });
+  });
+
+  describe('Given no kept path', () => {
+    describe('When the stop picks what it leaves alone', () => {
+      it('Then nothing is, and the index is not read', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+
+        // Act
+        const result = await sut(ctx, {
+          conflicts: [keptConflict('d/f')],
+          kept: new Set(),
+          index: () => Promise.reject(new Error('the index was read')),
+          sparse: undefined,
+        });
 
         // Assert
         expect([...result]).toEqual([]);

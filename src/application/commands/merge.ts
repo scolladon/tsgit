@@ -63,7 +63,7 @@ import { recordAutoMerge } from '../primitives/internal/auto-merge-ref.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
 import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { indexPathRulesOf } from '../primitives/internal/index-path-rules.js';
-import { pathsKeptAsOurs } from '../primitives/internal/left-alone.js';
+import { pathsKeptAsOurs, pathsLeftAlone } from '../primitives/internal/left-alone.js';
 import {
   readMergeRenormalize,
   readUiDiffAlgorithm,
@@ -1804,13 +1804,19 @@ const writeConflictState = async (
   );
   try {
     await underIndexLock(ctx, async () => {
+      const leftAlone = await pathsLeftAlone(ctx, {
+        conflicts: result.conflicts,
+        kept: unmoved,
+        index: () => readIndex(ctx),
+        sparse: matcher,
+      });
       await writeConflictingWorkingTree(
         ctx,
         result.outcomes,
         result.conflicts,
         changed,
         matcher,
-        unmoved,
+        leftAlone,
       );
       const retirement = await retireOnConflictStop(ctx, result.conflicts, kinds);
       await writeStopState(ctx, opts, ourId, [theirId], sortedRecordedPaths(result.conflicts));

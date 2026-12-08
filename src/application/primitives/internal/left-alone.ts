@@ -1,10 +1,18 @@
 import type { FlatTreeEntry } from '../../../domain/diff/flat-tree.js';
 import { conflictedPaths } from '../../../domain/diff/index.js';
+import type { GitIndex } from '../../../domain/git-index/index.js';
+import { escapedPathOf } from '../../../domain/git-index/index-path-key.js';
 import { type ConflictFile, conflictFiles } from '../../../domain/merge/conflict-files.js';
 import type { MergeConflict } from '../../../domain/merge/index.js';
+import { hasEscapedBytes } from '../../../domain/objects/encoding.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/index.js';
+import type { SparseMatcher } from '../../../domain/sparse/index.js';
 import type { Context } from '../../../ports/context.js';
+import { lstatIfPresent } from './fs-probes.js';
+import { joinPath } from './join-working-tree-path.js';
+import { requireWorkTree } from './repo-state.js';
 import { serializeAndHash } from './serialize-and-hash.js';
+import { createLeadingPathScanner, type LeadingPathScanner } from './symlinked-leading-path.js';
 
 /** A merged blob is named without being written: writing it would probe the object store. */
 const idOfFile = async (ctx: Context, file: ConflictFile): Promise<ObjectId> => {
@@ -52,4 +60,57 @@ export const pathsKeptAsOurs = async (
     conflicts.map((conflict) => keptPathsOf(ctx, conflict, ours)),
   );
   return new Set(perConflict.flat());
+};
+
+interface ConflictStop {
+  readonly conflicts: ReadonlyArray<MergeConflict>;
+  readonly kept: ReadonlySet<FilePath>;
+  readonly index: () => Promise<GitIndex>;
+  readonly sparse: SparseMatcher | undefined;
+}
+
+/** The kept paths of the index's skip-worktree entries at which the merge leaves a file it could check out. */
+const skipWorktreePaths = async ({
+  conflicts,
+  kept,
+  index,
+}: ConflictStop): Promise<ReadonlyArray<FilePath>> => {
+  const filed = new Set(conflicts.flatMap(conflictFiles).map(({ path }) => path));
+  const { entries } = await index();
+  return entries
+    .filter((entry) => entry.flags.skipWorktree)
+    .map(escapedPathOf)
+    .filter((path) => kept.has(path) && filed.has(path) && !hasEscapedBytes(path));
+};
+
+/**
+ * Nothing is looked up or judged beyond a link at a leading directory. A directory at the path, and
+ * a file at a leading one, are the user's own and stay.
+ */
+const isCheckedOut = async (
+  ctx: Context,
+  scanner: LeadingPathScanner,
+  path: FilePath,
+  sparse: SparseMatcher | undefined,
+): Promise<boolean> => {
+  const isHidden = sparse === undefined || !sparse(path);
+  const obstruction = await scanner.obstructingLeadingComponent(path);
+  if (obstruction !== undefined) return isHidden && obstruction.kind === 'symlink';
+  const occupant = await lstatIfPresent(ctx.fs, joinPath(requireWorkTree(ctx, 'merge'), path));
+  if (occupant === undefined) return true;
+  return isHidden && !occupant.isDirectory;
+};
+
+/** The paths a stop does not write: those kept, but a skip-worktree file the merge checks out. */
+export const pathsLeftAlone = async (
+  ctx: Context,
+  stop: ConflictStop,
+): Promise<ReadonlySet<FilePath>> => {
+  if (stop.kept.size === 0) return stop.kept;
+  const scanner = createLeadingPathScanner(ctx);
+  const leftAlone = new Set(stop.kept);
+  for (const path of await skipWorktreePaths(stop)) {
+    if (await isCheckedOut(ctx, scanner, path, stop.sparse)) leftAlone.delete(path);
+  }
+  return leftAlone;
 };
