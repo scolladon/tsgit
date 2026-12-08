@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { MemoryCommandRunner } from '../../../../src/adapters/memory/memory-command-runner.js';
 import {
   applyMergeToWorktree,
   conflictResultTree,
@@ -12,6 +13,7 @@ import {
   flattenTree,
 } from '../../../../src/application/primitives/flatten-tree.js';
 import { survivingDirectoriesOf } from '../../../../src/application/primitives/internal/prune-emptied-directories.js';
+import { serializeAndHash } from '../../../../src/application/primitives/internal/serialize-and-hash.js';
 import { createLeadingPathScanner } from '../../../../src/application/primitives/internal/symlinked-leading-path.js';
 import * as writeFileMod from '../../../../src/application/primitives/internal/write-working-tree-file.js';
 import { readBlob } from '../../../../src/application/primitives/read-blob.js';
@@ -1716,6 +1718,238 @@ describe('applyMergeToWorktree', () => {
     });
   });
 
+  describe('Given a conflict whose merge result is our own entry', () => {
+    type Kind = 'plain' | 'exec' | 'link';
+    type Side = ReadonlyArray<readonly [Kind, string, string]>;
+    const MODES: Record<Kind, FileMode> = {
+      plain: FILE_MODE.REGULAR,
+      exec: FILE_MODE.EXECUTABLE,
+      link: FILE_MODE.SYMLINK,
+    };
+    const blobId = async (ctx: Context, content: string): Promise<ObjectId> =>
+      (
+        await serializeAndHash(ctx, {
+          type: 'blob',
+          content: new TextEncoder().encode(content),
+          id: '' as ObjectId,
+        })
+      ).id;
+    // Our blobs are never written: a merge that leaves our file alone has no reason to read them.
+    const treeWithoutOurBlobs = async (ctx: Context, ours: Side, others: ReadonlyArray<Side>) => {
+      const held = new Set(await Promise.all(ours.map(([, , content]) => blobId(ctx, content))));
+      const build = async (side: Side) => {
+        const entries: TreeEntry[] = [];
+        for (const [kind, path, content] of side) {
+          const id = await blobId(ctx, content);
+          if (!held.has(id)) await writeBlob(ctx, content);
+          entries.push(treeEntry(MODES[kind], path as FilePath, id));
+        }
+        return treeWith(ctx, entries);
+      };
+      const [oursTree, ...rest] = await Promise.all([ours, ...others].map(build));
+      return { oursTree: oursTree as ObjectId, rest: rest as ObjectId[] };
+    };
+    const putOnDisk = async (ctx: Context, kind: Kind, path: string, content: string) => {
+      const target = `${ctx.layout.workDir}/${path}`;
+      if (kind === 'link') await ctx.fs.symlink(content, target);
+      else await ctx.fs.write(target, new TextEncoder().encode(content));
+    };
+    const onDisk = async (ctx: Context, kind: Kind, path: string): Promise<string> =>
+      kind === 'link' ? ctx.fs.readlink(`${ctx.layout.workDir}/${path}`) : readWork(ctx, path);
+    const stagesOf = (entries: ReadonlyArray<IndexEntry>, path: string) =>
+      entries
+        .filter((entry) => entry.path === path && entry.flags.stage > 0)
+        .map((e) => e.flags.stage);
+
+    describe('When the held file is on disk and its blob is missing from the store', () => {
+      it.each([
+        {
+          title: 'a mode clash on an added file',
+          base: [] as Side,
+          ours: [['plain', 'f', 'A']] as Side,
+          theirs: [['exec', 'f', 'A']] as Side,
+          stages: [2, 3],
+        },
+        {
+          title: 'a mode clash over a base of another kind, both sides on one blob',
+          base: [['link', 'f', 'A']] as Side,
+          ours: [['plain', 'f', 'B']] as Side,
+          theirs: [['exec', 'f', 'B']] as Side,
+          stages: [1, 2, 3],
+        },
+        {
+          title: 'a mode clash over a base of another kind, sides on two blobs',
+          base: [['link', 'f', 'A']] as Side,
+          ours: [['plain', 'f', 'B']] as Side,
+          theirs: [['exec', 'f', 'A']] as Side,
+          stages: [1, 2, 3],
+        },
+        {
+          title: 'two symlinks with different targets',
+          base: [] as Side,
+          ours: [['link', 'f', 'to-ours']] as Side,
+          theirs: [['link', 'f', 'to-theirs']] as Side,
+          stages: [2, 3],
+        },
+        {
+          title: 'a modify/delete that keeps our file',
+          base: [['plain', 'f', 'A']] as Side,
+          ours: [['plain', 'f', 'B']] as Side,
+          theirs: [] as Side,
+          stages: [1, 2],
+        },
+        {
+          title: 'a rename/delete whose renamed file is ours',
+          base: [['plain', 'f', 'A']] as Side,
+          ours: [['plain', 'g', 'A']] as Side,
+          theirs: [] as Side,
+          stages: [1, 2],
+        },
+      ])('Then $title leaves the file as it is and stages the conflict', async (row) => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { oursTree, rest } = await treeWithoutOurBlobs(ctx, row.ours, [row.base, row.theirs]);
+        const [kind, path, content] = row.ours[0] as readonly [Kind, string, string];
+        await putOnDisk(ctx, kind, path, content);
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree: rest[0] as ObjectId,
+          oursTree,
+          theirsTree: rest[1] as ObjectId,
+          currentIndex: index([indexEntry(path, await blobId(ctx, content), MODES[kind])]),
+          labels: { ours: 'HEAD', theirs: 'side', base: 'base' },
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        if (result.kind !== 'conflict') return;
+        expect(stagesOf(result.indexEntries, path)).toEqual(row.stages);
+        expect(await onDisk(ctx, kind, path)).toBe(content);
+      });
+    });
+
+    describe('When the merge changes the content of the path and keeps our mode', () => {
+      it('Then the file and AUTO_MERGE hold the merged blob and the stages their own', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const [a, b] = [await writeBlob(ctx, 'A'), await writeBlob(ctx, 'B')];
+        const link = (id: ObjectId) => treeEntry(FILE_MODE.SYMLINK, 'f' as FilePath, id);
+        const base = await treeWith(ctx, [link(a)]);
+        const ours = await treeWith(ctx, [treeEntry(FILE_MODE.REGULAR, 'f' as FilePath, a)]);
+        const theirs = await treeWith(ctx, [treeEntry(FILE_MODE.EXECUTABLE, 'f' as FilePath, b)]);
+        await putOnDisk(ctx, 'plain', 'f', 'A');
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree: base,
+          oursTree: ours,
+          theirsTree: theirs,
+          currentIndex: index([indexEntry('f', a)]),
+          labels: { ours: 'HEAD', theirs: 'side', base: 'base' },
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        if (result.kind !== 'conflict') return;
+        expect(await readWork(ctx, 'f')).toBe('B');
+        expect(result.indexEntries.map((e) => [e.flags.stage, e.id])).toEqual([
+          [1, a],
+          [2, a],
+          [3, b],
+        ]);
+        const autoMerge = (await ctx.fs.readUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`)).trim();
+        const recorded = await flattenTree(ctx, autoMerge as ObjectId);
+        expect(recorded.entries.get('f' as FilePath)?.id).toBe(b);
+      });
+    });
+
+    describe('When the held file was deleted from the work tree', () => {
+      const withDriver = async (ctx: Context): Promise<Context> => {
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, 'f merge=custom\n');
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          '[merge "custom"]\n  driver = x %A\n',
+        );
+        invalidateConfigCache(ctx);
+        return { ...ctx, command: new MemoryCommandRunner(async () => 1) };
+      };
+      it.each([
+        { title: 'a mode clash', ours: 'A', theirs: 'A', theirMode: 'exec' as Kind, driver: false },
+        {
+          title: 'a binary content conflict',
+          ours: 'o\0',
+          theirs: 't\0',
+          theirMode: 'plain' as Kind,
+          driver: false,
+        },
+        {
+          title: 'a driver that leaves our bytes',
+          ours: 'o\n',
+          theirs: 't\n',
+          theirMode: 'plain' as Kind,
+          driver: true,
+        },
+      ])('Then $title leaves it absent', async (row) => {
+        // Arrange
+        const base: Side = row.driver || row.ours.includes('\0') ? [['plain', 'f', 'b\0']] : [];
+        const ctx = await buildSeededContext();
+        const { oursTree, rest } = await treeWithoutOurBlobs(
+          ctx,
+          [['plain', 'f', row.ours]],
+          [row.driver ? [['plain', 'f', 'b\n']] : base, [[row.theirMode, 'f', row.theirs]]],
+        );
+        // git reads both sides of a binary or driver merge, so our blob is in the store there
+        if (row.ours !== row.theirs) await writeBlob(ctx, row.ours);
+        const merging = row.driver ? await withDriver(ctx) : ctx;
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(merging, {
+          baseTree: rest[0] as ObjectId,
+          oursTree,
+          theirsTree: rest[1] as ObjectId,
+          currentIndex: index([indexEntry('f', await blobId(ctx, row.ours))]),
+          labels: { ours: 'HEAD', theirs: 'side', base: 'base' },
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/f`)).toBe(false);
+      });
+    });
+
+    describe('When both sides add the path as distinct types and our link is missing', () => {
+      it('Then our link stays and their file is written beside it', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { oursTree, rest } = await treeWithoutOurBlobs(
+          ctx,
+          [['link', 'f', 'to-ours']],
+          [[], [['plain', 'f', 'theirs\n']]],
+        );
+        await putOnDisk(ctx, 'link', 'f', 'to-ours');
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree: rest[0] as ObjectId,
+          oursTree,
+          theirsTree: rest[1] as ObjectId,
+          currentIndex: index([indexEntry('f', await blobId(ctx, 'to-ours'), FILE_MODE.SYMLINK)]),
+          labels: { ours: 'HEAD', theirs: 'side', base: 'base' },
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await onDisk(ctx, 'link', 'f')).toBe('to-ours');
+        expect(await readWork(ctx, 'f~side')).toBe('theirs\n');
+      });
+    });
+  });
+
   describe('Given both sides add the same path as distinct types (symlink ours, regular theirs)', () => {
     describe('When the merge is applied', () => {
       it('Then both recorded paths are written: symlink at ourPath (f) and regular file at theirPath (f~side)', async () => {
@@ -1740,14 +1974,15 @@ describe('applyMergeToWorktree', () => {
         const theirsTree = await treeWith(ctx, [
           treeEntry(FILE_MODE.REGULAR, 'f' as FilePath, theirsId),
         ]);
-        // ours is a symlink; working tree has no regular file at 'f'
+        // our link is already on disk: the merge keeps it and writes only theirs
+        await ctx.fs.symlink('/etc/ours-target', `${ctx.layout.workDir}/f`);
 
         // Act
         const result = await applyMergeToWorktree(ctx, {
           baseTree: emptyBase,
           oursTree,
           theirsTree,
-          currentIndex: index([]),
+          currentIndex: index([indexEntry('f', oursId, FILE_MODE.SYMLINK)]),
           labels: { ours: 'HEAD', theirs: 'side', base: 'base' },
         });
 

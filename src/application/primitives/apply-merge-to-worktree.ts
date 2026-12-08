@@ -52,6 +52,7 @@ import { limiterFor } from './internal/concurrency.js';
 import { indexPathRulesOf } from './internal/index-path-rules.js';
 import { joinPath } from './internal/join-working-tree-path.js';
 import { lazily } from './internal/lazily.js';
+import { pathsKeptAsOurs } from './internal/left-alone.js';
 import { forgetAfterLink } from './internal/link-first-wave.js';
 import { readMergeRenormalize, readUiDiffAlgorithm } from './internal/merge-rename-config.js';
 import { mergedBlobEntries } from './internal/merged-blob-entries.js';
@@ -238,9 +239,10 @@ const writeConflictWorktree = async (
   outcomes: ReadonlyArray<MergeOutcome>,
   conflicts: ReadonlyArray<MergeConflict>,
   changed: ReadonlySet<FilePath>,
+  leftAlone: ReadonlySet<FilePath>,
 ): Promise<void> => {
   const scanner = createLeadingPathScanner(ctx);
-  const files = conflicts.flatMap(conflictFiles);
+  const files = conflicts.flatMap(conflictFiles).filter((file) => !leftAlone.has(file.path));
   const touched = outcomes.filter(
     (outcome): outcome is ChangedOutcome =>
       outcome.status !== 'conflict' && changed.has(outcome.path),
@@ -381,6 +383,7 @@ const materialiseConflict = async (
   },
   changed: ReadonlySet<FilePath>,
   currentIndex: GitIndex,
+  kept: ReadonlySet<FilePath>,
   {
     sparse: rawSparse,
     refreshedIndex,
@@ -398,7 +401,7 @@ const materialiseConflict = async (
   // partway through it.
   validateMergeWritePaths(indexPathRulesOf(ctx), merged.outcomes, merged.conflicts, changed);
   const materialised = materialisedPaths(merged.outcomes, changed, sparse);
-  await writeConflictWorktree(ctx, merged.outcomes, merged.conflicts, materialised);
+  await writeConflictWorktree(ctx, merged.outcomes, merged.conflicts, materialised, kept);
   const mergedBlobs = await mergedBlobEntries(ctx, merged.outcomes);
   await writeAutoMerge(
     ctx,
@@ -475,6 +478,7 @@ export const applyMergeToWorktree = async (
   // Stryker disable next-line ConditionalExpression: equivalent — `rejectUnsupported` over an empty conflict list is a no-op, so the `if(true)` variant behaves identically on a clean merge; `if(false)` is killed by the gitlink-rejection test.
   if (!merged.cleanMerge) rejectUnsupported(merged.conflicts);
 
+  const kept = await pathsKeptAsOurs(ctx, merged.conflicts, ours.entries);
   const changed = changedPaths(merged.outcomes, merged.conflicts, ours.entries);
   const overwrite = await findWouldOverwrite(
     ctx,
@@ -510,7 +514,7 @@ export const applyMergeToWorktree = async (
       : mergedTree;
     return { kind: 'clean', mergedTree, indexTree, result: materialized };
   }
-  return materialiseConflict(ctx, merged, changed, input.currentIndex, {
+  return materialiseConflict(ctx, merged, changed, input.currentIndex, kept, {
     sparse,
     refreshedIndex: input.refreshedIndex === true,
   });

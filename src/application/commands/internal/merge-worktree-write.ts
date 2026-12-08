@@ -248,12 +248,16 @@ const displaceIgnoredLeadingFiles = async (
   }
 };
 
+/** The octopus merge leaves nothing alone: `git-merge-one-file` writes every file it conflicts. */
+const NOTHING_LEFT_ALONE: ReadonlySet<FilePath> = new Set();
+
 export const writeConflictingWorkingTree = async (
   ctx: Context,
   outcomes: ReadonlyArray<MergeOutcome>,
   conflicts: ReadonlyArray<MergeConflict>,
   changed: ReadonlySet<FilePath>,
   matcher: SparseMatcher | undefined,
+  leftAlone: ReadonlySet<FilePath> = NOTHING_LEFT_ALONE,
 ): Promise<void> => {
   // Only outcomes the merge actually changes reach the working tree; an
   // outcome the merge leaves alone (e.g. `unchanged` on both sides) must
@@ -272,7 +276,12 @@ export const writeConflictingWorkingTree = async (
   // Every deletion lands before the writer reads attributes, as git unlinks
   // before its first checkout: a deleted `.gitattributes` must not govern the writes.
   const deleted = touched.filter(isDeleted);
-  const groups = conflicts.map(conflictFiles).filter(isFileGroup);
+  const groups = conflicts
+    .map(
+      (conflict): ReadonlyArray<ConflictFile> =>
+        conflictFiles(conflict).filter((file) => !leftAlone.has(file.path)),
+    )
+    .filter(isFileGroup);
   const files = groups.flat();
   const surviving = survivingFor(deleted, touched, files, matcher);
   await runBounded(ctx, deleted, (outcome) =>

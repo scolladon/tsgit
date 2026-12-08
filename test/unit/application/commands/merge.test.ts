@@ -29,7 +29,9 @@ import {
   removeChangedOutcome,
 } from '../../../../src/application/primitives/apply-merge-to-worktree.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
+import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import { flattenEscapedTree } from '../../../../src/application/primitives/flatten-tree.js';
+import { lstatIfPresent } from '../../../../src/application/primitives/internal/fs-probes.js';
 import { survivingDirectoriesOf } from '../../../../src/application/primitives/internal/prune-emptied-directories.js';
 import * as sparseMoversMod from '../../../../src/application/primitives/internal/sparse-movers.js';
 import { createLeadingPathScanner } from '../../../../src/application/primitives/internal/symlinked-leading-path.js';
@@ -8645,6 +8647,224 @@ describe('merge — rewind and restore between strategies', () => {
         expect(rewind).not.toHaveBeenCalled();
         expect(await autoMergeExists(ctx)).toBe(true);
         expect(await readWork(ctx, 'f')).toBe('v2\n');
+      });
+    });
+  });
+});
+
+describe('merge — a conflicted file whose result is our own entry', () => {
+  type Kind = 'plain' | 'exec' | 'link';
+  type Files = Readonly<Record<string, readonly [Kind, string]>>;
+  const MODES: Record<Kind, FileMode> = {
+    plain: FILE_MODE.REGULAR,
+    exec: FILE_MODE.EXECUTABLE,
+    link: FILE_MODE.SYMLINK,
+  };
+
+  const commitFiles = async (
+    ctx: Context,
+    branch: string,
+    files: Files,
+    parents: ReadonlyArray<ObjectId>,
+  ): Promise<ObjectId> => {
+    const leaves = await Promise.all(
+      Object.entries(files).map(async ([path, [kind, content]]) => ({
+        path: path as FilePath,
+        id: await writeBlob(ctx, content),
+        mode: MODES[kind],
+      })),
+    );
+    const id = await createCommit(ctx, {
+      tree: await writeNestedTree(ctx, leaves),
+      parents: [...parents],
+      author,
+      committer: author,
+      message: branch,
+      extraHeaders: [],
+    });
+    await seedRef(ctx, `refs/heads/${branch}` as RefName, id, { reflogMessage: 'seed' });
+    return id;
+  };
+
+  /** `main` is checked out with its files on disk and staged; `theirs` forks from the same base. */
+  const diverging = async (base: Files, ours: Files, theirs: Files): Promise<Context> => {
+    const ctx = createMemoryContext();
+    await init(ctx);
+    const root = await commitFiles(ctx, 'base', base, []);
+    await commitFiles(ctx, 'main', ours, [root]);
+    await commitFiles(ctx, 'theirs', theirs, [root]);
+    for (const [path, [kind, content]] of Object.entries(ours)) {
+      const target = `${ctx.layout.workDir}/${path}`;
+      if (kind === 'link') await ctx.fs.symlink(content, target);
+      else await ctx.fs.writeUtf8(target, content);
+      await add(ctx, [path]);
+    }
+    return ctx;
+  };
+
+  const forget = async (ctx: Context, content: string): Promise<void> => {
+    const id = await writeBlob(ctx, content);
+    await ctx.fs.rm(looseObjectPath(ctx.layout.gitDir, id));
+  };
+
+  const stagesAt = async (ctx: Context, path: string): Promise<ReadonlyArray<number>> =>
+    (await readIndex(ctx)).entries
+      .filter((entry) => entry.path === path && entry.flags.stage > 0)
+      .map((entry) => entry.flags.stage);
+
+  const SHAPES = [
+    {
+      title: 'an add/add mode clash',
+      base: {} as Files,
+      ours: { f: ['plain', 'A'] } as Files,
+      theirs: { f: ['exec', 'A'] } as Files,
+      stages: [2, 3],
+    },
+    {
+      title: 'a modify/delete that keeps our file',
+      base: { f: ['plain', 'A'] } as Files,
+      ours: { f: ['plain', 'B'] } as Files,
+      theirs: {} as Files,
+      stages: [1, 2],
+    },
+    {
+      title: 'a distinct-types conflict that keeps our link',
+      base: {} as Files,
+      ours: { f: ['link', 'to-ours'] } as Files,
+      theirs: { f: ['plain', 'theirs\n'] } as Files,
+      stages: [2],
+    },
+  ];
+
+  describe.each(SHAPES)('Given $title', ({ base, ours, theirs, stages }) => {
+    const [[kind, content]] = Object.values(ours) as [readonly [Kind, string]];
+
+    describe('When our blob is missing from the store', () => {
+      it('Then the merge conflicts and leaves our file as it is', async () => {
+        // Arrange
+        const ctx = await diverging(base, ours, theirs);
+        await forget(ctx, content);
+
+        // Act
+        const result = await mergeRun(ctx, {
+          rev: 'theirs',
+          author,
+          allowUnrelatedHistories: true,
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await stagesAt(ctx, 'f')).toEqual(expect.arrayContaining(stages));
+        const onDisk =
+          kind === 'link'
+            ? await ctx.fs.readlink(`${ctx.layout.workDir}/f`)
+            : await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`);
+        expect(onDisk).toBe(content);
+      });
+    });
+
+    describe('When the file was deleted from the work tree', () => {
+      it('Then the merge conflicts and the file stays absent', async () => {
+        // Arrange
+        const ctx = await diverging(base, ours, theirs);
+        await ctx.fs.rm(`${ctx.layout.workDir}/f`);
+
+        // Act
+        const result = await mergeRun(ctx, {
+          rev: 'theirs',
+          author,
+          allowUnrelatedHistories: true,
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await lstatIfPresent(ctx.fs, `${ctx.layout.workDir}/f`)).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a held file beside a path theirs changes and a path theirs deletes', () => {
+    describe('When merge runs', () => {
+      it('Then the changed path is written and the deleted one removed', async () => {
+        // Arrange
+        const ctx = await diverging(
+          { g: ['plain', 'g0\n'], h: ['plain', 'h0\n'] },
+          { f: ['plain', 'A'], g: ['plain', 'g0\n'], h: ['plain', 'h0\n'] },
+          { f: ['exec', 'A'], g: ['plain', 'g1\n'] },
+        );
+
+        // Act
+        const result = await mergeRun(ctx, { rev: 'theirs', author });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/g`)).toBe('g1\n');
+        expect(await lstatIfPresent(ctx.fs, `${ctx.layout.workDir}/h`)).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a held file deleted from disk whose last sibling theirs deletes', () => {
+    describe('When merge runs', () => {
+      it('Then the emptied directory is pruned', async () => {
+        // Arrange
+        const ctx = await diverging(
+          { 'd/s': ['plain', 's\n'] },
+          { 'd/f': ['plain', 'A'], 'd/s': ['plain', 's\n'] },
+          { 'd/f': ['exec', 'A'] },
+        );
+        await ctx.fs.rm(`${ctx.layout.workDir}/d/f`);
+
+        // Act
+        const result = await mergeRun(ctx, { rev: 'theirs', author });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await lstatIfPresent(ctx.fs, `${ctx.layout.workDir}/d`)).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a held .gitattributes deleted from disk and a path theirs changes', () => {
+    describe('When merge runs', () => {
+      it('Then the path is converted by the attributes the merge keeps', async () => {
+        // Arrange
+        const attributes = '* text eol=crlf\n';
+        const ctx = await diverging(
+          { 'n.txt': ['plain', 'a\n'] },
+          { '.gitattributes': ['plain', attributes], 'n.txt': ['plain', 'a\n'] },
+          { '.gitattributes': ['exec', attributes], 'n.txt': ['plain', 'b\n'] },
+        );
+        await ctx.fs.rm(`${ctx.layout.workDir}/.gitattributes`);
+
+        // Act
+        const result = await mergeRun(ctx, { rev: 'theirs', author });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/n.txt`)).toBe('b\r\n');
+      });
+    });
+  });
+
+  describe('Given a held file beside an ordinary conflict', () => {
+    describe('When merge runs', () => {
+      it('Then the ordinary conflict is written with markers', async () => {
+        // Arrange
+        const ctx = await diverging(
+          { c: ['plain', 'base\n'] },
+          { f: ['plain', 'A'], c: ['plain', 'ours\n'] },
+          { f: ['exec', 'A'], c: ['plain', 'theirs\n'] },
+        );
+        await forget(ctx, 'A');
+
+        // Act
+        const result = await mergeRun(ctx, { rev: 'theirs', author });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/c`)).toContain('<<<<<<<');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('A');
       });
     });
   });

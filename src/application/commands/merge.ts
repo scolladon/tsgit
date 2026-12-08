@@ -63,6 +63,7 @@ import { recordAutoMerge } from '../primitives/internal/auto-merge-ref.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
 import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { indexPathRulesOf } from '../primitives/internal/index-path-rules.js';
+import { pathsKeptAsOurs } from '../primitives/internal/left-alone.js';
 import {
   readMergeRenormalize,
   readUiDiffAlgorithm,
@@ -1758,11 +1759,12 @@ const persistConflictState = async (
   theirId: ObjectId,
 ): Promise<MergeEnding | WorktreeRefusal> => {
   rejectUnsupportedConflicts(result.conflicts);
+  const unmoved = await pathsKeptAsOurs(ctx, result.conflicts, result.ours);
   const changed = changedPaths(result.outcomes, result.conflicts, result.ours);
   const refusal = await findOverwriteRefusal(ctx, changed, result.outcomes);
   if (refusal !== undefined) return refusal;
   validateMergeWritePaths(indexPathRulesOf(ctx), result.outcomes, result.conflicts, changed);
-  const failed = await writeConflictState(ctx, { opts, result, ourId, theirId }, changed);
+  const failed = await writeConflictState(ctx, { opts, result, ourId, theirId }, changed, unmoved);
   if (failed !== undefined) return failed;
   return conflictOutcome(opts, result.conflicts, theirId, ourId);
 };
@@ -1790,6 +1792,7 @@ const writeConflictState = async (
     readonly theirId: ObjectId;
   },
   changed: ReturnType<typeof changedPaths>,
+  unmoved: ReadonlySet<FilePath>,
 ): Promise<WorktreeRefusal | undefined> => {
   const kinds = await loadConflictStopKinds(ctx, result.outcomes);
   const { matcher } = kinds;
@@ -1801,7 +1804,14 @@ const writeConflictState = async (
   );
   try {
     await underIndexLock(ctx, async () => {
-      await writeConflictingWorkingTree(ctx, result.outcomes, result.conflicts, changed, matcher);
+      await writeConflictingWorkingTree(
+        ctx,
+        result.outcomes,
+        result.conflicts,
+        changed,
+        matcher,
+        unmoved,
+      );
       const retirement = await retireOnConflictStop(ctx, result.conflicts, kinds);
       await writeStopState(ctx, opts, ourId, [theirId], sortedRecordedPaths(result.conflicts));
       const kept = keepingLeftDirty(matcher, retirement.leftDirty);

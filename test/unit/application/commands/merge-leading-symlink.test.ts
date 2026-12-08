@@ -63,7 +63,7 @@ const seedConflictedMerge = async (
   return ctx;
 };
 
-const seedSymlinkAddAddConflict = async (): Promise<Context> => {
+const seedFileAgainstSymlinkConflict = async (): Promise<Context> => {
   const ctx = createMemoryContext();
   const root = ctx.layout.workDir;
   await init(ctx);
@@ -76,7 +76,7 @@ const seedSymlinkAddAddConflict = async (): Promise<Context> => {
   await add(ctx, ['L']);
   await commit(ctx, { message: 'theirs', author });
   await checkout(ctx, { rev: 'main' });
-  await ctx.fs.symlink('ours-target', `${root}/L`);
+  await ctx.fs.writeUtf8(`${root}/L`, 'ours');
   await add(ctx, ['L']);
   await commit(ctx, { message: 'ours', author });
   return ctx;
@@ -382,10 +382,10 @@ describe('conflicted merge leading-symlink safety', () => {
       });
     });
 
-    describe('When applyMergeToWorktree writes a conflict whose sides are symlinks', () => {
+    describe('When applyMergeToWorktree writes a conflict whose theirs side is a symlink', () => {
       it('Then every memoised verdict is dropped after it', async () => {
         // Arrange
-        const ctx = await seedSymlinkAddAddConflict();
+        const ctx = await seedFileAgainstSymlinkConflict();
         const invalidations = spyOnScanners();
         const input = {
           baseTree: undefined,
