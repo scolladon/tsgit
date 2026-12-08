@@ -1760,7 +1760,7 @@ const persistConflictState = async (
 ): Promise<MergeEnding | WorktreeRefusal> => {
   rejectUnsupportedConflicts(result.conflicts);
   const unmoved = await pathsKeptAsOurs(ctx, result.conflicts, result.ours);
-  const changed = changedPaths(result.outcomes, result.conflicts, result.ours);
+  const changed = changedPaths(result.outcomes, result.conflicts, result.ours, unmoved);
   const refusal = await findOverwriteRefusal(ctx, changed, result.outcomes);
   if (refusal !== undefined) return refusal;
   validateMergeWritePaths(indexPathRulesOf(ctx), result.outcomes, result.conflicts, changed);

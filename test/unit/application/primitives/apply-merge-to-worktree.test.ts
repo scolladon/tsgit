@@ -1830,6 +1830,56 @@ describe('applyMergeToWorktree', () => {
       });
     });
 
+    describe('When the held file was edited in the work tree', () => {
+      const EDITED = 'edited locally';
+      it.each([
+        {
+          title: 'a mode clash on an added file',
+          base: [] as Side,
+          ours: [['plain', 'f', 'A']] as Side,
+          theirs: [['exec', 'f', 'A']] as Side,
+        },
+        {
+          title: 'two symlinks with different targets',
+          base: [] as Side,
+          ours: [['link', 'f', 'to-ours']] as Side,
+          theirs: [['link', 'f', 'to-theirs']] as Side,
+        },
+        {
+          title: 'a modify/delete that keeps our file',
+          base: [['plain', 'f', 'A']] as Side,
+          ours: [['plain', 'f', 'B']] as Side,
+          theirs: [] as Side,
+        },
+        {
+          title: 'a rename/delete whose renamed file is ours',
+          base: [['plain', 'f', 'A']] as Side,
+          ours: [['plain', 'g', 'A']] as Side,
+          theirs: [] as Side,
+        },
+      ])('Then $title keeps the edit and stages the conflict', async (row) => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { oursTree, rest } = await treeWithoutOurBlobs(ctx, row.ours, [row.base, row.theirs]);
+        const [kind, path, content] = row.ours[0] as readonly [Kind, string, string];
+        await putOnDisk(ctx, kind, path, EDITED);
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree: rest[0] as ObjectId,
+          oursTree,
+          theirsTree: rest[1] as ObjectId,
+          currentIndex: index([indexEntry(path, await blobId(ctx, content), MODES[kind])]),
+          labels: { ours: 'HEAD', theirs: 'side', base: 'base' },
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await onDisk(ctx, kind, path)).toBe(EDITED);
+      });
+    });
+
     describe('When the merge changes the content of the path and keeps our mode', () => {
       it('Then the file and AUTO_MERGE hold the merged blob and the stages their own', async () => {
         // Arrange
@@ -1946,6 +1996,230 @@ describe('applyMergeToWorktree', () => {
         expect(result.kind).toBe('conflict');
         expect(await onDisk(ctx, 'link', 'f')).toBe('to-ours');
         expect(await readWork(ctx, 'f~side')).toBe('theirs\n');
+      });
+    });
+  });
+
+  describe('Given a conflict whose merge result is not our entry', () => {
+    type Kind = 'plain' | 'exec' | 'link' | 'gitlink';
+    type Side = ReadonlyArray<readonly [Kind, string, string]>;
+    const MODES: Record<Kind, FileMode> = {
+      plain: FILE_MODE.REGULAR,
+      exec: FILE_MODE.EXECUTABLE,
+      link: FILE_MODE.SYMLINK,
+      gitlink: FILE_MODE.GITLINK,
+    };
+    const GITLINK_ID = '1'.repeat(40) as ObjectId;
+    const sideTree = async (ctx: Context, side: Side): Promise<ObjectId> =>
+      treeWith(
+        ctx,
+        await Promise.all(
+          side.map(async ([kind, path, content]) =>
+            treeEntry(
+              MODES[kind],
+              path as FilePath,
+              kind === 'gitlink' ? GITLINK_ID : await writeBlob(ctx, content),
+            ),
+          ),
+        ),
+      );
+
+    describe('When the path the merge changes was edited in the work tree', () => {
+      it.each([
+        {
+          title: 'a text conflict with markers',
+          base: [['plain', 'f', 'b\n']] as Side,
+          ours: [['plain', 'f', 'o\n']] as Side,
+          theirs: [['plain', 'f', 't\n']] as Side,
+          path: 'f',
+        },
+        {
+          title: 'a binary conflict that takes theirs exec bit',
+          base: [['plain', 'f', 'b\0']] as Side,
+          ours: [['plain', 'f', 'o\0']] as Side,
+          theirs: [['exec', 'f', 't\0']] as Side,
+          path: 'f',
+        },
+        {
+          title: 'a mode clash whose merged blob is theirs',
+          base: [['link', 'f', 'A']] as Side,
+          ours: [['plain', 'f', 'A']] as Side,
+          theirs: [['exec', 'f', 'B']] as Side,
+          path: 'f',
+        },
+        {
+          title: 'a file moved aside by a file/directory conflict',
+          base: [] as Side,
+          ours: [['plain', 'f', 'A']] as Side,
+          theirs: [['plain', 'f/x', 'X']] as Side,
+          path: 'f',
+        },
+        {
+          title: 'a rename whose other side adds the target as an executable',
+          base: [['plain', 'f', 'A']] as Side,
+          ours: [['plain', 'g', 'A']] as Side,
+          theirs: [
+            ['plain', 'f', 'B'],
+            ['exec', 'g', 'B'],
+          ] as Side,
+          path: 'g',
+        },
+        {
+          title: 'our file under a gitlink theirs adds',
+          base: [] as Side,
+          ours: [['plain', 'f', 'A']] as Side,
+          theirs: [['gitlink', 'f', '']] as Side,
+          path: 'f',
+        },
+      ])('Then $title is refused as a local change', async (row) => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const [baseTree, oursTree, theirsTree] = await Promise.all(
+          [row.base, row.ours, row.theirs].map((side) => sideTree(ctx, side)),
+        );
+        const held = row.ours.find(([, path]) => path === row.path) as readonly [
+          Kind,
+          string,
+          string,
+        ];
+        await ctx.fs.write(
+          `${ctx.layout.workDir}/${row.path}`,
+          new TextEncoder().encode('edited locally'),
+        );
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree: baseTree as ObjectId,
+          oursTree: oursTree as ObjectId,
+          theirsTree: theirsTree as ObjectId,
+          currentIndex: index([
+            indexEntry(row.path, await writeBlob(ctx, held[2]), MODES[held[0]]),
+          ]),
+          labels: { ours: 'HEAD', theirs: 'side', base: 'base' },
+        });
+
+        // Assert
+        expect(result.kind).toBe('would-overwrite');
+        if (result.kind !== 'would-overwrite') return;
+        expect(result.localChanges).toContain(row.path);
+        expect(await readWork(ctx, row.path)).toBe('edited locally');
+      });
+    });
+
+    describe('When an untracked file stands where theirs kept file would be written', () => {
+      it('Then it is refused as untracked', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const baseTree = await sideTree(ctx, [['plain', 'f', 'A']]);
+        const oursTree = await sideTree(ctx, []);
+        const theirsTree = await sideTree(ctx, [['plain', 'f', 'B']]);
+        await ctx.fs.write(`${ctx.layout.workDir}/f`, new TextEncoder().encode('mine'));
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([]),
+          labels: { ours: 'HEAD', theirs: 'side', base: 'base' },
+        });
+
+        // Assert
+        expect(result.kind).toBe('would-overwrite');
+        if (result.kind !== 'would-overwrite') return;
+        expect(result.untracked).toEqual(['f']);
+      });
+    });
+  });
+
+  describe('Given a conflict beside a file the work tree changed under it', () => {
+    const labels = { ours: 'HEAD', theirs: 'side', base: 'base' };
+
+    describe('When both sides add the path as distinct types and our link was replaced by a file', () => {
+      it('Then the replacement stays and their file is written beside it', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const oursLink = await writeBlob(ctx, 'to-ours');
+        const baseTree = await treeWith(ctx, []);
+        const oursTree = await treeWith(ctx, [
+          treeEntry(FILE_MODE.SYMLINK, 'f' as FilePath, oursLink),
+        ]);
+        const theirsTree = await treeWith(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'f' as FilePath, await writeBlob(ctx, 'theirs\n')),
+        ]);
+        await ctx.fs.write(`${ctx.layout.workDir}/f`, new TextEncoder().encode('replacement'));
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([indexEntry('f', oursLink, FILE_MODE.SYMLINK)]),
+          labels,
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await readWork(ctx, 'f')).toBe('replacement');
+        expect(await readWork(ctx, 'f~side')).toBe('theirs\n');
+      });
+    });
+
+    describe('When an untracked file stands at the vacated source of a rename', () => {
+      it('Then it is kept', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const a = await writeBlob(ctx, 'A');
+        const baseTree = await treeWith(ctx, [treeEntry(FILE_MODE.REGULAR, 'f' as FilePath, a)]);
+        const oursTree = await treeWith(ctx, [treeEntry(FILE_MODE.REGULAR, 'g' as FilePath, a)]);
+        const theirsTree = await treeWith(ctx, []);
+        await ctx.fs.write(`${ctx.layout.workDir}/g`, new TextEncoder().encode('A'));
+        await ctx.fs.write(`${ctx.layout.workDir}/f`, new TextEncoder().encode('mine'));
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([indexEntry('g', a)]),
+          labels,
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await readWork(ctx, 'f')).toBe('mine');
+      });
+    });
+
+    describe('When the held file was replaced by a directory', () => {
+      it('Then the directory stays and the conflict is staged', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const baseTree = await treeWith(ctx, []);
+        const a = await writeBlob(ctx, 'A');
+        const oursTree = await treeWith(ctx, [treeEntry(FILE_MODE.REGULAR, 'f' as FilePath, a)]);
+        const theirsTree = await treeWith(ctx, [
+          treeEntry(FILE_MODE.EXECUTABLE, 'f' as FilePath, a),
+        ]);
+        await ctx.fs.write(`${ctx.layout.workDir}/f/inside`, new TextEncoder().encode('kept'));
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([indexEntry('f', a)]),
+          labels,
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await readWork(ctx, 'f/inside')).toBe('kept');
       });
     });
   });

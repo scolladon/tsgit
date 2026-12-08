@@ -479,7 +479,7 @@ export const applyMergeToWorktree = async (
   if (!merged.cleanMerge) rejectUnsupported(merged.conflicts);
 
   const kept = await pathsKeptAsOurs(ctx, merged.conflicts, ours.entries);
-  const changed = changedPaths(merged.outcomes, merged.conflicts, ours.entries);
+  const changed = changedPaths(merged.outcomes, merged.conflicts, ours.entries, kept);
   const overwrite = await findWouldOverwrite(
     ctx,
     changed,

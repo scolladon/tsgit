@@ -590,7 +590,37 @@ describe('changedPaths displaced file', () => {
         };
 
         // Act
-        const result = sut([], [conflict], new Map());
+        const result = sut([], [conflict], new Map(), new Set(['f' as FilePath]));
+
+        // Assert
+        expect([...result]).toEqual(['f~side']);
+      });
+    });
+  });
+});
+
+describe('changedPaths kept paths', () => {
+  const ID = 'a'.repeat(40) as ObjectId;
+  const conflict: MergeConflict = {
+    type: 'distinct-types',
+    path: 'f' as FilePath,
+    ourId: ID,
+    ourMode: FILE_MODE.REGULAR,
+    theirId: ID,
+    theirMode: FILE_MODE.SYMLINK,
+    ourPath: 'f' as FilePath,
+    theirPath: 'f~side' as FilePath,
+  };
+
+  describe('Given a conflict whose path the merge keeps as ours', () => {
+    describe('When the changed paths are listed with that path kept', () => {
+      it('Then the kept path is not listed and its sibling recorded path is', () => {
+        // Arrange
+        const sut = changedPaths;
+        const kept = new Set(['f' as FilePath]);
+
+        // Act
+        const result = sut([], [conflict], new Map(), kept);
 
         // Assert
         expect([...result]).toEqual(['f~side']);

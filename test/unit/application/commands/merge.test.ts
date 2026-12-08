@@ -8783,6 +8783,54 @@ describe('merge — a conflicted file whose result is our own entry', () => {
     });
   });
 
+  describe.each(SHAPES)('Given $title', ({ base, ours, theirs }) => {
+    const [[kind]] = Object.values(ours) as [readonly [Kind, string]];
+
+    describe('When the file was edited in the work tree', () => {
+      it('Then the merge conflicts and the edit stays on disk', async () => {
+        // Arrange
+        const ctx = await diverging(base, ours, theirs);
+        const target = `${ctx.layout.workDir}/f`;
+        await ctx.fs.rm(target);
+        if (kind === 'link') await ctx.fs.symlink('edited-target', target);
+        else await ctx.fs.writeUtf8(target, 'edited locally');
+
+        // Act
+        const result = await mergeRun(ctx, {
+          rev: 'theirs',
+          author,
+          allowUnrelatedHistories: true,
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        const onDisk =
+          kind === 'link' ? await ctx.fs.readlink(target) : await ctx.fs.readUtf8(target);
+        expect(onDisk).toBe(kind === 'link' ? 'edited-target' : 'edited locally');
+      });
+    });
+  });
+
+  describe('Given a held file with a staged change', () => {
+    describe('When merge runs', () => {
+      it('Then it refuses with the file listed as a local change', async () => {
+        // Arrange
+        const ctx = await diverging({}, { f: ['plain', 'A'] }, { f: ['exec', 'A'] });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f`, 'staged');
+        await add(ctx, ['f']);
+        const sut = mergeRun;
+
+        // Act
+        const attempt = sut(ctx, { rev: 'theirs', author, allowUnrelatedHistories: true });
+
+        // Assert
+        await expect(attempt).rejects.toMatchObject({
+          data: { code: 'WORKING_TREE_DIRTY', localChanges: ['f'] },
+        });
+      });
+    });
+  });
+
   describe('Given a held file beside a path theirs changes and a path theirs deletes', () => {
     describe('When merge runs', () => {
       it('Then the changed path is written and the deleted one removed', async () => {

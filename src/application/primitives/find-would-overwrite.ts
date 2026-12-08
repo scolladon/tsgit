@@ -5,7 +5,8 @@
  * run the same dirtiness predicate before any write.
  *
  * `changedPaths` collects every path the merge touches in the working tree
- * (clean outcomes that change ours + every conflict's recorded paths).
+ * (clean outcomes that change ours + every conflict's paths, except those the
+ * merge keeps as ours, which stay as the work tree holds them).
  * `findWouldOverwrite` classifies each changed path that would lose working-tree
  * content: a tracked path whose working file is modified vs its stage-0 index
  * entry is a **local change**; a path absent from the index but present on disk
@@ -14,7 +15,7 @@
  * Each class is returned sorted ascending; a path that is both classes is
  * reported as a local change only.
  */
-import { comparePaths, recordedPaths } from '../../domain/diff/index.js';
+import { comparePaths, conflictedPaths } from '../../domain/diff/index.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import { escapedPathOf, viewOfEscaped } from '../../domain/git-index/index-path-key.js';
 import { conflictFiles } from '../../domain/merge/conflict-files.js';
@@ -78,22 +79,21 @@ const outcomeChangesOurs = (
   return outcome.status === 'resolved-deleted' && ours.has(outcome.path);
 };
 
-/** Whether ours' file is recorded at a path of its own: the work-tree file at `conflict.path` is then lost. Re-adding an already recorded path is harmless. */
-const displacesOurFile = (conflict: MergeConflict): boolean => conflict.ourPath !== undefined;
+const NOTHING_KEPT: ReadonlySet<FilePath> = new Set();
 
-/** Every path the merge would touch in the working tree (changed clean + conflicts). */
+/** Every path the merge would touch in the working tree (changed clean + conflicts), less the conflicted paths it keeps as ours: git leaves those files alone. */
 export const changedPaths = (
   outcomes: ReadonlyArray<MergeOutcome>,
   conflicts: ReadonlyArray<MergeConflict>,
   ours: ReadonlyMap<FilePath, { readonly id: ObjectId; readonly mode: FileMode }>,
+  kept: ReadonlySet<FilePath> = NOTHING_KEPT,
 ): ReadonlySet<FilePath> => {
   const paths = new Set<FilePath>();
   for (const outcome of outcomes) {
     if (outcome.status !== 'conflict' && outcomeChangesOurs(outcome, ours)) paths.add(outcome.path);
   }
   for (const conflict of conflicts) {
-    for (const path of recordedPaths(conflict)) paths.add(path);
-    if (displacesOurFile(conflict)) paths.add(conflict.path);
+    for (const path of conflictedPaths(conflict)) if (!kept.has(path)) paths.add(path);
   }
   return paths;
 };
