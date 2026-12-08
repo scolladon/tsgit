@@ -29,6 +29,7 @@ import type {
   TreeMergeResult,
 } from './merge-types.js';
 import { MAX_CONFLICT_OUTPUT_BYTES } from './merge-types.js';
+import { modesClash, settledId, settledMode } from './settled-sides.js';
 import type { OrtVariant } from './strategy-options.js';
 
 export type ContentMerger = (
@@ -229,15 +230,6 @@ async function resolveContentMerge(
   });
 }
 
-function resolveMode(base: FlatTreeEntry, our: FlatTreeEntry, their: FlatTreeEntry): FileMode {
-  // Precondition: base, our, their share isSameKind. Within a kind at most two distinct
-  // modes exist (file kind: 100644 / 100755), so at least two of the three agree.
-  // Stryker disable next-line ConditionalExpression: equivalent — when our.mode === their.mode the fall-through path also yields our.mode (it returns their.mode if our.mode === base.mode, else our.mode); this branch is a fast-path only.
-  if (our.mode === their.mode) return our.mode;
-  if (our.mode === base.mode) return their.mode;
-  return our.mode;
-}
-
 function resolveKindDispatch(
   path: FilePath,
   base: FlatTreeEntry,
@@ -266,8 +258,46 @@ function resolveKindDispatch(
   if (!isSameKind(base.mode, our.mode)) {
     return resolveKindChangedBase(path, base, our, their, contentMerger);
   }
-  const mode = resolveMode(base, our, their);
+  const mode = settledMode(base.mode, our.mode, their.mode);
   return resolveContentMerge(path, base, our, their, mode, contentMerger);
+}
+
+function modeClashConflict(
+  path: FilePath,
+  base: FlatTreeEntry | undefined,
+  our: FlatTreeEntry,
+  their: FlatTreeEntry,
+  mergedId: ObjectId,
+): MergeOutcome {
+  return conflictOutcome({
+    type: base === undefined ? 'add-add' : 'content',
+    path,
+    ...sideIdsAt('base', base),
+    ...sideIdsAt('our', our),
+    ...sideIdsAt('their', their),
+    mergedId,
+    contentVerdict: 'clean',
+  });
+}
+
+function settleById(
+  path: FilePath,
+  base: FlatTreeEntry | undefined,
+  our: FlatTreeEntry,
+  their: FlatTreeEntry,
+): MergeOutcome | undefined {
+  if (!isSameKind(our.mode, their.mode)) return undefined;
+  const id = settledId(base?.id, our.id, their.id);
+  if (id === undefined) return undefined;
+  if (modesClash(base?.mode, our.mode, their.mode)) {
+    return modeClashConflict(path, base, our, their, id);
+  }
+  return {
+    status: 'resolved-known',
+    path,
+    id,
+    mode: settledMode(base?.mode, our.mode, their.mode),
+  };
 }
 
 async function resolveBothPresent(
@@ -289,9 +319,8 @@ async function resolveBothPresent(
   if (theirUnchanged) {
     return { status: 'resolved-known', path, id: our.id, mode: our.mode };
   }
-  if (entriesEqual(our, their)) {
-    return { status: 'resolved-known', path, id: our.id, mode: our.mode };
-  }
+  const settled = settleById(path, base, our, their);
+  if (settled !== undefined) return settled;
   return resolveKindDispatch(path, base, our, their, contentMerger, scope);
 }
 
@@ -495,9 +524,8 @@ async function resolveAddAdd(
   contentMerger: ContentMerger,
   scope: PathScope,
 ): Promise<MergeOutcome> {
-  if (entriesEqual(our, their)) {
-    return { status: 'resolved-known', path, id: our.id, mode: our.mode };
-  }
+  const settled = settleById(path, undefined, our, their);
+  if (settled !== undefined) return settled;
   const ourRegular = isRegularKind(our.mode);
   const theirRegular = isRegularKind(their.mode);
   const ourSymlink = isSymlinkKind(our.mode);
@@ -673,7 +701,7 @@ function withSidePaths(
 
 /** git's `merge_modes` for a split: a side that kept the base mode yields the other's. */
 const splitMode = ({ base, ours, theirs }: SplitRename): FileMode =>
-  ours.mode === base.mode ? theirs.mode : ours.mode;
+  settledMode(base.mode, ours.mode, theirs.mode);
 
 type SplitContent = { readonly id: ObjectId } | { readonly bytes: Uint8Array };
 
@@ -683,8 +711,8 @@ async function splitContent(
   contentMerger: ContentMerger,
 ): Promise<SplitContent> {
   const { base, ours, theirs } = split;
-  if (ours.id === theirs.id || ours.id === base.id) return { id: theirs.id };
-  if (theirs.id === base.id) return { id: ours.id };
+  const settled = settledId(base.id, ours.id, theirs.id);
+  if (settled !== undefined) return { id: settled };
   const ctx: ContentMergeContext = {
     path: split.paths.base,
     baseId: base.id,

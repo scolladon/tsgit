@@ -5,6 +5,7 @@ import type {
   FlatTreeEntry,
 } from '../../../../src/domain/diff/flat-tree.js';
 import { MAX_FLAT_TREE_ENTRIES } from '../../../../src/domain/diff/flat-tree.js';
+import { conflictFiles } from '../../../../src/domain/merge/conflict-files.js';
 import { DEFAULT_MERGE_LABELS } from '../../../../src/domain/merge/merge-labels.js';
 import type { MergeRenames } from '../../../../src/domain/merge/merge-renames.js';
 import { NO_MERGE_RENAMES } from '../../../../src/domain/merge/merge-renames.js';
@@ -38,6 +39,10 @@ const noopMerger: ContentMerger = (_ctx, _base, _ours, _theirs) => ({
   status: 'clean',
   bytes: new Uint8Array(0),
 });
+
+const throwingMerger: ContentMerger = (ctx) => {
+  throw new Error(`unexpected content merge of ${ctx.path}`);
+};
 
 function spyMerger(result: ContentMergeResult | Promise<ContentMergeResult>): {
   readonly fn: ContentMerger;
@@ -750,6 +755,242 @@ describe('mergeTrees — caps', () => {
 });
 
 describe('mergeTrees — mode handling', () => {
+  describe('Given sides the blob ids settle, with a mode change on one or both', () => {
+    describe('When mergeTrees called with a merger that must not run', () => {
+      const R = FILE_MODE.REGULAR;
+      const X = FILE_MODE.EXECUTABLE;
+      it.each([
+        { label: 'P1 ours mode-only', our: [ID_A, X], their: [ID_A, R], id: ID_A, mode: X },
+        { label: 'P1 theirs mode-only', our: [ID_A, R], their: [ID_A, X], id: ID_A, mode: X },
+        {
+          label: 'P5 ours mode, theirs content',
+          our: [ID_A, X],
+          their: [ID_B, R],
+          id: ID_B,
+          mode: X,
+        },
+        {
+          label: 'P5 ours content, theirs mode',
+          our: [ID_B, R],
+          their: [ID_A, X],
+          id: ID_B,
+          mode: X,
+        },
+        {
+          label: 'P6 both modes, one content',
+          our: [ID_A, X],
+          their: [ID_B, X],
+          id: ID_B,
+          mode: X,
+        },
+      ])('Then $label settles by id and mode', async ({ our, their, id, mode }) => {
+        // Arrange
+        const base = tree([['p', entry(ID_A, R)]]);
+        const ours = tree([['p', entry(our[0] as ObjectId, our[1] as FileMode)]]);
+        const theirs = tree([['p', entry(their[0] as ObjectId, their[1] as FileMode)]]);
+
+        // Act
+        const result = await mergeTrees(base, ours, theirs, throwingMerger);
+
+        // Assert
+        expect(result.cleanMerge).toBe(true);
+        expect(result.outcomes).toEqual([{ status: 'resolved-known', path: 'p', id, mode }]);
+      });
+    });
+  });
+
+  describe('Given a base of another kind than the sides, the blob ids settling', () => {
+    describe('When mergeTrees called with a merger that must not run', () => {
+      const R = FILE_MODE.REGULAR;
+      const L = FILE_MODE.SYMLINK;
+      const G = FILE_MODE.GITLINK;
+      it.each([
+        {
+          label: 'K1 symlink base',
+          base: [ID_A, L],
+          our: [ID_A, R],
+          their: [ID_B, R],
+          id: ID_B,
+          mode: R,
+        },
+        {
+          label: 'K1 mirrored',
+          base: [ID_A, L],
+          our: [ID_B, R],
+          their: [ID_A, R],
+          id: ID_B,
+          mode: R,
+        },
+        {
+          label: 'K4 regular base',
+          base: [ID_A, R],
+          our: [ID_A, L],
+          their: [ID_B, L],
+          id: ID_B,
+          mode: L,
+        },
+        {
+          label: 'K4 mirrored',
+          base: [ID_A, R],
+          our: [ID_B, L],
+          their: [ID_A, L],
+          id: ID_B,
+          mode: L,
+        },
+        {
+          label: 'G1 gitlink base',
+          base: [ID_A, G],
+          our: [ID_A, R],
+          their: [ID_B, R],
+          id: ID_B,
+          mode: R,
+        },
+        {
+          label: 'G3 gitlink sides',
+          base: [ID_A, R],
+          our: [ID_A, G],
+          their: [ID_B, G],
+          id: ID_B,
+          mode: G,
+        },
+      ])('Then $label settles to the changed side', async ({ base, our, their, id, mode }) => {
+        // Arrange
+        const at = (e: readonly (ObjectId | FileMode)[]) =>
+          entry(e[0] as ObjectId, e[1] as FileMode);
+
+        // Act
+        const result = await mergeTrees(
+          tree([['p', at(base)]]),
+          tree([['p', at(our)]]),
+          tree([['p', at(their)]]),
+          throwingMerger,
+        );
+
+        // Assert
+        expect(result.outcomes).toEqual([{ status: 'resolved-known', path: 'p', id, mode }]);
+      });
+
+      it.each(['ours', 'theirs'] as const)(
+        'Then K5 the %s variant does not pick the unchanged side',
+        async (variant) => {
+          // Arrange
+          const base = tree([['p', entry(ID_A, R)]]);
+          const ours = tree([['p', entry(variant === 'ours' ? ID_A : ID_B, L)]]);
+          const theirs = tree([['p', entry(variant === 'ours' ? ID_B : ID_A, L)]]);
+
+          // Act
+          const result = await mergeTrees(
+            base,
+            ours,
+            theirs,
+            throwingMerger,
+            undefined,
+            undefined,
+            variant,
+          );
+
+          // Assert
+          expect(result.outcomes).toEqual([
+            { status: 'resolved-known', path: 'p', id: ID_B, mode: L },
+          ]);
+        },
+      );
+    });
+  });
+
+  describe('Given sides of distinct types the blob ids would settle', () => {
+    describe('When mergeTrees called with a merger that must not run', () => {
+      it('Then a symlink against an executable of the base blob is distinct types', async () => {
+        // Arrange
+        const base = tree([['p', entry(ID_A, FILE_MODE.REGULAR)]]);
+        const ours = tree([['p', entry(ID_A, FILE_MODE.SYMLINK)]]);
+        const theirs = tree([['p', entry(ID_A, FILE_MODE.EXECUTABLE)]]);
+
+        // Act
+        const result = await mergeTrees(base, ours, theirs, throwingMerger);
+
+        // Assert
+        const types = result.outcomes.map((o) => o.status === 'conflict' && o.conflict.type);
+        expect(types).toContain('distinct-types');
+      });
+
+      it.each([
+        {
+          label: 'ours unchanged',
+          ours: [ID_A, FILE_MODE.REGULAR],
+          theirs: [ID_B, FILE_MODE.SYMLINK],
+          want: [ID_B, FILE_MODE.SYMLINK],
+        },
+        {
+          label: 'theirs unchanged',
+          ours: [ID_B, FILE_MODE.SYMLINK],
+          theirs: [ID_A, FILE_MODE.REGULAR],
+          want: [ID_B, FILE_MODE.SYMLINK],
+        },
+      ])('Then $label yields the other kind', async ({ ours, theirs, want }) => {
+        // Arrange
+        const at = (e: readonly (ObjectId | FileMode)[]) =>
+          entry(e[0] as ObjectId, e[1] as FileMode);
+
+        // Act
+        const result = await mergeTrees(
+          tree([['p', entry(ID_A, FILE_MODE.REGULAR)]]),
+          tree([['p', at(ours)]]),
+          tree([['p', at(theirs)]]),
+          throwingMerger,
+        );
+
+        // Assert
+        expect(result.outcomes).toEqual([
+          { status: 'resolved-known', path: 'p', id: want[0], mode: want[1] },
+        ]);
+      });
+    });
+  });
+
+  describe('Given sides whose modes clash against a base of another kind', () => {
+    describe('When mergeTrees called with a merger that must not run', () => {
+      const R = FILE_MODE.REGULAR;
+      const X = FILE_MODE.EXECUTABLE;
+      it.each([
+        { label: 'K2 ours kept the id', our: [ID_A, R], their: [ID_B, X], id: ID_B },
+        { label: 'K2 mirrored', our: [ID_A, X], their: [ID_B, R], id: ID_B },
+        { label: 'K3 theirs changed the id', our: [ID_B, R], their: [ID_B, X], id: ID_B },
+        { label: 'K3 the base id', our: [ID_A, R], their: [ID_A, X], id: ID_A },
+      ])(
+        'Then $label is a content conflict holding the settled blob',
+        async ({ our, their, id }) => {
+          // Arrange
+          const base = tree([['p', entry(ID_A, FILE_MODE.SYMLINK)]]);
+          const ours = tree([['p', entry(our[0] as ObjectId, our[1] as FileMode)]]);
+          const theirs = tree([['p', entry(their[0] as ObjectId, their[1] as FileMode)]]);
+
+          // Act
+          const result = await mergeTrees(base, ours, theirs, throwingMerger);
+
+          // Assert
+          const conflict = {
+            type: 'content',
+            path: 'p',
+            baseId: ID_A,
+            baseMode: FILE_MODE.SYMLINK,
+            ourId: our[0],
+            ourMode: our[1],
+            theirId: their[0],
+            theirMode: their[1],
+            mergedId: id,
+            contentVerdict: 'clean',
+          };
+          expect(result.outcomes).toEqual([{ status: 'conflict', conflict }]);
+          expect(result.cleanMerge).toBe(false);
+          expect(conflictFiles(conflict as never)).toEqual([
+            { status: 'resolved-known', path: 'p', id, mode: our[1] },
+          ]);
+        },
+      );
+    });
+  });
+
   describe('Given modify-modify entries whose modes agree on two of three sides', () => {
     describe('When mergeTrees called', () => {
       it.each([
@@ -1385,6 +1626,57 @@ describe('mergeTrees — property laws', () => {
 });
 
 describe('mergeTrees — add/add regular-file content merge', () => {
+  describe('Given a both-added path, one a gitlink and one a regular file of the same id', () => {
+    describe('When mergeTrees called with a merger that must not run', () => {
+      it('Then the path is an add-add conflict, not settled', async () => {
+        // Arrange
+        const ours = tree([['f', entry(ID_A, FILE_MODE.GITLINK)]]);
+        const theirs = tree([['f', entry(ID_A, FILE_MODE.REGULAR)]]);
+
+        // Act
+        const result = await mergeTrees(undefined, ours, theirs, throwingMerger);
+
+        // Assert
+        const [outcome] = result.outcomes;
+        expect(outcome?.status === 'conflict' && outcome.conflict.type).toBe('add-add');
+      });
+    });
+  });
+
+  describe('Given a both-added path with one blob at two modes', () => {
+    describe('When mergeTrees called with a merger that must not run', () => {
+      it.each([
+        { label: 'ours regular', our: FILE_MODE.REGULAR, their: FILE_MODE.EXECUTABLE },
+        { label: 'ours executable', our: FILE_MODE.EXECUTABLE, their: FILE_MODE.REGULAR },
+      ])('Then A1 $label is an add-add conflict holding the blob', async ({ our, their }) => {
+        // Arrange
+        const ours = tree([['f', entry(ID_A, our)]]);
+        const theirs = tree([['f', entry(ID_A, their)]]);
+
+        // Act
+        const result = await mergeTrees(undefined, ours, theirs, throwingMerger);
+
+        // Assert
+        expect(result.cleanMerge).toBe(false);
+        expect(result.outcomes).toEqual([
+          {
+            status: 'conflict',
+            conflict: {
+              type: 'add-add',
+              path: 'f',
+              ourId: ID_A,
+              ourMode: our,
+              theirId: ID_A,
+              theirMode: their,
+              mergedId: ID_A,
+              contentVerdict: 'clean',
+            },
+          },
+        ]);
+      });
+    });
+  });
+
   describe('Given a both-added path with differing regular-file entries', () => {
     describe('When identical entries are added by both sides', () => {
       it('Then outcome is resolved-known without invoking the merger', async () => {

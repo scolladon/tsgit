@@ -31,6 +31,8 @@ export interface MergeConflict {
    * materialised with this mode; the per-side stage entries keep their own.
    */
   readonly mergedMode?: FileMode;
+  /** Blob settled without a content merge when only the modes clash; the file holds it, the stages keep their own. */
+  readonly mergedId?: ObjectId;
   /** Recorded path for our side; populated only on `distinct-types` conflicts. */
   readonly ourPath?: FilePath;
   /** Recorded path for their side; populated only on `distinct-types` conflicts. */

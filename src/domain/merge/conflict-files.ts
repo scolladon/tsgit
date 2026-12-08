@@ -22,5 +22,5 @@ export const conflictFiles = (conflict: MergeConflict): ReadonlyArray<ConflictFi
   if (bytes !== undefined && mode !== undefined) {
     return [{ status: 'resolved-merged', path, bytes, mode }];
   }
-  return knownFile(path, ourId ?? theirId, mode);
+  return knownFile(path, conflict.mergedId ?? ourId ?? theirId, mode);
 };
