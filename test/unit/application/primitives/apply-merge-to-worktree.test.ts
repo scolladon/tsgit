@@ -3634,6 +3634,25 @@ describe('removeDisplacedFile', () => {
     });
   });
 
+  describe('Given a gitlink conflict below a link at a leading directory', () => {
+    describe('When removeDisplacedFile runs with an empty directory beyond the link', () => {
+      it('Then that directory stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const beyond = `${ctx.layout.workDir}/target/p`;
+        await ctx.fs.mkdir(beyond);
+        await ctx.fs.symlink('target', `${ctx.layout.workDir}/d`);
+        const sut = removeDisplacedFile;
+
+        // Act
+        await sut(ctx, gitlinkAgainstFileConflict('d/p'));
+
+        // Assert
+        expect(await ctx.fs.exists(beyond)).toBe(true);
+      });
+    });
+  });
+
   describe('Given a gitlink conflict whose path holds a populated directory', () => {
     describe('When removeDisplacedFile runs', () => {
       it('Then the directory and its file stay', async () => {

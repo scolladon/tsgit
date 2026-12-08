@@ -1684,6 +1684,70 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
   },
 );
 
+/** We hold a gitlink at `d/p` where theirs adds a link; on disk `d` is an ignored link to `e`. */
+const buildGitlinkBeyondLink = (dir: string): void => {
+  runGit(['init', '-q', '-b', 'main', dir], { env: DATED_ENV });
+  inDir(dir, 'config', 'user.name', 'Ada');
+  inDir(dir, 'config', 'user.email', 'ada@example.com');
+  writeFileSync(path.join(dir, 'root.txt'), 'root\n');
+  inDir(dir, 'add', 'root.txt');
+  commitStaged(dir, 'base');
+  inDir(dir, 'checkout', '-q', '-b', 'side');
+  mkdirSync(path.join(dir, 'd'));
+  symlinkSync('target', path.join(dir, 'd', 'p'));
+  inDir(dir, 'add', 'd/p');
+  commitStaged(dir, 'side-change');
+  inDir(dir, 'checkout', '-q', '-f', 'main');
+  inDir(dir, 'update-index', '--add', '--cacheinfo', `160000,${GITLINK_OIDS['ours']},d/p`);
+  inDir(dir, 'commit', '-q', '-m', 'main-change');
+  writeFileSync(path.join(dir, '.git', 'info', 'exclude'), 'd\n');
+  mkdirSync(path.join(dir, 'e', 'p'), { recursive: true });
+  symlinkSync('e', path.join(dir, 'd'));
+};
+
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'merge interop — a gitlink conflict beyond a link',
+  { timeout: 60_000 },
+  () => {
+    let root: string;
+
+    beforeEach(() => {
+      root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tsgit-interop-gitlink-beyond-')));
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    describe('Given an ignored link where the directory of our gitlink stood', () => {
+      describe('When both tools cherry-pick a link at the gitlink', () => {
+        it('Then both stop and the empty directory beyond the link stays', async () => {
+          // Arrange
+          const peer = path.join(root, 'peer');
+          const ours = path.join(root, 'ours');
+          for (const dir of [peer, ours]) buildGitlinkBeyondLink(dir);
+          const repo = await openRepository({ cwd: ours });
+          const sut = runTsgit;
+
+          // Act
+          const peerResult = tryRunGitWithExit(['-C', peer, ...GIT_ARGS['cherry-pick']], {
+            env: DATED_ENV,
+          });
+          await sut(repo, 'cherry-pick');
+          await repo.dispose();
+
+          // Assert
+          expect(peerResult.exitCode).toBe(1);
+          expect(existsSync(path.join(peer, 'e', 'p'))).toBe(true);
+          expect(lsStage(ours)).toBe(lsStage(peer));
+          expect(snapshotOf(ours)).toEqual(snapshotOf(peer));
+          expect(autoMergeOf(ours)).toBe(autoMergeOf(peer));
+        });
+      });
+    });
+  },
+);
+
 /** Theirs renames `old/` to `new/` and adds a gitlink at `new/p`, where the rename carries our link `old/p`. */
 const buildDirectoryRename = (dir: string): void => {
   runGit(['init', '-q', '-b', 'main', dir], { env: DATED_ENV });

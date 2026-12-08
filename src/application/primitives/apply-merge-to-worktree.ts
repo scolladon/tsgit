@@ -217,25 +217,14 @@ export function* survivingPathsOf(
 /** The path a conflict leaves nothing at is vacated before the conflict's files are written; each moved copy is written with the conflict. */
 export const removeDisplacedFile = async (ctx: Context, conflict: MergeConflict): Promise<void> => {
   if (!leavesNothingAtItsPath(conflict)) return;
-  validateTreePath(conflict.path, FILE_MODE.REGULAR);
-  if (conflict.ourMode === FILE_MODE.GITLINK) {
-    await removeGitlinkAt(ctx, conflict.path);
-    return;
-  }
-  await removeFileAt(ctx, conflict.path);
-};
-
-// git's unlink_entry: a directory standing at the file's path stays, and so does what lies beyond a link.
-const removeFileAt = async (ctx: Context, path: FilePath): Promise<void> => {
+  const { path, ourMode } = conflict;
+  validateTreePath(path, FILE_MODE.REGULAR);
   if (hasEscapedBytes(path)) return;
+  // git's unlink_entry: what lies beyond a link stays, and so does a directory standing at a file's
+  // path; a submodule's directory goes only when empty, its files being the user's.
   if (await createLeadingPathScanner(ctx).hasSymlinkedLeadingPath(path)) return;
-  await removeDeletedFile(ctx, joinPath(requireWorkTree(ctx, 'merge'), path), path);
-};
-
-// A submodule's directory goes only when empty: its files are the user's, as in git's remove_or_warn.
-const removeGitlinkAt = async (ctx: Context, path: FilePath): Promise<void> => {
-  if (hasEscapedBytes(path)) return;
-  await removeGitlinkDirectory(ctx, joinPath(requireWorkTree(ctx, 'merge'), path), path);
+  const remove = ourMode === FILE_MODE.GITLINK ? removeGitlinkDirectory : removeDeletedFile;
+  await remove(ctx, joinPath(requireWorkTree(ctx, 'merge'), path), path);
 };
 
 /** Materialise one changed clean outcome that is not a deletion; its path is gated upfront by `validateMergeWritePaths`. */
