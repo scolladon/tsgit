@@ -4,7 +4,8 @@
  * `checkout -- <paths>` does: a pathspec that only they name is refused, and a
  * pathspec that also names a plain file restores that file alone. A branch switch
  * deletes a skip-worktree file outside the sparse patterns that the target deletes,
- * with the user's edit of it; a forced one leaves it, and so does a hard reset.
+ * with the user's edit of it, and refuses where a directory of untracked files stands
+ * there; a forced one leaves both, and a hard reset leaves the file.
  *
  * @proves
  *   surface:        checkout
@@ -296,14 +297,65 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
       });
     });
 
+    const directoryAtHidden = async (repo: string) => {
+      await unlink(path.join(repo, 'sw.txt'));
+      await mkdir(path.join(repo, 'sw.txt'));
+      await writeFile(path.join(repo, 'sw.txt', 'mine'), 'mine');
+    };
+
+    describe('Given a directory of untracked files at a hidden file the target deletes', () => {
+      describe('When checkout switches to the target', () => {
+        it('Then git and tsgit refuse and keep the directory and its files', async () => {
+          // Arrange
+          const { gitRepo, tsgitRepo } = await hiddenTwins(directoryAtHidden);
+          const before = switchedSnapshotOf(gitRepo);
+          const sut = checkout;
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', gitRepo, 'checkout', '-q', 'side']);
+          const refusal = await sut(createNodeContext({ workDir: tsgitRepo }), {
+            rev: 'side',
+          }).catch((err: unknown) => err);
+
+          // Assert
+          expect(gitRun.exitCode).toBe(1);
+          expect(gitRun.stderr).toContain('would lose untracked files in them:\n\tsw.txt\n');
+          expect(switchedSnapshotOf(gitRepo)).toEqual(before);
+          expect(refusal).toBeInstanceOf(TsgitError);
+          expect((refusal as TsgitError).data).toEqual({
+            code: 'CHECKOUT_OVERWRITE_DIRTY',
+            localChanges: [],
+            untracked: ['sw.txt'],
+          });
+          expect(switchedSnapshotOf(tsgitRepo)).toEqual(before);
+        });
+      });
+
+      describe('When a forced checkout switches to the target', () => {
+        it('Then git and tsgit leave the directory and its files', async () => {
+          // Arrange
+          const { gitRepo, tsgitRepo } = await hiddenTwins(directoryAtHidden);
+          const sut = checkout;
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', gitRepo, 'checkout', '-q', '-f', 'side']);
+          await sut(createNodeContext({ workDir: tsgitRepo }), { rev: 'side', force: true });
+
+          // Assert
+          const expected = switchedSnapshotOf(gitRepo);
+          expect(gitRun.exitCode).toBe(0);
+          expect(expected.files).toEqual(['n.txt=n', 'sw.txt/', 'sw.txt/mine=mine']);
+          expect(switchedSnapshotOf(tsgitRepo)).toEqual(expected);
+        });
+      });
+    });
+
     describe('Given a directory of ignored files at a hidden file the target deletes', () => {
       describe('When checkout switches to the target', () => {
         it('Then git and tsgit leave the directory and its files', async () => {
           // Arrange
           const occupy = async (repo: string) => {
-            await unlink(path.join(repo, 'sw.txt'));
-            await mkdir(path.join(repo, 'sw.txt'));
-            await writeFile(path.join(repo, 'sw.txt', 'mine'), 'mine');
+            await directoryAtHidden(repo);
             await writeFile(path.join(repo, '.git', 'info', 'exclude'), 'mine\n');
           };
           const { gitRepo, tsgitRepo } = await hiddenTwins(occupy);
@@ -317,6 +369,37 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
           const expected = switchedSnapshotOf(gitRepo);
           expect(gitRun.exitCode).toBe(0);
           expect(expected.files).toEqual(['n.txt=n', 'sw.txt/', 'sw.txt/mine=mine']);
+          expect(switchedSnapshotOf(tsgitRepo)).toEqual(expected);
+        });
+      });
+    });
+
+    describe.each([
+      { state: 'nothing else', beside: [], files: ['n.txt=n'] },
+      {
+        state: 'a file of the user',
+        beside: ['mine'],
+        files: ['d/', 'd/mine=mine', 'n.txt=n'],
+      },
+    ])('Given a hidden file already gone from a directory holding $state', ({ beside, files }) => {
+      describe('When checkout switches to a target that deletes it', () => {
+        it('Then git and tsgit leave only a directory that still holds something', async () => {
+          // Arrange
+          const occupy = async (repo: string) => {
+            await unlink(path.join(repo, 'd', 'sw.txt'));
+            for (const name of beside) await writeFile(path.join(repo, 'd', name), 'mine');
+          };
+          const { gitRepo, tsgitRepo } = await hiddenTwins(occupy, 'd/sw.txt');
+          const sut = checkout;
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', gitRepo, 'checkout', '-q', 'side']);
+          await sut(createNodeContext({ workDir: tsgitRepo }), { rev: 'side' });
+
+          // Assert
+          const expected = switchedSnapshotOf(gitRepo);
+          expect(gitRun.exitCode).toBe(0);
+          expect(expected.files).toEqual(files);
           expect(switchedSnapshotOf(tsgitRepo)).toEqual(expected);
         });
       });

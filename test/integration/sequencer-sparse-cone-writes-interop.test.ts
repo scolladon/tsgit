@@ -1631,6 +1631,20 @@ const HIDDEN_BEYOND_LINK_ROWS: ReadonlyArray<ReplayRow> = [
   }),
 );
 
+/** A directory holding only ignored files at a hidden file the other side deleted: git leaves it. */
+const HIDDEN_IGNORED_DIRECTORY_ROWS: ReadonlyArray<ReplayRow> = [MERGE_VERB, REBASE_VERB].map(
+  ({ verb, ...row }) =>
+    hiddenDeletionRow({
+      id: `${verb}-hidden-deleted-at-ignored-files`,
+      seed: DELETED_SEED,
+      afterSparse: (dir) => {
+        expectingFilesOutside(dir);
+        ignoredFilesAtKept(dir);
+      },
+      ...row,
+    }),
+);
+
 const ALL_REPLAY_ROWS = [
   ...REPLAY_ROWS,
   ...HIDDEN_DELETION_ROWS,
@@ -1640,6 +1654,7 @@ const ALL_REPLAY_ROWS = [
   ABORT_LEAVES_HIDDEN_ROW,
   ...HIDDEN_LEFT_ROWS,
   ...HIDDEN_BEYOND_LINK_ROWS,
+  ...HIDDEN_IGNORED_DIRECTORY_ROWS,
 ];
 
 interface RefusedRow {
@@ -1816,11 +1831,40 @@ const DIRECTORY_REFUSALS: ReadonlyArray<RefusedRow> = KEPT_VERBS.flatMap(
   ],
 );
 
+const SQUASH = {
+  ...MERGE_VERB,
+  verb: 'squash',
+  gitArgs: ['merge', '-q', '--squash', 'other'],
+  operation: (repo: Repository) => repo.merge.run({ rev: 'other', squash: true, author: AUTHOR }),
+};
+
+/** The user's files in a directory at a hidden file the other side deleted: git refuses to lose them. */
+const HIDDEN_DELETION_REFUSALS: ReadonlyArray<RefusedRow> = [
+  { ...MERGE_VERB, state: 'directory', place: directoryAtKept },
+  { ...MERGE_VERB, state: 'repository', place: repositoryAtKept, skipOnWindows: true },
+  { ...FAST_FORWARD, state: 'directory', place: directoryAtKept },
+  { ...SQUASH, state: 'directory', place: directoryAtKept },
+  { ...REBASE_VERB, state: 'directory', place: directoryAtKept },
+].map(({ verb, state, place, gitArgs, operation, ...row }) => ({
+  id: `${verb}-hidden-deleted-${state}`,
+  seed: DELETED_SEED,
+  prepare: advanceAndReset(IN_CONE_CONFLICT),
+  skipOnWindows: false,
+  occupy: (dir: string) => {
+    expectingFilesOutside(dir);
+    place(dir);
+  },
+  gitArgs,
+  operation,
+  ...row,
+}));
+
 const REFUSED_ROWS = [
   ...CHANGED_REFUSALS,
   ...NOT_HIDDEN_REFUSALS,
   ...CLEAN_REFUSALS,
   ...DIRECTORY_REFUSALS,
+  ...HIDDEN_DELETION_REFUSALS,
 ];
 
 const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [

@@ -725,7 +725,17 @@ const shadowedByFile = async (
   return shadowed;
 };
 
-/** The replaced files still on disk, each as a deletion with no previous version to compare. */
+/** The deletion of an entry, with no previous version to compare. */
+const deletionOf = (entry: IndexEntry): ChangesetEntry => ({
+  kind: 'delete',
+  ...pathFields(entry),
+  mode: entry.mode,
+  id: undefined,
+  previousId: undefined,
+  previousMode: entry.mode,
+});
+
+/** The replaced files still on disk, as deletions. */
 const removalsOf = async (
   ctx: Context,
   workdir: string,
@@ -735,14 +745,7 @@ const removalsOf = async (
   for (const entry of replaced) {
     const stat = await lstatIfReachable(ctx.fs, joinPath(workdir, escapedPathOf(entry)));
     if (stat === undefined || stat.isDirectory) continue;
-    removals.push({
-      kind: 'delete',
-      ...pathFields(entry),
-      mode: entry.mode,
-      id: undefined,
-      previousId: undefined,
-      previousMode: entry.mode,
-    });
+    removals.push(deletionOf(entry));
   }
   return removals;
 };
@@ -965,7 +968,7 @@ const carryHeadAgreement = async (
   const carried = carriedOptsOf(opts, allTarget, carrySplitOf(stageZero, partition, resolved));
   return {
     ...carried,
-    removals: [...carried.removals, ...(await removalsOf(ctx, workdir, hiddenDeleted))],
+    removals: [...carried.removals, ...hiddenDeleted.map(deletionOf)],
     leftDirty,
     verifiedClean,
   };

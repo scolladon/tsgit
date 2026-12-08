@@ -269,8 +269,8 @@ export const isWorkingTreeDirty = async (
 const verdictClash = (verdict: OccupantVerdict): OccupantClash | undefined =>
   verdict.kind === 'clash' ? verdict.clash : undefined;
 
-// An unmerged path has no version to compare; only a directory still holding a file the
-// changeset leaves behind stands in the way of the reset.
+// An unmerged path, or a hidden one, has no version to compare; only a directory still holding
+// a file the changeset leaves behind stands in the way.
 // A gitlink's directory is the submodule's own checkout, which git never reads: the
 // removal leaves it standing, so it is no survivor.
 const survivorClash = async (
@@ -306,6 +306,19 @@ const changedBeforeContent = async (
   modeChanged(probe, entry.previousMode, stat) ||
   (await staleAssumedEntry(scope, entry.path, stat, probe.statCheck));
 
+// A removal never reaches past a symlinked leading directory, so nothing there is lost to it.
+const evaluateUnversionedPath = async (
+  ctx: Context,
+  entry: ChangesetEntry,
+  scope: ClashScope,
+  unmergedPaths: UnmergedPaths,
+): Promise<OccupantClash | undefined> => {
+  if (unmergedPaths === 'reset') return survivorClash(ctx, entry, scope);
+  if (entry.kind !== 'delete') return undefined;
+  if (await scope.scanner.hasSymlinkedLeadingPath(entry.path)) return undefined;
+  return survivorClash(ctx, entry, scope);
+};
+
 const evaluateChangedPath = async (
   ctx: Context,
   probe: () => Promise<DirtyProbe>,
@@ -315,9 +328,7 @@ const evaluateChangedPath = async (
   unmergedPaths: UnmergedPaths,
 ): Promise<OccupantClash | undefined> => {
   const { previousId } = entry;
-  if (previousId === undefined) {
-    return unmergedPaths === 'reset' ? survivorClash(ctx, entry, scope) : undefined;
-  }
+  if (previousId === undefined) return evaluateUnversionedPath(ctx, entry, scope, unmergedPaths);
   // git's verify_uptodate returns early for a gitlink: the submodule's worktree is never compared.
   if (entry.previousMode === FILE_MODE.GITLINK) return undefined;
   const verdict = await classifyOccupant(ctx, { kind, path: entry.path }, scope);

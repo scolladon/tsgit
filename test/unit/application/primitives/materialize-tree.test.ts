@@ -2252,7 +2252,7 @@ describe('materializeTree carrying staged changes (headTree)', () => {
     });
 
     describe('When hidden deletions are removed and the file of c is already gone', () => {
-      it('Then nothing is deleted and c leaves the index', async () => {
+      it('Then c counts as deleted and leaves the index', async () => {
         // Arrange
         const { ctx, opts } = await buildHidden();
         await ctx.fs.rm(`${ctx.layout.workDir}/c`);
@@ -2262,13 +2262,13 @@ describe('materializeTree carrying staged changes (headTree)', () => {
         const result = await sut(ctx, opts, 'oneway', 'remove');
 
         // Assert
-        expect(result.deleted).toBe(0);
+        expect(result.deleted).toBe(1);
         expect(result.newIndexEntries.map((e) => e.path)).toEqual(['b']);
       });
     });
 
-    describe('When hidden deletions are removed and a directory stands at c', () => {
-      it('Then the directory stays with its files', async () => {
+    describe('When hidden deletions are removed and a directory of untracked files stands at c', () => {
+      it('Then c is refused as untracked and the files stay', async () => {
         // Arrange
         const { ctx, opts } = await buildHidden();
         await ctx.fs.rm(`${ctx.layout.workDir}/c`);
@@ -2276,11 +2276,36 @@ describe('materializeTree carrying staged changes (headTree)', () => {
         const sut = materializeTreeJudging;
 
         // Act
-        const result = await sut(ctx, opts, 'oneway', 'remove');
+        const data = await refusalOf(() => sut(ctx, opts, 'oneway', 'remove'));
 
         // Assert
+        expect(data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: [],
+          untracked: ['c'],
+        });
         expect(await readWork(ctx, 'c/u')).toBe('mine');
-        expect(result.deleted).toBe(0);
+      });
+    });
+
+    describe('When hidden deletions are removed and the hidden file d/c is gone from its empty directory', () => {
+      it('Then the directory is removed', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        const [b, c] = opts.currentIndex.entries as [IndexEntry, IndexEntry];
+        const headTree = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'b' as FilePath, b.id),
+          treeEntry(FILE_MODE.DIRECTORY, 'd' as FilePath, await flatTree(ctx, { c: c.id })),
+        ]);
+        const currentIndex = indexOf([b, { ...c, path: 'd/c' as FilePath }]);
+        await ctx.fs.mkdir(`${ctx.layout.workDir}/d`);
+        const sut = materializeTreeJudging;
+
+        // Act
+        await sut(ctx, { ...opts, headTree, currentIndex }, 'oneway', 'remove');
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/d`)).toBe(false);
       });
     });
 
