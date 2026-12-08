@@ -954,12 +954,12 @@ const refuseMissingBlobs = async (
   changed: ReadonlyArray<FilePath>,
 ): Promise<void> => {
   const rebuilt = rebuiltDirectories(changed);
+  const isPartialClone = lazily(async () => (await readPromisorRemoteNames(ctx)).length > 0);
   for (const { path, id, mode, flags } of entries) {
     if (isGitlink(mode) || flags.intentToAdd || !rebuilt.has(directoryOf(path))) continue;
-    if (await hasObject(ctx, id, { mode: 'recheck' })) continue;
-    // git does not lazy-fetch a sparse-excluded blob of a partial clone while it writes a tree.
-    if (flags.skipWorktree && (await readPromisorRemoteNames(ctx)).length > 0) continue;
-    await readBlob(ctx, id);
+    // git does not look for a sparse-excluded blob of a partial clone while it writes a tree.
+    if (flags.skipWorktree && (await isPartialClone())) continue;
+    if (!(await hasObject(ctx, id, { mode: 'recheck' }))) await readBlob(ctx, id);
   }
 };
 

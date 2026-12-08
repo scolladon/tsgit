@@ -5838,6 +5838,29 @@ describe('a snapshot of local changes beside a missing blob', () => {
       });
     });
 
+    describe('When stash push runs in a partial clone whose store cannot be listed there', () => {
+      it('Then it saves without looking for the blob', async () => {
+        // Arrange
+        const { ctx, missing } = await arrange();
+        await updateConfigEntries(ctx, [
+          { section: 'remote', subsection: 'o', key: 'promisor', value: 'true' },
+        ]);
+        const fanout = `${ctx.layout.gitDir}/objects/${missing.slice(0, 2)}`;
+        const readdir = ctx.fs.readdir.bind(ctx.fs);
+        vi.spyOn(ctx.fs, 'readdir').mockImplementation((directory, ...rest) => {
+          if (directory === fanout) throw new Error('the store was probed');
+          return readdir(directory, ...rest);
+        });
+        const sut = stashPush;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(result.kind).toBe('saved');
+      });
+    });
+
     describe('When stash push runs with no promisor remote configured', () => {
       it('Then it refuses with the missing id', async () => {
         // Arrange
