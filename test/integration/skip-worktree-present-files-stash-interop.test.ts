@@ -246,6 +246,34 @@ describe.skipIf(!GIT_AVAILABLE)('stash apply over a kept skip-worktree file', ()
       });
     });
   });
+
+  describe('Given a directory standing at a file marked by hand with no sparse checkout', () => {
+    describe('When git and tsgit apply a stash deleting the file', () => {
+      it('Then both delete the directory and write our blob', async () => {
+        // Arrange
+        const gitRepo = path.join(root, 'git-directory');
+        const tsgitRepo = path.join(root, 'tsgit-directory');
+        for (const repo of [gitRepo, tsgitRepo]) {
+          await stashDeletingKept(repo);
+          gitIn(repo, ['update-index', '--skip-worktree', 'a/f']);
+          await removeTree(path.join(repo, 'a/f'));
+          await writeFiles(repo, { 'a/f/u': 'mine\n' });
+        }
+        const sut = stashApply;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', gitRepo, 'stash', 'apply', '-q']);
+        const result = await sut(createNodeContext({ workDir: tsgitRepo }), {});
+
+        // Assert
+        expect(gitRun.exitCode).toBe(1);
+        expect(result.kind).toBe('conflict');
+        const left = await snapshotOf(gitRepo);
+        expect(left.af).toBe('ours\n');
+        expect(await snapshotOf(tsgitRepo)).toEqual(left);
+      });
+    });
+  });
 });
 
 const NON_CONE_FILES: Readonly<Record<string, string>> = {

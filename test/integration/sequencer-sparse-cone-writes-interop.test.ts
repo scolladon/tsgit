@@ -763,6 +763,8 @@ interface ConflictRow {
   readonly listed?: ReadonlyArray<string>;
   /** Whether the local edit of a/f outlives git's stop, when the row makes one. */
   readonly editKept?: boolean;
+  /** What the directory beside each repository holds after the stop, when the row links to it. */
+  readonly behind?: ReadonlyArray<string>;
 }
 
 const hideOutsideCone = (dir: string): void => enableSparse(dir, { cone: true });
@@ -983,11 +985,146 @@ const UNSELECTED_STATES: ReadonlyArray<KeptState> = [
   },
 ];
 
+const behindOf = (dir: string): string => `${dir}-behind`;
+
+const directoryAtKept = (dir: string): void => {
+  rmSync(join(dir, 'a', 'f'), { force: true });
+  writeFiles(dir, { 'a/f/u': 'mine\n' });
+};
+
+const repositoryAtKept = (dir: string): void => {
+  directoryAtKept(dir);
+  const inner = join(dir, 'a', 'f');
+  runGit(['init', '-q', inner]);
+  runGit(['-C', inner, 'add', 'u']);
+  runGit(['-C', inner, 'commit', '-q', '-m', 'mine'], { env: COMMIT_ENV });
+};
+
+const ignoredFilesAtKept = (dir: string): void => {
+  directoryAtKept(dir);
+  writeFiles(dir, { '.git/info/exclude': 'u\n' });
+};
+
+const emptyDirectoryAtKept = (dir: string): void => {
+  mkdirSync(join(dir, 'a', 'f'), { recursive: true });
+};
+
+const linkInsideDirectoryAtKept = (dir: string): void => {
+  directoryAtKept(dir);
+  writeFiles(behindOf(dir), { keep: 'keep\n' });
+  symlinkSync(behindOf(dir), join(dir, 'a', 'f', 'ln'));
+};
+
+const linkAboveDirectoryAtKept = (dir: string): void => {
+  writeFiles(behindOf(dir), { 'f/keep': 'keep\n' });
+  symlinkSync(behindOf(dir), join(dir, 'a'));
+};
+
+const MODIFY_DELETE_SEED: Seed = {
+  main: [regular('a/f', 'base\n'), ...BASE_OF_KEPT],
+  other: BASE_OF_KEPT,
+};
+
+const BINARY_SEED: Seed = {
+  main: [regular('a/f', 'base\0'), ...BASE_OF_KEPT],
+  other: [regular('a/f', 'theirs\0'), ...BASE_OF_KEPT],
+};
+
+const DIRECTORY_KEPT = ['a/', 'a/f/', 'a/f/u=mine\n', 'b/', 'b/f=f1\n', 'top=t\n'];
+
+/** Where git deletes the user's directory, with all it holds, and checks our file out instead. */
+const DIRECTORY_LOST_STATES: ReadonlyArray<KeptState> = [
+  {
+    state: 'directory-lost-outside',
+    hide: expectingFilesOutside,
+    afterSparse: directoryAtKept,
+    listed: CHECKED_OUT,
+  },
+  {
+    state: 'directory-lost-by-hand',
+    hide: markedByHand,
+    afterSparse: directoryAtKept,
+    listed: CHECKED_OUT,
+  },
+];
+
+const DIRECTORY_STATES: ReadonlyArray<KeptState> = [
+  ...DIRECTORY_LOST_STATES,
+  {
+    state: 'repository-lost-outside',
+    hide: expectingFilesOutside,
+    afterSparse: repositoryAtKept,
+    listed: CHECKED_OUT,
+    skipOnWindows: true,
+  },
+  {
+    state: 'empty-directory-replaced-inside',
+    hide: selectedAgain,
+    afterSparse: emptyDirectoryAtKept,
+    listed: CHECKED_OUT,
+  },
+  {
+    state: 'ignored-files-lost-inside',
+    hide: selectedAgain,
+    afterSparse: ignoredFilesAtKept,
+    listed: CHECKED_OUT,
+  },
+  {
+    state: 'directory-kept-inside',
+    hide: selectedAgain,
+    afterSparse: directoryAtKept,
+    listed: DIRECTORY_KEPT,
+  },
+  {
+    state: 'directory-kept-outside-without-the-option',
+    hide: hideOutsideCone,
+    afterSparse: directoryAtKept,
+    listed: DIRECTORY_KEPT,
+  },
+];
+
+const DIRECTORY_ROWS: ReadonlyArray<ConflictRow> = [
+  { type: 'modify-delete', seed: MODIFY_DELETE_SEED, states: DIRECTORY_STATES },
+  { type: 'binary', seed: BINARY_SEED, states: DIRECTORY_LOST_STATES },
+].flatMap(({ type, seed, states }) =>
+  KEPT_VERBS.flatMap(({ verb, gitArgs, operation }) =>
+    states.map(({ state, ...row }) =>
+      conflictRow({
+        id: `${verb}-${type}-${state}`,
+        seed,
+        prepare: advanceAndReset(OURS_KEPT),
+        gitArgs,
+        operation,
+        ...row,
+      }),
+    ),
+  ),
+);
+
+/** A link to a directory outside the repository, in or above the directory git deletes. */
+const LINKED_DIRECTORY_ROWS: ReadonlyArray<ConflictRow> = [
+  { state: 'inside', afterSparse: linkInsideDirectoryAtKept, behind: ['keep=keep\n'] },
+  { state: 'above', afterSparse: linkAboveDirectoryAtKept, behind: ['f/', 'f/keep=keep\n'] },
+].map(({ state, ...row }) =>
+  conflictRow({
+    id: `pick-modify-delete-link-${state}-the-directory-outside`,
+    seed: MODIFY_DELETE_SEED,
+    prepare: advanceAndReset(OURS_KEPT),
+    hide: expectingFilesOutside,
+    gitArgs: ['cherry-pick', 'other'],
+    operation: pick(['other']),
+    listed: CHECKED_OUT,
+    skipOnWindows: true,
+    ...row,
+  }),
+);
+
 const KEPT_GITLINK_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
   ({ verb, gitArgs, operation }) =>
     [
       { state: 'absent', occupy: nothing },
       { state: 'file-lost', occupy: editedKept },
+      { state: 'directory-kept', occupy: directoryAtKept },
     ].map(({ state, occupy }) =>
       conflictRow({
         id: `${verb}-gitlink-${state}-by-hand`,
@@ -1290,6 +1427,8 @@ const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
     skipOnWindows: true,
   }),
   ...KEPT_ROWS,
+  ...DIRECTORY_ROWS,
+  ...LINKED_DIRECTORY_ROWS,
   ...KEPT_GITLINK_ROWS,
   ...UNSELECTED_GITLINK_ROWS,
   conflictRow({
@@ -1621,9 +1760,11 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           operation,
           listed,
           editKept,
+          behind,
         }: ConflictRow) => {
           // Arrange
           for (const dir of [pair.peer, pair.ours]) {
+            extraDirs.push(behindOf(dir));
             seedTwin(dir, ignoreCase, seed);
             prepare(dir);
             hide(dir);
@@ -1642,6 +1783,10 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           if (listed !== undefined) expect(listing(pair.peer)).toEqual(listed);
           if (editKept !== undefined) {
             expect(listing(pair.peer).includes('a/f=edited\n')).toBe(editKept);
+          }
+          if (behind !== undefined) {
+            expect(listing(behindOf(pair.peer))).toEqual(behind);
+            expect(listing(behindOf(pair.ours))).toEqual(behind);
           }
           const warned = leftWarnings(run.warnings);
           expect(warned).toHaveLength(leftWarning(git.stderr).length);

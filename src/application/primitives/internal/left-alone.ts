@@ -5,14 +5,20 @@ import { escapedPathOf } from '../../../domain/git-index/index-path-key.js';
 import { type ConflictFile, conflictFiles } from '../../../domain/merge/conflict-files.js';
 import type { MergeConflict } from '../../../domain/merge/index.js';
 import { hasEscapedBytes } from '../../../domain/objects/encoding.js';
-import type { FilePath, ObjectId } from '../../../domain/objects/index.js';
+import {
+  FILE_MODE,
+  type FileMode,
+  type FilePath,
+  type ObjectId,
+} from '../../../domain/objects/index.js';
 import type { SparseMatcher } from '../../../domain/sparse/index.js';
 import type { Context } from '../../../ports/context.js';
-import { lstatIfPresent } from './fs-probes.js';
+import { lstatIfPresent, lstatIfReachable } from './fs-probes.js';
 import { joinPath } from './join-working-tree-path.js';
+import { type ClashScope, classifyOccupant, createIgnoredProbe } from './occupant-clash.js';
 import { requireWorkTree } from './repo-state.js';
 import { serializeAndHash } from './serialize-and-hash.js';
-import { createLeadingPathScanner, type LeadingPathScanner } from './symlinked-leading-path.js';
+import { createLeadingPathScanner } from './symlinked-leading-path.js';
 
 /** A merged blob is named without being written: writing it would probe the object store. */
 const idOfFile = async (ctx: Context, file: ConflictFile): Promise<ObjectId> => {
@@ -79,15 +85,15 @@ const filedEntries = async ({
   return entries.filter((entry) => filed.has(escapedPathOf(entry)));
 };
 
-/** The kept paths of skip-worktree entries the merge could check out. */
-const skipWorktreePaths = (
+/** The skip-worktree entries at a kept path that the merge could check out. */
+const keptSkipWorktree = (
   entries: ReadonlyArray<IndexEntry>,
   { kept }: ConflictStop,
-): ReadonlyArray<FilePath> =>
-  entries
-    .filter((entry) => entry.flags.skipWorktree)
-    .map(escapedPathOf)
-    .filter((path) => kept.has(path) && !hasEscapedBytes(path));
+): ReadonlyArray<IndexEntry> =>
+  entries.filter((entry) => {
+    const path = escapedPathOf(entry);
+    return entry.flags.skipWorktree && kept.has(path) && !hasEscapedBytes(path);
+  });
 
 /** The paths of checked out entries that the patterns no longer select. */
 const newlyHiddenPaths = (
@@ -101,22 +107,41 @@ const newlyHiddenPaths = (
         .map(escapedPathOf)
         .filter((path) => !sparse(path));
 
+const occupantScopeOf = (ctx: Context): ClashScope => ({
+  workdir: requireWorkTree(ctx, 'merge'),
+  removed: new Set(),
+  isIgnoredPath: createIgnoredProbe(ctx),
+  scanner: createLeadingPathScanner(ctx),
+  tracked: async () => undefined,
+});
+
+/** Nothing stands at the path, or a directory holding nothing but ignored files. */
+const isVacant = async (
+  ctx: Context,
+  scope: ClashScope,
+  { path, mode }: { readonly path: FilePath; readonly mode: FileMode },
+): Promise<boolean> => {
+  const occupant = await lstatIfPresent(ctx.fs, joinPath(scope.workdir, path));
+  if (occupant === undefined) return true;
+  if (!occupant.isDirectory) return false;
+  return (await classifyOccupant(ctx, { kind: 'add', path, mode }, scope)).kind !== 'clash';
+};
+
 /**
- * Nothing is looked up or judged beyond a link at a leading directory. A directory at the path, and
- * a file at a leading one, are the user's own and stay.
+ * Nothing is looked up or judged beyond a link at a leading directory. A file at a leading
+ * directory is the user's own and stays.
  */
 const isCheckedOut = async (
   ctx: Context,
-  scanner: LeadingPathScanner,
-  path: FilePath,
+  scope: ClashScope,
+  entry: IndexEntry,
   sparse: SparseMatcher | undefined,
 ): Promise<boolean> => {
+  const path = escapedPathOf(entry);
   const isHidden = sparse === undefined || !sparse(path);
-  const obstruction = await scanner.obstructingLeadingComponent(path);
+  const obstruction = await scope.scanner.obstructingLeadingComponent(path);
   if (obstruction !== undefined) return isHidden && obstruction.kind === 'symlink';
-  const occupant = await lstatIfPresent(ctx.fs, joinPath(requireWorkTree(ctx, 'merge'), path));
-  if (occupant === undefined) return true;
-  return isHidden && !occupant.isDirectory;
+  return isHidden || isVacant(ctx, scope, { path, mode: entry.mode });
 };
 
 /** The paths a stop does not write: those kept, but a skip-worktree file the merge checks out, and those the patterns now hide. */
@@ -126,10 +151,46 @@ export const pathsLeftAlone = async (
 ): Promise<ReadonlySet<FilePath>> => {
   if (stop.kept.size === 0 && stop.sparse === undefined) return stop.kept;
   const entries = await filedEntries(stop);
-  const scanner = createLeadingPathScanner(ctx);
+  const scope = occupantScopeOf(ctx);
   const leftAlone = new Set([...stop.kept, ...newlyHiddenPaths(entries, stop)]);
-  for (const path of skipWorktreePaths(entries, stop)) {
-    if (await isCheckedOut(ctx, scanner, path, stop.sparse)) leftAlone.delete(path);
+  for (const entry of keptSkipWorktree(entries, stop)) {
+    if (await isCheckedOut(ctx, scope, entry, stop.sparse)) leftAlone.delete(escapedPathOf(entry));
   }
   return leftAlone;
+};
+
+interface WrittenStop {
+  readonly conflicts: ReadonlyArray<MergeConflict>;
+  readonly leftAlone: ReadonlySet<FilePath>;
+  readonly index: () => Promise<GitIndex>;
+}
+
+/** The skip-worktree paths at which the stop writes a file; a gitlink keeps the directory it stands for. */
+const hiddenWrites = async ({
+  conflicts,
+  leftAlone,
+  index,
+}: WrittenStop): Promise<ReadonlyArray<FilePath>> => {
+  const files = conflicts.flatMap(conflictFiles).filter(({ mode }) => mode !== FILE_MODE.GITLINK);
+  const written = new Set(files.map(({ path }) => path).filter((path) => !leftAlone.has(path)));
+  const { entries } = await index();
+  return entries
+    .filter((entry) => entry.flags.skipWorktree)
+    .map(escapedPathOf)
+    .filter((path) => written.has(path) && !hasEscapedBytes(path));
+};
+
+/**
+ * git's checkout_entry: a directory standing where a stop checks out a skip-worktree file goes,
+ * with all it holds. One beyond a link at a leading directory stays: it is not in the work tree.
+ */
+export const removeHiddenDirectories = async (ctx: Context, stop: WrittenStop): Promise<void> => {
+  const workdir = requireWorkTree(ctx, 'merge');
+  const scanner = createLeadingPathScanner(ctx);
+  for (const path of await hiddenWrites(stop)) {
+    if (await scanner.hasSymlinkedLeadingPath(path)) continue;
+    const absPath = joinPath(workdir, path);
+    const occupant = await lstatIfReachable(ctx.fs, absPath);
+    if (occupant?.isDirectory === true) await ctx.fs.rmRecursive(absPath);
+  }
 };

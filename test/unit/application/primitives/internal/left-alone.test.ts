@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   pathsKeptAsOurs,
   pathsLeftAlone,
+  removeHiddenDirectories,
 } from '../../../../../src/application/primitives/internal/left-alone.js';
 import { requireWorkTree } from '../../../../../src/application/primitives/internal/repo-state.js';
 import { serializeAndHash } from '../../../../../src/application/primitives/internal/serialize-and-hash.js';
@@ -281,6 +282,10 @@ describe('pathsLeftAlone', () => {
       it.each([
         { title: 'absent', seed: async () => undefined },
         { title: 'present', seed: (ctx: SeededContext) => writeWork(ctx, 'd/f') },
+        {
+          title: 'replaced by a directory holding a file',
+          seed: (ctx: SeededContext) => writeWork(ctx, 'd/f/x'),
+        },
       ])('Then one $title is checked out', async ({ seed }) => {
         // Arrange
         const ctx = await buildSeededContext();
@@ -339,7 +344,7 @@ describe('pathsLeftAlone', () => {
         expect(result).toEqual(['d/f']);
       });
 
-      it('Then a directory standing at it is left alone with its files', async () => {
+      it('Then one replaced by a directory holding a file is checked out', async () => {
         // Arrange
         const ctx = await buildSeededContext();
         await writeWork(ctx, 'd/f/x');
@@ -348,8 +353,7 @@ describe('pathsLeftAlone', () => {
         const result = await atDf(ctx, OUTSIDE);
 
         // Assert
-        expect(result).toEqual(['d/f']);
-        expect(await ctx.fs.exists(absoluteOf(ctx, 'd/f/x'))).toBe(true);
+        expect(result).toEqual([]);
       });
 
       it('Then a file standing at its parent directory is left alone', async () => {
@@ -394,6 +398,71 @@ describe('pathsLeftAlone', () => {
         // Arrange
         const ctx = await buildSeededContext();
         await writeWork(ctx, 'd/f');
+
+        // Act
+        const result = await atDf(ctx, INSIDE);
+
+        // Assert
+        expect(result).toEqual(['d/f']);
+      });
+
+      it('Then one replaced by an empty directory is checked out', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.mkdir(absoluteOf(ctx, 'd/f'));
+
+        // Act
+        const result = await atDf(ctx, INSIDE);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+
+      it('Then one replaced by a directory of ignored files is checked out', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.write(absoluteOf(ctx, '.gitignore'), new TextEncoder().encode('*.log\n'));
+        await writeWork(ctx, 'd/f/x.log');
+
+        // Act
+        const result = await atDf(ctx, INSIDE);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+
+      it('Then one replaced by a directory holding an untracked file is left alone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.write(absoluteOf(ctx, '.gitignore'), new TextEncoder().encode('*.log\n'));
+        await writeWork(ctx, 'd/f/x.log');
+        await writeWork(ctx, 'd/f/y');
+
+        // Act
+        const result = await atDf(ctx, INSIDE);
+
+        // Assert
+        expect(result).toEqual(['d/f']);
+      });
+
+      it('Then a present one the ignore rules match is left alone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.write(absoluteOf(ctx, '.gitignore'), new TextEncoder().encode('f\n'));
+        await writeWork(ctx, 'd/f');
+
+        // Act
+        const result = await atDf(ctx, INSIDE);
+
+        // Assert
+        expect(result).toEqual(['d/f']);
+      });
+
+      it('Then an ignored file standing at its parent directory is left alone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.write(absoluteOf(ctx, '.gitignore'), new TextEncoder().encode('d\n'));
+        await writeWork(ctx, 'd');
 
         // Act
         const result = await atDf(ctx, INSIDE);
@@ -527,6 +596,191 @@ describe('pathsLeftAlone', () => {
 
         // Assert
         expect([...result]).toEqual([]);
+      });
+    });
+  });
+});
+
+describe('removeHiddenDirectories', () => {
+  const sut = removeHiddenDirectories;
+
+  describe('Given a directory standing at a conflicted skip-worktree path', () => {
+    describe('When the stop writes that path', () => {
+      it('Then the directory goes with the files and directories it holds', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'd/f/x');
+        await writeWork(ctx, 'd/f/y/z');
+        await writeWork(ctx, 'd/g');
+
+        // Act
+        await sut(ctx, {
+          conflicts: [keptConflict('d/f')],
+          leftAlone: new Set(),
+          index: indexOf(entryOf('d/f', SKIP_WORKTREE)),
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(absoluteOf(ctx, 'd/f'))).toBe(false);
+        expect(await ctx.fs.exists(absoluteOf(ctx, 'd/g'))).toBe(true);
+      });
+
+      it('Then a link inside the directory goes and what it points at stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'elsewhere/keep');
+        await writeWork(ctx, 'd/f/x');
+        await ctx.fs.symlink('../../elsewhere', absoluteOf(ctx, 'd/f/link'));
+
+        // Act
+        await sut(ctx, {
+          conflicts: [keptConflict('d/f')],
+          leftAlone: new Set(),
+          index: indexOf(entryOf('d/f', SKIP_WORKTREE)),
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(absoluteOf(ctx, 'd/f'))).toBe(false);
+        expect(await ctx.fs.exists(absoluteOf(ctx, 'elsewhere/keep'))).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a directory the stop has no claim on', () => {
+    const NOTHING: ReadonlySet<FilePath> = new Set();
+
+    describe('When the stop clears the paths it writes', () => {
+      it.each([
+        {
+          title: 'the index marks the path as checked out',
+          conflict: keptConflict('d/f'),
+          leftAlone: NOTHING,
+          flags: STAGE0_FLAGS,
+        },
+        {
+          title: 'the stop leaves the path alone',
+          conflict: keptConflict('d/f'),
+          leftAlone: new Set([path('d/f')]),
+          flags: SKIP_WORKTREE,
+        },
+        {
+          title: 'the merge leaves a gitlink there',
+          conflict: { ...keptConflict('d/f'), ourMode: FILE_MODE.GITLINK },
+          leftAlone: NOTHING,
+          flags: SKIP_WORKTREE,
+        },
+        {
+          title: 'the conflict is at another path',
+          conflict: keptConflict('d/g'),
+          leftAlone: NOTHING,
+          flags: SKIP_WORKTREE,
+        },
+      ])('Then it stays when $title', async ({ conflict, leftAlone, flags }) => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'd/f/keep');
+
+        // Act
+        await sut(ctx, {
+          conflicts: [conflict],
+          leftAlone,
+          index: indexOf(entryOf('d/f', flags)),
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(absoluteOf(ctx, 'd/f/keep'))).toBe(true);
+      });
+
+      it('Then it stays when the work tree cannot name the path', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const lossy = {
+          ...entryOf('d/\uFFFD', SKIP_WORKTREE),
+          pathBytes: new Uint8Array([0x64, 0x2f, 0xff]),
+        };
+        const name = escapedPathOf(lossy);
+        await writeWork(ctx, `${name}/keep`);
+
+        // Act
+        await sut(ctx, {
+          conflicts: [keptConflict(name)],
+          leftAlone: NOTHING,
+          index: indexOf(lossy),
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(absoluteOf(ctx, `${name}/keep`))).toBe(true);
+      });
+    });
+  });
+
+  describe('Given no directory at a conflicted skip-worktree path', () => {
+    const clearAtDf = (ctx: SeededContext): Promise<void> =>
+      sut(ctx, {
+        conflicts: [keptConflict('d/f')],
+        leftAlone: new Set(),
+        index: indexOf(entryOf('d/f', SKIP_WORKTREE)),
+      });
+
+    describe('When the stop clears the paths it writes', () => {
+      it('Then a file there stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'd/f');
+
+        // Act
+        await clearAtDf(ctx);
+
+        // Assert
+        expect(await ctx.fs.exists(absoluteOf(ctx, 'd/f'))).toBe(true);
+      });
+
+      it('Then a link to a directory there stays, with what it points at', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'elsewhere/keep');
+        await ctx.fs.mkdir(absoluteOf(ctx, 'd'));
+        await ctx.fs.symlink('../elsewhere', absoluteOf(ctx, 'd/f'));
+
+        // Act
+        await clearAtDf(ctx);
+
+        // Assert
+        expect((await ctx.fs.lstat(absoluteOf(ctx, 'd/f'))).isSymbolicLink).toBe(true);
+        expect(await ctx.fs.exists(absoluteOf(ctx, 'elsewhere/keep'))).toBe(true);
+      });
+
+      it('Then an absent path stays absent', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+
+        // Act
+        await clearAtDf(ctx);
+
+        // Assert
+        expect(await ctx.fs.exists(absoluteOf(ctx, 'd/f'))).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a directory beyond a link at a leading directory', () => {
+    describe('When the stop writes the path that leads there', () => {
+      it('Then the link and the files behind it stay', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeWork(ctx, 'elsewhere/f/keep');
+        await ctx.fs.symlink('elsewhere', absoluteOf(ctx, 'd'));
+
+        // Act
+        await sut(ctx, {
+          conflicts: [keptConflict('d/f')],
+          leftAlone: new Set(),
+          index: indexOf(entryOf('d/f', SKIP_WORKTREE)),
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(absoluteOf(ctx, 'elsewhere/f/keep'))).toBe(true);
+        expect((await ctx.fs.lstat(absoluteOf(ctx, 'd'))).isSymbolicLink).toBe(true);
       });
     });
   });

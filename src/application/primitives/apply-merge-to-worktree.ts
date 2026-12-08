@@ -52,7 +52,7 @@ import { limiterFor } from './internal/concurrency.js';
 import { indexPathRulesOf } from './internal/index-path-rules.js';
 import { joinPath } from './internal/join-working-tree-path.js';
 import { lazily } from './internal/lazily.js';
-import { pathsKeptAsOurs, pathsLeftAlone } from './internal/left-alone.js';
+import { pathsKeptAsOurs, pathsLeftAlone, removeHiddenDirectories } from './internal/left-alone.js';
 import { forgetAfterLink } from './internal/link-first-wave.js';
 import { readMergeRenormalize, readUiDiffAlgorithm } from './internal/merge-rename-config.js';
 import { mergedBlobEntries } from './internal/merged-blob-entries.js';
@@ -393,12 +393,10 @@ const materialiseConflict = async (
   // partway through it.
   validateMergeWritePaths(indexPathRulesOf(ctx), merged.outcomes, merged.conflicts, changed);
   const materialised = materialisedPaths(merged.outcomes, changed, sparse);
-  const leftAlone = await pathsLeftAlone(ctx, {
-    conflicts: merged.conflicts,
-    kept,
-    index: async () => currentIndex,
-    sparse,
-  });
+  const index = async (): Promise<GitIndex> => currentIndex;
+  const { conflicts } = merged;
+  const leftAlone = await pathsLeftAlone(ctx, { conflicts, kept, index, sparse });
+  await removeHiddenDirectories(ctx, { conflicts, leftAlone, index });
   await writeConflictWorktree(ctx, merged.outcomes, merged.conflicts, materialised, leftAlone);
   const mergedBlobs = await mergedBlobEntries(ctx, merged.outcomes);
   await writeAutoMerge(

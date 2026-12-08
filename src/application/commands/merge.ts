@@ -63,7 +63,12 @@ import { recordAutoMerge } from '../primitives/internal/auto-merge-ref.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
 import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
 import { indexPathRulesOf } from '../primitives/internal/index-path-rules.js';
-import { pathsKeptAsOurs, pathsLeftAlone } from '../primitives/internal/left-alone.js';
+import { lazily } from '../primitives/internal/lazily.js';
+import {
+  pathsKeptAsOurs,
+  pathsLeftAlone,
+  removeHiddenDirectories,
+} from '../primitives/internal/left-alone.js';
 import {
   readMergeRenormalize,
   readUiDiffAlgorithm,
@@ -1807,12 +1812,15 @@ const writeConflictState = async (
   );
   try {
     await underIndexLock(ctx, async () => {
+      const { conflicts } = result;
+      const index = lazily(() => readIndex(ctx));
       const leftAlone = await pathsLeftAlone(ctx, {
-        conflicts: result.conflicts,
+        conflicts,
         kept: unmoved,
-        index: () => readIndex(ctx),
+        index,
         sparse: matcher,
       });
+      await removeHiddenDirectories(ctx, { conflicts, leftAlone, index });
       await writeConflictingWorkingTree(
         ctx,
         result.outcomes,
