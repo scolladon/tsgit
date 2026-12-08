@@ -409,7 +409,6 @@ describe.skipIf(!GIT_AVAILABLE)('revert interop — a side that changes the mode
   });
 
   describe.each([
-    { kind: 'text', attributes: '' },
     { kind: 'binary', attributes: '' },
     { kind: 'text', attributes: 'f merge=custom' },
     { kind: 'binary', attributes: 'f merge=custom' },

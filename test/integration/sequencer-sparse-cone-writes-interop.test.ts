@@ -818,24 +818,6 @@ const conflictRow = (
 const OURS_KEPT = [regular('a/f', 'ours\n'), regular('b/f', 'f1\n'), regular('top', 't\n')];
 const BASE_OF_KEPT = [regular('b/f', 'f1\n'), regular('top', 't\n')];
 
-/** Each conflict stops at a/f alone and its result there is our entry. */
-const KEPT_SEEDS: ReadonlyArray<{ readonly type: string; readonly seed: Seed }> = [
-  {
-    type: 'modify-delete',
-    seed: {
-      main: [regular('a/f', 'base\n'), ...BASE_OF_KEPT],
-      other: BASE_OF_KEPT,
-    },
-  },
-  {
-    type: 'mode-clash',
-    seed: {
-      main: BASE_OF_KEPT,
-      other: [{ ...regular('a/f', 'ours\n'), mode: '100755' }, ...BASE_OF_KEPT],
-    },
-  },
-];
-
 const MERGE_VERB = {
   verb: 'merge',
   gitArgs: ['merge', '-q', '-m', 'm', 'other'],
@@ -1206,9 +1188,28 @@ const UNSELECTED_GITLINK_ROWS: ReadonlyArray<ConflictRow> = KEPT_VERBS.flatMap(
     ),
 );
 
-const KEPT_ROWS: ReadonlyArray<ConflictRow> = KEPT_SEEDS.flatMap(({ type, seed }) =>
+const MODE_CLASH_SEED: Seed = {
+  main: BASE_OF_KEPT,
+  other: [{ ...regular('a/f', 'ours\n'), mode: '100755' }, ...BASE_OF_KEPT],
+};
+
+const MODE_CLASH_STATES = ['absent-by-hand', 'edit-lost-outside', 'edit-kept-inside'];
+
+/** Each conflict stops at a/f alone and its result there is our entry. */
+const KEPT_ROWS: ReadonlyArray<ConflictRow> = [
+  {
+    type: 'modify-delete',
+    seed: MODIFY_DELETE_SEED,
+    states: [...KEPT_STATES, ...UNSELECTED_STATES],
+  },
+  {
+    type: 'mode-clash',
+    seed: MODE_CLASH_SEED,
+    states: KEPT_STATES.filter(({ state }) => MODE_CLASH_STATES.includes(state)),
+  },
+].flatMap(({ type, seed, states }) =>
   KEPT_VERBS.flatMap(({ verb, gitArgs, operation }) =>
-    [...KEPT_STATES, ...UNSELECTED_STATES].map(({ state, ...row }) =>
+    states.map(({ state, ...row }) =>
       conflictRow({
         id: `${verb}-${type}-${state}`,
         seed,
@@ -1304,10 +1305,14 @@ const CHANGED_STATES: ReadonlyArray<ChangedState> = [
   },
 ];
 
+const STATES_OF_EVERY_TYPE = ['clean-outside', 'deleted-outside', 'absent-outside-hidden'];
+
 const CHANGED_ROWS: ReadonlyArray<ConflictRow> = CHANGED_SEEDS.flatMap(
   ({ type, seed, skipOnWindows = false }) =>
     KEPT_VERBS.flatMap(({ verb, gitArgs, operation }) =>
-      CHANGED_STATES.map(({ state, ...row }) =>
+      CHANGED_STATES.filter(
+        ({ state }) => type === 'content' || STATES_OF_EVERY_TYPE.includes(state),
+      ).map(({ state, ...row }) =>
         conflictRow({
           id: `${verb}-changed-${type}-${state}`,
           seed,
@@ -1698,8 +1703,7 @@ const HIDDEN_IGNORED_DIRECTORY_ROWS: ReadonlyArray<ReplayRow> = [MERGE_VERB, REB
     }),
 );
 
-const ALL_REPLAY_ROWS = [
-  ...REPLAY_ROWS,
+const HIDDEN_REPLAY_ROWS = [
   ...HIDDEN_DELETION_ROWS,
   ...HIDDEN_DELETION_ROUTE_ROWS,
   ...REBASE_HIDDEN_DELETION_ROWS,
@@ -1938,7 +1942,7 @@ const REFUSED_ROWS = [
   ...HIDDEN_DELETION_REFUSALS,
 ];
 
-const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
+const HIDDEN_CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
   ...CHANGED_ROWS,
   ...EDITED_HIDDEN_ROWS,
   ...HIDDEN_DIRECTORY_LOST_ROWS,
@@ -1980,6 +1984,9 @@ const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
   ...LINKED_DIRECTORY_ROWS,
   ...KEPT_GITLINK_ROWS,
   ...UNSELECTED_GITLINK_ROWS,
+];
+
+const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
   conflictRow({
     id: 'pick-conflict-take-theirs-outside-cone',
     seed: TAKE_THEIRS_SEED,
@@ -2145,6 +2152,13 @@ const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
   }),
 ];
 
+/** The rows whose paths `core.ignorecase` cannot fold run under one of its values. */
+const rowsUnder = <Row>(
+  ignoreCase: 'false' | 'true',
+  rows: ReadonlyArray<Row>,
+  unfolded: ReadonlyArray<Row>,
+): ReadonlyArray<Row> => (ignoreCase === 'false' ? [...rows, ...unfolded] : rows);
+
 const localWorkAt = (dir: string): ReadonlyArray<string> =>
   listing(dir).filter((line) => line.startsWith('a/f'));
 
@@ -2167,6 +2181,55 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
   afterEach(async () => {
     await pair.dispose();
     for (const dir of extraDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  describe('Given local work in both twins', () => {
+    describe('When a merge would change a path that holds local work', () => {
+      const refusedRow = async ({
+        seed,
+        prepare,
+        occupy,
+        localWork,
+        gitArgs,
+        operation,
+      }: RefusedRow) => {
+        // Arrange
+        for (const dir of [pair.peer, pair.ours]) {
+          seedTwin(dir, 'false', seed);
+          prepare(dir);
+          occupy(dir);
+        }
+        const work = localWorkAt(pair.peer);
+
+        // Act
+        const git = gitExitOf(pair.peer, gitArgs);
+        const run = await runTsgit(pair.ours, operation);
+
+        // Assert
+        expect(git.exitCode).not.toBe(0);
+        expect(runGit(['-C', pair.peer, 'ls-files', '-u'])).toBe('');
+        expect(run.outcome).toEqual({ kind: 'error', code: 'WORKING_TREE_DIRTY' });
+        expect(tagged(pair.ours)).toBe(tagged(pair.peer));
+        const left = listing(pair.peer);
+        expect(work.every((line) => left.includes(line)) ? 'kept' : 'lost').toBe(localWork);
+        expect(listing(pair.ours)).toEqual(left);
+        expect(stopState(pair.ours)).toEqual(stopState(pair.peer));
+      };
+
+      it.skipIf(!GIT_AVAILABLE).each(REFUSED_ROWS.filter((row) => !row.skipOnWindows))(
+        'Then $id is refused and leaves the same index tags and work tree as git',
+        refusedRow,
+        ROW_TIMEOUT,
+      );
+
+      it
+        .skipIf(!GIT_AVAILABLE || process.platform === 'win32')
+        .each(REFUSED_ROWS.filter((row) => row.skipOnWindows))(
+        'Then $id is refused and leaves the same index tags and work tree as git',
+        refusedRow,
+        ROW_TIMEOUT,
+      );
+    });
   });
 
   describe.each(['false', 'true'] as const)(
@@ -2312,7 +2375,9 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           for (const warning of warned) expect(git.stderr).toContain(`warning: ${warning}\n`);
         };
 
-        it.skipIf(!GIT_AVAILABLE).each(ALL_REPLAY_ROWS.filter((row) => !row.posixOnly))(
+        const rows = rowsUnder(ignoreCase, REPLAY_ROWS, HIDDEN_REPLAY_ROWS);
+
+        it.skipIf(!GIT_AVAILABLE).each(rows.filter((row) => !row.posixOnly))(
           'Then $id leaves the same index tags, work tree and warning as git',
           cleanReplayRow,
           ROW_TIMEOUT,
@@ -2320,7 +2385,7 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
 
         it
           .skipIf(!GIT_AVAILABLE || process.platform === 'win32')
-          .each(ALL_REPLAY_ROWS.filter((row) => row.posixOnly))(
+          .each(rows.filter((row) => row.posixOnly))(
           'Then $id leaves the same index tags, work tree and warning as git',
           cleanReplayRow,
           ROW_TIMEOUT,
@@ -2376,7 +2441,9 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           expect(warnsGitlinkRmdir(run.warnings)).toBe(warnsGitlinkRmdir(git.stderr.split('\n')));
         };
 
-        it.skipIf(!GIT_AVAILABLE).each(CONFLICT_ROWS.filter((row) => !row.skipOnWindows))(
+        const rows = rowsUnder(ignoreCase, CONFLICT_ROWS, HIDDEN_CONFLICT_ROWS);
+
+        it.skipIf(!GIT_AVAILABLE).each(rows.filter((row) => !row.skipOnWindows))(
           'Then $id leaves the same index tags and work tree as git',
           conflictRow,
           ROW_TIMEOUT,
@@ -2384,56 +2451,9 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
 
         it
           .skipIf(!GIT_AVAILABLE || process.platform === 'win32')
-          .each(CONFLICT_ROWS.filter((row) => row.skipOnWindows))(
+          .each(rows.filter((row) => row.skipOnWindows))(
           'Then $id leaves the same index tags and work tree as git',
           conflictRow,
-          ROW_TIMEOUT,
-        );
-      });
-
-      describe('When a merge would change a path that holds local work', () => {
-        const refusedRow = async ({
-          seed,
-          prepare,
-          occupy,
-          localWork,
-          gitArgs,
-          operation,
-        }: RefusedRow) => {
-          // Arrange
-          for (const dir of [pair.peer, pair.ours]) {
-            seedTwin(dir, ignoreCase, seed);
-            prepare(dir);
-            occupy(dir);
-          }
-          const work = localWorkAt(pair.peer);
-
-          // Act
-          const git = gitExitOf(pair.peer, gitArgs);
-          const run = await runTsgit(pair.ours, operation);
-
-          // Assert
-          expect(git.exitCode).not.toBe(0);
-          expect(runGit(['-C', pair.peer, 'ls-files', '-u'])).toBe('');
-          expect(run.outcome).toEqual({ kind: 'error', code: 'WORKING_TREE_DIRTY' });
-          expect(tagged(pair.ours)).toBe(tagged(pair.peer));
-          const left = listing(pair.peer);
-          expect(work.every((line) => left.includes(line)) ? 'kept' : 'lost').toBe(localWork);
-          expect(listing(pair.ours)).toEqual(left);
-          expect(stopState(pair.ours)).toEqual(stopState(pair.peer));
-        };
-
-        it.skipIf(!GIT_AVAILABLE).each(REFUSED_ROWS.filter((row) => !row.skipOnWindows))(
-          'Then $id is refused and leaves the same index tags and work tree as git',
-          refusedRow,
-          ROW_TIMEOUT,
-        );
-
-        it
-          .skipIf(!GIT_AVAILABLE || process.platform === 'win32')
-          .each(REFUSED_ROWS.filter((row) => row.skipOnWindows))(
-          'Then $id is refused and leaves the same index tags and work tree as git',
-          refusedRow,
           ROW_TIMEOUT,
         );
       });

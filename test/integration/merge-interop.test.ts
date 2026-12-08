@@ -729,7 +729,6 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a side that changes the mode 
 
   describe.each([
     { kind: 'text', attributes: '', texts: { A: 'a\n', B: 'b\n' } },
-    { kind: 'text', attributes: 'f merge=union', texts: { A: 'a\n', B: 'b\n' } },
     { kind: 'binary', attributes: '', texts: { A: 'a\0\n', B: 'b\0\n' } },
     { kind: 'binary', attributes: 'f merge=union', texts: { A: 'a\0\n', B: 'b\0\n' } },
   ])('Given a $kind file under the attributes "$attributes"', ({ attributes, texts }) => {

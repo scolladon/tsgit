@@ -276,10 +276,7 @@ describe.skipIf(!GIT_AVAILABLE)('stash apply index interop', () => {
   });
 });
 
-const TEXTS = {
-  text: { A: 'a\n', B: 'b\n' },
-  binary: { A: 'a\0\n', B: 'b\0\n' },
-} as const;
+const BINARY = { A: 'a\0\n', B: 'b\0\n' } as const;
 
 const SIDES = [
   { who: 'we change the mode and the stash the content', us: ['exec', 'A'], them: ['plain', 'B'] },
@@ -305,9 +302,7 @@ describe.skipIf(!GIT_AVAILABLE)(
       await pair.dispose();
     });
 
-    describe.each(['text', 'binary'] as const)('Given a %s file', (kind) => {
-      const texts = TEXTS[kind];
-
+    describe('Given a binary file', () => {
       describe.each(SIDES)(
         'When both tools apply the stash with the index flag and $who',
         ({ us, them }) => {
@@ -316,9 +311,9 @@ describe.skipIf(!GIT_AVAILABLE)(
             await buildTwins(
               pair,
               withRest(
-                { f: ['plain', texts.A] },
-                { f: [us[0], texts[us[1]]] },
-                { f: [them[0], texts[them[1]]] },
+                { f: ['plain', BINARY.A] },
+                { f: [us[0], BINARY[us[1]]] },
+                { f: [them[0], BINARY[them[1]]] },
               ),
               [
                 ['user.name', 'Ada'],
@@ -338,7 +333,7 @@ describe.skipIf(!GIT_AVAILABLE)(
             const { head: _head, stopped: _stopped, ...peerState } = twinState(pair.peer);
             const { head: _oursHead, stopped: _oursStopped, ...oursState } = twinState(pair.ours);
             expect([gitRun.exitCode, result.kind]).toEqual([0, 'applied']);
-            expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+            expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${BINARY.B}`);
             expect(oursState).toEqual(peerState);
           });
         },

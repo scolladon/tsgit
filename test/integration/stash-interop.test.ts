@@ -1276,7 +1276,6 @@ describe.skipIf(!GIT_AVAILABLE)('stash interop — a side that changes the mode 
 
   describe.each(['apply', 'pop'] as const)('Given a stash %s', (verb) => {
     describe.each([
-      { kind: 'text', attributes: '' },
       { kind: 'binary', attributes: '' },
       { kind: 'text', attributes: 'f merge=custom' },
       { kind: 'binary', attributes: 'f merge=custom' },

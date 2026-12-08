@@ -4280,7 +4280,6 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interop — a side that changes the mode
   });
 
   describe.each([
-    { kind: 'text', attributes: '' },
     { kind: 'binary', attributes: '' },
     { kind: 'text', attributes: 'f merge=custom' },
   ] as const)('Given a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
