@@ -1683,3 +1683,87 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
     );
   },
 );
+
+/** Theirs renames `old/` to `new/` and adds a gitlink at `new/p`, where the rename carries our link `old/p`. */
+const buildDirectoryRename = (dir: string): void => {
+  runGit(['init', '-q', '-b', 'main', dir], { env: DATED_ENV });
+  inDir(dir, 'config', 'user.name', 'Ada');
+  inDir(dir, 'config', 'user.email', 'ada@example.com');
+  mkdirSync(path.join(dir, 'old'));
+  writeFileSync(path.join(dir, 'old', 'a'), '1\n2\n3\n4\n5\n6\n');
+  writeFileSync(path.join(dir, 'old', 'b'), 'a\nb\nc\nd\ne\nf\n');
+  inDir(dir, 'add', '-A');
+  commitStaged(dir, 'base');
+  inDir(dir, 'checkout', '-q', '-b', 'side');
+  inDir(dir, 'mv', 'old', 'new');
+  inDir(dir, 'update-index', '--add', '--cacheinfo', `160000,${GITLINK_OIDS.theirs},new/p`);
+  inDir(dir, 'commit', '-q', '-m', 'side-change');
+  inDir(dir, 'checkout', '-q', '-f', 'main');
+  symlinkSync('target', path.join(dir, 'old', 'p'));
+  inDir(dir, 'add', 'old/p');
+  inDir(dir, 'commit', '-q', '-m', 'main-change');
+};
+
+const occupyByFile = (dir: string): void => {
+  mkdirSync(path.join(dir, 'new'), { recursive: true });
+  writeFileSync(path.join(dir, 'new', 'p'), 'precious\n');
+};
+
+const occupyByDirectory = (dir: string): void => {
+  mkdirSync(path.join(dir, 'new', 'p'), { recursive: true });
+  writeFileSync(path.join(dir, 'new', 'p', 'inner.txt'), 'precious\n');
+};
+
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'merge interop — untracked state where a directory rename carries our link onto a gitlink',
+  { timeout: 60_000 },
+  () => {
+    let root: string;
+
+    beforeEach(() => {
+      root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tsgit-interop-gitlink-untracked-')));
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    describe.each([
+      { label: 'an untracked file', occupy: occupyByFile, survivor: 'new/p' },
+      {
+        label: 'a directory of untracked files',
+        occupy: occupyByDirectory,
+        survivor: 'new/p/inner.txt',
+      },
+    ])('Given $label at the path both sides move aside from', ({ occupy, survivor }) => {
+      describe.each(['merge', 'cherry-pick'] as const)('When both tools run %s', (operation) => {
+        it('Then it is left alone and the index, files and AUTO_MERGE match git', async () => {
+          // Arrange
+          const peer = path.join(root, 'peer');
+          const ours = path.join(root, 'ours');
+          for (const dir of [peer, ours]) {
+            buildDirectoryRename(dir);
+            occupy(dir);
+          }
+          const repo = await openRepository({ cwd: ours });
+          const sut = runTsgit;
+
+          // Act
+          const peerResult = tryRunGitWithExit(['-C', peer, ...GIT_ARGS[operation]], {
+            env: DATED_ENV,
+          });
+          await sut(repo, operation);
+          await repo.dispose();
+
+          // Assert
+          expect(peerResult.exitCode).toBe(1);
+          expect(lsStage(peer)).toContain('2\tnew/p~HEAD');
+          expect(readFileSync(path.join(peer, survivor), 'utf8')).toBe('precious\n');
+          expect(lsStage(ours)).toBe(lsStage(peer));
+          expect(snapshotOf(ours)).toEqual(snapshotOf(peer));
+          expect(autoMergeOf(ours)).toBe(autoMergeOf(peer));
+        });
+      });
+    });
+  },
+);

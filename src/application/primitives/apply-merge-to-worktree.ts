@@ -255,7 +255,8 @@ const writeConflictWorktree = async (
     deleted.length === 0 ? [] : survivingPathsOf(touched, files),
   );
   for (const outcome of deleted) await removeChangedOutcome(ctx, outcome, scanner, surviving);
-  for (const conflict of conflicts) await removeDisplacedFile(ctx, conflict);
+  const displacing = conflicts.filter(({ path }) => !leftAlone.has(path));
+  for (const conflict of displacing) await removeDisplacedFile(ctx, conflict);
   const writer = await createMergeResultWriter(ctx, outcomes, conflicts);
   for (const outcome of touched) {
     if (!isDeleted(outcome)) await writeChangedOutcome(outcome, writer, scanner);

@@ -8895,6 +8895,30 @@ describe('merge — a conflicted file whose result is our own entry', () => {
     });
   });
 
+  describe('Given a directory rename that carries our file onto their directory', () => {
+    describe('When merge runs with an untracked file in that directory', () => {
+      it('Then the untracked file is left alone and our file moves aside', async () => {
+        // Arrange
+        const [a, b] = ['1\n2\n3\n4\n', 'a\nb\nc\nd\n'];
+        const ctx = await diverging(
+          { 'old/a': ['plain', a], 'old/b': ['plain', b] },
+          { 'old/a': ['plain', a], 'old/b': ['plain', b], 'old/f': ['plain', 'ours\n'] },
+          { 'new/a': ['plain', a], 'new/b': ['plain', b], 'new/f/x': ['plain', 'theirs\n'] },
+        );
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/new/f/untracked`, 'precious\n');
+
+        // Act
+        const result = await mergeRun(ctx, { rev: 'theirs', author });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/new/f/untracked`)).toBe('precious\n');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/new/f/x`)).toBe('theirs\n');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/new/f~HEAD`)).toBe('ours\n');
+      });
+    });
+  });
+
   describe('Given a held file beside an ordinary conflict', () => {
     describe('When merge runs', () => {
       it('Then the ordinary conflict is written with markers', async () => {

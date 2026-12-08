@@ -287,7 +287,8 @@ export const writeConflictingWorkingTree = async (
   await runBounded(ctx, deleted, (outcome) =>
     removeChangedOutcome(ctx, outcome, scanner, surviving),
   );
-  await runBounded(ctx, conflicts, (conflict) => removeDisplacedFile(ctx, conflict));
+  const displacing = conflicts.filter(({ path }) => !leftAlone.has(path));
+  await runBounded(ctx, displacing, (conflict) => removeDisplacedFile(ctx, conflict));
   // Stryker disable next-line MethodExpression: equivalent — a deleted path's leading file would be refused by the pre-flight (git's `d/x` ENOTDIR 'local changes'), so a deletion never finds an ignored leading file to displace and the filter only narrows the scan.
   await displaceIgnoredLeadingFiles(ctx, [...touched.filter(isWrite), ...files], scanner);
   const writer = await createMergeResultWriter(ctx, outcomes, conflicts);

@@ -2195,6 +2195,52 @@ describe('applyMergeToWorktree', () => {
       });
     });
 
+    describe('When an untracked file stands where a directory rename carries our link onto a gitlink', () => {
+      it('Then it is kept and our link moves aside', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const [a, b, link] = (await Promise.all(
+          ['1\n2\n3\n4\n', 'a\nb\nc\nd\n', 'to-ours'].map((content) => writeBlob(ctx, content)),
+        )) as [ObjectId, ObjectId, ObjectId];
+        const leaf = (path: string, id: ObjectId, mode: FileMode = FILE_MODE.REGULAR) =>
+          treeEntry(mode, path as FilePath, id);
+        const baseTree = await treeWith(ctx, [leaf('old/a', a), leaf('old/b', b)]);
+        const oursTree = await treeWith(ctx, [
+          leaf('old/a', a),
+          leaf('old/b', b),
+          leaf('old/f', link, FILE_MODE.SYMLINK),
+        ]);
+        const theirsTree = await treeWith(ctx, [
+          leaf('new/a', a),
+          leaf('new/b', b),
+          leaf('new/f', '1'.repeat(40) as ObjectId, FILE_MODE.GITLINK),
+        ]);
+        await ctx.fs.write(`${ctx.layout.workDir}/old/a`, new TextEncoder().encode('1\n2\n3\n4\n'));
+        await ctx.fs.write(`${ctx.layout.workDir}/old/b`, new TextEncoder().encode('a\nb\nc\nd\n'));
+        await ctx.fs.symlink('to-ours', `${ctx.layout.workDir}/old/f`);
+        await ctx.fs.write(`${ctx.layout.workDir}/new/f`, new TextEncoder().encode('mine'));
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([
+            indexEntry('old/a', a),
+            indexEntry('old/b', b),
+            indexEntry('old/f', link, FILE_MODE.SYMLINK),
+          ]),
+          labels,
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await readWork(ctx, 'new/f')).toBe('mine');
+        expect(await ctx.fs.readlink(`${ctx.layout.workDir}/new/f~HEAD`)).toBe('to-ours');
+      });
+    });
+
     describe('When the held file was replaced by a directory', () => {
       it('Then the directory stays and the conflict is staged', async () => {
         // Arrange
