@@ -714,7 +714,16 @@ function withSidePaths(
 const splitMode = ({ base, ours, theirs }: SplitRename): FileMode =>
   settledMode(base.mode, ours.mode, theirs.mode);
 
-type SplitContent = { readonly id: ObjectId } | { readonly bytes: Uint8Array };
+type SplitContent =
+  | { readonly id: ObjectId }
+  | { readonly bytes: Uint8Array }
+  | { readonly kind: 'own-sides' };
+
+const OWN_SIDES: SplitContent = { kind: 'own-sides' };
+
+/** ort's `was_binary_blob`: a conflict whose result is our blob at our mode leaves each destination as it is. */
+const isOursUntouched = (id: ObjectId | undefined, { base, ours, theirs }: SplitRename): boolean =>
+  id === ours.id && settledMode(base.mode, ours.mode, theirs.mode) === ours.mode;
 
 /** ort's `handle_content_merge`: an unchanged side yields the other, else the sides merge. */
 async function splitContent(
@@ -736,7 +745,9 @@ async function splitContent(
     extraMarkerSize: 1,
   };
   const result = await contentMerger(ctx, undefined, EMPTY_BYTES, EMPTY_BYTES);
-  if (result.status === 'conflict') return { bytes: result.markedBytes };
+  if (result.status === 'conflict') {
+    return isOursUntouched(result.id, split) ? OWN_SIDES : { bytes: result.markedBytes };
+  }
   return result.id === undefined ? { bytes: result.bytes } : { id: result.id };
 }
 
@@ -754,6 +765,7 @@ async function settleSplitRenames(
   const settled = new Map(forced);
   for (const split of splits) {
     const content = await splitContent(split, contentMerger);
+    if ('kind' in content) continue;
     const mode = splitMode(split);
     const staged = (id: 'ourId' | 'theirId') =>
       'id' in content ? { [id]: content.id } : { conflictContent: content.bytes };

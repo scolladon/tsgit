@@ -75,6 +75,8 @@ export type ContentMergeResult =
       readonly status: 'conflict';
       readonly markedBytes: Uint8Array;
       readonly conflictType: 'content' | 'binary';
+      /** Ours' blob, when the marked bytes are its own. */
+      readonly id?: ObjectId;
     };
 
 export interface ContentMergeContext {

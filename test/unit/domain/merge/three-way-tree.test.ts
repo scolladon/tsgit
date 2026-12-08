@@ -2781,6 +2781,80 @@ describe('mergeTrees — rename/rename to two paths', () => {
     });
   });
 
+  describe('Given the merge conflicts and its result is our blob at our mode', () => {
+    describe('When the merger names our blob', () => {
+      it('Then each destination keeps its own blob and mode and carries no content', async () => {
+        // Arrange
+        const merger = spyMerger({
+          status: 'conflict',
+          markedBytes: MARKED,
+          conflictType: 'binary',
+          id: ID_B,
+        });
+        const sut = split;
+
+        // Act
+        const result = await sut(entry(ID_B), entry(ID_C), merger.fn);
+
+        // Assert
+        const regular = FILE_MODE.REGULAR;
+        expect(destinations(result)).toEqual([
+          { type: 'rename-rename', path: MINE, ourId: ID_B, ourMode: regular },
+          { type: 'rename-rename', path: YOURS, theirId: ID_C, theirMode: regular },
+        ]);
+      });
+    });
+
+    describe('When theirs alone set the exec bit', () => {
+      it('Then both destinations carry the bytes at the exec mode', async () => {
+        // Arrange
+        const merger = spyMerger({
+          status: 'conflict',
+          markedBytes: MARKED,
+          conflictType: 'binary',
+          id: ID_B,
+        });
+        const sut = split;
+
+        // Act
+        const result = await sut(entry(ID_B), entry(ID_C, FILE_MODE.EXECUTABLE), merger.fn);
+
+        // Assert
+        expect(destinations(result)).toMatchObject([
+          { ourMode: FILE_MODE.EXECUTABLE, conflictContent: MARKED },
+          { theirMode: FILE_MODE.EXECUTABLE, conflictContent: MARKED },
+        ]);
+      });
+    });
+  });
+
+  describe.each([
+    ['names no blob', {}],
+    ['names another blob', { id: ID_D }],
+  ])('Given the merge conflicts and it %s', (_label, naming) => {
+    describe('When merged', () => {
+      it('Then both destinations carry the marked bytes', async () => {
+        // Arrange
+        const merger = spyMerger({
+          status: 'conflict',
+          markedBytes: MARKED,
+          conflictType: 'binary',
+          ...naming,
+        });
+        const sut = split;
+
+        // Act
+        const result = await sut(entry(ID_B), entry(ID_C), merger.fn);
+
+        // Assert
+        expect(destinations(result)).toMatchObject([
+          { ourId: ID_B, conflictContent: MARKED },
+          { theirId: ID_C, conflictContent: MARKED },
+        ]);
+      });
+    });
+  });
+
   describe.each([
     ['ours kept the base content', entry(ID_A), entry(ID_C), ID_C],
     ['theirs kept the base content', entry(ID_B), entry(ID_A), ID_B],
