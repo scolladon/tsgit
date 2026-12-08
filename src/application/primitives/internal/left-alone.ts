@@ -1,5 +1,5 @@
 import type { FlatTreeEntry } from '../../../domain/diff/flat-tree.js';
-import { conflictedPaths } from '../../../domain/diff/index.js';
+import { conflictedPaths } from '../../../domain/diff/index-diff.js';
 import type { GitIndex, IndexEntry } from '../../../domain/git-index/index.js';
 import { escapedPathOf } from '../../../domain/git-index/index-path-key.js';
 import { type ConflictFile, conflictFiles } from '../../../domain/merge/conflict-files.js';

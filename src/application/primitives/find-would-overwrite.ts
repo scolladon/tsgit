@@ -15,7 +15,8 @@
  * Each class is returned sorted ascending; a path that is both classes is
  * reported as a local change only.
  */
-import { comparePaths, conflictedPaths } from '../../domain/diff/index.js';
+import { comparePaths } from '../../domain/diff/index.js';
+import { conflictedPaths } from '../../domain/diff/index-diff.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import { escapedPathOf, viewOfEscaped } from '../../domain/git-index/index-path-key.js';
 import { conflictFiles, leavesNothingAtItsPath } from '../../domain/merge/conflict-files.js';

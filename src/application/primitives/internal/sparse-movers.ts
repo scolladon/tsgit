@@ -1,4 +1,4 @@
-import { conflictedPaths } from '../../../domain/diff/index.js';
+import { conflictedPaths } from '../../../domain/diff/index-diff.js';
 import {
   type GitIndex,
   type IndexEntry,
