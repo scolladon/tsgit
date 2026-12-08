@@ -718,6 +718,54 @@ describe('collidingSourceMerges', () => {
     });
   });
 
+  describe('Given the other side turned a source into a symlink to the bytes the rename wrote', () => {
+    describe('When the source merges are listed', () => {
+      it('Then the source is left to the content merge, as a file and a link never settle by id', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours: FlatTree = {
+          entries: new Map([
+            [NEW, entry(ID_ADDED)],
+            [OLD, { id: ID_EDIT, mode: FILE_MODE.SYMLINK }],
+          ]),
+        };
+        const theirs = tree([[NEW, ID_EDIT]]);
+        const renames: MergeRenames = { ours: [], theirs: RENAME };
+        const sut = collidingSourceMerges;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect(result.map((merge) => merge.rename.oldPath)).toEqual([OLD]);
+      });
+    });
+  });
+
+  describe('Given a rename that made a source executable, whose content the other side edited, onto its own addition', () => {
+    describe('When the renames are applied', () => {
+      it('Then the renamed source is the edited content, executable', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([
+          [NEW, ID_ADDED],
+          [OLD, ID_EDIT],
+        ]);
+        const theirs: FlatTree = {
+          entries: new Map([[NEW, { id: ID_BASE, mode: FILE_MODE.EXECUTABLE }]]),
+        };
+        const renames: MergeRenames = { ours: [], theirs: RENAME };
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect(listed(result.theirs)).toEqual([[NEW, { id: ID_EDIT, mode: FILE_MODE.EXECUTABLE }]]);
+      });
+    });
+  });
+
   describe('Given two sources both sides rename apart, theirs listing them in the other order', () => {
     describe('When the renames are applied', () => {
       it("Then the splits are recorded in ours' order", () => {

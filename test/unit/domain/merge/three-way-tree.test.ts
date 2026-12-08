@@ -1538,6 +1538,44 @@ describe('mergeTrees — mode handling', () => {
     },
   );
 
+  describe.each(['ours', 'theirs'] as const)(
+    'Given both sides added a different submodule commit under the %s variant',
+    (variant) => {
+      describe('When mergeTrees merges them', () => {
+        it('Then they conflict as an add/add', async () => {
+          // Arrange
+          const sut = mergeTrees;
+          const ours = tree([['p', entry(ID_B, FILE_MODE.GITLINK)]]);
+          const theirs = tree([['p', entry(ID_C, FILE_MODE.GITLINK)]]);
+
+          // Act
+          const result = await sut(
+            tree([]),
+            ours,
+            theirs,
+            throwingMerger,
+            DEFAULT_MERGE_LABELS,
+            undefined,
+            variant,
+          );
+
+          // Assert
+          expect(result.cleanMerge).toBe(false);
+          expect(result.conflicts).toEqual([
+            {
+              type: 'add-add',
+              path: 'p',
+              ourId: ID_B,
+              ourMode: FILE_MODE.GITLINK,
+              theirId: ID_C,
+              theirMode: FILE_MODE.GITLINK,
+            },
+          ]);
+        });
+      });
+    },
+  );
+
   describe('Given base symlink and both sides regular with different ids, through the ctx-taking shape', () => {
     describe('When merger returns a content conflict', () => {
       it('Then merger called once with no baseId/baseMode in ctx, conflict carries base fields', async () => {

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { conflictFiles } from '../../../../src/domain/merge/conflict-files.js';
+import {
+  conflictFiles,
+  leavesNothingAtItsPath,
+} from '../../../../src/domain/merge/conflict-files.js';
 import type { MergeConflict } from '../../../../src/domain/merge/merge-types.js';
 import type { FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
@@ -166,6 +169,39 @@ describe('conflictFiles', () => {
 
         // Assert
         expect(result).toEqual(expected);
+      });
+    });
+  });
+});
+
+describe('leavesNothingAtItsPath', () => {
+  describe('Given a file/directory conflict', () => {
+    describe.each([
+      {
+        title: 'our file moved aside',
+        fields: { ourPath: 'f~HEAD' as FilePath, ourId: OURS, ourMode: FILE_MODE.REGULAR },
+        expected: true,
+      },
+      {
+        title: 'their file moved aside',
+        fields: { theirPath: 'f~side' as FilePath, theirId: THEIRS, theirMode: FILE_MODE.REGULAR },
+        expected: false,
+      },
+      {
+        title: 'our file left in place',
+        fields: { ourPath: PATH, ourId: OURS, ourMode: FILE_MODE.REGULAR },
+        expected: false,
+      },
+    ])('When it holds $title', ({ fields, expected }) => {
+      it(`Then our path is ${expected ? 'vacated' : 'not vacated'}`, () => {
+        // Arrange
+        const sut = leavesNothingAtItsPath;
+
+        // Act
+        const result = sut(conflictOf({ type: 'file-directory', ...fields }));
+
+        // Assert
+        expect(result).toBe(expected);
       });
     });
   });
