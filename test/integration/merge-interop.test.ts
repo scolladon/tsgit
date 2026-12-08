@@ -998,35 +998,47 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a file hidden by hand at a co
     { ...ORT, file: 'mixed', flag: '--skip-worktree', tag: 'S' },
     ...SCRIPTED.map((how) => ({ ...how, file: 'mixed', flag: '--skip-worktree', tag: 'H' })),
     ...EVERY.map((how) => ({ ...how, file: 'mixed', flag: '--assume-unchanged', tag: 'H' })),
-  ].map((row) => ({ edit: false, ...row }));
+    ...EVERY.map((how) => ({
+      ...how,
+      ...EDIT_REST,
+      flag: '--assume-unchanged',
+      tag: 'h',
+      checkout: 'sparse',
+    })),
+  ].map((row) => ({ edit: false, checkout: 'full', ...row }));
 
-  describe.each(ROWS)('Given $flag on $file and a conflict elsewhere', (row) => {
-    describe(`When both tools merge by ${row.tool}`, () => {
-      it('Then both give the file the same index flags, bytes and status', async () => {
-        // Arrange
-        await buildHidden();
-        inBoth(pair, (dir) => {
-          // The copied files hold other stat data, and no refresh reaches a path assumed unchanged.
-          runGit(['-C', dir, 'update-index', '--refresh']);
-          runGit(['-C', dir, 'update-index', row.flag, row.file]);
+  describe.each(ROWS)(
+    'Given $flag on $file in a $checkout checkout, a conflict elsewhere',
+    (row) => {
+      describe(`When both tools merge by ${row.tool}`, () => {
+        it('Then both give the file the same index flags, bytes and status', async () => {
+          // Arrange
+          await buildHidden();
+          inBoth(pair, (dir) => {
+            // The copied files hold other stat data, and no refresh reaches a path assumed unchanged.
+            runGit(['-C', dir, 'update-index', '--refresh']);
+            if (row.checkout === 'sparse')
+              runGit(['-C', dir, 'sparse-checkout', 'set', '--no-cone', '/*']);
+            runGit(['-C', dir, 'update-index', row.flag, row.file]);
+          });
+          if (row.edit) EDITED.apply(pair, row.file);
+          const sut = mergeTwins;
+
+          // Act
+          const result = await sut(pair, row.how);
+
+          // Assert
+          const tags = (dir: string) => runGit(['-C', dir, 'ls-files', '-v']);
+          const status = (dir: string) => runGit(['-C', dir, 'status', '--porcelain']);
+          expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+          expect(tags(pair.peer).split('\n')).toContain(`${row.tag} ${row.file}`);
+          expect(tags(pair.ours)).toBe(tags(pair.peer));
+          expect(onDisk(pair.ours, row.file)).toBe(onDisk(pair.peer, row.file));
+          expect(status(pair.ours)).toBe(status(pair.peer));
         });
-        if (row.edit) EDITED.apply(pair, row.file);
-        const sut = mergeTwins;
-
-        // Act
-        const result = await sut(pair, row.how);
-
-        // Assert
-        const tags = (dir: string) => runGit(['-C', dir, 'ls-files', '-v']);
-        const status = (dir: string) => runGit(['-C', dir, 'status', '--porcelain']);
-        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
-        expect(tags(pair.peer).split('\n')).toContain(`${row.tag} ${row.file}`);
-        expect(tags(pair.ours)).toBe(tags(pair.peer));
-        expect(onDisk(pair.ours, row.file)).toBe(onDisk(pair.peer, row.file));
-        expect(status(pair.ours)).toBe(status(pair.peer));
       });
-    });
-  });
+    },
+  );
 });
 
 describe.skipIf(!GIT_AVAILABLE)('merge interop — the state a conflict stop leaves', () => {

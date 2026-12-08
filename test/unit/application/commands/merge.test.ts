@@ -8858,7 +8858,36 @@ describe('merge — rewind and restore between strategies', () => {
         const result = await sut(ctx, entries, matcher);
 
         // Assert
-        expect(result).toBe(entries);
+        expect(result).toEqual(entries);
+      });
+    });
+  });
+
+  describe('Given sparse patterns and a file assumed unchanged', () => {
+    describe('When the flags of a conflict stop are settled', () => {
+      it.each([
+        { patterns: 'mark skip-worktree', skipWorktree: true },
+        { patterns: 'leave visible', skipWorktree: false },
+      ])('Then an entry the patterns $patterns stays assumed unchanged', async (row) => {
+        // Arrange
+        const ctx = await diverged();
+        const { entries } = await readIndex(ctx);
+        await hide(ctx, 'dirty', 'assumeValid');
+        const flags = { ...STAGE0_FLAGS, skipWorktree: row.skipWorktree };
+        const built = entries.map((entry) =>
+          entry.path === 'dirty' ? { ...entry, flags } : entry,
+        );
+        const sut = withHandSetFlags;
+
+        // Act
+        const result = await sut(ctx, built, () => true);
+
+        // Assert
+        expect(result).toEqual(
+          built.map((entry) =>
+            entry.path === 'dirty' ? { ...entry, flags: { ...flags, assumeValid: true } } : entry,
+          ),
+        );
       });
     });
   });

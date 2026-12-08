@@ -405,9 +405,9 @@ export const writeOutcomeToTree = async (
 const NONE_RESTAGED: ReadonlySet<FilePath> = new Set();
 
 /**
- * The flags a conflict stop keeps from the current index when no sparse patterns decide them: a
- * merged entry keeps skip-worktree unless the strategy `restaged` it, and assume-unchanged while
- * it holds what it held.
+ * The flags a conflict stop keeps from the current index: a merged entry keeps assume-unchanged
+ * while it holds what it held, and, where no sparse patterns decide it, skip-worktree unless the
+ * strategy `restaged` it.
  */
 export const withHandSetFlags = async (
   ctx: Context,
@@ -415,14 +415,16 @@ export const withHandSetFlags = async (
   matcher: SparseMatcher | undefined,
   restaged: ReadonlySet<FilePath> = NONE_RESTAGED,
 ): Promise<ReadonlyArray<IndexEntry>> => {
-  if (matcher !== undefined) return entries;
   const hidden = await handFlaggedEntries(ctx);
   if (hidden.size === 0) return entries;
   return entries.map((entry) => {
     const path = escapedPathOf(entry);
     const before = entry.flags.stage === 0 ? hidden.get(path) : undefined;
     if (before === undefined) return entry;
-    const skipWorktree = before.flags.skipWorktree && !restaged.has(path);
+    const skipWorktree =
+      matcher === undefined
+        ? before.flags.skipWorktree && !restaged.has(path)
+        : entry.flags.skipWorktree;
     const assumeValid =
       before.flags.assumeValid && before.id === entry.id && before.mode === entry.mode;
     return { ...entry, flags: { ...entry.flags, skipWorktree, assumeValid } };
