@@ -1009,6 +1009,90 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — local changes to a conflicted
   });
 });
 
+describe.skipIf(!GIT_AVAILABLE)('merge interop — a file hidden by hand at a conflict stop', () => {
+  let pair: PeerPair;
+  const LINES = '1\n2\n3\n4\n5\n6\n7\n8\n9\n';
+
+  /** `f` conflicts, theirs alone changes `taken`, both change `mixed` apart, and `first` is a second head. */
+  const buildHidden = async (): Promise<void> => {
+    await buildTwins(
+      pair,
+      withRest(
+        { f: ['plain', 'b\n'], taken: ['plain', 'b\n'], mixed: ['plain', LINES] },
+        {
+          f: ['plain', 'o\n'],
+          taken: ['plain', 'b\n'],
+          mixed: ['plain', LINES.replace('1', 'ours')],
+        },
+        {
+          f: ['plain', 't\n'],
+          taken: ['plain', 't\n'],
+          mixed: ['plain', LINES.replace('9', 'theirs')],
+        },
+      ),
+    );
+    inBoth(pair, (dir) => {
+      const first = runGit(['-C', dir, 'commit-tree', 'side^^{tree}', '-p', 'side^', '-m', 'f'], {
+        env: COMMIT_ENV,
+      });
+      runGit(['-C', dir, 'update-ref', 'refs/heads/first', first.trim()]);
+    });
+  };
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-hidden');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const ORT = { tool: 'ort', how: { strategy: 'ort' } } as const;
+  const SCRIPTED = [
+    { tool: 'resolve', how: { strategy: 'resolve' } },
+    { tool: 'octopus', how: { strategy: 'octopus', heads: ['first', 'side'] } },
+  ] as const;
+  const EVERY = [ORT, ...SCRIPTED];
+  const EDIT_REST = { file: 'rest', edit: true };
+  const ROWS = [
+    ...EVERY.map((how) => ({ ...how, ...EDIT_REST, flag: '--skip-worktree', tag: 'S' })),
+    ...EVERY.map((how) => ({ ...how, ...EDIT_REST, flag: '--assume-unchanged', tag: 'h' })),
+    ...EVERY.map((how) => ({ ...how, file: 'taken', flag: '--skip-worktree', tag: 'S' })),
+    ...EVERY.map((how) => ({ ...how, file: 'taken', flag: '--assume-unchanged', tag: 'H' })),
+    { ...ORT, file: 'mixed', flag: '--skip-worktree', tag: 'S' },
+    ...SCRIPTED.map((how) => ({ ...how, file: 'mixed', flag: '--skip-worktree', tag: 'H' })),
+    ...EVERY.map((how) => ({ ...how, file: 'mixed', flag: '--assume-unchanged', tag: 'H' })),
+  ].map((row) => ({ edit: false, ...row }));
+
+  describe.each(ROWS)('Given $flag on $file and a conflict elsewhere', (row) => {
+    describe(`When both tools merge by ${row.tool}`, () => {
+      it('Then both give the file the same index flags, bytes and status', async () => {
+        // Arrange
+        await buildHidden();
+        inBoth(pair, (dir) => {
+          // The copied files hold other stat data, and no refresh reaches a path assumed unchanged.
+          runGit(['-C', dir, 'update-index', '--refresh']);
+          runGit(['-C', dir, 'update-index', row.flag, row.file]);
+        });
+        if (row.edit) EDITED.apply(pair, row.file);
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair, row.how);
+
+        // Assert
+        const tags = (dir: string) => runGit(['-C', dir, 'ls-files', '-v']);
+        const status = (dir: string) => runGit(['-C', dir, 'status', '--porcelain']);
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(tags(pair.peer).split('\n')).toContain(`${row.tag} ${row.file}`);
+        expect(tags(pair.ours)).toBe(tags(pair.peer));
+        expect(onDisk(pair.ours, row.file)).toBe(onDisk(pair.peer, row.file));
+        expect(status(pair.ours)).toBe(status(pair.peer));
+      });
+    });
+  });
+});
+
 describe.skipIf(!GIT_AVAILABLE)('merge interop — the state a conflict stop leaves', () => {
   let pair: PeerPair;
 

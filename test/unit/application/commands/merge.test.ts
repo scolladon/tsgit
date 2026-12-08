@@ -10,6 +10,7 @@ import { treeOf as commitTreeOf } from '../../../../src/application/commands/int
 import { asMergeDirtyError } from '../../../../src/application/commands/internal/merge-dirty-error.js';
 import {
   buildConflictIndexEntries,
+  withHandSetFlags,
   writeOutcomeToTree,
 } from '../../../../src/application/commands/internal/merge-worktree-write.js';
 import * as resetWorktreeMod from '../../../../src/application/commands/internal/reset-worktree.js';
@@ -32,6 +33,7 @@ import { invalidateConfigCache } from '../../../../src/application/primitives/co
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import { flattenEscapedTree } from '../../../../src/application/primitives/flatten-tree.js';
 import { lstatIfPresent } from '../../../../src/application/primitives/internal/fs-probes.js';
+import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
 import { survivingDirectoriesOf } from '../../../../src/application/primitives/internal/prune-emptied-directories.js';
 import * as sparseMoversMod from '../../../../src/application/primitives/internal/sparse-movers.js';
 import { createLeadingPathScanner } from '../../../../src/application/primitives/internal/symlinked-leading-path.js';
@@ -60,6 +62,7 @@ import * as writeTreeMod from '../../../../src/application/primitives/write-tree
 import { checkoutOverwriteDirty } from '../../../../src/domain/commands/error.js';
 import { DEFAULT_MAX_TREE_DEPTH } from '../../../../src/domain/diff/flat-tree.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import { STAGE0_FLAGS } from '../../../../src/domain/git-index/index.js';
 import {
   NO_PARSER_OFFSET,
   posixIndexPathRules,
@@ -8660,6 +8663,122 @@ describe('merge — rewind and restore between strategies', () => {
         expect(await readWork(ctx, file)).toBe(content);
         expect(await stagedAt(ctx, file)).toEqual([0]);
         expect(warned).toEqual([expect.stringMatching(/^unable to put AUTO_MERGE back: ./)]);
+      });
+    });
+  });
+
+  type HidingFlag = 'skipWorktree' | 'assumeValid';
+
+  const hide = async (ctx: Context, path: string, flag: HidingFlag): Promise<void> => {
+    const { entries } = await readIndex(ctx);
+    const lock = await acquireIndexLock(ctx);
+    await lock.commit(
+      entries.map((entry) =>
+        entry.path === path ? { ...entry, flags: { ...entry.flags, [flag]: true } } : entry,
+      ),
+      'replace',
+    );
+  };
+
+  describe.each([
+    { strategy: 'ort', flag: 'skipWorktree', path: 'dirty', kept: true },
+    { strategy: 'ort', flag: 'skipWorktree', path: 'f', kept: true },
+    { strategy: 'ort', flag: 'skipWorktree', path: 'two', kept: true },
+    { strategy: 'ort', flag: 'assumeValid', path: 'dirty', kept: true },
+    { strategy: 'ort', flag: 'assumeValid', path: 'f', kept: false },
+    { strategy: 'ort', flag: 'assumeValid', path: 'two', kept: false },
+    { strategy: 'resolve', flag: 'skipWorktree', path: 'dirty', kept: true },
+    { strategy: 'resolve', flag: 'skipWorktree', path: 'f', kept: true },
+    { strategy: 'resolve', flag: 'skipWorktree', path: 'two', kept: false },
+    { strategy: 'resolve', flag: 'assumeValid', path: 'dirty', kept: true },
+    { strategy: 'resolve', flag: 'assumeValid', path: 'f', kept: false },
+    { strategy: 'resolve', flag: 'assumeValid', path: 'two', kept: false },
+  ] as const)(
+    'Given $path with $flag set by hand, a conflict elsewhere and the $strategy strategy',
+    ({ strategy, flag, path, kept }) => {
+      describe('When merge runs', () => {
+        it(`Then the entry ${kept ? 'keeps' : 'loses'} the flag and no other gains it`, async () => {
+          // Arrange
+          const ctx = await diverged({ conflicting: true, twoSided: true });
+          await hide(ctx, path, flag);
+
+          // Act
+          const result = await mergeRun(ctx, { rev: 't', strategy, author });
+
+          // Assert
+          const { entries } = await readIndex(ctx);
+          const flagged = entries.filter(({ flags }) => flags.skipWorktree || flags.assumeValid);
+          expect(result.kind).toBe('conflict');
+          expect(flagged.map((entry) => [entry.path, entry.flags])).toEqual(
+            kept ? [[path, { ...STAGE0_FLAGS, [flag]: true }]] : [],
+          );
+        });
+      });
+    },
+  );
+
+  describe.each([
+    { label: 'sparse patterns and a flag set by hand', hidden: true, matcher: () => true },
+    { label: 'no sparse patterns and no flag', hidden: false, matcher: undefined },
+  ])('Given $label', ({ hidden, matcher }) => {
+    describe('When the flags of a conflict stop are settled', () => {
+      it('Then the entries come back as they are', async () => {
+        // Arrange
+        const ctx = await diverged();
+        const { entries } = await readIndex(ctx);
+        if (hidden) await hide(ctx, 'dirty', 'skipWorktree');
+        const sut = withHandSetFlags;
+
+        // Act
+        const result = await sut(ctx, entries, matcher);
+
+        // Assert
+        expect(result).toBe(entries);
+      });
+    });
+  });
+
+  describe('Given the conflicted path hidden by hand', () => {
+    describe('When merge runs', () => {
+      it('Then its stages carry no flag', async () => {
+        // Arrange
+        const ctx = await diverged({ conflicting: true });
+        await hide(ctx, 'keep', 'skipWorktree');
+
+        // Act
+        await mergeRun(ctx, { rev: 't', author });
+
+        // Assert
+        const { entries } = await readIndex(ctx);
+        expect(await stagedAt(ctx, 'keep')).toEqual([1, 2, 3]);
+        expect(entries.filter(({ flags }) => flags.skipWorktree)).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given an octopus whose first head content-merges a path hidden by hand', () => {
+    describe('When its last head conflicts', () => {
+      it('Then the content-merged entry loses the flag and the untouched one keeps it', async () => {
+        // Arrange
+        const ctx = await diverged({ conflicting: true });
+        await checkout(ctx, { rev: 'main' });
+        await branchCreate(ctx, { name: 'first', startPoint: 't~2' });
+        await checkout(ctx, { rev: 'first' });
+        await commitPath(ctx, 'two', NINE_LINES.replace('1\n', 'T\n'), 'on-first-two');
+        await checkout(ctx, { rev: 'main' });
+        await commitPath(ctx, 'two', NINE_LINES.replace('9\n', 'O\n'), 'on-main-two');
+        await hide(ctx, 'two', 'skipWorktree');
+        await hide(ctx, 'dirty', 'skipWorktree');
+
+        // Act
+        const result = await mergeRun(ctx, { rev: ['first', 't'], author });
+
+        // Assert
+        const { entries } = await readIndex(ctx);
+        expect(result.kind).toBe('conflict');
+        expect(
+          entries.filter(({ flags }) => flags.skipWorktree).map((entry) => entry.path),
+        ).toEqual(['dirty']);
       });
     });
   });

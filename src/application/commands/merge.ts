@@ -136,6 +136,7 @@ import {
   keepingLeftDirty,
   loadConflictStopKinds,
   retireOnConflictStop,
+  withHandSetFlags,
   writeConflictingWorkingTree,
 } from './internal/merge-worktree-write.js';
 import {
@@ -1824,7 +1825,8 @@ const writeConflictState = async (
     const written = await attemptConflictWorkTree(ctx, stop, autoMerge);
     if (written.kind === 'refused') return written;
     const kept = keepingLeftDirty(stop.kinds.matcher, written.leftDirty);
-    await lock.commit(buildConflictIndexEntries(outcomes, conflicts, kept, merged), 'replace');
+    const entries = buildConflictIndexEntries(outcomes, conflicts, kept, merged);
+    await lock.commit(await withHandSetFlags(ctx, entries, kept), 'replace');
     return undefined;
   } finally {
     await lock.release();

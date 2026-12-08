@@ -161,24 +161,25 @@ export interface TwinRuns {
   readonly outcome: string | undefined;
 }
 
-/** How both tools merge `side`: git's `-m`, `-s` and `--squash`. */
+/** How both tools merge `side`, or the heads named: git's `-m`, `-s` and `--squash`. */
 export interface TwinMerge {
+  readonly heads?: ReadonlyArray<string>;
   readonly message?: string;
-  readonly strategy?: 'ort' | 'resolve';
+  readonly strategy?: 'ort' | 'resolve' | 'octopus';
   readonly squash?: boolean;
 }
 
 export const mergeTwins = async (
   { peer, ours }: PeerPair,
-  { message = 'm', strategy = 'ort', squash = false }: TwinMerge = {},
+  { heads = ['side'], message = 'm', strategy = 'ort', squash = false }: TwinMerge = {},
 ): Promise<TwinRuns> => {
   const flags = ['-q', '-s', strategy, ...(squash ? ['--squash'] : []), '-m', message];
-  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'merge', ...flags, 'side'], {
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'merge', ...flags, ...heads], {
     env: DATED_ENV,
   });
   const repo = await openRepository({ cwd: ours });
   const outcome = await repo.merge
-    .run({ rev: 'side', message, strategy, squash, author: IDENTITY, committer: IDENTITY })
+    .run({ rev: heads, message, strategy, squash, author: IDENTITY, committer: IDENTITY })
     .then((result) => result.kind, errorDataCode);
   await repo.dispose();
   return { exitCode, stderr, outcome };

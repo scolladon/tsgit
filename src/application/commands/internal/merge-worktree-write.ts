@@ -401,6 +401,43 @@ export const writeOutcomeToTree = async (
   await writer.writeBlob(outcome.path, outcome.id, outcome.mode, scanner);
 };
 
+/** No path: no strategy but octopus and resolve stages an entry afresh. */
+const NONE_RESTAGED: ReadonlySet<FilePath> = new Set();
+
+/**
+ * The flags a conflict stop keeps from the current index when no sparse patterns decide them: a
+ * merged entry keeps skip-worktree unless the strategy `restaged` it, and assume-unchanged while
+ * it holds what it held.
+ */
+export const withHandSetFlags = async (
+  ctx: Context,
+  entries: ReadonlyArray<IndexEntry>,
+  matcher: SparseMatcher | undefined,
+  restaged: ReadonlySet<FilePath> = NONE_RESTAGED,
+): Promise<ReadonlyArray<IndexEntry>> => {
+  if (matcher !== undefined) return entries;
+  const hidden = await handFlaggedEntries(ctx);
+  if (hidden.size === 0) return entries;
+  return entries.map((entry) => {
+    const path = escapedPathOf(entry);
+    const before = entry.flags.stage === 0 ? hidden.get(path) : undefined;
+    if (before === undefined) return entry;
+    const skipWorktree = before.flags.skipWorktree && !restaged.has(path);
+    const assumeValid =
+      before.flags.assumeValid && before.id === entry.id && before.mode === entry.mode;
+    return { ...entry, flags: { ...entry.flags, skipWorktree, assumeValid } };
+  });
+};
+
+const handFlaggedEntries = async (ctx: Context): Promise<ReadonlyMap<FilePath, IndexEntry>> => {
+  const { entries } = await readIndex(ctx);
+  return new Map(
+    entries
+      .filter(({ flags }) => flags.skipWorktree || flags.assumeValid)
+      .map((entry) => [escapedPathOf(entry), entry]),
+  );
+};
+
 const zeroStat = (mode: FileMode): StatData => ({
   ctimeSeconds: 0,
   ctimeNanoseconds: 0,
