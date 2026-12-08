@@ -461,7 +461,57 @@ describe('pathsLeftAlone', () => {
     });
   });
 
-  describe('Given no kept path', () => {
+  describe('Given a conflict that changes a path under sparse checkout', () => {
+    const changedAt = async (
+      sparse: () => boolean,
+      ...entries: ReadonlyArray<IndexEntry>
+    ): Promise<ReadonlyArray<FilePath>> => [
+      ...(await sut(await buildSeededContext(), {
+        conflicts: [keptConflict('d/f')],
+        kept: new Set(),
+        index: indexOf(...entries),
+        sparse,
+      })),
+    ];
+
+    describe('When the patterns hide it', () => {
+      it('Then one the index marks as checked out is left alone', async () => {
+        // Arrange & Act
+        const result = await changedAt(OUTSIDE, entryOf('d/f', STAGE0_FLAGS));
+
+        // Assert
+        expect(result).toEqual(['d/f']);
+      });
+
+      it('Then one the index marks as skip-worktree is written', async () => {
+        // Arrange & Act
+        const result = await changedAt(OUTSIDE, entryOf('d/f', SKIP_WORKTREE));
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+
+      it('Then one the index does not hold is written, whatever it holds beside it', async () => {
+        // Arrange & Act
+        const result = await changedAt(OUTSIDE, entryOf('d/g', STAGE0_FLAGS));
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+
+    describe('When the patterns select it', () => {
+      it('Then it is written', async () => {
+        // Arrange & Act
+        const result = await changedAt(INSIDE, entryOf('d/f', STAGE0_FLAGS));
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given no kept path and no sparse checkout', () => {
     describe('When the stop picks what it leaves alone', () => {
       it('Then nothing is, and the index is not read', async () => {
         // Arrange

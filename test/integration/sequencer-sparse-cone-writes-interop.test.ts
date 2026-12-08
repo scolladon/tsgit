@@ -1038,7 +1038,146 @@ const KEPT_ROWS: ReadonlyArray<ConflictRow> = KEPT_SEEDS.flatMap(({ type, seed }
   ),
 );
 
+/** Each conflict stops at a/f, where our file holds `ours` and the merge result is another entry. */
+const CHANGED_SEEDS: ReadonlyArray<{
+  readonly type: string;
+  readonly seed: Seed;
+  readonly skipOnWindows?: boolean;
+}> = [
+  {
+    type: 'content',
+    seed: {
+      main: [regular('a/f', 'base\n'), ...BASE_OF_KEPT],
+      other: [regular('a/f', 'theirs\n'), ...BASE_OF_KEPT],
+    },
+  },
+  {
+    type: 'distinct-types',
+    seed: { main: BASE_OF_KEPT, other: [symlink('a/f', 'elsewhere'), ...BASE_OF_KEPT] },
+    skipOnWindows: true,
+  },
+  {
+    type: 'gitlink',
+    seed: { main: BASE_OF_KEPT, other: [gitlink('a/f'), ...BASE_OF_KEPT] },
+  },
+  {
+    type: 'split-rename',
+    seed: {
+      main: [regular('a/source', 'ours\n'), ...BASE_OF_KEPT],
+      other: [{ ...regular('a/theirs', 'ours\n'), mode: '100755' }, ...BASE_OF_KEPT],
+    },
+    skipOnWindows: true,
+  },
+  {
+    type: 'file-directory',
+    seed: {
+      main: [regular('a/f', 'base\n'), ...BASE_OF_KEPT],
+      other: [regular('a/f/x', 'theirs\n'), ...BASE_OF_KEPT],
+    },
+  },
+];
+
+interface ChangedState {
+  readonly state: string;
+  readonly hide?: (dir: string) => void;
+  readonly afterSparse: (dir: string) => void;
+}
+
+const CHANGED_STATES: ReadonlyArray<ChangedState> = [
+  { state: 'clean-outside', afterSparse: presentKept },
+  {
+    state: 'clean-outside-marked',
+    afterSparse: (dir) => writeFiles(dir, { 'a/f': 'ours\n' }),
+  },
+  {
+    state: 'clean-outside-beside-untracked',
+    afterSparse: (dir) => {
+      presentKept(dir);
+      writeFiles(dir, { 'a/mine': 'mine\n' });
+    },
+  },
+  {
+    state: 'deleted-outside',
+    afterSparse: (dir) => {
+      presentKept(dir);
+      removeDirectoryA(dir);
+    },
+  },
+  {
+    state: 'deleted-outside-beside-untracked',
+    afterSparse: (dir) => {
+      presentKept(dir);
+      rmSync(join(dir, 'a', 'f'));
+      writeFiles(dir, { 'a/mine': 'mine\n' });
+    },
+  },
+  { state: 'absent-outside-hidden', afterSparse: nothing },
+  {
+    state: 'clean-outside-hidden',
+    hide: expectingFilesOutside,
+    afterSparse: (dir) => writeFiles(dir, { 'a/f': 'ours\n' }),
+  },
+];
+
+const CHANGED_ROWS: ReadonlyArray<ConflictRow> = CHANGED_SEEDS.flatMap(
+  ({ type, seed, skipOnWindows = false }) =>
+    KEPT_VERBS.flatMap(({ verb, gitArgs, operation }) =>
+      CHANGED_STATES.map(({ state, ...row }) =>
+        conflictRow({
+          id: `${verb}-changed-${type}-${state}`,
+          seed,
+          prepare: advanceAndReset(OURS_KEPT),
+          gitArgs,
+          operation,
+          skipOnWindows,
+          ...row,
+        }),
+      ),
+    ),
+);
+
+/** Local work at the path of a conflict that changes it: the merge is refused before it writes. */
+const CHANGED_REFUSALS = CHANGED_SEEDS.flatMap(({ type, seed, skipOnWindows = false }) =>
+  KEPT_VERBS.flatMap(({ verb, gitArgs, operation }) =>
+    [
+      { state: 'edited', occupy: editedKept },
+      {
+        state: 'directory',
+        occupy: (dir: string) => {
+          rmSync(join(dir, 'a', 'f'));
+          writeFiles(dir, { 'a/f/mine': 'mine\n' });
+        },
+      },
+    ].map(({ state, occupy }) => ({
+      id: `${verb}-changed-${type}-${state}`,
+      seed,
+      occupy,
+      gitArgs,
+      operation,
+      skipOnWindows,
+    })),
+  ),
+);
+
 const CONFLICT_ROWS: ReadonlyArray<ConflictRow> = [
+  ...CHANGED_ROWS,
+  conflictRow({
+    id: 'pick-changed-content-under-link-outside',
+    seed: {
+      main: [regular('a/f', 'base\n'), ...BASE_OF_KEPT],
+      other: [regular('a/f', 'theirs\n'), ...BASE_OF_KEPT],
+    },
+    prepare: advanceAndReset(OURS_KEPT),
+    afterSparse: (dir) => {
+      presentKept(dir);
+      removeDirectoryA(dir);
+      writeFiles(dir, { 'e/mine': 'mine\n' });
+      symlinkSync('e', join(dir, 'a'));
+    },
+    gitArgs: ['cherry-pick', 'other'],
+    operation: pick(['other']),
+    skipOnWindows: true,
+  }),
   ...KEPT_ROWS,
   ...KEPT_GITLINK_ROWS,
   ...UNSELECTED_GITLINK_ROWS,
@@ -1406,6 +1545,49 @@ describe.skipIf(!GIT_AVAILABLE)('sequencer sparse cone writes interop', () => {
           .each(CONFLICT_ROWS.filter((row) => row.skipOnWindows))(
           'Then $id leaves the same index tags and work tree as git',
           conflictRow,
+          ROW_TIMEOUT,
+        );
+      });
+
+      describe('When a conflict would change a path outside the cone that holds local work', () => {
+        const refusedRow = async ({
+          seed,
+          occupy,
+          gitArgs,
+          operation,
+        }: (typeof CHANGED_REFUSALS)[number]) => {
+          // Arrange
+          for (const dir of [pair.peer, pair.ours]) {
+            seedTwin(dir, ignoreCase, seed);
+            advanceAndReset(OURS_KEPT)(dir);
+            hideOutsideCone(dir);
+            presentKept(dir);
+            occupy(dir);
+          }
+
+          // Act
+          const git = gitExitOf(pair.peer, gitArgs);
+          const run = await runTsgit(pair.ours, operation);
+
+          // Assert
+          expect(git.exitCode).not.toBe(0);
+          expect(runGit(['-C', pair.peer, 'ls-files', '-u'])).toBe('');
+          expect(run.outcome).toEqual({ kind: 'error', code: 'WORKING_TREE_DIRTY' });
+          expect(tagged(pair.ours)).toBe(tagged(pair.peer));
+          expect(listing(pair.ours)).toEqual(listing(pair.peer));
+        };
+
+        it.skipIf(!GIT_AVAILABLE).each(CHANGED_REFUSALS.filter((row) => !row.skipOnWindows))(
+          'Then $id is refused and leaves the same index tags and work tree as git',
+          refusedRow,
+          ROW_TIMEOUT,
+        );
+
+        it
+          .skipIf(!GIT_AVAILABLE || process.platform === 'win32')
+          .each(CHANGED_REFUSALS.filter((row) => row.skipOnWindows))(
+          'Then $id is refused and leaves the same index tags and work tree as git',
+          refusedRow,
           ROW_TIMEOUT,
         );
       });

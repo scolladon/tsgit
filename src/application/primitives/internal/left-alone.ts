@@ -1,6 +1,6 @@
 import type { FlatTreeEntry } from '../../../domain/diff/flat-tree.js';
 import { conflictedPaths } from '../../../domain/diff/index.js';
-import type { GitIndex } from '../../../domain/git-index/index.js';
+import type { GitIndex, IndexEntry } from '../../../domain/git-index/index.js';
 import { escapedPathOf } from '../../../domain/git-index/index-path-key.js';
 import { type ConflictFile, conflictFiles } from '../../../domain/merge/conflict-files.js';
 import type { MergeConflict } from '../../../domain/merge/index.js';
@@ -69,19 +69,37 @@ interface ConflictStop {
   readonly sparse: SparseMatcher | undefined;
 }
 
-/** The kept paths of the index's skip-worktree entries at which the merge leaves a file it could check out. */
-const skipWorktreePaths = async ({
+/** The index entries at which the merge leaves a file. */
+const filedEntries = async ({
   conflicts,
-  kept,
   index,
-}: ConflictStop): Promise<ReadonlyArray<FilePath>> => {
+}: ConflictStop): Promise<ReadonlyArray<IndexEntry>> => {
   const filed = new Set(conflicts.flatMap(conflictFiles).map(({ path }) => path));
   const { entries } = await index();
-  return entries
+  return entries.filter((entry) => filed.has(escapedPathOf(entry)));
+};
+
+/** The kept paths of skip-worktree entries the merge could check out. */
+const skipWorktreePaths = (
+  entries: ReadonlyArray<IndexEntry>,
+  { kept }: ConflictStop,
+): ReadonlyArray<FilePath> =>
+  entries
     .filter((entry) => entry.flags.skipWorktree)
     .map(escapedPathOf)
-    .filter((path) => kept.has(path) && filed.has(path) && !hasEscapedBytes(path));
-};
+    .filter((path) => kept.has(path) && !hasEscapedBytes(path));
+
+/** The paths of checked out entries that the patterns no longer select. */
+const newlyHiddenPaths = (
+  entries: ReadonlyArray<IndexEntry>,
+  { sparse }: ConflictStop,
+): ReadonlyArray<FilePath> =>
+  sparse === undefined
+    ? []
+    : entries
+        .filter((entry) => !entry.flags.skipWorktree)
+        .map(escapedPathOf)
+        .filter((path) => !sparse(path));
 
 /**
  * Nothing is looked up or judged beyond a link at a leading directory. A directory at the path, and
@@ -101,15 +119,16 @@ const isCheckedOut = async (
   return isHidden && !occupant.isDirectory;
 };
 
-/** The paths a stop does not write: those kept, but a skip-worktree file the merge checks out. */
+/** The paths a stop does not write: those kept, but a skip-worktree file the merge checks out, and those the patterns now hide. */
 export const pathsLeftAlone = async (
   ctx: Context,
   stop: ConflictStop,
 ): Promise<ReadonlySet<FilePath>> => {
-  if (stop.kept.size === 0) return stop.kept;
+  if (stop.kept.size === 0 && stop.sparse === undefined) return stop.kept;
+  const entries = await filedEntries(stop);
   const scanner = createLeadingPathScanner(ctx);
-  const leftAlone = new Set(stop.kept);
-  for (const path of await skipWorktreePaths(stop)) {
+  const leftAlone = new Set([...stop.kept, ...newlyHiddenPaths(entries, stop)]);
+  for (const path of skipWorktreePaths(entries, stop)) {
     if (await isCheckedOut(ctx, scanner, path, stop.sparse)) leftAlone.delete(path);
   }
   return leftAlone;

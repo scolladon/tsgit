@@ -4059,6 +4059,63 @@ describe('Given sparse checkout selects b only', () => {
     });
   });
 
+  describe('When a path outside the cone itself conflicts and its entry has no skip-worktree bit', () => {
+    const conflictAtOutside = async (
+      ctx: Context,
+      prepare: () => Promise<unknown>,
+      sut: typeof applyMergeToWorktree,
+    ) => {
+      await configure(ctx, CONE_CONFIG, B_ONLY);
+      const base = await treeOf(ctx, { 'a/f': 'f1\n' });
+      const ours = await treeOf(ctx, { 'a/f': 'o1\n' });
+      const theirs = await treeOf(ctx, { 'a/f': 'f2\n' });
+      await prepare();
+      return sut(ctx, {
+        baseTree: base.tree,
+        oursTree: ours.tree,
+        theirsTree: theirs.tree,
+        currentIndex: index([indexEntry('a/f', ours.ids['a/f'] as ObjectId)]),
+      });
+    };
+    const writeOutside = (ctx: Context, content: string) =>
+      ctx.fs.write(`${ctx.layout.workDir}/a/f`, new TextEncoder().encode(content));
+
+    it.each([
+      { title: 'a clean file is removed', content: 'o1\n' },
+      { title: 'a deleted file stays absent', content: undefined },
+    ])('Then the conflict is staged and $title', async ({ content }) => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const sut = applyMergeToWorktree;
+
+      // Act
+      const result = await conflictAtOutside(
+        ctx,
+        async () => content !== undefined && writeOutside(ctx, content),
+        sut,
+      );
+
+      // Assert
+      expect(result.kind).toBe('conflict');
+      if (result.kind !== 'conflict') return;
+      expect(result.indexEntries.map((entry) => entry.flags.stage)).toEqual([1, 2, 3]);
+      expect(await exists(ctx, 'a/f')).toBe(false);
+    });
+
+    it('Then an edited file refuses the merge and stays', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const sut = applyMergeToWorktree;
+
+      // Act
+      const result = await conflictAtOutside(ctx, () => writeOutside(ctx, 'edited\n'), sut);
+
+      // Assert
+      expect(result).toEqual({ kind: 'would-overwrite', localChanges: ['a/f'], untracked: [] });
+      expect(await readWork(ctx, 'a/f')).toBe('edited\n');
+    });
+  });
+
   describe('When sparse checkout is off and b/f conflicts beside a change at a/f', () => {
     it('Then a/f is written as a plain stage-0 entry', async () => {
       // Arrange
