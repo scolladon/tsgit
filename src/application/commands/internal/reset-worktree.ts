@@ -51,6 +51,8 @@ const resetWorktreeToCommit = async (
         ...(matcher !== undefined ? { sparse: matcher } : {}),
       },
       'oneway',
+      // Takes effect with a `headTree` only, which of the modes below rebase's checkout alone gives.
+      'remove',
     );
     await lock.commit(result.newIndexEntries, 'replace', { verified: result.verified });
   } finally {

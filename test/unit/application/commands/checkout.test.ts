@@ -1434,6 +1434,59 @@ describe('checkout — sparse checkout', () => {
       });
     });
   });
+
+  describe('Given an edited skip-worktree file that the target deletes', () => {
+    const seedHidden = async (patterns: string) => {
+      const ctx = await seedRepoOnTwoBranches();
+      await checkout(ctx, { rev: 'feature' });
+      await rm(ctx, ['docs/b.txt']);
+      await commit(ctx, { message: 'on-feature', author });
+      await enableSparseSrcOnly(ctx);
+      await checkout(ctx, { rev: 'main' });
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, patterns);
+      await updateConfigEntries(ctx, [
+        { section: 'sparse', key: 'expectFilesOutsideOfPatterns', value: 'true' },
+      ]);
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/docs/b.txt`, 'edited');
+      return ctx;
+    };
+
+    const OUTSIDE = '/*\n!/*/\n/src/\n';
+    const INSIDE = `${OUTSIDE}/docs/\n`;
+
+    describe('When checkout switches to the target and the patterns hide the file', () => {
+      it('Then the file is deleted', async () => {
+        // Arrange
+        const ctx = await seedHidden(OUTSIDE);
+        const sut = checkout;
+
+        // Act
+        await sut(ctx, { rev: 'feature' });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs/b.txt`)).toBe(false);
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(['src/a.txt']);
+      });
+    });
+
+    describe.each([
+      { label: 'is forced', patterns: OUTSIDE, options: { force: true } },
+      { label: 'finds the patterns select the file', patterns: INSIDE, options: {} },
+    ])('When checkout switches to the target and $label', ({ patterns, options }) => {
+      it('Then the edit stays and the path leaves the index', async () => {
+        // Arrange
+        const ctx = await seedHidden(patterns);
+        const sut = checkout;
+
+        // Act
+        await sut(ctx, { rev: 'feature', ...options });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/docs/b.txt`)).toBe('edited');
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(['src/a.txt']);
+      });
+    });
+  });
 });
 
 import { asBareContext, recordingProgress, withProgress } from './fixtures.js';

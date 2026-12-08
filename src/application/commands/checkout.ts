@@ -427,7 +427,7 @@ const materializeSwitch = async (
   try {
     const { currentIndex, verified } = await switchIndex(ctx, request.opts);
     const materializeOpts = await switchMaterializeOpts(ctx, request, currentIndex);
-    const result = await materializeTreeJudging(ctx, materializeOpts, 'oneway');
+    const result = await materializeTreeJudging(ctx, materializeOpts, 'oneway', 'remove');
     await lock.commit(result.newIndexEntries, 'replace', {
       verified: verified ?? result.verified,
     });

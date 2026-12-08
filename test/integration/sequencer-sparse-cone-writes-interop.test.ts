@@ -1504,6 +1504,71 @@ const HIDDEN_DELETION_ROUTE_ROWS: ReadonlyArray<ReplayRow> = [
   }),
 ];
 
+const REBASE_VERB = {
+  verb: 'rebase',
+  gitArgs: ['rebase', '-q', 'other'],
+  operation: (repo: Repository) => repo.rebase.run({ upstream: 'other' }),
+};
+
+/** Where a rebase moves onto an upstream that deletes a hidden file, with the user's edit of it. */
+const REBASE_HIDDEN_DELETION_ROWS: ReadonlyArray<ReplayRow> = [
+  REBASE_VERB,
+  { ...REBASE_VERB, verb: 'rebase-fast-forward', prepare: nothing },
+].map(({ verb, ...row }) =>
+  hiddenDeletionRow({
+    id: `${verb}-edited-hidden-deleted`,
+    seed: DELETED_SEED,
+    fileKept: false,
+    ...row,
+  }),
+);
+
+/** `other` changes b/f, then deletes a/f. */
+const deletedLast = (dir: string): void => {
+  const main = runGit(['-C', dir, 'rev-parse', 'main']).trim();
+  const changed = commitOn(dir, IN_CONE_CONFLICT, main);
+  const deleted = commitOn(
+    dir,
+    IN_CONE_CONFLICT.filter(({ path }) => path !== 'a/f'),
+    changed,
+  );
+  runGit(['-C', dir, 'update-ref', 'refs/heads/other', deleted]);
+  runGit(['-C', dir, 'reset', '-q', '--hard', 'HEAD']);
+  checkoutOther(dir);
+};
+
+/** Stops before the deletion, so that the next pick is a fast-forward over the edit made here. */
+const stoppedBeforeDeletion = (dir: string): void => {
+  expectingFilesOutside(dir);
+  const todo = join(dir, '.git', 'planned-todo');
+  const oids = runGit(['-C', dir, 'rev-list', '--reverse', 'main..other']).trim().split('\n');
+  writeFileSync(todo, `edit ${oids[0]}\npick ${oids[1]}\n`);
+  tryRunGitWithExit(['-C', dir, 'rebase', '-q', '-i', 'main'], {
+    env: { ...COMMIT_ENV, GIT_SEQUENCE_EDITOR: `cp '${todo.replaceAll('\\', '/')}'` },
+  });
+  editedKept(dir);
+};
+
+const PICK_FAST_FORWARD_DELETION_ROW = hiddenDeletionRow({
+  id: 'rebase-pick-fast-forward-edited-hidden-deleted',
+  seed: DELETED_SEED,
+  prepare: deletedLast,
+  afterSparse: stoppedBeforeDeletion,
+  fileKept: false,
+  gitArgs: ['rebase', '--continue'],
+  operation: (repo) => repo.rebase.continue(),
+});
+
+const ABORT_LEAVES_HIDDEN_ROW = hiddenDeletionRow({
+  id: 'rebase-abort-edited-hidden-deleted-left',
+  seed: DELETED_SEED,
+  prepare: deletedLast,
+  afterSparse: stoppedBeforeDeletion,
+  fileKept: true,
+  gitArgs: ['rebase', '--abort'],
+  operation: (repo) => repo.rebase.abort(),
+});
+
 const cleanHidden = (dir: string): void => {
   expectingFilesOutside(dir);
   writeFiles(dir, { 'a/f': 'f1\n' });
@@ -1551,22 +1616,28 @@ const editedBeyondLink = (dir: string): void => {
 };
 
 /** Nothing is deleted through a link standing at a leading directory of the hidden file. */
-const HIDDEN_BEYOND_LINK_ROWS: ReadonlyArray<ReplayRow> = [PICK_VERB, FAST_FORWARD].map(
-  ({ verb, ...row }) =>
-    hiddenDeletionRow({
-      id: `${verb}-hidden-deleted-beyond-a-link`,
-      seed: DELETED_SEED,
-      afterSparse: editedBeyondLink,
-      fileKept: true,
-      posixOnly: true,
-      ...row,
-    }),
+const HIDDEN_BEYOND_LINK_ROWS: ReadonlyArray<ReplayRow> = [
+  PICK_VERB,
+  FAST_FORWARD,
+  REBASE_VERB,
+].map(({ verb, ...row }) =>
+  hiddenDeletionRow({
+    id: `${verb}-hidden-deleted-beyond-a-link`,
+    seed: DELETED_SEED,
+    afterSparse: editedBeyondLink,
+    fileKept: true,
+    posixOnly: true,
+    ...row,
+  }),
 );
 
 const ALL_REPLAY_ROWS = [
   ...REPLAY_ROWS,
   ...HIDDEN_DELETION_ROWS,
   ...HIDDEN_DELETION_ROUTE_ROWS,
+  ...REBASE_HIDDEN_DELETION_ROWS,
+  PICK_FAST_FORWARD_DELETION_ROW,
+  ABORT_LEAVES_HIDDEN_ROW,
   ...HIDDEN_LEFT_ROWS,
   ...HIDDEN_BEYOND_LINK_ROWS,
 ];
