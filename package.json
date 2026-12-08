@@ -1385,7 +1385,7 @@
     "jscpd": "5.4.3",
     "knip": "6.33.0",
     "lint-staged": "17.7.0",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.11",
     "rollup": "4.70.0",
     "rollup-plugin-dts": "6.5.1",
     "rollup-plugin-visualizer": "7.3.0",
