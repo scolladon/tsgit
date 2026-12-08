@@ -1554,6 +1554,7 @@ interface LocalStateRow {
   readonly scenario: GitlinkScenario;
   readonly disturb: (dir: string) => void;
   readonly survivor: string | undefined;
+  readonly refusal: 'WORKING_TREE_DIRTY' | undefined;
 }
 
 const editFile = (dir: string): void => writeFileSync(path.join(dir, 'p'), 'edited\n');
@@ -1592,6 +1593,7 @@ const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
     scenario: FILE_AGAINST_GITLINK,
     disturb: editFile,
     survivor: 'p',
+    refusal: 'WORKING_TREE_DIRTY',
   },
   {
     label: 'files in our submodule directory against their file',
@@ -1599,6 +1601,7 @@ const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
     scenario: GITLINK_AGAINST_FILE,
     disturb: fillDirectory,
     survivor: 'p/inner.txt',
+    refusal: undefined,
   },
   {
     label: 'files in our submodule directory against their symlink',
@@ -1606,6 +1609,7 @@ const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
     scenario: GITLINK_AGAINST_SYMLINK,
     disturb: fillDirectory,
     survivor: 'p/inner.txt',
+    refusal: undefined,
   },
   {
     label: 'a directory of files where our file is tracked, merge',
@@ -1613,6 +1617,7 @@ const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
     scenario: FILE_AGAINST_GITLINK,
     disturb: replaceByDirectory,
     survivor: undefined,
+    refusal: 'WORKING_TREE_DIRTY',
   },
   {
     label: 'a directory of files where our file is tracked, cherry-pick',
@@ -1620,6 +1625,7 @@ const LOCAL_STATE_ROWS: ReadonlyArray<LocalStateRow> = [
     scenario: FILE_AGAINST_GITLINK,
     disturb: replaceByDirectory,
     survivor: 'p/inner.txt',
+    refusal: 'WORKING_TREE_DIRTY',
   },
 ];
 
@@ -1639,7 +1645,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
 
     describe.each(LOCAL_STATE_ROWS)(
       'Given $label',
-      ({ operation, scenario, disturb, survivor }) => {
+      ({ operation, scenario, disturb, survivor, refusal }) => {
         describe('When both tools run the operation', () => {
           it('Then the index and the files match git and the survivor is kept', async () => {
             // Arrange
@@ -1656,18 +1662,15 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
             const peerResult = tryRunGitWithExit(['-C', peer, ...GIT_ARGS[operation]], {
               env: DATED_ENV,
             });
-            const refusal = await sut(repo, operation).then(
+            const thrown = await sut(repo, operation).then(
               () => undefined,
-              (error: unknown) => error,
+              (error: { readonly data: { readonly code: string } }) => error.data.code,
             );
             await repo.dispose();
 
             // Assert
             expect(peerResult.exitCode).not.toBe(0);
-            expect(
-              refusal === undefined ||
-                typeof (refusal as { data?: { code?: unknown } }).data?.code === 'string',
-            ).toBe(true);
+            expect(thrown).toBe(refusal);
             expect(lsStage(ours)).toBe(lsStage(peer));
             expect(snapshotOf(ours)).toEqual(snapshotOf(peer));
             if (survivor !== undefined) {
