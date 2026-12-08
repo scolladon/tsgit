@@ -26517,7 +26517,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Blob settled without a content merge when only the modes clash; the file holds it, the stages keep their own."
+										"text": "Blob settled without a content merge, when only the modes clash or a directory\nrename moved the file; the file holds it, the stages keep their own."
 									}
 								]
 							},
@@ -26549,7 +26549,15 @@
 									},
 									{
 										"kind": "text",
-										"text": " conflicts (theirs' mode when only\ntheirs diverged from the base, ours' otherwise). The working tree is\nmaterialised with this mode; the per-side stage entries keep their own."
+										"text": " and "
+									},
+									{
+										"kind": "code",
+										"text": "`file-location`"
+									},
+									{
+										"kind": "text",
+										"text": " conflicts (theirs'\nmode when only theirs diverged from the base, ours' otherwise). The working\ntree is materialised with this mode; the per-side stage entries keep their own."
 									}
 								]
 							},

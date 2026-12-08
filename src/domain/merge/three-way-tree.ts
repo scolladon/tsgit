@@ -657,7 +657,7 @@ function asFileLocation(
   path: FilePath,
   entries: ReadonlyArray<FlatTreeEntry | undefined>,
 ): MergeOutcome {
-  if (outcome.status === 'conflict') return outcome;
+  if (outcome.status === 'conflict' || outcome.status === 'resolved-deleted') return outcome;
   const [base, our, their] = entries;
   return conflictOutcome({
     type: 'file-location',
@@ -665,6 +665,10 @@ function asFileLocation(
     ...sideIdsAt('base', base),
     ...sideIdsAt('our', our),
     ...sideIdsAt('their', their),
+    ...(outcome.status === 'resolved-merged'
+      ? { conflictContent: outcome.bytes }
+      : { mergedId: outcome.id }),
+    mergedMode: outcome.mode,
   });
 }
 

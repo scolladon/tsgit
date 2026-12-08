@@ -2566,6 +2566,77 @@ describe('mergeTrees — directory renames', () => {
             path: 'newdir/c',
             ourId: ID_C,
             ourMode: FILE_MODE.REGULAR,
+            mergedId: ID_C,
+            mergedMode: FILE_MODE.REGULAR,
+          },
+        ]);
+      });
+    });
+  });
+
+  describe('Given ours renamed a file into a directory theirs renamed, and theirs changed the file', () => {
+    const MERGED = new Uint8Array([7]);
+
+    describe.each([
+      {
+        change: 'content',
+        our: entry(ID_A),
+        their: entry(ID_D),
+        merged: { mergedId: ID_D, mergedMode: FILE_MODE.REGULAR },
+      },
+      {
+        change: 'mode',
+        our: entry(ID_A),
+        their: entry(ID_A, FILE_MODE.EXECUTABLE),
+        merged: { mergedId: ID_A, mergedMode: FILE_MODE.EXECUTABLE },
+      },
+      {
+        change: 'content and mode, ours the content too',
+        our: entry(ID_C),
+        their: entry(ID_D, FILE_MODE.EXECUTABLE),
+        merged: { conflictContent: MERGED, mergedMode: FILE_MODE.EXECUTABLE },
+      },
+    ])('When mergeTrees is called and theirs changed the $change', ({ our, their, merged }) => {
+      it('Then the moved file holds the merged result and each stage its own side', async () => {
+        // Arrange
+        const renamedBase = tree([
+          ['dir/a', entry(ID_A)],
+          ['dir/b', entry(ID_B)],
+          ['e/y', entry(ID_A)],
+        ]);
+        const into = tree([
+          ['dir/a', entry(ID_A)],
+          ['dir/b', entry(ID_B)],
+          ['dir/n', our],
+        ]);
+        const moved = tree([
+          ['e/y', their],
+          ['newdir/a', entry(ID_A)],
+          ['newdir/b', entry(ID_B)],
+        ]);
+        const renames = {
+          ours: [{ oldPath: 'e/y' as FilePath, newPath: 'dir/n' as FilePath }],
+          theirs: DIR_MOVE,
+          directoryRenames: 'conflict',
+        } as const;
+        const merger: ContentMerger = () => ({ status: 'clean', bytes: MERGED });
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(renamedBase, into, moved, merger, DEFAULT_MERGE_LABELS, renames);
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          {
+            type: 'file-location',
+            path: 'newdir/n',
+            baseId: ID_A,
+            baseMode: FILE_MODE.REGULAR,
+            ourId: our.id,
+            ourMode: our.mode,
+            theirId: their.id,
+            theirMode: their.mode,
+            ...merged,
           },
         ]);
       });

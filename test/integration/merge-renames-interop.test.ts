@@ -638,6 +638,72 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
     },
   );
 
+  const WITH_E = [...IN_DIR, put('e/y', 'A\nB\nC\nD\nE\nF\nG\nH\n')] as const;
+  const MOVE_INTO_DIR = [mv('e/y', 'dir/n')] as const;
+  const MOVE_DIR = [mv('dir', 'newdir')] as const;
+  describe.each([
+    [
+      'theirs edits the file and renames the directory',
+      [...MOVE_DIR, change('e/y', 'H\n', 'theirs\n')],
+      MOVE_INTO_DIR,
+      false,
+    ],
+    [
+      'theirs makes the file executable and renames the directory',
+      [...MOVE_DIR, chmodX('e/y')],
+      MOVE_INTO_DIR,
+      true,
+    ],
+    [
+      'both edit the file apart and theirs renames the directory',
+      [...MOVE_DIR, change('e/y', 'H\n', 'theirs\n')],
+      [...MOVE_INTO_DIR, change('dir/n', 'A\n', 'ours\n')],
+      false,
+    ],
+    [
+      'ours edits the file and renames the directory',
+      MOVE_INTO_DIR,
+      [...MOVE_DIR, change('e/y', 'H\n', 'ours\n')],
+      false,
+    ],
+    [
+      'ours makes the file executable and renames the directory',
+      MOVE_INTO_DIR,
+      [...MOVE_DIR, chmodX('e/y')],
+      true,
+    ],
+  ] as const)(
+    'Given one side renames a file into a directory the other renames, where %s',
+    (_label, sideSteps, mainSteps, posixOnly) => {
+      describe.each(['merge', 'cherry-pick'] as const)('When both tools run %s', (command) => {
+        it.skipIf(posixOnly && process.platform === 'win32')(
+          'Then both stop with the same stages and the merged file at its moved path',
+          async () => {
+            // Arrange
+            const theirs = buildScenario(sideSteps, mainSteps, WITH_E);
+            const ours = await copyOf(theirs);
+            const peer = tryRunGitWithExit(['-C', theirs, command, 'side'], { env: DATED_ENV });
+            const repo = await openRepository({ cwd: ours });
+            const sut = {
+              merge: () => repo.merge.run({ rev: 'side', author: IDENTITY, committer: IDENTITY }),
+              'cherry-pick': () => repo.cherryPick.run({ commits: ['side'] }),
+            }[command];
+
+            // Act
+            const result = await sut();
+            await repo.dispose();
+
+            // Assert
+            expect([peer.exitCode, result.kind]).toEqual([1, 'conflict']);
+            expect(existsSync(path.join(theirs, 'newdir/n'))).toBe(true);
+            expect(snapshot(ours)).toEqual(snapshot(theirs));
+            expect(autoMergeOf(ours)).toBe(autoMergeOf(theirs));
+          },
+        );
+      });
+    },
+  );
+
   const RENAME_DELETE = [[rm('big')], [mv('big', 'big2')], []] as const;
   const RENAMED_APART = [[mv('big', 'b')], [mv('big', 'a')], []] as const;
   const DIRECTORY_RENAME = [
