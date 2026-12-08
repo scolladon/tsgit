@@ -2313,6 +2313,131 @@ describe('merge — guard rails', () => {
     });
   });
 
+  describe('Given a clean merge', () => {
+    describe('When merge runs', () => {
+      it('Then the merge commit object records both parents', async () => {
+        // Arrange — diverged histories; assert the commit OBJECT's parents
+        // (commitData.parents), not just the result envelope.
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'a');
+        await add(ctx, ['a.txt']);
+        await commit(ctx, { message: 'base', author });
+        const preMain = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        await branchCreate(ctx, { name: 'feature' });
+        await checkout(ctx, { rev: 'feature' });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b.txt`, 'b');
+        await add(ctx, ['b.txt']);
+        const featureTip = await commit(ctx, { message: 'on-feature', author });
+        await checkout(ctx, { rev: 'main' });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/c.txt`, 'c');
+        await add(ctx, ['c.txt']);
+        const mainTip = await commit(ctx, { message: 'on-main', author });
+
+        // Act
+        const result = await mergeRun(ctx, { rev: 'feature', author });
+
+        // Assert — exactly [ourId, theirId]; not an empty parents array.
+        expect(result.kind).toBe('merge');
+        if (result.kind !== 'merge') throw new Error('expected merge kind');
+        const mergeCommit = await readObject(ctx, result.id);
+        if (mergeCommit.type !== 'commit') throw new Error('not a commit');
+        expect(mergeCommit.data.parents).toEqual([mainTip.id, featureTip.id]);
+        expect(mergeCommit.data.parents).not.toEqual([]);
+        expect(preMain).not.toBe(mainTip.id);
+      });
+    });
+  });
+});
+
+describe('merge — updateRef CAS guard', () => {
+  // Patch readUtf8 so the SECOND read of `refs/heads/main` (the updateRef
+  // CAS read) returns a fabricated id, simulating a concurrent ref move.
+  // resolveRef reads it once first; the CAS reads it again.
+  /** The reads of `main` the local-changes snapshot adds before the merge commit's own. */
+  const SNAPSHOT_HEAD_READS = 1;
+
+  const patchStaleMainRef = (
+    ctx: ReturnType<typeof createMemoryContext>,
+    readsBeforeStale = 1,
+  ): void => {
+    const refPath = `${ctx.layout.gitDir}/refs/heads/main`;
+    const staleId = '1'.repeat(40);
+    let mainReads = 0;
+    const original = ctx.fs.openWithNoFollow.bind(ctx.fs);
+    (ctx.fs as { openWithNoFollow: typeof original }).openWithNoFollow = async (path, mode) => {
+      if (path !== refPath) return original(path, mode);
+      mainReads += 1;
+      if (mainReads > readsBeforeStale) await ctx.fs.writeUtf8(refPath, `${staleId}\n`);
+      return original(path, mode);
+    };
+  };
+
+  describe('Given the branch ref moved before a fast-forward updateRef', () => {
+    describe('When merge runs', () => {
+      it('Then throws REF_UPDATE_CONFLICT (expected guard)', async () => {
+        // Arrange — fast-forward setup.
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'a');
+        await add(ctx, ['a.txt']);
+        await commit(ctx, { message: 'first', author });
+        await branchCreate(ctx, { name: 'feature' });
+        await checkout(ctx, { rev: 'feature' });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b.txt`, 'b');
+        await add(ctx, ['b.txt']);
+        await commit(ctx, { message: 'second', author });
+        await checkout(ctx, { rev: 'main' });
+        patchStaleMainRef(ctx);
+
+        // Act
+        let caught: unknown;
+        try {
+          await mergeRun(ctx, { rev: 'feature' });
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert — the `{ expected: ourId }` CAS rejects the stale ref.
+        expect((caught as { data?: { code?: string } })?.data?.code).toBe('REF_UPDATE_CONFLICT');
+      });
+    });
+  });
+
+  describe('Given the branch ref moved before a clean-merge updateRef', () => {
+    describe('When merge runs', () => {
+      it('Then throws REF_UPDATE_CONFLICT (expected guard)', async () => {
+        // Arrange — diverged histories → clean merge → commitCleanMerge's updateRef.
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'a');
+        await add(ctx, ['a.txt']);
+        await commit(ctx, { message: 'base', author });
+        await branchCreate(ctx, { name: 'feature' });
+        await checkout(ctx, { rev: 'feature' });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b.txt`, 'b');
+        await add(ctx, ['b.txt']);
+        await commit(ctx, { message: 'on-feature', author });
+        await checkout(ctx, { rev: 'main' });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/c.txt`, 'c');
+        await add(ctx, ['c.txt']);
+        await commit(ctx, { message: 'on-main', author });
+        patchStaleMainRef(ctx, SNAPSHOT_HEAD_READS + 1);
+
+        // Act
+        let caught: unknown;
+        try {
+          await mergeRun(ctx, { rev: 'feature', author });
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as { data?: { code?: string } })?.data?.code).toBe('REF_UPDATE_CONFLICT');
+      });
+    });
+  });
+
   describe('Given a working-tree write fails mid conflict-persist', () => {
     describe('When merge runs', () => {
       it('Then the index lock is released so a retry is not RESOURCE_LOCKED', async () => {
