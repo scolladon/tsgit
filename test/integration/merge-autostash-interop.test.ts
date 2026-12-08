@@ -17,6 +17,7 @@
  *   interopSurface: mergeState, reflog
  */
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -73,7 +74,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-type Shape = 'fast-forward' | 'clean' | 'conflict';
+type Shape = 'fast-forward' | 'clean' | 'conflict' | 'mode-only' | 'mode-only-driver';
 
 /** side rewrites f; main stays (fast-forward), adds g (clean) or rewrites f (conflict); u is dirtied. */
 const shape = (dir: string, kind: Shape): void => {
@@ -87,6 +88,29 @@ const shape = (dir: string, kind: Shape): void => {
   writeFileSync(path.join(dir, 'u'), 'dirty\n');
 };
 
+const BINARY_BASE = Buffer.from([0, 98, 97, 115, 101, 10]);
+const BINARY_DIRTY = Buffer.from([0, 100, 105, 114, 116, 121, 10]);
+
+/** side makes the binary f executable; main adds g; the work tree holds a binary edit of f. */
+const modeOnlyShape = (dir: string, kind: Shape): void => {
+  if (kind === 'mode-only-driver') {
+    writeFileSync(path.join(dir, '.gitattributes'), 'f merge=custom\n');
+    dated(dir, 'config', 'merge.custom.driver', 'touch driver-ran');
+    dated(dir, 'add', '.gitattributes');
+    dated(dir, 'commit', '-q', '-m', 'attributes');
+  }
+  writeFileSync(path.join(dir, 'f'), BINARY_BASE);
+  dated(dir, 'add', 'f');
+  dated(dir, 'commit', '-q', '-m', 'f base');
+  dated(dir, 'checkout', '-q', '-b', 'side');
+  chmodSync(path.join(dir, 'f'), 0o755);
+  dated(dir, 'update-index', '--chmod=+x', 'f');
+  dated(dir, 'commit', '-q', '-m', 'f executable');
+  dated(dir, 'checkout', '-q', 'main');
+  commitFile(dir, 'g', 'main\n');
+  writeFileSync(path.join(dir, 'f'), BINARY_DIRTY);
+};
+
 const setUp = (label: string, kind: Shape) => {
   const dirs = {
     ours: path.join(root, `${label}-ours`),
@@ -96,7 +120,8 @@ const setUp = (label: string, kind: Shape) => {
     runGit(['init', '-q', '-b', 'main', dir], { env: DATED_ENV });
     dated(dir, 'config', 'user.name', 't');
     dated(dir, 'config', 'user.email', 't@t');
-    shape(dir, kind);
+    if (kind === 'mode-only' || kind === 'mode-only-driver') modeOnlyShape(dir, kind);
+    else shape(dir, kind);
   }
   return dirs;
 };
@@ -112,7 +137,10 @@ const state = (dir: string) => ({
   autostash: readGit(dir, 'MERGE_AUTOSTASH'),
   mergeHead: readGit(dir, 'MERGE_HEAD'),
   status: git(dir, 'status', '--porcelain'),
-  u: readFileSync(path.join(dir, 'u'), 'utf8'),
+  u: existsSync(path.join(dir, 'u')) ? readFileSync(path.join(dir, 'u'), 'utf8') : undefined,
+  f: readFileSync(path.join(dir, 'f')).toString('latin1'),
+  fMode: git(dir, 'ls-files', '-s', 'f'),
+  unmerged: git(dir, 'ls-files', '-u'),
 });
 
 const tsgitAt = (dir: string): Context => {
@@ -175,6 +203,30 @@ describe.skipIf(!GIT_AVAILABLE)('merge --autostash interop', () => {
       expect(kept(dirs.ours)).toEqual(kept(dirs.theirs));
     });
   });
+
+  describe.each([{ kind: 'mode-only' as const }, { kind: 'mode-only-driver' as const }])(
+    'Given a binary edit and an upstream that only made it executable, with $kind',
+    ({ kind }) => {
+      describe('When both tools merge with autostash', () => {
+        it.skipIf(process.platform === 'win32')(
+          'Then the stash and the refs agree, no stage 1-3 is left and no driver ran',
+          async () => {
+            // Arrange
+            const dirs = setUp(`merge-${kind}`, kind);
+            const sut = mergeBoth;
+
+            // Act
+            await sut(dirs);
+
+            // Assert
+            expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+            expect(state(dirs.ours).unmerged).toBe('');
+            expect(existsSync(path.join(dirs.ours, 'driver-ran'))).toBe(false);
+          },
+        );
+      });
+    },
+  );
 
   describe.each([
     { kind: 'fast-forward' as const },

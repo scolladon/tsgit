@@ -27,6 +27,7 @@ import { hashBlob } from '../../../../src/application/primitives/hash-blob.js';
 import * as convertBlobMod from '../../../../src/application/primitives/internal/convert-blob.js';
 import { indexEntryFromStat } from '../../../../src/application/primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
+import { forgetLooseOidPrefix } from '../../../../src/application/primitives/internal/loose-oid-cache.js';
 import * as writeFileMod from '../../../../src/application/primitives/internal/write-working-tree-file.js';
 import * as trustMod from '../../../../src/application/primitives/read-executable-bit-trust.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
@@ -54,6 +55,7 @@ import type {
   CommandRunner,
 } from '../../../../src/ports/command-runner.js';
 import { type Context, createSession } from '../../../../src/ports/context.js';
+import type { PromisorRemote } from '../../../../src/ports/promisor.js';
 import { refuseReadOnSymlink, serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 import { asBareContext } from './fixtures.js';
 
@@ -5675,6 +5677,292 @@ describe('Given intent-to-add entries in the index', () => {
         untracked: [],
       });
       expect(await stashRefExists(ctx)).toBe(false);
+    });
+  });
+});
+
+describe('a snapshot of local changes beside a missing blob', () => {
+  const setUpTree = async (): Promise<Context> => {
+    const ctx = createMemoryContext();
+    await init(ctx);
+    for (const path of ['d/f', 'd/g', 'd/s/h', 'q', 'e/y', 'z']) {
+      await write(ctx, path, `${path}\n`);
+    }
+    await add(ctx, ['d/f', 'd/g', 'd/s/h', 'q', 'e/y', 'z']);
+    await commit(ctx, { message: 'base', author });
+    return ctx;
+  };
+
+  const blobIdOf = async (ctx: Context, path: string): Promise<ObjectId> => {
+    const entry = (await readIndex(ctx)).entries.find((e) => e.path === path);
+    return (entry as IndexEntry).id;
+  };
+
+  const loseBlob = async (ctx: Context, path: string): Promise<ObjectId> => {
+    const id = await blobIdOf(ctx, path);
+    await ctx.fs.rm(`${ctx.layout.gitDir}/objects/${id.slice(0, 2)}/${id.slice(2)}`);
+    forgetLooseOidPrefix(ctx, id);
+    return id;
+  };
+
+  describe('Given a blob missing beside the edited file in its own directory', () => {
+    describe('When stash push runs', () => {
+      it('Then it refuses with the missing id and leaves the edit and no stash ref', async () => {
+        // Arrange
+        const ctx = await setUpTree();
+        const missing = await loseBlob(ctx, 'd/g');
+        await write(ctx, 'd/f', 'edited\n');
+        const sut = stashPush;
+
+        // Act
+        const data = await refusalDataOf(() => sut(ctx, {}));
+
+        // Assert
+        expect(data).toEqual({ code: 'OBJECT_NOT_FOUND', id: missing });
+        expect(await read(ctx, 'd/f')).toBe('edited\n');
+        expect(await readStashStack(ctx)).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a blob missing in a directory above the edited file', () => {
+    describe('When stash push runs', () => {
+      it.each([
+        { lost: 'd/g', edited: 'd/s/h' },
+        { lost: 'z', edited: 'd/f' },
+      ])(
+        'Then it refuses with the id of $lost for an edit of $edited',
+        async ({ lost, edited }) => {
+          // Arrange
+          const ctx = await setUpTree();
+          const missing = await loseBlob(ctx, lost);
+          await write(ctx, edited, 'edited\n');
+          const sut = stashPush;
+
+          // Act
+          const data = await refusalDataOf(() => sut(ctx, {}));
+
+          // Assert
+          expect(data).toEqual({ code: 'OBJECT_NOT_FOUND', id: missing });
+          expect(await readStashStack(ctx)).toEqual([]);
+        },
+      );
+    });
+  });
+
+  describe('Given a blob missing beside a staged change', () => {
+    describe('When stash push runs', () => {
+      it.each([
+        {
+          title: 'an edit',
+          stage: async (ctx: Context) => {
+            await write(ctx, 'd/f', 'edited\n');
+            await add(ctx, ['d/f']);
+          },
+        },
+        {
+          title: 'an addition',
+          stage: async (ctx: Context) => {
+            await write(ctx, 'd/n', 'new\n');
+            await add(ctx, ['d/n']);
+          },
+        },
+        { title: 'a removal', stage: (ctx: Context) => rm(ctx, ['d/f']) },
+        {
+          title: 'a removal from the index',
+          stage: (ctx: Context) => rm(ctx, ['d/f'], { cached: true }),
+        },
+        {
+          title: 'an edit below',
+          stage: async (ctx: Context) => {
+            await write(ctx, 'd/s/h', 'edited\n');
+            await add(ctx, ['d/s/h']);
+          },
+        },
+      ])('Then it refuses for $title', async ({ stage }) => {
+        // Arrange
+        const ctx = await setUpTree();
+        const missing = await loseBlob(ctx, 'd/g');
+        await stage(ctx);
+        const sut = stashPush;
+
+        // Act
+        const data = await refusalDataOf(() => sut(ctx, {}));
+
+        // Assert
+        expect(data).toEqual({ code: 'OBJECT_NOT_FOUND', id: missing });
+        expect(await readStashStack(ctx)).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a skip-worktree blob missing beside an edit', () => {
+    const skipWorktree = async (ctx: Context, path: string): Promise<void> => {
+      const lock = await acquireIndexLock(ctx);
+      await lock.commit(
+        (await readIndex(ctx)).entries.map((e) =>
+          e.path === path ? { ...e, flags: { ...e.flags, skipWorktree: true } } : e,
+        ),
+        'replace',
+      );
+    };
+
+    const askedForNothing: PromisorRemote = {
+      fetch: async () => {
+        throw new Error('the promisor was asked');
+      },
+    };
+
+    const arrange = async (): Promise<{ ctx: Context; missing: ObjectId }> => {
+      const ctx = await setUpTree();
+      await skipWorktree(ctx, 'd/g');
+      const missing = await loseBlob(ctx, 'd/g');
+      await write(ctx, 'd/f', 'edited\n');
+      return { ctx, missing };
+    };
+
+    describe('When stash push runs in a partial clone', () => {
+      it('Then it saves and never asks the promisor', async () => {
+        // Arrange
+        const { ctx } = await arrange();
+        await updateConfigEntries(ctx, [
+          { section: 'remote', subsection: 'o', key: 'promisor', value: 'true' },
+        ]);
+        const sut = stashPush;
+
+        // Act
+        const result = await sut({ ...ctx, promisor: askedForNothing }, {});
+
+        // Assert
+        expect(result.kind).toBe('saved');
+      });
+    });
+
+    describe('When stash push runs with no promisor remote configured', () => {
+      it('Then it refuses with the missing id', async () => {
+        // Arrange
+        const { ctx, missing } = await arrange();
+        const sut = stashPush;
+
+        // Act
+        const data = await refusalDataOf(() => sut(ctx, {}));
+
+        // Assert
+        expect(data).toEqual({ code: 'OBJECT_NOT_FOUND', id: missing });
+      });
+    });
+  });
+
+  describe('Given a blob missing outside every rebuilt directory', () => {
+    describe('When stash push runs', () => {
+      it.each([
+        {
+          title: 'below the edit',
+          lost: 'd/s/h',
+          change: (ctx: Context) => write(ctx, 'd/f', 'edited\n'),
+        },
+        {
+          title: 'in another directory',
+          lost: 'd/g',
+          change: (ctx: Context) => write(ctx, 'e/y', 'edited\n'),
+        },
+        {
+          title: 'beside a root edit',
+          lost: 'd/g',
+          change: (ctx: Context) => write(ctx, 'q', 'edited\n'),
+        },
+        {
+          title: 'beside a staged root edit',
+          lost: 'd/g',
+          change: async (ctx: Context) => {
+            await write(ctx, 'q', 'edited\n');
+            await add(ctx, ['q']);
+          },
+        },
+        {
+          title: 'beside a root deletion',
+          lost: 'd/g',
+          change: (ctx: Context) => ctx.fs.rm(`${ctx.layout.workDir}/q`),
+        },
+        {
+          title: 'beside a directory standing where the edited file was',
+          lost: 'd/g',
+          change: async (ctx: Context) => {
+            await ctx.fs.rm(`${ctx.layout.workDir}/d/f`);
+            await write(ctx, 'd/f/x', 'untracked\n');
+          },
+        },
+      ])('Then it saves when the blob is lost $title', async ({ lost, change }) => {
+        // Arrange
+        const ctx = await setUpTree();
+        await loseBlob(ctx, lost);
+        await change(ctx);
+        const sut = stashPush;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(result.kind).toBe('saved');
+      });
+    });
+  });
+
+  describe('Given a gitlink beside the edit whose commit is no blob of the store', () => {
+    describe('When stash push runs', () => {
+      it('Then it saves', async () => {
+        // Arrange
+        const ctx = await setUpTree();
+        await checkOutSubmoduleAt(ctx, GITLINK_A);
+        await stageGitlink(ctx, FILE_MODE.GITLINK, GITLINK_A);
+        await commit(ctx, { message: 'add submodule', author });
+        await write(ctx, 'd/f', 'edited\n');
+        const sut = stashPush;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(result.kind).toBe('saved');
+      });
+    });
+  });
+
+  describe('Given only an untracked file to save beside a missing blob', () => {
+    describe('When stash push runs with includeUntracked', () => {
+      it('Then it saves', async () => {
+        // Arrange
+        const ctx = await setUpTree();
+        await loseBlob(ctx, 'z');
+        await write(ctx, 'u', 'untracked\n');
+        const sut = stashPush;
+
+        // Act
+        const result = await sut(ctx, { includeUntracked: true });
+
+        // Assert
+        expect(result.kind).toBe('saved');
+      });
+    });
+  });
+
+  describe('Given a blob missing beside an edit', () => {
+    describe('When the snapshot is taken', () => {
+      it('Then snapshotLocalChanges refuses with the missing id', async () => {
+        // Arrange
+        const ctx = await setUpTree();
+        const missing = await loseBlob(ctx, 'd/g');
+        await write(ctx, 'd/f', 'edited\n');
+        const sut = snapshotLocalChanges;
+
+        // Act
+        const data = await refusalDataOf(() =>
+          sut(ctx, `${ctx.layout.workDir}`, { author, committer: author }),
+        );
+
+        // Assert
+        expect(data).toEqual({ code: 'OBJECT_NOT_FOUND', id: missing });
+      });
     });
   });
 });

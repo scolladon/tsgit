@@ -78,6 +78,44 @@ const shape = (dir: string, upstream: 'u1' | 'f' | 't1'): void => {
   writeFileSync(path.join(dir, 'f'), 'dirty\n');
 };
 
+const BINARY_BASE = Buffer.from([0, 98, 97, 115, 101, 10]);
+const BINARY_DIRTY = Buffer.from([0, 100, 105, 114, 116, 121, 10]);
+
+/** main makes the binary f executable; topic adds t1; the work tree holds a binary edit of f. */
+const modeOnlyShape = (dir: string, withDriver: boolean): void => {
+  if (withDriver) {
+    writeFileSync(path.join(dir, '.gitattributes'), 'f merge=custom\n');
+    dated(dir, 'config', 'merge.custom.driver', 'touch driver-ran');
+    dated(dir, 'add', '.gitattributes');
+    dated(dir, 'commit', '-q', '-m', 'attributes');
+  }
+  writeFileSync(path.join(dir, 'f'), BINARY_BASE);
+  dated(dir, 'add', 'f');
+  dated(dir, 'commit', '-q', '-m', 'f base');
+  dated(dir, 'checkout', '-q', '-b', 'topic');
+  commitFile(dir, 't1');
+  dated(dir, 'checkout', '-q', 'main');
+  chmodSync(path.join(dir, 'f'), 0o755);
+  dated(dir, 'update-index', '--chmod=+x', 'f');
+  dated(dir, 'commit', '-q', '-m', 'f executable');
+  dated(dir, 'checkout', '-q', 'topic');
+  writeFileSync(path.join(dir, 'f'), BINARY_DIRTY);
+};
+
+const setUpModeOnly = (label: string, withDriver: boolean) => {
+  const dirs = {
+    ours: path.join(root, `${label}-ours`),
+    theirs: path.join(root, `${label}-theirs`),
+  };
+  for (const dir of [dirs.ours, dirs.theirs]) {
+    runGit(['init', '-q', '-b', 'main', dir], { env: DATED_ENV });
+    dated(dir, 'config', 'user.name', 't');
+    dated(dir, 'config', 'user.email', 't@t');
+    modeOnlyShape(dir, withDriver);
+  }
+  return dirs;
+};
+
 const setUp = (label: string, upstream: 'u1' | 'f' | 't1') => {
   const dirs = {
     ours: path.join(root, `${label}-ours`),
@@ -104,6 +142,8 @@ const state = (dir: string) => ({
   autostash: readGit(dir, 'rebase-merge/autostash'),
   status: git(dir, 'status', '--porcelain'),
   f: readFileSync(path.join(dir, 'f'), 'utf8'),
+  fMode: git(dir, 'ls-files', '-s', 'f'),
+  unmerged: git(dir, 'ls-files', '-u'),
 });
 
 const tsgitAt = (dir: string) => {
@@ -164,6 +204,36 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --autostash interop', () => {
       expect(kept(dirs.ours)).toEqual(kept(dirs.theirs));
     });
   });
+
+  describe.each([
+    { label: 'no driver', withDriver: false },
+    { label: 'a merge driver', withDriver: true },
+  ])(
+    'Given a binary edit and an upstream that only made it executable, with $label',
+    ({ withDriver }) => {
+      describe('When both tools rebase with autostash', () => {
+        it.skipIf(process.platform === 'win32')(
+          'Then the stash and the refs agree, no stage 1-3 is left and no driver ran',
+          async () => {
+            // Arrange
+            const dirs = setUpModeOnly(
+              `autostash-mode-only-${withDriver ? 'driver' : 'plain'}`,
+              withDriver,
+            );
+            const sut = rebaseBoth;
+
+            // Act
+            await sut(dirs);
+
+            // Assert
+            expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+            expect(state(dirs.ours).unmerged).toBe('');
+            expect(existsSync(path.join(dirs.ours, 'driver-ran'))).toBe(false);
+          },
+        );
+      });
+    },
+  );
 
   describe.each([
     { label: 'a clean re-apply', upstream: 'u1' as const },
