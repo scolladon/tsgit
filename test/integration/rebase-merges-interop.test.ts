@@ -21,6 +21,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import * as os from 'node:os';
@@ -2677,6 +2678,119 @@ describe.skipIf(!GIT_AVAILABLE)(
         expect(readGit(dirs.ours, 'MERGE_HEAD')).toBeUndefined();
         expect(state(dirs.ours)).toEqual(state(dirs.theirs));
         expect(git(dirs.ours, 'ls-files', '--stage')).toBe(git(dirs.theirs, 'ls-files', '--stage'));
+      });
+    });
+  },
+);
+
+/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' trees hold. */
+const MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
+
+const BINARY_A = 'a\0\n';
+const BINARY_B = 'b\0\n';
+
+const makeExecutable = (dir: string, file: string): void => {
+  chmodSync(path.join(dir, file), 0o755);
+  dated(dir, 'update-index', '--chmod=+x', file);
+  dated(dir, 'commit', '-q', '-m', `chmod ${file}`);
+};
+
+const startModeOnlyHistory = (dir: string, attributes: string | undefined): void => {
+  commitFile(dir, 'base');
+  if (attributes !== undefined) {
+    commitFile(dir, '.gitattributes', `${attributes}\n`);
+    dated(dir, 'config', 'merge.custom.driver', MARKING_DRIVER);
+  }
+  commitFile(dir, 'f', BINARY_A);
+};
+
+/** Each side changes `f` one way: the content, or the mode alone. */
+type Change = 'content' | 'mode';
+
+const changeF = (dir: string, change: Change): void => {
+  if (change === 'mode') {
+    makeExecutable(dir, 'f');
+    return;
+  }
+  commitFile(dir, 'f', BINARY_B);
+};
+
+interface ModeOnlyRow {
+  readonly label: string;
+  readonly via: 'a pick' | 'a merge line';
+  readonly onMain: Change;
+  readonly attributes?: string;
+}
+
+/** `main` changes `f` one way; the topic's pick, or the side its merge line recreates, the other way. */
+const modeOnlyShape =
+  ({ via, onMain, attributes }: ModeOnlyRow): Shape =>
+  (dir) => {
+    const topicChange: Change = onMain === 'mode' ? 'content' : 'mode';
+    startModeOnlyHistory(dir, attributes);
+    dated(dir, 'checkout', '-q', '-b', 'topic');
+    if (via === 'a pick') {
+      changeF(dir, topicChange);
+    } else {
+      dated(dir, 'checkout', '-q', '-b', 'side');
+      changeF(dir, topicChange);
+      dated(dir, 'checkout', '-q', 'topic');
+      commitFile(dir, 'p');
+      dated(dir, 'merge', '-q', '--no-ff', 'side', '-m', "Merge branch 'side' into topic");
+    }
+    dated(dir, 'checkout', '-q', 'main');
+    changeF(dir, onMain);
+    dated(dir, 'checkout', '-q', 'topic');
+  };
+
+/** The tree entry, the bytes and the exec bit the work tree holds for `f`, and whether the driver ran. */
+const workFile = (dir: string) => ({
+  entry: git(dir, 'ls-tree', 'HEAD', '--', 'f'),
+  bytes: readFileSync(path.join(dir, 'f'), 'latin1'),
+  executable: (statSync(path.join(dir, 'f')).mode & 0o100) !== 0,
+  driverRan: existsSync(path.join(dir, 'ran.txt')),
+});
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'rebase --rebase-merges interop — a side that changes the mode only',
+  () => {
+    describe.each([
+      ...(['a pick', 'a merge line'] as const).flatMap((via) =>
+        (['mode', 'content'] as const).map((onMain) => ({
+          label: `${via}, main changing the ${onMain}`,
+          via,
+          onMain,
+        })),
+      ),
+      {
+        label: 'a pick under a driver, main changing the mode',
+        via: 'a pick',
+        onMain: 'mode',
+        attributes: 'f merge=custom',
+      },
+    ] satisfies ReadonlyArray<ModeOnlyRow>)('Given $label', (row: ModeOnlyRow) => {
+      describe('When both tools rebase the topic onto main', () => {
+        it('Then both commit the new content as an executable and run no driver', async () => {
+          // Arrange
+          const dirs = setUp(
+            `mode-only-${row.via.replaceAll(' ', '-')}-${row.onMain}-${row.attributes === undefined ? 'plain' : 'driver'}`,
+            modeOnlyShape(row),
+          );
+          const sut = rebaseBoth;
+
+          // Act
+          const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+          // Assert
+          expect(result.kind).toBe('rebased');
+          expect(workFile(dirs.theirs)).toMatchObject({
+            entry: expect.stringMatching(/^100755 /),
+            bytes: BINARY_B,
+            driverRan: false,
+          });
+          expect(workFile(dirs.ours)).toEqual(workFile(dirs.theirs));
+          expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        });
       });
     });
   },

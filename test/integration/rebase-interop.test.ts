@@ -36,6 +36,7 @@ import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TsgitError } from '../../src/domain/error.js';
+import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import {
   GIT_AVAILABLE,
@@ -49,6 +50,16 @@ import {
   tryRunGitWithExit,
   writeTreeOf,
 } from './interop-helpers.js';
+import {
+  buildTwins,
+  entryIn,
+  onDisk,
+  POSIX,
+  stagesOf,
+  type TwinRuns,
+  twinState,
+  withRest,
+} from './merge-twin-fixtures.js';
 import { mutateMidxOrThrow } from './midx-fixture-helpers.js';
 import { outcomeOfGitStderr } from './occupant-displacement-fixtures.js';
 import {
@@ -4192,6 +4203,140 @@ describe.skipIf(!GIT_AVAILABLE)('rebase continue commit hooks interop', () => {
           'post-commit',
           'post-rewrite amend',
         ]);
+      });
+    });
+  });
+});
+
+// ── mode-only sides and held paths, against twin histories ──────────────────
+
+const IDENTITY_CONFIG = [
+  ['user.name', 'Ada'],
+  ['user.email', 'ada@example.com'],
+] as const;
+
+/** Leaves `ran.txt` behind, so a run of the driver is a file both tools' states hold. */
+const MARKING_DRIVER = 'echo ran >> ran.txt; echo driven > %A';
+
+const REBASE_TEXTS = {
+  text: { A: 'a\n', B: 'b\n' },
+  binary: { A: 'a\0\n', B: 'b\0\n' },
+} as const;
+
+/** `main` is the branch and holds the picked commit; `side` is the upstream the pick is replayed onto. */
+const REBASE_SIDES = [
+  {
+    who: 'upstream changes the mode and the branch the content',
+    onto: ['exec', 'A'],
+    picked: ['plain', 'B'],
+  },
+  {
+    who: 'upstream changes the content and the branch the mode',
+    onto: ['plain', 'B'],
+    picked: ['exec', 'A'],
+  },
+  {
+    who: 'both change the content and upstream the mode',
+    onto: ['exec', 'B'],
+    picked: ['plain', 'B'],
+  },
+  {
+    who: 'both change the content and the branch the mode',
+    onto: ['plain', 'B'],
+    picked: ['exec', 'B'],
+  },
+] as const;
+
+const rebaseTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', peer, 'rebase', 'side']);
+  const repo = await openRepository({ cwd: ours });
+  const outcome = await repo.rebase
+    .run({ upstream: 'side' })
+    .then((result) => result.kind, errorDataCode);
+  await repo.dispose();
+  return { exitCode, stderr, outcome };
+};
+
+/** The stop state without the commit ids, which carry the committer's clock. */
+const rebaseState = (dir: string) => {
+  const { head: _head, stopped: _stopped, ...rest } = twinState(dir);
+  return {
+    ...rest,
+    tree: git(dir, 'rev-parse', 'HEAD^{tree}'),
+    rebasing: existsSync(path.join(dir, '.git', 'rebase-merge')),
+    rebaseHead: existsSync(path.join(dir, '.git', 'REBASE_HEAD')),
+  };
+};
+
+describe.skipIf(!GIT_AVAILABLE)('rebase interop — a side that changes the mode only', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('rebase-mode-only');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  describe.each([
+    { kind: 'text', attributes: '' },
+    { kind: 'binary', attributes: '' },
+    { kind: 'text', attributes: 'f merge=custom' },
+  ] as const)('Given a $kind file under the attributes "$attributes"', ({ kind, attributes }) => {
+    const texts = REBASE_TEXTS[kind];
+
+    describe.each(REBASE_SIDES)('When $who', ({ onto, picked }) => {
+      it('Then both tools keep the new content as an executable and run no driver', async () => {
+        // Arrange
+        await buildTwins(
+          pair,
+          withRest(
+            { f: ['plain', texts.A] },
+            { f: [picked[0], texts[picked[1]]] },
+            { f: [onto[0], texts[onto[1]]] },
+            attributes,
+          ),
+          [...IDENTITY_CONFIG, ['merge.custom.driver', MARKING_DRIVER]],
+        );
+        const sut = rebaseTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 0, outcome: 'rebased' });
+        expect(entryIn(pair.peer, 'HEAD', 'f')).toMatch(/^100755 /);
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX ? 'exec' : 'plain'} ${texts.B}`);
+        expect(onDisk(pair.peer, 'ran.txt')).toBeUndefined();
+        expect(rebaseState(pair.ours)).toEqual(rebaseState(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    { who: 'upstream holds the plain file', onto: 'plain', picked: 'exec' },
+    { who: 'upstream holds the executable', onto: 'exec', picked: 'plain' },
+  ] as const)('Given a symlink turned into one blob each way and $who', ({ onto, picked }) => {
+    describe('When both tools rebase the branch onto upstream', () => {
+      it('Then both stop on the conflict with the blob of upstream kept at its mode', async () => {
+        // Arrange
+        await buildTwins(
+          pair,
+          withRest({ f: ['link', 'A'] }, { f: [picked, 'A'] }, { f: [onto, 'B\n'] }),
+          IDENTITY_CONFIG,
+        );
+        const sut = rebaseTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(pair.peer, 'f')).toBe('123');
+        expect(entryIn(pair.peer, 'AUTO_MERGE', 'f')).toBe(entryIn(pair.peer, 'HEAD', 'f'));
+        expect(onDisk(pair.peer, 'f')).toBe(`${POSIX && onto === 'exec' ? 'exec' : 'plain'} B\n`);
+        expect(rebaseState(pair.ours)).toEqual(rebaseState(pair.peer));
       });
     });
   });
