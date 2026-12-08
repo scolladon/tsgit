@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
 import { indexEntryFromStat } from '../../../../src/application/primitives/internal/index-entry-from-stat.js';
-import { materializeTree } from '../../../../src/application/primitives/materialize-tree.js';
+import {
+  materializeTree,
+  materializeTreeJudging,
+} from '../../../../src/application/primitives/materialize-tree.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import { TsgitError } from '../../../../src/domain/error.js';
@@ -2148,6 +2151,207 @@ describe('materializeTree carrying staged changes (headTree)', () => {
 
         // Assert
         expect(result.newIndexEntries.map((e) => e.path)).toEqual(['b']);
+      });
+    });
+  });
+
+  describe('Given a sparse switch and c skip-worktree and edited, deleted by the target', () => {
+    const hiddenC = (id: ObjectId): IndexEntry => {
+      const entry = makeIndexEntry('c', id);
+      return { ...entry, flags: { ...entry.flags, skipWorktree: true } };
+    };
+
+    const buildHidden = async (sparse: (path: string) => boolean = (path) => path === 'b') => {
+      const { ctx, blobs, headTree } = await buildFixture();
+      const targetTree = await flatTree(ctx, { b: blobs.old as ObjectId });
+      await writeWork(ctx, 'c', 'edited');
+      const currentIndex = indexOf([
+        makeIndexEntry('b', blobs.old as ObjectId),
+        hiddenC(blobs.same as ObjectId),
+      ]);
+      return { ctx, opts: { targetTree, currentIndex, headTree, sparse } };
+    };
+
+    describe('When hidden deletions are removed', () => {
+      it('Then the file of c is gone and c leaves the index', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        const sut = materializeTreeJudging;
+
+        // Act
+        const result = await sut(ctx, opts, 'oneway', 'remove');
+
+        // Assert
+        expect(await readWork(ctx, 'c')).toBeUndefined();
+        expect(result.newIndexEntries.map((e) => e.path)).toEqual(['b']);
+      });
+    });
+
+    describe('When hidden deletions are left', () => {
+      it('Then the file of c stays and c leaves the index', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        const sut = materializeTreeJudging;
+
+        // Act
+        const result = await sut(ctx, opts, 'oneway', 'leave');
+
+        // Assert
+        expect(await readWork(ctx, 'c')).toBe('edited');
+        expect(result.newIndexEntries.map((e) => e.path)).toEqual(['b']);
+      });
+    });
+
+    describe('When the caller does not say what becomes of hidden deletions', () => {
+      it('Then the file of c stays', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        const sut = materializeTreeJudging;
+
+        // Act
+        await sut(ctx, opts, 'oneway');
+
+        // Assert
+        expect(await readWork(ctx, 'c')).toBe('edited');
+      });
+    });
+
+    describe('When hidden deletions are removed and the patterns select c', () => {
+      it('Then the file of c stays and c leaves the index', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden(() => true);
+        const sut = materializeTreeJudging;
+
+        // Act
+        const result = await sut(ctx, opts, 'oneway', 'remove');
+
+        // Assert
+        expect(await readWork(ctx, 'c')).toBe('edited');
+        expect(result.newIndexEntries.map((e) => e.path)).toEqual(['b']);
+      });
+    });
+
+    describe('When hidden deletions are removed and there are no patterns', () => {
+      it('Then c is refused as a local change and its file stays', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        const { sparse: _sparse, ...unfiltered } = opts;
+        const sut = materializeTreeJudging;
+
+        // Act
+        const data = await refusalOf(() => sut(ctx, unfiltered, 'oneway', 'remove'));
+
+        // Assert
+        expect(data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['c'],
+          untracked: [],
+        });
+        expect(await readWork(ctx, 'c')).toBe('edited');
+      });
+    });
+
+    describe('When hidden deletions are removed and the file of c is already gone', () => {
+      it('Then nothing is deleted and c leaves the index', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        await ctx.fs.rm(`${ctx.layout.workDir}/c`);
+        const sut = materializeTreeJudging;
+
+        // Act
+        const result = await sut(ctx, opts, 'oneway', 'remove');
+
+        // Assert
+        expect(result.deleted).toBe(0);
+        expect(result.newIndexEntries.map((e) => e.path)).toEqual(['b']);
+      });
+    });
+
+    describe('When hidden deletions are removed and a directory stands at c', () => {
+      it('Then the directory stays with its files', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        await ctx.fs.rm(`${ctx.layout.workDir}/c`);
+        await writeWork(ctx, 'c/u', 'mine');
+        const sut = materializeTreeJudging;
+
+        // Act
+        const result = await sut(ctx, opts, 'oneway', 'remove');
+
+        // Assert
+        expect(await readWork(ctx, 'c/u')).toBe('mine');
+        expect(result.deleted).toBe(0);
+      });
+    });
+
+    describe('When hidden deletions are removed and the target keeps c as head has it', () => {
+      it('Then the file of c stays and c keeps its skip-worktree entry', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        const sut = materializeTreeJudging;
+
+        // Act
+        const result = await sut(ctx, { ...opts, targetTree: opts.headTree }, 'oneway', 'remove');
+
+        // Assert
+        expect(await readWork(ctx, 'c')).toBe('edited');
+        const kept = result.newIndexEntries.find((e) => e.path === ('c' as FilePath));
+        expect(kept?.flags.skipWorktree).toBe(true);
+      });
+    });
+
+    describe('When hidden deletions are removed and the target changes c', () => {
+      it('Then the file of c stays and c takes the entry of the target', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        const changed = await writeBlob(ctx, 'zed');
+        const targetTree = await flatTree(ctx, { c: changed });
+        const sut = materializeTreeJudging;
+
+        // Act
+        const result = await sut(ctx, { ...opts, targetTree }, 'oneway', 'remove');
+
+        // Assert
+        expect(await readWork(ctx, 'c')).toBe('edited');
+        const kept = result.newIndexEntries.find((e) => e.path === ('c' as FilePath));
+        expect(kept?.id).toBe(changed);
+      });
+    });
+
+    describe('When hidden deletions are removed and c is staged, in neither head nor the target', () => {
+      it('Then the file of c stays and c keeps its skip-worktree entry', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        const sut = materializeTreeJudging;
+
+        // Act
+        const result = await sut(ctx, { ...opts, headTree: opts.targetTree }, 'oneway', 'remove');
+
+        // Assert
+        expect(await readWork(ctx, 'c')).toBe('edited');
+        const kept = result.newIndexEntries.find((e) => e.path === ('c' as FilePath));
+        expect(kept?.flags.skipWorktree).toBe(true);
+      });
+    });
+
+    describe('When hidden deletions are removed and c lost its skip-worktree bit', () => {
+      it('Then c is refused as a local change and its file stays', async () => {
+        // Arrange
+        const { ctx, opts } = await buildHidden();
+        const [b, c] = opts.currentIndex.entries as [IndexEntry, IndexEntry];
+        const currentIndex = indexOf([b, { ...c, flags: { ...c.flags, skipWorktree: false } }]);
+        const sut = materializeTreeJudging;
+
+        // Act
+        const data = await refusalOf(() => sut(ctx, { ...opts, currentIndex }, 'oneway', 'remove'));
+
+        // Assert
+        expect(data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['c'],
+          untracked: [],
+        });
+        expect(await readWork(ctx, 'c')).toBe('edited');
       });
     });
   });

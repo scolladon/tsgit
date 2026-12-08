@@ -4017,6 +4017,73 @@ describe('merge — sparse checkout', () => {
     });
   });
 
+  describe('Given a skip-worktree file outside the patterns that feature deletes', () => {
+    const seedHidden = async (history: 'behind' | 'diverged') => {
+      const ctx = createMemoryContext();
+      await init(ctx);
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/src/a.txt`, 'base-a\n');
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/docs/b.txt`, 'base-b\n');
+      await add(ctx, ['src/a.txt', 'docs/b.txt']);
+      await commit(ctx, { message: 'base', author });
+      await branchCreate(ctx, { name: 'feature' });
+      await checkout(ctx, { rev: 'feature' });
+      await rm(ctx, ['docs/b.txt']);
+      await commit(ctx, { message: 'on-feature', author });
+      await enableSparseSrcOnly(ctx);
+      await checkout(ctx, { rev: 'main' });
+      if (history === 'diverged') {
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/src/a.txt`, 'MAIN-a\n');
+        await add(ctx, ['src/a.txt']);
+        await commit(ctx, { message: 'on-main', author });
+      }
+      const config = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+      await ctx.fs.writeUtf8(
+        `${ctx.layout.gitDir}/config`,
+        `${config}[sparse]\n\texpectFilesOutsideOfPatterns = true\n`,
+      );
+      invalidateConfigCache(ctx);
+      return ctx;
+    };
+
+    describe.each([
+      ['fast-forwards', 'behind', {}],
+      ['squashes a fast-forward', 'behind', { squash: true }],
+      ['commits', 'diverged', {}],
+      ['squashes', 'diverged', { squash: true }],
+      ['stops before the commit', 'diverged', { commit: false }],
+    ] as const)('When merge runs over an edit of the file and %s', (_, history, options) => {
+      it('Then the file is deleted', async () => {
+        // Arrange
+        const ctx = await seedHidden(history);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/docs/b.txt`, 'edited\n');
+        const sut = mergeRun;
+
+        // Act
+        await sut(ctx, { rev: 'feature', author, ...options });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs/b.txt`)).toBe(false);
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(['src/a.txt']);
+      });
+    });
+
+    describe('When merge runs with the resolve strategy and the file is clean', () => {
+      it('Then the file stays and leaves the index', async () => {
+        // Arrange
+        const ctx = await seedHidden('diverged');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/docs/b.txt`, 'base-b\n');
+        const sut = mergeRun;
+
+        // Act
+        await sut(ctx, { rev: 'feature', author, strategy: 'resolve' });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/docs/b.txt`)).toBe('base-b\n');
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(['src/a.txt']);
+      });
+    });
+  });
+
   describe('Given a repo without sparse checkout and a conflicting merge', () => {
     describe('When the merge stops on the conflict', () => {
       it('Then the index is not read on behalf of the sparse retirement', async () => {

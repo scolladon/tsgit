@@ -63,7 +63,7 @@ import {
   type LeadingPathScanner,
 } from '../../primitives/internal/symlinked-leading-path.js';
 import type { WorkingTreeWriter } from '../../primitives/internal/write-converted-entry.js';
-import { materializeTree } from '../../primitives/materialize-tree.js';
+import { type HiddenDeletions, materializeTreeJudging } from '../../primitives/materialize-tree.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { loadSparseMatcher } from '../../primitives/read-sparse-checkout.js';
 import { acquireIndexLock } from './index-update.js';
@@ -82,6 +82,7 @@ export const attemptNonConflictTree = async (
   ctx: Context,
   targetTree: ObjectId,
   headTree: ObjectId,
+  hidden: HiddenDeletions = 'leave',
 ): Promise<
   { readonly kind: 'written'; readonly entries: ReadonlyArray<IndexEntry> } | WorktreeRefusal
 > => {
@@ -89,14 +90,19 @@ export const attemptNonConflictTree = async (
   const matcher = await loadSparseMatcher(ctx);
   try {
     // git's two-way rule: a path HEAD and the target agree on keeps its index entry and work file.
-    const result = await materializeTree(ctx, {
-      targetTree,
-      currentIndex,
-      headTree,
-      refreshedIndex: true,
-      force: false,
-      ...(matcher !== undefined ? { sparse: matcher } : {}),
-    });
+    const result = await materializeTreeJudging(
+      ctx,
+      {
+        targetTree,
+        currentIndex,
+        headTree,
+        refreshedIndex: true,
+        force: false,
+        ...(matcher !== undefined ? { sparse: matcher } : {}),
+      },
+      'oneway',
+      hidden,
+    );
     return { kind: 'written', entries: result.newIndexEntries };
   } catch (err) {
     if (err instanceof TsgitError && err.data.code === 'CHECKOUT_OVERWRITE_DIRTY') {

@@ -4068,6 +4068,37 @@ describe('Given sparse checkout selects b only', () => {
     });
   });
 
+  describe('When theirs deletes an edited skip-worktree path outside the cone and nothing conflicts', () => {
+    it('Then its file is gone and it leaves the index', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      await configure(ctx, CONE_CONFIG, B_ONLY);
+      const base = await treeOf(ctx, { 'a/f': 'f1\n', 'b/f': 'f1\n' });
+      const theirs = await treeOf(ctx, { 'b/f': 'f1\n' });
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a/f`, 'edited\n');
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b/f`, 'f1\n');
+      const sut = applyMergeToWorktree;
+
+      // Act
+      const result = await sut(ctx, {
+        baseTree: base.tree,
+        oursTree: base.tree,
+        theirsTree: theirs.tree,
+        currentIndex: index([
+          skipped('a/f', base.ids['a/f'] as ObjectId),
+          indexEntry('b/f', base.ids['b/f'] as ObjectId),
+        ]),
+      });
+
+      // Assert
+      expect(result.kind).toBe('clean');
+      if (result.kind !== 'clean') return;
+      expect(await exists(ctx, 'a/f')).toBe(false);
+      expect(result.result.newIndexEntries.map((entry) => entry.path)).toEqual(['b/f']);
+      expect(Object.keys(result.result).sort()).toEqual(['deleted', 'newIndexEntries', 'written']);
+    });
+  });
+
   describe('When b/f conflicts and theirs deletes a path outside the cone where a directory stands', () => {
     const deletionInput = async (ctx: Context): Promise<ApplyMergeInput> => {
       await configure(ctx, CONE_CONFIG, B_ONLY);

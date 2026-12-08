@@ -79,6 +79,7 @@ import { renormalizeAttributeLookup } from '../primitives/internal/renormalize-a
 import { resolveMaxTreeDepth } from '../primitives/internal/resolve-max-tree-depth.js';
 import { stagingSplitRenames } from '../primitives/internal/split-rename-blobs.js';
 import { validateMergeWritePaths } from '../primitives/internal/validate-merge-write-paths.js';
+import type { HiddenDeletions } from '../primitives/materialize-tree.js';
 import { mergeBasesOf, tryMergeBasesOf, tryReduceHeads } from '../primitives/merge-base.js';
 import { mergeCollidingRenameSources } from '../primitives/merge-colliding-rename-sources.js';
 import { assertEverySourceLoadable } from '../primitives/object-store.js';
@@ -738,7 +739,12 @@ const fastForwardOrSquash = (
 ): Promise<MergeEnding> =>
   underAutostash(ctx, opts, async () =>
     opts.squash === true
-      ? squashInto(ctx, await getTree(ctx, heads.theirId), heads.ourId, [heads.theirId])
+      ? squashInto(
+          ctx,
+          { target: await getTree(ctx, heads.theirId), hidden: 'remove' },
+          heads.ourId,
+          [heads.theirId],
+        )
       : fastForward(ctx, opts, internal, branch, heads),
   );
 
@@ -919,7 +925,13 @@ const commitCleanAttempt = async (
   }
   const putBack =
     tried.autoMerge === undefined ? undefined : await recordAutoMerge(ctx, tried.autoMerge);
-  const ending = await commitCleanMerge(ctx, commit, tried.tree, tried.note);
+  const ending = await commitCleanMerge(
+    ctx,
+    commit,
+    // git-merge-resolve and git-merge-octopus leave a hidden file they delete where it stands.
+    { target: tried.tree, hidden: tried.autoMerge === undefined ? 'leave' : 'remove' },
+    tried.note,
+  );
   if (isRefusal(ending)) await putBack?.();
   return ending;
 };
@@ -1024,7 +1036,7 @@ const tryTrivialMerge = async (
   const ending = await commitCleanMerge(
     ctx,
     commit,
-    await writeFlatTree(ctx, merged),
+    { target: await writeFlatTree(ctx, merged), hidden: 'remove' },
     IN_INDEX_MERGE,
   );
   // git's read_tree_trivial fails on a write it must refuse, and the strategies then run.
@@ -1143,7 +1155,7 @@ const fastForward = async (
 ): Promise<MergeEnding> =>
   materialiseAndApply(
     ctx,
-    { target: await getTree(ctx, theirId), head: await getTree(ctx, ourId) },
+    { target: await getTree(ctx, theirId), head: await getTree(ctx, ourId), hidden: 'remove' },
     async () => {
       // Written through the literal `HEAD`: the branch it names, or HEAD itself when detached.
       await updateRef(ctx, HEAD, theirId, {
@@ -1158,19 +1170,29 @@ const MERGE_WRITE_FILES_OP = 'merge:write-files';
 
 export const UNSUPPORTED_CONFLICT_TYPES: ReadonlySet<ConflictType> = new Set(['gitlink']);
 
+/** The result tree to write over HEAD's, and the fate of a hidden file it deletes. */
+interface MergeWrite {
+  readonly target: ObjectId;
+  readonly head: ObjectId;
+  readonly hidden: HiddenDeletions;
+}
+
+/** What a clean merge leaves in the work tree: its tree, and the fate of a hidden file it deletes. */
+type MergeProduct = Pick<MergeWrite, 'target' | 'hidden'>;
+
 /**
- * Materialise a non-conflict merge result (`targetTree`) to the working tree +
+ * Materialise a non-conflict merge result (`target`) to the working tree +
  * index under the index lock, then run `apply` (the ref/commit step) and return
  * its result — releasing the lock either way — or the refusal, nothing written.
  */
 const attemptMaterialiseAndApply = async <T extends MergeEnding>(
   ctx: Context,
-  trees: { readonly target: ObjectId; readonly head: ObjectId },
+  trees: MergeWrite,
   apply: () => Promise<T>,
 ): Promise<T | WorktreeRefusal> => {
   const lock = await acquireIndexLock(ctx);
   try {
-    const written = await attemptNonConflictTree(ctx, trees.target, trees.head).catch(
+    const written = await attemptNonConflictTree(ctx, trees.target, trees.head, trees.hidden).catch(
       (cause: unknown) => failedWrite(ctx, cause),
     );
     if (written.kind === 'refused') return written;
@@ -1184,7 +1206,7 @@ const attemptMaterialiseAndApply = async <T extends MergeEnding>(
 /** The fast-forward, squash and signing-failure paths, where a refusal is the error git raises. */
 const materialiseAndApply = async <T extends MergeEnding>(
   ctx: Context,
-  trees: { readonly target: ObjectId; readonly head: ObjectId },
+  trees: MergeWrite,
   apply: () => Promise<T>,
 ): Promise<T> => refusalAsError(await attemptMaterialiseAndApply(ctx, trees, apply));
 
@@ -1204,24 +1226,24 @@ interface MergeCommitInput {
   readonly carried: ReadonlyArray<FilePath>;
 }
 
-/** git's `--squash` `finish`: stage `tree` and write `SQUASH_MSG`, leaving HEAD where it is. */
+/** git's `--squash` `finish`: stage the result and write `SQUASH_MSG`, leaving HEAD where it is. */
 const attemptSquashInto = async (
   ctx: Context,
-  tree: ObjectId,
+  product: MergeProduct,
   ourId: ObjectId,
   heads: ReadonlyArray<ObjectId>,
 ): Promise<SquashedResult | WorktreeRefusal> =>
-  attemptMaterialiseAndApply(ctx, { target: tree, head: await getTree(ctx, ourId) }, async () => {
+  attemptMaterialiseAndApply(ctx, { ...product, head: await getTree(ctx, ourId) }, async () => {
     await writeSquashMsg(ctx, await buildSquashMessage(ctx, ourId, heads));
     return { kind: 'squashed', origHead: ourId };
   });
 
 const squashInto = async (
   ctx: Context,
-  tree: ObjectId,
+  product: MergeProduct,
   ourId: ObjectId,
   heads: ReadonlyArray<ObjectId>,
-): Promise<SquashedResult> => refusalAsError(await attemptSquashInto(ctx, tree, ourId, heads));
+): Promise<SquashedResult> => refusalAsError(await attemptSquashInto(ctx, product, ourId, heads));
 
 /**
  * The state a conflicted merge stops in: `--squash` keeps `SQUASH_MSG` and a
@@ -1246,16 +1268,16 @@ const writeStopState = async (
   await writeMergeMsg(ctx, conflictMergeMsg(message, paths));
 };
 
-/** git's `--no-commit`: stage `tree` and keep `write_merge_state`'s files, leaving HEAD where it is. */
+/** git's `--no-commit`: stage the result and keep `write_merge_state`'s files, leaving HEAD where it is. */
 const stopBeforeCommit = async (
   ctx: Context,
   opts: SettledMerge,
-  tree: ObjectId,
+  product: MergeProduct,
   ourId: ObjectId,
   heads: ReadonlyArray<ObjectId>,
   message: string = `${opts.message}\n`,
 ): Promise<MergeEnding | WorktreeRefusal> =>
-  attemptMaterialiseAndApply(ctx, { target: tree, head: await getTree(ctx, ourId) }, async () => {
+  attemptMaterialiseAndApply(ctx, { ...product, head: await getTree(ctx, ourId) }, async () => {
     await writeMergeHeads(ctx, heads);
     await writeMergeMode(ctx, opts.fastForward);
     await writeMergeMsg(ctx, message);
@@ -1301,31 +1323,29 @@ const mergeTagHeaders = async (
 const commitCleanMerge = async (
   ctx: Context,
   input: MergeCommitInput,
-  mergedTree: ObjectId,
+  product: MergeProduct,
   note: string,
 ): Promise<MergeEnding | WorktreeRefusal> => {
   const { opts, ourId, parents } = input;
   const heads = parents.filter((id) => id !== ourId);
-  if (opts.squash === true) return headless(await attemptSquashInto(ctx, mergedTree, ourId, heads));
-  if (opts.commit === false) return stopBeforeCommit(ctx, opts, mergedTree, ourId, heads);
+  if (opts.squash === true) return headless(await attemptSquashInto(ctx, product, ourId, heads));
+  if (opts.commit === false) return stopBeforeCommit(ctx, opts, product, ourId, heads);
   // git commits the index it leaves after the merge: the carried gitlinks ride into the commit.
   const commitData = await mergeCommitData(
     ctx,
     input,
-    await treeWithCarried(ctx, input, mergedTree),
+    await treeWithCarried(ctx, input, product.target),
   );
   // git dies on a failed signing with the merge materialised and its state kept, MERGE_MSG
   // as `prepare_to_commit` wrote it: the message without its final newline.
   const gpgSignature = await mergeSignature(ctx, opts, commitData).catch(async (error: unknown) => {
     refusalAsError(
-      await stopBeforeCommit(ctx, opts, mergedTree, ourId, heads, commitData.message.slice(0, -1)),
+      await stopBeforeCommit(ctx, opts, product, ourId, heads, commitData.message.slice(0, -1)),
     );
     throw error;
   });
-  return attemptMaterialiseAndApply(
-    ctx,
-    { target: mergedTree, head: await getTree(ctx, ourId) },
-    () => writeMergeCommit(ctx, input, { commitData, gpgSignature }, note),
+  return attemptMaterialiseAndApply(ctx, { ...product, head: await getTree(ctx, ourId) }, () =>
+    writeMergeCommit(ctx, input, { commitData, gpgSignature }, note),
   );
 };
 

@@ -93,7 +93,7 @@ import {
   type WorkingTreeWriter,
 } from './internal/write-converted-entry.js';
 import { removeWorkingTreeFile } from './internal/write-working-tree-file.js';
-import { type MaterializeTreeResult, materializeTree } from './materialize-tree.js';
+import { type MaterializeTreeResult, materializeTreeJudging } from './materialize-tree.js';
 import { mergeCollidingRenameSources } from './merge-colliding-rename-sources.js';
 import { readIndex } from './read-index.js';
 import { loadSparseMatcher } from './read-sparse-checkout.js';
@@ -529,21 +529,26 @@ export const applyMergeToWorktree = async (
 
   if (merged.cleanMerge) {
     const mergedTree = await synthesiseMergedTree(ctx, merged.outcomes);
-    const materialized = await materializeTree(ctx, {
-      targetTree: mergedTree,
-      currentIndex: input.currentIndex,
-      ...(sparse !== undefined ? { sparse } : {}),
-      // git's two-way rule: a path ours and the result agree on keeps its index entry and work file.
-      headTree: input.oursTree,
-      ...(refreshedIndex ? { refreshedIndex } : {}),
-      // Stryker disable next-line BooleanLiteral: equivalent — `findWouldOverwrite` has either returned each dirty path as `would-overwrite` above or let it pass because the sparse patterns hide it and `materializeTree` leaves it out, so `force: false` would behave identically (nothing to refuse).
-      force: true,
-    });
+    const { newIndexEntries, written, deleted } = await materializeTreeJudging(
+      ctx,
+      {
+        targetTree: mergedTree,
+        currentIndex: input.currentIndex,
+        ...(sparse !== undefined ? { sparse } : {}),
+        // git's two-way rule: a path ours and the result agree on keeps its index entry and work file.
+        headTree: input.oursTree,
+        ...(refreshedIndex ? { refreshedIndex } : {}),
+        // Stryker disable next-line BooleanLiteral: equivalent — `findWouldOverwrite` has either returned each dirty path as `would-overwrite` above or let it pass because the sparse patterns hide it and `materializeTreeJudging` leaves it out or deletes it with no version to compare, so `force: false` would behave identically (nothing to refuse).
+        force: true,
+      },
+      'oneway',
+      'remove',
+    );
     await writeAutoMerge(ctx, mergedTree);
-    const indexTree = keepsStagedChanges(ours, changed, materialized.newIndexEntries)
-      ? await synthesizeTreeFromIndex(ctx, materialized.newIndexEntries)
+    const indexTree = keepsStagedChanges(ours, changed, newIndexEntries)
+      ? await synthesizeTreeFromIndex(ctx, newIndexEntries)
       : mergedTree;
-    return { kind: 'clean', mergedTree, indexTree, result: materialized };
+    return { kind: 'clean', mergedTree, indexTree, result: { newIndexEntries, written, deleted } };
   }
   return materialiseConflict(ctx, merged, changed, input.currentIndex, kept, sparse, kinds);
 };
