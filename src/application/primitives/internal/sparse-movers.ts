@@ -1,4 +1,4 @@
-import { recordedPaths } from '../../../domain/diff/index.js';
+import { conflictedPaths } from '../../../domain/diff/index.js';
 import {
   type GitIndex,
   type IndexEntry,
@@ -44,14 +44,14 @@ interface RetirementScope {
 }
 
 /** A conflicted path is always written, so it never retires. */
-const conflictedPaths = (conflicts: ReadonlyArray<MergeConflict>): ReadonlySet<FilePath> =>
-  new Set(conflicts.flatMap((conflict) => [conflict.path, ...recordedPaths(conflict)]));
+const conflictedPathsOf = (conflicts: ReadonlyArray<MergeConflict>): ReadonlySet<FilePath> =>
+  new Set(conflicts.flatMap((conflict) => [...conflictedPaths(conflict)]));
 
 const moverCandidates = (
   scope: RetirementScope,
   sparse: SparseMatcher,
 ): ReadonlyArray<IndexEntry> => {
-  const conflicted = conflictedPaths(scope.conflicts);
+  const conflicted = conflictedPathsOf(scope.conflicts);
   return scope.currentIndex.entries.filter(
     (entry) =>
       entry.flags.stage === 0 &&

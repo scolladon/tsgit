@@ -224,6 +224,11 @@ export function recordedPaths(conflict: MergeConflict): ReadonlyArray<FilePath> 
   return [conflict.path];
 }
 
+/** `conflict.path` and the paths it records: every path the conflict touches. */
+export function conflictedPaths(conflict: MergeConflict): ReadonlySet<FilePath> {
+  return new Set([conflict.path, ...recordedPaths(conflict)]);
+}
+
 export function sortedRecordedPaths(
   conflicts: ReadonlyArray<MergeConflict>,
 ): ReadonlyArray<FilePath> {

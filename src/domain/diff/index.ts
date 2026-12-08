@@ -26,6 +26,7 @@ export { MAX_FLAT_TREE_ENTRIES } from './flat-tree.js';
 // Index diff + unmerged bridges
 export type { GroupedIndex, UnmergedEntryGroup } from './index-diff.js';
 export {
+  conflictedPaths,
   conflictsToIndexEntries,
   diffIndexAgainstTree,
   groupUnmergedEntries,

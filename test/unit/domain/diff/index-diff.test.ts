@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FlatTree, FlatTreeEntry } from '../../../../src/domain/diff/flat-tree.js';
 import { MAX_FLAT_TREE_ENTRIES } from '../../../../src/domain/diff/flat-tree.js';
 import {
+  conflictedPaths,
   conflictsToIndexEntries,
   diffIndexAgainstTree,
   diffIndexAgainstTreeKeyed,
@@ -921,6 +922,45 @@ describe('conflictsToIndexEntries', () => {
         // Assert — two entries only (stages 2 and 3), no stage 1
         expect(result).toHaveLength(2);
         expect(result.every((e) => e.flags.stage !== 1)).toBe(true);
+      });
+    });
+  });
+});
+
+describe('conflictedPaths', () => {
+  const sut = conflictedPaths;
+
+  describe('Given a conflict recording its own paths', () => {
+    describe('When conflictedPaths called', () => {
+      it('Then the conflict path joins the recorded ones', () => {
+        // Arrange
+        const conflict = {
+          type: 'file-directory',
+          path: 'd' as FilePath,
+          ourPath: 'd~HEAD' as FilePath,
+          theirPath: 'd/x' as FilePath,
+        } as MergeConflict;
+
+        // Act
+        const result = sut(conflict);
+
+        // Assert
+        expect([...result].sort()).toEqual(['d', 'd/x', 'd~HEAD']);
+      });
+    });
+  });
+
+  describe('Given a conflict at one path', () => {
+    describe('When conflictedPaths called', () => {
+      it('Then only that path is named', () => {
+        // Arrange
+        const conflict = { type: 'content', path: 'f' as FilePath } as MergeConflict;
+
+        // Act
+        const result = sut(conflict);
+
+        // Assert
+        expect([...result]).toEqual(['f']);
       });
     });
   });
