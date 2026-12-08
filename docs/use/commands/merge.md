@@ -93,15 +93,19 @@ runs no `pre-merge-commit` or `commit-msg` hook; the others git knows refuse wit
 
 ## Working tree and index
 
-A **fast-forward** and a **clean true-merge** both check the result out: the working tree and index advance to the merged tree, exactly like `git merge` (a true merge additionally creates the merge commit on top). Under a [sparse checkout](sparse-checkout.md) both honour the patterns, as git does: a path outside them is recorded skip-worktree and left off disk. If a path the merge would change has uncommitted working-tree modifications — or an untracked file would be clobbered by an incoming add — `run` refuses with `WORKING_TREE_DIRTY` and leaves HEAD, the index, and the working tree untouched. A **conflicting** true-merge refuses the same way: before any conflict is materialised, every path the merge would change is checked, and `run` refuses with `WORKING_TREE_DIRTY` if writing the conflict would overwrite a tracked-and-modified or untracked path — atomically and pre-write, so HEAD, the index, and the working tree are untouched and no `MERGE_HEAD` is written. The offending paths are split across the error's two arrays: `localChanges` for tracked-dirty paths, `untracked` for untracked clashes. The checkout follows git's two-way rule: a path HEAD and the result agree on keeps whatever the index and working tree hold there (a staged change survives a fast-forward), while a staged change on a path the result moves refuses with `WORKING_TREE_DIRTY`. A staged path HEAD and the result both lack does not survive when the result needs its place for a file or a directory: it is dropped, or refuses `WORKING_TREE_DIRTY` as [`checkout`](checkout.md) does, under the same `core.ignoreCase` rule.
+A **fast-forward** and a **clean true-merge** both check the result out: the working tree and index advance to the merged tree, exactly like `git merge` (a true merge additionally creates the merge commit on top). Under a [sparse checkout](sparse-checkout.md) both honour the patterns, as git does: a path outside them is recorded skip-worktree and left off disk. If a path the merge would change has uncommitted working-tree modifications — or an untracked file would be clobbered by an incoming add — `run` refuses with `WORKING_TREE_DIRTY` and leaves HEAD, the index, and the working tree untouched (but for the rewind of a true merge, below). A **conflicting** true-merge refuses the same way: before any conflict is materialised, every path the merge would change is checked, and `run` refuses with `WORKING_TREE_DIRTY` if writing the conflict would overwrite a tracked-and-modified or untracked path — atomically and pre-write, so HEAD, the index, and the working tree are untouched and no `MERGE_HEAD` is written. Some conflicted files are not checked, and their local edits may be lost: see [Local files at a conflict stop](#local-files-at-a-conflict-stop). The offending paths are split across the error's two arrays: `localChanges` for tracked-dirty paths, `untracked` for untracked clashes. The checkout follows git's two-way rule: a path HEAD and the result agree on keeps whatever the index and working tree hold there (a staged change survives a fast-forward), while a staged change on a path the result moves refuses with `WORKING_TREE_DIRTY`. A staged path HEAD and the result both lack does not survive when the result needs its place for a file or a directory: it is dropped, or refuses `WORKING_TREE_DIRTY` as [`checkout`](checkout.md) does, under the same `core.ignoreCase` rule.
 
 An untracked occupant beneath a directory an ignore rule excludes counts as ignored in every overwrite pre-flight of the merge (fast-forward, true merge and `merge.abort`), cherry-pick, revert and stash apply: it is overwritten rather than refused, and a directory replaced by a file loses the ignored files beneath it (see [`isIgnored`](../primitives/is-ignored.md)).
 
-A gitlink the merge, cherry-pick, revert or stash apply adds never counts a directory at its path as an untracked occupant: the directory is the submodule's and is left as it is, while a regular file or symlink there still refuses. A gitlink the result drops is removed only when its path is an empty directory; a populated directory, a regular file or a symlink stays, with git's `unable to rmdir` warning logged. A conflicted gitlink is judged by the side its result leaves in the tree, so a modify/delete conflict whose surviving side is a gitlink also leaves a directory at its path alone and records the conflict (stages 1 and 3). The conflict write never reads the submodule's commit from this repository's store: an empty directory is left, as git does, for merge, cherry-pick, revert and stash apply alike.
+A gitlink the merge, cherry-pick, revert or stash apply adds never counts a directory at its path as an untracked occupant: the directory is the submodule's and is left as it is, while a regular file or symlink there still refuses. A gitlink the result drops is removed only when its path is an empty directory; a populated directory, a regular file or a symlink stays, with git's `unable to rmdir` warning logged. A gitlink against a file or a symlink is a [distinct-types](#distinct-types-file-symlink-or-gitlink) conflict. Any other conflicted gitlink is judged by the side its result leaves in the tree, so a modify/delete conflict whose surviving side is a gitlink also leaves a directory at its path alone and records the conflict (stages 1 and 3). The conflict write never reads the submodule's commit from this repository's store: an empty directory is left, as git does, for merge, cherry-pick, revert and stash apply alike.
 
-**A conflict stop under a sparse checkout follows git.** Every conflicted path is written. A line-merged outcome outside the patterns is not written; its merged blob is staged skip-worktree. A blob-backed clean outcome outside the patterns is likewise left unwritten and skip-worktree. At a two-head or octopus stop, an out-of-pattern file that is present and up to date is removed (a gitlink by `rmdir`, so a populated directory stays) and marked skip-worktree, never through a symlinked leading directory. One that is not up to date is kept, its entry carries no skip-worktree bit, and one warning is logged: `The following paths are not up to date and were left despite sparse patterns:`, one tab-indented path per line, then ``After fixing the above paths, you may want to run `git sparse-checkout reapply`.`` The patterns are judged level by level as git does, and the merge runs after git's index refresh: a skip-worktree gitlink counts as a directory, any other skip-worktree entry is judged by what stands at its path, and an entry whose bit the index read cleared (its file is present) is treated as present, so a merge that hides it leaves the file removed and writes nothing for it.
+**A conflict stop under a sparse checkout follows git.** Not every conflicted path is written: see [Local files at a conflict stop](#local-files-at-a-conflict-stop). A line-merged outcome outside the patterns is not written; its merged blob is staged skip-worktree. A blob-backed clean outcome outside the patterns is likewise left unwritten and skip-worktree. At a two-head or octopus stop, an out-of-pattern file that is present and up to date is removed (a gitlink by `rmdir`, so a populated directory stays) and marked skip-worktree, never through a symlinked leading directory. One that is not up to date is kept, its entry carries no skip-worktree bit, and one warning is logged: `The following paths are not up to date and were left despite sparse patterns:`, one tab-indented path per line, then ``After fixing the above paths, you may want to run `git sparse-checkout reapply`.`` The patterns are judged level by level as git does, and the merge runs after git's index refresh: a skip-worktree gitlink counts as a directory, any other skip-worktree entry is judged by what stands at its path, and an entry whose bit the index read cleared (its file is present) is treated as present, so a merge that hides it leaves the file removed and writes nothing for it.
 
 **A true merge snapshots local changes first.** When the merge is not a fast-forward, not up to date and not a successful trivial in-index merge, and the index or a tracked work-tree path differs from HEAD, the merge writes the objects `git stash create` writes (an `index on` commit, then the `WIP on` commit; no ref, no reset) before its first strategy. The snapshot's author and committer are the merge's. `--squash`, `--no-commit` and any strategy list take it too; untracked files and stat-only changes write nothing, and a tracked path beyond a symlink refuses `PATHSPEC_BEYOND_SYMLINK` after the snapshot's index commit, before any strategy. Between strategies, before re-running a best conflicting strategy that was not the last one tried, and after no strategy handled the merge, the work tree and index are reset hard to HEAD and the snapshot is re-applied with its index: an occupant a stash cannot record is replaced by HEAD content, while local modifications and staged changes survive. A strategy-level refusal (would-overwrite, dirty index) hands over to the next strategy. A staged change refuses a trivial-branch merge (one head, one base, committing, every strategy allowing the trivial merge) with `WORKING_TREE_DIRTY` before any snapshot; otherwise every strategy fails on it: one `ort`-family strategy (`ort`, `recursive`, `subtree`) gives `WORKING_TREE_DIRTY` with the staged paths, one `ours`, `octopus` or `resolve` gives `MERGE_STRATEGY_FAILED`, several give `NO_MERGE_STRATEGY_HANDLED`. A fast-forward never snapshots.
+
+**A failed merge rewinds.** When the write of a true merge fails part-way, for example on a blob missing from the store (`OBJECT_NOT_FOUND`), the merge rewinds the same way and then throws that error. `AUTO_MERGE` is left as it was found, unless re-applying the snapshot writes its own. **The rewind deletes an untracked directory standing at a tracked file**, after a failed write and after a refusal alike, as git's does.
+
+The snapshot also refuses `OBJECT_NOT_FOUND`, before any strategy, when a blob is missing beside a local change (see [`stash`](stash.md#throws)).
 
 The same whole-set, pre-write discipline also covers path safety on the conflicting branch: every outcome and conflict path the merge is about to write — every one of them, not only the path a straightforward per-entry write would reach first — is checked against git's own index-entry name rules (an absolute path; a `.`, `..`, or empty segment; a `.git`/`.gitmodules` alias) before any of them is written. A single hostile path anywhere in the batch refuses the whole write with `INVALID_INDEX_ENTRY`, atomically: HEAD, the index and the working tree stay untouched and no `MERGE_HEAD` is written, exactly like the `WORKING_TREE_DIRTY` guard above. Under a Windows host (node runtime on win32, whatever filesystem the caller passes) a path containing `\` is refused with `INVALID_INDEX_ENTRY` and reason `backslash rejected under Windows path syntax`, as git for Windows does; parsing an index, `write-tree` and `archive` do not refuse it.
 
@@ -123,6 +127,22 @@ When the merge cannot resolve cleanly, `run` returns `{ kind: 'conflict', confli
 Resolve the working-tree files, `repo.add` the resolved paths, then `repo.merge.continue({ message })` (equivalently `repo.commit({ message })`, which reads `MERGE_HEAD` for the second parent and clears the merge-state files atomically).
 
 Unsupported conflict types (`gitlink`) reject upfront with `UNSUPPORTED_OPERATION` before any disk write.
+
+### Local files at a conflict stop
+
+`cherry-pick`, `revert`, `rebase` and `stash apply`/`pop` share these rules. They are git's, **its losses of local data included**. A file is *hidden* here when its index entry is skip-worktree and the sparse patterns leave it out. One that stands on disk stays hidden only under `sparse.expectFilesOutsideOfPatterns`: otherwise the index read clears its bit.
+
+Kept, or not written:
+
+- **A file the merge does not change is kept.** When the result at a conflicted path is our own entry (two binary changes, a file they deleted and we changed, two symlinks), the file is neither checked nor written. A local edit or deletion stays, and our blob is not read. An untracked file at the old path of a file both sides renamed apart stays too. The skip-worktree files below are the exception.
+- **A file outside the sparse patterns, without the skip-worktree bit, is not written.** Its conflict is staged, and the file is removed when it is clean. An edited one is kept when the result is our own entry, and refused otherwise.
+
+Lost:
+
+- **The edit of a conflicted skip-worktree file.** The stop writes the result over the edit of a hidden file. It also writes our blob over the edit of a file whose bit was set by hand with no sparse checkout, when the result is our own entry.
+- **A directory standing at such a file.** It is deleted with all it holds, a whole repository included, and the file is written. A path inside the patterns loses only an empty directory or one of ignored files. When the result is a submodule, the directory stays.
+- **The edit of a hidden file the other side deleted or renamed.** The file is deleted, conflict or not, by a fast-forward too. When a directory of untracked files stands there the merge refuses instead, listing the path under `untracked`. A clean `resolve` or `octopus` merge leaves the file.
+- **At the abort, the edits a stop kept.** `merge.abort`, `cherryPick.abort` and `revert.abort` put each conflicted file back as it was committed and delete the untracked file at an old path.
 
 A modify/delete conflict whose surviving side is a gitlink leaves an empty directory at the path and records the gitlink in the index stages; the submodule commit lives in the submodule's own store, so no content is written.
 
@@ -155,7 +175,7 @@ Rename conflicts stop the merge with git's index stages and files:
 
 `-X renormalize` (or `merge.renormalize=true`, with `-X no-renormalize` overriding it) makes `ort` compare and merge blobs as they would be checked in. As in git's `ll_merge`:
 
-- **Content merge.** The base, ours and theirs blobs of a three-way content merge are each passed through the checkout conversion then the check-in conversion (`core.autocrlf`, `core.eol`, `text`/`eol`/`ident`, clean and smudge drivers), under the attributes of the merged tree, **before** the `merge` attribute dispatches a driver, so external, `union` and binary drivers see normalised bytes. The merged result is stored as is. A history that differs only by line endings merges clean.
+- **Content merge.** The base, ours and theirs blobs of a three-way content merge are each passed through the checkout conversion then the check-in conversion (`core.autocrlf`, `core.eol`, `text`/`eol`/`ident`, clean and smudge drivers), under the attributes of the merged tree, **before** the `merge` attribute dispatches a driver, so external, `union` and binary drivers see normalised bytes. A path the blob ids settle (see [Custom merge drivers](#custom-merge-drivers)) has no content merge. The merged result is stored as is. A history that differs only by line endings merges clean.
 - **Attributes.** Read from the merged tree's root `.gitattributes` only (a nested one never governs), index first, falling back to the worktree file. When the file merged without a content merge, its result governs; when it needed one (clean or conflicted), the base version governs, else ours. This is merge-ort's own behaviour, reproduced.
 - **Modify/delete.** A side that changed a file only by normalisation is treated as unchanged, so the other side's delete wins cleanly (`BlobUnchanged`: same mode, and equal ids or equal normalised bytes). A rename involved keeps the conflict, as in git.
 - **Where it applies.** Everything built on `ort`: `merge`, `pull`, `cherry-pick`, `revert`, `rebase` and `stash apply`/`pop`. Only `merge` takes `-X`; the others read `merge.renormalize` from config. A malformed `merge.renormalize` refuses merge-family commands with `CONFIG_BAD_BOOLEAN_VALUE`.
@@ -178,12 +198,19 @@ mirroring git's `xdl_do_merge`: the only condition that keeps two changes from
 conflicting is one ending strictly before the other begins. A zero-length
 insertion sitting exactly at the other side's edge conflicts too.
 
-### Distinct types (file vs symlink)
+### Distinct types (file, symlink or gitlink)
 
 When both sides **change** to different kinds — one a regular file and one a symlink — the conflict is `distinct-types`. The regular side is renamed to `<path>~<label>` (that side's conflict label with `/` flattened to `_`, made unique with `_0`, `_1`, … against tracked paths) while the symlink keeps the original path. Each side lands at its recorded path — no content merge, and the behaviour is identical whether or not a merge base exists:
 
 - **No base (add/add).** Both sides add; each lands as a single-stage entry at its recorded path (`ourPath` / `theirPath`), with stages 2/3 only.
 - **With base (both sides changed).** The base's stage-1 entry travels with the side whose kind matches the base: base file ⇒ stage 1 at the renamed regular side's path (so that path carries two stages); base symlink ⇒ stage 1 at the original path alongside the symlink side's stage. The conflict carries `basePath` recording where stage 1 was emitted.
+
+A gitlink against a file or a symlink follows the same rules, as in git:
+
+- **Gitlink vs file.** The gitlink keeps the path and the file moves. Our submodule's directory is left as it is, whatever it holds. When the gitlink is theirs, our file moves and the path becomes an empty directory; a local edit of that file refuses with `WORKING_TREE_DIRTY`.
+- **Gitlink vs symlink.** Both move, the gitlink as an empty directory, and the path leaves the index. Our submodule's old directory goes only when it is empty; otherwise it stays, untracked.
+- **Base.** Its stage 1 goes beside the side of its own kind. A base of a third kind has no stage 1 and no `basePath`.
+- `resolve` and `octopus` move nothing.
 
 An untracked working file at the rename target refuses with `WORKING_TREE_DIRTY` before anything is written (the target lands in the error's `untracked` array, covered by the conflict-wide guard above).
 
@@ -212,9 +239,11 @@ When both sides **add** the same path (no merge-base entry):
   resolves the path cleanly. The conflict keeps `type: 'add-add'` and carries
   `contentVerdict` (`'content'`, `'binary'`, or `'clean'` when the bytes merged
   but the file modes disagree) alongside the materialised `conflictContent`.
+  Two adds of one blob at two modes carry `mergedId`, that blob, and no
+  `conflictContent`.
   The index gains stage-2/3 entries only (no base → no stage 1).
-- **Symlink vs symlink** (and any pair involving a gitlink) keeps ours in the
-  working tree with plain stage-2/3 entries.
+- **Symlink vs symlink** (and gitlink vs gitlink) keeps ours in the working tree
+  with plain stage-2/3 entries.
 
 ### Same-kind files with kind-changed base
 
@@ -224,6 +253,7 @@ When both sides are regular files but the merge base is a different kind (symlin
 - The conflict type is `'content'` with the merged bytes in `conflictContent`.
 - Clean content + equal modes → resolved (no conflict).
 - Clean content + differing modes → conflict, `contentVerdict: 'clean'`, worktree carries ours' mode (executable bit preserved).
+- When one side kept the base's blob id, or both sides hold one id, no content merge runs. If the modes differ, the conflict carries the blob in `mergedId`, with no `conflictContent`.
 
 ### Symlink vs symlink (both changed)
 
@@ -246,7 +276,10 @@ The same behaviour applies wherever the shared 3-way merge runs: `stash apply`,
 ## Custom merge drivers
 
 The per-path content merge honours `.gitattributes` `merge=<driver>` selection,
-shared with `stash apply` / `cherry-pick` / `revert` / `rebase`:
+shared with `stash apply` / `cherry-pick` / `revert` / `rebase`. It runs only when
+both sides changed the content, each in its own way. When one side changed the
+content and the other only the mode, the merge takes the new blob by its id: no
+driver runs and no `-X` option applies, as in git.
 
 - `merge` (or unspecified) → the built-in 3-way line merge. This boolean/
   unspecified form consults no config.

@@ -177,7 +177,9 @@ The entry selector is a numeric stack `index` (default `0`, the newest); the
   working-tree modifications, or sits where an untracked file blocks it (git's
   "local changes would be overwritten"). An occupant beneath a directory an ignore
   rule excludes is ignored, not untracked, and is overwritten. The error keeps git's two classes apart:
-  `localChanges` and `untracked`, with `paths` their concatenation.
+  `localChanges` and `untracked`, with `paths` their concatenation. Which local files a
+  conflict keeps, and which **it overwrites or deletes**, is the same as for
+  [`merge`](merge.md#local-files-at-a-conflict-stop).
 - **Untracked files are restored after the merge.** Whatever the merge's outcome
   (clean, conflict or refusal), `apply`/`pop` then restore the stash's untracked
   files with the rules of git's `checkout-index` without `--force`, in index order:
@@ -262,6 +264,7 @@ await repo.stash.apply({ restoreIndex: true });
 - `NO_INITIAL_COMMIT` — `push` on an unborn branch (no commit yet).
 - `PATHSPEC_BEYOND_SYMLINK { path }` — `push` found a tracked path whose leading directory is a symbolic link. Nothing is saved.
 - `MERGE_HAS_CONFLICTS` — `push` while the index holds conflict stages; nothing is saved.
+- `OBJECT_NOT_FOUND` — `push` (and the autostash of `merge` / `rebase`) while a blob the index names is missing from the store and a local change, staged or not, stands in the same directory or below it: git rebuilds the tree of each directory above a change and checks its blobs. Nothing is stashed and the changes stay. A skip-worktree blob of a partial clone is not checked.
 - `STASH_NOT_FOUND` — the selector `index` is out of range.
 - `STASH_APPLY_WOULD_OVERWRITE { paths, localChanges, untracked, untrackedNotRestored? }`
   — `apply`/`pop` would overwrite uncommitted working-tree changes (`localChanges`)

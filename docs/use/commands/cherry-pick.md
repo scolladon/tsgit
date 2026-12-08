@@ -61,7 +61,7 @@ type CherryPickResult =
   a `MERGE_MSG` draft (with a `# Conflicts:` block), stage-1/2/3 index entries,
   and `<<<<<<<` markers. Resolve with `repo.add(paths)` then
   `repo.cherryPick.continue()` (or `repo.commit()` — both keep a single parent).
-- **Sparse checkout.** Under an active sparse checkout (cone or non-cone; patterns fold ASCII case under `core.ignorecase`; a linked worktree uses its own patterns) a replay follows git. A clean replay leaves a path outside the patterns skip-worktree and unwritten. A conflict stop writes every conflicted path, but a clean outcome outside the patterns, blob-backed or line-merged, stays unwritten and skip-worktree; the line-merged bytes are staged as a blob. An out-of-pattern file that is present in the work tree and up to date is removed and marked skip-worktree. One that is not up to date (content differs; a type or mode change; an occupant that is not a regular file or symlink; a path behind a symlinked leading directory) is kept, its entry unchanged, and one warning is logged through the logger: `The following paths are not up to date and were left despite sparse patterns:`, one tab-indented path per line, then ``After fixing the above paths, you may want to run `git sparse-checkout reapply`.`` The executable bit counts as a change only when `core.filemode` is not `false`; a symlink entry checked out as a file is not a type change when `core.symlinks` is `false`.
+- **Sparse checkout.** Under an active sparse checkout (cone or non-cone; patterns fold ASCII case under `core.ignorecase`; a linked worktree uses its own patterns) a replay follows git. A clean replay leaves a path outside the patterns skip-worktree and unwritten. A conflict stop leaves some conflicted paths unwritten (see [local files at a conflict stop](merge.md#local-files-at-a-conflict-stop)), and a clean outcome outside the patterns, blob-backed or line-merged, stays unwritten and skip-worktree; the line-merged bytes are staged as a blob. An out-of-pattern file that is present in the work tree and up to date is removed and marked skip-worktree. One that is not up to date (content differs; a type or mode change; an occupant that is not a regular file or symlink; a path behind a symlinked leading directory) is kept, its entry unchanged, and one warning is logged through the logger: `The following paths are not up to date and were left despite sparse patterns:`, one tab-indented path per line, then ``After fixing the above paths, you may want to run `git sparse-checkout reapply`.`` The executable bit counts as a change only when `core.filemode` is not `false`; a symlink entry checked out as a file is not a type change when `core.symlinks` is `false`.
 - **Conflict path safety.** Before any conflict is materialised, every
   outcome/conflict path the pick is about to write is checked in one pass
   against git's own index-entry name rules (absolute path; `.`, `..`, or empty
@@ -82,6 +82,8 @@ type CherryPickResult =
   offending path in path order, and leaves the work tree, index, HEAD, `ORIG_HEAD`,
   the operation's head file and `sequencer/` as they were. `ORIG_HEAD` is written
   only after the reset succeeds.
+  A conflicted path is reset without that check: **a local edit the stop kept is
+  lost**, as in git.
 - **Merge commits.** Picking a merge commit (≥2 parents) without a mainline
   refuses with `CHERRY_PICK_MERGE_NO_MAINLINE`; in a range, earlier picks are
   committed and the sequence stops at the merge (git-faithful partial-apply).
@@ -92,6 +94,14 @@ type CherryPickResult =
   the paths it touches (an exec-bit-only change counts only while `core.fileMode` is trusted; under `false` it does not), and that check also refuses an untracked file or
   symlink standing in a leading path of a path the pick adds (`untracked`
   names the obstructing component). `--no-commit` refuses only on unmerged entries.
+- **Local files at a conflict stop.** A conflicted file the pick does not change is
+  kept with its local edits. **A skip-worktree file is not always checked, and git's
+  losses are copied**: the stop writes over the edit of a conflicted one, or deletes
+  a directory standing there, a whole repository included; and under
+  `sparse.expectFilesOutsideOfPatterns` a pick that deletes or renames one outside
+  the patterns deletes it with its edits, conflict or not, refusing only when a
+  directory of untracked files stands there. The exact conditions are on
+  [`merge`](merge.md#local-files-at-a-conflict-stop).
 - **Index-cut commit.** The commit is cut from the index git leaves after the
   merge, so a staged change the pre-flight let through (a gitlink under
   `ignore = all`, a staged addition) rides into the picked commit, and the
