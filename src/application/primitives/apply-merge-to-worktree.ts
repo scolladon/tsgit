@@ -70,6 +70,7 @@ import { renormalizeAttributeLookup } from './internal/renormalize-attributes.js
 import { requireWorkTree } from './internal/repo-state.js';
 import { mergeEntryKinds } from './internal/sparse-entry-kinds.js';
 import { retireSparseMovers, withRetiredSkipped } from './internal/sparse-movers.js';
+import { stagingSplitRenames } from './internal/split-rename-blobs.js';
 import { withConflictStopStats } from './internal/stat-conflict-index.js';
 import {
   createLeadingPathScanner,
@@ -457,7 +458,7 @@ export const applyMergeToWorktree = async (
   };
   const contentMerger = buildContentMerger(ctx, input.labels, settings);
   const renames = await mergeCollidingRenameSources(ctx, trees, detected, contentMerger);
-  const merged = await mergeEscapedTrees(
+  const treeMerge = await mergeEscapedTrees(
     base,
     ours,
     theirs,
@@ -467,6 +468,10 @@ export const applyMergeToWorktree = async (
     undefined,
     renormalize && buildBlobUnchanged(ctx, renormalize),
   );
+  const merged = {
+    ...(await stagingSplitRenames(ctx, treeMerge)),
+    cleanMerge: treeMerge.cleanMerge,
+  };
   // Stryker disable next-line ConditionalExpression: equivalent — `rejectUnsupported` over an empty conflict list is a no-op, so the `if(true)` variant behaves identically on a clean merge; `if(false)` is killed by the gitlink-rejection test.
   if (!merged.cleanMerge) rejectUnsupported(merged.conflicts);
 

@@ -556,6 +556,67 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
     });
   });
 
+  const autoMergeOf = (dir: string): string | undefined =>
+    existsSync(path.join(dir, '.git', 'AUTO_MERGE'))
+      ? readFileSync(path.join(dir, '.git', 'AUTO_MERGE'), 'utf8')
+      : undefined;
+  const BOTH_EDIT = [
+    [mv('big', 'b'), change('b', '7\n', 'SEVEN\n')],
+    [mv('big', 'a'), change('a', '7\n', 'seven\n')],
+  ] as const;
+  const APART_EDIT = [
+    [mv('big', 'b'), change('b', '1\n', 'one\n')],
+    [mv('big', 'a'), change('a', '7\n', 'seven\n')],
+  ] as const;
+  const THEIRS_EXEC = [
+    [mv('big', 'b'), change('b', '7\n', 'SEVEN\n'), chmodX('b')],
+    [mv('big', 'a'), change('a', '7\n', 'seven\n')],
+  ] as const;
+  const MERGED_BY_DRIVER = [
+    put('.gitattributes', 'big merge=custom\n'),
+    configure('merge.custom.driver', 'echo driven >> %A; exit 1'),
+  ] as const;
+  const KEEPS_OURS_BY_DRIVER = [
+    put('.gitattributes', 'big merge=custom\n'),
+    configure('merge.custom.driver', 'exit 1'),
+  ] as const;
+  describe.each([
+    ['both edited the same line', BOTH_EDIT, [], false],
+    ['both edited apart, merged clean', APART_EDIT, [], false],
+    ['both edited a binary', BOTH_EDIT, BINARY, false],
+    ['both edited, a driver conflicting with bytes of its own', BOTH_EDIT, MERGED_BY_DRIVER, false],
+    ['both edited, a driver conflicting with our bytes', BOTH_EDIT, KEEPS_OURS_BY_DRIVER, false],
+    ['a binary whose exec bit only they set', THEIRS_EXEC, BINARY, true],
+  ] as const)(
+    'Given rename/rename to two paths, %s',
+    (_label, [sideSteps, mainSteps], baseSteps, posixOnly) => {
+      describe.each(['merge', 'cherry-pick'] as const)('When both tools run %s', (command) => {
+        it.skipIf(posixOnly && process.platform === 'win32')(
+          "Then the stages, files and AUTO_MERGE match git's",
+          async () => {
+            // Arrange
+            const theirs = buildScenario(sideSteps, mainSteps, baseSteps);
+            const ours = await copyOf(theirs);
+            tryRunGitWithExit(['-C', theirs, command, 'side'], { env: DATED_ENV });
+            const repo = await openRepository({ cwd: ours });
+
+            // Act
+            if (command === 'merge') {
+              await repo.merge.run({ rev: 'side', author: IDENTITY, committer: IDENTITY });
+            } else {
+              await repo.cherryPick.run({ commits: ['side'] });
+            }
+            await repo.dispose();
+
+            // Assert
+            expect(snapshot(ours)).toEqual(snapshot(theirs));
+            expect(autoMergeOf(ours)).toBe(autoMergeOf(theirs));
+          },
+        );
+      });
+    },
+  );
+
   describe('Given a content-merged path beside a conflicting one', () => {
     describe('When both tools resolve the conflict and commit the merge', () => {
       it("Then the committed tree keeps the merged path as git's does", async () => {

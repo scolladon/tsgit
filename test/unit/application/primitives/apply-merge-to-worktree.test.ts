@@ -14,6 +14,7 @@ import {
 import { survivingDirectoriesOf } from '../../../../src/application/primitives/internal/prune-emptied-directories.js';
 import { createLeadingPathScanner } from '../../../../src/application/primitives/internal/symlinked-leading-path.js';
 import * as writeFileMod from '../../../../src/application/primitives/internal/write-working-tree-file.js';
+import { readBlob } from '../../../../src/application/primitives/read-blob.js';
 import * as streamBlobMod from '../../../../src/application/primitives/stream-blob.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
@@ -159,6 +160,46 @@ describe('applyMergeToWorktree', () => {
         expect(result.kind).toBe('conflict');
         expect(await ctx.fs.exists(`${ctx.layout.workDir}/f`)).toBe(false);
         expect(await readWork(ctx, 'b')).toBe('one\ntwo\nthree\nfour\n');
+      });
+    });
+  });
+
+  describe('Given each side renames the file apart and edits the same line', () => {
+    describe('When the merge is applied', () => {
+      it('Then both destinations stage the marked blob, which the store holds', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const lines = (seven: string) => `1\n2\n3\n4\n5\n6\n${seven}\n8\n9\n10\n`;
+        const at = async (name: string, seven: string) =>
+          treeWith(ctx, [
+            treeEntry(FILE_MODE.REGULAR, name as FilePath, await writeBlob(ctx, lines(seven))),
+          ]);
+        const ourBlob = await writeBlob(ctx, lines('seven'));
+        await ctx.fs.write(`${ctx.layout.workDir}/a`, new TextEncoder().encode(lines('seven')));
+        const input = {
+          baseTree: await at('f', '7'),
+          oursTree: await at('a', 'seven'),
+          theirsTree: await at('b', 'SEVEN'),
+          currentIndex: index([indexEntry('a', ourBlob)]),
+        };
+
+        // Act
+        const sut = applyMergeToWorktree;
+        const result = await sut(ctx, input);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        if (result.kind !== 'conflict') return;
+        const staged = result.indexEntries.filter((e) => e.path === 'a' || e.path === 'b');
+        expect(staged.map((e) => [e.path, e.flags.stage])).toEqual([
+          ['a', 2],
+          ['b', 3],
+        ]);
+        const marked = await readWork(ctx, 'a');
+        expect(marked).toContain('<<<<<<<< ours:a\nseven\n========\nSEVEN\n>>>>>>>> theirs:b\n');
+        expect(staged[0]?.id).toBe(staged[1]?.id);
+        const blob = await readBlob(ctx, staged[0]?.id as ObjectId);
+        expect(new TextDecoder().decode(blob.content)).toBe(marked);
       });
     });
   });
