@@ -1,6 +1,6 @@
 # Plan — merge a mode-only side
 
-> Source: design doc `docs/design/merge-mode-only-side.md` · Rulings R-1356–R-1365
+> Source: design doc `docs/design/merge-mode-only-side.md` · Rulings R-1356–R-1367
 > Row names (P1, K2, H3, T1, S1, F1, L1 …) are the rows of the design's pinned matrix: each is git 2.56.1's observed answer.
 
 ## Read first, in every part
@@ -18,7 +18,7 @@
 
 ### Order, and why no part destroys edits
 
-A file stops being judged for local changes (Part 13) only after both writers stop writing it (Part 12). The paths a merge *may* overwrite or delete as git does (L1 in Part 15, L3 in Part 18, R-1364 in Parts 18 and 19) come last. The stash snapshot refuses a missing blob (Part 9) before a failed merge starts to rewind (Part 10).
+A file stops being judged for local changes (Part 13) only after both writers stop writing it (Part 12). The paths git overwrites or deletes come last, each in the part that pins its loss: L1 in Part 15, L3 in Part 18, R-1364 in Parts 18 and 21, R-1366 (L6) in Parts 19 and 20, R-1367 (L7) in Part 22. Until Parts 19 and 20 a directory standing at a skip-worktree path is never deleted. The stash snapshot refuses a missing blob (Part 9) before a failed merge starts to rewind (Part 10).
 
 ## Part 1 — one home for the file a conflict leaves, sequencer side
 
@@ -547,7 +547,7 @@ Rows H10-H13, **L1**. This is git's own data loss, copied on purpose (D-4): an e
   ): Promise<ReadonlySet<FilePath>>
   ```
 
-  `conflicts` is first read in Part 17: add it there. Returns `kept` when it is empty, reading no index: a unit test forbids the read. Else, for each index entry at a kept path (`escapedPathOf(entry)`) with the skip-worktree bit, drop the path when nothing stands at it (`lstatIfPresent`, internal/fs-probes.ts; skip an escaped name), or when a file or link does and there is no matcher or the path is outside it. **A directory standing there is left alone**: git deletes it with all it holds, which no ruling covers.
+  `conflicts` is first read in Part 17: add it there. Returns `kept` when it is empty, reading no index: a unit test forbids the read. Else, for each index entry at a kept path (`escapedPathOf(entry)`) with the skip-worktree bit, drop the path when nothing stands at it (`lstatIfPresent`, internal/fs-probes.ts; skip an escaped name), or when a file or link does and there is no matcher or the path is outside it. **A directory standing there is left alone** until Part 19, which deletes it as git does.
 - EDIT `src/application/primitives/apply-merge-to-worktree.ts`, `materialiseConflict` (498): after `mergeEntryKinds`, `leftAlone = await pathsLeftAlone(ctx, { kept, index: async () => currentIndex, sparse })`, where `sparse` is the judging matcher.
 - EDIT `src/application/commands/merge.ts`, `writeConflictState`: the same, under the index lock, with `index: () => readIndex(ctx)` and `sparse: matcher`.
 - EDIT `test/unit/application/primitives/internal/left-alone.test.ts`.
@@ -646,9 +646,9 @@ R-1362 (row **L3**) and R-1364 at a conflict stop. Both are git's own data loss,
 | **deletes or renames** `f`, another path conflicts | **`f` deleted, the edit lost** | refused |
 | any of these, the bit set by hand with **no** sparse checkout | refused | refused |
 
-The conflict writers already remove a deleted path with no look at the patterns (`removeChangedOutcome`), so the third row needs only the judge. Part 19 does the clean merge; until then a clean `cherry-pick` leaves `f` untracked, edit kept.
+The conflict writers already remove a deleted path with no look at the patterns (`removeChangedOutcome`), so the third row needs only the judge. Part 21 does the clean merge; until then a clean `cherry-pick` leaves `f` untracked, edit kept.
 
-- EDIT `src/application/primitives/find-would-overwrite.ts`, `findWouldOverwrite(ctx, paths, currentIndex, removed?, resultModes?)` (227) → `(…, sparse?: SparseMatcher)`: a tracked path with the skip-worktree bit, outside the matcher, at which **no directory stands** (`lstatIfPresent`), is not judged. No matcher → judged as today. The directory condition keeps the refusal of main: where theirs deletes the path git refuses too (a row main matches), and elsewhere git deletes the whole directory, which no ruling covers.
+- EDIT `src/application/primitives/find-would-overwrite.ts`, `findWouldOverwrite(ctx, paths, currentIndex, removed?, resultModes?)` (227) → `(…, sparse?: SparseMatcher)`: a tracked path with the skip-worktree bit, outside the matcher, at which **no directory stands** (`lstatIfPresent`), is not judged. No matcher → judged as today. The directory condition keeps the refusal of main: where theirs deletes the path git refuses too (a row main matches), and elsewhere Part 20 takes git's answer.
 - EDIT `src/application/primitives/apply-merge-to-worktree.ts`: `loadSparseMatcher` and `mergeEntryKinds` move above `findWouldOverwrite`, which takes the judging matcher; hand the kinds to `materialiseConflict` instead of computing them twice.
 - EDIT `src/application/commands/internal/merge-worktree-write.ts`: `findOverwriteRefusal(ctx, changed, outcomes)` → `(…, sparse?: SparseMatcher)`; octopus-worktree.ts passes none.
 - EDIT `src/application/commands/merge.ts`: `persistConflictState` loads `loadConflictStopKinds` before the refusal, passes `kinds.matcher`, and hands `kinds` to `writeConflictState`.
@@ -674,7 +674,114 @@ The conflict writers already remove a deleted path with no look at the patterns 
 
 `fix(merge): judge no skip-worktree file outside the sparse patterns`
 
-## Part 19 — a clean merge deletes a hidden file theirs deleted
+## Part 19 — a directory at a kept skip-worktree file goes
+
+### Context
+
+R-1366 where the merge keeps ours. **L6, git's own data loss, copied on purpose (D-4)**: a directory standing at a conflicted skip-worktree path, a whole repository included, is deleted and the file written. `f` carries the bit in every row, the merge keeps ours (proof: <probes>/r1366/, s30 and s32):
+
+| `f` is | untracked files, a repository, a submodule or a linked worktree at `f` | an empty directory, or ignored files only |
+|---|---|---|
+| outside the patterns, under `sparse.expectFilesOutsideOfPatterns` | **deleted**, our file written | the same |
+| marked by hand, no sparse checkout | **deleted**, our file written | the same |
+| inside the patterns, under that option | left alone | **deleted**, our file written |
+| outside the patterns, without that option | left alone | left alone |
+
+Rows 1 and 2 answer alike through `merge`, `cherry-pick`, `rebase`, `revert` and `stash apply`.
+
+**The delete must not leave the work tree.** It uses these and nothing else:
+
+- `hasSymlinkedLeadingPath` of `createLeadingPathScanner(ctx)` (internal/symlinked-leading-path.ts), the guard of `removeChangedOutcome`: beyond a symlinked parent nothing is deleted. The writer then replaces the link itself by a real directory (`unlinkSymlinkedLeadingComponent`), as git does.
+- `ctx.fs.rmRecursive(abs)`: by its port contract it removes a link and never descends into it; the Node adapter also refuses (`PERMISSION_DENIED`) a path whose real parent is outside the roots. Never `node:fs`, never a hand-written walk.
+- `validateMergeWritePaths`: both callers run it before this point, so a hostile name is already refused. Keep the call after it.
+
+Edits:
+
+- EDIT `src/application/primitives/internal/left-alone.ts`:
+  - `pathsLeftAlone`: an entry with the bit, at a kept path, is dropped when there is no matcher or the path is outside it, **whatever stands there**; inside, when `classifyOccupant(ctx, { kind: 'add', path, mode: entry.mode }, scope)` (internal/occupant-clash.ts) is not a `clash`, `scope` being `{ workdir, removed: new Set(), isIgnoredPath: createIgnoredProbe(ctx), scanner, tracked: async () => undefined }`. This replaces Part 15's `lstatIfPresent` test: an absent path is no clash;
+  - new, internal:
+
+    ```ts
+    /** git's checkout_entry: a directory standing where a stop checks out a skip-worktree file goes, with all it holds. */
+    export const removeHiddenDirectories = async (
+      ctx: Context,
+      stop: {
+        readonly conflicts: ReadonlyArray<MergeConflict>;
+        readonly leftAlone: ReadonlySet<FilePath>;
+        readonly index: () => Promise<GitIndex>;
+      },
+    ): Promise<void>
+    ```
+
+    For each index entry with the bit at a path the stop writes (a path of `conflictFiles`, not in `leftAlone`, its mode not `GITLINK`: git leaves a gitlink's directory): skip an escaped name, skip beyond a link, then `lstatIfReachable`, and `rmRecursive` **only** on a directory. A path with no entry (`f~HEAD`, an added path) is never touched.
+- EDIT `src/application/primitives/apply-merge-to-worktree.ts`, `materialiseConflict`: call it between `pathsLeftAlone` and `writeConflictWorktree`, with `index: async () => currentIndex`.
+- EDIT `src/application/commands/merge.ts`, `writeConflictState`: call it between `pathsLeftAlone` and `writeConflictingWorkingTree`, under the lock. Both take one `index`, `lazily(() => readIndex(ctx))`.
+- EDIT `test/unit/application/primitives/internal/left-alone.test.ts`. **Breaks:** Part 15's "a directory at the path → stays"; step 1 re-expects it.
+- EDIT `test/integration/sequencer-sparse-cone-writes-interop.test.ts`: `CONFLICT_ROWS`. The cone is `b/`; a seed where `a/f` is a modify/delete with ours kept; `afterSparse` sets `sparse.expectFilesOutsideOfPatterns`, makes the directory `a/f` and writes `a/f/u`. Rows with a repository or a link are POSIX only (`skipOnWindows`).
+- EDIT `test/integration/skip-worktree-present-files-stash-interop.test.ts`: one row.
+
+### TDD steps
+
+1. RED "pathsLeftAlone", a directory holding a file at a kept path with the bit: no matcher → dropped; outside → dropped. Fails: it stays. GREEN.
+2. RED: inside, an empty directory, and one of ignored files → dropped. Fails: it stays. GREEN `classifyOccupant`. GUARD: inside, an untracked file in it → stays; Part 15's H12 and H13.
+3. RED "removeHiddenDirectories": bit, conflicted, a directory holding files and directories → gone. Fails: no function. GREEN, without the link guard. GUARD, one test each, **the directory and its file still there**: no bit; in `leftAlone`; a gitlink result; a skip-worktree path in no conflict; an escaped name. GUARD: a file or a link at the path itself is not removed here. GUARD, security: **a symlink inside the directory**, to a directory holding `keep` → the directory is gone, `keep` is still there.
+4. RED, security: **a symlinked parent**, `d` a link to a directory holding `f/keep`, the conflicted path being `d/f` → `keep` still there, `d` still a link. Fails: `keep` is deleted through the link. GREEN the scanner guard.
+5. RED interop **L6**, modify/delete and a binary conflict, `cherry-pick` and `merge`: git exits 1, **`a/f` is our file and `a/f/u` is gone**. Also a repository at `a/f`; the bit by hand with no sparse checkout; `stash apply`, in its suite. Fails: the directory stays. GREEN both callers.
+   GUARD interop after it: without `sparse.expectFilesOutsideOfPatterns` both tools leave the directory. POSIX, `cherry-pick`: `a/f/ln` a link to a directory outside the repository, then `a` itself such a link: in both tools the files behind the link are intact and `a/f` is our file.
+
+### Gate
+
+```bash
+./node_modules/.bin/vitest run test/unit/application/primitives test/unit/application/commands/merge.test.ts test/integration/sequencer-sparse-cone-writes-interop.test.ts test/integration/skip-worktree-present-files-stash-interop.test.ts && ./node_modules/.bin/tsc --noEmit -p tsconfig.json && ./node_modules/.bin/biome check src/application/primitives src/application/commands/merge.ts test/unit/application/primitives/internal/left-alone.test.ts test/integration/sequencer-sparse-cone-writes-interop.test.ts test/integration/skip-worktree-present-files-stash-interop.test.ts && npm run check:spelling && npm run check:test-pyramid
+```
+
+### Commit
+
+`fix(merge): replace a directory standing at a kept skip-worktree file`
+
+## Part 20 — a directory at a changed skip-worktree file is not judged
+
+### Context
+
+R-1366 where the merge changes the path, so that L6 reaches it. `f` skip-worktree, outside the patterns, under `sparse.expectFilesOutsideOfPatterns`, a directory at `f`:
+
+| Theirs | git 2.56.1 | after Part 18 |
+|---|---|---|
+| `f` itself conflicts | **the directory deleted**, the result written | refused |
+| changes `f`, another path conflicts | the directory left alone | refused |
+| deletes or renames `f`, another path conflicts; untracked files or a repository in it | refused | refused |
+| the same, ignored files only, or empty | `f` leaves the index, the directory stays | refused |
+| any of these, no sparse checkout, or no bit | refused | refused |
+
+Safe only because Part 19 landed: without `removeHiddenDirectories` the marker writer fails part-way on the directory.
+
+- EDIT `src/application/primitives/find-would-overwrite.ts`, `findWouldOverwrite`: Part 18's directory condition goes. A hidden path (bit, outside the matcher) is not judged but in one case: it is in `removed`, its entry is **not a gitlink**, and `holdsUntrackedAtDeletion` → `untracked`. Without the gitlink test, a populated submodule theirs deletes is refused, where main and git pass.
+- EDIT `src/application/primitives/apply-merge-to-worktree.ts`, `removeChangedOutcome`: where `lstatIfReachable` finds a directory, `removeGitlinkDirectory(ctx, abs, path)` of apply-changeset.ts, which removes an empty one and warns of any other; else `removeWorkingTreeFile`, as today. Today `ctx.fs.rm` throws `DIRECTORY_NOT_EMPTY` there, in the middle of the stop.
+- EDIT `test/unit/application/primitives/find-would-overwrite.test.ts`. **Breaks:** Part 18's step 3, a directory not in `removed` → now nothing.
+- EDIT `test/unit/application/primitives/apply-merge-to-worktree.test.ts`, block "Given sparse checkout selects b only".
+- EDIT `test/integration/sequencer-sparse-cone-writes-interop.test.ts`: as in Part 19; `TAKE_THEIRS_SEED` with `advanceAndReset(BOTH_CONFLICT)` is a content conflict at `a/f`.
+
+### TDD steps
+
+1. RED interop **L6**, `cherry-pick` and `merge`, a content conflict at `a/f`: git exits 1, stages 1-3, **`a/f` holds markers and `a/f/u` is gone**. Fails: refused.
+2. RED "findWouldOverwrite": bit, outside, a directory holding a file → nothing. Fails: `localChanges`. GREEN; step 1 passes. GUARD: in `removed` → `untracked`; no matcher, no bit, inside → `localChanges`.
+3. RED: in `removed`, an empty directory, and one of ignored files → nothing. Fails: `localChanges`. GREEN. GUARD: in `removed`, a gitlink entry with a populated directory → nothing.
+4. RED apply-merge suite: theirs deletes the hidden path, a directory of ignored files stands there, another path conflicts → `conflict`, the directory and its file kept. Fails: the removal throws. GREEN `removeChangedOutcome`.
+5. GUARD interop, **the directory intact in both tools**: theirs changes `a/f` and another path conflicts; theirs deletes it → both refuse; no sparse checkout → both refuse; without `sparse.expectFilesOutsideOfPatterns` → both refuse. The row runner expects git's exit 1 and a call that returns: a refusal needs its own `it`.
+
+Left different from git, as on main: an *empty* directory at a deleted hidden path beside a conflict (git leaves it, we remove it); `merge` refuses a changed path beyond a symlinked parent, where git goes on and `cherry-pick` matches it.
+
+### Gate
+
+```bash
+./node_modules/.bin/vitest run test/unit/application/primitives test/unit/application/commands/merge.test.ts test/unit/application/commands/internal test/integration/sequencer-sparse-cone-writes-interop.test.ts test/integration/skip-worktree-present-files-stash-interop.test.ts test/integration/merge-interop.test.ts test/integration/cherry-pick-interop.test.ts && ./node_modules/.bin/tsc --noEmit -p tsconfig.json && ./node_modules/.bin/biome check src/application/primitives test/unit/application/primitives test/integration/sequencer-sparse-cone-writes-interop.test.ts && npm run check:spelling && npm run check:test-pyramid
+```
+
+### Commit
+
+`fix(merge): judge no directory standing at a hidden conflicted file`
+
+## Part 21 — a clean merge deletes a hidden file theirs deleted
 
 ### Context
 
@@ -683,7 +790,7 @@ R-1364 on a clean merge or pick: git deletes `f` (Part 18's state) when theirs d
 **The writer that leaves it** is `planMaterialize` in materialize-tree.ts (369): under a sparse matcher it drops every skip-worktree entry from `indexForDiff`, so a path the target lacks never becomes a deletion. The module already knows deletions with no content check: `removalsOf` (729) turns entries into `delete` changes, skipping an absent path and a directory, and `CarriedOpts.removals` carries them to `withRemovals`.
 
 - EDIT `src/application/primitives/materialize-tree.ts`:
-  - `materializeTreeJudging(ctx, requested, staleRule)` → `(…, hidden: HiddenDeletions = 'leave')`, with the internal `type HiddenDeletions = 'leave' | 'remove'`, handed to `carryHeadAgreement`. **Not** an option of `MaterializeTreeOpts`: that type is public. Other callers (`checkout`, `reset`) keep the default, and `reset --hard` keeps the file, as git does;
+  - `materializeTreeJudging(ctx, requested, staleRule)` → `(…, hidden: HiddenDeletions = 'leave')`, with the internal `type HiddenDeletions = 'leave' | 'remove'`, handed to `carryHeadAgreement`. **Not** an option of `MaterializeTreeOpts`: that type is public. Every other caller keeps the default here, the exported `materializeTree` included; Part 22 widens it to `checkout` and `rebase`;
   - `carryHeadAgreement` (840): under `'remove'` and a matcher, `removals` also takes `removalsOf` of the stage-0 entries with the bit, outside the matcher (`escapedPathOf`), that HEAD and the target do not agree on and the target lacks.
 - EDIT `src/application/primitives/apply-merge-to-worktree.ts`: the clean branch (615) calls `materializeTreeJudging(ctx, …, 'oneway', 'remove')`, keeping only the public result's three fields.
 - EDIT `src/application/commands/internal/merge-worktree-write.ts`: `attemptNonConflictTree(ctx, targetTree, headTree)` → `(…, hidden: HiddenDeletions = 'leave')`. octopus-worktree.ts keeps the default.
@@ -695,7 +802,7 @@ R-1364 on a clean merge or pick: git deletes `f` (Part 18's state) when theirs d
 
 1. RED interop, `merge`, `cherry-pick` and a fast-forward, no conflict: theirs deletes the edited file, and theirs renames it: git exits 0, **the file is gone, not left untracked**, in index and `status` too. Fails: it stands, untracked.
 2. RED unit, `materializeTreeJudging` with `'remove'`: c present and edited → gone, and out of `newIndexEntries`. Fails: it stays. GREEN both source changes; step 1 passes.
-3. GUARD unit: `'leave'` → c stays; c inside the patterns → unchanged from today; c absent → no failure; a directory at c → it stays, with its files; HEAD and the target agree on c → it stays.
+3. GUARD unit: `'leave'` → c stays; c inside the patterns → unchanged from today; c absent → no failure; a directory at c → it stays, with its files (Part 23 refuses there); HEAD and the target agree on c → it stays.
 4. GUARD interop: `merge -s resolve`, theirs deletes the file, the file clean → git keeps it, and so does tsgit. It goes red if `'remove'` reaches every strategy.
 5. GUARD interop: the bit set by hand with no sparse checkout, clean merge and pick, deletion and rename → both refuse.
 
@@ -709,7 +816,86 @@ R-1364 on a clean merge or pick: git deletes `f` (Part 18's state) when theirs d
 
 `fix(merge): delete a hidden skip-worktree file the other side deleted`
 
-## Part 20 — cherry-pick, revert and stash twins
+## Part 22 — checkout and rebase delete a hidden file the target deleted
+
+### Context
+
+R-1367. **L7, git's own data loss, copied on purpose (D-4).** `f` skip-worktree, outside the patterns, under `sparse.expectFilesOutsideOfPatterns`; the target lacks it (proof: <probes>/plan/s22, <probes>/r1366/s31):
+
+| Command | git 2.56.1, `f` edited, clean, or a link | main |
+|---|---|---|
+| `checkout <rev>`, `checkout --detach`; `rebase` moving onto its upstream, or fast-forwarding to it | **deleted** | left, untracked |
+| `checkout -f`, `reset --hard` | left, untracked | same |
+| `merge -s resolve`, `f` clean | left, untracked | same (Part 21) |
+| `checkout` or `rebase`, without the option or with no sparse checkout | an edited `f` is kept | same |
+| `checkout` or `rebase`, `f` beyond a symlinked parent | the file behind the link is left | same |
+
+Only the two-way checkout deletes, and only it gives a `headTree`: `carryHeadAgreement` returns at once without one, so the parameter cannot reach a forced checkout or a reset. Each other caller was checked: clone, `worktree add`, `reset`, `stash push`, the aborts and `pull`'s own fast-forward give none, and `sparse-checkout` deletes no path; the rest of `pull`, `cherry-pick` and `stash apply` go through Part 21's writers.
+
+- EDIT `src/application/commands/checkout.ts`, `materializeSwitch` (430): `materializeTreeJudging(ctx, materializeOpts, 'oneway')` → `(…, 'oneway', 'remove')`. The two path restores (753, 778) keep the default.
+- EDIT `src/application/commands/internal/reset-worktree.ts`, `resetWorktreeToCommit` (45): the same argument. Of its modes only that of `attemptCheckoutWorktreeToCommit`, the move `rebase` makes, gives a `headTree`; say so in a comment.
+- EDIT `test/unit/application/commands/checkout.test.ts`, block "checkout — sparse checkout" (1317): its helper writes the sparse file and the config.
+- EDIT `test/integration/checkout-skip-worktree-interop.test.ts`: `twins`, with `setUpTwoCommits` as the model. New describe: non-cone patterns `/n.txt`, the option on, `sw.txt` with the bit, `side` deletes it. Update the header comment.
+- EDIT `test/integration/sequencer-sparse-cone-writes-interop.test.ts`: `REPLAY_ROWS`, `replayRow`, `DELETE_SEED`, `advanceBesideOther`, for `rebase`.
+
+### TDD steps
+
+1. RED interop **L7**, `checkout` and `checkout --detach`, `sw.txt` edited, clean, or replaced by a link: git exits 0, **the file is gone, not left untracked**, and `status` is empty. Fails: it stands, untracked.
+2. RED unit checkout: a hidden, edited file the target lacks → gone. Fails: it stays. GREEN checkout.ts; step 1 passes. GUARD: `force: true` → it stays; inside the patterns → unchanged from today.
+3. RED interop **L7**, `rebase` onto an upstream that deletes the edited file → gone. Fails: it stands, untracked. GREEN reset-worktree.ts.
+4. GUARD interop, **the edit kept in both tools**: `checkout -f`; `reset --hard`; no option; POSIX, a symlinked parent.
+
+### Gate
+
+```bash
+./node_modules/.bin/vitest run test/unit/application/primitives/materialize-tree.test.ts test/unit/application/commands/checkout.test.ts test/unit/application/commands/rebase.test.ts test/unit/application/commands/reset.test.ts test/unit/application/commands/internal test/integration/checkout-skip-worktree-interop.test.ts test/integration/sequencer-sparse-cone-writes-interop.test.ts test/integration/skip-worktree-present-files-reset-interop.test.ts test/integration/rebase-interop.test.ts && ./node_modules/.bin/tsc --noEmit -p tsconfig.json && ./node_modules/.bin/biome check src/application/commands test/unit/application/commands/checkout.test.ts test/integration/checkout-skip-worktree-interop.test.ts test/integration/sequencer-sparse-cone-writes-interop.test.ts && npm run check:spelling && npm run check:test-pyramid
+```
+
+### Commit
+
+`fix(checkout): delete a hidden skip-worktree file the target deleted`
+
+## Part 23 — a directory at a hidden deleted path
+
+### Context
+
+The directory rows of R-1364 and R-1367: Part 22's state, a directory at `f` (proof: <probes>/r1366/, s31 and s33).
+
+| At `f` | git: `merge`, its fast-forward and `--squash`, `checkout`, `rebase` | main |
+|---|---|---|
+| untracked files, or a repository | **refused**, "would lose untracked files" | succeeds, the directory left |
+| empty, or ignored files only | succeeds, the directory left | same |
+| nothing, and its parent directory is empty | succeeds, the parent pruned | the parent left |
+| a directory beyond a symlinked parent | succeeds, nothing touched | same |
+| a populated gitlink | succeeds, the directory left | same |
+
+Breaking: a call that returned throws `CHECKOUT_OVERWRITE_DIRTY` (`WORKING_TREE_DIRTY` from `merge` and `rebase`) with `untracked: [f]`. `cherry-pick` refuses already; `checkout -f` and `reset --hard` run no such check.
+
+- EDIT `src/application/primitives/materialize-tree.ts`: pull the `delete` literal of `removalsOf` out as `deletionOf(entry: IndexEntry): ChangesetEntry`. The hidden entries of `carryHeadAgreement` become `hidden.map(deletionOf)`, with no look at the disk: `applyDeleteEntry` already prunes above an absent path, leaves a directory with a warning, skips a path beyond a link and removes a gitlink by `rmdir`.
+- EDIT `src/application/primitives/apply-changeset.ts`, `evaluateChangedPath` (309), where `previousId === undefined`: under `'reset'`, `survivorClash` as today; else, for a `delete` **not beyond a symlinked parent** (`scope.scanner.hasSymlinkedLeadingPath`), `survivorClash` too; else `undefined`. An unmerged *update* stays unjudged: two tests of "leaving occupants its pre-flight does not judge" pin it. The other source of such deletions, `removalsOf`, holds no directory.
+- EDIT `test/unit/application/primitives/apply-changeset.test.ts`: `unmergedDelete`, `makeChangeset`, `outcomeOf`.
+- EDIT `test/unit/application/primitives/materialize-tree.test.ts`, Part 21's block. **Breaks:** "a directory at c → it stays": holding an untracked file, it now refuses.
+- EDIT `test/integration/checkout-skip-worktree-interop.test.ts` and `test/integration/sequencer-sparse-cone-writes-interop.test.ts`.
+
+### TDD steps
+
+1. RED apply-changeset, no force: a `delete` with no previous version, at a directory holding an untracked file → refused, `untracked`, the file kept. Fails: it succeeds. GREEN. GUARD: ignored files only → no refusal, the directory kept; a gitlink → no refusal.
+2. RED: the same directory, beyond a symlinked parent → no refusal, nothing touched. Fails: refused. GREEN the scanner test.
+3. RED interop, `checkout`, `merge` and `rebase`, an untracked file in the directory: git refuses, index and files unchanged. Fails: it succeeds.
+4. RED materialize-tree, `'remove'`: an untracked file in a directory at c → `CHECKOUT_OVERWRITE_DIRTY`; a hidden file absent from its empty parent directory → the parent is pruned. Fails: it succeeds; the parent stays. GREEN `deletionOf`; step 3 passes.
+5. GUARD interop: ignored files only → both succeed and the files stay; `checkout -f` → both succeed and the directory stays.
+
+### Gate
+
+```bash
+./node_modules/.bin/vitest run test/unit/application/primitives test/unit/application/commands/checkout.test.ts test/unit/application/commands/merge.test.ts test/unit/application/commands/reset.test.ts test/unit/application/commands/rebase.test.ts test/unit/application/commands/internal test/integration/checkout-skip-worktree-interop.test.ts test/integration/sequencer-sparse-cone-writes-interop.test.ts && ./node_modules/.bin/tsc --noEmit -p tsconfig.json && ./node_modules/.bin/biome check src/application/primitives test/unit/application/primitives test/integration/checkout-skip-worktree-interop.test.ts test/integration/sequencer-sparse-cone-writes-interop.test.ts && npm run check:spelling && npm run check:test-pyramid
+```
+
+### Commit
+
+`fix(checkout)!: refuse to delete a hidden path where untracked files stand`
+
+## Part 24 — cherry-pick, revert and stash twins
 
 ### Context
 
@@ -740,34 +926,55 @@ All GUARD. Text rows without a driver were green on main too.
 
 `test(merge): pin mode-only and held paths in cherry-pick, revert and stash`
 
-## Part 21 — rebase twins and document corrections
+## Part 25 — rebase twins
 
 ### Context
 
-The documentation phase, not this part, ticks the backlog and adds the known-divergences row Part 9 names.
+Harness only: every row is green when written; one that is not is a defect of an earlier part, so stop and report.
 
 - EDIT `test/integration/rebase-interop.test.ts`: a `build…` function beside `buildClean` (371); `writeWork`, `gitCommit`, `configGit`.
 - EDIT `test/integration/rebase-merges-interop.test.ts`: a `Shape` beside `twoParentMerge`; `setUp`, `rebaseBoth`, `state`.
-- EDIT `docs/use/commands/merge.md`: line 102 says "Every conflicted path is written", wrong since Parts 12, 16 and 17. The refusal paragraphs gain: a file the merge does not change is kept with its edits; git's losses L1, L3 and R-1364 (under `sparse.expectFilesOutsideOfPatterns` a merge deletes an edited skip-worktree file theirs deleted or renamed; write it without the ruling id); an abort can now discard edits the merge let stand (L2); a failed merge rewinds, and an untracked directory standing at a tracked file is deleted (L5). The paragraph on gitlink conflicts gains T1-T5.
-- EDIT `docs/use/commands/cherry-pick.md`: line 79 (`skip` and `abort` follow `reset --merge`) and line 91 (the would-overwrite check): the same sentences on L1, L2, L3 and the deleted file.
-- EDIT `docs/design/diff-and-merge.md`, section 8: the comment at line 673 leaves the mode-only short-circuit to the caller, and the "invoked iff" comment at 688 does not mention ids. The tree merge settles by id; the merger runs only when no two of the three ids agree.
-- EDIT `reports/api.json` if `npm run docs:json` changes it: the pre-push hook checks it.
 
 ### TDD steps
 
 1. GUARD rebase: binary both ways, text, driver; H1 for K2 held, upstream and the branch tip holding the same `f`. H2 cannot be reached through `rebase`: tsgit reads every blob for patch ids (out of scope).
 2. GUARD rebase-merges: binary as a pick, and as the merge line itself; one driver row.
-3. The three documents, then `npm run docs:json`.
 
 ### Gate
 
 ```bash
-./node_modules/.bin/vitest run test/integration/rebase-interop.test.ts test/integration/rebase-merges-interop.test.ts && ./node_modules/.bin/tsc --noEmit -p tsconfig.json && ./node_modules/.bin/biome check test/integration && npm run check:doc-links && npm run check:dead-code && npm run check:spelling && npm run check:test-pyramid
+./node_modules/.bin/vitest run test/integration/rebase-interop.test.ts test/integration/rebase-merges-interop.test.ts && ./node_modules/.bin/tsc --noEmit -p tsconfig.json && ./node_modules/.bin/biome check test/integration && npm run check:spelling && npm run check:test-pyramid
 ```
 
 ### Commit
 
-`docs(merge): describe the conflicted files a merge leaves alone`
+`test(rebase): pin mode-only and held paths against git`
+
+## Part 26 — document corrections
+
+### Context
+
+Documents only. The documentation phase, not this part, ticks the backlog and adds the known-divergences row Part 9 names.
+
+- EDIT `docs/use/commands/merge.md`: line 102 says "Every conflicted path is written", wrong since Parts 12, 16 and 17. The refusal paragraphs gain: a file the merge does not change is kept with its edits; git's losses L1, L3 and R-1364 (under `sparse.expectFilesOutsideOfPatterns` a merge deletes an edited skip-worktree file theirs deleted or renamed; write it without the ruling id), and refuses when a directory of untracked files stands there; a directory, a whole repository included, standing at a conflicted skip-worktree file is deleted and the file written (L6, Parts 19 and 20); an abort can now discard edits the merge let stand (L2); a failed merge rewinds, and an untracked directory standing at a tracked file is deleted (L5). The paragraph on gitlink conflicts gains T1-T5.
+- EDIT `docs/use/commands/cherry-pick.md`: line 79 (`skip` and `abort` follow `reset --merge`) and line 91 (the would-overwrite check): the same sentences on L1, L2, L3, L6 and the deleted file.
+- EDIT `docs/use/commands/checkout.md` and `docs/use/commands/rebase.md`: L7. Under `sparse.expectFilesOutsideOfPatterns`, a switch, or a rebase moving onto its upstream, deletes an edited skip-worktree file outside the patterns that the target lacks, and refuses when a directory of untracked files stands there; `force: true` on `checkout` leaves both. `rebase` also gains L6, which its picks share.
+- EDIT `docs/design/diff-and-merge.md`, section 8: the comment at line 673 leaves the mode-only short-circuit to the caller, and the "invoked iff" comment at 688 does not mention ids. The tree merge settles by id; the merger runs only when no two of the three ids agree.
+- EDIT `reports/api.json` if `npm run docs:json` changes it: the pre-push hook checks it.
+
+### TDD steps
+
+1. No test. The five documents, each loss named where the command's refusals are; then `npm run docs:json`.
+
+### Gate
+
+```bash
+npm run check:doc-links && npm run check:dead-code && npm run check:spelling && npm run check:test-pyramid
+```
+
+### Commit
+
+`docs(merge): describe the conflicted files a merge leaves alone or deletes`
 
 ## Unit tests rewritten or deleted
 
@@ -780,5 +987,8 @@ The documentation phase, not this part, ticks the backlog and adds the known-div
 | three-way-tree: the gitlink rows | 8 | 6 |
 | apply-merge-to-worktree: distinct types, symlink ours; merge-leading-symlink | 2 | 12 |
 | find-would-overwrite: "changedPaths displaced file" | 1 | 13 |
+| left-alone: Part 15's directory row | 1 | 19 |
+| find-would-overwrite: Part 18's directory row | 1 | 20 |
+| materialize-tree: Part 21's directory row | 1 | 23 |
 
 The two "removeDisplacedFile" tests the prototype broke fail there only because it renamed the function; ours keeps its name.
