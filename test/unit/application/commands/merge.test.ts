@@ -8557,7 +8557,7 @@ describe('merge — rewind and restore between strategies', () => {
       it('Then it rejects with that blob and leaves the tree, the index and the refs as before', async () => {
         // Arrange
         const { ctx, missing } = await conflictingBesideMissingBlob();
-        const indexBefore = await readIndex(ctx);
+        const indexBefore = await recordedEntries(ctx);
 
         // Act
         const refusal = await refusalOf(() => mergeRun(ctx, { rev: 't', author }));
@@ -8566,7 +8566,7 @@ describe('merge — rewind and restore between strategies', () => {
         expect(refusal.data).toMatchObject({ code: 'OBJECT_NOT_FOUND', id: missing });
         expect(await readWork(ctx, 'keep')).toBe('kM\n');
         expect(await ctx.fs.exists(`${ctx.layout.workDir}/dirty`)).toBe(false);
-        expect(await readIndex(ctx)).toEqual(indexBefore);
+        expect(await recordedEntries(ctx)).toEqual(indexBefore);
         expect(await autoMergeExists(ctx)).toBe(false);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(false);
       });
