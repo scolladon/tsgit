@@ -126,6 +126,36 @@ A damaged object, ref, index or state file, or a file the process cannot read.
   tsgit threw {"code":"CONFIG_UNKNOWN_VALUE","key":"diff.algorithm","value":"bogus"}  HEAD detached at other  rebase-merge absent
   ```
 
+- **(rebase)** `rebase` throws on a missing blob while it computes patch ids, where git reaches the conflict and stops — pre-existing, pinned against git 2.56.1. The blob of upstream's `f` is deleted from the store. git exits 1 with `f` at stages 1–3; tsgit throws `OBJECT_NOT_FOUND` and leaves HEAD's index (`src/application/primitives/patch-id.ts`). Not folded: out of scope.
+  ```
+  git:   rc=1  f at stages 1 2 3, MERGE_MSG, AUTO_MERGE
+  tsgit: OBJECT_NOT_FOUND a7bc997e…   f at stage 0, no AUTO_MERGE
+  ```
+
+- **(merge, cherry-pick)** A merge or pick commits a tree that names a missing blob neither side changed — pre-existing, pinned against git 2.56.1. The blob of `.gitattributes`, equal in base, ours and theirs, is deleted; theirs adds `n.txt`. git's `write-tree` refuses and leaves the result staged; tsgit commits (`src/application/commands/merge.ts`). Not folded: out of scope.
+  ```
+  git merge side:  rc=128  error: invalid object 100644 c61b241e… for '.gitattributes'   status: A  n.txt
+  tsgit:           kind=merge (cherryPick: picked), clean status
+  ```
+
+- **(merge -s resolve)** A work-tree write that fails in a `resolve` conflict is not rewound — pre-existing, pinned against git 2.56.1 (POSIX, not root). `d` is at mode 555; theirs changes `a`, `c` (conflict) and `d/x`. Both stop on the write of `d/x`; git has put the clean file `a` back, tsgit leaves it deleted (main left it empty). Nothing is lost: `a` equals HEAD. The default strategy matches git (`src/application/commands/internal/octopus-worktree.ts`). Not folded: out of scope.
+  ```
+  git merge -s resolve side: rc=2  status: ?? n          a = HEAD's bytes
+  tsgit:                     PERMISSION_DENIED d/x   status:  D a, ?? n
+  ```
+
+- **(merge --autostash)** A failure inside a merge run under autostash consumes `MERGE_AUTOSTASH`, which git keeps — pinned against git 2.56.1. `.git/MERGE_MSG` (or `MERGE_MODE`) is a directory, `k` has a local edit, the merge conflicts. Both die with the conflict stages in place. git keeps the edit in `MERGE_AUTOSTASH`; tsgit moves it to `stash@{0}`, so nothing is lost (`src/application/commands/merge.ts`). A merge that dies on a missing blob loses `MERGE_AUTOSTASH` too. Not folded: out of scope.
+  ```
+  git:   rc=128  k='k'  MERGE_AUTOSTASH present  stash list empty
+  tsgit: PERMISSION_DENIED  k='k'  no MERGE_AUTOSTASH  stash@{0}: autostash (k='loc')
+  ```
+
+- **(stash push)** Beside a missing blob, `stash push` and autostash differ from git in two ways — pre-existing, pinned against git 2.56.1. (a) `d/s/h`'s blob is missing and `d` is deleted or replaced by a file: both tools fail, and git also leaves an empty `d/s/` (8 rows: `push`, `push --keep-index`, `merge --autostash`, `rebase --autostash`, each over both states). (b) `d/f` was staged and then staged back to HEAD's version, `q` is edited and the sibling `d/g`'s blob is missing: git's `write-tree` refuses, tsgit saves the stash (or merges). Mechanism not traced (`src/application/commands/stash.ts`). Not folded: out of scope.
+  ```
+  (a) git: rc=128, leaves d/s/        tsgit: OBJECT_NOT_FOUND, no d/s/
+  (b) git stash push: rc=128, q='loc'  tsgit: saved, q='q'
+  ```
+
 ## Message only
 
 Exit codes and data match git; only the wording or the named path differs.
@@ -186,6 +216,11 @@ Exit codes and data match git; only the wording or the named path differs.
   # main: p (file), b: p/leaf
   git checkout b -- p/leaf                              -> exit 0; status D p / A p/leaf
   tsgit checkout({ source: 'b', paths: ['p/leaf'] })    -> ok, changedPaths 1; status D p / A p/leaf
+  ```
+
+- **(merge)** A content conflict at a directory-renamed path labels our marker with the new path — pre-existing, pinned against git 2.56.1. Ours renames `a` to `d/n`; theirs renames `d/` to `g/` and edits `a`. Stages and body match; git labels our side with the path ours holds (`src/domain/merge/directory-renames.ts`). Not folded: out of scope.
+  ```
+  git:   <<<<<<< HEAD:d/n   tsgit: <<<<<<< HEAD:g/n   (both end >>>>>>> side:a)
   ```
 
 ## Rare configuration and edge input
@@ -485,6 +520,82 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit remoteAdd({ fetch: ':' })                 # REFSPEC_INVALID { raw: ':', reason: 'destination must not be empty' }
   ```
 
+- **(merge)** One rename/add collision disables directory renames for the whole merge — pre-existing, pinned against git 2.56.1; at the filing bar but over the net-zero cap (R-1170) of the merge-mode-only-side run. Ours renames `d/` to `e/` and `f` to `g`, editing it; theirs edits `f`, adds `g` and adds `d/n`. Without the collision both tools move `d/n` (`src/application/primitives/merge-colliding-rename-sources.ts`). Not folded: out of scope.
+  ```
+  merge.directoryRenames=conflict (default): git e/n at stage 3   tsgit d/n at stage 0
+  merge.directoryRenames=true:               git e/n at stage 0   tsgit d/n at stage 0
+  ```
+
+- **(merge --abort)** `merge --abort` and `cherry-pick --abort` refuse when our conflicted gitlink's directory holds files — pre-existing, pinned against git 2.56.1. Ours holds gitlink `f`, theirs a file `f`, and `f/` is a populated submodule. A populated submodule that is not in conflict aborts as in git (`src/application/commands/internal/reset-worktree.ts`). Not folded: out of scope.
+  ```
+  git merge --abort: rc=0, f/ kept    tsgit: WORKING_TREE_DIRTY {"untracked":["f"]}, merge still in progress
+  ```
+
+- **(merge -s resolve)** The `resolve` strategy content-merges what git's `merge-one-file` leaves alone — pre-existing, pinned against git 2.56.1. Three shapes: an add/add and two symlinks, where git keeps our version and tsgit writes conflict markers (into the symlink's target, for the latter), and a gitlink against a file, where tsgit looks the gitlink's commit up as a blob. `-s octopus` with one head and the default strategy match (`src/application/commands/internal/octopus-merge.ts`, `octopus-entry.ts`). Not folded: out of scope.
+  ```
+  add/add z:        git rc=1, z='o'                tsgit: conflict, z='<<<<<<< HEAD|o|=======|t|>>>>>>> side'
+  links b and c:    git rc=1, f -> b               tsgit: conflict, f -> '<<<<<<< HEAD…'
+  gitlink and file: git rc=1, f at stages 2 and 3  tsgit: OBJECT_NOT_FOUND 2222222…
+  ```
+
+- **(merge -s resolve, octopus)** Both strategies refuse an edited hidden file the other side deletes, where git merges and leaves it untracked — pre-existing, pinned against git 2.56.1. Cone sparse on `b`, `sparse.expectFilesOutsideOfPatterns = true`, `a/f` re-created with an edit; theirs deletes `a/f`. A clean copy matches, and so does `-s octopus` with a single head (`src/application/commands/internal/octopus-merge.ts`). Not folded: out of scope.
+  ```
+  git merge -s resolve side, git merge third side: rc=0, status ?? a/
+  tsgit: MERGE_STRATEGY_FAILED (resolve / octopus)
+  ```
+
+- **(merge, cherry-pick)** A clean change at a hand-set skip-worktree path drops the bit — pre-existing, pinned against git 2.56.1. No sparse checkout, `update-index --skip-worktree f`, `f` unedited; theirs changes `f`. A clean merge or pick, a pick that conflicts elsewhere, and a `reset --hard` to a commit that changes `f` all do it. The work tree matches (`src/application/primitives/apply-merge-to-worktree.ts`, `src/application/commands/reset.ts`). Sibling of 32.65. Not folded: out of scope.
+  ```
+  ls-files -t  git: S f    tsgit: H f
+  ```
+
+- **(checkout, merge)** Under `sparse.expectFilesOutsideOfPatterns`, a skip-worktree file inside the patterns that the target deletes is left untracked — pre-existing, pinned against git 2.56.1. Patterns hold `/d/f`, and `d/f` carries the bit by hand. git clears the bit and treats the file as present; tsgit leaves it alone (`src/application/primitives/materialize-tree.ts`, `src/application/commands/merge.ts`). On the refused merge git resets the edit to HEAD's bytes; tsgit keeps it. Not folded: out of scope.
+  ```
+  clean d/f,  checkout / merge: git rc=0, d/f deleted              tsgit: done, ?? d/f
+  edited d/f, checkout:         git rc=1, d/f kept, S              tsgit: switched, ?? d/f
+  edited d/f, merge:            git rc=2, d/f back to HEAD's, H    tsgit: merged, ?? d/f ('loc')
+  ```
+
+- **(merge, cherry-pick)** At a kept skip-worktree path, a user's file that git replaces stays — pre-existing, pinned against git 2.56.1. Modify/delete with `a/f` marked. (a) `a` is now an untracked file, whether the bit is hand-set or comes from sparse patterns: git deletes `a` and writes `a/f` (inside the patterns under `sparse.expectFilesOutsideOfPatterns`, only when `a` is ignored). (b) Inside the patterns under that option, `a/f` is edited and ignored: git overwrites it. Index and stop agree; tsgit's side keeps the user's bytes (`src/application/primitives/internal/left-alone.ts`). Not folded: needs its own decision.
+  ```
+  (a) git: rc=1, a/f='ours'   tsgit: conflict, a='mine'
+  (b) git: rc=1, a/f='ours'   tsgit: conflict, a/f='edit'
+  ```
+
+- **(merge, cherry-pick)** With sparse checkout on, an untracked occupant outside the patterns is refused where git stops on the conflict — pre-existing, pinned against git 2.56.1. Three layouts: (a) ours deleted `d/f`, theirs changed it, and a file, a directory or a repository stands at `d/f`; (b) `a/f` is hidden and a file stands at `a`; (c) cherry-pick only, an untracked symlink stands at `a` over a distinct-types conflict at `a/f`. git overwrites the occupant in (a) and (c), and in (b) deletes `a` when `a/f` conflicts and keeps it when theirs only changed or deleted `a/f`. tsgit loses nothing (`src/application/primitives/find-would-overwrite.ts`). Siblings of 32.79 and 32.80. Not folded: needs its own decision.
+  ```
+  (a) git: rc=1, d/f at stages 1 and 3, holding theirs         tsgit: WORKING_TREE_DIRTY {"untracked":["d/f"]}
+  (b) git: rc=1, a/f with markers | a='mine', b/f in conflict  tsgit: WORKING_TREE_DIRTY {"localChanges":["a/f"]}
+  (c) git: rc=1, a/ holds f~HEAD                               tsgit: WORKING_TREE_DIRTY {"untracked":["a"]}
+  ```
+
+- **(merge)** `merge` refuses a changed path beyond a symlinked parent where git goes on — pre-existing, pinned against git 2.56.1. Skip-worktree `d/f` with `d` a symlink to a directory that holds `f/`, theirs deletes `d/f`; or gitlink `d/p` beyond an ignored symlink `d`, theirs a symlink at `d/p`. The pick of both shapes matches git (`src/application/primitives/find-would-overwrite.ts`, `src/application/commands/internal/merge-worktree-write.ts`). The converse of 32.23. Not folded: out of scope.
+  ```
+  skip-worktree d/f: git rc=0                                   tsgit: WORKING_TREE_DIRTY {"localChanges":["d/f"]}
+  gitlink d/p:       git rc=1, d/p~HEAD and d/p~side unmerged   tsgit: WORKING_TREE_DIRTY {"localChanges":["d/p"]}
+  ```
+
+- **(cherry-pick)** An empty pick removes a newly hidden file but does not write the index — pre-existing, pinned against git 2.56.1. Non-cone patterns now exclude `d/2`, not yet re-applied; the pick turns out empty. Locus: `src/application/commands/cherry-pick.ts`. Not folded: out of scope.
+  ```
+  git:   rc=1   S d/2, clean status     tsgit: kind=empty   H d/2, status  D d/2
+  ```
+
+- **(merge)** An exact rename into a renamed directory, beside a deleted file of that directory, records only stage 3 — pre-existing, pinned against git 2.56.1. Ours renames `d/` to `g/`; theirs renames `e/y` to `d/n` unchanged and deletes `d/3`. Without the deletion, or with an edited rename, both match (`src/domain/merge/directory-renames.ts`). Not folded: out of scope.
+  ```
+  git: g/n at stages 1 2 3 (UU)     tsgit: g/n at stage 3 (UA)
+  ```
+
+- **(commit)** Committing a stopped merge ignores `commit.cleanup` — pre-existing, pinned against git 2.56.1. `commit.cleanup = whitespace` or `verbatim`, message `#c\nm`, then `commit` or `merge --continue`. With a comment-only or empty message git commits and tsgit refuses `EMPTY_COMMIT_MESSAGE` (`src/application/commands/commit.ts`). Not folded: out of scope.
+  ```
+  git:   "#c\nm\n\n# Conflicts:\n#\tz\n#\n# It looks like you may be committing a merge.…"
+  tsgit: "m\n"
+  ```
+
+- **(merge)** A clean merge with an empty message leaves no merge state — pre-existing, pinned against git 2.56.1. `merge -m ''`: both refuse. git has already staged the result; tsgit leaves the repository as it was (`src/application/commands/merge.ts`). Not folded: out of scope.
+  ```
+  git:   rc=1   MERGE_HEAD MERGE_MODE MERGE_MSG, A  t     tsgit: EMPTY_COMMIT_MESSAGE, clean status
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
@@ -583,3 +694,10 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
   ```
 
 - **32.9 (b)** Merge options with no machinery behind them — git accepts, tsgit refuses: `-e`/`--edit`, `--cleanup`, `--signoff`, `-F`/`--file`, `--into-name`, `--no-overwrite-ignore`, `--rerere-autoupdate`, `--verify-signatures`, `--abort`/`--quit`/`--continue` inside `branch.<b>.mergeoptions`, `-h`. Each option needs its backing capability first (editor session, rerere, signature verification on merge). Moved from backlog 32.9 on 2026-12-06.
+
+- **(merge)** Two sides that move the same submodule are refused — pre-existing, pinned against git 2.56.1; a refusal mismatch at the filing bar but over the net-zero cap (R-1170) of the merge-mode-only-side run. git reads the checked-out submodule: when one commit descends from the other it takes the descendant and merges clean, otherwise it stops with stages 1–3. tsgit throws before it writes anything (`src/application/primitives/apply-merge-to-worktree.ts`). Not folded: adds feature behaviour.
+  ```
+  theirs descends from ours: git rc=0  "Fast-forwarding submodule s to e40959b5…"
+  not checked out:           git rc=1  s at stages 1 2 3
+  tsgit, both:               UNSUPPORTED_OPERATION "conflict type 'gitlink' not supported in v1"
+  ```

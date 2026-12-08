@@ -58,6 +58,10 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4 | **sequencer** | ~~32.93~~ · ~~32.102~~ · ~~32.16~~ · ~~32.17~~ · ~~32.106~~ · ~~32.103~~ · ~~32.10~~ · ~~32.39~~ — the open items continue in rows 4a–4e | — | refusal mismatches in `merge` / `rebase` / `push` |
 | pre | **measurement** | ~~31.13 (a–e)~~ · ~~31.13 (performance page)~~ | — | prerequisite of rows 5a–6d: the published comparison dates from 2026-08-15 and is refreshed from the first green nightly, so no perf change can be judged until then |
 | 4a | **merge rules** | ~~32.43~~ | — | wrong-result in every tree-merge consumer (`merge`, picks, `revert`, `rebase`, `stash apply`); lands before row 5d rewrites the three-way walk, so the rewrite inherits its pins |
+| 4a2 | **virtual merge base** | 32.107 | L | data-integrity: a merge of two cross-merged branches silently drops one side's change; ranks above the wrong-result and refusal rows below, and lands before row 5d rewrites the three-way walk |
+| 4a3 | **reset** | 32.108 | S | data-integrity: `reset --hard` silently destroys an edit git refuses to touch; after 32.107 because it needs a skip-worktree bit set by hand |
+| 4a4 | **merge renames** | 32.109 | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
+| 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
 | 4b | **merge command** | 32.1 rows A2, A13 · 32.9 | M | one file and one interop suite: the state gate, the octopus step and the `pre-merge-commit` / `commit-msg` hooks; the hooks are a wrong-result that sat in row 8 behind options needing new capabilities |
 | 4c | **stash** | 32.8 | M | tsgit applies a stash git refuses; own files and pins |
 | 4d | **branch tracking** | 32.1 rows A20, B17 | S | both decide a branch's upstream; A20 is note-only — pin git first and strike it if it is not a gap |
@@ -932,3 +936,37 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   both tools: identical `log --graph --format=%s`, no error
   ```
   Fix: run the `--continue` pair (`prepare-commit-msg` source `message` over COMMIT_EDITMSG, use the returned message, then `post-commit`) in `commitPick` and in the two-parent merge commit; pin against git whether a hook-rewritten message lands in the pick's commit and reflog, and whether a refusing hook stops the pick; pin with a recorder-hook interop row over plain picks, `-r` picks and the `merge -C` line; then delete the "do not yet fire" sentence in rebase.md and the comment above `mergeHookLines` in rebase-merges-interop.test.ts. A perf note: a hook-runner probe per pick sits on the rebase hot path (D-7 bench pair). Not folded: out of scope.
+
+### Open (scoped 2026-12-08 — follow-ups surfaced by the merge-mode-only-side run, triaged)
+
+- [ ] **32.107** A merge with several merge bases uses only one of them and commits a wrong result where git conflicts or merges otherwise — pre-existing, pinned against git 2.56.1 on a well-formed repository, default config. Two long-lived branches that merged each other (a criss-cross) have two best merge bases. git's ort first merges the bases into a virtual base. tsgit takes the first one: `tryMergeBasesOf(ctx, [ourId, theirId])` in `src/application/commands/merge.ts` keeps `bases[0]`, and `recreateTwoHead` in `src/application/commands/internal/rebase-merges-steps.ts` does the same for `rebase --rebase-merges` (read from the code, not run). The side equal to that base looks unchanged and loses. Four outcomes, by which base is newer:
+  - both branches touched the same line and each kept its own version: git conflicts, tsgit commits one of them;
+  - after the cross-merge one branch reverts a line: git keeps the revert, tsgit undoes it;
+  - after the cross-merge one branch deletes a file: git deletes it, tsgit brings it back;
+  - one branch edits a line the other merged and left alone: git merges, tsgit conflicts.
+
+  The same holds for a binary file. `merge -s resolve` and octopus already ask for every base (`octopus-merge.ts`).
+  ```
+  O: f = 1/base/3     dev D: f = 1/D/3     main M: f = 1/M/3
+  main: merge D, keep M     dev: merge M, keep D     (git merge-base --all main dev -> M, D)
+  on main, git merge dev   rc=1  f at stages 1 2 3: 1 <<<<<<< HEAD M ======= D >>>>>>> dev 3
+           tsgit           kind=merge, clean, f holds one side only, no conflict
+  ```
+  Fix: ask for every base (`{ all: true }`) and, when there are several, fold them pairwise, oldest first, into a virtual base tree by running the same tree merge one call depth down, as ort does. To pin against git first: the inner labels (`Temporary merge branch 1` / `2`), the marker size per depth (`extraMarkerSize` already carries it), directory renames inside an inner merge, what an inner binary, modify/delete or gitlink conflict leaves in the virtual tree, bases that themselves have several bases or none, and the base label under diff3. Pin with interop rows over the four outcomes, both committer-date orders and both directions, plus a `rebase --rebase-merges` row; the fast-forward, up-to-date and unrelated-history checks keep their answers. Not folded: out of scope. Data integrity.
+- [ ] **32.108** `reset --hard` overwrites or deletes an edited skip-worktree file git refuses to touch — pre-existing, pinned against git 2.56.1. `update-index --skip-worktree f`, edit `f`, no sparse checkout, then `reset --hard` to a commit that changes or deletes `f`. With `core.sparseCheckout` on, or a target that keeps `f`, both tools agree. Locus: `src/application/commands/reset.ts`.
+  ```
+  target changes f: git rc=128, f='LOCAL', S f      tsgit: f='t', H f   (the edit is gone)
+  target deletes f: git rc=128, f='LOCAL', S f      tsgit: f removed    (the edit is gone)
+  ```
+  Expected: git's refusal, before any write; pin `checkout -f` over the same states first, which differs there too. Not folded: out of scope. Data integrity.
+- [ ] **32.109** A rename on one side against a type change on the other is merged at the new path — pre-existing, pinned against git 2.56.1. Ours renames `a` to `n`; theirs turns `a` into a symlink. git treats the type change as a delete of the rename's source: modify/delete at `n`, and theirs' symlink stays at `a`. tsgit carries the symlink to `n`: a pure rename merges clean and the file's bytes leave the tree; a rename with an edit stops, with other stages (`n` and `n~HEAD`). A gitlink, and a symlink turned into a file, behave alike. Locus: `src/domain/merge/merge-renames.ts`.
+  ```
+  git merge (or cherry-pick) side: rc=1  a -> k at stage 0; n at stages 1 and 2, bytes kept
+  tsgit:                           kind=merge, clean; n -> k (120000); no a
+  ```
+  Fix: route a rename whose source differs in kind on the other side to the rename/delete arm, and keep the source path. Not folded: out of scope. Wrong-result.
+- [ ] **32.110** Under `core.ignorecase = true`, a merge or cherry-pick whose other side renames a path by case only is refused — pre-existing, pinned against git 2.56.1 on a case-insensitive file system (macOS). Theirs renames `f` to `F` (or `e/y` to `E/Y`), ours adds `c`. The occupant of the new path is the renamed file itself, read as untracked. A fast-forward and `core.ignorecase = false` match. Sibling of the (checkout) case-only row of [known-divergences.md](known-divergences.md). Locus: `src/application/primitives/find-would-overwrite.ts`.
+  ```
+  git merge side: rc=0, F on disk     tsgit: WORKING_TREE_DIRTY {"untracked":["F"]}
+  ```
+  Expected: the merge git makes, with the file renamed on disk. Not folded: out of scope. Refusal mismatch.
