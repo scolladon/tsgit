@@ -11,6 +11,7 @@
  *   interopSurface: merge
  */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -111,8 +112,10 @@ const change =
     edit(dir, file, from, to);
 const chmodX =
   (file: string): Step =>
-  (dir) =>
+  (dir) => {
     dated(['-C', dir, 'update-index', '--chmod=+x', file]);
+    if (process.platform !== 'win32') chmodSync(path.join(dir, file), 0o755);
+  };
 
 /** `big` and `y` at the base; `side` then `main` each apply their steps in one commit. */
 const buildScenario = (
@@ -462,6 +465,89 @@ describe.skipIf(!GIT_AVAILABLE)('merge rename detection interop', () => {
 
         // Act
         await sut({ commits: ['side'] });
+        await repo.dispose();
+
+        // Assert
+        expect(snapshot(ours)).toEqual(snapshot(theirs));
+      });
+    });
+  });
+
+  const BINARY = [put('big', '1\n2\n3\n4\0\n5\n6\n7\n8\n')] as const;
+  const RENAME_AND_EDIT = [mv('big', 'g'), change('g', '1\n', 'one\n')] as const;
+  const EDIT_SOURCE = [change('big', '1\n', 'one\n')] as const;
+  describe.each([
+    ['a mode-only source against a rename with an edit', [chmodX('big')], RENAME_AND_EDIT],
+    ['a rename with an edit against a mode-only source', RENAME_AND_EDIT, [chmodX('big')]],
+    ['a rename with a mode change against an edit', [mv('big', 'g'), chmodX('g')], EDIT_SOURCE],
+    ['an edit against a rename with a mode change', EDIT_SOURCE, [mv('big', 'g'), chmodX('g')]],
+    [
+      'two renames to one path, one mode-only',
+      [mv('big', 'g'), chmodX('g')],
+      [mv('big', 'g'), change('g', '1\n', 'one\n')],
+    ],
+    [
+      'two renames to one path, the edit first',
+      [mv('big', 'g'), change('g', '1\n', 'one\n')],
+      [mv('big', 'g'), chmodX('g')],
+    ],
+    [
+      'a renamed directory against a mode-only file inside it',
+      [mv('dir', 'newdir'), change('newdir/a', '1\n', 'one\n')],
+      [chmodX('dir/a')],
+    ],
+    [
+      'a mode-only file inside a directory the other side renamed',
+      [chmodX('dir/a')],
+      [mv('dir', 'newdir'), change('newdir/a', '1\n', 'one\n')],
+    ],
+  ] as const)('Given %s, binary', (_label, sideSteps, mainSteps) => {
+    describe('When both tools merge the side', () => {
+      it("Then the tree, index stages and files match git's", async () => {
+        // Arrange
+        const theirs = buildScenario(sideSteps, mainSteps, [
+          ...IN_DIR,
+          put('dir/a', '1\n2\n3\n4\0\n5\n6\n7\n8\n'),
+          ...BINARY,
+        ]);
+        const ours = await copyOf(theirs);
+        tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
+        const repo = await openRepository({ cwd: ours });
+        const sut = repo.merge.run;
+
+        // Act
+        await sut({ rev: 'side', author: IDENTITY, committer: IDENTITY });
+        await repo.dispose();
+
+        // Assert
+        expect(snapshot(ours)).toEqual(snapshot(theirs));
+      });
+    });
+  });
+
+  const SOURCE_DRIVER = [
+    put('.gitattributes', 'big merge=custom\n'),
+    configure('merge.custom.driver', 'echo ran > ran.txt; cp %B %A'),
+  ] as const;
+  const ADD_AT_TARGET = [change('big', '1\n', 'one\n'), put('g', 'x\ny\n')] as const;
+  describe.each([
+    ['binary', BINARY],
+    ['driven', SOURCE_DRIVER],
+  ] as const)('Given a rename/add whose source is settled by mode, %s', (_kind, baseSteps) => {
+    describe.each([
+      ['we rename', [mv('big', 'g'), chmodX('g')], ADD_AT_TARGET],
+      ['they rename', ADD_AT_TARGET, [mv('big', 'g'), chmodX('g')]],
+    ] as const)('When %s and both tools merge the side', (_who, sideSteps, mainSteps) => {
+      it("Then the tree, index stages and files match git's", async () => {
+        // Arrange
+        const theirs = buildScenario(sideSteps, mainSteps, baseSteps);
+        const ours = await copyOf(theirs);
+        tryRunGitWithExit(['-C', theirs, 'merge', 'side'], { env: DATED_ENV });
+        const repo = await openRepository({ cwd: ours });
+        const sut = repo.merge.run;
+
+        // Act
+        await sut({ rev: 'side', author: IDENTITY, committer: IDENTITY });
         await repo.dispose();
 
         // Assert

@@ -645,7 +645,7 @@ describe('collidingSourceMerges', () => {
 
   describe('Given a rename whose source the other side only made executable, onto its own addition', () => {
     describe('When the renames are applied', () => {
-      it('Then the mode change counts as a change and the merged source meets the addition', () => {
+      it('Then the renamed source settles by id and mode and meets the addition', () => {
         // Arrange
         const base = tree([[OLD, ID_BASE]]);
         const ours: FlatTree = {
@@ -654,18 +654,66 @@ describe('collidingSourceMerges', () => {
             [OLD, { id: ID_BASE, mode: FILE_MODE.EXECUTABLE }],
           ]),
         };
-        const theirs = tree([[NEW, ID_OTHER]]);
-        const renames: MergeRenames = {
-          ours: [],
-          theirs: [{ oldPath: OLD, newPath: NEW, mergedSource: entry(ID_MERGED) }],
+        const theirs: FlatTree = {
+          entries: new Map([[NEW, { id: ID_OTHER, mode: FILE_MODE.EXECUTABLE }]]),
         };
+        const renames: MergeRenames = { ours: [], theirs: RENAME };
         const sut = applyMergeRenames;
 
         // Act
         const result = sut(base, ours, theirs, renames);
 
         // Assert
-        expect(listed(result.theirs)).toEqual([[NEW, entry(ID_MERGED)]]);
+        expect(listed(result.theirs)).toEqual([
+          [NEW, { id: ID_OTHER, mode: FILE_MODE.EXECUTABLE }],
+        ]);
+        expect(collidingSourceMerges(base, ours, theirs, renames)).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given both sides changed a source to the same blob and ours added its destination', () => {
+    describe('When the source merges are listed', () => {
+      it('Then nothing is listed for a content merge', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([
+          [NEW, ID_ADDED],
+          [OLD, ID_EDIT],
+        ]);
+        const theirs = tree([[NEW, ID_EDIT]]);
+        const renames: MergeRenames = { ours: [], theirs: RENAME };
+        const sut = collidingSourceMerges;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given the other side turned a source into a symlink while the rename edited it', () => {
+    describe('When the source merges are listed', () => {
+      it('Then the source is left to the content merge', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours: FlatTree = {
+          entries: new Map([
+            [NEW, entry(ID_ADDED)],
+            [OLD, { id: ID_OTHER, mode: FILE_MODE.SYMLINK }],
+          ]),
+        };
+        const theirs = tree([[NEW, ID_EDIT]]);
+        const renames: MergeRenames = { ours: [], theirs: RENAME };
+        const sut = collidingSourceMerges;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect(result.map((merge) => merge.rename.oldPath)).toEqual([OLD]);
       });
     });
   });
