@@ -18,19 +18,18 @@
  */
 
 import type { EscapedFlatTree } from '../../domain/diff/flat-tree.js';
-import { conflictsToIndexEntries, recordedPaths } from '../../domain/diff/index.js';
+import { conflictsToIndexEntries } from '../../domain/diff/index.js';
 import { unsupportedOperation } from '../../domain/error.js';
 import { type GitIndex, type IndexEntry, skipWorktreeEntry } from '../../domain/git-index/index.js';
 import { escapedPathOf, viewOfEscaped } from '../../domain/git-index/index-path-key.js';
 import { pathComparatorFor } from '../../domain/git-index/index-writer.js';
 import { validateTreePath } from '../../domain/git-index/path-validator.js';
-import {
-  type ConflictType,
-  MAX_CONFLICT_OUTPUT_BYTES,
-  type MergeConflict,
-  type MergeLabels,
-  type MergeOutcome,
-  recordsOwnPaths,
+import { type ConflictFile, conflictFiles } from '../../domain/merge/conflict-files.js';
+import type {
+  ConflictType,
+  MergeConflict,
+  MergeLabels,
+  MergeOutcome,
 } from '../../domain/merge/index.js';
 import { mergeEscapedTrees } from '../../domain/merge/three-way-tree.js';
 import { hasEscapedBytes } from '../../domain/objects/encoding.js';
@@ -79,25 +78,14 @@ import {
   createWorkingTreeWriter,
   type WorkingTreeWriter,
 } from './internal/write-converted-entry.js';
-import { writeDistinctTypesSides } from './internal/write-distinct-types-sides.js';
 import { removeWorkingTreeFile } from './internal/write-working-tree-file.js';
 import { type MaterializeTreeResult, materializeTree } from './materialize-tree.js';
 import { mergeCollidingRenameSources } from './merge-colliding-rename-sources.js';
-import { readBlob } from './read-blob.js';
 import { loadSparseMatcher } from './read-sparse-checkout.js';
 import { readEolSettings } from './resolve-conversion.js';
 import { synthesizeResultTree, synthesizeTreeFromIndex } from './synthesize-tree-from-index.js';
-import { writeObject } from './write-object.js';
 
 const UNSUPPORTED_CONFLICT_TYPES: ReadonlySet<ConflictType> = new Set(['gitlink']);
-
-/** Conflicts whose working-tree file is the one side that still holds the path. */
-const SURVIVOR_CONFLICT_TYPES: ReadonlySet<ConflictType> = new Set([
-  'modify-delete',
-  'rename-delete',
-  'rename-rename',
-  'file-location',
-]);
 
 export interface ApplyMergeInput {
   readonly baseTree: ObjectId | undefined;
@@ -145,71 +133,6 @@ const synthesiseMergedTree = async (
 ): Promise<ObjectId> => {
   const leaves = [...blobBackedEntries(outcomes), ...(await mergedBlobEntries(ctx, outcomes))];
   return synthesizeTreeFromIndex(ctx, leaves);
-};
-
-/**
- * Working-tree bytes for a conflicted path. Mirrors `merge`'s materialisation.
- *
- * When `conflictContent` is present (content conflicts and content-merged add-add),
- * return those bytes — they carry marker text that is observably different from
- * ours. For bare add-add (binary/symlink-symlink) and type-change, fall back to
- * ours; distinct-types conflicts are routed to `writeDistinctTypesSides` before
- * this function is reached.
- */
-const conflictBytes = async (
-  ctx: Context,
-  conflict: MergeConflict,
-): Promise<Uint8Array | undefined> => {
-  // Covers markered `content` conflicts and content-merged `add-add` (both carry `conflictContent`).
-  if (conflict.conflictContent !== undefined) return conflict.conflictContent;
-  if (SURVIVOR_CONFLICT_TYPES.has(conflict.type)) {
-    const survivorId = conflict.ourId ?? conflict.theirId;
-    if (survivorId !== undefined) {
-      // Stryker disable next-line ObjectLiteral: equivalent — the 256 MiB cap is unobservable without a 256 MiB fixture; cap mechanics covered by read-blob.test.ts.
-      return (await readBlob(ctx, survivorId, { maxBytes: MAX_CONFLICT_OUTPUT_BYTES })).content;
-    }
-    return undefined;
-  }
-  // Bare add-add (binary / symlink-symlink / type-change) and a bare content
-  // conflict between two symlinks: keep ours when present.
-  // Stryker disable next-line ConditionalExpression,BlockStatement: equivalent — for bare
-  // content/add-add/binary/type-change the `ourId` is always defined (ours has a side), and the
-  // write reproduces bytes the working tree already holds (ours was checked out at `path`), so
-  // skipping it is observationally identical.
-  if (conflict.ourId !== undefined) {
-    // Stryker disable next-line ObjectLiteral: equivalent — the 256 MiB cap is unobservable without a 256 MiB fixture; cap mechanics covered by read-blob.test.ts.
-    return (await readBlob(ctx, conflict.ourId, { maxBytes: MAX_CONFLICT_OUTPUT_BYTES })).content;
-  }
-  return undefined;
-};
-
-/**
- * Write one non-distinct-types conflict's bytes. A bare add-add writes the
- * ours side verbatim; when ours is a symlink the entry must be re-created as
- * a symlink (a plain write over a symlink-occupied path refuses on the node
- * adapter).
- */
-export const writeMarkedConflict = async (
-  ctx: Context,
-  conflict: MergeConflict,
-  writer: WorkingTreeWriter,
-  scanner?: LeadingPathScanner,
-): Promise<void> => {
-  // Materialise with the merged mode when the merge resolved one, else the
-  // surviving side's (ours, or theirs for modify-delete with ours deleted) so
-  // the kind (symlink / exec bit) is preserved. Every conflict constructor
-  // pairs ids with modes, so bytes being derivable implies a mode exists; the
-  // guard checks anyway and skips the blob read when no mode is present.
-  const mode = conflict.mergedMode ?? conflict.ourMode ?? conflict.theirMode;
-  if (mode === undefined) return;
-  const survivorId = gitlinkSurvivorId(conflict);
-  if (survivorId !== undefined) {
-    await writer.writeBlob(conflict.path, survivorId, FILE_MODE.GITLINK, scanner);
-    return;
-  }
-  const bytes = await conflictBytes(ctx, conflict);
-  if (bytes === undefined) return;
-  await writer.writeBytes(conflict.path, bytes, mode, scanner);
 };
 
 /**
@@ -261,15 +184,15 @@ export const removeChangedOutcome = async (
   );
 };
 
-/** The paths the merge writes: every written outcome, and each path a conflict records. An outcome the merge leaves alone may be absent from disk. */
+/** The paths the merge writes: every written outcome, and each file a conflict leaves. An outcome the merge leaves alone may be absent from disk. */
 export function* survivingPathsOf(
   outcomes: ReadonlyArray<MergeOutcome>,
-  conflicts: ReadonlyArray<MergeConflict>,
+  files: ReadonlyArray<ConflictFile>,
 ): Generator<string> {
   for (const outcome of outcomes) {
     if (outcome.status !== 'conflict' && outcome.status !== 'resolved-deleted') yield outcome.path;
   }
-  for (const conflict of conflicts) yield* recordedPaths(conflict);
+  for (const file of files) yield file.path;
 }
 
 /** The file a directory displaces leaves its path before the directory is written; its moved copy is written with the conflict. */
@@ -294,20 +217,6 @@ const writeChangedOutcome = async (
   forgetAfterLink(scanner, [outcome.mode]);
 };
 
-/** Materialise one conflict's working-tree marker/sides; its paths are gated upfront by `validateMergeWritePaths`. */
-const writeValidatedConflict = async (
-  ctx: Context,
-  conflict: MergeConflict,
-  writer: WorkingTreeWriter,
-  scanner: LeadingPathScanner,
-): Promise<void> => {
-  if (recordsOwnPaths(conflict)) {
-    await writeDistinctTypesSides(writer, conflict, scanner);
-    return;
-  }
-  await writeMarkedConflict(ctx, conflict, writer, scanner);
-};
-
 /**
  * Write the changed clean outcomes + conflict markers to the working tree.
  * One scanner for the whole call: its per-directory memo serves every write
@@ -322,6 +231,7 @@ const writeConflictWorktree = async (
   changed: ReadonlySet<FilePath>,
 ): Promise<void> => {
   const scanner = createLeadingPathScanner(ctx);
+  const files = conflicts.flatMap(conflictFiles);
   const touched = outcomes.filter(
     (outcome): outcome is ChangedOutcome =>
       outcome.status !== 'conflict' && changed.has(outcome.path),
@@ -331,7 +241,7 @@ const writeConflictWorktree = async (
   const deleted = touched.filter(isDeleted);
   const surviving = survivingDirectoriesOf(
     // Stryker disable next-line ArrayDeclaration: equivalent — with no deletion the surviving set is never read.
-    deleted.length === 0 ? [] : survivingPathsOf(touched, conflicts),
+    deleted.length === 0 ? [] : survivingPathsOf(touched, files),
   );
   for (const outcome of deleted) await removeChangedOutcome(ctx, outcome, scanner, surviving);
   for (const conflict of conflicts) await removeDisplacedFile(ctx, conflict);
@@ -339,10 +249,7 @@ const writeConflictWorktree = async (
   for (const outcome of touched) {
     if (!isDeleted(outcome)) await writeChangedOutcome(outcome, writer, scanner);
   }
-  for (const conflict of conflicts) {
-    await writeValidatedConflict(ctx, conflict, writer, scanner);
-    forgetAfterLink(scanner, [conflict.mergedMode, conflict.ourMode, conflict.theirMode]);
-  }
+  for (const file of files) await writeChangedOutcome(file, writer, scanner);
 };
 
 /** True when sparse checkout is on and the patterns exclude the path. */
@@ -398,43 +305,6 @@ const rejectUnsupported = (conflicts: ReadonlyArray<MergeConflict>): void => {
   }
 };
 
-/** The blob a conflicted path holds in the result tree: the bytes its working-tree file gets. */
-const conflictBlobId = async (
-  ctx: Context,
-  conflict: MergeConflict,
-): Promise<ObjectId | undefined> => {
-  if (conflict.conflictContent !== undefined) {
-    const blob = { type: 'blob', content: conflict.conflictContent, id: '' as ObjectId } as const;
-    return writeObject(ctx, blob);
-  }
-  if (SURVIVOR_CONFLICT_TYPES.has(conflict.type)) return conflict.ourId ?? conflict.theirId;
-  return conflict.ourId;
-};
-
-/** A distinct-types conflict keeps each side at its own recorded path. */
-const distinctTypesLeaves = (conflict: MergeConflict): ReadonlyArray<IndexEntry> => {
-  const { ourPath, ourId, ourMode, theirPath, theirId, theirMode } = conflict;
-  const ourSide =
-    ourPath !== undefined && ourId !== undefined && ourMode !== undefined
-      ? [stage0Entry(ourPath, ourId, ourMode)]
-      : [];
-  const theirSide =
-    theirPath !== undefined && theirId !== undefined && theirMode !== undefined
-      ? [stage0Entry(theirPath, theirId, theirMode)]
-      : [];
-  return [...ourSide, ...theirSide];
-};
-
-const conflictLeaves = async (
-  ctx: Context,
-  conflict: MergeConflict,
-): Promise<ReadonlyArray<IndexEntry>> => {
-  if (recordsOwnPaths(conflict)) return distinctTypesLeaves(conflict);
-  const mode = conflict.mergedMode ?? conflict.ourMode ?? conflict.theirMode;
-  const id = await conflictBlobId(ctx, conflict);
-  return mode === undefined || id === undefined ? [] : [stage0Entry(conflict.path, id, mode)];
-};
-
 /**
  * The `.gitattributes` blobs of the merge RESULT: a content-conflicted one
  * contributes its marker-bearing bytes, as git checks out the result tree.
@@ -445,17 +315,12 @@ const resultAttributeLookup = async (
   conflicts: ReadonlyArray<MergeConflict>,
 ): Promise<IndexBlobLookup> => {
   // Stryker disable next-line MethodExpression: equivalent — attributeBlobLookup re-applies isAttributesPath and the blob-backed/merged entry builders skip conflicts, so the lookup is identical; the pre-filter only keeps the merged-blob writes off non-attribute paths.
-  const attributeOutcomes = outcomes.filter(
+  const attributeOutcomes = [...outcomes, ...conflicts.flatMap(conflictFiles)].filter(
     (outcome) => outcome.status !== 'conflict' && isAttributesPath(outcome.path),
-  );
-  const attributeConflicts = conflicts.filter((conflict) => isAttributesPath(conflict.path));
-  const conflictEntries = await Promise.all(
-    attributeConflicts.map((conflict) => conflictLeaves(ctx, conflict)),
   );
   return attributeBlobLookup([
     ...blobBackedEntries(attributeOutcomes),
     ...(await mergedBlobEntries(ctx, attributeOutcomes)),
-    ...conflictEntries.flat(),
   ]);
 };
 
@@ -489,8 +354,12 @@ export const conflictResultTree = async (
   conflicts: ReadonlyArray<MergeConflict>,
   merged: ReadonlyArray<IndexEntry>,
 ): Promise<ObjectId> => {
-  const leaves = [...blobBackedEntries(outcomes), ...merged];
-  for (const conflict of conflicts) leaves.push(...(await conflictLeaves(ctx, conflict)));
+  const files = conflicts.flatMap(conflictFiles);
+  const leaves = [
+    ...blobBackedEntries([...outcomes, ...files]),
+    ...merged,
+    ...(await mergedBlobEntries(ctx, files)),
+  ];
   return synthesizeResultTree(ctx, leaves);
 };
 

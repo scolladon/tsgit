@@ -14,6 +14,7 @@ import {
   keyOfPath,
 } from '../../../domain/git-index/index-path-key.js';
 import { posixIndexPathRules, validateTreePath } from '../../../domain/git-index/path-validator.js';
+import { conflictFiles } from '../../../domain/merge/conflict-files.js';
 import {
   type ConflictType,
   MAX_CONFLICT_OUTPUT_BYTES,
@@ -233,7 +234,7 @@ const survivingFor = (
       ? []
       : survivingPathsOf(
           touched.filter((outcome) => isMaterialised(outcome, matcher)),
-          conflicts,
+          conflicts.flatMap(conflictFiles),
         ),
   );
 
