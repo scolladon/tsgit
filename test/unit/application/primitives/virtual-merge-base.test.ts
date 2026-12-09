@@ -69,6 +69,21 @@ const fileOf = async (ctx: Context, tree: ObjectId | undefined, path: string): P
   return dec(blob.content);
 };
 
+const filesOf = async (
+  ctx: Context,
+  tree: ObjectId | undefined,
+): Promise<Record<string, string>> => {
+  if (tree === undefined) throw new Error('expected a tree');
+  const flat = await flattenEscapedTree(ctx, tree);
+  const files: Record<string, string> = {};
+  for (const [path, entry] of flat.entries) {
+    const blob = await readObject(ctx, entry.id);
+    if (blob.type !== 'blob') throw new Error('expected a blob');
+    files[path] = dec(blob.content);
+  }
+  return files;
+};
+
 const objectCount = async (ctx: Context): Promise<number> => {
   const root = `${ctx.layout.gitDir}/objects`;
   let count = 0;
@@ -377,6 +392,164 @@ describe('resolveMergeBaseTree', () => {
 
       // Assert
       expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('m\n', 'd\n'));
+    });
+  });
+
+  describe('Given a file one base renames and the other edits', () => {
+    const block = (edited?: number, first = 'f'): string =>
+      Array.from(
+        { length: 8 },
+        (_, i) => `${first}${i + 1}${i + 1 === edited ? ' edited' : ''}\n`,
+      ).join('');
+
+    const renameOff = async (ctx: Context, renamedAs: string, edit: number) => {
+      const o = await commitOf(ctx, await treeWith(ctx, { f: block() }), 1, []);
+      const d = await commitOf(ctx, await treeWith(ctx, { f: block(edit) }), 2, [o]);
+      const m = await commitOf(ctx, await treeWith(ctx, { g: renamedAs }), 3, [o]);
+      return { d, m };
+    };
+
+    it('Then with renames off the inner merge sees a modify and a delete', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const { d, m } = await renameOff(ctx, block(), 3);
+
+      // Act
+      const result = await resolveMergeBaseTree(ctx, [m, d], { renames: { detect: false } });
+
+      // Assert
+      expect(await filesOf(ctx, result.tree)).toEqual({ f: block(), g: block() });
+    });
+
+    it('Then a 95% threshold leaves a rename with one edited line unpaired', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const { d, m } = await renameOff(ctx, block(1), 8);
+
+      // Act
+      const result = await resolveMergeBaseTree(ctx, [m, d], { renames: { threshold: 47_482 } });
+
+      // Assert
+      expect(await filesOf(ctx, result.tree)).toEqual({ f: block(), g: block(1) });
+    });
+
+    it('Then the default threshold pairs the rename and merges both edits', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const { d, m } = await renameOff(ctx, block(1), 8);
+
+      // Act
+      const result = await resolveMergeBaseTree(ctx, [m, d], STRATEGY);
+
+      // Assert
+      expect(await filesOf(ctx, result.tree)).toEqual({
+        g: block(1).replace('f8', 'f8 edited'),
+      });
+    });
+  });
+
+  describe('Given one base renaming a directory and the other adding a file into it', () => {
+    describe.each([
+      ['by default', ''],
+      ['with merge.directoryRenames=true', '[merge]\n  directoryRenames = true\n'],
+    ])('When the merge base is resolved %s', (_label, config) => {
+      it('Then the inner merge moves nothing into the new directory', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+        const o = await commitOf(ctx, await treeWith(ctx, { 'a/x': 'x\n', 'a/y': 'y\n' }), 1, []);
+        const d = await commitOf(
+          ctx,
+          await treeWith(ctx, { 'a/x': 'x\n', 'a/y': 'y\n', 'a/new': 'n\n' }),
+          2,
+          [o],
+        );
+        const m = await commitOf(ctx, await treeWith(ctx, { 'b/x': 'x\n', 'b/y': 'y\n' }), 3, [o]);
+
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [m, d], STRATEGY);
+
+        // Assert
+        expect(await filesOf(ctx, result.tree)).toEqual({
+          'a/new': 'n\n',
+          'b/x': 'x\n',
+          'b/y': 'y\n',
+        });
+      });
+    });
+  });
+
+  describe('Given a text=auto attribute and one base rewriting line endings', () => {
+    const attributed = (content: string): Record<string, string> => ({
+      '.gitattributes': '* text=auto\n',
+      f: content,
+    });
+    const crlf = 'A\r\nb\r\nc\r\nd\r\ne\r\n';
+
+    const bases = async (ctx: Context) => {
+      const o = await commitOf(ctx, await treeWith(ctx, attributed('a\nb\nc\nd\ne\n')), 1, []);
+      const d = await commitOf(ctx, await treeWith(ctx, attributed('a\nb\nc\nd\nE\n')), 2, [o]);
+      const m = await commitOf(ctx, await treeWith(ctx, attributed(crlf)), 3, [o]);
+      return { d, m };
+    };
+
+    it('Then renormalize merges both edits into one LF file', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const { d, m } = await bases(ctx);
+
+      // Act
+      const result = await resolveMergeBaseTree(ctx, [m, d], { renames: {}, renormalize: true });
+
+      // Assert
+      expect(await fileOf(ctx, result.tree, 'f')).toBe('A\nb\nc\nd\nE\n');
+    });
+
+    it('Then without renormalize the file conflicts whole under 9-wide markers', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const { d, m } = await bases(ctx);
+
+      // Act
+      const result = await resolveMergeBaseTree(ctx, [m, d], STRATEGY);
+
+      // Assert
+      expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('a\nb\nc\nd\nE\n', crlf));
+    });
+  });
+
+  describe('Given a subtree shift in the strategy', () => {
+    const nested = async (ctx: Context, content: string): Promise<ObjectId> => {
+      const sub = await treeWith(ctx, { f: content });
+      const root = await blobOf(ctx, 't\n');
+      return writeTree(ctx, [
+        treeEntry(REGULAR, 't', root),
+        treeEntry('040000' as FileMode, 'sub', sub),
+      ]);
+    };
+
+    const readIn = async (ctx: Context) => {
+      const r = await commitOf(ctx, await treeWith(ctx, { f: '1\nbase\n3\n' }), 1, []);
+      const t = await commitOf(ctx, await treeWith(ctx, { t: 't\n' }), 1, []);
+      const joined = await nested(ctx, '1\nbase\n3\n');
+      const joinedAt = await commitOf(ctx, joined, 2, [t, r]);
+      const d = await commitOf(ctx, await treeWith(ctx, { f: '1\nD\n3\n' }), 3, [r]);
+      const m = await commitOf(ctx, await nested(ctx, '1\nM\n3\n'), 4, [joinedAt]);
+      return { d, m };
+    };
+
+    it('Then branch 1 keeps its shape and the other side is lined up with it', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const { d, m } = await readIn(ctx);
+
+      // Act
+      const result = await resolveMergeBaseTree(ctx, [m, d], { renames: {}, subtreeShift: '' });
+
+      // Assert
+      expect(await filesOf(ctx, result.tree)).toEqual({
+        f: `1\n${MARKED_PAIR('D\n', 'M\n')}3\n`,
+      });
     });
   });
 });

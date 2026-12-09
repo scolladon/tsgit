@@ -11,13 +11,20 @@ import { settleVirtualAncestor, type VirtualLeaf } from '../../domain/merge/virt
 import { unexpectedObjectType } from '../../domain/objects/error.js';
 import type { ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
-import { buildContentMerger, type ContentMergeSettings } from './build-content-merger.js';
+import {
+  buildBlobUnchanged,
+  buildContentMerger,
+  type ContentMergeSettings,
+  type RenormalizeSettings,
+} from './build-content-merger.js';
 import { detectMergeRenames } from './detect-merge-renames.js';
 import { flattenEscapedTree } from './flatten-tree.js';
+import { renormalizeAttributeLookup } from './internal/renormalize-attributes.js';
 import { stage0Entry } from './internal/synthetic-index-entry.js';
 import { mergeBasesFrom, type VirtualCommit } from './merge-base.js';
 import { mergeCollidingRenameSources } from './merge-colliding-rename-sources.js';
 import { readObject } from './read-object.js';
+import { shiftMergeSide } from './shift-merge-side.js';
 import { synthesizeResultTree } from './synthesize-tree-from-index.js';
 import { writeObject } from './write-object.js';
 
@@ -50,12 +57,43 @@ const flatOrUndefined = (
 ): Promise<EscapedFlatTree | undefined> =>
   tree === undefined ? Promise.resolve(undefined) : flattenEscapedTree(ctx, tree);
 
-/** Only what shapes an inner merge's content: git's `-X` variant and the outer renormalize stay out. */
-const innerSettings = (strategy: OrtStrategyOptions, depth: number): ContentMergeSettings => ({
+/** Only what shapes an inner merge's content: git's `-X` variant stays out. */
+const innerSettings = (
+  strategy: OrtStrategyOptions,
+  depth: number,
+  renormalize: RenormalizeSettings | undefined,
+): ContentMergeSettings => ({
   ...(strategy.lineKey !== undefined ? { lineKey: strategy.lineKey } : {}),
   ...(strategy.diffAlgorithm !== undefined ? { diffAlgorithm: strategy.diffAlgorithm } : {}),
+  ...(renormalize !== undefined ? { renormalize } : {}),
   depth,
 });
+
+interface InnerTrees {
+  readonly base: EscapedFlatTree | undefined;
+  readonly ours: EscapedFlatTree;
+  readonly theirs: EscapedFlatTree;
+}
+
+/** The sides flattened, branch 2 and the ancestor lined up with branch 1 under `-X subtree`. */
+const innerTrees = async (
+  ctx: Context,
+  { base, ours, theirs }: InnerSides,
+  subtreeShift: string | undefined,
+): Promise<InnerTrees> => {
+  const flat = {
+    base: await flatOrUndefined(ctx, base.tree),
+    ours: await flattenEscapedTree(ctx, ours),
+    theirs: await flattenEscapedTree(ctx, theirs),
+  };
+  if (subtreeShift === undefined) return flat;
+  const branch1 = { tree: ours, flat: flat.ours };
+  return {
+    ...flat,
+    theirs: await shiftMergeSide(ctx, branch1, { tree: theirs, flat: flat.theirs }, subtreeShift),
+    base: await shiftMergeSide(ctx, branch1, { tree: base.tree, flat: flat.base }, subtreeShift),
+  };
+};
 
 const writeLeaf = async (ctx: Context, leaf: VirtualLeaf) => {
   if ('id' in leaf) return stage0Entry(leaf.path, leaf.id, leaf.mode);
@@ -78,20 +116,16 @@ const innerMerge = async (
   strategy: OrtStrategyOptions,
   depth: number,
 ): Promise<ObjectId> => {
-  const trees = {
-    base: await flatOrUndefined(ctx, base.tree),
-    ours: await flattenEscapedTree(ctx, ours),
-    theirs: await flattenEscapedTree(ctx, theirs),
-  };
+  const trees = await innerTrees(ctx, { base, ours, theirs }, strategy.subtreeShift);
+  const renormalize = strategy.renormalize
+    ? { attributes: renormalizeAttributeLookup(trees.base, trees.ours, trees.theirs) }
+    : undefined;
   const labels = { ...INNER_LABELS, base: base.label };
-  const merger = buildContentMerger(ctx, labels, innerSettings(strategy, depth));
-  const detected = await detectMergeRenames(
-    ctx,
-    trees.base,
-    trees.ours,
-    trees.theirs,
-    strategy.renames,
-  );
+  const merger = buildContentMerger(ctx, labels, innerSettings(strategy, depth, renormalize));
+  const detected = await detectMergeRenames(ctx, trees.base, trees.ours, trees.theirs, {
+    ...strategy.renames,
+    directoryRenames: 'none',
+  });
   const renames = await mergeCollidingRenameSources(ctx, trees, detected, merger);
   const merged = await mergeEscapedTrees(
     trees.base,
@@ -101,7 +135,7 @@ const innerMerge = async (
     labels,
     renames,
     undefined,
-    undefined,
+    renormalize && buildBlobUnchanged(ctx, renormalize),
   );
   return writeVirtualTree(ctx, settleVirtualAncestor(merged));
 };
