@@ -33,17 +33,14 @@ const settleMarked: Settler = (conflict) => {
 
 const settleBase: Settler = (conflict) => idLeaf(conflict.path, conflict.baseMode, conflict.baseId);
 
-const settleFileDirectory: Settler = (conflict) =>
-  conflict.theirPath === undefined
-    ? idLeaf(conflict.ourPath ?? conflict.path, conflict.ourMode, conflict.ourId)
-    : idLeaf(conflict.theirPath, conflict.theirMode, conflict.theirId);
-
-const settleRenameDelete: Settler = (conflict) =>
-  idLeaf(
-    conflict.path,
-    conflict.ourId === undefined ? conflict.theirMode : conflict.ourMode,
-    conflict.ourId ?? conflict.theirId,
-  );
+/** Git parks the base entry, not the file side's, at the path the file moved aside to. */
+const settleFileDirectory: Settler = (conflict) => {
+  const movedPath = conflict.theirPath ?? conflict.ourPath ?? conflict.path;
+  if (conflict.baseId !== undefined) return idLeaf(movedPath, conflict.baseMode, conflict.baseId);
+  return conflict.theirPath === undefined
+    ? idLeaf(movedPath, conflict.ourMode, conflict.ourId)
+    : idLeaf(movedPath, conflict.theirMode, conflict.theirId);
+};
 
 const settleRenameRename: Settler = (conflict) => {
   const staged = conflict.ourId === undefined ? conflict.theirMode : conflict.ourMode;
@@ -63,7 +60,7 @@ const SETTLERS: Readonly<Record<ConflictType, Settler>> = {
   'distinct-types': settleBase,
   binary: settleBase,
   'file-directory': settleFileDirectory,
-  'rename-delete': settleRenameDelete,
+  'rename-delete': settleBase,
   'rename-rename': settleRenameRename,
 };
 

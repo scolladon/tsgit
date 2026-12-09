@@ -258,6 +258,51 @@ const ROWS: ReadonlyArray<Row> = [
     check: leftOnDisk({ f: undefined, g: undefined }),
   },
   {
+    id: 'I14e',
+    title: 'M renaming a file with an edit, and D deleting it',
+    spec: s3({ f: block('f') }, { g: block('f', 3) }, {}),
+    exitCode: 1,
+    check: (peer, ours) => {
+      stage1Text('g', block('f'))(peer, ours);
+      stages({ g: '12' })(peer, ours);
+    },
+  },
+  {
+    id: 'I14d',
+    title: 'D renaming a file with an edit, and M deleting it',
+    spec: s3({ f: block('f') }, {}, { g: block('f', 3) }),
+    exitCode: 1,
+    check: (peer, ours) => {
+      stage1Text('g', block('f'))(peer, ours);
+      stages({ g: '13' })(peer, ours);
+    },
+  },
+  {
+    id: 'I14m',
+    title: 'M renaming a file and making it executable, and D deleting it',
+    spec: s3({ f: block('f') }, { g: { mode: '100755', content: block('f') } }, {}),
+    exitCode: 1,
+    posixOnly: true,
+    check: (peer, ours) => {
+      stage1Mode('g', '100644')(peer, ours);
+      stages({ g: '12' })(peer, ours);
+    },
+  },
+  {
+    id: 'I11e',
+    title: 'an edited file on M against a directory on D',
+    spec: s3({ f: text('base') }, { f: text('M') }, { 'f/x': text('D') }),
+    exitCode: 0,
+    check: leftOnDisk({ f: `plain ${text('M')}` }),
+  },
+  {
+    id: 'I11d',
+    title: 'a directory on M against an edited file on D',
+    spec: s3({ f: text('base') }, { 'f/x': text('M') }, { f: text('D') }),
+    exitCode: 0,
+    check: leftOnDisk({ f: `plain ${text('D')}` }),
+  },
+  {
     id: 'I15',
     title: 'M and D renaming a file to different paths',
     spec: s3({ f: block('f') }, { g: block('f') }, { h: block('f') }),

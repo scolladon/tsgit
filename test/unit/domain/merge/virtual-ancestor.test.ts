@@ -204,6 +204,25 @@ describe('settleVirtualAncestor', () => {
       });
     });
 
+    describe('When the file has a base', () => {
+      it('Then the leaf is the base entry at the moved path', () => {
+        // Arrange
+        const conflict = {
+          theirPath: OTHER,
+          theirId: ID_B,
+          theirMode: EXE,
+          baseId: ID_C,
+          baseMode: REG,
+        };
+
+        // Act
+        const result = settle('file-directory', conflict);
+
+        // Assert
+        expect(result).toEqual([{ path: OTHER, mode: REG, id: ID_C }]);
+      });
+    });
+
     describe('When our side is the file with no recorded path', () => {
       it('Then the leaf sits at the conflict path', () => {
         // Arrange
@@ -220,28 +239,40 @@ describe('settleVirtualAncestor', () => {
 
   describe('Given a rename-delete conflict', () => {
     describe('When our side renamed', () => {
-      it('Then the leaf is our blob', () => {
+      it('Then the leaf is the base entry at the new path', () => {
         // Arrange
-        const conflict = { ourId: ID_A, ourMode: REG, theirMode: EXE };
+        const conflict = {
+          ourId: ID_A,
+          ourMode: REG,
+          theirMode: EXE,
+          baseId: ID_C,
+          baseMode: FILE_MODE.REGULAR,
+        };
 
         // Act
         const result = settle('rename-delete', conflict);
 
         // Assert
-        expect(result).toEqual([{ path: P, mode: REG, id: ID_A }]);
+        expect(result).toEqual([{ path: P, mode: REG, id: ID_C }]);
       });
     });
 
     describe('When their side renamed', () => {
-      it('Then the leaf is their blob', () => {
+      it('Then the leaf is the base entry at the new path', () => {
         // Arrange
-        const conflict = { theirId: ID_B, theirMode: EXE, ourMode: REG };
+        const conflict = {
+          theirId: ID_B,
+          theirMode: EXE,
+          ourMode: REG,
+          baseId: ID_D,
+          baseMode: REG,
+        };
 
         // Act
         const result = settle('rename-delete', conflict);
 
         // Assert
-        expect(result).toEqual([{ path: P, mode: EXE, id: ID_B }]);
+        expect(result).toEqual([{ path: P, mode: REG, id: ID_D }]);
       });
     });
   });
