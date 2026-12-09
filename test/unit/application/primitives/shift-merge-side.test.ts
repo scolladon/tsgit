@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { flattenTree } from '../../../../src/application/primitives/flatten-tree.js';
+import { serializeAndHash } from '../../../../src/application/primitives/internal/serialize-and-hash.js';
+import { readObject } from '../../../../src/application/primitives/read-object.js';
 import * as readTreeModule from '../../../../src/application/primitives/read-tree.js';
 import { shiftMergeSide } from '../../../../src/application/primitives/shift-merge-side.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import {
+  emptyTreeOid,
   FILE_MODE,
   type ObjectId,
   type TreeEntry,
@@ -137,6 +140,102 @@ describe('shiftMergeSide', () => {
         const readIds = readTree.mock.calls.map(([, id]) => id);
         expect(readIds.length).toBeGreaterThan(0);
         expect(readIds).toEqual([...new Set(readIds)]);
+      });
+    });
+  });
+});
+
+/** The id git's `splice_tree` gives a tree, computed without writing it. */
+const hashedTree = async (ctx: Context, entries: ReadonlyArray<TreeEntry>): Promise<ObjectId> =>
+  (await serializeAndHash(ctx, { type: 'tree', entries, id: '' as ObjectId })).id;
+
+const objectIsMissing = async (ctx: Context, id: ObjectId): Promise<boolean> => {
+  try {
+    await readObject(ctx, id);
+    return false;
+  } catch (error) {
+    return (error as { data?: { code?: string } }).data?.code === 'OBJECT_NOT_FOUND';
+  }
+};
+
+const dir = (name: string, id: ObjectId): TreeEntry => treeEntry(FILE_MODE.DIRECTORY, name, id);
+
+describe('shiftMergeSide splice objects', () => {
+  describe.each([
+    ['a named shift', 'lib/sub'],
+    ['a guessed shift', ''],
+  ])('Given %s that grafts the side under a prefix', (_label, shift) => {
+    describe('When the side is shifted', () => {
+      it('Then the rewritten prefix level and the spliced root are written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { host, side } = await fixture(ctx);
+        const top = treeEntry(FILE_MODE.REGULAR, 'top', await blob(ctx, 't\n'));
+        const libId = await hashedTree(ctx, [dir('sub', side)]);
+        const rootId = await hashedTree(ctx, [dir('lib', libId), top]);
+        const sut = shiftMergeSide;
+        const before = [await objectIsMissing(ctx, libId), await objectIsMissing(ctx, rootId)];
+
+        // Act
+        await sut(
+          ctx,
+          { tree: host, flat: await flattenTree(ctx, host) },
+          { tree: side, flat: await flattenTree(ctx, side) },
+          shift,
+        );
+
+        // Assert
+        const after = [await objectIsMissing(ctx, libId), await objectIsMissing(ctx, rootId)];
+        expect({ before, after }).toEqual({ before: [true, true], after: [false, false] });
+      });
+    });
+  });
+
+  describe('Given an absent side', () => {
+    describe('When a guessed shift grafts the empty tree under the prefix', () => {
+      it('Then the root written carries the empty tree id at the prefix', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { host } = await fixture(ctx);
+        const libId = await hashedTree(ctx, [dir('sub', emptyTreeOid(ctx.hashConfig))]);
+        const top = treeEntry(FILE_MODE.REGULAR, 'top', await blob(ctx, 't\n'));
+        const rootId = await hashedTree(ctx, [dir('lib', libId), top]);
+        const sut = shiftMergeSide;
+
+        // Act
+        await sut(
+          ctx,
+          { tree: host, flat: await flattenTree(ctx, host) },
+          { tree: undefined, flat: undefined },
+          '',
+        );
+
+        // Assert
+        expect(await objectIsMissing(ctx, rootId)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a side that holds the host under a prefix', () => {
+    describe('When a named shift extracts it', () => {
+      it('Then no spliced tree is written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { host, side } = await fixture(ctx);
+        const wrapper = await tree(ctx, [dir('x', host)]);
+        const wouldSplice = await hashedTree(ctx, [dir('x', side)]);
+        const sut = shiftMergeSide;
+
+        // Act
+        await sut(
+          ctx,
+          { tree: host, flat: await flattenTree(ctx, host) },
+          { tree: wrapper, flat: await flattenTree(ctx, wrapper) },
+          'x',
+        );
+
+        // Assert
+        expect(await objectIsMissing(ctx, wouldSplice)).toBe(true);
       });
     });
   });
