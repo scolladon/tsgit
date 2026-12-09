@@ -5,7 +5,7 @@ import type { ContentMergeResult, MergeLabels } from '../../domain/merge/index.j
 import type { FilePath } from '../../domain/objects/object-id.js';
 import type { CommandRunner } from '../../ports/command-runner.js';
 import type { Context } from '../../ports/context.js';
-import { removeIgnoringMissing, stageTempFile } from './internal/stage-temp-file.js';
+import { removeIgnoringMissing, stageTempFile, withCause } from './internal/stage-temp-file.js';
 import { getSpawnCwd } from './path-layout.js';
 
 const EMPTY = new Uint8Array(0);
@@ -48,37 +48,58 @@ export const runMergeDriver = async (
   runner: CommandRunner,
   input: MergeDriverInput,
 ): Promise<ContentMergeResult> => {
-  const top = getSpawnCwd(ctx.layout);
   const staged: string[] = [];
+  let result: ContentMergeResult;
   try {
-    const [o, a, b] = await stageVersions(ctx, top, staged, [
-      input.base ?? EMPTY,
-      input.ours,
-      input.theirs,
-    ]);
-    const command = substituteDriverPlaceholders(input.command, {
-      O: o,
-      A: a,
-      B: b,
-      L: String(input.markerSize),
-      P: input.path,
-      S: input.labels.base,
-      X: input.labels.ours,
-      Y: input.labels.theirs,
-    });
-    const { exitCode } = await runner.run({
-      command,
-      cwd: top,
-      env: { GIT_DIR: ctx.layout.gitDir },
-      ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
-    });
-    const merged = await readOutput(ctx, `${top}/${a}`);
-    return exitCode === 0
-      ? { status: 'clean', bytes: merged }
-      : { status: 'conflict', conflictType: 'content', markedBytes: merged };
-  } finally {
-    await Promise.all(staged.map((path) => removeIgnoringMissing(ctx, path)));
+    result = await drive(ctx, runner, input, staged);
+  } catch (failure) {
+    const cleanupFailures = await removeStaged(ctx, staged);
+    // As in git's `delete_tempfile`, the merge's own failure is the one reported.
+    throw cleanupFailures.length === 0 ? failure : withCause(failure, cleanupFailures[0]);
   }
+  const cleanupFailures = await removeStaged(ctx, staged);
+  if (cleanupFailures.length > 0) throw cleanupFailures[0];
+  return result;
+};
+
+const drive = async (
+  ctx: Context,
+  runner: CommandRunner,
+  input: MergeDriverInput,
+  staged: string[],
+): Promise<ContentMergeResult> => {
+  const top = getSpawnCwd(ctx.layout);
+  const [o, a, b] = await stageVersions(ctx, top, staged, [
+    input.base ?? EMPTY,
+    input.ours,
+    input.theirs,
+  ]);
+  const command = substituteDriverPlaceholders(input.command, {
+    O: o,
+    A: a,
+    B: b,
+    L: String(input.markerSize),
+    P: input.path,
+    S: input.labels.base,
+    X: input.labels.ours,
+    Y: input.labels.theirs,
+  });
+  const { exitCode } = await runner.run({
+    command,
+    cwd: top,
+    env: { GIT_DIR: ctx.layout.gitDir },
+    ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
+  });
+  const merged = await readOutput(ctx, `${top}/${a}`);
+  return exitCode === 0
+    ? { status: 'clean', bytes: merged }
+    : { status: 'conflict', conflictType: 'content', markedBytes: merged };
+};
+
+/** Removes every staged file, each attempted whatever the others do; returns the failures. */
+const removeStaged = async (ctx: Context, staged: ReadonlyArray<string>): Promise<unknown[]> => {
+  const settled = await Promise.allSettled(staged.map((path) => removeIgnoringMissing(ctx, path)));
+  return settled.flatMap((outcome) => (outcome.status === 'rejected' ? [outcome.reason] : []));
 };
 
 /** git's `ll_ext_merge` reads the output back and fails the merge when the driver left none. */

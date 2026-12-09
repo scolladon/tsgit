@@ -27,7 +27,7 @@ export const removeIgnoringMissing = async (ctx: Context, path: string): Promise
   }
 };
 
-const withCause = (failure: unknown, cause: unknown): Error => {
+export const withCause = (failure: unknown, cause: unknown): Error => {
   const error = failure instanceof Error ? failure : new Error(String(failure));
   error.cause = cause;
   return error;
