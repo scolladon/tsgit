@@ -62,6 +62,8 @@ export interface ContentMergeSettings {
   readonly diffAlgorithm?: DiffAlgorithm;
   /** Normalizes each side to its repository form, under the merged `.gitattributes`, before merging. */
   readonly renormalize?: RenormalizeSettings;
+  /** Recursion depth of an inner merge of merge bases; absent is the outer merge (0). */
+  readonly depth?: number;
 }
 
 export interface RenormalizeSettings {
@@ -117,9 +119,16 @@ export const buildBlobUnchanged = (
 /** merge-ort's `init_basic_merge_options`: ort diffs with histogram unless `-X` names another. */
 const ORT_DIFF_ALGORITHM: DiffAlgorithm = 'histogram';
 
+/** Conflict markers grow by this many characters per level of inner merge. */
+const MARKER_GROWTH_PER_DEPTH = 2;
+
+/** git's `merge_3way` zeroes the variant inside an inner merge. */
+const variantAt = (settings: ContentMergeSettings): OrtVariant | undefined =>
+  (settings.depth ?? 0) > 0 ? undefined : settings.variant;
+
 /** git's `ll_union_merge` overrides the variant; `-merge` and `text` keep it. */
 const favorFor = (driverKind: string, settings: ContentMergeSettings): MergeFavor =>
-  driverKind === 'union' ? 'union' : (settings.variant ?? 'none');
+  driverKind === 'union' ? 'union' : (variantAt(settings) ?? 'none');
 
 /**
  * The single `ContentMerger` used by every 3-way consumer (`merge` directly,
@@ -185,12 +194,19 @@ export const buildContentMerger = (
     ]);
     const spec = await resolvePathMergeSpec(ctx, await provider(), mergeCtx.path);
     const { driver } = spec;
-    const markerSize = spec.markerSize + (mergeCtx.extraMarkerSize ?? 0);
+    const markerSize =
+      spec.markerSize +
+      MARKER_GROWTH_PER_DEPTH * (settings.depth ?? 0) +
+      (mergeCtx.extraMarkerSize ?? 0);
     if (driver.kind === 'missing-command') {
       throw mergeDriverMissingCommand(driver.name);
     }
     if (driver.kind === 'binary') {
-      return namingOurBlob(mergeBinary(ours, theirs, settings.variant), mergeCtx, rawOurs.content);
+      return namingOurBlob(
+        mergeBinary(ours, theirs, variantAt(settings)),
+        mergeCtx,
+        rawOurs.content,
+      );
     }
     const pathLabels = labelsFor(labels, mergeCtx);
     if (driver.kind === 'external' && ctx.command !== undefined) {
