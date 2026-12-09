@@ -16,6 +16,7 @@
  *   unique:         custom merge-driver resolution + invocation match git
  *   interopSurface: merge
  */
+import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -197,6 +198,44 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — custom merge drivers', () => 
       });
     });
   });
+
+  describe.skipIf(process.platform === 'win32')(
+    'Given a driver recording its arguments and a path holding a space and a semicolon',
+    () => {
+      describe('When merging on both tools', () => {
+        it('Then the path and labels reach the driver as single words and nothing else runs', async () => {
+          // Arrange
+          const file = 'a b;touch PWNED';
+          configureDriverBoth("printf '[%%s]\\n' %P %X %Y %S > argv.txt; exit 1");
+          await writeBoth('.gitattributes', '* merge=custom\n');
+          await writeBoth(file, 'base\n');
+          await commitBoth('base', ['.gitattributes', file]);
+          await branchBoth('theirs');
+          await writeBoth(file, 'theirs\n');
+          await commitBoth('theirs', [file]);
+          await checkoutBoth('main');
+          await writeBoth(file, 'ours\n');
+          await commitBoth('ours', [file]);
+          await repo.dispose();
+          repo = await openRepository({ cwd: pair.ours });
+          const sut = repo.merge.run;
+
+          // Act
+          tryRunGit(['-C', pair.peer, 'merge', '--no-ff', '-m', 'm', 'theirs'], {
+            env: COMMIT_ENV,
+          });
+          await sut({ rev: 'theirs', message: 'm', author: AUTHOR, committer: AUTHOR });
+
+          // Assert
+          const received = await read(pair.peer, 'argv.txt');
+          expect(received.split('\n')[0]).toBe(`[${file}]`);
+          expect(await read(pair.ours, 'argv.txt')).toBe(received);
+          expect(existsSync(path.join(pair.peer, 'PWNED'))).toBe(false);
+          expect(existsSync(path.join(pair.ours, 'PWNED'))).toBe(false);
+        });
+      });
+    },
+  );
 
   describe('Given an external driver that conflicts (exit ≠ 0)', () => {
     describe('When merging on both tools', () => {

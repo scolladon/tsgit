@@ -69,7 +69,9 @@ describe('runMergeDriver', () => {
         });
 
         // Assert
-        expect(captured.endsWith(' | 15 | parent of 2c77705 (s) | HEAD | 2c77705 (s)')).toBe(true);
+        expect(captured.endsWith(" | 15 | 'parent of 2c77705 (s)' | 'HEAD' | '2c77705 (s)'")).toBe(
+          true,
+        );
       });
     });
   });
@@ -143,7 +145,7 @@ describe('runMergeDriver', () => {
         // Assert
         expect(runner.calls[0]?.cwd).toBe(ctx.layout.workDir);
         expect(runner.calls[0]?.env.GIT_DIR).toBe(ctx.layout.gitDir);
-        expect(runner.calls[0]?.command).toBe('tool f.txt 7');
+        expect(runner.calls[0]?.command).toBe("tool 'f.txt' 7");
       });
     });
   });

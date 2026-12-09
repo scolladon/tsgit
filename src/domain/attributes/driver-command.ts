@@ -18,6 +18,10 @@ export interface DriverPlaceholders {
   readonly Y: string;
 }
 
+/** git's `sq_quote_buf`: one single-quoted shell word, `'` and `!` closed, backslash-escaped and reopened. */
+const shellQuote = (value: string): string =>
+  `'${value.replace(/['!]/g, (special) => `'\\${special}'`)}'`;
+
 const substituteOne = (code: string, values: DriverPlaceholders): string => {
   switch (code) {
     case 'O':
@@ -29,13 +33,13 @@ const substituteOne = (code: string, values: DriverPlaceholders): string => {
     case 'L':
       return values.L;
     case 'P':
-      return values.P;
+      return shellQuote(values.P);
     case 'S':
-      return values.S;
+      return shellQuote(values.S);
     case 'X':
-      return values.X;
+      return shellQuote(values.X);
     case 'Y':
-      return values.Y;
+      return shellQuote(values.Y);
     case '%':
       return '%';
     default:
@@ -45,8 +49,9 @@ const substituteOne = (code: string, values: DriverPlaceholders): string => {
 
 /**
  * Substitute `%O %A %B %L %P %S %X %Y` and `%%` in a merge-driver command
- * template. Substitution is raw (no shell quoting — faithful to git); an unknown
- * `%x` and a dangling trailing `%` are emitted literally.
+ * template. As in git's `ll_ext_merge`, the path and the three labels are
+ * single-quoted for the shell while the temp paths and the marker length go in
+ * raw; an unknown `%x` and a dangling trailing `%` are emitted literally.
  */
 export const substituteDriverPlaceholders = (
   template: string,

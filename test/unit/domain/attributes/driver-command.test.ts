@@ -24,14 +24,14 @@ describe('substituteDriverPlaceholders', () => {
         const result = substituteDriverPlaceholders(template, values);
 
         // Assert
-        expect(result).toBe('merge /tmp/base /tmp/ours /tmp/theirs 7 src/a.txt');
+        expect(result).toBe("merge /tmp/base /tmp/ours /tmp/theirs 7 'src/a.txt'");
       });
     });
   });
 
   describe('Given a template using the label placeholders', () => {
     describe('When substituted', () => {
-      it('Then `%S` `%X` `%Y` are replaced by the base / ours / theirs labels', () => {
+      it('Then `%S` `%X` `%Y` are replaced by the single-quoted base / ours / theirs labels', () => {
         // Arrange
         const template = 'drv %L %S %X %Y';
 
@@ -39,7 +39,67 @@ describe('substituteDriverPlaceholders', () => {
         const result = substituteDriverPlaceholders(template, values);
 
         // Assert
-        expect(result).toBe('drv 7 parent of 2c77705 (subject) HEAD 2c77705 (subject)');
+        expect(result).toBe("drv 7 'parent of 2c77705 (subject)' 'HEAD' '2c77705 (subject)'");
+      });
+    });
+  });
+
+  describe('Given a path holding shell metacharacters', () => {
+    describe('When `%P` is substituted', () => {
+      it('Then the whole path is one single-quoted word', () => {
+        // Arrange
+        const template = 'drv %P';
+
+        // Act
+        const result = substituteDriverPlaceholders(template, { ...values, P: 'a b;touch x' });
+
+        // Assert
+        expect(result).toBe("drv 'a b;touch x'");
+      });
+    });
+  });
+
+  describe('Given a value holding a single quote', () => {
+    describe('When substituted', () => {
+      it('Then the quote closes, is backslash-escaped and reopens', () => {
+        // Arrange
+        const template = '%X';
+
+        // Act
+        const result = substituteDriverPlaceholders(template, { ...values, X: "it's" });
+
+        // Assert
+        expect(result).toBe("'it'\\''s'");
+      });
+    });
+  });
+
+  describe('Given a value holding an exclamation mark', () => {
+    describe('When substituted', () => {
+      it('Then the mark closes, is backslash-escaped and reopens', () => {
+        // Arrange
+        const template = '%Y';
+
+        // Act
+        const result = substituteDriverPlaceholders(template, { ...values, Y: 'a!b' });
+
+        // Assert
+        expect(result).toBe("'a'\\!'b'");
+      });
+    });
+  });
+
+  describe('Given values for the temp files and the marker length', () => {
+    describe('When substituted', () => {
+      it('Then `%O` `%A` `%B` `%L` stay unquoted', () => {
+        // Arrange
+        const template = '%O %A %B %L';
+
+        // Act
+        const result = substituteDriverPlaceholders(template, { ...values, O: 'a b', L: '9' });
+
+        // Assert
+        expect(result).toBe('a b /tmp/ours /tmp/theirs 9');
       });
     });
   });
@@ -99,7 +159,7 @@ describe('substituteDriverPlaceholders', () => {
         const result = substituteDriverPlaceholders(template, { ...values, P: 'a%Ob' });
 
         // Assert
-        expect(result).toBe('a%Ob');
+        expect(result).toBe("'a%Ob'");
       });
     });
   });

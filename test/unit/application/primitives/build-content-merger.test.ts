@@ -369,7 +369,7 @@ describe('buildContentMerger', () => {
         await sut({ ...mergeCtx, sidePaths }, undefined, new Uint8Array(0), new Uint8Array(0));
 
         // Assert
-        expect(captured.endsWith(' | main:old | HEAD:new | feat:old')).toBe(true);
+        expect(captured.endsWith(" | 'main:old' | 'HEAD:new' | 'feat:old'")).toBe(true);
       });
     });
   });
@@ -429,7 +429,7 @@ describe('buildContentMerger', () => {
         await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
 
         // Assert
-        expect(captured.endsWith(' | 9 | HEAD | feat')).toBe(true);
+        expect(captured.endsWith(" | 9 | 'HEAD' | 'feat'")).toBe(true);
       });
     });
   });
