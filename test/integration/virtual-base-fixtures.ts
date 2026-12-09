@@ -34,7 +34,12 @@ export const MERGE_ENV = datedEnv(IDENTITY.timestamp);
 export const EPOCH = 1_700_000_000;
 
 export type FileBody = string | Uint8Array;
-export type Files = Readonly<Record<string, FileBody>>;
+/** An entry that is not a plain file: an executable, a symlink (content is the target) or a gitlink (content is the commit id). */
+export interface SpecialEntry {
+  readonly mode: '100755' | '120000' | '160000';
+  readonly content: string;
+}
+export type Files = Readonly<Record<string, FileBody | SpecialEntry>>;
 
 /** A commit of a history: its tree is `files`, or the tree of the named commit (`-s ours`). */
 export interface CommitSpec {
@@ -62,13 +67,21 @@ export const body = (kind: Kind, word: string): FileBody =>
 const asBuffer = (content: FileBody): Buffer =>
   typeof content === 'string' ? Buffer.from(content, 'utf8') : Buffer.from(content);
 
+const isSpecial = (content: FileBody | SpecialEntry): content is SpecialEntry =>
+  typeof content === 'object' && 'mode' in content;
+
+const indexEntry = (dir: string, name: string, content: FileBody | SpecialEntry): string => {
+  if (isSpecial(content) && content.mode === '160000')
+    return `160000 ${content.content}\t${name}\n`;
+  const [mode, bytes] = isSpecial(content) ? [content.mode, content.content] : ['100644', content];
+  const blob = runGit(['-C', dir, 'hash-object', '-w', '--stdin'], {
+    input: asBuffer(bytes),
+  }).trim();
+  return `${mode} ${blob}\t${name}\n`;
+};
+
 const commitTreeOf = (dir: string, files: Files): string => {
-  const entries = Object.entries(files).map(([name, content]) => {
-    const blob = runGit(['-C', dir, 'hash-object', '-w', '--stdin'], {
-      input: asBuffer(content),
-    }).trim();
-    return `100644 ${blob}\t${name}\n`;
-  });
+  const entries = Object.entries(files).map(([name, content]) => indexEntry(dir, name, content));
   git(dir, 'read-tree', '--empty');
   runGit(['-C', dir, 'update-index', '--add', '--index-info'], { input: entries.join('') });
   return git(dir, 'write-tree').trim();

@@ -48,11 +48,22 @@ const namedChoice = async (ctx: Context, name: string): Promise<MergeDriverChoic
   return TEXT; // 'text' or any unknown name defaults to built-in text
 };
 
+/** Whether a path is merged for the caller's own sake or to build a virtual merge base. */
+export type DriverRole = 'outer' | 'inner';
+
+/** git's `ll_merge` swaps in `driver->recursive` inside a merge of merge bases. */
+const nameFor = async (ctx: Context, name: string, role: DriverRole): Promise<string> =>
+  role === 'inner' ? ((await readConfig(ctx)).merge?.get(name)?.recursive ?? name) : name;
+
 /** Map a resolved `merge` attribute value to a driver choice. */
-const driverFromMergeValue = (ctx: Context, value: AttributeValue): Promise<MergeDriverChoice> => {
-  if (value === false) return Promise.resolve(BINARY);
-  if (value === true || value === 'unspecified') return Promise.resolve(TEXT);
-  return namedChoice(ctx, value.set);
+const driverFromMergeValue = async (
+  ctx: Context,
+  value: AttributeValue,
+  role: DriverRole,
+): Promise<MergeDriverChoice> => {
+  if (value === false) return BINARY;
+  if (value === true || value === 'unspecified') return TEXT;
+  return namedChoice(ctx, await nameFor(ctx, value.set, role));
 };
 
 /** A path's merge driver choice paired with its conflict-marker length. */
@@ -70,9 +81,14 @@ export const resolvePathMergeSpec = async (
   ctx: Context,
   provider: AttributeProvider,
   path: FilePath,
+  role: DriverRole = 'outer',
 ): Promise<PathMergeSpec> => {
   const { sources, macros } = await provider.sourcesForPath(path);
-  const driver = await driverFromMergeValue(ctx, resolveAttribute(sources, path, 'merge', macros));
+  const driver = await driverFromMergeValue(
+    ctx,
+    resolveAttribute(sources, path, 'merge', macros),
+    role,
+  );
   const markerSize = resolveMarkerSize(
     resolveAttribute(sources, path, 'conflict-marker-size', macros),
   );
