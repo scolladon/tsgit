@@ -9,7 +9,12 @@
 import type { FlatTreeEntry } from '../../../domain/diff/flat-tree.js';
 import { TsgitError } from '../../../domain/error.js';
 import type { GitIndex } from '../../../domain/git-index/index.js';
-import { type MergeConflict, type MergeLabels, mergeLabels } from '../../../domain/merge/index.js';
+import {
+  type MergeConflict,
+  type MergeLabels,
+  mergeLabelsWithBase,
+} from '../../../domain/merge/index.js';
+import type { OrtStrategyOptions } from '../../../domain/merge/strategy-options.js';
 import type { CommitData } from '../../../domain/objects/commit.js';
 import { subjectLine } from '../../../domain/objects/commit-message.js';
 import { type FilePath, type ObjectId, RefName, zeroOid } from '../../../domain/objects/index.js';
@@ -33,12 +38,17 @@ import { createCommit } from '../../primitives/create-commit.js';
 import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
 import { removeAutoMerge, writeAutoMerge } from '../../primitives/internal/auto-merge-ref.js';
 import { acquireIndexLock, type IndexLock } from '../../primitives/internal/index-lock.js';
+import {
+  readMergeRenormalize,
+  readUiDiffAlgorithm,
+} from '../../primitives/internal/merge-rename-config.js';
 import { mergeBasesOf } from '../../primitives/merge-base.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { getRefStore } from '../../primitives/ref-store.js';
 import { resolveRef } from '../../primitives/resolve-ref.js';
 import { runBlockingHook, runInformationalHook } from '../../primitives/run-hook.js';
 import { synthesizeTreeFromIndex } from '../../primitives/synthesize-tree-from-index.js';
+import { type MergeBaseTree, resolveMergeBaseTree } from '../../primitives/virtual-merge-base.js';
 import { conflictsHint } from './cherry-pick-state.js';
 import { stagedChangePaths } from './clean-work-tree.js';
 import {
@@ -434,10 +444,12 @@ const keepUpToDate = async (ctx: Context, step: MergeStep): Promise<MergeStepOut
 const recreateTwoHead = async (ctx: Context, step: MergeStep): Promise<MergeStepOutcome> => {
   const theirs = await lookupLabel(ctx, step.labels[0]!);
   if (keepsOriginalParents(step, [theirs.id])) return keepOriginal(ctx, step);
-  const [base] = await mergeBasesOf(ctx, [step.head, theirs.id]);
-  if (base === theirs.id) return keepUpToDate(ctx, step);
+  const bases = await mergeBasesOf(ctx, [step.head, theirs.id], { all: true });
+  const [first] = bases;
+  if (first === theirs.id) return keepUpToDate(ctx, step);
   const staged = await carriedStagedRefusal(ctx, step);
   if (staged !== undefined) return leaveRefusedMerge(ctx, theirs.id, staged);
+  const base = await resolveMergeBaseTree(ctx, bases, await sequencerOrtStrategy(ctx));
   const merged = await mergeLabelInto(ctx, step.head, theirs, base);
   if (merged.kind === 'refused') return leaveRefusedMerge(ctx, theirs.id, merged);
   if (merged.kind === 'conflict') {
@@ -494,18 +506,28 @@ const stagedRefusal = async (
   return localChanges.length === 0 ? undefined : { kind: 'refused', localChanges, untracked: [] };
 };
 
+/** What the sequencer's own merge reads for the inner merges of a virtual base; there is no `-X` here. */
+const sequencerOrtStrategy = async (ctx: Context): Promise<OrtStrategyOptions> => {
+  const diffAlgorithm = await readUiDiffAlgorithm(ctx);
+  return {
+    renames: {},
+    renormalize: (await readMergeRenormalize(ctx)) ?? false,
+    ...(diffAlgorithm === undefined ? {} : { diffAlgorithm }),
+  };
+};
+
 /** Merge the labelled commit `theirs` into `head` over their merge base. */
 const mergeLabelInto = async (
   ctx: Context,
   head: ObjectId,
   theirs: { readonly id: ObjectId; readonly name: string },
-  base: ObjectId | undefined,
+  base: MergeBaseTree,
 ): Promise<MergeTreesOutcome> =>
   mergeTreesUnderLock(ctx, {
-    baseTree: base !== undefined ? await treeOf(ctx, base) : undefined,
+    baseTree: base.tree,
     ours: head,
     theirsTree: await treeOf(ctx, theirs.id),
-    labels: mergeLabels(theirs.name, base),
+    labels: mergeLabelsWithBase(theirs.name, base.label),
     indexAs: 'head-tree',
   });
 

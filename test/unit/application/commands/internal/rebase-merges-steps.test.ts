@@ -240,6 +240,79 @@ describe('recreateMerge over a label HEAD already contains', () => {
   });
 });
 
+describe('recreateMerge over a label that shares two merge bases with HEAD', () => {
+  const commitText = async (
+    ctx: Context,
+    file: string,
+    body: string,
+    timestamp: number,
+  ): Promise<ObjectId> => {
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${file}`, body);
+    await add(ctx, [file]);
+    return (await commit(ctx, { message: file, author: { ...AUTHOR, timestamp } })).id;
+  };
+
+  const crissCrossStep = async (ctx: Context) => {
+    await commitText(ctx, 'f', '1\nO\n3\n', 10);
+    await branchCreate(ctx, { name: 'side' });
+    await branchCreate(ctx, { name: 'topic' });
+    await checkout(ctx, { rev: 'side' });
+    await commitText(ctx, 'g', 'g\n', 30);
+    await checkout(ctx, { rev: 'topic' });
+    const m1 = await commitText(ctx, 'f', '1\nX\n3\n', 20);
+    await mergeRun(ctx, { rev: 'side', fastForward: 'never', author: AUTHOR });
+    await checkout(ctx, { rev: 'side' });
+    await mergeRun(ctx, { rev: m1, fastForward: 'never', author: AUTHOR });
+    const side = await tip(ctx, 'side');
+    await checkout(ctx, { rev: 'topic' });
+    const head = await commitText(ctx, 'f', '1\nY\n3\n', 40);
+    await checkout(ctx, { rev: head });
+    const source = await createCommit(ctx, {
+      tree: (await readCommit(ctx, head)).tree,
+      parents: [m1, side],
+      author: AUTHOR,
+      committer: AUTHOR,
+      message: 'merge',
+      extraHeaders: [],
+    });
+    const step = {
+      source,
+      original: await readCommit(ctx, source),
+      labels: ['side'],
+      head,
+      reflogAction: REFLOG_ACTION,
+    };
+    return step;
+  };
+
+  describe.each([
+    { label: 'the default config', config: '' },
+    {
+      label: 'a diff algorithm and renormalize configured',
+      config: '[diff]\n\talgorithm = patience\n[merge]\n\trenormalize = true\n',
+    },
+  ])(
+    'Given a topic and a side that merged each other, and a HEAD edit on top, under $label',
+    ({ config }) => {
+      describe('When the merge of the side is recreated', () => {
+        it('Then it merges over the virtual base and commits the HEAD edit cleanly', async () => {
+          // Arrange
+          const ctx = await newRepo(config);
+          const step = await crissCrossStep(ctx);
+          const sut = recreateMerge;
+
+          // Act
+          const result = await sut(ctx, step);
+
+          // Assert
+          expect(result.kind).toBe('committed');
+          expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('1\nY\n3\n');
+        });
+      });
+    },
+  );
+});
+
 describe('recreateMerge fast-forward over an occupant', () => {
   describe('Given an untracked file where the original merge adds a path', () => {
     describe('When its merge is kept by fast-forward', () => {

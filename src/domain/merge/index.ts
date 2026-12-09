@@ -11,6 +11,7 @@ export {
   DEFAULT_MERGE_LABELS,
   type MergeLabels,
   mergeLabels,
+  mergeLabelsWithBase,
   replayLabels,
   revertLabels,
   STASH_LABELS,
