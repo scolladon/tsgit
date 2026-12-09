@@ -40,6 +40,7 @@ import { readCommitData, requireSymbolicHead, treeOf } from './internal/history-
 import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
+  assertIndexAcceptsRun,
   commitResolvedReplay,
   commitsAfterStop,
   type Finalised,
@@ -313,6 +314,12 @@ export const cherryPickRun = async (
     multiPick: isSequence(input.commits, revisions),
     sequenceHead: ourId,
   };
+  await assertIndexAcceptsRun(
+    ctx,
+    CHERRY_PICK_COMMAND,
+    { ourId, todo, seq },
+    sequencerOptsOf(opts),
+  );
   return runSequence(ctx, todo, ourId, opts, seq);
 };
 

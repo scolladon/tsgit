@@ -1844,3 +1844,42 @@ describe('revertRun — a later revert that fails to run', () => {
     });
   });
 });
+
+describe('Given a staged change and a two-commit revert', () => {
+  describe('When run', () => {
+    it('Then refuses with WORKING_TREE_DIRTY and keeps the whole todo in the sequencer', async () => {
+      // Arrange
+      const { ctx, c1, c2 } = await seedLinear();
+      await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+      await add(ctx, ['staged.txt']);
+
+      // Act
+      const failure = await revertRun(ctx, { commits: [c2, c1] }).catch((e: unknown) => e);
+
+      // Assert
+      expect((failure as TsgitError).data.code).toBe('WORKING_TREE_DIRTY');
+      expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toBe(
+        `revert ${c2} c2 mid\nrevert ${c1} c1 base\n`,
+      );
+      expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
+    });
+  });
+});
+
+describe('Given a staged change and a single-commit revert', () => {
+  describe('When run', () => {
+    it('Then refuses with WORKING_TREE_DIRTY and writes no sequencer', async () => {
+      // Arrange
+      const { ctx, c2 } = await seedLinear();
+      await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+      await add(ctx, ['staged.txt']);
+
+      // Act
+      const failure = await revertRun(ctx, { commits: [c2] }).catch((e: unknown) => e);
+
+      // Assert
+      expect((failure as TsgitError).data.code).toBe('WORKING_TREE_DIRTY');
+      expect(await exists(ctx, 'sequencer')).toBe(false);
+    });
+  });
+});

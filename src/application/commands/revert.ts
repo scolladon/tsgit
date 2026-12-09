@@ -37,6 +37,7 @@ import { requireSymbolicHead, treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
+  assertIndexAcceptsRun,
   commitResolvedReplay,
   commitsAfterStop,
   type Finalised,
@@ -269,6 +270,7 @@ export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<Re
     multiPick: isSequence(input.commits, revisions),
     sequenceHead: ourId,
   };
+  await assertIndexAcceptsRun(ctx, REVERT_COMMAND, { ourId, todo, seq }, REVERT_SEQUENCER_OPTS);
   return runSequence(ctx, todo, ourId, seq);
 };
 

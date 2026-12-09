@@ -31,6 +31,7 @@ import {
   readHeadRaw,
   requireWorkTree,
 } from '../../primitives/internal/repo-state.js';
+import { withCause } from '../../primitives/internal/stage-temp-file.js';
 import { assertEverySourceLoadable } from '../../primitives/object-store.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { resolveRef } from '../../primitives/resolve-ref.js';
@@ -120,7 +121,7 @@ export const toConflictList = (
 /**
  * A fresh run's pre-flight (after the caller's operational-tier check): a work
  * tree, no pending operation, every source loadable, an attached HEAD on a born branch
- * and a clean index (only free of unmerged entries under no-commit). Returns HEAD's commit and the resolved revisions.
+ * and, under no-commit, an index free of unmerged entries. Returns HEAD's commit and the resolved revisions.
  */
 export const openReplayRun = async (
   ctx: Context,
@@ -138,8 +139,28 @@ export const openReplayRun = async (
   const revisions = await resolveSequencerRevisions(ctx, commits);
   // Nothing is committed under --no-commit, so staged changes ride along; only unmerged entries refuse.
   if (noCommit) await assertNoUnmergedEntries(ctx);
-  else await assertCleanIndex(ctx, await treeOf(ctx, ourId));
   return { ourId, revisions };
+};
+
+/**
+ * A committing run's index check, once the sequence is known: git writes the
+ * sequencer before the first replay, so an index that refuses it leaves the
+ * whole todo behind for a multi-commit sequence.
+ */
+export const assertIndexAcceptsRun = async (
+  ctx: Context,
+  command: ReplayCommand,
+  run: {
+    readonly ourId: ObjectId;
+    readonly todo: ReadonlyArray<ObjectId>;
+    readonly seq: SequenceState;
+  },
+  opts: SequencerOpts,
+): Promise<void> => {
+  const { ourId, todo, seq } = run;
+  await assertCleanIndex(ctx, await treeOf(ctx, ourId)).catch((failure: unknown) =>
+    stopThenRethrow(ctx, command, failure, { seq, remaining: todo, currentHead: ourId }, opts),
+  );
 };
 
 /** The commit to replay, or a merge commit, which a replay refuses. */
@@ -350,7 +371,8 @@ export const stopSequence = async (
 /**
  * A replay that fails to run stops the sequence on that commit, as git's
  * `fatal: ... failed` leaves it: the sequencer rescheduled, no stop marker.
- * git writes the sequencer before it picks, so whatever the failure was.
+ * git writes the sequencer before it picks, so whatever the failure was. A write
+ * that fails too does not hide it: the replay's failure is thrown, the write's its `cause`.
  */
 export const stopThenRethrow = async (
   ctx: Context,
@@ -359,7 +381,9 @@ export const stopThenRethrow = async (
   stop: Pick<StopContext, 'seq' | 'remaining' | 'currentHead'>,
   opts: SequencerOpts,
 ): Promise<never> => {
-  await stopSequence(ctx, command, stop, opts);
+  await stopSequence(ctx, command, stop, opts).catch((writeFailure: unknown) => {
+    throw withCause(failure, writeFailure);
+  });
   throw failure;
 };
 

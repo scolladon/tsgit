@@ -513,6 +513,49 @@ describe('cherryPickRun — merge commits', () => {
   });
 });
 
+describe('cherryPickRun — an index that refuses the first pick', () => {
+  describe('Given a staged change and a two-commit range', () => {
+    describe('When run', () => {
+      it('Then refuses with WORKING_TREE_DIRTY and keeps the whole todo in the sequencer', async () => {
+        // Arrange
+        const { ctx, base, c1 } = await seedRange();
+        const mainHead = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+        await add(ctx, ['staged.txt']);
+
+        // Act
+        const code = await codeOf(() => cherryPickRun(ctx, { commits: [`${base}..feature`] }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
+        expect(todo.split('\n').filter(Boolean)).toHaveLength(2);
+        expect(todo.startsWith(`pick ${c1} c1 change\n`)).toBe(true);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/head`)).toBe(`${mainHead}\n`);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a staged change and a single commit', () => {
+    describe('When run', () => {
+      it('Then refuses with WORKING_TREE_DIRTY and writes no sequencer', async () => {
+        // Arrange
+        const { ctx, feature } = await seedRange();
+        await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+        await add(ctx, ['staged.txt']);
+
+        // Act
+        const code = await codeOf(() => cherryPickRun(ctx, { commits: [feature] }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+});
+
 describe('cherryPickRun — ranges and the sequencer', () => {
   describe('Given a clean A..B range', () => {
     describe('When run', () => {
