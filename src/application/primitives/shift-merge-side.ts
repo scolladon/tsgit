@@ -111,8 +111,10 @@ async function writeSpliceFor(
   side: ObjectId | undefined,
 ): Promise<void> {
   if (shift.kind !== 'add') return;
-  const segments = normalizedPrefix(shift.prefix).split('/');
-  await writeSplicedTrees(ctx, list, ours, segments, side ?? emptyTreeOid(ctx.hashConfig));
+  const prefix = normalizedPrefix(shift.prefix);
+  // A prefix naming the root splices nothing: git leaves no tree with an empty entry name.
+  if (prefix === '') return;
+  await writeSplicedTrees(ctx, list, ours, prefix.split('/'), side ?? emptyTreeOid(ctx.hashConfig));
 }
 
 export interface ShiftableTree<Side extends FlatTree | undefined> {

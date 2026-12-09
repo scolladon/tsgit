@@ -216,6 +216,34 @@ describe('shiftMergeSide splice objects', () => {
     });
   });
 
+  describe('Given an absent side and a prefix that names the root', () => {
+    describe('When a named shift of `/` runs', () => {
+      it('Then no tree with an empty entry name is written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { host } = await fixture(ctx);
+        const hostTree = await readObject(ctx, host);
+        const hostEntries = hostTree.type === 'tree' ? hostTree.entries : [];
+        const malformed = await hashedTree(ctx, [
+          ...hostEntries,
+          dir('', emptyTreeOid(ctx.hashConfig)),
+        ]);
+        const sut = shiftMergeSide;
+
+        // Act
+        await sut(
+          ctx,
+          { tree: host, flat: await flattenTree(ctx, host) },
+          { tree: undefined, flat: undefined },
+          '/',
+        );
+
+        // Assert
+        expect(await objectIsMissing(ctx, malformed)).toBe(true);
+      });
+    });
+  });
+
   describe('Given a side that holds the host under a prefix', () => {
     describe('When a named shift extracts it', () => {
       it('Then no spliced tree is written', async () => {
