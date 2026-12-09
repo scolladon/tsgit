@@ -445,23 +445,25 @@ per extra base, only on a criss-cross. Gate: R-1376.
 Bench pair (`test/bench/merge.bench.ts`, component rows). The work the walk adds is about 0.15 ms,
 under 2% of a restore plus merge sample, so a pair timed on `merge.run` cannot separate a defect
 twin from the new work; those end-to-end rows stay in the file as advisory coverage and feed no
-gate. The gated pair is read-only over the two-base criss-cross scratch (200-commit shared
-history), built once in `setup`. Same process, bench config (transpile hook, no Node type
-stripper), scratch under `$TMPDIR` with the `tsgit-bench` prefix, removed by `teardown`.
+gate. The gated pair runs over the two-base criss-cross scratch (200-commit shared history), one
+scratch per row built once in `setup`; the walk only reads, and the virtual base writes its objects
+on the first sample and finds them stored after that, the same steady state in every row. Each row
+walks once. Same process, bench config (transpile hook, no Node type stripper), scratch under
+`$TMPDIR` with the `tsgit-bench` prefix, removed by `teardown`.
 
 | Row | Median of 9 runs (ms) | Per-run medians (ms) |
 | --- | --- | --- |
-| Floor: one `mergeBase({ all: true })` walk | 0.0605 | 0.0573 to 0.0638 |
-| New work: the walk, then `resolveMergeBaseTree` | 0.1943 | 0.1875 to 0.2117 |
-| Defect twin: the new work with `resolveMergeBaseTree` run twice | 0.3175 | 0.3040 to 0.3228 |
+| Floor: one `mergeBase({ all: true })` walk | 0.0611 | 0.0577 to 0.0643 |
+| New work: one walk, then `resolveMergeBaseTree` over its bases | 0.1327 | 0.1266 to 0.1472 |
+| Defect twin: the new work with `resolveMergeBaseTree` run twice over the same bases | 0.2028 | 0.1987 to 0.2152 |
 
-Machine load average (1 minute) at the start of each of the 9 runs: 3.78, 3.71, 3.58, 3.45, 3.46,
-3.42, 3.55, 3.38, 3.43 (below the 8 limit). Ratios over the 9 runs: new / floor 3.23 (3.03 to
-3.48), defect / floor 5.23 (4.99 to 5.53).
+Machine load average (1 minute) at the start of each of the 9 runs: 3.60, 4.15, 4.35, 4.25, 4.44,
+4.60, 4.35, 4.35, 4.73 (below the 8 limit). Ratios over the 9 runs: new / floor 2.20 (2.05 to
+2.34), defect / floor 3.27 (3.18 to 3.58).
 
-Gate, recorded not asserted: a new-work median above 4.2 times the floor's, in the same process,
-sits between the highest new / floor ratio observed (3.48) and the lowest defect / floor ratio
-(4.99), and flags a virtual base resolved twice.
+Gate, recorded not asserted: a new-work median above 2.75 times the floor's, in the same process,
+sits between the highest new / floor ratio observed (2.34) and the lowest defect / floor ratio
+(3.18), and flags a virtual base resolved twice.
 
 ### Split proposal
 

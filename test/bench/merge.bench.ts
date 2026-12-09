@@ -148,19 +148,23 @@ everyBaseScenario(
 
 /**
  * The gated pair, at component level: the work under test is no longer buried in a restore plus
- * merge sample. Read-only over one criss-cross scratch built once in `setup`.
+ * merge sample. One criss-cross scratch per row, built once in `setup`; the walk only reads, and
+ * the virtual base writes its objects on the first sample and finds them stored after that.
  *
  * - floor: the every-base walk over the criss-cross.
- * - new work: the walk, then the virtual base of the bases it found.
- * - defect twin: the new work with the virtual base resolved a second time.
+ * - new work: one walk, then the virtual base of the bases it found.
+ * - defect twin: the new work with the virtual base resolved a second time over the same bases.
  *
  * The gate sits between the measured new/floor ratio and the defect/floor ratio; it is
  * recorded in the design doc, not asserted here.
  */
 type ComponentReplay = (tips: MergeTips) => Promise<void>;
 
-const resolveVirtualBase = async (tips: MergeTips): Promise<void> => {
-  await resolveMergeBaseTree(tips.scratch.repo.ctx, await walkBases(tips), BASE_STRATEGY);
+const resolveVirtualBase = async (
+  tips: MergeTips,
+  bases: Awaited<ReturnType<typeof walkBases>>,
+): Promise<void> => {
+  await resolveMergeBaseTree(tips.scratch.repo.ctx, bases, BASE_STRATEGY);
 };
 
 const walkOnly: ComponentReplay = async (tips) => {
@@ -168,13 +172,13 @@ const walkOnly: ComponentReplay = async (tips) => {
 };
 
 const walkAndResolve: ComponentReplay = async (tips) => {
-  await walkBases(tips);
-  await resolveVirtualBase(tips);
+  await resolveVirtualBase(tips, await walkBases(tips));
 };
 
 const walkAndResolveTwice: ComponentReplay = async (tips) => {
-  await walkAndResolve(tips);
-  await resolveVirtualBase(tips);
+  const bases = await walkBases(tips);
+  await resolveVirtualBase(tips, bases);
+  await resolveVirtualBase(tips, bases);
 };
 
 const componentScenario = (whenThen: string, replay: ComponentReplay): void => {
