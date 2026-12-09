@@ -51,6 +51,10 @@ benchScenario(
 );
 
 /**
+ * Advisory end-to-end rows, not the gated pair: the work the every-base walk adds is about
+ * 0.15 ms, under 2% of a restore plus merge sample, so these rows cannot separate a defect
+ * twin from the new work. The gated pair is the component rows further down.
+ *
  * Every-base merge walk, three rows measured in one process. Both scratches (the criss-cross
  * with two merge bases and a single-base twin of the same depth, files and edits) are built
  * once in `setup`; a sample only restores `main` to its tip and merges, so the timed body
@@ -62,8 +66,7 @@ benchScenario(
  * - defect twin: the floor, then the virtual base resolved a second time, as if a merge paid
  *   it twice.
  *
- * The gate sits between the measured new/floor ratio and the defect/floor ratio; it is
- * recorded in the design doc, not asserted here.
+ * No gate is read from these rows.
  */
 const GIVEN_CRISS_CROSS = 'Given two branches that merged each other over a deep shared history';
 const BASE_STRATEGY = { renames: {} } as const;
@@ -141,4 +144,59 @@ everyBaseScenario(
 everyBaseScenario(
   'When the floor runs and the virtual base is resolved a second time, Then measure tsgit alone',
   virtualBasePaidTwice,
+);
+
+/**
+ * The gated pair, at component level: the work under test is no longer buried in a restore plus
+ * merge sample. Read-only over one criss-cross scratch built once in `setup`.
+ *
+ * - floor: the every-base walk over the criss-cross.
+ * - new work: the walk, then the virtual base of the bases it found.
+ * - defect twin: the new work with the virtual base resolved a second time.
+ *
+ * The gate sits between the measured new/floor ratio and the defect/floor ratio; it is
+ * recorded in the design doc, not asserted here.
+ */
+type ComponentReplay = (tips: MergeTips) => Promise<void>;
+
+const resolveVirtualBase = async (tips: MergeTips): Promise<void> => {
+  await resolveMergeBaseTree(tips.scratch.repo.ctx, await walkBases(tips), BASE_STRATEGY);
+};
+
+const walkOnly: ComponentReplay = async (tips) => {
+  await walkBases(tips);
+};
+
+const walkAndResolve: ComponentReplay = async (tips) => {
+  await walkBases(tips);
+  await resolveVirtualBase(tips);
+};
+
+const walkAndResolveTwice: ComponentReplay = async (tips) => {
+  await walkAndResolve(tips);
+  await resolveVirtualBase(tips);
+};
+
+const componentScenario = (whenThen: string, replay: ComponentReplay): void => {
+  benchScenario(GIVEN_CRISS_CROSS, whenThen, () => {
+    const fixture = prepared<MergeTips>(buildCrissCrossMergeScratch);
+    return {
+      setup: fixture.setup,
+      teardown: fixture.release((tips) => tips.scratch.disposeSync()),
+      sut: () => replay(fixture.get()),
+    };
+  });
+};
+
+componentScenario(
+  'When only the every-base walk runs, Then measure tsgit alone (component floor)',
+  walkOnly,
+);
+componentScenario(
+  'When the every-base walk and the virtual base run, Then measure tsgit alone (component new work)',
+  walkAndResolve,
+);
+componentScenario(
+  'When the walk runs and the virtual base is resolved twice, Then measure tsgit alone (component defect twin)',
+  walkAndResolveTwice,
 );

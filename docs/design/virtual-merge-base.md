@@ -442,29 +442,26 @@ pops (`merge-base.ts:236`, the `findAll` test at :408).
 git's `merge` always walks with `all`. The virtual base costs one ort merge and one merge-base walk
 per extra base, only on a criss-cross. Gate: R-1376.
 
-Bench trio (`test/bench/merge.bench.ts`, 200-commit shared history). Both scratches, the criss-cross
-with two bases and a single-base twin of the same depth and files, are built once in `setup`; a
-sample restores `main` (`checkout --force` + `branch.create({ force: true })`) and merges, so the
-timed body holds no history building. Same process, bench config (transpile hook, no Node type
+Bench pair (`test/bench/merge.bench.ts`, component rows). The work the walk adds is about 0.15 ms,
+under 2% of a restore plus merge sample, so a pair timed on `merge.run` cannot separate a defect
+twin from the new work; those end-to-end rows stay in the file as advisory coverage and feed no
+gate. The gated pair is read-only over the two-base criss-cross scratch (200-commit shared
+history), built once in `setup`. Same process, bench config (transpile hook, no Node type
 stripper), scratch under `$TMPDIR` with the `tsgit-bench` prefix, removed by `teardown`.
 
 | Row | Median of 9 runs (ms) | Per-run medians (ms) |
 | --- | --- | --- |
-| New work: restore + `merge.run` over the criss-cross | 8.61 | 8.32 to 8.84 |
-| Floor twin: restore + `merge.run` over the single base + one `mergeBase({ all: true })` walk over the criss-cross | 8.65 | 7.79 to 9.11 |
-| Defect twin: the floor + `resolveMergeBaseTree` a second time (virtual base paid twice) | 8.51 | 8.30 to 9.11 |
+| Floor: one `mergeBase({ all: true })` walk | 0.0605 | 0.0573 to 0.0638 |
+| New work: the walk, then `resolveMergeBaseTree` | 0.1943 | 0.1875 to 0.2117 |
+| Defect twin: the new work with `resolveMergeBaseTree` run twice | 0.3175 | 0.3040 to 0.3228 |
 
-Machine load average (1 minute) at the start of each of the 9 runs: 6.5, 6.2, 6.2, 6.3, 6.0, 5.9,
-5.6, 5.3, 5.2 (below the 8 limit; no foreign Stryker run). Ratios over the 9 runs: new / floor 1.004
-(0.913 to 1.072), defect / floor 1.003 (0.925 to 1.074).
+Machine load average (1 minute) at the start of each of the 9 runs: 3.78, 3.71, 3.58, 3.45, 3.46,
+3.42, 3.55, 3.38, 3.43 (below the 8 limit). Ratios over the 9 runs: new / floor 3.23 (3.03 to
+3.48), defect / floor 5.23 (4.99 to 5.53).
 
-The defect twin does not separate from the new work on this fixture: one `resolveMergeBaseTree`
-costs 0.18 ms (20 extra calls added 3.6 ms to a 8.6 ms sample), 2% of a sample, under the 8%
-run-to-run spread. The disjoint-file bases make the inner merge nearly free, so the gate cannot sit
-between the two ratios. Gate, recorded not asserted: a new-work median above 1.10 times the floor
-twin's (the highest new / floor ratio observed is 1.072), in the same process, flags a regression
-of at least 0.9 ms per merge, such as an extra ort merge over large bases; a virtual base paid
-twice on small bases (+2%) stays below what this pair can see.
+Gate, recorded not asserted: a new-work median above 4.2 times the floor's, in the same process,
+sits between the highest new / floor ratio observed (3.48) and the lowest defect / floor ratio
+(4.99), and flags a virtual base resolved twice.
 
 ### Split proposal
 
