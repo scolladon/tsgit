@@ -1995,3 +1995,63 @@ describe('cherryPick AUTO_MERGE lifecycle', () => {
     });
   });
 });
+
+describe('cherryPickRun — a later pick that fails to run', () => {
+  const seedTwoPicks = async (): Promise<{ ctx: Context; c1: ObjectId; c2: ObjectId }> => {
+    const ctx = createMemoryContext();
+    await init(ctx);
+    await setUser(ctx);
+    await ctx.fs.writeUtf8(work(ctx, 'base.txt'), 'base\n');
+    await add(ctx, ['base.txt']);
+    await commit(ctx, { message: 'base', author: MAIN_AUTHOR });
+    await branchCreate(ctx, { name: 'feature' });
+    await checkout(ctx, { rev: 'feature' });
+    const ids: ObjectId[] = [];
+    for (const name of ['f1', 'f2']) {
+      await ctx.fs.writeUtf8(work(ctx, `${name}.txt`), `${name}\n`);
+      await add(ctx, [`${name}.txt`]);
+      ids.push((await commit(ctx, { message: `add ${name}`, author: FEAT_AUTHOR })).id);
+    }
+    await checkout(ctx, { rev: 'main' });
+    return { ctx, c1: ids[0] as ObjectId, c2: ids[1] as ObjectId };
+  };
+
+  describe('Given an untracked file the second pick would overwrite', () => {
+    describe('When both commits are picked', () => {
+      it('Then it refuses and leaves the sequencer rescheduled on the second pick', async () => {
+        // Arrange
+        const { ctx, c1, c2 } = await seedTwoPicks();
+        await ctx.fs.writeUtf8(work(ctx, 'f2.txt'), 'untracked\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [c1, c2] }));
+
+        // Assert
+        expect(data.code).toBe('WORKING_TREE_DIRTY');
+        const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
+        expect(todo.split('\n').filter(Boolean)).toEqual([expect.stringContaining(`pick ${c2}`)]);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer/head`)).toBe(true);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the same refusal on a single pick', () => {
+    describe('When the commit is picked', () => {
+      it('Then no sequencer is left', async () => {
+        // Arrange
+        const { ctx, c2 } = await seedTwoPicks();
+        await ctx.fs.writeUtf8(work(ctx, 'f2.txt'), 'untracked\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const code = await codeOf(() => sut(ctx, { commits: [c2] }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+});

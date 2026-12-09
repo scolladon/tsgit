@@ -57,6 +57,15 @@ const codeOf = async (run: () => Promise<unknown>): Promise<string | undefined> 
   }
 };
 
+const dataOf = async (run: () => Promise<unknown>): Promise<Record<string, unknown>> => {
+  try {
+    await run();
+    throw new Error('expected a throw');
+  } catch (err) {
+    return (err as TsgitError).data as unknown as Record<string, unknown>;
+  }
+};
+
 const gitDir = (ctx: Context): string => ctx.layout.gitDir;
 
 const FROZEN_SECONDS = 1_800_000_000;
@@ -1790,6 +1799,47 @@ describe('revert AUTO_MERGE lifecycle', () => {
 
         // Assert
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(false);
+      });
+    });
+  });
+});
+
+describe('revertRun — a later revert that fails to run', () => {
+  describe('Given an unstaged edit the second revert would overwrite', () => {
+    describe('When both commits are reverted', () => {
+      it('Then it refuses and leaves the sequencer rescheduled on the second revert', async () => {
+        // Arrange
+        const { ctx, c3, c4 } = await seedFourFiles();
+        await ctx.fs.writeUtf8(work(ctx, 'f3.txt'), 'edited\n');
+        const sut = revertRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [c4, c3] }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'WORKING_TREE_DIRTY', localChanges: ['f3.txt'] });
+        const todo = await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`);
+        expect(todo.split('\n').filter(Boolean)).toEqual([expect.stringContaining(`revert ${c3}`)]);
+        expect(await exists(ctx, 'sequencer/head')).toBe(true);
+        expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the same refusal on a single revert', () => {
+    describe('When the commit is reverted', () => {
+      it('Then no sequencer is left', async () => {
+        // Arrange
+        const { ctx, c3 } = await seedFourFiles();
+        await ctx.fs.writeUtf8(work(ctx, 'f3.txt'), 'edited\n');
+        const sut = revertRun;
+
+        // Act
+        const code = await codeOf(() => sut(ctx, { commits: [c3] }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        expect(await exists(ctx, 'sequencer')).toBe(false);
       });
     });
   });

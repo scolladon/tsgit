@@ -658,3 +658,104 @@ describe.skipIf(!GIT_AVAILABLE)('revert interop — a driver that leaves no outp
     });
   });
 });
+
+describe.skipIf(!GIT_AVAILABLE)('revert interop — a later revert that fails to run', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('revert-later-failure');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  /** `c1` edits `f`, `c2` edits `g`; `g` then holds an unstaged edit the revert of `c2` would overwrite. */
+  const buildOverwriteTwins = async (): Promise<ReadonlyArray<string>> => {
+    const { peer } = pair;
+    runGit(['init', '-q', '-b', 'main', peer]);
+    configGit(peer);
+    for (const file of ['f', 'g']) writeWork(peer, file, 'O\n');
+    git(peer, 'add', '.');
+    gitCommit(peer, 'base');
+    for (const [file, tag] of [
+      ['f', 'c1'],
+      ['g', 'c2'],
+    ] as const) {
+      writeWork(peer, file, `${tag}\n`);
+      git(peer, 'add', file);
+      gitCommit(peer, tag);
+      git(peer, 'tag', tag);
+    }
+    writeWork(peer, 'g', 'LOCAL\n');
+    await cp(peer, pair.ours, { recursive: true });
+    return ['c1', 'c2'].map((tag) => git(peer, 'rev-parse', tag).trim());
+  };
+
+  /** The sequencer files with the start HEAD named `<HEAD>` and the todo's oids cut to git's 7 characters. */
+  const stopOf = (dir: string) => {
+    const head = git(dir, 'rev-parse', 'HEAD').trim();
+    const at = path.join(dir, '.git', 'sequencer');
+    return {
+      subjects: git(dir, 'log', '--format=%s', '-3'),
+      revertHead: existsSync(path.join(dir, '.git', 'REVERT_HEAD')),
+      files: existsSync(at)
+        ? Object.fromEntries(
+            readdirSync(at)
+              .sort()
+              .map((name) => [
+                name,
+                readFileSync(path.join(at, name), 'utf8')
+                  .replaceAll(head, '<HEAD>')
+                  .replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/g, '$1'),
+              ]),
+          )
+        : undefined,
+    };
+  };
+
+  const bothRevert = async (): Promise<{ gitExit: number; outcome: string | undefined }> => {
+    const commits = await buildOverwriteTwins();
+    const gitRun = tryRunGitWithExit(['-C', pair.peer, 'revert', ...commits]);
+    const repo = await openRepository({ cwd: pair.ours });
+    const outcome = await repo.revert.run({ commits }).then(
+      () => undefined,
+      (error: unknown) => errorDataCode(error),
+    );
+    await repo.dispose();
+    return { gitExit: gitRun.exitCode, outcome };
+  };
+
+  describe('Given an unstaged edit the second revert would overwrite, When both tools revert both commits', () => {
+    it('Then both stop with the sequencer rescheduled on the second revert', async () => {
+      // Arrange
+      const sut = bothRevert;
+
+      // Act
+      const result = await sut();
+
+      // Assert
+      expect(result).toEqual({ gitExit: 128, outcome: 'WORKING_TREE_DIRTY' });
+      expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+      expect(Object.keys(stopOf(pair.peer).files ?? {})).toEqual(['abort-safety', 'head', 'todo']);
+      expect(stopOf(pair.peer).revertHead).toBe(false);
+    });
+
+    it('Then --abort restores the original HEAD in both', async () => {
+      // Arrange
+      await bothRevert();
+      const sut = await openRepository({ cwd: pair.ours });
+
+      // Act
+      const gitRun = tryRunGitWithExit(['-C', pair.peer, 'revert', '--abort']);
+      await sut.revert.abort();
+      await sut.dispose();
+
+      // Assert
+      expect(gitRun.exitCode).toBe(0);
+      expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+      expect(stopOf(pair.peer).files).toBeUndefined();
+      expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+    });
+  });
+});
