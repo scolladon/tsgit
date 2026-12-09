@@ -201,20 +201,22 @@ describe('applyTextconv', () => {
 
   describe('Given a driver that succeeds and a staging file that cannot be removed', () => {
     describe('When applyTextconv is called', () => {
-      it('Then the removal failure surfaces', async () => {
+      it('Then the converted bytes are returned, as git only warns about the leftover', async () => {
         // Arrange
         const ctx = createMemoryContext();
-        const removal = new Error('rm denied');
-        const broken = { ...ctx, fs: { ...ctx.fs, rm: async () => Promise.reject(removal) } };
-        const runner: CommandRunner = { run: async () => ({ exitCode: 0 }) };
+        const broken = {
+          ...ctx,
+          fs: { ...ctx.fs, rm: async () => Promise.reject(new Error('rm denied')) },
+        };
+        const runner: CommandRunner = {
+          run: async () => ({ exitCode: 0, stdout: utf8.encode('OUT\n') }),
+        };
 
         // Act
-        const caught = await applyTextconv(broken, runner, 'cat', utf8.encode('x\n'), 'f').catch(
-          (error: unknown) => error,
-        );
+        const result = await applyTextconv(broken, runner, 'cat', utf8.encode('x\n'), 'f');
 
         // Assert
-        expect(caught).toBe(removal);
+        expect(result).toEqual(utf8.encode('OUT\n'));
       });
     });
   });

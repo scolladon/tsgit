@@ -29,9 +29,18 @@ const stageBlob = async (ctx: Context, path: string, content: Uint8Array): Promi
   return { file, directory: file.slice(0, file.length - name.length - 1) };
 };
 
-const removeStaged = async (ctx: Context, { file, directory }: StagedBlob): Promise<void> => {
-  await removeIgnoringMissing(ctx, file);
-  await removeIgnoringMissing(ctx, directory);
+/** The failure of removing the staged blob, if any: git's `delete_tempfile` only warns about it. */
+const removalFailureOf = async (
+  ctx: Context,
+  { file, directory }: StagedBlob,
+): Promise<unknown> => {
+  try {
+    await removeIgnoringMissing(ctx, file);
+    await removeIgnoringMissing(ctx, directory);
+    return undefined;
+  } catch (failure) {
+    return failure;
+  }
 };
 
 /** As in git, the driver's own failure is the one reported; a removal failure travels as its `cause`. */
@@ -40,12 +49,8 @@ const discardThenRethrow = async (
   staged: StagedBlob,
   failure: unknown,
 ): Promise<never> => {
-  try {
-    await removeStaged(ctx, staged);
-  } catch (cleanupFailure) {
-    throw withCause(failure, cleanupFailure);
-  }
-  throw failure;
+  const removal = await removalFailureOf(ctx, staged);
+  throw removal === undefined ? failure : withCause(failure, removal);
 };
 
 /** git's `prepare_shell_cmd`: `sh -c '<command> "$@"' <command> <file>`, the file one argument. */
@@ -96,6 +101,7 @@ export const applyTextconv = async (
   } catch (failure) {
     return discardThenRethrow(ctx, staged, failure);
   }
-  await removeStaged(ctx, staged);
+  // The `Context` has no warning channel for what git warns about: a leftover does not fail a driver that ran.
+  await removalFailureOf(ctx, staged);
   return converted;
 };
