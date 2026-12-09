@@ -223,6 +223,12 @@ Exit codes and data match git; only the wording or the named path differs.
   git:   <<<<<<< HEAD:d/n   tsgit: <<<<<<< HEAD:g/n   (both end >>>>>>> side:a)
   ```
 
+- **(merge -s resolve)** A baseless add/add conflict under `-s resolve` labels its markers `HEAD` / `<rev>`, where git's `git-merge-one-file` labels them with the names of the temp files it merged, which differ on every run. Exit code, stages and the rest of the content match. Locus: `src/application/commands/internal/octopus-merge.ts`. Not folded: out of scope; git's labels cannot be matched byte for byte.
+  ```
+  git:   <<<<<<< .merge_file_ajcSkZ … >>>>>>> .merge_file_K9tj9K
+  tsgit: <<<<<<< HEAD … >>>>>>> dev
+  ```
+
 ## Rare configuration and edge input
 
 A well-formed repository, but a configuration, layout or argument shape few callers produce.
@@ -594,6 +600,19 @@ A well-formed repository, but a configuration, layout or argument shape few call
 - **(merge)** A clean merge with an empty message leaves no merge state — pre-existing, pinned against git 2.56.1. `merge -m ''`: both refuse. git has already staged the result; tsgit leaves the repository as it was (`src/application/commands/merge.ts`). Not folded: out of scope.
   ```
   git:   rc=1   MERGE_HEAD MERGE_MODE MERGE_MSG, A  t     tsgit: EMPTY_COMMIT_MESSAGE, clean status
+  ```
+
+- **(merge driver, Windows)** On Windows a merge driver's command line runs under `cmd.exe`, where git for Windows runs it under `sh`. The single-quoted `%P` / `%S` / `%X` / `%Y` are not quoted for `cmd.exe`, so `&` in a merged path splits the command, and a driver written for `sh` behaves differently. Not reproduced: it needs a windows-latest runner. Locus: `src/adapters/node/node-command-runner.ts`, `src/domain/attributes/driver-command.ts`. Not folded: needs a probe.
+  ```
+  proof (not run): on windows-latest, merge a file named 'a&echo PWNED' with a merge=custom driver logging %P, under git and tsgit
+  expected: git: one argument, echo not run;  tsgit: the command splits at '&'
+  ```
+
+- **(merge driver)** A merge driver always receives `GIT_DIR`; git exports it only when the git directory is not the work tree's own `.git` — pinned against git 2.56.1, a driver logging `GIT_DIR`, default config. The merge results match (same commit). Locus: `src/application/primitives/run-merge-driver.ts` passes `env: { GIT_DIR: ctx.layout.gitDir }` unconditionally. Only a driver that reads `GIT_DIR`, or changes directory and then runs git, can tell. Not folded: out of scope.
+  ```
+  main worktree:    git GIT_DIR unset                               tsgit GIT_DIR=<repo>/.git
+  linked worktree:  git GIT_DIR=<common>/.git/worktrees/linked      tsgit same
+  core.worktree:    git GIT_DIR=<repo>/.git                         tsgit same
   ```
 
 ## Performance off the hot path
