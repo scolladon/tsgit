@@ -38,10 +38,7 @@ import { createCommit } from '../../primitives/create-commit.js';
 import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
 import { removeAutoMerge, writeAutoMerge } from '../../primitives/internal/auto-merge-ref.js';
 import { acquireIndexLock, type IndexLock } from '../../primitives/internal/index-lock.js';
-import {
-  readMergeRenormalize,
-  readUiDiffAlgorithm,
-} from '../../primitives/internal/merge-rename-config.js';
+import { readSequencerMergeConfig } from '../../primitives/internal/merge-rename-config.js';
 import { mergeBasesOf } from '../../primitives/merge-base.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { getRefStore } from '../../primitives/ref-store.js';
@@ -507,14 +504,10 @@ const stagedRefusal = async (
 };
 
 /** What the sequencer's own merge reads for the inner merges of a virtual base; there is no `-X` here. */
-const sequencerOrtStrategy = async (ctx: Context): Promise<OrtStrategyOptions> => {
-  const diffAlgorithm = await readUiDiffAlgorithm(ctx);
-  return {
-    renames: {},
-    renormalize: (await readMergeRenormalize(ctx)) ?? false,
-    ...(diffAlgorithm === undefined ? {} : { diffAlgorithm }),
-  };
-};
+const sequencerOrtStrategy = async (ctx: Context): Promise<OrtStrategyOptions> => ({
+  renames: {},
+  ...(await readSequencerMergeConfig(ctx)),
+});
 
 /** Merge the labelled commit `theirs` into `head` over their merge base. */
 const mergeLabelInto = async (

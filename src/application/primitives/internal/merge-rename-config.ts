@@ -121,3 +121,14 @@ export const readMergeRenormalize = async (ctx: Context): Promise<boolean | unde
   if (!parsed.ok) throw configBadBooleanValue(entry.key, entry.source, entry.value);
   return parsed.value;
 };
+
+/** git's sequencer and stash read these two keys through `merge_recursive_config`; there is no `-X` to override them. */
+export const readSequencerMergeConfig = async (
+  ctx: Context,
+): Promise<{ readonly diffAlgorithm?: DiffAlgorithm; readonly renormalize: boolean }> => {
+  const diffAlgorithm = await readUiDiffAlgorithm(ctx);
+  return {
+    renormalize: (await readMergeRenormalize(ctx)) ?? false,
+    ...(diffAlgorithm === undefined ? {} : { diffAlgorithm }),
+  };
+};
