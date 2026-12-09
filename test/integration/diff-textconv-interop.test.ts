@@ -715,3 +715,75 @@ describe.skipIf(!GIT_AVAILABLE)('textconv driver that leaves a file beside its i
     });
   });
 });
+
+describe.skipIf(!GIT_AVAILABLE)('textconv command that is a shell builtin', () => {
+  let scratch = '';
+  let builtinCtx: ReturnType<typeof createNodeContext>;
+  let range: CommitPair;
+
+  beforeAll(async () => {
+    scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-textconv-builtin-')));
+    runGit(['init', '-q', '-b', 'main', scratch]);
+    await writeFile(path.join(scratch, '.gitattributes'), '*.txt diff=builtin\n');
+    await writeFile(path.join(scratch, 'f.txt'), 'one\n');
+    runGit(['-C', scratch, 'add', '.']);
+    runGit(['-C', scratch, 'commit', '-q', '-m', 'a'], { env: dateEnv(1_700_070_000) });
+    await writeFile(path.join(scratch, 'f.txt'), 'two\n');
+    runGit(['-C', scratch, 'commit', '-q', '-a', '-m', 'b'], { env: dateEnv(1_700_070_001) });
+    range = {
+      from: git(scratch, 'rev-parse', 'HEAD~1').trim(),
+      to: git(scratch, 'rev-parse', 'HEAD').trim(),
+    };
+    builtinCtx = createNodeContext({ workDir: scratch });
+  }, SETUP_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(scratch, { recursive: true, force: true });
+  });
+
+  const patchOf = async (): Promise<string> =>
+    reconstructPatch(builtinCtx, await diff(builtinCtx, range));
+
+  describe('Given the bare builtin ":", which git execs directly and cannot find', () => {
+    describe('When both tools diff the edit', () => {
+      it('Then both die over a driver that cannot run', async () => {
+        // Arrange
+        runGit(['-C', scratch, 'config', 'diff.builtin.textconv', ':']);
+        const sut = patchOf;
+
+        // Act
+        const peer = tryRunGitWithExit(['-C', scratch, 'diff', range.from, range.to]);
+        const error = await sut().then(
+          () => undefined,
+          (e: unknown) => (e as TsgitError).data,
+        );
+
+        // Assert
+        expect(peer.exitCode).toBe(128);
+        expect(peer.stderr).toContain('error: cannot run :');
+        expect(error).toEqual({ code: 'TEXTCONV_FAILED', command: ':', exitCode: 127 });
+      });
+    });
+  });
+
+  describe('Given the builtin with an argument, which holds whitespace and so runs through sh', () => {
+    describe('When both tools diff the edit', () => {
+      it('Then the builtin runs and neither tool refuses the driver', async () => {
+        // Arrange
+        runGit(['-C', scratch, 'config', 'diff.builtin.textconv', ': x']);
+        const sut = patchOf;
+
+        // Act
+        const peer = tryRunGitWithExit(['-C', scratch, 'diff', '--no-color', range.from, range.to]);
+        const result = await sut().then(
+          () => 'ran',
+          (e: unknown) => (e as TsgitError).data,
+        );
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(result).toBe('ran');
+      });
+    });
+  });
+});
