@@ -1,0 +1,86 @@
+import type { FileMode, FilePath, ObjectId } from '../objects/index.js';
+import type { ConflictType, MergeConflict, MergeOutcome, TreeMergeResult } from './merge-types.js';
+
+/** One entry of the virtual merge base: a blob already stored, or bytes still to write. */
+export type VirtualLeaf =
+  | { readonly path: FilePath; readonly mode: FileMode; readonly id: ObjectId }
+  | { readonly path: FilePath; readonly mode: FileMode; readonly bytes: Uint8Array };
+
+type Settler = (conflict: MergeConflict) => VirtualLeaf | undefined;
+
+const idLeaf = (
+  path: FilePath,
+  mode: FileMode | undefined,
+  id: ObjectId | undefined,
+): VirtualLeaf | undefined =>
+  mode === undefined || id === undefined ? undefined : { path, mode, id };
+
+const bytesLeaf = (
+  path: FilePath,
+  mode: FileMode | undefined,
+  bytes: Uint8Array | undefined,
+): VirtualLeaf | undefined =>
+  mode === undefined || bytes === undefined ? undefined : { path, mode, bytes };
+
+/** Git's virtual base keeps the merged content, marker lines included, with branch 1's mode. */
+const settleMarked: Settler = (conflict) => {
+  const mode = conflict.mergedMode ?? conflict.ourMode;
+  return (
+    bytesLeaf(conflict.path, mode, conflict.conflictContent) ??
+    idLeaf(conflict.path, mode, conflict.mergedId ?? conflict.ourId)
+  );
+};
+
+const settleBase: Settler = (conflict) => idLeaf(conflict.path, conflict.baseMode, conflict.baseId);
+
+const settleFileDirectory: Settler = (conflict) =>
+  conflict.theirPath === undefined
+    ? idLeaf(conflict.ourPath ?? conflict.path, conflict.ourMode, conflict.ourId)
+    : idLeaf(conflict.theirPath, conflict.theirMode, conflict.theirId);
+
+const settleRenameDelete: Settler = (conflict) =>
+  idLeaf(
+    conflict.path,
+    conflict.ourId === undefined ? conflict.theirMode : conflict.ourMode,
+    conflict.ourId ?? conflict.theirId,
+  );
+
+const settleRenameRename: Settler = (conflict) => {
+  const staged = conflict.ourId === undefined ? conflict.theirMode : conflict.ourMode;
+  return (
+    bytesLeaf(conflict.path, staged, conflict.conflictContent) ??
+    idLeaf(conflict.path, staged, conflict.ourId ?? conflict.theirId)
+  );
+};
+
+const SETTLERS: Readonly<Record<ConflictType, Settler>> = {
+  content: settleMarked,
+  'add-add': settleMarked,
+  'file-location': settleMarked,
+  'modify-delete': settleBase,
+  gitlink: settleBase,
+  'type-change': settleBase,
+  'distinct-types': settleBase,
+  binary: settleBase,
+  'file-directory': settleFileDirectory,
+  'rename-delete': settleRenameDelete,
+  'rename-rename': settleRenameRename,
+};
+
+const settleOutcome = (outcome: MergeOutcome): VirtualLeaf | undefined => {
+  switch (outcome.status) {
+    case 'unchanged':
+    case 'resolved-known':
+      return { path: outcome.path, mode: outcome.mode, id: outcome.id };
+    case 'resolved-merged':
+      return { path: outcome.path, mode: outcome.mode, bytes: outcome.bytes };
+    case 'resolved-deleted':
+      return undefined;
+    case 'conflict':
+      return SETTLERS[outcome.conflict.type](outcome.conflict);
+  }
+};
+
+/** The tree git's inner merge hands to the outer one: every conflict settled to one entry or none. */
+export const settleVirtualAncestor = (result: TreeMergeResult): ReadonlyArray<VirtualLeaf> =>
+  result.outcomes.flatMap((outcome) => settleOutcome(outcome) ?? []);
