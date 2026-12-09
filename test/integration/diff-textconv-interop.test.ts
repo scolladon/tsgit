@@ -787,3 +787,61 @@ describe.skipIf(!GIT_AVAILABLE)('textconv command that is a shell builtin', () =
     });
   });
 });
+
+describe.skipIf(!GIT_AVAILABLE)('textconv script without a shebang line', () => {
+  let scratch = '';
+  let scriptCtx: ReturnType<typeof createNodeContext>;
+  let range: CommitPair;
+
+  beforeAll(async () => {
+    scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-textconv-noshebang-')));
+    runGit(['init', '-q', '-b', 'main', scratch]);
+    const script = path.join(scratch, 'upper-script');
+    await writeFile(script, 'LC_ALL=C tr a-z A-Z < "$1"\n');
+    await chmod(script, 0o755);
+    await writeFile(path.join(scratch, '.gitattributes'), '*.txt diff=sb\n');
+    runGit(['-C', scratch, 'config', 'diff.sb.textconv', script]);
+    await writeFile(path.join(scratch, 'f.txt'), 'one\n');
+    runGit(['-C', scratch, 'add', '.']);
+    runGit(['-C', scratch, 'commit', '-q', '-m', 'a'], { env: dateEnv(1_700_080_000) });
+    await writeFile(path.join(scratch, 'f.txt'), 'two\n');
+    runGit(['-C', scratch, 'commit', '-q', '-a', '-m', 'b'], { env: dateEnv(1_700_080_001) });
+    range = {
+      from: git(scratch, 'rev-parse', 'HEAD~1').trim(),
+      to: git(scratch, 'rev-parse', 'HEAD').trim(),
+    };
+    scriptCtx = createNodeContext({ workDir: scratch });
+  }, SETUP_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(scratch, { recursive: true, force: true });
+  });
+
+  describe('Given an executable driver with no shebang', () => {
+    describe('When both tools diff the edit', () => {
+      it('Then both run it through sh and the patch is git diff --textconv byte-for-byte', async () => {
+        // Arrange
+        const { from, to } = range;
+        const peer = tryRunGitWithExit([
+          '-C',
+          scratch,
+          'diff',
+          '--no-ext-diff',
+          '--textconv',
+          '--no-color',
+          from,
+          to,
+        ]);
+        const sut = scriptCtx;
+
+        // Act
+        const result = await reconstructPatch(sut, await diff(sut, { from, to }));
+
+        // Assert
+        expect(peer.exitCode).toBe(0);
+        expect(peer.stdout).toContain('-ONE\n+TWO\n');
+        expect(result).toBe(peer.stdout);
+      });
+    });
+  });
+});

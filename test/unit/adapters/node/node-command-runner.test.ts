@@ -137,6 +137,27 @@ const probeFailingRunner = (failure: Error): { runner: NodeCommandRunner; spawne
   return { runner, spawned };
 };
 
+/** A runner whose first spawn throws `code` and whose later spawns reach a live child. */
+const refusingRunner = (
+  platform: NodeJS.Platform,
+  code: string,
+): { runner: NodeCommandRunner; child: FakeChild; calls: SpawnCall[] } => {
+  const child = new FakeChild();
+  const calls: SpawnCall[] = [];
+  const runner = new NodeCommandRunner(platform, {
+    spawn: (command: string, args: ReadonlyArray<string>, options: SpawnOptions) => {
+      calls.push({ command, args, cwd: options.cwd, env: options.env, stdio: options.stdio });
+      if (calls.length === 1) throw Object.assign(new Error(`spawn ${code}`), { code });
+      child.stderr = null;
+      return child;
+    },
+    env: { PATH: '/bin', ComSpec: WINDOWS_INTERPRETER },
+    cwd: () => WINDOWS_PROCESS_CWD,
+    isFile: () => true,
+  });
+  return { runner, child, calls };
+};
+
 const baseRequest = (over: Partial<CommandRequest> = {}): CommandRequest => ({
   command: 'merge a b',
   cwd: '/repo',
@@ -197,6 +218,81 @@ describe('NodeCommandRunner', () => {
 
         // Assert
         expect(result.exitCode).toBe(expectedExitCode);
+      });
+    });
+  });
+
+  describe('Given a program the kernel cannot execute for want of a shebang', () => {
+    describe('When run directly with arguments', () => {
+      it('Then it is retried through sh with the program as its first argument', async () => {
+        // Arrange
+        const { runner, child, calls } = refusingRunner('linux', 'ENOEXEC');
+        const sut = runner.run.bind(runner);
+
+        // Act
+        const promise = sut(baseRequest({ command: '/bin/conv', args: ['a.txt'] }));
+        child.emit('close', 0);
+        const result = await promise;
+
+        // Assert
+        expect(result.exitCode).toBe(0);
+        expect(calls.map(({ command, args }) => [command, args])).toEqual([
+          ['/bin/conv', ['a.txt']],
+          ['sh', ['/bin/conv', 'a.txt']],
+        ]);
+      });
+    });
+
+    describe('When the retry itself cannot spawn', () => {
+      it('Then it resolves with the spawn-error exit code', async () => {
+        // Arrange
+        const runner = new NodeCommandRunner('linux', {
+          spawn: () => {
+            throw Object.assign(new Error('spawn ENOEXEC'), { code: 'ENOEXEC' });
+          },
+          env: { PATH: '/bin' },
+          cwd: () => WINDOWS_PROCESS_CWD,
+          isFile: () => true,
+        });
+        const sut = runner.run.bind(runner);
+
+        // Act
+        const result = await sut(baseRequest({ command: '/bin/conv', args: [] }));
+
+        // Assert
+        expect(result).toEqual({ exitCode: 127 });
+      });
+    });
+
+    describe('When run on Windows', () => {
+      it('Then it is not retried', async () => {
+        // Arrange
+        const { runner, calls } = refusingRunner('win32', 'ENOEXEC');
+        const sut = runner.run.bind(runner);
+
+        // Act
+        const result = await sut(baseRequest({ command: 'C:\\tools\\conv.exe', args: [] }));
+
+        // Assert
+        expect(result).toEqual({ exitCode: 127 });
+        expect(calls).toHaveLength(1);
+      });
+    });
+  });
+
+  describe('Given a program whose spawn fails for another reason', () => {
+    describe('When run directly with arguments', () => {
+      it('Then it is not retried and resolves with the spawn-error exit code', async () => {
+        // Arrange
+        const { runner, calls } = refusingRunner('linux', 'EACCES');
+        const sut = runner.run.bind(runner);
+
+        // Act
+        const result = await sut(baseRequest({ command: '/bin/conv', args: [] }));
+
+        // Assert
+        expect(result).toEqual({ exitCode: 127 });
+        expect(calls).toHaveLength(1);
       });
     });
   });
