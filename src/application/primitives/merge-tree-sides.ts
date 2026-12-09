@@ -8,6 +8,7 @@ import {
   buildBlobUnchanged,
   buildContentMerger,
   type ContentMergeSettings,
+  type RenormalizeSettings,
 } from './build-content-merger.js';
 import { detectMergeRenames, type MergeRenameOverrides } from './detect-merge-renames.js';
 import { flattenEscapedTree } from './flatten-tree.js';
@@ -69,6 +70,21 @@ const readSides = async (
   return { base: shiftedBase, ours, theirs: shiftedTheirs };
 };
 
+interface ContentMerge {
+  readonly merger: ReturnType<typeof buildContentMerger>;
+  readonly renormalize: RenormalizeSettings | undefined;
+}
+
+/** The content merger, under the attributes the three sides merge into when renormalizing. */
+const contentMergeFor = (ctx: Context, config: TreeMergeConfig, flat: FlatSides): ContentMerge => {
+  const renormalize = config.renormalize
+    ? { attributes: renormalizeAttributeLookup(flat.base, flat.ours, flat.theirs) }
+    : undefined;
+  const settings =
+    renormalize === undefined ? config.settings : { ...config.settings, renormalize };
+  return { merger: buildContentMerger(ctx, config.labels, settings), renormalize };
+};
+
 /** Flatten, shift, detect renames, then merge: the pipeline both the outer and the inner merge run. */
 export const mergeTreeSides = async (
   ctx: Context,
@@ -77,12 +93,7 @@ export const mergeTreeSides = async (
 ): Promise<TreeMerge> => {
   const flat = await readSides(ctx, sides, config.subtreeShift);
   const { base, ours, theirs } = flat;
-  const renormalize = config.renormalize
-    ? { attributes: renormalizeAttributeLookup(base, ours, theirs) }
-    : undefined;
-  const settings =
-    renormalize === undefined ? config.settings : { ...config.settings, renormalize };
-  const merger = buildContentMerger(ctx, config.labels, settings);
+  const { merger, renormalize } = contentMergeFor(ctx, config, flat);
   const detected = await detectMergeRenames(ctx, base, ours, theirs, config.renames);
   const renames = await mergeCollidingRenameSources(ctx, flat, detected, merger);
   const merged = await mergeEscapedTrees(
