@@ -6,10 +6,11 @@ kind: technique
 trigger: a fix replaces or deletes an obsolete test row in a long suite
 evidence:
   - test/unit/application/commands/merge.test.ts
+  - test/unit/application/commands/internal/rebase-merges-steps.test.ts
 source: { run: merge-mode-only-side, phase: review, date: 2026-12-08 }
 status: active
 supersedes: []
-last-verified: 2026-12-08
+last-verified: 2026-12-09
 ---
 # 081 — A fix's test diff is read for the rows it removes
 
@@ -32,3 +33,7 @@ After a commit that deletes test lines, compare the titles before and after
 ## Evidence
 
 `test/unit/application/commands/merge.test.ts` — describe "merge — updateRef CAS guard".
+
+`test/unit/application/commands/internal/rebase-merges-steps.test.ts` — a fix replaced a
+`describe.each` over two configs with single rows; the dropped patience row was the only one that
+reached the `diffAlgorithm` arm, which then went uncovered until a later review round restored it.
