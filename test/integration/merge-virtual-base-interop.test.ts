@@ -126,7 +126,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
       ['H6', 'M-older', 'dev', 'binary'],
       ['H7', 'D-older', 'main', 'binary'],
       ['H8', 'D-older', 'dev', 'binary'],
-    ] as const)('%s: %s bases, merging on %s, %s', (_row, order, direction, kind) => {
+    ] as const)('When merging %s: %s bases on %s, %s', (_row, order, direction, kind) => {
       const { checkout, rev } = DIRECTIONS[direction];
       const older = order === 'M-older' ? 'M' : 'D';
       const newer = order === 'M-older' ? 'D' : 'M';
@@ -134,27 +134,29 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
       it('Then both tools conflict over the virtual base with the same state', async () => {
         // Arrange
         const scenario = { spec: crissCross(kind, order), attempt: { rev }, checkout };
+        const sut = run;
 
         // Act
-        const sut = await run(scenario);
+        const result = await sut(scenario);
 
         // Assert
-        expect(sut.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
-        expect(stagesOf(sut.pair.peer, 'f')).toBe('123');
-        expectTwins(sut);
+        expect(result.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(result.pair.peer, 'f')).toBe('123');
+        expectTwins(result);
       });
 
       it('Then stage 1 is the virtual base git writes', async () => {
         // Arrange
         const scenario = { spec: crissCross(kind, order), attempt: { rev }, checkout };
+        const sut = run;
 
         // Act
-        const sut = await run(scenario);
+        const result = await sut(scenario);
 
         // Assert
         const expected = kind === 'text' ? innerPair(older, newer) : NUL_BASE;
-        expect(stageBlob(sut.pair.peer, 1, 'f')).toBe(expected);
-        expect(stageBlob(sut.pair.ours, 1, 'f')).toBe(expected);
+        expect(stageBlob(result.pair.peer, 1, 'f')).toBe(expected);
+        expect(stageBlob(result.pair.ours, 1, 'f')).toBe(expected);
       });
 
       it('Then the work file is the outer merge of the heads', async () => {
@@ -166,13 +168,14 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
           kind === 'text'
             ? `plain 1\n<<<<<<< HEAD\n${ours}\n=======\n${theirs}\n>>>>>>> ${rev}\n3\n`
             : `plain \0${ours}\n`;
+        const sut = run;
 
         // Act
-        const sut = await run(scenario);
+        const result = await sut(scenario);
 
         // Assert
-        expect(onDisk(sut.pair.peer, 'f')).toBe(expected);
-        expect(onDisk(sut.pair.ours, 'f')).toBe(expected);
+        expect(onDisk(result.pair.peer, 'f')).toBe(expected);
+        expect(onDisk(result.pair.ours, 'f')).toBe(expected);
       });
     });
   });
@@ -193,7 +196,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
         ['M-older', 'dev', 'binary'],
         ['D-older', 'main', 'binary'],
         ['D-older', 'dev', 'binary'],
-      ] as const)('%s bases, merging on %s, %s', (order, direction, kind) => {
+      ] as const)('When merging %s bases on %s, %s', (order, direction, kind) => {
         it('Then both tools merge cleanly to the same commit and state', async () => {
           // Arrange
           const { checkout, rev } = DIRECTIONS[direction];
@@ -207,17 +210,18 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
             delete: undefined,
             edit: kind === 'text' ? 'plain 1\nY\n3\n' : 'plain \0Y\n',
           }[outcome];
+          const sut = run;
 
           // Act
-          const sut = await run(scenario);
+          const result = await sut(scenario);
 
           // Assert
-          expect(sut.runs).toEqual({ exitCode: 0, outcome: 'merge' });
-          expect(onDisk(sut.pair.peer, outcome === 'delete' ? 'n' : 'f')).toBe(settled);
-          expect(headReflogSubject(sut.pair.peer)).toBe(
+          expect(result.runs).toEqual({ exitCode: 0, outcome: 'merge' });
+          expect(onDisk(result.pair.peer, outcome === 'delete' ? 'n' : 'f')).toBe(settled);
+          expect(headReflogSubject(result.pair.peer)).toBe(
             `merge ${rev}: Merge made by the 'ort' strategy.`,
           );
-          expectTwins(sut);
+          expectTwins(result);
         });
       });
     });
@@ -228,26 +232,27 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
       ['T1', 'delete', 0, 'merge', undefined],
       ['T2', 'revert', 1, 'conflict', undefined],
       ['T3', 'edit', 0, 'merge', 'plain 1\nY\n3\n'],
-    ] as const)('%s: the tip %ss', (_row, outcome, exitCode, kind, file) => {
+    ] as const)('When merging %s: the tip %ss', (_row, outcome, exitCode, kind, file) => {
       it('Then both tools answer as git does', async () => {
         // Arrange
         const scenario = {
           spec: { ...crossedOrdinarily('text', 'M-older', outcome), prepare: storeEmptyBlob },
           attempt: { rev: 'dev', strategy: 'resolve' },
         } as const;
+        const sut = run;
 
         // Act
-        const sut = await run(scenario);
+        const result = await sut(scenario);
 
         // Assert
-        expect(sut.runs).toEqual({ exitCode, outcome: kind });
+        expect(result.runs).toEqual({ exitCode, outcome: kind });
         // git-merge-one-file names its markers after temporary files
-        expectTwins(sut, true);
-        if (outcome === 'delete') expect(onDisk(sut.pair.peer, 'n')).toBeUndefined();
-        if (outcome === 'revert') expect(stagesOf(sut.pair.peer, 'f')).toBe('23');
-        if (file !== undefined) expect(onDisk(sut.pair.peer, 'f')).toBe(file);
+        expectTwins(result, true);
+        if (outcome === 'delete') expect(onDisk(result.pair.peer, 'n')).toBeUndefined();
+        if (outcome === 'revert') expect(stagesOf(result.pair.peer, 'f')).toBe('23');
+        if (file !== undefined) expect(onDisk(result.pair.peer, 'f')).toBe(file);
         if (exitCode === 0) {
-          expect(headReflogSubject(sut.pair.peer)).toBe(
+          expect(headReflogSubject(result.pair.peer)).toBe(
             "merge dev: Merge made by the 'resolve' strategy.",
           );
         }
@@ -268,33 +273,35 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
     describe.each([
       ['F1', FOLD_DATES.F1, ['c', 'a', 'b']],
       ['F2', FOLD_DATES.F2, ['c', 'b', 'a']],
-    ] as const)('%s: dated %j', (_row, dates, order) => {
+    ] as const)('When merging %s: dated %j', (_row, dates, order) => {
       it('Then the bases fold oldest first, as in git', async () => {
         // Arrange
         const scenario = { spec: threeBases(dates), attempt: { rev: 'dev' } };
+        const sut = run;
 
         // Act
-        const sut = await run(scenario);
+        const result = await sut(scenario);
 
         // Assert
-        expect(sut.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
-        expect(stageBlob(sut.pair.peer, 1, 'f')).toBe(NESTED(order));
-        expectTwins(sut);
+        expect(result.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+        expect(stageBlob(result.pair.peer, 1, 'f')).toBe(NESTED(order));
+        expectTwins(result);
       });
     });
 
-    describe('F3: F1 under diff3', () => {
+    describe('When merging F3: F1 under diff3', () => {
       it('Then each fold labels its base with the abbreviated common ancestor', async () => {
         // Arrange
         const spec = withConfig(threeBases(FOLD_DATES.F1), ['merge.conflictStyle', 'diff3']);
+        const sut = run;
 
         // Act
-        const sut = await run({ spec, attempt: { rev: 'dev' } });
+        const result = await sut({ spec, attempt: { rev: 'dev' } });
 
         // Assert
-        const base = git(sut.pair.peer, 'rev-parse', '--short', 'at-O').trim();
-        expect(stageBlob(sut.pair.peer, 1, 'f')).toContain(`||||||||| ${base}\nbase\n`);
-        expectTwins(sut);
+        const base = git(result.pair.peer, 'rev-parse', '--short', 'at-O').trim();
+        expect(stageBlob(result.pair.peer, 1, 'f')).toContain(`||||||||| ${base}\nbase\n`);
+        expectTwins(result);
       });
     });
   });
@@ -302,86 +309,91 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
   describe('Given merge bases that are criss-crossed themselves', () => {
     const DATED = { b1: 1_700_000_002, a1: 1_700_000_003, a3: 1_700_000_004, b3: 1_700_000_005 };
 
-    describe('N1: dated bases', () => {
+    describe('When merging N1: dated bases', () => {
       it('Then the outer virtual base marks A3 against B3', async () => {
         // Arrange
         const scenario = { spec: nestedCrissCross(DATED), attempt: { rev: 'dev' } };
+        const sut = run;
 
         // Act
-        const sut = await run(scenario);
+        const result = await sut(scenario);
 
         // Assert
-        expect(sut.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
-        expect(stageBlob(sut.pair.peer, 1, 'f')).toBe(innerPair('A3', 'B3'));
-        expectTwins(sut);
+        expect(result.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+        expect(stageBlob(result.pair.peer, 1, 'f')).toBe(innerPair('A3', 'B3'));
+        expectTwins(result);
       });
     });
 
-    describe('N2: N1 under diff3', () => {
+    describe('When merging N2: N1 under diff3', () => {
       it('Then the inner virtual base is a deeper block inside the outer one', async () => {
         // Arrange
         const spec = withConfig(nestedCrissCross(DATED), ['merge.conflictStyle', 'diff3']);
+        const sut = run;
 
         // Act
-        const sut = await run({ spec, attempt: { rev: 'dev' } });
+        const result = await sut({ spec, attempt: { rev: 'dev' } });
 
         // Assert
-        const base = git(sut.pair.peer, 'rev-parse', '--short', 'at-O').trim();
-        const stageOne = stageBlob(sut.pair.peer, 1, 'f');
+        const base = git(result.pair.peer, 'rev-parse', '--short', 'at-O').trim();
+        const stageOne = stageBlob(result.pair.peer, 1, 'f');
         expect(stageOne).toContain(
           `<<<<<<<<<<< Temporary merge branch 1\nB1\n||||||||||| ${base}\nbase\n===========\nA1\n>>>>>>>>>>> Temporary merge branch 2\n`,
         );
         expect(stageOne).toContain('||||||||| merged common ancestors\n');
-        expectTwins(sut);
+        expectTwins(result);
       });
     });
   });
 
   describe('Given merge bases that are unrelated roots', () => {
-    describe('E1: the heads cross two roots', () => {
+    describe('When merging E1: the heads cross two roots', () => {
       it('Then the virtual base is the two roots marked against each other', async () => {
         // Arrange
         const scenario = { spec: rootedPair(true), attempt: { rev: 'dev' } };
+        const sut = run;
 
         // Act
-        const sut = await run(scenario);
+        const result = await sut(scenario);
 
         // Assert
-        expect(sut.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
-        expect(stageBlob(sut.pair.peer, 1, 'f')).toBe(
+        expect(result.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+        expect(stageBlob(result.pair.peer, 1, 'f')).toBe(
           '1\n<<<<<<<<< Temporary merge branch 1\nR1\n=========\nR2\n>>>>>>>>> Temporary merge branch 2\n3\n',
         );
-        expectTwins(sut);
+        expectTwins(result);
       });
     });
 
-    describe('E2: E1 under diff3', () => {
+    describe('When merging E2: E1 under diff3', () => {
       it('Then the virtual base names the empty tree as its own base', async () => {
         // Arrange
         const spec = withConfig(rootedPair(true), ['merge.conflictStyle', 'diff3']);
+        const sut = run;
 
         // Act
-        const sut = await run({ spec, attempt: { rev: 'dev' } });
+        const result = await sut({ spec, attempt: { rev: 'dev' } });
 
         // Assert
-        expect(stageBlob(sut.pair.peer, 1, 'f')).toContain('||||||||| empty tree\n');
-        expectTwins(sut);
+        expect(stageBlob(result.pair.peer, 1, 'f')).toContain('||||||||| empty tree\n');
+        expectTwins(result);
       });
     });
 
-    describe('E3: a plain unrelated merge under diff3', () => {
+    describe('When merging E3: a plain unrelated merge under diff3', () => {
       it('Then the base label is the empty tree', async () => {
         // Arrange
         const spec = withConfig(rootedPair(false), ['merge.conflictStyle', 'diff3']);
         const attempt = { rev: 'dev', allowUnrelated: true };
+        const sut = run;
 
         // Act
-        const sut = await run({ spec, attempt });
+        const result = await sut({ spec, attempt });
 
         // Assert
-        expect(sut.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
-        expect(onDisk(sut.pair.peer, 'f')).toContain('||||||| empty tree\n');
-        expectTwins(sut);
+        expect(result.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+        expect(onDisk(result.pair.peer, 'f')).toContain('||||||| empty tree\n');
+        expectTwins(result);
       });
     });
   });
@@ -390,24 +402,25 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
     describe.each([
       ['L1', 'diff3'],
       ['L2', 'zdiff3'],
-    ] as const)('%s: merge.conflictStyle=%s', (_row, style) => {
+    ] as const)('When merging %s: merge.conflictStyle=%s', (_row, style) => {
       it('Then the outer markers name the merged common ancestors above the inner ones', async () => {
         // Arrange
         const spec = withConfig(crissCross('text', 'M-older'), ['merge.conflictStyle', style]);
+        const sut = run;
 
         // Act
-        const sut = await run({ spec, attempt: { rev: 'dev' } });
+        const result = await sut({ spec, attempt: { rev: 'dev' } });
 
         // Assert
-        const base = git(sut.pair.peer, 'rev-parse', '--short', 'at-O').trim();
-        const worked = onDisk(sut.pair.peer, 'f');
+        const base = git(result.pair.peer, 'rev-parse', '--short', 'at-O').trim();
+        const worked = onDisk(result.pair.peer, 'f');
         expect(worked).toContain('||||||| merged common ancestors\n');
-        expect(stageBlob(sut.pair.peer, 1, 'f')).toContain(`||||||||| ${base}\n`);
-        expectTwins(sut);
+        expect(stageBlob(result.pair.peer, 1, 'f')).toContain(`||||||||| ${base}\n`);
+        expectTwins(result);
       });
     });
 
-    describe('L3: a driver that logs its labels and conflicts', () => {
+    describe('When merging L3: a driver that logs its labels and conflicts', () => {
       const LOGGING =
         'echo L=%L S=%S X=%X Y=%Y >> "../$(basename "$PWD").drv"; echo DRV > %A; exit 1';
       const logOf = (dir: string): string => readFileSync(`${dir}.drv`, 'utf8');
@@ -418,19 +431,20 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
           withFile(crissCross('text', 'M-older'), '.gitattributes', 'f merge=drv\n'),
           ['merge.drv.driver', LOGGING],
         );
+        const sut = run;
 
         // Act
-        const sut = await run({ spec, attempt: { rev: 'dev' } });
+        const result = await sut({ spec, attempt: { rev: 'dev' } });
 
         // Assert
-        const lines = logOf(sut.pair.peer).trim().split('\n');
+        const lines = logOf(result.pair.peer).trim().split('\n');
         expect(lines[0]).toMatch(
           /^L=9 S=[0-9a-f]{7} X=Temporary merge branch 1 Y=Temporary merge branch 2$/,
         );
         expect(lines[1]).toBe('L=7 S=merged common ancestors X=HEAD Y=dev');
-        expect(sut.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
-        expect(logOf(sut.pair.ours)).toBe(logOf(sut.pair.peer));
-        expectTwins(sut);
+        expect(result.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+        expect(logOf(result.pair.ours)).toBe(logOf(result.pair.peer));
+        expectTwins(result);
       });
     });
   });
@@ -439,7 +453,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
     describe.each([
       ['X1', 'theirs', 'D'],
       ['X2', 'ours', 'M'],
-    ] as const)('%s: -X %s', (_row, option, winner) => {
+    ] as const)('When merging %s: -X %s', (_row, option, winner) => {
       describe.each(['text', 'binary'] as const)('%s', (kind) => {
         it('Then the inner merge ignores the option and the outer one takes the side', async () => {
           // Arrange
@@ -448,14 +462,15 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
             attempt: { rev: 'dev', options: [option] },
           };
           const expected = kind === 'text' ? `plain 1\n${winner}\n3\n` : `plain \0${winner}\n`;
+          const sut = run;
 
           // Act
-          const sut = await run(scenario);
+          const result = await sut(scenario);
 
           // Assert
-          expect(sut.runs).toEqual({ exitCode: 0, outcome: 'merge' });
-          expect(onDisk(sut.pair.peer, 'f')).toBe(expected);
-          expectTwins(sut);
+          expect(result.runs).toEqual({ exitCode: 0, outcome: 'merge' });
+          expect(onDisk(result.pair.peer, 'f')).toBe(expected);
+          expectTwins(result);
         });
       });
     });
@@ -465,36 +480,47 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
     const conflicted = (): Promise<Ran> =>
       run({ spec: crissCross('text', 'M-older'), attempt: { rev: 'dev' } });
 
-    it('S1: AUTO_MERGE holds the outer 7-char markers', async () => {
-      // Arrange / Act
-      const sut = await conflicted();
+    describe('When merging dev over it', () => {
+      it('Then AUTO_MERGE holds the outer 7-char markers (S1)', async () => {
+        // Arrange
+        const sut = conflicted;
 
-      // Assert
-      const marked = git(sut.pair.peer, 'show', 'AUTO_MERGE:f');
-      expect(marked).toBe('1\n<<<<<<< HEAD\nM\n=======\nD\n>>>>>>> dev\n3\n');
-      expect(git(sut.pair.ours, 'show', 'AUTO_MERGE:f')).toBe(marked);
-    });
+        // Act
+        const result = await sut();
 
-    it('S2: MERGE_MSG lists the conflict as git does', async () => {
-      // Arrange / Act
-      const sut = await conflicted();
+        // Assert
+        const marked = git(result.pair.peer, 'show', 'AUTO_MERGE:f');
+        expect(marked).toBe('1\n<<<<<<< HEAD\nM\n=======\nD\n>>>>>>> dev\n3\n');
+        expect(git(result.pair.ours, 'show', 'AUTO_MERGE:f')).toBe(marked);
+      });
 
-      // Assert
-      const message = twinState(sut.pair.peer).message;
-      expect(message).toBe("Merge branch 'dev'\n\n# Conflicts:\n#\tf\n");
-      expect(twinState(sut.pair.ours).message).toBe(message);
-    });
+      it('Then MERGE_MSG lists the conflict as git does (S2)', async () => {
+        // Arrange
+        const sut = conflicted;
 
-    it('S3: the new loose objects are blobs and trees, never a commit, and the same in both', async () => {
-      // Arrange / Act
-      const sut = await conflicted();
+        // Act
+        const result = await sut();
 
-      // Assert
-      const fresh = newObjects(sut.pair.peer, sut.before);
-      const kinds = fresh.map((id) => git(sut.pair.peer, 'cat-file', '-t', id).trim());
-      expect(kinds.filter((kind) => kind === 'commit')).toEqual([]);
-      expect(kinds.sort()).toEqual(['blob', 'blob', 'tree', 'tree']);
-      expect(newObjects(sut.pair.ours, sut.before)).toEqual(fresh);
+        // Assert
+        const message = twinState(result.pair.peer).message;
+        expect(message).toBe("Merge branch 'dev'\n\n# Conflicts:\n#\tf\n");
+        expect(twinState(result.pair.ours).message).toBe(message);
+      });
+
+      it('Then the new loose objects are blobs and trees, never a commit, and the same in both (S3)', async () => {
+        // Arrange
+        const sut = conflicted;
+
+        // Act
+        const result = await sut();
+
+        // Assert
+        const fresh = newObjects(result.pair.peer, result.before);
+        const kinds = fresh.map((id) => git(result.pair.peer, 'cat-file', '-t', id).trim());
+        expect(kinds.filter((kind) => kind === 'commit')).toEqual([]);
+        expect(kinds.sort()).toEqual(['blob', 'blob', 'tree', 'tree']);
+        expect(newObjects(result.pair.ours, result.before)).toEqual(fresh);
+      });
     });
   });
 
@@ -502,21 +528,22 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
     describe.each([
       ['H1', 'M-older', '24e2456'],
       ['H3', 'D-older', '7af5670'],
-    ] as const)('U7 (%s): %s bases', (_row, order, stageOne) => {
+    ] as const)('When merging U7 (%s): %s bases', (_row, order, stageOne) => {
       it('Then the walk over the graph folds the same base', async () => {
         // Arrange
         const spec: HistorySpec = {
           ...crissCross('text', order),
           prepare: (peer) => git(peer, 'commit-graph', 'write', '--reachable'),
         };
+        const sut = run;
 
         // Act
-        const sut = await run({ spec, attempt: { rev: 'dev' } });
+        const result = await sut({ spec, attempt: { rev: 'dev' } });
 
         // Assert
-        expect(sut.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
-        expect(stageBlobId(sut.pair.peer, 1, 'f').startsWith(stageOne)).toBe(true);
-        expectTwins(sut);
+        expect(result.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+        expect(stageBlobId(result.pair.peer, 1, 'f').startsWith(stageOne)).toBe(true);
+        expectTwins(result);
       });
     });
   });
@@ -534,88 +561,103 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — the virtual merge base', () =
 
     describe.each(
       cells(() => withConfig(nestedCrissCross(EQUAL), ['merge.conflictStyle', 'diff3'])),
-    )('U8: the two-round criss-cross, %s', (_graph, spec) => {
+    )('When merging U8: the two-round criss-cross, %s', (_graph, spec) => {
       it('Then the nested fold takes git branch 1, B3', async () => {
         // Arrange
         const scenario = { spec: spec(), attempt: { rev: 'dev' } };
+        const sut = run;
 
         // Act
-        const sut = await run(scenario);
+        const result = await sut(scenario);
 
         // Assert
-        expect(sut.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
-        expect(stageBlob(sut.pair.peer, 1, 'f')).toContain(
+        expect(result.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+        expect(stageBlob(result.pair.peer, 1, 'f')).toContain(
           '<<<<<<<<< Temporary merge branch 1\nB3\n||||||||| merged common ancestors\n<<<<<<<<<<< Temporary merge branch 1\nA1\n',
         );
-        expectTwins(sut);
+        expectTwins(result);
       });
     });
 
-    describe.each(['112', '121', '211', '221'])('U8: three octopus bases %s', (digits) => {
-      describe.each(cells(() => octopusTips(digits)))('%s', (_graph, spec) => {
-        it('Then both tools fold the three bases to the same virtual base', async () => {
-          // Arrange
-          const scenario = { spec: spec(), attempt: { rev: 'dev' } };
+    describe.each(['112', '121', '211', '221'])(
+      'When merging U8: three octopus bases %s',
+      (digits) => {
+        describe.each(cells(() => octopusTips(digits)))('%s', (_graph, spec) => {
+          it('Then both tools fold the three bases to the same virtual base', async () => {
+            // Arrange
+            const scenario = { spec: spec(), attempt: { rev: 'dev' } };
+            const sut = run;
 
-          // Act
-          const sut = await run(scenario);
+            // Act
+            const result = await sut(scenario);
 
-          // Assert
-          expect(sut.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
-          expectTwins(sut);
+            // Assert
+            expect(result.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+            expectTwins(result);
+          });
         });
-      });
-    });
+      },
+    );
   });
 
   describe('Given a history that is not a criss-cross', () => {
-    it('G1: a head ahead of ours fast-forwards even with a criss-cross behind it', async () => {
-      // Arrange
-      const scenario = { spec: crissCrossWithTip(), attempt: { rev: 'ahead' } };
+    describe('When merging the other head', () => {
+      it('Then a head ahead of ours fast-forwards even with a criss-cross behind it (G1)', async () => {
+        // Arrange
+        const scenario = { spec: crissCrossWithTip(), attempt: { rev: 'ahead' } };
+        const sut = run;
 
-      // Act
-      const sut = await run(scenario);
+        // Act
+        const result = await sut(scenario);
 
-      // Assert
-      expect(sut.runs).toEqual({ exitCode: 0, outcome: 'fast-forward' });
-      expectTwins(sut);
-    });
+        // Assert
+        expect(result.runs).toEqual({ exitCode: 0, outcome: 'fast-forward' });
+        expectTwins(result);
+      });
 
-    it('G2: a head behind ours is already up to date', async () => {
-      // Arrange
-      const scenario = { spec: crissCrossWithTip(), attempt: { rev: 'behind' }, checkout: 'ahead' };
+      it('Then a head behind ours is already up to date (G2)', async () => {
+        // Arrange
+        const scenario = {
+          spec: crissCrossWithTip(),
+          attempt: { rev: 'behind' },
+          checkout: 'ahead',
+        };
+        const sut = run;
 
-      // Act
-      const sut = await run(scenario);
+        // Act
+        const result = await sut(scenario);
 
-      // Assert
-      expect(sut.runs).toEqual({ exitCode: 0, outcome: 'up-to-date' });
-      expectTwins(sut);
-    });
+        // Assert
+        expect(result.runs).toEqual({ exitCode: 0, outcome: 'up-to-date' });
+        expectTwins(result);
+      });
 
-    it('G3: unrelated histories are refused', async () => {
-      // Arrange
-      const scenario = { spec: rootedPair(false), attempt: { rev: 'dev' } };
+      it('Then unrelated histories are refused (G3)', async () => {
+        // Arrange
+        const scenario = { spec: rootedPair(false), attempt: { rev: 'dev' } };
+        const sut = run;
 
-      // Act
-      const sut = await run(scenario);
+        // Act
+        const result = await sut(scenario);
 
-      // Assert
-      expect(sut.runs).toEqual({ exitCode: 128, outcome: 'UNRELATED_HISTORIES' });
-      expectTwins(sut);
-    });
+        // Assert
+        expect(result.runs).toEqual({ exitCode: 128, outcome: 'UNRELATED_HISTORIES' });
+        expectTwins(result);
+      });
 
-    it('G4: unrelated histories merge when allowed, with no stage 1', async () => {
-      // Arrange
-      const scenario = { spec: rootedPair(false), attempt: { rev: 'dev', allowUnrelated: true } };
+      it('Then unrelated histories merge when allowed, with no stage 1 (G4)', async () => {
+        // Arrange
+        const scenario = { spec: rootedPair(false), attempt: { rev: 'dev', allowUnrelated: true } };
+        const sut = run;
 
-      // Act
-      const sut = await run(scenario);
+        // Act
+        const result = await sut(scenario);
 
-      // Assert
-      expect(sut.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
-      expect(stagesOf(sut.pair.peer, 'f')).toBe('23');
-      expectTwins(sut);
+        // Assert
+        expect(result.runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+        expect(stagesOf(result.pair.peer, 'f')).toBe('23');
+        expectTwins(result);
+      });
     });
   });
 });

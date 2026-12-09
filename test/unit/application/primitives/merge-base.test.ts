@@ -1822,17 +1822,19 @@ describe('mergeBasesFrom a fold step', () => {
       return { ctx, a1, b1, a3, b3 };
     };
 
-    it('Then the fixture reproduces the pinned orders', async () => {
-      // Arrange
-      const { ctx, a1, b1, a3, b3 } = await buildS4();
+    describe('When both argument orders are walked for all bases', () => {
+      it('Then the fixture reproduces the pinned orders', async () => {
+        // Arrange
+        const { ctx, a1, b1, a3, b3 } = await buildS4();
 
-      // Act
-      const forward = await mergeBasesOf(ctx, [a3, b3], { all: true });
-      const reverse = await mergeBasesOf(ctx, [b3, a3], { all: true });
+        // Act
+        const forward = await mergeBasesOf(ctx, [a3, b3], { all: true });
+        const reverse = await mergeBasesOf(ctx, [b3, a3], { all: true });
 
-      // Assert
-      expect(forward).toEqual([a1, b1]);
-      expect(reverse).toEqual([b1, a1]);
+        // Assert
+        expect(forward).toEqual([a1, b1]);
+        expect(reverse).toEqual([b1, a1]);
+      });
     });
 
     describe('When mergeBasesFrom(B3, A3) runs with a real first commit', () => {
@@ -1869,7 +1871,7 @@ describe('mergeBasesFrom a fold step', () => {
     });
 
     describe('When the second fold step runs from the virtual commit over b1, b2 against b3', () => {
-      it('Then, with no commit-graph, its last base is the pinned one', async () => {
+      it('Then its last base is the pinned one without a commit-graph', async () => {
         // Arrange
         const s = await buildS12(digits);
 
@@ -1881,7 +1883,7 @@ describe('mergeBasesFrom a fold step', () => {
       });
 
       if (graphed !== undefined) {
-        it('Then, with a commit-graph, its last base is the pinned one', async () => {
+        it('Then its last base is the pinned one with a commit-graph', async () => {
           // Arrange
           const s = await buildS12(digits);
           await withGraph(s);

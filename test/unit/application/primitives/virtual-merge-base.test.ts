@@ -112,338 +112,360 @@ const MARKED_PAIR = (first: string, second: string): string =>
 
 describe('resolveMergeBaseTree', () => {
   describe('Given no merge base', () => {
-    it('Then it answers no tree and the empty tree label', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
+    describe('When resolving the merge base tree', () => {
+      it('Then it answers no tree and the empty tree label', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [], STRATEGY);
 
-      // Assert
-      expect(result).toEqual({ tree: undefined, label: 'empty tree' });
+        // Assert
+        expect(result).toEqual({ tree: undefined, label: 'empty tree' });
+      });
     });
   });
 
   describe('Given one merge base', () => {
-    it('Then it answers that commit tree and its 7-char abbreviation', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const tree = await treeWith(ctx, { f: 'x\n' });
-      const base = await commitOf(ctx, tree, 1, []);
+    describe('When resolving the merge base tree', () => {
+      it('Then it answers that commit tree and its 7-char abbreviation', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const tree = await treeWith(ctx, { f: 'x\n' });
+        const base = await commitOf(ctx, tree, 1, []);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [base], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [base], STRATEGY);
 
-      // Assert
-      expect(result).toEqual({ tree, label: base.slice(0, 7) });
+        // Assert
+        expect(result).toEqual({ tree, label: base.slice(0, 7) });
+      });
     });
   });
 
   describe('Given a merge base that is not a commit', () => {
-    it('Then it refuses with the unexpected object type', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const tree = await treeWith(ctx, { f: 'x\n' });
+    describe('When resolving the merge base tree', () => {
+      it('Then it refuses with the unexpected object type', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const tree = await treeWith(ctx, { f: 'x\n' });
 
-      // Act
-      const error = await resolveMergeBaseTree(ctx, [tree], STRATEGY).catch((e: unknown) => e);
+        // Act
+        const error = await resolveMergeBaseTree(ctx, [tree], STRATEGY).catch((e: unknown) => e);
 
-      // Assert
-      expect(error).toBeInstanceOf(TsgitError);
-      expect((error as TsgitError).data).toMatchObject({ expected: 'commit', actual: 'tree' });
+        // Assert
+        expect(error).toBeInstanceOf(TsgitError);
+        expect((error as TsgitError).data).toMatchObject({ expected: 'commit', actual: 'tree' });
+      });
     });
   });
 
   describe('Given two merge bases off one ancestor', () => {
-    it('Then branch 1 is the older base and the markers are 9 wide', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { ids } = await siblingsOff(ctx, ['m', 'd']);
-      const [older, newer] = ids as [ObjectId, ObjectId];
+    describe('When resolving the merge base tree', () => {
+      it('Then branch 1 is the older base and the markers are 9 wide', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { ids } = await siblingsOff(ctx, ['m', 'd']);
+        const [older, newer] = ids as [ObjectId, ObjectId];
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [newer, older], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [newer, older], STRATEGY);
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('m\n', 'd\n'));
-      expect(result.label).toBe('merged common ancestors');
-    });
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('m\n', 'd\n'));
+        expect(result.label).toBe('merged common ancestors');
+      });
 
-    it('Then swapping the order swaps the sides inside', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { ids } = await siblingsOff(ctx, ['m', 'd']);
-      const [older, newer] = ids as [ObjectId, ObjectId];
+      it('Then swapping the order swaps the sides inside', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { ids } = await siblingsOff(ctx, ['m', 'd']);
+        const [older, newer] = ids as [ObjectId, ObjectId];
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [older, newer], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [older, newer], STRATEGY);
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('d\n', 'm\n'));
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('d\n', 'm\n'));
+      });
     });
   });
 
   describe('Given three merge bases off one ancestor', () => {
-    it('Then each fold nests the previous one, folding oldest first', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { ids } = await siblingsOff(ctx, ['c', 'a', 'b']);
-      const [c, a, b] = ids as [ObjectId, ObjectId, ObjectId];
+    describe('When resolving the merge base tree', () => {
+      it('Then each fold nests the previous one, folding oldest first', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { ids } = await siblingsOff(ctx, ['c', 'a', 'b']);
+        const [c, a, b] = ids as [ObjectId, ObjectId, ObjectId];
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [b, a, c], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [b, a, c], STRATEGY);
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe(
-        `<<<<<<<<< Temporary merge branch 1\n${MARKED_PAIR('c\n', 'a\n')}=========\nb\n>>>>>>>>> Temporary merge branch 2\n`,
-      );
-    });
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(
+          `<<<<<<<<< Temporary merge branch 1\n${MARKED_PAIR('c\n', 'a\n')}=========\nb\n>>>>>>>>> Temporary merge branch 2\n`,
+        );
+      });
 
-    it('Then the order given alone decides the fold, whatever the dates', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { ids } = await siblingsOff(ctx, ['a', 'b', 'c']);
-      const [a, b, c] = ids as [ObjectId, ObjectId, ObjectId];
+      it('Then the order given alone decides the fold, whatever the dates', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { ids } = await siblingsOff(ctx, ['a', 'b', 'c']);
+        const [a, b, c] = ids as [ObjectId, ObjectId, ObjectId];
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [a, b, c], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [a, b, c], STRATEGY);
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe(
-        `<<<<<<<<< Temporary merge branch 1\n${MARKED_PAIR('c\n', 'b\n')}=========\na\n>>>>>>>>> Temporary merge branch 2\n`,
-      );
-    });
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(
+          `<<<<<<<<< Temporary merge branch 1\n${MARKED_PAIR('c\n', 'b\n')}=========\na\n>>>>>>>>> Temporary merge branch 2\n`,
+        );
+      });
 
-    it('Then under diff3 every fold carries the ancestor abbreviation as its base', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      await useDiff3(ctx);
-      const { o, ids } = await siblingsOff(ctx, ['c', 'a', 'b']);
-      const [c, a, b] = ids as [ObjectId, ObjectId, ObjectId];
-      const base = o.slice(0, 7);
+      it('Then under diff3 every fold carries the ancestor abbreviation as its base', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await useDiff3(ctx);
+        const { o, ids } = await siblingsOff(ctx, ['c', 'a', 'b']);
+        const [c, a, b] = ids as [ObjectId, ObjectId, ObjectId];
+        const base = o.slice(0, 7);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [b, a, c], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [b, a, c], STRATEGY);
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe(
-        [
-          '<<<<<<<<< Temporary merge branch 1',
-          '<<<<<<<<< Temporary merge branch 1',
-          'c',
-          `||||||||| ${base}`,
-          'o',
-          '=========',
-          'a',
-          '>>>>>>>>> Temporary merge branch 2',
-          `||||||||| ${base}`,
-          'o',
-          '=========',
-          'b',
-          '>>>>>>>>> Temporary merge branch 2',
-          '',
-        ].join('\n'),
-      );
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(
+          [
+            '<<<<<<<<< Temporary merge branch 1',
+            '<<<<<<<<< Temporary merge branch 1',
+            'c',
+            `||||||||| ${base}`,
+            'o',
+            '=========',
+            'a',
+            '>>>>>>>>> Temporary merge branch 2',
+            `||||||||| ${base}`,
+            'o',
+            '=========',
+            'b',
+            '>>>>>>>>> Temporary merge branch 2',
+            '',
+          ].join('\n'),
+        );
+      });
     });
   });
 
   describe('Given two criss-cross bases whose own bases are two commits', () => {
-    const buildS4 = async (ctx: Context) => {
-      const tree = (f: string) => treeWith(ctx, { f: `${f}\n` });
-      const o = await commitOf(ctx, await tree('o'), 1, []);
-      const b1 = await commitOf(ctx, await tree('B1'), 2, [o]);
-      const a1 = await commitOf(ctx, await tree('A1'), 3, [o]);
-      const a3 = await commitOf(ctx, await tree('a3'), 4, [a1, b1]);
-      const b3 = await commitOf(ctx, await tree('b3'), 5, [b1, a1]);
-      return { o, a3, b3 };
-    };
+    describe('When resolving the merge base tree', () => {
+      const buildS4 = async (ctx: Context) => {
+        const tree = (f: string) => treeWith(ctx, { f: `${f}\n` });
+        const o = await commitOf(ctx, await tree('o'), 1, []);
+        const b1 = await commitOf(ctx, await tree('B1'), 2, [o]);
+        const a1 = await commitOf(ctx, await tree('A1'), 3, [o]);
+        const a3 = await commitOf(ctx, await tree('a3'), 4, [a1, b1]);
+        const b3 = await commitOf(ctx, await tree('b3'), 5, [b1, a1]);
+        return { o, a3, b3 };
+      };
 
-    it('Then the nested virtual base is the 11-wide block under diff3', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      await useDiff3(ctx);
-      const { o, a3, b3 } = await buildS4(ctx);
-      const base = o.slice(0, 7);
+      it('Then the nested virtual base is the 11-wide block under diff3', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await useDiff3(ctx);
+        const { o, a3, b3 } = await buildS4(ctx);
+        const base = o.slice(0, 7);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [a3, b3], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [a3, b3], STRATEGY);
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe(
-        [
-          '<<<<<<<<< Temporary merge branch 1',
-          'b3',
-          '||||||||| merged common ancestors',
-          '<<<<<<<<<<< Temporary merge branch 1',
-          'B1',
-          `||||||||||| ${base}`,
-          'o',
-          '===========',
-          'A1',
-          '>>>>>>>>>>> Temporary merge branch 2',
-          '=========',
-          'a3',
-          '>>>>>>>>> Temporary merge branch 2',
-          '',
-        ].join('\n'),
-      );
-      expect(result.label).toBe('merged common ancestors');
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(
+          [
+            '<<<<<<<<< Temporary merge branch 1',
+            'b3',
+            '||||||||| merged common ancestors',
+            '<<<<<<<<<<< Temporary merge branch 1',
+            'B1',
+            `||||||||||| ${base}`,
+            'o',
+            '===========',
+            'A1',
+            '>>>>>>>>>>> Temporary merge branch 2',
+            '=========',
+            'a3',
+            '>>>>>>>>> Temporary merge branch 2',
+            '',
+          ].join('\n'),
+        );
+        expect(result.label).toBe('merged common ancestors');
+      });
     });
   });
 
   describe('Given two unrelated bases', () => {
-    const unrelated = async (ctx: Context) => {
-      const r1 = await commitOf(ctx, await treeWith(ctx, { f: '1\nR1\n3\n' }), 1, []);
-      const r2 = await commitOf(ctx, await treeWith(ctx, { f: '1\nR2\n3\n' }), 2, []);
-      return [r2, r1] as const;
-    };
+    describe('When resolving the merge base tree', () => {
+      const unrelated = async (ctx: Context) => {
+        const r1 = await commitOf(ctx, await treeWith(ctx, { f: '1\nR1\n3\n' }), 1, []);
+        const r2 = await commitOf(ctx, await treeWith(ctx, { f: '1\nR2\n3\n' }), 2, []);
+        return [r2, r1] as const;
+      };
 
-    it('Then the inner merge has no base and keeps the common lines out of the block', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const bases = await unrelated(ctx);
+      it('Then the inner merge has no base and keeps the common lines out of the block', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const bases = await unrelated(ctx);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, bases, STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, bases, STRATEGY);
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe(`1\n${MARKED_PAIR('R1\n', 'R2\n')}3\n`);
-    });
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(`1\n${MARKED_PAIR('R1\n', 'R2\n')}3\n`);
+      });
 
-    it('Then under diff3 the block names the empty tree as its base', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      await useDiff3(ctx);
-      const bases = await unrelated(ctx);
+      it('Then under diff3 the block names the empty tree as its base', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await useDiff3(ctx);
+        const bases = await unrelated(ctx);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, bases, STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, bases, STRATEGY);
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toContain('||||||||| empty tree\n');
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toContain('||||||||| empty tree\n');
+      });
     });
   });
 
   describe('Given two bases whose inner merge equals an existing tree', () => {
-    it('Then it answers branch 1 tree and stores no new object', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const executable = await treeWith(ctx, { f: 'same\n' }, EXECUTABLE);
-      const regular = await treeWith(ctx, { f: 'same\n' }, REGULAR);
-      const older = await commitOf(ctx, executable, 1, []);
-      const newer = await commitOf(ctx, regular, 2, []);
-      const before = await objectCount(ctx);
+    describe('When resolving the merge base tree', () => {
+      it('Then it answers branch 1 tree and stores no new object', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const executable = await treeWith(ctx, { f: 'same\n' }, EXECUTABLE);
+        const regular = await treeWith(ctx, { f: 'same\n' }, REGULAR);
+        const older = await commitOf(ctx, executable, 1, []);
+        const newer = await commitOf(ctx, regular, 2, []);
+        const before = await objectCount(ctx);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [newer, older], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [newer, older], STRATEGY);
 
-      // Assert
-      expect(result.tree).toBe(executable);
-      expect(await objectCount(ctx)).toBe(before);
+        // Assert
+        expect(result.tree).toBe(executable);
+        expect(await objectCount(ctx)).toBe(before);
+      });
     });
   });
 
   describe('Given a -X variant in the strategy', () => {
-    it('Then the virtual base keeps the markers', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { ids } = await siblingsOff(ctx, ['m', 'd']);
-      const [older, newer] = ids as [ObjectId, ObjectId];
+    describe('When resolving the merge base tree', () => {
+      it('Then the virtual base keeps the markers', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { ids } = await siblingsOff(ctx, ['m', 'd']);
+        const [older, newer] = ids as [ObjectId, ObjectId];
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [newer, older], {
-        renames: {},
-        variant: 'theirs',
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [newer, older], {
+          renames: {},
+          variant: 'theirs',
+        });
+
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('m\n', 'd\n'));
       });
-
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('m\n', 'd\n'));
     });
   });
   describe('Given whitespace-ignoring and algorithm settings in the strategy', () => {
-    it('Then the inner merge reads lines under the whitespace key', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const o = await commitOf(ctx, await treeWith(ctx, { f: 'a b\n' }), 1, []);
-      const spaced = await commitOf(ctx, await treeWith(ctx, { f: 'a  b\n' }), 2, [o]);
-      const changed = await commitOf(ctx, await treeWith(ctx, { f: 'X\n' }), 3, [o]);
+    describe('When resolving the merge base tree', () => {
+      it('Then the inner merge reads lines under the whitespace key', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const o = await commitOf(ctx, await treeWith(ctx, { f: 'a b\n' }), 1, []);
+        const spaced = await commitOf(ctx, await treeWith(ctx, { f: 'a  b\n' }), 2, [o]);
+        const changed = await commitOf(ctx, await treeWith(ctx, { f: 'X\n' }), 3, [o]);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [changed, spaced], {
-        renames: {},
-        lineKey: { mode: 'all', ignoreCrAtEol: false },
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [changed, spaced], {
+          renames: {},
+          lineKey: { mode: 'all', ignoreCrAtEol: false },
+        });
+
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe('X\n');
       });
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe('X\n');
-    });
+      it('Then the inner merge runs under the named diff algorithm', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { ids } = await siblingsOff(ctx, ['m', 'd']);
+        const [older, newer] = ids as [ObjectId, ObjectId];
 
-    it('Then the inner merge runs under the named diff algorithm', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { ids } = await siblingsOff(ctx, ['m', 'd']);
-      const [older, newer] = ids as [ObjectId, ObjectId];
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [newer, older], {
+          renames: {},
+          diffAlgorithm: 'patience',
+        });
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [newer, older], {
-        renames: {},
-        diffAlgorithm: 'patience',
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('m\n', 'd\n'));
       });
-
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('m\n', 'd\n'));
     });
   });
 
   describe('Given a file one base renames and the other edits', () => {
-    const block = (edited?: number, first = 'f'): string =>
-      Array.from(
-        { length: 8 },
-        (_, i) => `${first}${i + 1}${i + 1 === edited ? ' edited' : ''}\n`,
-      ).join('');
+    describe('When resolving the merge base tree', () => {
+      const block = (edited?: number, first = 'f'): string =>
+        Array.from(
+          { length: 8 },
+          (_, i) => `${first}${i + 1}${i + 1 === edited ? ' edited' : ''}\n`,
+        ).join('');
 
-    const renameOff = async (ctx: Context, renamedAs: string, edit: number) => {
-      const o = await commitOf(ctx, await treeWith(ctx, { f: block() }), 1, []);
-      const d = await commitOf(ctx, await treeWith(ctx, { f: block(edit) }), 2, [o]);
-      const m = await commitOf(ctx, await treeWith(ctx, { g: renamedAs }), 3, [o]);
-      return { d, m };
-    };
+      const renameOff = async (ctx: Context, renamedAs: string, edit: number) => {
+        const o = await commitOf(ctx, await treeWith(ctx, { f: block() }), 1, []);
+        const d = await commitOf(ctx, await treeWith(ctx, { f: block(edit) }), 2, [o]);
+        const m = await commitOf(ctx, await treeWith(ctx, { g: renamedAs }), 3, [o]);
+        return { d, m };
+      };
 
-    it('Then with renames off the inner merge sees a modify and a delete', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { d, m } = await renameOff(ctx, block(), 3);
+      it('Then with renames off the inner merge sees a modify and a delete', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { d, m } = await renameOff(ctx, block(), 3);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [m, d], { renames: { detect: false } });
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [m, d], { renames: { detect: false } });
 
-      // Assert
-      expect(await filesOf(ctx, result.tree)).toEqual({ f: block(), g: block() });
-    });
+        // Assert
+        expect(await filesOf(ctx, result.tree)).toEqual({ f: block(), g: block() });
+      });
 
-    it('Then a 95% threshold leaves a rename with one edited line unpaired', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { d, m } = await renameOff(ctx, block(1), 8);
+      it('Then a 95% threshold leaves a rename with one edited line unpaired', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { d, m } = await renameOff(ctx, block(1), 8);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [m, d], { renames: { threshold: 47_482 } });
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [m, d], { renames: { threshold: 47_482 } });
 
-      // Assert
-      expect(await filesOf(ctx, result.tree)).toEqual({ f: block(), g: block(1) });
-    });
+        // Assert
+        expect(await filesOf(ctx, result.tree)).toEqual({ f: block(), g: block(1) });
+      });
 
-    it('Then the default threshold pairs the rename and merges both edits', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { d, m } = await renameOff(ctx, block(1), 8);
+      it('Then the default threshold pairs the rename and merges both edits', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { d, m } = await renameOff(ctx, block(1), 8);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [m, d], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [m, d], STRATEGY);
 
-      // Assert
-      expect(await filesOf(ctx, result.tree)).toEqual({
-        g: block(1).replace('f8', 'f8 edited'),
+        // Assert
+        expect(await filesOf(ctx, result.tree)).toEqual({
+          g: block(1).replace('f8', 'f8 edited'),
+        });
       });
     });
   });
@@ -480,75 +502,79 @@ describe('resolveMergeBaseTree', () => {
   });
 
   describe('Given a text=auto attribute and one base rewriting line endings', () => {
-    const attributed = (content: string): Record<string, string> => ({
-      '.gitattributes': '* text=auto\n',
-      f: content,
-    });
-    const crlf = 'A\r\nb\r\nc\r\nd\r\ne\r\n';
+    describe('When resolving the merge base tree', () => {
+      const attributed = (content: string): Record<string, string> => ({
+        '.gitattributes': '* text=auto\n',
+        f: content,
+      });
+      const crlf = 'A\r\nb\r\nc\r\nd\r\ne\r\n';
 
-    const bases = async (ctx: Context) => {
-      const o = await commitOf(ctx, await treeWith(ctx, attributed('a\nb\nc\nd\ne\n')), 1, []);
-      const d = await commitOf(ctx, await treeWith(ctx, attributed('a\nb\nc\nd\nE\n')), 2, [o]);
-      const m = await commitOf(ctx, await treeWith(ctx, attributed(crlf)), 3, [o]);
-      return { d, m };
-    };
+      const bases = async (ctx: Context) => {
+        const o = await commitOf(ctx, await treeWith(ctx, attributed('a\nb\nc\nd\ne\n')), 1, []);
+        const d = await commitOf(ctx, await treeWith(ctx, attributed('a\nb\nc\nd\nE\n')), 2, [o]);
+        const m = await commitOf(ctx, await treeWith(ctx, attributed(crlf)), 3, [o]);
+        return { d, m };
+      };
 
-    it('Then renormalize merges both edits into one LF file', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { d, m } = await bases(ctx);
+      it('Then renormalize merges both edits into one LF file', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { d, m } = await bases(ctx);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [m, d], { renames: {}, renormalize: true });
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [m, d], { renames: {}, renormalize: true });
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe('A\nb\nc\nd\nE\n');
-    });
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe('A\nb\nc\nd\nE\n');
+      });
 
-    it('Then without renormalize the file conflicts whole under 9-wide markers', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { d, m } = await bases(ctx);
+      it('Then without renormalize the file conflicts whole under 9-wide markers', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { d, m } = await bases(ctx);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [m, d], STRATEGY);
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [m, d], STRATEGY);
 
-      // Assert
-      expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('a\nb\nc\nd\nE\n', crlf));
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('a\nb\nc\nd\nE\n', crlf));
+      });
     });
   });
 
   describe('Given a subtree shift in the strategy', () => {
-    const nested = async (ctx: Context, content: string): Promise<ObjectId> => {
-      const sub = await treeWith(ctx, { f: content });
-      const root = await blobOf(ctx, 't\n');
-      return writeTree(ctx, [
-        treeEntry(REGULAR, 't', root),
-        treeEntry('040000' as FileMode, 'sub', sub),
-      ]);
-    };
+    describe('When resolving the merge base tree', () => {
+      const nested = async (ctx: Context, content: string): Promise<ObjectId> => {
+        const sub = await treeWith(ctx, { f: content });
+        const root = await blobOf(ctx, 't\n');
+        return writeTree(ctx, [
+          treeEntry(REGULAR, 't', root),
+          treeEntry('040000' as FileMode, 'sub', sub),
+        ]);
+      };
 
-    const readIn = async (ctx: Context) => {
-      const r = await commitOf(ctx, await treeWith(ctx, { f: '1\nbase\n3\n' }), 1, []);
-      const t = await commitOf(ctx, await treeWith(ctx, { t: 't\n' }), 1, []);
-      const joined = await nested(ctx, '1\nbase\n3\n');
-      const joinedAt = await commitOf(ctx, joined, 2, [t, r]);
-      const d = await commitOf(ctx, await treeWith(ctx, { f: '1\nD\n3\n' }), 3, [r]);
-      const m = await commitOf(ctx, await nested(ctx, '1\nM\n3\n'), 4, [joinedAt]);
-      return { d, m };
-    };
+      const readIn = async (ctx: Context) => {
+        const r = await commitOf(ctx, await treeWith(ctx, { f: '1\nbase\n3\n' }), 1, []);
+        const t = await commitOf(ctx, await treeWith(ctx, { t: 't\n' }), 1, []);
+        const joined = await nested(ctx, '1\nbase\n3\n');
+        const joinedAt = await commitOf(ctx, joined, 2, [t, r]);
+        const d = await commitOf(ctx, await treeWith(ctx, { f: '1\nD\n3\n' }), 3, [r]);
+        const m = await commitOf(ctx, await nested(ctx, '1\nM\n3\n'), 4, [joinedAt]);
+        return { d, m };
+      };
 
-    it('Then branch 1 keeps its shape and the other side is lined up with it', async () => {
-      // Arrange
-      const ctx = await buildSeededContext();
-      const { d, m } = await readIn(ctx);
+      it('Then branch 1 keeps its shape and the other side is lined up with it', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { d, m } = await readIn(ctx);
 
-      // Act
-      const result = await resolveMergeBaseTree(ctx, [m, d], { renames: {}, subtreeShift: '' });
+        // Act
+        const result = await resolveMergeBaseTree(ctx, [m, d], { renames: {}, subtreeShift: '' });
 
-      // Assert
-      expect(await filesOf(ctx, result.tree)).toEqual({
-        f: `1\n${MARKED_PAIR('D\n', 'M\n')}3\n`,
+        // Assert
+        expect(await filesOf(ctx, result.tree)).toEqual({
+          f: `1\n${MARKED_PAIR('D\n', 'M\n')}3\n`,
+        });
       });
     });
   });

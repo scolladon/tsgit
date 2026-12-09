@@ -267,24 +267,31 @@ const ROWS: ReadonlyArray<Row> = [
 describe.skipIf(!GIT_AVAILABLE)(
   'merge interop — the outer settings the inner merge of the merge bases keeps',
   () => {
-    describe.each(ROWS)('$id: $title', ({ spec, attempt, exitCode, check }) => {
+    describe.each(ROWS)('Given $id: $title', ({ spec, attempt, exitCode, check }) => {
       describe('When merging dev on main', () => {
         it('Then both tools end in the same state with the same new objects', async () => {
-          // Arrange / Act
-          const sut = await run(spec, attempt);
+          // Arrange
+          const sut = run;
+
+          // Act
+          const result = await sut(spec, attempt);
 
           // Assert
-          expect(sut.runs.exitCode).toBe(exitCode);
-          expect(sut.runs.outcome).toBe(exitCode === 0 ? 'merge' : 'conflict');
-          expectTwins(sut);
+          expect(result.runs.exitCode).toBe(exitCode);
+          expect(result.runs.outcome).toBe(exitCode === 0 ? 'merge' : 'conflict');
+          expectTwins(result);
         });
 
         it('Then the work tree and index are the ones git settles', async () => {
-          // Arrange / Act
-          const sut = await run(spec, attempt);
+          // Arrange
+          const sut = run;
+
+          // Act
+          const result = await sut(spec, attempt);
 
           // Assert
-          check(sut.pair.peer, sut.pair.ours);
+          expect(result.runs.exitCode).toBe(exitCode);
+          check(result.pair.peer, result.pair.ours);
         });
       });
     });

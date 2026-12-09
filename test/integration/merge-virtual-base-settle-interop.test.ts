@@ -334,24 +334,31 @@ const ROWS: ReadonlyArray<Row> = [
 describe.skipIf(!GIT_AVAILABLE)(
   'merge interop — what the inner merge settles into the virtual base',
   () => {
-    describe.each(ROWS)('$id: $title', ({ spec, exitCode, check, posixOnly }) => {
+    describe.each(ROWS)('Given $id: $title', ({ spec, exitCode, check, posixOnly }) => {
       describe.skipIf(posixOnly === true && !POSIX)('When merging dev on main', () => {
         it('Then both tools end in the same state with the same new objects', async () => {
-          // Arrange / Act
-          const sut = await run(spec);
+          // Arrange
+          const sut = run;
+
+          // Act
+          const result = await sut(spec);
 
           // Assert
-          expect(sut.runs.exitCode).toBe(exitCode);
-          expect(sut.runs.outcome).toBe(exitCode === 0 ? 'merge' : 'conflict');
-          expectTwins(sut);
+          expect(result.runs.exitCode).toBe(exitCode);
+          expect(result.runs.outcome).toBe(exitCode === 0 ? 'merge' : 'conflict');
+          expectTwins(result);
         });
 
         it('Then the virtual base entry is the one git settles', async () => {
-          // Arrange / Act
-          const sut = await run(spec);
+          // Arrange
+          const sut = run;
+
+          // Act
+          const result = await sut(spec);
 
           // Assert
-          check(sut.pair.peer, sut.pair.ours);
+          expect(result.runs.exitCode).toBe(exitCode);
+          check(result.pair.peer, result.pair.ours);
         });
       });
     });
@@ -366,13 +373,14 @@ describe.skipIf(!GIT_AVAILABLE)(
         it('Then git conflicts on the gitlink and tsgit refuses it as a known divergence', async () => {
           // Arrange
           const spec = s3(sub('1'), sub('2'), sub('3'));
+          const sut = run;
 
           // Act
-          const sut = await run(spec);
+          const result = await sut(spec);
 
           // Assert
-          expect(stagesOf(sut.pair.peer, 'sub')).toBe('123');
-          expect(sut.runs).toEqual({ exitCode: 1, outcome: 'UNSUPPORTED_OPERATION' });
+          expect(stagesOf(result.pair.peer, 'sub')).toBe('123');
+          expect(result.runs).toEqual({ exitCode: 1, outcome: 'UNSUPPORTED_OPERATION' });
         });
       });
     });
