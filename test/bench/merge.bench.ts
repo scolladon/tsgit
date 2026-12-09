@@ -6,11 +6,13 @@
  * Accepted as advisory, non-gated coverage, faithful to the profiling
  * factory's own fresh-per-iteration model.
  */
-import { benchScenario } from './support/bench-dsl.js';
+import { resolveMergeBaseTree } from '../../src/application/primitives/virtual-merge-base.js';
+import { benchScenario, prepared } from './support/bench-dsl.js';
 import {
   buildCrissCrossMergeScratch,
   buildMergeScratch,
   buildSingleBaseMergeScratch,
+  type MergeTips,
   SCRATCH_AUTHOR,
   type ScratchRepo,
 } from './support/write-scratch.js';
@@ -49,52 +51,94 @@ benchScenario(
 );
 
 /**
- * Every-base merge walk: the new-work row merges a criss-cross (two bases, so
- * the walk and a virtual base are paid); its floor twin, in the same process,
- * merges a single-base scratch of the same depth and files and then runs the
- * read-only every-base walk once over a criss-cross built a single time. Each
- * `sut` builds exactly one fresh scratch, so the build cost cancels in the
- * ratio. The gate is recorded in the design doc, not asserted here.
+ * Every-base merge walk, three rows measured in one process. Both scratches (the criss-cross
+ * with two merge bases and a single-base twin of the same depth, files and edits) are built
+ * once in `setup`; a sample only restores `main` to its tip and merges, so the timed body
+ * holds no history building.
+ *
+ * - new work: `merge.run` over the criss-cross (the walk and one virtual base).
+ * - floor twin: `merge.run` over the single-base scratch, then one read-only every-base walk
+ *   over the criss-cross.
+ * - defect twin: the floor, then the virtual base resolved a second time, as if a merge paid
+ *   it twice.
+ *
+ * The gate sits between the measured new/floor ratio and the defect/floor ratio; it is
+ * recorded in the design doc, not asserted here.
  */
 const GIVEN_CRISS_CROSS = 'Given two branches that merged each other over a deep shared history';
+const BASE_STRATEGY = { renames: {} } as const;
 
-benchScenario(
-  GIVEN_CRISS_CROSS,
+interface EveryBaseFixtures {
+  readonly crissCross: MergeTips;
+  readonly single: MergeTips;
+}
+
+/** A merge moves `main`; every sample starts it from its original tip again. */
+const restoreMain = async ({ scratch: { repo }, mainTip }: MergeTips): Promise<void> => {
+  await repo.checkout({ rev: mainTip, detach: true, force: true });
+  await repo.branch.create({ name: 'main', startPoint: mainTip, force: true });
+  await repo.checkout({ rev: 'main', force: true });
+};
+
+const mergeRestored = async (tips: MergeTips): Promise<void> => {
+  await restoreMain(tips);
+  await mergeSide(tips.scratch);
+};
+
+const walkBases = ({ scratch, mainTip, sideTip }: MergeTips) =>
+  scratch.repo.primitives.mergeBase([mainTip, sideTip], { all: true });
+
+type EveryBaseReplay = (fixtures: EveryBaseFixtures) => Promise<void>;
+
+const newWork: EveryBaseReplay = ({ crissCross }) => mergeRestored(crissCross);
+
+const floor: EveryBaseReplay = async ({ crissCross, single }) => {
+  await mergeRestored(single);
+  await walkBases(crissCross);
+};
+
+const virtualBasePaidTwice: EveryBaseReplay = async (fixtures) => {
+  await floor(fixtures);
+  const { crissCross } = fixtures;
+  await resolveMergeBaseTree(
+    crissCross.scratch.repo.ctx,
+    await walkBases(crissCross),
+    BASE_STRATEGY,
+  );
+};
+
+const everyBaseScenario = (whenThen: string, replay: EveryBaseReplay): void => {
+  benchScenario(GIVEN_CRISS_CROSS, whenThen, () => {
+    const fixtures = prepared<EveryBaseFixtures>(async () => ({
+      crissCross: await buildCrissCrossMergeScratch(),
+      single: await buildSingleBaseMergeScratch(),
+    }));
+    let lastCall: Promise<unknown> = Promise.resolve();
+    return {
+      setup: fixtures.setup,
+      // A merge still in flight would write under the directory being removed.
+      teardown: fixtures.release(async ({ crissCross, single }) => {
+        await lastCall;
+        crissCross.scratch.disposeSync();
+        single.scratch.disposeSync();
+      }),
+      sut: async (): Promise<void> => {
+        lastCall = replay(fixtures.get());
+        await lastCall;
+      },
+    };
+  });
+};
+
+everyBaseScenario(
   'When merge.run() merges the two-base criss-cross, Then measure tsgit alone',
-  () => {
-    const scratches: ScratchRepo[] = [];
-    return {
-      teardown: (): void => {
-        for (const scratch of scratches) scratch.disposeSync();
-      },
-      sut: async (): Promise<void> => {
-        const { scratch } = await buildCrissCrossMergeScratch();
-        scratches.push(scratch);
-        await mergeSide(scratch);
-      },
-    };
-  },
+  newWork,
 );
-
-benchScenario(
-  GIVEN_CRISS_CROSS,
+everyBaseScenario(
   'When merge.run() merges a single base then one every-base walk runs, Then measure tsgit alone',
-  async () => {
-    const scratches: ScratchRepo[] = [];
-    const walked = await buildCrissCrossMergeScratch();
-    scratches.push(walked.scratch);
-    return {
-      teardown: (): void => {
-        for (const scratch of scratches) scratch.disposeSync();
-      },
-      sut: async (): Promise<void> => {
-        const { scratch } = await buildSingleBaseMergeScratch();
-        scratches.push(scratch);
-        await mergeSide(scratch);
-        await walked.scratch.repo.primitives.mergeBase([walked.mainTip, walked.sideTip], {
-          all: true,
-        });
-      },
-    };
-  },
+  floor,
+);
+everyBaseScenario(
+  'When the floor runs and the virtual base is resolved a second time, Then measure tsgit alone',
+  virtualBasePaidTwice,
 );
