@@ -192,6 +192,42 @@ describe('shiftMergeSide splice objects', () => {
     });
   });
 
+  describe('Given a host whose prefix levels hold entries beside the path to the side', () => {
+    describe('When a named shift grafts the side under that prefix', () => {
+      it('Then each spliced level keeps its other entries, as git splices', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { side } = await fixture(ctx);
+        const [notes, readme, sub] = await Promise.all(
+          ['n\n', 'r\n', 'old\n'].map((content) => blob(ctx, content)),
+        );
+        const notesEntry = treeEntry(FILE_MODE.REGULAR, 'notes', notes!);
+        const readmeEntry = treeEntry(FILE_MODE.REGULAR, 'README', readme!);
+        const project = await tree(ctx, [treeEntry(FILE_MODE.REGULAR, 'a', sub!)]);
+        const lib = await tree(ctx, [notesEntry, dir('sub', project)]);
+        const host = await tree(ctx, [readmeEntry, dir('lib', lib)]);
+        const splicedLib = await hashedTree(ctx, [notesEntry, dir('sub', side)]);
+        const splicedRoot = await hashedTree(ctx, [readmeEntry, dir('lib', splicedLib)]);
+        const sut = shiftMergeSide;
+
+        // Act
+        await sut(
+          ctx,
+          { tree: host, flat: await flattenTree(ctx, host) },
+          { tree: side, flat: await flattenTree(ctx, side) },
+          'lib/sub',
+        );
+
+        // Assert
+        const result = [
+          await objectIsMissing(ctx, splicedLib),
+          await objectIsMissing(ctx, splicedRoot),
+        ];
+        expect(result).toEqual([false, false]);
+      });
+    });
+  });
+
   describe('Given an absent side', () => {
     describe('When a guessed shift grafts the empty tree under the prefix', () => {
       it('Then the root written carries the empty tree id at the prefix', async () => {
