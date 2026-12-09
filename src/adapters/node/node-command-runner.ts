@@ -169,7 +169,7 @@ const isMissingInterpreter = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException).code === NOT_EXECUTABLE_FORMAT;
 
 /**
- * Like git's `execv_shell_cmd`: a program the kernel refuses for lacking a `#!`
+ * Like git's shell fallback for an program it cannot execute: a program the kernel refuses for lacking a `#!`
  * line runs as `sh <program> <args…>`, so the script sees itself as `$0`.
  */
 const spawnWithScriptFallback = (

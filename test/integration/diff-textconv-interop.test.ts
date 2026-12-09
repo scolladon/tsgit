@@ -794,7 +794,7 @@ describe.skipIf(!GIT_AVAILABLE)('textconv script without a shebang line', () => 
   let range: CommitPair;
 
   beforeAll(async () => {
-    scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-textconv-noshebang-')));
+    scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-textconv-no-shebang-')));
     runGit(['init', '-q', '-b', 'main', scratch]);
     const script = path.join(scratch, 'upper-script');
     await writeFile(script, 'LC_ALL=C tr a-z A-Z < "$1"\n');
