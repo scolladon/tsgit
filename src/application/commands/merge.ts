@@ -217,8 +217,8 @@ export interface MergeRunInput {
    * `pull.octopus` name them. Several are tried in turn: the first clean merge
    * commits, else the one leaving the fewest conflicts prepares the
    * resolution. `ours` never fast-forwards; git's trivial in-index merge is
-   * tried first when every strategy is `resolve` or `octopus`. `subtree`
-   * refuses with `UNSUPPORTED_OPERATION`. Any other name refuses with
+   * tried first when every strategy is `resolve` or `octopus`. `subtree` runs
+   * as `ort` with git's implied `-X subtree`. Any other name refuses with
    * `UNKNOWN_MERGE_STRATEGY`; a merge no strategy handles fails with
    * `MERGE_STRATEGY_FAILED` (one strategy) or `NO_MERGE_STRATEGY_HANDLED`.
    */
