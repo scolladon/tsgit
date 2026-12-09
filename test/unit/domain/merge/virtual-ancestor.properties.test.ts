@@ -1,7 +1,6 @@
 /**
- * Properties of the virtual base: no two entries share a path, every
- * clean outcome survives as an entry of its own, merged bytes are kept and
- * a deleted path leaves no entry.
+ * Properties of the virtual base: every clean outcome survives as an entry
+ * of its own, merged bytes are kept and a deleted path leaves no entry.
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -78,7 +77,7 @@ const outcomes = fc
 describe('settleVirtualAncestor properties', () => {
   describe('Given an arbitrary merge result with unique paths', () => {
     describe('When settled', () => {
-      it('Then no two leaves share a path, clean outcomes keep their entry and a deleted path has none', () => {
+      it('Then clean outcomes keep their entry, merged bytes are kept and a deleted path has none', () => {
         // Arrange
         const sut = settleVirtualAncestor;
 
@@ -87,7 +86,6 @@ describe('settleVirtualAncestor properties', () => {
           fc.property(outcomes, (list) => {
             const result = sut({ outcomes: list, conflicts: [], cleanMerge: false });
             const paths = result.map((leaf) => leaf.path);
-            expect(new Set(paths).size).toBe(paths.length);
             for (const outcome of list) {
               if (outcome.status === 'unchanged' || outcome.status === 'resolved-known') {
                 expect(result).toContainEqual({

@@ -412,6 +412,62 @@ describe('recreateMerge over a label that shares two merge bases with HEAD', () 
       });
     });
   });
+
+  describe('Given bases whose virtual base depends on the diff algorithm, and conflicting tips', () => {
+    const fixture: SettingsFixture = {
+      base: lines('b', 'a', 'c', 'a', 'b'),
+      topicBase: lines('b', 'a', 'a', 'c', 'a', 'b'),
+      sideBase: lines('a', 'a', 'a', 'b', 'c'),
+      crossed: 'X\n',
+      head: 'Y\n',
+    };
+    const myersBase =
+      'a\na\n<<<<<<<<< Temporary merge branch 1\nc\n=========\n>>>>>>>>> Temporary merge branch 2\na\nb\nc\n';
+    const defaultBase =
+      'a\na\n<<<<<<<<< Temporary merge branch 1\n=========\na\nb\n>>>>>>>>> Temporary merge branch 2\nc\n';
+
+    const baseSection = async (ctx: Context): Promise<string> => {
+      const stageOne = (await readIndex(ctx)).entries.find(
+        (entry) => entry.path === 'f' && entry.flags.stage === 1,
+      );
+      if (stageOne === undefined) throw new Error('no stage-1 entry for f');
+      const blob = await readObject(ctx, stageOne.id);
+      if (blob.type !== 'blob') throw new Error('not a blob');
+      return new TextDecoder().decode(blob.content);
+    };
+
+    describe('When the merge is recreated under diff.algorithm=myers', () => {
+      it('Then the stage-1 base is the myers virtual base', async () => {
+        // Arrange
+        const ctx = await newRepo('[diff]\n\talgorithm = myers\n');
+        const step = await settingsStep(ctx, fixture);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await baseSection(ctx)).toBe(myersBase);
+      });
+    });
+
+    describe('When the merge is recreated under the default algorithm', () => {
+      it('Then the stage-1 base is the histogram virtual base, not the myers one', async () => {
+        // Arrange
+        const ctx = await newRepo();
+        const step = await settingsStep(ctx, fixture);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await baseSection(ctx)).toBe(defaultBase);
+      });
+    });
+  });
 });
 
 describe('recreateMerge fast-forward over an occupant', () => {

@@ -411,21 +411,42 @@ describe('resolveMergeBaseTree', () => {
         expect(await fileOf(ctx, result.tree, 'f')).toBe('X\n');
       });
 
+      /** Bases whose virtual base differs between myers and the default (histogram). */
+      const algorithmSensitiveBases = async (ctx: Context): Promise<[ObjectId, ObjectId]> => {
+        const o = await commitOf(ctx, await treeWith(ctx, { f: 'b\na\nc\na\nb\n' }), 1, []);
+        const side = await commitOf(ctx, await treeWith(ctx, { f: 'a\na\na\nb\nc\n' }), 2, [o]);
+        const main = await commitOf(ctx, await treeWith(ctx, { f: 'b\na\na\nc\na\nb\n' }), 3, [o]);
+        return [main, side];
+      };
+
       it('Then the inner merge runs under the named diff algorithm', async () => {
         // Arrange
         const ctx = await buildSeededContext();
-        const { ids } = await siblingsOff(ctx, ['m', 'd']);
-        const [older, newer] = ids as [ObjectId, ObjectId];
+        const bases = await algorithmSensitiveBases(ctx);
         const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await sut(ctx, [newer, older], {
-          renames: {},
-          diffAlgorithm: 'patience',
-        });
+        const result = await sut(ctx, bases, { renames: {}, diffAlgorithm: 'myers' });
 
         // Assert
-        expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('m\n', 'd\n'));
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(
+          'a\na\n<<<<<<<<< Temporary merge branch 1\n=========\nc\n>>>>>>>>> Temporary merge branch 2\na\nb\nc\n',
+        );
+      });
+
+      it('Then the inner merge runs under the default algorithm without a named one', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const bases = await algorithmSensitiveBases(ctx);
+        const sut = resolveMergeBaseTree;
+
+        // Act
+        const result = await sut(ctx, bases, STRATEGY);
+
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toBe(
+          'a\na\n<<<<<<<<< Temporary merge branch 1\na\nb\n=========\n>>>>>>>>> Temporary merge branch 2\nc\n',
+        );
       });
     });
   });

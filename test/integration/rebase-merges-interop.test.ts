@@ -267,6 +267,39 @@ const baselessCrissCross: Shape = (dir) => {
   dated(dir, 'config', 'merge.conflictStyle', 'diff3');
 };
 
+/**
+ * A criss-cross whose two merge bases edit `f` so that the virtual base depends on
+ * the diff algorithm: the cross merges keep their own tree (`-s ours`), the topic
+ * edits `f`, then merges the side by hand, again keeping its own tree.
+ */
+const algorithmCrissCross: Shape = (dir) => {
+  commitFileAt(dir, EPOCH + 1, 'f', 'b\na\nc\na\nb\n');
+  datedAt(dir, EPOCH + 1, 'checkout', '-q', '-b', 'side');
+  commitFileAt(dir, EPOCH + 3, 'f', 'a\na\na\nb\nc\n');
+  datedAt(dir, EPOCH + 1, 'checkout', '-q', '-b', 'topic', 'main');
+  commitFileAt(dir, EPOCH + 2, 'f', 'b\na\na\nc\na\nb\n');
+  datedAt(dir, EPOCH + 4, 'merge', '-q', '--no-ff', '-s', 'ours', 'side', '-m', 'topic takes side');
+  datedAt(dir, EPOCH + 4, 'branch', 'tm');
+  datedAt(dir, EPOCH + 4, 'checkout', '-q', '-b', 'up', 'tm');
+  commitFileAt(dir, EPOCH + 4, 'u', 'u\n');
+  datedAt(dir, EPOCH + 4, 'checkout', '-q', 'side');
+  datedAt(
+    dir,
+    EPOCH + 5,
+    'merge',
+    '-q',
+    '--no-ff',
+    '-s',
+    'ours',
+    'topic~1',
+    '-m',
+    'side takes topic',
+  );
+  datedAt(dir, EPOCH + 6, 'checkout', '-q', 'topic');
+  commitFileAt(dir, EPOCH + 7, 'f', 'Y\n');
+  datedAt(dir, EPOCH + 8, 'merge', '-q', '--no-ff', '-s', 'ours', 'side', '-m', 'merge side');
+};
+
 /** topic: t1, a commit that starts empty, t3; main advances with u1. */
 const withEmptyCommit: Shape = (dir) => {
   commitFile(dir, 'base');
@@ -874,29 +907,49 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
     });
   });
 
-  describe('Given a merge whose branch and HEAD have two merge bases under diff.algorithm=histogram', () => {
-    describe('When both tools rebase it with merges and the merge conflicts under diff3', () => {
-      it('Then both stop with the same file and state', async () => {
-        // Arrange
-        const dirs = setUp('criss-histogram', (dir) => {
-          crissCross('1\nZ\n3\n')(dir);
-          dated(dir, 'config', 'merge.conflictStyle', 'diff3');
-          dated(dir, 'config', 'diff.algorithm', 'histogram');
+  describe.each([
+    [
+      'myers',
+      'a\na\n<<<<<<<<< Temporary merge branch 1\nc\n=========\n>>>>>>>>> Temporary merge branch 2\na\nb\nc\n',
+    ],
+    [
+      'histogram',
+      'a\na\n<<<<<<<<< Temporary merge branch 1\n=========\na\nb\n>>>>>>>>> Temporary merge branch 2\nc\n',
+    ],
+  ] as const)(
+    'Given a merge whose two merge bases make the virtual base depend on diff.algorithm=%s',
+    (algorithm, virtualBase) => {
+      describe('When both tools rebase it with merges and the merge conflicts', () => {
+        it('Then both stop with the same state over the same virtual base', async () => {
+          // Arrange
+          const dirs = setUp(`criss-${algorithm}`, (dir) => {
+            algorithmCrissCross(dir);
+            dated(dir, 'config', 'diff.algorithm', algorithm);
+          });
+          tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', '--onto', 'up', 'tm'], {
+            env: DATED_ENV,
+          });
+          const sut = rebaseRun;
+
+          // Act
+          const result = await sut(tsgitAt(dirs.ours), {
+            upstream: 'tm',
+            onto: 'up',
+            rebaseMerges: true,
+          });
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          expect(git(dirs.theirs, 'cat-file', 'blob', ':1:f')).toBe(virtualBase);
+          expect(git(dirs.ours, 'cat-file', 'blob', ':1:f')).toBe(virtualBase);
+          expect(readFileSync(path.join(dirs.ours, 'f'), 'utf8')).toBe(
+            readFileSync(path.join(dirs.theirs, 'f'), 'utf8'),
+          );
+          expect(state(dirs.ours)).toEqual(state(dirs.theirs));
         });
-        const sut = rebaseBoth;
-
-        // Act
-        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
-
-        // Assert
-        expect(result.kind).toBe('conflict');
-        expect(readFileSync(path.join(dirs.ours, 'f'), 'utf8')).toBe(
-          readFileSync(path.join(dirs.theirs, 'f'), 'utf8'),
-        );
-        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
       });
-    });
-  });
+    },
+  );
 
   describe('Given a recreated merge whose two merge bases share no ancestor', () => {
     describe('When both tools rebase it onto another base under diff3', () => {
