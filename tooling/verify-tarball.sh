@@ -634,7 +634,12 @@ done
 # leaves alone, the hidden-file deletions, the gitlink distinct types, the failed-merge
 # rewind and the stash blob check — runtime code in every distribution form, none
 # removable without dropping the behaviour.
-SIZE_CAP=$((1590 * 1024))
+# Raised 1590 -> 1594 KiB by the virtual merge base: the measured pack landed at
+# 1 632 018 B, 3 858 B over the old cap, attributable to the fold of several merge
+# bases, the synthetic virtual commit walk, the inner-merge settle and settings, the
+# recursive driver and the spliced subtree write — runtime code in every distribution
+# form, none removable without dropping the behaviour.
+SIZE_CAP=$((1594 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
