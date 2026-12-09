@@ -31,6 +31,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { TsgitError } from '../../src/domain/error.js';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
@@ -69,6 +70,7 @@ import {
   SYMLINK_CLASH,
   SYMLINK_OVER_FILE,
   stagesOf,
+  stashTheSide,
   TEXTS,
   type TwinRuns,
   twinState,
@@ -665,3 +667,99 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — local changes to a conf
     });
   });
 });
+
+// ── the order git's sequencer refuses its merge config in ───────────────────
+
+const BOGUS = 'bogus';
+
+/** Two malformed keys; git's `merge_recursive_config` reaches `refused` before `ignored` (which git may not even refuse). */
+const REFUSAL_ORDER = [
+  { refused: 'merge.renames', code: 'CONFIG_BAD_BOOLEAN_VALUE', ignored: 'diff.algorithm' },
+  { refused: 'merge.renormalize', code: 'CONFIG_BAD_BOOLEAN_VALUE', ignored: 'diff.algorithm' },
+  { refused: 'merge.renormalize', code: 'CONFIG_BAD_BOOLEAN_VALUE', ignored: 'merge.renames' },
+  { refused: 'merge.renamelimit', code: 'CONFIG_BAD_NUMERIC_VALUE', ignored: 'merge.renormalize' },
+  { refused: 'diff.algorithm', code: 'CONFIG_UNKNOWN_VALUE', ignored: 'merge.directoryRenames' },
+] as const;
+
+const SIDES_HISTORY = withRest({}, { h: ['plain', 'h\n'] }, { g: ['plain', 'g\n'] });
+
+const refusalOf = (error: unknown) => {
+  const { code, key, value } = (error as TsgitError).data as unknown as Record<string, unknown>;
+  return { code, key, value };
+};
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'cherry-pick interop — the order the merge config is read in',
+  () => {
+    let pair: PeerPair;
+
+    beforeEach(async () => {
+      pair = await makePeerPair('cherry-pick-config-order');
+    });
+
+    afterEach(async () => {
+      await pair.dispose();
+    });
+
+    describe.each(REFUSAL_ORDER)(
+      'Given $refused and $ignored both malformed',
+      ({ refused, code, ignored }) => {
+        const twinConfig = [...IDENTITY_CONFIG, [ignored, BOGUS], [refused, BOGUS]] as const;
+
+        describe('When both tools cherry-pick', () => {
+          it('Then both refuse the key git reads first', async () => {
+            // Arrange
+            await buildTwins(pair, SIDES_HISTORY, twinConfig);
+            const sut = await openRepository({ cwd: pair.ours });
+
+            // Act
+            const peer = tryRunGitWithExit(['-C', pair.peer, 'cherry-pick', 'side']);
+            const error = await sut.cherryPick.run({ commits: ['side'] }).then(
+              () => undefined,
+              (e: unknown) => e,
+            );
+            await sut.dispose();
+
+            // Assert
+            expect(peer.exitCode).not.toBe(0);
+            expect(peer.stderr).toContain(`'${refused}'`);
+            expect(refusalOf(error)).toEqual({ code, key: refused, value: BOGUS });
+          });
+        });
+      },
+    );
+
+    describe('Given merge.renames and diff.algorithm both malformed', () => {
+      describe('When both tools apply a stash', () => {
+        it('Then both refuse merge.renames', async () => {
+          // Arrange
+          await buildTwins(pair, SIDES_HISTORY, [
+            ...IDENTITY_CONFIG,
+            ['diff.algorithm', BOGUS],
+            ['merge.renames', BOGUS],
+          ]);
+          stashTheSide(pair.peer);
+          stashTheSide(pair.ours);
+          const sut = await openRepository({ cwd: pair.ours });
+
+          // Act
+          const peer = tryRunGitWithExit(['-C', pair.peer, 'stash', 'apply']);
+          const error = await sut.stash.apply().then(
+            () => undefined,
+            (e: unknown) => e,
+          );
+          await sut.dispose();
+
+          // Assert
+          expect(peer.exitCode).not.toBe(0);
+          expect(peer.stderr).toContain("'merge.renames'");
+          expect(refusalOf(error)).toEqual({
+            code: 'CONFIG_BAD_BOOLEAN_VALUE',
+            key: 'merge.renames',
+            value: BOGUS,
+          });
+        });
+      });
+    });
+  },
+);

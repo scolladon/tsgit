@@ -5,6 +5,7 @@ import {
   readConflictStyle,
   readMergeRenameConfig,
   readMergeRenormalize,
+  readSequencerMergeConfig,
 } from '../../../../../src/application/primitives/internal/merge-rename-config.js';
 import { TsgitError } from '../../../../../src/domain/error.js';
 import type { Context } from '../../../../../src/ports/context.js';
@@ -296,6 +297,84 @@ describe('readMergeRenormalize', () => {
           key: 'merge.renormalize',
           value: 'foo',
         });
+      });
+    });
+  });
+});
+
+describe('readSequencerMergeConfig', () => {
+  describe('Given no merge configuration', () => {
+    describe('When it is read', () => {
+      it('Then renormalize is off and no diff algorithm is named', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = readSequencerMergeConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({ renormalize: false });
+        expect('diffAlgorithm' in result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given merge.renormalize and diff.algorithm', () => {
+    describe('When it is read', () => {
+      it('Then both are carried', async () => {
+        // Arrange
+        const ctx = await withConfig(
+          '[merge]\n\trenormalize = true\n[diff]\n\talgorithm = patience\n',
+        );
+        const sut = readSequencerMergeConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({ renormalize: true, diffAlgorithm: 'patience' });
+      });
+    });
+  });
+
+  describe.each([
+    {
+      first: 'merge.renames',
+      second: 'diff.algorithm',
+      config: '[diff]\n\talgorithm = bogus\n[merge]\n\trenames = bogus\n',
+      code: 'CONFIG_BAD_BOOLEAN_VALUE',
+    },
+    {
+      first: 'merge.renormalize',
+      second: 'diff.algorithm',
+      config: '[diff]\n\talgorithm = bogus\n[merge]\n\trenormalize = bogus\n',
+      code: 'CONFIG_BAD_BOOLEAN_VALUE',
+    },
+    {
+      first: 'merge.renormalize',
+      second: 'merge.renames',
+      config: '[merge]\n\trenames = bogus\n\trenormalize = bogus\n',
+      code: 'CONFIG_BAD_BOOLEAN_VALUE',
+    },
+    {
+      first: 'merge.renamelimit',
+      second: 'merge.renormalize',
+      config: '[merge]\n\trenormalize = bogus\n\trenameLimit = bogus\n',
+      code: 'CONFIG_BAD_NUMERIC_VALUE',
+    },
+  ])('Given $first and $second both malformed', ({ first, config, code }) => {
+    describe('When it is read', () => {
+      it('Then the key git reads first is refused', async () => {
+        // Arrange
+        const ctx = await withConfig(config);
+        const sut = readSequencerMergeConfig;
+
+        // Act
+        const result = await refusalData(sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code, key: first, value: 'bogus' });
       });
     });
   });

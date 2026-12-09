@@ -414,13 +414,13 @@ export const applyMergeToWorktree = async (
   ctx: Context,
   input: ApplyMergeInput,
 ): Promise<ApplyMergeResult> => {
-  const { diffAlgorithm, renormalize } = await readSequencerMergeConfig(ctx);
+  const { renormalize, ...settings } = await readSequencerMergeConfig(ctx);
   const { merged: treeMerge, ours } = await mergeTreeSides(
     ctx,
     { ours: input.oursTree, theirs: input.theirsTree, base: input.baseTree },
     {
       labels: input.labels ?? DEFAULT_MERGE_LABELS,
-      settings: diffAlgorithm === undefined ? {} : { diffAlgorithm },
+      settings,
       renames: {},
       renormalize,
       subtreeShift: undefined,
