@@ -15,7 +15,6 @@ import { unsupportedOperation } from '../../domain/index.js';
 import {
   type ConflictType,
   type MergeConflict,
-  type MergeLabels,
   type MergeOutcome,
   mergeLabelsWithBase,
   type TreeMergeResult,
@@ -26,7 +25,6 @@ import {
   type OrtStrategyOptions,
   parseOrtStrategyOptions,
 } from '../../domain/merge/strategy-options.js';
-import { mergeEscapedTrees } from '../../domain/merge/three-way-tree.js';
 import { trivialMerge } from '../../domain/merge/trivial-merge.js';
 import type { CommitData, ExtraHeader } from '../../domain/objects/commit.js';
 import { encodeEscaped, hasEscapedBytes, wellFormed } from '../../domain/objects/encoding.js';
@@ -48,15 +46,8 @@ import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
 import { conflictResultTree } from '../primitives/apply-merge-to-worktree.js';
-import {
-  buildBlobUnchanged,
-  buildContentMerger,
-  type ContentMergeSettings,
-  type RenormalizeSettings,
-} from '../primitives/build-content-merger.js';
 import { readConfig } from '../primitives/config-read.js';
 import { createCommitWithStoredHeaders } from '../primitives/create-commit.js';
-import { detectMergeRenames } from '../primitives/detect-merge-renames.js';
 import { changedPaths } from '../primitives/find-would-overwrite.js';
 import { flattenEscapedTree } from '../primitives/flatten-tree.js';
 import { recordAutoMerge } from '../primitives/internal/auto-merge-ref.js';
@@ -75,20 +66,18 @@ import {
 } from '../primitives/internal/merge-rename-config.js';
 import { mergedBlobEntries } from '../primitives/internal/merged-blob-entries.js';
 import { type PeelOutcome, peelChain, tagHop } from '../primitives/internal/peel-chain.js';
-import { renormalizeAttributeLookup } from '../primitives/internal/renormalize-attributes.js';
 import { resolveMaxTreeDepth } from '../primitives/internal/resolve-max-tree-depth.js';
 import type { SparseRetirement } from '../primitives/internal/sparse-movers.js';
 import { stagingSplitRenames } from '../primitives/internal/split-rename-blobs.js';
 import { validateMergeWritePaths } from '../primitives/internal/validate-merge-write-paths.js';
 import type { HiddenDeletions } from '../primitives/materialize-tree.js';
 import { mergeBasesOf, tryMergeBasesOf, tryReduceHeads } from '../primitives/merge-base.js';
-import { mergeCollidingRenameSources } from '../primitives/merge-colliding-rename-sources.js';
+import { mergeTreeSides } from '../primitives/merge-tree-sides.js';
 import { assertEverySourceLoadable } from '../primitives/object-store.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readObject, readRawObject } from '../primitives/read-object.js';
 import { resolveRef, resolveRefForReading } from '../primitives/resolve-ref.js';
 import { runInformationalHook } from '../primitives/run-hook.js';
-import { shiftMergeSide } from '../primitives/shift-merge-side.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { type MergeBaseTree, resolveMergeBaseTree } from '../primitives/virtual-merge-base.js';
 import { writeObject } from '../primitives/write-object.js';
@@ -1500,67 +1489,24 @@ interface MergeTreeInput {
   readonly strategy: OrtStrategyOptions;
 }
 
-/** The strategy's boolean `renormalize` becomes the content merger's resolved attribute settings. */
-const contentSettings = (
-  { renormalize: _requested, ...settings }: OrtStrategyOptions,
-  renormalize: RenormalizeSettings | undefined,
-): ContentMergeSettings => (renormalize === undefined ? settings : { ...settings, renormalize });
-
 const computeMergeTreeResult = async (
   ctx: Context,
-  input: MergeTreeInput,
+  { ourId, theirId, base, strategy }: MergeTreeInput,
   revName: string,
 ): Promise<MergeTreeResult> => {
-  const { strategy } = input;
-  const trees = await readMergeSides(ctx, input);
-  const labels: MergeLabels = mergeLabelsWithBase(revName, input.base.label);
-  const { base, ours, theirs } = trees;
-  const renormalize = strategy.renormalize
-    ? { attributes: renormalizeAttributeLookup(base, ours, theirs) }
-    : undefined;
-  const contentMerger = buildContentMerger(ctx, labels, contentSettings(strategy, renormalize));
-  const detected = await detectMergeRenames(ctx, base, ours, theirs, strategy.renames);
-  const renames = await mergeCollidingRenameSources(ctx, trees, detected, contentMerger);
-  const merged = await mergeEscapedTrees(
-    base,
-    ours,
-    theirs,
-    contentMerger,
-    labels,
-    renames,
-    strategy.variant,
-    renormalize && buildBlobUnchanged(ctx, renormalize),
+  const { renormalize, ...settings } = strategy;
+  const { merged, ours } = await mergeTreeSides(
+    ctx,
+    { ours: await getTree(ctx, ourId), theirs: await getTree(ctx, theirId), base: base.tree },
+    {
+      labels: mergeLabelsWithBase(revName, base.label),
+      settings,
+      renames: strategy.renames,
+      renormalize: renormalize === true,
+      subtreeShift: strategy.subtreeShift,
+    },
   );
   return settleMergeTree(ctx, merged, ours);
-};
-
-/** The three sides a merge reads, flattened — and subtree-shifted onto ours when asked. */
-interface FlatMergeSides {
-  readonly base: EscapedFlatTree | undefined;
-  readonly ours: EscapedFlatTree;
-  readonly theirs: EscapedFlatTree;
-}
-
-const readMergeSides = async (
-  ctx: Context,
-  { ourId, theirId, base: mergeBase, strategy }: MergeTreeInput,
-): Promise<FlatMergeSides> => {
-  const ourTreeId = await getTree(ctx, ourId);
-  const theirTreeId = await getTree(ctx, theirId);
-  const baseTreeId = mergeBase.tree;
-  const [ourFlat, theirSide, baseSide] = await Promise.all([
-    flattenEscapedTree(ctx, ourTreeId),
-    flattenEscapedTree(ctx, theirTreeId),
-    baseTreeId !== undefined ? flattenEscapedTree(ctx, baseTreeId) : Promise.resolve(undefined),
-  ]);
-  const shift = strategy.subtreeShift;
-  if (shift === undefined) return { base: baseSide, ours: ourFlat, theirs: theirSide };
-  const ours = { tree: ourTreeId, flat: ourFlat };
-  const [theirs, base] = await Promise.all([
-    shiftMergeSide(ctx, ours, { tree: theirTreeId, flat: theirSide }, shift),
-    shiftMergeSide(ctx, ours, { tree: baseTreeId, flat: baseSide }, shift),
-  ]);
-  return { base, ours: ourFlat, theirs };
 };
 
 /** A clean merge's synthesised tree, or its conflicts with every split rename's blob staged. */
