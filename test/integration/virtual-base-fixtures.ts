@@ -154,7 +154,7 @@ export const buildHistory = async (
 
 export interface MergeAttempt {
   readonly rev: string;
-  readonly strategy?: 'ort' | 'resolve';
+  readonly strategy?: 'ort' | 'resolve' | 'subtree';
   /** `-X` values, as git's `-X <value>`. */
   readonly options?: ReadonlyArray<string>;
   readonly allowUnrelated?: boolean;

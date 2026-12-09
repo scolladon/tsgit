@@ -1808,7 +1808,9 @@ describe('mergeBasesFrom a fold step', () => {
     await writeCommitGraph(s.ctx, [await asCommits(s.ctx, s.all)]);
   };
 
-  const pick = (s: S12, name: string): ObjectId => (name === 'x1' ? s.x1 : s.x2);
+  /** Both bases are x1 and x2, so the pinned last one fixes the whole order. */
+  const orderEndingWith = (s: S12, name: string): ObjectId[] =>
+    name === 'x1' ? [s.x2, s.x1] : [s.x1, s.x2];
 
   describe('Given the criss-cross s4 with equal dates', () => {
     const buildS4 = async () => {
@@ -1841,9 +1843,10 @@ describe('mergeBasesFrom a fold step', () => {
       it('Then it answers mergeBasesOf order, B1 then A1', async () => {
         // Arrange
         const { ctx, a1, b1, a3, b3 } = await buildS4();
+        const sut = mergeBasesFrom;
 
         // Act
-        const result = await mergeBasesFrom(ctx, b3, a3);
+        const result = await sut(ctx, b3, a3);
 
         // Assert
         expect(result).toEqual([b1, a1]);
@@ -1861,12 +1864,13 @@ describe('mergeBasesFrom a fold step', () => {
       it('Then its last base is the pinned one', async () => {
         // Arrange
         const s = await buildS12(digits);
+        const sut = mergeBasesFrom;
 
         // Act
-        const result = await mergeBasesFrom(s.ctx, s.b1, s.b2);
+        const result = await sut(s.ctx, s.b1, s.b2);
 
         // Assert
-        expect(result.at(-1)).toBe(pick(s, first));
+        expect(result).toEqual(orderEndingWith(s, first));
       });
     });
 
@@ -1874,12 +1878,13 @@ describe('mergeBasesFrom a fold step', () => {
       it('Then its last base is the pinned one without a commit-graph', async () => {
         // Arrange
         const s = await buildS12(digits);
+        const sut = mergeBasesFrom;
 
         // Act
-        const result = await mergeBasesFrom(s.ctx, { parents: [s.b1, s.b2] }, s.b3);
+        const result = await sut(s.ctx, { parents: [s.b1, s.b2] }, s.b3);
 
         // Assert
-        expect(result.at(-1)).toBe(pick(s, second));
+        expect(result).toEqual(orderEndingWith(s, second));
       });
 
       if (graphed !== undefined) {
@@ -1887,12 +1892,13 @@ describe('mergeBasesFrom a fold step', () => {
           // Arrange
           const s = await buildS12(digits);
           await withGraph(s);
+          const sut = mergeBasesFrom;
 
           // Act
-          const result = await mergeBasesFrom(s.ctx, { parents: [s.b1, s.b2] }, s.b3);
+          const result = await sut(s.ctx, { parents: [s.b1, s.b2] }, s.b3);
 
           // Assert
-          expect(result.at(-1)).toBe(pick(s, graphed));
+          expect(result).toEqual(orderEndingWith(s, graphed));
         });
       }
     });
@@ -1906,9 +1912,10 @@ describe('mergeBasesFrom a fold step', () => {
         const tree = await emptyTree(s.ctx);
         const b4 = await commitNamed(s.ctx, tree, STAMP, [s.x1, s.x2], 'b4');
         const nested = { parents: [{ parents: [s.b1, s.b2] }, s.b3] } as const;
+        const sut = mergeBasesFrom;
 
         // Act
-        const result = await mergeBasesFrom(s.ctx, nested, b4);
+        const result = await sut(s.ctx, nested, b4);
 
         // Assert
         expect([...result].sort()).toEqual([s.x1, s.x2].sort());

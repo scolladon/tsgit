@@ -64,7 +64,7 @@ const run = async ({ spec, attempt, checkout = 'main' }: Scenario): Promise<Ran>
 };
 
 /** Everything both tools leave behind is the same. */
-const expectTwins = ({ pair }: Ran, unlabeled = false): void => {
+const expectTwins = ({ pair, before }: Ran, unlabeled = false): void => {
   const stateOf = (dir: string) => {
     const state = twinState(dir);
     return unlabeled
@@ -81,6 +81,7 @@ const expectTwins = ({ pair }: Ran, unlabeled = false): void => {
   };
   expect(stateOf(pair.ours)).toEqual(stateOf(pair.peer));
   expect(headReflogSubject(pair.ours)).toBe(headReflogSubject(pair.peer));
+  expect(newObjects(pair.ours, before)).toEqual(newObjects(pair.peer, before));
 };
 
 const withConfig = (

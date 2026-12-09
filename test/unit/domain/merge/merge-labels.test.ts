@@ -108,9 +108,10 @@ describe('mergeLabelsWithBase', () => {
       it('Then the base label is used verbatim, not abbreviated', () => {
         // Arrange
         const baseLabel = 'merged common ancestors';
+        const sut = mergeLabelsWithBase;
 
         // Act
-        const result = mergeLabelsWithBase('feature', baseLabel);
+        const result = sut('feature', baseLabel);
 
         // Assert
         expect(result).toEqual({

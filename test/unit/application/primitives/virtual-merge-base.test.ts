@@ -116,9 +116,10 @@ describe('resolveMergeBaseTree', () => {
       it('Then it answers no tree and the empty tree label', async () => {
         // Arrange
         const ctx = await buildSeededContext();
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [], STRATEGY);
+        const result = await sut(ctx, [], STRATEGY);
 
         // Assert
         expect(result).toEqual({ tree: undefined, label: 'empty tree' });
@@ -133,9 +134,10 @@ describe('resolveMergeBaseTree', () => {
         const ctx = await buildSeededContext();
         const tree = await treeWith(ctx, { f: 'x\n' });
         const base = await commitOf(ctx, tree, 1, []);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [base], STRATEGY);
+        const result = await sut(ctx, [base], STRATEGY);
 
         // Assert
         expect(result).toEqual({ tree, label: base.slice(0, 7) });
@@ -149,9 +151,10 @@ describe('resolveMergeBaseTree', () => {
         // Arrange
         const ctx = await buildSeededContext();
         const tree = await treeWith(ctx, { f: 'x\n' });
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const error = await resolveMergeBaseTree(ctx, [tree], STRATEGY).catch((e: unknown) => e);
+        const error = await sut(ctx, [tree], STRATEGY).catch((e: unknown) => e);
 
         // Assert
         expect(error).toBeInstanceOf(TsgitError);
@@ -167,9 +170,10 @@ describe('resolveMergeBaseTree', () => {
         const ctx = await buildSeededContext();
         const { ids } = await siblingsOff(ctx, ['m', 'd']);
         const [older, newer] = ids as [ObjectId, ObjectId];
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [newer, older], STRATEGY);
+        const result = await sut(ctx, [newer, older], STRATEGY);
 
         // Assert
         expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('m\n', 'd\n'));
@@ -181,9 +185,10 @@ describe('resolveMergeBaseTree', () => {
         const ctx = await buildSeededContext();
         const { ids } = await siblingsOff(ctx, ['m', 'd']);
         const [older, newer] = ids as [ObjectId, ObjectId];
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [older, newer], STRATEGY);
+        const result = await sut(ctx, [older, newer], STRATEGY);
 
         // Assert
         expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('d\n', 'm\n'));
@@ -198,9 +203,10 @@ describe('resolveMergeBaseTree', () => {
         const ctx = await buildSeededContext();
         const { ids } = await siblingsOff(ctx, ['c', 'a', 'b']);
         const [c, a, b] = ids as [ObjectId, ObjectId, ObjectId];
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [b, a, c], STRATEGY);
+        const result = await sut(ctx, [b, a, c], STRATEGY);
 
         // Assert
         expect(await fileOf(ctx, result.tree, 'f')).toBe(
@@ -213,9 +219,10 @@ describe('resolveMergeBaseTree', () => {
         const ctx = await buildSeededContext();
         const { ids } = await siblingsOff(ctx, ['a', 'b', 'c']);
         const [a, b, c] = ids as [ObjectId, ObjectId, ObjectId];
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [a, b, c], STRATEGY);
+        const result = await sut(ctx, [a, b, c], STRATEGY);
 
         // Assert
         expect(await fileOf(ctx, result.tree, 'f')).toBe(
@@ -230,9 +237,10 @@ describe('resolveMergeBaseTree', () => {
         const { o, ids } = await siblingsOff(ctx, ['c', 'a', 'b']);
         const [c, a, b] = ids as [ObjectId, ObjectId, ObjectId];
         const base = o.slice(0, 7);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [b, a, c], STRATEGY);
+        const result = await sut(ctx, [b, a, c], STRATEGY);
 
         // Assert
         expect(await fileOf(ctx, result.tree, 'f')).toBe(
@@ -275,9 +283,10 @@ describe('resolveMergeBaseTree', () => {
         await useDiff3(ctx);
         const { o, a3, b3 } = await buildS4(ctx);
         const base = o.slice(0, 7);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [a3, b3], STRATEGY);
+        const result = await sut(ctx, [a3, b3], STRATEGY);
 
         // Assert
         expect(await fileOf(ctx, result.tree, 'f')).toBe(
@@ -315,9 +324,10 @@ describe('resolveMergeBaseTree', () => {
         // Arrange
         const ctx = await buildSeededContext();
         const bases = await unrelated(ctx);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, bases, STRATEGY);
+        const result = await sut(ctx, bases, STRATEGY);
 
         // Assert
         expect(await fileOf(ctx, result.tree, 'f')).toBe(`1\n${MARKED_PAIR('R1\n', 'R2\n')}3\n`);
@@ -328,9 +338,10 @@ describe('resolveMergeBaseTree', () => {
         const ctx = await buildSeededContext();
         await useDiff3(ctx);
         const bases = await unrelated(ctx);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, bases, STRATEGY);
+        const result = await sut(ctx, bases, STRATEGY);
 
         // Assert
         expect(await fileOf(ctx, result.tree, 'f')).toContain('||||||||| empty tree\n');
@@ -348,9 +359,10 @@ describe('resolveMergeBaseTree', () => {
         const older = await commitOf(ctx, executable, 1, []);
         const newer = await commitOf(ctx, regular, 2, []);
         const before = await objectCount(ctx);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [newer, older], STRATEGY);
+        const result = await sut(ctx, [newer, older], STRATEGY);
 
         // Assert
         expect(result.tree).toBe(executable);
@@ -366,9 +378,10 @@ describe('resolveMergeBaseTree', () => {
         const ctx = await buildSeededContext();
         const { ids } = await siblingsOff(ctx, ['m', 'd']);
         const [older, newer] = ids as [ObjectId, ObjectId];
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [newer, older], {
+        const result = await sut(ctx, [newer, older], {
           renames: {},
           variant: 'theirs',
         });
@@ -386,9 +399,10 @@ describe('resolveMergeBaseTree', () => {
         const o = await commitOf(ctx, await treeWith(ctx, { f: 'a b\n' }), 1, []);
         const spaced = await commitOf(ctx, await treeWith(ctx, { f: 'a  b\n' }), 2, [o]);
         const changed = await commitOf(ctx, await treeWith(ctx, { f: 'X\n' }), 3, [o]);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [changed, spaced], {
+        const result = await sut(ctx, [changed, spaced], {
           renames: {},
           lineKey: { mode: 'all', ignoreCrAtEol: false },
         });
@@ -402,9 +416,10 @@ describe('resolveMergeBaseTree', () => {
         const ctx = await buildSeededContext();
         const { ids } = await siblingsOff(ctx, ['m', 'd']);
         const [older, newer] = ids as [ObjectId, ObjectId];
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [newer, older], {
+        const result = await sut(ctx, [newer, older], {
           renames: {},
           diffAlgorithm: 'patience',
         });
@@ -434,9 +449,10 @@ describe('resolveMergeBaseTree', () => {
         // Arrange
         const ctx = await buildSeededContext();
         const { d, m } = await renameOff(ctx, block(), 3);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [m, d], { renames: { detect: false } });
+        const result = await sut(ctx, [m, d], { renames: { detect: false } });
 
         // Assert
         expect(await filesOf(ctx, result.tree)).toEqual({ f: block(), g: block() });
@@ -446,9 +462,10 @@ describe('resolveMergeBaseTree', () => {
         // Arrange
         const ctx = await buildSeededContext();
         const { d, m } = await renameOff(ctx, block(1), 8);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [m, d], { renames: { threshold: 47_482 } });
+        const result = await sut(ctx, [m, d], { renames: { threshold: 47_482 } });
 
         // Assert
         expect(await filesOf(ctx, result.tree)).toEqual({ f: block(), g: block(1) });
@@ -458,9 +475,10 @@ describe('resolveMergeBaseTree', () => {
         // Arrange
         const ctx = await buildSeededContext();
         const { d, m } = await renameOff(ctx, block(1), 8);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [m, d], STRATEGY);
+        const result = await sut(ctx, [m, d], STRATEGY);
 
         // Assert
         expect(await filesOf(ctx, result.tree)).toEqual({
@@ -487,9 +505,10 @@ describe('resolveMergeBaseTree', () => {
           [o],
         );
         const m = await commitOf(ctx, await treeWith(ctx, { 'b/x': 'x\n', 'b/y': 'y\n' }), 3, [o]);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [m, d], STRATEGY);
+        const result = await sut(ctx, [m, d], STRATEGY);
 
         // Assert
         expect(await filesOf(ctx, result.tree)).toEqual({
@@ -520,9 +539,10 @@ describe('resolveMergeBaseTree', () => {
         // Arrange
         const ctx = await buildSeededContext();
         const { d, m } = await bases(ctx);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [m, d], { renames: {}, renormalize: true });
+        const result = await sut(ctx, [m, d], { renames: {}, renormalize: true });
 
         // Assert
         expect(await fileOf(ctx, result.tree, 'f')).toBe('A\nb\nc\nd\nE\n');
@@ -532,9 +552,10 @@ describe('resolveMergeBaseTree', () => {
         // Arrange
         const ctx = await buildSeededContext();
         const { d, m } = await bases(ctx);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [m, d], STRATEGY);
+        const result = await sut(ctx, [m, d], STRATEGY);
 
         // Assert
         expect(await fileOf(ctx, result.tree, 'f')).toBe(MARKED_PAIR('a\nb\nc\nd\nE\n', crlf));
@@ -567,9 +588,10 @@ describe('resolveMergeBaseTree', () => {
         // Arrange
         const ctx = await buildSeededContext();
         const { d, m } = await readIn(ctx);
+        const sut = resolveMergeBaseTree;
 
         // Act
-        const result = await resolveMergeBaseTree(ctx, [m, d], { renames: {}, subtreeShift: '' });
+        const result = await sut(ctx, [m, d], { renames: {}, subtreeShift: '' });
 
         // Assert
         expect(await filesOf(ctx, result.tree)).toEqual({

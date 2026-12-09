@@ -364,10 +364,6 @@ describe('resolvePathMergeSpec', () => {
 });
 
 describe('resolvePathMergeSpec — the role of the merge', () => {
-  const chooseAs = async (ctx: Context, role?: 'outer' | 'inner') => {
-    const provider = await buildAttributeProvider(ctx);
-    return (await resolvePathMergeSpec(ctx, provider, 'a.txt' as FilePath, role)).driver;
-  };
   const withRecursive = (recursive: string, extra = ''): string =>
     `[merge "custom"]\n\tdriver = run %A\n\trecursive = ${recursive}\n${extra}`;
 
@@ -386,9 +382,11 @@ describe('resolvePathMergeSpec — the role of the merge', () => {
         // Arrange
         const ctx = createMemoryContext();
         await seed(ctx, '* merge=custom\n', withRecursive(recursive, extra));
+        const provider = await buildAttributeProvider(ctx);
+        const sut = resolvePathMergeSpec;
 
         // Act
-        const result = await chooseAs(ctx, 'inner');
+        const result = (await sut(ctx, provider, 'a.txt' as FilePath, 'inner')).driver;
 
         // Assert
         expect(result).toEqual(expected);
@@ -400,9 +398,11 @@ describe('resolvePathMergeSpec — the role of the merge', () => {
         // Arrange
         const ctx = createMemoryContext();
         await seed(ctx, '* merge=custom\n', withRecursive('binary'));
+        const provider = await buildAttributeProvider(ctx);
+        const sut = resolvePathMergeSpec;
 
         // Act
-        const result = await chooseAs(ctx, role);
+        const result = (await sut(ctx, provider, 'a.txt' as FilePath, role)).driver;
 
         // Assert
         expect(result).toEqual({ kind: 'external', command: 'run %A' });
@@ -416,9 +416,11 @@ describe('resolvePathMergeSpec — the role of the merge', () => {
         // Arrange
         const ctx = createMemoryContext();
         await seed(ctx, '* merge=custom\n', '[merge "custom"]\n\tdriver = run %A\n');
+        const provider = await buildAttributeProvider(ctx);
+        const sut = resolvePathMergeSpec;
 
         // Act
-        const result = await chooseAs(ctx, 'inner');
+        const result = (await sut(ctx, provider, 'a.txt' as FilePath, 'inner')).driver;
 
         // Assert
         expect(result).toEqual({ kind: 'external', command: 'run %A' });
@@ -436,9 +438,11 @@ describe('resolvePathMergeSpec — the role of the merge', () => {
           '* merge=custom\n',
           withRecursive('ghost', '[merge "ghost"]\n\tname = G\n'),
         );
+        const provider = await buildAttributeProvider(ctx);
+        const sut = resolvePathMergeSpec;
 
         // Act
-        const result = await chooseAs(ctx, 'inner');
+        const result = (await sut(ctx, provider, 'a.txt' as FilePath, 'inner')).driver;
 
         // Assert
         expect(result).toEqual({ kind: 'missing-command', name: 'ghost' });
@@ -452,9 +456,11 @@ describe('resolvePathMergeSpec — the role of the merge', () => {
         // Arrange
         const ctx = createMemoryContext();
         await seed(ctx, '* -merge\n', withRecursive('text'));
+        const provider = await buildAttributeProvider(ctx);
+        const sut = resolvePathMergeSpec;
 
         // Act
-        const result = await chooseAs(ctx, 'inner');
+        const result = (await sut(ctx, provider, 'a.txt' as FilePath, 'inner')).driver;
 
         // Assert
         expect(result).toEqual({ kind: 'binary' });

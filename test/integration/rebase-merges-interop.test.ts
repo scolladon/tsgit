@@ -874,6 +874,30 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
     });
   });
 
+  describe('Given a merge whose branch and HEAD have two merge bases under diff.algorithm=histogram', () => {
+    describe('When both tools rebase it with merges and the merge conflicts under diff3', () => {
+      it('Then both stop with the same file and state', async () => {
+        // Arrange
+        const dirs = setUp('criss-histogram', (dir) => {
+          crissCross('1\nZ\n3\n')(dir);
+          dated(dir, 'config', 'merge.conflictStyle', 'diff3');
+          dated(dir, 'config', 'diff.algorithm', 'histogram');
+        });
+        const sut = rebaseBoth;
+
+        // Act
+        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(readFileSync(path.join(dirs.ours, 'f'), 'utf8')).toBe(
+          readFileSync(path.join(dirs.theirs, 'f'), 'utf8'),
+        );
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+  });
+
   describe('Given a recreated merge whose two merge bases share no ancestor', () => {
     describe('When both tools rebase it onto another base under diff3', () => {
       it('Then both stop with the empty tree block inside the merged common ancestors', async () => {

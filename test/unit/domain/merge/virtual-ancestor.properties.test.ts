@@ -1,6 +1,7 @@
 /**
- * Properties of the virtual base: no two entries share a path, and every
- * clean outcome survives as an entry of its own.
+ * Properties of the virtual base: no two entries share a path, every
+ * clean outcome survives as an entry of its own, merged bytes are kept and
+ * a deleted path leaves no entry.
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -26,7 +27,8 @@ const conflictType = fc.constantFrom(
   'binary',
 );
 
-const outcomeAt = (path: FilePath): fc.Arbitrary<MergeOutcome> =>
+/** `movedPath` is a path no outcome occupies, where a conflict may park a side. */
+const outcomeAt = (path: FilePath, movedPath: FilePath): fc.Arbitrary<MergeOutcome> =>
   fc.oneof(
     fc.record({ status: fc.constant('unchanged' as const), path: fc.constant(path), id, mode }),
     fc.record({
@@ -48,6 +50,8 @@ const outcomeAt = (path: FilePath): fc.Arbitrary<MergeOutcome> =>
         {
           type: conflictType,
           path: fc.constant(path),
+          ourPath: fc.constant(movedPath),
+          theirPath: fc.constant(movedPath),
           baseId: id,
           ourId: id,
           theirId: id,
@@ -64,13 +68,17 @@ const outcomeAt = (path: FilePath): fc.Arbitrary<MergeOutcome> =>
   );
 
 const outcomes = fc
-  .uniqueArray(fc.stringMatching(/^[a-z]{1,6}$/), { maxLength: 8 })
-  .chain((paths) => fc.tuple(...paths.map((p) => outcomeAt(p as FilePath))));
+  .uniqueArray(fc.stringMatching(/^[a-z]{1,6}$/), { maxLength: 16 })
+  .chain((paths) => {
+    const occupied = paths.slice(0, paths.length >> 1);
+    const parking = paths.slice(occupied.length);
+    return fc.tuple(...occupied.map((p, i) => outcomeAt(p as FilePath, parking[i] as FilePath)));
+  });
 
 describe('settleVirtualAncestor properties', () => {
   describe('Given an arbitrary merge result with unique paths', () => {
     describe('When settled', () => {
-      it('Then no two leaves share a path and clean outcomes keep their entry', () => {
+      it('Then no two leaves share a path, clean outcomes keep their entry and a deleted path has none', () => {
         // Arrange
         const sut = settleVirtualAncestor;
 
@@ -87,6 +95,16 @@ describe('settleVirtualAncestor properties', () => {
                   mode: outcome.mode,
                   id: outcome.id,
                 });
+              }
+              if (outcome.status === 'resolved-merged') {
+                expect(result).toContainEqual({
+                  path: outcome.path,
+                  mode: outcome.mode,
+                  bytes: outcome.bytes,
+                });
+              }
+              if (outcome.status === 'resolved-deleted') {
+                expect(paths).not.toContain(outcome.path);
               }
             }
           }),

@@ -99,6 +99,22 @@ const crossedThenUndone = async (undo: 'delete' | 'revert'): Promise<Context> =>
   return ctx;
 };
 
+/** `main` merges the two crossed tips of a criss-cross, and `dev` adds a file on top of it. */
+const crissCrossBehindDev = async (): Promise<Context> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  const make = maker(ctx);
+  const o = await make('O', { f: line('base') }, [], 1);
+  const m = await make('M', { f: line('M') }, [o], 2);
+  const d = await make('D', { f: line('D') }, [o], 3);
+  const crossed = await make('crossed', { f: line('M') }, [m, d], 4);
+  const other = await make('other', { f: line('D') }, [d, m], 4);
+  const main = await make('main', { f: line('M') }, [crossed, other], 5);
+  const dev = await make('dev', { f: line('M'), g: line('g') }, [main], 6);
+  await settle(ctx, main, dev);
+  return ctx;
+};
+
 const stageOneOf = async (ctx: Context, path: string): Promise<string | undefined> => {
   const entry = (await readIndex(ctx)).entries.find(
     (candidate) => candidate.path === path && candidate.flags.stage === 1,
@@ -193,14 +209,27 @@ describe('merge over the virtual merge base', () => {
         const sut = mergeRun;
 
         // Act
-        const result = await sut(ctx, {
-          rev: 'refs/heads/main',
-          author: AUTHOR,
-          committer: AUTHOR,
-        });
+        const result = await sut(ctx, { rev: 'main^1', author: AUTHOR, committer: AUTHOR });
 
         // Assert
         expect(result.kind).toBe('up-to-date');
+      });
+    });
+  });
+
+  describe('Given a head that is ahead of ours with a criss-cross behind it', () => {
+    describe('When merging it', () => {
+      it('Then ours fast-forwards to it', async () => {
+        // Arrange
+        const ctx = await crissCrossBehindDev();
+        const sut = mergeRun;
+
+        // Act
+        const result = await sut(ctx, { rev: 'dev', author: AUTHOR, committer: AUTHOR });
+
+        // Assert
+        expect(result.kind).toBe('fast-forward');
+        expect((await readIndex(ctx)).entries.map((entry) => entry.path)).toEqual(['f', 'g']);
       });
     });
   });
@@ -224,6 +253,35 @@ describe('merge over the virtual merge base', () => {
 
         // Assert
         expect(data).toEqual({ code: 'UNRELATED_HISTORIES' });
+      });
+    });
+  });
+
+  describe('Given two unrelated histories that both add the same file differently', () => {
+    describe('When merging them with unrelated histories allowed', () => {
+      it('Then the file conflicts without a common stage', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const make = maker(ctx);
+        await settle(
+          ctx,
+          await make('R1', { f: line('R1') }, [], 1),
+          await make('R2', { f: line('R2') }, [], 2),
+        );
+        const sut = mergeRun;
+
+        // Act
+        const result = await sut(ctx, {
+          rev: 'dev',
+          allowUnrelatedHistories: true,
+          author: AUTHOR,
+          committer: AUTHOR,
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await stageOneOf(ctx, 'f')).toBeUndefined();
       });
     });
   });

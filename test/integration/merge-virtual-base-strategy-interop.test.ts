@@ -14,7 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { GIT_AVAILABLE, git, lsStage, makePeerPair, type PeerPair } from './interop-helpers.js';
-import { onDisk, stagesOf } from './merge-twin-fixtures.js';
+import { autoMergeOf, onDisk, stagesOf } from './merge-twin-fixtures.js';
 import {
   buildHistory,
   EPOCH,
@@ -98,6 +98,7 @@ const stateOf = (dir: string) => {
     files: Object.fromEntries(names.map((name) => [name, onDisk(dir, name)])),
     stopped: existsSync(path.join(dir, '.git', 'MERGE_HEAD')),
     message: existsSync(message) ? readFileSync(message, 'latin1') : undefined,
+    autoMerge: autoMergeOf(dir),
   };
 };
 
@@ -199,6 +200,22 @@ const ROWS: ReadonlyArray<Row> = [
     title: 'a subtree merge where D is the older base',
     spec: s10('D-older'),
     attempt: { options: ['subtree'] },
+    exitCode: 1,
+    check: stages({ 'sub/f': '123' }),
+  },
+  {
+    id: 'U1s',
+    title: 'a -s subtree merge where M is the older base',
+    spec: s10('M-older'),
+    attempt: { strategy: 'subtree' },
+    exitCode: 1,
+    check: stages({ 'sub/f': '123' }),
+  },
+  {
+    id: 'U1ds',
+    title: 'a -s subtree merge where D is the older base',
+    spec: s10('D-older'),
+    attempt: { strategy: 'subtree' },
     exitCode: 1,
     check: stages({ 'sub/f': '123' }),
   },

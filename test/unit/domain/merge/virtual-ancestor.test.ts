@@ -25,8 +25,8 @@ const resultOf = (outcomes: ReadonlyArray<MergeOutcome>): TreeMergeResult => ({
   cleanMerge: false,
 });
 
-const settle = (type: ConflictType, rest: Partial<MergeConflict>) =>
-  settleVirtualAncestor(resultOf([{ status: 'conflict', conflict: { type, path: P, ...rest } }]));
+const conflictOf = (type: ConflictType, rest: Partial<MergeConflict>): TreeMergeResult =>
+  resultOf([{ status: 'conflict', conflict: { type, path: P, ...rest } }]);
 
 describe('settleVirtualAncestor', () => {
   describe('Given clean outcomes', () => {
@@ -68,9 +68,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the bytes leaf carries the merged mode', () => {
         // Arrange
         const conflict = { conflictContent: BYTES, mergedMode: EXE, ourMode: REG, ourId: ID_A };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle(type, conflict);
+        const result = sut(conflictOf(type, conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: EXE, bytes: BYTES }]);
@@ -81,9 +82,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the id leaf is the merged blob', () => {
         // Arrange
         const conflict = { mergedId: ID_B, mergedMode: EXE, ourMode: REG, ourId: ID_A };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle(type, conflict);
+        const result = sut(conflictOf(type, conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: EXE, id: ID_B }]);
@@ -94,9 +96,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the leaf takes our mode', () => {
         // Arrange
         const conflict = { mergedId: ID_B, ourMode: REG, theirMode: EXE };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle(type, conflict);
+        const result = sut(conflictOf(type, conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: REG, id: ID_B }]);
@@ -107,9 +110,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the leaf is our blob', () => {
         // Arrange
         const conflict = { ourId: ID_A, ourMode: REG, theirId: ID_C, theirMode: EXE };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle(type, conflict);
+        const result = sut(conflictOf(type, conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: REG, id: ID_A }]);
@@ -120,9 +124,10 @@ describe('settleVirtualAncestor', () => {
       it('Then there is no leaf', () => {
         // Arrange
         const conflict = { ourMode: REG };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle(type, conflict);
+        const result = sut(conflictOf(type, conflict));
 
         // Assert
         expect(result).toEqual([]);
@@ -133,9 +138,10 @@ describe('settleVirtualAncestor', () => {
       it('Then there is no leaf', () => {
         // Arrange
         const conflict = { ourId: ID_A, conflictContent: BYTES };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle(type, conflict);
+        const result = sut(conflictOf(type, conflict));
 
         // Assert
         expect(result).toEqual([]);
@@ -154,9 +160,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the leaf is the base entry', () => {
         // Arrange
         const conflict = { baseId: ID_D, baseMode: EXE, ourId: ID_A, ourMode: REG };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle(type, conflict);
+        const result = sut(conflictOf(type, conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: EXE, id: ID_D }]);
@@ -167,9 +174,10 @@ describe('settleVirtualAncestor', () => {
       it('Then there is no leaf', () => {
         // Arrange
         const conflict = { ourId: ID_A, ourMode: REG, theirId: ID_B, theirMode: EXE };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle(type, conflict);
+        const result = sut(conflictOf(type, conflict));
 
         // Assert
         expect(result).toEqual([]);
@@ -182,9 +190,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the leaf sits at their recorded path', () => {
         // Arrange
         const conflict = { theirPath: OTHER, theirId: ID_B, theirMode: EXE, ourId: ID_A };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle('file-directory', conflict);
+        const result = sut(conflictOf('file-directory', conflict));
 
         // Assert
         expect(result).toEqual([{ path: OTHER, mode: EXE, id: ID_B }]);
@@ -195,9 +204,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the leaf sits at our recorded path', () => {
         // Arrange
         const conflict = { ourPath: OTHER, ourId: ID_A, ourMode: REG };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle('file-directory', conflict);
+        const result = sut(conflictOf('file-directory', conflict));
 
         // Assert
         expect(result).toEqual([{ path: OTHER, mode: REG, id: ID_A }]);
@@ -214,9 +224,10 @@ describe('settleVirtualAncestor', () => {
           baseId: ID_C,
           baseMode: REG,
         };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle('file-directory', conflict);
+        const result = sut(conflictOf('file-directory', conflict));
 
         // Assert
         expect(result).toEqual([{ path: OTHER, mode: REG, id: ID_C }]);
@@ -227,9 +238,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the leaf sits at the conflict path', () => {
         // Arrange
         const conflict = { ourId: ID_A, ourMode: REG };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle('file-directory', conflict);
+        const result = sut(conflictOf('file-directory', conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: REG, id: ID_A }]);
@@ -248,9 +260,10 @@ describe('settleVirtualAncestor', () => {
           baseId: ID_C,
           baseMode: FILE_MODE.REGULAR,
         };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle('rename-delete', conflict);
+        const result = sut(conflictOf('rename-delete', conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: REG, id: ID_C }]);
@@ -267,9 +280,10 @@ describe('settleVirtualAncestor', () => {
           baseId: ID_D,
           baseMode: REG,
         };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle('rename-delete', conflict);
+        const result = sut(conflictOf('rename-delete', conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: REG, id: ID_D }]);
@@ -282,9 +296,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the leaf holds them', () => {
         // Arrange
         const conflict = { conflictContent: BYTES, ourMode: REG, ourId: ID_A };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle('rename-rename', conflict);
+        const result = sut(conflictOf('rename-rename', conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: REG, bytes: BYTES }]);
@@ -295,9 +310,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the leaf is our blob', () => {
         // Arrange
         const conflict = { ourId: ID_A, ourMode: REG, theirMode: EXE };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle('rename-rename', conflict);
+        const result = sut(conflictOf('rename-rename', conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: REG, id: ID_A }]);
@@ -308,9 +324,10 @@ describe('settleVirtualAncestor', () => {
       it('Then the leaf is their blob', () => {
         // Arrange
         const conflict = { theirId: ID_B, theirMode: EXE, ourMode: REG };
+        const sut = settleVirtualAncestor;
 
         // Act
-        const result = settle('rename-rename', conflict);
+        const result = sut(conflictOf('rename-rename', conflict));
 
         // Assert
         expect(result).toEqual([{ path: P, mode: EXE, id: ID_B }]);

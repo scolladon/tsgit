@@ -154,7 +154,8 @@ const objectIsMissing = async (ctx: Context, id: ObjectId): Promise<boolean> => 
     await readObject(ctx, id);
     return false;
   } catch (error) {
-    return (error as { data?: { code?: string } }).data?.code === 'OBJECT_NOT_FOUND';
+    if ((error as { data?: { code?: string } }).data?.code !== 'OBJECT_NOT_FOUND') throw error;
+    return true;
   }
 };
 
