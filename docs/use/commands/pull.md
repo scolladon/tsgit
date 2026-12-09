@@ -68,7 +68,8 @@ The fetch runs with git's `--update-head-ok`, so a `ref` such as `main:main` may
 A merging pull reads `branch.<branch>.mergeoptions` through `merge`, as git's `git merge` child
 does: only the options the pull itself settles (`fastForward`, `squash`, `commit`, `strategy`,
 `message`, `log`, `autostash`, `allowUnrelatedHistories: true`) are passed over them. See
-[merge](merge.md#branchbranchmergeoptions).
+[merge](merge.md#branchbranchmergeoptions). A merging pull takes the same virtual merge base as
+`merge` when the two heads have several merge bases (see [merge bases](merge.md#merge-bases)).
 
 ## Choosing how to reconcile
 

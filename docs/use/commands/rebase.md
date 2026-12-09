@@ -170,7 +170,10 @@ runs git's `--rebase-merges` todo instead of flattening the branch:
   checkout left alone. A `pick` or `merge` whose parents are unchanged fast-forwards
   (`rebase: fast-forward`). Otherwise `merge -C` merges HEAD with the label and
   commits with the original message and author (`rebase (merge): <subject>`); a
-  label HEAD already contains leaves the merge out.
+  label HEAD already contains leaves the merge out. The merge runs over every
+  merge base of HEAD and the label: with several (a criss-cross) they are merged
+  into the same virtual base as in [`merge`](merge.md#merge-bases), labels
+  included.
 - **Merge conflict.** Stops with `MERGE_HEAD` (no line feed), `MERGE_MODE`
   (`no-ff`), `MERGE_MSG` and `message` holding the original message, an empty
   `patch`, and the merge recorded in `rewritten-list` against HEAD, as git does.
