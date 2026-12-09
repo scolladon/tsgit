@@ -58,14 +58,18 @@ const discardFailedWrite = async (
  * propagates, even when that removal fails too. Returns the path. The file takes the file system's default mode:
  * the `FileSystem` port's exclusive write carries no mode, so git's `0600` is
  * not applied.
+ *
+ * `leaf` is a path appended after the random characters — git's `mkdtemp` directory
+ * holding a file of a given name; the exclusive write creates that directory.
  */
 export const stageTempFile = async (
   ctx: Context,
   stem: string,
   data: Uint8Array,
+  leaf = '',
 ): Promise<string> => {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    const candidate = `${stem}${randomSuffix()}`;
+    const candidate = `${stem}${randomSuffix()}${leaf}`;
     try {
       await ctx.fs.writeExclusive(candidate, data);
       return candidate;
@@ -74,5 +78,5 @@ export const stageTempFile = async (
       return discardFailedWrite(ctx, candidate, error);
     }
   }
-  throw fileExists(`${stem}${TEMPLATE_SUFFIX}`);
+  throw fileExists(`${stem}${TEMPLATE_SUFFIX}${leaf}`);
 };

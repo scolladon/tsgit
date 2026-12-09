@@ -20,7 +20,7 @@
  *   unique:         a textconv driver transforms both diff sides to git's own bytes while the structured change keeps its raw oids
  *   interopSurface: diff
  */
-import { chmod, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -521,6 +521,136 @@ describe.skipIf(!GIT_AVAILABLE)('textconv driver that cannot run', () => {
         // Assert
         expect(peer.exitCode).toBe(128);
         expect(result).toEqual(expected);
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('textconv driver under a repository path holding a space', () => {
+  let scratch = '';
+  let spaced = '';
+  let spacedCtx: ReturnType<typeof createNodeContext>;
+  let script = '';
+  let records = '';
+  let edit: CommitPair;
+  let rename: CommitPair;
+
+  const commit = (message: string, epoch: number): string => {
+    runGit(['-C', spaced, 'commit', '-q', '-a', '-m', message], { env: dateEnv(epoch) });
+    return git(spaced, 'rev-parse', 'HEAD').trim();
+  };
+
+  beforeAll(async () => {
+    scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-textconv-space-')));
+    spaced = path.join(scratch, 'a repo');
+    script = path.join(scratch, 'record.sh');
+    records = path.join(scratch, 'records');
+    await writeFile(
+      script,
+      [
+        '#!/bin/sh',
+        'echo "argc=$# base=$(basename "$1") exists=$(test -f "$1" && echo y || echo n)" >> "$RECORDS"',
+        'cat "$1"',
+        '',
+      ].join('\n'),
+    );
+    await chmod(script, 0o755);
+    runGit(['init', '-q', '-b', 'main', spaced]);
+    runGit(['-C', spaced, 'config', 'diff.rec.textconv', `RECORDS=${records} ${script}`]);
+    await writeFile(path.join(spaced, '.gitattributes'), '*.txt diff=rec\n');
+    await mkdir(path.join(spaced, 'd'));
+    await writeFile(path.join(spaced, 'd', 'f.txt'), 'one\n');
+    await writeFile(path.join(spaced, 'old.txt'), 'l1\nl2\nl3\nl4\nl5\nl6\n');
+    runGit(['-C', spaced, 'add', '.']);
+    const base = commit('base', 1_700_050_000);
+    await writeFile(path.join(spaced, 'd', 'f.txt'), 'two\n');
+    const edited = commit('edit', 1_700_050_001);
+    edit = { from: base, to: edited };
+    runGit(['-C', spaced, 'mv', 'old.txt', 'new.txt']);
+    await writeFile(path.join(spaced, 'new.txt'), 'l1\nl2\nl3\nl4\nl5\nl6x\n');
+    runGit(['-C', spaced, 'add', '.']);
+    rename = { from: edited, to: commit('rename', 1_700_050_002) };
+    spacedCtx = createNodeContext({ workDir: spaced });
+  }, SETUP_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(scratch, { recursive: true, force: true });
+  });
+
+  /** What the driver saw on each run, one line per side, in run order. */
+  const recordedBy = async (run: () => Promise<unknown>): Promise<ReadonlyArray<string>> => {
+    await rm(records, { force: true });
+    await run();
+    return (await readFile(records, 'utf8')).split('\n').filter((line) => line !== '');
+  };
+
+  const renderedPatch = async (from: string, to: string): Promise<string> =>
+    reconstructPatch(spacedCtx, await diff(spacedCtx, { from, to, recursive: true }));
+
+  describe.each([
+    { label: 'an edit of a nested file', pair: () => edit, seen: 2 },
+    { label: 'a rename with an edit', pair: () => rename, seen: 2 },
+  ])('Given $label and a driver recording its argv', ({ pair, seen }) => {
+    describe('When both tools diff the commits', () => {
+      it('Then the driver sees one existing file named after the side basename, as under git', async () => {
+        // Arrange
+        const { from, to } = pair();
+        const sut = renderedPatch;
+
+        // Act
+        const ours = await recordedBy(() => sut(from, to));
+        const peer = await recordedBy(async () =>
+          git(spaced, 'diff', '--no-ext-diff', '--textconv', from, to),
+        );
+
+        // Assert
+        expect(peer).toHaveLength(seen);
+        expect([...ours].sort()).toEqual([...peer].sort());
+        expect(peer.every((line) => line.startsWith('argc=1 ') && line.endsWith('exists=y'))).toBe(
+          true,
+        );
+      });
+    });
+  });
+
+  describe('Given a cat driver', () => {
+    beforeAll(() => {
+      runGit(['-C', spaced, 'config', 'diff.rec.textconv', 'cat']);
+    });
+
+    describe('When both tools diff the edit', () => {
+      it('Then the patch is git diff --textconv byte-for-byte', async () => {
+        // Arrange
+        const { from, to } = edit;
+        const peer = git(spaced, 'diff', '--no-ext-diff', '--textconv', '--no-color', from, to);
+
+        // Act
+        const result = await reconstructPatch(
+          spacedCtx,
+          await diff(spacedCtx, { from, to, recursive: true }),
+        );
+
+        // Assert
+        expect(peer).toContain('-one\n+two\n');
+        expect(result).toBe(peer);
+      });
+
+      it('Then ignoring whitespace keeps the change git keeps', async () => {
+        // Arrange
+        const { from, to } = edit;
+        const peer = git(spaced, 'diff', '--no-ext-diff', '--name-only', '-w', from, to).trim();
+
+        // Act
+        const result = await diff(spacedCtx, {
+          from,
+          to,
+          recursive: true,
+          ignoreWhitespace: 'all',
+        });
+
+        // Assert
+        expect(peer).toBe('d/f.txt');
+        expect(nameStatusFrom(result)).toEqual(['M\td/f.txt']);
       });
     });
   });

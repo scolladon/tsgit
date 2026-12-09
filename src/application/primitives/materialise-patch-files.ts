@@ -4,7 +4,7 @@ import type { DiffChange, PatchFile } from '../../domain/diff/index.js';
 import { isGitlink } from '../../domain/diff/index.js';
 import { isBinary } from '../../domain/diff/line-diff.js';
 import { MAX_SCORE } from '../../domain/diff/similarity.js';
-import type { FileMode, ObjectId } from '../../domain/objects/index.js';
+import type { FileMode, FilePath, ObjectId } from '../../domain/objects/index.js';
 import type { CommandRunner } from '../../ports/command-runner.js';
 import type { Context } from '../../ports/context.js';
 import { applyTextconv } from './apply-textconv.js';
@@ -57,14 +57,6 @@ async function resolveSide(ctx: Context, mode: FileMode, id: ObjectId): Promise<
   if (isGitlink(mode)) return synthesizeGitlink(id);
   const blob = await readBlob(ctx, id);
   return blob.content;
-}
-
-/**
- * Sanitize a file path for use as a filesystem-safe temp-file token.
- * Replaces every non-alphanumeric character with `_`, keeps at most 64 chars.
- */
-function sanitizePath(filePath: string): string {
-  return filePath.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 64);
 }
 
 /** Bundled override/textconv config — only present when applyTextconv is enabled.
@@ -143,11 +135,13 @@ async function resolveOverrideAndCommand(
   return { pair, command };
 }
 
-/**
- * Apply textconv when a runner and command are available and the mode is not
- * a gitlink. The temp file receives a unique token derived from the change path
- * and side so concurrent invocations on different files never collide.
- */
+/** The path a side of `change` holds: git names the driver's input after it. */
+const sidePath = (change: DiffChange, side: 'old' | 'new'): FilePath => {
+  if (side === 'old') return 'oldPath' in change ? change.oldPath : primaryPath(change);
+  return 'newPath' in change ? change.newPath : primaryPath(change);
+};
+
+/** Apply textconv when a runner and command are available and the mode is not a gitlink. */
 async function maybeTextconv(
   ctx: Context,
   runner: CommandRunner,
@@ -158,8 +152,7 @@ async function maybeTextconv(
   raw: Uint8Array,
 ): Promise<Uint8Array> {
   if (isGitlink(mode)) return raw;
-  const token = `${side}_${sanitizePath(primaryPath(change))}`;
-  return applyTextconv(ctx, runner, command, raw, token);
+  return applyTextconv(ctx, runner, command, raw, sidePath(change, side));
 }
 
 /** Spread `BinaryOverridePair` fields into a `PatchFile` conditionally. */
