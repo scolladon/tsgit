@@ -55,6 +55,7 @@ import {
   type StopContext,
   type StopOutcome,
   stopSequence,
+  stopThenRethrow,
   toConflictList,
 } from './internal/replay-sequence.js';
 import {
@@ -231,7 +232,15 @@ const runSequence = async (
       throw REVERT_COMMAND.refuseMerge(source);
     }
     const { cData } = read;
-    const outcome = await applyOneRevert(ctx, source, cData, ourId);
+    const outcome = await applyOneRevert(ctx, source, cData, ourId).catch((failure: unknown) =>
+      stopThenRethrow(
+        ctx,
+        REVERT_COMMAND,
+        failure,
+        { seq, remaining: todo.slice(i), currentHead: ourId },
+        REVERT_SEQUENCER_OPTS,
+      ),
+    );
     if (outcome.kind === 'committed') {
       applied.push({ source, created: outcome.id });
       ourId = outcome.id;

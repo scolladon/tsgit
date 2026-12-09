@@ -8,6 +8,7 @@
  */
 import { noOperationInProgress, workingTreeDirty } from '../../../domain/commands/error.js';
 import { type TsgitError, unsupportedOperation } from '../../../domain/error.js';
+import { errorDataCode } from '../../../domain/error-data-code.js';
 import type { GitIndex } from '../../../domain/git-index/index.js';
 import { viewOfEscaped } from '../../../domain/git-index/index-path-key.js';
 import type { ConflictType, MergeConflict, MergeLabels } from '../../../domain/merge/index.js';
@@ -345,6 +346,24 @@ export const stopSequence = async (
     currentHead: stop.currentHead,
     opts,
   });
+};
+
+/**
+ * A replay whose merge strategy failed stops the sequence on that commit, as git's
+ * `fatal: ... failed` leaves it: the sequencer rescheduled, no stop marker.
+ * Any other failure leaves the sequence as it was.
+ */
+export const stopThenRethrow = async (
+  ctx: Context,
+  command: ReplayCommand,
+  failure: unknown,
+  stop: Pick<StopContext, 'seq' | 'remaining' | 'currentHead'>,
+  opts: SequencerOpts,
+): Promise<never> => {
+  if (errorDataCode(failure) === 'MERGE_STRATEGY_FAILED') {
+    await stopSequence(ctx, command, stop, opts);
+  }
+  throw failure;
 };
 
 /** How a replayed commit stops a sequence: on a conflict, or changing nothing. */

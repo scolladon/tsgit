@@ -25,8 +25,8 @@
  *   unique:         the revert todo verb and the Revert message embedding the reverted oid survive a handover between the two tools
  *   interopSurface: sequencer
  */
-import { existsSync, writeFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cp, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
@@ -524,6 +524,137 @@ describe.skipIf(!GIT_AVAILABLE)('revert interop — local changes to a conflicte
         expect(onDisk(pair.peer, 'f')).toBe(row.expected);
         expect(revertState(pair.ours)).toEqual(revertState(pair.peer));
       });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('revert interop — a driver that leaves no output', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('revert-driver-no-output');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  /** `c1` edits `f`, which `c4` edits again, so reverting `c1` runs the driver. */
+  const buildDrivenRange = async (): Promise<ReadonlyArray<string>> => {
+    const { peer } = pair;
+    const edit = (file: string, text: string, tag: string): void => {
+      writeFileSync(path.join(peer, file), `${text}\n`);
+      git(peer, 'add', file);
+      gitCommit(peer, tag);
+      git(peer, 'tag', tag);
+    };
+    runGit(['init', '-q', '-b', 'main', peer]);
+    configGit(peer);
+    writeFileSync(path.join(peer, '.gitattributes'), 'f merge=custom\n');
+    for (const file of ['f', 'g', 'h']) writeFileSync(path.join(peer, file), 'O\n');
+    git(peer, 'add', '.');
+    gitCommit(peer, 'base');
+    edit('f', 'A', 'c1');
+    edit('g', '1', 'c2');
+    edit('h', '1', 'c3');
+    edit('f', 'B', 'c4');
+    git(peer, 'config', 'merge.custom.driver', 'rm %A');
+    await cp(peer, pair.ours, { recursive: true });
+    return ['c3', 'c1', 'c2'].map((tag) => git(peer, 'rev-parse', tag).trim());
+  };
+
+  const bothRevert = async (): Promise<{ gitExit: number; outcome: string | undefined }> => {
+    const commits = await buildDrivenRange();
+    const gitRun = tryRunGitWithExit(['-C', pair.peer, 'revert', ...commits]);
+    const repo = await openRepository({ cwd: pair.ours });
+    const outcome = await repo.revert.run({ commits }).then(
+      () => undefined,
+      (error: unknown) => errorDataCode(error),
+    );
+    await repo.dispose();
+    return { gitExit: gitRun.exitCode, outcome };
+  };
+
+  /** The sequencer files, with the revert of `c3` named `<HEAD>` and the todo's oids cut to git's 7 characters. */
+  const stopOf = (dir: string) => {
+    const head = git(dir, 'rev-parse', 'HEAD').trim();
+    const at = path.join(dir, '.git', 'sequencer');
+    return {
+      reverted: git(dir, 'log', '--format=%s %P', '-2').replaceAll(head, '<HEAD>'),
+      revertHead: existsSync(path.join(dir, '.git', 'REVERT_HEAD')),
+      files: existsSync(at)
+        ? Object.fromEntries(
+            readdirSync(at)
+              .sort()
+              .map((name) => [
+                name,
+                readFileSync(path.join(at, name), 'utf8')
+                  .replaceAll(head, '<HEAD>')
+                  .replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/g, '$1'),
+              ]),
+          )
+        : undefined,
+    };
+  };
+
+  /** The end state without commit ids, which carry the committer's clock. */
+  const endOf = (dir: string) => ({
+    tree: git(dir, 'rev-parse', 'HEAD^{tree}'),
+    subjects: git(dir, 'log', '--format=%s', '-4'),
+    sequencer: existsSync(path.join(dir, '.git', 'sequencer')),
+    revertHead: existsSync(path.join(dir, '.git', 'REVERT_HEAD')),
+    status: git(dir, 'status', '--short'),
+  });
+
+  describe('Given a driver that removes %A, When both tools revert the first commit of a sequence', () => {
+    it('Then both stop on it with the sequencer rescheduled as git leaves it', async () => {
+      // Arrange
+      const sut = bothRevert;
+
+      // Act
+      const result = await sut();
+
+      // Assert
+      expect(result).toEqual({ gitExit: 128, outcome: 'MERGE_STRATEGY_FAILED' });
+      expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+      expect(Object.keys(stopOf(pair.peer).files ?? {})).toEqual(['abort-safety', 'head', 'todo']);
+      expect(stopOf(pair.peer).revertHead).toBe(false);
+    });
+
+    it('Then --continue drops the failed revert and reverts the rest in both', async () => {
+      // Arrange
+      await bothRevert();
+      for (const dir of [pair.peer, pair.ours])
+        git(dir, 'config', 'merge.custom.driver', 'cp %B %A');
+      const repo = await openRepository({ cwd: pair.ours });
+      const sut = repo.revert;
+
+      // Act
+      const gitRun = tryRunGitWithExit(['-C', pair.peer, 'revert', '--continue']);
+      const result = await sut.continue();
+      await repo.dispose();
+
+      // Assert
+      expect(gitRun.exitCode).toBe(0);
+      expect(result.kind).toBe('reverted');
+      expect(endOf(pair.ours)).toEqual(endOf(pair.peer));
+    });
+
+    it('Then --abort restores the original HEAD in both', async () => {
+      // Arrange
+      await bothRevert();
+      const repo = await openRepository({ cwd: pair.ours });
+      const sut = repo.revert;
+
+      // Act
+      const gitRun = tryRunGitWithExit(['-C', pair.peer, 'revert', '--abort']);
+      await sut.abort();
+      await repo.dispose();
+
+      // Assert
+      expect(gitRun.exitCode).toBe(0);
+      expect(endOf(pair.ours)).toEqual(endOf(pair.peer));
+      expect(endOf(pair.peer).sequencer).toBe(false);
     });
   });
 });

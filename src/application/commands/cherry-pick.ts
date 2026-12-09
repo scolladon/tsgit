@@ -8,7 +8,6 @@
  */
 import { cherryPickMergeNoMainline } from '../../domain/commands/error.js';
 import { sortedRecordedPaths } from '../../domain/diff/index.js';
-import { errorDataCode } from '../../domain/error-data-code.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import type { CommitData } from '../../domain/objects/commit.js';
 import { subjectLine } from '../../domain/objects/commit-message.js';
@@ -58,6 +57,7 @@ import {
   type SequenceState,
   type StopContext,
   stopSequence,
+  stopThenRethrow,
   toConflictList,
 } from './internal/replay-sequence.js';
 import { isSequence, type SequencerRevisions } from './internal/sequencer-revisions.js';
@@ -172,7 +172,13 @@ const runSequence = async (
     }
     const { cData } = read;
     const outcome = await applyOnePick(ctx, source, cData, ourId, opts).catch((failure: unknown) =>
-      stopThenRethrow(ctx, failure, { seq, remaining: todo.slice(i), currentHead: ourId }, opts),
+      stopThenRethrow(
+        ctx,
+        CHERRY_PICK_COMMAND,
+        failure,
+        { seq, remaining: todo.slice(i), currentHead: ourId },
+        sequencerOptsOf(opts),
+      ),
     );
     if (outcome.kind === 'committed') {
       applied.push({ source, created: outcome.id });
@@ -188,23 +194,6 @@ const runSequence = async (
   }
   await clearSequencer(ctx);
   return { kind: 'picked', commits: applied };
-};
-
-/**
- * A pick whose merge strategy failed stops the sequence on that pick, as git's
- * `fatal: cherry-pick failed` leaves it: the sequencer rescheduled, no `CHERRY_PICK_HEAD`.
- * Any other failure leaves the sequence as it was.
- */
-const stopThenRethrow = async (
-  ctx: Context,
-  failure: unknown,
-  stop: Pick<StopContext, 'seq' | 'remaining' | 'currentHead'>,
-  opts: PickOptions,
-): Promise<never> => {
-  if (errorDataCode(failure) === 'MERGE_STRATEGY_FAILED') {
-    await stopSequence(ctx, CHERRY_PICK_COMMAND, stop, sequencerOptsOf(opts));
-  }
-  throw failure;
 };
 
 /** Persist a conflict/empty stop (markers + sequencer for a multi-pick) and shape the result. */

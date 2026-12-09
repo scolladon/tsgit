@@ -8,9 +8,11 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { rebaseRun } from '../../../../src/application/commands/rebase.js';
+import { revertRun } from '../../../../src/application/commands/revert.js';
+import { readCommitData } from '../../../../src/application/primitives/internal/read-commit-data.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
-import type { AuthorIdentity, RefName } from '../../../../src/domain/objects/index.js';
+import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
 const author: AuthorIdentity = {
@@ -58,6 +60,11 @@ const dataOf = (run: () => Promise<unknown>): Promise<unknown> =>
     () => undefined,
     (error: unknown) => (error as TsgitError).data,
   );
+
+const parentOf = async (ctx: Context, id: ObjectId): Promise<ObjectId> => {
+  const { parents } = await readCommitData(ctx, id);
+  return parents[0] as ObjectId;
+};
 
 const leftAtTop = async (ctx: Context): Promise<string[]> =>
   (await ctx.fs.readdir(`${ctx.layout.workDir}`))
@@ -122,6 +129,31 @@ describe('a merge driver that leaves no output', () => {
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/REBASE_HEAD`)).toBe(`${pick}\n`);
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/rebase-merge/msgnum`)).toBe('1\n');
         expect(await leftAtTop(ctx)).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a sequence of two reverts, the first of which runs the driver', () => {
+    describe('When revert runs', () => {
+      it('Then it fails the strategy and leaves both reverts scheduled with no REVERT_HEAD', async () => {
+        // Arrange
+        const ctx = await divergedRepo();
+        await commitFile(ctx, 'again\n');
+        const second = await resolveRef(ctx, HEAD);
+        const first = await parentOf(ctx, second);
+        const sut = revertRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [first, second] }));
+
+        // Assert
+        expect(data).toEqual({ code: 'MERGE_STRATEGY_FAILED', strategy: 'ort' });
+        const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
+        expect(todo.split('\n').filter((line) => line !== '')).toEqual([
+          expect.stringMatching(new RegExp(`^revert ${first.slice(0, 7)}`)),
+          expect.stringMatching(new RegExp(`^revert ${second.slice(0, 7)}`)),
+        ]);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/REVERT_HEAD`)).toBe(false);
       });
     });
   });
