@@ -65,3 +65,15 @@ export const STASH_LABELS: MergeLabels = {
  * operation passes real labels; this only covers direct primitive callers.
  */
 export const DEFAULT_MERGE_LABELS: MergeLabels = { ours: 'ours', theirs: 'theirs', base: '' };
+
+/** The ancestor label git gives a merge with no merge base. */
+export const EMPTY_TREE_LABEL = 'empty tree';
+
+/** The ancestor label git gives a base that is itself a merge of several merge bases. */
+export const MERGED_COMMON_ANCESTORS = 'merged common ancestors';
+
+/** The side labels git names the two branches of an inner merge of merge bases. */
+export const INNER_LABELS = {
+  ours: 'Temporary merge branch 1',
+  theirs: 'Temporary merge branch 2',
+} as const;
