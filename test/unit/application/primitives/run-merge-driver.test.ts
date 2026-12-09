@@ -20,12 +20,15 @@ const baseInput = {
   labels: { ours: 'HEAD', theirs: 'feature', base: 'main' },
 };
 
+/** The three `%O %A %B` words of a request made with the default `%O %A %B` command. */
+const namesOf = (req: CommandRequest): string[] => req.command.split(' ').slice(0, 3);
+
 /** Driver that copies the `%O` file onto the `%A` output and exits 0. */
 const copyBaseToOutput =
   (ctx: Context) =>
   async (req: CommandRequest): Promise<number> => {
     const [o, a] = req.command.split(' ');
-    await ctx.fs.write(a as string, await ctx.fs.read(o as string));
+    await ctx.fs.write(`${req.cwd}/${a}`, await ctx.fs.read(`${req.cwd}/${o}`));
     return 0;
   };
 
@@ -56,7 +59,7 @@ describe('runMergeDriver', () => {
         const runner = new MemoryCommandRunner(async (req) => {
           captured = req.command;
           const a = req.command.split(' ')[0] as string;
-          await ctx.fs.write(a, enc('x'));
+          await ctx.fs.write(`${req.cwd}/${a}`, enc('x'));
           return 0;
         });
 
@@ -83,7 +86,7 @@ describe('runMergeDriver', () => {
         const ctx = createMemoryContext();
         const runner = new MemoryCommandRunner(async (req) => {
           const a = req.command.split(' ')[1] as string;
-          await ctx.fs.write(a, enc('<<< markers'));
+          await ctx.fs.write(`${req.cwd}/${a}`, enc('<<< markers'));
           return 1;
         });
 
@@ -116,7 +119,7 @@ describe('runMergeDriver', () => {
 
   describe('Given a completed driver run', () => {
     describe('When it finishes', () => {
-      it('Then the temp files are removed', async () => {
+      it('Then no temp file is left at the work-tree top', async () => {
         // Arrange
         const ctx = createMemoryContext();
         const runner = new MemoryCommandRunner(copyBaseToOutput(ctx));
@@ -125,9 +128,109 @@ describe('runMergeDriver', () => {
         await runMergeDriver(ctx, runner, baseInput);
 
         // Assert
-        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_DRIVER_O`)).toBe(false);
-        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_DRIVER_A`)).toBe(false);
-        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_DRIVER_B`)).toBe(false);
+        for (const name of namesOf(runner.calls[0] as CommandRequest)) {
+          expect(await ctx.fs.exists(`${ctx.layout.workDir}/${name}`)).toBe(false);
+        }
+      });
+    });
+  });
+
+  describe('Given a driver that fails', () => {
+    describe('When it throws', () => {
+      it('Then the failure propagates and no temp file is left', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const runner = new MemoryCommandRunner(async () => {
+          throw new Error('driver crashed');
+        });
+
+        // Act
+        const attempt = runMergeDriver(ctx, runner, baseInput);
+
+        // Assert
+        await expect(attempt).rejects.toThrow('driver crashed');
+        const [name] = namesOf(runner.calls[0] as CommandRequest);
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/${name}`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a driver that removes its own output file', () => {
+    describe('When the merge reads it back', () => {
+      it('Then the missing output surfaces as a failure and the other temp files are removed', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const runner = new MemoryCommandRunner(async (req) => {
+          await ctx.fs.rm(`${req.cwd}/${req.command.split(' ')[1]}`);
+          return 0;
+        });
+
+        // Act
+        const attempt = runMergeDriver(ctx, runner, baseInput);
+
+        // Assert
+        await expect(attempt).rejects.toMatchObject({ data: { code: 'FILE_NOT_FOUND' } });
+        for (const name of namesOf(runner.calls[0] as CommandRequest)) {
+          expect(await ctx.fs.exists(`${ctx.layout.workDir}/${name}`)).toBe(false);
+        }
+      });
+    });
+  });
+
+  describe('Given the %O %A %B placeholders', () => {
+    describe('When the command is substituted', () => {
+      it('Then each is a distinct relative .merge_file_ name matching git', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const runner = new MemoryCommandRunner();
+
+        // Act
+        await runMergeDriver(ctx, runner, baseInput);
+
+        // Assert
+        const names = namesOf(runner.calls[0] as CommandRequest);
+        expect(names).toHaveLength(3);
+        for (const name of names) expect(name).toMatch(/^\.merge_file_[A-Za-z0-9]{6}$/);
+        expect(new Set(names).size).toBe(3);
+      });
+    });
+  });
+
+  describe('Given a driver running', () => {
+    describe('When it inspects the work-tree top', () => {
+      it('Then each temp file holds its version there', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const seen: string[] = [];
+        const runner = new MemoryCommandRunner(async (req) => {
+          for (const name of namesOf(req)) seen.push(dec(await ctx.fs.read(`${req.cwd}/${name}`)));
+          return 0;
+        });
+
+        // Act
+        await runMergeDriver(ctx, runner, baseInput);
+
+        // Assert
+        expect(seen).toEqual(['BASE', 'OURS', 'THEIRS']);
+      });
+    });
+  });
+
+  describe('Given a driver that rewrites %A', () => {
+    describe('When the merge finishes', () => {
+      it('Then the rewritten content is read back from that file', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const runner = new MemoryCommandRunner(async (req) => {
+          await ctx.fs.write(`${req.cwd}/${req.command.split(' ')[1]}`, enc('REWRITTEN'));
+          return 0;
+        });
+
+        // Act
+        const result = await runMergeDriver(ctx, runner, baseInput);
+
+        // Assert
+        expect(result.status === 'clean' && dec(result.bytes)).toBe('REWRITTEN');
       });
     });
   });

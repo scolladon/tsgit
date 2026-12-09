@@ -17,7 +17,8 @@
  *   interopSurface: merge
  */
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AuthorIdentity } from '../../src/domain/objects/index.js';
@@ -232,6 +233,82 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — custom merge drivers', () => 
           expect(await read(pair.ours, 'argv.txt')).toBe(received);
           expect(existsSync(path.join(pair.peer, 'PWNED'))).toBe(false);
           expect(existsSync(path.join(pair.ours, 'PWNED'))).toBe(false);
+        });
+      });
+    },
+  );
+
+  describe.skipIf(process.platform === 'win32')(
+    'Given repositories under a directory whose name holds a space',
+    () => {
+      beforeEach(async () => {
+        await repo.dispose();
+        await pair.dispose();
+        const parent = await mkdtemp(path.join(os.tmpdir(), 'tsgit-interop-with space-'));
+        pair = {
+          peer: path.join(parent, 'peer'),
+          ours: path.join(parent, 'ours'),
+          dispose: () => rm(parent, { recursive: true, force: true }),
+        };
+        await mkdir(pair.ours, { recursive: true });
+        runGit(['init', '-q', '-b', 'main', pair.peer]);
+        repo = await openRepository({ cwd: pair.ours });
+        await repo.init();
+      });
+
+      const diverge = async (): Promise<void> => {
+        await writeBoth('.gitattributes', '* merge=custom\n');
+        await writeBoth('f', '1\nO\n3\n');
+        await commitBoth('base', ['.gitattributes', 'f']);
+        await branchBoth('theirs');
+        await writeBoth('f', '1\nT\n3\n');
+        await commitBoth('theirs', ['f']);
+        await checkoutBoth('main');
+        await writeBoth('f', '1\nA\n3\n');
+        await commitBoth('ours', ['f']);
+        await repo.dispose();
+        repo = await openRepository({ cwd: pair.ours });
+      };
+
+      const mergeBoth = async (): Promise<void> => {
+        tryRunGit(['-C', pair.peer, 'merge', '--no-ff', '-m', 'm', 'theirs'], {
+          env: COMMIT_ENV,
+        });
+        await repo.merge.run({ rev: 'theirs', message: 'm', author: AUTHOR, committer: AUTHOR });
+      };
+
+      describe('When a driver copies theirs onto the output file', () => {
+        it('Then both tools merge cleanly with theirs', async () => {
+          // Arrange
+          configureDriverBoth('cp %B %A');
+          await diverge();
+
+          // Act
+          await mergeBoth();
+
+          // Assert
+          expect(await read(pair.peer, 'f')).toBe('1\nT\n3\n');
+          expect(await read(pair.ours, 'f')).toBe('1\nT\n3\n');
+          expect(stageOf(pair.ours)).toBe(stageOf(pair.peer));
+        });
+      });
+
+      describe('When a driver records its arguments', () => {
+        it('Then each tool hands it three relative temp-file names', async () => {
+          // Arrange
+          configureDriverBoth("printf '[%%s]\\n' %O %A %B > argv.txt; exit 1");
+          await diverge();
+
+          // Act
+          await mergeBoth();
+
+          // Assert
+          const tempName = /^\[\.merge_file_[A-Za-z0-9]{6}\]$/;
+          for (const dir of [pair.peer, pair.ours]) {
+            const words = (await read(dir, 'argv.txt')).trimEnd().split('\n');
+            expect(words).toHaveLength(3);
+            for (const word of words) expect(word).toMatch(tempName);
+          }
         });
       });
     },

@@ -3,6 +3,7 @@ import type { ContentMergeResult, MergeLabels } from '../../domain/merge/index.j
 import type { FilePath } from '../../domain/objects/object-id.js';
 import type { CommandRunner } from '../../ports/command-runner.js';
 import type { Context } from '../../ports/context.js';
+import { removeIgnoringMissing, stageTempFile } from './internal/stage-temp-file.js';
 import { getSpawnCwd } from './path-layout.js';
 
 const EMPTY = new Uint8Array(0);
@@ -24,36 +25,36 @@ export interface MergeDriverInput {
   readonly labels: MergeLabels;
 }
 
+const TEMP_STEM = '.merge_file_';
+
 /**
- * Run an external merge driver: write the three versions to temp files under
- * `gitDir`, substitute the placeholders (the output file is the seeded `ours`
- * copy), run the command via the `CommandRunner`, then read the output back.
- * Exit `0` ⇒ clean; non-zero ⇒ the driver left an unresolved conflict. Temp
- * files are always removed.
+ * Run an external merge driver as git's `ll_ext_merge` does: write the three
+ * versions to `.merge_file_<random>` files at the work-tree top (created
+ * exclusively), substitute their relative names for `%O %A %B` (the output
+ * file is the seeded `ours` copy), run the command there via the
+ * `CommandRunner`, then read the output back. Exit `0` ⇒ clean; non-zero ⇒ the
+ * driver left an unresolved conflict. Temp files are always removed.
  *
- * Temp names are fixed: tsgit drives content merges one path at a time
- * (`mergeTrees` awaits each), so there is no concurrent driver invocation to
- * collide with.
+ * Relative names carry no shell character, so a repository path holding a
+ * space or a metacharacter never reaches the driver's command line.
  */
 export const runMergeDriver = async (
   ctx: Context,
   runner: CommandRunner,
   input: MergeDriverInput,
 ): Promise<ContentMergeResult> => {
-  const { gitDir } = ctx.layout;
-  const oPath = `${gitDir}/MERGE_DRIVER_O`;
-  const aPath = `${gitDir}/MERGE_DRIVER_A`;
-  const bPath = `${gitDir}/MERGE_DRIVER_B`;
-  await Promise.all([
-    ctx.fs.write(oPath, input.base ?? EMPTY),
-    ctx.fs.write(aPath, input.ours),
-    ctx.fs.write(bPath, input.theirs),
-  ]);
+  const top = getSpawnCwd(ctx.layout);
+  const staged: string[] = [];
   try {
+    const [o, a, b] = await stageVersions(ctx, top, staged, [
+      input.base ?? EMPTY,
+      input.ours,
+      input.theirs,
+    ]);
     const command = substituteDriverPlaceholders(input.command, {
-      O: oPath,
-      A: aPath,
-      B: bPath,
+      O: o,
+      A: a,
+      B: b,
       L: String(input.markerSize),
       P: input.path,
       S: input.labels.base,
@@ -62,15 +63,33 @@ export const runMergeDriver = async (
     });
     const { exitCode } = await runner.run({
       command,
-      cwd: getSpawnCwd(ctx.layout),
-      env: { GIT_DIR: gitDir },
+      cwd: top,
+      env: { GIT_DIR: ctx.layout.gitDir },
       ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
     });
-    const merged = await ctx.fs.read(aPath);
+    const merged = await ctx.fs.read(`${top}/${a}`);
     return exitCode === 0
       ? { status: 'clean', bytes: merged }
       : { status: 'conflict', conflictType: 'content', markedBytes: merged };
   } finally {
-    await Promise.all([ctx.fs.rm(oPath), ctx.fs.rm(aPath), ctx.fs.rm(bPath)]);
+    await Promise.all(staged.map((path) => removeIgnoringMissing(ctx, path)));
   }
+};
+
+/** Stages each version in turn, recording every created path so a later failure still cleans up. */
+const stageVersions = async (
+  ctx: Context,
+  top: string,
+  staged: string[],
+  versions: readonly [Uint8Array, Uint8Array, Uint8Array],
+): Promise<[string, string, string]> => {
+  const stage = async (bytes: Uint8Array): Promise<string> => {
+    const path = await stageTempFile(ctx, `${top}/${TEMP_STEM}`, bytes);
+    staged.push(path);
+    return path.slice(top.length + 1);
+  };
+  const o = await stage(versions[0]);
+  const a = await stage(versions[1]);
+  const b = await stage(versions[2]);
+  return [o, a, b];
 };
