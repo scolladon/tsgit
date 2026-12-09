@@ -978,18 +978,36 @@ const ortAttempt = async (
 ): Promise<StrategyAttempt> => {
   const { opts, ourId } = commit;
   const settings = await ortSettings(ctx, strategy, opts);
-  const base = await resolveMergeBaseTree(ctx, bases, settings);
-  const result = await computeMergeTreeResult(
-    ctx,
-    { ourId, theirId, base, strategy: settings },
-    opts.rev,
-  );
+  const result = await computeOrtResult(ctx, { ourId, theirId, bases, settings }, opts.rev);
+  if (result === undefined) return FAILED;
   if (result.kind === 'clean') return cleanOrtAttempt(result, strategy);
   return {
     kind: 'conflict',
     weight: conflictWeight(result.conflicts),
     persist: () => persistConflictState(ctx, opts, result, ourId, theirId),
   };
+};
+
+interface OrtTry {
+  readonly ourId: ObjectId;
+  readonly theirId: ObjectId;
+  readonly bases: ReadonlyArray<ObjectId>;
+  readonly settings: OrtStrategyOptions;
+}
+
+/** git's `Merge with strategy ort failed.`: a failed internal merge hands the loop the next strategy. */
+const computeOrtResult = async (
+  ctx: Context,
+  { ourId, theirId, bases, settings }: OrtTry,
+  rev: string,
+): Promise<MergeTreeResult | undefined> => {
+  try {
+    const base = await resolveMergeBaseTree(ctx, bases, settings);
+    return await computeMergeTreeResult(ctx, { ourId, theirId, base, strategy: settings }, rev);
+  } catch (error) {
+    if (errorDataCode(error) === 'MERGE_STRATEGY_FAILED') return undefined;
+    throw error;
+  }
 };
 
 /** A clean ort merge records its tree as the `AUTO_MERGE` too. */

@@ -94,6 +94,10 @@ export const attemptProtectedResetWorktreeToCommit = async (
   }
 };
 
+/** What a refusal raises: the failure that stopped it, else the dirty-tree refusal. */
+export const refusalError = (refusal: WorktreeRefusal): unknown =>
+  refusal.cause ?? workingTreeDirty(refusal);
+
 export const refusalOrRethrow = (err: unknown): WorktreeRefusal => {
   if (err instanceof TsgitError && err.data.code === 'CHECKOUT_OVERWRITE_DIRTY') {
     return { kind: 'refused', localChanges: err.data.localChanges, untracked: err.data.untracked };

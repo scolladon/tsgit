@@ -8,6 +8,7 @@
 
 import type { FlatTreeEntry } from '../../../domain/diff/flat-tree.js';
 import { TsgitError } from '../../../domain/error.js';
+import { errorDataCode } from '../../../domain/error-data-code.js';
 import type { GitIndex } from '../../../domain/git-index/index.js';
 import {
   type MergeConflict,
@@ -210,9 +211,15 @@ const applyOrRefuse = async (
   try {
     return await applyMergeToWorktree(ctx, input);
   } catch (err) {
-    return refusalOrRethrow(err);
+    return failedStrategy(err) ?? refusalOrRethrow(err);
   }
 };
+
+/** A driver that left no output fails git's internal merge: the pick is refused with that failure as its cause. */
+const failedStrategy = (err: unknown): WorktreeRefusal | undefined =>
+  errorDataCode(err) === 'MERGE_STRATEGY_FAILED'
+    ? { kind: 'refused', localChanges: [], untracked: [], cause: err }
+    : undefined;
 
 /** Merge into the work tree and commit the result to the locked index. */
 const mergeIntoLockedIndex = async (
@@ -228,7 +235,8 @@ const mergeIntoLockedIndex = async (
     currentIndex: await mergeBaseIndex(ctx, input.indexAs, oursTree),
     labels: input.labels,
   });
-  if (res.kind === 'would-overwrite' || res.kind === 'refused') {
+  if (res.kind === 'refused') return res;
+  if (res.kind === 'would-overwrite') {
     return { kind: 'refused', localChanges: res.localChanges, untracked: res.untracked };
   }
   if (res.kind === 'conflict') {

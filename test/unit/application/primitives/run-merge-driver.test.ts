@@ -157,7 +157,7 @@ describe('runMergeDriver', () => {
 
   describe('Given a driver that removes its own output file', () => {
     describe('When the merge reads it back', () => {
-      it('Then the missing output surfaces as a failure and the other temp files are removed', async () => {
+      it('Then the merge fails as a failed strategy and every temp file is removed', async () => {
         // Arrange
         const ctx = createMemoryContext();
         const runner = new MemoryCommandRunner(async (req) => {
@@ -169,7 +169,37 @@ describe('runMergeDriver', () => {
         const attempt = runMergeDriver(ctx, runner, baseInput);
 
         // Assert
-        await expect(attempt).rejects.toMatchObject({ data: { code: 'FILE_NOT_FOUND' } });
+        await expect(attempt).rejects.toMatchObject({
+          data: { code: 'MERGE_STRATEGY_FAILED', strategy: 'ort' },
+        });
+        for (const name of namesOf(runner.calls[0] as CommandRequest)) {
+          expect(await ctx.fs.exists(`${ctx.layout.workDir}/${name}`)).toBe(false);
+        }
+      });
+    });
+  });
+
+  describe('Given a driver that replaces its output file with a directory', () => {
+    describe('When the merge reads it back', () => {
+      it('Then the read failure propagates as it is and every temp file is removed', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const runner = new MemoryCommandRunner(async (req) => {
+          const output = `${req.cwd}/${req.command.split(' ')[1]}`;
+          await ctx.fs.rm(output);
+          await ctx.fs.mkdir(output);
+          return 0;
+        });
+
+        // Act
+        const attempt = runMergeDriver(ctx, runner, baseInput);
+
+        // Assert
+        const failure = await attempt.then(
+          () => undefined,
+          (error: unknown) => error as { data: { code: string } },
+        );
+        expect(failure?.data.code).toBe('PERMISSION_DENIED');
         for (const name of namesOf(runner.calls[0] as CommandRequest)) {
           expect(await ctx.fs.exists(`${ctx.layout.workDir}/${name}`)).toBe(false);
         }

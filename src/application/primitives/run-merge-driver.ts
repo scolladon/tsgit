@@ -1,4 +1,6 @@
 import { substituteDriverPlaceholders } from '../../domain/attributes/index.js';
+import { mergeStrategyFailed } from '../../domain/commands/error.js';
+import { errorDataCode } from '../../domain/error-data-code.js';
 import type { ContentMergeResult, MergeLabels } from '../../domain/merge/index.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
 import type { CommandRunner } from '../../ports/command-runner.js';
@@ -26,6 +28,8 @@ export interface MergeDriverInput {
 }
 
 const TEMP_STEM = '.merge_file_';
+/** The engine whose internal merge runs the driver, as git's `Merge with strategy ort failed.` names it. */
+const MERGE_ENGINE = 'ort';
 
 /**
  * Run an external merge driver as git's `ll_ext_merge` does: write the three
@@ -33,7 +37,8 @@ const TEMP_STEM = '.merge_file_';
  * exclusively), substitute their relative names for `%O %A %B` (the output
  * file is the seeded `ours` copy), run the command there via the
  * `CommandRunner`, then read the output back. Exit `0` ⇒ clean; non-zero ⇒ the
- * driver left an unresolved conflict. Temp files are always removed.
+ * driver left an unresolved conflict. A driver that removed its output file
+ * fails the merge with `MERGE_STRATEGY_FAILED`. Temp files are always removed.
  *
  * Relative names carry no shell character, so a repository path holding a
  * space or a metacharacter never reaches the driver's command line.
@@ -67,12 +72,22 @@ export const runMergeDriver = async (
       env: { GIT_DIR: ctx.layout.gitDir },
       ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
     });
-    const merged = await ctx.fs.read(`${top}/${a}`);
+    const merged = await readOutput(ctx, `${top}/${a}`);
     return exitCode === 0
       ? { status: 'clean', bytes: merged }
       : { status: 'conflict', conflictType: 'content', markedBytes: merged };
   } finally {
     await Promise.all(staged.map((path) => removeIgnoringMissing(ctx, path)));
+  }
+};
+
+/** git's `ll_ext_merge` reads the output back and fails the merge when the driver left none. */
+const readOutput = async (ctx: Context, path: string): Promise<Uint8Array> => {
+  try {
+    return await ctx.fs.read(path);
+  } catch (error) {
+    if (errorDataCode(error) !== 'FILE_NOT_FOUND') throw error;
+    throw mergeStrategyFailed(MERGE_ENGINE);
   }
 };
 

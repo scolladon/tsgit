@@ -16,28 +16,34 @@
  *   unique:         custom merge-driver resolution + invocation match git
  *   interopSurface: merge
  */
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
+import { stashApply } from '../../src/application/commands/stash.js';
+import { errorDataCode } from '../../src/domain/error-data-code.js';
 import type { AuthorIdentity } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import {
   GIT_AVAILABLE,
+  git,
   lsStage,
   makePeerPair,
   type PeerPair,
   runGit,
   runGitEnv,
   tryRunGit,
+  tryRunGitWithExit,
 } from './interop-helpers.js';
 import {
   buildTwins,
   DELETED,
   EDITED,
   entryIn,
+  IDENTITY_CONFIG,
   MARKING_DRIVER,
   mergeTwins,
   modeOnlyHistory,
@@ -45,6 +51,7 @@ import {
   onDisk,
   POSIX,
   stagesOf,
+  stashTheSide,
   TEXTS,
   twinState,
   withRest,
@@ -692,6 +699,254 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — local changes under a conflic
         expect(stagesOf(pair.peer, 'f')).toBe('0');
         expect(onDisk(pair.peer, 'f')).toBe(EDITED.expected);
         expect(twinState(pair.ours)).toEqual(twinState(pair.peer));
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver that leaves no output', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-driver-no-output');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const DRIVERS = [
+    { exits: 'exit 0', driver: 'rm %A' },
+    { exits: 'exit 1', driver: 'rm %A; exit 1' },
+  ] as const;
+
+  const drivenHistory = withRest(
+    { f: ['plain', 'O\n'] },
+    { f: ['plain', 'A\n'] },
+    { f: ['plain', 'T\n'] },
+    'f merge=custom',
+  );
+
+  /** What a failed pick or apply may leave behind, beyond what `twinState` reads. */
+  const leftovers = (dir: string) => ({
+    state: readdirSync(path.join(dir, '.git')).filter((name) => STATE_NAMES.has(name)),
+    stashes: git(dir, 'stash', 'list'),
+  });
+
+  const STATE_NAMES: ReadonlySet<string> = new Set([
+    'CHERRY_PICK_HEAD',
+    'MERGE_HEAD',
+    'REBASE_HEAD',
+    'rebase-merge',
+    'sequencer',
+  ]);
+
+  const failureOf = (run: () => Promise<unknown>): Promise<string | undefined> =>
+    run().then(
+      () => undefined,
+      (error: unknown) => errorDataCode(error),
+    );
+
+  /** A history whose two bases both changed `f`, so the virtual base merges them under the driver. */
+  const buildCrissCross = async (driver: string): Promise<void> => {
+    const { peer } = pair;
+    const at = (...args: string[]): string => git(peer, ...args);
+    const commit = (text: string): void => {
+      writeFileSync(path.join(peer, 'f'), `${text}\n`);
+      at('commit', '-q', '-a', '-m', text);
+    };
+    runGit(['init', '-q', '-b', 'main', peer]);
+    for (const [key, value] of IDENTITY_CONFIG) at('config', key, value);
+    writeFileSync(path.join(peer, '.gitattributes'), 'f merge=custom\n');
+    writeFileSync(path.join(peer, 'f'), 'O\n');
+    at('add', '.');
+    at('commit', '-q', '-m', 'base');
+    at('checkout', '-q', '-b', 'side');
+    commit('Y1');
+    at('checkout', '-q', 'main');
+    commit('X1');
+    at('branch', 'x1');
+    at('merge', '-q', '-s', 'ours', 'side', '-m', 'X2');
+    at('checkout', '-q', 'side');
+    at('merge', '-q', '-s', 'ours', 'x1', '-m', 'Y2');
+    commit('Y3');
+    at('checkout', '-q', 'main');
+    commit('X3');
+    at('config', 'merge.custom.driver', driver);
+    await cp(peer, pair.ours, { recursive: true });
+  };
+
+  describe.each(DRIVERS)('Given a driver that removes %A and leaves with $exits', ({ driver }) => {
+    describe('When both tools merge', () => {
+      it('Then both fail the strategy and leave HEAD, the index and the work tree alone', async () => {
+        // Arrange
+        await buildTwins(pair, drivenHistory, [['merge.custom.driver', driver]]);
+        const before = twinState(pair.peer);
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 2, outcome: 'MERGE_STRATEGY_FAILED' });
+        expect(result.stderr).toContain('Merge with strategy ort failed.');
+        expect(twinState(pair.peer)).toEqual(before);
+        expect(twinState(pair.ours)).toEqual(before);
+      });
+    });
+
+    describe('When both tools merge with the ort strategy then the recursive one', () => {
+      it('Then both try the next strategy and fail when none handles the merge', async () => {
+        // Arrange
+        await buildTwins(pair, drivenHistory, [['merge.custom.driver', driver]]);
+        const before = twinState(pair.peer);
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.merge;
+
+        // Act
+        const gitRun = tryRunGitWithExit([
+          '-C',
+          pair.peer,
+          'merge',
+          '-s',
+          'ort',
+          '-s',
+          'recursive',
+          'side',
+        ]);
+        const outcome = await failureOf(() =>
+          sut.run({ rev: 'side', strategy: ['ort', 'recursive'], author: AUTHOR }),
+        );
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(2);
+        expect(gitRun.stderr).toContain('No merge strategy handled the merge.');
+        expect(outcome).toBe('NO_MERGE_STRATEGY_HANDLED');
+        expect(twinState(pair.peer)).toEqual(before);
+        expect(twinState(pair.ours)).toEqual(before);
+      });
+    });
+
+    describe('When both tools merge across a criss-cross whose virtual base runs the driver', () => {
+      it('Then both fail the strategy and leave HEAD, the index and the work tree alone', async () => {
+        // Arrange
+        await buildCrissCross(driver);
+        const before = twinState(pair.peer);
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 2, outcome: 'MERGE_STRATEGY_FAILED' });
+        expect(twinState(pair.peer)).toEqual(before);
+        expect(twinState(pair.ours)).toEqual(before);
+      });
+    });
+
+    describe('When both tools cherry-pick the side', () => {
+      it('Then both refuse and leave HEAD, the index, the work tree and the state alone', async () => {
+        // Arrange
+        await buildTwins(pair, drivenHistory, [
+          ['merge.custom.driver', driver],
+          ...IDENTITY_CONFIG,
+        ]);
+        const before = { ...twinState(pair.peer), ...leftovers(pair.peer) };
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.cherryPick;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'cherry-pick', 'side']);
+        const outcome = await failureOf(() => sut.run({ commits: ['side'] }));
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain('failed to execute internal merge for f');
+        expect(outcome).toBe('MERGE_STRATEGY_FAILED');
+        expect({ ...twinState(pair.peer), ...leftovers(pair.peer) }).toEqual(before);
+        expect({ ...twinState(pair.ours), ...leftovers(pair.ours) }).toEqual(before);
+      });
+    });
+
+    describe('When both tools apply the stash of the side', () => {
+      it('Then both refuse and leave HEAD, the index, the work tree and the stash alone', async () => {
+        // Arrange
+        await buildTwins(pair, drivenHistory, [
+          ['merge.custom.driver', driver],
+          ...IDENTITY_CONFIG,
+        ]);
+        stashTheSide(pair.peer);
+        stashTheSide(pair.ours);
+        const before = { ...twinState(pair.peer), ...leftovers(pair.peer) };
+        const sut = stashApply;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'stash', 'apply']);
+        const outcome = await failureOf(() => sut(createNodeContext({ workDir: pair.ours }), {}));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain('failed to execute internal merge for f');
+        expect(outcome).toBe('MERGE_STRATEGY_FAILED');
+        expect({ ...twinState(pair.peer), ...leftovers(pair.peer) }).toEqual(before);
+        expect({ ...twinState(pair.ours), ...leftovers(pair.ours) }).toEqual(before);
+      });
+    });
+
+    describe('When both tools rebase the side onto main', () => {
+      it('Then both stop with the pick rescheduled and the work tree alone', async () => {
+        // Arrange
+        await buildTwins(pair, drivenHistory, [
+          ['merge.custom.driver', driver],
+          ...IDENTITY_CONFIG,
+        ]);
+        for (const dir of [pair.peer, pair.ours]) git(dir, 'checkout', '-q', 'side');
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.rebase;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'rebase', 'main']);
+        const outcome = await failureOf(() => sut.run({ upstream: 'main' }));
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(1);
+        expect(outcome).toBe('MERGE_STRATEGY_FAILED');
+        expect({ ...twinState(pair.ours), ...leftovers(pair.ours) }).toEqual({
+          ...twinState(pair.peer),
+          ...leftovers(pair.peer),
+        });
+      });
+    });
+
+    describe('When both tools rebase the side onto main interactively', () => {
+      it('Then both stop with the pick rescheduled and the work tree alone', async () => {
+        // Arrange
+        await buildTwins(pair, drivenHistory, [
+          ['merge.custom.driver', driver],
+          ...IDENTITY_CONFIG,
+        ]);
+        for (const dir of [pair.peer, pair.ours]) git(dir, 'checkout', '-q', 'side');
+        const pick = { action: 'pick' as const, oid: git(pair.ours, 'rev-parse', 'side').trim() };
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.rebase;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'rebase', '-i', 'main'], {
+          env: { ...runGitEnv(), GIT_SEQUENCE_EDITOR: 'true' },
+        });
+        const outcome = await failureOf(() => sut.run({ upstream: 'main', interactive: [pick] }));
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(1);
+        expect(outcome).toBe('MERGE_STRATEGY_FAILED');
+        expect({ ...twinState(pair.ours), ...leftovers(pair.ours) }).toEqual({
+          ...twinState(pair.peer),
+          ...leftovers(pair.peer),
+        });
       });
     });
   });
