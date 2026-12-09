@@ -17,7 +17,7 @@ import {
   type MergeConflict,
   type MergeLabels,
   type MergeOutcome,
-  mergeLabels,
+  mergeLabelsWithBase,
   type TreeMergeResult,
 } from '../../domain/merge/index.js';
 import type { MergeCommandLine } from '../../domain/merge/merge-command-line.js';
@@ -90,6 +90,7 @@ import { resolveRef, resolveRefForReading } from '../primitives/resolve-ref.js';
 import { runInformationalHook } from '../primitives/run-hook.js';
 import { shiftMergeSide } from '../primitives/shift-merge-side.js';
 import { updateRef } from '../primitives/update-ref.js';
+import { type MergeBaseTree, resolveMergeBaseTree } from '../primitives/virtual-merge-base.js';
 import { writeObject } from '../primitives/write-object.js';
 import { writeTree } from '../primitives/write-tree.js';
 import { configuredAutostash } from './internal/autostash-config.js';
@@ -700,7 +701,7 @@ const twoHeadMerge = async (
   await assertEverySourceLoadable(ctx);
   // Stryker disable next-line ConditionalExpression: equivalent — when ourId===theirId, mergeBase returns that same commit, so the `base === theirId` check below yields the identical up-to-date result.
   if (ourId === theirId) return { kind: 'up-to-date', id: ourId };
-  const bases = await tryMergeBasesOf(ctx, [ourId, theirId]);
+  const bases = await tryMergeBasesOf(ctx, [ourId, theirId], { all: true });
   // git's `reduce_heads` leaves no remote head when its walk cannot parse a parent.
   if (bases === undefined) return { kind: 'up-to-date', id: ourId };
   const [base] = bases;
@@ -953,7 +954,7 @@ const twoHeadAttempt = (
   { remote, bases, strategy }: TwoHeadTry,
 ): Promise<StrategyAttempt> => {
   if (strategy === 'ours') return oursAttempt(ctx, commit);
-  if (ORT_STRATEGIES.has(strategy)) return ortAttempt(ctx, commit, remote.id, bases[0], strategy);
+  if (ORT_STRATEGIES.has(strategy)) return ortAttempt(ctx, commit, remote.id, bases, strategy);
   if (strategy === 'octopus' || bases.length === 0) return Promise.resolve(FAILED);
   if (hasStrategyOptions(commit.opts)) return Promise.resolve(FAILED);
   return octopusAttempt(ctx, commit, [remote], strategy);
@@ -983,14 +984,15 @@ const ortAttempt = async (
   ctx: Context,
   commit: MergeCommitInput,
   theirId: ObjectId,
-  baseId: ObjectId | undefined,
+  bases: ReadonlyArray<ObjectId>,
   strategy: string,
 ): Promise<StrategyAttempt> => {
   const { opts, ourId } = commit;
   const settings = await ortSettings(ctx, strategy, opts);
+  const base = await resolveMergeBaseTree(ctx, bases, settings);
   const result = await computeMergeTreeResult(
     ctx,
-    { ourId, theirId, baseId, strategy: settings },
+    { ourId, theirId, base, strategy: settings },
     opts.rev,
   );
   if (result.kind === 'clean') return cleanOrtAttempt(result, strategy);
@@ -1494,7 +1496,7 @@ type MergeTreeResult =
 interface MergeTreeInput {
   readonly ourId: ObjectId;
   readonly theirId: ObjectId;
-  readonly baseId: ObjectId | undefined;
+  readonly base: MergeBaseTree;
   readonly strategy: OrtStrategyOptions;
 }
 
@@ -1511,7 +1513,7 @@ const computeMergeTreeResult = async (
 ): Promise<MergeTreeResult> => {
   const { strategy } = input;
   const trees = await readMergeSides(ctx, input);
-  const labels: MergeLabels = mergeLabels(revName, input.baseId);
+  const labels: MergeLabels = mergeLabelsWithBase(revName, input.base.label);
   const { base, ours, theirs } = trees;
   const renormalize = strategy.renormalize
     ? { attributes: renormalizeAttributeLookup(base, ours, theirs) }
@@ -1541,11 +1543,11 @@ interface FlatMergeSides {
 
 const readMergeSides = async (
   ctx: Context,
-  { ourId, theirId, baseId, strategy }: MergeTreeInput,
+  { ourId, theirId, base: mergeBase, strategy }: MergeTreeInput,
 ): Promise<FlatMergeSides> => {
   const ourTreeId = await getTree(ctx, ourId);
   const theirTreeId = await getTree(ctx, theirId);
-  const baseTreeId = baseId !== undefined ? await getTree(ctx, baseId) : undefined;
+  const baseTreeId = mergeBase.tree;
   const [ourFlat, theirSide, baseSide] = await Promise.all([
     flattenEscapedTree(ctx, ourTreeId),
     flattenEscapedTree(ctx, theirTreeId),
