@@ -440,7 +440,23 @@ Callers of the primitives the change touches, `mergeEscapedTrees` and `mergeBase
 The single-base path changes only in `{ all: true }`: `paint` no longer stops at the first base it
 pops (`merge-base.ts:236`, the `findAll` test at :408).
 git's `merge` always walks with `all`. The virtual base costs one ort merge and one merge-base walk
-per extra base, only on a criss-cross. Gate: R-1376 (bench pair, Part 8).
+per extra base, only on a criss-cross. Gate: R-1376.
+
+Bench pair (`test/bench/merge.bench.ts`, 200-commit shared history, criss-cross with two bases).
+Each `sut` builds one fresh scratch of the same depth and files, so the build cost cancels.
+
+| Row | Median of 9 runs (ms) | Per-run medians, 10 samples each (ms) |
+| --- | --- | --- |
+| New work: `merge.run` over the criss-cross | 662.6 | 629.9 to 900.9 |
+| Floor twin: `merge.run` over a single base + one `mergeBase({ all: true })` walk | 610.3 | 592.6 to 649.4 |
+
+Measured ratio: 1.09. Machine load average at start of each run: 3.4 to 9.4 (no foreign
+Stryker/vitest process); the two highest new-work runs (825, 901 ms) coincide with load above 6.
+Scratch construction dominates both rows (about 600 ms), so the merge-and-walk delta is the
+residual. Gate recorded, not asserted: a new-work median above 1.25 times the floor twin's, in the
+same process, means the virtual base or the walk is paid more than once per attempt. The ratio of
+that defect was not measured separately: the walk and the extra ort merge sit inside the build-dominated
+rows, so only a regression that exceeds the run-to-run spread (new-work medians span 630 to 901 ms) is visible.
 
 ### Split proposal
 

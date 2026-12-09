@@ -14,7 +14,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 
-import type { AuthorIdentity } from '../../../src/domain/objects/index.js';
+import type { AuthorIdentity, ObjectId } from '../../../src/domain/objects/index.js';
 import { openRepository } from '../../../src/index.node.js';
 import type { Repository } from '../../../src/repository.js';
 import { removeSync } from './fixture-scratch.js';
@@ -144,6 +144,78 @@ export const buildMergeScratch = async (): Promise<ScratchRepo> => {
 
   return scratch;
 };
+
+/** Linear commits under the fork, deep enough that the every-base walk paints well past its first base. */
+export const MERGE_HISTORY_DEPTH = 200;
+
+export type MergeTips = {
+  readonly scratch: ScratchRepo;
+  readonly mainTip: ObjectId;
+  readonly sideTip: ObjectId;
+};
+
+const commitFile = async (
+  { cwd, repo }: ScratchRepo,
+  file: string,
+  content: string,
+): Promise<ObjectId> => {
+  await writeFile(path.join(cwd, file), content);
+  await repo.add([file]);
+  const { id } = await repo.commit({
+    message: content,
+    author: SCRATCH_AUTHOR,
+    committer: SCRATCH_AUTHOR,
+  });
+  return id;
+};
+
+const buildSharedHistory = async (scratch: ScratchRepo): Promise<void> => {
+  await commitFile(scratch, 'a.txt', 'a\n');
+  await commitFile(scratch, 'b.txt', 'b\n');
+  for (let i = 0; i < MERGE_HISTORY_DEPTH; i++) await commitFile(scratch, 'c.txt', `c${i}\n`);
+  await scratch.repo.branch.create({ name: 'side' });
+};
+
+const mergeCrossing = async ({ repo }: ScratchRepo, rev: ObjectId): Promise<void> => {
+  await repo.merge.run({
+    rev,
+    fastForward: 'never',
+    author: SCRATCH_AUTHOR,
+    committer: SCRATCH_AUTHOR,
+  });
+};
+
+const buildDivergedTips = async (scratch: ScratchRepo, crissCross: boolean): Promise<MergeTips> => {
+  const { repo } = scratch;
+  await buildSharedHistory(scratch);
+  await repo.checkout({ rev: 'side' });
+  const sideFork = await commitFile(scratch, 's.txt', 's\n');
+  await repo.checkout({ rev: 'main' });
+  const mainFork = await commitFile(scratch, 'm.txt', 'm\n');
+  if (crissCross) {
+    await mergeCrossing(scratch, sideFork);
+    await repo.checkout({ rev: 'side' });
+    await mergeCrossing(scratch, mainFork);
+    await repo.checkout({ rev: 'main' });
+  }
+  const mainTip = await commitFile(scratch, 'a.txt', 'a-main\n');
+  await repo.checkout({ rev: 'side' });
+  const sideTip = await commitFile(scratch, 'b.txt', 'b-side\n');
+  await repo.checkout({ rev: 'main' });
+  return { scratch, mainTip, sideTip };
+};
+
+/**
+ * Deep shared history, then two branches that merge each other's fork commit
+ * (the criss-cross, two bases) and edit disjoint files — HEAD on `main`, ready
+ * for the measured `merge.run({ rev: 'side' })`. Git merges it clean.
+ */
+export const buildCrissCrossMergeScratch = async (): Promise<MergeTips> =>
+  buildDivergedTips(await newScratch(), true);
+
+/** Same history depth, files and edits as the criss-cross scratch, with one merge base. */
+export const buildSingleBaseMergeScratch = async (): Promise<MergeTips> =>
+  buildDivergedTips(await newScratch(), false);
 
 const WHITESPACE_PAIRS_DIRECTORY_DIVISOR = 50;
 
