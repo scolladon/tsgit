@@ -473,6 +473,43 @@ describe('cherryPickRun — merge commits', () => {
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
       });
     });
+
+    describe('When continue runs with a clean index', () => {
+      it('Then it drops the merge like git and applies the post-merge pick', async () => {
+        // Arrange
+        const { ctx, base } = await seedMerge();
+        await codeOf(() => cherryPickRun(ctx, { commits: [`${base}..feature`] }));
+
+        // Act
+        const result = await cherryPickContinue(ctx);
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        if (result.kind !== 'picked') throw new Error('expected picked');
+        expect(result.commits).toHaveLength(1);
+        expect(await ctx.fs.readUtf8(work(ctx, 'f2.txt'))).toBe('f2\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+
+    describe('When continue runs with a staged change', () => {
+      it('Then it refuses naming the staged path and keeps the merge as the todo head', async () => {
+        // Arrange
+        const { ctx, mergeId, base } = await seedMerge();
+        await codeOf(() => cherryPickRun(ctx, { commits: [`${base}..feature`] }));
+        await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+        await add(ctx, ['staged.txt']);
+
+        // Act
+        const data = await dataOf(() => cherryPickContinue(ctx));
+
+        // Assert
+        expect(data.code).toBe('WORKING_TREE_DIRTY');
+        expect(data.localChanges).toEqual(['staged.txt']);
+        const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
+        expect(todo.split('\n')[0]?.startsWith(`pick ${mergeId} `)).toBe(true);
+      });
+    });
   });
 });
 
@@ -1801,25 +1838,6 @@ describe('cherryPickContinue — resolved message sourcing', () => {
 
         // Assert
         expect(code).toBe('EMPTY_COMMIT_MESSAGE');
-      });
-    });
-  });
-});
-
-describe('cherryPickContinue — merge-stopped sequence', () => {
-  describe('Given a range stopped at a merge commit with no CHERRY_PICK_HEAD', () => {
-    describe('When continue', () => {
-      it('Then it re-drives the merge and refuses with CHERRY_PICK_MERGE_NO_MAINLINE', async () => {
-        // Arrange — base..feature applies c1, then stops at the merge with the
-        // sequencer todo starting at the merge and no CHERRY_PICK_HEAD.
-        const { ctx, base } = await seedMerge();
-        await codeOf(() => cherryPickRun(ctx, { commits: [`${base}..feature`] }));
-
-        // Act
-        const code = await codeOf(() => cherryPickContinue(ctx));
-
-        // Assert
-        expect(code).toBe('CHERRY_PICK_MERGE_NO_MAINLINE');
       });
     });
   });

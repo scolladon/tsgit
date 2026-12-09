@@ -178,15 +178,6 @@ const persistStop = async (
   );
 };
 
-interface RevertSequenceState extends SequenceState {
-  /**
-   * What to do when the leading commit reverts empty: `'stop'` (a fresh run —
-   * surface it as `kind:'empty'`) or `'drop'` (a `continue` that acknowledged
-   * the empty — discard it and proceed past it).
-   */
-  readonly onEmpty: 'stop' | 'drop';
-}
-
 // revert exposes no record-origin/allow-empty/no-commit resume flags, so the
 // opts file is always absent (the writer skips it when all options default).
 const REVERT_SEQUENCER_OPTS: SequencerOpts = {
@@ -225,7 +216,7 @@ const runSequence = async (
   ctx: Context,
   todo: ReadonlyArray<ObjectId>,
   startOurId: ObjectId,
-  seq: RevertSequenceState,
+  seq: SequenceState,
 ): Promise<RevertResult> => {
   let ourId = startOurId;
   const applied: RevertedCommit[] = [];
@@ -246,9 +237,6 @@ const runSequence = async (
       ourId = outcome.id;
       continue;
     }
-    // A `continue` that already acknowledged the leading empty drops it and
-    // proceeds; a later empty (i > 0) still stops on its own.
-    if (outcome.kind === 'empty' && seq.onEmpty === 'drop' && i === 0) continue;
     return stopRun(ctx, outcome, {
       seq,
       source,
@@ -268,10 +256,9 @@ export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<Re
   });
   const todo = revisions.commits;
   if (input.noCommit === true) return runNoCommitReplay(ctx, REVERT_COMMAND, todo);
-  const seq: RevertSequenceState = {
+  const seq: SequenceState = {
     multiPick: isSequence(input.commits, revisions),
     sequenceHead: ourId,
-    onEmpty: 'stop',
   };
   return runSequence(ctx, todo, ourId, seq);
 };
@@ -309,20 +296,18 @@ export const revertContinue = async (ctx: Context): Promise<RevertResult> => {
   // git runs its commit child only for a stop still pending; a resolution committed by hand commits nothing here.
   if (resume.source !== undefined) await assertDiffConfigValid(ctx, 'status');
   const branch = await requireContinuableHead(ctx, REVERT_CONTINUE);
-  const start = await finaliseStoppedReplay(resume, await resolveRef(ctx, branch), (_, ourId) =>
-    finaliseInProgressRevert(ctx, ourId),
+  const start = await finaliseStoppedReplay(
+    ctx,
+    resume,
+    await resolveRef(ctx, branch),
+    (_, ourId) => finaliseInProgressRevert(ctx, ourId),
   );
   if (start.kind === 'empty') return start;
   const { applied, ourId, rest } = start;
   // An empty `rest` flows through `runSequence` unchanged (it clears the sequencer
   // and returns `reverted []`), so no separate early-return is needed.
   const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  const onEmpty = resume.source === undefined ? 'drop' : 'stop';
-  const result = await runSequence(ctx, rest, ourId, {
-    multiPick: true,
-    sequenceHead,
-    onEmpty,
-  });
+  const result = await runSequence(ctx, rest, ourId, { multiPick: true, sequenceHead });
   return result.kind === 'reverted'
     ? { kind: 'reverted', commits: [...applied, ...result.commits] }
     : result;
@@ -347,7 +332,7 @@ export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
   // `reverted []`); no separate early-return is needed.
   const rest = (todoOnDisk ?? []).slice(1).map((e) => e.oid);
   const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  return runSequence(ctx, rest, ourId, { multiPick: true, sequenceHead, onEmpty: 'stop' });
+  return runSequence(ctx, rest, ourId, { multiPick: true, sequenceHead });
 };
 
 /**

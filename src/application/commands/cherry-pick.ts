@@ -394,6 +394,7 @@ export const cherryPickContinue = async (
   const branch = await requireContinuableHead(ctx, CHERRY_PICK_CONTINUE);
   const opts = await resolveResumeOpts(ctx, input);
   const start = await finaliseStoppedReplay(
+    ctx,
     resume,
     await resolveRef(ctx, branch),
     (source, ourId) => finaliseInProgressPick(ctx, source, ourId, opts),

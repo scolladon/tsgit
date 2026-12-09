@@ -31,6 +31,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
+import type { Repository } from '../../src/repository.js';
 import {
   GIT_AVAILABLE,
   git,
@@ -240,6 +241,82 @@ describe.skipIf(!GIT_AVAILABLE)('revert interop', () => {
       expect(peerRefusal.ok).toBe(false);
       expect(oursCode).toBe('REVERT_MERGE_NO_MAINLINE');
       await repo.dispose();
+    });
+  });
+
+  describe('Given a range stopped at a merge commit that left no REVERT_HEAD', () => {
+    /** On the merge tip, reverts its first parent, then stops refusing the merge, in git and in tsgit alike. */
+    const stopAtMergeInBothTools = async (): Promise<Repository> => {
+      const mergeOfPeer = buildMergeRepo(pair.peer);
+      const mergeOfOurs = buildMergeRepo(pair.ours);
+      for (const dir of [pair.peer, pair.ours]) git(dir, 'checkout', '-q', 'feature');
+      const firstParent = (dir: string): string => git(dir, 'rev-parse', 'feature^1').trim();
+      const peerRun = tryRunGit([
+        ...['-C', pair.peer, '-c', 'core.editor=true', 'revert'],
+        firstParent(pair.peer),
+        mergeOfPeer,
+      ]);
+      expect(peerRun.ok).toBe(false);
+      const repo = await openRepository({ cwd: pair.ours });
+      const oursRun = await repo.revert
+        .run({ commits: [firstParent(pair.ours), mergeOfOurs] })
+        .catch(errorDataCode);
+      expect(oursRun).toBe('REVERT_MERGE_NO_MAINLINE');
+      return repo;
+    };
+
+    const stateOf = (dir: string) => ({
+      subjects: git(dir, 'log', '--format=%s', '-3'),
+      tree: git(dir, 'rev-parse', 'HEAD^{tree}').trim(),
+      status: git(dir, 'status', '--porcelain'),
+      sequencer: hasState(dir, 'sequencer'),
+    });
+
+    describe('When both tools continue with a clean index', () => {
+      it('Then both drop the merge, finish, and leave the same state', async () => {
+        // Arrange
+        const repo = await stopAtMergeInBothTools();
+        const sut = repo.revert;
+
+        // Act
+        const gitRun = tryRunGitWithExit([
+          ...['-C', pair.peer, '-c', 'core.editor=true', 'revert', '--continue'],
+        ]);
+        const result = await sut.continue();
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result).toMatchObject({ kind: 'reverted', commits: [] });
+        expect(stateOf(pair.ours)).toEqual(stateOf(pair.peer));
+        expect(stateOf(pair.peer).sequencer).toBe(false);
+      });
+    });
+
+    describe('When both tools continue with a staged change', () => {
+      it('Then both refuse and keep the sequencer and the staged change', async () => {
+        // Arrange
+        const repo = await stopAtMergeInBothTools();
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'staged.txt', 'staged\n');
+          git(dir, 'add', 'staged.txt');
+        }
+        const sut = repo.revert;
+
+        // Act
+        const gitRun = tryRunGitWithExit([
+          ...['-C', pair.peer, '-c', 'core.editor=true', 'revert', '--continue'],
+        ]);
+        const refusal = await sut.continue().catch(errorDataCode);
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(refusal).toBe('WORKING_TREE_DIRTY');
+        expect(stateOf(pair.ours)).toEqual(stateOf(pair.peer));
+        expect(stateOf(pair.peer).sequencer).toBe(true);
+        expect(stateOf(pair.peer).status).toBe('A  staged.txt\n');
+      });
     });
   });
 

@@ -1463,27 +1463,51 @@ describe('revert mutation-hardening surfaces', () => {
     });
   });
 
-  describe('Given a markerless sequencer whose leading revert conflicts', () => {
-    describe('When continue runs', () => {
-      it('Then it stops on the conflict rather than dropping it', async () => {
-        // Arrange — a git-style sequencer (no REVERT_HEAD) whose todo[0] revert
-        // conflicts vs later history; continue must stop, not silently drop it.
-        const { ctx, c2 } = await seedLinear();
-        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'a\nB3\nc\n');
-        await add(ctx, ['f.txt']);
-        const head = (await commit(ctx, { message: 'c3 top', author: MAIN_AUTHOR })).id;
-        await ctx.fs.writeUtf8(`${gitDir(ctx)}/sequencer/head`, `${head}\n`);
-        await ctx.fs.writeUtf8(`${gitDir(ctx)}/sequencer/abort-safety`, `${head}\n`);
-        await ctx.fs.writeUtf8(`${gitDir(ctx)}/sequencer/todo`, `revert ${c2} c2 mid\n`);
+  describe('Given a markerless sequencer whose leading revert would conflict', () => {
+    const seedMarkerless = async () => {
+      const seeded = await seedLinear();
+      const { ctx, c2 } = seeded;
+      await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'a\nB3\nc\n');
+      await add(ctx, ['f.txt']);
+      const head = (await commit(ctx, { message: 'c3 top', author: MAIN_AUTHOR })).id;
+      await ctx.fs.writeUtf8(`${gitDir(ctx)}/sequencer/head`, `${head}\n`);
+      await ctx.fs.writeUtf8(`${gitDir(ctx)}/sequencer/abort-safety`, `${head}\n`);
+      await ctx.fs.writeUtf8(`${gitDir(ctx)}/sequencer/todo`, `revert ${c2} c2 mid\n`);
+      return { ...seeded, head };
+    };
+
+    describe('When continue runs with a clean index', () => {
+      it('Then it drops the stopped revert as git does and finishes without reverting it', async () => {
+        // Arrange — git's `revert --continue` on the same hand-written state: rc 0, the entry dropped,
+        // the sequencer cleared, HEAD and the tree untouched.
+        const { ctx, head } = await seedMarkerless();
 
         // Act
         const result = await revertContinue(ctx);
 
         // Assert
-        expect(result.kind).toBe('conflict');
-        if (result.kind !== 'conflict') throw new Error('expected conflict');
-        expect(result.commit).toBe(c2);
-        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/REVERT_HEAD`)).toBe(`${c2}\n`);
+        expect(result).toEqual({ kind: 'reverted', commits: [] });
+        expect(await resolveRef(ctx, 'refs/heads/main' as RefName)).toBe(head);
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('a\nB3\nc\n');
+        expect(await exists(ctx, 'sequencer')).toBe(false);
+        expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
+      });
+    });
+
+    describe('When continue runs with a staged change', () => {
+      it('Then it refuses naming the staged path and keeps the todo', async () => {
+        // Arrange
+        const { ctx } = await seedMarkerless();
+        await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+        await add(ctx, ['staged.txt']);
+
+        // Act
+        const data = await dataOf(() => revertContinue(ctx));
+
+        // Assert
+        expect(data.code).toBe('WORKING_TREE_DIRTY');
+        expect(data.localChanges).toEqual(['staged.txt']);
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toMatch(/^revert /);
       });
     });
   });

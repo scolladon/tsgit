@@ -250,6 +250,90 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop', () => {
     });
   });
 
+  describe('Given a range stopped at a merge commit that left no CHERRY_PICK_HEAD', () => {
+    /** `main` picks `side`'s commit, then stops refusing the merge, in git and in tsgit alike. */
+    const stopAtMergeInBothTools = async (): Promise<Repository> => {
+      const mergeOfPeer = buildMergeRepo(pair.peer);
+      const mergeOfOurs = buildMergeRepo(pair.ours);
+      const peerRun = tryRunGit([
+        ...['-C', pair.peer, '-c', 'core.editor=true', 'cherry-pick'],
+        git(pair.peer, 'rev-parse', 'side').trim(),
+        mergeOfPeer,
+      ]);
+      expect(peerRun.ok).toBe(false);
+      const repo = await openRepository({ cwd: pair.ours });
+      const oursRun = await repo.cherryPick
+        .run({ commits: [git(pair.ours, 'rev-parse', 'side').trim(), mergeOfOurs] })
+        .catch(errorDataCode);
+      expect(oursRun).toBe('CHERRY_PICK_MERGE_NO_MAINLINE');
+      return repo;
+    };
+
+    const stateOf = (dir: string) => ({
+      subjects: git(dir, 'log', '--format=%s', '-3'),
+      tree: git(dir, 'rev-parse', 'HEAD^{tree}').trim(),
+      status: git(dir, 'status', '--porcelain'),
+      sequencer: existsSync(path.join(dir, '.git', 'sequencer')),
+    });
+
+    describe('When both tools continue with a clean index', () => {
+      it('Then both drop the merge, finish, and leave the same state', async () => {
+        // Arrange
+        const repo = await stopAtMergeInBothTools();
+        const sut = repo.cherryPick;
+
+        // Act
+        const gitRun = tryRunGitWithExit([
+          '-C',
+          pair.peer,
+          '-c',
+          'core.editor=true',
+          'cherry-pick',
+          '--continue',
+        ]);
+        const result = await sut.continue();
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result).toMatchObject({ kind: 'picked', commits: [] });
+        expect(stateOf(pair.ours)).toEqual(stateOf(pair.peer));
+        expect(stateOf(pair.peer).sequencer).toBe(false);
+      });
+    });
+
+    describe('When both tools continue with a staged change', () => {
+      it('Then both refuse and keep the sequencer and the staged change', async () => {
+        // Arrange
+        const repo = await stopAtMergeInBothTools();
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'staged.txt', 'staged\n');
+          git(dir, 'add', 'staged.txt');
+        }
+        const sut = repo.cherryPick;
+
+        // Act
+        const gitRun = tryRunGitWithExit([
+          '-C',
+          pair.peer,
+          '-c',
+          'core.editor=true',
+          'cherry-pick',
+          '--continue',
+        ]);
+        const refusal = await sut.continue().catch(errorDataCode);
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(refusal).toBe('WORKING_TREE_DIRTY');
+        expect(stateOf(pair.ours)).toEqual(stateOf(pair.peer));
+        expect(stateOf(pair.peer).sequencer).toBe(true);
+        expect(stateOf(pair.peer).status).toBe('A  staged.txt\n');
+      });
+    });
+  });
+
   describe('Given a range cherry-pick aborted mid-sequence, When both tools abort', () => {
     it('Then tsgit and git write the same faithful `reset: moving to` reflog', async () => {
       // Arrange — identical moving range in both repos; run each to the conflict stop.

@@ -470,22 +470,28 @@ export type ContinueStart =
       readonly kind: 'resume';
       readonly applied: ReadonlyArray<ReplayedCommit>;
       readonly ourId: ObjectId;
-      /** The todo left to replay: a finalised stop (`todo[0]`) is dropped, a markerless one kept. */
+      /** The todo left to replay: the stopped entry (`todo[0]`) is dropped, finalised or markerless. */
       readonly rest: ReadonlyArray<ObjectId>;
     };
 
 /**
  * Finalise the stopped replay (when one is in progress) onto `ourId`. A
  * resolution that changes nothing re-stops empty; a committed one is the first
- * applied commit and the HEAD the remaining todo resumes from.
+ * applied commit and the HEAD the remaining todo resumes from. A stop that left
+ * no marker (a refused merge commit, a failed strategy) is dropped as git does,
+ * provided the index still matches HEAD.
  */
 export const finaliseStoppedReplay = async (
+  ctx: Context,
   { source, todoOnDisk }: ResumeState,
   ourId: ObjectId,
   finalise: (source: ObjectId, ourId: ObjectId) => Promise<Finalised>,
 ): Promise<ContinueStart> => {
   const todo = (todoOnDisk ?? []).map((entry) => entry.oid);
-  if (source === undefined) return { kind: 'resume', applied: [], ourId, rest: todo };
+  if (source === undefined) {
+    await assertCleanIndex(ctx, await treeOf(ctx, ourId));
+    return { kind: 'resume', applied: [], ourId, rest: todo.slice(1) };
+  }
   const remaining = todoOnDisk !== undefined ? todoOnDisk.length - 1 : 0;
   const done = await finalise(source, ourId);
   if ('empty' in done) return { kind: 'empty', commit: source, remaining };

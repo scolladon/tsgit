@@ -1056,6 +1056,58 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver that leaves no outpu
           ...leftovers(pair.peer),
         });
       });
+
+      it('Then both drop the failed pick and finish with the same state, as git leaves it', async () => {
+        // Arrange
+        await pickBoth();
+        for (const dir of [pair.peer, pair.ours]) {
+          git(dir, 'config', 'merge.custom.driver', 'cp %B %A');
+        }
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.cherryPick;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'cherry-pick', '--continue']);
+        const result = await sut.continue();
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result).toMatchObject({ kind: 'picked', commits: [] });
+        expect(onDisk(pair.peer, 'f')).toBe('plain A\n');
+        expect({ ...twinState(pair.ours), head: '', ...leftovers(pair.ours) }).toEqual({
+          ...twinState(pair.peer),
+          head: '',
+          ...leftovers(pair.peer),
+        });
+      });
+
+      it('Then both refuse over a staged change and keep the failed pick as the todo head', async () => {
+        // Arrange
+        await pickBoth();
+        for (const dir of [pair.peer, pair.ours]) {
+          git(dir, 'config', 'merge.custom.driver', 'cp %B %A');
+          writeFileSync(path.join(dir, 'staged'), 'staged\n');
+          git(dir, 'add', 'staged');
+        }
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.cherryPick;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'cherry-pick', '--continue']);
+        const refusal = await failureOf(() => sut.continue());
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(refusal).toBe('WORKING_TREE_DIRTY');
+        expect(sequencerOf(pair.ours)).toEqual(sequencerOf(pair.peer));
+        expect({ ...twinState(pair.ours), head: '', ...leftovers(pair.ours) }).toEqual({
+          ...twinState(pair.peer),
+          head: '',
+          ...leftovers(pair.peer),
+        });
+      });
     });
 
     describe('When both tools apply the stash of the side', () => {
