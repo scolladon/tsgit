@@ -1,0 +1,445 @@
+# Design — virtual merge base
+
+> Brief: backlog 32.107 — a two-head merge whose heads have several best merge bases must merge
+> them pairwise, oldest first, into a virtual base, as git's ort does, and merge against that. Today
+> `merge` (and `pull`) and `rebase --rebase-merges` keep one base and commit a wrong result.
+> Status: draft → self-reviewed ×3; decisions open (DC1-DC9)
+
+## Context
+
+A criss-cross history (two long-lived branches that each merged the other) has two or more best
+merge bases. git's `merge_ort_recursive` first merges the bases into one *virtual* base, one call
+depth down, then merges the heads against it. tsgit asks for one base and drops the rest.
+
+Two call sites derive a merge base and run an ort merge:
+
+| Call site | Commands | Base today |
+|---|---|---|
+| `src/application/commands/merge.ts` `twoHeadMerge` (:687) → `twoHeadStrategy` → `twoHeadAttempt` (:950) → `ortAttempt` (:982) → `computeMergeTreeResult` (:1507) | `merge`, `pull` (`ort`, `recursive`, `subtree`) | `tryMergeBasesOf(ctx, [ourId, theirId])` (:703), no `all`: one base, the first the walk pops |
+| `src/application/commands/internal/rebase-merges-steps.ts` `recreateTwoHead` (:434) → `mergeLabelInto` (:498) → `mergeTreesUnderLock` → `applyMergeToWorktree` | `rebase --rebase-merges`, `pull --rebase=merges` | `mergeBasesOf(ctx, [step.head, theirs.id])` (:437), no `all` |
+
+The same `tryMergeBasesOf` list also feeds `tryTrivialMerge` (:1020), which declines when
+`bases.length !== 1`. Without `all` the list never has two entries, so the in-index merge of
+`-s resolve` runs over the newest base on a criss-cross, where git skips it (pinned below, row T1).
+
+Every other ort consumer passes an explicit base and is out by design (lesson 038 table, below).
+`merge -s resolve` and octopus compute their own `{ all: true }` bases in
+`src/application/commands/internal/octopus-merge.ts` (:225).
+
+Existing pieces this change builds on:
+
+- `ContentMergeContext.extraMarkerSize` (`src/domain/merge/merge-types.ts:96`), added to the path's
+  `conflict-marker-size` in `build-content-merger.ts:188`; today `1` for a rename/rename(1to2)
+  (`three-way-tree.ts:749`) and `SOURCE_MERGE_EXTRA_MARKER_SIZE` (`merge-renames.ts:317`).
+- `mergeLabels(revName, base)` (`src/domain/merge/merge-labels.ts:49`): the base label is the
+  7-character abbreviation, `''` with no base.
+- `mergeBasesOf(ctx, commits, { all: true })` (`src/application/primitives/merge-base.ts:723`)
+  returns the reduced set in `git merge-base --all` order: newest date first, equal dates in paint
+  order. `commits[0]` is `one`; the rest act as one hypothetical merge.
+
+Constraints: R-226 (faithfulness), R-947 (ort rename detection), R-956 (renormalization covers every
+ort consumer), R-1356-R-1363 (the previous merge run; untouched: they apply inside the inner merge
+as they do outside), DOCTRINE D-2 (fold a shared primitive's second consumer), D-4 (copy git's
+data-destroying arms), D-5 (fold a divergence in an edited seam), D-6 (verdict change ships as
+`fix(merge):` without `!`), D-7 (perf gate on work git does).
+
+## Requirements
+
+1. A two-head ort merge (`merge`, `pull`, `rebase --rebase-merges`) asks for every merge base
+   (`{ all: true }`). With one base nothing changes. With several, the base tree is the virtual
+   base defined in *Inner merge*; with none, there is no base tree.
+2. The fold is git's: the bases in reverse `merge-base --all` order (oldest first), folded left;
+   each fold merges the accumulated virtual base (branch 1) with the next base (branch 2) one depth
+   down, over the merge base(s) of the two, recursively.
+3. An inner merge at depth `d` labels its sides `Temporary merge branch 1` / `2`, sizes markers
+   `conflict-marker-size + 2·d` (plus any per-path extra), ignores `-X ours`/`-X theirs`, skips
+   directory renames, keeps file renames, uses `merge.<driver>.recursive` when set, and settles
+   every conflict into one tree entry (table *Inner settle*). No commit object is written; which
+   tree and blob objects are written is DC1.
+4. The base label is the base's abbreviation with one base, `merged common ancestors` with several,
+   `empty tree` with none, at every depth: in `|||||||` sections and in the driver's `%S`.
+5. Fast-forward, already up to date and unrelated-history answers are unchanged.
+6. `-s resolve` and the trivial in-index merge decline on several bases, as git does.
+7. `AUTO_MERGE`, `MERGE_MSG`, conflict weight and stage layout follow from the outer merge as today;
+   stage 1 holds the virtual base's entry.
+8. No row that matches git today stops matching.
+
+## Design
+
+### Pinned matrix
+
+git 2.56.1 against tsgit at 2782e4ab (esbuild bundle of `src/index.node.ts`), each in a `mktemp -d`
+repository: every `GIT_*` scrubbed, isolated `HOME`, `GIT_CONFIG_NOSYSTEM=1`, signing off,
+`merge.conflictStyle=merge` unless a row says otherwise. Probes in `<scratch>/vb/*.sh`, not committed.
+
+Criss-cross fixture (`s1`): `O: f = 1/base/3`; `dev: D = 1/D/3`; `main: M = 1/M/3`;
+`main: merge -s ours dev` (keeps M); `dev: merge -s ours main~1` (keeps D). `merge-base --all main dev`
+→ both M and D, newest first. "M-older": M committed before D; "D-older": the reverse.
+
+**Headline (H)** — `git merge dev` on main / `git merge main` on dev.
+
+| Row | Order, direction, kind | git | tsgit today |
+|---|---|---|---|
+| H1 | M-older, on main, text | rc=1; stages 1/2/3; `f = 1 / <<<<<<< HEAD / M / ======= / D / >>>>>>> dev / 3` | `merge`, clean, `f = 1/M/3` at stage 0 |
+| H2 | M-older, on dev, text | rc=1; `<<<<<<< HEAD / D / ======= / M / >>>>>>> main` | clean, `f = 1/M/3` |
+| H3 | D-older, on main, text | rc=1; as H1 | clean, `f = 1/D/3` |
+| H4 | D-older, on dev, text | rc=1; as H2 | clean, `f = 1/D/3` |
+| H5-H8 | H1-H4 with `f = \0<x>\n` (binary) | rc=1; stages 1/2/3; work file = ours' bytes | clean, the older side's bytes |
+
+tsgit takes the newest base, so the result is always the older side. Stage 1 in git (H1):
+
+```
+1
+<<<<<<<<< Temporary merge branch 1
+M
+=========
+D
+>>>>>>>>> Temporary merge branch 2
+3
+```
+
+D-older swaps `M` and `D` inside it: branch 1 is the **older** base. Binary (H5-H8): stage 1 is
+`O`'s blob (`\0base\n`), whatever the order.
+
+**Four outcomes (O)** — fixture `s2`: `O: f = 1/base/3`; `dev: D` adds `g`; `main: M` sets
+`f = 1/X/3` (delete case: adds `n = 1/X/3`); both cross-merges are ordinary merges; then revert:
+dev sets `f` back to `base`; delete: dev removes `n`; edit: main sets `f = 1/Y/3`. Both orders, both
+directions, text and binary: git gives the same answer in all eight cells of each outcome.
+
+| Row | Outcome | git (all 8 cells) | tsgit, M-older (D newest) | tsgit, D-older |
+|---|---|---|---|---|
+| O1 | revert | rc=0, `f = base` | clean, `f = X` (revert undone) | match |
+| O2 | delete | rc=0, `n` absent | clean, `n = X` (file back) | match |
+| O3 | edit | rc=0, `f = Y` | `conflict`, stages 1/2/3 at `f` | match |
+
+Merge commit reflog note on both: `merge dev: Merge made by the 'ort' strategy.`
+
+**Trivial and resolve (T)** — `s2`, M-older, on main, `-s resolve`.
+
+| Row | Outcome | git | tsgit today |
+|---|---|---|---|
+| T1 | delete | rc=0, `n` absent, `Merge made by the 'resolve' strategy.` | `n = X`, `In-index merge` |
+| T2 | revert | rc=1, `f` stages 2/3 | clean, `f = X`, `In-index merge` |
+| T3 | edit | rc=0, `f = Y`, `resolve` | match |
+
+**Fold order (F)** — fixture `s7`: three bases `a`, `b`, `c` off `O`, merged `-s ours` into both tips;
+tips then set `f` to `MT` / `DT`; `merge.conflictStyle=diff3` for F3.
+
+| Row | Dates | `merge-base --all` | git stage 1 of `f` |
+|---|---|---|---|
+| F1 | c < a < b | `b a c` | `<<<<<<<<< T1 / <<<<<<<<< T1 / c / ========= / a / >>>>>>>>> T2 / ========= / b / >>>>>>>>> T2` |
+| F2 | all equal | `a b c` | same shape, `c`, `b`, then `a` |
+| F3 | F1, diff3 | — | each fold's `\|\|\|\|\|\|\|\|\| d9c8bb9` (abbreviated `O`): the second fold's base is `O` alone |
+
+(T1/T2 = `Temporary merge branch 1/2`.) So the fold is the reverse of `merge-base --all`, and every
+fold of the same list runs at the same depth (9-character markers for both).
+
+**Nested and missing bases (N, E)**
+
+| Row | Fixture | git |
+|---|---|---|
+| N1 | `s4`: two criss-cross rounds; outer bases `A3`, `B3`, whose own bases are `A1`, `B1` | rc=1; stage 1 = 9-char markers `A3` / `B3` |
+| N2 | N1, diff3 | stage 1: `\|\|\|\|\|\|\|\|\| merged common ancestors` then an 11-char block `<<<<<<<<<<< Temporary merge branch 1 / B1 / \|\|\|\|\|\|\|\|\|\|\| d9c8bb9 / O / =========== / A1 / >>>>>>>>>>> Temporary merge branch 2` |
+| E1 | `s5`: roots `R1` (main), `R2` (dev, orphan), cross-merged `--allow-unrelated-histories -s ours` | rc=1; stage 1 = `1 / <<<<<<<<< Temporary merge branch 1 / R1 / ========= / R2 / >>>>>>>>> Temporary merge branch 2 / 3` |
+| E2 | E1, diff3 | stage 1: whole-file block, `\|\|\|\|\|\|\|\|\| empty tree` |
+| E3 | `s9`: plain unrelated merge `--allow-unrelated-histories`, diff3 | `\|\|\|\|\|\|\| empty tree` |
+
+tsgit today: N1, E1 clean (one base); E3 prints `|||||||` with an empty label.
+
+**Labels (L)**
+
+| Row | Case | git |
+|---|---|---|
+| L1 | H1 with `merge.conflictStyle=diff3` in the global config | outer `\|\|\|\|\|\|\| merged common ancestors`; inside it the inner block with `\|\|\|\|\|\|\|\|\| 061dfe4` (abbreviated `O`) |
+| L2 | H1, `zdiff3` from config | same base label as L1 |
+| L3 | driver `merge.drv.driver` logging `%L %S %X %Y`, exit 1 | inner call: `L=9 S=1fe6035 X=Temporary merge branch 1 Y=Temporary merge branch 2`; outer: `L=7 S=merged common ancestors X=HEAD Y=dev` |
+
+**Inner settle (I)** — fixture `s3`: `O`, then `M` on main, `D` on dev, cross-merged `-s ours`, so the
+outer merge is `M`'s tree against `D`'s tree over the virtual base. The new loose objects after the
+merge reveal the virtual tree. D is committed before M (branch 1 = D) unless the row says.
+
+| Row | Bases `M` / `D` over `O` | Virtual base entry | git outer result | tsgit today |
+|---|---|---|---|---|
+| I1 | content `M` / `D` | markers (9 chars), mode merged | rc=1, stage 1 = markers | clean `D` |
+| I2 | modify / delete | `O`'s blob | rc=1, stages 1 (`O`), 2 | clean, `f` gone |
+| I3 | gitlink `222…` / `333…` over `111…` | `O`'s gitlink `111…` | rc=1, stages 1/2/3 | clean `333…` |
+| I4 | add/add text, no `f` in `O` | two-way markers, 9 chars | rc=1, stage 1 = markers | clean `D` |
+| I5 | add/add binary | **empty blob** `e69de29` | rc=1, stage 1 = empty blob | clean `D` |
+| I6 | binary `M` / `D` over `O` | `O`'s blob | rc=1 (H5) | clean |
+| I7 | content conflict, `M` 755 over 644 | markers at **755** | rc=1, stage 1 at 100755 | clean `D` 644 |
+| I8 | same content, `M` 755 / `D` 644, no base | branch 1's mode (`D`, 644) | rc=0, `f` 755 | match |
+| I9 | file `M` / symlink `D`, no base | **absent** | rc=1, `f` stage 3 (link), `f~HEAD` stage 2 | clean link |
+| I10 | file `M` / symlink `D` over file `O` | `O`'s file | rc=1, `f~HEAD` stages 1/2, `f` stage 3 | clean link |
+| I11 | file `f` (`M`) / directory `f/x` (`D`) | `f/x` kept, file at `f~Temporary merge branch 2` | rc=1, `f` stages 1/2 | clean `f/x` |
+| I12 | `M` renames `f`→`g`, `D` edits `f` | `g` with `D`'s edit (renames detected) | rc=0, `f` = **unedited** content | clean, `f` edited |
+| I13 | `M` renames dir `a`→`b`, `D` adds `a/new` | `a/new`, `b/x`, `b/y` (**no** directory rename) | rc=0, `a/x`, `a/y` only | `a/new` kept |
+| I14 | `M` renames `f`→`g`, `D` deletes `f` | `g` (`M`'s tree) | rc=0, `k` only | match |
+| I15 | `M` renames `f`→`g`, `D` renames `f`→`h` | both `g` and `h` | rc=0, `k` only (both copies gone) | `h` kept |
+| I16 | `f merge=drv`, driver writes `DRV`, exit 1 | `DRV` (the driver's output, despite the failure) | rc=1, stage 1 = `DRV` | clean `D` |
+| I17 | `f merge=union` | union of `M` and `D` | rc=0, union | clean `D` |
+| I18 | `f merge=binary` | `O`'s blob | rc=1, stage 1 = `O` | clean `D` |
+| I19 | `merge.drv.recursive=binary` | `O`'s blob; outer driver only | rc=1 | — |
+| I20 | `merge.drv.recursive=text` | I1's markers (`7af5670`); outer driver only | rc=1 | — |
+| I21 | `merge.drv.recursive=union` | I17's union (`ec79a4e`) | rc=1 | — |
+| I22 | `merge.drv.recursive=other` (another external driver) | `other`'s output; `other` logged `L=9 X=Temporary merge branch 1` | rc=1 | — |
+
+**Strategy options (X)** — `s8`, M-older, on main.
+
+| Row | Options | git | Reading |
+|---|---|---|---|
+| X1 | `-X theirs`, text and binary | rc=0, `D` | inner ignores the variant: with it, the base would be `D` and the result `M` |
+| X2 | `-X ours`, text and binary | rc=0, `M` | consistent with X1 |
+
+tsgit today: X1 gives `M` (base `D`, theirs unchanged).
+
+**State files and objects (S)** — H1.
+
+| Row | Observable | git |
+|---|---|---|
+| S1 | `AUTO_MERGE`'s `f` | the outer markers, 7 chars, as with one base |
+| S2 | `MERGE_MSG` | `Merge branch 'dev'` / blank / `# Conflicts:` / `#\tf` |
+| S3 | new loose objects | the inner blob, the virtual tree, the `AUTO_MERGE` blob and tree; **no commit** |
+| S4 | I2, I8, I14 (virtual tree equal to an existing tree) | no extra object |
+
+**Rebase (R)** — proved first, as the brief asked. Fixture `s6`: `O`, `U` on main; `side: D` adds `g`;
+`topic: M` sets `f = X`, ordinary cross-merges, `topic: E` sets `f = Y`, then `topic` merges `side`
+(git: clean, `f = Y`). `merge-base --all HEAD^1 HEAD^2` → `M D`. Then `rebase -r main` on `topic`.
+
+```
+git:   Successfully rebased and updated refs/heads/topic.   rc=0
+       100644 b6ddd0c4… 0  f      f = 1/Y/3      last commit: Merge branch 'side' into topic
+tsgit: tsgit: conflict
+       UU f
+       100644 1d0bd2a8… 1  f      (base)
+       100644 b6ddd0c4… 2  f      (Y)
+       100644 f081db64… 3  f      (X)
+       f = 1 / <<<<<<< HEAD / Y / ======= / X / >>>>>>> refs/rewritten/side-2 / 3
+       .git/rebase-merge left; HEAD at E
+```
+
+The rebase half reproduces: same defect, same fix, second consumer.
+
+### Unpinned — pin before the plan
+
+Read from ort's shape, not yet run. Each becomes an interop row; a red one is folded (D-5).
+
+| Row | Question | How to pin |
+|---|---|---|
+| U1 | `-s subtree` over a virtual base: does the shift apply to the inner merges? | `s3` with `dev`'s content under `sub/`, `merge -s subtree` |
+| U2 | `-X renormalize` / `merge.renormalize` inside the inner merge | `s3` with `* text=auto`, CRLF on `M` |
+| U3 | `-X no-renames`, `merge.renames=false`, `-X find-renames=<n>` inside | I12 with each |
+| U4 | `merge.directoryRenames=true` inside | I13 with it |
+| U5 | `rebase -r` over E1 (no inner base): `empty tree` label | `s6` on two roots |
+| U6 | rename/rename(2to1) and `file-location` inside (the latter unreachable if U4 shows no directory rename) | `s3` |
+| U7 | H1 after `git commit-graph write --reachable` | `s1` |
+| U8 | N-row fold order with equal dates at depth 2 (DC3) | `s4` with all dates equal |
+
+### Inner merge
+
+```
+virtualBase(bases)                        bases in merge-base --all order
+  0 bases  → { tree: none,             label: 'empty tree' }
+  1 base   → { tree: treeOf(b),        label: abbreviate(b) }
+  n bases  → { tree: fold(reverse(bases), depth 1), label: 'merged common ancestors' }
+
+fold([b1, b2, …, bn], d)
+  acc = { tree: treeOf(b1), commits: [b1] }
+  for next in b2..bn:
+    inner   = mergeBasesOf([next, ...acc.commits], { all: true })      (DC3)
+    base    = inner.length > 1 ? fold(reverse(inner), d + 1) as 'merged common ancestors'
+                               : virtualBase(inner)                     ('empty tree' / abbrev)
+    acc     = { tree: innerMerge(acc.tree, treeOf(next), base, d), commits: [...acc.commits, next] }
+  return acc.tree
+```
+
+`innerMerge` is the ort pipeline the outer merge runs, with:
+
+| Setting | Outer | Inner (depth d ≥ 1) | Pin |
+|---|---|---|---|
+| labels | `HEAD`, `<rev>`, base label | `Temporary merge branch 1`, `… 2`, base label | H1, L1, L3 |
+| marker size | `size + extra` | `size + 2·d + extra` | H1, N2, L3 |
+| variant | `-X ours`/`theirs` | none | X1 |
+| binary (auto or `merge=binary`) | conflict, ours' bytes | **clean, base bytes** (empty blob with no base) | I5, I6, I18 |
+| driver | `merge.<d>.driver` | `merge.<d>.recursive` if set (`binary`, `text`, `union` or a driver name), else `driver`; its output kept whatever its exit | I16, I19-I22 |
+| conflict style | config | config (inner `\|\|\|\|\|\|\|\|\|` blocks) | L1, N2 |
+| file renames | detected | detected, same settings | I12 (U3) |
+| directory renames | config | none | I13 (U4) |
+| diff algorithm, renormalize, subtree | settings | same settings (U1, U2) | — |
+| result | tree + conflicts | tree only; each conflict settled per *Inner settle* | I1-I22 |
+
+**Inner settle** — the pure mapping from a `TreeMergeResult` to entries (new
+`src/domain/merge/virtual-ancestor.ts`, `settleVirtualAncestor`):
+
+| Outcome / `ConflictType` | Entry in the virtual tree |
+|---|---|
+| `unchanged`, `resolved-known`, `resolved-merged`, `resolved-deleted` | as today |
+| `content`, `add-add` (text) | `conflictContent`, or `mergedId` when the ids settled the content (R-1357), at `mergedMode`, else `ourMode` (branch 1's: I7, I8) |
+| `content` from a driver | the driver's bytes (I16) |
+| `binary` | cannot occur: the inner content merger returns the base clean (I5, I6, I18) |
+| `modify-delete`, `gitlink`, `type-change`, `distinct-types` | the base's entry at the path; none without a base (I2, I3, I9, I10) |
+| `file-directory` | the file at its recorded path (`f~Temporary merge branch N`) (I11) |
+| `rename-delete` | the renamed path with its content (I14) |
+| `rename-rename` (1to2) | both destinations with the merged content (I15) |
+| `file-location` | unreachable: no directory renames inside (I13) |
+
+### Shape
+
+```ts
+// new src/application/primitives/virtual-merge-base.ts
+export interface MergeBaseTree {
+  readonly tree: ObjectId | undefined;
+  /** git's ancestor label: an abbreviation, `merged common ancestors`, or `empty tree`. */
+  readonly label: string;
+}
+export const resolveMergeBaseTree = (
+  ctx: Context,
+  bases: ReadonlyArray<ObjectId>,          // merge-base --all order
+  strategy: OrtStrategyOptions,            // merge: ortSettings(); rebase -r: config defaults, as applyMergeToWorktree reads them
+): Promise<MergeBaseTree>;
+```
+
+Changes by file (paths under `src/`):
+
+| File | Symbol | Today → after |
+|---|---|---|
+| `domain/merge/merge-types.ts` | `ContentMergeContext` | unchanged; inner depth rides in the content merger's settings, not per path |
+| `application/primitives/build-content-merger.ts` | `ContentMergeSettings` | + `readonly depth?: number` (absent = 0). At depth > 0: marker size `+ 2·depth`, `variant` ignored, binary → base bytes clean, driver → `recursive` choice |
+| `application/primitives/resolve-merge-driver.ts` | `resolvePathMergeSpec` | + the `recursive` value, resolved like `driver` (built-in `binary`/`text`/`union` or a section name) |
+| `application/primitives/detect-merge-renames.ts` | `detectMergeRenames(ctx, base, ours, theirs, overrides)` | `OrtRenameOptions` gains `directoryRenames?: 'none'`; the inner merge passes it |
+| `application/commands/merge.ts` | `writeNestedTree`, `synthesiseMergedTree`, `collectLeaves` | moved to a primitive (`primitives/write-merged-tree.ts`), the inner merge writes its tree with them (primitives cannot import commands) |
+| `domain/merge/virtual-ancestor.ts` (new) | `settleVirtualAncestor(result): ReadonlyArray<VirtualLeaf>` | table above; `VirtualLeaf = { path, mode, id } \| { path, mode, bytes }` |
+| `domain/merge/merge-labels.ts` | `mergeLabels(revName, base: ObjectId \| undefined)` | `mergeLabels(revName, baseLabel: string)`; + `MERGED_COMMON_ANCESTORS`, `EMPTY_TREE_LABEL`, `INNER_LABELS`. `octopus-merge.ts:114` passes `abbreviateOid(base)` or `''` (its own path, unchanged) |
+| `application/commands/merge.ts` | `twoHeadMerge` :703 | `tryMergeBasesOf(ctx, [ourId, theirId], { all: true })` |
+| same | `twoHeadAttempt` :956, `ortAttempt(…, baseId, …)` | `ortAttempt(…, bases, …)`; resolves the base tree after `ortSettings` |
+| same | `MergeTreeInput.baseId`, `readMergeSides`, `computeMergeTreeResult` | `baseId` → `base: MergeBaseTree`; `readMergeSides` flattens `base.tree`; labels from `base.label` |
+| `application/commands/internal/rebase-merges-steps.ts` | `recreateTwoHead` :437, `mergeLabelInto` | `mergeBasesOf(…, { all: true })`; `[first] = bases` for the up-to-date check; `mergeLabelInto(ctx, head, theirs, base: MergeBaseTree)` |
+
+`tryTrivialMerge` needs no edit: it already declines on `bases.length !== 1`; it now receives the
+full list (T1, T2). `-s resolve` then runs `octopusAttempt`, whose `octopus-merge.ts` asks for every
+base itself.
+
+### Failures inside an inner merge
+
+The inner merges read objects and config and write only objects; they touch neither the index nor
+the work tree, and run inside `ortAttempt` before `persist` or `commitCleanAttempt`. A refusal they
+raise (`MERGE_DRIVER_MISSING_COMMAND`, `CONFIG_MISSING_VALUE`, `OBJECT_NOT_FOUND`) leaves the
+repository as the same refusal from the outer merge does today, so R-1363's rewind is not involved.
+Each ort-family attempt of `-s ort -s recursive` recomputes the virtual base; the repeat is not
+observable, since the inner merge writes only content-addressed objects.
+
+### Fast-forward, up to date, unrelated
+
+`[base] = bases` keeps its meaning. `theirId` is a base only if it is an ancestor of `ourId`, and
+then it is the only base; likewise for `ourId`. So `base === theirId` (up to date) and
+`base === ourId` (fast-forward) give the same answers whatever `all` is. `assertRelated` reads
+`bases.length === 0`, the same with `all`. `tryMergeBasesOf` still answers `undefined` on a parse
+failure. Regression rows G1-G4 below.
+
+### Consumers (lesson 038)
+
+Callers of the primitives the change touches, `mergeEscapedTrees` and `mergeBasesOf`:
+
+| Caller | Base | Verdict |
+|---|---|---|
+| `merge.ts` `computeMergeTreeResult` (merge, pull) | merge-base | **folded** |
+| `rebase-merges-steps.ts` `recreateTwoHead` → `applyMergeToWorktree` | merge-base | **folded** (R row) |
+| `replay-sequence.ts:185` → `applyMergeToWorktree` (cherry-pick, revert, rebase pick) | the commit's parent | out: git's `do_pick_commit` uses one explicit base |
+| `stash.ts:1550` → `applyMergeToWorktree` (stash apply/pop, autostash) | the stash's base | out: explicit base |
+| `octopus-merge.ts:225` (octopus, resolve, rebase -r octopus) | `{ all: true }` already | unchanged |
+| `rev-parse.ts:375`, `rebase-revisions.ts:87`, `rebase-replay.ts:45`, `rebase-fast-forward.ts:16`, `fork-point.ts:39`, `symmetric-bases.ts:41`, `pull.ts:324`, `merge.ts:1087` | merge-base, no tree merge | out: not a merge |
+
+### Performance
+
+The single-base path changes only in `{ all: true }`: `paint` no longer stops at the first base it
+pops (`merge-base.ts:236`, the `findAll` test at :408).
+git's `merge` always walks with `all`. The virtual base costs one ort merge per extra base, only on
+a criss-cross. DC7 decides the gate.
+
+### Split proposal
+
+One mechanism: `resolveMergeBaseTree` plus the inner settings of the content merger. Two thin
+consumers (`merge.ts`, `recreateTwoHead`), each a base-list change and a label change. The domain
+tree merge is not changed; only a pure post-pass is added. The `empty tree` label (E3) is the same
+label function. **Verdict: no split** (D-2: a shared primitive's second consumer is folded). The
+alternative cut is in DC9.
+
+## Decision candidates
+
+| # | Choice | Alternatives (≤3) | Recommendation | Why |
+|---|---|---|---|---|
+| DC1 | Objects the inner merge writes | (a) write the inner blobs and the virtual tree, as git (S3, S4); (b) write only the blobs that stage 1 names, keep the tree in memory; (c) write nothing, hash only | **(a)** | git's loose objects are on-disk state (R-226); `applyMergeToWorktree` takes a tree id, so (a) needs no new input shape; (c) leaves stage 1 naming missing objects |
+| DC2 | Where inner-depth rules live | (a) a pure post-pass `settleVirtualAncestor` over `TreeMergeResult` plus a `depth` content-merger setting; (b) thread `callDepth` through `mergeTrees` so each resolver picks the inner arm, as ort does; (c) a separate inner engine | **(a)** | leaves `three-way-tree.ts` and R-1356-R-1363 untouched; every conflict already carries base, sides and `conflictContent`; (b) edits a dozen resolvers |
+| DC3 | Merge bases of a fold step, whose first side is a virtual commit | (a) `mergeBasesOf([next, ...folded], { all: true })`: the hypothetical-merge reading of `merge-base A B C`, same set; equal-date order may differ from git's paint from the virtual commit; (b) teach `paint` a synthetic `one` with given parents, as git's virtual commit | **(a)**, with U8 as the proof; (b) if U8 is red | the set is provably the same; only the equal-date order inside a depth-2 fold can differ, and no row yet shows it |
+| DC4 | `\|\|\|\|\|\|\| empty tree` on a merge with no base (E3), a divergence in the edited label seam | (a) fold for `merge` and `rebase -r` (both read the new label); (b) leave to `docs/known-divergences.md` | **(a)** (proposed R-1370) | D-5: proven in a seam the change edits |
+| DC5 | `merge.<driver>.recursive` | (a) honour it at depth > 0 (I19-I22); (b) always use `driver` | **(a)** (proposed R-1371) | pinned; tsgit already parses the key for its valueless check |
+| DC6 | Rows where copying git drops committed content cleanly: I12 (an edit lost), I14 and I15 (renamed files gone) | (a) copy git; (b) conflict instead | **(a)** (proposed R-1372) | R-226; D-4 binds git's data-destroying arms; no local (uncommitted) data is at risk: the inner merges touch neither the index nor the work tree |
+| DC7 | Perf gate for `{ all: true }` on every two-head merge | (a) D-7 bench pair: a single-base `merge` on the `merge.bench.ts` fixture against a same-process floor twin (walk without `all`), ratio set after measuring; (b) no gate: one walk per merge | **(a)** | D-7: new work git does on every merge; not measured yet, so the ratio cannot be set here |
+| DC8 | Unpinned rows U1-U8 | (a) pin all before the plan, fold what is red; (b) ship without them, list in the ledger | **(a)** | R-226; most cost a probe each; red ones sit in this change's seams (D-5) |
+| DC9 | Split | (a) none: merge, pull, `rebase -r` in one change; (b) `merge`/`pull` first, `rebase -r` as a follow-up | **(a)** | D-2; the rebase consumer is a two-line change over the same primitive |
+
+Settled without a decision: commit type `fix(merge):` without `!` (D-6; `mergeLabels` is internal,
+no public signature changes); R-947, R-956, R-1356-R-1363 apply unchanged inside the inner merge.
+
+## Test strategy
+
+Red first, per row. Titles Given/When/Then, AAA, `sut`. No call-count spy (lesson 011). A row that
+says "driver not run" uses a driver writing a marker file.
+
+### Unit
+
+| Suite | Rows | Extends |
+|---|---|---|
+| new `test/unit/domain/merge/virtual-ancestor.test.ts` | `it.each`, one row per settle-table line: each conflict type with and without a base → exact leaf list; clean outcomes pass through | `entry`, `tree`, `ID_*` from `three-way-tree.test.ts` fixtures |
+| `test/unit/domain/merge/merge-labels.test.ts` | `mergeLabels` with an abbreviation, `merged common ancestors`, `empty tree` | existing |
+| `test/unit/application/primitives/build-content-merger.test.ts` | depth 1 and 2: marker run 9 / 11 (and 10 / 12 with a split-rename extra of 1); `variant: 'theirs'` ignored; binary, auto and attribute → base bytes clean, empty with no base; diff3 inner block | existing `memory` context helpers |
+| `test/unit/application/primitives/resolve-merge-driver.test.ts` | `recursive` = `binary`, `text`, `union`, a section name, absent | existing |
+| `test/unit/application/primitives/detect-merge-renames.test.ts` | `directoryRenames: 'none'` override skips I13's move, keeps I12's rename | existing |
+| new `test/unit/application/primitives/virtual-merge-base.test.ts` | 0, 1, 2, 3 bases (label, tree); fold order F1, F2; nested N1 (depth-2 markers); no inner base E1; S4 (tree equal to an existing one, nothing new) | `memory` repository builders |
+| `test/unit/application/commands/merge.test.ts` | T1, T2 (`In-index merge` no longer committed); G1-G4 | existing |
+
+Property lens 2 (aggregator with invariant), `numRuns` 100, on `settleVirtualAncestor`: no two
+leaves share a path; every non-conflict outcome's entry is kept as is.
+
+### Interop
+
+New `test/integration/merge-virtual-base-interop.test.ts` (helpers from `interop-helpers.ts`:
+`makePeerPair`, `runGit`, `runGitEnv`, `lsStage`; committer dates set per commit, as `s1`). Each row
+compares result kind / rc, index stages, work files, `AUTO_MERGE` tree and reflog note with git.
+
+| Rows | Cells |
+|---|---|
+| H1-H8 | 2 orders × 2 directions × text/binary |
+| O1-O3 | each 2 orders × 2 directions × text/binary (24 cells) |
+| T1-T3 | `-s resolve`, M-older |
+| F1-F3, N1, N2, E1, E2, E3 | fold order, nested, missing base, labels under diff3 |
+| L1-L3 | diff3, zdiff3, driver `%L %S %X %Y` |
+| I1-I22 | inner settle; I16-I22 with `configureDriverBoth`-style helpers from `merge-driver-interop.test.ts` |
+| X1, X2 | `-X theirs`, `-X ours` |
+| S1-S3 | `AUTO_MERGE`, `MERGE_MSG`; S3 counts new loose objects of type commit (none) |
+| U1-U8 | after pinning |
+| G1 | fast-forward over a history with a criss-cross behind it |
+| G2 | already up to date (`theirs` an ancestor) on the same history |
+| G3 | unrelated histories refused; G4 allowed (`--allow-unrelated-histories`), stage 1 absent |
+
+`test/integration/rebase-merges-interop.test.ts`: row R (fixture `s6`), and its conflict twin (H1's
+fixture behind a recreated merge: stop, stages, `MERGE_MSG`, `rebase-merge/` files).
+
+### Parts
+
+| Part | Content | Files |
+|---|---|---|
+| 0 | pin U1-U8; amend this doc's tables | — |
+| 1 | `settleVirtualAncestor` + unit + property rows | new `domain/merge/virtual-ancestor.ts` |
+| 2 | content-merger `depth` (markers, variant, binary base) and the `recursive` driver | `primitives/build-content-merger.ts`, `primitives/resolve-merge-driver.ts` |
+| 3 | `directoryRenames: 'none'` override; tree writer moved to a primitive | `primitives/detect-merge-renames.ts`, `domain/merge/strategy-options.ts`, new `primitives/write-merged-tree.ts`, `commands/merge.ts` |
+| 4 | `resolveMergeBaseTree` and the label change | new `primitives/virtual-merge-base.ts`, `domain/merge/merge-labels.ts`, `commands/internal/octopus-merge.ts` |
+| 5 | `merge` / `pull` consumer: H, O, T, F, N, E, L, I, X, S, G rows | `commands/merge.ts`, `reports/api.json` if the label export lands in it |
+| 6 | `rebase -r` consumer: R rows | `commands/internal/rebase-merges-steps.ts` |
+| 7 | bench pair (DC7) | `test/bench/merge.bench.ts` |
+
+## Out of scope
+
+- Abbreviation length: git extends a base label past 7 characters when ambiguous; tsgit's
+  `abbreviateOid` is fixed at 7 everywhere. Pre-existing, unrelated to the base count.
+- cherry-pick, revert, rebase pick, stash: one explicit base by design (consumer table).
+- `merge-recursive`'s older behaviour: `-s recursive` is ort in git 2.56.
