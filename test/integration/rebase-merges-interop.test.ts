@@ -198,13 +198,14 @@ const commitFileAt = (dir: string, seconds: number, file: string, body: string):
  * side commit on f; without it the topic's edit merges cleanly.
  */
 const crissCross =
-  (sideEdit?: string): Shape =>
+  (sideEdit?: string, order: 'm-older' | 'd-older' = 'm-older'): Shape =>
   (dir) => {
+    const [mDate, dDate] = order === 'm-older' ? [EPOCH + 2, EPOCH + 3] : [EPOCH + 3, EPOCH + 2];
     commitFileAt(dir, EPOCH + 1, 'f', '1\nO\n3\n');
     datedAt(dir, EPOCH + 1, 'checkout', '-q', '-b', 'side');
-    commitFileAt(dir, EPOCH + 3, 'g', 'g\n');
+    commitFileAt(dir, dDate, 'g', 'g\n');
     datedAt(dir, EPOCH + 1, 'checkout', '-q', '-b', 'topic', 'main');
-    commitFileAt(dir, EPOCH + 2, 'f', '1\nX\n3\n');
+    commitFileAt(dir, mDate, 'f', '1\nX\n3\n');
     datedAt(dir, EPOCH + 4, 'merge', '-q', '--no-ff', 'side', '-m', 'topic takes side');
     datedAt(dir, EPOCH + 4, 'checkout', '-q', 'side');
     datedAt(dir, EPOCH + 5, 'merge', '-q', '--no-ff', 'topic~1', '-m', 'side takes topic');
@@ -230,6 +231,41 @@ const crissCross =
     commitFileAt(dir, EPOCH + 9, 'u', 'u\n');
     datedAt(dir, EPOCH + 9, 'checkout', '-q', 'topic');
   };
+
+/**
+ * main: O, A. An orphan side root R2; side merges main keeping its own tree, topic
+ * merges R2 keeping A's (tm), and up is tm plus u. The topic edits f, then merges
+ * side by hand: its two merge bases, A and R2, have no ancestor of their own.
+ */
+const baselessCrissCross: Shape = (dir) => {
+  commitFileAt(dir, EPOCH + 1, 'f', '1\nO\n3\n');
+  commitFileAt(dir, EPOCH + 2, 'f', '1\nA\n3\n');
+  datedAt(dir, EPOCH + 3, 'checkout', '-q', '--orphan', 'side');
+  datedAt(dir, EPOCH + 3, 'rm', '-rfq', '.');
+  commitFileAt(dir, EPOCH + 3, 'f', '1\nR2\n3\n');
+  datedAt(dir, EPOCH + 4, 'merge', '-q', '-s', 'ours', '--allow-unrelated-histories', 'main');
+  datedAt(dir, EPOCH + 4, 'checkout', '-q', '-b', 'topic', 'main');
+  datedAt(dir, EPOCH + 5, 'merge', '-q', '-s', 'ours', '--allow-unrelated-histories', 'side~1');
+  datedAt(dir, EPOCH + 5, 'branch', 'tm');
+  datedAt(dir, EPOCH + 5, 'checkout', '-q', '-b', 'up', 'tm');
+  commitFileAt(dir, EPOCH + 6, 'u', 'u\n');
+  datedAt(dir, EPOCH + 6, 'checkout', '-q', 'topic');
+  commitFileAt(dir, EPOCH + 7, 'f', '1\nY\n3\n');
+  tryRunGitWithExit(
+    ['-C', dir, 'merge', '-q', '--no-ff', 'side', '-m', "Merge branch 'side' into topic"],
+    {
+      env: {
+        ...DATED_ENV,
+        GIT_AUTHOR_DATE: `${EPOCH + 8} +0000`,
+        GIT_COMMITTER_DATE: `${EPOCH + 8} +0000`,
+      },
+    },
+  );
+  writeFileSync(path.join(dir, 'f'), '1\nY\n3\n');
+  datedAt(dir, EPOCH + 8, 'add', 'f');
+  datedAt(dir, EPOCH + 8, 'commit', '-q', '--no-edit');
+  dated(dir, 'config', 'merge.conflictStyle', 'diff3');
+};
 
 /** topic: t1, a commit that starts empty, t3; main advances with u1. */
 const withEmptyCommit: Shape = (dir) => {
@@ -790,22 +826,29 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
     });
   });
 
-  describe('Given a merge whose branch and HEAD have two merge bases', () => {
-    describe('When both tools rebase it with merges', () => {
-      it('Then both merge over the virtual base and agree', async () => {
-        // Arrange
-        const dirs = setUp('criss-clean', crissCross());
-        const sut = rebaseBoth;
+  describe.each(['m-older', 'd-older'] as const)(
+    'Given a merge whose branch and HEAD have two merge bases, %s',
+    (order) => {
+      describe('When both tools rebase it with merges', () => {
+        it('Then both merge over the virtual base and agree', async () => {
+          // Arrange
+          const dirs = setUp(`criss-clean-${order}`, crissCross(undefined, order));
+          const sut = rebaseBoth;
 
-        // Act
-        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+          // Act
+          const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
 
-        // Assert
-        expect(result.kind).toBe('rebased');
-        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+          // Assert
+          expect(result.kind).toBe('rebased');
+          expect(readFileSync(path.join(dirs.theirs, 'f'), 'utf8')).toBe('1\nY\n3\n');
+          expect(readFileSync(path.join(dirs.ours, 'f'), 'utf8')).toBe('1\nY\n3\n');
+          expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        });
       });
-    });
+    },
+  );
 
+  describe('Given a merge whose branch and HEAD have two merge bases', () => {
     describe('When both tools rebase it with merges and the merge conflicts under diff3', () => {
       it('Then both stop with the merged common ancestors label in the file', async () => {
         // Arrange
@@ -825,6 +868,38 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
         );
         expect(readFileSync(path.join(dirs.ours, 'f'), 'utf8')).toBe(
           readFileSync(path.join(dirs.theirs, 'f'), 'utf8'),
+        );
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+  });
+
+  describe('Given a recreated merge whose two merge bases share no ancestor', () => {
+    describe('When both tools rebase it onto another base under diff3', () => {
+      it('Then both stop with the empty tree block inside the merged common ancestors', async () => {
+        // Arrange
+        const dirs = setUp('criss-baseless', baselessCrissCross);
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', '--onto', 'up', 'tm'], {
+          env: DATED_ENV,
+        });
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(tsgitAt(dirs.ours), {
+          upstream: 'tm',
+          onto: 'up',
+          rebaseMerges: true,
+        });
+
+        // Assert
+        const work = readFileSync(path.join(dirs.theirs, 'f'), 'utf8');
+        expect(result.kind).toBe('conflict');
+        expect(work).toContain('||||||| merged common ancestors');
+        expect(work).toContain('||||||||| empty tree');
+        expect(work).toContain('>>>>>>> refs/rewritten/side');
+        expect(readFileSync(path.join(dirs.ours, 'f'), 'utf8')).toBe(work);
+        expect(git(dirs.ours, 'cat-file', 'blob', ':1:f')).toBe(
+          git(dirs.theirs, 'cat-file', 'blob', ':1:f'),
         );
         expect(state(dirs.ours)).toEqual(state(dirs.theirs));
       });
