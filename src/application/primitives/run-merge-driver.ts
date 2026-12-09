@@ -1,6 +1,5 @@
 import { substituteDriverPlaceholders } from '../../domain/attributes/index.js';
 import { mergeStrategyFailed } from '../../domain/commands/error.js';
-import { errorDataCode } from '../../domain/error-data-code.js';
 import type { ContentMergeResult, MergeLabels } from '../../domain/merge/index.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
 import type { CommandRunner } from '../../ports/command-runner.js';
@@ -37,8 +36,10 @@ const MERGE_ENGINE = 'ort';
  * exclusively), substitute their relative names for `%O %A %B` (the output
  * file is the seeded `ours` copy), run the command there via the
  * `CommandRunner`, then read the output back. Exit `0` ⇒ clean; non-zero ⇒ the
- * driver left an unresolved conflict. A driver that removed its output file
- * fails the merge with `MERGE_STRATEGY_FAILED`. Temp files are always removed.
+ * driver left an unresolved conflict. An output that cannot be read back
+ * (removed, unreadable, replaced by a directory) fails the merge with
+ * `MERGE_STRATEGY_FAILED`, the read failure as its cause. Temp files are always
+ * removed.
  *
  * Relative names carry no shell character, so a repository path holding a
  * space or a metacharacter never reaches the driver's command line.
@@ -57,8 +58,9 @@ export const runMergeDriver = async (
     // As in git's `delete_tempfile`, the merge's own failure is the one reported.
     throw cleanupFailures.length === 0 ? failure : withCause(failure, cleanupFailures[0]);
   }
-  const cleanupFailures = await removeStaged(ctx, staged);
-  if (cleanupFailures.length > 0) throw cleanupFailures[0];
+  // git's `unlink_or_warn` only warns: a temp file that cannot be removed does not fail a merge
+  // whose driver ran, and the `Context` has no warning channel to report it on.
+  await removeStaged(ctx, staged);
   return result;
 };
 
@@ -102,13 +104,12 @@ const removeStaged = async (ctx: Context, staged: ReadonlyArray<string>): Promis
   return settled.flatMap((outcome) => (outcome.status === 'rejected' ? [outcome.reason] : []));
 };
 
-/** git's `ll_ext_merge` reads the output back and fails the merge when the driver left none. */
+/** git's `ll_ext_merge` fails the merge when the output cannot be opened or read, whatever the reason. */
 const readOutput = async (ctx: Context, path: string): Promise<Uint8Array> => {
   try {
     return await ctx.fs.read(path);
   } catch (error) {
-    if (errorDataCode(error) !== 'FILE_NOT_FOUND') throw error;
-    throw mergeStrategyFailed(MERGE_ENGINE);
+    throw withCause(mergeStrategyFailed(MERGE_ENGINE), error);
   }
 };
 

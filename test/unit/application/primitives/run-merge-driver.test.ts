@@ -224,7 +224,7 @@ describe('runMergeDriver', () => {
 
   describe('Given a driver that succeeds but a temp file cannot be removed', () => {
     describe('When it finishes', () => {
-      it('Then the cleanup failure propagates', async () => {
+      it('Then the merge proceeds with the driver output as git only warns', async () => {
         // Arrange
         const ctx = createMemoryContext();
         const cleanupFailure = new TsgitError({ code: 'PERMISSION_DENIED', path: '/stuck' });
@@ -234,12 +234,11 @@ describe('runMergeDriver', () => {
         });
 
         // Act
-        const result = await runMergeDriver(ctx, runner, baseInput).catch(
-          (error: unknown) => error,
-        );
+        const result = await runMergeDriver(ctx, runner, baseInput);
 
         // Assert
-        expect(result).toBe(cleanupFailure);
+        expect(result).toEqual({ status: 'clean', bytes: enc('BASE') });
+        expect(await leftAtTop(ctx)).toHaveLength(1);
       });
     });
   });
@@ -270,7 +269,7 @@ describe('runMergeDriver', () => {
 
   describe('Given a driver that replaces its output file with a directory', () => {
     describe('When the merge reads it back', () => {
-      it('Then the read failure propagates as it is and every temp file is removed', async () => {
+      it('Then the merge fails as a failed strategy carrying the read failure and every temp file is removed', async () => {
         // Arrange
         const ctx = createMemoryContext();
         const runner = new MemoryCommandRunner(async (req) => {
@@ -286,9 +285,10 @@ describe('runMergeDriver', () => {
         // Assert
         const failure = await attempt.then(
           () => undefined,
-          (error: unknown) => error as { data: { code: string } },
+          (error: unknown) => error as { data: unknown; cause: { data: { code: string } } },
         );
-        expect(failure?.data.code).toBe('PERMISSION_DENIED');
+        expect(failure?.data).toEqual({ code: 'MERGE_STRATEGY_FAILED', strategy: 'ort' });
+        expect(failure?.cause.data.code).toBe('PERMISSION_DENIED');
         for (const name of namesOf(runner.calls[0] as CommandRequest)) {
           expect(await ctx.fs.exists(`${ctx.layout.workDir}/${name}`)).toBe(false);
         }

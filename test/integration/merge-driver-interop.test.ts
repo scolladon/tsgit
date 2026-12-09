@@ -16,7 +16,7 @@
  *   unique:         custom merge-driver resolution + invocation match git
  *   interopSurface: merge
  */
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -733,6 +733,37 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver that leaves no outpu
     stashes: git(dir, 'stash', 'list'),
   });
 
+  /**
+   * Every file of `rebase-merge/` with its bytes, plus `REBASE_HEAD` and HEAD. A commit the rebase
+   * itself made is named `<new>`: the two tools stamp their own committer date on it.
+   */
+  const rebaseStateOf = (dir: string, known: ReadonlySet<string>) => {
+    const at = path.join(dir, '.git', 'rebase-merge');
+    const read = (file: string): string | undefined =>
+      existsSync(file)
+        ? readFileSync(file, 'utf8').replace(/\b[0-9a-f]{40}\b/g, (id) =>
+            known.has(id) ? id : '<new>',
+          )
+        : undefined;
+    return {
+      head: git(dir, 'rev-parse', 'HEAD').replace(/\b[0-9a-f]{40}\b/g, (id) =>
+        known.has(id) ? id : '<new>',
+      ),
+      rebaseHead: read(path.join(dir, '.git', 'REBASE_HEAD')),
+      files: existsSync(at)
+        ? Object.fromEntries(
+            readdirSync(at)
+              .sort()
+              .map((name) => [name, read(path.join(at, name))]),
+          )
+        : undefined,
+    };
+  };
+
+  /** The commits both twins hold before the rebase runs. */
+  const knownCommits = (): ReadonlySet<string> =>
+    new Set(git(pair.peer, 'rev-list', '--all').split('\n'));
+
   const STATE_NAMES: ReadonlySet<string> = new Set([
     'CHERRY_PICK_HEAD',
     'MERGE_HEAD',
@@ -775,6 +806,84 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver that leaves no outpu
     at('config', 'merge.custom.driver', driver);
     await cp(peer, pair.ours, { recursive: true });
   };
+
+  /** `topic` merges two branches that both changed `f`; `main` moved on, so `rebase -r` recreates the merge. */
+  const buildMergeLine = async (driver: string): Promise<void> => {
+    const { peer } = pair;
+    const at = (...args: string[]): string => git(peer, ...args);
+    const edit = (file: string, text: string): void => {
+      writeFileSync(path.join(peer, file), `${text}\n`);
+      at('add', file);
+      runGit(['-C', peer, 'commit', '-q', '-m', text], { env: COMMIT_ENV });
+    };
+    runGit(['init', '-q', '-b', 'main', peer]);
+    for (const [key, value] of IDENTITY_CONFIG) at('config', key, value);
+    writeFileSync(path.join(peer, '.gitattributes'), 'f merge=custom\n');
+    writeFileSync(path.join(peer, 'f'), 'O\n');
+    at('add', '.');
+    runGit(['-C', peer, 'commit', '-q', '-m', 'base'], { env: COMMIT_ENV });
+    at('checkout', '-q', '-b', 'topic');
+    edit('f', 'A');
+    at('checkout', '-q', '-b', 'other', 'main');
+    edit('f', 'B');
+    at('checkout', '-q', 'topic');
+    at('config', 'merge.custom.driver', 'echo R > %A');
+    runGit(['-C', peer, 'merge', '-q', 'other', '-m', 'mc'], { env: COMMIT_ENV });
+    at('checkout', '-q', 'main');
+    edit('m', 'M');
+    at('checkout', '-q', 'topic');
+    at('config', 'merge.custom.driver', driver);
+    await cp(peer, pair.ours, { recursive: true });
+  };
+
+  const CAN_DENY_READS = POSIX && process.getuid?.() !== 0;
+
+  describe.skipIf(!CAN_DENY_READS)('Given a driver that makes %A unreadable', () => {
+    const driver = 'chmod 000 %A';
+
+    describe('When both tools merge', () => {
+      it('Then both fail the strategy and leave HEAD, the index and the work tree alone', async () => {
+        // Arrange
+        await buildTwins(pair, drivenHistory, [['merge.custom.driver', driver]]);
+        const before = twinState(pair.peer);
+        const sut = mergeTwins;
+
+        // Act
+        const result = await sut(pair);
+
+        // Assert
+        expect(result).toMatchObject({ exitCode: 2, outcome: 'MERGE_STRATEGY_FAILED' });
+        expect(result.stderr).toContain('Merge with strategy ort failed.');
+        expect(twinState(pair.peer)).toEqual(before);
+        expect(twinState(pair.ours)).toEqual(before);
+      });
+    });
+
+    describe('When both tools rebase the side onto main', () => {
+      it('Then both stop with the pick rescheduled and the same rebase state', async () => {
+        // Arrange
+        await buildTwins(pair, drivenHistory, [
+          ['merge.custom.driver', driver],
+          ...IDENTITY_CONFIG,
+        ]);
+        for (const dir of [pair.peer, pair.ours]) git(dir, 'checkout', '-q', 'side');
+        const known = knownCommits();
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.rebase;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'rebase', 'main']);
+        const outcome = await failureOf(() => sut.run({ upstream: 'main' }));
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(1);
+        expect(outcome).toBe('MERGE_STRATEGY_FAILED');
+        expect(rebaseStateOf(pair.ours, known)).toEqual(rebaseStateOf(pair.peer, known));
+        expect(rebaseStateOf(pair.peer, known).files).toBeDefined();
+      });
+    });
+  });
 
   describe.each(DRIVERS)('Given a driver that removes %A and leaves with $exits', ({ driver }) => {
     describe('When both tools merge', () => {
@@ -870,6 +979,85 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver that leaves no outpu
       });
     });
 
+    describe('When both tools cherry-pick a clean commit and then the side', () => {
+      const pickBoth = async (): Promise<{ gitExit: number; outcome: string | undefined }> => {
+        await buildTwins(pair, drivenHistory, [
+          ['merge.custom.driver', driver],
+          ...IDENTITY_CONFIG,
+        ]);
+        for (const dir of [pair.peer, pair.ours]) {
+          git(dir, 'checkout', '-q', '-b', 'first', 'main');
+          writeFileSync(path.join(dir, 'g'), 'g\n');
+          git(dir, 'add', 'g');
+          runGit(['-C', dir, 'commit', '-q', '-m', 'first'], { env: COMMIT_ENV });
+          git(dir, 'checkout', '-q', 'main');
+        }
+        const repo = await openRepository({ cwd: pair.ours });
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'cherry-pick', 'first', 'side'], {
+          env: COMMIT_ENV,
+        });
+        const outcome = await failureOf(() => repo.cherryPick.run({ commits: ['first', 'side'] }));
+        await repo.dispose();
+        return { gitExit: gitRun.exitCode, outcome };
+      };
+
+      /**
+       * The sequencer files, with the commit the first pick made named `<HEAD>` and the todo's
+       * oids cut to the 7 characters git writes — tsgit writes them in full, which git re-resolves.
+       */
+      const sequencerOf = (dir: string) => {
+        const head = git(dir, 'rev-parse', 'HEAD').trim();
+        const at = path.join(dir, '.git', 'sequencer');
+        return {
+          picked: git(dir, 'log', '--format=%s %P', '-2'),
+          cherryPickHead: existsSync(path.join(dir, '.git', 'CHERRY_PICK_HEAD')),
+          files: Object.fromEntries(
+            readdirSync(at)
+              .sort()
+              .map((name) => [
+                name,
+                readFileSync(path.join(at, name), 'utf8')
+                  .replaceAll(head, '<HEAD>')
+                  .replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/g, '$1'),
+              ]),
+          ),
+        };
+      };
+
+      it('Then both stop on the second pick with the sequencer rescheduled as git leaves it', async () => {
+        // Arrange
+        const sut = pickBoth;
+
+        // Act
+        const result = await sut();
+
+        // Assert
+        expect(result).toEqual({ gitExit: 128, outcome: 'MERGE_STRATEGY_FAILED' });
+        expect(sequencerOf(pair.ours)).toEqual(sequencerOf(pair.peer));
+        expect(Object.keys(sequencerOf(pair.peer).files)).toContain('todo');
+        expect(twinState(pair.ours).files).toEqual(twinState(pair.peer).files);
+      });
+
+      it('Then --abort restores the original HEAD in both', async () => {
+        // Arrange
+        await pickBoth();
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.cherryPick;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'cherry-pick', '--abort']);
+        await sut.abort();
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect({ ...twinState(pair.ours), ...leftovers(pair.ours) }).toEqual({
+          ...twinState(pair.peer),
+          ...leftovers(pair.peer),
+        });
+      });
+    });
+
     describe('When both tools apply the stash of the side', () => {
       it('Then both refuse and leave HEAD, the index, the work tree and the stash alone', async () => {
         // Arrange
@@ -903,6 +1091,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver that leaves no outpu
           ...IDENTITY_CONFIG,
         ]);
         for (const dir of [pair.peer, pair.ours]) git(dir, 'checkout', '-q', 'side');
+        const known = knownCommits();
         const repo = await openRepository({ cwd: pair.ours });
         const sut = repo.rebase;
 
@@ -918,6 +1107,8 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver that leaves no outpu
           ...twinState(pair.peer),
           ...leftovers(pair.peer),
         });
+        expect(rebaseStateOf(pair.ours, known)).toEqual(rebaseStateOf(pair.peer, known));
+        expect(rebaseStateOf(pair.peer, known).files).toBeDefined();
       });
     });
 
@@ -930,6 +1121,7 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver that leaves no outpu
         ]);
         for (const dir of [pair.peer, pair.ours]) git(dir, 'checkout', '-q', 'side');
         const pick = { action: 'pick' as const, oid: git(pair.ours, 'rev-parse', 'side').trim() };
+        const known = knownCommits();
         const repo = await openRepository({ cwd: pair.ours });
         const sut = repo.rebase;
 
@@ -945,6 +1137,36 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver that leaves no outpu
         expect(outcome).toBe('MERGE_STRATEGY_FAILED');
         expect({ ...twinState(pair.ours), ...leftovers(pair.ours) }).toEqual({
           ...twinState(pair.peer),
+          ...leftovers(pair.peer),
+        });
+        expect(rebaseStateOf(pair.ours, known)).toEqual(rebaseStateOf(pair.peer, known));
+        expect(rebaseStateOf(pair.peer, known).files).toBeDefined();
+      });
+    });
+
+    describe('When both tools rebase a merge line onto main with --rebase-merges', () => {
+      it('Then both stop with the merge line rescheduled', async () => {
+        // Arrange
+        await buildMergeLine(driver);
+        const known = knownCommits();
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.rebase;
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'rebase', '-r', 'main'], {
+          env: COMMIT_ENV,
+        });
+        const outcome = await failureOf(() => sut.run({ upstream: 'main', rebaseMerges: true }));
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(1);
+        expect(outcome).toBe('MERGE_STRATEGY_FAILED');
+        expect(rebaseStateOf(pair.ours, known)).toEqual(rebaseStateOf(pair.peer, known));
+        expect(rebaseStateOf(pair.peer, known).files).toBeDefined();
+        expect({ ...twinState(pair.ours), head: '', ...leftovers(pair.ours) }).toEqual({
+          ...twinState(pair.peer),
+          head: '',
           ...leftovers(pair.peer),
         });
       });
