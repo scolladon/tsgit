@@ -635,6 +635,19 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **(diff textconv)** A textconv command always runs through `sh -c '<command> "$@"'`, where git execs a command holding no shell metacharacter directly — pinned against git 2.56.1. Only a command `sh` resolves but a direct exec cannot (a shell builtin such as `:`) differs; a script with no `#!` line runs through `sh` in both. Locus: `src/application/primitives/apply-textconv.ts`. Not folded: needs its own decision.
 
+- **(cherry-pick, revert)** A fresh `--no-commit` run writes no `MERGE_MSG` (and no `REVERT_HEAD` for revert), and a multi-pick `--no-commit` run that stops on a conflict leaves no `sequencer/`, so `--abort` refuses where git restores the pre-run tree — pinned against git 2.56.1, default config. At the filing bar, over the virtual-merge-base run's net-zero cap. Locus: `src/application/commands/internal/replay-sequence.ts` (`runNoCommitReplay`). Not folded: out of scope.
+  ```
+  git   cherry-pick -n c1 c2 c3 (c2 conflicts) -> UU g; sequencer abort-safety head opts todo; MERGE_MSG
+  tsgit cherryPick.run noCommit                -> conflict, UU g; no sequencer, no MERGE_MSG
+  git   cherry-pick --abort  -> rc 0, tree restored;   tsgit cherryPick.abort -> NO_OPERATION_IN_PROGRESS
+  ```
+
+- **(cherry-pick, revert)** `--skip` writes no `reset: moving to <oid>` HEAD reflog line where git writes one before replaying the rest — pinned against git 2.56.1. At the filing bar, over the virtual-merge-base run's net-zero cap. Locus: `src/application/commands/cherry-pick.ts`, `src/application/commands/revert.ts`. Not folded: out of scope.
+
+- **(cherry-pick)** A resumed `--no-commit` sequence run with `-x` writes `MERGE_MSG` without the `(cherry picked from commit <oid>)` footer git appends — pinned against git 2.56.1; reachable only through a `-x -n` sequence first refused on an unmerged index. Locus: `src/application/commands/cherry-pick.ts`, `src/application/commands/internal/replay-sequence.ts`. Not folded: needs a probe.
+
+- **(revert)** `revert --continue` that commits a resolved stop of a `--no-commit` sequence, then applies the rest without committing, returns `{ kind: 'no-commit', sources }` without the commit it created; HEAD, index, `MERGE_MSG` and `REVERT_HEAD` match git — pinned against git 2.56.1. Locus: `src/application/commands/revert.ts`. Not folded: needs a probe.
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
