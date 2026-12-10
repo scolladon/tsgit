@@ -229,6 +229,14 @@ Exit codes and data match git; only the wording or the named path differs.
   tsgit: <<<<<<< HEAD … >>>>>>> dev
   ```
 
+- **(sequencer)** `sequencer/todo` names each commit by its full id, where git writes its abbreviated id — pinned against git 2.56.1. Both tools read either form and replay the same commits. Locus: `src/application/commands/internal/sequencer-state.ts` (`writeSequencerTodo`). Not folded: out of scope.
+  ```
+  git:   pick 257da08 c1
+  tsgit: pick 257da08391c89af0705c648af24ab026373b7adb c1
+  ```
+
+- **(diff textconv)** When a textconv driver converts both sides of a modify to the same bytes, `renderPatch` still emits the file's `diff --git` / `index` / `---` / `+++` header with no hunk, where git prints nothing for that file — pinned against git 2.56.1, `*.txt diff=x`, `diff.x.textconv=': x'`. The structured diff matches git's raw diff. Locus: `src/domain/diff/patch-serializer.ts`. Not folded: out of scope.
+
 ## Rare configuration and edge input
 
 A well-formed repository, but a configuration, layout or argument shape few callers produce.
@@ -608,12 +616,24 @@ A well-formed repository, but a configuration, layout or argument shape few call
   expected: git: one argument, echo not run;  tsgit: the command splits at '&'
   ```
 
-- **(merge driver)** A merge driver always receives `GIT_DIR`; git exports it only when the git directory is not the work tree's own `.git` — pinned against git 2.56.1, a driver logging `GIT_DIR`, default config. The merge results match (same commit). Locus: `src/application/primitives/run-merge-driver.ts` passes `env: { GIT_DIR: ctx.layout.gitDir }` unconditionally. Only a driver that reads `GIT_DIR`, or changes directory and then runs git, can tell. Not folded: out of scope.
+- **(merge and textconv drivers)** A merge driver or a textconv driver always receives `GIT_DIR`; git exports it only when the git directory is not the work tree's own `.git` — pinned against git 2.56.1, a driver logging `GIT_DIR`, default config. Results match. Locus: `src/application/primitives/run-merge-driver.ts` and `src/application/primitives/apply-textconv.ts` pass `env: { GIT_DIR: ctx.layout.gitDir }` unconditionally. Only a driver that reads `GIT_DIR`, or changes directory and then runs git, can tell. Not folded: out of scope.
   ```
   main worktree:    git GIT_DIR unset                               tsgit GIT_DIR=<repo>/.git
   linked worktree:  git GIT_DIR=<common>/.git/worktrees/linked      tsgit same
   core.worktree:    git GIT_DIR=<repo>/.git                         tsgit same
+  textconv, main worktree:  git GIT_DIR unset                       tsgit GIT_DIR=<repo>/.git
   ```
+
+- **(merge driver)** A merge driver that replaces its `%A` file with a directory leaves that `.merge_file_XXXXXX/` directory in git's work tree (`warning: unable to unlink`), where tsgit removes it — pinned against git 2.56.1. Both fail the merge the same way (git rc 2, tsgit `MERGE_STRATEGY_FAILED`), index and HEAD untouched. Locus: `src/application/primitives/run-merge-driver.ts`. Not folded: out of scope.
+
+- **(diff textconv)** A textconv driver's input is staged under the git directory, so a diff on a repository whose `.git` is not writable refuses `PERMISSION_DENIED`, where git stages it under `$TMPDIR` and completes — pinned against git 2.56.1. The `FileSystem` port has no temp-directory capability. Locus: `src/application/primitives/apply-textconv.ts`. Not folded: needs its own decision.
+  ```
+  chmod a-w .git; diff.x.textconv='tr a-z A-Z <'
+  git diff HEAD~1 HEAD    -> rc 0, -HELLO +WORLD
+  tsgit diff HEAD~1 HEAD  -> PERMISSION_DENIED on <repo>/.git/git-blob-XXXXXX/f.txt
+  ```
+
+- **(diff textconv)** A textconv command always runs through `sh -c '<command> "$@"'`, where git execs a command holding no shell metacharacter directly — pinned against git 2.56.1. Only a command `sh` resolves but a direct exec cannot (a shell builtin such as `:`) differs; a shebangless script runs through `sh` in both. Locus: `src/application/primitives/apply-textconv.ts`. Not folded: needs its own decision.
 
 ## Performance off the hot path
 
