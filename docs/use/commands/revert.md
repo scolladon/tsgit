@@ -79,6 +79,18 @@ type RevertResult =
   pre-sequence `HEAD` (with git's `reset: moving to <oid>` reflog). The sequencer
   is byte-faithful to git, so a tsgit-started range can be finished with
   `git revert --continue`, and vice-versa.
+- **A failed revert keeps the sequencer.** In a multi-commit sequence, any revert
+  that fails keeps `sequencer/` (git's bytes), so `continue`, `skip` and `abort`
+  work. That includes a dirty or unmerged index refusing the first revert, and a
+  merge driver whose `%A` output cannot be read back. **Breaking** for callers
+  relying on the old refusals, which left no `sequencer/`.
+- **`continue` after a stop with no `REVERT_HEAD`.** It drops the stopped entry
+  and runs the rest, as git does, instead of replaying it; a staged change
+  refuses.
+- **`--no-commit` sequences.** One refused by an unmerged index keeps the
+  sequencer with its no-commit option. `skip` and `continue` then apply the
+  remaining picks to the index and work tree without committing, leave `MERGE_MSG`
+  and `REVERT_HEAD` and remove `sequencer/`. **Breaking:** this used to refuse.
 - **`skip` and `abort` follow `reset --merge`.** A path whose index entry equals
   the target keeps its occupant or local change; every other path is checked as an
   unforced checkout is. A refusal is `WORKING_TREE_DIRTY` naming only the first

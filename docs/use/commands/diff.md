@@ -222,7 +222,10 @@ the **textconv output** of each side rather than the raw committed bytes — exa
 as `git diff --no-ext-diff` does.
 
 - **Both sides transformed, patch only.** The textconv command receives each blob's
-  raw bytes and its stdout replaces the content for the patch hunks. Added files run
+  raw bytes, staged under the blob's own basename in a fresh `git-blob-XXXXXX`
+  directory under the git directory, as its one argument; it always runs through
+  `sh -c`, so a path holding a space or a shell character never reaches the
+  command line. A file the command leaves behind does not fail the diff. Its stdout replaces the content for the patch hunks. Added files run
   textconv on the new side only; deleted files on the old side only.
 - **numstat/stat and the `-w` drop decision stay on the RAW blob.** git's
   `builtin_diffstat` never calls `fill_textconv` — the `added`/`deleted` counts, the

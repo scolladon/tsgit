@@ -320,6 +320,15 @@ driver runs and no `-X` option applies, as in git.
   (default 7); `%S` / `%X` / `%Y` are the base / ours / theirs conflict labels.
   `%P`, `%S`, `%X` and `%Y` are single-quoted for the shell, as git quotes them;
   `%O`, `%A`, `%B` and `%L` stay raw.
+- `%O`, `%A` and `%B` name temp files as git does: `.merge_file_XXXXXX`, relative
+  to the work-tree top, created exclusively and removed afterwards. A repository
+  path holding a space or a shell character therefore never reaches the driver's
+  command line. A driver whose `%A` output cannot be read back fails the strategy
+  with `MERGE_STRATEGY_FAILED` (git's "failed to execute internal merge"): the next
+  `-s` strategy is tried, several failing give `NO_MERGE_STRATEGY_HANDLED`, and
+  the index and `HEAD` are untouched. A temp file the driver made unremovable does
+  not fail a merge that succeeded. **Breaking:** this used to surface a raw
+  missing-file error.
 
 Any real 3-way content merge eagerly loads the whole `[merge "*"]` table before
 resolving any path: if a **subsectioned** `merge.<name>.driver`,
