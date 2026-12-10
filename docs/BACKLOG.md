@@ -62,6 +62,7 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a3 | **reset** | 32.108 | S | data-integrity: `reset --hard` silently destroys an edit git refuses to touch; after 32.107 because it needs a skip-worktree bit set by hand |
 | 4a4 | **merge renames** | 32.109 | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
+| 4a6 | **detached pick** | 32.111 | S | refusal mismatch on a common path: `cherry-pick` and `revert` refuse every detached HEAD where git picks onto it; own seam (`history-rewrite.ts`) and pins |
 | 4b | **merge command** | 32.1 rows A2, A13 · 32.9 | M | one file and one interop suite: the state gate, the octopus step and the `pre-merge-commit` / `commit-msg` hooks; the hooks are a wrong-result that sat in row 8 behind options needing new capabilities |
 | 4c | **stash** | 32.8 | M | tsgit applies a stash git refuses; own files and pins |
 | 4d | **branch tracking** | 32.1 rows A20, B17 | S | both decide a branch's upstream; A20 is note-only — pin git first and strike it if it is not a gap |
@@ -970,3 +971,10 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   git merge side: rc=0, F on disk     tsgit: WORKING_TREE_DIRTY {"untracked":["F"]}
   ```
   Expected: the merge git makes, with the file renamed on disk. Not folded: out of scope. Refusal mismatch.
+- [ ] **32.111** `cherryPick.run()` and `revert.run()` refuse on a detached HEAD with `UNSUPPORTED_OPERATION`, where git picks onto the detached HEAD — pre-existing at 2782e4ab, pinned against git 2.56.1 for cherry-pick, revert read from the code (shared `requireSymbolicHead`). Over a staged change git also writes `sequencer/` before refusing. Locus: `src/application/commands/internal/history-rewrite.ts`.
+  ```
+  checkout --detach; cherry-pick c1 c2 (clean)
+    git:   rc 0, log: c2 c1 base
+    tsgit: UNSUPPORTED_OPERATION "cannot cherry-pick with detached HEAD", log: base
+  ```
+  Expected: pick or revert onto the detached HEAD as git does, the reflog naming `HEAD`; pin both verbs with and without a sequence. Not folded: out of scope. Refusal mismatch.
