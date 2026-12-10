@@ -633,7 +633,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit diff HEAD~1 HEAD  -> PERMISSION_DENIED on <repo>/.git/git-blob-XXXXXX/f.txt
   ```
 
-- **(diff textconv)** A textconv command always runs through `sh -c '<command> "$@"'`, where git execs a command holding no shell metacharacter directly — pinned against git 2.56.1. Only a command `sh` resolves but a direct exec cannot (a shell builtin such as `:`) differs; a shebangless script runs through `sh` in both. Locus: `src/application/primitives/apply-textconv.ts`. Not folded: needs its own decision.
+- **(diff textconv)** A textconv command always runs through `sh -c '<command> "$@"'`, where git execs a command holding no shell metacharacter directly — pinned against git 2.56.1. Only a command `sh` resolves but a direct exec cannot (a shell builtin such as `:`) differs; a script with no `#!` line runs through `sh` in both. Locus: `src/application/primitives/apply-textconv.ts`. Not folded: needs its own decision.
 
 ## Performance off the hot path
 
