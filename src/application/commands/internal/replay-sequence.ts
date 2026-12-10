@@ -120,14 +120,13 @@ export const toConflictList = (
 
 /**
  * A fresh run's pre-flight (after the caller's operational-tier check): a work
- * tree, no pending operation, every source loadable, an attached HEAD on a born branch
- * and, under no-commit, an index free of unmerged entries. Returns HEAD's commit and the resolved revisions.
+ * tree, no pending operation, every source loadable and an attached HEAD on a born branch.
+ * Returns HEAD's commit and the resolved revisions.
  */
 export const openReplayRun = async (
   ctx: Context,
   command: ReplayCommand,
   commits: ReadonlyArray<string>,
-  { noCommit }: { readonly noCommit: boolean },
 ): Promise<{ readonly ourId: ObjectId; readonly revisions: SequencerRevisions }> => {
   requireWorkTree(ctx, command.operation);
   await assertNoPendingOperation(ctx);
@@ -137,15 +136,14 @@ export const openReplayRun = async (
     throw unsupportedOperation(command.operation, command.detachedRefusal);
   const ourId = await resolveHeadCommit(ctx, head.target);
   const revisions = await resolveSequencerRevisions(ctx, commits);
-  // Nothing is committed under --no-commit, so staged changes ride along; only unmerged entries refuse.
-  if (noCommit) await assertNoUnmergedEntries(ctx);
   return { ourId, revisions };
 };
 
 /**
- * A committing run's index check, once the sequence is known: git writes the
- * sequencer before the first replay, so an index that refuses it leaves the
- * whole todo behind for a multi-commit sequence.
+ * A run's index check, once the sequence is known: git writes the sequencer
+ * before the first replay, so an index that refuses it leaves the whole todo
+ * behind for a multi-commit sequence. A committing run refuses unmerged entries
+ * and staged changes; under no-commit staged changes ride along, only unmerged entries refuse.
  */
 export const assertIndexAcceptsRun = async (
   ctx: Context,
@@ -158,10 +156,13 @@ export const assertIndexAcceptsRun = async (
   opts: SequencerOpts,
 ): Promise<void> => {
   const { ourId, todo, seq } = run;
-  await assertCleanIndex(ctx, await treeOf(ctx, ourId)).catch((failure: unknown) =>
+  await assertIndexFor(ctx, ourId, opts).catch((failure: unknown) =>
     stopThenRethrow(ctx, command, failure, { seq, remaining: todo, currentHead: ourId }, opts),
   );
 };
+
+const assertIndexFor = async (ctx: Context, ourId: ObjectId, opts: SequencerOpts): Promise<void> =>
+  opts.noCommit ? assertNoUnmergedEntries(ctx) : assertCleanIndex(ctx, await treeOf(ctx, ourId));
 
 /** The commit to replay, or a merge commit, which a replay refuses. */
 type ReplayCommit =

@@ -13,6 +13,7 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { bindCherryPickNamespace } from '../../../../src/application/commands/internal/cherry-pick-namespace.js';
 import { writeMergeHeads } from '../../../../src/application/commands/internal/merge-state.js';
+import { clearSequencer } from '../../../../src/application/commands/internal/sequencer-state.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
@@ -547,6 +548,60 @@ describe('cherryPickRun — an index that refuses the first pick', () => {
 
         // Act
         const code = await codeOf(() => cherryPickRun(ctx, { commits: [feature] }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+});
+
+/** The unmerged index a conflicted pick leaves once its own state is gone. */
+const leaveUnmergedIndex = async (ctx: Context, conflicting: ObjectId): Promise<void> => {
+  await cherryPickRun(ctx, { commits: [conflicting] });
+  await clearSequencer(ctx);
+  await ctx.fs.rm(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`);
+  await ctx.fs.rm(`${ctx.layout.gitDir}/MERGE_MSG`);
+};
+
+describe('cherryPickRun — an index that refuses a no-commit pick', () => {
+  describe('Given an unmerged index and a two-commit range', () => {
+    describe('When run with noCommit', () => {
+      it('Then refuses with WORKING_TREE_DIRTY and keeps the whole todo and the no-commit opts', async () => {
+        // Arrange
+        const { ctx, base, c1 } = await seedRange();
+        await leaveUnmergedIndex(ctx, c1);
+        const mainHead = await resolveRef(ctx, 'refs/heads/main' as RefName);
+
+        // Act
+        const code = await codeOf(() =>
+          cherryPickRun(ctx, { commits: [`${base}..feature`], noCommit: true }),
+        );
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
+        expect(todo.split('\n').filter(Boolean)).toHaveLength(2);
+        expect(todo.startsWith(`pick ${c1} c1 change\n`)).toBe(true);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/head`)).toBe(`${mainHead}\n`);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/opts`)).toBe(
+          '[options]\n\tno-commit = true\n',
+        );
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an unmerged index and a single commit', () => {
+    describe('When run with noCommit', () => {
+      it('Then refuses with WORKING_TREE_DIRTY and writes no sequencer', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await leaveUnmergedIndex(ctx, c1);
+
+        // Act
+        const code = await codeOf(() => cherryPickRun(ctx, { commits: [feature], noCommit: true }));
 
         // Assert
         expect(code).toBe('WORKING_TREE_DIRTY');

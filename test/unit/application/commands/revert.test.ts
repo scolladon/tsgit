@@ -720,14 +720,14 @@ describe('revert range and sequencer', () => {
 });
 
 /** Seed a stopped single-revert conflict: revert c2 conflicts vs c3 (HEAD). */
-const seedConflictStop = async (): Promise<{ ctx: Context; c2: ObjectId }> => {
-  const { ctx, c2 } = await seedLinear();
+const seedConflictStop = async (): Promise<{ ctx: Context; c1: ObjectId; c2: ObjectId }> => {
+  const { ctx, c1, c2 } = await seedLinear();
   await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'a\nB3\nc\n');
   await add(ctx, ['f.txt']);
   await commit(ctx, { message: 'c3 top', author: MAIN_AUTHOR });
   const stop = await revertRun(ctx, { commits: [c2] });
   if (stop.kind !== 'conflict') throw new Error('seed: expected a conflict stop');
-  return { ctx, c2 };
+  return { ctx, c1, c2 };
 };
 
 describe('revert continue — HEAD through a chain of symbolic refs', () => {
@@ -1862,6 +1862,56 @@ describe('Given a staged change and a two-commit revert', () => {
         `revert ${c2} c2 mid\nrevert ${c1} c1 base\n`,
       );
       expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
+    });
+  });
+});
+
+/** The unmerged index a conflicted revert leaves once its own state is gone. */
+const leaveUnmergedIndex = async (ctx: Context): Promise<void> => {
+  await ctx.fs.rm(`${gitDir(ctx)}/REVERT_HEAD`);
+  await ctx.fs.rm(`${gitDir(ctx)}/MERGE_MSG`);
+};
+
+describe('Given an unmerged index and a two-commit no-commit revert', () => {
+  describe('When run', () => {
+    it('Then refuses with WORKING_TREE_DIRTY and keeps the whole todo and the no-commit opts', async () => {
+      // Arrange
+      const { ctx, c1, c2 } = await seedConflictStop();
+      await leaveUnmergedIndex(ctx);
+
+      // Act
+      const failure = await revertRun(ctx, { commits: [c2, c1], noCommit: true }).catch(
+        (e: unknown) => e,
+      );
+
+      // Assert
+      expect((failure as TsgitError).data.code).toBe('WORKING_TREE_DIRTY');
+      expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toBe(
+        `revert ${c2} c2 mid\nrevert ${c1} c1 base\n`,
+      );
+      expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/opts`)).toBe(
+        '[options]\n\tno-commit = true\n',
+      );
+      expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
+    });
+  });
+});
+
+describe('Given an unmerged index and a single-commit no-commit revert', () => {
+  describe('When run', () => {
+    it('Then refuses with WORKING_TREE_DIRTY and writes no sequencer', async () => {
+      // Arrange
+      const { ctx, c2 } = await seedConflictStop();
+      await leaveUnmergedIndex(ctx);
+
+      // Act
+      const failure = await revertRun(ctx, { commits: [c2], noCommit: true }).catch(
+        (e: unknown) => e,
+      );
+
+      // Assert
+      expect((failure as TsgitError).data.code).toBe('WORKING_TREE_DIRTY');
+      expect(await exists(ctx, 'sequencer')).toBe(false);
     });
   });
 });

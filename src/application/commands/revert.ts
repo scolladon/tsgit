@@ -261,16 +261,20 @@ const runSequence = async (
 
 export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<RevertResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT });
-  const { ourId, revisions } = await openReplayRun(ctx, REVERT_COMMAND, input.commits, {
-    noCommit: input.noCommit === true,
-  });
+  const { ourId, revisions } = await openReplayRun(ctx, REVERT_COMMAND, input.commits);
   const todo = revisions.commits;
-  if (input.noCommit === true) return runNoCommitReplay(ctx, REVERT_COMMAND, todo);
+  const noCommit = input.noCommit === true;
   const seq: SequenceState = {
     multiPick: isSequence(input.commits, revisions),
     sequenceHead: ourId,
   };
-  await assertIndexAcceptsRun(ctx, REVERT_COMMAND, { ourId, todo, seq }, REVERT_SEQUENCER_OPTS);
+  await assertIndexAcceptsRun(
+    ctx,
+    REVERT_COMMAND,
+    { ourId, todo, seq },
+    { ...REVERT_SEQUENCER_OPTS, noCommit },
+  );
+  if (noCommit) return runNoCommitReplay(ctx, REVERT_COMMAND, todo);
   return runSequence(ctx, todo, ourId, seq);
 };
 

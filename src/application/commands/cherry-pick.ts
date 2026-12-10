@@ -301,11 +301,9 @@ export const cherryPickRun = async (
   input: CherryPickRunInput,
 ): Promise<CherryPickResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: CHERRY_PICK });
-  const { ourId, revisions } = await openReplayRun(ctx, CHERRY_PICK_COMMAND, input.commits, {
-    noCommit: input.noCommit === true,
-  });
+  const { ourId, revisions } = await openReplayRun(ctx, CHERRY_PICK_COMMAND, input.commits);
   const todo = pickOrder(revisions);
-  if (input.noCommit === true) return runNoCommitReplay(ctx, CHERRY_PICK_COMMAND, todo);
+  const noCommit = input.noCommit === true;
   const opts: PickOptions = {
     recordOrigin: input.recordOrigin ?? false,
     allowEmpty: input.allowEmpty ?? false,
@@ -318,8 +316,9 @@ export const cherryPickRun = async (
     ctx,
     CHERRY_PICK_COMMAND,
     { ourId, todo, seq },
-    sequencerOptsOf(opts),
+    { ...sequencerOptsOf(opts), noCommit },
   );
+  if (noCommit) return runNoCommitReplay(ctx, CHERRY_PICK_COMMAND, todo);
   return runSequence(ctx, todo, ourId, opts, seq);
 };
 
