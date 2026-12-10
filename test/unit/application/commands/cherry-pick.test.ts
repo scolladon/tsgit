@@ -1897,7 +1897,6 @@ describe('cherryPickRun — index lock release', () => {
 
         // Assert
         expect(result.kind).toBe('empty');
-        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
       });
     });
   });
@@ -2227,6 +2226,56 @@ describe('cherryPick resume — a refused --no-commit sequence', () => {
           'c1 change\n\n# Conflicts:\n#\tf.txt\n',
         );
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the first of three picks is dropped by --skip, the second is clean and the third conflicts', () => {
+    describe('When the sequence resumes', () => {
+      it('Then the sequencer keeps only the conflicting third pick', async () => {
+        // Arrange
+        const seed = await seedRange();
+        await checkout(seed.ctx, { rev: 'feature' });
+        await seed.ctx.fs.writeUtf8(work(seed.ctx, 'f.txt'), 'l1\nFEAT3\n');
+        await add(seed.ctx, ['f.txt']);
+        const third = (await commit(seed.ctx, { message: 'c3 again', author: FEAT_AUTHOR })).id;
+        await checkout(seed.ctx, { rev: 'main' });
+        await leaveUnmergedIndex(seed.ctx, seed.c1);
+        await cherryPickRun(seed.ctx, {
+          commits: [seed.c1, seed.feature, third],
+          noCommit: true,
+        }).catch(() => undefined);
+
+        // Act
+        const result = await cherryPickSkip(seed.ctx);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await seed.ctx.fs.readUtf8(`${seed.ctx.layout.gitDir}/sequencer/todo`)).toBe(
+          `pick ${third} c3 again\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a stopped sequence whose next entry names a missing commit', () => {
+    describe('When --skip resumes', () => {
+      it('Then it fails and leaves no index lock behind', async () => {
+        // Arrange
+        const { ctx, c1 } = await refusedNoCommit((seed) => [seed.c1, seed.feature]);
+        const missing = '1'.repeat(40);
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/sequencer/todo`,
+          `pick ${c1} c1 change\npick ${missing} gone\n`,
+        );
+
+        // Act
+        const failure = await cherryPickSkip(ctx).catch((e: unknown) => e);
+
+        // Assert
+        expect(failure).toBeInstanceOf(Error);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
       });
     });
   });

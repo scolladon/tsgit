@@ -2014,4 +2014,26 @@ describe('revert resume — a refused --no-commit sequence', () => {
       });
     });
   });
+
+  describe('Given the sequence is stopped on its last revert after --skip', () => {
+    describe('When the conflict is resolved and --continue runs', () => {
+      it('Then it commits that revert, reports it as reverted and leaves no sequencer', async () => {
+        // Arrange
+        const { ctx, c1 } = await refusedNoCommit(({ c1, c2 }) => [c2, c1]);
+        const stop = await revertSkip(ctx);
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'a\nRESOLVED\nc\n');
+        await add(ctx, ['f.txt']);
+        const sut = revertContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(stop).toMatchObject({ kind: 'conflict', remaining: 0 });
+        const head = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        expect(result).toEqual({ kind: 'reverted', commits: [{ source: c1, created: head }] });
+        expect(await exists(ctx, 'sequencer')).toBe(false);
+      });
+    });
+  });
 });
