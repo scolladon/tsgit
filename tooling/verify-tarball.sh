@@ -639,7 +639,11 @@ done
 # bases, the synthetic virtual commit walk, the inner-merge settle and settings, the
 # recursive driver and the spliced subtree write — runtime code in every distribution
 # form, none removable without dropping the behaviour.
-SIZE_CAP=$((1594 * 1024))
+# Raised 1594 -> 1596 KiB by the same run's review folds: the measured pack landed at
+# 1 633 406 B, 1 150 B over the old cap, attributable to git's merge-driver temp files and
+# refusals, the sequencer stops and resumes git keeps, and the textconv blob staging —
+# runtime code in every distribution form, none removable without dropping the behaviour.
+SIZE_CAP=$((1596 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
