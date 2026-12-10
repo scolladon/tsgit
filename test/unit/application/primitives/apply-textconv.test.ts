@@ -168,6 +168,7 @@ describe('applyTextconv', () => {
 
         // Assert
         expect(caught).toBe(failure);
+        expect(Object.hasOwn(failure, 'cause')).toBe(false);
         expect(await stagedInputs(ctx)).toEqual([]);
       });
     });

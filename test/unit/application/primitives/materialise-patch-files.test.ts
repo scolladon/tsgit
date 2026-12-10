@@ -1418,6 +1418,48 @@ describe('materialiseOne', () => {
     });
   });
 
+  describe('Given a rename with an edit between two basenames and textconv configured', () => {
+    describe('When materialisePatchFiles is called with applyTextconv: true', () => {
+      it('Then each side is handed to the driver under its own basename, as git does', async () => {
+        // Arrange
+        const namedBy = new Map<string, string>();
+        const ctx = createMemoryContext({
+          command: {
+            run: async (req) => {
+              const file = req.args?.at(-1) ?? '';
+              const content = new TextDecoder().decode(await ctx.fs.read(file));
+              namedBy.set(content, file.slice(file.lastIndexOf('/') + 1));
+              return { exitCode: 0, stdout: utf8.encode(content.toUpperCase()) };
+            },
+          },
+        });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, '*.txt diff=upper\n');
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          '[diff "upper"]\n\ttextconv = tr a-z A-Z\n',
+        );
+        const change: RenameChange = {
+          type: 'rename',
+          oldPath: 'old.txt' as FilePath,
+          newPath: 'new.txt' as FilePath,
+          oldId: await writeBlob(ctx, 'before\n'),
+          newId: await writeBlob(ctx, 'after\n'),
+          oldMode: FILE_MODE.REGULAR,
+          newMode: FILE_MODE.REGULAR,
+          similarity: { score: MAX_SCORE - 1, maxScore: MAX_SCORE },
+        };
+        const sut = materialisePatchFiles;
+
+        // Act
+        await sut(ctx, [change], { applyTextconv: true });
+
+        // Assert
+        const result = Object.fromEntries(namedBy);
+        expect(result).toEqual({ 'before\n': 'old.txt', 'after\n': 'new.txt' });
+      });
+    });
+  });
+
   // --- Mutation-kill: materialiseRenameOrCopy sub-100% rawIsBinary both-sides-clean (L247) ---
 
   describe('Given a sub-100% rename change with both sides clean text and textconv configured', () => {
