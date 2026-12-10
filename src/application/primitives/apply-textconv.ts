@@ -1,5 +1,5 @@
 import { textconvFailed } from '../../domain/commands/error.js';
-import type { CommandRequest, CommandRunner } from '../../ports/command-runner.js';
+import type { CommandRunner } from '../../ports/command-runner.js';
 import type { Context } from '../../ports/context.js';
 import { removeIgnoringMissing, stageTempFile, withCause } from './internal/stage-temp-file.js';
 import { getSpawnCwd } from './path-layout.js';
@@ -8,8 +8,6 @@ const EMPTY = new Uint8Array(0);
 /** git's `mkdtemp` template for a textconv input directory. */
 const STAGING_DIRECTORY_STEM = 'git-blob-';
 const POSIX_SHELL = 'sh';
-/** The characters that make git's `prepare_shell_cmd` run a command through the shell. */
-const SHELL_METACHARACTERS = /[|&;<>()$`\\"' \t\n*?[#~=%]/;
 
 /** The blob staged for a driver: its file, and the directory only it lives in. */
 interface StagedBlob {
@@ -55,13 +53,10 @@ const discardThenRethrow = async (
   throw removal === undefined ? failure : withCause(failure, removal);
 };
 
-/** git's `prepare_shell_cmd`: the shell only for a command that needs one, else the program itself. */
-const invocationOf = (command: string, file: string): Pick<CommandRequest, 'command' | 'args'> =>
-  SHELL_METACHARACTERS.test(command)
-    ? { command: POSIX_SHELL, args: ['-c', `${command} "$@"`, command, file] }
-    : { command, args: [file] };
-
-/** Runs the driver over the staged `file`, which it takes as its one argument. */
+/**
+ * Always `sh -c '<command> "$@"' <command> <file>`, the file one argument. git execs a command
+ * holding no shell metacharacter directly; through the shell, `sh` still resolves it on `PATH`.
+ */
 const convert = async (
   ctx: Context,
   runner: CommandRunner,
@@ -69,7 +64,8 @@ const convert = async (
   file: string,
 ): Promise<Uint8Array> => {
   const result = await runner.run({
-    ...invocationOf(command, file),
+    command: POSIX_SHELL,
+    args: ['-c', `${command} "$@"`, command, file],
     cwd: getSpawnCwd(ctx.layout),
     env: { GIT_DIR: ctx.layout.gitDir },
     ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),

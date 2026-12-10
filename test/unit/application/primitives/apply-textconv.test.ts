@@ -54,68 +54,6 @@ describe('applyTextconv', () => {
     });
   });
 
-  describe('Given a command free of shell metacharacters', () => {
-    describe.each([
-      'cat',
-      '/usr/bin/cat',
-      './convert.sh',
-      'do-convert_v2.py',
-      'a]b',
-      'a{b}',
-      'a!b^c@d+e,f:g',
-    ])('When applyTextconv runs %s', (command) => {
-      it('Then it execs the program directly with the staged file as its only argument', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        let captured: CommandRequest | undefined;
-        const runner: CommandRunner = {
-          run: async (req) => {
-            captured = req;
-            return { exitCode: 0 };
-          },
-        };
-
-        // Act
-        await applyTextconv(ctx, runner, command, utf8.encode('x\n'), 'f.txt');
-
-        // Assert
-        expect(captured?.command).toBe(command);
-        expect(captured?.args).toEqual([
-          expect.stringMatching(/\/git-blob-[A-Za-z0-9]{6}\/f\.txt$/),
-        ]);
-      });
-    });
-  });
-
-  describe('Given a command holding a shell metacharacter or whitespace', () => {
-    describe.each([...'|&;<>()$`\\"\' \t\n*?[#~=%'])('When the character is %j', (character) => {
-      it('Then it runs through sh -c with the staged file as the shell argument', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        const command = `tool${character}x`;
-        let captured: CommandRequest | undefined;
-        const runner: CommandRunner = {
-          run: async (req) => {
-            captured = req;
-            return { exitCode: 0 };
-          },
-        };
-
-        // Act
-        await applyTextconv(ctx, runner, command, utf8.encode('x\n'), 'f.txt');
-
-        // Assert
-        expect(captured?.command).toBe('sh');
-        expect(captured?.args).toEqual([
-          '-c',
-          `${command} "$@"`,
-          command,
-          expect.stringMatching(/\/git-blob-[A-Za-z0-9]{6}\/f\.txt$/),
-        ]);
-      });
-    });
-  });
-
   describe('Given a gitDir holding a space', () => {
     describe('When applyTextconv is called', () => {
       it('Then the staged path reaches the driver as one argument', async () => {
@@ -134,7 +72,7 @@ describe('applyTextconv', () => {
         await applyTextconv(spaced, runner, 'cat', utf8.encode('x\n'), 'f.txt');
 
         // Assert
-        expect(captured?.args?.length).toBe(1);
+        expect(captured?.args?.length).toBe(4);
         expect(argumentOf(captured as CommandRequest)).toMatch(
           /^\/repo\/a b\/\.git\/git-blob-[A-Za-z0-9]{6}\/f\.txt$/,
         );

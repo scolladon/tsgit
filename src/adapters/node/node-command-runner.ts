@@ -23,9 +23,6 @@ const SIGNAL_KILLED_EXIT = 128;
 /** `errno` code raised when writing to a pipe whose reader has already gone. */
 const BROKEN_PIPE = 'EPIPE';
 const POSIX_SHELL: Shell = ['sh', '-c'];
-/** `errno` code raised when a file is executable but names no interpreter. */
-const NOT_EXECUTABLE_FORMAT = 'ENOEXEC';
-const POSIX_SCRIPT_INTERPRETER = 'sh';
 const WINDOWS_SHELL_FLAG = '/c';
 /**
  * cmd.exe searches its working directory — the repository — before `PATH` for a
@@ -92,8 +89,6 @@ interface Launcher {
   /** Variables a shell start sets over the caller's environment. */
   readonly shellEnv: NodeJS.ProcessEnv;
   readonly resolve: ProgramResolver;
-  /** Interpreter a program with no `#!` line is handed to, when the platform has that fallback. */
-  readonly scriptInterpreter?: string;
 }
 
 /** Where a started child runs: the resolved program, its arguments and environment. */
@@ -159,35 +154,9 @@ const startChild = (
   try {
     const file = launcher.resolve(invocation.file);
     if (file === undefined) return { error: programNotFound(invocation.file) };
-    return { child: spawnWithScriptFallback(ops, launcher, { ...invocation, file }, request) };
+    return { child: spawnChild(ops, { ...invocation, file }, request) };
   } catch (error) {
     return { error };
-  }
-};
-
-const isMissingInterpreter = (error: unknown): boolean =>
-  (error as NodeJS.ErrnoException).code === NOT_EXECUTABLE_FORMAT;
-
-/**
- * Like git's shell fallback for an program it cannot execute: a program the kernel refuses for lacking a `#!`
- * line runs as `sh <program> <args…>`, so the script sees itself as `$0`.
- */
-const spawnWithScriptFallback = (
-  ops: CommandRunnerOps,
-  { scriptInterpreter }: Launcher,
-  invocation: Invocation,
-  request: CommandRequest,
-): CommandChild => {
-  try {
-    return spawnChild(ops, invocation, request);
-  } catch (error) {
-    if (scriptInterpreter === undefined || !isMissingInterpreter(error)) throw error;
-    const { file, args } = invocation;
-    return spawnChild(
-      ops,
-      { ...invocation, file: scriptInterpreter, args: [file, ...args] },
-      request,
-    );
   }
 };
 
@@ -461,11 +430,6 @@ export class NodeCommandRunner implements CommandRunner {
           shellEnv: WINDOWS_SHELL_ENV,
           resolve: this.resolve,
         }
-      : {
-          shell: POSIX_SHELL,
-          shellEnv: NO_SHELL_ENV,
-          resolve: this.resolve,
-          scriptInterpreter: POSIX_SCRIPT_INTERPRETER,
-        };
+      : { shell: POSIX_SHELL, shellEnv: NO_SHELL_ENV, resolve: this.resolve };
   }
 }
