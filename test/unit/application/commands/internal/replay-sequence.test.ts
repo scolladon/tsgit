@@ -4,6 +4,7 @@ import { createMemoryContext } from '../../../../../src/adapters/memory/memory-a
 import { init } from '../../../../../src/application/commands/init.js';
 import {
   type ReplayCommand,
+  resumeNoCommitReplay,
   stopThenRethrow,
   toConflictList,
 } from '../../../../../src/application/commands/internal/replay-sequence.js';
@@ -97,6 +98,38 @@ describe('stopThenRethrow', () => {
         expect((thrown as Error).cause).toBeUndefined();
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
         write.mockRestore();
+      });
+    });
+  });
+});
+
+describe('resumeNoCommitReplay', () => {
+  const OID = 'a'.repeat(40) as ObjectId;
+
+  describe('Given nothing left to replay', () => {
+    describe('When the no-commit sequence resumes', () => {
+      it('Then it ends the sequencer and writes no marker', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/sequencer/head`, `${OID}\n`);
+        const command = {
+          writeNoCommitMarkers: () => Promise.reject(new Error('a marker was written')),
+        } as unknown as ReplayCommand;
+        const resume = {
+          seq: { multiPick: true, sequenceHead: OID },
+          opts: { recordOrigin: false, allowEmpty: false, noCommit: true },
+          currentHead: OID,
+        };
+        const sut = resumeNoCommitReplay;
+
+        // Act
+        const result = await sut(ctx, command, [], resume);
+
+        // Assert
+        expect(result).toEqual({ kind: 'no-commit', sources: [] });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
       });
     });
   });

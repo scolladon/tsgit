@@ -60,25 +60,29 @@ const sequencerOf = (dir: string): Readonly<Record<string, string>> | undefined 
   );
 };
 
-/** `base` holds `f`, `g`, `u`; `c1` edits `f`, `c2` edits `g`; a cherry-pick runs from a branch back at `base`. */
-const buildHistory = (dir: string, verb: Verb): ReadonlyArray<string> => {
+const TAG_FILES: Readonly<Record<string, string>> = { c1: 'f', c2: 'g', c3: 'h' };
+
+/** `base` holds `f`, `g`, `h`, `u`; `c1` edits `f`, `c2` edits `g`; a cherry-pick runs from a branch back at `base`. */
+const buildHistory = (
+  dir: string,
+  verb: Verb,
+  tags: ReadonlyArray<string> = ['c1', 'c2'],
+): ReadonlyArray<string> => {
   runGit(['init', '-q', '-b', 'main', dir]);
   git(dir, 'config', 'user.name', 'Ada');
   git(dir, 'config', 'user.email', 'ada@example.com');
-  for (const file of ['f', 'g', 'u']) writeWork(dir, file, 'O\n');
+  for (const file of ['f', 'g', 'h', 'u']) writeWork(dir, file, 'O\n');
   git(dir, 'add', '.');
   gitCommit(dir, 'base');
-  for (const [file, tag] of [
-    ['f', 'c1'],
-    ['g', 'c2'],
-  ] as const) {
+  for (const tag of tags) {
+    const file = TAG_FILES[tag] as string;
     writeWork(dir, file, `${tag}\n`);
     git(dir, 'add', file);
     gitCommit(dir, tag);
     git(dir, 'tag', tag);
   }
-  if (verb === 'cherry-pick') git(dir, 'checkout', '-q', '-b', 'target', 'HEAD~2');
-  return verb === 'cherry-pick' ? ['c1', 'c2'] : ['c2', 'c1'];
+  if (verb === 'cherry-pick') git(dir, 'checkout', '-q', '-b', 'target', `HEAD~${tags.length}`);
+  return verb === 'cherry-pick' ? tags : [...tags].reverse();
 };
 
 const stageChange = (dir: string): void => {
@@ -87,14 +91,15 @@ const stageChange = (dir: string): void => {
 };
 
 /** Two sides edit `u`; the merge's own state files go, leaving only the unmerged index entries. */
-const leaveUnmergedEntry = (dir: string): void => {
+const leaveUnmergedEntry = (dir: string, alsoEdit: ReadonlyArray<string> = []): void => {
   const here = git(dir, 'rev-parse', '--abbrev-ref', 'HEAD').trim();
-  git(dir, 'checkout', '-q', '-b', 'other', 'main~2');
+  git(dir, 'checkout', '-q', '-b', 'other', git(dir, 'rev-list', '--max-parents=0', 'main').trim());
   writeWork(dir, 'u', 'X\n');
   git(dir, 'commit', '-q', '-a', '-m', 'x', '--author', 'Ada <ada@example.com>');
   git(dir, 'checkout', '-q', here);
   writeWork(dir, 'u', 'Y\n');
-  git(dir, 'add', 'u');
+  for (const file of alsoEdit) writeWork(dir, file, 'T\n');
+  git(dir, 'add', 'u', ...alsoEdit);
   gitCommit(dir, 'y');
   tryRunGit(['-C', dir, 'merge', 'other']);
   for (const state of ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE'])
@@ -253,4 +258,106 @@ describe.skipIf(!GIT_AVAILABLE)('sequence index refusal interop', () => {
       });
     });
   });
+  describe.each(['cherry-pick', 'revert'] as const)(
+    'Given a refused --no-commit %s sequence with its unmerged entry resolved',
+    (verb) => {
+      /** Everything a resumed sequence leaves for the next command to read. */
+      const stateOf = (dir: string): Readonly<Record<string, string | undefined>> => {
+        const read = (name: string): string | undefined => {
+          const at = path.join(dir, '.git', name);
+          return existsSync(at) ? readFileSync(at, 'utf8') : undefined;
+        };
+        return {
+          head: git(dir, 'rev-parse', 'HEAD').trim(),
+          status: git(dir, 'status', '--porcelain'),
+          index: git(dir, 'ls-files', '-s'),
+          mergeMsg: read('MERGE_MSG'),
+          revertHead: read('REVERT_HEAD'),
+          cherryPickHead: read('CHERRY_PICK_HEAD'),
+          origHead: read('ORIG_HEAD'),
+          sequencer: JSON.stringify(sequencerOf(dir) ?? null),
+        };
+      };
+
+      const resume = async (
+        action: 'skip' | 'continue',
+        tags: ReadonlyArray<string>,
+        prepare: (dir: string) => void,
+      ): Promise<{ gitExit: number; outcome: string | undefined }> => {
+        const commits = buildHistory(pair.peer, verb, tags);
+        prepare(pair.peer);
+        await cp(pair.peer, pair.ours, { recursive: true });
+        const oids = commits.map((tag) => git(pair.peer, 'rev-parse', tag).trim());
+        const refused = tryRunGitWithExit(['-C', pair.peer, verb, '-n', ...oids]);
+        expect(refused.exitCode).toBe(128);
+        const repo = await openRepository({ cwd: pair.ours });
+        const namespace = repo[verb === 'revert' ? 'revert' : 'cherryPick'];
+        await namespace.run({ commits: oids, noCommit: true }).catch(() => undefined);
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'u', 'Y\n');
+          git(dir, 'add', 'u');
+        }
+        const gitRun = tryRunGitWithExit([
+          '-C',
+          pair.peer,
+          '-c',
+          'core.editor=true',
+          verb,
+          `--${action}`,
+        ]);
+        const outcome = await namespace[action]().then(
+          () => undefined,
+          (error: unknown) => errorDataCode(error),
+        );
+        await repo.dispose();
+        return { gitExit: gitRun.exitCode, outcome };
+      };
+
+      const conflictOnG = (dir: string): void => leaveUnmergedEntry(dir, ['g']);
+
+      describe.each([
+        ['skip', 1, ['c1', 'c2']],
+        ['skip', 2, ['c1', 'c2', 'c3']],
+        ['continue', 1, ['c1', 'c2']],
+        ['continue', 2, ['c1', 'c2', 'c3']],
+      ] as const)(
+        'When it is resumed with --%s and %i pick(s) remain',
+        (action, _remaining, tags) => {
+          it('Then both tools apply the remaining picks without committing and leave the same state', async () => {
+            // Arrange
+            const sut = resume;
+
+            // Act
+            const result = await sut(action, tags, leaveUnmergedEntry);
+
+            // Assert
+            expect(result.gitExit).toBe(0);
+            expect(result.outcome).toBeUndefined();
+            expect(stateOf(pair.ours)).toEqual(stateOf(pair.peer));
+            expect(stateOf(pair.peer).sequencer).toBe('null');
+            expect(stateOf(pair.peer).mergeMsg).toBeDefined();
+          });
+        },
+      );
+
+      describe.each(['skip', 'continue'] as const)(
+        'When it is resumed with --%s and a remaining pick conflicts',
+        (action) => {
+          it('Then both tools stop on the conflict and keep the sequencer, the markers and the on-disk todo', async () => {
+            // Arrange
+            const sut = resume;
+
+            // Act
+            const result = await sut(action, ['c1', 'c2', 'c3'], conflictOnG);
+
+            // Assert
+            expect(result.gitExit).toBe(1);
+            expect(result.outcome).toBeUndefined();
+            expect(stateOf(pair.ours)).toEqual(stateOf(pair.peer));
+            expect(stateOf(pair.peer).sequencer).toContain('opts');
+          });
+        },
+      );
+    },
+  );
 });

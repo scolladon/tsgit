@@ -50,6 +50,7 @@ import {
 import { clearMergeMsg, readMergeMsg } from './merge-state.js';
 import { resolveSequencerRevisions, type SequencerRevisions } from './sequencer-revisions.js';
 import {
+  clearSequencer,
   type ResolvedTodoEntry,
   readSequencerHead,
   readSequencerTodo,
@@ -84,6 +85,15 @@ export interface ReplayCommand {
   readonly refuseMerge: (source: ObjectId) => TsgitError;
   readonly mergeSides: (ctx: Context, cData: CommitData) => Promise<MergeSides>;
   readonly labels: (source: ObjectId, subject: string) => MergeLabels;
+  /**
+   * What a `--no-commit` replay leaves for the next command: the draft message (with
+   * the conflicted paths when it stopped) and, for a revert, the stop marker.
+   */
+  readonly writeNoCommitMarkers: (
+    ctx: Context,
+    replayed: Replayed,
+    conflicts: ReadonlyArray<MergeConflict> | undefined,
+  ) => Promise<void>;
 }
 
 export interface ReplayConflict {
@@ -245,15 +255,22 @@ const replayOntoIndex = async (
   ctx: Context,
   lock: IndexLock,
   command: ReplayCommand,
-  source: ObjectId,
+  replayed: Replayed,
   currentIndex: GitIndex,
 ): Promise<ReplayMerge> => {
+  const sides = await command.mergeSides(ctx, replayed.cData);
+  const oursTree = await synthesizeTreeFromIndex(ctx, currentIndex.entries);
+  return replayMerge(ctx, lock, command, replayed, { ...sides, oursTree, currentIndex });
+};
+
+const readReplayed = async (
+  ctx: Context,
+  command: ReplayCommand,
+  source: ObjectId,
+): Promise<Replayed> => {
   const read = await readReplayCommit(ctx, source);
   if (read.kind === 'merge') throw command.refuseMerge(source);
-  const { cData } = read;
-  const sides = await command.mergeSides(ctx, cData);
-  const oursTree = await synthesizeTreeFromIndex(ctx, currentIndex.entries);
-  return replayMerge(ctx, lock, command, { source, cData }, { ...sides, oursTree, currentIndex });
+  return { source, cData: read.cData };
 };
 
 /**
@@ -269,13 +286,70 @@ export const runNoCommitReplay = async (
   const lock = await acquireIndexLock(ctx);
   try {
     const replayed = await accumulateReplays(ctx, lock, command, todo);
-    if (replayed.kind === 'conflict') return replayed;
+    if (replayed.kind === 'conflict') return noCommitConflict(replayed, todo.length);
     await lock.commit(replayed.index.entries, 'replace');
     return { kind: 'no-commit', sources: todo };
   } finally {
     await lock.release();
   }
 };
+
+/** The sequence a resumed `--no-commit` run belongs to, for the stop it may leave behind. */
+export interface NoCommitResume {
+  readonly seq: SequenceState;
+  readonly opts: SequencerOpts;
+  readonly currentHead: ObjectId;
+}
+
+/**
+ * `--continue` / `--skip` of a `--no-commit` sequence: the remaining replays
+ * accumulate in the index and work tree without a commit. Like git, the last
+ * replay leaves its message (and a revert its marker) and ends the sequencer;
+ * a conflict leaves them too, and keeps the sequencer to resume from.
+ */
+export const resumeNoCommitReplay = async (
+  ctx: Context,
+  command: ReplayCommand,
+  rest: ReadonlyArray<ObjectId>,
+  resume: NoCommitResume,
+): Promise<NoCommitResult> => {
+  const lock = await acquireIndexLock(ctx);
+  try {
+    const replayed = await accumulateReplays(ctx, lock, command, rest);
+    if (replayed.kind === 'conflict') {
+      await command.writeNoCommitMarkers(ctx, replayed.replayed, replayed.conflicts);
+      const remaining = rest.slice(replayed.at);
+      await stopSequence(ctx, command, { ...resume, remaining }, resume.opts);
+      return noCommitConflict(replayed, rest.length);
+    }
+    await lock.commit(replayed.index.entries, 'replace');
+    if (replayed.last !== undefined)
+      await command.writeNoCommitMarkers(ctx, replayed.last, undefined);
+    await clearSequencer(ctx);
+    return { kind: 'no-commit', sources: rest };
+  } finally {
+    await lock.release();
+  }
+};
+
+type AccumulatedReplays =
+  | {
+      readonly kind: 'conflict';
+      readonly at: number;
+      readonly replayed: Replayed;
+      readonly conflicts: ReadonlyArray<MergeConflict>;
+    }
+  | { readonly kind: 'accumulated'; readonly index: GitIndex; readonly last: Replayed | undefined };
+
+const noCommitConflict = (
+  stopped: Extract<AccumulatedReplays, { readonly kind: 'conflict' }>,
+  total: number,
+): Extract<NoCommitResult, { readonly kind: 'conflict' }> => ({
+  kind: 'conflict',
+  commit: stopped.replayed.source,
+  conflicts: toConflictList(stopped.conflicts),
+  remaining: total - (stopped.at + 1),
+});
 
 /**
  * The index lock commits once, so accumulate in memory across replays (the
@@ -287,20 +361,18 @@ const accumulateReplays = async (
   lock: IndexLock,
   command: ReplayCommand,
   todo: ReadonlyArray<ObjectId>,
-): Promise<
-  Extract<NoCommitResult, { readonly kind: 'conflict' }> | { kind: 'accumulated'; index: GitIndex }
-> => {
+): Promise<AccumulatedReplays> => {
   let currentIndex = await readIndex(ctx);
-  for (let i = 0; i < todo.length; i += 1) {
-    const source = todo[i] as ObjectId;
-    const res = await replayOntoIndex(ctx, lock, command, source, currentIndex);
-    if (res.kind === 'conflict') {
-      const conflicts = toConflictList(res.conflicts);
-      return { kind: 'conflict', commit: source, conflicts, remaining: todo.length - (i + 1) };
-    }
+  let last: Replayed | undefined;
+  for (let at = 0; at < todo.length; at += 1) {
+    const replayed = await readReplayed(ctx, command, todo[at] as ObjectId);
+    const res = await replayOntoIndex(ctx, lock, command, replayed, currentIndex);
+    if (res.kind === 'conflict')
+      return { kind: 'conflict', at, replayed, conflicts: res.conflicts };
     currentIndex = { ...currentIndex, entries: res.result.newIndexEntries };
+    last = replayed;
   }
-  return { kind: 'accumulated', index: currentIndex };
+  return { kind: 'accumulated', index: currentIndex, last };
 };
 
 /** Read each commit's subject to build `<verb> <oid> <subject>` todo entries. */
@@ -417,6 +489,10 @@ export interface ResumeState {
   readonly source: ObjectId | undefined;
   readonly todoOnDisk: ReadonlyArray<ResolvedTodoEntry> | undefined;
 }
+
+/** The oids of the todo on disk, the stopped entry first. */
+export const todoOidsOf = ({ todoOnDisk }: ResumeState): ReadonlyArray<ObjectId> =>
+  (todoOnDisk ?? []).map((entry) => entry.oid);
 
 /**
  * A resume's pre-flight (after the caller's operational-tier check): a work

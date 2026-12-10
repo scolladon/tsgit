@@ -1933,3 +1933,85 @@ describe('Given a staged change and a single-commit revert', () => {
     });
   });
 });
+
+describe('revert resume — a refused --no-commit sequence', () => {
+  /** c1 base, c2 mid, c3 top, c4 adds g.txt; a conflicted `revert c2` leaves an unmerged index, then a refused `-n` run. */
+  const refusedNoCommit = async (
+    order: (ids: Record<'c1' | 'c2' | 'c4', ObjectId>) => ObjectId[],
+  ) => {
+    const { ctx, c1, c2 } = await seedLinear();
+    await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'a\nB3\nc\n');
+    await add(ctx, ['f.txt']);
+    await commit(ctx, { message: 'c3 top', author: MAIN_AUTHOR });
+    await ctx.fs.writeUtf8(work(ctx, 'g.txt'), 'g\n');
+    await add(ctx, ['g.txt']);
+    const c4 = (await commit(ctx, { message: 'c4 add g', author: MAIN_AUTHOR })).id;
+    await revertRun(ctx, { commits: [c2] });
+    await leaveUnmergedIndex(ctx);
+    await revertRun(ctx, { commits: order({ c1, c2, c4 }), noCommit: true }).catch(() => undefined);
+    return { ctx, c1, c2, c4 };
+  };
+
+  const resolveToHead = async (ctx: Context): Promise<void> => {
+    await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'a\nB3\nc\n');
+    await add(ctx, ['f.txt']);
+  };
+
+  describe.each([
+    ['skip', (ctx: Context) => revertSkip(ctx)],
+    [
+      'continue',
+      async (ctx: Context) => {
+        await resolveToHead(ctx);
+        return revertContinue(ctx);
+      },
+    ],
+  ] as const)('Given the first revert is dropped by --%s and the second is clean', (_, resume) => {
+    describe('When the sequence resumes', () => {
+      it('Then it applies the second revert without committing and leaves its message, its marker and no sequencer', async () => {
+        // Arrange
+        const { ctx, c4 } = await refusedNoCommit(({ c2, c4 }) => [c2, c4]);
+        const headBefore = await resolveRef(ctx, 'refs/heads/main' as RefName);
+
+        // Act
+        const result = await resume(ctx);
+
+        // Assert
+        expect(result).toEqual({ kind: 'no-commit', sources: [c4] });
+        expect(await resolveRef(ctx, 'refs/heads/main' as RefName)).toBe(headBefore);
+        expect(await exists(ctx, 'REVERT_HEAD')).toBe(true);
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/REVERT_HEAD`)).toBe(`${c4}\n`);
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/MERGE_MSG`)).toBe(
+          `Revert "c4 add g"\n\nThis reverts commit ${c4}.\n`,
+        );
+        expect(await ctx.fs.exists(work(ctx, 'g.txt'))).toBe(false);
+        expect(await exists(ctx, 'sequencer')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the first revert is dropped by --skip and the second conflicts', () => {
+    describe('When the sequence resumes', () => {
+      it('Then it stops on the conflict, keeping the sequencer from that revert on, the no-commit opts, the marker and the conflicted message', async () => {
+        // Arrange
+        const { ctx } = await refusedNoCommit(({ c2, c4 }) => [c4, c2]);
+
+        // Act
+        const result = await revertSkip(ctx);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toMatch(
+          /^revert [0-9a-f]{40} c2 mid\n$/,
+        );
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/opts`)).toBe(
+          '[options]\n\tno-commit = true\n',
+        );
+        expect(await exists(ctx, 'REVERT_HEAD')).toBe(true);
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/MERGE_MSG`)).toContain(
+          '\n# Conflicts:\n#\tf.txt\n',
+        );
+      });
+    });
+  });
+});

@@ -51,6 +51,7 @@ import {
   readReplayCommit,
   replayOntoHead,
   requireContinuableHead,
+  resumeNoCommitReplay,
   runNoCommitReplay,
   type SequenceState,
   type StopContext,
@@ -58,6 +59,7 @@ import {
   stopSequence,
   stopThenRethrow,
   toConflictList,
+  todoOidsOf,
 } from './internal/replay-sequence.js';
 import {
   clearRevertHead,
@@ -69,6 +71,7 @@ import { isSequence } from './internal/sequencer-revisions.js';
 import {
   clearSequencer,
   readSequencerHead,
+  readSequencerOpts,
   type SequencerOpts,
 } from './internal/sequencer-state.js';
 
@@ -125,7 +128,21 @@ const REVERT_COMMAND: ReplayCommand = {
     return { baseTree: cData.tree, theirsTree };
   },
   labels: revertLabels,
+  writeNoCommitMarkers: async (ctx, { source, cData }, conflicts) => {
+    await writeRevertHead(ctx, source);
+    await writeMergeMsg(ctx, revertDraft(cData, source, conflicts));
+  },
 };
+
+/** The `Revert "…"` draft, with git's `# Conflicts:` block when the revert stopped on some. */
+const revertDraft = (
+  cData: CommitData,
+  source: ObjectId,
+  conflicts: ReadonlyArray<MergeConflict> | undefined,
+): string =>
+  conflicts !== undefined
+    ? conflictMergeMsg(revertMessage(cData, source), sortedRecordedPaths(conflicts))
+    : revertMessage(cData, source);
 
 /** Build the new single-parent revert commit; returns its id and message subject (reflog). */
 const buildRevertCommit = async (
@@ -174,10 +191,7 @@ const persistStop = async (
   conflicts: ReadonlyArray<MergeConflict>,
 ): Promise<void> => {
   await writeRevertHead(ctx, source);
-  await writeMergeMsg(
-    ctx,
-    conflictMergeMsg(revertMessage(cData, source), sortedRecordedPaths(conflicts)),
-  );
+  await writeMergeMsg(ctx, revertDraft(cData, source, conflicts));
 };
 
 // revert exposes no record-origin/allow-empty/no-commit resume flags, so the
@@ -321,11 +335,23 @@ export const revertContinue = async (ctx: Context): Promise<RevertResult> => {
   const { applied, ourId, rest } = start;
   // An empty `rest` flows through `runSequence` unchanged (it clears the sequencer
   // and returns `reverted []`), so no separate early-return is needed.
-  const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  const result = await runSequence(ctx, rest, ourId, { multiPick: true, sequenceHead });
+  const result = await resumeReverts(ctx, rest, ourId);
   return result.kind === 'reverted'
     ? { kind: 'reverted', commits: [...applied, ...result.commits] }
     : result;
+};
+
+/** The reverts a resume has left: committed one by one, or applied unstaged when the sequence is `--no-commit`. */
+const resumeReverts = async (
+  ctx: Context,
+  rest: ReadonlyArray<ObjectId>,
+  ourId: ObjectId,
+): Promise<RevertResult> => {
+  const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
+  const seq: SequenceState = { multiPick: true, sequenceHead };
+  const opts = await readSequencerOpts(ctx);
+  if (!opts.noCommit || rest.length === 0) return runSequence(ctx, rest, ourId, seq);
+  return resumeNoCommitReplay(ctx, REVERT_COMMAND, rest, { seq, opts, currentHead: ourId });
 };
 
 export interface RevertAbortResult {
@@ -339,15 +365,13 @@ export interface RevertAbortResult {
  */
 export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_SKIP });
-  const { todoOnDisk } = await openReplayResume(ctx, REVERT_COMMAND, REVERT_SKIP);
+  const resume = await openReplayResume(ctx, REVERT_COMMAND, REVERT_SKIP);
   const branch = await requireSymbolicHead(ctx, REVERT_SKIP);
   const ourId = await resolveRef(ctx, branch);
   await skipSequencerReset(ctx, ourId);
   // An empty `rest` flows through `runSequence` (clears the sequencer, returns
   // `reverted []`); no separate early-return is needed.
-  const rest = (todoOnDisk ?? []).slice(1).map((e) => e.oid);
-  const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  return runSequence(ctx, rest, ourId, { multiPick: true, sequenceHead });
+  return resumeReverts(ctx, todoOidsOf(resume).slice(1), ourId);
 };
 
 /**

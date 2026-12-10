@@ -54,12 +54,14 @@ import {
   readReplayCommit,
   replayOntoHead,
   requireContinuableHead,
+  resumeNoCommitReplay,
   runNoCommitReplay,
   type SequenceState,
   type StopContext,
   stopSequence,
   stopThenRethrow,
   toConflictList,
+  todoOidsOf,
 } from './internal/replay-sequence.js';
 import { isSequence, type SequencerRevisions } from './internal/sequencer-revisions.js';
 import {
@@ -129,7 +131,16 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
     return { baseTree, theirsTree: cData.tree };
   },
   labels: replayLabels,
+  writeNoCommitMarkers: (ctx, { cData }, conflicts) =>
+    writeMergeMsg(ctx, withConflictBlock(cData.message, conflicts)),
 };
+
+/** The draft, with git's `# Conflicts:` block when the replay stopped on some. */
+const withConflictBlock = (
+  draft: string,
+  conflicts: ReadonlyArray<MergeConflict> | undefined,
+): string =>
+  conflicts !== undefined ? conflictMergeMsg(draft, sortedRecordedPaths(conflicts)) : draft;
 
 /**
  * git's `prepare_revs` for a pick: a walked range is replayed oldest first,
@@ -291,9 +302,7 @@ const persistStop = async (
   await writeCherryPickHead(ctx, source);
   const draft = messageDraft(cData.message, source, opts.recordOrigin);
   // An unclean pick with nothing unmerged (a directory rename split) still gets git's empty block.
-  const message =
-    conflicts !== undefined ? conflictMergeMsg(draft, sortedRecordedPaths(conflicts)) : draft;
-  await writeMergeMsg(ctx, message);
+  await writeMergeMsg(ctx, withConflictBlock(draft, conflicts));
 };
 
 export const cherryPickRun = async (
@@ -346,16 +355,26 @@ const commitResolvedPick = async (
 const resolveResumeOpts = async (
   ctx: Context,
   input: CherryPickContinueInput,
-): Promise<PickOptions> => {
-  if ((await readSequencerHead(ctx)) !== undefined) {
-    const onDisk = await readSequencerOpts(ctx);
-    return { recordOrigin: onDisk.recordOrigin, allowEmpty: onDisk.allowEmpty };
-  }
+): Promise<SequencerOpts> => {
+  if ((await readSequencerHead(ctx)) !== undefined) return readSequencerOpts(ctx);
   // equivalent-mutant (`recordOrigin`): this is the lone-pick resume (no sequencer), where
   // the remaining-pick runSequence is unreachable (rest is empty) and commitResolvedPick
   // ignores recordOrigin — its value is never observed. The line stays unsuppressed (a
   // BooleanLiteral directive would also mask the killable `allowEmpty` default).
-  return { recordOrigin: false, allowEmpty: input.allowEmpty ?? false };
+  return { recordOrigin: false, allowEmpty: input.allowEmpty ?? false, noCommit: false };
+};
+
+/** The picks a resume has left: committed one by one, or applied unstaged when the sequence is `--no-commit`. */
+const resumePicks = async (
+  ctx: Context,
+  rest: ReadonlyArray<ObjectId>,
+  ourId: ObjectId,
+  opts: SequencerOpts,
+): Promise<CherryPickResult> => {
+  const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
+  const seq: SequenceState = { multiPick: true, sequenceHead };
+  if (!opts.noCommit) return runSequence(ctx, rest, ourId, opts, seq);
+  return resumeNoCommitReplay(ctx, CHERRY_PICK_COMMAND, rest, { seq, opts, currentHead: ourId });
 };
 
 /** Finalise the in-progress conflicted pick (if any) and resume the sequencer todo. */
@@ -403,11 +422,7 @@ export const cherryPickContinue = async (
     await clearSequencer(ctx);
     return { kind: 'picked', commits: applied };
   }
-  const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  const result = await runSequence(ctx, rest, ourId, opts, {
-    multiPick: true,
-    sequenceHead,
-  });
+  const result = await resumePicks(ctx, rest, ourId, opts);
   return result.kind === 'picked'
     ? { kind: 'picked', commits: [...applied, ...result.commits] }
     : result;
@@ -430,14 +445,14 @@ export const cherryPickSkip = async (
     diff: 'basic',
     workTree: CHERRY_PICK_SKIP,
   });
-  const { todoOnDisk } = await openReplayResume(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_SKIP);
+  const resume = await openReplayResume(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_SKIP);
   const branch = await requireSymbolicHead(ctx, CHERRY_PICK_SKIP);
   const ourId = await resolveRef(ctx, branch);
   const opts = await resolveResumeOpts(ctx, input);
   await skipSequencerReset(ctx, ourId);
   // Skip always drops the current instruction (todo[0]) — whether it stopped as a
   // conflict (CHERRY_PICK_HEAD set) or a merge (no head). Resume the rest.
-  const rest = (todoOnDisk ?? []).slice(1).map((e) => e.oid);
+  const rest = todoOidsOf(resume).slice(1);
   // Stryker disable next-line BlockStatement: equivalent — this early return only
   // short-circuits the empty-rest case that runSequence([]) already handles identically
   // (clearSequencer then return picked), so emptying the block changes no observable state.
@@ -445,8 +460,7 @@ export const cherryPickSkip = async (
     await clearSequencer(ctx);
     return { kind: 'picked', commits: [] };
   }
-  const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  return runSequence(ctx, rest, ourId, opts, { multiPick: true, sequenceHead });
+  return resumePicks(ctx, rest, ourId, opts);
 };
 
 /**

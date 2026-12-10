@@ -2153,3 +2153,98 @@ describe('cherryPickRun — a later pick that fails to run', () => {
     });
   });
 });
+
+describe('cherryPick resume — a refused --no-commit sequence', () => {
+  /** The refused `-n` run of `commits`, then the unmerged entry resolved to HEAD's content. */
+  const refusedNoCommit = async (
+    pick: (seed: { c1: ObjectId; feature: ObjectId }) => ReadonlyArray<ObjectId>,
+  ) => {
+    const seed = await seedRange();
+    await leaveUnmergedIndex(seed.ctx, seed.c1);
+    const commits = pick(seed);
+    await cherryPickRun(seed.ctx, { commits, noCommit: true }).catch(() => undefined);
+    return { ...seed, commits };
+  };
+
+  const resolveToHead = async (ctx: Context): Promise<void> => {
+    await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nMAIN\n');
+    await add(ctx, ['f.txt']);
+  };
+
+  const stagedPaths = async (ctx: Context): Promise<ReadonlyArray<string>> =>
+    (await readIndex(ctx)).entries.map((entry) => entry.path as string);
+
+  describe.each([
+    ['skip', (ctx: Context) => cherryPickSkip(ctx)],
+    [
+      'continue',
+      async (ctx: Context) => {
+        await resolveToHead(ctx);
+        return cherryPickContinue(ctx);
+      },
+    ],
+  ] as const)('Given the first pick is dropped by --%s and the second is clean', (_, resume) => {
+    describe('When the sequence resumes', () => {
+      it('Then it applies the second pick without committing and leaves its message and no sequencer', async () => {
+        // Arrange
+        const { ctx, feature } = await refusedNoCommit((seed) => [seed.c1, seed.feature]);
+        const headBefore = await resolveRef(ctx, 'refs/heads/main' as RefName);
+
+        // Act
+        const result = await resume(ctx);
+
+        // Assert
+        expect(result).toEqual({ kind: 'no-commit', sources: [feature] });
+        expect(await resolveRef(ctx, 'refs/heads/main' as RefName)).toBe(headBefore);
+        expect(await stagedPaths(ctx)).toContain('g.txt');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe('c2 add g\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the first pick is dropped by --skip and the second conflicts', () => {
+    describe('When the sequence resumes', () => {
+      it('Then it stops on the conflict, keeping the sequencer from that pick on, the no-commit opts and the conflicted message', async () => {
+        // Arrange
+        const { ctx, c1 } = await refusedNoCommit((seed) => [seed.feature, seed.c1]);
+
+        // Act
+        const result = await cherryPickSkip(ctx);
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'conflict',
+          commit: c1,
+          conflicts: [{ path: 'f.txt', type: 'content' }],
+          remaining: 0,
+        });
+        const sequencer = `${ctx.layout.gitDir}/sequencer`;
+        expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toBe(`pick ${c1} c1 change\n`);
+        expect(await ctx.fs.readUtf8(`${sequencer}/opts`)).toBe('[options]\n\tno-commit = true\n');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+          'c1 change\n\n# Conflicts:\n#\tf.txt\n',
+        );
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a stopped sequence whose sequencer lost its head file', () => {
+    describe('When --skip resumes and the next pick conflicts', () => {
+      it('Then the stop rewrites it from the current HEAD', async () => {
+        // Arrange
+        const { ctx } = await refusedNoCommit((seed) => [seed.feature, seed.c1]);
+        const mainHead = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        await ctx.fs.rm(`${ctx.layout.gitDir}/sequencer/head`);
+
+        // Act
+        await cherryPickSkip(ctx);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/head`)).toBe(`${mainHead}\n`);
+      });
+    });
+  });
+});
