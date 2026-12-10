@@ -275,8 +275,9 @@ const readReplayed = async (
 
 /**
  * `-n` / `--no-commit`: apply each replay to the index + working tree,
- * accumulating across the list, without creating any commit or persisting resume
- * state — even on conflict (verified against git). There is nothing to continue.
+ * accumulating across the list, without creating any commit. Unlike git, a fresh
+ * run writes no `MERGE_MSG` / `REVERT_HEAD`, and a conflict in a multi-pick run
+ * leaves no `sequencer/` to resume.
  */
 export const runNoCommitReplay = async (
   ctx: Context,
