@@ -223,6 +223,20 @@ Exit codes and data match git; only the wording or the named path differs.
   git:   <<<<<<< HEAD:d/n   tsgit: <<<<<<< HEAD:g/n   (both end >>>>>>> side:a)
   ```
 
+- **(merge -s resolve)** A baseless add/add conflict under `-s resolve` labels its markers `HEAD` / `<rev>`, where git's `git-merge-one-file` labels them with the names of the temp files it merged, which differ on every run. Exit code, stages and the rest of the content match. Locus: `src/application/commands/internal/octopus-merge.ts`. Not folded: out of scope; git's labels cannot be matched byte for byte.
+  ```
+  git:   <<<<<<< .merge_file_ajcSkZ … >>>>>>> .merge_file_K9tj9K
+  tsgit: <<<<<<< HEAD … >>>>>>> dev
+  ```
+
+- **(sequencer)** `sequencer/todo` names each commit by its full id, where git writes its abbreviated id — pinned against git 2.56.1. Both tools read either form and replay the same commits. Locus: `src/application/commands/internal/sequencer-state.ts` (`writeSequencerTodo`). Not folded: out of scope.
+  ```
+  git:   pick 257da08 c1
+  tsgit: pick 257da08391c89af0705c648af24ab026373b7adb c1
+  ```
+
+- **(diff textconv)** When a textconv driver converts both sides of a modify to the same bytes, `renderPatch` still emits the file's `diff --git` / `index` / `---` / `+++` header with no hunk, where git prints nothing for that file — pinned against git 2.56.1, `*.txt diff=x`, `diff.x.textconv=': x'`. The structured diff matches git's raw diff. Locus: `src/domain/diff/patch-serializer.ts`. Not folded: out of scope.
+
 ## Rare configuration and edge input
 
 A well-formed repository, but a configuration, layout or argument shape few callers produce.
@@ -595,6 +609,44 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   git:   rc=1   MERGE_HEAD MERGE_MODE MERGE_MSG, A  t     tsgit: EMPTY_COMMIT_MESSAGE, clean status
   ```
+
+- **(merge driver, Windows)** On Windows a merge driver's command line runs under `cmd.exe`, where git for Windows runs it under `sh`. The single-quoted `%P` / `%S` / `%X` / `%Y` are not quoted for `cmd.exe`, so `&` in a merged path splits the command, and a driver written for `sh` behaves differently. Not reproduced: it needs a windows-latest runner. Locus: `src/adapters/node/node-command-runner.ts`, `src/domain/attributes/driver-command.ts`. Not folded: needs a probe.
+  ```
+  proof (not run): on windows-latest, merge a file named 'a&echo PWNED' with a merge=custom driver logging %P, under git and tsgit
+  expected: git: one argument, echo not run;  tsgit: the command splits at '&'
+  ```
+
+- **(merge and textconv drivers)** A merge driver or a textconv driver always receives `GIT_DIR`; git exports it only when the git directory is not the work tree's own `.git` — pinned against git 2.56.1, a driver logging `GIT_DIR`, default config. Results match. Locus: `src/application/primitives/run-merge-driver.ts` and `src/application/primitives/apply-textconv.ts` pass `env: { GIT_DIR: ctx.layout.gitDir }` unconditionally. Only a driver that reads `GIT_DIR`, or changes directory and then runs git, can tell. Not folded: out of scope.
+  ```
+  main worktree:    git GIT_DIR unset                               tsgit GIT_DIR=<repo>/.git
+  linked worktree:  git GIT_DIR=<common>/.git/worktrees/linked      tsgit same
+  core.worktree:    git GIT_DIR=<repo>/.git                         tsgit same
+  textconv, main worktree:  git GIT_DIR unset                       tsgit GIT_DIR=<repo>/.git
+  ```
+
+- **(merge driver)** A merge driver that replaces its `%A` file with a directory leaves that `.merge_file_XXXXXX/` directory in git's work tree (`warning: unable to unlink`), where tsgit removes it — pinned against git 2.56.1. Both fail the merge the same way (git rc 2, tsgit `MERGE_STRATEGY_FAILED`), index and HEAD untouched. Locus: `src/application/primitives/run-merge-driver.ts`. Not folded: out of scope.
+
+- **(diff textconv)** A textconv driver's input is staged under the git directory, so a diff on a repository whose `.git` is not writable refuses `PERMISSION_DENIED`, where git stages it under `$TMPDIR` and completes — pinned against git 2.56.1. The `FileSystem` port has no temp-directory capability. Locus: `src/application/primitives/apply-textconv.ts`. Not folded: needs its own decision.
+  ```
+  chmod a-w .git; diff.x.textconv='tr a-z A-Z <'
+  git diff HEAD~1 HEAD    -> rc 0, -HELLO +WORLD
+  tsgit diff HEAD~1 HEAD  -> PERMISSION_DENIED on <repo>/.git/git-blob-XXXXXX/f.txt
+  ```
+
+- **(diff textconv)** A textconv command always runs through `sh -c '<command> "$@"'`, where git execs a command holding no shell metacharacter directly — pinned against git 2.56.1. Only a command `sh` resolves but a direct exec cannot (a shell builtin such as `:`) differs; a script with no `#!` line runs through `sh` in both. Locus: `src/application/primitives/apply-textconv.ts`. Not folded: needs its own decision.
+
+- **(cherry-pick, revert)** A fresh `--no-commit` run writes no `MERGE_MSG` (and no `REVERT_HEAD` for revert), and a multi-pick `--no-commit` run that stops on a conflict leaves no `sequencer/`, so `--abort` refuses where git restores the pre-run tree — pinned against git 2.56.1, default config. At the filing bar, over the virtual-merge-base run's net-zero cap. Locus: `src/application/commands/internal/replay-sequence.ts` (`runNoCommitReplay`). Not folded: out of scope.
+  ```
+  git   cherry-pick -n c1 c2 c3 (c2 conflicts) -> UU g; sequencer abort-safety head opts todo; MERGE_MSG
+  tsgit cherryPick.run noCommit                -> conflict, UU g; no sequencer, no MERGE_MSG
+  git   cherry-pick --abort  -> rc 0, tree restored;   tsgit cherryPick.abort -> NO_OPERATION_IN_PROGRESS
+  ```
+
+- **(cherry-pick, revert)** `--skip` writes no `reset: moving to <oid>` HEAD reflog line where git writes one before replaying the rest — pinned against git 2.56.1. At the filing bar, over the virtual-merge-base run's net-zero cap. Locus: `src/application/commands/cherry-pick.ts`, `src/application/commands/revert.ts`. Not folded: out of scope.
+
+- **(cherry-pick)** A resumed `--no-commit` sequence run with `-x` writes `MERGE_MSG` without the `(cherry picked from commit <oid>)` footer git appends — pinned against git 2.56.1; reachable only through a `-x -n` sequence first refused on an unmerged index. Locus: `src/application/commands/cherry-pick.ts`, `src/application/commands/internal/replay-sequence.ts`. Not folded: needs a probe.
+
+- **(revert)** `revert --continue` that commits a resolved stop of a `--no-commit` sequence, then applies the rest without committing, returns `{ kind: 'no-commit', sources }` without the commit it created; HEAD, index, `MERGE_MSG` and `REVERT_HEAD` match git — pinned against git 2.56.1. Locus: `src/application/commands/revert.ts`. Not folded: needs a probe.
 
 ## Performance off the hot path
 

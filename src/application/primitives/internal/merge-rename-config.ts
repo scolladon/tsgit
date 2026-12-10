@@ -66,27 +66,30 @@ const parseDirectoryRenames = (entry: LocatedConfigEntry | undefined): Directory
   return parsed.value ? 'apply' : 'none';
 };
 
-/**
- * git's `merge_recursive_config` for renames: `merge.renameLimit` over
- * `diff.renameLimit` (a non-positive limit is ort's 7000), `merge.renames`
- * over `diff.renames` (on by default) — parsed in git's order, so the first
- * malformed key is the one refused.
- */
-export const readMergeRenameConfig = async (ctx: Context): Promise<MergeRenameConfig> => {
+/** `merge.renameLimit` over `diff.renameLimit`; a non-positive limit is ort's 7000. */
+const readRenameLimit = async (ctx: Context): Promise<number> => {
   const diffLimit = parseLimit(await findLastEntry(ctx, 'diff', 'renameLimit'));
   const mergeLimit = parseLimit(await findLastEntry(ctx, 'merge', 'renameLimit'));
+  const limit = mergeLimit ?? diffLimit ?? 0;
+  return limit > 0 ? limit : DEFAULT_MERGE_RENAME_LIMIT;
+};
+
+/** `merge.renames` over `diff.renames` (on by default), then `merge.directoryRenames`. */
+const readRenameSettings = async (ctx: Context, limit: number): Promise<MergeRenameConfig> => {
   const diffRenames = parseRenames(await findLastEntry(ctx, 'diff', 'renames'));
   const mergeRenames = parseRenames(await findLastEntry(ctx, 'merge', 'renames'));
   const directoryRenames = parseDirectoryRenames(
     await findLastEntry(ctx, 'merge', 'directoryRenames'),
   );
-  const limit = mergeLimit ?? diffLimit ?? 0;
-  return {
-    detect: mergeRenames ?? diffRenames ?? true,
-    limit: limit > 0 ? limit : DEFAULT_MERGE_RENAME_LIMIT,
-    directoryRenames,
-  };
+  return { detect: mergeRenames ?? diffRenames ?? true, limit, directoryRenames };
 };
+
+/**
+ * git's `merge_recursive_config` for renames, parsed in git's order so the
+ * first malformed key is the one refused.
+ */
+export const readMergeRenameConfig = async (ctx: Context): Promise<MergeRenameConfig> =>
+  readRenameSettings(ctx, await readRenameLimit(ctx));
 
 /**
  * merge-ort's `merge_recursive_config` for a porcelain (`ui`) merge:
@@ -120,4 +123,19 @@ export const readMergeRenormalize = async (ctx: Context): Promise<boolean | unde
   const parsed = parseGitBoolean(entry.value);
   if (!parsed.ok) throw configBadBooleanValue(entry.key, entry.source, entry.value);
   return parsed.value;
+};
+
+/**
+ * git's sequencer and stash read `merge_recursive_config` whole, with no `-X` to override it: rename
+ * limits, `merge.renormalize`, the rename switches, then `diff.algorithm` — the first malformed key
+ * dies. The rename settings are only validated here; the merge reads them again for its own use.
+ */
+export const readSequencerMergeConfig = async (
+  ctx: Context,
+): Promise<{ readonly diffAlgorithm?: DiffAlgorithm; readonly renormalize: boolean }> => {
+  const limit = await readRenameLimit(ctx);
+  const renormalize = (await readMergeRenormalize(ctx)) ?? false;
+  await readRenameSettings(ctx, limit);
+  const diffAlgorithm = await readUiDiffAlgorithm(ctx);
+  return { renormalize, ...(diffAlgorithm === undefined ? {} : { diffAlgorithm }) };
 };

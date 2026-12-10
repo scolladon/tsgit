@@ -62,6 +62,8 @@ export interface ContentMergeSettings {
   readonly diffAlgorithm?: DiffAlgorithm;
   /** Normalizes each side to its repository form, under the merged `.gitattributes`, before merging. */
   readonly renormalize?: RenormalizeSettings;
+  /** Recursion depth of an inner merge of merge bases; absent is the outer merge (0). */
+  readonly depth?: number;
 }
 
 export interface RenormalizeSettings {
@@ -117,9 +119,59 @@ export const buildBlobUnchanged = (
 /** merge-ort's `init_basic_merge_options`: ort diffs with histogram unless `-X` names another. */
 const ORT_DIFF_ALGORITHM: DiffAlgorithm = 'histogram';
 
+/** Conflict markers grow by this many characters per level of inner merge. */
+const MARKER_GROWTH_PER_DEPTH = 2;
+
+/** git's `merge_3way` zeroes the variant inside an inner merge. */
+const variantAt = (settings: ContentMergeSettings): OrtVariant | undefined =>
+  (settings.depth ?? 0) > 0 ? undefined : settings.variant;
+
+const NO_BYTES = new Uint8Array(0);
+
+/** git's `ll_binary_merge` inside a merge of merge bases: the base, or nothing without one. */
+const settledOnBase = (
+  result: ContentMergeResult,
+  base: Uint8Array | undefined,
+  settings: ContentMergeSettings,
+): ContentMergeResult =>
+  (settings.depth ?? 0) > 0 && result.status === 'conflict' && result.conflictType === 'binary'
+    ? { status: 'clean', bytes: base ?? NO_BYTES }
+    : result;
+
 /** git's `ll_union_merge` overrides the variant; `-merge` and `text` keep it. */
 const favorFor = (driverKind: string, settings: ContentMergeSettings): MergeFavor =>
-  driverKind === 'union' ? 'union' : (settings.variant ?? 'none');
+  driverKind === 'union' ? 'union' : (variantAt(settings) ?? 'none');
+
+interface MergeSides {
+  readonly rawOurs: Uint8Array;
+  readonly ours: Uint8Array;
+  readonly theirs: Uint8Array;
+  readonly base: Uint8Array | undefined;
+}
+
+/** Reads the three blobs concurrently and normalizes each; `rawOurs` is what our blob holds as stored. */
+const readSides = async (
+  ctx: Context,
+  mergeCtx: ContentMergeContext,
+  normalize: Normalize,
+): Promise<MergeSides> => {
+  const [rawOurs, rawTheirs, rawBase] = await Promise.all([
+    // Stryker disable next-line ObjectLiteral: equivalent — the 256 MiB cap is unobservable without a 256 MiB fixture; cap mechanics covered by read-blob.test.ts.
+    readBlob(ctx, mergeCtx.ourId, { maxBytes: MAX_CONFLICT_OUTPUT_BYTES }),
+    // Stryker disable next-line ObjectLiteral: equivalent — the 256 MiB cap is unobservable without a 256 MiB fixture; cap mechanics covered by read-blob.test.ts.
+    readBlob(ctx, mergeCtx.theirId, { maxBytes: MAX_CONFLICT_OUTPUT_BYTES }),
+    mergeCtx.baseId !== undefined
+      ? // Stryker disable next-line ObjectLiteral: equivalent — the 256 MiB cap is unobservable without a 256 MiB fixture; cap mechanics covered by read-blob.test.ts.
+        readBlob(ctx, mergeCtx.baseId, { maxBytes: MAX_CONFLICT_OUTPUT_BYTES })
+      : Promise.resolve(undefined),
+  ]);
+  const [ours, theirs, base] = await Promise.all([
+    normalize(mergeCtx.path, rawOurs.content),
+    normalize(mergeCtx.path, rawTheirs.content),
+    rawBase === undefined ? undefined : normalize(mergeCtx.path, rawBase.content),
+  ]);
+  return { rawOurs: rawOurs.content, ours, theirs, base };
+};
 
 /**
  * The single `ContentMerger` used by every 3-way consumer (`merge` directly,
@@ -168,29 +220,23 @@ export const buildContentMerger = (
     (stylePromise ??= readConflictStyle(ctx));
   return async (mergeCtx): Promise<ContentMergeResult> => {
     await ensureNoValuelessMergeDriver();
-    const [rawOurs, rawTheirs, rawBase] = await Promise.all([
-      // Stryker disable next-line ObjectLiteral: equivalent — the 256 MiB cap is unobservable without a 256 MiB fixture; cap mechanics covered by read-blob.test.ts.
-      readBlob(ctx, mergeCtx.ourId, { maxBytes: MAX_CONFLICT_OUTPUT_BYTES }),
-      // Stryker disable next-line ObjectLiteral: equivalent — the 256 MiB cap is unobservable without a 256 MiB fixture; cap mechanics covered by read-blob.test.ts.
-      readBlob(ctx, mergeCtx.theirId, { maxBytes: MAX_CONFLICT_OUTPUT_BYTES }),
-      mergeCtx.baseId !== undefined
-        ? // Stryker disable next-line ObjectLiteral: equivalent — the 256 MiB cap is unobservable without a 256 MiB fixture; cap mechanics covered by read-blob.test.ts.
-          readBlob(ctx, mergeCtx.baseId, { maxBytes: MAX_CONFLICT_OUTPUT_BYTES })
-        : Promise.resolve(undefined),
-    ]);
-    const [ours, theirs, base] = await Promise.all([
-      normalize(mergeCtx.path, rawOurs.content),
-      normalize(mergeCtx.path, rawTheirs.content),
-      rawBase === undefined ? undefined : normalize(mergeCtx.path, rawBase.content),
-    ]);
-    const spec = await resolvePathMergeSpec(ctx, await provider(), mergeCtx.path);
+    const { rawOurs, ours, theirs, base } = await readSides(ctx, mergeCtx, normalize);
+    const role = (settings.depth ?? 0) > 0 ? 'inner' : 'outer';
+    const spec = await resolvePathMergeSpec(ctx, await provider(), mergeCtx.path, role);
     const { driver } = spec;
-    const markerSize = spec.markerSize + (mergeCtx.extraMarkerSize ?? 0);
+    const markerSize =
+      spec.markerSize +
+      MARKER_GROWTH_PER_DEPTH * (settings.depth ?? 0) +
+      (mergeCtx.extraMarkerSize ?? 0);
     if (driver.kind === 'missing-command') {
       throw mergeDriverMissingCommand(driver.name);
     }
     if (driver.kind === 'binary') {
-      return namingOurBlob(mergeBinary(ours, theirs, settings.variant), mergeCtx, rawOurs.content);
+      return namingOurBlob(
+        settledOnBase(mergeBinary(ours, theirs, variantAt(settings)), base, settings),
+        mergeCtx,
+        rawOurs,
+      );
     }
     const pathLabels = labelsFor(labels, mergeCtx);
     if (driver.kind === 'external' && ctx.command !== undefined) {
@@ -203,7 +249,7 @@ export const buildContentMerger = (
         markerSize,
         labels: pathLabels,
       });
-      return namingOurBlob(driven, mergeCtx, rawOurs.content);
+      return namingOurBlob(driven, mergeCtx, rawOurs);
     }
     const merged = mergeContent(base, ours, theirs, {
       favor: favorFor(driver.kind, settings),
@@ -213,6 +259,6 @@ export const buildContentMerger = (
       labels: pathLabels,
       conflictStyle: (await conflictStyle()) ?? 'merge',
     });
-    return namingOurBlob(merged, mergeCtx, rawOurs.content);
+    return namingOurBlob(settledOnBase(merged, base, settings), mergeCtx, rawOurs);
   };
 };

@@ -47,7 +47,7 @@ type MergeResult =
 | `log` | `boolean \| number` | `merge.log` / `merge.summary` | Follow the message (the default title, or `message`) with git's shortlog of each head: `* <head>:` then the subjects of the commits it brings in over HEAD, newest first, merges skipped. `true` lists 20, a number at most that many (`(<n> commits)` and `...` past it), `false` / `0` none; a negative count defers to the config. `merge.branchdesc` adds a local branch's `branch.<name>.description` under its header. A negative `merge.log` refuses with `CONFIG_NEGATIVE_LENGTH`, a non-integer with `CONFIG_BAD_NUMERIC_VALUE`. |
 | `squash` | `boolean` | `false` | git's `--squash`: the merge (or the fast-forward) is checked out into the index and working tree and `SQUASH_MSG` lists every commit brought in, in git's `medium` format; no `MERGE_HEAD`, HEAD not moved, `{ kind: 'squashed', origHead }` returned and `post-merge` run with `1`. A later `commit` concludes it as a single-parent commit and removes `SQUASH_MSG`. Refuses with `INCOMPATIBLE_OPTIONS` (`['--squash', '--no-ff']`) under `fastForward: 'never'` or `merge.ff = false`. A squash whose merge conflicts keeps git's squash state — conflict stages and marked files, `SQUASH_MSG`, `MERGE_MSG` holding only the `# Conflicts:` block, `ORIG_HEAD`, no `MERGE_HEAD` — and returns `{ kind: 'squashed', origHead, conflicts }`. An autostash is re-applied after a squashed fast-forward only; any other squash, clean or conflicted, keeps it in `MERGE_AUTOSTASH` for the concluding `commit`, as git does. A `commit` with an empty message after resolving takes `SQUASH_MSG` then `MERGE_MSG`, comment lines stripped, as git's editor does. |
 | `commit` | `boolean` | `true` | git's `--commit` / `--no-commit`. `false` stops a merge that would commit: the merged tree is staged and checked out, `MERGE_HEAD`, `MERGE_MSG` and `MERGE_MODE` are kept, HEAD is not moved, no `post-merge` runs and an autostash stays in `MERGE_AUTOSTASH`; `{ kind: 'stopped', mergeHead, origHead }` is returned. A fast-forward still fast-forwards unless `fastForward: 'never'`. A later `commit` (an empty message takes `MERGE_MSG`) concludes it. `true` with `squash` refuses with `INCOMPATIBLE_OPTIONS` (`['--squash', '--commit']`). |
-| `strategy` | `string \| ReadonlyArray<string>` | `pull.twohead` (one head) / `pull.octopus` (several) — space-separated, each name refused as an unknown `-s` is — else `ort` / `octopus` | git's `-s`, once or several times. Several are tried in turn as git does: the first to merge cleanly commits (its name in the reflog note); else the last of those leaving the fewest conflicts (unmerged paths plus their index stages) prepares the resolution; else `NO_MERGE_STRATEGY_HANDLED`. Any `ours` in the list forbids the fast-forward; the trivial in-index merge runs only when every strategy is `resolve` or `octopus`. A valueless `pull.twohead` / `pull.octopus` refuses with `CONFIG_MISSING_VALUE`. Each: `ort`; `recursive` (run as `ort`, logged as `recursive`); `resolve` and `octopus`, which first try git's trivial in-index merge (logged `In-index merge`) when the merge would commit over one base, then `resolve` merges each path as `git-merge-one-file` does while `octopus` on one head fails; `ours`, which commits HEAD's tree with every head as a parent and never fast-forwards. `ort` / `recursive` / `resolve` on several heads, `resolve` with no common base (`allowUnrelatedHistories`) and `octopus` on one non-trivial head fail with `MERGE_STRATEGY_FAILED`. `subtree` refuses with `UNSUPPORTED_OPERATION`; any other name with `UNKNOWN_MERGE_STRATEGY`. Conflict markers of `resolve` carry tsgit's labels where git names its temporary files. |
+| `strategy` | `string \| ReadonlyArray<string>` | `pull.twohead` (one head) / `pull.octopus` (several) — space-separated, each name refused as an unknown `-s` is — else `ort` / `octopus` | git's `-s`, once or several times. Several are tried in turn as git does: the first to merge cleanly commits (its name in the reflog note); else the last of those leaving the fewest conflicts (unmerged paths plus their index stages) prepares the resolution; else `NO_MERGE_STRATEGY_HANDLED`. Any `ours` in the list forbids the fast-forward; the trivial in-index merge runs only when every strategy is `resolve` or `octopus`. A valueless `pull.twohead` / `pull.octopus` refuses with `CONFIG_MISSING_VALUE`. Each: `ort`; `recursive` (run as `ort`, logged as `recursive`); `resolve` and `octopus`, which first try git's trivial in-index merge (logged `In-index merge`) when the merge would commit over one base (over several bases the trivial merge and `resolve` decline, as git's do), then `resolve` merges each path as `git-merge-one-file` does while `octopus` on one head fails; `ours`, which commits HEAD's tree with every head as a parent and never fast-forwards. `ort` / `recursive` / `resolve` on several heads, `resolve` with no common base (`allowUnrelatedHistories`) and `octopus` on one non-trivial head fail with `MERGE_STRATEGY_FAILED`. `subtree` runs as `ort` with git's implied `-X subtree` (logged as `subtree`); any other name refuses with `UNKNOWN_MERGE_STRATEGY`. Conflict markers of `resolve` carry tsgit's labels where git names its temporary files. |
 | `strategyOptions` | `ReadonlyArray<string>` | none | git's `-X`, applied in order, read only when a strategy runs (a fast-forward or up-to-date merge never reads them). `ort` / `recursive` honour `no-renames`, `find-renames[=<n>]` and `rename-threshold=<n>` over `merge.renames` / `diff.renames` — `<n>` in git's `-M` grammar (`77`, `77%`, `0.77`; `0` or empty is the 50% default). `renormalize` / `no-renormalize` (the last one named wins over `merge.renormalize`) turn blob renormalization on or off, see [Renormalize](#renormalize). The options `ours`, `theirs`, `subtree[=<path>]`, `ignore-space-at-eol`, `ignore-space-change`, `ignore-all-space`, `ignore-cr-at-eol`, `diff-algorithm=<a>`, `patience` and `histogram` are accepted too; anything else refuses with `UNKNOWN_STRATEGY_OPTION`. `resolve` fails with `MERGE_STRATEGY_FAILED` when it has a file-level merge to make (git hands the options to `read-tree`, which refuses them); `octopus` and `ours` ignore them. |
 | `author` / `committer` | `AuthorIdentity` | from config | Identities for the merge commit. |
 
@@ -150,6 +150,20 @@ Lost:
 - **At the abort, the edits a stop kept.** `merge.abort`, `cherryPick.abort` and `revert.abort` put each conflicted file back as it was committed and delete the untracked file at an old path.
 
 A modify/delete conflict whose surviving side is a gitlink leaves an empty directory at the path and records the gitlink in the index stages; the submodule commit lives in the submodule's own store, so no content is written.
+
+### Merge bases
+
+A two-head merge by `ort`, `recursive` or `subtree` (and so `pull`) asks for every merge base. With one base nothing changes; with none the ancestor is the empty tree. With several (a criss-cross) the bases are merged pairwise, oldest first, into a virtual base, as git's `ort` does; that inner merge runs one call depth down:
+
+- Its sides are labelled `Temporary merge branch 1` and `Temporary merge branch 2`, and conflict markers are 2 wider per depth.
+- `-X ours` and `-X theirs` are ignored inside it. Binary content takes the base, and a modify/delete or type conflict keeps the base entry.
+- File renames are detected with the outer rename settings; directory renames are not, whatever `merge.directoryRenames` says.
+- `merge.<driver>.recursive` is honoured, and the driver's output is kept whatever its exit.
+- The virtual tree and the blobs it needs are written as loose objects. No commit is written.
+
+The ancestor label (the `|||||||` line under `diff3`, and a driver's `%S`) is the base's abbreviation with one base, `merged common ancestors` with several and `empty tree` with none. Some criss-cross shapes drop committed content cleanly, exactly where git does (a rename against an edit, a delete or another rename inside the inner merge). Fast-forward, up-to-date and unrelated-history answers are unchanged.
+
+`-X subtree` writes the shifted side tree as a loose object, as git does, in the merge and in every inner merge; a prefix naming the root (`/`) splices nothing.
 
 ### Renames
 
@@ -304,6 +318,17 @@ driver runs and no `-X` option applies, as in git.
   config → run the command (`%O %A %B %L %P %S %X %Y` substituted; exit 0 ⇒
   clean, non-zero ⇒ conflict). `%L` is the resolved `conflict-marker-size`
   (default 7); `%S` / `%X` / `%Y` are the base / ours / theirs conflict labels.
+  `%P`, `%S`, `%X` and `%Y` are single-quoted for the shell, as git quotes them;
+  `%O`, `%A`, `%B` and `%L` stay raw.
+- `%O`, `%A` and `%B` name temp files as git does: `.merge_file_XXXXXX`, relative
+  to the work-tree top, created exclusively and removed afterwards. A repository
+  path holding a space or a shell character therefore never reaches the driver's
+  command line. A driver whose `%A` output cannot be read back fails the strategy
+  with `MERGE_STRATEGY_FAILED` (git's "failed to execute internal merge"): the next
+  `-s` strategy is tried, several failing give `NO_MERGE_STRATEGY_HANDLED`, and
+  the index and `HEAD` are untouched. A temp file the driver made unremovable does
+  not fail a merge that succeeded. **Breaking:** this used to surface a raw
+  missing-file error.
 
 Any real 3-way content merge eagerly loads the whole `[merge "*"]` table before
 resolving any path: if a **subsectioned** `merge.<name>.driver`,

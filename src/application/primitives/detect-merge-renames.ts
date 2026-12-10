@@ -150,22 +150,28 @@ const warnRenameLimit = (ctx: Context, needed: number): void => {
   );
 };
 
+/** `-X` rename overrides, plus the directory-rename mode a virtual base's inner merge forces off. */
+export interface MergeRenameOverrides extends OrtRenameOptions {
+  readonly directoryRenames?: 'none';
+}
+
 export const detectMergeRenames = async (
   ctx: Context,
   base: EscapedFlatTree | undefined,
   ours: EscapedFlatTree,
   theirs: EscapedFlatTree,
-  overrides: OrtRenameOptions = {},
+  overrides: MergeRenameOverrides = {},
 ): Promise<MergeRenames> => {
   const config = await readMergeRenameConfig(ctx);
   if (!(overrides.detect ?? config.detect) || base === undefined) return NO_MERGE_RENAMES;
+  const directoryRenames = overrides.directoryRenames ?? config.directoryRenames;
   const shared = {
     base,
     scans: scanMergeTrees(base),
     empty: emptyBlobOid(ctx.hashConfig),
     limit: config.limit,
     threshold: overrides.threshold,
-    directoryRenames: config.directoryRenames,
+    directoryRenames,
   };
   const oursSide = await sideRenames(ctx, { ...shared, side: ours, other: theirs });
   const theirsSide = await sideRenames(ctx, { ...shared, side: theirs, other: ours });
@@ -173,6 +179,6 @@ export const detectMergeRenames = async (
   return {
     ours: oursSide.renames,
     theirs: theirsSide.renames,
-    directoryRenames: config.directoryRenames,
+    directoryRenames,
   };
 };

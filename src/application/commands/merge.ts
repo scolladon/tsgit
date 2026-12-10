@@ -15,9 +15,8 @@ import { unsupportedOperation } from '../../domain/index.js';
 import {
   type ConflictType,
   type MergeConflict,
-  type MergeLabels,
   type MergeOutcome,
-  mergeLabels,
+  mergeLabelsWithBase,
   type TreeMergeResult,
 } from '../../domain/merge/index.js';
 import type { MergeCommandLine } from '../../domain/merge/merge-command-line.js';
@@ -26,7 +25,6 @@ import {
   type OrtStrategyOptions,
   parseOrtStrategyOptions,
 } from '../../domain/merge/strategy-options.js';
-import { mergeEscapedTrees } from '../../domain/merge/three-way-tree.js';
 import { trivialMerge } from '../../domain/merge/trivial-merge.js';
 import type { CommitData, ExtraHeader } from '../../domain/objects/commit.js';
 import { encodeEscaped, hasEscapedBytes, wellFormed } from '../../domain/objects/encoding.js';
@@ -48,15 +46,8 @@ import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
 import { conflictResultTree } from '../primitives/apply-merge-to-worktree.js';
-import {
-  buildBlobUnchanged,
-  buildContentMerger,
-  type ContentMergeSettings,
-  type RenormalizeSettings,
-} from '../primitives/build-content-merger.js';
 import { readConfig } from '../primitives/config-read.js';
 import { createCommitWithStoredHeaders } from '../primitives/create-commit.js';
-import { detectMergeRenames } from '../primitives/detect-merge-renames.js';
 import { changedPaths } from '../primitives/find-would-overwrite.js';
 import { flattenEscapedTree } from '../primitives/flatten-tree.js';
 import { recordAutoMerge } from '../primitives/internal/auto-merge-ref.js';
@@ -75,21 +66,20 @@ import {
 } from '../primitives/internal/merge-rename-config.js';
 import { mergedBlobEntries } from '../primitives/internal/merged-blob-entries.js';
 import { type PeelOutcome, peelChain, tagHop } from '../primitives/internal/peel-chain.js';
-import { renormalizeAttributeLookup } from '../primitives/internal/renormalize-attributes.js';
 import { resolveMaxTreeDepth } from '../primitives/internal/resolve-max-tree-depth.js';
 import type { SparseRetirement } from '../primitives/internal/sparse-movers.js';
 import { stagingSplitRenames } from '../primitives/internal/split-rename-blobs.js';
 import { validateMergeWritePaths } from '../primitives/internal/validate-merge-write-paths.js';
 import type { HiddenDeletions } from '../primitives/materialize-tree.js';
 import { mergeBasesOf, tryMergeBasesOf, tryReduceHeads } from '../primitives/merge-base.js';
-import { mergeCollidingRenameSources } from '../primitives/merge-colliding-rename-sources.js';
+import { mergeTreeSides } from '../primitives/merge-tree-sides.js';
 import { assertEverySourceLoadable } from '../primitives/object-store.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readObject, readRawObject } from '../primitives/read-object.js';
 import { resolveRef, resolveRefForReading } from '../primitives/resolve-ref.js';
 import { runInformationalHook } from '../primitives/run-hook.js';
-import { shiftMergeSide } from '../primitives/shift-merge-side.js';
 import { updateRef } from '../primitives/update-ref.js';
+import { type MergeBaseTree, resolveMergeBaseTree } from '../primitives/virtual-merge-base.js';
 import { writeObject } from '../primitives/write-object.js';
 import { writeTree } from '../primitives/write-tree.js';
 import { configuredAutostash } from './internal/autostash-config.js';
@@ -227,8 +217,8 @@ export interface MergeRunInput {
    * `pull.octopus` name them. Several are tried in turn: the first clean merge
    * commits, else the one leaving the fewest conflicts prepares the
    * resolution. `ours` never fast-forwards; git's trivial in-index merge is
-   * tried first when every strategy is `resolve` or `octopus`. `subtree`
-   * refuses with `UNSUPPORTED_OPERATION`. Any other name refuses with
+   * tried first when every strategy is `resolve` or `octopus`. `subtree` runs
+   * as `ort` with git's implied `-X subtree`. Any other name refuses with
    * `UNKNOWN_MERGE_STRATEGY`; a merge no strategy handles fails with
    * `MERGE_STRATEGY_FAILED` (one strategy) or `NO_MERGE_STRATEGY_HANDLED`.
    */
@@ -700,7 +690,7 @@ const twoHeadMerge = async (
   await assertEverySourceLoadable(ctx);
   // Stryker disable next-line ConditionalExpression: equivalent — when ourId===theirId, mergeBase returns that same commit, so the `base === theirId` check below yields the identical up-to-date result.
   if (ourId === theirId) return { kind: 'up-to-date', id: ourId };
-  const bases = await tryMergeBasesOf(ctx, [ourId, theirId]);
+  const bases = await tryMergeBasesOf(ctx, [ourId, theirId], { all: true });
   // git's `reduce_heads` leaves no remote head when its walk cannot parse a parent.
   if (bases === undefined) return { kind: 'up-to-date', id: ourId };
   const [base] = bases;
@@ -953,7 +943,7 @@ const twoHeadAttempt = (
   { remote, bases, strategy }: TwoHeadTry,
 ): Promise<StrategyAttempt> => {
   if (strategy === 'ours') return oursAttempt(ctx, commit);
-  if (ORT_STRATEGIES.has(strategy)) return ortAttempt(ctx, commit, remote.id, bases[0], strategy);
+  if (ORT_STRATEGIES.has(strategy)) return ortAttempt(ctx, commit, remote.id, bases, strategy);
   if (strategy === 'octopus' || bases.length === 0) return Promise.resolve(FAILED);
   if (hasStrategyOptions(commit.opts)) return Promise.resolve(FAILED);
   return octopusAttempt(ctx, commit, [remote], strategy);
@@ -983,22 +973,41 @@ const ortAttempt = async (
   ctx: Context,
   commit: MergeCommitInput,
   theirId: ObjectId,
-  baseId: ObjectId | undefined,
+  bases: ReadonlyArray<ObjectId>,
   strategy: string,
 ): Promise<StrategyAttempt> => {
   const { opts, ourId } = commit;
   const settings = await ortSettings(ctx, strategy, opts);
-  const result = await computeMergeTreeResult(
-    ctx,
-    { ourId, theirId, baseId, strategy: settings },
-    opts.rev,
-  );
+  const result = await computeOrtResult(ctx, { ourId, theirId, bases, settings }, opts.rev);
+  if (result === undefined) return FAILED;
   if (result.kind === 'clean') return cleanOrtAttempt(result, strategy);
   return {
     kind: 'conflict',
     weight: conflictWeight(result.conflicts),
     persist: () => persistConflictState(ctx, opts, result, ourId, theirId),
   };
+};
+
+interface OrtTry {
+  readonly ourId: ObjectId;
+  readonly theirId: ObjectId;
+  readonly bases: ReadonlyArray<ObjectId>;
+  readonly settings: OrtStrategyOptions;
+}
+
+/** git's `Merge with strategy ort failed.`: a failed internal merge hands the loop the next strategy. */
+const computeOrtResult = async (
+  ctx: Context,
+  { ourId, theirId, bases, settings }: OrtTry,
+  rev: string,
+): Promise<MergeTreeResult | undefined> => {
+  try {
+    const base = await resolveMergeBaseTree(ctx, bases, settings);
+    return await computeMergeTreeResult(ctx, { ourId, theirId, base, strategy: settings }, rev);
+  } catch (error) {
+    if (errorDataCode(error) === 'MERGE_STRATEGY_FAILED') return undefined;
+    throw error;
+  }
 };
 
 /** A clean ort merge records its tree as the `AUTO_MERGE` too. */
@@ -1494,71 +1503,28 @@ type MergeTreeResult =
 interface MergeTreeInput {
   readonly ourId: ObjectId;
   readonly theirId: ObjectId;
-  readonly baseId: ObjectId | undefined;
+  readonly base: MergeBaseTree;
   readonly strategy: OrtStrategyOptions;
 }
 
-/** The strategy's boolean `renormalize` becomes the content merger's resolved attribute settings. */
-const contentSettings = (
-  { renormalize: _requested, ...settings }: OrtStrategyOptions,
-  renormalize: RenormalizeSettings | undefined,
-): ContentMergeSettings => (renormalize === undefined ? settings : { ...settings, renormalize });
-
 const computeMergeTreeResult = async (
   ctx: Context,
-  input: MergeTreeInput,
+  { ourId, theirId, base, strategy }: MergeTreeInput,
   revName: string,
 ): Promise<MergeTreeResult> => {
-  const { strategy } = input;
-  const trees = await readMergeSides(ctx, input);
-  const labels: MergeLabels = mergeLabels(revName, input.baseId);
-  const { base, ours, theirs } = trees;
-  const renormalize = strategy.renormalize
-    ? { attributes: renormalizeAttributeLookup(base, ours, theirs) }
-    : undefined;
-  const contentMerger = buildContentMerger(ctx, labels, contentSettings(strategy, renormalize));
-  const detected = await detectMergeRenames(ctx, base, ours, theirs, strategy.renames);
-  const renames = await mergeCollidingRenameSources(ctx, trees, detected, contentMerger);
-  const merged = await mergeEscapedTrees(
-    base,
-    ours,
-    theirs,
-    contentMerger,
-    labels,
-    renames,
-    strategy.variant,
-    renormalize && buildBlobUnchanged(ctx, renormalize),
+  const { renormalize, ...settings } = strategy;
+  const { merged, ours } = await mergeTreeSides(
+    ctx,
+    { ours: await getTree(ctx, ourId), theirs: await getTree(ctx, theirId), base: base.tree },
+    {
+      labels: mergeLabelsWithBase(revName, base.label),
+      settings,
+      renames: strategy.renames,
+      renormalize: renormalize === true,
+      subtreeShift: strategy.subtreeShift,
+    },
   );
   return settleMergeTree(ctx, merged, ours);
-};
-
-/** The three sides a merge reads, flattened — and subtree-shifted onto ours when asked. */
-interface FlatMergeSides {
-  readonly base: EscapedFlatTree | undefined;
-  readonly ours: EscapedFlatTree;
-  readonly theirs: EscapedFlatTree;
-}
-
-const readMergeSides = async (
-  ctx: Context,
-  { ourId, theirId, baseId, strategy }: MergeTreeInput,
-): Promise<FlatMergeSides> => {
-  const ourTreeId = await getTree(ctx, ourId);
-  const theirTreeId = await getTree(ctx, theirId);
-  const baseTreeId = baseId !== undefined ? await getTree(ctx, baseId) : undefined;
-  const [ourFlat, theirSide, baseSide] = await Promise.all([
-    flattenEscapedTree(ctx, ourTreeId),
-    flattenEscapedTree(ctx, theirTreeId),
-    baseTreeId !== undefined ? flattenEscapedTree(ctx, baseTreeId) : Promise.resolve(undefined),
-  ]);
-  const shift = strategy.subtreeShift;
-  if (shift === undefined) return { base: baseSide, ours: ourFlat, theirs: theirSide };
-  const ours = { tree: ourTreeId, flat: ourFlat };
-  const [theirs, base] = await Promise.all([
-    shiftMergeSide(ctx, ours, { tree: theirTreeId, flat: theirSide }, shift),
-    shiftMergeSide(ctx, ours, { tree: baseTreeId, flat: baseSide }, shift),
-  ]);
-  return { base, ours: ourFlat, theirs };
 };
 
 /** A clean merge's synthesised tree, or its conflicts with every split rename's blob staged. */

@@ -9,7 +9,7 @@ import {
 } from '../../domain/error.js';
 import { errorDataCode } from '../../domain/error-data-code.js';
 import { isObjectNotFound } from '../../domain/objects/error.js';
-import type { ObjectId } from '../../domain/objects/object-id.js';
+import { emptyTreeOid, type ObjectId } from '../../domain/objects/object-id.js';
 import type { Context } from '../../ports/context.js';
 import { lookupTypedCommitReference } from './internal/lookup-commit-reference.js';
 import {
@@ -737,6 +737,57 @@ export const mergeBasesOf = async (
           topoCeiling,
         });
   return findAll ? bases : bases.slice(0, 1);
+};
+
+/** git's synthetic merge result of an inner merge: parents `[accumulated, next]`,
+ *  committer date 0, in no commit-graph — never written to the object store. */
+export interface VirtualCommit {
+  readonly parents: readonly [ObjectId | VirtualCommit, ObjectId];
+}
+
+const isVirtual = (one: ObjectId | VirtualCommit): one is VirtualCommit => typeof one !== 'string';
+
+/** Keys that can never equal a real object id, so the overlay cannot shadow a commit. */
+const virtualKey = (ordinal: number): ObjectId => `virtual:${ordinal}` as ObjectId;
+
+/** Keys the virtual commit and its virtual ancestors, recording each one's metadata. */
+const keyVirtual = (
+  ctx: Context,
+  one: VirtualCommit,
+  overlay: Map<ObjectId, CommitMeta>,
+): ObjectId => {
+  const [accumulated, next] = one.parents;
+  const accumulatedKey = isVirtual(accumulated)
+    ? keyVirtual(ctx, accumulated, overlay)
+    : accumulated;
+  const key = virtualKey(overlay.size);
+  overlay.set(key, {
+    parents: [accumulatedKey, next],
+    tree: emptyTreeOid(ctx.hashConfig),
+    committerDate: 0,
+    generation: GENERATION_INFINITY,
+    source: 'object',
+  });
+  return key;
+};
+
+/**
+ * git's `get_merge_bases(one, next)` with FIND_ALL, `one` possibly the virtual
+ * commit a fold step builds — real commits take the unchanged path.
+ */
+export const mergeBasesFrom = async (
+  ctx: Context,
+  one: ObjectId | VirtualCommit,
+  next: ObjectId,
+): Promise<readonly ObjectId[]> => {
+  if (!isVirtual(one)) return mergeBasesOf(ctx, [one, next], { all: true });
+  const overlay = new Map<ObjectId, CommitMeta>();
+  const oneKey = keyVirtual(ctx, one, overlay);
+  const read = memoizedReader(ctx, typedParsedMeta(createObjectTypeTable()), overlay);
+  return mergeBasesMany(read, oneKey, [next], {
+    findAll: true,
+    topoCeiling: topoCeilingFor(await correctedCommitDatesEnabled(ctx)),
+  });
 };
 
 /**

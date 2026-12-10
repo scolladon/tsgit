@@ -170,6 +170,7 @@ import {
   attemptCheckoutWorktreeToCommit,
   checkoutWorktreeToCommit,
   protectedResetWorktreeToCommit,
+  refusalError,
   type WorktreeRefusal,
 } from './internal/reset-worktree.js';
 import { rejectUnmergedIndex } from './internal/unmerged-index.js';
@@ -862,7 +863,7 @@ const refuseRescheduled = async (
     pickSha,
     stoppedAuthor,
   });
-  throw workingTreeDirty(refusal);
+  throw refusalError(refusal);
 };
 
 /** A flat loop's refused line: reschedule it with the rewrites made so far. */

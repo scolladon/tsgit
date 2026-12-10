@@ -3651,3 +3651,49 @@ describe('mergeEscapedTrees', () => {
     });
   });
 });
+
+describe('mergeTrees — two renames onto one path', () => {
+  describe('Given both sides renamed a different file to the same path', () => {
+    describe('When the contents conflict', () => {
+      it('Then the target is one add-add conflict with two-way content and the sources are only deleted', async () => {
+        // Arrange
+        const merger = spyMerger({
+          status: 'conflict',
+          markedBytes: new Uint8Array([60, 10]),
+          conflictType: 'content',
+        });
+        const base = tree([
+          ['a', entry(ID_A)],
+          ['b', entry(ID_B)],
+          ['k', entry(ID_C)],
+        ]);
+        const ours = tree([
+          ['c', entry(ID_A)],
+          ['k', entry(ID_C)],
+        ]);
+        const theirs = tree([
+          ['c', entry(ID_B)],
+          ['k', entry(ID_C)],
+        ]);
+        const renames = {
+          ours: [{ oldPath: 'a' as FilePath, newPath: 'c' as FilePath }],
+          theirs: [{ oldPath: 'b' as FilePath, newPath: 'c' as FilePath }],
+        };
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, merger.fn, DEFAULT_MERGE_LABELS, renames);
+
+        // Assert
+        const target = result.outcomes.find((o) => o.status === 'conflict');
+        expect(target).toMatchObject({
+          status: 'conflict',
+          conflict: { type: 'add-add', path: 'c' },
+        });
+        expect(result.outcomes).toContainEqual({ status: 'resolved-deleted', path: 'a' });
+        expect(result.outcomes).toContainEqual({ status: 'resolved-deleted', path: 'b' });
+        expect(merger.ctxs).toHaveLength(1);
+      });
+    });
+  });
+});

@@ -35,26 +35,18 @@ import type {
   MergeLabels,
   MergeOutcome,
 } from '../../domain/merge/index.js';
-import { mergeEscapedTrees } from '../../domain/merge/three-way-tree.js';
+import { DEFAULT_MERGE_LABELS } from '../../domain/merge/merge-labels.js';
 import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { FILE_MODE, type FilePath, type ObjectId } from '../../domain/objects/index.js';
 import type { SparseMatcher } from '../../domain/sparse/index.js';
 import type { Context } from '../../ports/context.js';
 import { removeDeletedFile, removeGitlinkDirectory } from './apply-changeset.js';
 import {
-  buildBlobUnchanged,
-  buildContentMerger,
-  type ContentMergeSettings,
-  type RenormalizeSettings,
-} from './build-content-merger.js';
-import { detectMergeRenames } from './detect-merge-renames.js';
-import {
   changedPaths,
   findWouldOverwrite,
   removedPathsOf,
   resultModesOf,
 } from './find-would-overwrite.js';
-import { flattenEscapedTree } from './flatten-tree.js';
 import { writeAutoMerge } from './internal/auto-merge-ref.js';
 import { limiterFor } from './internal/concurrency.js';
 import { indexPathRulesOf } from './internal/index-path-rules.js';
@@ -62,7 +54,7 @@ import { joinPath } from './internal/join-working-tree-path.js';
 import { lazily } from './internal/lazily.js';
 import { pathsKeptAsOurs, pathsLeftAlone, removeHiddenDirectories } from './internal/left-alone.js';
 import { forgetAfterLink } from './internal/link-first-wave.js';
-import { readMergeRenormalize, readUiDiffAlgorithm } from './internal/merge-rename-config.js';
+import { readSequencerMergeConfig } from './internal/merge-rename-config.js';
 import { mergedBlobEntries } from './internal/merged-blob-entries.js';
 import {
   pruneEmptiedDirectories,
@@ -75,7 +67,6 @@ import {
   type IndexBlobLookup,
   isAttributesPath,
 } from './internal/read-gitattributes.js';
-import { renormalizeAttributeLookup } from './internal/renormalize-attributes.js';
 import { requireWorkTree } from './internal/repo-state.js';
 import { type MergeEntryKinds, mergeEntryKinds } from './internal/sparse-entry-kinds.js';
 import { retireSparseMovers, withRetiredSkipped } from './internal/sparse-movers.js';
@@ -92,7 +83,7 @@ import {
   type WorkingTreeWriter,
 } from './internal/write-converted-entry.js';
 import { type MaterializeTreeResult, materializeTreeJudging } from './materialize-tree.js';
-import { mergeCollidingRenameSources } from './merge-colliding-rename-sources.js';
+import { mergeTreeSides } from './merge-tree-sides.js';
 import { readIndex } from './read-index.js';
 import { loadSparseMatcher } from './read-sparse-checkout.js';
 import { readEolSettings } from './resolve-conversion.js';
@@ -419,49 +410,21 @@ const materialiseConflict = async (ctx: Context, stop: ConflictStop): Promise<Ap
   return { kind: 'conflict', conflicts, indexEntries: withRetiredSkipped(stated, retirement) };
 };
 
-/** git's sequencer and stash read `merge.renormalize` through `merge_recursive_config`; there is no `-X` to override it. */
-const configuredRenormalize = async (
-  ctx: Context,
-  trees: {
-    readonly base: EscapedFlatTree | undefined;
-    readonly ours: EscapedFlatTree;
-    readonly theirs: EscapedFlatTree;
-  },
-): Promise<RenormalizeSettings | undefined> =>
-  (await readMergeRenormalize(ctx))
-    ? { attributes: renormalizeAttributeLookup(trees.base, trees.ours, trees.theirs) }
-    : undefined;
-
 export const applyMergeToWorktree = async (
   ctx: Context,
   input: ApplyMergeInput,
 ): Promise<ApplyMergeResult> => {
-  const [base, ours, theirs] = await Promise.all([
-    input.baseTree !== undefined
-      ? flattenEscapedTree(ctx, input.baseTree)
-      : Promise.resolve(undefined),
-    flattenEscapedTree(ctx, input.oursTree),
-    flattenEscapedTree(ctx, input.theirsTree),
-  ]);
-  const detected = await detectMergeRenames(ctx, base, ours, theirs);
-  const diffAlgorithm = await readUiDiffAlgorithm(ctx);
-  const trees = { base, ours, theirs };
-  const renormalize = await configuredRenormalize(ctx, trees);
-  const settings: ContentMergeSettings = {
-    ...(diffAlgorithm === undefined ? {} : { diffAlgorithm }),
-    ...(renormalize === undefined ? {} : { renormalize }),
-  };
-  const contentMerger = buildContentMerger(ctx, input.labels, settings);
-  const renames = await mergeCollidingRenameSources(ctx, trees, detected, contentMerger);
-  const treeMerge = await mergeEscapedTrees(
-    base,
-    ours,
-    theirs,
-    contentMerger,
-    input.labels,
-    renames,
-    undefined,
-    renormalize && buildBlobUnchanged(ctx, renormalize),
+  const { renormalize, ...settings } = await readSequencerMergeConfig(ctx);
+  const { merged: treeMerge, ours } = await mergeTreeSides(
+    ctx,
+    { ours: input.oursTree, theirs: input.theirsTree, base: input.baseTree },
+    {
+      labels: input.labels ?? DEFAULT_MERGE_LABELS,
+      settings,
+      renames: {},
+      renormalize,
+      subtreeShift: undefined,
+    },
   );
   const merged = {
     ...(await stagingSplitRenames(ctx, treeMerge)),

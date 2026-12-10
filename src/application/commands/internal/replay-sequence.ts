@@ -31,6 +31,7 @@ import {
   readHeadRaw,
   requireWorkTree,
 } from '../../primitives/internal/repo-state.js';
+import { withCause } from '../../primitives/internal/stage-temp-file.js';
 import { assertEverySourceLoadable } from '../../primitives/object-store.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { resolveRef } from '../../primitives/resolve-ref.js';
@@ -49,6 +50,7 @@ import {
 import { clearMergeMsg, readMergeMsg } from './merge-state.js';
 import { resolveSequencerRevisions, type SequencerRevisions } from './sequencer-revisions.js';
 import {
+  clearSequencer,
   type ResolvedTodoEntry,
   readSequencerHead,
   readSequencerTodo,
@@ -83,6 +85,15 @@ export interface ReplayCommand {
   readonly refuseMerge: (source: ObjectId) => TsgitError;
   readonly mergeSides: (ctx: Context, cData: CommitData) => Promise<MergeSides>;
   readonly labels: (source: ObjectId, subject: string) => MergeLabels;
+  /**
+   * What a `--no-commit` replay leaves for the next command: the draft message (with
+   * the conflicted paths when it stopped) and, for a revert, the stop marker.
+   */
+  readonly writeNoCommitMarkers: (
+    ctx: Context,
+    replayed: Replayed,
+    conflicts: ReadonlyArray<MergeConflict> | undefined,
+  ) => Promise<void>;
 }
 
 export interface ReplayConflict {
@@ -119,14 +130,13 @@ export const toConflictList = (
 
 /**
  * A fresh run's pre-flight (after the caller's operational-tier check): a work
- * tree, no pending operation, every source loadable, an attached HEAD on a born branch
- * and a clean index (only free of unmerged entries under no-commit). Returns HEAD's commit and the resolved revisions.
+ * tree, no pending operation, every source loadable and an attached HEAD on a born branch.
+ * Returns HEAD's commit and the resolved revisions.
  */
 export const openReplayRun = async (
   ctx: Context,
   command: ReplayCommand,
   commits: ReadonlyArray<string>,
-  { noCommit }: { readonly noCommit: boolean },
 ): Promise<{ readonly ourId: ObjectId; readonly revisions: SequencerRevisions }> => {
   requireWorkTree(ctx, command.operation);
   await assertNoPendingOperation(ctx);
@@ -136,11 +146,33 @@ export const openReplayRun = async (
     throw unsupportedOperation(command.operation, command.detachedRefusal);
   const ourId = await resolveHeadCommit(ctx, head.target);
   const revisions = await resolveSequencerRevisions(ctx, commits);
-  // Nothing is committed under --no-commit, so staged changes ride along; only unmerged entries refuse.
-  if (noCommit) await assertNoUnmergedEntries(ctx);
-  else await assertCleanIndex(ctx, await treeOf(ctx, ourId));
   return { ourId, revisions };
 };
+
+/**
+ * A run's index check, once the sequence is known: git writes the sequencer
+ * before the first replay, so an index that refuses it leaves the whole todo
+ * behind for a multi-commit sequence. A committing run refuses unmerged entries
+ * and staged changes; under no-commit staged changes ride along, only unmerged entries refuse.
+ */
+export const assertIndexAcceptsRun = async (
+  ctx: Context,
+  command: ReplayCommand,
+  run: {
+    readonly ourId: ObjectId;
+    readonly todo: ReadonlyArray<ObjectId>;
+    readonly seq: SequenceState;
+  },
+  opts: SequencerOpts,
+): Promise<void> => {
+  const { ourId, todo, seq } = run;
+  await assertIndexFor(ctx, ourId, opts).catch((failure: unknown) =>
+    stopThenRethrow(ctx, command, failure, { seq, remaining: todo, currentHead: ourId }, opts),
+  );
+};
+
+const assertIndexFor = async (ctx: Context, ourId: ObjectId, opts: SequencerOpts): Promise<void> =>
+  opts.noCommit ? assertNoUnmergedEntries(ctx) : assertCleanIndex(ctx, await treeOf(ctx, ourId));
 
 /** The commit to replay, or a merge commit, which a replay refuses. */
 type ReplayCommit =
@@ -223,21 +255,29 @@ const replayOntoIndex = async (
   ctx: Context,
   lock: IndexLock,
   command: ReplayCommand,
-  source: ObjectId,
+  replayed: Replayed,
   currentIndex: GitIndex,
 ): Promise<ReplayMerge> => {
+  const sides = await command.mergeSides(ctx, replayed.cData);
+  const oursTree = await synthesizeTreeFromIndex(ctx, currentIndex.entries);
+  return replayMerge(ctx, lock, command, replayed, { ...sides, oursTree, currentIndex });
+};
+
+const readReplayed = async (
+  ctx: Context,
+  command: ReplayCommand,
+  source: ObjectId,
+): Promise<Replayed> => {
   const read = await readReplayCommit(ctx, source);
   if (read.kind === 'merge') throw command.refuseMerge(source);
-  const { cData } = read;
-  const sides = await command.mergeSides(ctx, cData);
-  const oursTree = await synthesizeTreeFromIndex(ctx, currentIndex.entries);
-  return replayMerge(ctx, lock, command, { source, cData }, { ...sides, oursTree, currentIndex });
+  return { source, cData: read.cData };
 };
 
 /**
  * `-n` / `--no-commit`: apply each replay to the index + working tree,
- * accumulating across the list, without creating any commit or persisting resume
- * state — even on conflict (verified against git). There is nothing to continue.
+ * accumulating across the list, without creating any commit. Unlike git, a fresh
+ * run writes no `MERGE_MSG` / `REVERT_HEAD`, and a conflict in a multi-pick run
+ * leaves no `sequencer/` to resume.
  */
 export const runNoCommitReplay = async (
   ctx: Context,
@@ -247,13 +287,70 @@ export const runNoCommitReplay = async (
   const lock = await acquireIndexLock(ctx);
   try {
     const replayed = await accumulateReplays(ctx, lock, command, todo);
-    if (replayed.kind === 'conflict') return replayed;
+    if (replayed.kind === 'conflict') return noCommitConflict(replayed, todo.length);
     await lock.commit(replayed.index.entries, 'replace');
     return { kind: 'no-commit', sources: todo };
   } finally {
     await lock.release();
   }
 };
+
+/** The sequence a resumed `--no-commit` run belongs to, for the stop it may leave behind. */
+export interface NoCommitResume {
+  readonly seq: SequenceState;
+  readonly opts: SequencerOpts;
+  readonly currentHead: ObjectId;
+}
+
+/**
+ * `--continue` / `--skip` of a `--no-commit` sequence: the remaining replays
+ * accumulate in the index and work tree without a commit. Like git, the last
+ * replay leaves its message (and a revert its marker) and ends the sequencer;
+ * a conflict leaves them too, and keeps the sequencer to resume from.
+ */
+export const resumeNoCommitReplay = async (
+  ctx: Context,
+  command: ReplayCommand,
+  rest: ReadonlyArray<ObjectId>,
+  resume: NoCommitResume,
+): Promise<NoCommitResult> => {
+  const lock = await acquireIndexLock(ctx);
+  try {
+    const replayed = await accumulateReplays(ctx, lock, command, rest);
+    if (replayed.kind === 'conflict') {
+      await command.writeNoCommitMarkers(ctx, replayed.replayed, replayed.conflicts);
+      const remaining = rest.slice(replayed.at);
+      await stopSequence(ctx, command, { ...resume, remaining }, resume.opts);
+      return noCommitConflict(replayed, rest.length);
+    }
+    await lock.commit(replayed.index.entries, 'replace');
+    if (replayed.last !== undefined)
+      await command.writeNoCommitMarkers(ctx, replayed.last, undefined);
+    await clearSequencer(ctx);
+    return { kind: 'no-commit', sources: rest };
+  } finally {
+    await lock.release();
+  }
+};
+
+type AccumulatedReplays =
+  | {
+      readonly kind: 'conflict';
+      readonly at: number;
+      readonly replayed: Replayed;
+      readonly conflicts: ReadonlyArray<MergeConflict>;
+    }
+  | { readonly kind: 'accumulated'; readonly index: GitIndex; readonly last: Replayed | undefined };
+
+const noCommitConflict = (
+  stopped: Extract<AccumulatedReplays, { readonly kind: 'conflict' }>,
+  total: number,
+): Extract<NoCommitResult, { readonly kind: 'conflict' }> => ({
+  kind: 'conflict',
+  commit: stopped.replayed.source,
+  conflicts: toConflictList(stopped.conflicts),
+  remaining: total - (stopped.at + 1),
+});
 
 /**
  * The index lock commits once, so accumulate in memory across replays (the
@@ -265,20 +362,18 @@ const accumulateReplays = async (
   lock: IndexLock,
   command: ReplayCommand,
   todo: ReadonlyArray<ObjectId>,
-): Promise<
-  Extract<NoCommitResult, { readonly kind: 'conflict' }> | { kind: 'accumulated'; index: GitIndex }
-> => {
+): Promise<AccumulatedReplays> => {
   let currentIndex = await readIndex(ctx);
-  for (let i = 0; i < todo.length; i += 1) {
-    const source = todo[i] as ObjectId;
-    const res = await replayOntoIndex(ctx, lock, command, source, currentIndex);
-    if (res.kind === 'conflict') {
-      const conflicts = toConflictList(res.conflicts);
-      return { kind: 'conflict', commit: source, conflicts, remaining: todo.length - (i + 1) };
-    }
+  let last: Replayed | undefined;
+  for (let at = 0; at < todo.length; at += 1) {
+    const replayed = await readReplayed(ctx, command, todo[at] as ObjectId);
+    const res = await replayOntoIndex(ctx, lock, command, replayed, currentIndex);
+    if (res.kind === 'conflict')
+      return { kind: 'conflict', at, replayed, conflicts: res.conflicts };
     currentIndex = { ...currentIndex, entries: res.result.newIndexEntries };
+    last = replayed;
   }
-  return { kind: 'accumulated', index: currentIndex };
+  return { kind: 'accumulated', index: currentIndex, last };
 };
 
 /** Read each commit's subject to build `<verb> <oid> <subject>` todo entries. */
@@ -347,6 +442,25 @@ export const stopSequence = async (
   });
 };
 
+/**
+ * A replay that fails to run stops the sequence on that commit, as git's
+ * `fatal: ... failed` leaves it: the sequencer rescheduled, no stop marker.
+ * git writes the sequencer before it picks, so whatever the failure was. A write
+ * that fails too does not hide it: the replay's failure is thrown, the write's its `cause`.
+ */
+export const stopThenRethrow = async (
+  ctx: Context,
+  command: ReplayCommand,
+  failure: unknown,
+  stop: Pick<StopContext, 'seq' | 'remaining' | 'currentHead'>,
+  opts: SequencerOpts,
+): Promise<never> => {
+  await stopSequence(ctx, command, stop, opts).catch((writeFailure: unknown) => {
+    throw withCause(failure, writeFailure);
+  });
+  throw failure;
+};
+
 /** How a replayed commit stops a sequence: on a conflict, or changing nothing. */
 export type StopOutcome =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
@@ -376,6 +490,10 @@ export interface ResumeState {
   readonly source: ObjectId | undefined;
   readonly todoOnDisk: ReadonlyArray<ResolvedTodoEntry> | undefined;
 }
+
+/** The oids of the todo on disk, the stopped entry first. */
+export const todoOidsOf = ({ todoOnDisk }: ResumeState): ReadonlyArray<ObjectId> =>
+  (todoOnDisk ?? []).map((entry) => entry.oid);
 
 /**
  * A resume's pre-flight (after the caller's operational-tier check): a work
@@ -470,22 +588,28 @@ export type ContinueStart =
       readonly kind: 'resume';
       readonly applied: ReadonlyArray<ReplayedCommit>;
       readonly ourId: ObjectId;
-      /** The todo left to replay: a finalised stop (`todo[0]`) is dropped, a markerless one kept. */
+      /** The todo left to replay: the stopped entry (`todo[0]`) is dropped, finalised or markerless. */
       readonly rest: ReadonlyArray<ObjectId>;
     };
 
 /**
  * Finalise the stopped replay (when one is in progress) onto `ourId`. A
  * resolution that changes nothing re-stops empty; a committed one is the first
- * applied commit and the HEAD the remaining todo resumes from.
+ * applied commit and the HEAD the remaining todo resumes from. A stop that left
+ * no marker (a refused merge commit, a failed strategy) is dropped as git does,
+ * provided the index still matches HEAD.
  */
 export const finaliseStoppedReplay = async (
+  ctx: Context,
   { source, todoOnDisk }: ResumeState,
   ourId: ObjectId,
   finalise: (source: ObjectId, ourId: ObjectId) => Promise<Finalised>,
 ): Promise<ContinueStart> => {
   const todo = (todoOnDisk ?? []).map((entry) => entry.oid);
-  if (source === undefined) return { kind: 'resume', applied: [], ourId, rest: todo };
+  if (source === undefined) {
+    await assertCleanIndex(ctx, await treeOf(ctx, ourId));
+    return { kind: 'resume', applied: [], ourId, rest: todo.slice(1) };
+  }
   const remaining = todoOnDisk !== undefined ? todoOnDisk.length - 1 : 0;
   const done = await finalise(source, ourId);
   if ('empty' in done) return { kind: 'empty', commit: source, remaining };

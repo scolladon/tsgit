@@ -4,6 +4,7 @@ import {
   abbreviateOid,
   DEFAULT_MERGE_LABELS,
   mergeLabels,
+  mergeLabelsWithBase,
   replayLabels,
   revertLabels,
   STASH_LABELS,
@@ -96,6 +97,28 @@ describe('mergeLabels', () => {
 
         // Assert
         expect(result).toEqual({ ours: 'HEAD', theirs: 'feature', base: '' });
+      });
+    });
+  });
+});
+
+describe('mergeLabelsWithBase', () => {
+  describe('Given a rev name and a ready-made base label', () => {
+    describe('When building the merge labels', () => {
+      it('Then the base label is used verbatim, not abbreviated', () => {
+        // Arrange
+        const baseLabel = 'merged common ancestors';
+        const sut = mergeLabelsWithBase;
+
+        // Act
+        const result = sut('feature', baseLabel);
+
+        // Assert
+        expect(result).toEqual({
+          ours: 'HEAD',
+          theirs: 'feature',
+          base: 'merged common ancestors',
+        });
       });
     });
   });

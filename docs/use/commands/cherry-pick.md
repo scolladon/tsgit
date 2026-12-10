@@ -76,6 +76,18 @@ type CherryPickResult =
   pick and resumes; `abort` resets the working tree, index, and branch to the
   pre-sequence `HEAD`. The sequencer is byte-faithful to git, so a tsgit-started
   range can be finished with `git cherry-pick --continue`, and vice-versa.
+- **A failed pick keeps the sequencer.** In a multi-commit sequence, any pick that
+  fails keeps `sequencer/` (git's bytes), so `continue`, `skip` and `abort` work.
+  That includes a dirty or unmerged index refusing the first pick, and a merge
+  driver whose `%A` output cannot be read back. **Breaking** for callers relying
+  on the old refusals, which left no `sequencer/`.
+- **`continue` after a stop with no `CHERRY_PICK_HEAD`.** It drops the stopped
+  entry and runs the rest, as git does, instead of replaying it; a staged change
+  refuses.
+- **`--no-commit` sequences.** One refused by an unmerged index keeps the
+  sequencer with its no-commit option. `skip` and `continue` then apply the
+  remaining picks to the index and work tree without committing, leave `MERGE_MSG`
+  and remove `sequencer/`. **Breaking:** this used to refuse.
 - **`skip` and `abort` follow `reset --merge`.** A path whose index entry equals
   the target keeps its occupant or local change; every other path is checked as an
   unforced checkout is. A refusal is `WORKING_TREE_DIRTY` naming only the first
@@ -129,6 +141,8 @@ type CherryPickResult =
 - `INVALID_SEQUENCER_TODO` — a corrupt `.git/sequencer/todo` on resume.
 - `MERGE_HAS_CONFLICTS` — `continue` while the index still has unmerged entries.
 - `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` — the diff config the sequencer or stash loads, git's `basic` class: a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`); or a `diff.renameLimit` that is not an integer (`CONFIG_BAD_NUMERIC_VALUE`, `value: ''` when valueless). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renames`, `diff.algorithm` and `diff.ignoreSubmodules` are not read.
+
+The sequencer and `stash` read their merge config in git's order (rename limits, `merge.renormalize`, renames, `merge.directoryRenames`, `diff.algorithm`), so the first malformed key refused is the one git names.
 - `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_UNKNOWN_VALUE` / `CONFIG_INVALID_ENUM_VALUE` — a pick that stops empty runs the `status` class check (see [`status`](status.md#behaviour)) after the stop state (``CHERRY_PICK_HEAD`, `sequencer/``) is written, as git's `commit` child does; the refusal leaves that state in place. A conflict stop does not run it. `continue` runs it where it commits; over a resolution committed by hand it does not run, as git spawns no `commit` child there.
 
 See [`../errors.md`](../errors.md) for the canonical `TsgitError.data.code` list.

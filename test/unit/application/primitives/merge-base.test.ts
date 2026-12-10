@@ -6,6 +6,8 @@ import * as readCommitMetaModule from '../../../../src/application/primitives/in
 import {
   inMergeBases,
   mergeBase,
+  mergeBasesFrom,
+  mergeBasesOf,
   reduceHeads,
   tryMergeBasesOf,
 } from '../../../../src/application/primitives/merge-base.js';
@@ -1769,6 +1771,154 @@ describe('mergeBase octopus argument order', () => {
 
         // Assert
         expect(result).toEqual(pick(expected));
+      });
+    });
+  });
+});
+
+describe('mergeBasesFrom a fold step', () => {
+  const STAMP = 1_700_000_000;
+
+  interface S12 {
+    readonly ctx: Context;
+    readonly x1: ObjectId;
+    readonly x2: ObjectId;
+    readonly b1: ObjectId;
+    readonly b2: ObjectId;
+    readonly b3: ObjectId;
+    readonly all: readonly ObjectId[];
+  }
+
+  const buildS12 = async (digits: string): Promise<S12> => {
+    const ctx = await buildSeededContext();
+    const tree = await emptyTree(ctx);
+    const root = await commitNamed(ctx, tree, STAMP, [], 'o');
+    const x1 = await commitNamed(ctx, tree, STAMP, [root], 'x1');
+    const x2 = await commitNamed(ctx, tree, STAMP, [root], 'x2');
+    const bs: ObjectId[] = [];
+    for (const [i, digit] of [...digits].entries()) {
+      const parents = digit === '1' ? [x1, x2] : [x2, x1];
+      bs.push(await commitNamed(ctx, tree, STAMP, parents, `b${i + 1}`));
+    }
+    const [b1, b2, b3] = bs as [ObjectId, ObjectId, ObjectId];
+    return { ctx, x1, x2, b1, b2, b3, all: [root, x1, x2, b1, b2, b3] };
+  };
+
+  const withGraph = async (s: S12): Promise<void> => {
+    await writeCommitGraph(s.ctx, [await asCommits(s.ctx, s.all)]);
+  };
+
+  /** Both bases are x1 and x2, so the pinned last one fixes the whole order. */
+  const orderEndingWith = (s: S12, name: string): ObjectId[] =>
+    name === 'x1' ? [s.x2, s.x1] : [s.x1, s.x2];
+
+  describe('Given the criss-cross s4 with equal dates', () => {
+    const buildS4 = async () => {
+      const ctx = await buildSeededContext();
+      const tree = await emptyTree(ctx);
+      const o = await commitNamed(ctx, tree, STAMP, [], 'o');
+      const a1 = await commitNamed(ctx, tree, STAMP, [o], 'a1');
+      const b1 = await commitNamed(ctx, tree, STAMP, [o], 'b1');
+      const a3 = await commitNamed(ctx, tree, STAMP, [a1, b1], 'a3');
+      const b3 = await commitNamed(ctx, tree, STAMP, [b1, a1], 'b3');
+      return { ctx, a1, b1, a3, b3 };
+    };
+
+    describe('When both argument orders are walked for all bases', () => {
+      it('Then the fixture reproduces the pinned orders', async () => {
+        // Arrange
+        const { ctx, a1, b1, a3, b3 } = await buildS4();
+
+        // Act
+        const forward = await mergeBasesOf(ctx, [a3, b3], { all: true });
+        const reverse = await mergeBasesOf(ctx, [b3, a3], { all: true });
+
+        // Assert
+        expect(forward).toEqual([a1, b1]);
+        expect(reverse).toEqual([b1, a1]);
+      });
+    });
+
+    describe('When mergeBasesFrom(B3, A3) runs with a real first commit', () => {
+      it('Then it answers mergeBasesOf order, B1 then A1', async () => {
+        // Arrange
+        const { ctx, a1, b1, a3, b3 } = await buildS4();
+        const sut = mergeBasesFrom;
+
+        // Act
+        const result = await sut(ctx, b3, a3);
+
+        // Assert
+        expect(result).toEqual([b1, a1]);
+      });
+    });
+  });
+
+  describe.each([
+    ['112', 'x2', 'x2', 'x1'],
+    ['121', 'x2', 'x2', 'x2'],
+    ['211', 'x1', 'x1', 'x2'],
+    ['221', 'x1', 'x1', undefined],
+  ] as const)('Given s12 %s', (digits, first, second, graphed) => {
+    describe('When the first fold step runs from b1 against b2', () => {
+      it('Then its last base is the pinned one', async () => {
+        // Arrange
+        const s = await buildS12(digits);
+        const sut = mergeBasesFrom;
+
+        // Act
+        const result = await sut(s.ctx, s.b1, s.b2);
+
+        // Assert
+        expect(result).toEqual(orderEndingWith(s, first));
+      });
+    });
+
+    describe('When the second fold step runs from the virtual commit over b1, b2 against b3', () => {
+      it('Then its last base is the pinned one without a commit-graph', async () => {
+        // Arrange
+        const s = await buildS12(digits);
+        const sut = mergeBasesFrom;
+
+        // Act
+        const result = await sut(s.ctx, { parents: [s.b1, s.b2] }, s.b3);
+
+        // Assert
+        expect(result).toEqual(orderEndingWith(s, second));
+      });
+
+      if (graphed !== undefined) {
+        it('Then its last base is the pinned one with a commit-graph', async () => {
+          // Arrange
+          const s = await buildS12(digits);
+          await withGraph(s);
+          const sut = mergeBasesFrom;
+
+          // Act
+          const result = await sut(s.ctx, { parents: [s.b1, s.b2] }, s.b3);
+
+          // Assert
+          expect(result).toEqual(orderEndingWith(s, graphed));
+        });
+      }
+    });
+  });
+
+  describe('Given a virtual commit nested in another virtual commit', () => {
+    describe('When the walk runs against a fourth commit', () => {
+      it('Then the bases are the reduced real ids', async () => {
+        // Arrange
+        const s = await buildS12('112');
+        const tree = await emptyTree(s.ctx);
+        const b4 = await commitNamed(s.ctx, tree, STAMP, [s.x1, s.x2], 'b4');
+        const nested = { parents: [{ parents: [s.b1, s.b2] }, s.b3] } as const;
+        const sut = mergeBasesFrom;
+
+        // Act
+        const result = await sut(s.ctx, nested, b4);
+
+        // Assert
+        expect([...result].sort()).toEqual([s.x1, s.x2].sort());
       });
     });
   });

@@ -455,6 +455,46 @@ describe('detectMergeRenames', () => {
     });
   });
 
+  describe('Given merge.directoryRenames is true and the caller turns directory renames off', () => {
+    describe('When theirs moved a directory ours added a file into', () => {
+      it('Then the untouched files are not paired and the result reports no directory renames', async () => {
+        // Arrange
+        const ctx = await withConfig(createMemoryContext(), '[merge]\n  directoryRenames = true\n');
+        const original = await blob(ctx, LINES);
+        const added = await blob(ctx, OTHER_LINES);
+        const base = flat([['dir/a', original]]);
+        const ours = flat([
+          ['dir/a', original],
+          ['dir/c', added],
+        ]);
+        const theirs = flat([['newdir/a', original]]);
+        const sut = detectMergeRenames;
+
+        // Act
+        const result = await sut(ctx, base, ours, theirs, { directoryRenames: 'none' });
+
+        // Assert
+        expect(result.theirs).toEqual([]);
+        expect(result.directoryRenames).toBe('none');
+      });
+    });
+
+    describe('When theirs renamed a file ours modified', () => {
+      it('Then the file rename is still paired', async () => {
+        // Arrange
+        const ctx = await withConfig(createMemoryContext(), '[merge]\n  directoryRenames = true\n');
+        const { base, ours, theirs } = await renameVsModify(ctx);
+        const sut = detectMergeRenames;
+
+        // Act
+        const result = await sut(ctx, base, ours, theirs, { directoryRenames: 'none' });
+
+        // Assert
+        expect(result.theirs).toEqual(BIG_TO_BIG2);
+      });
+    });
+  });
+
   describe('Given theirs moved two sibling-named directories and ours added into only one', () => {
     describe('When renames are detected', () => {
       it('Then only the files of the directory ours added into are paired for their location', async () => {

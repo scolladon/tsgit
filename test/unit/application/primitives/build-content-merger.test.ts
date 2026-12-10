@@ -369,7 +369,7 @@ describe('buildContentMerger', () => {
         await sut({ ...mergeCtx, sidePaths }, undefined, new Uint8Array(0), new Uint8Array(0));
 
         // Assert
-        expect(captured.endsWith(' | main:old | HEAD:new | feat:old')).toBe(true);
+        expect(captured.endsWith(" | 'main:old' | 'HEAD:new' | 'feat:old'")).toBe(true);
       });
     });
   });
@@ -429,7 +429,7 @@ describe('buildContentMerger', () => {
         await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
 
         // Assert
-        expect(captured.endsWith(' | 9 | HEAD | feat')).toBe(true);
+        expect(captured.endsWith(" | 9 | 'HEAD' | 'feat'")).toBe(true);
       });
     });
   });
@@ -803,6 +803,246 @@ describe('buildContentMerger', () => {
         expect(result.status === 'clean' && dec(result.bytes)).toBe('AB\n');
       });
     });
+  });
+
+  describe('Given an inner merge at a recursion depth', () => {
+    const INNER_LABELS = {
+      ours: 'Temporary merge branch 1',
+      theirs: 'Temporary merge branch 2',
+      base: 'merged common ancestors',
+    };
+    const overlap = { base: '1\nbase\n3\n', ours: '1\nM\n3\n', theirs: '1\nD\n3\n' };
+    const mergeAt = async (parts: {
+      depth?: number;
+      variant?: 'ours' | 'theirs';
+      extra?: number;
+    }): Promise<string> => {
+      const ctx = createMemoryContext();
+      const sut = buildContentMerger(ctx, INNER_LABELS, {
+        ...(parts.depth === undefined ? {} : { depth: parts.depth }),
+        ...(parts.variant === undefined ? {} : { variant: parts.variant }),
+      });
+      const mergeCtx = await mergeCtxFor(ctx, overlap);
+      const extra = parts.extra === undefined ? {} : { extraMarkerSize: parts.extra };
+      const result = await sut(
+        { ...mergeCtx, ...extra },
+        undefined,
+        new Uint8Array(0),
+        new Uint8Array(0),
+      );
+      return dec(result.status === 'conflict' ? result.markedBytes : result.bytes);
+    };
+
+    describe('When merging at depth 1', () => {
+      it('Then the markers are nine characters long', async () => {
+        // Arrange / Act
+        const result = await mergeAt({ depth: 1 });
+
+        // Assert
+        expect(result).toBe(
+          '1\n<<<<<<<<< Temporary merge branch 1\nM\n=========\nD\n>>>>>>>>> Temporary merge branch 2\n3\n',
+        );
+      });
+    });
+
+    describe.each([
+      { depth: 2, extra: 0, size: 11 },
+      { depth: 1, extra: 1, size: 10 },
+      { depth: 2, extra: 1, size: 12 },
+    ])('When merging at depth $depth with extra $extra', ({ depth, extra, size }) => {
+      it(`Then the markers are ${size} characters long`, async () => {
+        // Arrange / Act
+        const result = await mergeAt({ depth, extra });
+
+        // Assert
+        expect(result.split('\n')[1]).toBe(`${'<'.repeat(size)} Temporary merge branch 1`);
+      });
+    });
+
+    describe.each(['ours', 'theirs'] as const)('When merging at depth 1 with -X %s', (variant) => {
+      it('Then the overlap stays a conflict', async () => {
+        // Arrange / Act
+        const result = await mergeAt({ depth: 1, variant });
+
+        // Assert
+        expect(result).toContain('<<<<<<<<< Temporary merge branch 1\nM\n=========\nD\n');
+      });
+    });
+
+    describe.each([
+      { variant: 'ours' as const, expected: '1\nM\n3\n' },
+      { variant: 'theirs' as const, expected: '1\nD\n3\n' },
+    ])('When merging at depth 0 with -X $variant', ({ variant, expected }) => {
+      it('Then the variant settles the overlap', async () => {
+        // Arrange / Act
+        const result = await mergeAt({ variant });
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+
+    describe('When merging at depth 0 without a variant', () => {
+      it('Then the markers keep the attribute size of seven', async () => {
+        // Arrange / Act
+        const result = await mergeAt({});
+
+        // Assert
+        expect(result.split('\n')[1]).toBe('<<<<<<< Temporary merge branch 1');
+      });
+    });
+
+    describe('When merging at depth 1 under merge.conflictStyle=diff3', () => {
+      it('Then the base line carries nine pipes and the base label', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = buildContentMerger(ctx, INNER_LABELS, { depth: 1 });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[merge]\n\tconflictStyle = diff3\n');
+        const mergeCtx = await mergeCtxFor(ctx, overlap);
+
+        // Act
+        const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+        // Assert
+        const text = result.status === 'conflict' ? dec(result.markedBytes) : '';
+        expect(text.split('\n')[3]).toBe('||||||||| merged common ancestors');
+      });
+    });
+
+    describe('When an external driver runs at depth 1', () => {
+      it('Then %L is nine', async () => {
+        // Arrange
+        let captured = '';
+        const ctx = createMemoryContext({
+          command: new MemoryCommandRunner(async (req) => {
+            captured = req.command;
+            await ctx.fs.write(req.command.split(' ')[0] as string, enc('done'));
+            return 0;
+          }),
+        });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, '* merge=custom\n');
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          '[merge "custom"]\n  driver = %A | %L\n',
+        );
+        const sut = buildContentMerger(ctx, INNER_LABELS, { depth: 1 });
+        const mergeCtx = await mergeCtxFor(ctx, overlap);
+
+        // Act
+        await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+        // Assert
+        expect(captured.endsWith(' | 9')).toBe(true);
+      });
+    });
+
+    describe('When merging auto-detected binary content at depth 1', () => {
+      it('Then it is clean and holds the base bytes', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = buildContentMerger(ctx, INNER_LABELS, { depth: 1 });
+        const mergeCtx = await mergeCtxFor(ctx, {
+          base: '\0base\n',
+          ours: '\0M\n',
+          theirs: '\0D\n',
+        });
+
+        // Act
+        const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+        // Assert
+        expect(result.status).toBe('clean');
+        expect(result.status === 'clean' && dec(result.bytes)).toBe('\0base\n');
+      });
+    });
+
+    describe('When merging auto-detected binary content with no base at depth 1', () => {
+      it('Then it is clean and empty', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = buildContentMerger(ctx, INNER_LABELS, { depth: 1 });
+        const mergeCtx = await mergeCtxFor(ctx, { ours: '\0M\n', theirs: '\0D\n' });
+
+        // Act
+        const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+        // Assert
+        expect(result.status).toBe('clean');
+        expect(result.status === 'clean' && result.bytes.length).toBe(0);
+      });
+    });
+
+    describe('When merging auto-detected binary content at depth 0', () => {
+      it('Then it stays a conflict', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = buildContentMerger(ctx, INNER_LABELS);
+        const mergeCtx = await mergeCtxFor(ctx, {
+          base: '\0base\n',
+          ours: '\0M\n',
+          theirs: '\0D\n',
+        });
+
+        // Act
+        const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+        // Assert
+        expect(result.status).toBe('conflict');
+      });
+    });
+
+    describe.each([undefined, 'theirs' as const])(
+      'When merging a merge=binary path at depth 1 with variant %s',
+      (variant) => {
+        it('Then it is clean and holds the base bytes', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, '* merge=binary\n');
+          const sut = buildContentMerger(ctx, INNER_LABELS, {
+            depth: 1,
+            ...(variant === undefined ? {} : { variant }),
+          });
+          const mergeCtx = await mergeCtxFor(ctx, overlap);
+
+          // Act
+          const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+          // Assert
+          expect(result.status === 'clean' && dec(result.bytes)).toBe('1\nbase\n3\n');
+        });
+      },
+    );
+
+    describe.each([
+      { depth: 1, expected: '1\nbase\n3\n' },
+      { depth: 0, expected: 'driven\n' },
+    ])(
+      'When a driver names recursive=binary and the merge is at depth $depth',
+      ({ depth, expected }) => {
+        it('Then only the inner merge takes the base instead of running the driver', async () => {
+          // Arrange
+          const ctx = createMemoryContext({
+            command: new MemoryCommandRunner(async (req) => {
+              await ctx.fs.write(req.command.split(' ')[0] as string, enc('driven\n'));
+              return 0;
+            }),
+          });
+          await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, '* merge=custom\n');
+          await ctx.fs.writeUtf8(
+            `${ctx.layout.gitDir}/config`,
+            '[merge "custom"]\n  driver = %A\n  recursive = binary\n',
+          );
+          const sut = buildContentMerger(ctx, INNER_LABELS, { depth });
+          const mergeCtx = await mergeCtxFor(ctx, overlap);
+
+          // Act
+          const result = await sut(mergeCtx, undefined, new Uint8Array(0), new Uint8Array(0));
+
+          // Assert
+          expect(result.status === 'clean' ? dec(result.bytes) : undefined).toBe(expected);
+        });
+      },
+    );
   });
 });
 

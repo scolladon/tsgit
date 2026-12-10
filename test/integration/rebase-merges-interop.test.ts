@@ -175,6 +175,131 @@ const cousin: Shape = (dir) => {
   dated(dir, 'checkout', '-q', 'topic');
 };
 
+/** Runs git with its own commit date, so a criss-cross's merge bases order the same in both tools. */
+const datedAt = (dir: string, seconds: number, ...args: ReadonlyArray<string>): string =>
+  runGit(['-C', dir, ...args], {
+    env: {
+      ...DATED_ENV,
+      GIT_AUTHOR_DATE: `${seconds} +0000`,
+      GIT_COMMITTER_DATE: `${seconds} +0000`,
+    },
+  });
+
+const commitFileAt = (dir: string, seconds: number, file: string, body: string): void => {
+  writeFileSync(path.join(dir, file), body);
+  datedAt(dir, seconds, 'add', file);
+  datedAt(dir, seconds, 'commit', '-q', '-m', file);
+};
+
+/**
+ * O sets f; main gains u. The topic's m1 and the side's d1 cross-merge into each
+ * other, the topic edits f on its merge, and the topic then merges the side's
+ * merge: the two heads share two merge bases, m1 and d1. `sideEdit` is a later
+ * side commit on f; without it the topic's edit merges cleanly.
+ */
+const crissCross =
+  (sideEdit?: string, order: 'm-older' | 'd-older' = 'm-older'): Shape =>
+  (dir) => {
+    const [mDate, dDate] = order === 'm-older' ? [EPOCH + 2, EPOCH + 3] : [EPOCH + 3, EPOCH + 2];
+    commitFileAt(dir, EPOCH + 1, 'f', '1\nO\n3\n');
+    datedAt(dir, EPOCH + 1, 'checkout', '-q', '-b', 'side');
+    commitFileAt(dir, dDate, 'g', 'g\n');
+    datedAt(dir, EPOCH + 1, 'checkout', '-q', '-b', 'topic', 'main');
+    commitFileAt(dir, mDate, 'f', '1\nX\n3\n');
+    datedAt(dir, EPOCH + 4, 'merge', '-q', '--no-ff', 'side', '-m', 'topic takes side');
+    datedAt(dir, EPOCH + 4, 'checkout', '-q', 'side');
+    datedAt(dir, EPOCH + 5, 'merge', '-q', '--no-ff', 'topic~1', '-m', 'side takes topic');
+    if (sideEdit !== undefined) commitFileAt(dir, EPOCH + 6, 'f', sideEdit);
+    datedAt(dir, EPOCH + 6, 'checkout', '-q', 'topic');
+    commitFileAt(dir, EPOCH + 7, 'f', '1\nY\n3\n');
+    tryRunGitWithExit(
+      ['-C', dir, 'merge', '-q', '--no-ff', 'side', '-m', "Merge branch 'side' into topic"],
+      {
+        env: {
+          ...DATED_ENV,
+          GIT_AUTHOR_DATE: `${EPOCH + 8} +0000`,
+          GIT_COMMITTER_DATE: `${EPOCH + 8} +0000`,
+        },
+      },
+    );
+    if (sideEdit !== undefined) {
+      writeFileSync(path.join(dir, 'f'), '1\nR\n3\n');
+      datedAt(dir, EPOCH + 8, 'add', 'f');
+      datedAt(dir, EPOCH + 8, 'commit', '-q', '--no-edit');
+    }
+    datedAt(dir, EPOCH + 8, 'checkout', '-q', 'main');
+    commitFileAt(dir, EPOCH + 9, 'u', 'u\n');
+    datedAt(dir, EPOCH + 9, 'checkout', '-q', 'topic');
+  };
+
+/**
+ * main: O, A. An orphan side root R2; side merges main keeping its own tree, topic
+ * merges R2 keeping A's (tm), and up is tm plus u. The topic edits f, then merges
+ * side by hand: its two merge bases, A and R2, have no ancestor of their own.
+ */
+const baselessCrissCross: Shape = (dir) => {
+  commitFileAt(dir, EPOCH + 1, 'f', '1\nO\n3\n');
+  commitFileAt(dir, EPOCH + 2, 'f', '1\nA\n3\n');
+  datedAt(dir, EPOCH + 3, 'checkout', '-q', '--orphan', 'side');
+  datedAt(dir, EPOCH + 3, 'rm', '-rfq', '.');
+  commitFileAt(dir, EPOCH + 3, 'f', '1\nR2\n3\n');
+  datedAt(dir, EPOCH + 4, 'merge', '-q', '-s', 'ours', '--allow-unrelated-histories', 'main');
+  datedAt(dir, EPOCH + 4, 'checkout', '-q', '-b', 'topic', 'main');
+  datedAt(dir, EPOCH + 5, 'merge', '-q', '-s', 'ours', '--allow-unrelated-histories', 'side~1');
+  datedAt(dir, EPOCH + 5, 'branch', 'tm');
+  datedAt(dir, EPOCH + 5, 'checkout', '-q', '-b', 'up', 'tm');
+  commitFileAt(dir, EPOCH + 6, 'u', 'u\n');
+  datedAt(dir, EPOCH + 6, 'checkout', '-q', 'topic');
+  commitFileAt(dir, EPOCH + 7, 'f', '1\nY\n3\n');
+  tryRunGitWithExit(
+    ['-C', dir, 'merge', '-q', '--no-ff', 'side', '-m', "Merge branch 'side' into topic"],
+    {
+      env: {
+        ...DATED_ENV,
+        GIT_AUTHOR_DATE: `${EPOCH + 8} +0000`,
+        GIT_COMMITTER_DATE: `${EPOCH + 8} +0000`,
+      },
+    },
+  );
+  writeFileSync(path.join(dir, 'f'), '1\nY\n3\n');
+  datedAt(dir, EPOCH + 8, 'add', 'f');
+  datedAt(dir, EPOCH + 8, 'commit', '-q', '--no-edit');
+  dated(dir, 'config', 'merge.conflictStyle', 'diff3');
+};
+
+/**
+ * A criss-cross whose two merge bases edit `f` so that the virtual base depends on
+ * the diff algorithm: the cross merges keep their own tree (`-s ours`), the topic
+ * edits `f`, then merges the side by hand, again keeping its own tree.
+ */
+const algorithmCrissCross: Shape = (dir) => {
+  commitFileAt(dir, EPOCH + 1, 'f', 'b\na\nc\na\nb\n');
+  datedAt(dir, EPOCH + 1, 'checkout', '-q', '-b', 'side');
+  commitFileAt(dir, EPOCH + 3, 'f', 'a\na\na\nb\nc\n');
+  datedAt(dir, EPOCH + 1, 'checkout', '-q', '-b', 'topic', 'main');
+  commitFileAt(dir, EPOCH + 2, 'f', 'b\na\na\nc\na\nb\n');
+  datedAt(dir, EPOCH + 4, 'merge', '-q', '--no-ff', '-s', 'ours', 'side', '-m', 'topic takes side');
+  datedAt(dir, EPOCH + 4, 'branch', 'tm');
+  datedAt(dir, EPOCH + 4, 'checkout', '-q', '-b', 'up', 'tm');
+  commitFileAt(dir, EPOCH + 4, 'u', 'u\n');
+  datedAt(dir, EPOCH + 4, 'checkout', '-q', 'side');
+  datedAt(
+    dir,
+    EPOCH + 5,
+    'merge',
+    '-q',
+    '--no-ff',
+    '-s',
+    'ours',
+    'topic~1',
+    '-m',
+    'side takes topic',
+  );
+  datedAt(dir, EPOCH + 6, 'checkout', '-q', 'topic');
+  commitFileAt(dir, EPOCH + 7, 'f', 'Y\n');
+  datedAt(dir, EPOCH + 8, 'merge', '-q', '--no-ff', '-s', 'ours', 'side', '-m', 'merge side');
+};
+
 /** topic: t1, a commit that starts empty, t3; main advances with u1. */
 const withEmptyCommit: Shape = (dir) => {
   commitFile(dir, 'base');
@@ -729,6 +854,130 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
 
         // Assert
         expect(result.kind).not.toBe('conflict');
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+  });
+
+  describe.each(['m-older', 'd-older'] as const)(
+    'Given a merge whose branch and HEAD have two merge bases, %s',
+    (order) => {
+      describe('When both tools rebase it with merges', () => {
+        it('Then both merge over the virtual base and agree', async () => {
+          // Arrange
+          const dirs = setUp(`criss-clean-${order}`, crissCross(undefined, order));
+          const sut = rebaseBoth;
+
+          // Act
+          const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+          // Assert
+          expect(result.kind).toBe('rebased');
+          expect(readFileSync(path.join(dirs.theirs, 'f'), 'utf8')).toBe('1\nY\n3\n');
+          expect(readFileSync(path.join(dirs.ours, 'f'), 'utf8')).toBe('1\nY\n3\n');
+          expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        });
+      });
+    },
+  );
+
+  describe('Given a merge whose branch and HEAD have two merge bases', () => {
+    describe('When both tools rebase it with merges and the merge conflicts under diff3', () => {
+      it('Then both stop with the merged common ancestors label in the file', async () => {
+        // Arrange
+        const dirs = setUp('criss-conflict', (dir) => {
+          crissCross('1\nZ\n3\n')(dir);
+          dated(dir, 'config', 'merge.conflictStyle', 'diff3');
+        });
+        const sut = rebaseBoth;
+
+        // Act
+        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(readFileSync(path.join(dirs.theirs, 'f'), 'utf8')).toContain(
+          '||||||| merged common ancestors',
+        );
+        expect(readFileSync(path.join(dirs.ours, 'f'), 'utf8')).toBe(
+          readFileSync(path.join(dirs.theirs, 'f'), 'utf8'),
+        );
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+  });
+
+  describe.each([
+    [
+      'myers',
+      'a\na\n<<<<<<<<< Temporary merge branch 1\nc\n=========\n>>>>>>>>> Temporary merge branch 2\na\nb\nc\n',
+    ],
+    [
+      'histogram',
+      'a\na\n<<<<<<<<< Temporary merge branch 1\n=========\na\nb\n>>>>>>>>> Temporary merge branch 2\nc\n',
+    ],
+  ] as const)(
+    'Given a merge whose two merge bases make the virtual base depend on diff.algorithm=%s',
+    (algorithm, virtualBase) => {
+      describe('When both tools rebase it with merges and the merge conflicts', () => {
+        it('Then both stop with the same state over the same virtual base', async () => {
+          // Arrange
+          const dirs = setUp(`criss-${algorithm}`, (dir) => {
+            algorithmCrissCross(dir);
+            dated(dir, 'config', 'diff.algorithm', algorithm);
+          });
+          tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', '--onto', 'up', 'tm'], {
+            env: DATED_ENV,
+          });
+          const sut = rebaseRun;
+
+          // Act
+          const result = await sut(tsgitAt(dirs.ours), {
+            upstream: 'tm',
+            onto: 'up',
+            rebaseMerges: true,
+          });
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          expect(git(dirs.theirs, 'cat-file', 'blob', ':1:f')).toBe(virtualBase);
+          expect(git(dirs.ours, 'cat-file', 'blob', ':1:f')).toBe(virtualBase);
+          expect(readFileSync(path.join(dirs.ours, 'f'), 'utf8')).toBe(
+            readFileSync(path.join(dirs.theirs, 'f'), 'utf8'),
+          );
+          expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        });
+      });
+    },
+  );
+
+  describe('Given a recreated merge whose two merge bases share no ancestor', () => {
+    describe('When both tools rebase it onto another base under diff3', () => {
+      it('Then both stop with the empty tree block inside the merged common ancestors', async () => {
+        // Arrange
+        const dirs = setUp('criss-baseless', baselessCrissCross);
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '-r', '--onto', 'up', 'tm'], {
+          env: DATED_ENV,
+        });
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(tsgitAt(dirs.ours), {
+          upstream: 'tm',
+          onto: 'up',
+          rebaseMerges: true,
+        });
+
+        // Assert
+        const work = readFileSync(path.join(dirs.theirs, 'f'), 'utf8');
+        expect(result.kind).toBe('conflict');
+        expect(work).toContain('||||||| merged common ancestors');
+        expect(work).toContain('||||||||| empty tree');
+        expect(work).toContain('>>>>>>> refs/rewritten/side');
+        expect(readFileSync(path.join(dirs.ours, 'f'), 'utf8')).toBe(work);
+        expect(git(dirs.ours, 'cat-file', 'blob', ':1:f')).toBe(
+          git(dirs.theirs, 'cat-file', 'blob', ':1:f'),
+        );
         expect(state(dirs.ours)).toEqual(state(dirs.theirs));
       });
     });

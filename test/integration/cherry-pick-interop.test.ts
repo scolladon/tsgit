@@ -27,10 +27,11 @@
  *   unique:         a pick sequencer either tool starts is resumable and abortable by the other, with the original author preserved
  *   interopSurface: sequencer, reflog
  */
-import { existsSync, writeFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cp, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { TsgitError } from '../../src/domain/error.js';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
@@ -69,6 +70,7 @@ import {
   SYMLINK_CLASH,
   SYMLINK_OVER_FILE,
   stagesOf,
+  stashTheSide,
   TEXTS,
   type TwinRuns,
   twinState,
@@ -245,6 +247,90 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop', () => {
       expect(peerRefusal.ok).toBe(false);
       expect(oursCode).toBe('CHERRY_PICK_MERGE_NO_MAINLINE');
       await repo.dispose();
+    });
+  });
+
+  describe('Given a range stopped at a merge commit that left no CHERRY_PICK_HEAD', () => {
+    /** `main` picks `side`'s commit, then stops refusing the merge, in git and in tsgit alike. */
+    const stopAtMergeInBothTools = async (): Promise<Repository> => {
+      const mergeOfPeer = buildMergeRepo(pair.peer);
+      const mergeOfOurs = buildMergeRepo(pair.ours);
+      const peerRun = tryRunGit([
+        ...['-C', pair.peer, '-c', 'core.editor=true', 'cherry-pick'],
+        git(pair.peer, 'rev-parse', 'side').trim(),
+        mergeOfPeer,
+      ]);
+      expect(peerRun.ok).toBe(false);
+      const repo = await openRepository({ cwd: pair.ours });
+      const oursRun = await repo.cherryPick
+        .run({ commits: [git(pair.ours, 'rev-parse', 'side').trim(), mergeOfOurs] })
+        .catch(errorDataCode);
+      expect(oursRun).toBe('CHERRY_PICK_MERGE_NO_MAINLINE');
+      return repo;
+    };
+
+    const stateOf = (dir: string) => ({
+      subjects: git(dir, 'log', '--format=%s', '-3'),
+      tree: git(dir, 'rev-parse', 'HEAD^{tree}').trim(),
+      status: git(dir, 'status', '--porcelain'),
+      sequencer: existsSync(path.join(dir, '.git', 'sequencer')),
+    });
+
+    describe('When both tools continue with a clean index', () => {
+      it('Then both drop the merge, finish, and leave the same state', async () => {
+        // Arrange
+        const repo = await stopAtMergeInBothTools();
+        const sut = repo.cherryPick;
+
+        // Act
+        const gitRun = tryRunGitWithExit([
+          '-C',
+          pair.peer,
+          '-c',
+          'core.editor=true',
+          'cherry-pick',
+          '--continue',
+        ]);
+        const result = await sut.continue();
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result).toMatchObject({ kind: 'picked', commits: [] });
+        expect(stateOf(pair.ours)).toEqual(stateOf(pair.peer));
+        expect(stateOf(pair.peer).sequencer).toBe(false);
+      });
+    });
+
+    describe('When both tools continue with a staged change', () => {
+      it('Then both refuse and keep the sequencer and the staged change', async () => {
+        // Arrange
+        const repo = await stopAtMergeInBothTools();
+        for (const dir of [pair.peer, pair.ours]) {
+          writeWork(dir, 'staged.txt', 'staged\n');
+          git(dir, 'add', 'staged.txt');
+        }
+        const sut = repo.cherryPick;
+
+        // Act
+        const gitRun = tryRunGitWithExit([
+          '-C',
+          pair.peer,
+          '-c',
+          'core.editor=true',
+          'cherry-pick',
+          '--continue',
+        ]);
+        const refusal = await sut.continue().catch(errorDataCode);
+        await repo.dispose();
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(refusal).toBe('WORKING_TREE_DIRTY');
+        expect(stateOf(pair.ours)).toEqual(stateOf(pair.peer));
+        expect(stateOf(pair.peer).sequencer).toBe(true);
+        expect(stateOf(pair.peer).status).toBe('A  staged.txt\n');
+      });
     });
   });
 
@@ -662,6 +748,204 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — local changes to a conf
         }
         expect(pickState(pair.ours)).toEqual(pickState(pair.peer));
       });
+    });
+  });
+});
+
+// ── the order git's sequencer refuses its merge config in ───────────────────
+
+const BOGUS = 'bogus';
+
+/** Two malformed keys; git's `merge_recursive_config` reaches `refused` before `ignored` (which git may not even refuse). */
+const REFUSAL_ORDER = [
+  { refused: 'merge.renames', code: 'CONFIG_BAD_BOOLEAN_VALUE', ignored: 'diff.algorithm' },
+  { refused: 'merge.renormalize', code: 'CONFIG_BAD_BOOLEAN_VALUE', ignored: 'diff.algorithm' },
+  { refused: 'merge.renormalize', code: 'CONFIG_BAD_BOOLEAN_VALUE', ignored: 'merge.renames' },
+  { refused: 'merge.renamelimit', code: 'CONFIG_BAD_NUMERIC_VALUE', ignored: 'merge.renormalize' },
+  { refused: 'diff.algorithm', code: 'CONFIG_UNKNOWN_VALUE', ignored: 'merge.directoryRenames' },
+] as const;
+
+const SIDES_HISTORY = withRest({}, { h: ['plain', 'h\n'] }, { g: ['plain', 'g\n'] });
+
+const refusalOf = (error: unknown) => {
+  const { code, key, value } = (error as TsgitError).data as unknown as Record<string, unknown>;
+  return { code, key, value };
+};
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'cherry-pick interop — the order the merge config is read in',
+  () => {
+    let pair: PeerPair;
+
+    beforeEach(async () => {
+      pair = await makePeerPair('cherry-pick-config-order');
+    });
+
+    afterEach(async () => {
+      await pair.dispose();
+    });
+
+    describe.each(REFUSAL_ORDER)(
+      'Given $refused and $ignored both malformed',
+      ({ refused, code, ignored }) => {
+        const twinConfig = [...IDENTITY_CONFIG, [ignored, BOGUS], [refused, BOGUS]] as const;
+
+        describe('When both tools cherry-pick', () => {
+          it('Then both refuse the key git reads first', async () => {
+            // Arrange
+            await buildTwins(pair, SIDES_HISTORY, twinConfig);
+            const sut = await openRepository({ cwd: pair.ours });
+
+            // Act
+            const peer = tryRunGitWithExit(['-C', pair.peer, 'cherry-pick', 'side']);
+            const error = await sut.cherryPick.run({ commits: ['side'] }).then(
+              () => undefined,
+              (e: unknown) => e,
+            );
+            await sut.dispose();
+
+            // Assert
+            expect(peer.exitCode).not.toBe(0);
+            expect(peer.stderr).toContain(`'${refused}'`);
+            expect(refusalOf(error)).toEqual({ code, key: refused, value: BOGUS });
+          });
+        });
+      },
+    );
+
+    describe('Given merge.renames and diff.algorithm both malformed', () => {
+      describe('When both tools apply a stash', () => {
+        it('Then both refuse merge.renames', async () => {
+          // Arrange
+          await buildTwins(pair, SIDES_HISTORY, [
+            ...IDENTITY_CONFIG,
+            ['diff.algorithm', BOGUS],
+            ['merge.renames', BOGUS],
+          ]);
+          stashTheSide(pair.peer);
+          stashTheSide(pair.ours);
+          const sut = await openRepository({ cwd: pair.ours });
+
+          // Act
+          const peer = tryRunGitWithExit(['-C', pair.peer, 'stash', 'apply']);
+          const error = await sut.stash.apply().then(
+            () => undefined,
+            (e: unknown) => e,
+          );
+          await sut.dispose();
+
+          // Assert
+          expect(peer.exitCode).not.toBe(0);
+          expect(peer.stderr).toContain("'merge.renames'");
+          expect(refusalOf(error)).toEqual({
+            code: 'CONFIG_BAD_BOOLEAN_VALUE',
+            key: 'merge.renames',
+            value: BOGUS,
+          });
+        });
+      });
+    });
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — a later pick that fails to run', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('cherry-pick-later-failure');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  /** `c1` edits `f`, `c2` edits `g`; a branch back at the base then holds an unstaged edit of `g`. */
+  const buildOverwriteTwins = async (): Promise<ReadonlyArray<string>> => {
+    const { peer } = pair;
+    runGit(['init', '-q', '-b', 'main', peer]);
+    configGit(peer);
+    for (const file of ['f', 'g']) writeWork(peer, file, 'O\n');
+    git(peer, 'add', '.');
+    gitCommit(peer, 'base');
+    for (const [file, tag] of [
+      ['f', 'c1'],
+      ['g', 'c2'],
+    ] as const) {
+      writeWork(peer, file, `${tag}\n`);
+      git(peer, 'add', file);
+      gitCommit(peer, tag);
+      git(peer, 'tag', tag);
+    }
+    git(peer, 'checkout', '-q', '-b', 'target', 'HEAD~2');
+    writeWork(peer, 'g', 'LOCAL\n');
+    await cp(peer, pair.ours, { recursive: true });
+    return ['c1', 'c2'].map((tag) => git(peer, 'rev-parse', tag).trim());
+  };
+
+  /** The sequencer files with the start HEAD named `<HEAD>` and the todo's oids cut to git's 7 characters. */
+  const stopOf = (dir: string) => {
+    const head = git(dir, 'rev-parse', 'HEAD').trim();
+    const at = path.join(dir, '.git', 'sequencer');
+    return {
+      subjects: git(dir, 'log', '--format=%s', '-3'),
+      pickHead: existsSync(path.join(dir, '.git', 'CHERRY_PICK_HEAD')),
+      files: existsSync(at)
+        ? Object.fromEntries(
+            readdirSync(at)
+              .sort()
+              .map((name) => [
+                name,
+                readFileSync(path.join(at, name), 'utf8')
+                  .replaceAll(head, '<HEAD>')
+                  .replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/g, '$1'),
+              ]),
+          )
+        : undefined,
+    };
+  };
+
+  const bothPick = async (): Promise<{ gitExit: number; outcome: string | undefined }> => {
+    const commits = await buildOverwriteTwins();
+    const gitRun = tryRunGitWithExit(['-C', pair.peer, 'cherry-pick', ...commits]);
+    const repo = await openRepository({ cwd: pair.ours });
+    const outcome = await repo.cherryPick.run({ commits }).then(
+      () => undefined,
+      (error: unknown) => errorDataCode(error),
+    );
+    await repo.dispose();
+    return { gitExit: gitRun.exitCode, outcome };
+  };
+
+  describe('Given an unstaged edit the second pick would overwrite, When both tools pick both commits', () => {
+    it('Then both stop with the sequencer rescheduled on the second pick', async () => {
+      // Arrange
+      const sut = bothPick;
+
+      // Act
+      const result = await sut();
+
+      // Assert
+      expect(result).toEqual({ gitExit: 128, outcome: 'WORKING_TREE_DIRTY' });
+      expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+      expect(Object.keys(stopOf(pair.peer).files ?? {})).toEqual(['abort-safety', 'head', 'todo']);
+      expect(stopOf(pair.peer).pickHead).toBe(false);
+    });
+
+    it('Then --abort restores the original HEAD in both', async () => {
+      // Arrange
+      await bothPick();
+      const sut = await openRepository({ cwd: pair.ours });
+
+      // Act
+      const gitRun = tryRunGitWithExit(['-C', pair.peer, 'cherry-pick', '--abort']);
+      await sut.cherryPick.abort();
+      await sut.dispose();
+
+      // Assert
+      expect(gitRun.exitCode).toBe(0);
+      expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+      expect(stopOf(pair.peer).files).toBeUndefined();
+      expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
     });
   });
 });

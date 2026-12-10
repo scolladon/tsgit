@@ -362,3 +362,109 @@ describe('resolvePathMergeSpec', () => {
     });
   });
 });
+
+describe('resolvePathMergeSpec — the role of the merge', () => {
+  const withRecursive = (recursive: string, extra = ''): string =>
+    `[merge "custom"]\n\tdriver = run %A\n\trecursive = ${recursive}\n${extra}`;
+
+  describe('Given a driver naming a recursive driver', () => {
+    describe.each([
+      { recursive: 'binary', expected: { kind: 'binary' } },
+      { recursive: 'text', expected: { kind: 'text' } },
+      { recursive: 'union', expected: { kind: 'union' } },
+      {
+        recursive: 'other',
+        extra: '[merge "other"]\n\tdriver = other %A\n',
+        expected: { kind: 'external', command: 'other %A' },
+      },
+    ])('When resolving as the inner merge ($recursive)', ({ recursive, extra, expected }) => {
+      it('Then the recursive driver is chosen', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '* merge=custom\n', withRecursive(recursive, extra));
+        const provider = await buildAttributeProvider(ctx);
+        const sut = resolvePathMergeSpec;
+
+        // Act
+        const result = (await sut(ctx, provider, 'a.txt' as FilePath, 'inner')).driver;
+
+        // Assert
+        expect(result).toEqual(expected);
+      });
+    });
+
+    describe.each([undefined, 'outer' as const])('When resolving as the %s merge', (role) => {
+      it('Then the recursive setting is ignored', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '* merge=custom\n', withRecursive('binary'));
+        const provider = await buildAttributeProvider(ctx);
+        const sut = resolvePathMergeSpec;
+
+        // Act
+        const result = (await sut(ctx, provider, 'a.txt' as FilePath, role)).driver;
+
+        // Assert
+        expect(result).toEqual({ kind: 'external', command: 'run %A' });
+      });
+    });
+  });
+
+  describe('Given a driver with no recursive setting', () => {
+    describe('When resolving as the inner merge', () => {
+      it('Then the driver itself is chosen', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '* merge=custom\n', '[merge "custom"]\n\tdriver = run %A\n');
+        const provider = await buildAttributeProvider(ctx);
+        const sut = resolvePathMergeSpec;
+
+        // Act
+        const result = (await sut(ctx, provider, 'a.txt' as FilePath, 'inner')).driver;
+
+        // Assert
+        expect(result).toEqual({ kind: 'external', command: 'run %A' });
+      });
+    });
+  });
+
+  describe('Given a recursive driver with no command of its own', () => {
+    describe('When resolving as the inner merge', () => {
+      it('Then the inner merge refuses it by name', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(
+          ctx,
+          '* merge=custom\n',
+          withRecursive('ghost', '[merge "ghost"]\n\tname = G\n'),
+        );
+        const provider = await buildAttributeProvider(ctx);
+        const sut = resolvePathMergeSpec;
+
+        // Act
+        const result = (await sut(ctx, provider, 'a.txt' as FilePath, 'inner')).driver;
+
+        // Assert
+        expect(result).toEqual({ kind: 'missing-command', name: 'ghost' });
+      });
+    });
+  });
+
+  describe('Given merge unset and a custom driver elsewhere', () => {
+    describe('When resolving as the inner merge', () => {
+      it('Then the binary driver is chosen', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '* -merge\n', withRecursive('text'));
+        const provider = await buildAttributeProvider(ctx);
+        const sut = resolvePathMergeSpec;
+
+        // Act
+        const result = (await sut(ctx, provider, 'a.txt' as FilePath, 'inner')).driver;
+
+        // Assert
+        expect(result).toEqual({ kind: 'binary' });
+      });
+    });
+  });
+});

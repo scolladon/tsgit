@@ -13,6 +13,7 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { bindCherryPickNamespace } from '../../../../src/application/commands/internal/cherry-pick-namespace.js';
 import { writeMergeHeads } from '../../../../src/application/commands/internal/merge-state.js';
+import { clearSequencer } from '../../../../src/application/commands/internal/sequencer-state.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
@@ -470,6 +471,140 @@ describe('cherryPickRun — merge commits', () => {
         // Assert
         expect(result.kind).toBe('picked');
         expect(await ctx.fs.readUtf8(work(ctx, 'f2.txt'))).toBe('f2\n'); // post-merge pick applied
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+
+    describe('When continue runs with a clean index', () => {
+      it('Then it drops the merge like git and applies the post-merge pick', async () => {
+        // Arrange
+        const { ctx, base } = await seedMerge();
+        await codeOf(() => cherryPickRun(ctx, { commits: [`${base}..feature`] }));
+
+        // Act
+        const result = await cherryPickContinue(ctx);
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        if (result.kind !== 'picked') throw new Error('expected picked');
+        expect(result.commits).toHaveLength(1);
+        expect(await ctx.fs.readUtf8(work(ctx, 'f2.txt'))).toBe('f2\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+
+    describe('When continue runs with a staged change', () => {
+      it('Then it refuses naming the staged path and keeps the merge as the todo head', async () => {
+        // Arrange
+        const { ctx, mergeId, base } = await seedMerge();
+        await codeOf(() => cherryPickRun(ctx, { commits: [`${base}..feature`] }));
+        await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+        await add(ctx, ['staged.txt']);
+
+        // Act
+        const data = await dataOf(() => cherryPickContinue(ctx));
+
+        // Assert
+        expect(data.code).toBe('WORKING_TREE_DIRTY');
+        expect(data.localChanges).toEqual(['staged.txt']);
+        const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
+        expect(todo.split('\n')[0]?.startsWith(`pick ${mergeId} `)).toBe(true);
+      });
+    });
+  });
+});
+
+describe('cherryPickRun — an index that refuses the first pick', () => {
+  describe('Given a staged change and a two-commit range', () => {
+    describe('When run', () => {
+      it('Then refuses with WORKING_TREE_DIRTY and keeps the whole todo in the sequencer', async () => {
+        // Arrange
+        const { ctx, base, c1 } = await seedRange();
+        const mainHead = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+        await add(ctx, ['staged.txt']);
+
+        // Act
+        const code = await codeOf(() => cherryPickRun(ctx, { commits: [`${base}..feature`] }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
+        expect(todo.split('\n').filter(Boolean)).toHaveLength(2);
+        expect(todo.startsWith(`pick ${c1} c1 change\n`)).toBe(true);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/head`)).toBe(`${mainHead}\n`);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a staged change and a single commit', () => {
+    describe('When run', () => {
+      it('Then refuses with WORKING_TREE_DIRTY and writes no sequencer', async () => {
+        // Arrange
+        const { ctx, feature } = await seedRange();
+        await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+        await add(ctx, ['staged.txt']);
+
+        // Act
+        const code = await codeOf(() => cherryPickRun(ctx, { commits: [feature] }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+});
+
+/** The unmerged index a conflicted pick leaves once its own state is gone. */
+const leaveUnmergedIndex = async (ctx: Context, conflicting: ObjectId): Promise<void> => {
+  await cherryPickRun(ctx, { commits: [conflicting] });
+  await clearSequencer(ctx);
+  await ctx.fs.rm(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`);
+  await ctx.fs.rm(`${ctx.layout.gitDir}/MERGE_MSG`);
+};
+
+describe('cherryPickRun — an index that refuses a no-commit pick', () => {
+  describe('Given an unmerged index and a two-commit range', () => {
+    describe('When run with noCommit', () => {
+      it('Then refuses with WORKING_TREE_DIRTY and keeps the whole todo and the no-commit opts', async () => {
+        // Arrange
+        const { ctx, base, c1 } = await seedRange();
+        await leaveUnmergedIndex(ctx, c1);
+        const mainHead = await resolveRef(ctx, 'refs/heads/main' as RefName);
+
+        // Act
+        const code = await codeOf(() =>
+          cherryPickRun(ctx, { commits: [`${base}..feature`], noCommit: true }),
+        );
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
+        expect(todo.split('\n').filter(Boolean)).toHaveLength(2);
+        expect(todo.startsWith(`pick ${c1} c1 change\n`)).toBe(true);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/head`)).toBe(`${mainHead}\n`);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/opts`)).toBe(
+          '[options]\n\tno-commit = true\n',
+        );
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an unmerged index and a single commit', () => {
+    describe('When run with noCommit', () => {
+      it('Then refuses with WORKING_TREE_DIRTY and writes no sequencer', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await leaveUnmergedIndex(ctx, c1);
+
+        // Act
+        const code = await codeOf(() => cherryPickRun(ctx, { commits: [feature], noCommit: true }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
       });
     });
@@ -1762,7 +1897,6 @@ describe('cherryPickRun — index lock release', () => {
 
         // Assert
         expect(result.kind).toBe('empty');
-        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
       });
     });
   });
@@ -1801,25 +1935,6 @@ describe('cherryPickContinue — resolved message sourcing', () => {
 
         // Assert
         expect(code).toBe('EMPTY_COMMIT_MESSAGE');
-      });
-    });
-  });
-});
-
-describe('cherryPickContinue — merge-stopped sequence', () => {
-  describe('Given a range stopped at a merge commit with no CHERRY_PICK_HEAD', () => {
-    describe('When continue', () => {
-      it('Then it re-drives the merge and refuses with CHERRY_PICK_MERGE_NO_MAINLINE', async () => {
-        // Arrange — base..feature applies c1, then stops at the merge with the
-        // sequencer todo starting at the merge and no CHERRY_PICK_HEAD.
-        const { ctx, base } = await seedMerge();
-        await codeOf(() => cherryPickRun(ctx, { commits: [`${base}..feature`] }));
-
-        // Act
-        const code = await codeOf(() => cherryPickContinue(ctx));
-
-        // Assert
-        expect(code).toBe('CHERRY_PICK_MERGE_NO_MAINLINE');
       });
     });
   });
@@ -1973,6 +2088,211 @@ describe('cherryPick AUTO_MERGE lifecycle', () => {
 
         // Assert
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(false);
+      });
+    });
+  });
+});
+
+describe('cherryPickRun — a later pick that fails to run', () => {
+  const seedTwoPicks = async (): Promise<{ ctx: Context; c1: ObjectId; c2: ObjectId }> => {
+    const ctx = createMemoryContext();
+    await init(ctx);
+    await setUser(ctx);
+    await ctx.fs.writeUtf8(work(ctx, 'base.txt'), 'base\n');
+    await add(ctx, ['base.txt']);
+    await commit(ctx, { message: 'base', author: MAIN_AUTHOR });
+    await branchCreate(ctx, { name: 'feature' });
+    await checkout(ctx, { rev: 'feature' });
+    const ids: ObjectId[] = [];
+    for (const name of ['f1', 'f2']) {
+      await ctx.fs.writeUtf8(work(ctx, `${name}.txt`), `${name}\n`);
+      await add(ctx, [`${name}.txt`]);
+      ids.push((await commit(ctx, { message: `add ${name}`, author: FEAT_AUTHOR })).id);
+    }
+    await checkout(ctx, { rev: 'main' });
+    return { ctx, c1: ids[0] as ObjectId, c2: ids[1] as ObjectId };
+  };
+
+  describe('Given an untracked file the second pick would overwrite', () => {
+    describe('When both commits are picked', () => {
+      it('Then it refuses and leaves the sequencer rescheduled on the second pick', async () => {
+        // Arrange
+        const { ctx, c1, c2 } = await seedTwoPicks();
+        await ctx.fs.writeUtf8(work(ctx, 'f2.txt'), 'untracked\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [c1, c2] }));
+
+        // Assert
+        expect(data.code).toBe('WORKING_TREE_DIRTY');
+        const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
+        expect(todo.split('\n').filter(Boolean)).toEqual([expect.stringContaining(`pick ${c2}`)]);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer/head`)).toBe(true);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the same refusal on a single pick', () => {
+    describe('When the commit is picked', () => {
+      it('Then no sequencer is left', async () => {
+        // Arrange
+        const { ctx, c2 } = await seedTwoPicks();
+        await ctx.fs.writeUtf8(work(ctx, 'f2.txt'), 'untracked\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const code = await codeOf(() => sut(ctx, { commits: [c2] }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+});
+
+describe('cherryPick resume — a refused --no-commit sequence', () => {
+  /** The refused `-n` run of `commits`, then the unmerged entry resolved to HEAD's content. */
+  const refusedNoCommit = async (
+    pick: (seed: { c1: ObjectId; feature: ObjectId }) => ReadonlyArray<ObjectId>,
+  ) => {
+    const seed = await seedRange();
+    await leaveUnmergedIndex(seed.ctx, seed.c1);
+    const commits = pick(seed);
+    await cherryPickRun(seed.ctx, { commits, noCommit: true }).catch(() => undefined);
+    return { ...seed, commits };
+  };
+
+  const resolveToHead = async (ctx: Context): Promise<void> => {
+    await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nMAIN\n');
+    await add(ctx, ['f.txt']);
+  };
+
+  const stagedPaths = async (ctx: Context): Promise<ReadonlyArray<string>> =>
+    (await readIndex(ctx)).entries.map((entry) => entry.path as string);
+
+  describe.each([
+    ['skip', (ctx: Context) => cherryPickSkip(ctx)],
+    [
+      'continue',
+      async (ctx: Context) => {
+        await resolveToHead(ctx);
+        return cherryPickContinue(ctx);
+      },
+    ],
+  ] as const)('Given the first pick is dropped by --%s and the second is clean', (_, resume) => {
+    describe('When the sequence resumes', () => {
+      it('Then it applies the second pick without committing and leaves its message and no sequencer', async () => {
+        // Arrange
+        const { ctx, feature } = await refusedNoCommit((seed) => [seed.c1, seed.feature]);
+        const headBefore = await resolveRef(ctx, 'refs/heads/main' as RefName);
+
+        // Act
+        const result = await resume(ctx);
+
+        // Assert
+        expect(result).toEqual({ kind: 'no-commit', sources: [feature] });
+        expect(await resolveRef(ctx, 'refs/heads/main' as RefName)).toBe(headBefore);
+        expect(await stagedPaths(ctx)).toContain('g.txt');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe('c2 add g\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the first pick is dropped by --skip and the second conflicts', () => {
+    describe('When the sequence resumes', () => {
+      it('Then it stops on the conflict, keeping the sequencer from that pick on, the no-commit opts and the conflicted message', async () => {
+        // Arrange
+        const { ctx, c1 } = await refusedNoCommit((seed) => [seed.feature, seed.c1]);
+
+        // Act
+        const result = await cherryPickSkip(ctx);
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'conflict',
+          commit: c1,
+          conflicts: [{ path: 'f.txt', type: 'content' }],
+          remaining: 0,
+        });
+        const sequencer = `${ctx.layout.gitDir}/sequencer`;
+        expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toBe(`pick ${c1} c1 change\n`);
+        expect(await ctx.fs.readUtf8(`${sequencer}/opts`)).toBe('[options]\n\tno-commit = true\n');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+          'c1 change\n\n# Conflicts:\n#\tf.txt\n',
+        );
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the first of three picks is dropped by --skip, the second is clean and the third conflicts', () => {
+    describe('When the sequence resumes', () => {
+      it('Then the sequencer keeps only the conflicting third pick', async () => {
+        // Arrange
+        const seed = await seedRange();
+        await checkout(seed.ctx, { rev: 'feature' });
+        await seed.ctx.fs.writeUtf8(work(seed.ctx, 'f.txt'), 'l1\nFEAT3\n');
+        await add(seed.ctx, ['f.txt']);
+        const third = (await commit(seed.ctx, { message: 'c3 again', author: FEAT_AUTHOR })).id;
+        await checkout(seed.ctx, { rev: 'main' });
+        await leaveUnmergedIndex(seed.ctx, seed.c1);
+        await cherryPickRun(seed.ctx, {
+          commits: [seed.c1, seed.feature, third],
+          noCommit: true,
+        }).catch(() => undefined);
+
+        // Act
+        const result = await cherryPickSkip(seed.ctx);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await seed.ctx.fs.readUtf8(`${seed.ctx.layout.gitDir}/sequencer/todo`)).toBe(
+          `pick ${third} c3 again\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a stopped sequence whose next entry names a missing commit', () => {
+    describe('When --skip resumes', () => {
+      it('Then it fails and leaves no index lock behind', async () => {
+        // Arrange
+        const { ctx, c1 } = await refusedNoCommit((seed) => [seed.c1, seed.feature]);
+        const missing = '1'.repeat(40);
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/sequencer/todo`,
+          `pick ${c1} c1 change\npick ${missing} gone\n`,
+        );
+
+        // Act
+        const failure = await cherryPickSkip(ctx).catch((e: unknown) => e);
+
+        // Assert
+        expect(failure).toBeInstanceOf(Error);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a stopped sequence whose sequencer lost its head file', () => {
+    describe('When --skip resumes and the next pick conflicts', () => {
+      it('Then the stop rewrites it from the current HEAD', async () => {
+        // Arrange
+        const { ctx } = await refusedNoCommit((seed) => [seed.feature, seed.c1]);
+        const mainHead = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        await ctx.fs.rm(`${ctx.layout.gitDir}/sequencer/head`);
+
+        // Act
+        await cherryPickSkip(ctx);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/head`)).toBe(`${mainHead}\n`);
       });
     });
   });

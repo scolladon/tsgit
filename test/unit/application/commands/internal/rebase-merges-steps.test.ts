@@ -22,16 +22,20 @@ import { readObject } from '../../../../../src/application/primitives/read-objec
 import { getRefStore } from '../../../../../src/application/primitives/ref-store.js';
 import { readReflog } from '../../../../../src/application/primitives/reflog-store.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
+import { updateRef } from '../../../../../src/application/primitives/update-ref.js';
 import { writeObject } from '../../../../../src/application/primitives/write-object.js';
+import { writeTree } from '../../../../../src/application/primitives/write-tree.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
 import type { HookName } from '../../../../../src/domain/hooks/index.js';
 import {
   type CommitData,
+  FILE_MODE,
   FilePath,
   type ObjectId,
   type RefName,
   zeroOid,
 } from '../../../../../src/domain/objects/index.js';
+import { treeEntry } from '../../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../../src/ports/context.js';
 import type { HookRunner } from '../../../../../src/ports/hook-runner.js';
 import { type HookScript, scriptedHookRunner } from '../fixtures.js';
@@ -235,6 +239,232 @@ describe('recreateMerge over a label HEAD already contains', () => {
         // Assert
         expect(result).toEqual({ kind: 'kept' });
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe('again\n');
+      });
+    });
+  });
+});
+
+describe('recreateMerge over a label that shares two merge bases with HEAD', () => {
+  const commitText = async (
+    ctx: Context,
+    file: string,
+    body: string,
+    timestamp: number,
+  ): Promise<ObjectId> => {
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${file}`, body);
+    await add(ctx, [file]);
+    return (await commit(ctx, { message: file, author: { ...AUTHOR, timestamp } })).id;
+  };
+
+  const crissCrossStep = async (ctx: Context) => {
+    await commitText(ctx, 'f', '1\nO\n3\n', 10);
+    await branchCreate(ctx, { name: 'side' });
+    await branchCreate(ctx, { name: 'topic' });
+    await checkout(ctx, { rev: 'side' });
+    await commitText(ctx, 'g', 'g\n', 30);
+    await checkout(ctx, { rev: 'topic' });
+    const m1 = await commitText(ctx, 'f', '1\nX\n3\n', 20);
+    await mergeRun(ctx, { rev: 'side', fastForward: 'never', author: AUTHOR });
+    await checkout(ctx, { rev: 'side' });
+    await mergeRun(ctx, { rev: m1, fastForward: 'never', author: AUTHOR });
+    const side = await tip(ctx, 'side');
+    await checkout(ctx, { rev: 'topic' });
+    const head = await commitText(ctx, 'f', '1\nY\n3\n', 40);
+    await checkout(ctx, { rev: head });
+    const source = await createCommit(ctx, {
+      tree: (await readCommit(ctx, head)).tree,
+      parents: [m1, side],
+      author: AUTHOR,
+      committer: AUTHOR,
+      message: 'merge',
+      extraHeaders: [],
+    });
+    const step = {
+      source,
+      original: await readCommit(ctx, source),
+      labels: ['side'],
+      head,
+      reflogAction: REFLOG_ACTION,
+    };
+    return step;
+  };
+
+  describe('Given a topic and a side that merged each other, and a HEAD edit on top', () => {
+    describe('When the merge of the side is recreated', () => {
+      it('Then it merges over the virtual base and commits the HEAD edit cleanly', async () => {
+        // Arrange
+        const ctx = await newRepo();
+        const step = await crissCrossStep(ctx);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('committed');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('1\nY\n3\n');
+      });
+    });
+  });
+
+  /** Two bases that edit `f` over `base`, crossed into a topic and a side; HEAD edits on top of the topic. */
+  interface SettingsFixture {
+    readonly base: string;
+    readonly topicBase: string;
+    readonly sideBase: string;
+    readonly crossed: string;
+    readonly head: string;
+    readonly attributes?: string;
+  }
+
+  const settingsStep = async (ctx: Context, fixture: SettingsFixture) => {
+    await commitText(ctx, 'f', fixture.base, 10);
+    await branchCreate(ctx, { name: 'side' });
+    await branchCreate(ctx, { name: 'topic' });
+    await checkout(ctx, { rev: 'side' });
+    const sideBase = await commitText(ctx, 'f', fixture.sideBase, 30);
+    await checkout(ctx, { rev: 'topic' });
+    const topicBase = await commitText(ctx, 'f', fixture.topicBase, 20);
+    const tree = await commitTreeOf(ctx, fixture.crossed);
+    const crossedTopic = await crossCommit(ctx, tree, [topicBase, sideBase]);
+    const crossedSide = await crossCommit(ctx, tree, [sideBase, topicBase]);
+    await updateRef(ctx, 'refs/heads/topic' as RefName, crossedTopic, { reflogMessage: 'setup' });
+    await updateRef(ctx, 'refs/heads/side' as RefName, crossedSide, { reflogMessage: 'setup' });
+    const head = await commitText(ctx, 'f', fixture.head, 40);
+    await checkout(ctx, { rev: head });
+    if (fixture.attributes !== undefined) {
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, fixture.attributes);
+    }
+    const source = await crossCommit(ctx, (await readCommit(ctx, head)).tree, [
+      topicBase,
+      crossedSide,
+    ]);
+    return {
+      source,
+      original: await readCommit(ctx, source),
+      labels: ['side'],
+      head,
+      reflogAction: REFLOG_ACTION,
+    };
+  };
+
+  const commitTreeOf = async (ctx: Context, body: string): Promise<ObjectId> => {
+    const blob = await writeObject(ctx, {
+      type: 'blob',
+      content: new TextEncoder().encode(body),
+      id: '' as ObjectId,
+    });
+    return writeTree(ctx, [treeEntry(FILE_MODE.REGULAR, 'f', blob)]);
+  };
+
+  const crossCommit = (ctx: Context, tree: ObjectId, parents: ObjectId[]): Promise<ObjectId> =>
+    createCommit(ctx, {
+      tree,
+      parents,
+      author: AUTHOR,
+      committer: AUTHOR,
+      message: 'cross',
+      extraHeaders: [],
+    });
+
+  const lines = (...words: string[]): string => words.map((word) => `${word}\n`).join('');
+
+  describe('Given bases that rewrite line endings and edit a line, under text=auto', () => {
+    const fixture: SettingsFixture = {
+      base: lines('a', 'b', 'c', 'd', 'e'),
+      topicBase: 'A\r\nb\r\nc\r\nd\r\ne\r\n',
+      sideBase: lines('a', 'b', 'c', 'd', 'E'),
+      crossed: 'A\r\nb\r\nc\r\nd\r\ne\r\n',
+      head: lines('A', 'b', 'C', 'd', 'E'),
+      attributes: '* text=auto\n',
+    };
+
+    describe('When the merge is recreated with merge.renormalize set', () => {
+      it('Then the virtual base is one LF file and the merge commits cleanly', async () => {
+        // Arrange
+        const ctx = await newRepo('[merge]\n\trenormalize = true\n');
+        const step = await settingsStep(ctx, fixture);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('committed');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe(
+          lines('A', 'b', 'C', 'd', 'e'),
+        );
+      });
+    });
+
+    describe('When the merge is recreated without merge.renormalize', () => {
+      it('Then the virtual base conflicts whole and the merge stops on a conflict', async () => {
+        // Arrange
+        const ctx = await newRepo();
+        const step = await settingsStep(ctx, fixture);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+      });
+    });
+  });
+
+  describe('Given bases whose virtual base depends on the diff algorithm, and conflicting tips', () => {
+    const fixture: SettingsFixture = {
+      base: lines('b', 'a', 'c', 'a', 'b'),
+      topicBase: lines('b', 'a', 'a', 'c', 'a', 'b'),
+      sideBase: lines('a', 'a', 'a', 'b', 'c'),
+      crossed: 'X\n',
+      head: 'Y\n',
+    };
+    const myersBase =
+      'a\na\n<<<<<<<<< Temporary merge branch 1\nc\n=========\n>>>>>>>>> Temporary merge branch 2\na\nb\nc\n';
+    const defaultBase =
+      'a\na\n<<<<<<<<< Temporary merge branch 1\n=========\na\nb\n>>>>>>>>> Temporary merge branch 2\nc\n';
+
+    const baseSection = async (ctx: Context): Promise<string> => {
+      const stageOne = (await readIndex(ctx)).entries.find(
+        (entry) => entry.path === 'f' && entry.flags.stage === 1,
+      );
+      if (stageOne === undefined) throw new Error('no stage-1 entry for f');
+      const blob = await readObject(ctx, stageOne.id);
+      if (blob.type !== 'blob') throw new Error('not a blob');
+      return new TextDecoder().decode(blob.content);
+    };
+
+    describe('When the merge is recreated under diff.algorithm=myers', () => {
+      it('Then the stage-1 base is the myers virtual base', async () => {
+        // Arrange
+        const ctx = await newRepo('[diff]\n\talgorithm = myers\n');
+        const step = await settingsStep(ctx, fixture);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await baseSection(ctx)).toBe(myersBase);
+      });
+    });
+
+    describe('When the merge is recreated under the default algorithm', () => {
+      it('Then the stage-1 base is the histogram virtual base, not the myers one', async () => {
+        // Arrange
+        const ctx = await newRepo();
+        const step = await settingsStep(ctx, fixture);
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await baseSection(ctx)).toBe(defaultBase);
       });
     });
   });

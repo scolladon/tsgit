@@ -21,6 +21,7 @@ import type { TsgitError } from '../../../../src/domain/error.js';
 import type { AuthorIdentity, FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import type { CommandRunner } from '../../../../src/ports/command-runner.js';
+import type { Context } from '../../../../src/ports/context.js';
 
 const AUTHOR: AuthorIdentity = {
   name: 'a',
@@ -30,6 +31,7 @@ const AUTHOR: AuthorIdentity = {
 };
 
 const utf8 = new TextEncoder();
+const utf8Decoder = new TextDecoder();
 
 async function writeBlob(
   ctx: ReturnType<typeof createMemoryContext>,
@@ -520,12 +522,12 @@ describe('materialiseOne', () => {
         const newTransformed = utf8.encode('HELLO THERE\n');
         const runner: CommandRunner = {
           run: async (req) => {
-            // Token embeds side and path: old_a_x / new_a_x
-            if (req.command.includes('old_a_x')) return { exitCode: 0, stdout: oldTransformed };
+            const staged = utf8Decoder.decode(await ctx.fs.read(req.args?.at(-1) ?? ''));
+            if (staged === 'hello world\n') return { exitCode: 0, stdout: oldTransformed };
             return { exitCode: 0, stdout: newTransformed };
           },
         };
-        const ctx = createMemoryContext({ command: runner });
+        const ctx: Context = createMemoryContext({ command: runner });
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, 'a.x diff=upper\n');
         await ctx.fs.writeUtf8(
           `${ctx.layout.gitDir}/config`,
@@ -781,10 +783,10 @@ describe('materialiseOne', () => {
         const calls: string[] = [];
         const runner: CommandRunner = {
           run: async (req) => {
-            calls.push(req.command);
-            // Token format: new_<sanitized-path> — a_txt vs b_txt
-            if (req.command.includes('new_a_txt')) return { exitCode: 0, stdout: fileATransformed };
-            if (req.command.includes('new_b_txt')) return { exitCode: 0, stdout: fileBTransformed };
+            const staged = req.args?.at(-1) ?? '';
+            calls.push(staged);
+            if (staged.endsWith('/a.txt')) return { exitCode: 0, stdout: fileATransformed };
+            if (staged.endsWith('/b.txt')) return { exitCode: 0, stdout: fileBTransformed };
             return { exitCode: 0, stdout: utf8.encode('UNEXPECTED\n') };
           },
         };
@@ -820,9 +822,7 @@ describe('materialiseOne', () => {
         expect(result[1]?.newContent).toEqual(fileBTransformed);
         // Both calls happened (temp paths were distinct, no clobber)
         expect(calls).toHaveLength(2);
-        // Temp paths differ — one embeds a_txt, the other b_txt
-        const tokens = calls.map((c) => c.split(' ').pop() ?? '');
-        expect(tokens[0]).not.toBe(tokens[1]);
+        expect(calls[0]).not.toBe(calls[1]);
       });
     });
   });
@@ -1158,11 +1158,10 @@ describe('materialiseOne', () => {
         let runnerCallCount = 0;
         const oldTransformed = utf8.encode('OLD TRANSFORMED\n');
         const runner: CommandRunner = {
-          run: async (req) => {
+          run: async () => {
             runnerCallCount++;
             // Only the old (regular) side should go through textconv
-            if (req.command.includes('old_')) return { exitCode: 0, stdout: oldTransformed };
-            return { exitCode: 0, stdout: utf8.encode('SHOULD NOT HAPPEN\n') };
+            return { exitCode: 0, stdout: oldTransformed };
           },
         };
         const ctx = createMemoryContext({ command: runner });
@@ -1383,14 +1382,14 @@ describe('materialiseOne', () => {
 
   // --- Mutation-kill: sanitizePath truncates the textconv temp-file token to 64 chars (L52) ---
 
-  describe('Given an add change whose path sanitizes to more than 64 characters and textconv configured', () => {
+  describe('Given an add change in a directory with a long file name and textconv configured', () => {
     describe('When materialisePatchFiles is called with applyTextconv: true', () => {
-      it('Then the textconv temp-file token is truncated to the first 64 sanitized characters', async () => {
-        // Arrange — 70 alnum chars + ".txt" sanitizes to 74 chars; must be sliced to 64
-        let capturedCommand = '';
+      it('Then the driver input is named after the whole basename, not the directory', async () => {
+        // Arrange
+        let capturedPath = '';
         const runner: CommandRunner = {
           run: async (req) => {
-            capturedCommand = req.command;
+            capturedPath = req.args?.at(-1) ?? '';
             return { exitCode: 0, stdout: utf8.encode('OUT\n') };
           },
         };
@@ -1404,7 +1403,7 @@ describe('materialiseOne', () => {
         const newOid = await writeBlob(ctx, 'hello\n');
         const change: AddChange = {
           type: 'add',
-          newPath: longName as FilePath,
+          newPath: `dir/${longName}` as FilePath,
           newId: newOid,
           newMode: FILE_MODE.REGULAR,
         };
@@ -1412,13 +1411,51 @@ describe('materialiseOne', () => {
         // Act
         await materialisePatchFiles(ctx, [change], { applyTextconv: true });
 
-        // Assert — the temp-file token embeds only the first 64 sanitized chars (".txt" dropped)
-        const marker = '_new_';
-        const tmpPath = capturedCommand.split(' ').pop() ?? '';
-        const sanitized = tmpPath.slice(tmpPath.lastIndexOf(marker) + marker.length);
-        expect(sanitized).toBe('a'.repeat(64));
-        expect(sanitized).toHaveLength(64);
-        expect(sanitized.endsWith('_txt')).toBe(false);
+        // Assert
+        expect(capturedPath.endsWith(`/${longName}`)).toBe(true);
+        expect(capturedPath.endsWith(`/dir/${longName}`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a rename with an edit between two basenames and textconv configured', () => {
+    describe('When materialisePatchFiles is called with applyTextconv: true', () => {
+      it('Then each side is handed to the driver under its own basename, as git does', async () => {
+        // Arrange
+        const namedBy = new Map<string, string>();
+        const ctx = createMemoryContext({
+          command: {
+            run: async (req) => {
+              const file = req.args?.at(-1) ?? '';
+              const content = new TextDecoder().decode(await ctx.fs.read(file));
+              namedBy.set(content, file.slice(file.lastIndexOf('/') + 1));
+              return { exitCode: 0, stdout: utf8.encode(content.toUpperCase()) };
+            },
+          },
+        });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, '*.txt diff=upper\n');
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          '[diff "upper"]\n\ttextconv = tr a-z A-Z\n',
+        );
+        const change: RenameChange = {
+          type: 'rename',
+          oldPath: 'old.txt' as FilePath,
+          newPath: 'new.txt' as FilePath,
+          oldId: await writeBlob(ctx, 'before\n'),
+          newId: await writeBlob(ctx, 'after\n'),
+          oldMode: FILE_MODE.REGULAR,
+          newMode: FILE_MODE.REGULAR,
+          similarity: { score: MAX_SCORE - 1, maxScore: MAX_SCORE },
+        };
+        const sut = materialisePatchFiles;
+
+        // Act
+        await sut(ctx, [change], { applyTextconv: true });
+
+        // Assert
+        const result = Object.fromEntries(namedBy);
+        expect(result).toEqual({ 'before\n': 'old.txt', 'after\n': 'new.txt' });
       });
     });
   });

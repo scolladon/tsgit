@@ -168,7 +168,7 @@ const messageOf = (dir: string): string | undefined => {
   return isFile ? readFileSync(at, 'utf8') : undefined;
 };
 
-const autoMergeOf = (dir: string): string | undefined =>
+export const autoMergeOf = (dir: string): string | undefined =>
   existsSync(path.join(dir, '.git', 'AUTO_MERGE'))
     ? git(dir, 'ls-tree', '-r', 'AUTO_MERGE')
     : undefined;

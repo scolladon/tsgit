@@ -154,6 +154,17 @@ const snapshot = (dir: string) => ({
     : undefined,
 });
 
+const looseObjectIds = (dir: string): ReadonlyArray<string> =>
+  readdirSync(path.join(dir, '.git', 'objects'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^[0-9a-f]{2}$/.test(entry.name))
+    .flatMap((entry) =>
+      readdirSync(path.join(dir, '.git', 'objects', entry.name)).map((rest) => entry.name + rest),
+    )
+    .sort();
+
+const addedSince = (before: ReadonlyArray<string>, dir: string): ReadonlyArray<string> =>
+  looseObjectIds(dir).filter((id) => !before.includes(id));
+
 const mergeBoth = async (
   scenario: Scenario,
   options: ReadonlyArray<string>,
@@ -164,6 +175,7 @@ const mergeBoth = async (
   const ours = await copyOf(theirs);
   writeAll(theirs, untracked);
   writeAll(ours, untracked);
+  const known = looseObjectIds(theirs);
   const xArgs = options.flatMap((option) => ['-X', option]);
   const sArgs = strategy === undefined ? [] : ['-s', strategy];
   tryRunGitWithExit(['-C', theirs, 'merge', ...sArgs, ...xArgs, 'side'], { env: DATED_ENV });
@@ -176,7 +188,12 @@ const mergeBoth = async (
     committer: IDENTITY,
   });
   await repo.dispose();
-  return { ours: snapshot(ours), theirs: snapshot(theirs) };
+  return {
+    ours: snapshot(ours),
+    theirs: snapshot(theirs),
+    oursObjects: addedSince(known, ours),
+    theirsObjects: addedSince(known, theirs),
+  };
 };
 
 /** A scenario repository with `diff.algorithm` set, as both tools read it. */
@@ -483,6 +500,27 @@ describe.skipIf(!GIT_AVAILABLE)('merge strategy options interop', () => {
       });
     });
   });
+
+  describe.each([
+    ['subtree', ['subtree'], undefined],
+    ['-s subtree', [], 'subtree'],
+  ] as const)(
+    'Given a one-base conflicting merge with %s over a subproject',
+    (_label, options, strategy) => {
+      describe('When both tools merge the side', () => {
+        it('Then they write the same new loose objects', async () => {
+          // Arrange
+          const sut = mergeBoth;
+
+          // Act
+          const result = await sut(SUBPROJECT, options, strategy);
+
+          // Assert
+          expect(result.oursObjects).toEqual(result.theirsObjects);
+        });
+      });
+    },
+  );
 
   describe.each([
     ['myers', 'merge', []],

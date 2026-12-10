@@ -10,9 +10,17 @@ import {
   type TreeLister,
   type TreeShift,
 } from '../../domain/merge/match-trees.js';
-import type { FilePath, ObjectId, TreeEntry } from '../../domain/objects/index.js';
+import {
+  emptyTreeOid,
+  FILE_MODE,
+  type FilePath,
+  type ObjectId,
+  type TreeEntry,
+  treeEntry,
+} from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { readTree } from './read-tree.js';
+import { writeTree } from './write-tree.js';
 
 const EMPTY_ENTRIES: ReadonlyArray<TreeEntry> = [];
 const EMPTY_FLAT: FlatTree = { entries: new Map() };
@@ -74,6 +82,41 @@ function applyShift<Tree extends FlatTree, Side extends Tree | undefined>(
   return extracted(side ?? EMPTY_FLAT, prefix) as Tree;
 }
 
+/**
+ * git's `splice_tree` writes one rewritten tree per level of the prefix, innermost first, and
+ * returns the spliced root. The flat map cannot express the empty subtree an absent side leaves,
+ * so the objects are derived from the real trees, not from `spliced`.
+ */
+async function writeSplicedTrees(
+  ctx: Context,
+  list: TreeLister,
+  level: ObjectId | undefined,
+  segments: ReadonlyArray<string>,
+  graft: ObjectId,
+): Promise<ObjectId> {
+  const [segment, ...rest] = segments;
+  if (segment === undefined) return graft;
+  const entries = await list(level);
+  const existing = entries.find((entry) => entry.name === segment);
+  const child = await writeSplicedTrees(ctx, list, existing?.id, rest, graft);
+  const others = entries.filter((entry) => entry.name !== segment);
+  return writeTree(ctx, [...others, treeEntry(FILE_MODE.DIRECTORY, segment, child)]);
+}
+
+async function writeSpliceFor(
+  ctx: Context,
+  list: TreeLister,
+  shift: TreeShift,
+  ours: ObjectId,
+  side: ObjectId | undefined,
+): Promise<void> {
+  if (shift.kind !== 'add') return;
+  const prefix = normalizedPrefix(shift.prefix);
+  // A prefix naming the root splices nothing: git leaves no tree with an empty entry name.
+  if (prefix === '') return;
+  await writeSplicedTrees(ctx, list, ours, prefix.split('/'), side ?? emptyTreeOid(ctx.hashConfig));
+}
+
 export interface ShiftableTree<Side extends FlatTree | undefined> {
   readonly tree: ObjectId | undefined;
   readonly flat: Side;
@@ -95,5 +138,6 @@ export const shiftMergeSide = async <Tree extends FlatTree, Side extends Tree | 
     subtreeShift === ''
       ? await shiftTree(list, ours.tree, side.tree)
       : await shiftTreeBy(list, ours.tree, side.tree, subtreeShift);
+  await writeSpliceFor(ctx, list, shift, ours.tree, side.tree);
   return applyShift(shift, ours.flat, side.flat);
 };
