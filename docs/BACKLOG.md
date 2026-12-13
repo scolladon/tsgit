@@ -59,7 +59,7 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | pre | **measurement** | ~~31.13 (a–e)~~ · ~~31.13 (performance page)~~ | — | prerequisite of rows 5a–6d: the published comparison dates from 2026-08-15 and is refreshed from the first green nightly, so no perf change can be judged until then |
 | 4a | **merge rules** | ~~32.43~~ | — | wrong-result in every tree-merge consumer (`merge`, picks, `revert`, `rebase`, `stash apply`); lands before row 5d rewrites the three-way walk, so the rewrite inherits its pins |
 | 4a2 | **virtual merge base** | ~~32.107~~ | L | data-integrity: a merge of two cross-merged branches silently drops one side's change; ranks above the wrong-result and refusal rows below, and lands before row 5d rewrites the three-way walk |
-| 4a3 | **reset** | 32.108 | S | data-integrity: `reset --hard` silently destroys an edit git refuses to touch; after 32.107 because it needs a skip-worktree bit set by hand |
+| 4a3 | **reset** | 32.108 | S | data-integrity: `reset --hard` silently destroys an edit git refuses to touch; after ~~32.107~~ because it needs a skip-worktree bit set by hand |
 | 4a4 | **merge renames** | 32.109 | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
 | 4a6 | **detached pick** | 32.111 | S | refusal mismatch on a common path: `cherry-pick` and `revert` refuse every detached HEAD where git picks onto it; own seam (`history-rewrite.ts`) and pins |
