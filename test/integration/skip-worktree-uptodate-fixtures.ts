@@ -86,12 +86,21 @@ const commitOnBranch = async (
   gitIn(repo, ['checkout', '-q', 'main']);
 };
 
-/** main = f, g, s/a, z; t1 edits f, s/a, z; t2 deletes f; t3 edits g; t4 edits f and adds n. */
-export const seedB = async (repo: string): Promise<void> => {
+const initRepository = (repo: string): void => {
   runGit(['init', '-q', '-b', 'main', repo]);
   gitIn(repo, ['config', 'user.name', 'A']);
   gitIn(repo, ['config', 'user.email', 'a@a']);
   gitIn(repo, ['config', 'merge.conflictStyle', 'merge']);
+};
+
+const commitAll = (repo: string, message: string): void => {
+  gitIn(repo, ['add', '-A']);
+  gitIn(repo, ['commit', '-qm', message]);
+};
+
+/** main = f, g, s/a, z; t1 edits f, s/a, z; t2 deletes f; t3 edits g; t4 edits f and adds n. */
+export const seedB = async (repo: string): Promise<void> => {
+  initRepository(repo);
   await writeFiles(repo, { f: 'base\n', g: 'g\n', 's/a': 'x\n', z: 'z\n' });
   gitIn(repo, ['add', '-A']);
   gitIn(repo, ['commit', '-qm', 'B']);
@@ -144,11 +153,17 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 const wholeSecondsAgo = (ageMs: number): Date =>
   new Date(Math.floor((Date.now() - ageMs) / 1000) * 1000);
 
+/** Exit 1 is git saying an unmerged entry could not be refreshed; the others were. */
+const refreshIndex = (repo: string): void => {
+  const refreshed = tryGitIn(repo, ['update-index', '-q', '--really-refresh']);
+  if (refreshed.exitCode > 1) throw new Error(refreshed.stderr);
+};
+
 /** Age every work file, refresh the index over them, then date the index now: no entry is racy. */
 export const settleNonRacy = async (repo: string): Promise<void> => {
   const past = wholeSecondsAgo(SETTLE_AGE_MS);
   for (const name of await workFiles(repo)) await utimes(path.join(repo, name), past, past);
-  gitIn(repo, ['update-index', '-q', '--really-refresh']);
+  refreshIndex(repo);
   const now = new Date();
   await utimes(path.join(repo, GIT_DIRECTORY, 'index'), now, now);
 };
@@ -280,5 +295,174 @@ export const createTwinFactory = async (prefix: string): Promise<TwinFactory> =>
       return { gitRepo, tsgitRepo };
     },
     dispose: () => removeTree(root, { recursive: true, force: true }),
+  };
+};
+
+export type Divergence = 'fast-forward' | 'diverged';
+
+/** main = f, k, g; `up` changes f and k; a diverged main also changes g. */
+export const seedUp =
+  (divergence: Divergence): Prepare =>
+  async (repo) => {
+    initRepository(repo);
+    await writeFiles(repo, { f: 'base\n', k: 'base\n', g: 'g\n' });
+    commitAll(repo, 'B');
+    gitIn(repo, ['checkout', '-q', '-b', 'up']);
+    await writeFiles(repo, { f: 'up\n', k: 'up\n' });
+    commitAll(repo, 'up');
+    gitIn(repo, ['checkout', '-q', 'main']);
+    if (divergence === 'diverged') {
+      await writeFiles(repo, { g: 'g2\n' });
+      commitAll(repo, 'main2');
+    }
+  };
+
+/** The bare copy a repository pulls from, under a root an HTTP backend can serve. */
+export const peerRootOf = (repo: string): string => `${repo}-peer`;
+
+const peerPathOf = (repo: string): string => path.join(peerRootOf(repo), 'peer.git');
+
+export const PEER_URL = 'https://example.com/peer.git';
+
+/** Points the repository's remote at the served peer, as a tsgit twin reaches it. */
+export const servePeer = (repo: string): void => {
+  gitIn(repo, ['remote', 'set-url', 'o', PEER_URL]);
+};
+
+/** `seedUp` plus a bare copy named `o` that pull fetches from, as the peer pair does. */
+export const seedUpWithRemote =
+  (divergence: Divergence): Prepare =>
+  async (repo) => {
+    await seedUp(divergence)(repo);
+    runGit(['clone', '-q', '--bare', repo, peerPathOf(repo)]);
+    gitIn(repo, ['remote', 'add', 'o', peerPathOf(repo)]);
+    gitIn(repo, ['config', 'pull.rebase', 'false']);
+  };
+
+/** main = f, k, c, g; `up` changes f, k and c; main changes g and c, so merging `up` stops on c. */
+export const seedMergeStop: Prepare = async (repo) => {
+  initRepository(repo);
+  await writeFiles(repo, { f: 'base\n', k: 'base\n', c: 'c\n', g: 'g\n' });
+  commitAll(repo, 'B');
+  gitIn(repo, ['checkout', '-q', '-b', 'up']);
+  await writeFiles(repo, { f: 'up\n', k: 'up\n', c: 'up\n' });
+  commitAll(repo, 'up');
+  gitIn(repo, ['checkout', '-q', 'main']);
+  await writeFiles(repo, { g: 'g2\n', c: 'main\n' });
+  commitAll(repo, 'main2');
+  tryGitIn(repo, ['merge', 'up']);
+};
+
+const lines = (first: string, last: string): string => `${first}\n2\n${last}\n`;
+
+/**
+ * topic = t1 (adds p), t2 (edits f and k last lines, conflicts with main on c), t3 (adds g);
+ * main edits the first lines of f and k and c. `rebase main` stops on t2 with f and k staged
+ * merged, g not yet applied.
+ */
+export const seedRebaseStop: Prepare = async (repo) => {
+  initRepository(repo);
+  await writeFiles(repo, { f: lines('1', '3'), k: lines('1', '3'), c: 'c\n' });
+  commitAll(repo, 'base');
+  gitIn(repo, ['checkout', '-q', '-b', 'topic']);
+  await writeFiles(repo, { p: 'p\n' });
+  commitAll(repo, 't1');
+  await writeFiles(repo, { f: lines('1', 'T'), k: lines('1', 'T'), c: 'topic\n' });
+  commitAll(repo, 't2');
+  await writeFiles(repo, { g: 'g\n' });
+  commitAll(repo, 't3');
+  gitIn(repo, ['checkout', '-q', 'main']);
+  await writeFiles(repo, { f: lines('M', '3'), k: lines('M', '3'), c: 'main\n' });
+  commitAll(repo, 'M');
+  gitIn(repo, ['checkout', '-q', 'topic']);
+  tryGitIn(repo, ['rebase', 'main']);
+};
+
+/**
+ * topic = c1 then a merge of `side` (s1 edits f, conflicts with main on k); main edits k.
+ * `rebase --rebase-merges main` stops on s1; once resolved, the todo continues with a reset
+ * that would rewind f to the onto commit's.
+ */
+export const seedRebaseMergesStop: Prepare = async (repo) => {
+  initRepository(repo);
+  await writeFiles(repo, { f: 'base\n', k: 'base\n' });
+  commitAll(repo, 'base');
+  gitIn(repo, ['checkout', '-q', '-b', 'topic']);
+  await writeFiles(repo, { c1: 'c1\n' });
+  commitAll(repo, 'c1');
+  gitIn(repo, ['checkout', '-q', '-b', 'side', 'main']);
+  await writeFiles(repo, { f: 'side\n', k: 'side\n' });
+  commitAll(repo, 's1');
+  gitIn(repo, ['checkout', '-q', 'topic']);
+  gitIn(repo, ['merge', '-q', '--no-ff', 'side', '-m', 'Merge side']);
+  gitIn(repo, ['checkout', '-q', 'main']);
+  await writeFiles(repo, { k: 'main\n' });
+  commitAll(repo, 'u1');
+  gitIn(repo, ['checkout', '-q', 'topic']);
+  tryGitIn(repo, ['rebase', '--rebase-merges', 'main']);
+};
+
+/** Resolve k, as the user would before `rebase --continue`. */
+export const resolveK: Mutation = async (repo) => {
+  await writeFiles(repo, { k: 'resolved\n' });
+  gitIn(repo, ['add', 'k']);
+};
+
+/** Cone checkout of `src`; docs/b.txt is gone from the work tree and flagged, then put back. */
+export const seedSparseMerge =
+  (restored: 'same' | 'edited'): Prepare =>
+  async (repo) => {
+    initRepository(repo);
+    gitIn(repo, ['config', 'sparse.expectFilesOutsideOfPatterns', 'true']);
+    await writeFiles(repo, { 'src/a.txt': 'base-a\n', 'docs/b.txt': 'base-b\n' });
+    commitAll(repo, 'base');
+    gitIn(repo, ['checkout', '-q', '-b', 'feature']);
+    gitIn(repo, ['rm', '-q', 'docs/b.txt']);
+    gitIn(repo, ['commit', '-qm', 'feature']);
+    gitIn(repo, ['checkout', '-q', 'main']);
+    gitIn(repo, ['sparse-checkout', 'set', '--cone', 'src']);
+    await writeFiles(repo, { 'src/a.txt': 'main-a\n' });
+    commitAll(repo, 'main');
+    await tickSecond();
+    await writeFiles(repo, { 'docs/b.txt': restored === 'same' ? 'base-b\n' : 'edited\n' });
+  };
+
+const STATE_FILES = [
+  'MERGE_HEAD',
+  'REBASE_HEAD',
+  'CHERRY_PICK_HEAD',
+  'rebase-merge/git-rebase-todo',
+  'rebase-merge/done',
+  'rebase-merge/end',
+  'rebase-merge/msgnum',
+  'rebase-merge/head-name',
+  'rebase-merge/onto',
+  'rebase-merge/orig-head',
+] as const;
+
+export interface OperationState {
+  readonly files: Readonly<Record<string, string>>;
+  readonly headTree: string;
+  readonly stashIndexTree: string;
+}
+
+const readOrEmpty = async (file: string): Promise<string> => {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw error;
+  }
+};
+
+/** What an interrupted operation leaves in `.git`, and the trees that stand in for commit ids. */
+export const operationState = async (repo: string): Promise<OperationState> => {
+  const contents = await Promise.all(
+    STATE_FILES.map((name) => readOrEmpty(path.join(repo, GIT_DIRECTORY, name))),
+  );
+  return {
+    files: Object.fromEntries(STATE_FILES.map((name, i) => [name, contents[i] ?? ''])),
+    headTree: optionalRev(repo, 'HEAD^{tree}'),
+    stashIndexTree: optionalRev(repo, 'refs/stash^2^{tree}'),
   };
 };

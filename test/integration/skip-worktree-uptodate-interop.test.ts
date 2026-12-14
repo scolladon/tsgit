@@ -12,9 +12,21 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/index.js';
+import { mergeAbort } from '../../src/application/commands/abort-merge.js';
 import { checkout } from '../../src/application/commands/checkout.js';
+import { mergeRun } from '../../src/application/commands/merge.js';
+import { pull } from '../../src/application/commands/pull.js';
+import {
+  rebaseAbort,
+  rebaseContinue,
+  rebaseRun,
+  rebaseSkip,
+} from '../../src/application/commands/rebase.js';
 import { reset } from '../../src/application/commands/reset.js';
+import { stashApply, stashPush } from '../../src/application/commands/stash.js';
 import { TsgitError, type TsgitErrorData } from '../../src/domain/error.js';
+import type { Context } from '../../src/ports/context.js';
+import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE } from './interop-helpers.js';
 import {
   absent,
@@ -30,10 +42,22 @@ import {
   gitIn,
   type Mutation,
   makeRacy,
+  type OperationState,
+  operationState,
+  type Prepare,
+  peerRootOf,
+  resolveK,
   rewriteSame,
   type Snapshot,
   seedB,
+  seedMergeStop,
+  seedRebaseMergesStop,
+  seedRebaseStop,
+  seedSparseMerge,
+  seedUp,
+  seedUpWithRemote,
   sequence,
+  servePeer,
   settleNonRacy,
   snapshot,
   type TwinFactory,
@@ -380,6 +404,428 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
 
         it(
           'Then the index bits, work tree, HEAD, ORIG_HEAD and stash end identical',
+          async () => {
+            // Arrange
+            const sut = outcomeOnce;
+
+            // Act
+            const result = await sut();
+
+            // Assert
+            expect(result.tsgitState).toEqual(result.gitState);
+          },
+          TWIN_TIMEOUT_MS,
+        );
+      });
+    });
+  },
+);
+
+const FILES_OF_UP = ['f', 'k'];
+
+type Compared = 'ids' | 'trees';
+type Settling = 'settled' | 'as-seeded';
+
+interface Consumer {
+  readonly label: string;
+  readonly seed: Prepare;
+  readonly before?: Mutation;
+  readonly settling?: Settling;
+  readonly flag?: Flag;
+  readonly paths?: ReadonlyArray<string>;
+  readonly mutate?: Mutation;
+  readonly git: ReadonlyArray<string>;
+  readonly tsgit: (ctx: Context) => Promise<unknown>;
+  readonly gitExit: number;
+  readonly code?: string;
+  readonly refusal?: Refusal;
+  readonly refusalData?: (refusal: Refusal) => object;
+  readonly remote?: 'peer';
+  readonly compared?: Compared;
+}
+
+const prepareConsumer =
+  (consumer: Consumer) =>
+  async (repo: string): Promise<void> => {
+    await consumer.seed(repo);
+    await consumer.before?.(repo);
+    if (consumer.settling === 'as-seeded') return;
+    await settleNonRacy(repo);
+    flagPaths(repo, consumer.flag ?? 'skip-worktree', consumer.paths ?? FILES_OF_UP);
+    await consumer.mutate?.(repo);
+  };
+
+interface Refusal {
+  readonly localChanges: ReadonlyArray<string>;
+  readonly untracked: ReadonlyArray<string>;
+}
+
+const LOCAL_BLOCK = /^error: Your local changes to the following files would be overwritten by /;
+const UNTRACKED_BLOCK =
+  /^error: The following untracked working tree files would be overwritten by /;
+
+const refusalOfStderr = (stderr: string): Refusal => {
+  const single = gitRefusedPath(stderr);
+  if (single !== undefined) return { localChanges: [single], untracked: [] };
+  const groups: Record<'localChanges' | 'untracked', string[]> = {
+    localChanges: [],
+    untracked: [],
+  };
+  let current: string[] | undefined;
+  for (const line of stderr.split('\n')) {
+    if (LOCAL_BLOCK.test(line)) current = groups.localChanges;
+    else if (UNTRACKED_BLOCK.test(line)) current = groups.untracked;
+    else if (line.startsWith('\t')) current?.push(line.slice(1));
+    else current = undefined;
+  }
+  return groups;
+};
+
+interface ConsumerOutcome {
+  readonly gitExit: number;
+  readonly gitRefusal: Refusal;
+  readonly tsgitData: TsgitErrorData | undefined;
+  readonly gitState: ConsumerState;
+  readonly tsgitState: ConsumerState;
+}
+
+interface ConsumerState {
+  readonly snapshot: Snapshot;
+  readonly operation: OperationState;
+}
+
+const consumerStateOf = async (repo: string, compared: Compared): Promise<ConsumerState> => {
+  const taken = await snapshot(repo);
+  const operation = await operationState(repo);
+  if (compared === 'ids') return { snapshot: taken, operation };
+  return { snapshot: { ...taken, head: '', origHead: '' }, operation };
+};
+
+const contextOf = (repo: string, remote: Consumer['remote']): Context => {
+  const ctx = createNodeContext({ workDir: repo });
+  return remote === undefined ? ctx : { ...ctx, transport: backendTransport(peerRootOf(repo)) };
+};
+
+const tsgitDataOf = async (
+  repo: string,
+  act: (ctx: Context) => Promise<unknown>,
+  remote: Consumer['remote'],
+): Promise<TsgitErrorData | undefined> => {
+  try {
+    await act(contextOf(repo, remote));
+    return undefined;
+  } catch (error) {
+    if (error instanceof TsgitError) return error.data;
+    throw error;
+  }
+};
+
+const runConsumer = async (twins: TwinFactory, consumer: Consumer): Promise<ConsumerOutcome> => {
+  const { gitRepo, tsgitRepo } = await twins.make(prepareConsumer(consumer));
+  const compared = consumer.compared ?? 'ids';
+  const gitResult = tryGitIn(gitRepo, consumer.git);
+  if (consumer.remote === 'peer') servePeer(tsgitRepo);
+  const tsgitData = await tsgitDataOf(tsgitRepo, consumer.tsgit, consumer.remote);
+  return {
+    gitExit: gitResult.exitCode,
+    gitRefusal: consumer.refusal ?? refusalOfStderr(gitResult.stderr),
+    tsgitData,
+    gitState: await consumerStateOf(gitRepo, compared),
+    tsgitState: await consumerStateOf(tsgitRepo, compared),
+  };
+};
+
+const withPaths = (refusal: Refusal): object => ({ ...refusal, paths: refusal.localChanges });
+const keep = (refusal: Refusal): object => refusal;
+const CONTINUE = ['-c', 'core.editor=true', 'rebase', '--continue'];
+const staged =
+  (name: string): Mutation =>
+  async (repo) => {
+    await edit(name)(repo);
+    gitIn(repo, ['add', name]);
+  };
+const BOTH_EDITED = edit('f', 'k');
+const BOTH_REWRITTEN = sequence(rewriteSame('f'), rewriteSame('k'));
+const STASHED: Prepare = async (repo) => {
+  await seedUp('fast-forward')(repo);
+  await edit('f')(repo);
+  gitIn(repo, ['stash', 'push', '-q']);
+};
+
+const CONSUMERS: ReadonlyArray<Consumer> = [
+  {
+    label: 'rebase --abort over flagged edited files',
+    seed: seedRebaseStop,
+    mutate: BOTH_EDITED,
+    git: ['rebase', '--abort'],
+    tsgit: rebaseAbort,
+    gitExit: 128,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'rebase --abort over flagged edited files and an untracked file',
+    seed: seedRebaseStop,
+    mutate: sequence(BOTH_EDITED, untrackedFile('g', 'mine\n')),
+    git: ['rebase', '--abort'],
+    tsgit: rebaseAbort,
+    gitExit: 128,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'rebase --skip over flagged edited files',
+    seed: seedRebaseStop,
+    mutate: BOTH_EDITED,
+    git: ['rebase', '--skip'],
+    tsgit: rebaseSkip,
+    gitExit: 128,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'rebase --continue into a reset step over a flagged edited file',
+    seed: seedRebaseMergesStop,
+    paths: ['f'],
+    mutate: sequence(resolveK, edit('f')),
+    git: CONTINUE,
+    tsgit: rebaseContinue,
+    gitExit: 1,
+    code: 'WORKING_TREE_DIRTY',
+    refusal: { localChanges: ['f'], untracked: [] },
+    compared: 'trees',
+  },
+  {
+    label: 'stash push over a flagged staged edited file',
+    seed: seedUp('fast-forward'),
+    before: staged('f'),
+    paths: FILES_OF_UP,
+    mutate: edit('f', 'g'),
+    git: ['stash', 'push'],
+    tsgit: stashPush,
+    gitExit: 128,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'reset --hard HEAD over a flagged staged edited file',
+    seed: seedUp('fast-forward'),
+    before: staged('f'),
+    mutate: edit('f', 'g'),
+    git: ['reset', '-q', '--hard', 'HEAD'],
+    tsgit: (ctx) => reset(ctx, { mode: 'hard', rev: 'HEAD' }),
+    gitExit: 128,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'merge --abort over flagged edited files',
+    seed: seedMergeStop,
+    mutate: BOTH_EDITED,
+    git: ['merge', '--abort'],
+    tsgit: mergeAbort,
+    gitExit: 128,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'true merge over flagged edited files',
+    seed: seedUp('diverged'),
+    mutate: BOTH_EDITED,
+    git: ['merge', '-m', 'm', 'up'],
+    tsgit: (ctx) => mergeRun(ctx, { rev: 'up', message: 'm' }),
+    gitExit: 2,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'true merge over flagged clean files',
+    seed: seedUp('diverged'),
+    git: ['merge', '-m', 'm', 'up'],
+    tsgit: (ctx) => mergeRun(ctx, { rev: 'up', message: 'm' }),
+    gitExit: 0,
+    compared: 'trees',
+  },
+  {
+    label: 'fast-forward merge over flagged clean files',
+    seed: seedUp('fast-forward'),
+    git: ['merge', 'up'],
+    tsgit: (ctx) => mergeRun(ctx, { rev: 'up' }),
+    gitExit: 0,
+  },
+  {
+    label: 'checkout over flagged clean files',
+    seed: seedUp('fast-forward'),
+    git: ['checkout', '-q', 'up'],
+    tsgit: (ctx) => checkout(ctx, { rev: 'up' }),
+    gitExit: 0,
+  },
+  {
+    label: 'checkout over flagged files rewritten with the same bytes',
+    seed: seedUp('fast-forward'),
+    mutate: BOTH_REWRITTEN,
+    git: ['checkout', '-q', 'up'],
+    tsgit: (ctx) => checkout(ctx, { rev: 'up' }),
+    gitExit: 1,
+    code: 'CHECKOUT_OVERWRITE_DIRTY',
+  },
+  {
+    label: 'true merge over flagged files rewritten with the same bytes',
+    seed: seedUp('diverged'),
+    mutate: BOTH_REWRITTEN,
+    git: ['merge', '-m', 'm', 'up'],
+    tsgit: (ctx) => mergeRun(ctx, { rev: 'up', message: 'm' }),
+    gitExit: 2,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'fast-forward merge over flagged files rewritten with the same bytes',
+    seed: seedUp('fast-forward'),
+    mutate: BOTH_REWRITTEN,
+    git: ['merge', 'up'],
+    tsgit: (ctx) => mergeRun(ctx, { rev: 'up' }),
+    gitExit: 1,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'checkout over unflagged files rewritten with the same bytes',
+    seed: seedUp('fast-forward'),
+    paths: [],
+    mutate: BOTH_REWRITTEN,
+    git: ['checkout', '-q', 'up'],
+    tsgit: (ctx) => checkout(ctx, { rev: 'up' }),
+    gitExit: 0,
+  },
+  {
+    label: 'checkout over flagged edited files',
+    seed: seedUp('fast-forward'),
+    mutate: BOTH_EDITED,
+    git: ['checkout', '-q', 'up'],
+    tsgit: (ctx) => checkout(ctx, { rev: 'up' }),
+    gitExit: 1,
+    code: 'CHECKOUT_OVERWRITE_DIRTY',
+  },
+  {
+    label: 'stash apply over a flagged edited file',
+    seed: STASHED,
+    mutate: BOTH_EDITED,
+    git: ['stash', 'apply'],
+    tsgit: (ctx) => stashApply(ctx),
+    gitExit: 128,
+    code: 'STASH_APPLY_WOULD_OVERWRITE',
+    refusalData: withPaths,
+  },
+  {
+    label: 'stash apply over a flagged file rewritten with the same bytes',
+    seed: STASHED,
+    mutate: BOTH_REWRITTEN,
+    git: ['stash', 'apply'],
+    tsgit: (ctx) => stashApply(ctx),
+    gitExit: 128,
+    code: 'STASH_APPLY_WOULD_OVERWRITE',
+    refusalData: withPaths,
+  },
+  {
+    label: 'rebase --autostash over flagged edited files',
+    seed: seedUp('diverged'),
+    mutate: BOTH_EDITED,
+    git: ['rebase', '--autostash', 'up'],
+    tsgit: (ctx) => rebaseRun(ctx, { upstream: 'up', autostash: true }),
+    gitExit: 1,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'merge --autostash over flagged edited files',
+    seed: seedUp('diverged'),
+    mutate: BOTH_EDITED,
+    git: ['merge', '--autostash', '-m', 'm', 'up'],
+    tsgit: (ctx) => mergeRun(ctx, { rev: 'up', message: 'm', autostash: true }),
+    gitExit: 2,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'pull fast-forward over flagged clean files',
+    seed: seedUpWithRemote('fast-forward'),
+    remote: 'peer',
+    git: ['pull', '-q', 'o', 'up'],
+    tsgit: (ctx) => pull(ctx, { remote: 'o', ref: 'up' }),
+    gitExit: 0,
+  },
+  {
+    label: 'pull fast-forward over flagged files rewritten with the same bytes',
+    seed: seedUpWithRemote('fast-forward'),
+    remote: 'peer',
+    mutate: BOTH_REWRITTEN,
+    git: ['pull', '-q', 'o', 'up'],
+    tsgit: (ctx) => pull(ctx, { remote: 'o', ref: 'up' }),
+    gitExit: 1,
+    code: 'WORKING_TREE_DIRTY',
+  },
+  ...(['resolve', 'ort'] as const).flatMap((strategy) =>
+    (['same', 'edited'] as const).map(
+      (restored): Consumer => ({
+        label: `${strategy} merge over a file outside the cone put back ${restored}`,
+        seed: seedSparseMerge(restored),
+        settling: 'as-seeded',
+        git: ['merge', '-q', '-s', strategy, '-m', 'm', 'feature'],
+        tsgit: (ctx) => mergeRun(ctx, { rev: 'feature', strategy, message: 'm' }),
+        gitExit: 0,
+        compared: 'trees',
+      }),
+    ),
+  ),
+];
+
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'the other consumers of a flagged entry',
+  () => {
+    let twins: TwinFactory;
+
+    beforeAll(async () => {
+      twins = await createTwinFactory('tsgit-uptodate-consumers-');
+    });
+
+    afterAll(async () => {
+      await twins.dispose();
+    });
+
+    describe.each(CONSUMERS)('Given $label', (consumer) => {
+      describe('When git and tsgit run it', () => {
+        let outcome: Promise<ConsumerOutcome> | undefined;
+        const outcomeOnce = (): Promise<ConsumerOutcome> => {
+          outcome ??= runConsumer(twins, consumer);
+          return outcome;
+        };
+
+        it(
+          'Then git behaves as the row pins',
+          async () => {
+            // Arrange
+            const sut = outcomeOnce;
+
+            // Act
+            const result = await sut();
+
+            // Assert
+            expect(result.gitExit).toBe(consumer.gitExit);
+          },
+          TWIN_TIMEOUT_MS,
+        );
+
+        it(
+          'Then tsgit refuses with the paths git names, or does not refuse when git does not',
+          async () => {
+            // Arrange
+            const sut = outcomeOnce;
+
+            // Act
+            const result = await sut();
+
+            // Assert
+            expect(result.tsgitData).toEqual(
+              consumer.code === undefined
+                ? undefined
+                : { code: consumer.code, ...(consumer.refusalData ?? keep)(result.gitRefusal) },
+            );
+          },
+          TWIN_TIMEOUT_MS,
+        );
+
+        it(
+          'Then the index bits, work tree, refs and operation state end identical',
           async () => {
             // Arrange
             const sut = outcomeOnce;
