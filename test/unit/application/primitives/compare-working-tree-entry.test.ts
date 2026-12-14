@@ -125,6 +125,26 @@ describe('compareWorkingTreeEntry', () => {
     });
   });
 
+  describe('Given a skip-worktree file whose cached stat drifted over identical content', () => {
+    describe('When comparing the entry to the working tree', () => {
+      it("Then returns 'unchanged'", async () => {
+        // Arrange
+        const { ctx, entry } = await seedFile('a.txt', 'hello\n');
+        const drifted = {
+          ...entry,
+          mtimeSeconds: entry.mtimeSeconds - 5,
+          flags: { ...entry.flags, skipWorktree: true },
+        };
+
+        // Act
+        const result = await compareWorkingTreeEntry(ctx, drifted);
+
+        // Assert
+        expect(result).toBe('unchanged');
+      });
+    });
+  });
+
   describe('Given a staged file whose working content changed', () => {
     describe('When comparing the entry to the working tree', () => {
       it("Then returns 'modified'", async () => {

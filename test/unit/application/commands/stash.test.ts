@@ -5156,7 +5156,7 @@ describe('stash push over a skip-worktree file edited in the work tree', () => {
     return ctx;
   };
 
-  describe('Given f staged, skip-worktree and edited and g edited, autostashing', () => {
+  describe('Given f staged, skip-worktree and edited and g edited, with an autostash', () => {
     describe('When stash push runs', () => {
       it('Then it refuses naming f, refs/stash holds the new stash, and the index and both work files are unchanged', async () => {
         // Arrange

@@ -42,7 +42,7 @@ import {
 } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import type { FileStat } from '../../ports/file-system.js';
-import { isStaleAssumedEntry } from './compare-working-tree-entry.js';
+import { isStaleCheatingEntry } from './compare-working-tree-entry.js';
 import type { Changeset, ChangesetEntry } from './compute-changeset.js';
 import { readConfig } from './config-read.js';
 import type { CheckoutMetadata } from './internal/apply-smudge-filter.js';
@@ -287,16 +287,16 @@ const survivorClash = async (
   return (await holdsSurvivor(ctx, absPath, scope)) ? { class: 'untracked', path } : undefined;
 };
 
-// git's verify_uptodate ignores CE_VALID and refresh skips such an entry, so any drift of its
-// cached stat counts as a change before the content is looked at.
-const staleAssumedEntry = async (
+// git's verify_uptodate ignores CE_VALID and CE_SKIP_WORKTREE, and refresh skips such an entry,
+// so any drift of its cached stat counts as a change before the content is looked at.
+const staleCheatingEntry = async (
   scope: ClashScope,
   path: FilePath,
   stat: FileStat,
   check: StatCheck,
 ): Promise<boolean> => {
   const tracked = await scope.tracked(path);
-  return tracked !== undefined && isStaleAssumedEntry(tracked.entry, stat, check);
+  return tracked !== undefined && isStaleCheatingEntry(tracked.entry, stat, check);
 };
 
 const changedBeforeContent = async (
@@ -306,7 +306,7 @@ const changedBeforeContent = async (
   scope: ClashScope,
 ): Promise<boolean> =>
   modeChanged(probe, entry.previousMode, stat) ||
-  (await staleAssumedEntry(scope, entry.path, stat, probe.statCheck));
+  (await staleCheatingEntry(scope, entry.path, stat, probe.statCheck));
 
 // A removal never reaches past a symlinked leading directory, so nothing there is lost to it.
 const evaluateUnversionedPath = async (

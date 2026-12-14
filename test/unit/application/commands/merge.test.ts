@@ -4134,19 +4134,27 @@ describe('merge — sparse checkout', () => {
       });
     });
 
-    describe('When merge runs with the resolve strategy and the file is clean', () => {
-      it('Then the file stays and leaves the index', async () => {
+    describe('When merge runs with the resolve strategy over the file rewritten with its recorded bytes', () => {
+      it('Then it refuses, its stat being stale, and the file and the index stay', async () => {
         // Arrange
         const ctx = await seedHidden('diverged');
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/docs/b.txt`, 'base-b\n');
+        const hiddenEntries = (await readIndex(ctx)).entries.map((e) => e.path);
         const sut = mergeRun;
 
         // Act
-        await sut(ctx, { rev: 'feature', author, strategy: 'resolve' });
+        const refusal = await sut(ctx, { rev: 'feature', author, strategy: 'resolve' }).catch(
+          (err: unknown) => err,
+        );
 
         // Assert
+        expect(refusal).toBeInstanceOf(TsgitError);
+        expect((refusal as TsgitError).data).toEqual({
+          code: 'MERGE_STRATEGY_FAILED',
+          strategy: 'resolve',
+        });
         expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/docs/b.txt`)).toBe('base-b\n');
-        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(['src/a.txt']);
+        expect((await readIndex(ctx)).entries.map((e) => e.path)).toEqual(hiddenEntries);
       });
     });
   });

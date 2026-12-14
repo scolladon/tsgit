@@ -1126,11 +1126,13 @@ describe('findWouldOverwrite stat cache', () => {
   });
 
   describe.each([
-    ['untouched', 0, []],
-    ['touched without a content change', 5, ['a']],
+    ['assume-valid', 'untouched', 0, [], { assumeValid: true }],
+    ['assume-valid', 'touched without a content change', 5, ['a'], { assumeValid: true }],
+    ['skip-worktree', 'untouched', 0, [], { skipWorktree: true }],
+    ['skip-worktree', 'touched without a content change', 5, ['a'], { skipWorktree: true }],
   ] as const)(
-    'Given an assume-valid file %s since the index recorded it',
-    (_label, recordedSecondsBehind, expected) => {
+    'Given a %s file %s since the index recorded it',
+    (_flag, _label, recordedSecondsBehind, expected, flags) => {
       describe('When the changed set names the path', () => {
         it(`Then the local changes are ${JSON.stringify(expected)}, as git compares the stat alone`, async () => {
           // Arrange
@@ -1146,7 +1148,7 @@ describe('findWouldOverwrite stat cache', () => {
           const entry = {
             ...recorded,
             mtimeSeconds: recorded.mtimeSeconds - recordedSecondsBehind,
-            flags: { ...STAGE0_FLAGS, assumeValid: true },
+            flags: { ...STAGE0_FLAGS, ...flags },
           };
           const index = {
             ...indexOf([entry]),
