@@ -114523,7 +114523,31 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "git's one-way-merge reset: a no-op entry (the index already records the target) whose\nwork-tree path is not up to date, whether absent, changed or unreachable, is rewritten.\nAn up-to-date entry is left alone and a skip-worktree entry is never judged.\nDefault "
+										"text": "git's one-way-merge reset: a no-op entry (the index already records the target) whose\nwork-tree path is not up to date, whether absent, changed or unreachable, is rewritten.\nAn up-to-date entry is left alone and a skip-worktree entry is never judged.\nWith no "
+									},
+									{
+										"kind": "code",
+										"text": "`paths`"
+									},
+									{
+										"kind": "text",
+										"text": ", a skip-worktree or assume-unchanged entry the target replaces or removes\nrefuses "
+									},
+									{
+										"kind": "code",
+										"text": "`CHECKOUT_OVERWRITE_DIRTY`"
+									},
+									{
+										"kind": "text",
+										"text": " before any write when its work-tree path is not up to\ndate, as git's "
+									},
+									{
+										"kind": "code",
+										"text": "`verify_uptodate`"
+									},
+									{
+										"kind": "text",
+										"text": " does.\nDefault "
 									},
 									{
 										"kind": "code",

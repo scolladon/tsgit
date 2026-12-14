@@ -70,6 +70,38 @@ const writeNestedTree = async (
   return writeTree(ctx, rootEntries);
 };
 
+type TestContext = Awaited<ReturnType<typeof buildSeededContext>>;
+
+const refusalOf = async (run: () => Promise<unknown>): Promise<TsgitError> => {
+  try {
+    await run();
+  } catch (error) {
+    if (error instanceof TsgitError) return error;
+    throw error;
+  }
+  throw new Error('expected a refusal');
+};
+
+const indexOf = async (
+  _ctx: TestContext,
+  entries: ReadonlyArray<IndexEntry>,
+): Promise<GitIndex> => ({ ...EMPTY_INDEX, entries });
+
+/** An entry whose stat fields are the work file's own, so only the content can differ. */
+const flaggedEntry = async (
+  ctx: TestContext,
+  path: string,
+  id: ObjectId,
+  flags: Partial<IndexEntry['flags']>,
+): Promise<IndexEntry> => {
+  const stat = await ctx.fs.lstat(`${ctx.layout.workDir}/${path}`);
+  return {
+    ...makeIndexEntry(path, id),
+    ...recordedStatOf(stat),
+    flags: { ...STAGE0_FLAGS, ...flags },
+  };
+};
+
 describe('materializeTree', () => {
   describe('Given a tree holding �.txt and 😀.txt', () => {
     describe('When materializeTree runs', () => {
@@ -252,9 +284,41 @@ describe('materializeTree', () => {
     });
   });
 
-  describe('Given an assume-unchanged entry whose id differs from the target AND forceRewriteAll', () => {
-    describe('When materializeTree runs', () => {
-      it('Then the rewritten entry carries fresh flags', async () => {
+  describe('Given a flagged entry whose id differs from the target AND forceRewriteAll', () => {
+    describe('When the entry is stat-clean', () => {
+      it.each([
+        ['assumeValid', { assumeValid: true }],
+        ['skipWorktree', { skipWorktree: true }],
+      ] as const)('Then the %s entry is rewritten with fresh flags', async (_name, flags) => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const oldId = await writeBlob(ctx, 'old');
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'a.txt' as FilePath, blobId),
+        ]);
+        await ctx.fs.write(`${ctx.layout.workDir}/a.txt`, new TextEncoder().encode('old'));
+        const index = await indexOf(ctx, [await flaggedEntry(ctx, 'a.txt', oldId, flags)]);
+        const sut = materializeTree;
+
+        // Act
+        const result = await sut(ctx, {
+          targetTree: treeId,
+          currentIndex: index,
+          force: true,
+          forceRewriteAll: true,
+        });
+
+        // Assert
+        expect(result.newIndexEntries.map((e) => e.flags.assumeValid)).toEqual([false]);
+        expect(new TextDecoder().decode(await ctx.fs.read(`${ctx.layout.workDir}/a.txt`))).toBe(
+          'committed',
+        );
+      });
+    });
+
+    describe('When the file is not up to date', () => {
+      it('Then it refuses naming the path and keeps the work file', async () => {
         // Arrange
         const ctx = await buildSeededContext();
         const oldId = await writeBlob(ctx, 'old');
@@ -268,9 +332,48 @@ describe('materializeTree', () => {
           entries: [{ ...assumed, flags: { ...assumed.flags, assumeValid: true } }],
         };
         await ctx.fs.write(`${ctx.layout.workDir}/a.txt`, new TextEncoder().encode('old'));
+        const sut = materializeTree;
 
         // Act
-        const result = await materializeTree(ctx, {
+        const error = await refusalOf(() =>
+          sut(ctx, {
+            targetTree: treeId,
+            currentIndex: index,
+            force: true,
+            forceRewriteAll: true,
+          }),
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['a.txt'],
+          untracked: [],
+        });
+        expect(new TextDecoder().decode(await ctx.fs.read(`${ctx.layout.workDir}/a.txt`))).toBe(
+          'old',
+        );
+      });
+    });
+  });
+
+  describe('Given an assume-unchanged entry whose mode differs from the target AND forceRewriteAll', () => {
+    describe('When the entry is stat-clean', () => {
+      it('Then the rewritten entry carries fresh flags', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.EXECUTABLE, 'a.txt' as FilePath, blobId),
+        ]);
+        await ctx.fs.write(`${ctx.layout.workDir}/a.txt`, new TextEncoder().encode('committed'));
+        const index = await indexOf(ctx, [
+          await flaggedEntry(ctx, 'a.txt', blobId, { assumeValid: true }),
+        ]);
+        const sut = materializeTree;
+
+        // Act
+        const result = await sut(ctx, {
           targetTree: treeId,
           currentIndex: index,
           force: true,
@@ -281,11 +384,9 @@ describe('materializeTree', () => {
         expect(result.newIndexEntries.map((e) => e.flags.assumeValid)).toEqual([false]);
       });
     });
-  });
 
-  describe('Given an assume-unchanged entry whose mode differs from the target AND forceRewriteAll', () => {
-    describe('When materializeTree runs', () => {
-      it('Then the rewritten entry carries fresh flags', async () => {
+    describe('When the file is not up to date', () => {
+      it('Then it refuses naming the path', async () => {
         // Arrange
         const ctx = await buildSeededContext();
         const blobId = await writeBlob(ctx, 'committed');
@@ -298,17 +399,312 @@ describe('materializeTree', () => {
           entries: [{ ...assumed, flags: { ...assumed.flags, assumeValid: true } }],
         };
         await ctx.fs.write(`${ctx.layout.workDir}/a.txt`, new TextEncoder().encode('committed'));
+        const sut = materializeTree;
 
         // Act
-        const result = await materializeTree(ctx, {
+        const error = await refusalOf(() =>
+          sut(ctx, {
+            targetTree: treeId,
+            currentIndex: index,
+            force: true,
+            forceRewriteAll: true,
+          }),
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['a.txt'],
+          untracked: [],
+        });
+      });
+    });
+  });
+
+  describe('Given a forced one-way materialise over flagged entries the target replaces', () => {
+    const edited = async (
+      ctx: TestContext,
+      path: string,
+      content: string,
+      flags: Partial<IndexEntry['flags']>,
+    ): Promise<IndexEntry> => {
+      const id = await writeBlob(ctx, 'old');
+      await ctx.fs.write(`${ctx.layout.workDir}/${path}`, new TextEncoder().encode(content));
+      return { ...makeIndexEntry(path, id), flags: { ...STAGE0_FLAGS, ...flags } };
+    };
+    const FORCED = { force: true, forceRewriteAll: true } as const;
+
+    describe('When the target changes an edited skip-worktree file', () => {
+      it('Then it refuses naming the path and the file keeps its edit', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'a.txt' as FilePath, blobId),
+        ]);
+        const index = await indexOf(ctx, [
+          await edited(ctx, 'a.txt', 'edited', { skipWorktree: true }),
+        ]);
+        const sut = materializeTree;
+
+        // Act
+        const error = await refusalOf(() =>
+          sut(ctx, { targetTree: treeId, currentIndex: index, ...FORCED }),
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['a.txt'],
+          untracked: [],
+        });
+        expect(new TextDecoder().decode(await ctx.fs.read(`${ctx.layout.workDir}/a.txt`))).toBe(
+          'edited',
+        );
+      });
+    });
+
+    describe('When the target deletes an edited skip-worktree file', () => {
+      it('Then it refuses naming the path and the file stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const treeId = await writeTree(ctx, []);
+        const index = await indexOf(ctx, [
+          await edited(ctx, 'a.txt', 'edited', { skipWorktree: true }),
+        ]);
+        const sut = materializeTree;
+
+        // Act
+        const error = await refusalOf(() =>
+          sut(ctx, { targetTree: treeId, currentIndex: index, ...FORCED }),
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['a.txt'],
+          untracked: [],
+        });
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/a.txt`)).toBe(true);
+      });
+    });
+
+    describe('When three edited flagged files are replaced', () => {
+      it('Then the refusal lists them sorted', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'a' as FilePath, blobId),
+          treeEntry(FILE_MODE.REGULAR, 'b' as FilePath, blobId),
+          treeEntry(FILE_MODE.REGULAR, 'c' as FilePath, blobId),
+        ]);
+        const index = await indexOf(
+          ctx,
+          await Promise.all(
+            ['c', 'a', 'b'].map((p) => edited(ctx, p, 'edited', { skipWorktree: true })),
+          ).then((entries) => entries.sort((x, y) => (x.path < y.path ? -1 : 1))),
+        );
+        const sut = materializeTree;
+
+        // Act
+        const error = await refusalOf(() =>
+          sut(ctx, { targetTree: treeId, currentIndex: index, ...FORCED }),
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['a', 'b', 'c'],
+          untracked: [],
+        });
+      });
+    });
+
+    describe('When the restore is scoped to paths', () => {
+      it('Then the edited flagged file is overwritten without refusal', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'a.txt' as FilePath, blobId),
+        ]);
+        const index = await indexOf(ctx, [
+          await edited(ctx, 'a.txt', 'edited', { skipWorktree: true }),
+        ]);
+        const sut = materializeTree;
+
+        // Act
+        const result = await sut(ctx, {
           targetTree: treeId,
           currentIndex: index,
-          force: true,
-          forceRewriteAll: true,
+          ...FORCED,
+          paths: new Set(['a.txt' as FilePath]),
         });
 
         // Assert
-        expect(result.newIndexEntries.map((e) => e.flags.assumeValid)).toEqual([false]);
+        expect(result.written).toBe(1);
+        expect(new TextDecoder().decode(await ctx.fs.read(`${ctx.layout.workDir}/a.txt`))).toBe(
+          'committed',
+        );
+      });
+    });
+
+    describe('When forceRewriteAll is off', () => {
+      it('Then the edited flagged file is overwritten without refusal', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'a.txt' as FilePath, blobId),
+        ]);
+        const index = await indexOf(ctx, [
+          await edited(ctx, 'a.txt', 'edited', { skipWorktree: true }),
+        ]);
+        const sut = materializeTree;
+
+        // Act
+        const result = await sut(ctx, { targetTree: treeId, currentIndex: index, force: true });
+
+        // Assert
+        expect(result.written).toBe(1);
+      });
+    });
+
+    describe('When force is off', () => {
+      it('Then the edited path is listed once', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'a.txt' as FilePath, blobId),
+        ]);
+        const index = await indexOf(ctx, [
+          await edited(ctx, 'a.txt', 'edited', { assumeValid: true }),
+        ]);
+        const sut = materializeTree;
+
+        // Act
+        const error = await refusalOf(() =>
+          sut(ctx, { targetTree: treeId, currentIndex: index, forceRewriteAll: true }),
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['a.txt'],
+          untracked: [],
+        });
+      });
+    });
+
+    describe('When sparse checkout excludes the edited flagged path', () => {
+      it('Then it does not refuse and the entry stays skip-worktree', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'a.txt' as FilePath, blobId),
+        ]);
+        const index = await indexOf(ctx, [
+          await edited(ctx, 'a.txt', 'edited', { skipWorktree: true }),
+        ]);
+        const sut = materializeTree;
+
+        // Act
+        const result = await sut(ctx, {
+          targetTree: treeId,
+          currentIndex: index,
+          ...FORCED,
+          sparse: () => false,
+        });
+
+        // Assert
+        expect(result.newIndexEntries.map((e) => e.flags.skipWorktree)).toEqual([true]);
+      });
+    });
+
+    describe('When sparse checkout includes the edited flagged path', () => {
+      it('Then it refuses naming the path', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'a.txt' as FilePath, blobId),
+        ]);
+        const index = await indexOf(ctx, [
+          await edited(ctx, 'a.txt', 'edited', { skipWorktree: true }),
+        ]);
+        const sut = materializeTree;
+
+        // Act
+        const error = await refusalOf(() =>
+          sut(ctx, { targetTree: treeId, currentIndex: index, ...FORCED, sparse: () => true }),
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['a.txt'],
+          untracked: [],
+        });
+      });
+    });
+
+    describe('When untracked occupants are protected', () => {
+      it('Then one refusal carries the flagged path and the untracked one', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'f' as FilePath, blobId),
+          treeEntry(FILE_MODE.REGULAR, 'g' as FilePath, blobId),
+        ]);
+        const index = await indexOf(ctx, [
+          await edited(ctx, 'f', 'edited', { skipWorktree: true }),
+        ]);
+        await ctx.fs.write(`${ctx.layout.workDir}/g`, new TextEncoder().encode('mine'));
+        const sut = materializeTree;
+
+        // Act
+        const error = await refusalOf(() =>
+          sut(ctx, {
+            targetTree: treeId,
+            currentIndex: index,
+            ...FORCED,
+            untrackedOccupants: 'protect',
+          }),
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['f'],
+          untracked: ['g'],
+        });
+      });
+    });
+
+    describe('When the flagged file is up to date', () => {
+      it('Then the target is written without refusal', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const oldId = await writeBlob(ctx, 'old');
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'a.txt' as FilePath, blobId),
+        ]);
+        await ctx.fs.write(`${ctx.layout.workDir}/a.txt`, new TextEncoder().encode('old'));
+        const index = await indexOf(ctx, [
+          await flaggedEntry(ctx, 'a.txt', oldId, { skipWorktree: true }),
+        ]);
+        const sut = materializeTree;
+
+        // Act
+        const result = await sut(ctx, { targetTree: treeId, currentIndex: index, ...FORCED });
+
+        // Assert
+        expect(result.written).toBe(1);
       });
     });
   });

@@ -126,6 +126,8 @@ export interface ApplyChangesetOpts {
 export interface VerifiedApplyOpts extends ApplyChangesetOpts {
   /** Paths whose work file the caller already compared with their previous version; the dirty probe skips them. */
   readonly verifiedClean?: ReadonlySet<FilePath>;
+  /** Flagged paths a forced one-way reset found not up to date; they refuse even when forced. */
+  readonly notUptodate?: ReadonlyArray<FilePath>;
 }
 
 export interface ApplyChangesetResult {
@@ -938,17 +940,24 @@ export const applyChangesetWithAttributes = (
 ): Promise<ApplyChangesetResult> =>
   withFilterProcessPool(ctx, () => applyChangesetInScope(ctx, opts, direction));
 
-/** Refuses a changeset that would overwrite local changes or untracked files. */
+const NO_DIRTY: WouldOverwriteClasses = { localChanges: [], untracked: [] };
+
+/** Refuses a changeset that would overwrite local changes, untracked files or a flagged file not up to date. */
 const assertNoDirtyOverwrite = async (
   ctx: Context,
   workdir: string,
   entries: ReadonlyArray<ChangesetEntry>,
   ignoredOccupants: IgnoredOccupants,
-  evaluate: PathEvaluator,
+  evaluate: PathEvaluator | undefined,
+  notUptodate: ReadonlyArray<FilePath>,
 ): Promise<void> => {
-  const dirty = await checkDirty(ctx, workdir, entries, ignoredOccupants, evaluate);
-  if (dirty.localChanges.length > 0 || dirty.untracked.length > 0) {
-    throw checkoutOverwriteDirty(dirty);
+  const dirty =
+    evaluate === undefined
+      ? NO_DIRTY
+      : await checkDirty(ctx, workdir, entries, ignoredOccupants, evaluate);
+  const localChanges = [...dirty.localChanges, ...notUptodate].sort(comparePaths);
+  if (localChanges.length > 0 || dirty.untracked.length > 0) {
+    throw checkoutOverwriteDirty({ localChanges, untracked: dirty.untracked });
   }
 };
 
@@ -992,9 +1001,10 @@ const applyChangesetInScope = async (
     opts.untrackedOccupants ?? 'overwrite',
     opts.unmergedPaths ?? 'hidden',
   );
-  if (evaluate !== undefined) {
+  const notUptodate = opts.notUptodate ?? [];
+  if (evaluate !== undefined || notUptodate.length > 0) {
     const unverified = [...deletes, ...writes].filter((e) => !opts.verifiedClean?.has(e.path));
-    await assertNoDirtyOverwrite(ctx, workdir, unverified, ignoredOccupants, evaluate);
+    await assertNoDirtyOverwrite(ctx, workdir, unverified, ignoredOccupants, evaluate, notUptodate);
   }
 
   // One scanner per changeset application, shared by BOTH the delete-skip

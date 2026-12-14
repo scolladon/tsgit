@@ -648,6 +648,12 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **(revert)** `revert --continue` that commits a resolved stop of a `--no-commit` sequence, then applies the rest without committing, returns `{ kind: 'no-commit', sources }` without the commit it created; HEAD, index, `MERGE_MSG` and `REVERT_HEAD` match git — pinned against git 2.56.1. Locus: `src/application/commands/revert.ts`. Not folded: needs a probe.
 
+- **(reset --hard, checkout -f)** A flagged (skip-worktree or assume-unchanged) entry the target replaces, whose work file cannot be `lstat`ed for any reason but `ENOENT` or `ENOTDIR`, makes the forced reset throw the I/O error where git refuses `Entry '<path>' not uptodate` — git treats every `lstat` failure but `ENOENT` as not up to date, tsgit rethrows it so the error stays visible; pinned against git 2.56.1 (`s/a` skip-worktree and edited, `chmod 000 s`, `reset --hard` to a commit changing `s/a`).
+  ```
+  git:   rc=128  error: Entry 's/a' not uptodate. Cannot merge.
+  tsgit: PERMISSION_DENIED  path: <repo>/s/a
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
