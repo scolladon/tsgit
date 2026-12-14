@@ -17,6 +17,7 @@ import {
   stashUntrackedNotRestored,
   type UntrackedNotRestored,
   type WouldOverwriteClasses,
+  workingTreeDirty,
   workingTreeFileTooLarge,
 } from '../../domain/commands/error.js';
 import type { DiffChange } from '../../domain/diff/diff-change.js';
@@ -139,6 +140,7 @@ import { MAX_WORKING_TREE_BLOB_BYTES, type WalkIgnorePredicate } from '../primit
 import { walkWorkingTreeReporting } from '../primitives/walk-working-tree.js';
 import { buildRepoIgnorePredicate } from './internal/build-ignore-evaluator.js';
 import { checkOutSkippedChanges } from './internal/check-out-skipped-changes.js';
+import { narrowedToFirstPath } from './internal/first-blocking-path.js';
 import { acquireIndexLock } from './internal/index-update.js';
 import { refuseIntentToAddInWorkTree } from './internal/intent-to-add-gate.js';
 import { takeMergeAutostash } from './internal/merge-autostash.js';
@@ -1097,16 +1099,20 @@ const resetAfterPush = async (
     await cleanStashedUntracked(ctx, workDir, inputs, currentIndex);
   const target = opts.keepIndex === true ? iTree : base.bTree;
   const sparse = await loadSparseMatcher(ctx);
-  const result = await materializeTreeJudging(
-    ctx,
-    {
-      targetTree: target,
-      currentIndex,
-      force: true,
-      forceRewriteAll: true,
-      ...(sparse !== undefined ? { sparse } : {}),
-    },
-    'oneway',
+  const result = await narrowedToFirstPath(
+    () =>
+      materializeTreeJudging(
+        ctx,
+        {
+          targetTree: target,
+          currentIndex,
+          force: true,
+          forceRewriteAll: true,
+          ...(sparse !== undefined ? { sparse } : {}),
+        },
+        'oneway',
+      ),
+    workingTreeDirty,
   );
   await lock.commit(result.newIndexEntries, 'replace', {
     verified: result.verified,
