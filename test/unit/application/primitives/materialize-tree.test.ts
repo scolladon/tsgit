@@ -463,6 +463,25 @@ describe('materializeTree', () => {
       });
     });
 
+    describe('When a restore scoped to its path writes it', () => {
+      it('Then the written entry drops skipWorktree', async () => {
+        // Arrange
+        const { ctx, index, treeId } = await skipWorktreeFixture('present');
+        const sut = materializeTree;
+
+        // Act
+        const result = await sut(ctx, {
+          targetTree: treeId,
+          currentIndex: index,
+          paths: new Set(['a.txt' as FilePath]),
+          force: true,
+        });
+
+        // Assert
+        expect(result.newIndexEntries.map((e) => e.flags.skipWorktree)).toEqual([false]);
+      });
+    });
+
     describe('When a two-way switch writes it', () => {
       it('Then the written entry keeps skipWorktree', async () => {
         // Arrange
