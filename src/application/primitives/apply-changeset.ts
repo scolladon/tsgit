@@ -40,6 +40,7 @@ import {
   type FilePath,
   type ObjectId,
 } from '../../domain/objects/index.js';
+import type { SparseMatcher } from '../../domain/sparse/index.js';
 import type { Context } from '../../ports/context.js';
 import type { FileStat } from '../../ports/file-system.js';
 import { isStaleCheatingEntry } from './compare-working-tree-entry.js';
@@ -79,6 +80,7 @@ import {
   buildCheckinAttributeProvider,
 } from './internal/read-gitattributes.js';
 import { serializeAndHash } from './internal/serialize-and-hash.js';
+import { isHiddenByPatterns } from './internal/sparse-entry-kinds.js';
 import {
   createLeadingPathScanner,
   type LeadingObstruction,
@@ -128,6 +130,8 @@ export interface VerifiedApplyOpts extends ApplyChangesetOpts {
   readonly verifiedClean?: ReadonlySet<FilePath>;
   /** Flagged paths a forced one-way reset found not up to date; they refuse even when forced. */
   readonly notUptodate?: ReadonlyArray<FilePath>;
+  /** The sparse patterns of the checkout; a skip-worktree file they leave out is not judged by its stale stat. */
+  readonly sparse?: SparseMatcher;
 }
 
 export interface ApplyChangesetResult {
@@ -296,7 +300,11 @@ const staleCheatingEntry = async (
   check: StatCheck,
 ): Promise<boolean> => {
   const tracked = await scope.tracked(path);
-  return tracked !== undefined && isStaleCheatingEntry(tracked.entry, stat, check);
+  return (
+    tracked !== undefined &&
+    !isHiddenByPatterns(tracked.entry, scope.sparse) &&
+    isStaleCheatingEntry(tracked.entry, stat, check)
+  );
 };
 
 const changedBeforeContent = async (
@@ -451,6 +459,7 @@ const checkDirty = async (
   entries: ReadonlyArray<ChangesetEntry>,
   ignoredOccupants: IgnoredOccupants,
   evaluate: PathEvaluator,
+  sparse: SparseMatcher | undefined,
 ): Promise<WouldOverwriteClasses> => {
   // Fanned out through the ioBound pool — pure reads, so collection order
   // is free: refusal arrays are sorted with `comparePaths` below regardless
@@ -465,6 +474,7 @@ const checkDirty = async (
     isIgnoredPath: ignoredOccupants === 'protect' ? NEVER_IGNORED : createIgnoredProbe(ctx),
     scanner: createLeadingPathScanner(ctx),
     tracked: trackedLookupOf(ctx),
+    ...(sparse && { sparse }),
   };
   const offending = await boundedMapFor(ctx, 'ioBound', entries, (entry) =>
     evaluate(ctx, probe, entry, scope),
@@ -950,11 +960,12 @@ const assertNoDirtyOverwrite = async (
   ignoredOccupants: IgnoredOccupants,
   evaluate: PathEvaluator | undefined,
   notUptodate: ReadonlyArray<FilePath>,
+  sparse: SparseMatcher | undefined,
 ): Promise<void> => {
   const dirty =
     evaluate === undefined
       ? NO_DIRTY
-      : await checkDirty(ctx, workdir, entries, ignoredOccupants, evaluate);
+      : await checkDirty(ctx, workdir, entries, ignoredOccupants, evaluate, sparse);
   const localChanges = [...dirty.localChanges, ...notUptodate].sort(comparePaths);
   if (localChanges.length > 0 || dirty.untracked.length > 0) {
     throw checkoutOverwriteDirty({ localChanges, untracked: dirty.untracked });
@@ -1004,7 +1015,15 @@ const applyChangesetInScope = async (
   const notUptodate = opts.notUptodate ?? [];
   if (evaluate !== undefined || notUptodate.length > 0) {
     const unverified = [...deletes, ...writes].filter((e) => !opts.verifiedClean?.has(e.path));
-    await assertNoDirtyOverwrite(ctx, workdir, unverified, ignoredOccupants, evaluate, notUptodate);
+    await assertNoDirtyOverwrite(
+      ctx,
+      workdir,
+      unverified,
+      ignoredOccupants,
+      evaluate,
+      notUptodate,
+      opts.sparse,
+    );
   }
 
   // One scanner per changeset application, shared by BOTH the delete-skip

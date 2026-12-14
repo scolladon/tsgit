@@ -1111,6 +1111,7 @@ const applyOptionsOf = (
   ...(opts.unmergedPaths && { unmergedPaths: opts.unmergedPaths }),
   workdir,
   ...(opts.checkoutMetadata && { checkoutMetadata: opts.checkoutMetadata }),
+  ...(opts.sparse && { sparse: opts.sparse }),
 });
 
 const assembleIndexEntries = (

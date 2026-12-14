@@ -6,6 +6,7 @@
 import { FILE_MODE } from '../../../domain/objects/file-mode.js';
 import type { FileMode } from '../../../domain/objects/index.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
+import type { SparseMatcher } from '../../../domain/sparse/index.js';
 import type { Context } from '../../../ports/context.js';
 import type { FileStat } from '../../../ports/file-system.js';
 import { racyContentMatcher } from '../compare-working-tree-entry.js';
@@ -39,6 +40,8 @@ export interface ClashScope {
   readonly scanner: LeadingPathScanner;
   // The index entry whose cached stat judges a path reached through a symlinked directory.
   readonly tracked: TrackedLookup;
+  // The patterns a sparse checkout runs under; a skip-worktree entry they leave out is exempt from the stale-stat rule.
+  readonly sparse?: SparseMatcher;
 }
 
 export interface OccupantClash {

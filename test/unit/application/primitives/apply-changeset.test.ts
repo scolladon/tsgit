@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import {
   applyChangeset,
+  applyChangesetWithAttributes,
   isWorkingTreeDirty,
 } from '../../../../src/application/primitives/apply-changeset.js';
 import type {
@@ -5747,6 +5748,47 @@ describe('applyChangeset over a flagged file whose cached stat drifted', () => {
 
           // Assert
           expect(dec(await ctx.fs.read(`${WORKDIR}/f.txt`))).toBe('updated');
+        });
+      });
+    },
+  );
+
+  const outsidePatterns = (): boolean => false;
+  const insidePatterns = (): boolean => true;
+
+  describe.each([
+    ['outside the sparse patterns', outsidePatterns, 'applies', 'updated'],
+    ['inside the sparse patterns', insidePatterns, 'refuses', 'original'],
+  ] as const)(
+    'Given an update of a skip-worktree file %s whose stat drifted over identical content',
+    (_label, sparse, outcome, expectedContent) => {
+      describe('When the changeset is applied unforced under sparse checkout', () => {
+        it(`Then it ${outcome}`, async () => {
+          // Arrange
+          const { ctx, oldId, newId } = await arrange({ skipWorktree: true }, STALE_SECONDS);
+          const sut = applyChangesetWithAttributes;
+
+          // Act
+          const error = await refusalOf(
+            sut(
+              ctx,
+              {
+                changeset: makeChangeset([makeUpdate('f.txt', oldId, newId)]),
+                force: false,
+                workdir: WORKDIR,
+                sparse,
+              },
+              { kind: 'index-first', index: async () => undefined },
+            ),
+          );
+
+          // Assert
+          expect(error?.data).toEqual(
+            outcome === 'refuses'
+              ? { code: 'CHECKOUT_OVERWRITE_DIRTY', localChanges: ['f.txt'], untracked: [] }
+              : undefined,
+          );
+          expect(dec(await ctx.fs.read(`${WORKDIR}/f.txt`))).toBe(expectedContent);
         });
       });
     },
