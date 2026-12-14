@@ -378,6 +378,21 @@ export const seedRebaseStop: Prepare = async (repo) => {
   tryGitIn(repo, ['rebase', 'main']);
 };
 
+/** main adds f and edits c; topic edits c: the rebase stops on c, and aborting rewinds to a topic that lacks f. */
+export const seedRebaseStopOverAddedFile: Prepare = async (repo) => {
+  initRepository(repo);
+  await writeFiles(repo, { c: 'c\n', g: 'g\n' });
+  commitAll(repo, 'base');
+  gitIn(repo, ['checkout', '-q', '-b', 'topic']);
+  await writeFiles(repo, { c: 'topic\n' });
+  commitAll(repo, 't1');
+  gitIn(repo, ['checkout', '-q', 'main']);
+  await writeFiles(repo, { c: 'main\n', f: 'f\n' });
+  commitAll(repo, 'M');
+  gitIn(repo, ['checkout', '-q', 'topic']);
+  tryGitIn(repo, ['rebase', 'main']);
+};
+
 /**
  * topic = c1 then a merge of `side` (s1 edits f, conflicts with main on k); main edits k.
  * `rebase --rebase-merges main` stops on s1; once resolved, the todo continues with a reset

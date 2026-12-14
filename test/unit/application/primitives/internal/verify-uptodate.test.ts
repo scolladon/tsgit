@@ -196,10 +196,25 @@ describe('uptodateCandidates', () => {
       });
     });
 
-    describe('When the sparse patterns reject its path', () => {
-      it('Then there is no candidate', () => {
+    describe('When the sparse patterns accept its path', () => {
+      it('Then it is a candidate', () => {
         // Arrange
         const entry = entryOf('a', ID_A, { flags });
+
+        // Act
+        const result = sut(indexOf([entry]), [], () => true);
+
+        // Assert
+        expect(result).toEqual([entry]);
+      });
+    });
+  });
+
+  describe('Given a skipWorktree entry the sparse patterns leave out', () => {
+    describe('When the candidates are selected', () => {
+      it('Then there is no candidate', () => {
+        // Arrange
+        const entry = entryOf('a', ID_A, { flags: FLAGS[0].flags });
 
         // Act
         const result = sut(indexOf([entry]), [], () => false);
@@ -208,14 +223,16 @@ describe('uptodateCandidates', () => {
         expect(result).toEqual([]);
       });
     });
+  });
 
-    describe('When the sparse patterns accept its path', () => {
+  describe('Given an assumeValid entry without the skipWorktree bit outside the sparse patterns', () => {
+    describe('When the candidates are selected', () => {
       it('Then it is a candidate', () => {
         // Arrange
-        const entry = entryOf('a', ID_A, { flags });
+        const entry = entryOf('a', ID_A, { flags: FLAGS[1].flags });
 
         // Act
-        const result = sut(indexOf([entry]), [], () => true);
+        const result = sut(indexOf([entry]), [], () => false);
 
         // Assert
         expect(result).toEqual([entry]);

@@ -4556,6 +4556,40 @@ describe('applyChangeset over a gitlink directory', () => {
     });
   });
 
+  describe('Given a flagged path reported not up to date that a directory holding an untracked file now occupies', () => {
+    describe('When applyChangeset deletes it forced with untrackedOccupants protect', () => {
+      it('Then it refuses the path as untracked only', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const id = await writeBlob(ctx, enc('q'));
+        await ctx.fs.write(`${WORKDIR}/f/u`, enc('mine'));
+        const sut = applyChangesetWithAttributes;
+
+        // Act
+        const outcome = await outcomeOf(
+          sut(
+            ctx,
+            {
+              changeset: makeChangeset([makeDelete('f', id)]),
+              force: true,
+              untrackedOccupants: 'protect',
+              notUptodate: ['f' as FilePath],
+              workdir: WORKDIR,
+            },
+            { kind: 'index-first', index: async () => undefined },
+          ),
+        );
+
+        // Assert
+        expect(outcome).toMatchObject({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: [],
+          untracked: ['f'],
+        });
+      });
+    });
+  });
+
   describe('Given a dangling symlink d where an added file d/x is due', () => {
     describe('When applyChangeset runs forced with untrackedOccupants protect', () => {
       it('Then it refuses d as untracked and keeps the occupant', async () => {

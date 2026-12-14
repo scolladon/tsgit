@@ -31,6 +31,7 @@ import {
 } from './is-entry-stat-clean.js';
 import { joinPath } from './join-working-tree-path.js';
 import { lazily } from './lazily.js';
+import { isHiddenByPatterns } from './sparse-entry-kinds.js';
 
 /** Target side of the comparison: what git's `same()` reads. */
 export interface TargetLeaf extends IndexPath {
@@ -62,11 +63,10 @@ export const uptodateCandidates = (
   return index.entries.filter(
     (entry) =>
       cheatsUptodate(entry) &&
-      entry.flags.stage === 0 &&
       !unmerged.has(indexPathKey(entry)) &&
       isVerifiable(entry) &&
       isReplacedBy(entry, targetByKey.get(indexPathKey(entry))) &&
-      (sparse === undefined || sparse(escapedPathOf(entry))),
+      !isHiddenByPatterns(entry, sparse),
   );
 };
 

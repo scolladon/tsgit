@@ -53,6 +53,7 @@ import {
   seedMergeStop,
   seedRebaseMergesStop,
   seedRebaseStop,
+  seedRebaseStopOverAddedFile,
   seedSparseMerge,
   seedUp,
   seedUpWithRemote,
@@ -193,6 +194,25 @@ const D_ROWS: ReadonlyArray<Row> = [
   assumeRow('f assume-unchanged and rewritten with the same bytes', rewriteSame('f'), RESET_ONLY),
 ];
 
+const withoutSkipWorktree =
+  (name: string): Mutation =>
+  async (repo) => {
+    gitIn(repo, ['update-index', '--no-skip-worktree', name]);
+  };
+
+const F_ROWS: ReadonlyArray<Row> = [
+  {
+    label: 'f assume-unchanged without skip-worktree outside the sparse patterns, and edited',
+    flag: 'assume-unchanged',
+    paths: ['f'],
+    mutate: sequence(withoutSkipWorktree('f'), edit('f')),
+    targets: ['t1'],
+    gitRefuses: true,
+    commands: BOTH,
+    sparse: ['/*', '!/f'],
+  },
+];
+
 const sparseRow = (label: string, rest: Partial<Row>): Row => ({
   label,
   flag: 'skip-worktree',
@@ -238,11 +258,17 @@ interface Case {
   readonly target: string;
 }
 
-const CASES: ReadonlyArray<Case> = [...A_ROWS, ...B_ROWS, ...C_ROWS, ...D_ROWS, ...E_ROWS].flatMap(
-  (row) =>
-    (row.commands ?? BOTH).flatMap((command) =>
-      row.targets.map((target) => ({ row, command, target })),
-    ),
+const CASES: ReadonlyArray<Case> = [
+  ...A_ROWS,
+  ...B_ROWS,
+  ...C_ROWS,
+  ...D_ROWS,
+  ...E_ROWS,
+  ...F_ROWS,
+].flatMap((row) =>
+  (row.commands ?? BOTH).flatMap((command) =>
+    row.targets.map((target) => ({ row, command, target })),
+  ),
 );
 
 const REFUSAL_CODE: Readonly<Record<Command, string>> = {
@@ -546,6 +572,17 @@ const CONSUMERS: ReadonlyArray<Consumer> = [
     tsgit: rebaseAbort,
     gitExit: 128,
     code: 'WORKING_TREE_DIRTY',
+  },
+  {
+    label: 'rebase --abort deleting a flagged path a directory with an untracked file now occupies',
+    seed: seedRebaseStopOverAddedFile,
+    paths: ['f'],
+    mutate: toDirectory('f'),
+    git: ['rebase', '--abort'],
+    tsgit: rebaseAbort,
+    gitExit: 128,
+    code: 'WORKING_TREE_DIRTY',
+    refusal: { localChanges: [], untracked: ['f'] },
   },
   {
     label: 'rebase --skip over flagged edited files',

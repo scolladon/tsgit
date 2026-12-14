@@ -966,7 +966,11 @@ const assertNoDirtyOverwrite = async (
     evaluate === undefined
       ? NO_DIRTY
       : await checkDirty(ctx, workdir, entries, ignoredOccupants, evaluate, sparse);
-  const localChanges = [...dirty.localChanges, ...notUptodate].sort(comparePaths);
+  const untracked = new Set(dirty.untracked);
+  const localChanges = [
+    ...dirty.localChanges,
+    ...notUptodate.filter((path) => !untracked.has(path)),
+  ].sort(comparePaths);
   if (localChanges.length > 0 || dirty.untracked.length > 0) {
     throw checkoutOverwriteDirty({ localChanges, untracked: dirty.untracked });
   }
