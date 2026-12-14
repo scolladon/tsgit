@@ -4590,6 +4590,40 @@ describe('applyChangeset over a gitlink directory', () => {
     });
   });
 
+  describe('Given a flagged file reported not up to date', () => {
+    describe('When applyChangeset deletes it forced with no untracked-occupant policy', () => {
+      it('Then it refuses the path as a local change', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const id = await writeBlob(ctx, enc('q'));
+        await ctx.fs.write(`${WORKDIR}/f`, enc('mine'));
+        const sut = applyChangesetWithAttributes;
+
+        // Act
+        const outcome = await outcomeOf(
+          sut(
+            ctx,
+            {
+              changeset: makeChangeset([makeDelete('f', id)]),
+              force: true,
+              notUptodate: ['f' as FilePath],
+              workdir: WORKDIR,
+            },
+            { kind: 'index-first', index: async () => undefined },
+          ),
+        );
+
+        // Assert
+        expect(outcome).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['f'],
+          untracked: [],
+        });
+        expect(dec(await ctx.fs.read(`${WORKDIR}/f`))).toBe('mine');
+      });
+    });
+  });
+
   describe('Given a dangling symlink d where an added file d/x is due', () => {
     describe('When applyChangeset runs forced with untrackedOccupants protect', () => {
       it('Then it refuses d as untracked and keeps the occupant', async () => {

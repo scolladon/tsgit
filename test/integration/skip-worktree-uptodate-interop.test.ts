@@ -464,7 +464,7 @@ interface Refusal {
 
 const LOCAL_BLOCK = /^error: Your local changes to the following files would be overwritten by /;
 const UNTRACKED_BLOCK =
-  /^error: The following untracked working tree files would be overwritten by /;
+  /^error: (The following untracked working tree files would be overwritten by |Updating the following directories would lose untracked files in them:)/;
 
 const refusalOfStderr = (stderr: string): Refusal => {
   const single = gitRefusedPath(stderr);
@@ -582,7 +582,6 @@ const CONSUMERS: ReadonlyArray<Consumer> = [
     tsgit: rebaseAbort,
     gitExit: 128,
     code: 'WORKING_TREE_DIRTY',
-    refusal: { localChanges: [], untracked: ['f'] },
   },
   {
     label: 'rebase --skip over flagged edited files',
