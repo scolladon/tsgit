@@ -243,30 +243,48 @@ const withAssumeValid = (entry: IndexEntry): IndexEntry => ({
   flags: { ...entry.flags, assumeValid: true },
 });
 
+interface FlagMigration {
+  readonly scopedPaths: ReadonlySet<FilePath> | undefined;
+  readonly sparse: SparseMatcher | undefined;
+}
+
+// git's merged_entry migrates CE_SKIP_WORKTREE from the replaced entry; a path restore is no unpack_trees and a sparse checkout lets its patterns decide.
+const keepsSkipWorktree = (
+  old: IndexEntry | undefined,
+  { scopedPaths, sparse }: FlagMigration,
+): boolean => scopedPaths === undefined && sparse === undefined && old?.flags.skipWorktree === true;
+
+const withSkipWorktree = (entry: IndexEntry): IndexEntry => ({
+  ...entry,
+  flags: { ...entry.flags, skipWorktree: true },
+});
+
 const pickEntry = (
   entry: TargetEntry,
   writtenByPath: ReadonlyMap<IndexPathKey, IndexEntry>,
   oldByPath: ReadonlyMap<IndexPathKey, IndexEntry>,
+  migration: FlagMigration,
 ): IndexEntry | undefined => {
   const key = indexPathKey(entry);
   const written = writtenByPath.get(key);
   const old = oldByPath.get(key);
   if (written === undefined) return old;
-  return keepsAssumeValid(old, written) ? withAssumeValid(written) : written;
+  const assumed = keepsAssumeValid(old, written) ? withAssumeValid(written) : written;
+  return keepsSkipWorktree(old, migration) ? withSkipWorktree(assumed) : assumed;
 };
 
 const mergeNewIndexEntries = (
   writtenEntries: ReadonlyArray<IndexEntry>,
   currentIndex: GitIndex,
   target: ReadonlyArray<TargetEntry>,
-  scopedPaths: ReadonlySet<FilePath> | undefined,
+  migration: FlagMigration,
 ): ReadonlyArray<IndexEntry> => {
   const writtenByPath = writtenEntriesByPath(writtenEntries);
   const oldByPath = indexEntriesByPath(currentIndex);
 
-  const merged: IndexEntry[] = preserveOutOfScope(currentIndex, scopedPaths, target);
+  const merged: IndexEntry[] = preserveOutOfScope(currentIndex, migration.scopedPaths, target);
   for (const entry of target) {
-    const picked = pickEntry(entry, writtenByPath, oldByPath);
+    const picked = pickEntry(entry, writtenByPath, oldByPath, migration);
     if (picked !== undefined) merged.push(picked);
   }
   merged.sort(pathComparatorFor(merged));
@@ -1101,12 +1119,10 @@ const assembleIndexEntries = (
   plan: MaterializePlan,
   carried: ReadonlyArray<IndexEntry>,
 ): ReadonlyArray<IndexEntry> => {
-  const inScope = mergeNewIndexEntries(
-    result.writtenEntries,
-    opts.currentIndex,
-    plan.target,
-    opts.paths,
-  );
+  const inScope = mergeNewIndexEntries(result.writtenEntries, opts.currentIndex, plan.target, {
+    scopedPaths: opts.paths,
+    sparse: opts.sparse,
+  });
   // Sparse branch-switch: append one synthesised skip-worktree entry per
   // excluded target path so the index keeps every tracked path (git-faithful).
   // Stryker disable next-line ConditionalExpression: equivalent — forcing the guard false re-sorts the already path-sorted `inScope` (from `mergeNewIndexEntries`, same comparator) into a content-identical list; the guard only skips that redundant work.
