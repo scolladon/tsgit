@@ -643,7 +643,12 @@ done
 # 1 633 406 B, 1 150 B over the old cap, attributable to git's merge-driver temp files and
 # refusals, the sequencer stops and resumes git keeps, and the textconv blob staging —
 # runtime code in every distribution form, none removable without dropping the behaviour.
-SIZE_CAP=$((1596 * 1024))
+# Raised 1596 -> 1597 KiB by the skip-worktree not-uptodate refusal: the measured pack landed at
+# 1 635 187 B, 883 B over the old cap, attributable to git's verify_uptodate check for
+# skip-worktree and assume-unchanged entries, the skip-worktree bit kept on write, and the
+# first-path refusal per surface — runtime code in every distribution form, none removable
+# without dropping the behaviour.
+SIZE_CAP=$((1597 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
