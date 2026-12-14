@@ -176,8 +176,7 @@ const assertIndexFor = async (ctx: Context, ourId: ObjectId, opts: SequencerOpts
 
 /** The commit to replay, or a merge commit, which a replay refuses. */
 type ReplayCommit =
-  | { readonly kind: 'merge' }
-  | { readonly kind: 'replay'; readonly cData: CommitData };
+  { readonly kind: 'merge' } | { readonly kind: 'replay'; readonly cData: CommitData };
 
 const MERGE_COMMIT: ReplayCommit = { kind: 'merge' };
 

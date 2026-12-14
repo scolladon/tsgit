@@ -194,11 +194,7 @@ const MAX_ALTERNATE_DEPTH = 5;
 const PRIMARY_DEPTH = -1;
 
 export type AlternateDiagnosticReason =
-  | 'unresolvable'
-  | 'not-a-directory'
-  | 'unreadable-list'
-  | 'nesting-too-deep'
-  | 'unreachable';
+  'unresolvable' | 'not-a-directory' | 'unreadable-list' | 'nesting-too-deep' | 'unreachable';
 
 export interface AlternateDiagnostic {
   readonly reason: AlternateDiagnosticReason;

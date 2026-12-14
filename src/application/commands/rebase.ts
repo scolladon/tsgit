@@ -1797,8 +1797,7 @@ const commitLineFault = (inst: RebaseInstruction, data: CommitData): TodoFaultDe
   data.parents.length > 1 && inst.action !== 'drop' ? { reason: 'merge-commit' } : undefined;
 
 type TodoLineOutcome =
-  | { readonly kind: 'planned'; readonly planned: PlannedInstruction }
-  | TodoFault;
+  { readonly kind: 'planned'; readonly planned: PlannedInstruction } | TodoFault;
 
 const classifyTodoLine = async (
   ctx: Context,
@@ -2364,8 +2363,7 @@ interface InteractiveReplay {
 
 /** A replayed todo line either stops the rebase or hands on where the replay stands next. */
 type InteractiveLineOutcome =
-  | { readonly stop: RebaseResult }
-  | { readonly next: InteractiveReplay };
+  { readonly stop: RebaseResult } | { readonly next: InteractiveReplay };
 
 /** One todo line under replay, with the commit it names and its rendered patch. */
 interface ReplayedLine {

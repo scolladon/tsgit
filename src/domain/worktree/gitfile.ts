@@ -14,8 +14,7 @@ export type GitfilePointer =
   | { readonly kind: 'no-path' };
 
 export type CommondirValue =
-  | { readonly kind: 'ok'; readonly path: string }
-  | { readonly kind: 'empty' };
+  { readonly kind: 'ok'; readonly path: string } | { readonly kind: 'empty' };
 
 /** Strips a trailing run of `\r`/`\n` characters only — embedded newlines are kept verbatim. */
 function stripTrailingCrlf(content: string): string {

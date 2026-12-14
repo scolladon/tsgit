@@ -729,8 +729,7 @@ async function finishOverGateRead(
  * be misread as an absent file.
  */
 type SyncReadUtf8Outcome =
-  | { readonly settled: false }
-  | { readonly settled: true; readonly bytes: Uint8Array | undefined };
+  { readonly settled: false } | { readonly settled: true; readonly bytes: Uint8Array | undefined };
 
 /** The outcome the pooled arm starts from: no sync attempt, so nothing settled. */
 const UNSETTLED_SYNC_READ: SyncReadUtf8Outcome = { settled: false };

@@ -48,8 +48,7 @@ export type RevOperation =
   | { readonly kind: 'search'; readonly pattern: string; readonly name: string };
 
 export type ReflogSelector =
-  | { readonly kind: 'index'; readonly n: number }
-  | { readonly kind: 'date'; readonly raw: string };
+  { readonly kind: 'index'; readonly n: number } | { readonly kind: 'date'; readonly raw: string };
 
 export type RevExpression =
   | {

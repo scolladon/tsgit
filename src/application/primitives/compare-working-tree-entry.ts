@@ -64,11 +64,7 @@ import { readEolSettings, resolveConversion } from './resolve-conversion.js';
 import { resolveFilterDriver, streamsThroughFilter } from './resolve-filter-driver.js';
 
 export type WorkingTreeComparison =
-  | 'absent'
-  | 'unchanged'
-  | 'modified'
-  | 'type-changed'
-  | 'mode-changed';
+  'absent' | 'unchanged' | 'modified' | 'type-changed' | 'mode-changed';
 
 /**
  * A working-tree comparison plus the working file's mode (`mW`). `worktreeMode`

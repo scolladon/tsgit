@@ -1831,9 +1831,7 @@ export const fetchRejected = (
 ): TsgitError => new TsgitError({ code: 'FETCH_REJECTED', remote, rejected });
 
 export type PullNoMergeCandidatesReason =
-  | 'refspec-unmatched'
-  | 'not-default-remote'
-  | 'merge-ref-not-fetched';
+  'refspec-unmatched' | 'not-default-remote' | 'merge-ref-not-fetched';
 
 // Refusal: a pull whose fetch marked no ref for merging.
 export const pullNoMergeCandidates = (

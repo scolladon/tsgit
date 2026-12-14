@@ -1138,8 +1138,7 @@ export interface StashApplyConflict {
 }
 
 export type StashApplyResult =
-  | { readonly kind: 'applied'; readonly stash: ObjectId }
-  | StashApplyConflict;
+  { readonly kind: 'applied'; readonly stash: ObjectId } | StashApplyConflict;
 
 interface StashParents {
   readonly base: ObjectId;

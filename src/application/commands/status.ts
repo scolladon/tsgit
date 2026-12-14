@@ -78,13 +78,7 @@ import {
 } from './internal/submodule-state.js';
 
 export type ChangeKind =
-  | 'modified'
-  | 'added'
-  | 'deleted'
-  | 'type-changed'
-  | 'mode-changed'
-  | 'renamed'
-  | 'copied';
+  'modified' | 'added' | 'deleted' | 'type-changed' | 'mode-changed' | 'renamed' | 'copied';
 
 export type { ConflictKind } from '../../domain/diff/index.js';
 

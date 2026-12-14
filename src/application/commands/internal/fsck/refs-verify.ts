@@ -31,10 +31,7 @@ type RefFinding = FsckFinding & {
 };
 
 type WalkNotice =
-  | BadRefFinding
-  | UnreadablePathFinding
-  | RefsWalkFailedFinding
-  | UnreadableRootRefsFinding;
+  BadRefFinding | UnreadablePathFinding | RefsWalkFailedFinding | UnreadableRootRefsFinding;
 
 const NO_DEFAULT_REFERENCES: RefFinding = { type: 'no-default-references' };
 

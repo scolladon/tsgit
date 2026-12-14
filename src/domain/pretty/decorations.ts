@@ -1,14 +1,7 @@
 import { concatBytes } from '../objects/encoding.js';
 
 export type DecorationKind =
-  | 'head'
-  | 'branch'
-  | 'remote'
-  | 'tag'
-  | 'stash'
-  | 'other'
-  | 'grafted'
-  | 'replaced';
+  'head' | 'branch' | 'remote' | 'tag' | 'stash' | 'other' | 'grafted' | 'replaced';
 
 /** `name` is the full ref name (`HEAD` for the head); `attachedTo` is the branch HEAD points at. */
 export interface Decoration {

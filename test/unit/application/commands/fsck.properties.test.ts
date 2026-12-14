@@ -334,12 +334,7 @@ describe('Given a repo with a mix of reachable and unreachable objects', () => {
 // ---------------------------------------------------------------------------
 
 type PackFaultShape =
-  | 'v99'
-  | 'bad-signature'
-  | 'short-pack'
-  | 'count-disagreement'
-  | 'garbage-idx'
-  | 'truncated-idx';
+  'v99' | 'bad-signature' | 'short-pack' | 'count-disagreement' | 'garbage-idx' | 'truncated-idx';
 
 const PACK_FAULT_SHAPES: ReadonlyArray<PackFaultShape> = [
   'v99',
