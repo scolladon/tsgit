@@ -312,6 +312,12 @@ listed with their DCs.
 Settled without a decision: no change to the conflict writers (R-1362, R-1366–R-1368); sparse
 in-pattern bit clearing stays R-1236's.
 
+## Decisions
+
+The user took every recommendation (2026-12-14): DC1(a) → R-1385, DC2(a) → R-1386, DC3(a) → R-1387,
+DC4(a) (breaking, `fix(reset)!:`), DC5(a) → R-1389, DC6(a) (rethrow; `docs/known-divergences.md` row),
+DC7(a) (no perf gate), DC8(a) → R-1388.
+
 ## Test strategy
 
 Red first, per row. Titles Given/When/Then, AAA, `sut`. No call-count spy (lesson 011).
