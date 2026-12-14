@@ -9,8 +9,9 @@ import { acquireIndexLock } from '../../../../src/application/primitives/interna
 import { readIndex, readRawIndex } from '../../../../src/application/primitives/read-index.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
+import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { writeSymbolicRef } from '../../../../src/application/primitives/write-symbolic-ref.js';
-import type { IndexEntry } from '../../../../src/domain/git-index/index.js';
+import type { IndexEntry, IndexEntryFlags } from '../../../../src/domain/git-index/index.js';
 import type {
   AuthorIdentity,
   FilePath,
@@ -1062,6 +1063,115 @@ describe('reset — sparse checkout', () => {
         // Assert
         const result = await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`);
         expect(result).toBe(false);
+      });
+    });
+  });
+});
+
+describe('reset — flagged entries not up to date', () => {
+  const flag = async (
+    ctx: ReturnType<typeof createMemoryContext>,
+    path: string,
+    flags: Partial<IndexEntryFlags>,
+  ): Promise<void> => {
+    const lock = await acquireIndexLock(ctx);
+    try {
+      await lock.commit(
+        (await readIndex(ctx)).entries.map((e) =>
+          e.path === path ? { ...e, flags: { ...e.flags, ...flags } } : e,
+        ),
+        'replace',
+      );
+    } finally {
+      await lock.release();
+    }
+  };
+
+  const write = (ctx: ReturnType<typeof createMemoryContext>, path: string, content: string) =>
+    ctx.fs.writeUtf8(`${ctx.layout.workDir}/${path}`, content);
+
+  const seedThreeFiles = async () => {
+    const ctx = createMemoryContext();
+    await init(ctx);
+    const paths = ['f', 's/a', 'z'];
+    for (const path of paths) await write(ctx, path, 'v1\n');
+    await add(ctx, paths);
+    const c1 = await commit(ctx, { message: 'first', author });
+    for (const path of paths) await write(ctx, path, 'v2\n');
+    await add(ctx, paths);
+    const c2 = await commit(ctx, { message: 'second', author });
+    return { ctx, c1: c1.id, c2: c2.id };
+  };
+
+  const catchData = async (run: () => Promise<unknown>) => {
+    try {
+      await run();
+    } catch (err) {
+      return (err as { data: unknown }).data;
+    }
+    throw new Error('expected a refusal');
+  };
+
+  describe('Given f, s/a and z skip-worktree and edited', () => {
+    describe('When reset --hard runs to a commit changing all three', () => {
+      it('Then it refuses naming f alone and leaves HEAD, the index and the files', async () => {
+        // Arrange
+        const { ctx, c1, c2 } = await seedThreeFiles();
+        for (const path of ['f', 's/a', 'z']) {
+          await flag(ctx, path, { skipWorktree: true });
+          await write(ctx, path, 'edited\n');
+        }
+        const indexBefore = await readIndex(ctx);
+        const sut = reset;
+
+        // Act
+        const data = await catchData(() => sut(ctx, { mode: 'hard', rev: c1 }));
+
+        // Assert
+        expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['f'], untracked: [] });
+        expect(await resolveRef(ctx, HEAD)).toBe(c2);
+        expect(await readIndex(ctx)).toEqual(indexBefore);
+        for (const path of ['f', 's/a', 'z']) {
+          expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/${path}`)).toBe('edited\n');
+        }
+      });
+    });
+  });
+
+  describe('Given f assume-unchanged and edited', () => {
+    describe('When reset --hard runs to a commit changing it', () => {
+      it('Then it refuses naming f and leaves ORIG_HEAD unwritten', async () => {
+        // Arrange
+        const { ctx, c1 } = await seedThreeFiles();
+        await flag(ctx, 'f', { assumeValid: true });
+        await write(ctx, 'f', 'edited\n');
+        const sut = reset;
+
+        // Act
+        const data = await catchData(() => sut(ctx, { mode: 'hard', rev: c1 }));
+
+        // Assert
+        expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['f'], untracked: [] });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/ORIG_HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given f skip-worktree and clean', () => {
+    describe('When reset --hard runs to a commit changing it', () => {
+      it('Then it resets and the entry keeps the bit', async () => {
+        // Arrange
+        const { ctx, c1 } = await seedThreeFiles();
+        await flag(ctx, 'f', { skipWorktree: true });
+        const sut = reset;
+
+        // Act
+        await sut(ctx, { mode: 'hard', rev: c1 });
+
+        // Assert
+        const entry = (await readIndex(ctx)).entries.find((e) => e.path === 'f');
+        expect(entry?.flags.skipWorktree).toBe(true);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('v1\n');
       });
     });
   });
