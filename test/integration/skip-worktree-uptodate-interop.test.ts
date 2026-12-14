@@ -72,7 +72,6 @@ import {
 type Command = 'reset --hard' | 'checkout -f';
 
 interface Row {
-  readonly id: string;
   readonly label: string;
   readonly flag: Flag;
   readonly paths: ReadonlyArray<string>;
@@ -93,14 +92,12 @@ const OUTSIDE = ['/g', '/s/'];
 const EXPECT_FILES = { 'sparse.expectFilesOutsideOfPatterns': 'true' };
 
 const skipRow = (
-  id: string,
   label: string,
   mutate: Mutation,
   targets: ReadonlyArray<string>,
   gitRefuses: boolean,
   rest: Partial<Row> = {},
 ): Row => ({
-  id,
   label,
   flag: 'skip-worktree',
   paths: FLAGGED,
@@ -112,21 +109,20 @@ const skipRow = (
 });
 
 const A_ROWS: ReadonlyArray<Row> = [
-  skipRow('A1', 'f edited', edit('f'), ['t1', 't2'], true),
-  skipRow('A2', 'f touched only', touch('f'), ['t1', 't2'], true),
-  skipRow('A3', 'f rewritten with the same bytes', rewriteSame('f'), ['t1', 't2'], true),
-  skipRow('A4', 'f a directory', toDirectory('f'), ['t1', 't2'], true),
-  skipRow('A5', 'f a symlink', toSymlink('f', 'g'), ['t1', 't2'], true),
-  skipRow('A6', 'f absent', absent('f'), ['t1', 't2'], false),
-  skipRow('A7', 'f and s/a clean', edit(), ['t1', 't2'], false),
-  skipRow('A8', 'f clean and s/a edited', edit('s/a'), ['t1'], true),
-  skipRow('A9', 's replaced by a file', fileInPlaceOf('s'), ['t1'], true),
-  skipRow('A10', 'f edited and kept by the target', edit('f'), ['t3'], false),
+  skipRow('f edited', edit('f'), ['t1', 't2'], true),
+  skipRow('f touched only', touch('f'), ['t1', 't2'], true),
+  skipRow('f rewritten with the same bytes', rewriteSame('f'), ['t1', 't2'], true),
+  skipRow('f a directory', toDirectory('f'), ['t1', 't2'], true),
+  skipRow('f a symlink', toSymlink('f', 'g'), ['t1', 't2'], true),
+  skipRow('f absent', absent('f'), ['t1', 't2'], false),
+  skipRow('f and s/a clean', edit(), ['t1', 't2'], false),
+  skipRow('f clean and s/a edited', edit('s/a'), ['t1'], true),
+  skipRow('s replaced by a file', fileInPlaceOf('s'), ['t1'], true),
+  skipRow('f edited and kept by the target', edit('f'), ['t3'], false),
 ];
 
 const B_ROWS: ReadonlyArray<Row> = [
   skipRow(
-    'B1',
     'racy entry with a same-size edit',
     sequence(editKeepingMtime('f'), (repo) => makeRacy(repo, 'f')),
     ['t1'],
@@ -136,50 +132,42 @@ const B_ROWS: ReadonlyArray<Row> = [
       config: { 'core.trustctime': 'false' },
     },
   ),
-  skipRow('B2', 'racy entry untouched', (repo) => makeRacy(repo, 'f'), ['t1'], false, {
+  skipRow('racy entry untouched', (repo) => makeRacy(repo, 'f'), ['t1'], false, {
     commands: RESET_ONLY,
   }),
-  skipRow('B3', 'ctime moved only', chmodRoundTrip('f'), ['t1'], true, {
+  skipRow('ctime moved only', chmodRoundTrip('f'), ['t1'], true, {
     commands: RESET_ONLY,
     tick: true,
   }),
-  skipRow('B4', 'ctime moved only, trustctime off', chmodRoundTrip('f'), ['t1'], false, {
+  skipRow('ctime moved only, trustctime off', chmodRoundTrip('f'), ['t1'], false, {
     commands: RESET_ONLY,
     config: { 'core.trustctime': 'false' },
   }),
-  skipRow('B5', 'inode moved only', copyRename('f'), ['t1'], true, { commands: RESET_ONLY }),
-  skipRow('B6', 'inode moved only, checkStat minimal', copyRename('f'), ['t1'], false, {
+  skipRow('inode moved only', copyRename('f'), ['t1'], true, { commands: RESET_ONLY }),
+  skipRow('inode moved only, checkStat minimal', copyRename('f'), ['t1'], false, {
     commands: RESET_ONLY,
     config: { 'core.checkStat': 'minimal' },
   }),
-  skipRow('B7', 'f made executable', chmodTo('f', 0o755), ['t1'], true, {
+  skipRow('f made executable', chmodTo('f', 0o755), ['t1'], true, {
     commands: RESET_ONLY,
   }),
-  skipRow('B8', 'f made executable, fileMode off', chmodTo('f', 0o755), ['t1'], true, {
+  skipRow('f made executable, fileMode off', chmodTo('f', 0o755), ['t1'], true, {
     commands: RESET_ONLY,
     config: { 'core.fileMode': 'false' },
     tick: true,
   }),
-  skipRow(
-    'B9',
-    'f made executable, fileMode and trustctime off',
-    chmodTo('f', 0o755),
-    ['t1'],
-    false,
-    {
-      commands: RESET_ONLY,
-      config: { 'core.fileMode': 'false', 'core.trustctime': 'false' },
-      tick: true,
-    },
-  ),
+  skipRow('f made executable, fileMode and trustctime off', chmodTo('f', 0o755), ['t1'], false, {
+    commands: RESET_ONLY,
+    config: { 'core.fileMode': 'false', 'core.trustctime': 'false' },
+    tick: true,
+  }),
 ];
 
 const C_ROWS: ReadonlyArray<Row> = [
-  skipRow('C1', 'f, s/a and z edited', edit('f', 's/a', 'z'), ['t1'], true, {
+  skipRow('f, s/a and z edited', edit('f', 's/a', 'z'), ['t1'], true, {
     paths: ['f', 's/a', 'z'],
   }),
   skipRow(
-    'C3p',
     'f edited and an untracked n',
     sequence(edit('f'), untrackedFile('n', 'mine\n')),
     ['t4'],
@@ -190,13 +178,7 @@ const C_ROWS: ReadonlyArray<Row> = [
   ),
 ];
 
-const assumeRow = (
-  id: string,
-  label: string,
-  mutate: Mutation,
-  commands: ReadonlyArray<Command>,
-): Row => ({
-  id,
+const assumeRow = (label: string, mutate: Mutation, commands: ReadonlyArray<Command>): Row => ({
   label,
   flag: 'assume-unchanged',
   paths: ['f'],
@@ -207,17 +189,11 @@ const assumeRow = (
 });
 
 const D_ROWS: ReadonlyArray<Row> = [
-  assumeRow('D1', 'f assume-unchanged and edited', edit('f'), BOTH),
-  assumeRow(
-    'D2',
-    'f assume-unchanged and rewritten with the same bytes',
-    rewriteSame('f'),
-    RESET_ONLY,
-  ),
+  assumeRow('f assume-unchanged and edited', edit('f'), BOTH),
+  assumeRow('f assume-unchanged and rewritten with the same bytes', rewriteSame('f'), RESET_ONLY),
 ];
 
-const sparseRow = (id: string, label: string, rest: Partial<Row>): Row => ({
-  id,
+const sparseRow = (label: string, rest: Partial<Row>): Row => ({
   label,
   flag: 'skip-worktree',
   paths: [],
@@ -229,25 +205,25 @@ const sparseRow = (id: string, label: string, rest: Partial<Row>): Row => ({
 });
 
 const E_ROWS: ReadonlyArray<Row> = [
-  sparseRow('E1', 'sparse checkout with f inside, edited', {
+  sparseRow('sparse checkout with f inside, edited', {
     sparse: INSIDE,
     targets: ['t1', 't2'],
   }),
-  sparseRow('E2', 'sparse checkout with f outside, edited', {
+  sparseRow('sparse checkout with f outside, edited', {
     sparse: OUTSIDE,
     targets: ['t1', 't2'],
   }),
-  sparseRow('E3', 'sparse checkout with f outside, files expected there', {
+  sparseRow('sparse checkout with f outside, files expected there', {
     sparse: OUTSIDE,
     config: EXPECT_FILES,
   }),
-  sparseRow('E4', 'sparse checkout with f inside, flagged and edited, files expected outside', {
+  sparseRow('sparse checkout with f inside, flagged and edited, files expected outside', {
     sparse: INSIDE,
     config: EXPECT_FILES,
     paths: ['f'],
     gitRefuses: true,
   }),
-  sparseRow('E5', 'sparse checkout with f inside, flagged and clean, files expected outside', {
+  sparseRow('sparse checkout with f inside, flagged and clean, files expected outside', {
     sparse: INSIDE,
     config: EXPECT_FILES,
     paths: ['f'],
@@ -360,7 +336,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
       await twins.dispose();
     });
 
-    describe.each(CASES)('Given $row.id: $row.label', ({ row, command, target }) => {
+    describe.each(CASES)('Given $row.label', ({ row, command, target }) => {
       describe(`When git and tsgit run ${command} ${target}`, () => {
         let outcome: Promise<Outcome> | undefined;
         const outcomeOnce = (): Promise<Outcome> => {
