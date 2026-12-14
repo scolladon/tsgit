@@ -86,8 +86,9 @@ and the index share one second, so every entry is racy and `matchesCachedStat` f
 the content check. Consequences: a content-edited flagged file is an offender; a clean one is
 not; a "touch only" or "same bytes rewritten" state CANNOT be built through commands in a memory
 context — drive those through `notUptodatePaths` directly with an explicit `indexMtime`
-(`OLDER_THAN_ANY_ENTRY = { seconds: 1, nanoseconds: 0 }` makes no entry racy,
-`NEWER_THAN_ANY_ENTRY = { seconds: 2 ** 31, nanoseconds: 0 }` makes every entry racy) and entries
+(`RACY_INDEX_MTIME = { seconds: 1, nanoseconds: 0 }` makes every entry racy, because an entry is
+racy when its mtime is at or after the index's; `SETTLED_INDEX_MTIME = { seconds: 2 ** 31,
+nanoseconds: 0 }` makes none racy, so the stat decides) and entries
 whose stat fields are shifted from `recordedStatOf(stat)` (test/unit/application/primitives/fixtures.ts
 ~814). Pattern: test/unit/application/primitives/internal/sparse-left-dirty.test.ts ~152
 `statEntryOf`, ~204 (`ctimeSeconds + 1` under `trustCtime = false`).
@@ -250,7 +251,7 @@ Files created / edited:
   materialize-tree.ts or apply-changeset.ts transitively through this module
   (`rtk proxy grep -n "^import" src/application/primitives/compare-working-tree-entry.ts`).
 - `test/unit/application/primitives/internal/verify-uptodate.test.ts`. Copy `writeBlob`,
-  `entryOf`, `writeWork`, `statEntryOf`, `OLDER_THAN_ANY_ENTRY`, `NEWER_THAN_ANY_ENTRY`,
+  `entryOf`, `writeWork`, `statEntryOf`, `RACY_INDEX_MTIME`, `SETTLED_INDEX_MTIME`,
   `workDirOf` from test/unit/application/primitives/internal/sparse-left-dirty.test.ts (top
   ~20–50 and ~152–163); `buildSeededContext`, `recordedStatOf` from ../fixtures.js;
   `withExecutableWorkFile` from test/unit/support/executable-work-file.ts for exec-bit rows; a
@@ -282,7 +283,7 @@ Files created / edited:
    entry's leading directory is due (`s` a file, entry `s/a`) → `['s/a']`; a directory at the
    path under `core.filemode = false` → reported (DC-P3 conjunct, kill row); exec bit set
    (`withExecutableWorkFile`) on a stat-matching entry, `NEWER…`: reported when trusted, `[]`
-   under `filemode = false`; with `OLDER_THAN_ANY_ENTRY` and an entry from `statEntryOf`:
+   under `filemode = false`; with `SETTLED_INDEX_MTIME` and an entry from `statEntryOf`:
    unchanged → `[]`; `mtimeSeconds - 1` → reported; size `+ 1` → reported; `ctimeSeconds + 1`
    → reported, `[]` under `trustCtime = false`; `ino + 1` → reported, `[]` under
    `checkStat = minimal`; racy (`NEWER…`) stat-matching entry with the same content → `[]`,
