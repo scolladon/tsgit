@@ -286,10 +286,7 @@ describe('materializeTree', () => {
 
   describe('Given a flagged entry whose id differs from the target AND forceRewriteAll', () => {
     describe('When the entry is stat-clean', () => {
-      it.each([
-        ['assumeValid', { assumeValid: true }],
-        ['skipWorktree', { skipWorktree: true }],
-      ] as const)('Then the %s entry is rewritten with fresh flags', async (_name, flags) => {
+      it('Then the assumeValid entry is rewritten with its flag cleared', async () => {
         // Arrange
         const ctx = await buildSeededContext();
         const oldId = await writeBlob(ctx, 'old');
@@ -298,7 +295,9 @@ describe('materializeTree', () => {
           treeEntry(FILE_MODE.REGULAR, 'a.txt' as FilePath, blobId),
         ]);
         await ctx.fs.write(`${ctx.layout.workDir}/a.txt`, new TextEncoder().encode('old'));
-        const index = await indexOf(ctx, [await flaggedEntry(ctx, 'a.txt', oldId, flags)]);
+        const index = await indexOf(ctx, [
+          await flaggedEntry(ctx, 'a.txt', oldId, { assumeValid: true }),
+        ]);
         const sut = materializeTree;
 
         // Act
@@ -311,6 +310,35 @@ describe('materializeTree', () => {
 
         // Assert
         expect(result.newIndexEntries.map((e) => e.flags.assumeValid)).toEqual([false]);
+        expect(new TextDecoder().decode(await ctx.fs.read(`${ctx.layout.workDir}/a.txt`))).toBe(
+          'committed',
+        );
+      });
+
+      it('Then the skipWorktree entry is rewritten and keeps its bit', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const oldId = await writeBlob(ctx, 'old');
+        const blobId = await writeBlob(ctx, 'committed');
+        const treeId = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, 'a.txt' as FilePath, blobId),
+        ]);
+        await ctx.fs.write(`${ctx.layout.workDir}/a.txt`, new TextEncoder().encode('old'));
+        const index = await indexOf(ctx, [
+          await flaggedEntry(ctx, 'a.txt', oldId, { skipWorktree: true }),
+        ]);
+        const sut = materializeTree;
+
+        // Act
+        const result = await sut(ctx, {
+          targetTree: treeId,
+          currentIndex: index,
+          force: true,
+          forceRewriteAll: true,
+        });
+
+        // Assert
+        expect(result.newIndexEntries.map((e) => e.flags.skipWorktree)).toEqual([true]);
         expect(new TextDecoder().decode(await ctx.fs.read(`${ctx.layout.workDir}/a.txt`))).toBe(
           'committed',
         );

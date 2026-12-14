@@ -286,7 +286,7 @@ describe('uptodateCandidates', () => {
 describe('notUptodatePaths', () => {
   const sut = notUptodatePaths;
 
-  describe('Given a flagged entry whose file content differs (racy), When the candidates are judged', () => {
+  describe('Given an entry whose recorded stat does not match its file, When the candidates are judged', () => {
     it('Then the path is reported', async () => {
       // Arrange
       const ctx = await buildSeededContext();
@@ -309,6 +309,22 @@ describe('notUptodatePaths', () => {
 
       // Act
       const result = await sut(ctx, workDirOf(ctx), [entryOf('a', id)], undefined);
+
+      // Assert
+      expect(result).toEqual([]);
+    });
+  });
+
+  describe('Given a symlink entry whose recorded stat matches the link, When judged', () => {
+    it('Then nothing is reported', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const id = await writeBlob(ctx, 'target');
+      await ctx.fs.symlink('target', `${workDirOf(ctx)}/l`);
+      const entry = await statEntryOf(ctx, 'l', id, { mode: FILE_MODE.SYMLINK });
+
+      // Act
+      const result = await sut(ctx, workDirOf(ctx), [entry], SETTLED_INDEX_MTIME);
 
       // Assert
       expect(result).toEqual([]);

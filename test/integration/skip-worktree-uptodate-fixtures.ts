@@ -446,6 +446,9 @@ const STATE_FILES = [
   'MERGE_HEAD',
   'REBASE_HEAD',
   'CHERRY_PICK_HEAD',
+  'AUTO_MERGE',
+  'MERGE_MSG',
+  'MERGE_MODE',
   'rebase-merge/git-rebase-todo',
   'rebase-merge/done',
   'rebase-merge/end',
@@ -453,6 +456,7 @@ const STATE_FILES = [
   'rebase-merge/head-name',
   'rebase-merge/onto',
   'rebase-merge/orig-head',
+  'rebase-merge/stopped-sha',
 ] as const;
 
 export interface OperationState {

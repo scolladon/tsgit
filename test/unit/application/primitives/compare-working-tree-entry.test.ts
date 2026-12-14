@@ -136,8 +136,10 @@ describe('compareWorkingTreeEntry', () => {
           flags: { ...entry.flags, skipWorktree: true },
         };
 
+        const sut = compareWorkingTreeEntry;
+
         // Act
-        const result = await compareWorkingTreeEntry(ctx, drifted);
+        const result = await sut(ctx, drifted);
 
         // Assert
         expect(result).toBe('unchanged');
