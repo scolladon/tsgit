@@ -218,11 +218,6 @@ Exit codes and data match git; only the wording or the named path differs.
   tsgit checkout({ source: 'b', paths: ['p/leaf'] })    -> ok, changedPaths 1; status D p / A p/leaf
   ```
 
-- **(merge)** A content conflict at a directory-renamed path labels our marker with the new path — pre-existing, pinned against git 2.56.1. Ours renames `a` to `d/n`; theirs renames `d/` to `g/` and edits `a`. Stages and body match; git labels our side with the path ours holds (`src/domain/merge/directory-renames.ts`). Not folded: out of scope.
-  ```
-  git:   <<<<<<< HEAD:d/n   tsgit: <<<<<<< HEAD:g/n   (both end >>>>>>> side:a)
-  ```
-
 - **(merge -s resolve)** A baseless add/add conflict under `-s resolve` labels its markers `HEAD` / `<rev>`, where git's `git-merge-one-file` labels them with the names of the temp files it merged, which differ on every run. Exit code, stages and the rest of the content match. Locus: `src/application/commands/internal/octopus-merge.ts`. Not folded: out of scope; git's labels cannot be matched byte for byte.
   ```
   git:   <<<<<<< .merge_file_ajcSkZ … >>>>>>> .merge_file_K9tj9K
