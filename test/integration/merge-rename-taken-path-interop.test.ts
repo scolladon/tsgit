@@ -260,6 +260,32 @@ const HELD_ALIKE: ReadonlyArray<RenameCase> = [
   },
 ];
 
+/** n is taken only once the other side's n follows its directory. */
+const splitTakenByMove = (mode: string): RenameCase => ({
+  title: `a source split and edited apart, its half moved onto a taken path, merge.directoryRenames=${mode}`,
+  base: { ...MOVED, b: row() },
+  renaming: { ...MOVED_TO, m: row({ 2: 'x' }), 'e/n': 'other\n' },
+  other: { ...MOVED, 'd/n': row({ 7: 'y' }) },
+  exitCode: 1,
+  stages: { b: '1', m: '2', 'e/n': '23' },
+  config: [['merge.directoryRenames', mode]],
+});
+
+const renameTakenByMove = (mode: string): RenameCase => ({
+  title: `a rename moved onto a taken path, the source edited apart, merge.directoryRenames=${mode}`,
+  base: { ...MOVED, b: row() },
+  renaming: { ...MOVED_TO, b: row({ 2: 'x' }), 'e/n': 'other\n' },
+  other: { ...MOVED, 'd/n': row({ 7: 'y' }) },
+  exitCode: 1,
+  stages: { b: '', 'd/n': '', 'e/n': '23' },
+  config: [['merge.directoryRenames', mode]],
+});
+
+const TAKEN_BY_MOVE = ['conflict', 'true'].flatMap((mode) => [
+  splitTakenByMove(mode),
+  renameTakenByMove(mode),
+]);
+
 const through = (consumers: ReadonlyArray<Consumer>, cases: ReadonlyArray<RenameCase>) =>
   consumers.flatMap((consumer) =>
     titled(cases).map(
@@ -311,6 +337,7 @@ describe.skipIf(!GIT_AVAILABLE)(
         ...BESIDE_DIRECTORY,
         ...ALIKE,
         ...HELD_ALIKE,
+        ...TAKEN_BY_MOVE,
       ]),
     )('Given %s, where %s', (_title, _who, given) => {
       describe('When both tools merge the side', () => {
@@ -350,7 +377,12 @@ describe.skipIf(!GIT_AVAILABLE)(
 
     describe.each([
       ...through(REPLAYS, [TWO_INTO_N, CLEAN_AT_TAKEN]),
-      ...through(CHERRY_PICK, [SPLIT_BESIDE_DIRECTORY, COLLISION_HELD_ALIKE, SPLIT_HELD_ALIKE]),
+      ...through(CHERRY_PICK, [
+        SPLIT_BESIDE_DIRECTORY,
+        COLLISION_HELD_ALIKE,
+        SPLIT_HELD_ALIKE,
+        renameTakenByMove('conflict'),
+      ]),
     ])('Given %s, with %s, where %s', (_command, _title, _who, consumer, given) => {
       describe('When both tools run the command', () => {
         it("Then the verdict and the state match git's", async () => {

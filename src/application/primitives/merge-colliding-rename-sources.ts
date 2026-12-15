@@ -7,6 +7,7 @@
  * back as each rename's `mergedSource`.
  */
 import type { FlatTree, FlatTreeEntry } from '../../domain/diff/flat-tree.js';
+import { applyDirectoryRenames } from '../../domain/merge/directory-renames.js';
 import {
   type CollidingSourceMerge,
   type ContentMerger,
@@ -14,15 +15,22 @@ import {
   type MergeRename,
   type MergeRenames,
 } from '../../domain/merge/index.js';
-import { type TakenSplit, takenSplits } from '../../domain/merge/merge-renames.js';
+import {
+  canNeedSourceMerge,
+  type TakenSplit,
+  takenSplits,
+} from '../../domain/merge/merge-renames.js';
 import type { ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { writeObject } from './write-object.js';
 
-interface MergeTrees {
-  readonly base: FlatTree | undefined;
+interface MergeSides {
   readonly ours: FlatTree;
   readonly theirs: FlatTree;
+}
+
+interface MergeTrees extends MergeSides {
+  readonly base: FlatTree | undefined;
 }
 
 // The merger reads each side's bytes through the ids on the merge context.
@@ -58,29 +66,49 @@ const splitEntry = async (
   return { id, mode: split.mode };
 };
 
+/** The merged source of each rename that meets a taken destination on these trees. */
+const mergedSources = async (
+  ctx: Context,
+  base: FlatTree,
+  { ours, theirs }: MergeSides,
+  renames: MergeRenames,
+  contentMerger: ContentMerger,
+): Promise<ReadonlyMap<MergeRename, FlatTreeEntry>> => {
+  const merged = new Map<MergeRename, FlatTreeEntry>();
+  for (const merge of collidingSourceMerges(base, ours, theirs, renames))
+    merged.set(merge.rename, await mergeSource(ctx, merge, contentMerger));
+  for (const split of takenSplits(base, ours, theirs, renames)) {
+    const entry = await splitEntry(ctx, split, contentMerger);
+    if (entry !== undefined) for (const rename of split.renames) merged.set(rename, entry);
+  }
+  return merged;
+};
+
+/** Directory renames only move a rename's new path, so both lists pair up by position. */
+const withMergedSources = (
+  renames: ReadonlyArray<MergeRename>,
+  located: ReadonlyArray<MergeRename>,
+  merged: ReadonlyMap<MergeRename, FlatTreeEntry>,
+): ReadonlyArray<MergeRename> =>
+  renames.map((rename, index) => {
+    const mergedSource = merged.get(located[index] as MergeRename);
+    return mergedSource === undefined ? rename : { ...rename, mergedSource };
+  });
+
 export const mergeCollidingRenameSources = async (
   ctx: Context,
   { base, ours, theirs }: MergeTrees,
   renames: MergeRenames,
   contentMerger: ContentMerger,
 ): Promise<MergeRenames> => {
-  const merges = collidingSourceMerges(base, ours, theirs, renames);
-  const splits = base === undefined ? [] : takenSplits(base, ours, theirs, renames);
-  if (merges.length === 0 && splits.length === 0) return renames;
-  const merged = new Map<MergeRename, FlatTreeEntry>();
-  for (const merge of merges)
-    merged.set(merge.rename, await mergeSource(ctx, merge, contentMerger));
-  for (const split of splits) {
-    const entry = await splitEntry(ctx, split, contentMerger);
-    if (entry !== undefined) for (const rename of split.renames) merged.set(rename, entry);
-  }
-  const resolve = (rename: MergeRename): MergeRename => {
-    const mergedSource = merged.get(rename);
-    return mergedSource === undefined ? rename : { ...rename, mergedSource };
-  };
+  if (base === undefined || !canNeedSourceMerge(base, ours, theirs, renames)) return renames;
+  // ort moves paths along directory renames first: that alone can take a destination, or free one.
+  const located = applyDirectoryRenames(base, ours, theirs, renames);
+  const merged = await mergedSources(ctx, base, located, located.renames, contentMerger);
+  if (merged.size === 0) return renames;
   return {
     ...renames,
-    ours: renames.ours.map(resolve),
-    theirs: renames.theirs.map(resolve),
+    ours: withMergedSources(renames.ours, located.renames.ours, merged),
+    theirs: withMergedSources(renames.theirs, located.renames.theirs, merged),
   };
 };

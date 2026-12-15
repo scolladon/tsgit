@@ -353,3 +353,111 @@ describe('mergeCollidingRenameSources — a split rename whose new path is taken
     });
   });
 });
+
+describe('mergeCollidingRenameSources — a destination taken once a directory rename moved it', () => {
+  const FROM = 'b' as FilePath;
+  const IN_OLD = 'd/n' as FilePath;
+  const IN_NEW = 'e/n' as FilePath;
+  const FREE = 'm' as FilePath;
+
+  /** theirs renames b into d, which ours renamed to e, where ours added its own n. */
+  const movedOnto = async (ctx: Context) => {
+    const [original, edited, renamed, added, rest] = await Promise.all([
+      blob(ctx, 'base\n'),
+      blob(ctx, 'ours\n'),
+      blob(ctx, 'theirs\n'),
+      blob(ctx, 'added\n'),
+      blob(ctx, 'rest\n'),
+    ]);
+    return {
+      base: flat([
+        [FROM, original],
+        ['d/1', rest],
+      ]),
+      ours: (held: FilePath) =>
+        flat([
+          [held, edited],
+          ['e/1', rest],
+          [IN_NEW, added],
+        ]),
+      theirs: flat([
+        [IN_OLD, renamed],
+        ['d/1', rest],
+      ]),
+    };
+  };
+  const DIRECTORY_MOVE = { oldPath: 'd/1' as FilePath, newPath: 'e/1' as FilePath };
+  const THEIRS = [{ oldPath: FROM, newPath: IN_OLD }];
+
+  describe('Given ours edits the source', () => {
+    describe('When directory renames apply', () => {
+      it('Then the rename, still at its own path, carries the merge labelled with the moved one', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { base, ours, theirs } = await movedOnto(ctx);
+        const { merger, seen } = merging({ status: 'clean', bytes: encode('merged\n') });
+        const sut = mergeCollidingRenameSources;
+
+        // Act
+        const result = await sut(
+          ctx,
+          { base, ours: ours(FROM), theirs },
+          { ours: [DIRECTORY_MOVE], theirs: THEIRS, directoryRenames: 'apply' },
+          merger,
+        );
+
+        // Assert
+        expect(await storedText(ctx, result.theirs[0]?.mergedSource?.id)).toBe('merged\n');
+        expect(result.theirs[0]?.newPath).toBe(IN_OLD);
+        expect(result.ours).toEqual([DIRECTORY_MOVE]);
+        expect(seen.map((m) => m.sidePaths)).toEqual([{ base: FROM, ours: FROM, theirs: IN_NEW }]);
+      });
+    });
+
+    describe('When directory renames are off', () => {
+      it('Then no source is merged', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { base, ours, theirs } = await movedOnto(ctx);
+        const { merger, seen } = merging({ status: 'clean', bytes: encode('merged\n') });
+        const renames: MergeRenames = { ours: [DIRECTORY_MOVE], theirs: THEIRS };
+        const sut = mergeCollidingRenameSources;
+
+        // Act
+        const result = await sut(ctx, { base, ours: ours(FROM), theirs }, renames, merger);
+
+        // Assert
+        expect(result).toBe(renames);
+        expect(seen).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given ours renames the source elsewhere', () => {
+    describe('When directory renames apply', () => {
+      it('Then both renames carry the merge', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { base, ours, theirs } = await movedOnto(ctx);
+        const { merger } = merging({ status: 'clean', bytes: encode('merged\n') });
+        const sut = mergeCollidingRenameSources;
+
+        // Act
+        const result = await sut(
+          ctx,
+          { base, ours: ours(FREE), theirs },
+          {
+            ours: [{ oldPath: FROM, newPath: FREE }, DIRECTORY_MOVE],
+            theirs: THEIRS,
+            directoryRenames: 'apply',
+          },
+          merger,
+        );
+
+        // Assert
+        expect(await storedText(ctx, result.ours[0]?.mergedSource?.id)).toBe('merged\n');
+        expect(await storedText(ctx, result.theirs[0]?.mergedSource?.id)).toBe('merged\n');
+      });
+    });
+  });
+});

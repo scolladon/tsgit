@@ -400,20 +400,72 @@ const sourceMerge = (
 const collidesWithAddition = (trees: SideTrees, rename: MergeRename): boolean =>
   !trees.otherRenames.has(rename.oldPath) && trees.other.entries.has(rename.newPath);
 
+interface ChangedSource {
+  readonly original: FlatTreeEntry;
+  readonly kept: FlatTreeEntry;
+}
+
+/** The versions of a source both sides changed and still hold, which only a content merge settles. */
+const changedByBoth = (trees: SideTrees, rename: MergeRename): ChangedSource | undefined => {
+  const original = trees.base.entries.get(rename.oldPath);
+  const kept = trees.other.entries.get(rename.oldPath);
+  if (original === undefined || kept === undefined) return undefined;
+  const renamed = trees.renaming.entries.get(rename.newPath) as FlatTreeEntry;
+  if (changesType(kept, renamed)) return undefined;
+  const isSettled = sourceResult(rename, original, kept, renamed) !== undefined;
+  return isSettled ? undefined : { original, kept };
+};
+
 const sideCollisions = (
   trees: SideTrees,
   renames: ReadonlyArray<MergeRename>,
 ): CollidingSourceMerge[] =>
   renames.flatMap((rename) => {
-    const original = trees.base.entries.get(rename.oldPath);
-    const kept = trees.other.entries.get(rename.oldPath);
-    if (original === undefined || kept === undefined) return [];
     if (!collidesWithAddition(trees, rename)) return [];
-    const renamed = trees.renaming.entries.get(rename.newPath) as FlatTreeEntry;
-    if (changesType(kept, renamed)) return [];
-    if (sourceResult(rename, original, kept, renamed) !== undefined) return [];
-    return [sourceMerge(trees, rename, original, kept)];
+    const changed = changedByBoth(trees, rename);
+    return changed === undefined
+      ? []
+      : [sourceMerge(trees, rename, changed.original, changed.kept)];
   });
+
+/** Each side as the one that renames, against the other. */
+const bothWays = (
+  base: FlatTree,
+  ours: FlatTree,
+  theirs: FlatTree,
+  renames: MergeRenames,
+): readonly [SideTrees, SideTrees] => [
+  {
+    base,
+    side: 'ours',
+    renaming: ours,
+    other: theirs,
+    otherRenames: byOldPath(renames.theirs),
+  },
+  {
+    base,
+    side: 'theirs',
+    renaming: theirs,
+    other: ours,
+    otherRenames: byOldPath(renames.ours),
+  },
+];
+
+/** Whether a source needs its own merge once its destination is taken, wherever directory renames move that. */
+export const canNeedSourceMerge = (
+  base: FlatTree,
+  ours: FlatTree,
+  theirs: FlatTree,
+  renames: MergeRenames,
+): boolean => {
+  const [ourSide, theirSide] = bothWays(base, ours, theirs, renames);
+  return (
+    renames.ours.some(
+      (rename) =>
+        ourSide.otherRenames.has(rename.oldPath) || changedByBoth(ourSide, rename) !== undefined,
+    ) || renames.theirs.some((rename) => changedByBoth(theirSide, rename) !== undefined)
+  );
+};
 
 /**
  * The rename/add sources both sides changed, which ort content-merges before
@@ -427,12 +479,8 @@ export function collidingSourceMerges(
   renames: MergeRenames,
 ): ReadonlyArray<CollidingSourceMerge> {
   if (base === undefined) return [];
-  const ourSide = { base, side: 'ours', renaming: ours, other: theirs } as const;
-  const theirSide = { base, side: 'theirs', renaming: theirs, other: ours } as const;
-  return [
-    ...sideCollisions({ ...ourSide, otherRenames: byOldPath(renames.theirs) }, renames.ours),
-    ...sideCollisions({ ...theirSide, otherRenames: byOldPath(renames.ours) }, renames.theirs),
-  ];
+  const [ourSide, theirSide] = bothWays(base, ours, theirs, renames);
+  return [...sideCollisions(ourSide, renames.ours), ...sideCollisions(theirSide, renames.theirs)];
 }
 
 /** A source both sides renamed apart, one of whose new paths the other side holds. */
