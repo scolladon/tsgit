@@ -648,7 +648,11 @@ done
 # skip-worktree and assume-unchanged entries, the skip-worktree bit kept on write, and the
 # first-path refusal per surface — runtime code in every distribution form, none removable
 # without dropping the behaviour.
-SIZE_CAP=$((1597 * 1024))
+# Raised 1597 -> 1598 KiB by the same run's rewritten-list fold: the measured pack landed at
+# 1 635 337 B, 9 B over the old cap, attributable to the refused --rebase-merges reset step
+# keeping rewritten-list as git does — runtime code in every distribution form, none removable
+# without dropping the behaviour.
+SIZE_CAP=$((1598 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
