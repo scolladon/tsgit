@@ -4896,6 +4896,131 @@ describe('mergeTrees — a rename onto a path both sides already held alike', ()
   });
 });
 
+describe('mergeTrees — a rename a directory rename sends back to its source', () => {
+  const HOME = 'd/b' as FilePath;
+  const LINK = entry(ID_C, FILE_MODE.SYMLINK);
+  const KEPT = [
+    ['d/c', entry(ID_D)],
+    ['e/n', entry(ID_D, FILE_MODE.EXECUTABLE)],
+  ] as const;
+  const MOVED_DIRECTORY = [
+    ['d/c', entry(ID_D)],
+    ['d/n', entry(ID_D, FILE_MODE.EXECUTABLE)],
+  ] as const;
+  const DIRECTORY_MOVE = { oldPath: 'e/n' as FilePath, newPath: 'd/n' as FilePath };
+  const base = tree([[HOME, entry(ID_A)], ...KEPT]);
+
+  /** ours moves e into d and holds `held` besides; theirs moves d/b into e, where `returned` goes back. */
+  const run = (
+    held: ReadonlyArray<readonly [string, FlatTreeEntry]>,
+    returned: FlatTreeEntry,
+    directoryRenames: 'apply' | 'conflict',
+    away: ReadonlyArray<{ readonly oldPath: FilePath; readonly newPath: FilePath }> = [],
+  ) =>
+    mergeTrees(
+      base,
+      tree([...held, ...MOVED_DIRECTORY]),
+      tree([['e/b', returned], ...KEPT]),
+      throwingMerger,
+      undefined,
+      {
+        ours: [DIRECTORY_MOVE, ...away],
+        theirs: [{ oldPath: HOME, newPath: 'e/b' as FilePath }],
+        directoryRenames,
+      },
+    );
+
+  describe('Given neither side changed it', () => {
+    describe('When merged in conflict mode', () => {
+      it('Then all three versions stand at the source as a file location', async () => {
+        // Arrange
+        const sut = run;
+
+        // Act
+        const result = await sut([[HOME, entry(ID_A)]], entry(ID_A), 'conflict');
+
+        // Assert
+        expect(result.conflicts).toMatchObject([
+          { type: 'file-location', path: HOME, baseId: ID_A, ourId: ID_A, theirId: ID_A },
+        ]);
+      });
+    });
+
+    describe('When directory renames apply outright', () => {
+      it('Then the merge is clean', async () => {
+        // Arrange
+        const sut = run;
+
+        // Act
+        const result = await sut([[HOME, entry(ID_A)]], entry(ID_A), 'apply');
+
+        // Assert
+        expect(result.cleanMerge).toBe(true);
+      });
+    });
+  });
+
+  describe('Given ours deleted the source', () => {
+    describe('When directory renames apply outright', () => {
+      it('Then the file back at its source is a modify-delete conflict', async () => {
+        // Arrange
+        const sut = run;
+
+        // Act
+        const result = await sut([], entry(ID_A), 'apply');
+
+        // Assert
+        expect(result.conflicts).toMatchObject([
+          { type: 'modify-delete', path: HOME, baseId: ID_A, theirId: ID_A },
+        ]);
+      });
+    });
+  });
+
+  describe('Given ours turned the source into a symlink', () => {
+    describe('When directory renames apply outright', () => {
+      it('Then the two kinds conflict at the source', async () => {
+        // Arrange
+        const sut = run;
+
+        // Act
+        const result = await sut([[HOME, LINK]], entry(ID_A), 'apply');
+
+        // Assert
+        expect(result.conflicts).toMatchObject([
+          { type: 'distinct-types', path: HOME, ourPath: HOME, theirPath: 'd/b~theirs' },
+        ]);
+      });
+    });
+  });
+
+  describe('Given ours renamed the source elsewhere', () => {
+    describe('When merged', () => {
+      it('Then the source holds the base and the returned file beside our new path', async () => {
+        // Arrange
+        const sut = run;
+        const away = [{ oldPath: HOME, newPath: 'z' as FilePath }];
+
+        // Act
+        const result = await sut([['z', entry(ID_A)]], entry(ID_B), 'conflict', away);
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          {
+            type: 'rename-rename',
+            path: HOME,
+            baseId: ID_A,
+            baseMode: FILE_MODE.REGULAR,
+            theirId: ID_B,
+            theirMode: FILE_MODE.REGULAR,
+          },
+          { type: 'rename-rename', path: 'z', ourId: ID_B, ourMode: FILE_MODE.REGULAR },
+        ]);
+      });
+    });
+  });
+});
+
 describe('mergeTrees — a split source under a file that takes its directory', () => {
   describe('Given both sides rename a/b apart and theirs adds a file a', () => {
     describe('When merged', () => {

@@ -20,7 +20,7 @@ import {
   type TakenSplit,
   takenSplits,
 } from '../../domain/merge/merge-renames.js';
-import type { ObjectId } from '../../domain/objects/index.js';
+import type { FilePath, ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { writeObject } from './write-object.js';
 
@@ -66,32 +66,30 @@ const splitEntry = async (
   return { id, mode: split.mode };
 };
 
-/** The merged source of each rename that meets a taken destination on these trees. */
+/** The merged content of each source whose rename meets a taken destination on these trees, by its path. */
 const mergedSources = async (
   ctx: Context,
   base: FlatTree,
   { ours, theirs }: MergeSides,
   renames: MergeRenames,
   contentMerger: ContentMerger,
-): Promise<ReadonlyMap<MergeRename, FlatTreeEntry>> => {
-  const merged = new Map<MergeRename, FlatTreeEntry>();
+): Promise<ReadonlyMap<FilePath, FlatTreeEntry>> => {
+  const merged = new Map<FilePath, FlatTreeEntry>();
   for (const merge of collidingSourceMerges(base, ours, theirs, renames))
-    merged.set(merge.rename, await mergeSource(ctx, merge, contentMerger));
+    merged.set(merge.rename.oldPath, await mergeSource(ctx, merge, contentMerger));
   for (const split of takenSplits(base, ours, theirs, renames)) {
     const entry = await splitEntry(ctx, split, contentMerger);
-    if (entry !== undefined) for (const rename of split.renames) merged.set(rename, entry);
+    if (entry !== undefined) merged.set(split.merge.path, entry);
   }
   return merged;
 };
 
-/** Directory renames only move a rename's new path, so both lists pair up by position. */
 const withMergedSources = (
   renames: ReadonlyArray<MergeRename>,
-  located: ReadonlyArray<MergeRename>,
-  merged: ReadonlyMap<MergeRename, FlatTreeEntry>,
+  merged: ReadonlyMap<FilePath, FlatTreeEntry>,
 ): ReadonlyArray<MergeRename> =>
-  renames.map((rename, index) => {
-    const mergedSource = merged.get(located[index] as MergeRename);
+  renames.map((rename) => {
+    const mergedSource = merged.get(rename.oldPath);
     return mergedSource === undefined ? rename : { ...rename, mergedSource };
   });
 
@@ -108,7 +106,7 @@ export const mergeCollidingRenameSources = async (
   if (merged.size === 0) return renames;
   return {
     ...renames,
-    ours: withMergedSources(renames.ours, located.renames.ours, merged),
-    theirs: withMergedSources(renames.theirs, located.renames.theirs, merged),
+    ours: withMergedSources(renames.ours, merged),
+    theirs: withMergedSources(renames.theirs, merged),
   };
 };

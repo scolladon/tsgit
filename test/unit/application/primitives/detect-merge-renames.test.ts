@@ -455,6 +455,51 @@ describe('detectMergeRenames', () => {
     });
   });
 
+  describe('Given theirs moves a path ours left untouched into a directory ours removed, beside a relevant rename', () => {
+    const intoRemoved = async (ctx: Context) => {
+      const [lines, other] = await Promise.all([blob(ctx, LINES), blob(ctx, OTHER_LINES)]);
+      const kept = ['d/c', await blob(ctx, 'c\n')] as const;
+      return {
+        base: flat([['e/n', lines], ['d/b', other], kept]),
+        ours: flat([['d/n', lines], ['d/b', other], kept]),
+        theirs: flat([['d/a', lines], ['e/b', other], kept]),
+      };
+    };
+
+    describe('When renames are detected', () => {
+      it('Then the untouched path is paired too, as the directory rename can send it on', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { base, ours, theirs } = await intoRemoved(ctx);
+        const sut = detectMergeRenames;
+
+        // Act
+        const result = await sut(ctx, base, ours, theirs);
+
+        // Assert
+        expect(result.theirs).toEqual([
+          { oldPath: 'e/n', newPath: 'd/a' },
+          { oldPath: 'd/b', newPath: 'e/b' },
+        ]);
+      });
+    });
+
+    describe('When renames are detected with directory renames off', () => {
+      it('Then only the relevant rename is paired', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { base, ours, theirs } = await intoRemoved(ctx);
+        const sut = detectMergeRenames;
+
+        // Act
+        const result = await sut(ctx, base, ours, theirs, { directoryRenames: 'none' });
+
+        // Assert
+        expect(result.theirs).toEqual([{ oldPath: 'e/n', newPath: 'd/a' }]);
+      });
+    });
+  });
+
   describe('Given merge.directoryRenames is true and the caller turns directory renames off', () => {
     describe('When theirs moved a directory ours added a file into', () => {
       it('Then the untouched files are not paired and the result reports no directory renames', async () => {

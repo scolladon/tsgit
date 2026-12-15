@@ -589,7 +589,7 @@ interface PathScope {
   readonly variant: OrtVariant | undefined;
   readonly blobUnchanged: BlobUnchanged | undefined;
   readonly blockers: DirectoryBlockers;
-  /** Paths whose base a rename brought: two kinds there never share a path, whatever either side kept. */
+  /** Paths a rename brought to, or back to, their base: two kinds there never share a path, whatever either side kept. */
   readonly movedBases: Pick<ReadonlySet<FilePath>, 'has'>;
   /** A file its side renamed and left as it was is no clean deletion. */
   readonly keepsUnchanged: (path: FilePath) => boolean;
@@ -945,7 +945,8 @@ function pathScope(
   plan: TreeMergePlan,
   options: Pick<PathScope, 'labels' | 'variant' | 'blobUnchanged'>,
 ): PathScope {
-  const { forced, sidePaths } = plan.renamed;
+  const { sidePaths } = plan;
+  const { forced } = plan.renamed;
   // ort renormalizes only a path no conflict marks, and then deletes a side it finds unchanged.
   const keepsUnchanged = (path: FilePath): boolean =>
     sidePaths.has(path) && (options.blobUnchanged === undefined || plan.pathConflicts.has(path));

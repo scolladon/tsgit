@@ -578,6 +578,73 @@ describe('applyDirectoryRenames', () => {
     });
   });
 
+  describe('Given a rename whose moved path is its own source', () => {
+    const base = tree('dir/a', 'dir/b', 'newdir/c', 'newdir/k');
+    const returning = tree('dir/a', 'dir/b', 'dir/c', 'newdir/k');
+    const back = rename('newdir/c', 'dir/c');
+
+    describe.each([
+      { where: 'kept the source', kept: 'newdir/c', away: [] },
+      { where: 'renamed the source elsewhere', kept: 'z', away: [rename('newdir/c', 'z')] },
+    ])('When theirs $where', ({ kept, away }) => {
+      it('Then our file is back at its source and our rename is gone', () => {
+        // Arrange
+        const theirs = tree('newdir/a', 'newdir/b', 'newdir/k', kept);
+        const theirRenames = [...DIR_MOVE, ...away];
+        const sut = applyDirectoryRenames;
+
+        // Act
+        const result = sut(base, returning, theirs, {
+          ours: [back],
+          theirs: theirRenames,
+          directoryRenames: 'conflict',
+        });
+
+        // Assert
+        expect(paths(result.ours)).toEqual(['dir/a', 'dir/b', 'newdir/c', 'newdir/k']);
+        expect(result.renames).toMatchObject({ ours: [], theirs: theirRenames });
+        expect([...result.fileLocations]).toEqual(['newdir/c']);
+        expect(result.clean).toBe(true);
+      });
+    });
+
+    describe('When the returning side is theirs and ours kept the source', () => {
+      it('Then their rename is gone', () => {
+        // Arrange
+        const ours = tree('newdir/a', 'newdir/b', 'newdir/c', 'newdir/k');
+        const sut = applyDirectoryRenames;
+
+        // Act
+        const result = sut(base, ours, returning, {
+          ours: DIR_MOVE,
+          theirs: [back],
+          directoryRenames: 'conflict',
+        });
+
+        // Assert
+        expect(result.renames).toMatchObject({ ours: DIR_MOVE, theirs: [] });
+      });
+    });
+
+    describe('When the returning side is theirs and ours renamed the source elsewhere', () => {
+      it('Then their rename stands, onto its own source', () => {
+        // Arrange
+        const ours = tree('newdir/a', 'newdir/b', 'newdir/k', 'z');
+        const sut = applyDirectoryRenames;
+
+        // Act
+        const result = sut(base, ours, returning, {
+          ours: [...DIR_MOVE, rename('newdir/c', 'z')],
+          theirs: [back],
+          directoryRenames: 'conflict',
+        });
+
+        // Assert
+        expect(result.renames.theirs).toEqual([rename('newdir/c', 'newdir/c')]);
+      });
+    });
+  });
+
   describe('Given an addition the other side also added at its moved path', () => {
     describe('When the directory renames are applied', () => {
       it('Then it moves onto that path for an add/add', () => {

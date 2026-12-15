@@ -633,6 +633,76 @@ const IN_THE_WAY: ReadonlyArray<RenameCase> = [
   },
 ];
 
+const HOME = { 'd/c': 'c\n', 'e/n': lines({}, 'n') };
+const HOME_MOVED = { 'd/c': 'c\n', 'd/n': HOME['e/n'] };
+
+/** The renaming side moves d/b into e, which the other side moved into d. */
+const sentBack = (
+  title: string,
+  renamed: Files[string],
+  other: Files,
+  stages: RenameCase['stages'],
+  mode = 'conflict',
+): RenameCase => ({
+  title: `${title}, sent back to its source by a directory rename, merge.directoryRenames=${mode}`,
+  base: { ...HOME, 'd/b': FILE },
+  renaming: { ...HOME, 'e/b': renamed },
+  other: { ...HOME_MOVED, ...other },
+  exitCode: Object.values(stages).every((held) => held === '0' || held === '') ? 0 : 1,
+  stages,
+  config: directoryRenames(mode),
+});
+
+const BACK_APART = sentBack('a file edited apart', EDIT, { 'd/b': APART }, { 'd/b': '123' });
+const BACK_CLASH = sentBack(
+  'a file edited on one line',
+  EDIT,
+  { 'd/b': CLASH },
+  { 'd/b': '123', 'e/b': '' },
+);
+
+const BACK_HOME: ReadonlyArray<RenameCase> = [
+  BACK_APART,
+  sentBack('a file edited apart', EDIT, { 'd/b': APART }, { 'd/b': '0', 'e/b': '' }, 'true'),
+  sentBack('a file edited apart', EDIT, { 'd/b': APART }, { 'd/b': '', 'e/b': '0' }, 'false'),
+  BACK_CLASH,
+  sentBack('a file deleted there', FILE, {}, { 'd/b': '12' }),
+  sentBack('a file deleted there', FILE, {}, { 'd/b': '12' }, 'true'),
+  sentBack('a file turned into a symlink', FILE, { 'd/b': LINK }, { 'd/b': '3', 'd/b~HEAD': '12' }),
+  {
+    title: 'a file sent back to its source beside another the sides rename apart',
+    base: { 'e/n': HOME['e/n'], 'd/b': FILE },
+    renaming: { 'd/a': HOME['e/n'], 'e/b': FILE },
+    other: { 'd/n': HOME['e/n'], 'd/b': FILE },
+    exitCode: 1,
+    stages: { 'd/a': '2', 'd/b': '123', 'd/n': '3', 'e/n': '1' },
+  },
+  {
+    title: 'a file the other side left alone, renamed into a directory that moved',
+    base: { ...HOME, 'q/b': FILE, a: APART },
+    renaming: { ...HOME, 'e/b': FILE, n: APART },
+    other: { ...HOME_MOVED, 'q/b': FILE, a: EDIT },
+    exitCode: 1,
+    stages: { 'd/b': '123', 'q/b': '', n: '0' },
+  },
+];
+
+/** ort reads our renames first: ours sent back leaves a plain rename of theirs, theirs sent back a split. */
+const BACK_SPLIT: ReadonlyArray<RenameCase> = [
+  sentBack('a file renamed apart', FILE, { m: FILE }, { m: '0', 'd/b': '' }),
+  sentBack('a file renamed and edited apart', EDIT, { m: APART }, { m: '0', 'd/b': '' }),
+  sentBack('a file renamed apart and edited on one line', EDIT, { m: CLASH }, { m: '123' }),
+];
+
+const through = (consumers: ReadonlyArray<Consumer>, cases: ReadonlyArray<RenameCase>) =>
+  consumers.flatMap((consumer) =>
+    titled(cases).map(
+      ([title, who, given]) => [consumer.command, title, who, consumer, given] as const,
+    ),
+  );
+
+const CHERRY_PICK = REPLAYS.filter(({ command }) => command === 'cherry-pick');
+
 const ASIDE_DIRECTORIES = { 'n~HEAD/q': X, 'n~side/q': X };
 
 /** The other side tracks a directory under the very name the file would move to. */
@@ -803,7 +873,15 @@ describe.skipIf(!GIT_AVAILABLE)(
     };
 
     describe.each(
-      titled([...AGREED, ...DELETED, ...SPLIT, ...LIVE, ...ON_DIRECTORIES, ...IN_THE_WAY]),
+      titled([
+        ...AGREED,
+        ...DELETED,
+        ...SPLIT,
+        ...LIVE,
+        ...ON_DIRECTORIES,
+        ...IN_THE_WAY,
+        ...BACK_HOME,
+      ]),
     )('Given %s, where %s', (_title, _who, given) => {
       describe('When both tools merge the side', () => {
         it("Then the verdict, stages, files, message and AUTO_MERGE match git's", async () => {
@@ -847,13 +925,11 @@ describe.skipIf(!GIT_AVAILABLE)(
       },
     );
 
-    describe.each(
-      REPLAYS.flatMap((consumer) =>
-        titled(OTHER_COMMANDS).map(
-          ([title, who, given]) => [consumer.command, title, who, consumer, given] as const,
-        ),
-      ),
-    )('Given %s, with %s, where %s', (_command, _title, _who, consumer, given) => {
+    describe.each([
+      ...through(REPLAYS, OTHER_COMMANDS),
+      ...through([MERGE], BACK_SPLIT),
+      ...through(CHERRY_PICK, [BACK_CLASH]),
+    ])('Given %s, with %s, where %s', (_command, _title, _who, consumer, given) => {
       describe('When both tools run the command', () => {
         it('Then the verdict and the state match git’s', async () => {
           // Arrange
@@ -870,7 +946,7 @@ describe.skipIf(!GIT_AVAILABLE)(
     });
 
     describe.each(
-      titled([...OTHER_COMMANDS, SPLIT_CLASH, LIVE_PURE, LIVE_TURNED]).map(
+      titled([...OTHER_COMMANDS, SPLIT_CLASH, LIVE_PURE, LIVE_TURNED, BACK_APART]).map(
         ([title, who, given]) => [title, who, given] as const,
       ),
     )('Given a virtual base, with %s, where %s', (_title, _who, given) => {

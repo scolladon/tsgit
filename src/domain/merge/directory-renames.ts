@@ -251,6 +251,8 @@ const collisionsOf = (
 interface SideMove {
   readonly scans: MergeTreeScans;
   readonly side: FlatTree;
+  /** Where the base held each path this side renamed. */
+  readonly sources: ReadonlyMap<FilePath, FilePath>;
   /** The other side's directory renames, applied to this side's paths. */
   readonly directoryRenames: DirectoryRenames;
   /** This side's own directory renames: a destination it renamed again is skipped. */
@@ -259,9 +261,11 @@ interface SideMove {
   readonly otherCollisions: ReadonlyMap<FilePath, ReadonlyArray<FilePath>>;
 }
 
-/** `path_in_way`: this side holds a file or a directory there, or the base a file. */
-const inTheWay = ({ scans, side }: SideMove, path: FilePath): boolean =>
-  side.entries.has(path) || scans.directoriesOf(side).has(path) || scans.base.entries.has(path);
+/** `path_in_way`: this side holds a file or a directory there, or the base a file other than the path's own source. */
+const inTheWay = ({ scans, side, sources }: SideMove, path: FilePath, moved: FilePath): boolean =>
+  side.entries.has(moved) ||
+  scans.directoriesOf(side).has(moved) ||
+  (scans.base.entries.has(moved) && sources.get(path) !== moved);
 
 /** `handle_path_level_conflicts` refusing a move: a collision or a path in the way. */
 const BLOCKED = Symbol('blocked');
@@ -275,7 +279,7 @@ const destinationOf = (move: SideMove, path: FilePath): FilePath | typeof BLOCKE
   if (move.exclusions.has(to)) return undefined;
   const moved = movedPath(path, from, to);
   const sources = move.collisions.get(moved) as ReadonlyArray<FilePath>;
-  if (sources.length > 1 || inTheWay(move, moved)) return BLOCKED;
+  if (sources.length > 1 || inTheWay(move, path, moved)) return BLOCKED;
   return moved;
 };
 
@@ -314,6 +318,26 @@ const movedRenames = (
   });
 };
 
+const returnsToSource = ({ oldPath, newPath }: MergeRename): boolean => oldPath === newPath;
+
+/**
+ * ort skips a rename whose moved path is its own source. It reads our renames first, so theirs back
+ * at a source we renamed elsewhere still pairs with ours as a rename/rename(1to2).
+ */
+const withoutReturns = (
+  ours: ReadonlyArray<MergeRename>,
+  theirs: ReadonlyArray<MergeRename>,
+): Pick<MergeRenames, 'ours' | 'theirs'> => {
+  if (!ours.some(returnsToSource) && !theirs.some(returnsToSource)) return { ours, theirs };
+  const ourRenames = ours.filter((rename) => !returnsToSource(rename));
+  const isSplit = ({ oldPath }: MergeRename): boolean =>
+    ourRenames.some((mine) => mine.oldPath === oldPath);
+  return {
+    ours: ourRenames,
+    theirs: theirs.filter((rename) => !returnsToSource(rename) || isSplit(rename)),
+  };
+};
+
 /** `handle_directory_level_conflicts`: a directory both sides renamed is renamed by neither. */
 const withoutShared = (mine: DirectoryRenames, theirs: DirectoryRenames): DirectoryRenames =>
   // Stryker disable next-line MethodExpression: equivalent — a directory both sides renamed is removed on both, so no added path lies under it and no rename lands in it
@@ -333,6 +357,11 @@ const unchanged = (
   clean: true,
 });
 
+type SidesAndRenames = Pick<DirectoryRenamedInput, 'ours' | 'theirs' | 'renames'>;
+
+const sourcesOf = (renames: ReadonlyArray<MergeRename>): ReadonlyMap<FilePath, FilePath> =>
+  new Map(renames.map(({ oldPath, newPath }) => [newPath, oldPath]));
+
 interface BothSidesMoves {
   readonly ours: SideMoves;
   readonly theirs: SideMoves;
@@ -341,25 +370,31 @@ interface BothSidesMoves {
 /** `collect_renames` for each side, against the other side's surviving directory renames. */
 const bothSidesMoves = (
   scans: MergeTreeScans,
-  sides: { readonly ours: FlatTree; readonly theirs: FlatTree },
+  { ours, theirs, renames }: SidesAndRenames,
   byOurs: DirectoryRenames,
   byTheirs: DirectoryRenames,
 ): BothSidesMoves => {
   const ourMove: SideMove = {
     scans,
-    side: sides.ours,
+    side: ours,
+    sources: sourcesOf(renames.ours),
     directoryRenames: byTheirs,
     exclusions: byOurs,
-    collisions: collisionsOf(scans.addedPaths(sides.ours), byTheirs),
-    otherCollisions: collisionsOf(scans.addedPaths(sides.theirs), byOurs),
+    collisions: collisionsOf(scans.addedPaths(ours), byTheirs),
+    otherCollisions: collisionsOf(scans.addedPaths(theirs), byOurs),
   };
-  return { ours: moves(ourMove), theirs: moves(mirroredMove(ourMove, sides.theirs)) };
+  return { ours: moves(ourMove), theirs: moves(mirroredMove(ourMove, theirs, renames.theirs)) };
 };
 
 /** The other side's move: every renames and collisions pair swaps its roles. */
-const mirroredMove = (move: SideMove, side: FlatTree): SideMove => ({
+const mirroredMove = (
+  move: SideMove,
+  side: FlatTree,
+  renames: ReadonlyArray<MergeRename>,
+): SideMove => ({
   scans: move.scans,
   side,
+  sources: sourcesOf(renames),
   directoryRenames: move.exclusions,
   exclusions: move.directoryRenames,
   collisions: move.otherCollisions,
@@ -367,7 +402,7 @@ const mirroredMove = (move: SideMove, side: FlatTree): SideMove => ({
 });
 
 const movedInput = (
-  { ours, theirs, renames }: Pick<DirectoryRenamedInput, 'ours' | 'theirs' | 'renames'>,
+  { ours, theirs, renames }: SidesAndRenames,
   sideMoves: BothSidesMoves,
 ): DirectoryRenamedInput => {
   const [ourMoves, theirMoves] = [sideMoves.ours.found, sideMoves.theirs.found];
@@ -377,8 +412,10 @@ const movedInput = (
     theirs: movedTree(theirs, theirMoves),
     renames: {
       ...renames,
-      ours: movedRenames(renames.ours, ourMoves),
-      theirs: movedRenames(renames.theirs, theirMoves),
+      ...withoutReturns(
+        movedRenames(renames.ours, ourMoves),
+        movedRenames(renames.theirs, theirMoves),
+      ),
     },
     fileLocations: new Set(renames.directoryRenames === 'conflict' ? moved : []),
     vacated: new Set([...ourMoves.keys(), ...theirMoves.keys()]),
@@ -408,7 +445,7 @@ export function applyDirectoryRenames(
   const theirsRenamed = provisionalRenamesOf(scans, theirs, ours, renames.theirs);
   const byOurs = withoutShared(oursRenamed.renames, theirsRenamed.renames);
   const byTheirs = withoutShared(theirsRenamed.renames, oursRenamed.renames);
-  const sideMoves = bothSidesMoves(scans, { ours, theirs }, byOurs, byTheirs);
+  const sideMoves = bothSidesMoves(scans, { ours, theirs, renames }, byOurs, byTheirs);
   const moved = movedInput({ ours, theirs, renames }, sideMoves);
   return oursRenamed.split || theirsRenamed.split ? { ...moved, clean: false } : moved;
 }

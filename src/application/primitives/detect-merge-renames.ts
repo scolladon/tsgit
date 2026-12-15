@@ -131,10 +131,11 @@ const sideRenames = async (ctx: Context, pass: SidePass): Promise<SideRenames> =
     (change) => change.type === 'add' || (change.type === 'delete' && relevant.has(change.oldPath)),
   );
   const similar = await detectSimilarityRenames(ctx, { changes: left }, similarityOptions(pass));
-  // An untouched source's rename merges as its delete and add would: only relevant ones are kept.
+  const leaving = locationRelevant({ ...pass, side: pass.other, other: pass.side });
+  // An untouched source's rename merges as its delete and add would, unless a directory rename moves it on.
   const renames = [...exact.changes, ...similar.changes]
     .filter(isRename)
-    .filter((rename) => relevant.has(rename.oldPath));
+    .filter(({ oldPath, newPath }) => relevant.has(oldPath) || underAny(newPath, leaving));
   return {
     renames: sortByPath(renames, primaryPath).map(toMergeRename),
     neededLimit: neededLimit(left, pass.limit),

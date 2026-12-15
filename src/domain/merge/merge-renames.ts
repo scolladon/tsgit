@@ -164,7 +164,7 @@ interface Destination {
 }
 
 const forceRenameRename = (moving: Moving, path: FilePath, ids: object): void => {
-  moving.forced.set(path, { type: 'rename-rename', path, ...ids });
+  moving.forced.set(path, { ...ids, type: 'rename-rename', path });
 };
 
 const forceUnlessAdded = (
@@ -178,7 +178,11 @@ const forceUnlessAdded = (
     return;
   }
   const entry = destination.entries.get(destination.path) as FlatTreeEntry;
-  forceRenameRename(moving, destination.path, sideIds(side, entry));
+  // A half back at the source joins the base already in conflict there.
+  forceRenameRename(moving, destination.path, {
+    ...moving.forced.get(destination.path),
+    ...sideIds(side, entry),
+  });
 };
 
 /** A split's destination the opposite side holds too: both carry the source's merge. */
