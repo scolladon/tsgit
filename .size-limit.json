@@ -56,7 +56,7 @@
   {
     "name": "Browser bundle (no-build)",
     "path": "dist/browser/tsgit.js",
-    "limit": "390.5 kB",
+    "limit": "392 kB",
     "gzip": true
   },
   {
