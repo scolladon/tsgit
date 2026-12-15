@@ -150,6 +150,41 @@ describe('settleVirtualAncestor', () => {
   });
 
   describe.each([
+    ['content', 'symlinks', FILE_MODE.SYMLINK],
+    ['add-add', 'symlinks', FILE_MODE.SYMLINK],
+    ['add-add', 'gitlinks', FILE_MODE.GITLINK],
+  ] as const)('Given a %s conflict of two %s', (type, _what, mode) => {
+    const sides = { ourId: ID_A, ourMode: mode, theirId: ID_B, theirMode: mode };
+
+    describe('When the base has the path', () => {
+      it('Then the leaf is the base entry', () => {
+        // Arrange
+        const conflict = { ...sides, baseId: ID_C, baseMode: EXE };
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf(type, conflict));
+
+        // Assert
+        expect(result).toEqual([{ path: P, mode: EXE, id: ID_C }]);
+      });
+    });
+
+    describe('When there is no base', () => {
+      it('Then there is no leaf', () => {
+        // Arrange
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf(type, sides));
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe.each([
     'modify-delete',
     'gitlink',
     'type-change',

@@ -161,6 +161,34 @@ const recursiveRow = (
   },
 });
 
+const linkTo = (target: string) => ({ mode: '120000', content: target }) as const;
+const commitOf = (digit: string) => ({ mode: '160000', content: digit.repeat(40) }) as const;
+const LINK = linkTo('base target');
+const LINK_PAIR = [linkTo('one target'), linkTo('two target')] as const;
+const GITLINK_PAIR = [commitOf('1'), commitOf('2')] as const;
+
+/** Nothing but the base settles `f`, so the outer merge meets the same conflict again. */
+const settledToBase = (
+  id: string,
+  title: string,
+  base: Files,
+  [one, two]: readonly [Files[string], Files[string]],
+  held: string,
+): ReadonlyArray<Row> =>
+  (
+    [
+      ['a', one, two],
+      ['b', two, one],
+    ] as const
+  ).map(([way, m, d]) => ({
+    id: `${id}${way}`,
+    title,
+    spec: s3(base, { f: m }, { f: d }),
+    exitCode: 1,
+    posixOnly: true,
+    check: stages({ f: held }),
+  }));
+
 const ROWS: ReadonlyArray<Row> = [
   {
     id: 'I1',
@@ -374,6 +402,10 @@ const ROWS: ReadonlyArray<Row> = [
     exitCode: 1,
     check: stages({ c: '123', a: '0', b: '0' }),
   },
+  ...settledToBase('L1', 'a symlink each side points elsewhere', { f: LINK }, LINK_PAIR, '123'),
+  ...settledToBase('L2', 'a symlink each side adds', {}, LINK_PAIR, '23'),
+  ...settledToBase('L3', 'a file each side turns into a symlink', { f: 'f\n' }, LINK_PAIR, '123'),
+  ...settledToBase('L4', 'a gitlink each side adds', {}, GITLINK_PAIR, '23'),
 ];
 
 describe.skipIf(!GIT_AVAILABLE)(

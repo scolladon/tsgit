@@ -1,3 +1,4 @@
+import { kindOf } from '../diff/mode-kind.js';
 import type { FileMode, FilePath, ObjectId } from '../objects/index.js';
 import type { ConflictType, MergeConflict, MergeOutcome, TreeMergeResult } from './merge-types.js';
 
@@ -33,6 +34,12 @@ const settleMarked: Settler = (conflict) => {
 
 const settleBase: Settler = (conflict) => idLeaf(conflict.path, conflict.baseMode, conflict.baseId);
 
+/** Two symlinks or gitlinks have no content to merge: git falls back to the base, or to nothing without one. */
+const settleContent: Settler = (conflict) => {
+  const isFile = conflict.ourMode === undefined || kindOf(conflict.ourMode) === 'file';
+  return isFile ? settleMarked(conflict) : settleBase(conflict);
+};
+
 /** Git parks the base entry, not the file side's, at the path the file moved aside to. */
 const settleFileDirectory: Settler = (conflict) => {
   const movedPath = conflict.theirPath ?? conflict.ourPath ?? conflict.path;
@@ -64,8 +71,8 @@ const settleRenameDelete: Settler = (conflict) =>
   settleBase(conflict);
 
 const SETTLERS: Readonly<Record<ConflictType, Settler>> = {
-  content: settleMarked,
-  'add-add': settleMarked,
+  content: settleContent,
+  'add-add': settleContent,
   'file-location': settleMarked,
   'modify-delete': settleBase,
   gitlink: settleBase,
