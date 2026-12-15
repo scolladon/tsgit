@@ -457,6 +457,7 @@ const STATE_FILES = [
   'rebase-merge/onto',
   'rebase-merge/orig-head',
   'rebase-merge/stopped-sha',
+  'rebase-merge/rewritten-list',
 ] as const;
 
 export interface OperationState {

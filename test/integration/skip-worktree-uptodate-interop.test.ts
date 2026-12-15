@@ -500,7 +500,24 @@ const consumerStateOf = async (repo: string, compared: Compared): Promise<Consum
   const taken = await snapshot(repo);
   const operation = await operationState(repo);
   if (compared === 'ids') return { snapshot: taken, operation };
-  return { snapshot: { ...taken, head: '', origHead: '' }, operation };
+  return {
+    snapshot: { ...taken, head: '', origHead: '' },
+    operation: withRewrittenAsTrees(repo, operation),
+  };
+};
+
+/** A rewritten commit's id differs between the tools like HEAD's does, so its tree stands in. */
+const withRewrittenAsTrees = (repo: string, operation: OperationState): OperationState => {
+  const name = 'rebase-merge/rewritten-list';
+  const list = operation.files[name] ?? '';
+  const pairs = list
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => {
+      const [previous, created] = line.split(' ') as [string, string];
+      return `${previous} ${gitIn(repo, ['rev-parse', `${created}^{tree}`]).trim()}\n`;
+    });
+  return { ...operation, files: { ...operation.files, [name]: pairs.join('') } };
 };
 
 const contextOf = (repo: string, remote: Consumer['remote']): Context => {

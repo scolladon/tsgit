@@ -574,6 +574,30 @@ describe('rebase-state', () => {
         expect(await readRebaseHead(ctx)).toBeUndefined();
       });
 
+      it('Then rewritten-list holds the pairs of the lines committed before the refusal', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRescheduledLine;
+
+        // Act
+        await sut(ctx, { ...RESCHEDULED, rewritten: [[T1, NEW1]] });
+
+        // Assert
+        expect(await read(ctx, 'rewritten-list')).toBe(`${T1} ${NEW1}\n`);
+      });
+
+      it('Then no rewritten-list is written when nothing was rewritten', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRescheduledLine;
+
+        // Act
+        await sut(ctx, { ...RESCHEDULED, rewritten: [] });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/rewritten-list`)).toBe(false);
+      });
+
       it.each(['message', 'patch', 'stopped-sha', 'author-script'])(
         'Then the conflict stop file %s is removed',
         async (name) => {

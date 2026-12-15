@@ -547,6 +547,7 @@ const refusedResetState = (dir: string) => ({
   end: readGit(dir, 'rebase-merge/end'),
   msgnum: readGit(dir, 'rebase-merge/msgnum'),
   rebaseHead: readGit(dir, 'REBASE_HEAD'),
+  rewritten: readGit(dir, 'rebase-merge/rewritten-list'),
 });
 
 /** Each post-rewrite group's targets, renumbered by order of first appearance. */
