@@ -588,11 +588,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git:   rc=1   S d/2, clean status     tsgit: kind=empty   H d/2, status  D d/2
   ```
 
-- **(merge)** An exact rename into a renamed directory, beside a deleted file of that directory, records only stage 3 — pre-existing, pinned against git 2.56.1. Ours renames `d/` to `g/`; theirs renames `e/y` to `d/n` unchanged and deletes `d/3`. Without the deletion, or with an edited rename, both match (`src/domain/merge/directory-renames.ts`). Not folded: out of scope.
-  ```
-  git: g/n at stages 1 2 3 (UU)     tsgit: g/n at stage 3 (UA)
-  ```
-
 - **(commit)** Committing a stopped merge ignores `commit.cleanup` — pre-existing, pinned against git 2.56.1. `commit.cleanup = whitespace` or `verbatim`, message `#c\nm`, then `commit` or `merge --continue`. With a comment-only or empty message git commits and tsgit refuses `EMPTY_COMMIT_MESSAGE` (`src/application/commands/commit.ts`). Not folded: out of scope.
   ```
   git:   "#c\nm\n\n# Conflicts:\n#\tz\n#\n# It looks like you may be committing a merge.…"
