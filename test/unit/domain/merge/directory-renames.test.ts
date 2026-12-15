@@ -432,6 +432,30 @@ describe('applyDirectoryRenames', () => {
     });
   });
 
+  describe('Given ours renamed one file into a directory theirs renamed, and another elsewhere', () => {
+    describe('When the directory renames are applied', () => {
+      it('Then only the rename into that directory follows it', () => {
+        // Arrange
+        const base = tree('dir/a', 'dir/b', 'x', 'y');
+        const ours = tree('dir/a', 'dir/b', 'dir/x', 'z');
+        const theirs = tree('newdir/a', 'newdir/b', 'x', 'y');
+        const elsewhere = rename('y', 'z');
+        const renames = {
+          ours: [rename('x', 'dir/x'), elsewhere],
+          theirs: DIR_MOVE,
+          directoryRenames: 'apply',
+        } as const;
+        const sut = applyDirectoryRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect(result.renames.ours).toEqual([rename('x', 'newdir/x'), elsewhere]);
+      });
+    });
+  });
+
   describe.each([
     [
       'directory renames are off',
