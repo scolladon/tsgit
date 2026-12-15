@@ -967,10 +967,12 @@ const assertNoDirtyOverwrite = async (
       ? NO_DIRTY
       : await checkDirty(ctx, workdir, entries, ignoredOccupants, evaluate, sparse);
   const untracked = new Set(dirty.untracked);
+  // A forced pre-flight reports untracked clashes only, and not-uptodate paths exist only when
+  // forced, so the two groups never mix and each arrives sorted.
   const localChanges = [
     ...dirty.localChanges,
     ...notUptodate.filter((path) => !untracked.has(path)),
-  ].sort(comparePaths);
+  ];
   if (localChanges.length > 0 || dirty.untracked.length > 0) {
     throw checkoutOverwriteDirty({ localChanges, untracked: dirty.untracked });
   }

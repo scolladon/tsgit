@@ -85,8 +85,6 @@ const isNotUptodate = async (
   absPath: string,
   stat: FileStat,
 ): Promise<boolean> => {
-  // A directory or another kind of occupant is never the entry's file.
-  if (!stat.isFile && !stat.isSymbolicLink) return true;
   const cached = {
     entry,
     indexMtime,
