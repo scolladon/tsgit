@@ -4137,6 +4137,26 @@ describe('mergeTrees — file/directory add/add conflict', () => {
     });
   });
 
+  describe('Given the moved name is a directory the other side brings', () => {
+    describe('When mergeTrees called', () => {
+      it('Then the moved file takes the next free suffix', async () => {
+        // Arrange
+        const ours = tree([['f', entry(ID_A)]]);
+        const theirs = tree([
+          ['f/x', entry(ID_B)],
+          ['f~HEAD/deep/q', entry(ID_C)],
+        ]);
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(undefined, ours, theirs, noopMerger, LABELS);
+
+        // Assert
+        expect(result.conflicts.map((c) => [c.path, c.ourPath])).toEqual([['f', 'f~HEAD_0']]);
+      });
+    });
+  });
+
   describe('Given the file was modified by ours and replaced by a directory on theirs', () => {
     describe('When mergeTrees called', () => {
       it('Then the base and our versions both sit at f~HEAD', async () => {

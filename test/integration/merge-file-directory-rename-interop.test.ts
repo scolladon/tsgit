@@ -564,6 +564,77 @@ const LIVE: ReadonlyArray<RenameCase> = [
   }),
 ];
 
+const ASIDE_DIRECTORIES = { 'n~HEAD/q': X, 'n~side/q': X };
+
+/** The other side tracks a directory under the very name the file would move to. */
+const onDirectories = (
+  title: string,
+  given: Pick<RenameCase, 'base' | 'renaming' | 'other'>,
+  stages: RenameCase['stages'],
+): RenameCase => ({
+  title: `${title}, the moved-aside names tracked as directories`,
+  ...given,
+  other: { ...given.other, ...ASIDE_DIRECTORIES },
+  exitCode: 1,
+  stages: { 'n~HEAD/q': '0', 'n~side/q': '0', ...stages },
+});
+
+const LIVE_ON_DIRECTORIES = onDirectories(
+  'two edits apart',
+  { base: { a: FILE }, renaming: { n: EDIT }, other: { a: APART, 'n/x': X } },
+  { 'n~HEAD_0': '2' },
+);
+
+const ON_DIRECTORIES: ReadonlyArray<RenameCase> = [
+  LIVE_ON_DIRECTORIES,
+  onDirectories(
+    'an edited rename, the source deleted beside a new directory',
+    { base: { a: FILE }, renaming: { n: EDIT }, other: { 'n/x': X } },
+    { 'n~HEAD_0': '12' },
+  ),
+  onDirectories(
+    'a source split in two and edited apart, a directory at one new path',
+    { base: { a: FILE }, renaming: { n: EDIT }, other: { m: APART, 'n/x': X } },
+    { a: '1', m: '3', 'n~HEAD_0': '2' },
+  ),
+  onDirectories(
+    'an edited rename, the source turned into a symlink and another added',
+    { base: { a: FILE }, renaming: { n: EDIT }, other: { a: LINK, n: link('next target') } },
+    { a: '0', n: '3', 'n~HEAD_0': '12' },
+  ),
+  onDirectories(
+    'a new file beside a new directory',
+    { base: {}, renaming: { n: FILE }, other: { 'n/x': X } },
+    { 'n~HEAD_0': '2' },
+  ),
+  onDirectories(
+    'a new file against a new symlink',
+    { base: {}, renaming: { n: FILE }, other: { n: LINK } },
+    { n: '3', 'n~HEAD_0': '2' },
+  ),
+  {
+    title: 'two edits apart, the moved-aside names directories the rename side emptied',
+    base: { a: FILE, 'n~HEAD/q': lines({}, 'head'), 'n~side/q': lines({}, 'side') },
+    renaming: { n: EDIT, w: lines({}, 'head'), y: lines({}, 'side') },
+    other: {
+      a: APART,
+      'n/x': X,
+      'n~HEAD/q': lines({}, 'head'),
+      'n~side/q': lines({}, 'side'),
+    },
+    exitCode: 1,
+    stages: { 'n~HEAD_0': '2', w: '0', y: '0' },
+  },
+];
+
+/** An ignored file where the moved-aside name would land: git leaves it alone. */
+const ignoredInside =
+  (name: string) =>
+  (dir: string): void => {
+    put(join(name, 'secret'))(dir);
+    put('.git/info/exclude', 'secret\n')(dir);
+  };
+
 const beside = (given: RenameCase): ReadonlyArray<Local> => [
   { state: 'n edited', given, who: 'we rename', change: put('n'), refuses: edited('n') },
   {
@@ -618,6 +689,12 @@ const LIVE_LOCAL: ReadonlyArray<Local> = [
   ...[LIVE_APART, LIVE_CLASH, LIVE_TURNED].map(
     (given): Local => ({ state: 'n deleted', given, who: 'we rename', change: removed('n') }),
   ),
+  {
+    state: 'an ignored file in n~HEAD',
+    given: LIVE_ON_DIRECTORIES,
+    who: 'we rename',
+    change: ignoredInside('n~HEAD'),
+  },
   ...beside(LIVE_GITLINK).filter((one) =>
     ['an untracked file n~HEAD', 'an untracked file n~side'].includes(one.state),
   ),
@@ -636,6 +713,7 @@ const OTHER_COMMANDS: ReadonlyArray<RenameCase> = [
   SPLIT_UNDER_SOURCE,
   LIVE_APART,
   LIVE_CLASH,
+  LIVE_ON_DIRECTORIES,
 ];
 
 describe.skipIf(!GIT_AVAILABLE)(
@@ -654,7 +732,7 @@ describe.skipIf(!GIT_AVAILABLE)(
       return { ...pair, ...(await runBoth(pair, consumer, row, prepare)) };
     };
 
-    describe.each(titled([...AGREED, ...DELETED, ...SPLIT, ...LIVE]))(
+    describe.each(titled([...AGREED, ...DELETED, ...SPLIT, ...LIVE, ...ON_DIRECTORIES]))(
       'Given %s, where %s',
       (_title, _who, given) => {
         describe('When both tools merge the side', () => {

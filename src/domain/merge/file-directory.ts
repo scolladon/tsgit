@@ -26,6 +26,13 @@ function addAncestors(directories: Set<string>, path: FilePath): void {
   }
 }
 
+/** Every directory above one of `paths`. */
+export function directoriesAbove(paths: Iterable<FilePath>): ReadonlySet<string> {
+  const directories = new Set<string>();
+  for (const path of paths) addAncestors(directories, path);
+  return directories;
+}
+
 function isKept([base, our, their]: PathEntries): boolean {
   if (our !== undefined && their !== undefined) return true;
   const present = our ?? their;

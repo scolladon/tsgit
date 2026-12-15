@@ -8,6 +8,7 @@ import { applyDirectoryRenames } from './directory-renames.js';
 import { invalidMergeInput, invalidMergeTree } from './error.js';
 import {
   type DirectoryBlockers,
+  directoriesAbove,
   directoryBlockers,
   type MergeSide,
   type PathEntries,
@@ -363,8 +364,8 @@ function distinctTypesPaths(
   const ourMoves = isRegularKind(our.mode) || !isRegularKind(their.mode);
   const theirMoves = !isRegularKind(our.mode);
   return {
-    ourPath: ourMoves ? uniquePath(scope.reserved, path, scope.labels.ours) : path,
-    theirPath: theirMoves ? uniquePath(scope.reserved, path, scope.labels.theirs) : path,
+    ourPath: ourMoves ? uniquePath(scope.reserved(), path, scope.labels.ours) : path,
+    theirPath: theirMoves ? uniquePath(scope.reserved(), path, scope.labels.theirs) : path,
   };
 }
 
@@ -583,7 +584,8 @@ async function mergeAddAddContent(
 /** What every path's resolution shares: marker labels, taken paths, and the `-X` side. */
 interface PathScope {
   readonly labels: MergeLabels;
-  readonly reserved: Set<FilePath>;
+  /** The names a file that moves aside may not take. */
+  readonly reserved: () => Set<FilePath>;
   readonly variant: OrtVariant | undefined;
   readonly blobUnchanged: BlobUnchanged | undefined;
   readonly blockers: DirectoryBlockers;
@@ -596,7 +598,7 @@ interface PathScope {
 /** The name a side's file takes when a directory keeps its path. */
 function movedAside(path: FilePath, which: MergeSide, scope: PathScope): FilePath {
   const label = which === 'our' ? scope.labels.ours : scope.labels.theirs;
-  return uniquePath(scope.reserved, path, label);
+  return uniquePath(scope.reserved(), path, label);
 }
 
 /** git's CONFLICT (file/directory): the file steps aside to `<path>~<label>`, the directory keeps the path. */
@@ -878,6 +880,15 @@ function planTreeMerge(
   return { located, renamed, paths, sortedPaths, sidePaths, pathConflicts };
 }
 
+/** ort's `unique_path` avoids directories as well as files; most merges move nothing aside and never ask. */
+function reservedNames(paths: ReadonlySet<FilePath>): PathScope['reserved'] {
+  let names: Set<FilePath> | undefined;
+  return () => {
+    names ??= new Set([...paths, ...directoriesAbove(paths)] as FilePath[]);
+    return names;
+  };
+}
+
 function pathScope(
   plan: TreeMergePlan,
   options: Pick<PathScope, 'labels' | 'variant' | 'blobUnchanged'>,
@@ -888,7 +899,7 @@ function pathScope(
     sidePaths.has(path) && (options.blobUnchanged === undefined || plan.pathConflicts.has(path));
   return {
     ...options,
-    reserved: new Set<FilePath>(plan.paths),
+    reserved: reservedNames(plan.paths),
     movedBases: sidePaths,
     keepsUnchanged,
     blockers: directoryBlockers(
