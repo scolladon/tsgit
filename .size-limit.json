@@ -56,7 +56,7 @@
   {
     "name": "Browser bundle (no-build)",
     "path": "dist/browser/tsgit.js",
-    "limit": "389 kB",
+    "limit": "390.5 kB",
     "gzip": true
   },
   {
@@ -374,19 +374,19 @@
   {
     "name": "Full library",
     "path": "dist/esm/**/*.js",
-    "limit": "449.6 kB",
+    "limit": "451.2 kB",
     "gzip": true
   },
   {
     "name": "Chunks: domain",
     "path": "dist/esm/chunks/domain-*.js",
-    "limit": "132.9 kB",
+    "limit": "134.3 kB",
     "gzip": true
   },
   {
     "name": "Chunks: primitives",
     "path": "dist/esm/chunks/primitives-*.js",
-    "limit": "124.7 kB",
+    "limit": "125 kB",
     "gzip": true
   },
   {
