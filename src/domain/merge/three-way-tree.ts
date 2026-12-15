@@ -298,15 +298,15 @@ function settleById(
   };
 }
 
-async function resolveBothPresent(
+function resolveBothPresent(
   path: FilePath,
   base: FlatTreeEntry,
   our: FlatTreeEntry,
   their: FlatTreeEntry,
   contentMerger: ContentMerger,
   scope: PathScope,
-): Promise<MergeOutcome> {
-  if (scope.movedBases.has(path) && !isSameKind(our.mode, their.mode)) {
+): MergeOutcome | Promise<MergeOutcome> {
+  if (!isSameKind(our.mode, their.mode) && scope.movedBases.has(path)) {
     return distinctTypesConflict(path, base, our, their, scope);
   }
   const ourUnchanged = entriesEqual(base, our);
@@ -680,28 +680,45 @@ function asLocated(conflict: MergeConflict, kept: FlatTreeEntry): MergeOutcome {
   });
 }
 
+/** An outcome that settled on one file. */
+type SettledFile = Extract<MergeOutcome, { readonly mode: FileMode }>;
+
+const isSettledFile = (outcome: MergeOutcome): outcome is SettledFile => 'mode' in outcome;
+
+/** The settled content by id, or by bytes when the domain cannot name it. */
+const settledContent = (
+  settled: SettledFile,
+): Pick<MergeConflict, 'mergedId' | 'conflictContent'> =>
+  settled.status === 'resolved-merged'
+    ? { conflictContent: settled.bytes }
+    : { mergedId: settled.id };
+
 /** ort's `path_conflict`: a marked path never merges clean, whatever its contents settle to. */
 function asPathConflict(
   type: PathConflictKind,
   outcome: MergeOutcome,
   path: FilePath,
-  entries: ReadonlyArray<FlatTreeEntry | undefined>,
+  entries: PathEntries,
 ): MergeOutcome {
-  const [base, our, their] = entries;
-  if (!('mode' in outcome)) {
-    const isLocated = outcome.status === 'conflict' && type === 'file-location';
-    return isLocated ? asLocated(outcome.conflict, (our ?? their) as FlatTreeEntry) : outcome;
-  }
+  if (isSettledFile(outcome)) return settledPathConflict(type, outcome, path, entries);
+  if (outcome.status !== 'conflict' || type !== 'file-location') return outcome;
+  return asLocated(outcome.conflict, (entries[1] ?? entries[2]) as FlatTreeEntry);
+}
+
+function settledPathConflict(
+  type: PathConflictKind,
+  settled: SettledFile,
+  path: FilePath,
+  [base, our, their]: PathEntries,
+): MergeOutcome {
   return conflictOutcome({
     type,
     path,
     ...sideIdsAt('base', base),
     ...sideIdsAt('our', our),
     ...sideIdsAt('their', their),
-    ...(outcome.status === 'resolved-merged'
-      ? { conflictContent: outcome.bytes }
-      : { mergedId: outcome.id }),
-    mergedMode: outcome.mode,
+    ...settledContent(settled),
+    mergedMode: settled.mode,
   });
 }
 
@@ -964,33 +981,18 @@ function stagedAside(
   moved: FilePath,
   settled: MergeOutcome,
 ): ReadonlyArray<MergeOutcome> {
-  switch (settled.status) {
-    case 'resolved-merged':
-      return [
-        conflictOutcome({
-          type: 'file-directory',
-          path,
-          ...sideIdsAt(which, {
-            id: (entries[which === 'our' ? 1 : 2] as FlatTreeEntry).id,
-            mode: settled.mode,
-          }),
-          [`${which}Path`]: moved,
-          conflictContent: settled.bytes,
-        }),
-      ];
-    case 'resolved-known':
-    case 'unchanged':
-      return [
-        conflictOutcome({
-          type: 'file-directory',
-          path,
-          ...sideIdsAt(which, settled),
-          [`${which}Path`]: moved,
-        }),
-      ];
-    default:
-      return [{ status: 'resolved-deleted', path }, settled];
-  }
+  if (!isSettledFile(settled)) return [{ status: 'resolved-deleted', path }, settled];
+  const held = entries[which === 'our' ? 1 : 2] as FlatTreeEntry;
+  const { mergedId = held.id, ...bytes } = settledContent(settled);
+  return [
+    conflictOutcome({
+      type: 'file-directory',
+      path,
+      ...sideIdsAt(which, { id: mergedId, mode: settled.mode }),
+      [`${which}Path`]: moved,
+      ...bytes,
+    }),
+  ];
 }
 
 /** ort settles a file a directory blocks at `<path>~<label>`; merged clean, only the file side's stage stands. */
@@ -1011,28 +1013,33 @@ async function resolveBlockedPair(
   return stagedAside(path, pair, moved, settled);
 }
 
+/** One outcome for a path, two where a file that stepped aside stays in conflict. */
+type PathOutcomes = MergeOutcome | ReadonlyArray<MergeOutcome>;
+
+const isSeveral = (outcomes: PathOutcomes): outcomes is ReadonlyArray<MergeOutcome> =>
+  Array.isArray(outcomes);
+
 /** The outcomes of one path: a forced conflict stands in for its own resolution. */
-async function outcomesAt(
+function outcomesAt(
   path: FilePath,
   plan: TreeMergePlan,
   forcedConflicts: ReadonlyMap<FilePath, MergeConflict>,
   merger: ContentMerger,
   scope: PathScope,
-): Promise<ReadonlyArray<MergeOutcome>> {
+): PathOutcomes | Promise<PathOutcomes> {
   const forced = forcedConflicts.get(path);
-  if (forced !== undefined) return [besideDirectory(forced, scope)];
+  if (forced !== undefined) return besideDirectory(forced, scope);
   const entries = entriesAt(plan.renamed, path);
   const pair = blockedPair(path, entries, plan.sidePaths, scope);
   if (pair !== undefined) return resolveBlockedPair(path, pair, merger, scope);
-  const result = resolvePath(path, ...entries, merger, scope);
-  const outcome = result instanceof Promise ? await result : result;
+  const outcome = resolvePath(path, ...entries, merger, scope);
   const pathConflict = plan.pathConflicts.get(path);
-  return [
-    pathConflict === undefined ? outcome : asPathConflict(pathConflict, outcome, path, entries),
-  ];
+  if (pathConflict === undefined) return outcome;
+  const mark = (settled: MergeOutcome) => asPathConflict(pathConflict, settled, path, entries);
+  return outcome instanceof Promise ? outcome.then(mark) : mark(outcome);
 }
 
-/** Resolve every path in order. */
+/** Resolve every path in order, awaiting only the ones that read a blob. */
 async function resolvePaths(
   plan: TreeMergePlan,
   forcedConflicts: ReadonlyMap<FilePath, MergeConflict>,
@@ -1041,7 +1048,10 @@ async function resolvePaths(
 ): Promise<MergeOutcome[]> {
   const outcomes: MergeOutcome[] = [];
   for (const path of plan.sortedPaths) {
-    outcomes.push(...(await outcomesAt(path, plan, forcedConflicts, merger, scope)));
+    const found = outcomesAt(path, plan, forcedConflicts, merger, scope);
+    const settled = found instanceof Promise ? await found : found;
+    if (isSeveral(settled)) outcomes.push(...settled);
+    else outcomes.push(settled);
   }
   return outcomes;
 }
