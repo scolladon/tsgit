@@ -669,11 +669,11 @@ const sideIdsAt = (side: 'base' | 'our' | 'their', entry: FlatTreeEntry | undefi
   entry === undefined ? {} : { [`${side}Id`]: entry.id, [`${side}Mode`]: entry.mode };
 
 /** A file its side moved but left as it was is in conflict over its new place, not over a deletion. */
-function asLocated(conflict: MergeConflict, kept: FlatTreeEntry): MergeOutcome {
-  const isUntouched = conflict.type === 'modify-delete' && kept.id === conflict.baseId;
-  if (!isUntouched) return conflictOutcome(conflict);
+function asLocated(outcome: MergeOutcome, kept: FlatTreeEntry): MergeOutcome {
+  if (outcome.status !== 'conflict' || outcome.conflict.type !== 'modify-delete') return outcome;
+  if (kept.id !== outcome.conflict.baseId) return outcome;
   return conflictOutcome({
-    ...conflict,
+    ...outcome.conflict,
     type: 'file-location',
     mergedId: kept.id,
     mergedMode: kept.mode,
@@ -701,8 +701,7 @@ function asPathConflict(
   entries: PathEntries,
 ): MergeOutcome {
   if (isSettledFile(outcome)) return settledPathConflict(type, outcome, path, entries);
-  if (outcome.status !== 'conflict') return outcome;
-  return asLocated(outcome.conflict, (entries[1] ?? entries[2]) as FlatTreeEntry);
+  return asLocated(outcome, (entries[1] ?? entries[2]) as FlatTreeEntry);
 }
 
 function settledPathConflict(
