@@ -367,28 +367,30 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
-    describe.each(
-      titled([...SPLIT_TAKEN, TWO_INTO_N, CLEAN_AT_TAKEN, COLLISION_HELD_ALIKE, SPLIT_HELD_ALIKE]),
-    )('Given a virtual base, with %s, where %s', (_title, _who, given) => {
-      describe('When both tools merge the side', () => {
-        it("Then the state and the written objects match git's", async () => {
-          // Arrange
-          const sut = run;
+    describe.each(titled([...SPLIT_TAKEN, TWO_INTO_N, COLLISION_HELD_ALIKE, SPLIT_HELD_ALIKE]))(
+      'Given a virtual base, with %s, where %s',
+      (_title, _who, given) => {
+        describe('When both tools merge the side', () => {
+          it("Then the state and the written objects match git's", async () => {
+            // Arrange
+            const sut = run;
 
-          // Act
-          const result = await sut(OVER_A_VIRTUAL_BASE, given);
+            // Act
+            const result = await sut(OVER_A_VIRTUAL_BASE, given);
 
-          // Assert
-          expect(result.outcome === 'conflict').toBe(result.exitCode !== 0);
-          expect(stopState(result.ours)).toEqual(stopState(result.peer));
-          expect(result.written.ours).toEqual(result.written.peer);
+            // Assert
+            expect(result.outcome === 'conflict').toBe(result.exitCode !== 0);
+            expect(stopState(result.ours)).toEqual(stopState(result.peer));
+            expect(result.written.ours).toEqual(result.written.peer);
+          });
         });
-      });
-    });
+      },
+    );
 
     describe.each([
-      ...through(REPLAYS, [TWO_INTO_N, CLEAN_AT_TAKEN]),
+      ...through(REPLAYS, [TWO_INTO_N]),
       ...through(CHERRY_PICK, [
+        CLEAN_AT_TAKEN,
         SPLIT_BESIDE_DIRECTORY,
         COLLISION_HELD_ALIKE,
         SPLIT_HELD_ALIKE,

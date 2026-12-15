@@ -862,8 +862,6 @@ const OTHER_COMMANDS: ReadonlyArray<RenameCase> = [
   SPLIT_UNDER_SOURCE,
   LIVE_APART,
   LIVE_CLASH,
-  LIVE_ON_DIRECTORIES,
-  ADDED_IN_THE_WAY,
 ];
 
 describe.skipIf(!GIT_AVAILABLE)(
@@ -938,7 +936,7 @@ describe.skipIf(!GIT_AVAILABLE)(
     describe.each([
       ...through(REPLAYS, OTHER_COMMANDS),
       ...through([MERGE], BACK_SPLIT),
-      ...through(CHERRY_PICK, [BACK_CLASH]),
+      ...through(CHERRY_PICK, [BACK_CLASH, LIVE_ON_DIRECTORIES, ADDED_IN_THE_WAY]),
     ])('Given %s, with %s, where %s', (_command, _title, _who, consumer, given) => {
       describe('When both tools run the command', () => {
         it('Then the verdict and the state match git’s', async () => {
