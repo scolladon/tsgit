@@ -432,27 +432,22 @@ const sideCollisions = (
       : [sourceMerge(trees, rename, changed.original, changed.kept)];
   });
 
-/** Each side as the one that renames, against the other. */
+/** One side as the one that renames, against the other. */
+const sideTrees = (
+  side: Side,
+  base: FlatTree,
+  { renaming, other }: Pick<SideTrees, 'renaming' | 'other'>,
+  otherRenames: ReadonlyArray<MergeRename>,
+): SideTrees => ({ side, base, renaming, other, otherRenames: byOldPath(otherRenames) });
+
 const bothWays = (
   base: FlatTree,
   ours: FlatTree,
   theirs: FlatTree,
   renames: MergeRenames,
 ): readonly [SideTrees, SideTrees] => [
-  {
-    base,
-    side: 'ours',
-    renaming: ours,
-    other: theirs,
-    otherRenames: byOldPath(renames.theirs),
-  },
-  {
-    base,
-    side: 'theirs',
-    renaming: theirs,
-    other: ours,
-    otherRenames: byOldPath(renames.ours),
-  },
+  sideTrees('ours', base, { renaming: ours, other: theirs }, renames.theirs),
+  sideTrees('theirs', base, { renaming: theirs, other: ours }, renames.ours),
 ];
 
 /** Whether a source needs its own merge once its destination is taken, wherever directory renames move that. */

@@ -701,7 +701,7 @@ function asPathConflict(
   entries: PathEntries,
 ): MergeOutcome {
   if (isSettledFile(outcome)) return settledPathConflict(type, outcome, path, entries);
-  if (outcome.status !== 'conflict' || type !== 'file-location') return outcome;
+  if (outcome.status !== 'conflict') return outcome;
   return asLocated(outcome.conflict, (entries[1] ?? entries[2]) as FlatTreeEntry);
 }
 

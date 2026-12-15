@@ -330,11 +330,10 @@ const withoutReturns = (
 ): Pick<MergeRenames, 'ours' | 'theirs'> => {
   if (!ours.some(returnsToSource) && !theirs.some(returnsToSource)) return { ours, theirs };
   const ourRenames = ours.filter((rename) => !returnsToSource(rename));
-  const isSplit = ({ oldPath }: MergeRename): boolean =>
-    ourRenames.some((mine) => mine.oldPath === oldPath);
+  const ourSources = new Set(ourRenames.map(({ oldPath }) => oldPath));
   return {
     ours: ourRenames,
-    theirs: theirs.filter((rename) => !returnsToSource(rename) || isSplit(rename)),
+    theirs: theirs.filter((rename) => !returnsToSource(rename) || ourSources.has(rename.oldPath)),
   };
 };
 
@@ -407,16 +406,14 @@ const movedInput = (
 ): DirectoryRenamedInput => {
   const [ourMoves, theirMoves] = [sideMoves.ours.found, sideMoves.theirs.found];
   const moved = [...ourMoves.values(), ...theirMoves.values()];
+  const kept = withoutReturns(
+    movedRenames(renames.ours, ourMoves),
+    movedRenames(renames.theirs, theirMoves),
+  );
   return {
     ours: movedTree(ours, ourMoves),
     theirs: movedTree(theirs, theirMoves),
-    renames: {
-      ...renames,
-      ...withoutReturns(
-        movedRenames(renames.ours, ourMoves),
-        movedRenames(renames.theirs, theirMoves),
-      ),
-    },
+    renames: { ...renames, ...kept },
     fileLocations: new Set(renames.directoryRenames === 'conflict' ? moved : []),
     vacated: new Set([...ourMoves.keys(), ...theirMoves.keys()]),
     sidePaths: movedSidePaths(ourMoves, theirMoves),
