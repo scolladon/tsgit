@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FlatTree, FlatTreeEntry } from '../../../../src/domain/diff/flat-tree.js';
 import {
   applyMergeRenames,
+  canNeedSourceMerge,
   collidingSourceMerges,
   type MergeRenames,
   NO_MERGE_RENAMES,
@@ -1070,6 +1071,29 @@ describe('collidingSourceMerges', () => {
           { base: 'a', ours: 'a1', theirs: 'a2' },
           { base: 'b', ours: 'b1', theirs: 'b2' },
         ]);
+      });
+    });
+  });
+});
+
+describe('canNeedSourceMerge', () => {
+  describe('Given only ours renamed, and both sides changed the source', () => {
+    describe('When a source merge is asked about', () => {
+      it('Then one can be needed', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[NEW, ID_EDIT]]);
+        const theirs = tree([
+          [OLD, ID_OTHER],
+          [NEW, ID_ADDED],
+        ]);
+        const sut = canNeedSourceMerge;
+
+        // Act
+        const result = sut(base, ours, theirs, { ours: RENAME, theirs: [] });
+
+        // Assert
+        expect(result).toBe(true);
       });
     });
   });

@@ -552,6 +552,29 @@ describe('applyDirectoryRenames', () => {
     });
   });
 
+  describe('Given a base file at the moved path that the adding side deleted', () => {
+    describe('When the directory renames are applied', () => {
+      it('Then the addition stays put and the merge is not clean', () => {
+        // Arrange
+        const base = tree('dir/a', 'dir/b', 'newdir/c');
+        const ours = tree('dir/a', 'dir/b', 'dir/c');
+        const theirs = tree('newdir/a', 'newdir/b', 'newdir/c');
+        const sut = applyDirectoryRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, {
+          ours: [],
+          theirs: DIR_MOVE,
+          directoryRenames: 'apply',
+        });
+
+        // Assert
+        expect(paths(result.ours)).toEqual(['dir/a', 'dir/b', 'dir/c']);
+        expect(result.clean).toBe(false);
+      });
+    });
+  });
+
   describe.each([
     { what: 'the adding side holds a directory', held: ['newdir/c/k'], added: 'dir/c' },
     { what: 'only the other side holds a directory', held: [], added: 'newdir/c' },

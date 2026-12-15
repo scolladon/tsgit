@@ -2232,6 +2232,26 @@ describe('mergeTrees — distinct-types add/add rename conflict', () => {
     });
   });
 
+  describe('Given a symlink against a gitlink, the two sides labelled alike', () => {
+    describe('When mergeTrees is called', () => {
+      it('Then the second file to step aside does not take the name of the first', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const ours = tree([['f', entry(ID_A, FILE_MODE.SYMLINK)]]);
+        const theirs = tree([['f', entry(ID_B, FILE_MODE.GITLINK)]]);
+        const labels = { ours: 'same', theirs: 'same', base: '' };
+
+        // Act
+        const result = await sut(undefined, ours, theirs, noopMerger, labels);
+
+        // Assert
+        expect(result.conflicts.map(({ ourPath, theirPath }) => [ourPath, theirPath])).toEqual([
+          ['f~same', 'f~same_0'],
+        ]);
+      });
+    });
+  });
+
   describe('Given ours is a symlink and theirs is a regular file', () => {
     describe('When mergeTrees called with labels {ours:"HEAD", theirs:"side"}', () => {
       it('Then one distinct-types conflict with ourPath=f and theirPath=f~side', async () => {
@@ -4776,6 +4796,80 @@ describe('mergeTrees — a rename carried on by a directory that moved', () => {
   });
 });
 
+describe('mergeTrees — a rename carried onto a directory by a directory that moved', () => {
+  const LABELS = { ours: 'HEAD', theirs: 'side', base: '' };
+  const FROM = 'a' as FilePath;
+  const IN_OLD = 'd/n' as FilePath;
+  const IN_NEW = 'e/n' as FilePath;
+  const DIRECTORY = [
+    ['d/1', entry(ID_D)],
+    ['d/2', entry(ID_D, FILE_MODE.EXECUTABLE)],
+  ] as const;
+  const MOVED_DIRECTORY = [
+    ['e/1', entry(ID_D)],
+    ['e/2', entry(ID_D, FILE_MODE.EXECUTABLE)],
+  ] as const;
+  const DIRECTORY_MOVE = [
+    { oldPath: 'd/1' as FilePath, newPath: 'e/1' as FilePath },
+    { oldPath: 'd/2' as FilePath, newPath: 'e/2' as FilePath },
+  ];
+  const CARRIED = [{ oldPath: FROM, newPath: IN_OLD }];
+  const base = tree([[FROM, entry(ID_A)], ...DIRECTORY]);
+  const renaming = tree([[IN_OLD, entry(ID_B)], ...DIRECTORY]);
+  const moving = tree([[FROM, entry(ID_C)], ['e/n/x', entry(ID_D)], ...MOVED_DIRECTORY]);
+
+  describe.each([
+    {
+      carried: 'ours',
+      trees: [renaming, moving],
+      renames: { ours: CARRIED, theirs: DIRECTORY_MOVE, directoryRenames: 'apply' },
+      sidePaths: { base: FROM, ours: IN_OLD, theirs: FROM },
+      aside: ['e/n~HEAD', undefined],
+    },
+    {
+      carried: 'theirs',
+      trees: [moving, renaming],
+      renames: { ours: DIRECTORY_MOVE, theirs: CARRIED, directoryRenames: 'apply' },
+      sidePaths: { base: FROM, ours: FROM, theirs: IN_OLD },
+      aside: [undefined, 'e/n~side'],
+    },
+  ] as const)('Given the rename of $carried is carried along', (given) => {
+    const [ours, theirs] = given.trees;
+
+    describe('When the contents merge', () => {
+      it('Then each side is labelled with the path it chose', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const merger = spyMerger({ status: 'clean', bytes: new Uint8Array(0) });
+
+        // Act
+        await sut(base, ours, theirs, merger.fn, LABELS, given.renames);
+
+        // Assert
+        expect(merger.ctxs.map((ctx) => ctx.sidePaths)).toEqual([given.sidePaths]);
+      });
+
+      it('Then the file steps aside from the directory under the label of its side', async () => {
+        // Arrange
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, noopMerger, LABELS, given.renames);
+
+        // Assert
+        expect(
+          result.conflicts.map(({ type, path, ourPath, theirPath }) => [
+            type,
+            path,
+            ourPath,
+            theirPath,
+          ]),
+        ).toEqual([['file-directory', IN_NEW, ...given.aside]]);
+      });
+    });
+  });
+});
+
 describe('mergeTrees — a rename onto a path both sides already held alike', () => {
   const SOURCE = 'b' as FilePath;
   const TAKEN = 'n' as FilePath;
@@ -4829,6 +4923,47 @@ describe('mergeTrees — a rename onto a path both sides already held alike', ()
         expect(result.conflicts.map(({ type, path }) => [type, path])).toEqual([
           ['add-add', TAKEN],
         ]);
+      });
+    });
+  });
+
+  describe('Given the same entry reaches our new path only with a directory ours moved', () => {
+    const DIRECTORY = [
+      ['d/1', entry(ID_D)],
+      ['d/2', entry(ID_D, FILE_MODE.EXECUTABLE)],
+    ] as const;
+    const CARRIED_TO = 'e/n' as FilePath;
+
+    describe('When merged', () => {
+      it('Then our merged source and that entry are content-merged there', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const merger = spyMerger({ status: 'clean', bytes: new Uint8Array(0) });
+        const beside = tree([[SOURCE, entry(ID_A)], ...DIRECTORY]);
+        const ours = tree([
+          [CARRIED_TO, entry(ID_B)],
+          ['e/1', entry(ID_D)],
+          ['e/2', entry(ID_D, FILE_MODE.EXECUTABLE)],
+        ]);
+        const theirs = tree([[SOURCE, entry(ID_C)], ['d/n', entry(ID_B)], ...DIRECTORY]);
+        const renames = {
+          ours: [
+            { oldPath: SOURCE, newPath: CARRIED_TO, mergedSource: MERGED },
+            { oldPath: 'd/1' as FilePath, newPath: 'e/1' as FilePath },
+            { oldPath: 'd/2' as FilePath, newPath: 'e/2' as FilePath },
+          ],
+          theirs: [],
+          directoryRenames: 'apply',
+        } as const;
+
+        // Act
+        const result = await sut(beside, ours, theirs, merger.fn, undefined, renames);
+
+        // Assert
+        expect(merger.ctxs.map(({ path, ourId, theirId }) => [path, ourId, theirId])).toEqual([
+          [CARRIED_TO, ID_D, ID_B],
+        ]);
+        expect(result.cleanMerge).toBe(true);
       });
     });
   });

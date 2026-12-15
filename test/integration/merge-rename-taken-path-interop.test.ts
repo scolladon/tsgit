@@ -281,10 +281,21 @@ const renameTakenByMove = (mode: string): RenameCase => ({
   config: [['merge.directoryRenames', mode]],
 });
 
-const TAKEN_BY_MOVE = ['conflict', 'true'].flatMap((mode) => [
-  splitTakenByMove(mode),
-  renameTakenByMove(mode),
-]);
+/** Both sides hold the same bytes at e/n, but the other side's only once its directory moves. */
+const ALIKE_BY_MOVE: RenameCase = {
+  title: 'a rename onto the same bytes moved there with their directory, the source edited apart',
+  base: { ...MOVED, b: row() },
+  renaming: { ...MOVED_TO, 'e/n': row({ 2: 'x' }) },
+  other: { ...MOVED, b: row({ 7: 'y' }), 'd/n': row({ 2: 'x' }) },
+  exitCode: 1,
+  stages: { b: '', 'd/n': '', 'e/n': '23' },
+  config: APPLIED,
+};
+
+const TAKEN_BY_MOVE: ReadonlyArray<RenameCase> = [
+  ...['conflict', 'true'].flatMap((mode) => [splitTakenByMove(mode), renameTakenByMove(mode)]),
+  ALIKE_BY_MOVE,
+];
 
 const through = (consumers: ReadonlyArray<Consumer>, cases: ReadonlyArray<RenameCase>) =>
   consumers.flatMap((consumer) =>

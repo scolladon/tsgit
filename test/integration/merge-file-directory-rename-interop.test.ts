@@ -522,6 +522,16 @@ const LIVE: ReadonlyArray<RenameCase> = [
       }),
     ),
   ),
+  {
+    title:
+      'two edits of one line renamed into a directory that moved, a directory at its new place, merge.directoryRenames=conflict',
+    base: { ...MOVED, a: FILE },
+    renaming: { ...MOVED, 'd/n': EDIT },
+    other: { ...MOVED_TO, a: CLASH, 'e/n/x': X },
+    exitCode: 1,
+    stages: { 'e/n~HEAD': '123', 'e/n/x': '0' },
+    config: directoryRenames('conflict'),
+  },
   ...(
     [
       ['conflict', '3'],
