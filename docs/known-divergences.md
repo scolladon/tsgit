@@ -534,12 +534,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit remoteAdd({ fetch: ':' })                 # REFSPEC_INVALID { raw: ':', reason: 'destination must not be empty' }
   ```
 
-- **(merge)** One rename/add collision disables directory renames for the whole merge — pre-existing, pinned against git 2.56.1; at the filing bar but over the net-zero cap (R-1170) of the merge-mode-only-side run. Ours renames `d/` to `e/` and `f` to `g`, editing it; theirs edits `f`, adds `g` and adds `d/n`. Without the collision both tools move `d/n` (`src/application/primitives/merge-colliding-rename-sources.ts`). Not folded: out of scope.
-  ```
-  merge.directoryRenames=conflict (default): git e/n at stage 3   tsgit d/n at stage 0
-  merge.directoryRenames=true:               git e/n at stage 0   tsgit d/n at stage 0
-  ```
-
 - **(merge --abort)** `merge --abort` and `cherry-pick --abort` refuse when our conflicted gitlink's directory holds files — pre-existing, pinned against git 2.56.1. Ours holds gitlink `f`, theirs a file `f`, and `f/` is a populated submodule. A populated submodule that is not in conflict aborts as in git (`src/application/commands/internal/reset-worktree.ts`). Not folded: out of scope.
   ```
   git merge --abort: rc=0, f/ kept    tsgit: WORKING_TREE_DIRTY {"untracked":["f"]}, merge still in progress

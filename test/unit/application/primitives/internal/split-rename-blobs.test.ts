@@ -76,6 +76,27 @@ describe('stagingSplitRenames', () => {
     });
   });
 
+  describe('Given a rename-rename conflict that holds both sides and merged bytes', () => {
+    describe('When staged', () => {
+      it('Then each side keeps its own stage', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = stagingSplitRenames;
+        const treeMerge = conflictResult('rename-rename', {
+          ourId: OUR_ID,
+          theirId: THEIR_ID,
+          conflictContent: BYTES,
+        });
+
+        // Act
+        const result = await sut(ctx, treeMerge);
+
+        // Assert
+        expect(result.conflicts[0]).toBe(treeMerge.conflicts[0]);
+      });
+    });
+  });
+
   describe('Given a file-directory conflict without bytes', () => {
     describe('When staged', () => {
       it('Then the conflict comes back as it was', async () => {

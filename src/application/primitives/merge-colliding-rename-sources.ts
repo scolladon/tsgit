@@ -78,5 +78,9 @@ export const mergeCollidingRenameSources = async (
     const mergedSource = merged.get(rename);
     return mergedSource === undefined ? rename : { ...rename, mergedSource };
   };
-  return { ours: renames.ours.map(resolve), theirs: renames.theirs.map(resolve) };
+  return {
+    ...renames,
+    ours: renames.ours.map(resolve),
+    theirs: renames.theirs.map(resolve),
+  };
 };

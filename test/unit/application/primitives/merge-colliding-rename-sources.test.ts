@@ -102,6 +102,22 @@ describe('mergeCollidingRenameSources', () => {
       });
     });
 
+    describe('When directory renames are asked for', () => {
+      it('Then the renames still ask for them', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const trees = await renameAdd(ctx);
+        const { merger } = merging({ status: 'clean', bytes: encode('merged\n') });
+        const sut = mergeCollidingRenameSources;
+
+        // Act
+        const result = await sut(ctx, trees, { ...RENAMES, directoryRenames: 'conflict' }, merger);
+
+        // Assert
+        expect(result.directoryRenames).toBe('conflict');
+      });
+    });
+
     describe('When its source merge conflicts', () => {
       it('Then the rename carries the marked result', async () => {
         // Arrange

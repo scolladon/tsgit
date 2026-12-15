@@ -112,6 +112,84 @@ const TWO_INTO_N: RenameCase = {
   stages: { a: '0', b: '1', m: '2', n: '123' },
 };
 
+/** The content merge at n settles clean, so the split alone keeps n in conflict. */
+const CLEAN_AT_TAKEN: RenameCase = {
+  title: 'two renames into n, one source turned and one split, their edits apart',
+  base: { a: row(), b: row({ 8: 'b eight' }) },
+  renaming: { n: row({ 2: 'two' }), m: row({ 8: 'b eight' }) },
+  other: { a: LINK, n: row({ 5: 'five', 8: 'b eight' }) },
+  exitCode: 1,
+  stages: { a: '0', b: '1', m: '2', n: '123' },
+};
+
+const UNION_AT_N = { '.gitattributes': 'n merge=union\n' };
+
+const SETTLED_AT_TAKEN: ReadonlyArray<RenameCase> = [
+  CLEAN_AT_TAKEN,
+  {
+    title: 'two renames into n, one source turned and one split untouched',
+    base: { a: row(), b: row({ 4: 'four' }) },
+    renaming: { n: row({ 2: 'two' }), m: row({ 4: 'four' }) },
+    other: { a: LINK, n: row({ 4: 'four' }) },
+    exitCode: 1,
+    stages: { a: '0', b: '1', m: '2', n: '123' },
+  },
+  {
+    title: 'a source split and edited apart, n taken, under -X theirs',
+    base: { b: row() },
+    renaming: { m: row({ 2: 'x' }), n: 'other\n' },
+    other: { n: row({ 5: 'y' }) },
+    exitCode: 1,
+    stages: { b: '1', m: '2', n: '23' },
+    options: ['theirs'],
+  },
+  {
+    title: 'a source split and edited apart, n taken, the attribute "n merge=union"',
+    base: { ...UNION_AT_N, b: row() },
+    renaming: { ...UNION_AT_N, m: row({ 2: 'x' }), n: 'other\n' },
+    other: { ...UNION_AT_N, n: row({ 5: 'y' }) },
+    exitCode: 1,
+    stages: { b: '1', m: '2', n: '23' },
+  },
+];
+
+const MOVED = { 'd/1': 'one one one\n', 'd/2': 'two two two\n' };
+const MOVED_TO = { 'e/1': MOVED['d/1'], 'e/2': MOVED['d/2'] };
+
+const SPLIT_BESIDE_DIRECTORY: RenameCase = {
+  title: 'a source split, n taken, beside a directory that moved',
+  base: { ...MOVED, b: row() },
+  renaming: { ...MOVED_TO, m: row(), n: 'other\n' },
+  other: { ...MOVED, 'd/new': 'new\n', n: row() },
+  exitCode: 1,
+  stages: { b: '1', m: '2', n: '23', 'd/new': '', 'e/new': '3' },
+};
+
+const collisionBesideDirectory = (mode: string, stage: string): RenameCase => ({
+  title: `a rename onto a taken path beside a directory that moved, merge.directoryRenames=${mode}`,
+  base: { ...MOVED, a: FILE },
+  renaming: { ...MOVED_TO, n: EDIT },
+  other: { ...MOVED, 'd/new': 'new\n', a: lines({ 2: 'two' }, 'file'), n: 'other\n' },
+  exitCode: 1,
+  stages: { a: '', n: '23', 'd/new': '', 'e/new': stage },
+  config: [['merge.directoryRenames', mode]],
+});
+
+const BESIDE_DIRECTORY: ReadonlyArray<RenameCase> = [
+  SPLIT_BESIDE_DIRECTORY,
+  collisionBesideDirectory('conflict', '3'),
+  collisionBesideDirectory('true', '0'),
+];
+
+const through = (consumers: ReadonlyArray<Consumer>, cases: ReadonlyArray<RenameCase>) =>
+  consumers.flatMap((consumer) =>
+    titled(cases).map(
+      ([title, who, given]) => [consumer.command, title, who, consumer, given] as const,
+    ),
+  );
+
+const CHERRY_PICK = REPLAYS.filter(({ command }) => command === 'cherry-pick');
+
 describe.skipIf(!GIT_AVAILABLE)(
   'merge of a rename onto a taken path interop',
   { timeout: 60_000 },
@@ -146,7 +224,7 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
-    describe.each(titled([...SPLIT_TAKEN, TWO_INTO_N]))(
+    describe.each(titled([...SPLIT_TAKEN, TWO_INTO_N, ...SETTLED_AT_TAKEN, ...BESIDE_DIRECTORY]))(
       'Given %s, where %s',
       (_title, _who, given) => {
         describe('When both tools merge the side', () => {
@@ -166,7 +244,7 @@ describe.skipIf(!GIT_AVAILABLE)(
       },
     );
 
-    describe.each(titled([...SPLIT_TAKEN, TWO_INTO_N]))(
+    describe.each(titled([...SPLIT_TAKEN, TWO_INTO_N, CLEAN_AT_TAKEN]))(
       'Given a virtual base, with %s, where %s',
       (_title, _who, given) => {
         describe('When both tools merge the side', () => {
@@ -186,13 +264,10 @@ describe.skipIf(!GIT_AVAILABLE)(
       },
     );
 
-    describe.each(
-      REPLAYS.flatMap((consumer) =>
-        titled([TWO_INTO_N]).map(
-          ([title, who, given]) => [consumer.command, title, who, consumer, given] as const,
-        ),
-      ),
-    )('Given %s, with %s, where %s', (_command, _title, _who, consumer, given) => {
+    describe.each([
+      ...through(REPLAYS, [TWO_INTO_N, CLEAN_AT_TAKEN]),
+      ...through(CHERRY_PICK, [SPLIT_BESIDE_DIRECTORY]),
+    ])('Given %s, with %s, where %s', (_command, _title, _who, consumer, given) => {
       describe('When both tools run the command', () => {
         it("Then the verdict and the state match git's", async () => {
           // Arrange
