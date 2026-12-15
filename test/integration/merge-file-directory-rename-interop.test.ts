@@ -1,14 +1,14 @@
 /**
- * Cross-tool interop — one side renames `q` to `p/x` while the other edits `q`
- * and adds a file `p`. The rename carries the edit under `p/`, so the added
- * file is in the way of a directory: git moves it to `p~<label>` as a
- * file/directory conflict and keeps `p/x` merged at stage 0. tsgit must leave
- * the same index stages.
+ * Cross-tool interop — a file and a directory that meet at a rename's path.
+ * One side renames a file while the other changes the same paths, and one of
+ * the two needs a directory where the other has a file. git moves the file to
+ * `<path>~<label>` as a file/directory conflict and keeps the directory. tsgit
+ * must leave the same index stages, files and stop state.
  *
  * @proves
  *   surface:        merge
  *   bucket:         cross-tool-interop
- *   unique:         a file blocking a rename-carried path steps aside like git
+ *   unique:         a file and a directory that meet at a rename's path settle like git, whichever side renames
  *   interopSurface: merge
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -26,6 +26,17 @@ import {
   runGitEnv,
   tryRunGit,
 } from './interop-helpers.js';
+import {
+  type Consumer,
+  lines,
+  MERGE,
+  type RenameCase,
+  type RenameRow,
+  runBoth,
+  stagesAt,
+  stopState,
+  titled,
+} from './rename-twin-fixtures.js';
 
 const COMMIT_ENV: NodeJS.ProcessEnv = {
   ...runGitEnv(),
@@ -132,3 +143,116 @@ describe.skipIf(!GIT_AVAILABLE)('merge file/directory rename interop', { timeout
     },
   );
 });
+
+const FILE = lines();
+const EDIT = lines({ 7: 'seven' });
+const APART = lines({ 2: 'two' });
+const X = 'x\n';
+
+const MOVED = { 'd/1': 'one one one\n', 'd/2': 'two two two\n' };
+const MOVED_TO = { 'e/1': MOVED['d/1'], 'e/2': MOVED['d/2'] };
+const directoryRenames = (mode: string): RenameCase['config'] => [['merge.directoryRenames', mode]];
+
+const AGREED: ReadonlyArray<RenameCase> = [
+  {
+    title: 'an edited rename into d/n, the source deleted beside a new file d',
+    base: { a: FILE },
+    renaming: { 'd/n': EDIT },
+    other: { d: X },
+    exitCode: 1,
+    stages: { 'd/n': '12', 'd~side': '3' },
+  },
+  {
+    title: 'a rename under its own old name, the source turned into a directory',
+    base: { a: FILE },
+    renaming: { 'a/n': FILE },
+    other: { 'a/x': X },
+    exitCode: 1,
+    stages: { 'a/n': '12', 'a/x': '0' },
+  },
+  {
+    title: 'a rename, the source deleted beside an old directory the rename side removed',
+    base: { a: FILE, 'n/x': X },
+    renaming: { n: EDIT },
+    other: { 'n/x': X },
+    exitCode: 1,
+    stages: { n: '12', 'n/x': '' },
+  },
+  {
+    title: 'a source split in two, one half under a file the other side added',
+    base: { a: FILE },
+    renaming: { 'd/n': FILE },
+    other: { m: FILE, d: X },
+    exitCode: 1,
+    stages: { a: '1', 'd/n': '2', m: '3', 'd~side': '3' },
+  },
+  {
+    title: 'an edited rename, the source unchanged beside a new directory',
+    base: { a: FILE },
+    renaming: { n: EDIT },
+    other: { a: FILE, 'n/x': X },
+    exitCode: 1,
+    stages: { 'n~HEAD': '2', 'n/x': '0' },
+  },
+  {
+    title: 'two edits apart, beside an old directory the rename side removed',
+    base: { a: FILE, 'n/x': X },
+    renaming: { n: EDIT },
+    other: { a: APART, 'n/x': X },
+    exitCode: 0,
+    stages: { n: '0', 'n/x': '' },
+  },
+  {
+    title: 'two edits apart, renamed under a file the other side added',
+    base: { a: FILE },
+    renaming: { 'd/n': EDIT },
+    other: { a: APART, d: X },
+    exitCode: 1,
+    stages: { 'd/n': '0', 'd~side': '3' },
+  },
+  {
+    title: 'a rename into a directory that moved, the source deleted, merge.directoryRenames=false',
+    base: { ...MOVED, a: FILE },
+    renaming: { ...MOVED, 'd/n': FILE },
+    other: { ...MOVED_TO, 'e/n/x': X },
+    exitCode: 1,
+    stages: { 'd/n': '12', 'e/n/x': '0' },
+    config: directoryRenames('false'),
+  },
+];
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'merge of a rename beside a directory interop',
+  { timeout: 60_000 },
+  () => {
+    const pairs: PeerPair[] = [];
+
+    afterEach(async () => {
+      await Promise.all(pairs.splice(0).map((pair) => pair.dispose()));
+    });
+
+    const run = async (consumer: Consumer, row: RenameRow, prepare?: (dir: string) => void) => {
+      const pair = await makePeerPair('rename-rows');
+      pairs.push(pair);
+      return { ...pair, ...(await runBoth(pair, consumer, row, prepare)) };
+    };
+
+    describe.each(titled(AGREED))('Given %s, where %s', (_title, _who, given) => {
+      describe('When both tools merge the side', () => {
+        it("Then the verdict, stages, files, message and AUTO_MERGE match git's", async () => {
+          // Arrange
+          const sut = run;
+
+          // Act
+          const result = await sut(MERGE, given);
+
+          // Assert
+          expect(result.exitCode).toBe(given.exitCode);
+          expect(result.outcome).toBe(given.exitCode === 0 ? 'merge' : 'conflict');
+          expect(stagesAt(result.peer, Object.keys(given.stages))).toEqual(given.stages);
+          expect(stopState(result.ours)).toEqual(stopState(result.peer));
+        });
+      });
+    });
+  },
+);

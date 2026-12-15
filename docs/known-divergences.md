@@ -660,6 +660,13 @@ A well-formed repository, but a configuration, layout or argument shape few call
   - ",
   ```
 
+- **(merge)** A symlink renamed on one side, turned into a gitlink on the other, which also adds a symlink at the new path, stops on a distinct-types conflict where git aborts — pinned against git 2.56.1. Deliberate (R-1392): git dies on an assertion in `handle_content_merge`, so there is no outcome to copy.
+  ```
+  base: a -> target    ours: n -> target    theirs: a = gitlink, n -> other target
+  git merge side: killed by a signal, index and work tree as they were, no MERGE_HEAD
+  tsgit:          conflict distinct-types at n; stages 2 n~HEAD, 3 n~side
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.

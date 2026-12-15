@@ -138,13 +138,22 @@ export const modeOnlyHistory = (
     attributes,
   );
 
+/** Every file and link under `dir`, and every directory that holds nothing. */
+const namesUnder = (dir: string, from = ''): string[] =>
+  readdirSync(path.join(dir, from), { withFileTypes: true })
+    .filter(({ name }) => name !== '.git')
+    .flatMap((entry) => {
+      const name = path.posix.join(from, entry.name);
+      const held = entry.isDirectory() ? namesUnder(dir, name) : [];
+      return held.length === 0 ? [name] : held;
+    });
+
 /** What HEAD, the index, the work tree and the stop state hold. */
 export const twinState = (dir: string) => ({
   head: git(dir, 'rev-parse', 'HEAD'),
   stages: lsStage(dir),
   files: Object.fromEntries(
-    readdirSync(dir)
-      .filter((name) => name !== '.git')
+    namesUnder(dir)
       .sort()
       .map((name) => [name, onDisk(dir, name)]),
   ),
@@ -153,12 +162,13 @@ export const twinState = (dir: string) => ({
   autoMerge: autoMergeOf(dir),
 });
 
-/** The file's kind and bytes as one line, `undefined` when nothing stands there. */
+/** The kind and bytes of what stands at `name` as one line, `undefined` when nothing does. */
 export const onDisk = (dir: string, name: string): string | undefined => {
   const at = path.join(dir, name);
   const stat = lstatSync(at, { throwIfNoEntry: false });
   if (stat === undefined) return undefined;
   if (stat.isSymbolicLink()) return `link ${readlinkSync(at)}`;
+  if (stat.isDirectory()) return 'empty directory';
   return `${(stat.mode & 0o100) === 0 ? 'plain' : 'exec'} ${readFileSync(at, 'latin1')}`;
 };
 
