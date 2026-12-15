@@ -596,6 +596,43 @@ const LIVE: ReadonlyArray<RenameCase> = [
   }),
 ];
 
+const HOLDS = { ...MOVED, 'e/n/x': X };
+const HOLDS_MOVED = { ...MOVED_TO, 'e/n/x': X };
+
+const ADDED_IN_THE_WAY: RenameCase = {
+  title: 'a file added to a directory that moved, where its own side holds a directory',
+  base: HOLDS,
+  renaming: { ...HOLDS, 'd/n': 'new\n' },
+  other: HOLDS_MOVED,
+  exitCode: 1,
+  stages: { 'd/n': '0', 'e/n': '', 'e/n/x': '0' },
+};
+
+const IN_THE_WAY: ReadonlyArray<RenameCase> = [
+  ADDED_IN_THE_WAY,
+  {
+    ...ADDED_IN_THE_WAY,
+    title: `${ADDED_IN_THE_WAY.title}, merge.directoryRenames=true`,
+    config: directoryRenames('true'),
+  },
+  {
+    title: 'a source split in two, one half in a directory that moved onto a directory',
+    base: { ...HOLDS, a: FILE },
+    renaming: { ...HOLDS, 'd/n': FILE },
+    other: { ...HOLDS_MOVED, m: APART },
+    exitCode: 1,
+    stages: { a: '1', 'd/n': '2', 'e/n/x': '0', m: '3' },
+  },
+  {
+    title: 'a file added to a directory that moved, where its own side removed a directory',
+    base: HOLDS,
+    renaming: { ...MOVED, 'd/n': 'new\n' },
+    other: HOLDS_MOVED,
+    exitCode: 1,
+    stages: { 'd/n': '', 'e/n': '2', 'e/n/x': '' },
+  },
+];
+
 const ASIDE_DIRECTORIES = { 'n~HEAD/q': X, 'n~side/q': X };
 
 /** The other side tracks a directory under the very name the file would move to. */
@@ -746,6 +783,7 @@ const OTHER_COMMANDS: ReadonlyArray<RenameCase> = [
   LIVE_APART,
   LIVE_CLASH,
   LIVE_ON_DIRECTORIES,
+  ADDED_IN_THE_WAY,
 ];
 
 describe.skipIf(!GIT_AVAILABLE)(
@@ -764,26 +802,25 @@ describe.skipIf(!GIT_AVAILABLE)(
       return { ...pair, ...(await runBoth(pair, consumer, row, prepare)) };
     };
 
-    describe.each(titled([...AGREED, ...DELETED, ...SPLIT, ...LIVE, ...ON_DIRECTORIES]))(
-      'Given %s, where %s',
-      (_title, _who, given) => {
-        describe('When both tools merge the side', () => {
-          it("Then the verdict, stages, files, message and AUTO_MERGE match git's", async () => {
-            // Arrange
-            const sut = run;
+    describe.each(
+      titled([...AGREED, ...DELETED, ...SPLIT, ...LIVE, ...ON_DIRECTORIES, ...IN_THE_WAY]),
+    )('Given %s, where %s', (_title, _who, given) => {
+      describe('When both tools merge the side', () => {
+        it("Then the verdict, stages, files, message and AUTO_MERGE match git's", async () => {
+          // Arrange
+          const sut = run;
 
-            // Act
-            const result = await sut(MERGE, given);
+          // Act
+          const result = await sut(MERGE, given);
 
-            // Assert
-            expect(result.exitCode).toBe(given.exitCode);
-            expect(result.outcome).toBe(given.exitCode === 0 ? 'merge' : 'conflict');
-            expect(stagesAt(result.peer, Object.keys(given.stages))).toEqual(given.stages);
-            expect(stopState(result.ours)).toEqual(stopState(result.peer));
-          });
+          // Assert
+          expect(result.exitCode).toBe(given.exitCode);
+          expect(result.outcome).toBe(given.exitCode === 0 ? 'merge' : 'conflict');
+          expect(stagesAt(result.peer, Object.keys(given.stages))).toEqual(given.stages);
+          expect(stopState(result.ours)).toEqual(stopState(result.peer));
         });
-      },
-    );
+      });
+    });
 
     describe.each(LOCAL.map((one) => [one.given.title, one.state, one.who, one] as const))(
       'Given %s, with %s, where %s',

@@ -552,6 +552,32 @@ describe('applyDirectoryRenames', () => {
     });
   });
 
+  describe.each([
+    { what: 'the adding side holds a directory', held: ['newdir/c/k'], added: 'dir/c' },
+    { what: 'only the other side holds a directory', held: [], added: 'newdir/c' },
+  ])('Given $what at the moved path of an addition', ({ held, added }) => {
+    describe('When the directory renames are applied', () => {
+      it(`Then the addition is at ${added}`, () => {
+        // Arrange
+        const base = tree('dir/a', 'dir/b', 'newdir/c/k');
+        const ours = tree('dir/a', 'dir/b', 'dir/c', ...held);
+        const theirs = tree('newdir/a', 'newdir/b', 'newdir/c/k');
+        const sut = applyDirectoryRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, {
+          ours: [],
+          theirs: DIR_MOVE,
+          directoryRenames: 'apply',
+        });
+
+        // Assert
+        expect(paths(result.ours)).toEqual(['dir/a', 'dir/b', ...held, added].sort());
+        expect(result.clean).toBe(held.length === 0);
+      });
+    });
+  });
+
   describe('Given an addition the other side also added at its moved path', () => {
     describe('When the directory renames are applied', () => {
       it('Then it moves onto that path for an add/add', () => {

@@ -259,9 +259,9 @@ interface SideMove {
   readonly otherCollisions: ReadonlyMap<FilePath, ReadonlyArray<FilePath>>;
 }
 
-/** `path_in_way`, for a path this side or the base already holds. */
+/** `path_in_way`: this side holds a file or a directory there, or the base a file. */
 const inTheWay = ({ scans, side }: SideMove, path: FilePath): boolean =>
-  side.entries.has(path) || scans.base.entries.has(path);
+  side.entries.has(path) || scans.directoriesOf(side).has(path) || scans.base.entries.has(path);
 
 /** `handle_path_level_conflicts` refusing a move: a collision or a path in the way. */
 const BLOCKED = Symbol('blocked');
