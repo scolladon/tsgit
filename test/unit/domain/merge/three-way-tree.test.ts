@@ -4498,6 +4498,70 @@ describe('mergeTrees — a renamed file beside the directory that takes its path
       });
     });
 
+    describe('When neither side changed a', () => {
+      it('Then the file steps aside as it was', async () => {
+        // Arrange
+        const sut = merge;
+
+        // Act
+        const result = await sut(side, entry(ID_A), entry(ID_A), entry(ID_A), throwingMerger);
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          {
+            type: 'file-directory',
+            path: 'n',
+            [side.idKey]: ID_A,
+            [side.modeKey]: FILE_MODE.REGULAR,
+            [side.pathKey]: side.moved,
+          },
+        ]);
+      });
+    });
+
+    describe('When the other side edited a and made it executable', () => {
+      it('Then the file steps aside with the merged bytes at the executable mode', async () => {
+        // Arrange
+        const sut = merge;
+        const executable = entry(ID_C, FILE_MODE.EXECUTABLE);
+        const { fn } = spyMerger({ status: 'clean', bytes: BYTES });
+
+        // Act
+        const result = await sut(side, entry(ID_A), entry(ID_B), executable, fn);
+
+        // Assert
+        expect(result.conflicts).toMatchObject([
+          { type: 'file-directory', [side.modeKey]: FILE_MODE.EXECUTABLE, conflictContent: BYTES },
+        ]);
+      });
+    });
+
+    describe('When the other side turned a into a symlink', () => {
+      it('Then the renamed file steps aside with its base and the symlink stays', async () => {
+        // Arrange
+        const sut = merge;
+        const link = entry(ID_C, FILE_MODE.SYMLINK);
+
+        // Act
+        const result = await sut(side, entry(ID_A), entry(ID_B), link, throwingMerger);
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          {
+            type: 'file-directory',
+            path: 'n',
+            baseId: ID_A,
+            baseMode: FILE_MODE.REGULAR,
+            basePath: side.moved,
+            [side.idKey]: ID_B,
+            [side.modeKey]: FILE_MODE.REGULAR,
+            [side.pathKey]: side.moved,
+          },
+        ]);
+        expect(settled(result)).toContainEqual(['resolved-known', 'a']);
+      });
+    });
+
     describe('When the file name is taken at the moved-aside path', () => {
       it('Then the file steps aside to the next free name', async () => {
         // Arrange
@@ -4629,6 +4693,117 @@ describe('mergeTrees — a renamed file beside the directory that takes its path
       });
     },
   );
+});
+
+describe('mergeTrees — a split source under a file that takes its directory', () => {
+  describe('Given both sides rename a/b apart and theirs adds a file a', () => {
+    describe('When merged', () => {
+      it('Then a keeps its path, as the split leaves no file under it', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const source = 'a/b' as FilePath;
+        const renames = {
+          ours: [{ oldPath: source, newPath: 'n' as FilePath }],
+          theirs: [{ oldPath: source, newPath: 'm' as FilePath }],
+        };
+        const theirs = tree([
+          ['a', entry(ID_C)],
+          ['m', entry(ID_A)],
+        ]);
+
+        // Act
+        const result = await sut(
+          tree([[source, entry(ID_A)]]),
+          tree([['n', entry(ID_A)]]),
+          theirs,
+          throwingMerger,
+          undefined,
+          renames,
+        );
+
+        // Assert
+        expect(result.conflicts.map(({ type, path }) => [type, path])).toEqual([
+          ['rename-rename', 'a/b'],
+          ['rename-rename', 'm'],
+          ['rename-rename', 'n'],
+        ]);
+      });
+    });
+  });
+});
+
+describe('mergeTrees — a rename of a type-changed file into a directory that moved', () => {
+  const D1 = entry(ID_B);
+  const D2 = entry(ID_D);
+  const run = (renamed: FlatTreeEntry, blobUnchanged?: BlobUnchanged) =>
+    mergeTrees(
+      tree([
+        ['a', entry(ID_A)],
+        ['d/1', D1],
+        ['d/2', D2],
+      ]),
+      tree([
+        ['d/1', D1],
+        ['d/2', D2],
+        ['d/n', renamed],
+      ]),
+      tree([
+        ['a', entry(ID_C, FILE_MODE.SYMLINK)],
+        ['e/1', D1],
+        ['e/2', D2],
+      ]),
+      throwingMerger,
+      undefined,
+      {
+        ours: [{ oldPath: 'a' as FilePath, newPath: 'd/n' as FilePath }],
+        theirs: [
+          { oldPath: 'd/1' as FilePath, newPath: 'e/1' as FilePath },
+          { oldPath: 'd/2' as FilePath, newPath: 'e/2' as FilePath },
+        ],
+        directoryRenames: 'conflict',
+      },
+      undefined,
+      blobUnchanged,
+    );
+
+  describe('Given an edit the callback counts as unchanged', () => {
+    describe('When merged', () => {
+      it('Then the moved file stays a modify-delete conflict', async () => {
+        // Arrange
+        const sut = run;
+
+        // Act
+        const result = await sut(entry(ID_C), async () => true);
+
+        // Assert
+        expect(result.conflicts.map(({ type, path }) => [type, path])).toEqual([
+          ['modify-delete', 'e/n'],
+        ]);
+      });
+    });
+  });
+
+  describe('Given the rename only made the file executable', () => {
+    describe('When merged', () => {
+      it('Then the moved file is a file location at the executable mode', async () => {
+        // Arrange
+        const sut = run;
+
+        // Act
+        const result = await sut(entry(ID_A, FILE_MODE.EXECUTABLE));
+
+        // Assert
+        expect(result.conflicts).toMatchObject([
+          {
+            type: 'file-location',
+            path: 'e/n',
+            mergedId: ID_A,
+            mergedMode: FILE_MODE.EXECUTABLE,
+          },
+        ]);
+      });
+    });
+  });
 });
 
 describe('mergeEscapedTrees', () => {

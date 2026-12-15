@@ -1272,6 +1272,29 @@ describe('applyMergeRenames — a split rename whose new path is taken', () => {
     });
   });
 
+  describe('Given a split with a merged source and theirs holding ours’ new path', () => {
+    describe('When the renames are applied', () => {
+      it('Then both renaming entries carry the merged source and ours’ new path is marked', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([
+          [THEIRS, ID_OTHER],
+          [MINE, ID_ADDED],
+        ]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, splitWith(entry(ID_MERGED)));
+
+        // Assert
+        expect(result.ours?.entries.get(MINE)).toEqual(entry(ID_MERGED));
+        expect(result.theirs?.entries.get(THEIRS)).toEqual(entry(ID_MERGED));
+        expect(result.theirs?.entries.get(MINE)).toEqual(entry(ID_ADDED));
+        expect([...result.pathConflicts]).toEqual([[MINE, 'rename-rename']]);
+      });
+    });
+  });
+
   describe('Given a split with a merged source and both new paths free', () => {
     describe('When the renames are applied', () => {
       it('Then the merged source is ignored and the split is recorded as before', () => {

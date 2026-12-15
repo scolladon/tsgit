@@ -399,6 +399,22 @@ const SPLIT: ReadonlyArray<RenameCase> = [
     stages: { a: '', 'a/n': '2', m: '3' },
   },
   SPLIT_UNDER_SOURCE,
+  {
+    title: 'a source split in two, a file the other side adds where its directory was',
+    base: { 'a/b': FILE },
+    renaming: { n: FILE },
+    other: { m: FILE, a: X },
+    exitCode: 1,
+    stages: { a: '0', 'a/b': '1', m: '3', n: '2' },
+  },
+  {
+    title: 'a source split in two, a file the renaming side adds where its directory was',
+    base: { 'a/b': FILE },
+    renaming: { n: FILE, a: X },
+    other: { m: FILE },
+    exitCode: 1,
+    stages: { a: '0', 'a/b': '1', m: '3', n: '2' },
+  },
 ];
 
 const row = (edits: Readonly<Record<number, string>> = {}): string => lines(edits, 'row');
@@ -505,6 +521,22 @@ const LIVE: ReadonlyArray<RenameCase> = [
         config: directoryRenames(mode),
       }),
     ),
+  ),
+  ...(
+    [
+      ['conflict', '3'],
+      ['true', '0'],
+    ] as const
+  ).map(
+    ([mode, added]): RenameCase => ({
+      title: `a file that moved with its directory, kept as it was, a directory at its new place, merge.directoryRenames=${mode}`,
+      base: { ...MOVED, 'd/a': FILE },
+      renaming: { ...MOVED_TO, 'e/a': FILE },
+      other: { ...MOVED, 'd/a': FILE, 'd/new': 'new\n', 'e/a/x': X },
+      exitCode: 1,
+      stages: { 'e/a~HEAD': '2', 'e/a/x': '0', 'e/new': added },
+      config: directoryRenames(mode),
+    }),
   ),
   ...['ours', 'theirs'].flatMap((option): RenameCase[] => [
     {

@@ -53,6 +53,18 @@ const renamedSide = (side: FlatTree, renames: ReadonlyArray<MergeRename>, added:
   return { entries };
 };
 
+/** The caller hands a split's one merged source back on both of its renames. */
+const withMergedSource = (
+  mine: ReadonlyArray<MergeRename>,
+  other: ReadonlyArray<MergeRename>,
+  mergedSource: FlatTreeEntry | undefined,
+): ReadonlyArray<MergeRename> => {
+  if (mergedSource === undefined) return mine;
+  const splits = ({ oldPath, newPath }: MergeRename): boolean =>
+    other.some((one) => one.oldPath === oldPath && one.newPath !== newPath);
+  return mine.map((rename) => (splits(rename) ? { ...rename, mergedSource } : rename));
+};
+
 const scenario = fc
   .record({
     base: flatTree(SOURCES),
@@ -60,12 +72,16 @@ const scenario = fc
     theirs: flatTree([...SOURCES, ...DESTINATIONS]),
     renames: fc.record({ ours: sideRenames, theirs: sideRenames }),
     added: entry,
+    mergedSource: fc.option(entry, { nil: undefined }),
   })
-  .map(({ base, ours, theirs, renames, added }) => ({
+  .map(({ base, ours, theirs, renames, added, mergedSource }) => ({
     base,
     ours: renamedSide(ours, renames.ours, added),
     theirs: renamedSide(theirs, renames.theirs, added),
-    renames,
+    renames: {
+      ours: withMergedSource(renames.ours, renames.theirs, mergedSource),
+      theirs: withMergedSource(renames.theirs, renames.ours, mergedSource),
+    },
   }));
 
 const versions = (tree: FlatTree | undefined): ReadonlyArray<string> =>

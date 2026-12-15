@@ -307,6 +307,16 @@ const OPTIONS: ReadonlyArray<RenameCase> = [
     stages: { a: '0', 'e/n': '12' },
     config: [...directoryRenames('conflict'), ...RENORMALIZE],
   },
+  {
+    title:
+      'an end-of-line edit of a rename into a directory that moved under merge.renormalize=true',
+    base: { ...AUTO, ...MOVED, a: withCarriageReturns(FILE) },
+    renaming: { ...AUTO, ...MOVED, 'd/n': withCarriageReturns(FILE).replace('\r\n', '\n') },
+    other: { ...AUTO, ...MOVED_TO, a: LINK },
+    exitCode: 1,
+    stages: { a: '0', 'e/n': '12' },
+    config: [...directoryRenames('conflict'), ...RENORMALIZE],
+  },
 ];
 
 const TURNED_AGREED: ReadonlyArray<RenameCase> = [
