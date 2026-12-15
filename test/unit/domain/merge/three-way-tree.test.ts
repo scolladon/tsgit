@@ -2568,6 +2568,206 @@ describe('mergeTrees — forced rename conflicts', () => {
   });
 });
 
+describe('mergeTrees — forced rename conflicts beside a directory', () => {
+  const LABELS = { ours: 'HEAD', theirs: 'side', base: '' };
+  const SOURCE = 'a' as FilePath;
+  const NEW = 'n' as FilePath;
+  const MARKED = new Uint8Array([60, 10]);
+  const at = (
+    result: { readonly conflicts: ReadonlyArray<{ readonly path: FilePath }> },
+    path: FilePath,
+  ) => result.conflicts.find((conflict) => conflict.path === path);
+
+  describe('Given ours renamed a path theirs deleted, and theirs added a directory at its new path', () => {
+    describe('When mergeTrees is called with the rename', () => {
+      it('Then the renamed file moves aside as a file/directory conflict', async () => {
+        // Arrange
+        const base = tree([[SOURCE, entry(ID_A)]]);
+        const ours = tree([[NEW, entry(ID_A)]]);
+        const theirs = tree([['n/x', entry(ID_C)]]);
+        const renames = { ours: [{ oldPath: SOURCE, newPath: NEW }], theirs: [] };
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, noopMerger, LABELS, renames);
+
+        // Assert
+        expect(at(result, NEW)).toEqual({
+          type: 'file-directory',
+          path: NEW,
+          baseId: ID_A,
+          baseMode: FILE_MODE.REGULAR,
+          basePath: 'n~HEAD',
+          ourId: ID_A,
+          ourMode: FILE_MODE.REGULAR,
+          ourPath: 'n~HEAD',
+        });
+        expect(result.cleanMerge).toBe(false);
+      });
+    });
+  });
+
+  describe('Given theirs renamed a path ours deleted, and ours added a directory at its new path', () => {
+    describe('When mergeTrees is called with the rename', () => {
+      it('Then the renamed file moves aside under their label', async () => {
+        // Arrange
+        const base = tree([[SOURCE, entry(ID_A)]]);
+        const ours = tree([['n/x', entry(ID_C)]]);
+        const theirs = tree([[NEW, entry(ID_B)]]);
+        const renames = { ours: [], theirs: [{ oldPath: SOURCE, newPath: NEW }] };
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, noopMerger, LABELS, renames);
+
+        // Assert
+        expect(at(result, NEW)).toEqual({
+          type: 'file-directory',
+          path: NEW,
+          baseId: ID_A,
+          baseMode: FILE_MODE.REGULAR,
+          basePath: 'n~side',
+          theirId: ID_B,
+          theirMode: FILE_MODE.REGULAR,
+          theirPath: 'n~side',
+        });
+      });
+    });
+  });
+
+  describe('Given ours already holds the name a renamed file would move to', () => {
+    describe('When mergeTrees is called with the rename', () => {
+      it('Then the file moves to the next free name', async () => {
+        // Arrange
+        const base = tree([[SOURCE, entry(ID_A)]]);
+        const ours = tree([
+          [NEW, entry(ID_A)],
+          ['n~HEAD', entry(ID_D)],
+        ]);
+        const theirs = tree([['n/x', entry(ID_C)]]);
+        const renames = { ours: [{ oldPath: SOURCE, newPath: NEW }], theirs: [] };
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, noopMerger, LABELS, renames);
+
+        // Assert
+        expect(at(result, NEW)).toMatchObject({ type: 'file-directory', ourPath: 'n~HEAD_0' });
+      });
+    });
+  });
+
+  describe('Given a source split in two, and theirs added a directory at one new path', () => {
+    const split = {
+      ours: [{ oldPath: SOURCE, newPath: NEW }],
+      theirs: [{ oldPath: SOURCE, newPath: 'm' as FilePath }],
+    };
+
+    describe('When the content settles by id', () => {
+      it('Then our half moves aside and carries no base path', async () => {
+        // Arrange
+        const base = tree([[SOURCE, entry(ID_A)]]);
+        const ours = tree([[NEW, entry(ID_A)]]);
+        const theirs = tree([
+          ['m', entry(ID_A)],
+          ['n/x', entry(ID_C)],
+        ]);
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, noopMerger, LABELS, split);
+
+        // Assert
+        expect(at(result, NEW)).toEqual({
+          type: 'file-directory',
+          path: NEW,
+          ourId: ID_A,
+          ourMode: FILE_MODE.REGULAR,
+          ourPath: 'n~HEAD',
+        });
+      });
+    });
+
+    describe('When the content merge leaves marked bytes', () => {
+      it('Then the moved-aside half keeps those bytes', async () => {
+        // Arrange
+        const base = tree([[SOURCE, entry(ID_A)]]);
+        const ours = tree([[NEW, entry(ID_B)]]);
+        const theirs = tree([
+          ['m', entry(ID_D)],
+          ['n/x', entry(ID_C)],
+        ]);
+        const merger = spyMerger({
+          status: 'conflict',
+          markedBytes: MARKED,
+          conflictType: 'content',
+        });
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, merger.fn, LABELS, split);
+
+        // Assert
+        expect(at(result, NEW)).toMatchObject({
+          type: 'file-directory',
+          ourId: ID_B,
+          ourPath: 'n~HEAD',
+          conflictContent: MARKED,
+        });
+      });
+    });
+  });
+
+  describe('Given a source split in two, and ours added a directory at the source', () => {
+    describe('When mergeTrees is called with both renames', () => {
+      it('Then the base-only path is dropped, with no stage one', async () => {
+        // Arrange
+        const base = tree([[SOURCE, entry(ID_A)]]);
+        const ours = tree([
+          [NEW, entry(ID_A)],
+          ['a/x', entry(ID_C)],
+        ]);
+        const theirs = tree([['m', entry(ID_A)]]);
+        const renames = {
+          ours: [{ oldPath: SOURCE, newPath: NEW }],
+          theirs: [{ oldPath: SOURCE, newPath: 'm' as FilePath }],
+        };
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, noopMerger, LABELS, renames);
+
+        // Assert
+        expect(at(result, SOURCE)).toBeUndefined();
+        expect(result.outcomes).toContainEqual({ status: 'resolved-deleted', path: SOURCE });
+      });
+    });
+  });
+
+  describe('Given ours renamed a path into a directory, and theirs deleted it and added a file at that directory', () => {
+    describe('When mergeTrees is called with the rename', () => {
+      it('Then their file moves aside and the rename/delete conflict stands', async () => {
+        // Arrange
+        const base = tree([[SOURCE, entry(ID_A)]]);
+        const ours = tree([['d/n', entry(ID_A)]]);
+        const theirs = tree([['d', entry(ID_C)]]);
+        const renames = { ours: [{ oldPath: SOURCE, newPath: 'd/n' as FilePath }], theirs: [] };
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, noopMerger, LABELS, renames);
+
+        // Assert
+        expect(at(result, 'd' as FilePath)).toMatchObject({
+          type: 'file-directory',
+          theirPath: 'd~side',
+        });
+        expect(at(result, 'd/n' as FilePath)).toMatchObject({ type: 'rename-delete' });
+      });
+    });
+  });
+});
+
 describe('mergeTrees — directory renames', () => {
   const DIR_MOVE = [
     { oldPath: 'dir/a' as FilePath, newPath: 'newdir/a' as FilePath },

@@ -583,6 +583,12 @@ interface PathScope {
   readonly blockers: DirectoryBlockers;
 }
 
+/** The name a side's file takes when a directory keeps its path. */
+function movedAside(path: FilePath, which: MergeSide, scope: PathScope): FilePath {
+  const label = which === 'our' ? scope.labels.ours : scope.labels.theirs;
+  return uniquePath(scope.reserved, path, label);
+}
+
 /** git's CONFLICT (file/directory): the file steps aside to `<path>~<label>`, the directory keeps the path. */
 function fileDirectoryConflict(
   path: FilePath,
@@ -591,8 +597,7 @@ function fileDirectoryConflict(
   which: MergeSide,
   scope: PathScope,
 ): MergeOutcome {
-  const label = which === 'our' ? scope.labels.ours : scope.labels.theirs;
-  const moved = uniquePath(scope.reserved, path, label);
+  const moved = movedAside(path, which, scope);
   return conflictOutcome({
     type: 'file-directory',
     path,
@@ -811,7 +816,10 @@ export async function mergeTrees(
     reserved: new Set<FilePath>(plan.paths),
     variant,
     blobUnchanged,
-    blockers: directoryBlockers(plan.sortedPaths.map((p) => [p, entriesAt(plan.renamed, p)])),
+    blockers: directoryBlockers(
+      plan.sortedPaths.map((p) => [p, entriesAt(plan.renamed, p)]),
+      (p) => plan.renamed.forced.get(p)?.type === 'rename-delete',
+    ),
   };
   const merger = withSidePaths(contentMerger, plan.sidePaths);
   const { forced, splitRenames } = plan.renamed;
@@ -853,6 +861,25 @@ function entriesAt(renamed: RenamedMergeInput, path: FilePath): PathEntries {
   ];
 }
 
+/** A forced conflict goes through the same directory check as any other path. */
+function besideDirectory(conflict: MergeConflict, scope: PathScope): MergeOutcome {
+  const { path, ourId, theirId, baseId } = conflict;
+  if (ourId === undefined && theirId === undefined) {
+    return scope.blockers.our.has(path)
+      ? { status: 'resolved-deleted', path }
+      : conflictOutcome(conflict);
+  }
+  const which = ourId === undefined ? 'their' : 'our';
+  if (!scope.blockers[which].has(path)) return conflictOutcome(conflict);
+  const moved = movedAside(path, which, scope);
+  return conflictOutcome({
+    ...conflict,
+    type: 'file-directory',
+    ...(baseId === undefined ? {} : { basePath: moved }),
+    [`${which}Path`]: moved,
+  });
+}
+
 /** Resolve every path in order; a forced conflict stands in for its path's own resolution. */
 async function resolvePaths(
   plan: TreeMergePlan,
@@ -865,7 +892,7 @@ async function resolvePaths(
   for (const path of plan.sortedPaths) {
     const forced = forcedConflicts.get(path);
     if (forced !== undefined) {
-      outcomes.push(conflictOutcome(forced));
+      outcomes.push(besideDirectory(forced, scope));
       continue;
     }
     const entries = entriesAt(renamed, path);

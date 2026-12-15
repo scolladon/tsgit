@@ -13,8 +13,11 @@ function entry(id: ObjectId): FlatTreeEntry {
   return { id, mode: FILE_MODE.REGULAR };
 }
 
-function blockersOf(entries: PathEntries) {
-  return directoryBlockers([[NESTED, entries]]);
+const KEEPS_NONE = (): boolean => false;
+const KEEPS_NESTED = (path: FilePath): boolean => path === NESTED;
+
+function blockersOf(entries: PathEntries, keeps: (path: FilePath) => boolean = KEEPS_NONE) {
+  return directoryBlockers([[NESTED, entries]], keeps);
 }
 
 describe('directoryBlockers', () => {
@@ -65,6 +68,36 @@ describe('directoryBlockers', () => {
 
         // Act
         const result = sut(entries);
+
+        // Assert
+        expect(result).toEqual({ our: new Set(), their: new Set() });
+      });
+    });
+  });
+
+  describe('Given a nested path only ours holds, unchanged from base, that the caller keeps', () => {
+    describe('When directoryBlockers is called', () => {
+      it('Then each ancestor blocks a file on both sides', () => {
+        // Arrange
+        const sut = blockersOf;
+
+        // Act
+        const result = sut([BASE, BASE, undefined], KEEPS_NESTED);
+
+        // Assert
+        expect(result).toEqual({ our: new Set(['p', 'p/q']), their: new Set(['p', 'p/q']) });
+      });
+    });
+  });
+
+  describe('Given a nested path only ours holds, unchanged from base, that the caller keeps elsewhere', () => {
+    describe('When directoryBlockers is called', () => {
+      it('Then no directory blocks a file', () => {
+        // Arrange
+        const sut = blockersOf;
+
+        // Act
+        const result = sut([BASE, BASE, undefined], (path) => path !== NESTED);
 
         // Assert
         expect(result).toEqual({ our: new Set(), their: new Set() });

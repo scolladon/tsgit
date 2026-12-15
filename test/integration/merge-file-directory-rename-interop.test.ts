@@ -27,15 +27,25 @@ import {
   tryRunGit,
 } from './interop-helpers.js';
 import {
+  bothWays,
   type Consumer,
+  edited,
+  exec,
+  gitlink,
+  type Local,
   lines,
+  link,
   MERGE,
+  OVER_A_VIRTUAL_BASE,
+  put,
+  REPLAYS,
   type RenameCase,
   type RenameRow,
   runBoth,
   stagesAt,
   stopState,
   titled,
+  untracked,
 } from './rename-twin-fixtures.js';
 
 const COMMIT_ENV: NodeJS.ProcessEnv = {
@@ -148,6 +158,8 @@ const FILE = lines();
 const EDIT = lines({ 7: 'seven' });
 const APART = lines({ 2: 'two' });
 const X = 'x\n';
+const LINK = link('target-of-the-link');
+const CLASH = lines({ 7: 'SEVEN' });
 
 const MOVED = { 'd/1': 'one one one\n', 'd/2': 'two two two\n' };
 const MOVED_TO = { 'e/1': MOVED['d/1'], 'e/2': MOVED['d/2'] };
@@ -221,6 +233,209 @@ const AGREED: ReadonlyArray<RenameCase> = [
   },
 ];
 
+const PURE_DELETED: RenameCase = {
+  title: 'a rename, the source deleted beside a new directory',
+  base: { a: FILE },
+  renaming: { n: FILE },
+  other: { 'n/x': X },
+  exitCode: 1,
+  stages: { 'n~HEAD': '12', 'n/x': '0' },
+};
+
+const EDITED_DELETED: RenameCase = {
+  title: 'an edited rename, the source deleted beside a new directory',
+  base: { a: FILE },
+  renaming: { n: EDIT },
+  other: { 'n/x': X },
+  exitCode: 1,
+  stages: { 'n~HEAD': '12', 'n/x': '0' },
+};
+
+const INTO_FILE: RenameCase = {
+  title: 'a rename into d/n, the source deleted beside a new file d',
+  base: { a: FILE },
+  renaming: { 'd/n': FILE },
+  other: { d: X },
+  exitCode: 1,
+  stages: { 'd/n': '12', 'd~side': '3' },
+};
+
+const SPLIT_APART: RenameCase = {
+  title: 'a source split in two and edited apart, a directory at one new path',
+  base: { a: FILE },
+  renaming: { n: EDIT },
+  other: { m: APART, 'n/x': X },
+  exitCode: 1,
+  stages: { a: '1', m: '3', 'n~HEAD': '2', 'n/x': '0' },
+};
+
+const SPLIT_UNDER_SOURCE: RenameCase = {
+  title: 'a source split in two and edited apart, one half under the source',
+  base: { a: FILE },
+  renaming: { 'a/n': EDIT },
+  other: { m: APART },
+  exitCode: 1,
+  stages: { a: '', 'a/n': '2', m: '3' },
+};
+
+const SPLIT_CLASH: RenameCase = {
+  title: 'a source split in two and edited on one line, a directory at one new path',
+  base: { a: FILE },
+  renaming: { n: EDIT },
+  other: { m: CLASH, 'n/x': X },
+  exitCode: 1,
+  stages: { a: '1', m: '3', 'n~HEAD': '2', 'n/x': '0' },
+};
+
+const DELETED: ReadonlyArray<RenameCase> = [
+  PURE_DELETED,
+  EDITED_DELETED,
+  {
+    title: 'an executable rename, the source deleted beside a new directory',
+    base: { a: FILE },
+    renaming: { n: exec(FILE) },
+    other: { 'n/x': X },
+    exitCode: 1,
+    stages: { 'n~HEAD': '12', 'n/x': '0' },
+  },
+  {
+    title: 'a renamed symlink, the source deleted beside a new directory',
+    base: { a: LINK },
+    renaming: { n: LINK },
+    other: { 'n/x': X },
+    exitCode: 1,
+    stages: { 'n~HEAD': '12', 'n/x': '0' },
+  },
+  {
+    title: 'a renamed gitlink, the source deleted beside a new directory',
+    base: { a: gitlink('1') },
+    renaming: { n: gitlink('1') },
+    other: { 'n/x': X },
+    exitCode: 1,
+    stages: { 'n~HEAD': '12', 'n/x': '0' },
+  },
+  INTO_FILE,
+  {
+    title: 'an edited rename whose moved-aside names are tracked',
+    base: { a: FILE },
+    renaming: { n: EDIT, 'n~HEAD': X, 'n~side': X },
+    other: { 'n/x': X },
+    exitCode: 1,
+    stages: { 'n~HEAD': '0', 'n~HEAD_0': '12', 'n/x': '0' },
+  },
+  {
+    title: 'an edited rename, the old directory removed there and edited here',
+    base: { a: FILE, 'n/x': X },
+    renaming: { n: EDIT },
+    other: { 'n/x': 'x2\n' },
+    exitCode: 1,
+    stages: { 'n~HEAD': '12', 'n/x': '13' },
+  },
+  {
+    title:
+      'a rename into a directory that moved, a directory at its new place, merge.directoryRenames=conflict',
+    base: { ...MOVED, a: FILE },
+    renaming: { ...MOVED, 'd/n': FILE },
+    other: { ...MOVED_TO, 'e/n/x': X },
+    exitCode: 1,
+    stages: { 'e/n~HEAD': '12', 'e/n/x': '0' },
+    config: directoryRenames('conflict'),
+  },
+  {
+    title:
+      'an edited rename into a directory that moved, a directory at its new place, merge.directoryRenames=true',
+    base: { ...MOVED, a: FILE },
+    renaming: { ...MOVED, 'd/n': EDIT },
+    other: { ...MOVED_TO, 'e/n/x': X },
+    exitCode: 1,
+    stages: { 'e/n~HEAD': '12', 'e/n/x': '0' },
+    config: directoryRenames('true'),
+  },
+  {
+    title: 'a rename beside a new directory, merge.renormalize=true',
+    base: { a: FILE },
+    renaming: { n: FILE },
+    other: { 'n/x': X },
+    exitCode: 1,
+    stages: { 'n~HEAD': '12', 'n/x': '0' },
+    config: [['merge.renormalize', 'true']],
+  },
+];
+
+const SPLIT: ReadonlyArray<RenameCase> = [
+  {
+    title: 'a source split in two, a directory at one new path',
+    base: { a: FILE },
+    renaming: { n: FILE },
+    other: { m: FILE, 'n/x': X },
+    exitCode: 1,
+    stages: { a: '1', m: '3', 'n~HEAD': '2', 'n/x': '0' },
+  },
+  SPLIT_APART,
+  SPLIT_CLASH,
+  {
+    title: 'a source split in two, a directory at both new paths',
+    base: { a: FILE },
+    renaming: { n: EDIT, 'm/x': X },
+    other: { m: APART, 'n/x': X },
+    exitCode: 1,
+    stages: { a: '1', 'm~side': '3', 'n~HEAD': '2' },
+  },
+  {
+    title: 'a source split in two, a directory at the source',
+    base: { a: FILE },
+    renaming: { n: EDIT, 'a/x': X },
+    other: { m: APART },
+    exitCode: 1,
+    stages: { a: '', 'a/x': '0', m: '3', n: '2' },
+  },
+  {
+    title: 'a source split in two, one half under the source',
+    base: { a: FILE },
+    renaming: { 'a/n': FILE },
+    other: { m: FILE },
+    exitCode: 1,
+    stages: { a: '', 'a/n': '2', m: '3' },
+  },
+  SPLIT_UNDER_SOURCE,
+];
+
+const beside = (given: RenameCase): ReadonlyArray<Local> => [
+  { state: 'n edited', given, who: 'we rename', change: put('n'), refuses: edited('n') },
+  {
+    state: 'an untracked file n~HEAD',
+    given,
+    who: 'we rename',
+    change: put('n~HEAD'),
+    refuses: untracked('n~HEAD'),
+  },
+  {
+    state: 'an untracked directory n~HEAD',
+    given,
+    who: 'we rename',
+    change: put('n~HEAD/q'),
+    refuses: untracked('n~HEAD'),
+  },
+  {
+    state: 'an untracked file n~side',
+    given,
+    who: 'they rename',
+    change: put('n~side'),
+    refuses: untracked('n~side'),
+  },
+  { state: 'n/x edited', given, who: 'they rename', change: put('n/x') },
+  { state: 'an untracked file n/y', given, who: 'they rename', change: put('n/y') },
+];
+
+const LOCAL: ReadonlyArray<Local> = [...beside(PURE_DELETED), ...beside(EDITED_DELETED)];
+
+const OTHER_COMMANDS: ReadonlyArray<RenameCase> = [
+  PURE_DELETED,
+  INTO_FILE,
+  SPLIT_APART,
+  SPLIT_UNDER_SOURCE,
+];
+
 describe.skipIf(!GIT_AVAILABLE)(
   'merge of a rename beside a directory interop',
   { timeout: 60_000 },
@@ -237,20 +452,91 @@ describe.skipIf(!GIT_AVAILABLE)(
       return { ...pair, ...(await runBoth(pair, consumer, row, prepare)) };
     };
 
-    describe.each(titled(AGREED))('Given %s, where %s', (_title, _who, given) => {
-      describe('When both tools merge the side', () => {
-        it("Then the verdict, stages, files, message and AUTO_MERGE match git's", async () => {
+    describe.each(titled([...AGREED, ...DELETED, ...SPLIT]))(
+      'Given %s, where %s',
+      (_title, _who, given) => {
+        describe('When both tools merge the side', () => {
+          it("Then the verdict, stages, files, message and AUTO_MERGE match git's", async () => {
+            // Arrange
+            const sut = run;
+
+            // Act
+            const result = await sut(MERGE, given);
+
+            // Assert
+            expect(result.exitCode).toBe(given.exitCode);
+            expect(result.outcome).toBe(given.exitCode === 0 ? 'merge' : 'conflict');
+            expect(stagesAt(result.peer, Object.keys(given.stages))).toEqual(given.stages);
+            expect(stopState(result.ours)).toEqual(stopState(result.peer));
+          });
+        });
+      },
+    );
+
+    describe.each(LOCAL.map((one) => [one.given.title, one.state, one.who, one] as const))(
+      'Given %s, with %s, where %s',
+      (_title, _state, _who, local) => {
+        const [row] = bothWays([local.given]).filter((one) => one.who === local.who);
+
+        describe('When both tools merge the side', () => {
+          it('Then both refuse or both stop on the conflict, and leave the same state', async () => {
+            // Arrange
+            const sut = run;
+
+            // Act
+            const result = await sut(MERGE, row as RenameRow, local.change);
+
+            // Assert
+            const expected =
+              local.refuses === undefined
+                ? [1, 'conflict']
+                : [2, { code: 'WORKING_TREE_DIRTY', ...local.refuses }];
+            expect([result.exitCode, result.outcome]).toMatchObject(expected);
+            expect(stopState(result.ours)).toEqual(stopState(result.peer));
+          });
+        });
+      },
+    );
+
+    describe.each(
+      REPLAYS.flatMap((consumer) =>
+        titled(OTHER_COMMANDS).map(
+          ([title, who, given]) => [consumer.command, title, who, consumer, given] as const,
+        ),
+      ),
+    )('Given %s, with %s, where %s', (_command, _title, _who, consumer, given) => {
+      describe('When both tools run the command', () => {
+        it('Then the verdict and the state match git’s', async () => {
           // Arrange
           const sut = run;
 
           // Act
-          const result = await sut(MERGE, given);
+          const result = await sut(consumer, given);
 
           // Assert
-          expect(result.exitCode).toBe(given.exitCode);
-          expect(result.outcome).toBe(given.exitCode === 0 ? 'merge' : 'conflict');
-          expect(stagesAt(result.peer, Object.keys(given.stages))).toEqual(given.stages);
+          expect(result.outcome === 'conflict').toBe(result.exitCode !== 0);
           expect(stopState(result.ours)).toEqual(stopState(result.peer));
+        });
+      });
+    });
+
+    describe.each(
+      titled([...OTHER_COMMANDS, SPLIT_CLASH]).map(
+        ([title, who, given]) => [title, who, given] as const,
+      ),
+    )('Given a virtual base, with %s, where %s', (_title, _who, given) => {
+      describe('When both tools merge the side', () => {
+        it('Then the verdict, the state and the written objects match git’s', async () => {
+          // Arrange
+          const sut = run;
+
+          // Act
+          const result = await sut(OVER_A_VIRTUAL_BASE, given);
+
+          // Assert
+          expect(result.outcome === 'conflict').toBe(result.exitCode !== 0);
+          expect(stopState(result.ours)).toEqual(stopState(result.peer));
+          expect(result.written.ours).toEqual(result.written.peer);
         });
       });
     });
