@@ -4,7 +4,8 @@
 > Brief: backlog 32.109. One side renames `a` to `n`; the other turns `a` into another kind of
 > entry. git leaves the other side's entry at `a` and stops on a modify/delete at `n`. tsgit
 > carries that entry to `n`.
-> Status: draft, self-reviewed ×3. Decision candidates DC1–DC2 open.
+> Status: accepted. The candidates are settled by R-1390 to R-1393. R-1391 also brings in a renamed
+> file blocked by a directory when its source is deleted (change 5).
 
 ## Context
 
@@ -47,7 +48,12 @@ any path are therefore wrong at a path whose base came from a rename:
 - a lone side equal to the base is a modify/delete, not a clean delete;
 - two sides of different kinds conflict, even when one equals the base.
 
-Rulings that bind: R-226 (faithful), R-1356, R-1358, R-1361, R-1375. No pinned row contradicts them.
+A third gap sits beside them. tsgit settles a rename/delete and a rename/rename(1to2) as *forced*
+conflicts, which skip the directory check every other path gets. git has no such shortcut: both go
+through the directory check of `process_entry`.
+
+Rulings that bind: R-226 (faithful), R-1356, R-1358, R-1361, R-1375, R-1390 to R-1393. No pinned row
+contradicts them.
 R-1358 covers rename/add sources that did not change type; a type change is no longer one.
 
 ## Requirements
@@ -103,7 +109,7 @@ carries the gitlink to `n` and leaves nothing at `a`. With `isSameKind` the gitl
 | edited, `a` becomes G | F' | clean content merge | throws `OBJECT_NOT_FOUND`: reads the gitlink as a blob |
 | L2, `a` L → F | L | clean, `n` = L2 | distinct types |
 | F2, `a` L → F | L | distinct types | add/add |
-| L2, `a` L → G | L | git aborts on an assertion | distinct types (see DC2) |
+| L2, `a` L → G | L | git aborts on an assertion | distinct types, kept (R-1392) |
 
 **Directories**
 
@@ -130,7 +136,40 @@ carries the gitlink to `n` and leaves nothing at `a`. With `isSameKind` the gitl
 
 T5 has a twin with no type change. T7: `b` splits into `m` and `n` and the `m` side adds `n` with the
 same bytes; today `n` resolves, git leaves it unmerged. T8: both edited and `n` unrelated; today the
-merged content of `b` is missing from `m` and `n`. Both differ on main. See DC1.
+merged content of `b` is missing from `m` and `n`. Both differ on main. Change 4 settles them (R-1390).
+
+**Forced conflicts beside a directory** (R-1391; no type change; 72 runs, 46 differ today)
+
+"Label" is `HEAD` when ours renames, the merged branch when theirs does.
+
+| Row | Renaming side / other side | git | Today |
+|---|---|---|---|
+| K1 | `a` → `n`, pure / deletes `a`, adds `n/x` | `n/x` stays; `n~HEAD` holds stages 1, 2; rc=1 | throws: `NOT_A_DIRECTORY` (ours renames) or `WORKING_TREE_DIRTY` (theirs renames) |
+| K2, K3 | same, edited / mode 755 | same; stage 2 is the edit / 755 | throws |
+| K4, K5 | same, `a` is a symlink / a gitlink | same | throws |
+| K6 | `a` → `d/n`, pure / deletes `a`, adds a file `d` | `d/n` stages 1, 2; the file moves to `d~side`, stage 3 | throws |
+| K7 | same, edited | same | same as git |
+| K8 | `a` → `a/n` / `a` becomes `a/x` | rename/delete at `a/n`; nothing moves | same as git |
+| K9 | K2 with `n~HEAD` already tracked | the file goes to `n~HEAD_0` | throws |
+| K10 | K2, but `n/x` is old and the renaming side deleted it | no directory is left; stages 1, 2 at `n` | same as git |
+| K11 | K10, the other side edited `n/x` | modify/delete at `n/x`; file at `n~HEAD` | throws |
+| R1, R2 | `a` → `d/n` / renames `d` to `e`, deletes `a`, adds `e/n/x`; `directoryRenames=conflict` or `true` | `e/n~HEAD` stages 1, 2 | throws |
+| R1, R2 | same, `false` | rename/delete at `d/n` | same as git |
+| S1 | `a` → `n` / `a` → `m`, adds `n/x` | stage 1 at `a`, 3 at `m`, 2 at `n~HEAD` | throws |
+| S2, S3 | S1, both edited, clean / conflicting | the merged content is at both `m` and `n~HEAD`, markers included | throws |
+| S4 | both destinations blocked | `n~HEAD` and `m~side` | throws |
+| S5 | split into `n` and `m`, one side adds `a/x` | **no stage 1 at `a`**; `MERGE_MSG` omits `a` | stage 1 at `a` beside `a/x` |
+| S6 | `a` → `d/n` / `a` → `m`, adds a file `d` | `d~side` stage 3 | same as git |
+| S7, S8 | split into `a/n` and `m`, pure / edited | no stage 1 at `a` | stage 1 at `a` |
+
+`merge.renormalize=true` changes nothing in K1 and K2. A rename/delete never becomes a clean delete.
+
+| Work tree before K1 or K2 | git | Today |
+|---|---|---|
+| ours renamed, `n` edited | refuses, lists `n`, rc=2 | same |
+| ours renamed, untracked `n~HEAD`, a file or a directory with files | refuses, lists `n~HEAD`, rc=2 | same |
+| theirs renames, untracked `n~side` | refuses, lists `n~side`, rc=2 | refuses, but lists `n` |
+| theirs renames, `n/x` edited or an untracked `n/y` | conflict at `n~side`; the local file is left alone | refuses |
 
 **Work tree** (pure and edited)
 
@@ -168,14 +207,18 @@ The renormalize delete loses the file. It is git's outcome, so it is copied (D-4
 | stash apply, stash pop | type changes to and from a symlink, entry at `n` | differs | same; pop keeps the stash |
 | pull, pull --rebase | F → L, pure and edited | differs | same |
 | virtual base | type changes, entry at `n`, directories, T1, T4–T8 | differs | same; the base entry stands at `n`, the other side's at `a` |
+| cherry-pick, revert, rebase, `rebase -r` pick, stash apply, stash pop | K1, K2, K6, S1, S2, S3, S8 | all differ | same, the one exception aside |
+| virtual base | the same seven rows | 24 of 42 runs differ | same; K1 and K2 park the base entry at `n~Temporary merge branch N`, S2 and S3 the merged content |
 | octopus | F → L, pure and edited | same | same: it detects no rename |
 
 The exception is `rebase-merge/patch` when a directory stands in the way of a file. It differs with
 no rename at all, so it is out of scope.
 
-The prototype was a copy of `src` outside the repository. With it, every row but the abort row and
-the out-of-scope rows matched. The merge, distinct-types, rebase, stash, cherry-pick and revert
-interop suites passed (2 704 tests). Three unit tests failed; they are listed under Test strategy.
+The prototype was a copy of `src` outside the repository. With changes 1 to 5, every merge row above
+matched but the abort row (R-1392). All earlier rows ran again: none regressed, and the rename/delete
+control beside `n/x` turned right. The merge, distinct-types, rebase, stash, cherry-pick,
+revert, pull and auto-merge interop suites passed (44 files, 2 813 tests). Three unit tests failed;
+they are listed under Test strategy.
 
 ### Change 1 — the rename arm (`merge-renames.ts`)
 
@@ -229,7 +272,7 @@ the type and becomes `asPathConflict`.
 - `virtual-ancestor.ts`: the `rename-delete` and `rename-rename` settlers use `mergedId` first. The
   virtual T4 row needs it.
 
-### Change 4 — a split rename whose destination is taken (DC1)
+### Change 4 — a split rename whose destination is taken (R-1390)
 
 ```
 b -> m (ours), b -> n (theirs), ours also has n
@@ -239,17 +282,50 @@ m = ours' b                    m = merge of b
 n = add/add(ours n, theirs b)  n = merge at n of (ours n, merge of b), never clean
 ```
 
-- `renameRename` records `rename-rename` at a destination the opposite side holds (T4, T7).
+- `renameRename` records `rename-rename` at a destination the opposite side holds (T4, T7). This line
+  ships in P2 with the rest of the path conflicts.
 - The merged content of `b` must be stored before the merge at `n`, as a rename/add source is today.
   `collidingSourceMerges` also lists these splits, and `mergeCollidingRenameSources` hands the result
   to both renames as `mergedSource`. Two ids that settle need no content merge. A binary conflict
   that keeps ours leaves each side as it is, as `isOursUntouched` does now.
 - Eight more rows pin it: both destinations taken, a content conflict, a binary, a mode-only change.
 
+### Change 5 — forced conflicts meet the directory check (R-1391)
+
+`resolvePaths` turns a forced conflict straight into an outcome. It now asks `scope.blockers` first:
+
+```
+forced conflict at p                       no directory at p     directory at p
+holds one side (rename/delete, a split)    as today              file-directory, moved to p~<label>
+holds the base alone (a split's source)    as today              dropped: no stage 1
+```
+
+- **Blocked file.** The outcome is a `file-directory` conflict at `n`, with `ourPath` or `theirPath`,
+  and `basePath` when there is a base. A modify/delete beside a directory is already reported this way
+  by `stepAside`. `fileDirectoryConflict` is reused, so `uniquePath` gives the `_0` suffix of K9.
+- **Blocked source.** git clears the file mask of a base-only path when a directory stands there.
+- **Blocking file.** A pure rename/delete at `d/n` equals its base, so `isKept` says it leaves no
+  directory. `directoryBlockers` takes a predicate that also keeps `rename-delete` paths (K6).
+- **Merged content.** A split's content can be bytes (S2, S3). The conflict keeps its
+  `conflictContent`. `stageSplitRenameBlobs` writes it for `file-directory` too, and
+  `settleFileDirectory` uses it in a virtual base.
+
+Rename/delete and rename/rename(1to2) share one root cause and one seam, so one fix covers both. It
+does not depend on changes 1 to 4: alone on main, it matches all 72 runs of the new table.
+
 ### Size
 
-The prototype adds 66 production lines for changes 1 to 3 and 40 for change 4, before formatting. Files: `merge-renames.ts`, `three-way-tree.ts`, `file-directory.ts`,
-`virtual-ancestor.ts`, and for change 4 `merge-colliding-rename-sources.ts`.
+Prototype lines added in `src`, before formatting:
+
+| Change | Lines |
+|---|---|
+| 1 to 3 | 66 |
+| 4 | 39 |
+| 5 | 22 on top of 1 to 4; 24 alone |
+| **Total** | **127 added, 25 removed** |
+
+Files: `merge-renames.ts`, `three-way-tree.ts`, `file-directory.ts`, `virtual-ancestor.ts`,
+`merge-colliding-rename-sources.ts`, `split-rename-blobs.ts`.
 
 ### Folded beside the brief
 
@@ -258,7 +334,9 @@ The prototype adds 66 production lines for changes 1 to 3 and 40 for change 4, b
 | L → G and G → L | same rule as a symlink at `n`, which the brief needs | 0 lines |
 | renames in old-path order | T1 | about 5 lines |
 | T6, file location with renormalize | change 1 would leave them wrong | change 3 |
-| T4, T5, T7, T8 | DC1 | change 4 |
+| T4, T5, T7, T8 | R-1390 | change 4 |
+| K1 to K11, R1, R2 | R-1391 | change 5 |
+| S1 to S8 | same root cause as K1: a forced conflict skips the directory check | change 5 |
 
 ### Breaking verdict
 
@@ -268,7 +346,9 @@ The prototype adds 66 production lines for changes 1 to 3 and 40 for change 4, b
   `modify-delete`, `content`, or clean. D-6 makes that a plain `fix:`.
 - One row trips D-3: ours renamed, an untracked file stands at `a`. `merge.run` returns today and
   will throw `WORKING_TREE_DIRTY`, as git refuses. D-3 says such a commit is breaking.
-- So the rules already in force give **`fix(merge)!:`**, for that row alone. No decision is needed.
+- So the commit that brings change 1 is **`fix(merge)!:`** (R-1393), for that row alone.
+- Change 5 adds no refusal in any pinned row. It replaces throws with conflicts, and
+  `rename-delete` or `rename-rename` with `file-directory`. Under D-6 it is a plain `fix:`.
 
 ### Cost
 
@@ -277,45 +357,87 @@ The sort and the kind test run per detected rename, never per path. The two rule
 
 ## Decision candidates
 
-| # | Choice | Alternatives (≤3) | Recommendation | Why |
-|---|---|---|---|---|
-| DC1 | A split rename (`b` to `m` and to `n`) whose destination the other side already holds: T4, T5, and the twins T7, T8 that differ with no type change | (a) fold change 4 whole, as its own part; (b) record the path conflict only: T4 turns right, T5, T7, T8 stay wrong; (c) leave `renameRename` alone: all four stay wrong | (a) | D-2: T4 and T5 are type-change rows, and half a fix leaves them red. (b) edits `renameRename`, so D-5 then asks for T8 too. The cost is about 40 lines in a run sized S. (c) is the choice that keeps the run S |
-| DC2 | L → G with a symlink added at `n`: the pinned git 2.56.1 build aborts on an assertion in `handle_content_merge` and merges nothing | (a) keep today's distinct-types conflict, record the case in the ledger; (b) refuse the merge with an error | (a) | There is no git outcome to copy. The conflict loses nothing |
+All settled. None is open.
+
+| # | Choice | Settled as | Ruling |
+|---|---|---|---|
+| DC1 | A split rename whose destination the other side holds (T4, T5, T7, T8) | (a) fold change 4 whole | R-1390 |
+| — | A rename/delete blocked by a directory, which the draft left out | fold it: change 5 | R-1391 |
+| DC2 | L → G with a symlink added at `n`: git 2.56.1 aborts on an assertion in `handle_content_merge` | (a) keep the distinct-types conflict, record it in `docs/known-divergences.md` | R-1392 |
+| — | An untracked file at the path our rename left | refuse with `WORKING_TREE_DIRTY`; the commit is breaking | R-1393 |
 
 ## Parts
 
-Each part is one red-to-green slice. Line numbers are at 7652ee51.
+Each part is one red-to-green slice, one atomic commit, and leaves the tree green. Each carries its
+own unit tests and its interop rows for every consumer. Line numbers are at 7652ee51.
 
-**P1 — type change, changes 1 and 2.**
-- `src/domain/merge/merge-renames.ts`: `handlerFor(moving, rename): RenameHandler` (201),
-  `bothRenamedAlike(moving, rename, original): void` (217), `applyMergeRenames(base, ours, theirs,
-  renames): RenamedMergeInput` (247), `sideCollisions(trees, renames): CollidingSourceMerge[]` (325).
-- `src/domain/merge/three-way-tree.ts`: `resolveOneSideAbsent(path, base, present, which,
-  blobUnchanged)` (155), `resolveBothPresent(path, base, our, their, contentMerger, scope)` (297),
-  `PathScope` (578), `resolveSoleSide` (619), `mergeTrees` (795).
-- `src/domain/merge/file-directory.ts`: `directoryBlockers(rows): DirectoryBlockers`, `isKept`.
+```
+P1 directory check          alone; P3 extends its predicate
+P2 recorded path conflicts  alone
+P3 type change              after P2: without it, T6 would merge clean
+P4 taken split              after P3: its rows T4 and T5 are type changes
+```
+
+The draft shipped the type change first. That made T6 merge clean until the next part. P2 now comes
+before it.
+
+**P1 — forced conflicts meet the directory check (change 5).** `fix(merge):`
+- Red: K1 (pure, `n/x`), both directions, throws.
+- `src/domain/merge/three-way-tree.ts`: `fileDirectoryConflict(path, base, present, which, scope):
+  MergeOutcome` (587), `uniquePath(reserved, base, label)` (333), `mergeTrees` (795, the `blockers`
+  field), `resolvePaths(plan, forcedConflicts, merger, scope)` (857, the `forced !== undefined` arm).
+- `src/domain/merge/file-directory.ts`: `directoryBlockers(rows): DirectoryBlockers` (40) gains the
+  predicate; `isKept` (29) stays.
+- `src/application/primitives/internal/split-rename-blobs.ts`: `stageSplitRenameBlobs` type filter.
+- `src/domain/merge/virtual-ancestor.ts`: `settleFileDirectory`.
+- `src/domain/merge/merge-types.ts`: the comments on `ourPath`, `theirPath` and `basePath` say
+  "`distinct-types` only"; add `file-directory`.
+- Interop: `test/integration/merge-file-directory-rename-interop.test.ts`, and
+  `test/integration/merge-virtual-base-settle-interop.test.ts` for the virtual base.
+
+**P2 — a path conflict outlives a clean result (change 3, without the file-location rule).** `fix(merge):`
+- Red, interop: T7. `n` resolves today; git leaves it unmerged and lists it in `MERGE_MSG`. This part
+  turns the verdict at `n`. `m` keeps its own content until P4, so the row asserts `n` and
+  `MERGE_MSG` here, and the whole state in P4.
+- Red, unit: `mergeTrees` given the rename `a` → `n`, with `a` deleted and the same blob at `n` on the
+  other side, returns no conflict today; it must return `rename-delete`. A twin run cannot show it:
+  with those trees both tools stay clean. T6 shows it in P3.
+- `src/domain/merge/merge-renames.ts`: `renameAdd(moving, rename, original): void` (142),
+  `renameRename` (162, `forceUnlessAdded`),
+  `RenamedMergeInput`, `Moving`, `Shared`, `sharedMoving`, `applyMergeRenames` (247).
+- `three-way-tree.ts`: `asFileLocation(outcome, path, entries)` (655) becomes `asPathConflict`,
+  `TreeMergePlan`, `planTreeMerge` (833), `resolvePaths` (857).
+- `virtual-ancestor.ts`: `SETTLERS['rename-delete']` and `settleRenameRename` use `mergedId` first.
+- The comments on `MergeConflict.mergedId` and `mergedMode` in `merge-types.ts` name the conflicts
+  that carry them; add `rename-delete` and `rename-rename`.
+- `test/unit/domain/merge/merge-renames.properties.test.ts`: the expected value lists every field, so
+  it gains `pathConflicts`.
+
+**P3 — type change (changes 1 and 2, and change 3's file-location rule).** `fix(merge)!:`
+- Red: F → L, pure, both directions.
+- `merge-renames.ts`: `handlerFor(moving, rename): RenameHandler` (201), `bothRenamedAlike(moving,
+  rename, original): void` (217), `applyMergeRenames(base, ours, theirs, renames): RenamedMergeInput`
+  (247), `sideCollisions(trees, renames): CollidingSourceMerge[]` (325).
+- `three-way-tree.ts`: `resolveOneSideAbsent(path, base, present, which, blobUnchanged)` (155),
+  `resolveBothPresent(path, base, our, their, contentMerger, scope)` (297), `PathScope` (578),
+  `resolveSoleSide` (619), `asPathConflict`, `mergeTrees` (795).
+- The predicate P1 gave `directoryBlockers` also keeps an unchanged renamed path.
 - Helpers: `kindOf`, `isSameKind` (`src/domain/diff/mode-kind.ts`), `sortByPath`
   (`src/domain/diff/path-compare.ts`).
-- Change 2 is needed for change 1 to be right. A pure rename alone would delete `n`.
+- Changes 1 and 2 cannot be split. With change 1 alone a pure rename deletes `n`.
+- The two unit tests that change verdict (see Test strategy) change here.
+- `docs/known-divergences.md` gains the abort row (R-1392).
 
-**P2 — path conflicts, change 3.**
-- `merge-renames.ts`: `renameAdd` (142), `RenamedMergeInput`, `Moving`, `sharedMoving`.
-- `three-way-tree.ts`: `asFileLocation(outcome, path, entries)` (655), `planTreeMerge` (833),
-  `resolvePaths` (857).
-- `src/domain/merge/virtual-ancestor.ts`: `SETTLERS`, `settleRenameRename`, `settleBase`.
-- The comments on `MergeConflict.mergedId` and `mergedMode` in `merge-types.ts` name the conflicts
-  that carry them; add the two types.
-- Ship P1 and P2 in one change: P1 alone makes T6 merge clean.
-
-**P3 — taken split, change 4 (DC1).**
+**P4 — taken split (change 4).** `fix(merge):`
+- Red: the whole state of T7, then T8 and T5. T4 already matches after P3 and stays green.
 - `merge-renames.ts`: `renameRename` (162), `recordSplit` (182), `collidingSourceMerges` (344),
   `CollidingSourceMerge`, `MergeRename.mergedSource`.
 - `src/application/primitives/merge-colliding-rename-sources.ts`: `mergeSource`,
   `mergeCollidingRenameSources(ctx, trees, renames, contentMerger)`.
 
-**P4 — interop per consumer.** Extend `test/integration/merge-twin-fixtures.ts`, which builds
-histories by blob and mode, and `test/integration/merge-renames-interop.test.ts` (`buildScenario`,
-`copyOf`, `snapshot`, `autoMergeOf`).
+**Fixtures.** Extend `test/integration/merge-twin-fixtures.ts`, which builds histories by blob and
+mode, and `test/integration/merge-renames-interop.test.ts` (`buildScenario`, `copyOf`, `snapshot`,
+`autoMergeOf`).
 
 ## Test strategy
 
@@ -330,17 +452,22 @@ histories by blob and mode, and `test/integration/merge-renames-interop.test.ts`
 - **Unit, `three-way-tree.test.ts`, `file-directory.test.ts`, `virtual-ancestor.test.ts`.** Each rule
   of change 2 alone, with and without renormalize, with and without a file location; each settler with
   `mergedId`.
+- **Unit, change 5.** `three-way-tree.test.ts`: each side blocked alone, with and without a base; a
+  base-only path with and without a directory; a taken `n~<label>`; a split holding an id and one
+  holding bytes. `file-directory.test.ts`: the predicate alone keeps a path. `virtual-ancestor.test.ts`:
+  `settleFileDirectory` with bytes, from each side.
 - **Interop.** Every matrix row for `merge`, in both directions. For each other consumer: the pure and
-  edited F → L rows, an entry at `n`, and T6. Compare verdict, stages, files, `AUTO_MERGE`,
-  `MERGE_MSG` and the state files. The virtual base is read through stage 1 of the outer merge.
+  edited F → L rows, an entry at `n`, T6, K1, K6, S2 and S8. Compare verdict, stages, files,
+  `AUTO_MERGE`, `MERGE_MSG` and the state files. The virtual base is read through stage 1 of the outer merge.
 - **Platforms.** Symlink files and mode changes skip on Windows. Gitlinks go in by `update-index
   --cacheinfo`. `rebase -r` rows need a pinned clock.
 
 ## Out of scope
 
-- **A rename whose source is deleted, with a directory at its new path.** `renameDelete` forces its
-  conflict and skips the directory check, so tsgit throws. It differs with no type change, and
-  `renameDelete` is not edited.
+- **A live source on both sides, with a directory at the new path.** Ours renames `a` to `n`; theirs
+  edits `a` and adds `n/x`. git merges the content into `n~HEAD`, stage 2 only, rc=1. tsgit throws
+  `WORKING_TREE_DIRTY`. The cause is another one: this path is not forced, and `resolveBothPresent`
+  never reads `blockers`. Changes 1 to 5 leave it as it is.
 - **`rebase-merge/patch` beside a file/directory conflict.** git leaves the blocked path out of the
   patch; tsgit writes it. It differs with no rename.
 - **Rename detection.** git and tsgit paired the same renames in every row.
