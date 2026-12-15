@@ -685,11 +685,10 @@ function asPathConflict(
   path: FilePath,
   entries: ReadonlyArray<FlatTreeEntry | undefined>,
 ): MergeOutcome {
-  if (outcome.status === 'resolved-deleted') return outcome;
   const [base, our, their] = entries;
-  if (outcome.status === 'conflict') {
-    if (type !== 'file-location') return outcome;
-    return asLocated(outcome.conflict, (our ?? their) as FlatTreeEntry);
+  if (!('mode' in outcome)) {
+    const isLocated = outcome.status === 'conflict' && type === 'file-location';
+    return isLocated ? asLocated(outcome.conflict, (our ?? their) as FlatTreeEntry) : outcome;
   }
   return conflictOutcome({
     type,

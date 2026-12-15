@@ -2976,6 +2976,30 @@ describe('mergeTrees — a rename against a type change', () => {
       });
     });
 
+    describe('When the two sides are swapped and the renaming side left the file as it was', () => {
+      it('Then its new place is a file location conflict on their side', async () => {
+        // Arrange
+        const swapped: MergeRenames = { ...renames, ours: renames.theirs, theirs: renames.ours };
+        const sut = merge;
+
+        // Act
+        const result = await sut(base, theirs, oursHolding(ID_A), swapped);
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          {
+            type: 'file-location',
+            path: MOVED,
+            ...A_FILE,
+            theirId: ID_A,
+            theirMode: REGULAR,
+            mergedId: ID_A,
+            mergedMode: REGULAR,
+          },
+        ]);
+      });
+    });
+
     describe('When the file was a symlink and theirs turned it into a gitlink', () => {
       it('Then the two kinds part at its new place, though ours left the symlink as it was', async () => {
         // Arrange

@@ -1,5 +1,5 @@
 import type { FlatTree, FlatTreeEntry } from '../diff/flat-tree.js';
-import { isSameKind, kindOf } from '../diff/mode-kind.js';
+import { kindOf } from '../diff/mode-kind.js';
 import { sortByPath } from '../diff/path-compare.js';
 import type { FileMode, FilePath, ObjectId } from '../objects/index.js';
 import type { DirectoryRenameMode } from './directory-renames.js';
@@ -135,9 +135,7 @@ const sourceResult = (
 ): FlatTreeEntry | undefined => {
   if (sameEntry(kept, original)) return renamed;
   if (sameEntry(renamed, original)) return kept;
-  const id = isSameKind(kept.mode, renamed.mode)
-    ? settledId(original.id, kept.id, renamed.id)
-    : undefined;
+  const id = settledId(original.id, kept.id, renamed.id);
   if (id !== undefined) return { id, mode: settledMode(original.mode, kept.mode, renamed.mode) };
   return rename.mergedSource;
 };
