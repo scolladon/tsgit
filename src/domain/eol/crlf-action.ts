@@ -4,12 +4,7 @@ export type AutoCrlf = boolean | 'input';
 export type CoreEol = 'lf' | 'crlf' | 'native';
 export type LineEnding = 'lf' | 'crlf';
 export type CrlfAction =
-  | 'binary'
-  | 'text-input'
-  | 'text-crlf'
-  | 'auto'
-  | 'auto-input'
-  | 'auto-crlf';
+  'binary' | 'text-input' | 'text-crlf' | 'auto' | 'auto-input' | 'auto-crlf';
 
 export interface EolSettings {
   readonly autoCrlf: AutoCrlf;
@@ -25,9 +20,7 @@ export interface ConversionAttributes {
 }
 
 type DeclaredAction =
-  | Exclude<CrlfAction, 'auto-input' | 'auto-crlf' | 'text-crlf'>
-  | 'text'
-  | undefined;
+  Exclude<CrlfAction, 'auto-input' | 'auto-crlf' | 'text-crlf'> | 'text' | undefined;
 type EolAdjustedAction = DeclaredAction | 'auto-input' | 'auto-crlf' | 'text-crlf';
 
 const actionFromValue = (value: AttributeValue): DeclaredAction => {

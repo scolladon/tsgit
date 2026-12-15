@@ -83,10 +83,7 @@ export interface ShowBlobResult {
 }
 
 export type ShowResult<D = TreeDiff> =
-  | ShowCommitResult<D>
-  | ShowTagResult<D>
-  | ShowTreeResult
-  | ShowBlobResult;
+  ShowCommitResult<D> | ShowTagResult<D> | ShowTreeResult | ShowBlobResult;
 
 const DEFAULT_REV = 'HEAD';
 

@@ -1,13 +1,7 @@
 import { timestampOutOfRange } from '../commands/error.js';
 
 export type DateMode =
-  | 'normal'
-  | 'rfc2822'
-  | 'relative'
-  | 'iso8601'
-  | 'iso8601-strict'
-  | 'short'
-  | 'human';
+  'normal' | 'rfc2822' | 'relative' | 'iso8601' | 'iso8601-strict' | 'short' | 'human';
 
 const MINUTES_PER_HOUR = 60;
 const SECONDS_PER_MINUTE = 60;

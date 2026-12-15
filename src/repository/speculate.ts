@@ -10,8 +10,7 @@
  * the published type surface.
  */
 export type Speculated<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: unknown };
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown };
 
 export const speculate = <T>(promise: Promise<T>): Promise<Speculated<T>> =>
   promise.then(

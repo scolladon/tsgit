@@ -67,11 +67,7 @@ export interface RebaseUnsupportedLine {
 
 /** One instruction of a todo, `--rebase-merges` verbs included. */
 export type RebaseTodoLine =
-  | RebaseTodoEntry
-  | RebaseLabelLine
-  | RebaseResetLine
-  | RebaseMergeLine
-  | RebaseUnsupportedLine;
+  RebaseTodoEntry | RebaseLabelLine | RebaseResetLine | RebaseMergeLine | RebaseUnsupportedLine;
 
 // git's one-letter command aliases (`todo_command_info`), indented or tab-separated as it reads them.
 const VERB_ALIASES: Readonly<Record<string, RebaseTodoAction>> = {

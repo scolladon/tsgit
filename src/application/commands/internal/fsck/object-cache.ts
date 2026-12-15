@@ -222,12 +222,10 @@ export async function packedLocationOf(
 }
 
 type TypedOrUntyped =
-  | { readonly kind: 'typed'; readonly objectType: FsckObjectType }
-  | { readonly kind: 'untyped' };
+  { readonly kind: 'typed'; readonly objectType: FsckObjectType } | { readonly kind: 'untyped' };
 
 type RecoveryOutcome =
-  | TypedOrUntyped
-  | { readonly kind: 'unrecoverable'; readonly cause: DecodeError };
+  TypedOrUntyped | { readonly kind: 'unrecoverable'; readonly cause: DecodeError };
 
 /** Bound for a pack entry header probe: 1 type/size byte + up to 5
  * size-extension bytes + max(5 OFS-distance continuation bytes, a 32-byte

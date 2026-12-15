@@ -21,8 +21,7 @@ export interface TrustOptions {
  * unowned — one path, never the whole set.
  */
 export type TrustVerdict =
-  | { readonly trusted: true }
-  | { readonly trusted: false; readonly foreignPath: string };
+  { readonly trusted: true } | { readonly trusted: false; readonly foreignPath: string };
 
 /** The trusted verdict, shared so every short-circuit returns the same identity. */
 export const TRUSTED: TrustVerdict = { trusted: true };

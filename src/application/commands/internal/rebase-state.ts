@@ -165,6 +165,8 @@ export interface RescheduledLine {
   readonly backup?: RebaseTodoBackup;
   /** As on `RebaseStop`: set by a start only. */
   readonly redundantCommits?: RedundantCommitPolicy;
+  /** `old new` pairs for the lines that committed before the refusal (`rewritten-list`). */
+  readonly rewritten?: ReadonlyArray<readonly [ObjectId, ObjectId]>;
 }
 
 /** The part of the state every rebase stop carries, whatever stopped it. */
@@ -311,6 +313,14 @@ export const writeRescheduledPick = async (ctx: Context, stop: RescheduledPick):
   await writeRootRef(ctx, REBASE_HEAD_REF, stop.pickSha);
 };
 
+const writeRewrittenList = async (
+  ctx: Context,
+  rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]> | undefined,
+): Promise<void> => {
+  if (rewritten === undefined || rewritten.length === 0) return;
+  await ctx.fs.writeUtf8(file(ctx, 'rewritten-list'), serializeRewritten(rewritten));
+};
+
 /** The files only a refused commit line leaves, and the ones a previous stop must not leave behind. */
 const writeRefusedLineFiles = async (ctx: Context, stop: RescheduledPick): Promise<void> => {
   await writeOrRemove(
@@ -318,9 +328,7 @@ const writeRefusedLineFiles = async (ctx: Context, stop: RescheduledPick): Promi
     'author-script',
     stop.stoppedAuthor === undefined ? undefined : serializeAuthorScript(stop.stoppedAuthor),
   );
-  if (stop.rewritten !== undefined && stop.rewritten.length > 0) {
-    await ctx.fs.writeUtf8(file(ctx, 'rewritten-list'), serializeRewritten(stop.rewritten));
-  }
+  await writeRewrittenList(ctx, stop.rewritten);
   await writeStopMarkers(ctx, stop.meld ?? {});
   if (stop.meld?.messageSquash !== undefined) {
     await ctx.fs.writeUtf8(file(ctx, 'message-squash'), stop.meld.messageSquash);
@@ -358,6 +366,7 @@ export const writeRebaseBegun = async (ctx: Context, state: RebaseBegun): Promis
 export const writeRescheduledLine = async (ctx: Context, stop: RescheduledLine): Promise<void> => {
   await writeRescheduled(ctx, stop);
   await deleteRootRef(ctx, REBASE_HEAD_REF);
+  await writeRewrittenList(ctx, stop.rewritten);
   for (const stale of [...STALE_STOP_FILES, 'author-script']) {
     await writeOrRemove(ctx, stale, undefined);
   }

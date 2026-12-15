@@ -2,6 +2,7 @@ import {
   branchExists,
   checkoutDetachPathArgument,
   checkoutNonCommit,
+  checkoutOverwriteDirty,
   checkoutStartPointNotCommit,
   invalidOption,
   noInitialCommit,
@@ -62,6 +63,7 @@ import { walkTreeWithLossyBytes } from '../primitives/walk-tree.js';
 import { type BranchCreateResult, type BranchTrack, branchCreate } from './branch.js';
 import { removeBranchState } from './internal/branch-state.js';
 import { checkoutMetadataFor } from './internal/checkout-metadata.js';
+import { narrowedToFirstPath } from './internal/first-blocking-path.js';
 import { acquireIndexLock } from './internal/index-update.js';
 import { checkFilename } from './internal/misspelt-revision.js';
 import {
@@ -427,7 +429,12 @@ const materializeSwitch = async (
   try {
     const { currentIndex, verified } = await switchIndex(ctx, request.opts);
     const materializeOpts = await switchMaterializeOpts(ctx, request, currentIndex);
-    const result = await materializeTreeJudging(ctx, materializeOpts, 'oneway', 'remove');
+    const materialize = (): Promise<JudgedMaterialization> =>
+      materializeTreeJudging(ctx, materializeOpts, 'oneway', 'remove');
+    const result =
+      request.opts.force === true
+        ? await narrowedToFirstPath(materialize, checkoutOverwriteDirty)
+        : await materialize();
     await lock.commit(result.newIndexEntries, 'replace', {
       verified: verified ?? result.verified,
     });

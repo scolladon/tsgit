@@ -11,10 +11,9 @@
  */
 
 import { type WouldOverwriteClasses, workingTreeDirty } from '../../../domain/commands/error.js';
-import { comparePaths } from '../../../domain/diff/index.js';
 import { TsgitError } from '../../../domain/error.js';
 import { unexpectedObjectType } from '../../../domain/objects/error.js';
-import type { FilePath, ObjectId, RefName } from '../../../domain/objects/index.js';
+import type { ObjectId, RefName } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
 import {
   type MaterializeTreeOpts,
@@ -24,6 +23,7 @@ import { readIndex } from '../../primitives/read-index.js';
 import { readObject } from '../../primitives/read-object.js';
 import { loadSparseMatcher } from '../../primitives/read-sparse-checkout.js';
 import { resolveRef } from '../../primitives/resolve-ref.js';
+import { narrowedToFirstPath } from './first-blocking-path.js';
 import { acquireIndexLock } from './index-update.js';
 
 type ResetMode = Pick<
@@ -61,7 +61,10 @@ const resetWorktreeToCommit = async (
 };
 
 export const hardResetWorktreeToCommit = (ctx: Context, commitId: ObjectId): Promise<void> =>
-  resetWorktreeToCommit(ctx, commitId, { force: true, forceRewriteAll: true });
+  narrowedToFirstPath(
+    () => resetWorktreeToCommit(ctx, commitId, { force: true, forceRewriteAll: true }),
+    workingTreeDirty,
+  );
 
 /** A reset that stopped short because an untracked or dirty path would be overwritten. */
 export interface WorktreeRefusal extends WouldOverwriteClasses {
@@ -122,34 +125,10 @@ export const mergeResetWorktreeToCommit = async (
   ctx: Context,
   commitId: ObjectId,
 ): Promise<void> => {
-  try {
-    await resetWorktreeToCommit(ctx, commitId, { force: false, unmergedPaths: 'reset' });
-  } catch (err) {
-    throw err instanceof TsgitError && err.data.code === 'CHECKOUT_OVERWRITE_DIRTY'
-      ? firstBlockingPathOnly(err.data)
-      : err;
-  }
-};
-
-// Both arrays arrive already sorted by `comparePaths` from every CHECKOUT_OVERWRITE_DIRTY throw site.
-const firstBlockingPathOnly = ({
-  localChanges,
-  untracked,
-}: {
-  readonly localChanges: ReadonlyArray<FilePath>;
-  readonly untracked: ReadonlyArray<FilePath>;
-}): TsgitError => {
-  const earliestLocal = localChanges.slice(0, 1);
-  const earliestUntracked = untracked.slice(0, 1);
-  const [firstLocal] = earliestLocal;
-  const [firstUntracked] = earliestUntracked;
-  const localLeads =
-    firstLocal !== undefined &&
-    // Stryker disable next-line EqualityOperator: equivalent — a path is probed once and lands in one class, so a path is never both first local and first untracked and the tie `<=` adds is unreachable.
-    (firstUntracked === undefined || comparePaths(firstLocal, firstUntracked) < 0);
-  return localLeads
-    ? workingTreeDirty({ localChanges: earliestLocal, untracked: [] })
-    : workingTreeDirty({ localChanges: [], untracked: earliestUntracked });
+  await narrowedToFirstPath(
+    () => resetWorktreeToCommit(ctx, commitId, { force: false, unmergedPaths: 'reset' }),
+    workingTreeDirty,
+  );
 };
 
 const HEAD = 'HEAD' as RefName;

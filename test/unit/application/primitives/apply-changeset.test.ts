@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import {
   applyChangeset,
+  applyChangesetWithAttributes,
   isWorkingTreeDirty,
 } from '../../../../src/application/primitives/apply-changeset.js';
 import type {
@@ -17,7 +18,10 @@ import * as readGitattributesMod from '../../../../src/application/primitives/in
 import * as writeFileMod from '../../../../src/application/primitives/internal/write-working-tree-file.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { TsgitError } from '../../../../src/domain/error.js';
-import { STAGE0_FLAGS } from '../../../../src/domain/git-index/index-entry.js';
+import {
+  type IndexEntryFlags,
+  STAGE0_FLAGS,
+} from '../../../../src/domain/git-index/index-entry.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { FileMode, FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
 import type {
@@ -4552,6 +4556,74 @@ describe('applyChangeset over a gitlink directory', () => {
     });
   });
 
+  describe('Given a flagged path reported not up to date that a directory holding an untracked file now occupies', () => {
+    describe('When applyChangeset deletes it forced with untrackedOccupants protect', () => {
+      it('Then it refuses the path as untracked only', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const id = await writeBlob(ctx, enc('q'));
+        await ctx.fs.write(`${WORKDIR}/f/u`, enc('mine'));
+        const sut = applyChangesetWithAttributes;
+
+        // Act
+        const outcome = await outcomeOf(
+          sut(
+            ctx,
+            {
+              changeset: makeChangeset([makeDelete('f', id)]),
+              force: true,
+              untrackedOccupants: 'protect',
+              notUptodate: ['f' as FilePath],
+              workdir: WORKDIR,
+            },
+            { kind: 'index-first', index: async () => undefined },
+          ),
+        );
+
+        // Assert
+        expect(outcome).toMatchObject({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: [],
+          untracked: ['f'],
+        });
+      });
+    });
+  });
+
+  describe('Given a flagged file reported not up to date', () => {
+    describe('When applyChangeset deletes it forced with no untracked-occupant policy', () => {
+      it('Then it refuses the path as a local change', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const id = await writeBlob(ctx, enc('q'));
+        await ctx.fs.write(`${WORKDIR}/f`, enc('mine'));
+        const sut = applyChangesetWithAttributes;
+
+        // Act
+        const outcome = await outcomeOf(
+          sut(
+            ctx,
+            {
+              changeset: makeChangeset([makeDelete('f', id)]),
+              force: true,
+              notUptodate: ['f' as FilePath],
+              workdir: WORKDIR,
+            },
+            { kind: 'index-first', index: async () => undefined },
+          ),
+        );
+
+        // Assert
+        expect(outcome).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: ['f'],
+          untracked: [],
+        });
+        expect(dec(await ctx.fs.read(`${WORKDIR}/f`))).toBe('mine');
+      });
+    });
+  });
+
   describe('Given a dangling symlink d where an added file d/x is due', () => {
     describe('When applyChangeset runs forced with untrackedOccupants protect', () => {
       it('Then it refuses d as untracked and keeps the occupant', async () => {
@@ -5623,10 +5695,14 @@ describe('applyChangeset over an exec-bit-only local change', () => {
   });
 });
 
-describe('applyChangeset over an assume-unchanged file whose cached stat drifted', () => {
+describe('applyChangeset over a flagged file whose cached stat drifted', () => {
   const STALE_SECONDS = 5;
+  const FLAGGED: ReadonlyArray<readonly [string, Partial<IndexEntryFlags>]> = [
+    ['assume-unchanged', { assumeValid: true }],
+    ['skip-worktree', { skipWorktree: true }],
+  ];
 
-  const arrange = async (assumeValid: boolean, drift: number) => {
+  const arrange = async (flags: Partial<IndexEntryFlags>, drift: number) => {
     const ctx = await buildSeededContext();
     const oldId = await writeBlob(ctx, enc('original'));
     const newId = await writeBlob(ctx, enc('updated'));
@@ -5643,7 +5719,7 @@ describe('applyChangeset over an assume-unchanged file whose cached stat drifted
         {
           ...entry,
           mtimeSeconds: entry.mtimeSeconds - drift,
-          flags: { ...STAGE0_FLAGS, assumeValid },
+          flags: { ...STAGE0_FLAGS, ...flags },
         },
       ],
       extensions: [],
@@ -5663,84 +5739,134 @@ describe('applyChangeset over an assume-unchanged file whose cached stat drifted
     return undefined;
   };
 
-  describe('Given an update of an assume-unchanged file whose stat drifted over identical content', () => {
-    describe('When the changeset is applied unforced', () => {
-      it('Then it refuses naming the path as a local change', async () => {
-        // Arrange
-        const { ctx, oldId, newId } = await arrange(true, STALE_SECONDS);
-        const sut = applyChangeset;
+  describe.each(FLAGGED)(
+    'Given an update of a %s file whose stat drifted over identical content',
+    (_label, flags) => {
+      describe('When the changeset is applied unforced', () => {
+        it('Then it refuses naming the path as a local change', async () => {
+          // Arrange
+          const { ctx, oldId, newId } = await arrange(flags, STALE_SECONDS);
+          const sut = applyChangeset;
 
-        // Act
-        const error = await refusalOf(
-          sut(ctx, {
+          // Act
+          const error = await refusalOf(
+            sut(ctx, {
+              changeset: makeChangeset([makeUpdate('f.txt', oldId, newId)]),
+              force: false,
+              workdir: WORKDIR,
+            }),
+          );
+
+          // Assert
+          expect(error?.data).toMatchObject({
+            code: 'CHECKOUT_OVERWRITE_DIRTY',
+            localChanges: ['f.txt'],
+            untracked: [],
+          });
+          expect(dec(await ctx.fs.read(`${WORKDIR}/f.txt`))).toBe('original');
+        });
+      });
+    },
+  );
+
+  describe.each(FLAGGED)(
+    'Given a delete of a %s file whose stat drifted over identical content',
+    (_label, flags) => {
+      describe('When the changeset is applied unforced', () => {
+        it('Then it refuses naming the path as a local change', async () => {
+          // Arrange
+          const { ctx, oldId } = await arrange(flags, STALE_SECONDS);
+          const sut = applyChangeset;
+
+          // Act
+          const error = await refusalOf(
+            sut(ctx, {
+              changeset: makeChangeset([makeDelete('f.txt', oldId)]),
+              force: false,
+              workdir: WORKDIR,
+            }),
+          );
+
+          // Assert
+          expect(error?.data).toMatchObject({
+            code: 'CHECKOUT_OVERWRITE_DIRTY',
+            localChanges: ['f.txt'],
+            untracked: [],
+          });
+        });
+      });
+    },
+  );
+
+  describe.each(FLAGGED)(
+    'Given an update of a %s file whose stat still matches',
+    (_label, flags) => {
+      describe('When the changeset is applied unforced', () => {
+        it('Then it applies', async () => {
+          // Arrange
+          const { ctx, oldId, newId } = await arrange(flags, 0);
+          const sut = applyChangeset;
+
+          // Act
+          await sut(ctx, {
             changeset: makeChangeset([makeUpdate('f.txt', oldId, newId)]),
             force: false,
             workdir: WORKDIR,
-          }),
-        );
+          });
 
-        // Assert
-        expect(error?.data).toMatchObject({
-          code: 'CHECKOUT_OVERWRITE_DIRTY',
-          localChanges: ['f.txt'],
-          untracked: [],
-        });
-        expect(dec(await ctx.fs.read(`${WORKDIR}/f.txt`))).toBe('original');
-      });
-    });
-  });
-
-  describe('Given a delete of an assume-unchanged file whose stat drifted over identical content', () => {
-    describe('When the changeset is applied unforced', () => {
-      it('Then it refuses naming the path as a local change', async () => {
-        // Arrange
-        const { ctx, oldId } = await arrange(true, STALE_SECONDS);
-        const sut = applyChangeset;
-
-        // Act
-        const error = await refusalOf(
-          sut(ctx, {
-            changeset: makeChangeset([makeDelete('f.txt', oldId)]),
-            force: false,
-            workdir: WORKDIR,
-          }),
-        );
-
-        // Assert
-        expect(error?.data).toMatchObject({
-          code: 'CHECKOUT_OVERWRITE_DIRTY',
-          localChanges: ['f.txt'],
-          untracked: [],
+          // Assert
+          expect(dec(await ctx.fs.read(`${WORKDIR}/f.txt`))).toBe('updated');
         });
       });
-    });
-  });
+    },
+  );
 
-  describe('Given an update of an assume-unchanged file whose stat still matches', () => {
-    describe('When the changeset is applied unforced', () => {
-      it('Then it applies', async () => {
-        // Arrange
-        const { ctx, oldId, newId } = await arrange(true, 0);
-        const sut = applyChangeset;
+  const outsidePatterns = (): boolean => false;
+  const insidePatterns = (): boolean => true;
 
-        // Act
-        await sut(ctx, {
-          changeset: makeChangeset([makeUpdate('f.txt', oldId, newId)]),
-          force: false,
-          workdir: WORKDIR,
+  describe.each([
+    ['outside the sparse patterns', outsidePatterns, 'applies', 'updated'],
+    ['inside the sparse patterns', insidePatterns, 'refuses', 'original'],
+  ] as const)(
+    'Given an update of a skip-worktree file %s whose stat drifted over identical content',
+    (_label, sparse, outcome, expectedContent) => {
+      describe('When the changeset is applied unforced under sparse checkout', () => {
+        it(`Then it ${outcome}`, async () => {
+          // Arrange
+          const { ctx, oldId, newId } = await arrange({ skipWorktree: true }, STALE_SECONDS);
+          const sut = applyChangesetWithAttributes;
+
+          // Act
+          const error = await refusalOf(
+            sut(
+              ctx,
+              {
+                changeset: makeChangeset([makeUpdate('f.txt', oldId, newId)]),
+                force: false,
+                workdir: WORKDIR,
+                sparse,
+              },
+              { kind: 'index-first', index: async () => undefined },
+            ),
+          );
+
+          // Assert
+          expect(error?.data).toEqual(
+            outcome === 'refuses'
+              ? { code: 'CHECKOUT_OVERWRITE_DIRTY', localChanges: ['f.txt'], untracked: [] }
+              : undefined,
+          );
+          expect(dec(await ctx.fs.read(`${WORKDIR}/f.txt`))).toBe(expectedContent);
         });
-
-        // Assert
-        expect(dec(await ctx.fs.read(`${WORKDIR}/f.txt`))).toBe('updated');
       });
-    });
-  });
+    },
+  );
 
   describe('Given an update of a plain tracked file whose stat drifted over identical content', () => {
     describe('When the changeset is applied unforced', () => {
       it('Then it applies as its content is unchanged', async () => {
         // Arrange
-        const { ctx, oldId, newId } = await arrange(false, STALE_SECONDS);
+        const { ctx, oldId, newId } = await arrange({}, STALE_SECONDS);
         const sut = applyChangeset;
 
         // Act

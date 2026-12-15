@@ -15,10 +15,12 @@ import {
 import { mergeRun } from '../../../../../src/application/commands/merge.js';
 import { rm } from '../../../../../src/application/commands/rm.js';
 import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
+import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
 import { updateCoreConfig } from '../../../../../src/application/primitives/update-config.js';
 import { writeObject } from '../../../../../src/application/primitives/write-object.js';
+import type { IndexEntryFlags } from '../../../../../src/domain/git-index/index.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../../src/domain/objects/index.js';
 
 const author: AuthorIdentity = {
@@ -389,6 +391,67 @@ type Occupy = (ctx: MemoryContext) => Promise<void>;
 const asFile: Occupy = (ctx) => write(ctx, 'f', 'untracked\n');
 const asDanglingLink: Occupy = (ctx) => ctx.fs.symlink('nowhere', `${ctx.layout.workDir}/f`);
 const asDirectory: Occupy = (ctx) => write(ctx, 'f/u', 'untracked\n');
+
+const flag = async (ctx: MemoryContext, rel: string, flags: Partial<IndexEntryFlags>) => {
+  const lock = await acquireIndexLock(ctx);
+  try {
+    await lock.commit(
+      (await readIndex(ctx)).entries.map((e) =>
+        e.path === rel ? { ...e, flags: { ...e.flags, ...flags } } : e,
+      ),
+      'replace',
+    );
+  } finally {
+    await lock.release();
+  }
+};
+
+describe('hardResetWorktreeToCommit — flagged entries not up to date', () => {
+  describe('Given two edited skip-worktree files the target changes', () => {
+    describe('When the hard reset runs', () => {
+      it('Then it refuses naming the first and leaves both files', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const target = await commitFiles(ctx, { f: 'v1\n', g: 'v1\n' });
+        await commitFiles(ctx, { f: 'v2\n', g: 'v2\n' });
+        for (const rel of ['f', 'g']) {
+          await flag(ctx, rel, { skipWorktree: true });
+          await write(ctx, rel, 'edited\n');
+        }
+
+        // Act
+        const data = await catchData(() => sut(ctx, target));
+
+        // Assert
+        expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['f'], untracked: [] });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('edited\n');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/g`)).toBe('edited\n');
+      });
+    });
+  });
+});
+
+describe('protectedResetWorktreeToCommit — flagged entries not up to date', () => {
+  describe('Given an edited skip-worktree f and an untracked g the target adds', () => {
+    describe('When the protected reset runs', () => {
+      it('Then it refuses naming f as a local change and g as untracked', async () => {
+        // Arrange
+        const { ctx, target } = await seedDropped({ f: 'v1\n', g: 'v1\n' }, ['g']);
+        await commitFiles(ctx, { f: 'v2\n' });
+        await flag(ctx, 'f', { skipWorktree: true });
+        await write(ctx, 'f', 'edited\n');
+        await write(ctx, 'g', 'untracked\n');
+
+        // Act
+        const data = await catchData(() => protectedResetWorktreeToCommit(ctx, target));
+
+        // Assert
+        expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['f'], untracked: ['g'] });
+      });
+    });
+  });
+});
 
 describe('protectedResetWorktreeToCommit', () => {
   describe.each([

@@ -9,8 +9,7 @@ import {
 import { buildDelta } from './arbitraries.js';
 
 type DeltaInst =
-  | { type: 'copy'; offset: number; size: number }
-  | { type: 'insert'; data: Uint8Array };
+  { type: 'copy'; offset: number; size: number } | { type: 'insert'; data: Uint8Array };
 
 function filterValidInstructions(
   base: Uint8Array,

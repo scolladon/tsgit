@@ -63,12 +63,7 @@ export interface CopyChange {
 }
 
 export type DiffChange =
-  | AddChange
-  | DeleteChange
-  | ModifyChange
-  | RenameChange
-  | TypeChangeChange
-  | CopyChange;
+  AddChange | DeleteChange | ModifyChange | RenameChange | TypeChangeChange | CopyChange;
 
 export interface TreeDiff {
   readonly changes: ReadonlyArray<DiffChange>;

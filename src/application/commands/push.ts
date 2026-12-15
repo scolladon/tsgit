@@ -380,8 +380,7 @@ const isUpToDate = (ref: ResolvedRefspec): boolean =>
 
 /** One refspec once `match_explicit` resolved it, or the destination it could not. */
 type TargetOutcome =
-  | { readonly parsed: ParsedRefspec }
-  | { readonly unmatched: PushUnmatchedRefspec };
+  { readonly parsed: ParsedRefspec } | { readonly unmatched: PushUnmatchedRefspec };
 
 const deleteOutcome = (parsed: ParsedRefspec, names: ReadonlyArray<string>): TargetOutcome => {
   const match = matchDeleteTarget(parsed.dst, names);
@@ -827,8 +826,7 @@ const parsePushCertNonce = (capabilities: ReadonlyArray<string>): string | undef
   capabilities.find((c) => c.startsWith(`${PUSH_CERT}=`))?.slice(PUSH_CERT.length + 1);
 
 type SigningIntent =
-  | { readonly signing: false }
-  | { readonly signing: true; readonly nonce: string };
+  { readonly signing: false } | { readonly signing: true; readonly nonce: string };
 
 /**
  * P.3 refusal / if-asked table: `'yes'` without a server nonce refuses

@@ -716,9 +716,11 @@ const refuseResetStep = async (
   ctx: Context,
   rc: ReplayContext,
   index: number,
+  rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>,
   refusal: WorktreeRefusal,
 ): Promise<never> => {
   await writeRescheduledLine(ctx, {
+    rewritten,
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
@@ -733,13 +735,15 @@ interface LinePosition {
   readonly cur: ObjectId;
   /** A previous merge's `pre-merge-commit` hook may have staged a change a merge must refuse. */
   readonly stagedChangePossible: boolean;
+  /** The rewrites made before this line, which a refused `reset` step leaves in `rewritten-list`. */
+  readonly rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>;
 }
 
 /** Run one todo line on the detached HEAD `cur`. */
 const replayLine = async (
   ctx: Context,
   rc: ReplayContext,
-  { index, cur, stagedChangePossible }: LinePosition,
+  { index, cur, stagedChangePossible, rewritten }: LinePosition,
 ): Promise<LineOutcome> => {
   const line = rc.todo[index]!;
   if (line.action === 'label') {
@@ -748,7 +752,9 @@ const replayLine = async (
   }
   if (line.action === 'reset') {
     const outcome = await resetToLabel(ctx, line.label, rc.reflogAction);
-    return outcome.kind === 'refused' ? refuseResetStep(ctx, rc, index, outcome) : outcome;
+    return outcome.kind === 'refused'
+      ? refuseResetStep(ctx, rc, index, rewritten, outcome)
+      : outcome;
   }
   const cData = await readCommitData(ctx, line.oid);
   if (line.action !== 'merge') return replayOne(ctx, line.oid, cData, cur, rc);
@@ -1025,6 +1031,7 @@ const replayFrom = async (
         index: i,
         cur: flat.cur,
         stagedChangePossible: flat.stagedCheckDue,
+        rewritten: flat.rewritten,
       }),
       flat,
     );
@@ -1797,8 +1804,7 @@ const commitLineFault = (inst: RebaseInstruction, data: CommitData): TodoFaultDe
   data.parents.length > 1 && inst.action !== 'drop' ? { reason: 'merge-commit' } : undefined;
 
 type TodoLineOutcome =
-  | { readonly kind: 'planned'; readonly planned: PlannedInstruction }
-  | TodoFault;
+  { readonly kind: 'planned'; readonly planned: PlannedInstruction } | TodoFault;
 
 const classifyTodoLine = async (
   ctx: Context,
@@ -2364,8 +2370,7 @@ interface InteractiveReplay {
 
 /** A replayed todo line either stops the rebase or hands on where the replay stands next. */
 type InteractiveLineOutcome =
-  | { readonly stop: RebaseResult }
-  | { readonly next: InteractiveReplay };
+  { readonly stop: RebaseResult } | { readonly next: InteractiveReplay };
 
 /** One todo line under replay, with the commit it names and its rendered patch. */
 interface ReplayedLine {

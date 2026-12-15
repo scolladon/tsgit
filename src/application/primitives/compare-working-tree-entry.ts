@@ -24,7 +24,7 @@
  */
 import { isSameKind } from '../../domain/diff/mode-kind.js';
 import { TsgitError } from '../../domain/error.js';
-import type { IndexEntry } from '../../domain/git-index/index-entry.js';
+import { cheatsUptodate, type IndexEntry } from '../../domain/git-index/index-entry.js';
 import { isLossy } from '../../domain/git-index/index-path-key.js';
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
 import {
@@ -64,11 +64,7 @@ import { readEolSettings, resolveConversion } from './resolve-conversion.js';
 import { resolveFilterDriver, streamsThroughFilter } from './resolve-filter-driver.js';
 
 export type WorkingTreeComparison =
-  | 'absent'
-  | 'unchanged'
-  | 'modified'
-  | 'type-changed'
-  | 'mode-changed';
+  'absent' | 'unchanged' | 'modified' | 'type-changed' | 'mode-changed';
 
 /**
  * A working-tree comparison plus the working file's mode (`mW`). `worktreeMode`
@@ -378,19 +374,22 @@ const withoutAssumeValid = (entry: IndexEntry): IndexEntry => ({
 });
 
 /**
- * git's `verify_uptodate` on an assume-valid entry: refresh leaves its stat data stale, so
- * `ie_match_stat` calls any drift of the stat fields git compares a change without reading
- * the content.
+ * git's `verify_uptodate` on an assume-valid or skip-worktree entry: refresh leaves its stat
+ * data stale, so `ie_match_stat` calls any drift of the stat fields git compares a change
+ * without reading the content.
  */
-export const isStaleAssumedEntry = (entry: IndexEntry, stat: FileStat, check: StatCheck): boolean =>
-  entry.flags.assumeValid && !matchesStatData(entry, stat, check);
+export const isStaleCheatingEntry = (
+  entry: IndexEntry,
+  stat: FileStat,
+  check: StatCheck,
+): boolean => cheatsUptodate(entry) && !matchesStatData(entry, stat, check);
 
-const staleAssumedStatDelta = (
+const staleCheatingStatDelta = (
   entry: IndexEntry,
   stat: FileStat,
   scope: ResolvedScope,
 ): WorkingTreeDelta | undefined => {
-  if (!isStaleAssumedEntry(entry, stat, scope.statCheck)) return undefined;
+  if (!isStaleCheatingEntry(entry, stat, scope.statCheck)) return undefined;
   const worktreeMode = indexModeFromStat(stat, entry.mode, scope.executableBit);
   return {
     status: isSameKind(worktreeMode, entry.mode) ? 'modified' : 'type-changed',
@@ -405,7 +404,7 @@ const compareJudgedByStat = async (
   stat: FileStat,
   scope: ResolvedScope,
 ): Promise<WorkingTreeDelta> =>
-  staleAssumedStatDelta(entry, stat, scope) ??
+  staleCheatingStatDelta(entry, stat, scope) ??
   (await compareFile(ctx, withoutAssumeValid(entry), absPath, stat, scope));
 
 const compareOccupant = (

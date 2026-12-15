@@ -648,6 +648,18 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **(revert)** `revert --continue` that commits a resolved stop of a `--no-commit` sequence, then applies the rest without committing, returns `{ kind: 'no-commit', sources }` without the commit it created; HEAD, index, `MERGE_MSG` and `REVERT_HEAD` match git — pinned against git 2.56.1. Locus: `src/application/commands/revert.ts`. Not folded: needs a probe.
 
+- **(reset --hard, checkout -f)** A flagged (skip-worktree or assume-unchanged) entry the target replaces, whose work file cannot be `lstat`ed for any reason but `ENOENT` or `ENOTDIR`, makes the forced reset throw the I/O error where git refuses `Entry '<path>' not uptodate` — git treats every `lstat` failure but `ENOENT` as not up to date, tsgit rethrows it so the error stays visible; pinned against git 2.56.1 (`s/a` skip-worktree and edited, `chmod 000 s`, `reset --hard` to a commit changing `s/a`).
+  ```
+  git:   rc=128  error: Entry 's/a' not uptodate. Cannot merge.
+  tsgit: PERMISSION_DENIED  path: <repo>/s/a
+  ```
+
+- **(stash)** `stash apply` over a present, clean, hand-set skip-worktree file writes the stashed bytes without first renaming the occupant, where git moves it to `f.stash.<random>` (`WARNING: Untracked file in way of tracked file!`). Pre-existing, pinned against git 2.56.1. Seed: `f` gets `update-index --skip-worktree`, is edited to `local` and stashed with `stash push -q`, then `git stash apply` vs `stashApply(ctx)` (`src/application/commands/stash.ts`). Both exit 0 with the same index bits, `f`, HEAD and `refs/stash`; only git leaves `f.stash.<random>`, holding the bytes both tools write to `f`, so nothing is lost. The random suffix cannot be pinned byte for byte. Repro: a `stash apply over a flagged clean file` consumer row in `test/integration/skip-worktree-uptodate-interop.test.ts` (seed `STASHED`, no mutation, `gitExit: 0`).
+  ```
+  -       "f.stash.THG0fz": "file:local
+  - ",
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.

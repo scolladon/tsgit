@@ -15,12 +15,7 @@ import { type ItBlock, scanItBlocks } from './scan-it-blocks.ts';
 import type { SourceFile } from './types.ts';
 
 export type BadTitleReason =
-  | 'missing'
-  | 'then-missing'
-  | 'when-missing'
-  | 'given-missing'
-  | 'nested-gwt'
-  | 'legacy-it-gwt';
+  'missing' | 'then-missing' | 'when-missing' | 'given-missing' | 'nested-gwt' | 'legacy-it-gwt';
 
 export interface BadTitleFinding {
   readonly path: string;

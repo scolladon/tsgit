@@ -427,8 +427,7 @@ const resolveCutoff = (raw: string, now: number): number => {
  *  it does not resolve to a commit, or because the unreachable cutoff can
  *  never move the verdict past what the total cutoff already decides. */
 type ExpireKind =
-  | { readonly kind: 'always' }
-  | { readonly kind: 'walk'; readonly tips: ReadonlyArray<ObjectId> };
+  { readonly kind: 'always' } | { readonly kind: 'walk'; readonly tips: ReadonlyArray<ObjectId> };
 
 /** A named target's kind. git resolves its tip commit BEFORE the cutoff pair
  *  can shortcut the walk, so this target reads objects — and so reaches the

@@ -199,8 +199,7 @@ async function readTableBytes(ctx: Context, path: string): Promise<Uint8Array | 
 }
 
 type LoadAttempt =
-  | { readonly ok: true; readonly tables: readonly LoadedReftable[] }
-  | { readonly ok: false };
+  { readonly ok: true; readonly tables: readonly LoadedReftable[] } | { readonly ok: false };
 
 /** One pass of the load protocol: a fresh `tables.list` read, then every
  *  table it names. `ok: false` on the first missing table — the caller

@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { IndexEntry, StatData } from '../../../../src/domain/git-index/index-entry.js';
 import {
+  cheatsUptodate,
   isStatClean,
   STAGE0_FLAGS,
   skipWorktreeEntry,
@@ -39,6 +40,30 @@ const BASE_STAT: StatData = {
   gid: 200,
   fileSize: 4096,
 };
+
+describe('cheatsUptodate', () => {
+  const sut = cheatsUptodate;
+
+  describe.each([
+    { label: 'neither flag', flags: {}, expected: false },
+    { label: 'assumeValid', flags: { assumeValid: true }, expected: true },
+    { label: 'skipWorktree', flags: { skipWorktree: true }, expected: true },
+    { label: 'both flags', flags: { assumeValid: true, skipWorktree: true }, expected: true },
+  ])('Given an entry with $label', ({ flags, expected }) => {
+    describe('When asked whether it cheats the up-to-date check', () => {
+      it(`Then the answer is ${expected}`, () => {
+        // Arrange
+        const entry: IndexEntry = { ...BASE_ENTRY, flags: { ...STAGE0_FLAGS, ...flags } };
+
+        // Act
+        const result = sut(entry);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+});
 
 describe('isStatClean', () => {
   describe('Given identical IndexEntry and StatData', () => {

@@ -57,13 +57,7 @@ const identity: NodeJS.ProcessEnv = {
 };
 
 type Variant =
-  | 'non-hex'
-  | 'truncated'
-  | 'absent'
-  | 'valid'
-  | 'missing-ref'
-  | 'tag-of-tree'
-  | 'tag-of-blob';
+  'non-hex' | 'truncated' | 'absent' | 'valid' | 'missing-ref' | 'tag-of-tree' | 'tag-of-blob';
 
 const VARIANTS: ReadonlyArray<Variant> = ['non-hex', 'truncated', 'absent', 'valid', 'missing-ref'];
 const TEMPLATE_VARIANTS: ReadonlyArray<Variant> = [...VARIANTS, 'tag-of-tree', 'tag-of-blob'];

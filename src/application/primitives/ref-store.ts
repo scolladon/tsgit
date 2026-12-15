@@ -254,10 +254,7 @@ export interface RefEntry {
 
 /** Why git's realpath of a symlinked ref died: the fault its `Invalid path` line names. */
 export type RefsVerifyEndReason =
-  | 'FILE_NOT_FOUND'
-  | 'NOT_A_DIRECTORY'
-  | 'PERMISSION_DENIED'
-  | 'SYMLINK_LOOP';
+  'FILE_NOT_FOUND' | 'NOT_A_DIRECTORY' | 'PERMISSION_DENIED' | 'SYMLINK_LOOP';
 
 /** Why git's walk could not open or stat a path and warned instead of judging it: the
  *  permissions refused, or a component turned into a regular file under the walk. */

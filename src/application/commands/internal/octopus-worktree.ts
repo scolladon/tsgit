@@ -12,6 +12,7 @@ import {
 import { indexPathRulesOf } from '../../primitives/internal/index-path-rules.js';
 import { validateMergeWritePaths } from '../../primitives/internal/validate-merge-write-paths.js';
 import { readIndex } from '../../primitives/read-index.js';
+import { loadSparseMatcher } from '../../primitives/read-sparse-checkout.js';
 import { acquireIndexLock } from './index-update.js';
 import {
   attemptNonConflictTree,
@@ -47,6 +48,7 @@ export const workTreeTakes = async (
     await readIndex(ctx),
     removed,
     resultModesOf(outcomes),
+    await loadSparseMatcher(ctx),
   );
   return found.localChanges.length === 0 && found.untracked.length === 0;
 };

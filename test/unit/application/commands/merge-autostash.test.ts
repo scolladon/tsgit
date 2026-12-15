@@ -8,6 +8,8 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { reset } from '../../../../src/application/commands/reset.js';
+import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
+import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
@@ -337,6 +339,38 @@ describe('mergeRun with autostash', () => {
         expect(result).toBe('MERGE_STRATEGY_FAILED');
         expect(await ctx.fs.exists(mergeAutostashFile(ctx))).toBe(false);
         expect(await readWork(ctx, 'u')).toBe('dirty\n');
+      });
+    });
+  });
+
+  describe('Given f skip-worktree and edited and a merge changing f, with nothing else dirty', () => {
+    describe('When merged with autostash', () => {
+      it('Then it refuses before any write, leaving no autostash and the edit in place', async () => {
+        // Arrange
+        const { ctx } = await seed('clean');
+        await write(ctx, 'u', 'u\n');
+        const lock = await acquireIndexLock(ctx);
+        await lock.commit(
+          (await readIndex(ctx)).entries.map((e) =>
+            e.path === 'f' ? { ...e, flags: { ...e.flags, skipWorktree: true } } : e,
+          ),
+          'replace',
+        );
+        await write(ctx, 'f', 'LOCAL\n');
+        const sut = mergeRun;
+
+        // Act
+        const data = await sut(ctx, { rev: 'side', autostash: true })
+          .then(() => undefined)
+          .catch((e: unknown) => (e as TsgitError).data);
+
+        // Assert
+        expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['f'], untracked: [] });
+        expect(await ctx.fs.exists(mergeAutostashFile(ctx))).toBe(false);
+        expect(await stashRef(ctx)).toBe('missing');
+        expect(await readWork(ctx, 'f')).toBe('LOCAL\n');
+        const flagged = (await readIndex(ctx)).entries.find((e) => e.path === 'f');
+        expect(flagged?.flags.skipWorktree).toBe(true);
       });
     });
   });

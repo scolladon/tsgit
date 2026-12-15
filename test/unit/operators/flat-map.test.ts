@@ -4,9 +4,7 @@ import { toArray } from '../../../src/operators/to-array.js';
 import { abortableRange, fromArray, throwingAt, trackedRange } from './fixtures.js';
 
 type FlatMapRowReturn =
-  | Iterable<unknown>
-  | AsyncIterable<unknown>
-  | Promise<Iterable<unknown> | AsyncIterable<unknown>>;
+  Iterable<unknown> | AsyncIterable<unknown> | Promise<Iterable<unknown> | AsyncIterable<unknown>>;
 
 interface FlatMapRow {
   readonly input: readonly number[];

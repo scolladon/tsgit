@@ -719,9 +719,7 @@ const splitMode = ({ base, ours, theirs }: SplitRename): FileMode =>
   settledMode(base.mode, ours.mode, theirs.mode);
 
 type SplitContent =
-  | { readonly id: ObjectId }
-  | { readonly bytes: Uint8Array }
-  | { readonly kind: 'own-sides' };
+  { readonly id: ObjectId } | { readonly bytes: Uint8Array } | { readonly kind: 'own-sides' };
 
 const OWN_SIDES: SplitContent = { kind: 'own-sides' };
 

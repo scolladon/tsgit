@@ -40,9 +40,10 @@ import {
   type FilePath,
   type ObjectId,
 } from '../../domain/objects/index.js';
+import type { SparseMatcher } from '../../domain/sparse/index.js';
 import type { Context } from '../../ports/context.js';
 import type { FileStat } from '../../ports/file-system.js';
-import { isStaleAssumedEntry } from './compare-working-tree-entry.js';
+import { isStaleCheatingEntry } from './compare-working-tree-entry.js';
 import type { Changeset, ChangesetEntry } from './compute-changeset.js';
 import { readConfig } from './config-read.js';
 import type { CheckoutMetadata } from './internal/apply-smudge-filter.js';
@@ -79,6 +80,7 @@ import {
   buildCheckinAttributeProvider,
 } from './internal/read-gitattributes.js';
 import { serializeAndHash } from './internal/serialize-and-hash.js';
+import { isHiddenByPatterns } from './internal/sparse-entry-kinds.js';
 import {
   createLeadingPathScanner,
   type LeadingObstruction,
@@ -126,6 +128,10 @@ export interface ApplyChangesetOpts {
 export interface VerifiedApplyOpts extends ApplyChangesetOpts {
   /** Paths whose work file the caller already compared with their previous version; the dirty probe skips them. */
   readonly verifiedClean?: ReadonlySet<FilePath>;
+  /** Flagged paths a forced one-way reset found not up to date; they refuse even when forced. */
+  readonly notUptodate?: ReadonlyArray<FilePath>;
+  /** The sparse patterns of the checkout; a skip-worktree file they leave out is not judged by its stale stat. */
+  readonly sparse?: SparseMatcher;
 }
 
 export interface ApplyChangesetResult {
@@ -285,16 +291,20 @@ const survivorClash = async (
   return (await holdsSurvivor(ctx, absPath, scope)) ? { class: 'untracked', path } : undefined;
 };
 
-// git's verify_uptodate ignores CE_VALID and refresh skips such an entry, so any drift of its
-// cached stat counts as a change before the content is looked at.
-const staleAssumedEntry = async (
+// git's verify_uptodate ignores CE_VALID and CE_SKIP_WORKTREE, and refresh skips such an entry,
+// so any drift of its cached stat counts as a change before the content is looked at.
+const staleCheatingEntry = async (
   scope: ClashScope,
   path: FilePath,
   stat: FileStat,
   check: StatCheck,
 ): Promise<boolean> => {
   const tracked = await scope.tracked(path);
-  return tracked !== undefined && isStaleAssumedEntry(tracked.entry, stat, check);
+  return (
+    tracked !== undefined &&
+    !isHiddenByPatterns(tracked.entry, scope.sparse) &&
+    isStaleCheatingEntry(tracked.entry, stat, check)
+  );
 };
 
 const changedBeforeContent = async (
@@ -304,7 +314,7 @@ const changedBeforeContent = async (
   scope: ClashScope,
 ): Promise<boolean> =>
   modeChanged(probe, entry.previousMode, stat) ||
-  (await staleAssumedEntry(scope, entry.path, stat, probe.statCheck));
+  (await staleCheatingEntry(scope, entry.path, stat, probe.statCheck));
 
 // A removal never reaches past a symlinked leading directory, so nothing there is lost to it.
 const evaluateUnversionedPath = async (
@@ -449,6 +459,7 @@ const checkDirty = async (
   entries: ReadonlyArray<ChangesetEntry>,
   ignoredOccupants: IgnoredOccupants,
   evaluate: PathEvaluator,
+  sparse: SparseMatcher | undefined,
 ): Promise<WouldOverwriteClasses> => {
   // Fanned out through the ioBound pool — pure reads, so collection order
   // is free: refusal arrays are sorted with `comparePaths` below regardless
@@ -463,6 +474,7 @@ const checkDirty = async (
     isIgnoredPath: ignoredOccupants === 'protect' ? NEVER_IGNORED : createIgnoredProbe(ctx),
     scanner: createLeadingPathScanner(ctx),
     tracked: trackedLookupOf(ctx),
+    ...(sparse && { sparse }),
   };
   const offending = await boundedMapFor(ctx, 'ioBound', entries, (entry) =>
     evaluate(ctx, probe, entry, scope),
@@ -938,17 +950,31 @@ export const applyChangesetWithAttributes = (
 ): Promise<ApplyChangesetResult> =>
   withFilterProcessPool(ctx, () => applyChangesetInScope(ctx, opts, direction));
 
-/** Refuses a changeset that would overwrite local changes or untracked files. */
+const NO_DIRTY: WouldOverwriteClasses = { localChanges: [], untracked: [] };
+
+/** Refuses a changeset that would overwrite local changes, untracked files or a flagged file not up to date. */
 const assertNoDirtyOverwrite = async (
   ctx: Context,
   workdir: string,
   entries: ReadonlyArray<ChangesetEntry>,
   ignoredOccupants: IgnoredOccupants,
-  evaluate: PathEvaluator,
+  evaluate: PathEvaluator | undefined,
+  notUptodate: ReadonlyArray<FilePath>,
+  sparse: SparseMatcher | undefined,
 ): Promise<void> => {
-  const dirty = await checkDirty(ctx, workdir, entries, ignoredOccupants, evaluate);
-  if (dirty.localChanges.length > 0 || dirty.untracked.length > 0) {
-    throw checkoutOverwriteDirty(dirty);
+  const dirty =
+    evaluate === undefined
+      ? NO_DIRTY
+      : await checkDirty(ctx, workdir, entries, ignoredOccupants, evaluate, sparse);
+  const untracked = new Set(dirty.untracked);
+  // A forced pre-flight reports untracked clashes only, and not-uptodate paths exist only when
+  // forced, so the two groups never mix and each arrives sorted.
+  const localChanges = [
+    ...dirty.localChanges,
+    ...notUptodate.filter((path) => !untracked.has(path)),
+  ];
+  if (localChanges.length > 0 || dirty.untracked.length > 0) {
+    throw checkoutOverwriteDirty({ localChanges, untracked: dirty.untracked });
   }
 };
 
@@ -992,9 +1018,18 @@ const applyChangesetInScope = async (
     opts.untrackedOccupants ?? 'overwrite',
     opts.unmergedPaths ?? 'hidden',
   );
-  if (evaluate !== undefined) {
+  const notUptodate = opts.notUptodate ?? [];
+  if (evaluate !== undefined || notUptodate.length > 0) {
     const unverified = [...deletes, ...writes].filter((e) => !opts.verifiedClean?.has(e.path));
-    await assertNoDirtyOverwrite(ctx, workdir, unverified, ignoredOccupants, evaluate);
+    await assertNoDirtyOverwrite(
+      ctx,
+      workdir,
+      unverified,
+      ignoredOccupants,
+      evaluate,
+      notUptodate,
+      opts.sparse,
+    );
   }
 
   // One scanner per changeset application, shared by BOTH the delete-skip

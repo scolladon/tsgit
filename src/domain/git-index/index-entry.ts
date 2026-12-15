@@ -42,6 +42,13 @@ export interface IndexEntry {
   readonly pathBytes?: Uint8Array;
 }
 
+/**
+ * git's `verify_uptodate_1`: CE_VALID and CE_SKIP_WORKTREE entries are trusted
+ * as up to date without a stat, so a writer that replaces one must re-check it.
+ */
+export const cheatsUptodate = (entry: IndexEntry): boolean =>
+  entry.flags.assumeValid || entry.flags.skipWorktree;
+
 export interface IndexExtension {
   readonly signature: string;
   readonly data: Uint8Array;

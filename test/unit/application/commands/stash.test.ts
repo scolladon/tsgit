@@ -149,6 +149,26 @@ const refusalDataOf = async (run: () => Promise<unknown>): Promise<unknown> => {
   return undefined;
 };
 
+const skipWorktree = async (ctx: Context, path: string): Promise<void> => {
+  const lock = await acquireIndexLock(ctx);
+  await lock.commit(
+    (await readIndex(ctx)).entries.map((e) =>
+      e.path === path ? { ...e, flags: { ...e.flags, skipWorktree: true } } : e,
+    ),
+    'replace',
+  );
+};
+
+const assumeValid = async (ctx: Context, path: string): Promise<void> => {
+  const lock = await acquireIndexLock(ctx);
+  await lock.commit(
+    (await readIndex(ctx)).entries.map((e) =>
+      e.path === path ? { ...e, flags: { ...e.flags, assumeValid: true } } : e,
+    ),
+    'replace',
+  );
+};
+
 const lstatOrUndefined = async (ctx: Context, path: string) =>
   ctx.fs.lstat(`${ctx.layout.workDir}/${path}`).catch(() => undefined);
 
@@ -5126,6 +5146,100 @@ describe('stash push beyond a symbolic link, object order', () => {
   });
 });
 
+describe('stash push over a skip-worktree file edited in the work tree', () => {
+  const seedFAndG = async (): Promise<Context> => {
+    const ctx = await setupRepo();
+    await commitFile(ctx, 'f', 'f\n', 'add f');
+    await commitFile(ctx, 'g', 'g\n', 'add g');
+    await write(ctx, 'f', 'staged\n');
+    await add(ctx, ['f']);
+    return ctx;
+  };
+
+  describe('Given f staged, skip-worktree and edited and g edited', () => {
+    describe('When stash push runs', () => {
+      it('Then it refuses naming f, refs/stash holds the new stash, and the index and both work files are unchanged', async () => {
+        // Arrange
+        const ctx = await seedFAndG();
+        await skipWorktree(ctx, 'f');
+        await write(ctx, 'f', 'LOCAL\n');
+        await write(ctx, 'g', 'edited\n');
+        const indexBefore = (await readIndex(ctx)).entries;
+        const sut = stashPush;
+
+        // Act
+        const data = await refusalDataOf(() => sut(ctx, {}));
+
+        // Assert
+        expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['f'], untracked: [] });
+        expect((await readStashStack(ctx)).length).toBe(1);
+        expect((await readIndex(ctx)).entries).toEqual(indexBefore);
+        expect(await read(ctx, 'f')).toBe('LOCAL\n');
+        expect(await read(ctx, 'g')).toBe('edited\n');
+      });
+    });
+  });
+
+  describe('Given f staged, assume-unchanged and edited and g edited', () => {
+    describe('When stash push runs', () => {
+      it('Then it refuses naming f', async () => {
+        // Arrange
+        const ctx = await seedFAndG();
+        await assumeValid(ctx, 'f');
+        await write(ctx, 'f', 'LOCAL\n');
+        await write(ctx, 'g', 'edited\n');
+        const sut = stashPush;
+
+        // Act
+        const data = await refusalDataOf(() => sut(ctx, {}));
+
+        // Assert
+        expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['f'], untracked: [] });
+      });
+    });
+  });
+
+  describe('Given f staged, skip-worktree and untouched and g edited', () => {
+    describe('When stash push runs', () => {
+      it('Then it saves, g returns to its committed content and f keeps its bit', async () => {
+        // Arrange
+        const ctx = await seedFAndG();
+        await skipWorktree(ctx, 'f');
+        await write(ctx, 'g', 'edited\n');
+        const sut = stashPush;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(result.kind).toBe('saved');
+        expect(await read(ctx, 'g')).toBe('g\n');
+        const flagged = (await readIndex(ctx)).entries.find((e) => e.path === 'f');
+        expect(flagged?.flags.skipWorktree).toBe(true);
+      });
+    });
+  });
+
+  describe('Given f staged, skip-worktree and edited and g edited, for an autostash', () => {
+    describe('When createAutostash runs', () => {
+      it('Then it refuses naming f', async () => {
+        // Arrange
+        const ctx = await seedFAndG();
+        await skipWorktree(ctx, 'f');
+        await write(ctx, 'f', 'LOCAL\n');
+        await write(ctx, 'g', 'edited\n');
+        const sut = createAutostash;
+
+        // Act
+        const data = await refusalDataOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['f'], untracked: [] });
+      });
+    });
+  });
+});
+
 describe('stash push ref tail', () => {
   describe('Given HEAD on main and an edited file', () => {
     describe('When stash push saves', () => {
@@ -5818,16 +5932,6 @@ describe('a snapshot of local changes beside a missing blob', () => {
   });
 
   describe('Given a skip-worktree blob missing beside an edit', () => {
-    const skipWorktree = async (ctx: Context, path: string): Promise<void> => {
-      const lock = await acquireIndexLock(ctx);
-      await lock.commit(
-        (await readIndex(ctx)).entries.map((e) =>
-          e.path === path ? { ...e, flags: { ...e.flags, skipWorktree: true } } : e,
-        ),
-        'replace',
-      );
-    };
-
     const askedForNothing: PromisorRemote = {
       fetch: async () => {
         throw new Error('the promisor was asked');

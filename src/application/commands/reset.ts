@@ -10,7 +10,11 @@
  *   kind:    equivalent-under-readback
  *   format:  git-index-tree-state
  */
-import { operationInProgress, revparseUnresolved } from '../../domain/commands/error.js';
+import {
+  operationInProgress,
+  revparseUnresolved,
+  workingTreeDirty,
+} from '../../domain/commands/error.js';
 import type { GitIndex } from '../../domain/git-index/index.js';
 import { bareRepository } from '../../domain/index.js';
 import { unexpectedObjectType } from '../../domain/objects/error.js';
@@ -27,6 +31,7 @@ import { readIndex } from '../primitives/read-index.js';
 import { readObject } from '../primitives/read-object.js';
 import { loadSparseMatcher } from '../primitives/read-sparse-checkout.js';
 import { checkoutMetadataFor } from './internal/checkout-metadata.js';
+import { narrowedToFirstPath } from './internal/first-blocking-path.js';
 import { acquireIndexLock } from './internal/index-update.js';
 import {
   assertOperationalRepository,
@@ -158,24 +163,28 @@ const hardResetFromCommit = async (
   const lock = await acquireIndexLock(ctx);
   try {
     const currentIndex = await readIndex(ctx);
-    const result = await materializeTreeJudging(
-      ctx,
-      {
-        targetTree: commit.data.tree,
-        currentIndex,
-        force: true,
-        // git rewrites only the entries whose stat is stale; a dirty file whose index entry
-        // matches the target is stale, so it is rewritten and a clean one is left alone.
-        forceRewriteAll: true,
-        // A conflicted path is reset to the target; one the target lacks is removed.
-        unmergedPaths: 'reset',
-        checkoutMetadata: await checkoutMetadataFor(ctx, rev, commitId),
-        // A defined matcher restricts materialisation to in-pattern files;
-        // excluded target paths become synthesised skip-worktree index entries.
-        // `exactOptionalPropertyTypes`: spread `sparse` only when defined.
-        ...(matcher !== undefined ? { sparse: matcher } : {}),
-      },
-      'oneway',
+    const result = await narrowedToFirstPath(
+      async () =>
+        materializeTreeJudging(
+          ctx,
+          {
+            targetTree: commit.data.tree,
+            currentIndex,
+            force: true,
+            // git rewrites only the entries whose stat is stale; a dirty file whose index entry
+            // matches the target is stale, so it is rewritten and a clean one is left alone.
+            forceRewriteAll: true,
+            // A conflicted path is reset to the target; one the target lacks is removed.
+            unmergedPaths: 'reset',
+            checkoutMetadata: await checkoutMetadataFor(ctx, rev, commitId),
+            // A defined matcher restricts materialisation to in-pattern files;
+            // excluded target paths become synthesised skip-worktree index entries.
+            // `exactOptionalPropertyTypes`: spread `sparse` only when defined.
+            ...(matcher !== undefined ? { sparse: matcher } : {}),
+          },
+          'oneway',
+        ),
+      workingTreeDirty,
     );
     // git writes the index on every hard reset, even when nothing was rewritten: the write
     // drops the extensions a fresh index does not carry and primes the cache tree.
