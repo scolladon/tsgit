@@ -7,8 +7,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { vi } from 'vitest';
 import { TsgitError } from '../../src/domain/error.js';
-import { openRepository } from '../../src/index.node.js';
+import { type OpenNodeRepositoryOptions, openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
+import { backendTransport } from './http-backend-transport.js';
 import { git, type PeerPair, tryRunGitWithExit } from './interop-helpers.js';
 import { IDENTITY_CONFIG, POSIX, stashTheSide, twinState } from './merge-twin-fixtures.js';
 import {
@@ -157,6 +158,8 @@ export interface Consumer {
   readonly checkout: 'main' | 'side';
   readonly git: ReadonlyArray<string>;
   readonly run: (repo: Repository, row: RenameRow) => Promise<{ readonly kind: string }>;
+  /** What tsgit opens its copy with, beside the directory. */
+  readonly open?: (dir: string) => OpenNodeRepositoryOptions;
 }
 
 export const MERGE: Consumer = {
@@ -227,6 +230,57 @@ export const REPLAYS: ReadonlyArray<Consumer> = [
   },
 ];
 
+const PULLED = 'pulled.git';
+const PULLED_URL = `https://example.com/${PULLED}`;
+
+const PULL_CONFIG = [
+  ['remote.origin.url', PULLED_URL],
+  ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
+  ['branch.main.remote', 'origin'],
+  ['branch.main.merge', 'refs/heads/side'],
+  ['branch.side.remote', 'origin'],
+  ['branch.side.merge', 'refs/heads/main'],
+] as const;
+
+/** Both branches in a bare copy under `.git`, as the remote both tools reach. */
+const pulled: Build = ({ config = [], ...row }) => ({
+  ...forked({ ...row, config: [...PULL_CONFIG, ...config] }),
+  prepare: (dir) => {
+    git(dir, 'clone', '-q', '--bare', '.', path.join('.git', PULLED));
+  },
+});
+
+/** git reads the remote from disk and tsgit through `git http-backend`, under one configured URL. */
+const PULL = {
+  build: pulled,
+  git: ['-c', `url..git/${PULLED}.insteadOf=${PULLED_URL}`, 'pull'],
+  open: (dir: string): OpenNodeRepositoryOptions => ({
+    transport: backendTransport(path.join(dir, '.git')),
+    config: { allowPrivateNetworks: true, dnsResolver: async () => ['127.0.0.1'] },
+  }),
+} as const;
+
+const integrated = (result: Awaited<ReturnType<Repository['pull']>>) =>
+  result.integration === 'merge' ? result.merge : result.rebase;
+
+/** A pull that merges, and one that rebases; each fetches the other branch first. */
+export const PULLS: ReadonlyArray<Consumer> = [
+  {
+    ...PULL,
+    command: 'pull',
+    checkout: 'main',
+    git: [...PULL.git, '--no-rebase', '--no-edit'],
+    run: (repo) => repo.pull({ rebase: false }).then(integrated),
+  },
+  {
+    ...PULL,
+    command: 'pull --rebase',
+    checkout: 'side',
+    git: [...PULL.git, '--rebase'],
+    run: (repo) => repo.pull({ rebase: true }).then(integrated),
+  },
+];
+
 /** The stages the index holds for exactly these names, `''` for one it lacks. */
 export const stagesAt = (
   dir: string,
@@ -263,6 +317,13 @@ export const stopState = (dir: string) => ({
   state: Object.fromEntries(STOP_FILES.map((name) => [name, gitFile(dir, name)])),
 });
 
+/** `stopState` after a pull; a merge message names the remote, which each tool reaches its own way. */
+export const pullState = (dir: string) => {
+  const { message, ...rest } = stopState(dir);
+  const named = message?.replace(/ of (?:https:\/\/example\.com|\.git)\/pulled\n/, ' of pulled\n');
+  return { ...rest, message: named };
+};
+
 export interface ConsumerRuns {
   readonly exitCode: number;
   readonly stderr: string;
@@ -285,7 +346,7 @@ const runTsgit = async (
 ): Promise<ConsumerRuns['outcome']> => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(EPOCH * 1000);
-  const repo = await openRepository({ cwd: dir });
+  const repo = await openRepository({ ...consumer.open?.(dir), cwd: dir });
   try {
     return await consumer.run(repo, row).then(({ kind }) => kind, refusalOf);
   } finally {

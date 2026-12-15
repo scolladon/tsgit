@@ -1,5 +1,6 @@
 import type { FlatTree, FlatTreeEntry } from '../diff/flat-tree.js';
-import { isSameKind } from '../diff/mode-kind.js';
+import { isSameKind, kindOf } from '../diff/mode-kind.js';
+import { sortByPath } from '../diff/path-compare.js';
 import type { FileMode, FilePath } from '../objects/index.js';
 import type { DirectoryRenameMode } from './directory-renames.js';
 import type { ContentMergeContext, MergeConflict } from './merge-types.js';
@@ -215,6 +216,10 @@ const recordSplit = (
   });
 };
 
+/** ort's type change: one of the two is a regular file and the other is not. */
+const changesType = (kept: FlatTreeEntry | undefined, renamed: FlatTreeEntry): boolean =>
+  kept !== undefined && (kindOf(kept.mode) === 'file') !== (kindOf(renamed.mode) === 'file');
+
 type RenameHandler = (moving: Moving, rename: MergeRename, original: FlatTreeEntry) => void;
 
 /** ort's rename shape, by what the other side did with the source and the target. */
@@ -222,6 +227,8 @@ const handlerFor = (moving: Moving, rename: MergeRename): RenameHandler => {
   const otherTarget = moving.otherRenames.get(rename.oldPath);
   if (otherTarget === rename.newPath) return bothRenamedAlike;
   if (otherTarget !== undefined) return renameRename;
+  const renamed = moving.renamingSide.get(rename.newPath) as FlatTreeEntry;
+  if (changesType(moving.other.get(rename.oldPath), renamed)) return moveBase;
   if (moving.other.has(rename.newPath)) return renameAdd;
   if (!moving.other.has(rename.oldPath)) return renameDelete;
   return moveIntoRename;
@@ -233,10 +240,30 @@ const applyRename = (moving: Moving, rename: MergeRename): void => {
   handlerFor(moving, rename)(moving, rename, original);
 };
 
+interface SideRenames {
+  readonly moving: Moving;
+  readonly renames: ReadonlyArray<MergeRename>;
+}
+
+/** ort walks both sides' renames together: where two bring a base to one path, the last old path wins. */
+const applyInOldPathOrder = (sides: ReadonlyArray<SideRenames>): void => {
+  const queued = sides.flatMap(({ moving, renames }) =>
+    renames.map((rename) => ({ moving, rename })),
+  );
+  for (const { moving, rename } of sortByPath(queued, (one) => one.rename.oldPath)) {
+    applyRename(moving, rename);
+  }
+};
+
 /** Both sides renamed the source to the same path: only the base moves — once, as it leaves the source. */
 const bothRenamedAlike = (moving: Moving, rename: MergeRename, original: FlatTreeEntry): void => {
-  moving.base.delete(rename.oldPath);
   moving.vacated.add(rename.oldPath);
+  moveBase(moving, rename, original);
+};
+
+/** The other side's entry, if any, is no version of the renamed one: it stays where the source was. */
+const moveBase = (moving: Moving, rename: MergeRename, original: FlatTreeEntry): void => {
+  moving.base.delete(rename.oldPath);
   moving.base.set(rename.newPath, original);
   moving.sidePaths.set(rename.newPath, {
     base: rename.oldPath,
@@ -274,13 +301,7 @@ export function applyMergeRenames(
   renames: MergeRenames,
 ): RenamedMergeInput {
   if (base === undefined || !hasRenames(renames)) {
-    const none = {
-      vacated: new Set<FilePath>(),
-      sidePaths: new Map(),
-      forced: new Map(),
-      pathConflicts: new Map(),
-    };
-    return { base, ours, theirs, ...none, splitRenames: [] };
+    return { ...nothingFound(), base, ours, theirs };
   }
   const ourEntries: Entries = new Map(ours?.entries);
   const theirEntries: Entries = new Map(theirs?.entries);
@@ -289,24 +310,25 @@ export function applyMergeRenames(
   const intoTheirs = { renamingSide: theirEntries, other: ourEntries };
   const oursMoving = movingFor(shared, 'ours', intoOurs, renames.theirs);
   const theirsMoving = movingFor(shared, 'theirs', intoTheirs, renames.ours);
-  for (const rename of renames.ours) applyRename(oursMoving, rename);
-  for (const rename of renames.theirs) applyRename(theirsMoving, rename);
-  const { vacated, sidePaths, forced, splitRenames, pathConflicts } = shared;
-  const moved = { ours: asTree(ourEntries, ours), theirs: asTree(theirEntries, theirs) };
+  applyInOldPathOrder([
+    { moving: oursMoving, renames: renames.ours },
+    { moving: theirsMoving, renames: renames.theirs },
+  ]);
   return {
+    ...shared,
     base: { entries: shared.base },
-    ...moved,
-    vacated,
-    sidePaths,
-    forced,
-    splitRenames,
-    pathConflicts,
+    ours: asTree(ourEntries, ours),
+    theirs: asTree(theirEntries, theirs),
   };
 }
 
 /** What both sides' renames move into: the merge base, and every finding they share. */
 const sharedMoving = (base: FlatTree): Shared => ({
+  ...nothingFound(),
   base: new Map(base.entries),
+});
+
+const nothingFound = (): Omit<Shared, 'base'> => ({
   vacated: new Set(),
   sidePaths: new Map(),
   forced: new Map(),
@@ -369,6 +391,7 @@ const sideCollisions = (
     if (original === undefined || kept === undefined) return [];
     if (!collidesWithAddition(trees, rename)) return [];
     const renamed = trees.renaming.entries.get(rename.newPath) as FlatTreeEntry;
+    if (changesType(kept, renamed)) return [];
     if (sourceResult(rename, original, kept, renamed) !== undefined) return [];
     return [sourceMerge(trees, rename, original, kept)];
   });

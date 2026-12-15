@@ -2695,6 +2695,368 @@ describe('mergeTrees — a rename conflict kept at a path that settles clean', (
   });
 });
 
+describe('mergeTrees — a rename against a type change', () => {
+  const LABELS = { ours: 'HEAD', theirs: 'side', base: '' };
+  const SOURCE = 'a' as FilePath;
+  const NEW = 'n' as FilePath;
+  const RENAME = [{ oldPath: SOURCE, newPath: NEW }];
+  const WE_RENAME: MergeRenames = { ours: RENAME, theirs: [] };
+  const THEY_RENAME: MergeRenames = { ours: [], theirs: RENAME };
+  const { REGULAR, SYMLINK, GITLINK } = FILE_MODE;
+  const LINK_C = entry(ID_C, SYMLINK);
+  const A_FILE = { baseId: ID_A, baseMode: REGULAR };
+  const FILE_AT_SOURCE = tree([[SOURCE, entry(ID_A)]]);
+  const LINK_AT_SOURCE = tree([[SOURCE, LINK_C]]);
+  const outcomeAt = (result: TreeMergeResult, path: FilePath) =>
+    result.outcomes.find((outcome) =>
+      outcome.status === 'conflict' ? outcome.conflict.path === path : outcome.path === path,
+    );
+  const conflictAt = (result: TreeMergeResult, path: FilePath) =>
+    result.conflicts.find((conflict) => conflict.path === path);
+  const merge = (
+    base: FlatTree,
+    ours: FlatTree,
+    theirs: FlatTree,
+    renames: MergeRenames,
+    blobUnchanged?: BlobUnchanged,
+  ) => mergeTrees(base, ours, theirs, throwingMerger, LABELS, renames, undefined, blobUnchanged);
+
+  describe('Given one side renamed a file the other turned into a symlink', () => {
+    describe('When mergeTrees is called with the rename', () => {
+      it.each([
+        {
+          who: 'ours renamed it as it was',
+          ours: tree([[NEW, entry(ID_A)]]),
+          theirs: LINK_AT_SOURCE,
+          renames: WE_RENAME,
+          held: { ourId: ID_A, ourMode: REGULAR },
+        },
+        {
+          who: 'ours renamed and edited it',
+          ours: tree([[NEW, entry(ID_B)]]),
+          theirs: LINK_AT_SOURCE,
+          renames: WE_RENAME,
+          held: { ourId: ID_B, ourMode: REGULAR },
+        },
+        {
+          who: 'theirs renamed it as it was',
+          ours: LINK_AT_SOURCE,
+          theirs: tree([[NEW, entry(ID_A)]]),
+          renames: THEY_RENAME,
+          held: { theirId: ID_A, theirMode: REGULAR },
+        },
+      ])('Then the link stays and the file is a modify/delete, as $who', async (row) => {
+        // Arrange
+        const sut = merge;
+
+        // Act
+        const result = await sut(FILE_AT_SOURCE, row.ours, row.theirs, row.renames);
+
+        // Assert
+        expect(outcomeAt(result, SOURCE)).toEqual({
+          status: 'resolved-known',
+          path: SOURCE,
+          id: ID_C,
+          mode: SYMLINK,
+        });
+        expect(result.conflicts).toEqual([
+          { type: 'modify-delete', path: NEW, ...A_FILE, ...row.held },
+        ]);
+      });
+    });
+
+    describe('When the callback finds the renamed file unchanged', () => {
+      it('Then the link stays and the renamed file is deleted', async () => {
+        // Arrange
+        const ours = tree([[NEW, entry(ID_A)]]);
+        const sut = merge;
+
+        // Act
+        const result = await sut(FILE_AT_SOURCE, ours, LINK_AT_SOURCE, WE_RENAME, async () => true);
+
+        // Assert
+        expect(outcomeAt(result, NEW)).toEqual({ status: 'resolved-deleted', path: NEW });
+        expect(outcomeAt(result, SOURCE)?.status).toBe('resolved-known');
+        expect(result.cleanMerge).toBe(true);
+      });
+    });
+
+    describe('When the callback finds the renamed file changed', () => {
+      it('Then the renamed file is a modify/delete', async () => {
+        // Arrange
+        const ours = tree([[NEW, entry(ID_B)]]);
+        const sut = merge;
+
+        // Act
+        const result = await sut(
+          FILE_AT_SOURCE,
+          ours,
+          LINK_AT_SOURCE,
+          WE_RENAME,
+          async () => false,
+        );
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          { type: 'modify-delete', path: NEW, ...A_FILE, ourId: ID_B, ourMode: REGULAR },
+        ]);
+      });
+    });
+  });
+
+  describe('Given ours renamed a file as it was, and theirs put a symlink at both paths', () => {
+    describe('When mergeTrees is called with the rename', () => {
+      it('Then the two kinds part, the base beside our file', async () => {
+        // Arrange
+        const ours = tree([[NEW, entry(ID_A)]]);
+        const theirs = tree([
+          [SOURCE, LINK_C],
+          [NEW, entry(ID_D, SYMLINK)],
+        ]);
+        const sut = merge;
+
+        // Act
+        const result = await sut(FILE_AT_SOURCE, ours, theirs, WE_RENAME);
+
+        // Assert
+        expect(outcomeAt(result, SOURCE)?.status).toBe('resolved-known');
+        expect(conflictAt(result, NEW)).toEqual({
+          type: 'distinct-types',
+          path: NEW,
+          ...A_FILE,
+          basePath: 'n~HEAD',
+          ourId: ID_A,
+          ourMode: REGULAR,
+          ourPath: 'n~HEAD',
+          theirId: ID_D,
+          theirMode: SYMLINK,
+          theirPath: NEW,
+        });
+      });
+    });
+  });
+
+  describe('Given ours renamed a symlink theirs turned into a gitlink', () => {
+    const base = tree([[SOURCE, entry(ID_A, SYMLINK)]]);
+    const ours = tree([[NEW, entry(ID_A, SYMLINK)]]);
+
+    describe('When theirs holds nothing at the new path', () => {
+      it('Then both move aside, the base beside our symlink', async () => {
+        // Arrange
+        const theirs = tree([[SOURCE, entry(ID_C, GITLINK)]]);
+        const sut = merge;
+
+        // Act
+        const result = await sut(base, ours, theirs, WE_RENAME);
+
+        // Assert
+        expect(outcomeAt(result, SOURCE)?.status).toBe('resolved-deleted');
+        expect(conflictAt(result, NEW)).toEqual({
+          type: 'distinct-types',
+          path: NEW,
+          baseId: ID_A,
+          baseMode: SYMLINK,
+          basePath: 'n~HEAD',
+          ourId: ID_A,
+          ourMode: SYMLINK,
+          ourPath: 'n~HEAD',
+          theirId: ID_C,
+          theirMode: GITLINK,
+          theirPath: 'n~side',
+        });
+      });
+    });
+
+    describe('When theirs also holds a symlink at the new path', () => {
+      it('Then both move aside without a base', async () => {
+        // Arrange
+        const theirs = tree([
+          [SOURCE, entry(ID_C, GITLINK)],
+          [NEW, entry(ID_D, SYMLINK)],
+        ]);
+        const sut = merge;
+
+        // Act
+        const result = await sut(base, ours, theirs, WE_RENAME);
+
+        // Assert
+        expect(outcomeAt(result, SOURCE)?.status).toBe('resolved-deleted');
+        expect(conflictAt(result, NEW)).toEqual({
+          type: 'distinct-types',
+          path: NEW,
+          ourId: ID_C,
+          ourMode: GITLINK,
+          ourPath: 'n~HEAD',
+          theirId: ID_D,
+          theirMode: SYMLINK,
+          theirPath: 'n~side',
+        });
+      });
+    });
+  });
+
+  describe('Given ours renamed a file under its own name, and theirs turned it into a symlink', () => {
+    describe('When mergeTrees is called with the rename', () => {
+      it('Then the link moves aside and the file is a modify/delete', async () => {
+        // Arrange
+        const nested = 'a/n' as FilePath;
+        const ours = tree([[nested, entry(ID_A)]]);
+        const renames = { ours: [{ oldPath: SOURCE, newPath: nested }], theirs: [] };
+        const sut = merge;
+
+        // Act
+        const result = await sut(FILE_AT_SOURCE, ours, LINK_AT_SOURCE, renames);
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          {
+            type: 'file-directory',
+            path: SOURCE,
+            theirId: ID_C,
+            theirMode: SYMLINK,
+            theirPath: 'a~side',
+          },
+          { type: 'modify-delete', path: nested, ...A_FILE, ourId: ID_A, ourMode: REGULAR },
+        ]);
+      });
+    });
+  });
+
+  describe('Given ours renamed a file into a directory theirs moved, and theirs turned it into a symlink', () => {
+    const MOVED = 'e/n' as FilePath;
+    const base = tree([
+      [SOURCE, entry(ID_A)],
+      ['d/1', entry(ID_B)],
+      ['d/2', entry(ID_D)],
+    ]);
+    const theirs = tree([
+      [SOURCE, LINK_C],
+      ['e/1', entry(ID_B)],
+      ['e/2', entry(ID_D)],
+    ]);
+    const renames: MergeRenames = {
+      ours: [{ oldPath: SOURCE, newPath: 'd/n' as FilePath }],
+      theirs: [
+        { oldPath: 'd/1' as FilePath, newPath: 'e/1' as FilePath },
+        { oldPath: 'd/2' as FilePath, newPath: 'e/2' as FilePath },
+      ],
+      directoryRenames: 'conflict',
+    };
+    const oursHolding = (id: ObjectId): FlatTree =>
+      tree([
+        ['d/1', entry(ID_B)],
+        ['d/2', entry(ID_D)],
+        ['d/n', entry(id)],
+      ]);
+
+    describe('When ours left the file as it was', () => {
+      it.each([
+        { how: 'without a callback', blobUnchanged: undefined },
+        { how: 'though the callback finds it unchanged', blobUnchanged: async () => true },
+      ])('Then its new place stays a file location conflict, $how', async ({ blobUnchanged }) => {
+        // Arrange
+        const sut = merge;
+
+        // Act
+        const result = await sut(base, oursHolding(ID_A), theirs, renames, blobUnchanged);
+
+        // Assert
+        expect(outcomeAt(result, SOURCE)?.status).toBe('resolved-known');
+        expect(result.conflicts).toEqual([
+          {
+            type: 'file-location',
+            path: MOVED,
+            ...A_FILE,
+            ourId: ID_A,
+            ourMode: REGULAR,
+            mergedId: ID_A,
+            mergedMode: REGULAR,
+          },
+        ]);
+      });
+    });
+
+    describe('When the file was a symlink and theirs turned it into a gitlink', () => {
+      it('Then the two kinds part at its new place, though ours left the symlink as it was', async () => {
+        // Arrange
+        const withSource = (held: FlatTree, source: FlatTreeEntry): FlatTree => ({
+          entries: new Map([...held.entries, [SOURCE, source]]),
+        });
+        const ours = tree([
+          ['d/1', entry(ID_B)],
+          ['d/2', entry(ID_D)],
+          ['d/n', entry(ID_A, SYMLINK)],
+        ]);
+        const sut = merge;
+
+        // Act
+        const result = await sut(
+          withSource(base, entry(ID_A, SYMLINK)),
+          ours,
+          withSource(theirs, entry(ID_C, GITLINK)),
+          renames,
+        );
+
+        // Assert
+        expect(result.conflicts.map(({ type, path }) => [type, path])).toEqual([
+          ['distinct-types', MOVED],
+        ]);
+      });
+    });
+
+    describe('When ours also edited the file', () => {
+      it('Then its new place is a modify/delete', async () => {
+        // Arrange
+        const sut = merge;
+
+        // Act
+        const result = await sut(base, oursHolding(ID_B), theirs, renames);
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          { type: 'modify-delete', path: MOVED, ...A_FILE, ourId: ID_B, ourMode: REGULAR },
+        ]);
+      });
+    });
+  });
+
+  describe('Given theirs renamed another file ours deleted onto the path ours renamed to', () => {
+    describe('When mergeTrees is called with both renames', () => {
+      it('Then the rename/delete holds both files and the one their side brings', async () => {
+        // Arrange
+        const base = tree([
+          [SOURCE, entry(ID_A)],
+          ['b', entry(ID_B)],
+        ]);
+        const ours = tree([[NEW, entry(ID_A)]]);
+        const theirs = tree([
+          [SOURCE, LINK_C],
+          [NEW, entry(ID_D)],
+        ]);
+        const renames = { ours: RENAME, theirs: [{ oldPath: 'b' as FilePath, newPath: NEW }] };
+        const sut = merge;
+
+        // Act
+        const result = await sut(base, ours, theirs, renames);
+
+        // Assert
+        expect(outcomeAt(result, SOURCE)?.status).toBe('resolved-known');
+        expect(conflictAt(result, NEW)).toEqual({
+          type: 'rename-delete',
+          path: NEW,
+          ...A_FILE,
+          ourId: ID_A,
+          ourMode: REGULAR,
+          theirId: ID_D,
+          theirMode: REGULAR,
+          mergedId: ID_D,
+          mergedMode: REGULAR,
+        });
+      });
+    });
+  });
+});
+
 describe('mergeTrees — forced rename conflicts beside a directory', () => {
   const LABELS = { ours: 'HEAD', theirs: 'side', base: '' };
   const SOURCE = 'a' as FilePath;
