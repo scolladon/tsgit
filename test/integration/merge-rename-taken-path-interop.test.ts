@@ -181,6 +181,39 @@ const BESIDE_DIRECTORY: ReadonlyArray<RenameCase> = [
   collisionBesideDirectory('true', '0'),
 ];
 
+const IN_CONFLICT = { 'e/n': '123' };
+const APPLIED = [['merge.directoryRenames', 'true']] as const;
+
+const ALIKE: ReadonlyArray<RenameCase> = [
+  {
+    title: 'a source both sides rename to n, edited on one line, under merge.conflictStyle=diff3',
+    base: { b: row() },
+    renaming: { n: row({ 5: 'x' }) },
+    other: { n: row({ 5: 'y' }) },
+    exitCode: 1,
+    stages: { b: '', n: '123' },
+    config: [['merge.conflictStyle', 'diff3']],
+  },
+  {
+    title: 'a source both sides rename alike once its directory moved, edited on one line',
+    base: { ...MOVED, b: row() },
+    renaming: { ...MOVED, 'd/n': row({ 5: 'x' }) },
+    other: { ...MOVED_TO, 'e/n': row({ 5: 'y' }) },
+    exitCode: 1,
+    stages: IN_CONFLICT,
+    config: APPLIED,
+  },
+  {
+    title: 'a source renamed into a directory that moved, edited on one line',
+    base: { ...MOVED, b: row() },
+    renaming: { ...MOVED, 'd/n': row({ 5: 'x' }) },
+    other: { ...MOVED_TO, b: row({ 5: 'y' }) },
+    exitCode: 1,
+    stages: IN_CONFLICT,
+    config: APPLIED,
+  },
+];
+
 const through = (consumers: ReadonlyArray<Consumer>, cases: ReadonlyArray<RenameCase>) =>
   consumers.flatMap((consumer) =>
     titled(cases).map(
@@ -224,25 +257,24 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
-    describe.each(titled([...SPLIT_TAKEN, TWO_INTO_N, ...SETTLED_AT_TAKEN, ...BESIDE_DIRECTORY]))(
-      'Given %s, where %s',
-      (_title, _who, given) => {
-        describe('When both tools merge the side', () => {
-          it("Then the stages, files, message and state match git's", async () => {
-            // Arrange
-            const sut = run;
+    describe.each(
+      titled([...SPLIT_TAKEN, TWO_INTO_N, ...SETTLED_AT_TAKEN, ...BESIDE_DIRECTORY, ...ALIKE]),
+    )('Given %s, where %s', (_title, _who, given) => {
+      describe('When both tools merge the side', () => {
+        it("Then the stages, files, message and state match git's", async () => {
+          // Arrange
+          const sut = run;
 
-            // Act
-            const result = await sut(MERGE, given);
+          // Act
+          const result = await sut(MERGE, given);
 
-            // Assert
-            expect(result.exitCode).toBe(given.exitCode);
-            expect(stagesAt(result.peer, Object.keys(given.stages))).toEqual(given.stages);
-            expect(stopState(result.ours)).toEqual(stopState(result.peer));
-          });
+          // Assert
+          expect(result.exitCode).toBe(given.exitCode);
+          expect(stagesAt(result.peer, Object.keys(given.stages))).toEqual(given.stages);
+          expect(stopState(result.ours)).toEqual(stopState(result.peer));
         });
-      },
-    );
+      });
+    });
 
     describe.each(titled([...SPLIT_TAKEN, TWO_INTO_N, CLEAN_AT_TAKEN]))(
       'Given a virtual base, with %s, where %s',

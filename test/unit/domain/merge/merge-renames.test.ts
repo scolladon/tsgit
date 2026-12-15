@@ -434,7 +434,7 @@ describe('applyMergeRenames', () => {
         expect(listed(result.ours)).toEqual([[NEW, entry(ID_EDIT)]]);
         expect(listed(result.theirs)).toEqual([[NEW, entry(ID_OTHER)]]);
         expect([...result.vacated]).toEqual([OLD]);
-        expect(result.sidePaths.get(NEW)).toEqual({ base: OLD, ours: NEW, theirs: NEW });
+        expect(result.sidePaths.get(NEW)).toEqual({ base: NEW, ours: NEW, theirs: NEW });
         expect(result.forced.size).toBe(0);
       });
     });

@@ -888,13 +888,31 @@ function planTreeMerge(
   const renamed = applyMergeRenames(base, located.ours, located.theirs, located.renames);
   const vacated = new Set([...renamed.vacated, ...located.vacated]);
   const paths = buildUnionPaths(renamed.base, renamed.ours, renamed.theirs, vacated);
-  const sidePaths = new Map([...located.sidePaths, ...renamed.sidePaths]);
+  const sidePaths = withLocated(renamed.sidePaths, located.sidePaths);
   const pathConflicts = new Map<FilePath, PathConflictKind>([
     ...renamed.pathConflicts,
     ...[...located.fileLocations].map((path) => [path, 'file-location'] as const),
   ]);
   const sortedPaths = sortByPath([...paths], (p) => p);
   return { located, renamed, paths, sortedPaths, sidePaths, pathConflicts };
+}
+
+/** A side no rename brought to a path still held it where a directory rename found it. */
+function withLocated(
+  renamed: ReadonlyMap<FilePath, SidePaths>,
+  located: ReadonlyMap<FilePath, SidePaths>,
+): ReadonlyMap<FilePath, SidePaths> {
+  if (located.size === 0) return renamed;
+  const all = new Map(located);
+  for (const [path, held] of renamed) {
+    const from = located.get(path) ?? held;
+    all.set(path, {
+      base: held.base,
+      ours: held.ours === path ? from.ours : held.ours,
+      theirs: held.theirs === path ? from.theirs : held.theirs,
+    });
+  }
+  return all;
 }
 
 /** ort's `unique_path` avoids directories as well as files; most merges move nothing aside and never ask. */
@@ -965,13 +983,14 @@ interface BlockedPair {
 function blockedPair(
   path: FilePath,
   entries: PathEntries,
-  sidePaths: ReadonlyMap<FilePath, SidePaths>,
+  plan: TreeMergePlan,
   scope: PathScope,
 ): BlockedPair | undefined {
-  const paths = sidePaths.get(path);
+  const renamed = plan.renamed.sidePaths.get(path);
   const isPair = entries[1] !== undefined && entries[2] !== undefined;
-  if (paths === undefined || !isPair || !scope.blockers.our.has(path)) return undefined;
-  return { which: paths.theirs === path ? 'their' : 'our', sidePaths: paths, entries };
+  if (renamed === undefined || !isPair || !scope.blockers.our.has(path)) return undefined;
+  const which = renamed.theirs === path ? 'their' : 'our';
+  return { which, sidePaths: plan.sidePaths.get(path) as SidePaths, entries };
 }
 
 /** The file stages at its side with the settled blob; merged bytes the domain cannot name ride along. */
@@ -1030,7 +1049,7 @@ function outcomesAt(
   const forced = forcedConflicts.get(path);
   if (forced !== undefined) return besideDirectory(forced, scope);
   const entries = entriesAt(plan.renamed, path);
-  const pair = blockedPair(path, entries, plan.sidePaths, scope);
+  const pair = blockedPair(path, entries, plan, scope);
   if (pair !== undefined) return resolveBlockedPair(path, pair, merger, scope);
   const outcome = resolvePath(path, ...entries, merger, scope);
   const pathConflict = plan.pathConflicts.get(path);

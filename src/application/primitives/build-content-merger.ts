@@ -14,6 +14,7 @@ import {
   type MergeLabels,
   mergeContent,
 } from '../../domain/merge/index.js';
+import type { SidePaths } from '../../domain/merge/merge-renames.js';
 import type { OrtVariant } from '../../domain/merge/strategy-options.js';
 import { mergeBinary } from '../../domain/merge/three-way-content.js';
 import { bytesEqual } from '../../domain/objects/encoding.js';
@@ -34,10 +35,13 @@ import { readEolSettings, resolveConversion } from './resolve-conversion.js';
 import { resolvePathMergeSpec } from './resolve-merge-driver.js';
 import { runMergeDriver } from './run-merge-driver.js';
 
+const areAllAtOnePath = ({ base, ours, theirs }: SidePaths): boolean =>
+  base === ours && ours === theirs;
+
 /** git's ort labels each side `<label>:<path>` once a rename puts the sides at different paths. */
 const labelsFor = (labels: MergeLabels, mergeCtx: ContentMergeContext): MergeLabels => {
   const paths = mergeCtx.sidePaths;
-  if (paths === undefined) return labels;
+  if (paths === undefined || areAllAtOnePath(paths)) return labels;
   return {
     ours: `${labels.ours}:${paths.ours}`,
     theirs: `${labels.theirs}:${paths.theirs}`,

@@ -4695,6 +4695,87 @@ describe('mergeTrees — a renamed file beside the directory that takes its path
   );
 });
 
+describe('mergeTrees — a rename carried on by a directory that moved', () => {
+  const FROM = 'a' as FilePath;
+  const IN_OLD = 'd/n' as FilePath;
+  const IN_NEW = 'e/n' as FilePath;
+  const DIRECTORY = [
+    ['d/1', entry(ID_D)],
+    ['d/2', entry(ID_D, FILE_MODE.EXECUTABLE)],
+  ] as const;
+  const MOVED_DIRECTORY = [
+    ['e/1', entry(ID_D)],
+    ['e/2', entry(ID_D, FILE_MODE.EXECUTABLE)],
+  ] as const;
+  const DIRECTORY_MOVE = [
+    { oldPath: 'd/1' as FilePath, newPath: 'e/1' as FilePath },
+    { oldPath: 'd/2' as FilePath, newPath: 'e/2' as FilePath },
+  ];
+  const base = tree([[FROM, entry(ID_A)], ...DIRECTORY]);
+  const carried = tree([[IN_OLD, entry(ID_B)], ...DIRECTORY]);
+
+  describe.each([
+    {
+      other: 'edited the source',
+      held: FROM,
+      alike: [],
+      sidePaths: { base: FROM, carried: IN_OLD, other: FROM },
+    },
+    {
+      other: 'renamed the source to the same new place',
+      held: IN_NEW,
+      alike: [{ oldPath: FROM, newPath: IN_NEW }],
+      sidePaths: { base: IN_NEW, carried: IN_OLD, other: IN_NEW },
+    },
+  ])('Given the side that moved the directory also $other', ({ held, alike, sidePaths }) => {
+    const moving = tree([[held, entry(ID_C)], ...MOVED_DIRECTORY]);
+    const carriedRenames = [{ oldPath: FROM, newPath: IN_OLD }];
+    const movingRenames = [...alike, ...DIRECTORY_MOVE];
+
+    describe('When ours is carried along and the contents merge', () => {
+      it('Then ours is labelled with the path it chose', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const merger = spyMerger({ status: 'clean', bytes: new Uint8Array(0) });
+        const renames = {
+          ours: carriedRenames,
+          theirs: movingRenames,
+          directoryRenames: 'apply',
+        } as const;
+
+        // Act
+        await sut(base, carried, moving, merger.fn, undefined, renames);
+
+        // Assert
+        expect(merger.ctxs.map((ctx) => ctx.sidePaths)).toEqual([
+          { base: sidePaths.base, ours: sidePaths.carried, theirs: sidePaths.other },
+        ]);
+      });
+    });
+
+    describe('When theirs is carried along and the contents merge', () => {
+      it('Then theirs is labelled with the path it chose', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const merger = spyMerger({ status: 'clean', bytes: new Uint8Array(0) });
+        const renames = {
+          ours: movingRenames,
+          theirs: carriedRenames,
+          directoryRenames: 'apply',
+        } as const;
+
+        // Act
+        await sut(base, moving, carried, merger.fn, undefined, renames);
+
+        // Assert
+        expect(merger.ctxs.map((ctx) => ctx.sidePaths)).toEqual([
+          { base: sidePaths.base, ours: sidePaths.other, theirs: sidePaths.carried },
+        ]);
+      });
+    });
+  });
+});
+
 describe('mergeTrees — a split source under a file that takes its directory', () => {
   describe('Given both sides rename a/b apart and theirs adds a file a', () => {
     describe('When merged', () => {

@@ -266,18 +266,23 @@ const applyInOldPathOrder = (sides: ReadonlyArray<SideRenames>): void => {
 /** Both sides renamed the source to the same path: only the base moves — once, as it leaves the source. */
 const bothRenamedAlike = (moving: Moving, rename: MergeRename, original: FlatTreeEntry): void => {
   moving.vacated.add(rename.oldPath);
-  moveBase(moving, rename, original);
+  moveBaseHeldAt(moving, rename, original, rename.newPath);
 };
 
 /** The other side's entry, if any, is no version of the renamed one: it stays where the source was. */
-const moveBase = (moving: Moving, rename: MergeRename, original: FlatTreeEntry): void => {
-  moving.base.delete(rename.oldPath);
-  moving.base.set(rename.newPath, original);
-  moving.sidePaths.set(rename.newPath, {
-    base: rename.oldPath,
-    ours: rename.newPath,
-    theirs: rename.newPath,
-  });
+const moveBase = (moving: Moving, rename: MergeRename, original: FlatTreeEntry): void =>
+  moveBaseHeldAt(moving, rename, original, rename.oldPath);
+
+/** `heldAt` is the path ort says the base held: none but the new one when both sides moved it alike. */
+const moveBaseHeldAt = (
+  moving: Moving,
+  { oldPath, newPath }: MergeRename,
+  original: FlatTreeEntry,
+  heldAt: FilePath,
+): void => {
+  moving.base.delete(oldPath);
+  moving.base.set(newPath, original);
+  moving.sidePaths.set(newPath, { base: heldAt, ours: newPath, theirs: newPath });
 };
 
 /** A side whose tree was absent keeps no entry a rename could move. */
