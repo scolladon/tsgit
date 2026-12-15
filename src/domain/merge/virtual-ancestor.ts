@@ -37,6 +37,12 @@ const settleBase: Settler = (conflict) => idLeaf(conflict.path, conflict.baseMod
 const settleFileDirectory: Settler = (conflict) => {
   const movedPath = conflict.theirPath ?? conflict.ourPath ?? conflict.path;
   if (conflict.baseId !== undefined) return idLeaf(movedPath, conflict.baseMode, conflict.baseId);
+  const held = bytesLeaf(
+    movedPath,
+    conflict.ourPath === undefined ? conflict.theirMode : conflict.ourMode,
+    conflict.conflictContent,
+  );
+  if (held !== undefined) return held;
   return conflict.theirPath === undefined
     ? idLeaf(movedPath, conflict.ourMode, conflict.ourId)
     : idLeaf(movedPath, conflict.theirMode, conflict.theirId);
@@ -45,10 +51,17 @@ const settleFileDirectory: Settler = (conflict) => {
 const settleRenameRename: Settler = (conflict) => {
   const staged = conflict.ourId === undefined ? conflict.theirMode : conflict.ourMode;
   return (
+    idLeaf(conflict.path, conflict.mergedMode, conflict.mergedId) ??
     bytesLeaf(conflict.path, staged, conflict.conflictContent) ??
     idLeaf(conflict.path, staged, conflict.ourId ?? conflict.theirId)
   );
 };
+
+/** A path conflict that settled clean keeps its merged blob; a forced one has none and gives its base. */
+const settleRenameDelete: Settler = (conflict) =>
+  idLeaf(conflict.path, conflict.mergedMode, conflict.mergedId) ??
+  bytesLeaf(conflict.path, conflict.mergedMode, conflict.conflictContent) ??
+  settleBase(conflict);
 
 const SETTLERS: Readonly<Record<ConflictType, Settler>> = {
   content: settleMarked,
@@ -60,7 +73,7 @@ const SETTLERS: Readonly<Record<ConflictType, Settler>> = {
   'distinct-types': settleBase,
   binary: settleBase,
   'file-directory': settleFileDirectory,
-  'rename-delete': settleBase,
+  'rename-delete': settleRenameDelete,
   'rename-rename': settleRenameRename,
 };
 

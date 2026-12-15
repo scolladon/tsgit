@@ -1,11 +1,13 @@
-import type { MergeConflict, TreeMergeResult } from '../../../domain/merge/index.js';
+import type { ConflictType, MergeConflict, TreeMergeResult } from '../../../domain/merge/index.js';
 import type { ObjectId } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
 import { writeObject } from '../write-object.js';
 
+const CARRIES_MERGED_BLOB: ReadonlySet<ConflictType> = new Set(['rename-rename', 'file-directory']);
+
 /**
- * A rename/rename(1to2)'s merged content is staged at both destinations: write
- * that blob and stage it in place of the side's own.
+ * A split rename's, or a moved-aside file's, merged content is staged where the file
+ * sits: write that blob and stage it in place of the side's own.
  */
 const stageSplitRenameBlobs = async (
   ctx: Context,
@@ -13,7 +15,7 @@ const stageSplitRenameBlobs = async (
 ): Promise<ReadonlyMap<MergeConflict, MergeConflict>> => {
   const staged = new Map<MergeConflict, MergeConflict>();
   for (const conflict of conflicts) {
-    if (conflict.type !== 'rename-rename' || conflict.conflictContent === undefined) continue;
+    if (!CARRIES_MERGED_BLOB.has(conflict.type) || conflict.conflictContent === undefined) continue;
     const blob = { type: 'blob', content: conflict.conflictContent, id: '' as ObjectId } as const;
     const id = await writeObject(ctx, blob);
     staged.set(
