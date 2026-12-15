@@ -214,6 +214,52 @@ const ALIKE: ReadonlyArray<RenameCase> = [
   },
 ];
 
+const SAME_AT_N = { n: row({ 2: 'x' }) };
+
+const COLLISION_HELD_ALIKE: RenameCase = {
+  title: 'a rename onto the same bytes, the source edited apart there',
+  base: { b: row() },
+  renaming: SAME_AT_N,
+  other: { ...SAME_AT_N, b: row({ 7: 'y' }) },
+  exitCode: 0,
+  stages: { b: '', n: '0' },
+};
+
+const SPLIT_HELD_ALIKE: RenameCase = {
+  title: 'a source split and edited apart, n held alike by both sides',
+  base: { b: row() },
+  renaming: { m: row({ 2: 'x' }), n: row({ 7: 'y' }) },
+  other: { n: row({ 7: 'y' }) },
+  exitCode: 1,
+  stages: { b: '1', m: '2', n: '23' },
+};
+
+const HELD_ALIKE: ReadonlyArray<RenameCase> = [
+  COLLISION_HELD_ALIKE,
+  SPLIT_HELD_ALIKE,
+  {
+    ...COLLISION_HELD_ALIKE,
+    title: 'a rename onto the same bytes, the source edited on the same line there',
+    other: { ...SAME_AT_N, b: row({ 2: 'y' }) },
+  },
+  {
+    ...COLLISION_HELD_ALIKE,
+    title: 'a rename onto the same bytes, the source deleted there and another file renamed to n',
+    base: { b: row(), c: row({ 2: 'x' }) },
+    renaming: { ...SAME_AT_N, c: row({ 2: 'x' }) },
+    other: SAME_AT_N,
+    exitCode: 1,
+    stages: { b: '', c: '', n: '23' },
+  },
+  {
+    ...COLLISION_HELD_ALIKE,
+    title: 'a rename onto the same bytes at another mode, the source edited apart there',
+    other: { n: exec(row({ 2: 'x' })), b: row({ 7: 'y' }) },
+    exitCode: 1,
+    stages: { b: '', n: '23' },
+  },
+];
+
 const through = (consumers: ReadonlyArray<Consumer>, cases: ReadonlyArray<RenameCase>) =>
   consumers.flatMap((consumer) =>
     titled(cases).map(
@@ -258,7 +304,14 @@ describe.skipIf(!GIT_AVAILABLE)(
     });
 
     describe.each(
-      titled([...SPLIT_TAKEN, TWO_INTO_N, ...SETTLED_AT_TAKEN, ...BESIDE_DIRECTORY, ...ALIKE]),
+      titled([
+        ...SPLIT_TAKEN,
+        TWO_INTO_N,
+        ...SETTLED_AT_TAKEN,
+        ...BESIDE_DIRECTORY,
+        ...ALIKE,
+        ...HELD_ALIKE,
+      ]),
     )('Given %s, where %s', (_title, _who, given) => {
       describe('When both tools merge the side', () => {
         it("Then the stages, files, message and state match git's", async () => {
@@ -276,29 +329,28 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
-    describe.each(titled([...SPLIT_TAKEN, TWO_INTO_N, CLEAN_AT_TAKEN]))(
-      'Given a virtual base, with %s, where %s',
-      (_title, _who, given) => {
-        describe('When both tools merge the side', () => {
-          it("Then the state and the written objects match git's", async () => {
-            // Arrange
-            const sut = run;
+    describe.each(
+      titled([...SPLIT_TAKEN, TWO_INTO_N, CLEAN_AT_TAKEN, COLLISION_HELD_ALIKE, SPLIT_HELD_ALIKE]),
+    )('Given a virtual base, with %s, where %s', (_title, _who, given) => {
+      describe('When both tools merge the side', () => {
+        it("Then the state and the written objects match git's", async () => {
+          // Arrange
+          const sut = run;
 
-            // Act
-            const result = await sut(OVER_A_VIRTUAL_BASE, given);
+          // Act
+          const result = await sut(OVER_A_VIRTUAL_BASE, given);
 
-            // Assert
-            expect(result.outcome === 'conflict').toBe(result.exitCode !== 0);
-            expect(stopState(result.ours)).toEqual(stopState(result.peer));
-            expect(result.written.ours).toEqual(result.written.peer);
-          });
+          // Assert
+          expect(result.outcome === 'conflict').toBe(result.exitCode !== 0);
+          expect(stopState(result.ours)).toEqual(stopState(result.peer));
+          expect(result.written.ours).toEqual(result.written.peer);
         });
-      },
-    );
+      });
+    });
 
     describe.each([
       ...through(REPLAYS, [TWO_INTO_N, CLEAN_AT_TAKEN]),
-      ...through(CHERRY_PICK, [SPLIT_BESIDE_DIRECTORY]),
+      ...through(CHERRY_PICK, [SPLIT_BESIDE_DIRECTORY, COLLISION_HELD_ALIKE, SPLIT_HELD_ALIKE]),
     ])('Given %s, with %s, where %s', (_command, _title, _who, consumer, given) => {
       describe('When both tools run the command', () => {
         it("Then the verdict and the state match git's", async () => {

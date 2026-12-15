@@ -873,6 +873,7 @@ interface TreeMergePlan {
   readonly sortedPaths: ReadonlyArray<FilePath>;
   readonly sidePaths: RenamedMergeInput['sidePaths'];
   readonly pathConflicts: ReadonlyMap<FilePath, PathConflictKind>;
+  readonly heldAlike: ReadonlySet<FilePath>;
 }
 
 /** A path ort marks as conflicted: by a directory rename, or by a rename that met a deletion or a rename. */
@@ -894,7 +895,23 @@ function planTreeMerge(
     ...[...located.fileLocations].map((path) => [path, 'file-location'] as const),
   ]);
   const sortedPaths = sortByPath([...paths], (p) => p);
-  return { located, renamed, paths, sortedPaths, sidePaths, pathConflicts };
+  const heldAlike = destinationsHeldAlike(ours, theirs, located.renames);
+  return { located, renamed, paths, sortedPaths, sidePaths, pathConflicts, heldAlike };
+}
+
+/** New paths both sides held alike before a rename's source joined them: ort takes our stage there as it stands. */
+function destinationsHeldAlike(
+  ours: FlatTree | undefined,
+  theirs: FlatTree | undefined,
+  renames: MergeRenames,
+): ReadonlySet<FilePath> {
+  const isHeldAlike = (path: FilePath): boolean => {
+    const our = ours?.entries.get(path);
+    const their = theirs?.entries.get(path);
+    return our !== undefined && their !== undefined && entriesEqual(our, their);
+  };
+  const destinations = [...renames.ours, ...renames.theirs].map(({ newPath }) => newPath);
+  return new Set(destinations.filter(isHeldAlike));
 }
 
 /** A side no rename brought to a path still held it where a directory rename found it. */
@@ -1051,7 +1068,9 @@ function outcomesAt(
   const entries = entriesAt(plan.renamed, path);
   const pair = blockedPair(path, entries, plan, scope);
   if (pair !== undefined) return resolveBlockedPair(path, pair, merger, scope);
-  const outcome = resolvePath(path, ...entries, merger, scope);
+  const [base, our, their] = entries;
+  const opposite = plan.heldAlike.has(path) ? our : their;
+  const outcome = resolvePath(path, base, our, opposite, merger, scope);
   const pathConflict = plan.pathConflicts.get(path);
   if (pathConflict === undefined) return outcome;
   const mark = (settled: MergeOutcome) => asPathConflict(pathConflict, settled, path, entries);

@@ -4776,6 +4776,126 @@ describe('mergeTrees — a rename carried on by a directory that moved', () => {
   });
 });
 
+describe('mergeTrees — a rename onto a path both sides already held alike', () => {
+  const SOURCE = 'b' as FilePath;
+  const TAKEN = 'n' as FilePath;
+  const FREE = 'm' as FilePath;
+  const base = tree([[SOURCE, entry(ID_A)]]);
+  const MERGED = entry(ID_D);
+
+  describe('Given ours renames an edited source there and theirs edits the source', () => {
+    const renames = {
+      ours: [{ oldPath: SOURCE, newPath: TAKEN, mergedSource: MERGED }],
+      theirs: [],
+    };
+
+    describe('When theirs holds the same entry there', () => {
+      it('Then the path is our merged source, clean and without a content merge', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const ours = tree([[TAKEN, entry(ID_B)]]);
+        const theirs = tree([
+          [SOURCE, entry(ID_C)],
+          [TAKEN, entry(ID_B)],
+        ]);
+
+        // Act
+        const result = await sut(base, ours, theirs, throwingMerger, undefined, renames);
+
+        // Assert
+        expect(result.cleanMerge).toBe(true);
+        expect(result.outcomes).toContainEqual({
+          status: 'resolved-known',
+          path: TAKEN,
+          ...MERGED,
+        });
+      });
+    });
+
+    describe('When theirs holds the same blob there at another mode', () => {
+      it('Then the two meet as an add-add conflict', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const ours = tree([[TAKEN, entry(ID_B)]]);
+        const theirs = tree([
+          [SOURCE, entry(ID_C)],
+          [TAKEN, entry(ID_B, FILE_MODE.EXECUTABLE)],
+        ]);
+
+        // Act
+        const result = await sut(base, ours, theirs, noopMerger, undefined, renames);
+
+        // Assert
+        expect(result.conflicts.map(({ type, path }) => [type, path])).toEqual([
+          ['add-add', TAKEN],
+        ]);
+      });
+    });
+  });
+
+  describe('Given theirs renames an edited source there and ours edits the source', () => {
+    describe('When ours holds the same entry there', () => {
+      it('Then the path is our entry as it stands, not the merged source', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const ours = tree([
+          [SOURCE, entry(ID_C)],
+          [TAKEN, entry(ID_B)],
+        ]);
+        const theirs = tree([[TAKEN, entry(ID_B)]]);
+        const renames = {
+          ours: [],
+          theirs: [{ oldPath: SOURCE, newPath: TAKEN, mergedSource: MERGED }],
+        };
+
+        // Act
+        const result = await sut(base, ours, theirs, throwingMerger, undefined, renames);
+
+        // Assert
+        expect(result.conflicts).toEqual([]);
+        expect(result.outcomes).toContainEqual({
+          status: 'resolved-known',
+          path: TAKEN,
+          ...entry(ID_B),
+        });
+      });
+    });
+  });
+
+  describe('Given the two sides split the source and ours holds their new path alike', () => {
+    describe('When merged', () => {
+      it('Then that path stays in conflict over our entry, without a content merge', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const ours = tree([
+          [FREE, entry(ID_C)],
+          [TAKEN, entry(ID_B)],
+        ]);
+        const theirs = tree([[TAKEN, entry(ID_B)]]);
+        const renames = {
+          ours: [{ oldPath: SOURCE, newPath: FREE, mergedSource: MERGED }],
+          theirs: [{ oldPath: SOURCE, newPath: TAKEN, mergedSource: MERGED }],
+        };
+
+        // Act
+        const result = await sut(base, ours, theirs, throwingMerger, undefined, renames);
+
+        // Assert
+        expect(result.conflicts.find(({ path }) => path === TAKEN)).toEqual({
+          type: 'rename-rename',
+          path: TAKEN,
+          ourId: ID_B,
+          ourMode: FILE_MODE.REGULAR,
+          theirId: ID_D,
+          theirMode: FILE_MODE.REGULAR,
+          mergedId: ID_B,
+          mergedMode: FILE_MODE.REGULAR,
+        });
+      });
+    });
+  });
+});
+
 describe('mergeTrees — a split source under a file that takes its directory', () => {
   describe('Given both sides rename a/b apart and theirs adds a file a', () => {
     describe('When merged', () => {
