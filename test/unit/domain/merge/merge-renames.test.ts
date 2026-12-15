@@ -5,6 +5,7 @@ import {
   collidingSourceMerges,
   type MergeRenames,
   NO_MERGE_RENAMES,
+  takenSplits,
 } from '../../../../src/domain/merge/merge-renames.js';
 import type { FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
@@ -1068,6 +1069,225 @@ describe('collidingSourceMerges', () => {
         expect(result.splitRenames.map((split) => split.paths)).toEqual([
           { base: 'a', ours: 'a1', theirs: 'a2' },
           { base: 'b', ours: 'b1', theirs: 'b2' },
+        ]);
+      });
+    });
+  });
+});
+
+describe('takenSplits', () => {
+  const MINE = 'mine' as FilePath;
+  const THEIRS = 'theirs' as FilePath;
+  const SPLIT: MergeRenames = {
+    ours: [{ oldPath: OLD, newPath: MINE }],
+    theirs: [{ oldPath: OLD, newPath: THEIRS }],
+  };
+  const baseTree = tree([[OLD, ID_BASE]]);
+
+  describe('Given a source split whose theirs path the ours side holds', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then the two renames, the merge at the source and the three-way mode are listed', () => {
+        // Arrange
+        const ours = tree([
+          [MINE, ID_EDIT],
+          [THEIRS, ID_ADDED],
+        ]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, SPLIT);
+
+        // Assert
+        expect(result).toEqual([
+          {
+            renames: [SPLIT.ours[0], SPLIT.theirs[0]],
+            mode: FILE_MODE.REGULAR,
+            settled: undefined,
+            merge: {
+              path: OLD,
+              baseId: ID_BASE,
+              ourId: ID_EDIT,
+              theirId: ID_OTHER,
+              baseMode: FILE_MODE.REGULAR,
+              ourMode: FILE_MODE.REGULAR,
+              theirMode: FILE_MODE.REGULAR,
+              sidePaths: { base: OLD, ours: MINE, theirs: THEIRS },
+              extraMarkerSize: 1,
+            },
+          },
+        ]);
+      });
+
+      it('Then a side that left the content as the base has yields the other side as settled', () => {
+        // Arrange
+        const ours = tree([
+          [MINE, ID_BASE],
+          [THEIRS, ID_ADDED],
+        ]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, SPLIT);
+
+        // Assert
+        expect(result.map(({ settled }) => settled)).toEqual([ID_OTHER]);
+      });
+    });
+  });
+
+  describe('Given a source split whose ours path the theirs side holds', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then the split is listed', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([
+          [THEIRS, ID_OTHER],
+          [MINE, ID_ADDED],
+        ]);
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, SPLIT);
+
+        // Assert
+        expect(result.map(({ merge }) => [merge.ourId, merge.theirId])).toEqual([
+          [ID_EDIT, ID_OTHER],
+        ]);
+      });
+    });
+  });
+
+  describe('Given a source split whose new paths are both free', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then nothing is listed', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, SPLIT);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given both sides renamed the source alike', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then nothing is listed', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([[MINE, ID_OTHER]]);
+        const renames: MergeRenames = {
+          ours: SPLIT.ours,
+          theirs: [{ oldPath: OLD, newPath: MINE }],
+        };
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, renames);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given only one side renamed the source', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then nothing is listed', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([[MINE, ID_OTHER]]);
+        const renames: MergeRenames = { ours: SPLIT.ours, theirs: [] };
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, renames);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a split whose source the base lacks', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then nothing is listed', () => {
+        // Arrange
+        const ours = tree([
+          [MINE, ID_EDIT],
+          [THEIRS, ID_ADDED],
+        ]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(tree([]), ours, theirs, SPLIT);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+});
+
+describe('applyMergeRenames — a split rename whose new path is taken', () => {
+  const MINE = 'mine' as FilePath;
+  const THEIRS = 'theirs' as FilePath;
+  const splitWith = (mergedSource: FlatTreeEntry): MergeRenames => ({
+    ours: [{ oldPath: OLD, newPath: MINE, mergedSource }],
+    theirs: [{ oldPath: OLD, newPath: THEIRS, mergedSource }],
+  });
+  const base = tree([[OLD, ID_BASE]]);
+
+  describe('Given a split with a merged source and ours holding theirs’ new path', () => {
+    describe('When the renames are applied', () => {
+      it('Then both renaming entries carry the merged source and the forced conflict holds it', () => {
+        // Arrange
+        const ours = tree([
+          [MINE, ID_EDIT],
+          [THEIRS, ID_ADDED],
+        ]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, splitWith(entry(ID_MERGED)));
+
+        // Assert
+        expect(result.ours?.entries.get(MINE)).toEqual(entry(ID_MERGED));
+        expect(result.theirs?.entries.get(THEIRS)).toEqual(entry(ID_MERGED));
+        expect(result.forced.get(MINE)).toEqual({
+          type: 'rename-rename',
+          path: MINE,
+          ourId: ID_MERGED,
+          ourMode: FILE_MODE.REGULAR,
+        });
+      });
+    });
+  });
+
+  describe('Given a split with a merged source and both new paths free', () => {
+    describe('When the renames are applied', () => {
+      it('Then the merged source is ignored and the split is recorded as before', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, splitWith(entry(ID_MERGED)));
+
+        // Assert
+        expect(result.ours?.entries.get(MINE)).toEqual(entry(ID_EDIT));
+        expect(result.theirs?.entries.get(THEIRS)).toEqual(entry(ID_OTHER));
+        expect(result.splitRenames.map((split) => split.paths)).toEqual([
+          { base: OLD, ours: MINE, theirs: THEIRS },
         ]);
       });
     });

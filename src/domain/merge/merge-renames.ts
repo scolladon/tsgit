@@ -1,7 +1,7 @@
 import type { FlatTree, FlatTreeEntry } from '../diff/flat-tree.js';
 import { isSameKind, kindOf } from '../diff/mode-kind.js';
 import { sortByPath } from '../diff/path-compare.js';
-import type { FileMode, FilePath } from '../objects/index.js';
+import type { FileMode, FilePath, ObjectId } from '../objects/index.js';
 import type { DirectoryRenameMode } from './directory-renames.js';
 import type { ContentMergeContext, MergeConflict } from './merge-types.js';
 import { settledId, settledMode } from './settled-sides.js';
@@ -13,7 +13,8 @@ export interface MergeRename {
   /**
    * The source's three-way result, content-merged by the caller when both
    * sides changed it and the other side added the destination (ort's
-   * rename/add): it meets that addition as an add/add.
+   * rename/add): it meets that addition as an add/add. A split rename whose
+   * new path the other side holds carries it on both halves.
    */
   readonly mergedSource?: FlatTreeEntry;
 }
@@ -182,6 +183,14 @@ const forceUnlessAdded = (
   forceRenameRename(moving, destination.path, sideIds(side, entry));
 };
 
+/** A split's destination the opposite side holds too: both carry the source's merge. */
+const mergeTakenSplit = (rename: MergeRename, ours: Destination, theirs: Destination): void => {
+  const taken = theirs.entries.has(ours.path) || ours.entries.has(theirs.path);
+  if (!taken || rename.mergedSource === undefined) return;
+  ours.entries.set(ours.path, rename.mergedSource);
+  theirs.entries.set(theirs.path, rename.mergedSource);
+};
+
 /**
  * ort's rename/rename(1to2): the source and both destinations each keep their
  * one stage — but a destination the opposite side also added there is left
@@ -192,6 +201,7 @@ const renameRename = (moving: Moving, rename: MergeRename, original: FlatTreeEnt
   const renaming = { path: rename.newPath, entries: moving.renamingSide };
   const otherSide = { path: otherPath, entries: moving.other };
   const [ours, theirs] = moving.side === 'ours' ? [renaming, otherSide] : [otherSide, renaming];
+  mergeTakenSplit(rename, ours, theirs);
   forceRenameRename(moving, rename.oldPath, { baseId: original.id, baseMode: original.mode });
   forceUnlessAdded(moving, 'ours', ours, theirs.entries);
   forceUnlessAdded(moving, 'theirs', theirs, ours.entries);
@@ -356,6 +366,22 @@ interface SideTrees {
 // ort's `1 + 2 * call_depth` at the outermost merge: the source's markers outgrow the add/add's.
 const SOURCE_MERGE_EXTRA_MARKER_SIZE = 1;
 
+const sourceMergeContext = (
+  original: FlatTreeEntry,
+  sides: { readonly our: FlatTreeEntry; readonly their: FlatTreeEntry },
+  sidePaths: SidePaths,
+): ContentMergeContext => ({
+  path: sidePaths.base,
+  baseId: original.id,
+  ourId: sides.our.id,
+  theirId: sides.their.id,
+  baseMode: original.mode,
+  ourMode: sides.our.mode,
+  theirMode: sides.their.mode,
+  sidePaths,
+  extraMarkerSize: SOURCE_MERGE_EXTRA_MARKER_SIZE,
+});
+
 const sourceMerge = (
   trees: SideTrees,
   rename: MergeRename,
@@ -364,17 +390,7 @@ const sourceMerge = (
 ): CollidingSourceMerge => {
   const renamed = trees.renaming.entries.get(rename.newPath) as FlatTreeEntry;
   const [our, their] = trees.side === 'ours' ? [renamed, kept] : [kept, renamed];
-  const merge: ContentMergeContext = {
-    path: rename.oldPath,
-    baseId: original.id,
-    ourId: our.id,
-    theirId: their.id,
-    baseMode: original.mode,
-    ourMode: our.mode,
-    theirMode: their.mode,
-    sidePaths: sidePathsFor(trees.side, rename),
-    extraMarkerSize: SOURCE_MERGE_EXTRA_MARKER_SIZE,
-  };
+  const merge = sourceMergeContext(original, { our, their }, sidePathsFor(trees.side, rename));
   return { rename, merge, mode: settledMode(original.mode, our.mode, their.mode) };
 };
 
@@ -415,3 +431,54 @@ export function collidingSourceMerges(
     ...sideCollisions({ ...theirSide, otherRenames: byOldPath(renames.ours) }, renames.theirs),
   ];
 }
+
+/** A source both sides renamed apart, one of whose new paths the other side holds. */
+export interface TakenSplit {
+  readonly renames: readonly [MergeRename, MergeRename];
+  /** The source's merge, each side read at its own new path. */
+  readonly merge: ContentMergeContext;
+  /** The source's three-way mode. */
+  readonly mode: FileMode;
+  /** The source's three-way result when no content merge is needed. */
+  readonly settled: ObjectId | undefined;
+}
+
+const takenSplit = (
+  base: FlatTree,
+  ours: FlatTree,
+  theirs: FlatTree,
+  renames: readonly [MergeRename, MergeRename],
+): TakenSplit | undefined => {
+  const [mine, other] = renames;
+  const original = base.entries.get(mine.oldPath);
+  if (original === undefined) return undefined;
+  if (!theirs.entries.has(mine.newPath) && !ours.entries.has(other.newPath)) return undefined;
+  const our = ours.entries.get(mine.newPath) as FlatTreeEntry;
+  const their = theirs.entries.get(other.newPath) as FlatTreeEntry;
+  const sidePaths = { base: mine.oldPath, ours: mine.newPath, theirs: other.newPath };
+  return {
+    renames,
+    merge: sourceMergeContext(original, { our, their }, sidePaths),
+    mode: settledMode(original.mode, our.mode, their.mode),
+    settled: settledId(original.id, our.id, their.id),
+  };
+};
+
+/**
+ * ort's rename/rename(1to2) whose new paths the other side already holds:
+ * the source is content-merged between the two new paths, and the caller
+ * hands the stored result back as both renames' `mergedSource`.
+ */
+export const takenSplits = (
+  base: FlatTree,
+  ours: FlatTree,
+  theirs: FlatTree,
+  renames: MergeRenames,
+): ReadonlyArray<TakenSplit> => {
+  const theirRenames = new Map(renames.theirs.map((rename) => [rename.oldPath, rename]));
+  return renames.ours.flatMap((mine) => {
+    const other = theirRenames.get(mine.oldPath);
+    if (other === undefined || other.newPath === mine.newPath) return [];
+    return takenSplit(base, ours, theirs, [mine, other]) ?? [];
+  });
+};

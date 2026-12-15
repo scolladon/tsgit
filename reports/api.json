@@ -26940,7 +26940,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "The source's three-way result, content-merged by the caller when both\nsides changed it and the other side added the destination (ort's\nrename/add): it meets that addition as an add/add."
+										"text": "The source's three-way result, content-merged by the caller when both\nsides changed it and the other side added the destination (ort's\nrename/add): it meets that addition as an add/add. A split rename whose\nnew path the other side holds carries it on both halves."
 									}
 								]
 							},

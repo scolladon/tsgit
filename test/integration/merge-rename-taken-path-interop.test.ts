@@ -12,9 +12,14 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { GIT_AVAILABLE, makePeerPair, type PeerPair } from './interop-helpers.js';
-import { twinState } from './merge-twin-fixtures.js';
 import {
+  type Consumer,
+  exec,
+  lines,
+  link,
   MERGE,
+  OVER_A_VIRTUAL_BASE,
+  REPLAYS,
   type RenameCase,
   type RenameRow,
   lines as row,
@@ -51,13 +56,60 @@ const TAKEN_AGREED: ReadonlyArray<RenameCase> = [
   },
 ];
 
-const SPLIT_ADDED_ALIKE: RenameCase = {
-  title: 'a source split into m and n, n added alike by the side with m',
-  base: { b: row() },
-  renaming: { m: row(), n: row({ 5: 'y' }) },
-  other: { n: row({ 5: 'y' }) },
+const FILE = lines({}, 'file');
+const EDIT = lines({ 7: 'seven' }, 'file');
+const LINK = link('target-of-the-link');
+
+const SPLIT_TAKEN: ReadonlyArray<RenameCase> = [
+  {
+    title: 'a source split into m and n, n added alike by the side with m',
+    base: { b: row() },
+    renaming: { m: row(), n: row({ 5: 'y' }) },
+    other: { n: row({ 5: 'y' }) },
+    exitCode: 1,
+    stages: { b: '1', m: '2', n: '23' },
+  },
+  {
+    title: 'a source split and edited apart, n taken by an unrelated file',
+    base: { b: row() },
+    renaming: { m: row({ 2: 'x' }), n: 'other\n' },
+    other: { n: row({ 5: 'y' }) },
+    exitCode: 1,
+    stages: { b: '1', m: '2', n: '23' },
+  },
+  {
+    title: 'a source split and edited on one line, n taken by an unrelated file',
+    base: { b: row() },
+    renaming: { m: row({ 5: 'x' }), n: 'other\n' },
+    other: { n: row({ 5: 'y' }) },
+    exitCode: 1,
+    stages: { b: '1', m: '2', n: '23' },
+  },
+  {
+    title: 'a source split and edited apart, both new paths taken',
+    base: { b: row() },
+    renaming: { m: row({ 2: 'x' }), n: 'one\n' },
+    other: { n: row({ 5: 'y' }), m: 'two\n' },
+    exitCode: 1,
+    stages: { b: '1', m: '23', n: '23' },
+  },
+  {
+    title: 'a source split, one half executable and one edited, n taken',
+    base: { b: row() },
+    renaming: { m: exec(row()), n: 'other\n' },
+    other: { n: row({ 5: 'y' }) },
+    exitCode: 1,
+    stages: { b: '1', m: '2', n: '23' },
+  },
+];
+
+const TWO_INTO_N: RenameCase = {
+  title: 'two renames into n, one source turned and one split, all edited',
+  base: { a: FILE, b: row() },
+  renaming: { n: EDIT, m: row({ 2: 'x' }) },
+  other: { a: LINK, n: row({ 5: 'y' }) },
   exitCode: 1,
-  stages: { b: '1', m: '2', n: '23' },
+  stages: { a: '0', b: '1', m: '2', n: '123' },
 };
 
 describe.skipIf(!GIT_AVAILABLE)(
@@ -70,10 +122,10 @@ describe.skipIf(!GIT_AVAILABLE)(
       await Promise.all(pairs.splice(0).map((pair) => pair.dispose()));
     });
 
-    const run = async (given: RenameRow) => {
+    const run = async (consumer: Consumer, given: RenameRow) => {
       const pair = await makePeerPair('rename-taken');
       pairs.push(pair);
-      return { ...pair, ...(await runBoth(pair, MERGE, given)) };
+      return { ...pair, ...(await runBoth(pair, consumer, given)) };
     };
 
     describe.each(titled(TAKEN_AGREED))('Given %s, where %s', (_title, _who, given) => {
@@ -83,7 +135,7 @@ describe.skipIf(!GIT_AVAILABLE)(
           const sut = run;
 
           // Act
-          const result = await sut(given);
+          const result = await sut(MERGE, given);
 
           // Assert
           expect(result.exitCode).toBe(given.exitCode);
@@ -94,19 +146,64 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
-    describe.each(titled([SPLIT_ADDED_ALIKE]))('Given %s, where %s', (_title, _who, given) => {
-      describe('When both tools merge the side', () => {
-        it('Then n stays unmerged and the message lists it, as git’s does', async () => {
+    describe.each(titled([...SPLIT_TAKEN, TWO_INTO_N]))(
+      'Given %s, where %s',
+      (_title, _who, given) => {
+        describe('When both tools merge the side', () => {
+          it("Then the stages, files, message and state match git's", async () => {
+            // Arrange
+            const sut = run;
+
+            // Act
+            const result = await sut(MERGE, given);
+
+            // Assert
+            expect(result.exitCode).toBe(given.exitCode);
+            expect(stagesAt(result.peer, Object.keys(given.stages))).toEqual(given.stages);
+            expect(stopState(result.ours)).toEqual(stopState(result.peer));
+          });
+        });
+      },
+    );
+
+    describe.each(titled([...SPLIT_TAKEN, TWO_INTO_N]))(
+      'Given a virtual base, with %s, where %s',
+      (_title, _who, given) => {
+        describe('When both tools merge the side', () => {
+          it("Then the state and the written objects match git's", async () => {
+            // Arrange
+            const sut = run;
+
+            // Act
+            const result = await sut(OVER_A_VIRTUAL_BASE, given);
+
+            // Assert
+            expect(result.outcome === 'conflict').toBe(result.exitCode !== 0);
+            expect(stopState(result.ours)).toEqual(stopState(result.peer));
+            expect(result.written.ours).toEqual(result.written.peer);
+          });
+        });
+      },
+    );
+
+    describe.each(
+      REPLAYS.flatMap((consumer) =>
+        titled([TWO_INTO_N]).map(
+          ([title, who, given]) => [consumer.command, title, who, consumer, given] as const,
+        ),
+      ),
+    )('Given %s, with %s, where %s', (_command, _title, _who, consumer, given) => {
+      describe('When both tools run the command', () => {
+        it("Then the verdict and the state match git's", async () => {
           // Arrange
           const sut = run;
 
           // Act
-          const result = await sut(given);
+          const result = await sut(consumer, given);
 
           // Assert
-          const names = Object.keys(given.stages);
-          expect(stagesAt(result.ours, names)).toEqual(stagesAt(result.peer, names));
-          expect(twinState(result.ours).message).toEqual(twinState(result.peer).message);
+          expect(result.outcome === 'conflict').toBe(result.exitCode !== 0);
+          expect(stopState(result.ours)).toEqual(stopState(result.peer));
         });
       });
     });
