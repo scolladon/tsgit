@@ -4317,6 +4317,276 @@ describe('mergeTrees — a file in the way of a rename-carried path', () => {
   );
 });
 
+describe('mergeTrees — a renamed file beside the directory that takes its path', () => {
+  const LABELS = { ours: 'HEAD', theirs: 'side', base: '' };
+  const SOURCE = 'a' as FilePath;
+  const TARGET = 'n' as FilePath;
+  const IN_DIRECTORY = 'n/x' as FilePath;
+  const DIRECTORY_FILE = entry(ID_D);
+  const BYTES = new TextEncoder().encode('merged\n');
+  const SIDES = [
+    {
+      renaming: 'ours',
+      label: 'HEAD',
+      moved: 'n~HEAD',
+      idKey: 'ourId',
+      modeKey: 'ourMode',
+      pathKey: 'ourPath',
+      sidePaths: { base: 'a', ours: 'n', theirs: 'a' },
+    },
+    {
+      renaming: 'theirs',
+      label: 'side',
+      moved: 'n~side',
+      idKey: 'theirId',
+      modeKey: 'theirMode',
+      pathKey: 'theirPath',
+      sidePaths: { base: 'a', ours: 'a', theirs: 'n' },
+    },
+  ] as const;
+  type Side = (typeof SIDES)[number];
+
+  /** `renamed` is what the renaming side holds at n, `kept` what the other holds at a, beside a new n/x. */
+  const merge = (
+    side: Side,
+    baseEntry: FlatTreeEntry,
+    renamed: FlatTreeEntry,
+    kept: FlatTreeEntry,
+    merger: ContentMerger,
+    extra: ReadonlyArray<readonly [string, FlatTreeEntry]> = [],
+  ) => {
+    const renaming = tree([[TARGET, renamed], ...extra]);
+    const keeping = tree([
+      [SOURCE, kept],
+      [IN_DIRECTORY, DIRECTORY_FILE],
+    ]);
+    const [ours, theirs] = side.renaming === 'ours' ? [renaming, keeping] : [keeping, renaming];
+    const renames = {
+      ours: [],
+      theirs: [],
+      [side.renaming]: [{ oldPath: SOURCE, newPath: TARGET }],
+    };
+    return mergeTrees(tree([[SOURCE, baseEntry]]), ours, theirs, merger, LABELS, renames);
+  };
+  const settled = (result: TreeMergeResult) =>
+    result.outcomes.flatMap((o) => ('path' in o ? [[o.status, o.path]] : []));
+  const ids = (side: Side, renamed: ObjectId, kept: ObjectId) =>
+    side.renaming === 'ours'
+      ? { ourId: renamed, theirId: kept }
+      : { ourId: kept, theirId: renamed };
+
+  describe.each(SIDES)('Given $renaming renames a to n beside a new directory n/x', (side) => {
+    describe('When the other side edited a and the merger gives bytes', () => {
+      it('Then the file steps aside, carrying the merged bytes', async () => {
+        // Arrange
+        const sut = merge;
+        const merger = spyMerger({ status: 'clean', bytes: BYTES });
+
+        // Act
+        const result = await sut(side, entry(ID_A), entry(ID_B), entry(ID_C), merger.fn);
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          {
+            type: 'file-directory',
+            path: 'n',
+            [side.idKey]: ID_B,
+            [side.modeKey]: FILE_MODE.REGULAR,
+            [side.pathKey]: side.moved,
+            conflictContent: BYTES,
+          },
+        ]);
+        expect(result.cleanMerge).toBe(false);
+        expect(merger.ctxs).toEqual([
+          {
+            path: side.moved,
+            baseId: ID_A,
+            ...ids(side, ID_B, ID_C),
+            baseMode: FILE_MODE.REGULAR,
+            ourMode: FILE_MODE.REGULAR,
+            theirMode: FILE_MODE.REGULAR,
+            sidePaths: side.sidePaths,
+          },
+        ]);
+      });
+    });
+
+    describe('When the other side edited a and the renaming side left it as it was', () => {
+      it('Then the file steps aside with the other side blob', async () => {
+        // Arrange
+        const sut = merge;
+
+        // Act
+        const result = await sut(side, entry(ID_A), entry(ID_A), entry(ID_C), throwingMerger);
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          {
+            type: 'file-directory',
+            path: 'n',
+            [side.idKey]: ID_C,
+            [side.modeKey]: FILE_MODE.REGULAR,
+            [side.pathKey]: side.moved,
+          },
+        ]);
+      });
+    });
+
+    describe('When the other side made a executable and the renaming side left it as it was', () => {
+      it('Then the file steps aside at the executable mode', async () => {
+        // Arrange
+        const sut = merge;
+        const executable = entry(ID_A, FILE_MODE.EXECUTABLE);
+
+        // Act
+        const result = await sut(side, entry(ID_A), entry(ID_A), executable, throwingMerger);
+
+        // Assert
+        expect(result.conflicts).toEqual([
+          {
+            type: 'file-directory',
+            path: 'n',
+            [side.idKey]: ID_A,
+            [side.modeKey]: FILE_MODE.EXECUTABLE,
+            [side.pathKey]: side.moved,
+          },
+        ]);
+      });
+    });
+
+    describe('When the file name is taken at the moved-aside path', () => {
+      it('Then the file steps aside to the next free name', async () => {
+        // Arrange
+        const sut = merge;
+        const taken = [[side.moved, entry(ID_D)]] as const;
+
+        // Act
+        const result = await sut(
+          side,
+          entry(ID_A),
+          entry(ID_A),
+          entry(ID_C),
+          throwingMerger,
+          taken,
+        );
+
+        // Assert
+        expect(result.conflicts.map((c) => c[side.pathKey])).toEqual([`${side.moved}_0`]);
+      });
+    });
+
+    describe('When the merger conflicts', () => {
+      it('Then the conflict stands at the moved path and n itself is gone', async () => {
+        // Arrange
+        const sut = merge;
+        const merger = spyMerger({
+          status: 'conflict',
+          markedBytes: BYTES,
+          conflictType: 'content',
+        });
+
+        // Act
+        const result = await sut(side, entry(ID_A), entry(ID_B), entry(ID_C), merger.fn);
+
+        // Assert
+        expect(settled(result)).toContainEqual(['resolved-deleted', 'n']);
+        expect(result.conflicts).toEqual([
+          {
+            type: 'content',
+            path: side.moved,
+            baseId: ID_A,
+            baseMode: FILE_MODE.REGULAR,
+            ...ids(side, ID_B, ID_C),
+            ourMode: FILE_MODE.REGULAR,
+            theirMode: FILE_MODE.REGULAR,
+            conflictContent: BYTES,
+            mergedMode: FILE_MODE.REGULAR,
+          },
+        ]);
+      });
+    });
+
+    describe('When both sides settle on one blob at clashing modes over a symlink base', () => {
+      it('Then the clash stands at the moved path and n itself is gone', async () => {
+        // Arrange
+        const sut = merge;
+        const base = entry(ID_A, FILE_MODE.SYMLINK);
+        const renamed = entry(ID_B);
+        const kept = entry(ID_B, FILE_MODE.EXECUTABLE);
+
+        // Act
+        const result = await sut(side, base, renamed, kept, throwingMerger);
+
+        // Assert
+        expect(settled(result)).toContainEqual(['resolved-deleted', 'n']);
+        expect(result.conflicts).toMatchObject([
+          { type: 'content', path: side.moved, mergedId: ID_B },
+        ]);
+      });
+    });
+
+    describe('When a symlink base meets a gitlink on the other side', () => {
+      it('Then the distinct types stand at the moved path, each moved past it', async () => {
+        // Arrange
+        const sut = merge;
+        const base = entry(ID_A, FILE_MODE.SYMLINK);
+        const gitlink = entry(ID_C, FILE_MODE.GITLINK);
+
+        // Act
+        const result = await sut(side, base, base, gitlink, throwingMerger);
+
+        // Assert
+        expect(settled(result)).toContainEqual(['resolved-deleted', 'n']);
+        expect(result.conflicts).toMatchObject([
+          {
+            type: 'distinct-types',
+            path: side.moved,
+            basePath: side.renaming === 'ours' ? `${side.moved}~HEAD` : `${side.moved}~side`,
+            ourPath: `${side.moved}~HEAD`,
+            theirPath: `${side.moved}~side`,
+          },
+        ]);
+      });
+    });
+  });
+
+  describe.each(SIDES)(
+    'Given $renaming renames a to n and the directory n/x merges away',
+    (side) => {
+      describe('When the other side left a and n/x as the base had them', () => {
+        it('Then n merges as an ordinary rename', async () => {
+          // Arrange
+          const sut = mergeTrees;
+          const baseTree = tree([
+            [SOURCE, entry(ID_A)],
+            [IN_DIRECTORY, DIRECTORY_FILE],
+          ]);
+          const renaming = tree([[TARGET, entry(ID_B)]]);
+          const keeping = tree([
+            [SOURCE, entry(ID_C)],
+            [IN_DIRECTORY, DIRECTORY_FILE],
+          ]);
+          const [ours, theirs] =
+            side.renaming === 'ours' ? [renaming, keeping] : [keeping, renaming];
+          const renames = {
+            ours: [],
+            theirs: [],
+            [side.renaming]: [{ oldPath: SOURCE, newPath: TARGET }],
+          };
+          const merger = spyMerger({ status: 'clean', bytes: BYTES });
+
+          // Act
+          const result = await sut(baseTree, ours, theirs, merger.fn, LABELS, renames);
+
+          // Assert
+          expect(result.conflicts).toEqual([]);
+          expect(settled(result)).toContainEqual(['resolved-merged', 'n']);
+        });
+      });
+    },
+  );
+});
+
 describe('mergeEscapedTrees', () => {
   describe('Given escaped twins that differ only in a lone surrogate versus U+FFFD', () => {
     describe('When merged', () => {

@@ -11,7 +11,7 @@
  *   unique:         a file and a directory that meet at a rename's path settle like git, whichever side renames
  *   interopSurface: merge
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
@@ -47,6 +47,7 @@ import {
   titled,
   untracked,
 } from './rename-twin-fixtures.js';
+import type { Files } from './virtual-base-fixtures.js';
 
 const COMMIT_ENV: NodeJS.ProcessEnv = {
   ...runGitEnv(),
@@ -400,6 +401,169 @@ const SPLIT: ReadonlyArray<RenameCase> = [
   SPLIT_UNDER_SOURCE,
 ];
 
+const row = (edits: Readonly<Record<number, string>> = {}): string => lines(edits, 'row');
+const BINARY = (text: string): string => `\0${text}`;
+const NEXT_LINK = link('next target');
+const NOT_A_FILE = { 'n~HEAD~HEAD': '12', 'n~HEAD~side': '3', 'n/x': '0' };
+
+const aside = (
+  title: string,
+  base: Files[string],
+  renaming: Files[string],
+  other: Files[string],
+  stage: string,
+): RenameCase => ({
+  title: `${title}, beside a new directory`,
+  base: { a: base },
+  renaming: { n: renaming },
+  other: { a: other, 'n/x': X },
+  exitCode: 1,
+  stages: { 'n~HEAD': stage, 'n/x': '0' },
+});
+
+const LIVE_APART = aside('two edits apart', FILE, EDIT, APART, '2');
+const LIVE_CLASH = aside('two edits of one line', FILE, EDIT, CLASH, '123');
+const LIVE_PURE = aside('a pure rename of a file edited there', FILE, FILE, APART, '2');
+const LIVE_GITLINK = aside(
+  'a renamed gitlink moved to another commit there',
+  gitlink('1'),
+  gitlink('1'),
+  gitlink('2'),
+  '2',
+);
+const LIVE_TURNED: RenameCase = {
+  ...aside('a renamed symlink turned into a gitlink there', LINK, LINK, gitlink('1'), ''),
+  stages: NOT_A_FILE,
+};
+
+const MOVED_ASIDE_TRACKED = { 'n~HEAD': X, 'n~side': X };
+
+const LIVE: ReadonlyArray<RenameCase> = [
+  LIVE_APART,
+  LIVE_CLASH,
+  LIVE_PURE,
+  aside('the same edit on both sides', FILE, EDIT, EDIT, '2'),
+  aside('a pure rename of a file made executable there', FILE, FILE, exec(FILE), '2'),
+  aside('an executable rename of a file edited there', FILE, exec(FILE), APART, '2'),
+  aside('two edits apart, one with a mode change', FILE, EDIT, exec(APART), '2'),
+  aside('two edits of one line, one with a mode change', FILE, EDIT, exec(CLASH), '123'),
+  aside('two edits of a binary file', BINARY(FILE), BINARY(EDIT), BINARY(APART), '123'),
+  aside('one edit of a binary file', BINARY(FILE), BINARY(FILE), BINARY(APART), '2'),
+  aside('a renamed symlink retargeted there', LINK, LINK, NEXT_LINK, '2'),
+  LIVE_GITLINK,
+  LIVE_TURNED,
+  {
+    ...aside('a renamed gitlink turned into a symlink there', gitlink('1'), gitlink('1'), LINK, ''),
+    stages: NOT_A_FILE,
+  },
+  {
+    title: 'two edits apart, the old directory removed there and edited here',
+    base: { a: FILE, 'n/x': X },
+    renaming: { n: EDIT },
+    other: { a: APART, 'n/x': 'x2\n' },
+    exitCode: 1,
+    stages: { 'n~HEAD': '2', 'n/x': '13' },
+  },
+  {
+    title: 'two edits apart, the moved-aside names tracked',
+    base: { a: FILE },
+    renaming: { n: EDIT, ...MOVED_ASIDE_TRACKED },
+    other: { a: APART, 'n/x': X },
+    exitCode: 1,
+    stages: { 'n~HEAD': '0', 'n~HEAD_0': '2' },
+  },
+  {
+    title: 'two edits of one line, the moved-aside names tracked',
+    base: { a: FILE },
+    renaming: { n: EDIT, ...MOVED_ASIDE_TRACKED },
+    other: { a: CLASH, 'n/x': X },
+    exitCode: 1,
+    stages: { 'n~HEAD': '0', 'n~HEAD_0': '123' },
+  },
+  {
+    title: 'two edits apart, the directory made by a rename of its own',
+    base: { a: FILE, q: row() },
+    renaming: { n: EDIT, q: row({ 3: 'q' }) },
+    other: { a: APART, 'n/y': row() },
+    exitCode: 1,
+    stages: { 'n~HEAD': '2', 'n/y': '0' },
+  },
+  ...(['conflict', 'true'] as const).flatMap((mode) =>
+    (
+      [
+        [EDIT, 'edited'],
+        [FILE, 'pure'],
+      ] as const
+    ).map(
+      ([renamed, how]): RenameCase => ({
+        title: `a ${how} rename into a directory that moved, a directory at its new place, merge.directoryRenames=${mode}`,
+        base: { ...MOVED, a: FILE },
+        renaming: { ...MOVED, 'd/n': renamed },
+        other: { ...MOVED_TO, a: APART, 'e/n/x': X },
+        exitCode: 1,
+        stages: { 'e/n~HEAD': '2', 'e/n/x': '0' },
+        config: directoryRenames(mode),
+      }),
+    ),
+  ),
+  ...['ours', 'theirs'].flatMap((option): RenameCase[] => [
+    {
+      ...aside(`two edits of one line under -X ${option}`, FILE, EDIT, CLASH, '2'),
+      options: [option],
+    },
+    {
+      ...aside(
+        `two edits of a binary file under -X ${option}`,
+        BINARY(FILE),
+        BINARY(EDIT),
+        BINARY(APART),
+        '2',
+      ),
+      options: [option],
+    },
+    {
+      ...aside(
+        `a renamed symlink turned into a gitlink there under -X ${option}`,
+        LINK,
+        LINK,
+        gitlink('1'),
+        '',
+      ),
+      stages: { 'n~HEAD~HEAD': '12', 'n~HEAD~side': '3' },
+      options: [option],
+    },
+  ]),
+  {
+    ...aside('two edits apart under merge.renormalize=true', FILE, EDIT, APART, '2'),
+    config: [['merge.renormalize', 'true']],
+  },
+  {
+    ...aside('two edits of one line under merge.conflictStyle=diff3', FILE, EDIT, CLASH, '123'),
+    config: [['merge.conflictStyle', 'diff3']],
+  },
+  ...(
+    [
+      ['/n merge=union', '123'],
+      ['/n~* merge=union', '2'],
+    ] as const
+  ).map(([line, stage]): RenameCase => {
+    const attributes = { '.gitattributes': `${line}\n` };
+    const plain = aside(
+      `two edits of one line and the attribute "${line}"`,
+      FILE,
+      EDIT,
+      CLASH,
+      stage,
+    );
+    return {
+      ...plain,
+      base: { ...plain.base, ...attributes },
+      renaming: { ...plain.renaming, ...attributes },
+      other: { ...plain.other, ...attributes },
+    };
+  }),
+];
+
 const beside = (given: RenameCase): ReadonlyArray<Local> => [
   { state: 'n edited', given, who: 'we rename', change: put('n'), refuses: edited('n') },
   {
@@ -427,13 +591,51 @@ const beside = (given: RenameCase): ReadonlyArray<Local> => [
   { state: 'an untracked file n/y', given, who: 'they rename', change: put('n/y') },
 ];
 
-const LOCAL: ReadonlyArray<Local> = [...beside(PURE_DELETED), ...beside(EDITED_DELETED)];
+/** The file goes to `n~HEAD~HEAD`, so an untracked `n~HEAD` is not in the way. */
+const besideTurned = (given: RenameCase): ReadonlyArray<Local> =>
+  beside(given)
+    .filter((one) => one.state !== 'n edited')
+    .map(({ refuses: _refuses, ...one }) => one);
+
+const removed =
+  (name: string) =>
+  (dir: string): void =>
+    rmSync(join(dir, name));
+
+const LIVE_LOCAL: ReadonlyArray<Local> = [
+  ...beside(LIVE_APART),
+  ...beside(LIVE_CLASH),
+  ...besideTurned(LIVE_TURNED),
+  ...[LIVE_APART, LIVE_CLASH].map(
+    (given): Local => ({
+      state: 'a edited',
+      given,
+      who: 'they rename',
+      change: put('a'),
+      refuses: edited('a'),
+    }),
+  ),
+  ...[LIVE_APART, LIVE_CLASH, LIVE_TURNED].map(
+    (given): Local => ({ state: 'n deleted', given, who: 'we rename', change: removed('n') }),
+  ),
+  ...beside(LIVE_GITLINK).filter((one) =>
+    ['an untracked file n~HEAD', 'an untracked file n~side'].includes(one.state),
+  ),
+];
+
+const LOCAL: ReadonlyArray<Local> = [
+  ...beside(PURE_DELETED),
+  ...beside(EDITED_DELETED),
+  ...LIVE_LOCAL,
+];
 
 const OTHER_COMMANDS: ReadonlyArray<RenameCase> = [
   PURE_DELETED,
   INTO_FILE,
   SPLIT_APART,
   SPLIT_UNDER_SOURCE,
+  LIVE_APART,
+  LIVE_CLASH,
 ];
 
 describe.skipIf(!GIT_AVAILABLE)(
@@ -452,7 +654,7 @@ describe.skipIf(!GIT_AVAILABLE)(
       return { ...pair, ...(await runBoth(pair, consumer, row, prepare)) };
     };
 
-    describe.each(titled([...AGREED, ...DELETED, ...SPLIT]))(
+    describe.each(titled([...AGREED, ...DELETED, ...SPLIT, ...LIVE]))(
       'Given %s, where %s',
       (_title, _who, given) => {
         describe('When both tools merge the side', () => {
@@ -521,7 +723,7 @@ describe.skipIf(!GIT_AVAILABLE)(
     });
 
     describe.each(
-      titled([...OTHER_COMMANDS, SPLIT_CLASH]).map(
+      titled([...OTHER_COMMANDS, SPLIT_CLASH, LIVE_PURE, LIVE_TURNED]).map(
         ([title, who, given]) => [title, who, given] as const,
       ),
     )('Given a virtual base, with %s, where %s', (_title, _who, given) => {

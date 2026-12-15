@@ -927,28 +927,111 @@ function besideDirectory(conflict: MergeConflict, scope: PathScope): MergeOutcom
   });
 }
 
-/** Resolve every path in order; a forced conflict stands in for its path's own resolution. */
+/** A rename's pair of files that a directory the other side brought keeps from sharing a path. */
+interface BlockedPair {
+  readonly which: MergeSide;
+  readonly sidePaths: SidePaths;
+  readonly entries: PathEntries;
+}
+
+/** Two files can only meet a directory at one path through a rename, which records the side paths. */
+function blockedPair(
+  path: FilePath,
+  entries: PathEntries,
+  sidePaths: ReadonlyMap<FilePath, SidePaths>,
+  scope: PathScope,
+): BlockedPair | undefined {
+  const paths = sidePaths.get(path);
+  const isPair = entries[1] !== undefined && entries[2] !== undefined;
+  if (paths === undefined || !isPair || !scope.blockers.our.has(path)) return undefined;
+  return { which: paths.theirs === path ? 'their' : 'our', sidePaths: paths, entries };
+}
+
+/** The file stages at its side with the settled blob; merged bytes the domain cannot name ride along. */
+function stagedAside(
+  path: FilePath,
+  { which, entries }: BlockedPair,
+  moved: FilePath,
+  settled: MergeOutcome,
+): ReadonlyArray<MergeOutcome> {
+  switch (settled.status) {
+    case 'resolved-merged':
+      return [
+        conflictOutcome({
+          type: 'file-directory',
+          path,
+          ...sideIdsAt(which, {
+            id: (entries[which === 'our' ? 1 : 2] as FlatTreeEntry).id,
+            mode: settled.mode,
+          }),
+          [`${which}Path`]: moved,
+          conflictContent: settled.bytes,
+        }),
+      ];
+    case 'resolved-known':
+    case 'unchanged':
+      return [
+        conflictOutcome({
+          type: 'file-directory',
+          path,
+          ...sideIdsAt(which, settled),
+          [`${which}Path`]: moved,
+        }),
+      ];
+    default:
+      return [{ status: 'resolved-deleted', path }, settled];
+  }
+}
+
+/** ort settles a file a directory blocks at `<path>~<label>`; merged clean, only the file side's stage stands. */
+async function resolveBlockedPair(
+  path: FilePath,
+  pair: BlockedPair,
+  contentMerger: ContentMerger,
+  scope: PathScope,
+): Promise<ReadonlyArray<MergeOutcome>> {
+  const { which, sidePaths, entries } = pair;
+  const moved = movedAside(path, which, scope);
+  const merger: ContentMerger = (ctx, base, ours, theirs) =>
+    contentMerger({ ...ctx, sidePaths }, base, ours, theirs);
+  const settled = await resolvePath(moved, ...entries, merger, {
+    ...scope,
+    movedBases: { has: () => true },
+  });
+  return stagedAside(path, pair, moved, settled);
+}
+
+/** The outcomes of one path: a forced conflict stands in for its own resolution. */
+async function outcomesAt(
+  path: FilePath,
+  plan: TreeMergePlan,
+  forcedConflicts: ReadonlyMap<FilePath, MergeConflict>,
+  merger: ContentMerger,
+  scope: PathScope,
+): Promise<ReadonlyArray<MergeOutcome>> {
+  const forced = forcedConflicts.get(path);
+  if (forced !== undefined) return [besideDirectory(forced, scope)];
+  const entries = entriesAt(plan.renamed, path);
+  const pair = blockedPair(path, entries, plan.sidePaths, scope);
+  if (pair !== undefined) return resolveBlockedPair(path, pair, merger, scope);
+  const result = resolvePath(path, ...entries, merger, scope);
+  const outcome = result instanceof Promise ? await result : result;
+  const pathConflict = plan.pathConflicts.get(path);
+  return [
+    pathConflict === undefined ? outcome : asPathConflict(pathConflict, outcome, path, entries),
+  ];
+}
+
+/** Resolve every path in order. */
 async function resolvePaths(
   plan: TreeMergePlan,
   forcedConflicts: ReadonlyMap<FilePath, MergeConflict>,
   merger: ContentMerger,
   scope: PathScope,
 ): Promise<MergeOutcome[]> {
-  const { renamed } = plan;
   const outcomes: MergeOutcome[] = [];
   for (const path of plan.sortedPaths) {
-    const forced = forcedConflicts.get(path);
-    if (forced !== undefined) {
-      outcomes.push(besideDirectory(forced, scope));
-      continue;
-    }
-    const entries = entriesAt(renamed, path);
-    const pathConflict = plan.pathConflicts.get(path);
-    const result = resolvePath(path, ...entries, merger, scope);
-    const outcome = result instanceof Promise ? await result : result;
-    outcomes.push(
-      pathConflict === undefined ? outcome : asPathConflict(pathConflict, outcome, path, entries),
-    );
+    outcomes.push(...(await outcomesAt(path, plan, forcedConflicts, merger, scope)));
   }
   return outcomes;
 }
