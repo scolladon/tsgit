@@ -17,6 +17,7 @@ import {
   applyMergeRenames,
   type MergeRenames,
   NO_MERGE_RENAMES,
+  type PathConflictType,
   type RenamedMergeInput,
   type SidePaths,
   type SplitRename,
@@ -656,8 +657,9 @@ function resolvePath(
 const sideIdsAt = (side: 'base' | 'our' | 'their', entry: FlatTreeEntry | undefined) =>
   entry === undefined ? {} : { [`${side}Id`]: entry.id, [`${side}Mode`]: entry.mode };
 
-/** ort's `path_conflict` from a suggested directory rename: the moved path never merges clean. */
-function asFileLocation(
+/** ort's `path_conflict`: a marked path never merges clean, whatever its contents settle to. */
+function asPathConflict(
+  type: PathConflictKind,
   outcome: MergeOutcome,
   path: FilePath,
   entries: ReadonlyArray<FlatTreeEntry | undefined>,
@@ -665,7 +667,7 @@ function asFileLocation(
   if (outcome.status === 'conflict' || outcome.status === 'resolved-deleted') return outcome;
   const [base, our, their] = entries;
   return conflictOutcome({
-    type: 'file-location',
+    type,
     path,
     ...sideIdsAt('base', base),
     ...sideIdsAt('our', our),
@@ -836,7 +838,11 @@ interface TreeMergePlan {
   readonly paths: ReadonlySet<FilePath>;
   readonly sortedPaths: ReadonlyArray<FilePath>;
   readonly sidePaths: RenamedMergeInput['sidePaths'];
+  readonly pathConflicts: ReadonlyMap<FilePath, PathConflictKind>;
 }
+
+/** A path ort marks as conflicted: by a directory rename, or by a rename that met a deletion or a rename. */
+type PathConflictKind = PathConflictType | 'file-location';
 
 function planTreeMerge(
   base: FlatTree | undefined,
@@ -849,7 +855,12 @@ function planTreeMerge(
   const vacated = new Set([...renamed.vacated, ...located.vacated]);
   const paths = buildUnionPaths(renamed.base, renamed.ours, renamed.theirs, vacated);
   const sidePaths = new Map([...located.sidePaths, ...renamed.sidePaths]);
-  return { located, renamed, paths, sortedPaths: sortByPath([...paths], (p) => p), sidePaths };
+  const pathConflicts = new Map<FilePath, PathConflictKind>([
+    ...renamed.pathConflicts,
+    ...[...located.fileLocations].map((path) => [path, 'file-location'] as const),
+  ]);
+  const sortedPaths = sortByPath([...paths], (p) => p);
+  return { located, renamed, paths, sortedPaths, sidePaths, pathConflicts };
 }
 
 /** The path's base, ours and theirs entries, in that order. */
@@ -887,7 +898,7 @@ async function resolvePaths(
   merger: ContentMerger,
   scope: PathScope,
 ): Promise<MergeOutcome[]> {
-  const { renamed, located } = plan;
+  const { renamed } = plan;
   const outcomes: MergeOutcome[] = [];
   for (const path of plan.sortedPaths) {
     const forced = forcedConflicts.get(path);
@@ -896,10 +907,11 @@ async function resolvePaths(
       continue;
     }
     const entries = entriesAt(renamed, path);
+    const pathConflict = plan.pathConflicts.get(path);
     const result = resolvePath(path, ...entries, merger, scope);
     const outcome = result instanceof Promise ? await result : result;
     outcomes.push(
-      located.fileLocations.has(path) ? asFileLocation(outcome, path, entries) : outcome,
+      pathConflict === undefined ? outcome : asPathConflict(pathConflict, outcome, path, entries),
     );
   }
   return outcomes;

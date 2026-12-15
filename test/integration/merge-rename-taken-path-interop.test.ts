@@ -1,0 +1,114 @@
+/**
+ * Cross-tool interop — a rename whose destination is held by an unrelated file, or by an
+ * addition made alike. git marks that path as a conflict whatever the contents merge to, so
+ * it stays unmerged and `MERGE_MSG` lists it. tsgit must leave the same index stages, files
+ * and message.
+ *
+ * @proves
+ *   surface:        repo.merge.run
+ *   bucket:         cross-tool-interop
+ *   unique:         a rename onto a taken path stays a conflict at that path like git, whichever side renames
+ *   interopSurface: merge
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { GIT_AVAILABLE, makePeerPair, type PeerPair } from './interop-helpers.js';
+import { twinState } from './merge-twin-fixtures.js';
+import {
+  MERGE,
+  type RenameCase,
+  type RenameRow,
+  lines as row,
+  runBoth,
+  stagesAt,
+  stopState,
+  titled,
+} from './rename-twin-fixtures.js';
+
+const TAKEN_AGREED: ReadonlyArray<RenameCase> = [
+  {
+    title: 'a rename onto an unrelated file, the source deleted',
+    base: { b: row() },
+    renaming: { n: row() },
+    other: { n: 'other\n' },
+    exitCode: 1,
+    stages: { n: '23' },
+  },
+  {
+    title: 'an edited rename onto an unrelated file, the source deleted',
+    base: { b: row() },
+    renaming: { n: row({ 5: 'y' }) },
+    other: { n: 'other\n' },
+    exitCode: 1,
+    stages: { n: '23' },
+  },
+  {
+    title: 'a binary source split and edited twice, n taken by an unrelated file',
+    base: { b: `\0${row()}` },
+    renaming: { m: `\0${row({ 2: 'x' })}`, n: 'other\n' },
+    other: { n: `\0${row({ 5: 'y' })}` },
+    exitCode: 1,
+    stages: { b: '1', m: '2', n: '23' },
+  },
+];
+
+const SPLIT_ADDED_ALIKE: RenameCase = {
+  title: 'a source split into m and n, n added alike by the side with m',
+  base: { b: row() },
+  renaming: { m: row(), n: row({ 5: 'y' }) },
+  other: { n: row({ 5: 'y' }) },
+  exitCode: 1,
+  stages: { b: '1', m: '2', n: '23' },
+};
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'merge of a rename onto a taken path interop',
+  { timeout: 60_000 },
+  () => {
+    const pairs: PeerPair[] = [];
+
+    afterEach(async () => {
+      await Promise.all(pairs.splice(0).map((pair) => pair.dispose()));
+    });
+
+    const run = async (given: RenameRow) => {
+      const pair = await makePeerPair('rename-taken');
+      pairs.push(pair);
+      return { ...pair, ...(await runBoth(pair, MERGE, given)) };
+    };
+
+    describe.each(titled(TAKEN_AGREED))('Given %s, where %s', (_title, _who, given) => {
+      describe('When both tools merge the side', () => {
+        it("Then the verdict, stages, files, message and AUTO_MERGE match git's", async () => {
+          // Arrange
+          const sut = run;
+
+          // Act
+          const result = await sut(given);
+
+          // Assert
+          expect(result.exitCode).toBe(given.exitCode);
+          expect(result.outcome).toBe('conflict');
+          expect(stagesAt(result.peer, Object.keys(given.stages))).toEqual(given.stages);
+          expect(stopState(result.ours)).toEqual(stopState(result.peer));
+        });
+      });
+    });
+
+    describe.each(titled([SPLIT_ADDED_ALIKE]))('Given %s, where %s', (_title, _who, given) => {
+      describe('When both tools merge the side', () => {
+        it('Then n stays unmerged and the message lists it, as git’s does', async () => {
+          // Arrange
+          const sut = run;
+
+          // Act
+          const result = await sut(given);
+
+          // Assert
+          const names = Object.keys(given.stages);
+          expect(stagesAt(result.ours, names)).toEqual(stagesAt(result.peer, names));
+          expect(twinState(result.ours).message).toEqual(twinState(result.peer).message);
+        });
+      });
+    });
+  },
+);

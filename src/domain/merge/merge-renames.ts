@@ -42,6 +42,9 @@ export interface SplitRename {
   readonly theirs: FlatTreeEntry;
 }
 
+/** What ort's `path_conflict` mark says went wrong at a path. */
+export type PathConflictType = 'rename-delete' | 'rename-rename';
+
 /** The three trees with every rename's base and other-side entries moved to its new path. */
 export interface RenamedMergeInput {
   readonly base: FlatTree | undefined;
@@ -53,6 +56,8 @@ export interface RenamedMergeInput {
   /** Paths ort always conflicts on once renames pair them (rename/delete, rename/rename). */
   readonly forced: ReadonlyMap<FilePath, MergeConflict>;
   readonly splitRenames: ReadonlyArray<SplitRename>;
+  /** Paths that never settle clean, whatever their contents merge to. */
+  readonly pathConflicts: ReadonlyMap<FilePath, PathConflictType>;
 }
 
 type Entries = Map<FilePath, FlatTreeEntry>;
@@ -69,6 +74,7 @@ interface Moving {
   readonly sidePaths: Map<FilePath, SidePaths>;
   readonly forced: Map<FilePath, MergeConflict>;
   readonly splitRenames: SplitRename[];
+  readonly pathConflicts: Map<FilePath, PathConflictType>;
 }
 
 const hasRenames = (renames: MergeRenames): boolean =>
@@ -141,7 +147,10 @@ const sourceResult = (
  */
 const renameAdd = (moving: Moving, rename: MergeRename, original: FlatTreeEntry): void => {
   const kept = moving.other.get(rename.oldPath);
-  if (kept === undefined) return;
+  if (kept === undefined) {
+    moving.pathConflicts.set(rename.newPath, 'rename-delete');
+    return;
+  }
   const renamed = moving.renamingSide.get(rename.newPath) as FlatTreeEntry;
   const result = sourceResult(rename, original, kept, renamed);
   if (result === undefined) return;
@@ -154,6 +163,24 @@ interface Destination {
   readonly entries: Entries;
 }
 
+const forceRenameRename = (moving: Moving, path: FilePath, ids: object): void => {
+  moving.forced.set(path, { type: 'rename-rename', path, ...ids });
+};
+
+const forceUnlessAdded = (
+  moving: Moving,
+  side: Side,
+  destination: Destination,
+  opposite: Entries,
+): void => {
+  if (opposite.has(destination.path)) {
+    moving.pathConflicts.set(destination.path, 'rename-rename');
+    return;
+  }
+  const entry = destination.entries.get(destination.path) as FlatTreeEntry;
+  forceRenameRename(moving, destination.path, sideIds(side, entry));
+};
+
 /**
  * ort's rename/rename(1to2): the source and both destinations each keep their
  * one stage — but a destination the opposite side also added there is left
@@ -164,16 +191,9 @@ const renameRename = (moving: Moving, rename: MergeRename, original: FlatTreeEnt
   const renaming = { path: rename.newPath, entries: moving.renamingSide };
   const otherSide = { path: otherPath, entries: moving.other };
   const [ours, theirs] = moving.side === 'ours' ? [renaming, otherSide] : [otherSide, renaming];
-  const at = (path: FilePath, ids: object): void => {
-    moving.forced.set(path, { type: 'rename-rename', path, ...ids });
-  };
-  const forceUnlessAdded = (side: Side, destination: Destination, opposite: Entries): void => {
-    if (opposite.has(destination.path)) return;
-    at(destination.path, sideIds(side, destination.entries.get(destination.path) as FlatTreeEntry));
-  };
-  at(rename.oldPath, { baseId: original.id, baseMode: original.mode });
-  forceUnlessAdded('ours', ours, theirs.entries);
-  forceUnlessAdded('theirs', theirs, ours.entries);
+  forceRenameRename(moving, rename.oldPath, { baseId: original.id, baseMode: original.mode });
+  forceUnlessAdded(moving, 'ours', ours, theirs.entries);
+  forceUnlessAdded(moving, 'theirs', theirs, ours.entries);
   // Both sides' renames reach here; record the split once, from ours' pass.
   if (moving.side === 'ours') recordSplit(moving, { ours, theirs }, rename.oldPath, original);
 };
@@ -229,7 +249,10 @@ const bothRenamedAlike = (moving: Moving, rename: MergeRename, original: FlatTre
 const asTree = (entries: Entries, original: FlatTree | undefined): FlatTree | undefined =>
   original === undefined ? undefined : { entries };
 
-type Shared = Pick<Moving, 'base' | 'vacated' | 'sidePaths' | 'forced' | 'splitRenames'>;
+type Shared = Pick<
+  Moving,
+  'base' | 'vacated' | 'sidePaths' | 'forced' | 'splitRenames' | 'pathConflicts'
+>;
 
 const movingFor = (
   shared: Shared,
@@ -251,7 +274,12 @@ export function applyMergeRenames(
   renames: MergeRenames,
 ): RenamedMergeInput {
   if (base === undefined || !hasRenames(renames)) {
-    const none = { vacated: new Set<FilePath>(), sidePaths: new Map(), forced: new Map() };
+    const none = {
+      vacated: new Set<FilePath>(),
+      sidePaths: new Map(),
+      forced: new Map(),
+      pathConflicts: new Map(),
+    };
     return { base, ours, theirs, ...none, splitRenames: [] };
   }
   const ourEntries: Entries = new Map(ours?.entries);
@@ -263,9 +291,17 @@ export function applyMergeRenames(
   const theirsMoving = movingFor(shared, 'theirs', intoTheirs, renames.ours);
   for (const rename of renames.ours) applyRename(oursMoving, rename);
   for (const rename of renames.theirs) applyRename(theirsMoving, rename);
-  const { vacated, sidePaths, forced, splitRenames } = shared;
+  const { vacated, sidePaths, forced, splitRenames, pathConflicts } = shared;
   const moved = { ours: asTree(ourEntries, ours), theirs: asTree(theirEntries, theirs) };
-  return { base: { entries: shared.base }, ...moved, vacated, sidePaths, forced, splitRenames };
+  return {
+    base: { entries: shared.base },
+    ...moved,
+    vacated,
+    sidePaths,
+    forced,
+    splitRenames,
+    pathConflicts,
+  };
 }
 
 /** What both sides' renames move into: the merge base, and every finding they share. */
@@ -275,6 +311,7 @@ const sharedMoving = (base: FlatTree): Shared => ({
   sidePaths: new Map(),
   forced: new Map(),
   splitRenames: [],
+  pathConflicts: new Map(),
 });
 
 /** A rename/add whose source both sides changed: ort content-merges that source first. */

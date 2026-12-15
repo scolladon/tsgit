@@ -12,6 +12,7 @@ import { NO_MERGE_RENAMES } from '../../../../src/domain/merge/merge-renames.js'
 import type {
   ContentMergeContext,
   ContentMergeResult,
+  MergeConflict,
   TreeMergeResult,
 } from '../../../../src/domain/merge/merge-types.js';
 import { MAX_CONFLICT_OUTPUT_BYTES } from '../../../../src/domain/merge/merge-types.js';
@@ -2563,6 +2564,132 @@ describe('mergeTrees — forced rename conflicts', () => {
           { status: 'resolved-deleted', path: 'old' },
         ]);
         expect(result.cleanMerge).toBe(false);
+      });
+    });
+  });
+});
+
+describe('mergeTrees — a rename conflict kept at a path that settles clean', () => {
+  const LABELS = { ours: 'HEAD', theirs: 'side', base: '' };
+  const SOURCE = 'a' as FilePath;
+  const NEW = 'n' as FilePath;
+  const MERGED = new Uint8Array([77, 10]);
+  const REGULAR = FILE_MODE.REGULAR;
+  const conflictAt = (
+    result: { readonly conflicts: ReadonlyArray<MergeConflict> },
+    path: FilePath,
+  ) => result.conflicts.find((conflict) => conflict.path === path);
+
+  describe('Given ours renamed a path theirs deleted, and theirs added the same blob at its new path', () => {
+    describe('When mergeTrees is called with the rename', () => {
+      it('Then a rename/delete conflict stands at the new path with the blob both hold', async () => {
+        // Arrange
+        const base = tree([[SOURCE, entry(ID_A)]]);
+        const ours = tree([[NEW, entry(ID_A)]]);
+        const theirs = tree([[NEW, entry(ID_A)]]);
+        const renames = { ours: [{ oldPath: SOURCE, newPath: NEW }], theirs: [] };
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, noopMerger, LABELS, renames);
+
+        // Assert
+        expect(conflictAt(result, NEW)).toEqual({
+          type: 'rename-delete',
+          path: NEW,
+          ourId: ID_A,
+          ourMode: REGULAR,
+          theirId: ID_A,
+          theirMode: REGULAR,
+          mergedId: ID_A,
+          mergedMode: REGULAR,
+        });
+        expect(result.cleanMerge).toBe(false);
+      });
+    });
+  });
+
+  describe('Given ours renamed and edited a path theirs deleted, and theirs added other bytes at its new path', () => {
+    describe('When the merger settles the two additions', () => {
+      it('Then a rename/delete conflict stands at the new path with the merged bytes', async () => {
+        // Arrange
+        const base = tree([[SOURCE, entry(ID_A)]]);
+        const ours = tree([[NEW, entry(ID_B)]]);
+        const theirs = tree([[NEW, entry(ID_C)]]);
+        const renames = { ours: [{ oldPath: SOURCE, newPath: NEW }], theirs: [] };
+        const merger = spyMerger({ status: 'clean', bytes: MERGED });
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, merger.fn, LABELS, renames);
+
+        // Assert
+        expect(conflictAt(result, NEW)).toEqual({
+          type: 'rename-delete',
+          path: NEW,
+          ourId: ID_B,
+          ourMode: REGULAR,
+          theirId: ID_C,
+          theirMode: REGULAR,
+          conflictContent: MERGED,
+          mergedMode: REGULAR,
+        });
+      });
+    });
+
+    describe('When the merger conflicts on the two additions', () => {
+      it('Then the add/add conflict is returned as it is', async () => {
+        // Arrange
+        const base = tree([[SOURCE, entry(ID_A)]]);
+        const ours = tree([[NEW, entry(ID_B)]]);
+        const theirs = tree([[NEW, entry(ID_C)]]);
+        const renames = { ours: [{ oldPath: SOURCE, newPath: NEW }], theirs: [] };
+        const merger = spyMerger({
+          status: 'conflict',
+          conflictType: 'content',
+          markedBytes: MERGED,
+        });
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, merger.fn, LABELS, renames);
+
+        // Assert
+        expect(conflictAt(result, NEW)?.type).toBe('add-add');
+      });
+    });
+  });
+
+  describe('Given each side renamed one path apart, and ours also added the blob at their new path', () => {
+    describe('When mergeTrees is called with the renames', () => {
+      it('Then a rename/rename conflict stands at their new path with the blob both hold', async () => {
+        // Arrange
+        const base = tree([['b', entry(ID_A)]]);
+        const ours = tree([
+          ['m', entry(ID_A)],
+          [NEW, entry(ID_B)],
+        ]);
+        const theirs = tree([[NEW, entry(ID_B)]]);
+        const renames = {
+          ours: [{ oldPath: 'b' as FilePath, newPath: 'm' as FilePath }],
+          theirs: [{ oldPath: 'b' as FilePath, newPath: NEW }],
+        };
+        const sut = mergeTrees;
+
+        // Act
+        const result = await sut(base, ours, theirs, noopMerger, LABELS, renames);
+
+        // Assert
+        expect(conflictAt(result, NEW)).toEqual({
+          type: 'rename-rename',
+          path: NEW,
+          ourId: ID_B,
+          ourMode: REGULAR,
+          theirId: ID_B,
+          theirMode: REGULAR,
+          mergedId: ID_B,
+          mergedMode: REGULAR,
+        });
       });
     });
   });

@@ -48,6 +48,18 @@ describe('applyMergeRenames', () => {
         expect(result.vacated.size).toBe(0);
         expect(result.sidePaths.size).toBe(0);
       });
+
+      it('Then no path is marked as a conflict', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, base, base, NO_MERGE_RENAMES);
+
+        // Assert
+        expect(result.pathConflicts.size).toBe(0);
+      });
     });
   });
 
@@ -287,6 +299,24 @@ describe('applyMergeRenames', () => {
           },
         ]);
       });
+
+      it('Then no path is marked as a conflict while both destinations are free', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[NEW, ID_EDIT]]);
+        const theirs = tree([['other' as FilePath, ID_OTHER]]);
+        const renames: MergeRenames = {
+          ours: RENAME,
+          theirs: [{ oldPath: OLD, newPath: 'other' as FilePath }],
+        };
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect(result.pathConflicts.size).toBe(0);
+      });
     });
   });
 
@@ -311,6 +341,27 @@ describe('applyMergeRenames', () => {
 
         // Assert
         expect(result.splitRenames).toEqual([]);
+      });
+
+      it('Then our destination is marked as a rename/rename conflict', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[NEW, ID_EDIT]]);
+        const theirs = tree([
+          ['other', ID_OTHER],
+          [NEW, ID_ADDED],
+        ]);
+        const renames: MergeRenames = {
+          ours: RENAME,
+          theirs: [{ oldPath: OLD, newPath: 'other' as FilePath }],
+        };
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect([...result.pathConflicts]).toEqual([[NEW, 'rename-rename']]);
       });
     });
   });
@@ -340,6 +391,27 @@ describe('applyMergeRenames', () => {
         expect(result.ours?.entries.get('other' as FilePath)?.id).toBe(ID_ADDED);
         expect(result.theirs?.entries.get('other' as FilePath)?.id).toBe(ID_OTHER);
         expect(result.splitRenames).toEqual([]);
+      });
+
+      it('Then their destination is marked as a rename/rename conflict', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([
+          [NEW, ID_EDIT],
+          ['other', ID_ADDED],
+        ]);
+        const theirs = tree([['other' as FilePath, ID_OTHER]]);
+        const renames: MergeRenames = {
+          ours: RENAME,
+          theirs: [{ oldPath: OLD, newPath: 'other' as FilePath }],
+        };
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect([...result.pathConflicts]).toEqual([['other' as FilePath, 'rename-rename']]);
       });
     });
   });
@@ -439,6 +511,19 @@ describe('applyMergeRenames — rename onto an addition over a deleted source', 
         // Assert
         expect(listed(result.base)).toEqual([[OLD, entry(ID_BASE)]]);
         expect(result.vacated.size).toBe(0);
+      });
+
+      it('Then the target is marked as a rename/delete conflict', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[NEW, ID_OTHER]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, tree([[NEW, ID_BASE]]), { ours: [], theirs: RENAME });
+
+        // Assert
+        expect([...result.pathConflicts]).toEqual([[NEW, 'rename-delete']]);
       });
     });
   });

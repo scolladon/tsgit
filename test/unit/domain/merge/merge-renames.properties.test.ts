@@ -22,7 +22,7 @@ const DESTINATIONS = ['r', 's', 't'] as const;
 const entry = fc
   .record({
     id: fc.constantFrom('a', 'b', 'c').map((id) => id.padEnd(40, '0') as ObjectId),
-    mode: fc.constantFrom('100644', '100755').map((mode) => mode as FileMode),
+    mode: fc.constantFrom('100644', '100755', '120000').map((mode) => mode as FileMode),
   })
   .map((generated): FlatTreeEntry => ({ ...generated }));
 
@@ -103,6 +103,7 @@ const mirrored = (input: RenamedMergeInput) => ({
   ours: input.theirs,
   theirs: input.ours,
   vacated: input.vacated,
+  pathConflicts: input.pathConflicts,
   sidePaths: new Map(
     [...input.sidePaths].map(([path, sides]) => [
       path,
