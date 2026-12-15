@@ -654,6 +654,12 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit: PERMISSION_DENIED  path: <repo>/s/a
   ```
 
+- **(stash)** `stash apply` over a present, clean, hand-set skip-worktree file writes the stashed bytes without first renaming the occupant, where git moves it to `f.stash.<random>` (`WARNING: Untracked file in way of tracked file!`). Pre-existing, pinned against git 2.56.1. Seed: `f` gets `update-index --skip-worktree`, is edited to `local` and stashed with `stash push -q`, then `git stash apply` vs `stashApply(ctx)` (`src/application/commands/stash.ts`). Both exit 0 with the same index bits, `f`, HEAD and `refs/stash`; only git leaves `f.stash.<random>`, holding the bytes both tools write to `f`, so nothing is lost. The random suffix cannot be pinned byte for byte. Repro: a `stash apply over a flagged clean file` consumer row in `test/integration/skip-worktree-uptodate-interop.test.ts` (seed `STASHED`, no mutation, `gitExit: 0`).
+  ```
+  -       "f.stash.THG0fz": "file:local
+  - ",
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
