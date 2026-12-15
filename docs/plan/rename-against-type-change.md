@@ -428,6 +428,31 @@ export const runBoth = async (
 };
 ```
 
+Add the helpers for a local change made before the merge, which Parts 3, 5 and 7 use (`mkdirSync` and `writeFileSync` join
+the imports):
+
+```ts
+/** A change made in both work trees before the merge. */
+export interface Local {
+  readonly state: string;
+  readonly given: RenameCase;
+  readonly who: RenameRow['who'];
+  readonly change: (dir: string) => void;
+  /** git's refusal; absent when git stops on the conflict and leaves the change alone. */
+  readonly refuses?: {
+    readonly localChanges: ReadonlyArray<string>;
+    readonly untracked: ReadonlyArray<string>;
+  };
+}
+
+export const put = (name: string, text = 'mine\n') => (dir: string): void => {
+  mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+  writeFileSync(path.join(dir, name), text);
+};
+export const untracked = (...names: ReadonlyArray<string>) => ({ localChanges: [], untracked: names });
+export const edited = (...names: ReadonlyArray<string>) => ({ localChanges: names, untracked: [] });
+```
+
 `rebase` checks out `side` and replays it over `main`, so `main` is ours there too. `rebase -r, at a merge`
 replays `one`, `two`, then the merge of both. `rebase-merge/patch` is left out of `STOP_FILES` on purpose:
 it differs from git beside any directory conflict, with no rename at all (design, Out of scope).
@@ -709,7 +734,6 @@ npx vitest run test/unit/domain/merge/virtual-ancestor.test.ts test/unit/domain/
 - Edit `test/unit/domain/merge/three-way-tree.test.ts`.
 - Edit `test/unit/domain/merge/file-directory.test.ts`.
 - Edit `test/integration/merge-file-directory-rename-interop.test.ts`.
-- Edit `test/integration/rename-twin-fixtures.ts` (the local-change helpers).
 
 No new public symbol: every function stays inside its module, `directoryBlockers` is not in the barrel.
 
@@ -844,25 +868,9 @@ const SPLIT: ReadonlyArray<RenameCase> = [
 
 Local changes before the merge. Lift the two rows named here to constants: `PURE_DELETED` ("a rename, the
 source deleted beside a new directory") and `EDITED_DELETED` ("an edited rename, …"). `Local`, `put`, `untracked` and
-`edited` go to the rename fixtures, exported, as Part 5 uses them too; `beside` stays in the suite for Part 7:
+`edited` come from the rename fixtures of Part 1:
 
 ```ts
-interface Local {
-  readonly state: string;
-  readonly given: RenameCase;
-  readonly who: RenameRow['who'];
-  readonly change: (dir: string) => void;
-  /** git's refusal; absent when git stops on the conflict and leaves the change alone. */
-  readonly refuses?: { readonly localChanges: ReadonlyArray<string>; readonly untracked: ReadonlyArray<string> };
-}
-
-const put = (name: string, text = 'mine\n') => (dir: string): void => {
-  mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
-  writeFileSync(path.join(dir, name), text);
-};
-const untracked = (...names: string[]) => ({ localChanges: [], untracked: names });
-const edited = (...names: string[]) => ({ localChanges: names, untracked: [] });
-
 const beside = (given: RenameCase): ReadonlyArray<Local> => [
   { state: 'n edited', given, who: 'we rename', change: put('n'), refuses: edited('n') },
   { state: 'an untracked file n~HEAD', given, who: 'we rename', change: put('n~HEAD'), refuses: untracked('n~HEAD') },
@@ -909,7 +917,7 @@ row are for a plain merge, so compare `(outcome === 'conflict')` with `(exitCode
 ### Gate
 
 ```bash
-npx vitest run test/unit/domain/merge test/integration/merge-file-directory-rename-interop.test.ts test/integration/merge-renames-interop.test.ts test/integration/merge-virtual-base-settle-interop.test.ts && npm run check:types && ./node_modules/.bin/biome check src/domain/merge/three-way-tree.ts src/domain/merge/file-directory.ts test/unit/domain/merge/three-way-tree.test.ts test/unit/domain/merge/file-directory.test.ts test/integration/merge-file-directory-rename-interop.test.ts test/integration/rename-twin-fixtures.ts && npm run check:spelling
+npx vitest run test/unit/domain/merge test/integration/merge-file-directory-rename-interop.test.ts test/integration/merge-renames-interop.test.ts test/integration/merge-virtual-base-settle-interop.test.ts && npm run check:types && ./node_modules/.bin/biome check src/domain/merge/three-way-tree.ts src/domain/merge/file-directory.ts test/unit/domain/merge/three-way-tree.test.ts test/unit/domain/merge/file-directory.test.ts test/integration/merge-file-directory-rename-interop.test.ts && npm run check:spelling
 ```
 
 ### Commit
