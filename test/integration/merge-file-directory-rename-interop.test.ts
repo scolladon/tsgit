@@ -11,7 +11,8 @@
  *   unique:         a file and a directory that meet at a rename's path settle like git, whichever side renames
  *   interopSurface: merge
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
@@ -871,6 +872,18 @@ interface PutBack {
   readonly refuses: ReadonlyArray<string>;
 }
 
+/** Whether the scratch disk reads one file under two cases. */
+const ignoresCase = (): boolean => {
+  const dir = mkdtempSync(join(tmpdir(), 'tsgit-interop-case-'));
+  try {
+    writeFileSync(join(dir, 'probe'), '');
+    return existsSync(join(dir, 'PROBE'));
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+};
+const CASE_INSENSITIVE = ignoresCase();
+
 const weHold = (base: Files, ours: Files, theirs: Files): RenameRow => ({
   title: '',
   base,
@@ -973,6 +986,28 @@ describe.skipIf(!GIT_AVAILABLE)(
         });
       });
     });
+
+    describe
+      .skipIf(!CASE_INSENSITIVE)
+      .each(MERGES_OF_THE_WORK_TREE.map((consumer) => [consumer.command, consumer] as const))(
+      'Given %s, where we renamed Q/f to q/f and theirs turned Q into a file',
+      (_c, consumer) => {
+        describe('When both tools run the command on a disk that ignores case', () => {
+          it('Then both stop on the conflict and leave the same state', async () => {
+            // Arrange
+            const given = weHold({ 'Q/f': FILE }, { 'q/f': FILE }, { Q: X });
+            const sut = run;
+
+            // Act
+            const result = await sut(consumer, given);
+
+            // Assert
+            expect([result.exitCode, result.outcome]).toEqual([1, 'conflict']);
+            expect(stopState(result.ours)).toEqual(stopState(result.peer));
+          });
+        });
+      },
+    );
 
     describe.each(LOCAL.map((one) => [one.given.title, one.state, one.who, one] as const))(
       'Given %s, with %s, where %s',

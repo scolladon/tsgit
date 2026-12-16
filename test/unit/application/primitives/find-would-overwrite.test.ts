@@ -1094,6 +1094,53 @@ describe('findWouldOverwrite stat cache', () => {
     });
   });
 
+  describe.each([
+    ['true', []],
+    ['false', ['Q']],
+  ])(
+    'Given core.ignorecase = %s and a removed path the index tracks under another case',
+    (ignoreCase, untracked) => {
+      describe('When an added file takes its directory', () => {
+        it(`Then the untracked squats are ${JSON.stringify(untracked)}`, async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.writeUtf8(
+            `${ctx.layout.gitDir}/config`,
+            `[core]\n\tignorecase = ${ignoreCase}\n`,
+          );
+          await work(ctx, 'Q/f', 'ours\n');
+          const tracked = entryOf('q/f', await blob(ctx, 'ours\n'));
+          const sut = findWouldOverwrite;
+
+          // Act
+          const result = await sut(ctx, set('Q'), indexOf([tracked]), set('Q/f'));
+
+          // Assert
+          expect(result).toEqual({ localChanges: [], untracked });
+        });
+      });
+    },
+  );
+
+  describe('Given core.ignorecase = true and an untracked file at a removed path tracked under no case', () => {
+    describe('When an added file takes its directory', () => {
+      it('Then it is an untracked squat', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tignorecase = true\n');
+        await work(ctx, 'q/f', 'mine\n');
+        const tracked = entryOf('other', await blob(ctx, 'ours\n'));
+        const sut = findWouldOverwrite;
+
+        // Act
+        const result = await sut(ctx, set('q'), indexOf([tracked]), set('q/f'));
+
+        // Assert
+        expect(result).toEqual({ localChanges: [], untracked: ['q'] });
+      });
+    });
+  });
+
   describe('Given a clean tracked file where a leading directory of an added path must be', () => {
     describe('When the added path is in the changed set', () => {
       it('Then the tracked file is not reported untracked', async () => {
