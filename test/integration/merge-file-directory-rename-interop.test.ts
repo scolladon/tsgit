@@ -11,7 +11,7 @@
  *   unique:         a file and a directory that meet at a rename's path settle like git, whichever side renames
  *   interopSurface: merge
  */
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
@@ -864,6 +864,50 @@ const OTHER_COMMANDS: ReadonlyArray<RenameCase> = [
   LIVE_CLASH,
 ];
 
+interface PutBack {
+  readonly title: string;
+  readonly given: RenameRow;
+  readonly at: string;
+  readonly refuses: ReadonlyArray<string>;
+}
+
+const weHold = (base: Files, ours: Files, theirs: Files): RenameRow => ({
+  title: '',
+  base,
+  ours,
+  theirs,
+  who: 'we rename',
+  exitCode: 1,
+  stages: {},
+});
+
+/** The user puts a file of their own back where our side renamed or deleted one. */
+const PUT_BACK: ReadonlyArray<PutBack> = [
+  {
+    title: 'our rename left q/f, and theirs turned q into a file',
+    given: weHold({ 'q/f': FILE }, { w: FILE }, { q: X }),
+    at: 'q/f',
+    refuses: ['q'],
+  },
+  {
+    title: 'we deleted q/f, and theirs turned q into a file',
+    given: weHold({ 'q/f': FILE }, {}, { q: X }),
+    at: 'q/f',
+    refuses: ['q'],
+  },
+  {
+    title: 'our rename left m, and theirs turned m into a directory',
+    given: weHold({ m: FILE }, { d: FILE }, { 'm/x': X }),
+    at: 'm',
+    refuses: ['m'],
+  },
+];
+
+const MERGES_OF_THE_WORK_TREE = [
+  MERGE,
+  ...REPLAYS.filter(({ command }) => ['cherry-pick', 'stash apply'].includes(command)),
+];
+
 describe.skipIf(!GIT_AVAILABLE)(
   'merge of a rename beside a directory interop',
   { timeout: 60_000 },
@@ -903,6 +947,28 @@ describe.skipIf(!GIT_AVAILABLE)(
           expect(result.exitCode).toBe(given.exitCode);
           expect(result.outcome).toBe(given.exitCode === 0 ? 'merge' : 'conflict');
           expect(stagesAt(result.peer, Object.keys(given.stages))).toEqual(given.stages);
+          expect(stopState(result.ours)).toEqual(stopState(result.peer));
+        });
+      });
+    });
+
+    describe.each(
+      MERGES_OF_THE_WORK_TREE.flatMap((consumer) =>
+        PUT_BACK.map((one) => [consumer.command, one.title, consumer, one] as const),
+      ),
+    )('Given %s, where %s, and an untracked file is back there', (_c, _t, consumer, one) => {
+      describe('When both tools run the command', () => {
+        it('Then both refuse and the file stays', async () => {
+          // Arrange
+          const sut = run;
+
+          // Act
+          const result = await sut(consumer, one.given, put(one.at));
+
+          // Assert
+          expect(result.exitCode).not.toBe(0);
+          expect(result.outcome).toMatchObject({ localChanges: [], untracked: one.refuses });
+          expect(readFileSync(join(result.ours, one.at), 'utf8')).toBe('mine\n');
           expect(stopState(result.ours)).toEqual(stopState(result.peer));
         });
       });

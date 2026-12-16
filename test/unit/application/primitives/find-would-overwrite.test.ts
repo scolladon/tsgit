@@ -1063,12 +1063,33 @@ describe('findWouldOverwrite stat cache', () => {
         // Arrange
         const ctx = createMemoryContext();
         await work(ctx, 'd', 'occupant\n');
+        const tracked = entryOf('d', await blob(ctx, 'occupant\n'));
 
         // Act
-        const result = await findWouldOverwrite(ctx, set('d/x'), indexOf([]), set('d'));
+        const result = await findWouldOverwrite(ctx, set('d/x'), indexOf([tracked]), set('d'));
 
         // Assert
         expect(result).toEqual({ localChanges: [], untracked: [] });
+      });
+    });
+  });
+
+  describe.each([
+    ['a leading directory of an added path must be', { held: 'a', added: 'a/f', squat: 'a' }],
+    ['an added file takes its directory', { held: 'q/f', added: 'q', squat: 'q' }],
+  ])('Given an untracked file at a removed path no entry tracks, where %s', (_where, at) => {
+    describe('When findWouldOverwrite runs', () => {
+      it('Then it is an untracked squat', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await work(ctx, at.held, 'mine\n');
+        const sut = findWouldOverwrite;
+
+        // Act
+        const result = await sut(ctx, set(at.added), indexOf([]), set(at.held));
+
+        // Assert
+        expect(result).toEqual({ localChanges: [], untracked: [at.squat] });
       });
     });
   });

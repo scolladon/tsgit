@@ -156,9 +156,11 @@ const clashScopeOf = (
 ): ClashScope => {
   // Stryker disable next-line StringLiteral: equivalent — the caller built the leading-path scanner from this same ctx first, and that requireWorkTree throws before this label can.
   const workdir = requireWorkTree(ctx, 'findWouldOverwrite');
+  // The merge deletes only what the index tracks: a file standing where our side let one go is the user's own.
+  const leaving = [...removed].filter((path) => byPath.has(path));
   return {
     workdir,
-    removed: new Set([...removed].map((path) => joinPath(workdir, path))),
+    removed: new Set(leaving.map((path) => joinPath(workdir, path))),
     isIgnoredPath: createIgnoredProbe(ctx),
     scanner,
     tracked: async (path) => {
