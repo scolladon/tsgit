@@ -60,7 +60,7 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a | **merge rules** | ~~32.43~~ | — | wrong-result in every tree-merge consumer (`merge`, picks, `revert`, `rebase`, `stash apply`); lands before row 5d rewrites the three-way walk, so the rewrite inherits its pins |
 | 4a2 | **virtual merge base** | ~~32.107~~ | L | data-integrity: a merge of two cross-merged branches silently drops one side's change; ranks above the wrong-result and refusal rows below, and lands before row 5d rewrites the three-way walk |
 | 4a3 | **reset** | ~~32.108~~ | S | data-integrity: `reset --hard` silently destroys an edit git refuses to touch; after ~~32.107~~ because it needs a skip-worktree bit set by hand |
-| 4a4 | **merge renames** | 32.109 | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
+| 4a4 | **merge renames** | ~~32.109~~ | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
 | 4a6 | **detached pick** | 32.111 | S | refusal mismatch on a common path: `cherry-pick` and `revert` refuse every detached HEAD where git picks onto it; own seam (`history-rewrite.ts`) and pins |
 | 4b | **merge command** | 32.1 rows A2, A13 · 32.9 | M | one file and one interop suite: the state gate, the octopus step and the `pre-merge-commit` / `commit-msg` hooks; the hooks are a wrong-result that sat in row 8 behind options needing new capabilities |
@@ -960,7 +960,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   target deletes f: git rc=128, f='LOCAL', S f      tsgit: f removed    (the edit is gone)
   ```
   Expected: git's refusal, before any write; pin `checkout -f` over the same states first, which differs there too. Not folded: out of scope. Data integrity.
-- [ ] **32.109** A rename on one side against a type change on the other is merged at the new path — pre-existing, pinned against git 2.56.1. Ours renames `a` to `n`; theirs turns `a` into a symlink. git treats the type change as a delete of the rename's source: modify/delete at `n`, and theirs' symlink stays at `a`. tsgit carries the symlink to `n`: a pure rename merges clean and the file's bytes leave the tree; a rename with an edit stops, with other stages (`n` and `n~HEAD`). A gitlink, and a symlink turned into a file, behave alike. Locus: `src/domain/merge/merge-renames.ts`.
+- [x] **32.109** A rename on one side against a type change on the other is merged at the new path — pre-existing, pinned against git 2.56.1. Ours renames `a` to `n`; theirs turns `a` into a symlink. git treats the type change as a delete of the rename's source: modify/delete at `n`, and theirs' symlink stays at `a`. tsgit carries the symlink to `n`: a pure rename merges clean and the file's bytes leave the tree; a rename with an edit stops, with other stages (`n` and `n~HEAD`). A gitlink, and a symlink turned into a file, behave alike. Locus: `src/domain/merge/merge-renames.ts`. · R-1390–R-1402 · design/rename-against-type-change.md
   ```
   git merge (or cherry-pick) side: rc=1  a -> k at stage 0; n at stages 1 and 2, bytes kept
   tsgit:                           kind=merge, clean; n -> k (120000); no a
