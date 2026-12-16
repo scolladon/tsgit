@@ -189,6 +189,11 @@ Rename conflicts stop the merge with git's index stages and files:
 - **rename/add** and **rename/rename (2 to 1)** — the renamed file meets another file at its
   target: an `add-add` conflict between the two, the source deleted.
 - Both sides renaming the source to the **same path** merge it there, three-way.
+- A file both sides renamed to the same path labels its conflict markers with no path (`<<<<<<< HEAD`), as git does. When both sides already hold the same bytes at that path, our side's stage is taken with no content merge.
+- **A rename against a type change.** The other side turned the source into a symlink or gitlink, or back into a regular file. Nothing is content-merged: the other side's entry stays at the old path, and the renamed entry at the new path is a `modify-delete` conflict (stage 1 the base, stage 2 or 3 the renamed file). A symlink and a gitlink are not a type change for this rule: the gitlink moves to the new path and the pair settles as `distinct-types`. When a symlink renamed on one side is turned into a gitlink on the other, which also adds a symlink at the new path, the conflict stays `distinct-types`: git aborts there, so there is no outcome to copy.
+- **Two renames into one path.** Renames run in old-path order, both sides mixed, so which side renames never changes the result. A rename source is content-merged on the trees the directory renames already moved, so a destination taken only through a directory rename holds the merged content.
+- **A split rename whose destination the other side holds.** The source's merged content is staged at both destinations, and the taken one stays in conflict, even when the two sides added the same bytes.
+- **A rename the other side blocks with a directory.** When the new path is a directory on the other side, the file moves to `<path>~<label>` and the directory stays. This holds for a rename/delete, for a split rename and for a renamed file both sides still hold, whose content merges at the moved name. The conflict is `file-directory` (or the content conflict at the moved name, whose `path` is the moved name), the stages follow git's, and the merge stops. A directory rename that would put a file on a path a directory holds leaves the file where it was and stops the merge; one that sends a file back to its own old path makes a `file-location` conflict.
 
 ### Renormalize
 
@@ -231,11 +236,13 @@ A gitlink against a file or a symlink follows the same rules, as in git:
 - **Base.** Its stage 1 goes beside the side of its own kind. A base of a third kind has no stage 1 and no `basePath`.
 - `resolve` and `octopus` move nothing.
 
+An untracked file at a path our side renamed or deleted refuses the merge with `WORKING_TREE_DIRTY` when the merge would put something else there (the path is in `untracked`), as git does; it is no longer removed as a deletion of the merge. This covers `merge`, `cherry-pick`, `revert`, `rebase` and `stash apply`, and applies to a type-changed entry the other side brings back to a path our rename left. A file at a path the index does not track is the user's own and is kept (under `core.ignoreCase`, a path tracked in another case counts as tracked).
+
 An untracked working file at the rename target refuses with `WORKING_TREE_DIRTY` before anything is written (the target lands in the error's `untracked` array, covered by the conflict-wide guard above).
 
 ### File vs directory
 
-When one side holds a file at a path where the other holds a directory, the conflict is `file-directory`. The file is moved to `<path>~<label>` (the side's conflict label, made unique as for `distinct-types`) and the directory's contents stay in place. The index carries the file at stage 2 or 3 under the new name, plus the base entry when there is one.
+When one side holds a file at a path where the other holds a directory, the conflict is `file-directory`. The file is moved to `<path>~<label>` (the side's conflict label) and the directory's contents stay in place. The moved name avoids every file and directory of the base, ours and theirs, so it never lands on a tracked directory; it takes `_0`, `_1`, … until it is free. The conflict carries `path` (the original path), `ourPath` or `theirPath` (where the moved file sits) and, with a base, `basePath`, as a `distinct-types` conflict does. The index carries the file at stage 2 or 3 under the new name, plus the base entry when there is one.
 
 The merge refuses, writing nothing, when:
 
@@ -432,5 +439,5 @@ switch (result.kind) {
 
 - Primitives: [`mergeBase`](../primitives/merge-base.md), [`diffTrees`](../primitives/diff-trees.md)
 - Related commands: [`commit`](commit.md) (clears merge state), [`reset`](reset.md) (`mode: 'hard'` to `ORIG_HEAD` is the manual equivalent of `merge.abort`)
-- Rulings: [R-025](../../RULINGS.md), [R-026](../../RULINGS.md), [R-027](../../RULINGS.md), [R-028](../../RULINGS.md), [R-076](../../RULINGS.md), [R-170](../../RULINGS.md), [R-171](../../RULINGS.md), [R-172](../../RULINGS.md), [R-173](../../RULINGS.md), [R-174](../../RULINGS.md), [R-263](../../RULINGS.md), [R-264](../../RULINGS.md), [R-265](../../RULINGS.md), [R-293](../../RULINGS.md), [R-318](../../RULINGS.md), [R-319](../../RULINGS.md), [R-320](../../RULINGS.md), [R-321](../../RULINGS.md), [R-627](../../RULINGS.md), [R-628](../../RULINGS.md), [R-950](../../RULINGS.md), [R-956](../../RULINGS.md)
+- Rulings: [R-025](../../RULINGS.md), [R-026](../../RULINGS.md), [R-027](../../RULINGS.md), [R-028](../../RULINGS.md), [R-076](../../RULINGS.md), [R-170](../../RULINGS.md), [R-171](../../RULINGS.md), [R-172](../../RULINGS.md), [R-173](../../RULINGS.md), [R-174](../../RULINGS.md), [R-263](../../RULINGS.md), [R-264](../../RULINGS.md), [R-265](../../RULINGS.md), [R-293](../../RULINGS.md), [R-318](../../RULINGS.md), [R-319](../../RULINGS.md), [R-320](../../RULINGS.md), [R-321](../../RULINGS.md), [R-627](../../RULINGS.md), [R-628](../../RULINGS.md), [R-950](../../RULINGS.md), [R-956](../../RULINGS.md), [R-1390](../../RULINGS.md), [R-1391](../../RULINGS.md), [R-1392](../../RULINGS.md), [R-1393](../../RULINGS.md), [R-1394](../../RULINGS.md), [R-1395](../../RULINGS.md), [R-1396](../../RULINGS.md), [R-1397](../../RULINGS.md), [R-1398](../../RULINGS.md), [R-1399](../../RULINGS.md), [R-1400](../../RULINGS.md), [R-1401](../../RULINGS.md), [R-1402](../../RULINGS.md)
 ```
