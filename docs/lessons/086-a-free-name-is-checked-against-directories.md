@@ -3,7 +3,7 @@ subjects:
   - src/domain/merge/**
   - src/application/primitives/**
 phases: [design, implementation, review]
-kind: pitfall
+kind: trap
 trigger: code picks a new path that must not collide with anything tracked
 evidence:
   - src/domain/merge/three-way-tree.ts

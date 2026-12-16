@@ -3,7 +3,7 @@ subjects:
   - src/application/primitives/**
   - src/domain/merge/**
 phases: [implementation, review]
-kind: pitfall
+kind: trap
 trigger: a step rebuilds an options or result object from some of its fields, and a change makes more callers reach that step
 evidence:
   - src/application/primitives/merge-colliding-rename-sources.ts

@@ -2,7 +2,7 @@
 subjects:
   - test/unit/**
 phases: [implementation, validation]
-kind: pitfall
+kind: trap
 trigger: the coverage gate turns red on a file the change does not touch, or passes on one run and fails on the next
 evidence:
   - test/unit/domain/merge/directory-renames.test.ts
