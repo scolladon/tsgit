@@ -921,6 +921,9 @@ const MERGES_OF_THE_WORK_TREE = [
   ...REPLAYS.filter(({ command }) => ['cherry-pick', 'stash apply'].includes(command)),
 ];
 
+/** One file under two cases needs a disk that ignores case. */
+const CASE_BLIND_MERGES = CASE_INSENSITIVE ? MERGES_OF_THE_WORK_TREE : [];
+
 describe.skipIf(!GIT_AVAILABLE)(
   'merge of a rename beside a directory interop',
   { timeout: 60_000 },
@@ -987,9 +990,7 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
-    describe
-      .skipIf(!CASE_INSENSITIVE)
-      .each(MERGES_OF_THE_WORK_TREE.map((consumer) => [consumer.command, consumer] as const))(
+    describe.each(CASE_BLIND_MERGES.map((consumer) => [consumer.command, consumer] as const))(
       'Given %s, where we renamed Q/f to q/f and theirs turned Q into a file',
       (_c, consumer) => {
         describe('When both tools run the command on a disk that ignores case', () => {
