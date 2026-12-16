@@ -1097,6 +1097,56 @@ describe('canNeedSourceMerge', () => {
       });
     });
   });
+
+  describe('Given renames whose sources the other side left as they were', () => {
+    describe('When a source merge is asked about', () => {
+      it.each([
+        ['ours renamed', { ours: RENAME, theirs: [] }, [NEW, OLD]],
+        ['theirs renamed', { ours: [], theirs: RENAME }, [OLD, NEW]],
+      ] as const)('Then none can be needed, where %s', (_who, renames, [our, their]) => {
+        // Arrange
+        const idAt = (path: FilePath): ObjectId => (path === NEW ? ID_EDIT : ID_BASE);
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[our, idAt(our)]]);
+        const theirs = tree([[their, idAt(their)]]);
+        const sut = canNeedSourceMerge;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given theirs renamed two files, and both sides changed only one of them', () => {
+    describe('When a source merge is asked about', () => {
+      it('Then one can be needed', () => {
+        // Arrange
+        const base = tree([
+          [OLD, ID_BASE],
+          ['q', ID_BASE],
+        ]);
+        const ours = tree([
+          [OLD, ID_OTHER],
+          ['q', ID_BASE],
+        ]);
+        const theirs = tree([
+          [NEW, ID_EDIT],
+          ['r', ID_EDIT],
+        ]);
+        const theirRenames = [...RENAME, { oldPath: 'q' as FilePath, newPath: 'r' as FilePath }];
+        const sut = canNeedSourceMerge;
+
+        // Act
+        const result = sut(base, ours, theirs, { ours: [], theirs: theirRenames });
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
 });
 
 describe('takenSplits', () => {

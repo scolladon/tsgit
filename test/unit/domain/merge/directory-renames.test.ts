@@ -649,6 +649,43 @@ describe('applyDirectoryRenames', () => {
       });
     });
 
+    describe('When the returning side renamed another file too', () => {
+      const elsewhere = rename('x', 'y');
+      const withOther = tree('dir/a', 'dir/b', 'newdir/c', 'newdir/k', 'x');
+      const returned = tree('dir/a', 'dir/b', 'dir/c', 'newdir/k', 'y');
+      const moved = tree('newdir/a', 'newdir/b', 'newdir/c', 'newdir/k', 'x');
+
+      it('Then only our other rename is left where ours returns', () => {
+        // Arrange
+        const sut = applyDirectoryRenames;
+
+        // Act
+        const result = sut(withOther, returned, moved, {
+          ours: [back, elsewhere],
+          theirs: DIR_MOVE,
+          directoryRenames: 'conflict',
+        });
+
+        // Assert
+        expect(result.renames).toMatchObject({ ours: [elsewhere], theirs: DIR_MOVE });
+      });
+
+      it('Then only their other rename is left where theirs returns', () => {
+        // Arrange
+        const sut = applyDirectoryRenames;
+
+        // Act
+        const result = sut(withOther, moved, returned, {
+          ours: DIR_MOVE,
+          theirs: [back, elsewhere],
+          directoryRenames: 'conflict',
+        });
+
+        // Assert
+        expect(result.renames).toMatchObject({ ours: DIR_MOVE, theirs: [elsewhere] });
+      });
+    });
+
     describe('When the returning side is theirs and ours renamed the source elsewhere', () => {
       it('Then their rename stands, onto its own source', () => {
         // Arrange

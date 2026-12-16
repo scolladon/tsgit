@@ -283,6 +283,25 @@ describe('mergeCollidingRenameSources — a split rename whose new path is taken
     });
   });
 
+  describe('Given a split whose source merges clean to ours, at ours’ mode', () => {
+    describe('When its source is merged', () => {
+      it('Then both renames carry ours', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { base, ours, theirs, ids } = await takenSplit(ctx);
+        const { merger } = merging({ status: 'clean', bytes: encode('ours\n'), id: ids.edited });
+        const sut = mergeCollidingRenameSources;
+
+        // Act
+        const result = await sut(ctx, { base, ours, theirs }, SPLIT, merger);
+
+        // Assert
+        expect(await storedText(ctx, result.ours[0]?.mergedSource?.id)).toBe('ours\n');
+        expect(await storedText(ctx, result.theirs[0]?.mergedSource?.id)).toBe('ours\n');
+      });
+    });
+  });
+
   describe('Given a split whose binary source keeps ours at ours’ mode', () => {
     describe('When its source is merged', () => {
       it('Then the renames come back as they were', async () => {
