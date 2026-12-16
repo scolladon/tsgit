@@ -221,7 +221,7 @@ paired as a rename, so git gives a modify/delete at `a` and a one-sided `n~HEAD`
 | ours renamed, `n` edited (B1, B2) | refuses, lists `n` | same |
 | ours renamed, `n` deleted on disk | conflict at `n~HEAD` | throws / clean for B9 |
 | theirs renames, `a` edited (B1, B2) | refuses, lists `a` | same |
-| untracked `n~<label>`, a file or a directory with files | refuses, lists it | fails over `n` or `n/x` instead; B9 may merge clean |
+| untracked `n~<label>`, a file or a directory with files; not B9, whose file goes to `n~HEAD~HEAD` and which git answers with a conflict | refuses, lists it | fails over `n` or `n/x` instead |
 | theirs renames, `n/x` edited or an untracked `n/y` | conflict at `n~side`; the local file is left alone | refuses / clean for B9 |
 | B10, untracked `n~<label>` | refuses, lists it | merges clean |
 
@@ -271,7 +271,7 @@ The exception is `rebase-merge/patch` when a directory stands in the way of a fi
 no rename at all, so it is out of scope.
 
 The prototype was a copy of `src` outside the repository. With changes 1 to 6, every merge row above
-matched but the abort row (R-1392) and the marker label of B18 on a same-line edit (see Out of scope). All earlier rows ran again: none regressed, and the rename/delete
+matched but the abort row (R-1392). All earlier rows ran again: none regressed, and the rename/delete
 control beside `n/x` turned right. The merge, distinct-types, rebase, stash, cherry-pick,
 revert, pull and auto-merge interop suites passed (44 files, 2 813 tests). Three unit tests failed;
 they are listed under Test strategy.
@@ -341,8 +341,9 @@ n = add/add(ours n, theirs b)  n = merge at n of (ours n, merge of b), never cle
 - `renameRename` records `rename-rename` at a destination the opposite side holds (T4, T7). This line
   ships in P2 with the rest of the path conflicts.
 - The merged content of `b` must be stored before the merge at `n`, as a rename/add source is today.
-  `collidingSourceMerges` also lists these splits, and `mergeCollidingRenameSources` hands the result
-  to both renames as `mergedSource`. Two ids that settle need no content merge. A binary conflict
+  `takenSplits`, a separate internal function of `merge-renames.ts`, lists these splits next to
+  `collidingSourceMerges`, and `mergeCollidingRenameSources` hands the result to both renames as
+  `mergedSource`. Two ids that settle need no content merge. A binary conflict
   that keeps ours leaves each side as it is, as `isOursUntouched` does now.
 - Eight more rows pin it: both destinations taken, a content conflict, a binary, a mode-only change.
 
@@ -395,18 +396,11 @@ settle the same three entries at `moved`               resolvePath, as for any p
 
 ### Size
 
-Prototype lines added in `src`, before formatting:
-
-| Change | Lines |
-|---|---|
-| 1 to 3 | 66 |
-| 4 | 39 |
-| 5 | 22 on top of 1 to 4; 24 alone |
-| 6 | 32 |
-| **Total** | **159 added, 25 removed** |
-
-Files: `merge-renames.ts`, `three-way-tree.ts`, `file-directory.ts`, `virtual-ancestor.ts`,
-`merge-colliding-rename-sources.ts`, `split-rename-blobs.ts`.
+Shipped, in `src`: 704 lines added and 151 removed over 11 files (the prototype's 159 added and 25
+removed covered changes 1 to 6 only; the review rulings below account for the rest). Files:
+`merge-renames.ts`, `three-way-tree.ts`, `directory-renames.ts`, `file-directory.ts`,
+`virtual-ancestor.ts`, `merge-types.ts`, `merge-colliding-rename-sources.ts`, `split-rename-blobs.ts`,
+`detect-merge-renames.ts`, `build-content-merger.ts`, `find-would-overwrite.ts`.
 
 ### Folded beside the brief
 
@@ -518,7 +512,7 @@ before it.
 **P4 — taken split (change 4).** `fix(merge):`
 - Red: the whole state of T7, then T8 and T5. T4 already matches after P3 and stays green.
 - `merge-renames.ts`: `renameRename` (162), `recordSplit` (182), `collidingSourceMerges` (344),
-  `CollidingSourceMerge`, `MergeRename.mergedSource`.
+  `takenSplits`, `CollidingSourceMerge`, `MergeRename.mergedSource`.
 - `src/application/primitives/merge-colliding-rename-sources.ts`: `mergeSource`,
   `mergeCollidingRenameSources(ctx, trees, renames, contentMerger)`.
 
@@ -565,11 +559,28 @@ mode, and `test/integration/merge-renames-interop.test.ts` (`buildScenario`, `co
 - **Platforms.** Symlink files and mode changes skip on Windows. Gitlinks go in by `update-index
   --cacheinfo`. `rebase -r` rows need a pinned clock.
 
+## Added in review
+
+- R-1395: a rename source is content-merged for a taken destination on the trees directory renames
+  already moved (`merge-colliding-rename-sources.ts` runs `applyDirectoryRenames` first).
+- R-1396: a conflict in a file both sides renamed to one path labels its markers without a path
+  (`build-content-merger.ts`). The marker-label divergence of B18 is gone.
+- R-1397: a rename destination both sides held alike takes our stage with no content merge: clean for
+  a rename/add, still in conflict for a split rename.
+- R-1398: two conflicting symlinks in the inner merge of a virtual base settle to the base
+  (`virtual-ancestor.ts`).
+- R-1399: a directory rename leaves an addition where it is and stops the merge when a directory
+  stands at its new path (`directory-renames.ts`).
+- R-1400: a file a directory rename sends back to its own old path moves there as a file location
+  conflict, instead of counting its source as in the way.
+- R-1401: the moved name `<path>~<label>` avoids every file and directory of the three trees, as git's
+  `unique_path` does, so it never lands on a tracked directory.
+- R-1402: an untracked file standing where our side renamed or deleted a path refuses the merge,
+  cherry-pick or stash apply that would put something else there, instead of being removed
+  (`find-would-overwrite.ts`). Breaking.
+
 ## Out of scope
 
-- **The marker label of a directory-renamed path.** B18 with a same-line edit labels the renaming side
-  `e/n` where git prints `d/n`. Stages and paths match. It happens with no directory in the way and is
-  already in `docs/known-divergences.md`.
 - **`rebase-merge/patch` beside a file/directory conflict.** git leaves the blocked path out of the
   patch; tsgit writes it. It differs with no rename.
 - **Rename detection.** git and tsgit paired the same renames in every row.
