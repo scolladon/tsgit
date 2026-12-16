@@ -918,7 +918,6 @@ function withLocated(
   renamed: ReadonlyMap<FilePath, SidePaths>,
   located: ReadonlyMap<FilePath, SidePaths>,
 ): ReadonlyMap<FilePath, SidePaths> {
-  if (located.size === 0) return renamed;
   const all = new Map(located);
   for (const [path, held] of renamed) {
     const from = located.get(path) ?? held;

@@ -159,6 +159,7 @@ const trackedDeletions = async (
   byPath: ReadonlyMap<FilePath, IndexEntry>,
 ): Promise<ReadonlyArray<FilePath>> => {
   const tracked = [...removed].filter((path) => byPath.has(path));
+  // Stryker disable next-line ConditionalExpression: equivalent — with every removed path tracked, the folded filter keeps them all in the same order; the return only saves a config read and a fold.
   if (tracked.length === removed.size) return tracked;
   if ((await readConfig(ctx)).core?.ignoreCase !== true) return tracked;
   const folded = new Set([...byPath.keys()].map(asciiLower));
