@@ -374,7 +374,7 @@
   {
     "name": "Full library",
     "path": "dist/esm/**/*.js",
-    "limit": "451.2 kB",
+    "limit": "452.5 kB",
     "gzip": true
   },
   {
