@@ -840,7 +840,7 @@
       "output": []
     },
     "check:deps": {
-      "command": "sh -c 'npm outdated || ! npm outdated 2>/dev/null | tail -n +2 | grep -v \"^@ls-lint/ls-lint \" | grep -v \"^typescript \" | grep -v \"^knip \" | grep -v \"^vitest \" | grep -v \"^@vitest/coverage-v8 \" | grep -v \"^@cloudflare/workers-types \" | grep -v \"^@playwright/test \" | grep -q .'",
+      "command": "sh -c 'npm outdated || ! npm outdated 2>/dev/null | tail -n +2 | grep -v \"^@ls-lint/ls-lint \" | grep -v \"^typescript \" | grep -v \"^knip \" | grep -v \"^vitest \" | grep -v \"^@vitest/coverage-v8 \" | grep -v \"^@cloudflare/workers-types \" | grep -v \"^@playwright/test \" | grep -v \"^fast-check \" | grep -v \"^rollup \" | grep -q .'",
       "files": [
         "package.json",
         "package-lock.json"
@@ -1381,11 +1381,11 @@
     "dependency-cruiser": "18.9.1",
     "fast-check": "4.11.0",
     "husky": "9.1.7",
-    "isomorphic-git": "1.45.12",
-    "jscpd": "5.4.3",
+    "isomorphic-git": "1.45.14",
+    "jscpd": "5.4.4",
     "knip": "6.33.0",
     "lint-staged": "17.7.0",
-    "minimatch": "11.0.13",
+    "minimatch": "11.0.18",
     "rollup": "4.71.1",
     "rollup-plugin-dts": "6.5.1",
     "rollup-plugin-visualizer": "7.3.0",
@@ -1394,6 +1394,6 @@
     "typescript": "6.0.3",
     "vitest": "4.1.11",
     "wireit": "0.15.0",
-    "wrangler": "4.173.1"
+    "wrangler": "4.176.0"
   }
 }

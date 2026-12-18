@@ -116,6 +116,15 @@ const sourcePath = ({ oldPath }: DeleteChange): FilePath => oldPath;
 const similarityOptions = ({ limit, threshold }: SidePass): RenameDetectOptions =>
   threshold === undefined ? { limit } : { limit, threshold };
 
+/** An untouched source's rename merges as its delete and add would, unless a directory rename moves it on. */
+const matteringRename = (
+  pass: SidePass,
+  relevant: ReadonlySet<FilePath>,
+): ((rename: RenameChange) => boolean) => {
+  const leaving = locationRelevant({ ...pass, side: pass.other, other: pass.side });
+  return ({ oldPath, newPath }) => relevant.has(oldPath) || underAny(newPath, leaving);
+};
+
 /**
  * `diffcore_rename_extended`: the exact pass pairs every deleted path, then
  * only the relevant sources it left go on to the similarity pass.
@@ -131,10 +140,9 @@ const sideRenames = async (ctx: Context, pass: SidePass): Promise<SideRenames> =
     (change) => change.type === 'add' || (change.type === 'delete' && relevant.has(change.oldPath)),
   );
   const similar = await detectSimilarityRenames(ctx, { changes: left }, similarityOptions(pass));
-  // An untouched source's rename merges as its delete and add would: only relevant ones are kept.
   const renames = [...exact.changes, ...similar.changes]
     .filter(isRename)
-    .filter((rename) => relevant.has(rename.oldPath));
+    .filter(matteringRename(pass, relevant));
   return {
     renames: sortByPath(renames, primaryPath).map(toMergeRename),
     neededLimit: neededLimit(left, pass.limit),

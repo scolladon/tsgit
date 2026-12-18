@@ -339,6 +339,66 @@ describe('buildContentMerger', () => {
     });
   });
 
+  describe('Given a path both sides hold where a rename put it', () => {
+    describe('When the base holds it there too', () => {
+      it('Then the marker labels name no path', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = buildContentMerger(ctx, { ours: 'HEAD', theirs: 'side', base: 'abc1234' });
+        const mergeCtx = await mergeCtxFor(ctx, {
+          base: 'a\nb\nc\n',
+          ours: 'a\nX\nc\n',
+          theirs: 'a\nY\nc\n',
+          path: 'big2',
+        });
+        const held = 'big2' as FilePath;
+        const sidePaths = { base: held, ours: held, theirs: held };
+
+        // Act
+        const result = await sut(
+          { ...mergeCtx, sidePaths },
+          undefined,
+          new Uint8Array(0),
+          new Uint8Array(0),
+        );
+
+        // Assert
+        const text = result.status === 'conflict' ? dec(result.markedBytes) : '';
+        expect(text).toContain('<<<<<<< HEAD\n');
+        expect(text).toContain('>>>>>>> side\n');
+      });
+    });
+
+    describe('When the base held it elsewhere', () => {
+      it('Then the marker labels name their side path', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = buildContentMerger(ctx, { ours: 'HEAD', theirs: 'side', base: 'abc1234' });
+        const mergeCtx = await mergeCtxFor(ctx, {
+          base: 'a\nb\nc\n',
+          ours: 'a\nX\nc\n',
+          theirs: 'a\nY\nc\n',
+          path: 'big2',
+        });
+        const held = 'big2' as FilePath;
+        const sidePaths = { base: 'big' as FilePath, ours: held, theirs: held };
+
+        // Act
+        const result = await sut(
+          { ...mergeCtx, sidePaths },
+          undefined,
+          new Uint8Array(0),
+          new Uint8Array(0),
+        );
+
+        // Assert
+        const text = result.status === 'conflict' ? dec(result.markedBytes) : '';
+        expect(text).toContain('<<<<<<< HEAD:big2\n');
+        expect(text).toContain('>>>>>>> side:big2\n');
+      });
+    });
+  });
+
   describe('Given an external driver and a renamed path', () => {
     describe('When merging', () => {
       it('Then the driver receives each side label with its path', async () => {

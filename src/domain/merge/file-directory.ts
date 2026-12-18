@@ -26,6 +26,13 @@ function addAncestors(directories: Set<string>, path: FilePath): void {
   }
 }
 
+/** Every directory above one of `paths`. */
+export function directoriesAbove(paths: Iterable<FilePath>): ReadonlySet<string> {
+  const directories = new Set<string>();
+  for (const path of paths) addAncestors(directories, path);
+  return directories;
+}
+
 function isKept([base, our, their]: PathEntries): boolean {
   if (our !== undefined && their !== undefined) return true;
   const present = our ?? their;
@@ -35,14 +42,16 @@ function isKept([base, our, their]: PathEntries): boolean {
 /**
  * A path the merge keeps puts a directory where either side may hold a file.
  * A side never holds a file above its own paths, except where a rename carried
- * the other side's path under it; a path the merge deletes leaves no directory.
+ * the other side's path under it; a path the merge deletes leaves no directory,
+ * unless the caller keeps it: a rename/delete conflict holds the renamed file there.
  */
 export function directoryBlockers(
   rows: ReadonlyArray<readonly [FilePath, PathEntries]>,
+  keeps: (path: FilePath) => boolean,
 ): DirectoryBlockers {
   const blockers = { our: new Set<string>(), their: new Set<string>() };
   for (const [path, entries] of rows) {
-    if (!isKept(entries)) continue;
+    if (!isKept(entries) && !keeps(path)) continue;
     addAncestors(blockers.our, path);
     addAncestors(blockers.their, path);
   }

@@ -70,6 +70,13 @@ workflow" / "the usual flow" resolve here (see CLAUDE.md §Development Workflow)
   devDependency; its `usePlaywrightValidDescribeCallback` rule reads tsgit's own `describe`
   command (`describe(ctx, commitId, { … })`) as a test block, so that one rule is `off` in
   `biome.json` — not a code suppression.
+  **`rollup` is held at 4.x**: rollup 5.0.0 is a major, and `rollup-plugin-dts` (6.5.1) and
+  `rollup-plugin-visualizer` (7.3.0) still declare `rollup` `^3 || ^4` as their peer, so the
+  bump breaks the install's peer graph. Unpin once both plugins accept 5.x.
+  **`fast-check` is held at 4.x**: 5.0.0 drops the default export, and 272 test files import it
+  as `import fc from 'fast-check'`: every property suite fails to load after the bump. Unpin in
+  its own PR, which rewrites those imports to `import * as fc` and nothing else, so a property
+  failure there is attributable to the bump alone.
   `@types/node` was skipped while DefinitelyTyped pointed the `latest` dist-tag at the LTS
   line (`22.20.2`) and this repo tracked the 26.x stream: `npm outdated` compares the
   installed version against `latest`, so no bump could clear the row. By 2026-11-25 `latest`

@@ -652,7 +652,15 @@ done
 # 1 635 337 B, 9 B over the old cap, attributable to the refused --rebase-merges reset step
 # keeping rewritten-list as git does — runtime code in every distribution form, none removable
 # without dropping the behaviour.
-SIZE_CAP=$((1598 * 1024))
+# Raised 1598 -> 1602 KiB by the rename-against-type-change arms: the measured pack landed at
+# 1 638 553 B, 2 201 B over the old cap, attributable to the type-change, taken-split and
+# directory-in-the-way arms of the rename merge — runtime code in every distribution form,
+# none removable without dropping the behaviour.
+# Raised 1602 -> 1604 KiB by the same run's review folds: the measured pack landed at
+# 1 640 532 B, 84 B over the old cap, attributable to the source merge after directory renames,
+# the rename back to its own source and the untracked-file refusal — runtime code in every
+# distribution form, none removable without dropping the behaviour.
+SIZE_CAP=$((1604 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders

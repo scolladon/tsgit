@@ -7,6 +7,7 @@
  * back as each rename's `mergedSource`.
  */
 import type { FlatTree, FlatTreeEntry } from '../../domain/diff/flat-tree.js';
+import { applyDirectoryRenames } from '../../domain/merge/directory-renames.js';
 import {
   type CollidingSourceMerge,
   type ContentMerger,
@@ -14,14 +15,22 @@ import {
   type MergeRename,
   type MergeRenames,
 } from '../../domain/merge/index.js';
-import type { ObjectId } from '../../domain/objects/index.js';
+import {
+  canNeedSourceMerge,
+  type TakenSplit,
+  takenSplits,
+} from '../../domain/merge/merge-renames.js';
+import type { FilePath, ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { writeObject } from './write-object.js';
 
-interface MergeTrees {
-  readonly base: FlatTree | undefined;
+interface MergeSides {
   readonly ours: FlatTree;
   readonly theirs: FlatTree;
+}
+
+interface MergeTrees extends MergeSides {
+  readonly base: FlatTree | undefined;
 }
 
 // The merger reads each side's bytes through the ids on the merge context.
@@ -38,20 +47,66 @@ const mergeSource = async (
   return { id, mode };
 };
 
+/** A binary the merge leaves as ours, at ours' mode, leaves both sides as they are. */
+const splitEntry = async (
+  ctx: Context,
+  split: TakenSplit,
+  contentMerger: ContentMerger,
+): Promise<FlatTreeEntry | undefined> => {
+  if (split.settled !== undefined) return { id: split.settled, mode: split.mode };
+  const result = await contentMerger(split.merge, UNREAD, UNREAD, UNREAD);
+  if (
+    result.status === 'conflict' &&
+    result.id === split.merge.ourId &&
+    split.mode === split.merge.ourMode
+  )
+    return undefined;
+  const content = result.status === 'clean' ? result.bytes : result.markedBytes;
+  const id = await writeObject(ctx, { type: 'blob', content, id: '' as ObjectId });
+  return { id, mode: split.mode };
+};
+
+/** The merged content of each source whose rename meets a taken destination on these trees, by its path. */
+const mergedSources = async (
+  ctx: Context,
+  base: FlatTree,
+  { ours, theirs }: MergeSides,
+  renames: MergeRenames,
+  contentMerger: ContentMerger,
+): Promise<ReadonlyMap<FilePath, FlatTreeEntry>> => {
+  const merged = new Map<FilePath, FlatTreeEntry>();
+  for (const merge of collidingSourceMerges(base, ours, theirs, renames))
+    merged.set(merge.rename.oldPath, await mergeSource(ctx, merge, contentMerger));
+  for (const split of takenSplits(base, ours, theirs, renames)) {
+    const entry = await splitEntry(ctx, split, contentMerger);
+    if (entry !== undefined) merged.set(split.merge.path, entry);
+  }
+  return merged;
+};
+
+const withMergedSources = (
+  renames: ReadonlyArray<MergeRename>,
+  merged: ReadonlyMap<FilePath, FlatTreeEntry>,
+): ReadonlyArray<MergeRename> =>
+  renames.map((rename) => {
+    const mergedSource = merged.get(rename.oldPath);
+    return mergedSource === undefined ? rename : { ...rename, mergedSource };
+  });
+
 export const mergeCollidingRenameSources = async (
   ctx: Context,
   { base, ours, theirs }: MergeTrees,
   renames: MergeRenames,
   contentMerger: ContentMerger,
 ): Promise<MergeRenames> => {
-  const merges = collidingSourceMerges(base, ours, theirs, renames);
-  if (merges.length === 0) return renames;
-  const merged = new Map<MergeRename, FlatTreeEntry>();
-  for (const merge of merges)
-    merged.set(merge.rename, await mergeSource(ctx, merge, contentMerger));
-  const resolve = (rename: MergeRename): MergeRename => {
-    const mergedSource = merged.get(rename);
-    return mergedSource === undefined ? rename : { ...rename, mergedSource };
+  if (base === undefined || !canNeedSourceMerge(base, ours, theirs, renames)) return renames;
+  // ort moves paths along directory renames first: that alone can take a destination, or free one.
+  const located = applyDirectoryRenames(base, ours, theirs, renames);
+  const merged = await mergedSources(ctx, base, located, located.renames, contentMerger);
+  if (merged.size === 0) return renames;
+  return {
+    ...renames,
+    ours: withMergedSources(renames.ours, merged),
+    theirs: withMergedSources(renames.theirs, merged),
   };
-  return { ours: renames.ours.map(resolve), theirs: renames.theirs.map(resolve) };
 };

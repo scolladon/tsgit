@@ -26,21 +26,22 @@ export interface MergeConflict {
   readonly conflictContent?: Uint8Array;
   readonly contentVerdict?: 'clean' | 'content' | 'binary';
   /**
-   * Three-way-merged mode for `content` and `file-location` conflicts (theirs'
+   * Three-way-merged mode for `content`, `file-location`, `rename-delete` and
+   * `rename-rename` conflicts (theirs'
    * mode when only theirs diverged from the base, ours' otherwise). The working
    * tree is materialised with this mode; the per-side stage entries keep their own.
    */
   readonly mergedMode?: FileMode;
   /**
-   * Blob settled without a content merge, when only the modes clash or a directory
-   * rename moved the file; the file holds it, the stages keep their own.
+   * Blob settled without a content merge, when only the modes clash, a directory
+   * rename moved the file, or a rename recorded a conflict on the path; the file holds it, the stages keep their own.
    */
   readonly mergedId?: ObjectId;
-  /** Recorded path for our side; populated only on `distinct-types` conflicts. */
+  /** Recorded path for our side; populated only on `distinct-types` and `file-directory` conflicts. */
   readonly ourPath?: FilePath;
-  /** Recorded path for their side; populated only on `distinct-types` conflicts. */
+  /** Recorded path for their side; populated only on `distinct-types` and `file-directory` conflicts. */
   readonly theirPath?: FilePath;
-  /** Recorded path of the base's stage-1 entry; populated only on `distinct-types` conflicts that have a base. */
+  /** Recorded path of the base's stage-1 entry; populated only on `distinct-types` and `file-directory` conflicts that have a base. */
   readonly basePath?: FilePath;
 }
 

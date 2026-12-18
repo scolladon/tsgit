@@ -24,6 +24,7 @@ import type { MergeConflict, MergeOutcome } from '../../domain/merge/index.js';
 import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { FILE_MODE } from '../../domain/objects/file-mode.js';
 import type { FileMode, FilePath, ObjectId } from '../../domain/objects/index.js';
+import { asciiLower } from '../../domain/pretty/ascii.js';
 import type { SparseMatcher } from '../../domain/sparse/index.js';
 import type { Context } from '../../ports/context.js';
 import {
@@ -32,6 +33,7 @@ import {
   isWorkingTreeModified,
   scopeOf,
 } from './compare-working-tree-entry.js';
+import { readConfig } from './config-read.js';
 import type { IndexMtime } from './internal/is-entry-stat-clean.js';
 import { joinPath } from './internal/join-working-tree-path.js';
 import {
@@ -147,18 +149,36 @@ const NO_RESULT_MODES: ReadonlyMap<FilePath, FileMode> = new Map();
 // A path no outcome gives a tree mode is a conflict's recorded side path: it is written as a file.
 const CONFLICT_WRITE_MODE = FILE_MODE.REGULAR;
 
-const clashScopeOf = (
+/**
+ * The merge deletes only what the index tracks: a file standing where our side let one go is the
+ * user's own. Under `core.ignoreCase` a path tracked in another case is the same file.
+ */
+const trackedDeletions = async (
+  ctx: Context,
+  removed: ReadonlySet<FilePath>,
+  byPath: ReadonlyMap<FilePath, IndexEntry>,
+): Promise<ReadonlyArray<FilePath>> => {
+  const tracked = [...removed].filter((path) => byPath.has(path));
+  // Stryker disable next-line ConditionalExpression: equivalent — with every removed path tracked, the folded filter keeps them all in the same order; the return only saves a config read and a fold.
+  if (tracked.length === removed.size) return tracked;
+  if ((await readConfig(ctx)).core?.ignoreCase !== true) return tracked;
+  const folded = new Set([...byPath.keys()].map(asciiLower));
+  return [...removed].filter((path) => folded.has(asciiLower(path)));
+};
+
+const clashScopeOf = async (
   ctx: Context,
   removed: ReadonlySet<FilePath>,
   scanner: LeadingPathScanner,
   byPath: ReadonlyMap<FilePath, IndexEntry>,
   indexMtime: IndexMtime | undefined,
-): ClashScope => {
+): Promise<ClashScope> => {
   // Stryker disable next-line StringLiteral: equivalent — the caller built the leading-path scanner from this same ctx first, and that requireWorkTree throws before this label can.
   const workdir = requireWorkTree(ctx, 'findWouldOverwrite');
+  const leaving = await trackedDeletions(ctx, removed, byPath);
   return {
     workdir,
-    removed: new Set([...removed].map((path) => joinPath(workdir, path))),
+    removed: new Set(leaving.map((path) => joinPath(workdir, path))),
     isIgnoredPath: createIgnoredProbe(ctx),
     scanner,
     tracked: async (path) => {
@@ -249,8 +269,9 @@ const lossAt = async (
  * paths modified vs the stage-0 index, or standing beneath a regular file, go to
  * `localChanges`; index-absent paths whose spot is held (the path itself or a
  * leading component, named in place) go to `untracked`. `removed` lists the
- * paths the merge deletes, which never clash; a tracked one that a directory
- * holding untracked files now occupies is `untracked`, as git's `lose-untracked`.
+ * paths the merge deletes: one the index tracks never clashes, unless a directory
+ * holding untracked files now occupies it, which is `untracked`, as git's
+ * `lose-untracked`; a file at one it does not track is the user's own.
  * Any other tracked path is reported as a local change only.
  * `resultModes` gives the mode each added path takes; an added gitlink never
  * counts a directory at its path as untracked data.
@@ -276,7 +297,7 @@ export const findWouldOverwrite = async (
     executableBit: await readExecutableBitTrust(ctx),
     statCheck: await readStatCheck(ctx),
   };
-  const clashScope = clashScopeOf(ctx, removed, scanner, byPath, currentIndex.indexMtime);
+  const clashScope = await clashScopeOf(ctx, removed, scanner, byPath, currentIndex.indexMtime);
   const found = { localChanges: [] as FilePath[], untracked: [] as FilePath[] };
   for (const path of paths) {
     const entry = byPath.get(path);

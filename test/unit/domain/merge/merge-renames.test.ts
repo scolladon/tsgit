@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { FlatTree, FlatTreeEntry } from '../../../../src/domain/diff/flat-tree.js';
 import {
   applyMergeRenames,
+  canNeedSourceMerge,
   collidingSourceMerges,
   type MergeRenames,
   NO_MERGE_RENAMES,
+  takenSplits,
 } from '../../../../src/domain/merge/merge-renames.js';
 import type { FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
@@ -47,6 +49,18 @@ describe('applyMergeRenames', () => {
         expect(result.theirs).toBe(ours);
         expect(result.vacated.size).toBe(0);
         expect(result.sidePaths.size).toBe(0);
+      });
+
+      it('Then no path is marked as a conflict', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, base, base, NO_MERGE_RENAMES);
+
+        // Assert
+        expect(result.pathConflicts.size).toBe(0);
       });
     });
   });
@@ -287,6 +301,24 @@ describe('applyMergeRenames', () => {
           },
         ]);
       });
+
+      it('Then no path is marked as a conflict while both destinations are free', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[NEW, ID_EDIT]]);
+        const theirs = tree([['other' as FilePath, ID_OTHER]]);
+        const renames: MergeRenames = {
+          ours: RENAME,
+          theirs: [{ oldPath: OLD, newPath: 'other' as FilePath }],
+        };
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect(result.pathConflicts.size).toBe(0);
+      });
     });
   });
 
@@ -311,6 +343,27 @@ describe('applyMergeRenames', () => {
 
         // Assert
         expect(result.splitRenames).toEqual([]);
+      });
+
+      it('Then our destination is marked as a rename/rename conflict', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[NEW, ID_EDIT]]);
+        const theirs = tree([
+          ['other', ID_OTHER],
+          [NEW, ID_ADDED],
+        ]);
+        const renames: MergeRenames = {
+          ours: RENAME,
+          theirs: [{ oldPath: OLD, newPath: 'other' as FilePath }],
+        };
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect([...result.pathConflicts]).toEqual([[NEW, 'rename-rename']]);
       });
     });
   });
@@ -341,6 +394,27 @@ describe('applyMergeRenames', () => {
         expect(result.theirs?.entries.get('other' as FilePath)?.id).toBe(ID_OTHER);
         expect(result.splitRenames).toEqual([]);
       });
+
+      it('Then their destination is marked as a rename/rename conflict', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([
+          [NEW, ID_EDIT],
+          ['other', ID_ADDED],
+        ]);
+        const theirs = tree([['other' as FilePath, ID_OTHER]]);
+        const renames: MergeRenames = {
+          ours: RENAME,
+          theirs: [{ oldPath: OLD, newPath: 'other' as FilePath }],
+        };
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect([...result.pathConflicts]).toEqual([['other' as FilePath, 'rename-rename']]);
+      });
     });
   });
 
@@ -361,7 +435,7 @@ describe('applyMergeRenames', () => {
         expect(listed(result.ours)).toEqual([[NEW, entry(ID_EDIT)]]);
         expect(listed(result.theirs)).toEqual([[NEW, entry(ID_OTHER)]]);
         expect([...result.vacated]).toEqual([OLD]);
-        expect(result.sidePaths.get(NEW)).toEqual({ base: OLD, ours: NEW, theirs: NEW });
+        expect(result.sidePaths.get(NEW)).toEqual({ base: NEW, ours: NEW, theirs: NEW });
         expect(result.forced.size).toBe(0);
       });
     });
@@ -439,6 +513,200 @@ describe('applyMergeRenames — rename onto an addition over a deleted source', 
         // Assert
         expect(listed(result.base)).toEqual([[OLD, entry(ID_BASE)]]);
         expect(result.vacated.size).toBe(0);
+      });
+
+      it('Then the target is marked as a rename/delete conflict', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[NEW, ID_OTHER]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, tree([[NEW, ID_BASE]]), { ours: [], theirs: RENAME });
+
+        // Assert
+        expect([...result.pathConflicts]).toEqual([[NEW, 'rename-delete']]);
+      });
+    });
+  });
+});
+
+describe('applyMergeRenames — a rename against a type change', () => {
+  const link = (id: ObjectId): FlatTreeEntry => ({ id, mode: FILE_MODE.SYMLINK });
+  const gitlink = (id: ObjectId): FlatTreeEntry => ({ id, mode: FILE_MODE.GITLINK });
+  const executable = (id: ObjectId): FlatTreeEntry => ({ id, mode: FILE_MODE.EXECUTABLE });
+  const holding = (pairs: ReadonlyArray<readonly [FilePath, FlatTreeEntry]>): FlatTree => ({
+    entries: new Map(pairs),
+  });
+
+  const TYPE_CHANGES = [
+    { what: 'a file into a symlink', renamed: entry(ID_BASE), changed: link(ID_OTHER) },
+    { what: 'a symlink into a file', renamed: link(ID_BASE), changed: entry(ID_OTHER) },
+    { what: 'a file into a gitlink', renamed: entry(ID_BASE), changed: gitlink(ID_OTHER) },
+  ];
+
+  describe.each(TYPE_CHANGES)(
+    'Given one side renamed a source and the other turned $what',
+    (row) => {
+      describe.each([
+        { destination: 'free', added: [] },
+        { destination: 'taken', added: [[NEW, entry(ID_ADDED)] as const] },
+      ])('When the renames are applied over a $destination destination', ({ added }) => {
+        const base = holding([[OLD, row.renamed]]);
+        const renamingTree = holding([[NEW, row.renamed]]);
+        const otherTree = holding([[OLD, row.changed], ...added]);
+
+        it('Then only the base moves when ours renames', () => {
+          // Arrange
+          const sut = applyMergeRenames;
+
+          // Act
+          const result = sut(base, renamingTree, otherTree, { ours: RENAME, theirs: [] });
+
+          // Assert
+          expect(listed(result.base)).toEqual([[NEW, row.renamed]]);
+          expect(listed(result.ours)).toEqual(listed(renamingTree));
+          expect(listed(result.theirs)).toEqual(listed(otherTree));
+          expect(result.vacated.size).toBe(0);
+          expect([...result.sidePaths]).toEqual([[NEW, { base: OLD, ours: NEW, theirs: NEW }]]);
+        });
+
+        it('Then only the base moves when theirs renames', () => {
+          // Arrange
+          const sut = applyMergeRenames;
+
+          // Act
+          const result = sut(base, otherTree, renamingTree, { ours: [], theirs: RENAME });
+
+          // Assert
+          expect(listed(result.base)).toEqual([[NEW, row.renamed]]);
+          expect(listed(result.ours)).toEqual(listed(otherTree));
+          expect(listed(result.theirs)).toEqual(listed(renamingTree));
+          expect(result.vacated.size).toBe(0);
+          expect([...result.sidePaths]).toEqual([[NEW, { base: OLD, ours: NEW, theirs: NEW }]]);
+        });
+      });
+    },
+  );
+
+  describe('Given ours renamed a symlink theirs turned into a gitlink', () => {
+    describe('When the renames are applied', () => {
+      it('Then the gitlink follows the rename, as neither is a file', () => {
+        // Arrange
+        const base = holding([[OLD, link(ID_BASE)]]);
+        const ours = holding([[NEW, link(ID_BASE)]]);
+        const theirs = holding([[OLD, gitlink(ID_OTHER)]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, { ours: RENAME, theirs: [] });
+
+        // Assert
+        expect(listed(result.theirs)).toEqual([[NEW, gitlink(ID_OTHER)]]);
+        expect([...result.vacated]).toEqual([OLD]);
+      });
+    });
+  });
+
+  describe('Given ours renamed a file theirs only made executable', () => {
+    describe('When the renames are applied', () => {
+      it('Then the executable follows the rename', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[NEW, ID_BASE]]);
+        const theirs = holding([[OLD, executable(ID_BASE)]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, { ours: RENAME, theirs: [] });
+
+        // Assert
+        expect(listed(result.theirs)).toEqual([[NEW, executable(ID_BASE)]]);
+        expect([...result.vacated]).toEqual([OLD]);
+      });
+    });
+  });
+
+  describe('Given ours renamed a symlink theirs deleted', () => {
+    describe('When the renames are applied', () => {
+      it('Then a rename/delete conflict is forced at the new path', () => {
+        // Arrange
+        const base = holding([[OLD, link(ID_BASE)]]);
+        const ours = holding([[NEW, link(ID_BASE)]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, tree([]), { ours: RENAME, theirs: [] });
+
+        // Assert
+        expect(result.forced.get(NEW)?.type).toBe('rename-delete');
+        expect(result.sidePaths.size).toBe(0);
+      });
+    });
+  });
+
+  describe('Given each side renamed its own file onto one path, and turned the other side’s into a symlink', () => {
+    const FIRST = 'a' as FilePath;
+    const LAST = 'b' as FilePath;
+    const base = tree([
+      [FIRST, ID_BASE],
+      [LAST, ID_EDIT],
+    ]);
+    const movedFirst = holding([
+      [LAST, link(ID_OTHER)],
+      [NEW, entry(ID_BASE)],
+    ]);
+    const movedLast = holding([
+      [FIRST, link(ID_OTHER)],
+      [NEW, entry(ID_EDIT)],
+    ]);
+    const first = [{ oldPath: FIRST, newPath: NEW }];
+    const last = [{ oldPath: LAST, newPath: NEW }];
+
+    describe('When the renames are applied', () => {
+      it.each([
+        {
+          who: 'ours',
+          ours: movedLast,
+          theirs: movedFirst,
+          renames: { ours: last, theirs: first },
+        },
+        {
+          who: 'theirs',
+          ours: movedFirst,
+          theirs: movedLast,
+          renames: { ours: first, theirs: last },
+        },
+      ])('Then the base there is the last old path’s, which $who renamed', (row) => {
+        // Arrange
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, row.ours, row.theirs, row.renames);
+
+        // Assert
+        expect(listed(result.base)).toEqual([[NEW, entry(ID_EDIT)]]);
+      });
+    });
+  });
+
+  describe('Given both sides renamed a file alike and theirs left a symlink at the source', () => {
+    describe('When the renames are applied', () => {
+      it('Then the source is vacated, as for any rename both sides made', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[NEW, ID_BASE]]);
+        const theirs = holding([
+          [NEW, entry(ID_BASE)],
+          [OLD, link(ID_OTHER)],
+        ]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, { ours: RENAME, theirs: RENAME });
+
+        // Assert
+        expect([...result.vacated]).toEqual([OLD]);
       });
     });
   });
@@ -696,7 +964,7 @@ describe('collidingSourceMerges', () => {
 
   describe('Given the other side turned a source into a symlink while the rename edited it', () => {
     describe('When the source merges are listed', () => {
-      it('Then the source is left to the content merge', () => {
+      it('Then none is listed, as the symlink stays at the source', () => {
         // Arrange
         const base = tree([[OLD, ID_BASE]]);
         const ours: FlatTree = {
@@ -713,14 +981,14 @@ describe('collidingSourceMerges', () => {
         const result = sut(base, ours, theirs, renames);
 
         // Assert
-        expect(result.map((merge) => merge.rename.oldPath)).toEqual([OLD]);
+        expect(result).toEqual([]);
       });
     });
   });
 
   describe('Given the other side turned a source into a symlink to the bytes the rename wrote', () => {
     describe('When the source merges are listed', () => {
-      it('Then the source is left to the content merge, as a file and a link never settle by id', () => {
+      it('Then none is listed, as the symlink stays at the source', () => {
         // Arrange
         const base = tree([[OLD, ID_BASE]]);
         const ours: FlatTree = {
@@ -737,7 +1005,7 @@ describe('collidingSourceMerges', () => {
         const result = sut(base, ours, theirs, renames);
 
         // Assert
-        expect(result.map((merge) => merge.rename.oldPath)).toEqual([OLD]);
+        expect(result).toEqual([]);
       });
     });
   });
@@ -802,6 +1070,321 @@ describe('collidingSourceMerges', () => {
         expect(result.splitRenames.map((split) => split.paths)).toEqual([
           { base: 'a', ours: 'a1', theirs: 'a2' },
           { base: 'b', ours: 'b1', theirs: 'b2' },
+        ]);
+      });
+    });
+  });
+});
+
+describe('canNeedSourceMerge', () => {
+  describe('Given only ours renamed, and both sides changed the source', () => {
+    describe('When a source merge is asked about', () => {
+      it('Then one can be needed', () => {
+        // Arrange
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[NEW, ID_EDIT]]);
+        const theirs = tree([
+          [OLD, ID_OTHER],
+          [NEW, ID_ADDED],
+        ]);
+        const sut = canNeedSourceMerge;
+
+        // Act
+        const result = sut(base, ours, theirs, { ours: RENAME, theirs: [] });
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe('Given renames whose sources the other side left as they were', () => {
+    describe('When a source merge is asked about', () => {
+      it.each([
+        ['ours renamed', { ours: RENAME, theirs: [] }, [NEW, OLD]],
+        ['theirs renamed', { ours: [], theirs: RENAME }, [OLD, NEW]],
+      ] as const)('Then none can be needed, where %s', (_who, renames, [our, their]) => {
+        // Arrange
+        const idAt = (path: FilePath): ObjectId => (path === NEW ? ID_EDIT : ID_BASE);
+        const base = tree([[OLD, ID_BASE]]);
+        const ours = tree([[our, idAt(our)]]);
+        const theirs = tree([[their, idAt(their)]]);
+        const sut = canNeedSourceMerge;
+
+        // Act
+        const result = sut(base, ours, theirs, renames);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given theirs renamed two files, and both sides changed only one of them', () => {
+    describe('When a source merge is asked about', () => {
+      it('Then one can be needed', () => {
+        // Arrange
+        const base = tree([
+          [OLD, ID_BASE],
+          ['q', ID_BASE],
+        ]);
+        const ours = tree([
+          [OLD, ID_OTHER],
+          ['q', ID_BASE],
+        ]);
+        const theirs = tree([
+          [NEW, ID_EDIT],
+          ['r', ID_EDIT],
+        ]);
+        const theirRenames = [...RENAME, { oldPath: 'q' as FilePath, newPath: 'r' as FilePath }];
+        const sut = canNeedSourceMerge;
+
+        // Act
+        const result = sut(base, ours, theirs, { ours: [], theirs: theirRenames });
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+});
+
+describe('takenSplits', () => {
+  const MINE = 'mine' as FilePath;
+  const THEIRS = 'theirs' as FilePath;
+  const SPLIT: MergeRenames = {
+    ours: [{ oldPath: OLD, newPath: MINE }],
+    theirs: [{ oldPath: OLD, newPath: THEIRS }],
+  };
+  const baseTree = tree([[OLD, ID_BASE]]);
+
+  describe('Given a source split whose theirs path the ours side holds', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then the two renames, the merge at the source and the three-way mode are listed', () => {
+        // Arrange
+        const ours = tree([
+          [MINE, ID_EDIT],
+          [THEIRS, ID_ADDED],
+        ]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, SPLIT);
+
+        // Assert
+        expect(result).toEqual([
+          {
+            renames: [SPLIT.ours[0], SPLIT.theirs[0]],
+            mode: FILE_MODE.REGULAR,
+            settled: undefined,
+            merge: {
+              path: OLD,
+              baseId: ID_BASE,
+              ourId: ID_EDIT,
+              theirId: ID_OTHER,
+              baseMode: FILE_MODE.REGULAR,
+              ourMode: FILE_MODE.REGULAR,
+              theirMode: FILE_MODE.REGULAR,
+              sidePaths: { base: OLD, ours: MINE, theirs: THEIRS },
+              extraMarkerSize: 1,
+            },
+          },
+        ]);
+      });
+
+      it('Then a side that left the content as the base has yields the other side as settled', () => {
+        // Arrange
+        const ours = tree([
+          [MINE, ID_BASE],
+          [THEIRS, ID_ADDED],
+        ]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, SPLIT);
+
+        // Assert
+        expect(result.map(({ settled }) => settled)).toEqual([ID_OTHER]);
+      });
+    });
+  });
+
+  describe('Given a source split whose ours path the theirs side holds', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then the split is listed', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([
+          [THEIRS, ID_OTHER],
+          [MINE, ID_ADDED],
+        ]);
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, SPLIT);
+
+        // Assert
+        expect(result.map(({ merge }) => [merge.ourId, merge.theirId])).toEqual([
+          [ID_EDIT, ID_OTHER],
+        ]);
+      });
+    });
+  });
+
+  describe('Given a source split whose new paths are both free', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then nothing is listed', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, SPLIT);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given both sides renamed the source alike', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then nothing is listed', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([[MINE, ID_OTHER]]);
+        const renames: MergeRenames = {
+          ours: SPLIT.ours,
+          theirs: [{ oldPath: OLD, newPath: MINE }],
+        };
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, renames);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given only one side renamed the source', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then nothing is listed', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([[MINE, ID_OTHER]]);
+        const renames: MergeRenames = { ours: SPLIT.ours, theirs: [] };
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(baseTree, ours, theirs, renames);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a split whose source the base lacks', () => {
+    describe('When the taken splits are listed', () => {
+      it('Then nothing is listed', () => {
+        // Arrange
+        const ours = tree([
+          [MINE, ID_EDIT],
+          [THEIRS, ID_ADDED],
+        ]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = takenSplits;
+
+        // Act
+        const result = sut(tree([]), ours, theirs, SPLIT);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+});
+
+describe('applyMergeRenames — a split rename whose new path is taken', () => {
+  const MINE = 'mine' as FilePath;
+  const THEIRS = 'theirs' as FilePath;
+  const splitWith = (mergedSource: FlatTreeEntry): MergeRenames => ({
+    ours: [{ oldPath: OLD, newPath: MINE, mergedSource }],
+    theirs: [{ oldPath: OLD, newPath: THEIRS, mergedSource }],
+  });
+  const base = tree([[OLD, ID_BASE]]);
+
+  describe('Given a split with a merged source and ours holding theirs’ new path', () => {
+    describe('When the renames are applied', () => {
+      it('Then both renaming entries carry the merged source and the forced conflict holds it', () => {
+        // Arrange
+        const ours = tree([
+          [MINE, ID_EDIT],
+          [THEIRS, ID_ADDED],
+        ]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, splitWith(entry(ID_MERGED)));
+
+        // Assert
+        expect(result.ours?.entries.get(MINE)).toEqual(entry(ID_MERGED));
+        expect(result.theirs?.entries.get(THEIRS)).toEqual(entry(ID_MERGED));
+        expect(result.forced.get(MINE)).toEqual({
+          type: 'rename-rename',
+          path: MINE,
+          ourId: ID_MERGED,
+          ourMode: FILE_MODE.REGULAR,
+        });
+      });
+    });
+  });
+
+  describe('Given a split with a merged source and theirs holding ours’ new path', () => {
+    describe('When the renames are applied', () => {
+      it('Then both renaming entries carry the merged source and ours’ new path is marked', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([
+          [THEIRS, ID_OTHER],
+          [MINE, ID_ADDED],
+        ]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, splitWith(entry(ID_MERGED)));
+
+        // Assert
+        expect(result.ours?.entries.get(MINE)).toEqual(entry(ID_MERGED));
+        expect(result.theirs?.entries.get(THEIRS)).toEqual(entry(ID_MERGED));
+        expect(result.theirs?.entries.get(MINE)).toEqual(entry(ID_ADDED));
+        expect([...result.pathConflicts]).toEqual([[MINE, 'rename-rename']]);
+      });
+    });
+  });
+
+  describe('Given a split with a merged source and both new paths free', () => {
+    describe('When the renames are applied', () => {
+      it('Then the merged source is ignored and the split is recorded as before', () => {
+        // Arrange
+        const ours = tree([[MINE, ID_EDIT]]);
+        const theirs = tree([[THEIRS, ID_OTHER]]);
+        const sut = applyMergeRenames;
+
+        // Act
+        const result = sut(base, ours, theirs, splitWith(entry(ID_MERGED)));
+
+        // Assert
+        expect(result.ours?.entries.get(MINE)).toEqual(entry(ID_EDIT));
+        expect(result.theirs?.entries.get(THEIRS)).toEqual(entry(ID_OTHER));
+        expect(result.splitRenames.map((split) => split.paths)).toEqual([
+          { base: OLD, ours: MINE, theirs: THEIRS },
         ]);
       });
     });

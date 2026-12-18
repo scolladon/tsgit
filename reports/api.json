@@ -26434,6 +26434,14 @@
 									},
 									{
 										"kind": "text",
+										"text": " and "
+									},
+									{
+										"kind": "code",
+										"text": "`file-directory`"
+									},
+									{
+										"kind": "text",
 										"text": " conflicts that have a base."
 									}
 								]
@@ -26517,7 +26525,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Blob settled without a content merge, when only the modes clash or a directory\nrename moved the file; the file holds it, the stages keep their own."
+										"text": "Blob settled without a content merge, when only the modes clash, a directory\nrename moved the file, or a rename recorded a conflict on the path; the file holds it, the stages keep their own."
 									}
 								]
 							},
@@ -26549,11 +26557,27 @@
 									},
 									{
 										"kind": "text",
-										"text": " and "
+										"text": ", "
 									},
 									{
 										"kind": "code",
 										"text": "`file-location`"
+									},
+									{
+										"kind": "text",
+										"text": ", "
+									},
+									{
+										"kind": "code",
+										"text": "`rename-delete`"
+									},
+									{
+										"kind": "text",
+										"text": " and\n"
+									},
+									{
+										"kind": "code",
+										"text": "`rename-rename`"
 									},
 									{
 										"kind": "text",
@@ -26618,6 +26642,14 @@
 									{
 										"kind": "code",
 										"text": "`distinct-types`"
+									},
+									{
+										"kind": "text",
+										"text": " and "
+									},
+									{
+										"kind": "code",
+										"text": "`file-directory`"
 									},
 									{
 										"kind": "text",
@@ -26697,6 +26729,14 @@
 									{
 										"kind": "code",
 										"text": "`distinct-types`"
+									},
+									{
+										"kind": "text",
+										"text": " and "
+									},
+									{
+										"kind": "code",
+										"text": "`file-directory`"
 									},
 									{
 										"kind": "text",
@@ -26900,7 +26940,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "The source's three-way result, content-merged by the caller when both\nsides changed it and the other side added the destination (ort's\nrename/add): it meets that addition as an add/add."
+										"text": "The source's three-way result, content-merged by the caller when both\nsides changed it and the other side added the destination (ort's\nrename/add): it meets that addition as an add/add. A split rename whose\nnew path the other side holds carries it on both halves."
 									}
 								]
 							},

@@ -8,6 +8,7 @@ import { applyDirectoryRenames } from './directory-renames.js';
 import { invalidMergeInput, invalidMergeTree } from './error.js';
 import {
   type DirectoryBlockers,
+  directoriesAbove,
   directoryBlockers,
   type MergeSide,
   type PathEntries,
@@ -17,6 +18,7 @@ import {
   applyMergeRenames,
   type MergeRenames,
   NO_MERGE_RENAMES,
+  type PathConflictType,
   type RenamedMergeInput,
   type SidePaths,
   type SplitRename,
@@ -157,17 +159,19 @@ function resolveOneSideAbsent(
   base: FlatTreeEntry | undefined,
   present: FlatTreeEntry,
   which: MergeSide,
-  blobUnchanged: BlobUnchanged | undefined,
+  { blobUnchanged, keepsUnchanged }: PathScope,
 ): MergeOutcome | Promise<MergeOutcome> {
   if (base === undefined) {
     return { status: 'resolved-known', path, id: present.id, mode: present.mode };
   }
   if (entriesEqual(base, present)) {
-    return { status: 'resolved-deleted', path };
+    return keepsUnchanged(path)
+      ? modifyDeleteOutcome(path, base, present, which)
+      : { status: 'resolved-deleted', path };
   }
   if (blobUnchanged !== undefined && base.mode === present.mode) {
     return blobUnchanged(path, base, present).then((unchanged) =>
-      unchanged
+      unchanged && !keepsUnchanged(path)
         ? { status: 'resolved-deleted', path }
         : modifyDeleteOutcome(path, base, present, which),
     );
@@ -294,14 +298,17 @@ function settleById(
   };
 }
 
-async function resolveBothPresent(
+function resolveBothPresent(
   path: FilePath,
   base: FlatTreeEntry,
   our: FlatTreeEntry,
   their: FlatTreeEntry,
   contentMerger: ContentMerger,
   scope: PathScope,
-): Promise<MergeOutcome> {
+): MergeOutcome | Promise<MergeOutcome> {
+  if (!isSameKind(our.mode, their.mode) && scope.movedBases.has(path)) {
+    return distinctTypesConflict(path, base, our, their, scope);
+  }
   const ourUnchanged = entriesEqual(base, our);
   const theirUnchanged = entriesEqual(base, their);
   if (ourUnchanged && theirUnchanged) {
@@ -357,8 +364,8 @@ function distinctTypesPaths(
   const ourMoves = isRegularKind(our.mode) || !isRegularKind(their.mode);
   const theirMoves = !isRegularKind(our.mode);
   return {
-    ourPath: ourMoves ? uniquePath(scope.reserved, path, scope.labels.ours) : path,
-    theirPath: theirMoves ? uniquePath(scope.reserved, path, scope.labels.theirs) : path,
+    ourPath: ourMoves ? uniquePath(scope.reserved(), path, scope.labels.ours) : path,
+    theirPath: theirMoves ? uniquePath(scope.reserved(), path, scope.labels.theirs) : path,
   };
 }
 
@@ -577,10 +584,21 @@ async function mergeAddAddContent(
 /** What every path's resolution shares: marker labels, taken paths, and the `-X` side. */
 interface PathScope {
   readonly labels: MergeLabels;
-  readonly reserved: Set<FilePath>;
+  /** The names a file that moves aside may not take. */
+  readonly reserved: () => Set<FilePath>;
   readonly variant: OrtVariant | undefined;
   readonly blobUnchanged: BlobUnchanged | undefined;
   readonly blockers: DirectoryBlockers;
+  /** Paths a rename brought to, or back to, their base: two kinds there never share a path, whatever either side kept. */
+  readonly movedBases: Pick<ReadonlySet<FilePath>, 'has'>;
+  /** A file its side renamed and left as it was is no clean deletion. */
+  readonly keepsUnchanged: (path: FilePath) => boolean;
+}
+
+/** The name a side's file takes when a directory keeps its path. */
+function movedAside(path: FilePath, which: MergeSide, scope: PathScope): FilePath {
+  const label = which === 'our' ? scope.labels.ours : scope.labels.theirs;
+  return uniquePath(scope.reserved(), path, label);
 }
 
 /** git's CONFLICT (file/directory): the file steps aside to `<path>~<label>`, the directory keeps the path. */
@@ -591,8 +609,7 @@ function fileDirectoryConflict(
   which: MergeSide,
   scope: PathScope,
 ): MergeOutcome {
-  const label = which === 'our' ? scope.labels.ours : scope.labels.theirs;
-  const moved = uniquePath(scope.reserved, path, label);
+  const moved = movedAside(path, which, scope);
   return conflictOutcome({
     type: 'file-directory',
     path,
@@ -623,7 +640,7 @@ function resolveSoleSide(
   which: MergeSide,
   scope: PathScope,
 ): MergeOutcome | Promise<MergeOutcome> {
-  const outcome = resolveOneSideAbsent(path, base, present, which, scope.blobUnchanged);
+  const outcome = resolveOneSideAbsent(path, base, present, which, scope);
   if (!scope.blockers[which].has(path)) return outcome;
   const settle = (o: MergeOutcome) => stepAside(o, path, base, present, which, scope);
   return outcome instanceof Promise ? outcome.then(settle) : settle(outcome);
@@ -651,24 +668,56 @@ function resolvePath(
 const sideIdsAt = (side: 'base' | 'our' | 'their', entry: FlatTreeEntry | undefined) =>
   entry === undefined ? {} : { [`${side}Id`]: entry.id, [`${side}Mode`]: entry.mode };
 
-/** ort's `path_conflict` from a suggested directory rename: the moved path never merges clean. */
-function asFileLocation(
+/** A file its side moved but left as it was is in conflict over its new place, not over a deletion. */
+function asLocated(outcome: MergeOutcome, kept: FlatTreeEntry): MergeOutcome {
+  if (outcome.status !== 'conflict' || outcome.conflict.type !== 'modify-delete') return outcome;
+  if (kept.id !== outcome.conflict.baseId) return outcome;
+  return conflictOutcome({
+    ...outcome.conflict,
+    type: 'file-location',
+    mergedId: kept.id,
+    mergedMode: kept.mode,
+  });
+}
+
+/** An outcome that settled on one file. */
+type SettledFile = Extract<MergeOutcome, { readonly mode: FileMode }>;
+
+const isSettledFile = (outcome: MergeOutcome): outcome is SettledFile => 'mode' in outcome;
+
+/** The settled content by id, or by bytes when the domain cannot name it. */
+const settledContent = (
+  settled: SettledFile,
+): Pick<MergeConflict, 'mergedId' | 'conflictContent'> =>
+  settled.status === 'resolved-merged'
+    ? { conflictContent: settled.bytes }
+    : { mergedId: settled.id };
+
+/** ort's `path_conflict`: a marked path never merges clean, whatever its contents settle to. */
+function asPathConflict(
+  type: PathConflictKind,
   outcome: MergeOutcome,
   path: FilePath,
-  entries: ReadonlyArray<FlatTreeEntry | undefined>,
+  entries: PathEntries,
 ): MergeOutcome {
-  if (outcome.status === 'conflict' || outcome.status === 'resolved-deleted') return outcome;
-  const [base, our, their] = entries;
+  if (isSettledFile(outcome)) return settledPathConflict(type, outcome, path, entries);
+  return asLocated(outcome, (entries[1] ?? entries[2]) as FlatTreeEntry);
+}
+
+function settledPathConflict(
+  type: PathConflictKind,
+  settled: SettledFile,
+  path: FilePath,
+  [base, our, their]: PathEntries,
+): MergeOutcome {
   return conflictOutcome({
-    type: 'file-location',
+    type,
     path,
     ...sideIdsAt('base', base),
     ...sideIdsAt('our', our),
     ...sideIdsAt('their', their),
-    ...(outcome.status === 'resolved-merged'
-      ? { conflictContent: outcome.bytes }
-      : { mergedId: outcome.id }),
-    mergedMode: outcome.mode,
+    ...settledContent(settled),
+    mergedMode: settled.mode,
   });
 }
 
@@ -806,13 +855,7 @@ export async function mergeTrees(
   enforcePerInputCap(ours, 'ours');
   enforcePerInputCap(theirs, 'theirs');
   const plan = planTreeMerge(base, ours, theirs, renames);
-  const scope: PathScope = {
-    labels,
-    reserved: new Set<FilePath>(plan.paths),
-    variant,
-    blobUnchanged,
-    blockers: directoryBlockers(plan.sortedPaths.map((p) => [p, entriesAt(plan.renamed, p)])),
-  };
+  const scope = pathScope(plan, { labels, variant, blobUnchanged });
   const merger = withSidePaths(contentMerger, plan.sidePaths);
   const { forced, splitRenames } = plan.renamed;
   const forcedConflicts = await settleSplitRenames(forced, splitRenames, contentMerger);
@@ -828,7 +871,12 @@ interface TreeMergePlan {
   readonly paths: ReadonlySet<FilePath>;
   readonly sortedPaths: ReadonlyArray<FilePath>;
   readonly sidePaths: RenamedMergeInput['sidePaths'];
+  readonly pathConflicts: ReadonlyMap<FilePath, PathConflictKind>;
+  readonly heldAlike: ReadonlySet<FilePath>;
 }
+
+/** A path ort marks as conflicted: by a directory rename, or by a rename that met a deletion or a rename. */
+type PathConflictKind = PathConflictType | 'file-location';
 
 function planTreeMerge(
   base: FlatTree | undefined,
@@ -840,8 +888,76 @@ function planTreeMerge(
   const renamed = applyMergeRenames(base, located.ours, located.theirs, located.renames);
   const vacated = new Set([...renamed.vacated, ...located.vacated]);
   const paths = buildUnionPaths(renamed.base, renamed.ours, renamed.theirs, vacated);
-  const sidePaths = new Map([...located.sidePaths, ...renamed.sidePaths]);
-  return { located, renamed, paths, sortedPaths: sortByPath([...paths], (p) => p), sidePaths };
+  const sidePaths = withLocated(renamed.sidePaths, located.sidePaths);
+  const pathConflicts = new Map<FilePath, PathConflictKind>([
+    ...renamed.pathConflicts,
+    ...[...located.fileLocations].map((path) => [path, 'file-location'] as const),
+  ]);
+  const sortedPaths = sortByPath([...paths], (p) => p);
+  const heldAlike = destinationsHeldAlike(ours, theirs, located.renames);
+  return { located, renamed, paths, sortedPaths, sidePaths, pathConflicts, heldAlike };
+}
+
+/** New paths both sides held alike before a rename's source joined them: ort takes our stage there as it stands. */
+function destinationsHeldAlike(
+  ours: FlatTree | undefined,
+  theirs: FlatTree | undefined,
+  renames: MergeRenames,
+): ReadonlySet<FilePath> {
+  const isHeldAlike = (path: FilePath): boolean => {
+    const our = ours?.entries.get(path);
+    const their = theirs?.entries.get(path);
+    return our !== undefined && their !== undefined && entriesEqual(our, their);
+  };
+  const destinations = [...renames.ours, ...renames.theirs].map(({ newPath }) => newPath);
+  return new Set(destinations.filter(isHeldAlike));
+}
+
+/** A side no rename brought to a path still held it where a directory rename found it. */
+function withLocated(
+  renamed: ReadonlyMap<FilePath, SidePaths>,
+  located: ReadonlyMap<FilePath, SidePaths>,
+): ReadonlyMap<FilePath, SidePaths> {
+  const all = new Map(located);
+  for (const [path, held] of renamed) {
+    const from = located.get(path) ?? held;
+    all.set(path, {
+      base: held.base,
+      ours: held.ours === path ? from.ours : held.ours,
+      theirs: held.theirs === path ? from.theirs : held.theirs,
+    });
+  }
+  return all;
+}
+
+/** ort's `unique_path` avoids directories as well as files; most merges move nothing aside and never ask. */
+function reservedNames(paths: ReadonlySet<FilePath>): PathScope['reserved'] {
+  let names: Set<FilePath> | undefined;
+  return () => {
+    names ??= new Set([...paths, ...directoriesAbove(paths)] as FilePath[]);
+    return names;
+  };
+}
+
+function pathScope(
+  plan: TreeMergePlan,
+  options: Pick<PathScope, 'labels' | 'variant' | 'blobUnchanged'>,
+): PathScope {
+  const { sidePaths } = plan;
+  const { forced } = plan.renamed;
+  // ort renormalizes only a path no conflict marks, and then deletes a side it finds unchanged.
+  const keepsUnchanged = (path: FilePath): boolean =>
+    sidePaths.has(path) && (options.blobUnchanged === undefined || plan.pathConflicts.has(path));
+  return {
+    ...options,
+    reserved: reservedNames(plan.paths),
+    movedBases: sidePaths,
+    keepsUnchanged,
+    blockers: directoryBlockers(
+      plan.sortedPaths.map((path) => [path, entriesAt(plan.renamed, path)]),
+      (path) => keepsUnchanged(path) || forced.get(path)?.type === 'rename-delete',
+    ),
+  };
 }
 
 /** The path's base, ours and theirs entries, in that order. */
@@ -853,27 +969,126 @@ function entriesAt(renamed: RenamedMergeInput, path: FilePath): PathEntries {
   ];
 }
 
-/** Resolve every path in order; a forced conflict stands in for its path's own resolution. */
+/** A forced conflict goes through the same directory check as any other path. */
+function besideDirectory(conflict: MergeConflict, scope: PathScope): MergeOutcome {
+  const { path, ourId, theirId, baseId } = conflict;
+  if (ourId === undefined && theirId === undefined) {
+    return scope.blockers.our.has(path)
+      ? { status: 'resolved-deleted', path }
+      : conflictOutcome(conflict);
+  }
+  const which = ourId === undefined ? 'their' : 'our';
+  if (!scope.blockers[which].has(path)) return conflictOutcome(conflict);
+  const moved = movedAside(path, which, scope);
+  return conflictOutcome({
+    ...conflict,
+    type: 'file-directory',
+    ...(baseId === undefined ? {} : { basePath: moved }),
+    [`${which}Path`]: moved,
+  });
+}
+
+/** A rename's pair of files that a directory the other side brought keeps from sharing a path. */
+interface BlockedPair {
+  readonly which: MergeSide;
+  readonly sidePaths: SidePaths;
+  readonly entries: PathEntries;
+}
+
+/** Two files can only meet a directory at one path through a rename, which records the side paths. */
+function blockedPair(
+  path: FilePath,
+  entries: PathEntries,
+  plan: TreeMergePlan,
+  scope: PathScope,
+): BlockedPair | undefined {
+  const renamed = plan.renamed.sidePaths.get(path);
+  const isPair = entries[1] !== undefined && entries[2] !== undefined;
+  if (renamed === undefined || !isPair || !scope.blockers.our.has(path)) return undefined;
+  const which = renamed.theirs === path ? 'their' : 'our';
+  return { which, sidePaths: plan.sidePaths.get(path) as SidePaths, entries };
+}
+
+/** The file stages at its side with the settled blob; merged bytes the domain cannot name ride along. */
+function stagedAside(
+  path: FilePath,
+  { which, entries }: BlockedPair,
+  moved: FilePath,
+  settled: MergeOutcome,
+): ReadonlyArray<MergeOutcome> {
+  if (!isSettledFile(settled)) return [{ status: 'resolved-deleted', path }, settled];
+  const held = entries[which === 'our' ? 1 : 2] as FlatTreeEntry;
+  const { mergedId = held.id, ...bytes } = settledContent(settled);
+  return [
+    conflictOutcome({
+      type: 'file-directory',
+      path,
+      ...sideIdsAt(which, { id: mergedId, mode: settled.mode }),
+      [`${which}Path`]: moved,
+      ...bytes,
+    }),
+  ];
+}
+
+/** ort settles a file a directory blocks at `<path>~<label>`; merged clean, only the file side's stage stands. */
+async function resolveBlockedPair(
+  path: FilePath,
+  pair: BlockedPair,
+  contentMerger: ContentMerger,
+  scope: PathScope,
+): Promise<ReadonlyArray<MergeOutcome>> {
+  const { which, sidePaths, entries } = pair;
+  const moved = movedAside(path, which, scope);
+  const merger: ContentMerger = (ctx, base, ours, theirs) =>
+    contentMerger({ ...ctx, sidePaths }, base, ours, theirs);
+  const settled = await resolvePath(moved, ...entries, merger, {
+    ...scope,
+    movedBases: { has: () => true },
+  });
+  return stagedAside(path, pair, moved, settled);
+}
+
+/** One outcome for a path, two where a file that stepped aside stays in conflict. */
+type PathOutcomes = MergeOutcome | ReadonlyArray<MergeOutcome>;
+
+const isSeveral = (outcomes: PathOutcomes): outcomes is ReadonlyArray<MergeOutcome> =>
+  Array.isArray(outcomes);
+
+/** The outcomes of one path: a forced conflict stands in for its own resolution. */
+function outcomesAt(
+  path: FilePath,
+  plan: TreeMergePlan,
+  forcedConflicts: ReadonlyMap<FilePath, MergeConflict>,
+  merger: ContentMerger,
+  scope: PathScope,
+): PathOutcomes | Promise<PathOutcomes> {
+  const forced = forcedConflicts.get(path);
+  if (forced !== undefined) return besideDirectory(forced, scope);
+  const entries = entriesAt(plan.renamed, path);
+  const pair = blockedPair(path, entries, plan, scope);
+  if (pair !== undefined) return resolveBlockedPair(path, pair, merger, scope);
+  const [base, our, their] = entries;
+  const opposite = plan.heldAlike.has(path) ? our : their;
+  const outcome = resolvePath(path, base, our, opposite, merger, scope);
+  const pathConflict = plan.pathConflicts.get(path);
+  if (pathConflict === undefined) return outcome;
+  const mark = (settled: MergeOutcome) => asPathConflict(pathConflict, settled, path, entries);
+  return outcome instanceof Promise ? outcome.then(mark) : mark(outcome);
+}
+
+/** Resolve every path in order, awaiting only the ones that read a blob. */
 async function resolvePaths(
   plan: TreeMergePlan,
   forcedConflicts: ReadonlyMap<FilePath, MergeConflict>,
   merger: ContentMerger,
   scope: PathScope,
 ): Promise<MergeOutcome[]> {
-  const { renamed, located } = plan;
   const outcomes: MergeOutcome[] = [];
   for (const path of plan.sortedPaths) {
-    const forced = forcedConflicts.get(path);
-    if (forced !== undefined) {
-      outcomes.push(conflictOutcome(forced));
-      continue;
-    }
-    const entries = entriesAt(renamed, path);
-    const result = resolvePath(path, ...entries, merger, scope);
-    const outcome = result instanceof Promise ? await result : result;
-    outcomes.push(
-      located.fileLocations.has(path) ? asFileLocation(outcome, path, entries) : outcome,
-    );
+    const found = outcomesAt(path, plan, forcedConflicts, merger, scope);
+    const settled = found instanceof Promise ? await found : found;
+    if (isSeveral(settled)) outcomes.push(...settled);
+    else outcomes.push(settled);
   }
   return outcomes;
 }

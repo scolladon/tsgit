@@ -150,6 +150,41 @@ describe('settleVirtualAncestor', () => {
   });
 
   describe.each([
+    ['content', 'symlinks', FILE_MODE.SYMLINK],
+    ['add-add', 'symlinks', FILE_MODE.SYMLINK],
+    ['add-add', 'gitlinks', FILE_MODE.GITLINK],
+  ] as const)('Given a %s conflict of two %s', (type, _what, mode) => {
+    const sides = { ourId: ID_A, ourMode: mode, theirId: ID_B, theirMode: mode };
+
+    describe('When the base has the path', () => {
+      it('Then the leaf is the base entry', () => {
+        // Arrange
+        const conflict = { ...sides, baseId: ID_C, baseMode: EXE };
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf(type, conflict));
+
+        // Assert
+        expect(result).toEqual([{ path: P, mode: EXE, id: ID_C }]);
+      });
+    });
+
+    describe('When there is no base', () => {
+      it('Then there is no leaf', () => {
+        // Arrange
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf(type, sides));
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe.each([
     'modify-delete',
     'gitlink',
     'type-change',
@@ -234,6 +269,66 @@ describe('settleVirtualAncestor', () => {
       });
     });
 
+    describe('When our side is the file and holds merged bytes with no base', () => {
+      it('Then the leaf is those bytes at our recorded path with our mode', () => {
+        // Arrange
+        const conflict = {
+          ourPath: OTHER,
+          ourId: ID_A,
+          ourMode: EXE,
+          conflictContent: BYTES,
+        };
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf('file-directory', conflict));
+
+        // Assert
+        expect(result).toEqual([{ path: OTHER, mode: EXE, bytes: BYTES }]);
+      });
+    });
+
+    describe('When their side is the file and holds merged bytes with no base', () => {
+      it('Then the leaf is those bytes at their recorded path with their mode', () => {
+        // Arrange
+        const conflict = {
+          theirPath: OTHER,
+          theirId: ID_B,
+          theirMode: EXE,
+          ourMode: REG,
+          conflictContent: BYTES,
+        };
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf('file-directory', conflict));
+
+        // Assert
+        expect(result).toEqual([{ path: OTHER, mode: EXE, bytes: BYTES }]);
+      });
+    });
+
+    describe('When the file has a base and holds merged bytes', () => {
+      it('Then the leaf is still the base entry at the moved path', () => {
+        // Arrange
+        const conflict = {
+          theirPath: OTHER,
+          theirId: ID_B,
+          theirMode: EXE,
+          baseId: ID_C,
+          baseMode: REG,
+          conflictContent: BYTES,
+        };
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf('file-directory', conflict));
+
+        // Assert
+        expect(result).toEqual([{ path: OTHER, mode: REG, id: ID_C }]);
+      });
+    });
+
     describe('When our side is the file with no recorded path', () => {
       it('Then the leaf sits at the conflict path', () => {
         // Arrange
@@ -259,6 +354,68 @@ describe('settleVirtualAncestor', () => {
           theirMode: EXE,
           baseId: ID_C,
           baseMode: FILE_MODE.REGULAR,
+        };
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf('rename-delete', conflict));
+
+        // Assert
+        expect(result).toEqual([{ path: P, mode: REG, id: ID_C }]);
+      });
+    });
+
+    describe('When the path settled clean and carries a merged blob', () => {
+      it('Then the leaf is the merged blob with the merged mode', () => {
+        // Arrange
+        const conflict = {
+          ourId: ID_A,
+          ourMode: REG,
+          mergedId: ID_D,
+          mergedMode: EXE,
+          baseId: ID_C,
+          baseMode: REG,
+        };
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf('rename-delete', conflict));
+
+        // Assert
+        expect(result).toEqual([{ path: P, mode: EXE, id: ID_D }]);
+      });
+    });
+
+    describe('When the path settled as merged bytes', () => {
+      it('Then the leaf holds those bytes with the merged mode', () => {
+        // Arrange
+        const conflict = {
+          ourId: ID_A,
+          ourMode: REG,
+          conflictContent: BYTES,
+          mergedMode: EXE,
+          baseId: ID_C,
+          baseMode: REG,
+        };
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf('rename-delete', conflict));
+
+        // Assert
+        expect(result).toEqual([{ path: P, mode: EXE, bytes: BYTES }]);
+      });
+    });
+
+    describe('When the merged bytes have no merged mode', () => {
+      it('Then the leaf is the base entry', () => {
+        // Arrange
+        const conflict = {
+          ourId: ID_A,
+          ourMode: REG,
+          conflictContent: BYTES,
+          baseId: ID_C,
+          baseMode: REG,
         };
         const sut = settleVirtualAncestor;
 
@@ -303,6 +460,25 @@ describe('settleVirtualAncestor', () => {
 
         // Assert
         expect(result).toEqual([{ path: P, mode: REG, bytes: BYTES }]);
+      });
+    });
+
+    describe('When the path settled clean and carries a merged blob', () => {
+      it('Then the leaf is the merged blob with the merged mode', () => {
+        // Arrange
+        const conflict = {
+          ourId: ID_A,
+          ourMode: REG,
+          mergedId: ID_D,
+          mergedMode: EXE,
+        };
+        const sut = settleVirtualAncestor;
+
+        // Act
+        const result = sut(conflictOf('rename-rename', conflict));
+
+        // Assert
+        expect(result).toEqual([{ path: P, mode: EXE, id: ID_D }]);
       });
     });
 

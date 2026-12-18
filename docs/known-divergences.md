@@ -218,11 +218,6 @@ Exit codes and data match git; only the wording or the named path differs.
   tsgit checkout({ source: 'b', paths: ['p/leaf'] })    -> ok, changedPaths 1; status D p / A p/leaf
   ```
 
-- **(merge)** A content conflict at a directory-renamed path labels our marker with the new path — pre-existing, pinned against git 2.56.1. Ours renames `a` to `d/n`; theirs renames `d/` to `g/` and edits `a`. Stages and body match; git labels our side with the path ours holds (`src/domain/merge/directory-renames.ts`). Not folded: out of scope.
-  ```
-  git:   <<<<<<< HEAD:d/n   tsgit: <<<<<<< HEAD:g/n   (both end >>>>>>> side:a)
-  ```
-
 - **(merge -s resolve)** A baseless add/add conflict under `-s resolve` labels its markers `HEAD` / `<rev>`, where git's `git-merge-one-file` labels them with the names of the temp files it merged, which differ on every run. Exit code, stages and the rest of the content match. Locus: `src/application/commands/internal/octopus-merge.ts`. Not folded: out of scope; git's labels cannot be matched byte for byte.
   ```
   git:   <<<<<<< .merge_file_ajcSkZ … >>>>>>> .merge_file_K9tj9K
@@ -534,12 +529,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit remoteAdd({ fetch: ':' })                 # REFSPEC_INVALID { raw: ':', reason: 'destination must not be empty' }
   ```
 
-- **(merge)** One rename/add collision disables directory renames for the whole merge — pre-existing, pinned against git 2.56.1; at the filing bar but over the net-zero cap (R-1170) of the merge-mode-only-side run. Ours renames `d/` to `e/` and `f` to `g`, editing it; theirs edits `f`, adds `g` and adds `d/n`. Without the collision both tools move `d/n` (`src/application/primitives/merge-colliding-rename-sources.ts`). Not folded: out of scope.
-  ```
-  merge.directoryRenames=conflict (default): git e/n at stage 3   tsgit d/n at stage 0
-  merge.directoryRenames=true:               git e/n at stage 0   tsgit d/n at stage 0
-  ```
-
 - **(merge --abort)** `merge --abort` and `cherry-pick --abort` refuse when our conflicted gitlink's directory holds files — pre-existing, pinned against git 2.56.1. Ours holds gitlink `f`, theirs a file `f`, and `f/` is a populated submodule. A populated submodule that is not in conflict aborts as in git (`src/application/commands/internal/reset-worktree.ts`). Not folded: out of scope.
   ```
   git merge --abort: rc=0, f/ kept    tsgit: WORKING_TREE_DIRTY {"untracked":["f"]}, merge still in progress
@@ -592,11 +581,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
 - **(cherry-pick)** An empty pick removes a newly hidden file but does not write the index — pre-existing, pinned against git 2.56.1. Non-cone patterns now exclude `d/2`, not yet re-applied; the pick turns out empty. Locus: `src/application/commands/cherry-pick.ts`. Not folded: out of scope.
   ```
   git:   rc=1   S d/2, clean status     tsgit: kind=empty   H d/2, status  D d/2
-  ```
-
-- **(merge)** An exact rename into a renamed directory, beside a deleted file of that directory, records only stage 3 — pre-existing, pinned against git 2.56.1. Ours renames `d/` to `g/`; theirs renames `e/y` to `d/n` unchanged and deletes `d/3`. Without the deletion, or with an edited rename, both match (`src/domain/merge/directory-renames.ts`). Not folded: out of scope.
-  ```
-  git: g/n at stages 1 2 3 (UU)     tsgit: g/n at stage 3 (UA)
   ```
 
 - **(commit)** Committing a stopped merge ignores `commit.cleanup` — pre-existing, pinned against git 2.56.1. `commit.cleanup = whitespace` or `verbatim`, message `#c\nm`, then `commit` or `merge --continue`. With a comment-only or empty message git commits and tsgit refuses `EMPTY_COMMIT_MESSAGE` (`src/application/commands/commit.ts`). Not folded: out of scope.
@@ -658,6 +642,71 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   -       "f.stash.THG0fz": "file:local
   - ",
+  ```
+
+- **(merge)** A symlink renamed on one side, turned into a gitlink on the other, which also adds a symlink at the new path, stops on a distinct-types conflict where git aborts — pinned against git 2.56.1. Deliberate (R-1392): git dies on an assertion in `handle_content_merge`, so there is no outcome to copy.
+  ```
+  base: a -> target    ours: n -> target    theirs: a = gitlink, n -> other target
+  git merge side: killed by a signal, index and work tree as they were, no MERGE_HEAD
+  tsgit:          conflict distinct-types at n; stages 2 n~HEAD, 3 n~side
+  ```
+
+- **(merge)** When one side splits a file into several equally good new paths, the other side's edit can merge into another one than git picks — pre-existing, pinned against git 2.56.1, default config. At the filing bar, over the rename-against-type-change run's net-zero cap. Ours deletes `b` and adds two copies, identical or equally similar; theirs edits `b`. Both tools exit clean with different trees; against a deletion or a rename they stop on different paths. A tie goes to the first destination. git's ort reads a new directory after the paths beside it, and several of them in hash-map order (`collect_merge_info_callback` and `handle_deferred_entries` in `merge-ort.c`, read from the source); tsgit sorts destinations by path. Two copies at the top level match. Locus: `sideRenames` in `src/application/primitives/detect-merge-renames.ts:137`. Not folded: out of scope.
+  ```
+  F = 8 lines; base: b=F; theirs: b=F with line 4 edited (first three rows)
+  ours: m=F, e/n=F                          git: edit in m      tsgit: edit in e/n   (both clean)
+  ours: d/b=F, e/a=F                        git: edit in e/a    tsgit: edit in d/b   (both clean)
+  ours: m=F line 2 edited, e/n=F line 7     git: edit in m      tsgit: edit in e/n   (both clean)
+  base m=F; ours d/b=F, e/a=F; theirs m -> symlink
+                                            git: modify/delete at e/a    tsgit: at d/b
+  base d=F; ours c=F; theirs a/x=F, d/n=F
+                                            git: rename/rename c, d/n    tsgit: c, a/x
+  ```
+
+- **(merge)** A directory rename moves an addition onto a file in a directory no side changed, and git drops that file's committed content; tsgit leaves both in place — pre-existing, pinned against git 2.56.1. It takes a second addition in the renamed directory (`d/b` below): without it, or when a side also changes `e/n/`, both tools keep both files. Locus: `inTheWay` in `src/domain/merge/directory-renames.ts:265`. Not folded: needs its own decision.
+  ```
+  base:   d/1=U d/2=V e/n/x=A
+  ours:   base plus d/n/x=new, d/b=bb
+  theirs: e/1=U e/2=V e/n/x=A
+  git merge side:                        rc=1  e/n/x=new at stage 2 only; A is gone
+  git, merge.directoryRenames=true:      rc=0  e/n/x=new; A is gone
+  tsgit, both settings:                  d/n/x=new and e/n/x=A, both at stage 0
+  ```
+
+- **(rebase)** `rebase-merge/patch` lists changes below the top level, which git leaves out — pre-existing, pinned against git 2.56.1 (2.55.0 alike), default config. At the filing bar, over the rename-against-type-change run's net-zero cap. At any stop whose commit changes a path inside a directory, git writes only the top-level files, and an empty patch when there are none. The other state files compared, the index and the work tree match. Locus: `renderCommitPatch` in `src/application/commands/rebase.ts:530`, which diffs with `recursive: true` (`:536`). Not folded: out of scope.
+  ```
+  base: c=1 d/y=1    main: c=2 d/y=1    side: c=3 d/y=2    (git rebase main, on side)
+  git   rebase-merge/patch: diff --git a/c b/c
+  tsgit rebase-merge/patch: diff --git a/c b/c, diff --git a/d/y b/d/y
+  base: q=1    main: q=1 n=file    side: q=1 n/x=x
+  git   rebase-merge/patch: empty
+  tsgit rebase-merge/patch: diff --git a/n/x b/n/x
+  ```
+
+- **(stash)** `stash apply` runs over an intent-to-add entry where git refuses — pre-existing, pinned against git 2.56.1. At the filing bar, over the rename-against-type-change run's net-zero cap. One `git add -N` entry is enough, even at a path the stash does not touch. tsgit applies the stash, or stops on a conflict and replaces the entry with unmerged stages when the stash puts a file over the entry's directory. Some shapes match, such as an entry at a path the stash adds. tsgit writes the entry into our side's tree as an empty blob: `synthesizeTreeFromIndex` (`src/application/primitives/synthesize-tree-from-index.ts:96`) does not skip it, called from `src/application/commands/stash.ts:1441`. Same file as 32.8. Not folded: out of scope.
+  ```
+  base: a=1    stash: a=2    then: echo mine > u; git add -N u
+  git stash apply: rc=128 "Your local changes to the following files would be overwritten by merge", a=1
+  tsgit:           kind=applied, a=2
+  base: q/f=F    HEAD: no q/f    stash: q=x    then: q/f=mine, git add -N q/f
+  git stash apply: rc=128, index unchanged
+  tsgit:           kind=conflict; q/f at stages 1 and 2, q~Stashed changes at stage 3
+  ```
+
+- **(merge, octopus)** An octopus merge refuses over an untracked file at a path our side let go, where git destroys the file — pre-existing, pinned against git 2.56.1. Ours deleted or renamed the path, and one head replaces it with a directory, or its directory with a file. tsgit loses nothing. An ignored file matches. Locus: `workTreeTakes` in `src/application/commands/internal/octopus-worktree.ts:37`. Sibling of 32.80. Not folded: needs its own decision.
+  ```
+  base: m=F    ours: no m    s1: m=F n1=x    s2: m/x=x    untracked: m=mine
+  git merge s1 s2:                 rc=0, m/x=x; "mine" is gone
+  tsgit merge.run({rev:[s1,s2]}):  MERGE_STRATEGY_FAILED {"strategy":"octopus"}; m=mine, HEAD unmoved
+  base: q/f=F  ours: no q/f  s1: q/f=F n1=x  s2: q=x      untracked: q/f=mine
+  git: rc=0, q=x; "mine" is gone   tsgit: MERGE_STRATEGY_FAILED; q/f=mine
+  ```
+
+- **(ref names)** A ref name holding a bidirectional override character (U+202A to U+202E, U+2066 to U+2069) is not valid in tsgit, where git accepts it — pinned against git 2.56.1 with U+202E; the other code points are read from the code. The check is deliberate: such a character can disguise a name when it is displayed. `merge` answers `REF_NOT_FOUND`; names with `é` or `中` resolve. Locus: `throwIfBadChars` in `src/domain/refs/ref-validation.ts:21`, reached through `src/application/primitives/resolve-ref.ts:142`. Not folded: out of scope.
+  ```
+  git branch 'b-<U+202E>' side
+  git merge 'b-<U+202E>'                  -> merges the branch
+  tsgit merge.run({rev:'b-<U+202E>'})     -> REF_NOT_FOUND {"name":"b-<U+202E>"}
   ```
 
 ## Performance off the hot path

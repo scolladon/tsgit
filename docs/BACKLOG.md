@@ -60,7 +60,8 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a | **merge rules** | ~~32.43~~ | — | wrong-result in every tree-merge consumer (`merge`, picks, `revert`, `rebase`, `stash apply`); lands before row 5d rewrites the three-way walk, so the rewrite inherits its pins |
 | 4a2 | **virtual merge base** | ~~32.107~~ | L | data-integrity: a merge of two cross-merged branches silently drops one side's change; ranks above the wrong-result and refusal rows below, and lands before row 5d rewrites the three-way walk |
 | 4a3 | **reset** | ~~32.108~~ | S | data-integrity: `reset --hard` silently destroys an edit git refuses to touch; after ~~32.107~~ because it needs a skip-worktree bit set by hand |
-| 4a4 | **merge renames** | 32.109 | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
+| 4a4 | **merge renames** | ~~32.109~~ | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
+| 4a4b | **merge over an ignored file** | 32.112 | S | data-integrity: a merge throws half-way and leaves files with no merge state; above the refusal rows, and before row 5d rewrites the walk |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
 | 4a6 | **detached pick** | 32.111 | S | refusal mismatch on a common path: `cherry-pick` and `revert` refuse every detached HEAD where git picks onto it; own seam (`history-rewrite.ts`) and pins |
 | 4b | **merge command** | 32.1 rows A2, A13 · 32.9 | M | one file and one interop suite: the state gate, the octopus step and the `pre-merge-commit` / `commit-msg` hooks; the hooks are a wrong-result that sat in row 8 behind options needing new capabilities |
@@ -960,7 +961,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   target deletes f: git rc=128, f='LOCAL', S f      tsgit: f removed    (the edit is gone)
   ```
   Expected: git's refusal, before any write; pin `checkout -f` over the same states first, which differs there too. Not folded: out of scope. Data integrity.
-- [ ] **32.109** A rename on one side against a type change on the other is merged at the new path — pre-existing, pinned against git 2.56.1. Ours renames `a` to `n`; theirs turns `a` into a symlink. git treats the type change as a delete of the rename's source: modify/delete at `n`, and theirs' symlink stays at `a`. tsgit carries the symlink to `n`: a pure rename merges clean and the file's bytes leave the tree; a rename with an edit stops, with other stages (`n` and `n~HEAD`). A gitlink, and a symlink turned into a file, behave alike. Locus: `src/domain/merge/merge-renames.ts`.
+- [x] **32.109** A rename on one side against a type change on the other is merged at the new path — pre-existing, pinned against git 2.56.1. Ours renames `a` to `n`; theirs turns `a` into a symlink. git treats the type change as a delete of the rename's source: modify/delete at `n`, and theirs' symlink stays at `a`. tsgit carries the symlink to `n`: a pure rename merges clean and the file's bytes leave the tree; a rename with an edit stops, with other stages (`n` and `n~HEAD`). A gitlink, and a symlink turned into a file, behave alike. Locus: `src/domain/merge/merge-renames.ts`. · R-1390–R-1402 · design/rename-against-type-change.md
   ```
   git merge (or cherry-pick) side: rc=1  a -> k at stage 0; n at stages 1 and 2, bytes kept
   tsgit:                           kind=merge, clean; n -> k (120000); no a
@@ -978,3 +979,17 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
     tsgit: UNSUPPORTED_OPERATION "cannot cherry-pick with detached HEAD", log: base
   ```
   Expected: pick or revert onto the detached HEAD as git does, the reflog naming `HEAD`; pin both verbs with and without a sequence. Not folded: out of scope. Refusal mismatch.
+
+### Open (scoped 2026-12-16 — follow-ups surfaced by the rename-against-type-change run, triaged)
+
+- [ ] **32.112** A merge whose rename/rename conflict puts a file where a directory holds an ignored file throws half-way — pre-existing, pinned against git 2.56.1. Ours renames `q/f` to `w` with an edit, theirs renames it to `q` with an edit, and an ignored file stands in `q/`. git removes the ignored file and stops on the conflict. tsgit throws `DIRECTORY_NOT_EMPTY` from inside the write wave: files already written stay, the index is not updated and there is no `MERGE_HEAD`, so the next attempt refuses its own leftovers. `merge`, `cherry-pick`, `revert` and `stash apply` all throw. A clean merge, a content conflict and a one-sided rename over an ignored file in `q/` match git. Locus: `rmIfExists` in `src/application/primitives/internal/write-working-tree-file.ts:56` meets the directory; the callers that do not clear it first are `writeConflictingWorkingTree` (`src/application/commands/internal/merge-worktree-write.ts:265`) and `writeConflictWorktree` (`src/application/primitives/apply-merge-to-worktree.ts:237`).
+  ```
+  base:   a.txt=a   q/f = line 1..8
+  ours:   a.txt=a   w = q/f with line 7 edited
+  theirs: a.txt=A   new/deep=x   q = q/f with line 2 edited
+  work tree: q/build.log, ignored through .git/info/exclude
+  git merge side: rc=1  CONFLICT (rename/rename); q/f at stage 1, w at 2, q at 3; q/build.log gone
+  tsgit, 1st run: DIRECTORY_NOT_EMPTY <repo>/q; status: ?? new/deep, !! q/build.log; no MERGE_HEAD
+  tsgit, 2nd run: WORKING_TREE_DIRTY {"localChanges":[],"untracked":["new/deep"]}
+  ```
+  Fix: before the write wave, clear a directory that holds only ignored files at a conflict file's path, in both writers; `clearDirectoryAt` in `src/application/primitives/apply-changeset.ts:865` already does this for checkout. Pin the four commands, and a non-ignored file in `q/`, against git. Not folded: out of scope. Data integrity.
