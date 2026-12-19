@@ -72,3 +72,10 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Rule:** run every row of the matrix for every consumer the harness lists; never thin the pin for a consumer because the brief did not name it.
 - **Evidence:** R-1404
 - **Counter-cases:** none
+
+## D-11 — A divergence the change's own pin rows expose is folded, even in a seam the change does not edit
+
+- **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger.
+- **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison to step around a confirmed divergence; bring the tally to the user when folds start spawning new edges.
+- **Evidence:** R-1409
+- **Counter-cases:** none
