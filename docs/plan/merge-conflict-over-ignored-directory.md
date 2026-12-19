@@ -1,7 +1,7 @@
 <!-- cspell:ignore autocrlf smudge smudged unsmudged lstat EACCES rebases vbase backticked -->
 # Plan — merge-conflict-over-ignored-directory
 
-> Source: design doc `docs/design/merge-conflict-over-ignored-directory.md` · Rulings R-1403 to R-1416 (this run), D-2, D-5, D-6, D-7, D-10, D-11; older rulings on the touched paths as listed in the design's "Context" table
+> Source: design doc `docs/design/merge-conflict-over-ignored-directory.md` · Rulings R-1403 to R-1418 (this run), D-2, D-5, D-6, D-7, D-10, D-11; older rulings on the touched paths as listed in the design's "Context" table
 > The plan is the implementation script AND the knowledge handoff. Part agents start
 > with zero context: whatever a part block omits is paid later as agent rediscovery.
 > `plan-lint.sh` enforces the schema below — the plan phase cannot close without it.
@@ -30,11 +30,14 @@ design commit plan item          part   commit                                  
 2 refactor(status)         ───── 3      refactor(status): share the write-the-index-if-able rule       status.ts, refresh-index.ts
 3 fix(checkout) attributes ───── 4      fix(checkout): read a carried .gitattributes from the index     materialize-tree.ts
 4 fix(rebase) write-back   ───── 5      fix(rebase): write back the stat data the clean-tree check ...  clean-work-tree.ts
+5 fix(stash) skipped        ───── 6      fix(stash): check out a skipped change with the work-tree ...   check-out-skipped-changes.ts
 ```
 
 Item 1 is split in two because the fix part already holds 6 files (the source, two unit
 suites, three interop files). The fixture changes have no `src/` delta and land first as
-test infra. Parts are sequential, share one working tree, and build on each other.
+test infra. Parts are sequential, share one working tree, and build on each other. Part 6
+has no row dependency on parts 1 to 5 (its design spike was the base source with its one
+literal changed); it goes last, as the design's commit plan orders it.
 
 Rules that bind every part (read once, they are not repeated):
 
@@ -65,7 +68,7 @@ Rules that bind every part (read once, they are not repeated):
 - Every new file name is dictionary words (megalinter spells file names); each planned
   name was checked with `printf '%s\n' <words> | ./node_modules/.bin/cspell --no-progress stdin`
   (0 issues): merge conflict over ignored directory replays rebases interop carried
-  attributes clean work tree refresh.
+  attributes clean work tree refresh check out skipped changes.
 - Probes that write repo state run in a `mktemp -d` throwaway, never in the worktree.
 - A row that times out under foreign load is rerun alone before it is called red.
 
@@ -84,6 +87,8 @@ recommendation; the session confirms or rules otherwise before the part runs.
 | P1 | The `rebase -r, at a merge` × rdc row of the rebases occupant file is red until the clean-tree fix (part 5). Nothing lands red. | A: the rebases file lands in part 2 without that one row; part 5 adds it as its first RED. B: the whole rebases file moves to part 5 (commit 1 then carries two of R-1408's three files). | **A.** Commit 1 keeps all three files of R-1408; the row lands with the fix that turns it green, red first. No row is narrowed (D-11): it is added whole, every file compared. |
 | P2 | The design's "writer-level units in the merge-worktree-write suite": no such suite exists (writeConflictingWorkingTree is reached only through test/unit/application/commands/merge.test.ts, 9,442 lines), and part 2 is at the 6-file ceiling. | A: per-arm writer units only in apply-merge-to-worktree.test.ts; writeConflictingWorkingTree's arms are pinned by the 23 red rows of the merge-family interop file. B: add three rows to merge.test.ts ("merge — rename/rename to two paths" describe, line 6990) and move the apply-merge rows to a later part (a test-only part for feature code, which the sizing rules refuse). | **A.** Every arm of both writers stays pinned red-first (unit for writeConflictWorktree, interop for writeConflictingWorkingTree). |
 | P3 | Consumer `rebase -r, at a merge` in the carried-attributes file. Its `recreated` build gives `topic` the tree `{keep, z/keep, resolved}` only (rename-twin-fixtures.ts line 135), so the checked-out tree holds no `.gitattributes`: the drops, adds and deleted modes cannot set a disagreement between an index copy and a work-tree copy. | A: a local build in the carried-attributes file, `recreated` with `topic` also carrying the base's `.gitattributes`, so all 13 rows express (188 rows). B: drop the three modes for that consumer (4 rows; 179 rows). C: run drops and adds with an untracked work-tree copy and drop deleted (pin whatever git does). | **A.** It keeps the design's 188 rows and pins the same modes for every consumer. It shapes the fixture to express the rows, not to avoid a divergence: if a row then mismatches git, stop and escalate (D-11 fold). |
+| P4 | Design candidate 17 (which autostash consumers part 6 pins) is open with the user. A: `merge --autostash` and `rebase --autostash` × the 2 reachable modes (4 rows). B: A plus `pull --autostash`, `pull --rebase --autostash`, and the merge autostash a conflicted merge's `commit` or `merge --abort` applies (8 more rows). | A or B, as the user rules. | Part 6 is written for **B**, the superset: the B rows are one named array, `OTHER_AUTOSTASH_CONSUMERS`; ruling A deletes that array, its spread and its 8 rows (60 → 52; off POSIX 30 → 26). The B rows were not probed by the designer: green before the fix makes a row a GUARD; red after the fix is a blocker. |
+| P5 | Call sites of `applyAutostash` / `applyMergeAutostash` outside both A and B's named list: `merge --continue` (continue-merge.ts line 41 calls `commit`, so commit.ts line 187); the rebase endings `--continue`, `--skip`, `--abort`, `--quit` (rebase.ts `endRebaseState` line 1082, called at lines 388, 1626, 2359); the up-to-date rebase (`finishUpToDate`, line 1183); a merge whose run throws after stashing (merge.ts line 610). | A: no row (each reaches a call a planned row already reaches with no step of its own between: `commit`, `endRebaseState`, `applyMergeAutostash`). B: one row pair each (needs a conflicted rebase, an up-to-date rebase, a merge refusal after the autostash; 10+ more rows, unprobed). | **A.** No new seam: the rows that pin `commit`, `endRebaseState` (the `rebase --autostash` row ends at rebase.ts line 1044) and `applyMergeAutostash` already cover the call. Rows only if the user extends D-10 that far. |
 
 ## Requirements map
 
@@ -92,11 +97,12 @@ recommendation; the session confirms or rules otherwise before the part runs.
 | 1 (every expressible cell, 11 consumers) | Part 2 (505 − 1 rows), Part 5 (the rdc × at-a-merge row) |
 | 2 (both writers) | Part 2 (merge-family file: writeConflictingWorkingTree; replays and rebases files plus unit rows: writeConflictWorktree) |
 | 3 (ignored-only removed; untracked still refuses with today's data) | Part 2 (unt/both rows assert today's refusal data) |
-| 4 (no new refusal, error code, signature or public type) | Parts 2, 4, 5 (private or internal edits only); Part 3 (internal move) |
+| 4 (no new refusal, error code, signature or public type) | Parts 2, 4, 5, 6 (private or internal edits only); Part 3 (internal move) |
 | 5 (no extra syscall, no ignore matcher when no directory) | Part 2 (`clearOccupant` is one `lstatIfPresent` + `rm`, as `rmIfExists` was one `lstat` + `rm`; the "nothing at the path" GUARD) |
 | 6 (clean-tree check writes back, also before refusing, not under a held lock) | Part 3 (shared helper), Part 5 |
 | 7 (reset step leaves a stat-drifted unchanged file with git's bytes under 4 conversions) | Part 5 |
 | 8 (two-way write reads a carried `.gitattributes` from the result index) | Part 4 |
+| 9 (a stash apply's checkout of a changed skip-worktree path reads the work-tree `.gitattributes` first, the merged index as fallback) | Part 6 (48 stash rows, 4 autostash rows, the B block of P4, 2 unit rows) |
 
 ## Part 1 — share the occupant helpers of the twin harness
 
@@ -911,6 +917,292 @@ npx vitest run test/unit/application/commands/ test/integration/rebase-reset-int
 
 `fix(rebase): write back the stat data the clean-tree check refreshed, as git does`
 
+## Part 6 — check out a skipped change with the work-tree .gitattributes first
+
+### Context
+
+Files (3):
+
+- `src/application/commands/internal/check-out-skipped-changes.ts` — the fix (R-1417).
+- `test/unit/application/commands/internal/check-out-skipped-changes.test.ts` — 2 unit rows.
+- `test/integration/check-out-skipped-changes-interop.test.ts` — new, 52 rows plus the
+  8-row B block (R-1418; decision candidates P4 and P5).
+
+This part needs none of parts 1 to 5: the design's spike was the base source with only the
+literal below changed (52 of 52 cells match git, 20 red at the base). It reaches no conflict
+write (part 2), the bytes of `p` are this writer's own (part 4 decides none of them), and the
+rows start with no drifted stat (part 5). It lands green alone.
+
+**The source today** (check-out-skipped-changes.ts, 74 lines):
+
+```ts
+const createWriter = (ctx: Context, merged: ReadonlyArray<IndexEntry>): WorkingTreeWriter =>
+  createWorkingTreeWriter(ctx, {
+    provider: lazily(() =>
+      buildAttributeProvider(ctx, { kind: 'index-first', index: attributeBlobLookup(merged) }),
+    ),
+    settings: lazily(() => readEolSettings(ctx)),
+    limiter: limiterFor(ctx, 'cpuBound'),
+  });
+```
+
+(lines 21-28, private). `checkOutSkippedChanges(ctx, merged, before): Promise<ReadonlyArray<IndexEntry>>`
+(line 51, exported, internal; doc comment names git's `unstage_changes_unless_new` step 2 and
+stays true) builds one writer and writes each entry that is skip-worktree in `merged` and
+changed (absent from `before`, or another id or mode), unless it was present without the bit
+before. Its only caller is `settleCleanIndex` (src/application/commands/stash.ts line 1501,
+call at line 1512), reached by `stash apply`, `stash pop` and every autostash apply
+(`applyAutostash`, stash.ts line 1367).
+
+`AttributeDirection` (src/application/primitives/internal/read-gitattributes.ts lines 146-150)
+already holds the kind git uses:
+
+```ts
+export type AttributeDirection =
+  | { readonly kind: 'worktree-first'; readonly index: IndexBlobLookup }
+  | { readonly kind: 'index-first'; readonly index: IndexBlobLookup }
+  | { readonly kind: 'tree'; readonly tree: ObjectId };
+```
+
+`dirReaderFor` (line 170) maps `worktree-first` to `firstOf(workTreeDirReader, indexDirReader(direction.index))`:
+the work-tree file of each directory, the index blob only where the work tree holds none.
+
+**The fix** — one literal, line 24:
+
+```ts
+      buildAttributeProvider(ctx, { kind: 'worktree-first', index: attributeBlobLookup(merged) }),
+```
+
+`merged` stays the fallback lookup (the index the step produces; git's fallback is the index
+in memory at that point). No why-comment (the kind's name says it). No exported signature,
+type, refusal or error code changes; `createWriter` is private; `reports/api.json` untouched.
+Public surface: none. No bench row (D-7 counter-case: the provider is still built lazily,
+once per command, only when a skipped change is written). No new branch: both arms of
+`firstOf` under `worktree-first` (a work-tree copy; none) are reached by the unit rows.
+
+**Unit suite** — check-out-skipped-changes.test.ts (215 lines, memory adapter). Top-level
+`describe('checkOutSkippedChanges')` with `const sut = checkOutSkippedChanges;`. File helpers:
+`writeBlob(ctx, content): Promise<ObjectId>` (line 11), `entryOf(path, id, { mode?, skipWorktree? })`
+(line 18, stage 0, zero stat), `workPath(ctx, path)` (line 41), `readWork(ctx, path)` (line 42);
+contexts from `buildSeededContext()` (test/unit/application/primitives/fixtures.js). The last
+describe, `Given merged entries carrying a gitattributes blob that sets eol=crlf` (line 195),
+passes `[entryOf('.gitattributes', attributes), entryOf('a/f', content, { skipWorktree: true })]`
+as merged and `[entryOf('.gitattributes', attributes)]` as before, writes no work-tree copy,
+and expects `a\r\nb\r\n`: it is the GUARD of the index fallback. Add the two new describes
+right after it, in the same shape; write the work-tree copy with
+`await ctx.fs.write(workPath(ctx, '.gitattributes'), new TextEncoder().encode(<bytes>))`.
+
+**Interop file** — its own seed, no twin-harness build. Imports: `git`, `makePeerPair`,
+`GIT_AVAILABLE`, `tryRunGitWithExit`, `type PeerPair` from test/integration/interop-helpers.ts;
+`stopState`, `pullState` from test/integration/rename-twin-fixtures.ts (read-only);
+`IDENTITY_CONFIG`, `POSIX` from test/integration/merge-twin-fixtures.ts; `MERGE_ENV`, `EPOCH`
+from test/integration/virtual-base-fixtures.ts; `backendTransport` from
+test/integration/http-backend-transport.ts; `openRepository` from src/index.node.js;
+`TsgitError` from src/domain/error.js. Pattern for the outer shell and the skip-worktree
+setup: test/integration/skip-worktree-uptodate-interop.test.ts. Every row:
+
+1. `const pair = await makePeerPair('skipped')`, pushed to an array disposed in `afterEach`.
+2. Seed the peer with `git(pair.peer, …)` (a local `seed(dir, row)`), then
+   `await cp(pair.peer, pair.ours, { recursive: true, verbatimSymlinks: true })` (node:fs/promises,
+   as `buildHistory` in virtual-base-fixtures.ts line 152 does), then `git(dir, 'update-index', '-q', '--refresh')`
+   in both dirs (the copy drifts every stat).
+3. In drops, adds and deleted: assert in both dirs that the work-tree copy differs from the
+   index copy (`git(dir, 'show', ':.gitattributes')` against `readFileSync`, or `existsSync`
+   false for deleted), so a row cannot pass with no disagreement.
+4. Run git in the peer with `tryRunGitWithExit(['-C', pair.peer, ...consumer.git], { env: MERGE_ENV })`
+   and tsgit in ours with a local `runOurs(dir, consumer)`: a copy of `runTsgit` in
+   rename-twin-fixtures.ts lines 341-356 (fake `Date` at `EPOCH * 1000`,
+   `openRepository({ ...consumer.open?.(dir), cwd: dir })`, the result's kind, or the refusal's
+   `.data` when it throws a `TsgitError`, any other error rethrown; `repo.dispose()` and
+   `vi.useRealTimers()` in `finally`).
+5. Assert: `[exitCode, outcome]`; the state (below) equal in both dirs; and the bytes of `p` in
+   ours (`readFileSync(path.join(pair.ours, 'p'), 'latin1')`) equal to the cell's expected bytes,
+   so a row cannot pass by both tools reading the same wrong copy.
+
+Local consumer type (the twin harness's `Consumer` carries a `build` this file does not use):
+`interface SkippedConsumer { readonly command: string; readonly git: ReadonlyArray<string>; readonly run: (repo: Repository) => Promise<{ readonly kind: string }>; readonly open?: (dir: string) => OpenNodeRepositoryOptions; readonly conflicted?: boolean; readonly pulled?: boolean }`
+(`Repository` from src/repository.ts, `OpenNodeRepositoryOptions` from src/index.node.js;
+`conflicted` adds the conflict seed, `pulled` the remote seed and selects `pullState`).
+`commit` and `merge --abort` return no `kind`: their `run` maps the result to
+`{ kind: 'committed' }` / `{ kind: 'aborted' }`; the pulls map to `result.merge` /
+`result.rebase` as the twin harness's `integrated` does.
+
+State compared: `({ ...stopState(dir), flags: git(dir, 'ls-files', '-v') })` (`stopState` holds
+every file, `ls-files --stage`, the stash list and the stop files, but not the skip-worktree
+tag `S`, which the step clears). The pulls use `pullState` in place of `stopState`.
+
+Seed, common to every row: `git init -q -b main`; config `IDENTITY_CONFIG` and
+`filter.x.smudge` = `tr a-z A-Z` (repository config, every row, so both tools read it; no clean
+filter); commit `base` with `.gitattributes` = C (below), `keep` = "keep\n", `p` = "x $Id$\n".
+
+Conversions (`rule` is the `.gitattributes` line; POSIX only = filtered off POSIX with
+`POSIX`, never `describe.skipIf(...).each`):
+
+| conv | rule | POSIX only |
+|---|---|---|
+| eol | "* text eol=crlf\n" | no |
+| ident | "* ident\n" | no |
+| named filter | "p filter=x\n" | yes |
+| every-path filter | "* filter=x\n" | yes |
+
+Expected bytes of `p`: raw = "y $Id$\n"; crlf = "y $Id$\r\n"; Id = "y $Id: " + oid + " $\n",
+oid = `git(pair.peer, 'rev-parse', ':p')` after the run; S = "Y $ID$\n".
+
+**The stash matrix (48 rows)** — consumers `stash apply` (git `['stash', 'apply']`, tsgit
+`repo.stash.apply()`) and `stash pop` (git `['stash', 'pop']`, tsgit `repo.stash.pop()`); both
+tsgit results have kind `applied` (the design's "popped" is not a tsgit kind). Seed after
+`base`: write `p` = "y $Id$\n" (and the stash's `.gitattributes`, if the mode says so);
+`git stash push -q`; `git update-index --skip-worktree p`; remove `p`; then the mode's
+work-tree change:
+
+| mode | C (committed) | the stash also writes `.gitattributes` | work-tree change after the stash |
+|---|---|---|---|
+| drops | rule | no | `.gitattributes` = "# none\n" |
+| adds | "# none\n" | no | `.gitattributes` = rule |
+| deleted | rule | no | remove `.gitattributes` |
+| control | rule | no | none |
+| stash adds | "# none\n" | rule | none |
+| stash drops | rule | "# none\n" | none |
+
+Verdicts (git 2.56.1, pinned by the design; the same for apply and pop):
+
+| conv | drops | adds | deleted | control | stash adds | stash drops |
+|---|---|---|---|---|---|---|
+| eol | raw | crlf | crlf | crlf | crlf | raw |
+| ident | raw | Id | Id | Id | Id | raw |
+| named filter | raw | S | S | S | S | raw |
+| every-path filter | raw | S | S | S | raw | refuse |
+
+Every cell but refuse: `[0, 'applied']`. Refuse: the stash push's reset smudged
+`.gitattributes` to "* FILTER=X\n", so the start is dirty; git rc 128 (pinned by the design;
+it is git's own value: if the run shows another code, pin the observed one and say so in
+the report) and tsgit `outcome` matching
+`{ code: 'STASH_APPLY_WOULD_OVERWRITE', paths: ['.gitattributes'], localChanges: ['.gitattributes'], untracked: [] }`
+(`toMatchObject`); no byte check of `p` (the step is never reached), the state still compared.
+Why the every-path filter differs under stash adds: the apply's merge writes `.gitattributes`
+through its own new rule, so the work tree holds "* FILTER=X\n", which names no filter.
+
+**The autostash rows (4)** — consumers `AUTOSTASH`:
+`merge --autostash` (git `['merge', '--autostash', 'u']`, tsgit `repo.merge.run({ rev: 'u', autostash: true })`, `[0, 'fast-forward']`)
+and `rebase --autostash` (git `['rebase', '--autostash', 'u']`, tsgit `repo.rebase.run({ upstream: 'u', autostash: true })`, `[0, 'rebased']`).
+Seed after `base`: branch `u` = base + `n` = "n\n" (main stays at base); write `p` = "y $Id$\n",
+`git add p`, `git update-index --skip-worktree p`, remove `p`; then the mode:
+
+| mode | C | change before the command | git 2.56.1 | POSIX only |
+|---|---|---|---|---|
+| eol drops | "* text eol=crlf\n" | work-tree `.gitattributes` = "# none\n", unstaged (the autostash takes it) | `p` raw, `.gitattributes` "# none\n" | no |
+| staged filter | "# none\n" | `.gitattributes` = "* filter=x\n", `git add .gitattributes` | `p` raw, `.gitattributes` "* FILTER=X\n" | yes |
+
+The disagreement assert (step 3) does not apply to these rows (the change travels inside the
+autostash).
+
+**The B block (8 rows; decision candidate P4)** — one named array, `OTHER_AUTOSTASH_CONSUMERS`,
+crossed with the same two autostash modes; trimming to option A is deleting that array, its
+spread into the rows and its 8 from the counts. Every consumer reaches the same
+`applyAutostash(ctx, w)` (stash.ts line 1367) → `applyStashCommit` → `settleIndex` →
+`settleCleanIndex` → `checkOutSkippedChanges`. None was probed against git by the designer.
+
+| consumer | tsgit call site that applies | setup beyond the autostash seed | git | tsgit | outcome | expressible |
+|---|---|---|---|---|---|---|
+| `pull --autostash` (merging) | pull.ts line 528 passes `autostash` to `mergeRun`; merge.ts `stashForMerge` (line ~603) and `applyMergeAutostash` (merge.ts line 387 → stash.ts line 1383) | the remote below | `[...PULL_GIT, '--autostash', '--no-rebase', '--no-edit']` | `repo.pull({ rebase: false, autostash: true })`, result `.merge` | `[0, 'fast-forward']` | yes |
+| `pull --rebase --autostash` | pull.ts lines 302-306 and 509 hand `autostash` to `rebaseRun`; `endRebaseState` (rebase.ts line 1082, reached at line 1044) | the remote below | `[...PULL_GIT, '--rebase', '--autostash']` | `repo.pull({ rebase: true, autostash: true })`, result `.rebase` | `[0, 'rebased']` | yes |
+| `commit` after a conflicted `merge --autostash` | commit.ts line 187 `applyMergeAutostash` | the conflict below, then `c` = "resolved\n" and `git add c` | `['commit', '-q', '-m', 'merged']` | `repo.commit({ message: 'merged' })`, mapped to `'committed'` | `[0, 'committed']` | yes |
+| `merge --abort` after a conflicted `merge --autostash` | abort-merge.ts line 63 `applyAutostash` (MERGE_AUTOSTASH taken at line 55, before the reset) | the conflict below | `['merge', '--abort']` | `repo.merge.abort()`, mapped to `'aborted'` | `[0, 'aborted']` | yes |
+
+- The remote (the twin harness's `PULL`, rename-twin-fixtures.ts lines 233-261, is private:
+  copy its shape locally): config `remote.origin.url` = `https://example.com/pulled.git`,
+  `remote.origin.fetch` = `+refs/heads/*:refs/remotes/origin/*`, `branch.main.remote` =
+  `origin`, `branch.main.merge` = `refs/heads/u`; after `u` exists,
+  `git clone -q --bare . .git/pulled.git` in the peer (before the copy). `PULL_GIT` =
+  `['-c', 'url..git/pulled.git.insteadOf=https://example.com/pulled.git', 'pull']`. tsgit opens
+  with `{ transport: backendTransport(path.join(dir, '.git')), config: { allowPrivateNetworks: true, dnsResolver: async () => ['127.0.0.1'] } }`.
+  State: `pullState`.
+- The conflict: base also holds `c` = "c\n"; `main` gets a commit `ours` with `c` = "ours\n"
+  (before `p` is staged); `u` holds `c` = "theirs\n" and `n` = "n\n". After the mode, in the
+  peer before the copy: `tryRunGitWithExit(['-C', peer, 'merge', '--autostash', 'u'], { env: MERGE_ENV })`
+  must return rc 1 (assert it; MERGE_AUTOSTASH, MERGE_HEAD and AUTO_MERGE are then copied
+  with the rest). The commit row then resolves `c` in the peer before the copy.
+- The commit row compares `head` too: git runs under `MERGE_ENV`, tsgit under the fake clock
+  at `EPOCH` with the seeded `IDENTITY_CONFIG`, so the merge commit ids agree. A mismatch on
+  `head` alone is a fixture fault (message or date), fixed in the row, not a divergence.
+- Not in the block, by the call-site search (`applyAutostash`, `applyMergeAutostash`): see
+  decision candidate P5.
+
+Row count: stash matrix 2 × 4 × 6 = 48, autostash 2 × 2 = 4, B block 4 × 2 = 8: 60 rows.
+POSIX only: 24 + 2 + 4 = 30; off POSIX 30 (26 without the B block, which is 52 − 26).
+
+Header:
+
+```
+/**
+ * Cross-tool interop — a clean stash apply that changes a skip-worktree path checks it out
+ * with each directory's .gitattributes from the work tree first, and from the merged index
+ * only where the work tree holds none, also when the stash itself changes .gitattributes and
+ * when an autostash is applied.
+ *
+ * @proves
+ *   surface:        stash, merge, rebase, pull, commit
+ *   bucket:         cross-tool-interop
+ *   unique:         a stash apply checks out a changed skip-worktree path with the work-tree .gitattributes first, as git does
+ *   interopSurface: stash
+ */
+```
+
+**Red at the start of this part:** 20 rows, all on the bytes of `p` (and `files` of the state):
+drops and adds × 4 conversions × apply, pop (16: tsgit converts with the index copy — drops
+converted where git writes raw, adds raw where git converts); stash adds × every-path filter ×
+apply, pop (2: tsgit writes S, git raw); staged filter × `merge --autostash`, `rebase --autostash`
+(2: tsgit writes S, git raw). GUARDs: the other 32 (deleted guards the index fallback, control
+the agreeing copies, stash adds and stash drops the stash's own `.gitattributes`, the refusal,
+the eol-drops autostash rows). B block, expected by the trace but unprobed: the 4 staged-filter
+rows red (S where git writes raw), the 4 eol-drops rows GUARDs.
+
+### TDD steps
+
+One RED per function (`createWriter`); run red before the GREEN.
+
+1. RED (unit, two describes after line 214, each failing on the bytes of `a/f`):
+   - "Given the merged entries carry a .gitattributes blob that sets eol=crlf and the work
+     tree holds '# none'" > "When a skipped change is checked out" > "Then the written file
+     keeps LF line endings": merged `[entryOf('.gitattributes', crlfRule), entryOf('a/f', content, { skipWorktree: true })]`,
+     before `[entryOf('.gitattributes', crlfRule)]`, work tree `.gitattributes` = "# none\n",
+     content "a\nb\n"; expects `a\nb\n`. Today `a\r\nb\r\n`: `index-first` reads the merged
+     blob before the work-tree file.
+   - "Given the merged entries carry a .gitattributes blob '# none' and the work tree holds
+     eol=crlf" > same When > "Then the written file has CRLF line endings": merged blob
+     "# none\n", work tree "* text eol=crlf\n"; expects `a\r\nb\r\n`. Today `a\nb\n`.
+2. GUARD (unit): the existing line-195 row (no work-tree copy, merged blob eol=crlf → CRLF)
+   passes today (index-first reads the blob) and must pass after (the fallback arm of
+   `firstOf`). The other seven existing rows hold no `.gitattributes`: unaffected.
+3. RED (interop): write the whole file, run it. The 20 rows listed above fail on `p`; the 32
+   GUARDs pass. B block: run each twin row; a row that fails because tsgit differs from git is
+   RED; a row green here is a GUARD (name it in the report). A B row that fails for any
+   other reason (setup rc, `head`, a state key other than `files`/`flags`) is a fixture fault
+   to fix before the GREEN.
+4. GREEN: the one literal. Rerun unit + interop: all green. A row still red after the
+   GREEN — a B row included — is a new divergence: stop and report a blocker
+   `{ unit: 'Part 6', reason, options }`; never narrow the row's comparison (D-11).
+5. GUARD: test/unit/application/commands/stash*.test.ts, the stash interop suites
+   (test/integration/stash*interop.test.ts) and
+   test/integration/skip-worktree-uptodate-interop.test.ts pass unchanged.
+
+### Gate
+
+```bash
+npx vitest run test/unit/application/commands/internal/check-out-skipped-changes.test.ts test/integration/check-out-skipped-changes-interop.test.ts \
+  && npm run check:types \
+  && ./node_modules/.bin/biome check src/application/commands/internal/check-out-skipped-changes.ts test/unit/application/commands/internal/check-out-skipped-changes.test.ts test/integration/check-out-skipped-changes-interop.test.ts \
+  && npm run check:spelling
+npx tsc --noEmit -p tsconfig.json
+npx cspell --no-progress src/application/commands/internal/check-out-skipped-changes.ts test/unit/application/commands/internal/check-out-skipped-changes.test.ts test/integration/check-out-skipped-changes-interop.test.ts
+npm run check:test-pyramid
+npx vitest run test/unit/application/commands/ test/integration/skip-worktree-uptodate-interop.test.ts test/integration/stash-interop.test.ts
+```
+
+### Commit
+
+`fix(stash): check out a skipped change with the work-tree .gitattributes first, as git does`
+
 ## Notes for the session (not parts)
 
 **Mutation bucket** (one narrowed bucket, concurrency 1, design Gates): mutate
@@ -918,8 +1210,12 @@ src/application/primitives/internal/write-working-tree-file.ts,
 src/application/commands/internal/clean-work-tree.ts,
 src/application/commands/internal/refresh-index.ts, src/application/commands/status.ts (the
 call site only), src/application/primitives/materialize-tree.ts limited to
-`checkoutDirection` and its call in `materializeTreeJudging`; each against its eponymous
-suites (`materialize-tree*.test.ts` for the last; `status-refresh.test.ts` for status).
+`checkoutDirection` and its call in `materializeTreeJudging`, and
+src/application/commands/internal/check-out-skipped-changes.ts (part 6); each against its
+eponymous suites (`materialize-tree*.test.ts` for materialize-tree.ts;
+`status-refresh.test.ts` for status; check-out-skipped-changes.test.ts for the last, whose
+two new rows kill the `kind` literal mutants: `index-first` turns both red, and an empty
+string reaches no case of `dirReaderFor`).
 A survivor on `removeHiddenDirectories` (internal/left-alone.ts) follows R-1407.
 
 **Public doc pages the behaviour may touch** (documentation phase owns them):
@@ -928,6 +1224,10 @@ A survivor on `removeHiddenDirectories` (internal/left-alone.ts) follows R-1407.
 - docs/use/commands/checkout.md around line 162 (filter attributes on checkout).
 - docs/use/commands/rebase.md around line 101 (the clean-tree refusal): it may state the
   index stat write-back before the refusal.
+- docs/use/commands/stash.md line 109 (sparse checkout: the checkout of a changed
+  skip-worktree path) and line 233 ("reading attributes from the result index"): the
+  skipped-change checkout now reads the work-tree `.gitattributes` first, the merged index
+  only as fallback; the autostash of `merge`, `rebase` and `pull` inherits it.
 - docs/use/errors.md (lists `DIRECTORY_NOT_EMPTY`): no longer thrown by a conflict stop over
   an ignored-only directory; the code stays.
 
@@ -935,4 +1235,5 @@ A survivor on `removeHiddenDirectories` (internal/left-alone.ts) follows R-1407.
 (the renaming side edits `a` and adds `n/x`; the other side renames `a` to `n`), pinned
 against git while planning; the refusal row of `rebase -r, at a merge` edits `resolved`
 (its topic tracks no `a`); the held-lock row compares `diff-files` between the tools
-(`z/keep` is touched too).
+(`z/keep` is touched too); part 6's `stash pop` outcome is `applied` (the design's
+"popped" is not a tsgit result kind; `StashPopResult` is `applied` with `dropped`).
