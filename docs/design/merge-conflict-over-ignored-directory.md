@@ -4,11 +4,11 @@
 > Brief: backlog 32.112 (row 4a4b). A conflict stop that writes a file where a directory holds
 > only ignored files throws `DIRECTORY_NOT_EMPTY` from inside the write wave. git removes the
 > ignored files and stops on the conflict.
-> Status: revised against R-1403 to R-1417, D-10 and D-11; full matrix pinned for 11 consumers;
-> the folded rebase fix (R-1409), the folded attributes fix (R-1413) and the folded
-> skipped-changes fix (R-1417) traced, pinned against git 2.56.1 and spiked; the attributes fix
-> reaches every two-way write (R-1414); the sibling attribute providers probed (lesson 038);
-> self-reviewed ×3
+> Status: revised against R-1403 to R-1421, D-10 and D-11; full matrix pinned for 11 consumers;
+> the folded rebase fix (R-1409), the folded attributes fix (R-1413), the folded
+> skipped-changes fix (R-1417) and its side copy (R-1421) traced, pinned against git 2.56.1 and
+> spiked; the attributes fix reaches every two-way write (R-1414); the sibling attribute providers
+> probed (lesson 038); candidates 20 to 25 open; self-reviewed ×3
 
 ## Context
 
@@ -72,6 +72,8 @@ Rulings on the touched paths, and how this design relates to each:
 | **R-1413** | A file a rebase pick adds is converted with the attributes git reads for it when a smudge filter has rewritten the work-tree `.gitattributes`; folded; the filter rows smudge every path | Candidate 11, settled. Designed in "The folded attributes fix". The traced cause is shared by every two-way write, not only rebase picks: candidate 12 |
 | R-1414 to R-1416 | The reach, the interop file and the perf treatment of the attributes fix | Candidates 12 to 14, settled |
 | **R-1417** | The checkout of a skip-worktree path that a stash apply changes reads `.gitattributes` from the work tree first, the index as fallback; folded | Candidate 15, settled. Designed in "The folded skipped-changes fix" |
+| R-1418 to R-1420 | Where the skipped-changes rows live, and which autostash consumers get a row | Candidates 16 to 18, settled |
+| **R-1421** | A stash apply that checks out a changed skip-worktree path leaves the file standing there aside as `<path>.stash.<six random characters>`; folded; the rows compare every file with only the random characters normalised | Candidate 19, settled. Designed in "The folded side copy" |
 | R-1079, R-1085 | The abort and refusal callers of the checkout write; a replay refusal is a typed outcome | Not touched: the reset step and its refusal stay as they are; only the index it reads changes |
 | R-1265 | The stat-check policy rides beside the executable-bit policy | Not touched: the clean-tree check keeps `compareAndRefresh` and its policies |
 | R-931, R-932 | A refused streamed write leaves git's empty file | Not touched: `writeStreamedBlob` stays as is |
@@ -86,7 +88,8 @@ Rulings on the touched paths, and how this design relates to each:
 | R-1390 to R-1402 | The previous run | Not reopened. R-1390/R-1362 give the content of `q` and `w`; this change only lets it reach the disk |
 | (no ruling; the `checkoutDirection` comment) | A path restore reads the work tree first, every other checkout the result index first | Not touched for a path restore: its `worktree-first` branch stays. The whole-tree branch now holds to its own comment for the paths HEAD and the target agree on |
 
-Doctrine that binds: D-2 and D-5 (every shape on the same writer line is folded; a folded fix gets
+Doctrine that binds: D-4 (git's side copy is copied even though it only duplicates the stashed
+entry), D-2 and D-5 (every shape on the same writer line is folded; a folded fix gets
 a pin per consumer of its seam), D-3 (a pinned refusal mismatch in an edited function is folded
 even when breaking: none arises here), D-6 (a verdict or byte change is not breaking), D-7 (a perf
 gate on work git itself does), D-10 (the full matrix for every consumer the harness lists), D-11
@@ -107,7 +110,8 @@ directory, through both writers: the matrix does), 083 (the `clearOccupant` comm
    `rebase -r` and pull `--rebase`).
 3. An ignored-only directory at a written path is removed. An untracked file in it still refuses
    before any write, with today's refusal data.
-4. No new refusal, no new error code, no signature or public type change.
+4. No new refusal, no new error code. No public signature or type change, except the optional
+   result field that candidate 20 option A would add (D-6: `feat`, no `!`).
 5. A conflict stop that meets no directory does no extra syscall and loads no ignore matcher.
 6. The clean-tree check that starts a rebase (every flavour) and a rebasing pull writes back the
    stat data it refreshed, as git does: before it refuses or goes on, and not at all when the index
@@ -122,10 +126,16 @@ directory, through both writers: the matrix does), 083 (the `clearOccupant` comm
    covers a work-tree copy edited, deleted, or rewritten by its own smudge filter, for a smudge
    filter, `text eol=crlf` and `ident`, in every consumer of that write.
 9. When a clean stash apply checks out a skip-worktree path the stash changed (stash apply, stash
-   pop, and the autostash a `merge --autostash` or `rebase --autostash` applies), the file is
-   converted with the work-tree `.gitattributes` first and the merged index copy only where the
-   work tree holds none, as git does: for a smudge filter (on named paths and on `*`),
+   pop, and every command that applies an autostash: the 15 consumers of R-1419 and R-1420), the
+   file is converted with the work-tree `.gitattributes` first and the merged index copy only where
+   the work tree holds none, as git does: for a smudge filter (on named paths and on `*`),
    `text eol=crlf` and `ident`, also when the stash itself changes `.gitattributes`.
+10. In the same step, when sparse checkout is off, the file the merge wrote at that path is first
+    moved to `<path>.stash.<6 characters of [A-Za-z0-9]>`, a name no file or directory holds, as
+    git does (R-1421): the side copy holds the entry written under the merged index's attributes,
+    with the entry's type and mode, for an absent path and for a present clean one, for every
+    path the step writes, in every consumer of requirement 9. Under sparse checkout no side copy
+    is made. Every file is compared, with only the six random characters normalised.
 
 ## Design
 
@@ -324,9 +334,8 @@ Seed: `keep` and `p` committed; a stash whose work tree changes `p`; `update-ind
 
 git refuses before its unstage step in every directory sub-cell, and so does tsgit, today and
 under the fix. `checkOutSkippedChanges` never meets a directory. No data loss, no new candidate.
-The no-occupant row is a known divergence already in `docs/known-divergences.md` (the `stash` entry
-on `f.stash.<random>`): only git leaves the copy, nothing is lost, and the random suffix cannot be
-pinned byte for byte. The streamed arm, which already clears through `clearOccupant`, shares the
+The no-occupant row's `p.stash.<random>` copy is folded (R-1421, "The folded side copy"); it is
+not a writer-rule cell. The streamed arm, which already clears through `clearOccupant`, shares the
 answer: it matches git today.
 
 **Spike evidence.** A copy of `src/` with only this edit ran the 473 expressible cells through the
@@ -791,15 +800,20 @@ the autostash itself and comes back with it. Two cells pin that, from `main` wit
 | stash drops × `* filter=x` × stash apply, stash pop (2) | the same refusal | already-matches; does not reach the step | none |
 | drops autostash × `merge --autostash`, `rebase --autostash` (2) | as git | already-matches | none |
 
-Every divergent cell differs on `p` alone: `ls-files -s -v` (stages, ids, the cleared
-skip-worktree bit), `.gitattributes`, `keep` and the stash list match. No data is lost: the blob is
+These classes cover `p` alone. On `ls-files -s -v` (stages, ids, the cleared skip-worktree bit),
+`.gitattributes`, `keep` and the stash list every cell matches. Every reaching cell (all but the
+two refusals) also lacks git's `p.stash.<random>` side copy: that is R-1421's divergence, designed
+in the next section, and not counted in this table. No data is lost: the blob is
 right and a later checkout writes git's bytes. The setup is rarer than the carried case (a
 skip-worktree path, a stash that changes it, and a disagreeing `.gitattributes`), but each part is
 ordinary sparse-checkout use, so the tag stays wrong-result.
 
 **Spike.** A scratch copy of the base `src/` with only line 24 edited to `kind: 'worktree-first'`:
-52 of 52 cells match git on the whole state compared above (20 red at the base). The fix needs
-neither the writer rule, the attributes fix nor the rebase fix.
+52 of 52 cells match git on `ls-files -s -v`, `.gitattributes`, `keep` and the stash list (20 red
+at the base). That comparison did not list every work-tree file, so it did not see git's side copy:
+on every file, 0 of the 50 reaching cells match with this edit alone (only the 2 refusals do).
+With the side copy of the next section added, the 48 stash cells match on every file; the 4
+autostash cells were not spiked (the "Spike" paragraph there). The fix needs neither the writer rule, the attributes fix nor the rebase fix.
 
 **The fix.**
 
@@ -830,6 +844,185 @@ counter-case (no per-entry work, once per command run) applies.
 
 **Return shape.** Work-tree bytes only. Under D-6 it is not breaking: `fix(stash):`, no `!`.
 
+### The folded side copy (R-1421)
+
+```
+git 2.56.1, stash apply, p skip-worktree and absent, sparse checkout off
+  merge (ort checkout)   writes p        under the merged index's attributes   p = y\r\n
+  unstage step 2         lstat(p) ok -> mkstemp("p.stash.XXXXXX") -> rename(p, p.stash.wt57d4)
+  checkout_entry         writes p        under the work tree's attributes      p = y\n
+  result                 p = y\n, p.stash.wt57d4 = y\r\n (untracked), bit cleared
+tsgit at the base
+  merge                  leaves p alone (the bit migrated)
+  checkOutSkippedChanges writes p once                                         p = y\r\n
+```
+
+**git's rule, pinned by probe.** git 2.56.1, scrubbed `GIT_*`, `HOME` isolated. When a clean stash
+apply without `--index` checks out a skip-worktree path the stash changed, and sparse checkout is
+off, git's merge has already written the path (the hand-set bit migrated, the file was written
+anyway). Before the checkout, git moves that file to `<path>.stash.<6 characters>` and only then
+writes the path again. So the side copy holds the entry written under the merged index's
+attributes (`index-first` over the merged index: the base tsgit's bytes for `p`), with the entry's
+type and mode: a plain file 644, an executable 755, a symbolic link a link. The name is the path,
+`.stash.`, then 6 characters drawn from `[A-Za-z0-9]`: 400 of 400 sampled names had 6 characters,
+and together they used all 62. The name avoids every file and directory already there (`mkstemp`).
+The side copy sits beside the path, in a parent the merge created if need be. Under sparse checkout
+the merge writes no path outside the patterns, so no side copy is made. A path inside the patterns
+loses its bit in the merge and never reaches the step. `stash apply` and `stash pop` print
+`WARNING: Untracked file in way of tracked file!  Renaming\n            <path> -> <side copy>\n         to make room.\n`
+on stdout. The 15 autostash consumers print nothing: the side copy is made silently.
+
+Cells (each × `stash apply` and `stash pop`, same outcome for both; `S` = `y` smudged to `Y`):
+
+| Cell | git 2.56.1 | tsgit at the base | Class | Impact |
+|---|---|---|---|---|
+| (a) `p` absent, no attributes | `p` = `y\n`; `p.stash.R` = `y\n` | `p` = `y\n`, no side copy | confirmed | wrong-result |
+| (a) index `* text eol=crlf`, work tree `# none` | `p` LF; side copy CRLF | `p` CRLF, none | confirmed (also R-1417) | wrong-result |
+| (a) both copies `* text eol=crlf` | `p` CRLF; side copy CRLF | `p` CRLF, none | confirmed | wrong-result |
+| (a) index `* ident`, work tree `# none` | `p` raw; side copy `$Id: <blob> $` | `p` expanded, none | confirmed (also R-1417) | wrong-result |
+| (a) index `# none`, work tree `* ident` | `p` expanded; side copy raw | `p` raw, none | confirmed (also R-1417) | wrong-result |
+| (a) index `p filter=x`, work tree `# none` | `p` raw; side copy `S` | `p` `S`, none | confirmed (also R-1417) | wrong-result |
+| (a) the stash adds `p filter=x` | `p` `S`; side copy `S` | `p` `S`, none | confirmed | wrong-result |
+| (b) `p` present and clean, bit set after a refresh | `p` = `y`; side copy = `y` (the merged bytes, not the old `x`) | `p` = `y`, none | confirmed (the ledger entry) | wrong-result |
+| (b) the same, `p` executable | side copy 755 | none | confirmed | wrong-result |
+| (b) the same, `p` a symlink `-> x`, stash `-> y` | side copy a link `-> y` | none | confirmed | wrong-result |
+| (b) present, the bit set before a copy (stat stale) | rc 128, "would be overwritten by merge" | `STASH_APPLY_WOULD_OVERWRITE` `p` | already-matches | none |
+| (b) present clean, index `eol=crlf`, work tree `# none` | rc 128, same refusal | same | already-matches | none |
+| (c) present with other content (644 and 755) | rc 128, same refusal | same | already-matches | none |
+| (d) `p` absent, a symlink entry | side copy a link `-> y` | none | confirmed | wrong-result |
+| (d) `p` absent, executable entry | side copy 755 `y` | none | confirmed | wrong-result |
+| (d) the stash changes only the mode to 755 | side copy 755 `x` | none | confirmed | wrong-result |
+| (d) a directory with an untracked file at `p`; a symlink at `p` | rc 128, same refusal | same | already-matches | none |
+| (d) a gitlink entry | `stash push` records no gitlink change without a checked-out submodule | n/a | not-expressible | none |
+| (e) cone and non-cone, `s/p` outside the patterns, absent | `s/p` = `y`, bit cleared, no side copy | same | already-matches | none |
+| (e) cone, `sparse.expectFilesOutsideOfPatterns=true` | same | same | already-matches | none |
+| (e) patterns written by hand, `s/p` present without the bit | `s/p` removed and not rewritten, bit cleared, no side copy | same | already-matches | none |
+| (e) a hand-set bit on a path inside the patterns | the merge writes `p` and clears the bit; no side copy | same | already-matches | none |
+| (e) the same, index `eol=crlf`, work tree `# none` | `p` = `y\r\n` | `p` = `y\n` | confirmed, not this step: the attributes fix's two-way write (R-1414) | wrong-result |
+| (f) `p.stash.AAAAAA`, a directory `p.stash.BBBBBB/` and `p.stash` planted | planted names untouched; one new side copy | none | confirmed | wrong-result |
+| (f) `d/` read-only, `d/p` skipped | rc 128, `unable to create file d/p: Permission denied` (the merge's write fails before the step) | `PERMISSION_DENIED`, same state | already-matches | none |
+| (g) `p` and `q` skipped and changed | two side copies | none | confirmed | wrong-result |
+| (g) `d/e/p`, parents present; parents removed | `d/e/p.stash.R`; parents recreated | none | confirmed | wrong-result |
+| (h) the 15 autostash consumers × {eol drops, staged filter} (30) | a side copy in all 30 (`y $Id$` and `Y $ID$`), no warning printed | none | confirmed | wrong-result |
+| (h) the R-1417 matrix (48) | a side copy in the 46 reaching cells; the 2 refusals make none | none | 46 confirmed, 2 already-matches | wrong-result |
+| (i) the stash leaves `p` unchanged | no side copy, `p` absent, bit kept | same | already-matches | none |
+| (i) the apply stops on a conflict elsewhere | no side copy; `p` written, bit kept (`S`) | no side copy; bit cleared (`H`) | already-matches on the side copy; the bit is a new edge (Out of scope) | wrong-result |
+| (i) `stash apply --index` (apply only) | no side copy; `p` written, bit cleared | no side copy; bit kept (`S`) | already-matches on the side copy; the bit is a new edge (Out of scope) | wrong-result |
+
+Totals: 110 confirmed (17 new stash cells × 2 commands, 46 matrix cells, 30 autostash cells), 33
+already-matches, 2 not-expressible, 0 premise-wrong. The 2 inside-pattern `eol` cells are confirmed
+divergences of the attributes fix's seam, not of this step (candidate 25). No cell loses data: the
+side copy only ever holds the stashed entry, and `p` holds it too. The tag stays wrong-result: an
+untracked file git leaves is missing.
+
+**The existing comment, by probe.** `checkOutSkippedChanges` says of a present entry the merge
+hid: "git's merge already removed the file … so settling writes nothing". Cell (b) does not test
+it: there the bit was set before the merge. Cell (e), patterns written by hand with `s/p` present
+and no bit, does: git removes `s/p`, does not rewrite it, clears the bit and makes no side copy.
+The comment is confirmed; tsgit matches; the move-aside never runs on that branch.
+
+**Trace.**
+
+```
+settleCleanIndex                              stash.ts:1501
+ └> checkOutSkippedChanges(ctx, merged, before)          check-out-skipped-changes.ts:51
+      per changed skipped entry, not hidden-present:
+        today:  writer.writeBlob(path)        index-first today; worktree-first after R-1417
+        after:  setAside(path, entry)         sparse checkout off only
+                  mergeWriter.writeBlob(path) index-first over merged: git's merge write
+                  lstat(path)                 FILE_NOT_FOUND -> nothing to move
+                  stageTempFile(`${abs}.stash.`, empty)   exclusive create, retried on FILE_EXISTS
+                  fs.rename(abs, aside)       the side copy keeps the file's type and mode
+                writer.writeBlob(path)        the checkout write
+```
+
+- tsgit's merge never writes a skip-worktree path: `keepsSkipWorktree`
+  (`src/application/primitives/materialize-tree.ts:251`) migrates a hand-set bit only when sparse
+  checkout is off, and then the entry is left unwritten. So the step replays git's merge write
+  itself before it moves the file. Under sparse checkout every skipped entry in `merged` was marked
+  by the patterns, which git's merge does not write either: no side copy.
+- The name source exists: `stageTempFile(ctx, stem, data, leaf?)`
+  (`src/application/primitives/internal/stage-temp-file.ts:65`) is git's `mks_tempfile`. It uses
+  the same 62 characters and 6 draws (`SUFFIX_ALPHABET`, `SUFFIX_LENGTH`) and an exclusive
+  `fs.writeExclusive`. It draws again on `FILE_EXISTS`, up to 8 times, then refuses `FILE_EXISTS`
+  naming the template. It lives in the application layer and draws with `Math.random`, as
+  `fetch-pack.ts` and `reftable-transaction.ts` do; the domain stays free of it. Tests make it
+  deterministic with `vi.spyOn(Math, 'random')`, as `stage-temp-file.test.ts` does.
+- The move is `FileSystem.rename` (`src/ports/file-system.ts:241`). A file or a symlink renamed over
+  the empty reserved file replaces it on node and memory, as git's `rename(2)` over its `mkstemp`
+  file does. A directory source refusing `NOT_A_DIRECTORY` (git: `die("Failed to move")`) is
+  reachable only through a gitlink, which is not expressible (cell d).
+
+**The fix** (candidates 21 to 24 at their recommended options; the reporting at candidate 20
+option A).
+
+```ts
+// check-out-skipped-changes.ts
+export interface MovedAside {
+  readonly path: FilePath;
+  /** `<path>.stash.<6 characters>`, relative to the work tree. */
+  readonly to: FilePath;
+}
+
+export interface CheckedOutSkipped {
+  readonly entries: ReadonlyArray<IndexEntry>;
+  readonly movedAside: ReadonlyArray<MovedAside>;
+}
+
+const writerWith = (ctx: Context, direction: AttributeDirection): WorkingTreeWriter => …; // today's body
+const checkoutWriter = (ctx, merged) => writerWith(ctx, { kind: 'worktree-first', index: attributeBlobLookup(merged) });
+const mergeWriter    = (ctx, merged) => writerWith(ctx, { kind: 'index-first',    index: attributeBlobLookup(merged) });
+
+/** git's merge wrote a skipped path only when sparse checkout is off (the bit migrated); under sparse checkout the patterns hid it. */
+const mergeWroteSkipped = async (ctx: Context): Promise<boolean> => !(await readSparseConfig(ctx)).enabled;
+
+/** git's unstage step: the file standing at a path about to be checked out is moved to `<path>.stash.XXXXXX`. */
+const setAside = async (ctx, writer, entry): Promise<MovedAside | undefined> => …;
+
+export const checkOutSkippedChanges = async (ctx, merged, before): Promise<CheckedOutSkipped> => …;
+```
+
+- `setAside` writes the entry through `mergeWriter`, reads `ctx.fs.lstat` on the joined path
+  (`joinPath(requireWorkTree(ctx, 'stash apply'), path)`), returns `undefined` on `FILE_NOT_FOUND`
+  (the writer wrote nothing: a path whose bytes are not UTF-8), and rethrows any other failure.
+  Then it reserves ``stageTempFile(ctx, `${full}.stash.`, EMPTY)``, renames, and returns the
+  relative pair. git reads `lstat` the same way; tsgit rethrows where git would skip, so no failure
+  is swallowed.
+- `mergeWroteSkipped` is read once per call, lazily (`lazily`), and only when a changed skipped
+  entry is written. `readSparseConfig` reads config only: no pattern file, and none of the
+  non-cone warning that `loadSparseMatcher` logs, which the merge has already logged once.
+- Each writer keeps its own lazy provider, so the merged blobs and the work-tree `.gitattributes`
+  are each read once per call.
+- `settleCleanIndex` destructures `{ entries, movedAside }` and returns `movedAside`. `settleIndex`'s
+  clean arm becomes `{ kind: 'clean', movedAside }`, and `reportApply`'s `applied` arm spreads
+  `movedAside` only when it is not empty, as `reportOf` does for `untrackedNotRestored`. `stashPop`
+  passes it through. `applyAutostash` ignores it: git prints nothing there. `reinstateIndex` (the
+  `--index` path) is untouched: git makes no side copy there.
+- Under option A, `stash.ts` exports the pair type as `StashMovedAside`, beside `StashConflict`,
+  and the internal `MovedAside` is that type.
+- Under candidate 20 options B or C, `CheckedOutSkipped` still carries the list (B logs it, C drops
+  it at `settleCleanIndex`), and no exported type changes.
+
+**Spike.** A scratch copy of the base `src/` with line 24 at `worktree-first` and this move-aside
+(a rough `setAside`, sparse test included) ran 111 stash cells: the R-1417 matrix (48) and the new
+cells above (63, `stash apply --index` included). It compared every file, its type, mode and bytes,
+and `ls-files -s -v`, with only the 6 random characters normalised. 106 matched git. The other 5 are
+the 2 inside-pattern `eol` cells (the attributes fix's seam), the 2 conflict cells and the
+`--index` cell (both new edges on the skip-worktree bit, not on the side copy). In the matrix, git's
+side copy equals the base tsgit's `p` byte for byte in all 46 reaching cells, and git's `p` equals
+the spike's `p`. The autostash cells were not spiked; they reach the same `applyAutostash` →
+`settleCleanIndex` call. The first spike guarded on the writer's returned stat and missed the symlink
+cells (a symlink write returns no stat): hence the `lstat`.
+
+**Performance.** For each changed skipped entry, when sparse checkout is off, the step adds a
+second converted write, one exclusive create, one `lstat` and one `rename`. git does the same work.
+Once per call it adds one config read. The path runs only when a stash apply changes a skip-worktree
+path, which is not a hot path, so D-7's trigger is not met. No bench row.
+
+**Return shape.** Files only under options B and C: `fix(stash):`, no `!`. Under option A, an
+optional `movedAside` on the `applied` arm of `StashApplyResult` and `StashPopResult`. It is an
+additive optional field, so D-6 makes it `feat(stash):`, no `!`, and `reports/api.json` changes.
+
 ### Commit plan
 
 1. `fix(merge): …`, the writer rule (R-1403, R-1405), with its unit and interop rows.
@@ -838,14 +1031,25 @@ counter-case (no per-entry work, once per command run) applies.
 3. `fix(checkout): …`, the attributes fix (R-1413), red first with its unit rows and its interop
    file. No `!` (D-6).
 4. `fix(rebase): …`, the write-back (R-1409), red first with the rows below. No `!` (D-6).
-5. `fix(stash): …`, the skipped-changes checkout reads the work tree first (R-1417), red first with
-   its unit rows and its interop file. No `!` (D-6).
+5. `feat(stash): …` under candidate 20 option A, else `fix(stash): …`: the side copy (R-1421), red
+   first with its unit rows and the interop file, which it creates with the rows the side copy
+   alone turns green (61, listed in the Test strategy). Both writes stay `index-first` in this
+   commit: `checkoutWriter` and `mergeWriter` read the same order until commit 6. No `!` (D-6).
+6. `fix(stash): …`, the skipped-changes checkout reads the work tree first (R-1417), red first with
+   its two unit rows and the 33 interop rows that need it. No `!` (D-6).
 
-The skipped-changes fix has no row dependency on commits 1 to 4: its spike was the base source
-with that one edit. Its rows reach no conflict (commit 1). The bytes of `p` are the write of
-`checkOutSkippedChanges` (the one-line spike flips all 20 red cells), so the carried lookup of
-commit 3 decides none of them. The `rebase --autostash` rows start from a staged change the
-autostash takes, with no drifted stat (commit 4). So it goes last and lands green alone.
+The side copy goes first because the other order cannot land green. Every R-1417 row compares
+every file, and every reaching row lacks git's side copy, so no R-1417 row is green before the side
+copy exists. The side copy needs no other commit: its bytes are the base `index-first` write, which
+is what git's side copy holds in all 46 reaching matrix cells. So commit 5's rows are exactly the
+cells whose `p` is already right at the base, and commit 6 then turns the 33 cells whose `p` needs
+the work tree first. Two commits, not one: each runs red before its own green, and under option A
+their types differ.
+
+Neither commit has a row dependency on commits 1 to 4. Their rows reach no conflict (commit 1).
+The bytes of `p` and of the side copy are the writes of `checkOutSkippedChanges`, so the carried
+lookup of commit 3 decides none of them. The `rebase --autostash` rows start from a staged change
+the autostash takes, with no drifted stat (commit 4). So they go last and land green alone.
 
 The attributes fix comes before the rebase fix, not after it. The rebase fix's filter rows smudge
 every path and compare the whole state (R-1413, D-11), so they need both fixes; placed third, the
@@ -863,11 +1067,14 @@ attributes fix lets commit 4 land green. The attributes rows do not need the reb
 | The rebase fix | no new refusal, no error code, no type change. `cleanWorkTreePreflight` and `WorkTreePreflight` are internal and keep their shape; `unstagedDirty` is private |
 | The attributes fix | no new refusal, no error code, no type change. `checkoutDirection` is private; `materializeTree` and `MaterializeTreeOpts` keep their shape |
 | The skipped-changes fix | no new refusal, no error code, no type change. `createWriter` is private; `checkOutSkippedChanges` keeps its signature; `AttributeDirection` gains no kind |
+| The side copy | no new refusal, no error code. `checkOutSkippedChanges` (internal, not in `reports/api.json`) returns `CheckedOutSkipped` in place of the entry array; its one caller is `settleCleanIndex`. Option A of candidate 20 adds the optional `movedAside` to the `applied` arm of `StashApplyResult` and `StashPopResult` (`reports/api.json` changes); options B and C change no exported type |
 
 A call that threw now returns `conflict`. Under D-6 this is a verdict change: `fix(merge):`, no
 `!` (R-1405). The rebase fix changes work-tree bytes and index stat data only: `fix(rebase):`, no
 `!` (D-6). The attributes fix changes work-tree bytes only: `fix(checkout):`, no `!` (D-6).
-The skipped-changes fix changes work-tree bytes only: `fix(stash):`, no `!` (D-6).
+The skipped-changes fix changes work-tree bytes only: `fix(stash):`, no `!` (D-6). The side copy
+adds a file, and under candidate 20 option A an optional result field: `feat(stash):`, no `!`
+(D-6); under options B and C, `fix(stash):`.
 No breaking change in this design.
 
 ## Decision candidates
@@ -894,8 +1101,18 @@ Settled:
 | 16 | Where the skipped-changes interop rows live | **R-1418:** a new file, `test/integration/check-out-skipped-changes-interop.test.ts`, with its own seed. Refused: the carried-attributes file; the replays file |
 | 17 | Which autostash consumers the rows pin | **R-1419, against this draft's recommendation:** every one of the five commands named: `merge --autostash`, `rebase --autostash`, pull `--autostash`, and the autostash a conflicted merge's `commit` or `merge --abort` applies (D-5). Refused: the two probed commands only; none |
 | 18 | The other callers that apply an autostash | **R-1420:** each gets its own row pair too: `merge --continue`, the rebase endings, the up-to-date rebase and a merge refused after it stashed (D-5: a command that reaches the seam through a shared helper is still a consumer). Refused: no row because a planned row already reaches the same call |
+| 19 | git's `p.stash.<random>` side copy, which every skipped-changes row meets | **R-1421, against the session's recommendation:** fold it; the rows compare every file with only the random characters normalised (D-11). Refused: excluding the side copy from the rows and extending the ledger entry; dropping the skipped-changes fold |
 
-Open: none.
+Open:
+
+| # | Choice | Options | Recommendation |
+|---|---|---|---|
+| 20 | How tsgit reports a side copy. git prints `WARNING: Untracked file in way of tracked file!  Renaming …` on `stash apply` and `stash pop` and nothing for an autostash (30 of 30 autostash cells printed no warning). No command that applies an autostash surfaces anything from that apply today: `applyAutostash` returns `void`, and no result type of `merge`, `rebase`, `pull` or `commit` carries an autostash field (their only `autostash` members are inputs). The `applied` arms of `StashApplyResult` (`{ kind, stash }`) and `StashPopResult` (`{ kind, stash, dropped }`) carry nothing either | **A:** an optional `movedAside: ReadonlyArray<{ path; to }>` on the `applied` arm of both stash results, present only when non-empty, as `untrackedNotRestored` is; the autostash commands stay silent, as git is. Type change: additive optional field; `reports/api.json` changes; not breaking (D-6); forces `feat(stash):`. The interop rows rebuild git's warning from the field (R-249). **B:** `ctx.logger?.warn?.(<message>, { path, to })`, as the refresh fallback logs `REFRESH_SKIPPED` with data and `applyAutostash` logs `Applied autostash.`; callers see it only through the logger they pass in, and tests through a spy logger. No type change, no `reports/api.json` change, `fix(stash):`. It puts a message string on a channel git leaves silent for autostash, unless the call is limited to the two stash commands. **C:** files only; `status` shows the side copy as untracked. No type change, `fix(stash):`, and git's warning cannot be rebuilt from the result | **A.** The house rule ships the fields a display is built from and pins git's display in the interop test from them (R-249). The pair `(path, to)` cannot be recovered from the files without guessing which `*.stash.*` name is new. git itself is silent for an autostash, so those result types stay as they are |
+| 21 | How the side copy's bytes are produced | **A:** replay git's order: write through an `index-first` writer over `merged`, `lstat`, reserve the name with `stageTempFile`, `rename` the file onto it, then the checkout write. The writer brings the mode, the symlink, the filter and `ident`. **B:** reserve the name and write the converted bytes straight to it; needs a writer that converts by one path and writes to another, plus its own symlink and mode handling. **C:** copy the final `p` (refuted: 18 matrix cells and 15 autostash cells differ between the two orders) | **A.** It is git's sequence, and it reuses the writer and `stageTempFile` with no new seam. It costs one extra write per skipped path, on a rare path |
+| 22 | How the step knows git's merge wrote the path | **A:** sparse checkout off, read with `readSparseConfig(ctx).enabled`: the same partition `keepsSkipWorktree` already makes (a hand-set bit migrates only when sparse checkout is off). Pinned by cells (e). **B:** carry from `applyMergeToWorktree` the skipped paths git's merge would have written; more plumbing for the same answer. **C:** always make the side copy (refuted by the 4 sparse cells) | **A** |
+| 23 | Where the random characters come from | **A:** `stageTempFile` as it stands (`Math.random` in the application layer, stubbed with `vi.spyOn(Math, 'random')` in unit rows; the interop rows normalise). **B:** a new randomness port on `Context` that tests inject. **C:** a counter-based name (not git's shape) | **A.** It is already git's `mks_tempfile`, with the same 62-character, 6-draw grammar and the exclusive-create retry, and it has its own suite. B adds a port for one caller |
+| 24 | The present-file case of the ledger entry (`docs/known-divergences.md:641`) | **A:** fold it with the same step: the replayed merge write overwrites the clean file, as git's merge does, then it is moved aside; pinned by the 3 (b) cells (plain, executable, symlink); no extra code. **B:** fold only the absent case and keep the ledger entry (a narrowed row; against D-11) | **A.** Same mechanism, same line, same rows |
+| 25 | Where the new rows live | **A:** the 16 new side-copy rows in `test/integration/check-out-skipped-changes-interop.test.ts` (R-1418's file). The inside-pattern `eol` cell goes to `test/integration/carried-attributes-interop.test.ts` (R-1415's file) as a `stash apply` and a `stash pop` row in commit 3, whose two-way rule should turn it (predicted, not spiked). **B:** all of them in the skipped-changes file; the inside-pattern row then needs commit 3 before commit 6. **C:** the present-file rows in `test/integration/skip-worktree-uptodate-interop.test.ts`, where the ledger's repro points | **A.** Each row sits with the fix that turns it |
 
 ## Test strategy
 
@@ -948,8 +1165,8 @@ need their own build: `keep` and `p` committed, the stash stored as `stashTheSid
 `update-index --skip-worktree p`, `p` removed, the occupant at `p/`. The seed and `flagPaths` of
 `test/integration/skip-worktree-uptodate-interop.test.ts` are the pattern to follow. Each asserts
 rc=128, `STASH_APPLY_WOULD_OVERWRITE { paths: ['p'], localChanges: ['p'], untracked: [] }`, and
-equal `stopState`. The no-occupant rows are not added: they are the recorded `p.stash.<random>`
-divergence.
+equal `stopState`. The no-occupant rows are not added here: the skipped-changes file pins that
+step, side copy included (R-1418, R-1421).
 
 **Wall time.** Measured with a probe that drove the twin harness over all 484 cells (the 11 n/a
 cells fail at once), 4 vitest workers, on this machine (macOS, git 2.56.1):
@@ -1039,29 +1256,71 @@ read it.
 | Rows | Consumers | Cells | Count |
 |---|---|---|---|
 | the stash matrix | `stash apply` (`repo.stash.apply()`), `stash pop` (`repo.stash.pop()`) | 4 conversions × 6 modes, as the pinned matrix | 2 × 24 = 48 |
-| the autostash rows (candidate 17, option A) | `merge --autostash u` (`repo.merge.run({ rev: 'u', autostash: true })`), `rebase --autostash u` (`repo.rebase.run({ upstream: 'u', autostash: true })`) | drops under `* text eol=crlf`; the staged `* filter=x` | 2 × 2 = 4 |
+| the autostash rows (candidate 17) | `merge --autostash u`, `rebase --autostash u` | drops under `* text eol=crlf`; the staged `* filter=x` | 2 × 2 = 4 |
+| the named-autostash block (R-1419) | pull `--autostash` merging and rebasing, `commit` and `merge --abort` after a conflicted `merge --autostash` | the same two modes | 4 × 2 = 8 |
+| the other autostash callers (R-1420) | `merge --continue`, `rebase --continue`, `--skip`, `--abort`, `rebase -i --autostash`, the up-to-date rebase, and the rebase, `rebase -i` and merge refused after they stashed | the same two modes | 9 × 2 = 18 |
+| the side-copy rows (R-1421, candidate 25 option A) | `stash apply`, `stash pop` | (d) absent executable; (d) absent symlink; (b) present clean, flagged after the copy's refresh; (f) planted `p.stash.AAAAAA`, `p.stash.BBBBBB/` and `p.stash`; (g) `p` and `q`; (g) `d/e/p` with its parents removed; (e) cone with `s/p` outside the patterns; (e) patterns written by hand with `s/p` present and no bit | 2 × 8 = 16 |
 
-52 rows. The `p filter=x` and `* filter=x` rows and the filtered autostash rows (26) are
-POSIX-filtered as the other filter rows are; the arrays are filtered, never gated with
-`describe.skipIf(...).each`.
+94 rows. The consumer arrays, seeds and outcomes of the first four blocks are the plan's Part 6.
+The side-copy rows use no `.gitattributes` rule (`# none`) and no filter. They cover type, mode,
+present files, collisions, several paths, parents and sparse checkout. The attribute order is
+already crossed by the matrix. The symlink row and every filter row are POSIX-filtered; the arrays
+are filtered, never gated with `describe.skipIf(...).each`.
 
-Assertions per row:
+**Every file, with only the random characters normalised.** Each row names the paths it expects
+to be set aside (`setAside: ['p']`, `['p', 'q']`, `['d/e/p']`, or `[]` for the sparse rows and the
+refusal). Each state is taken as today (`stopState` or `pullState`, whose `files` lists every
+work-tree file with its type, mode and bytes). Then one helper rewrites its `files` keys:
 
-- `[exitCode, outcome]` equals git's: rc 0 and `applied` / `popped` / `fast-forward` / `rebased`;
-  for stash drops × `* filter=x`, rc 128 beside `STASH_APPLY_WOULD_OVERWRITE { paths:
-  ['.gitattributes'], localChanges: ['.gitattributes'], untracked: [] }` (try/catch on `.data`).
-- `stopState` equal: every file, `.gitattributes` and `p` included, the index stages and flags, the
-  stash list.
+```ts
+const SIDE_COPY = /^(.+)\.stash\.[A-Za-z0-9]{6}$/;
+/** The paths each new side copy stands for, and the files with the 6 random characters replaced. */
+const withSideCopiesNamed = (files: Files, planted: ReadonlySet<string>) => {
+  const sides = Object.keys(files).filter((name) => !planted.has(name) && SIDE_COPY.test(name));
+  const setAside = sides.map((name) => SIDE_COPY.exec(name)?.[1]).sort();
+  const named = Object.fromEntries(
+    Object.entries(files).map(([name, held]) =>
+      sides.includes(name) ? [name.replace(SIDE_COPY, '$1.stash.XXXXXX'), held] : [name, held]),
+  );
+  return { setAside, files: named };
+};
+```
+
+- Each tool's `setAside` must equal the row's list. A missing side copy, a second side copy of the
+  same path, or one for an unexpected path fails there. It fails even when both tools agree, and
+  even when two names would collapse onto one normalised key.
+- A wrong name shape (5 or 7 characters, a character outside `[A-Za-z0-9]`, `.stash-`) does not
+  match `SIDE_COPY`. It stays as it is, and both the row's list and the `files` comparison fail.
+- `planted` holds every file name present before the command, the collision row's three among
+  them. They are never normalised, so a tool that reused or removed one fails on `files`.
+- The normalised `files`, the index (`ls-files -v` flags included) and the rest of the state are
+  then compared as today. The side copy's bytes, type and mode are compared through `files`.
+- The stash rows also assert git's stdout. Under candidate 20 option A, tsgit's `movedAside` must
+  rebuild git's warning block. With both names normalised it reads
+  `WARNING: Untracked file in way of tracked file!  Renaming\n            <path> -> <path>.stash.XXXXXX\n         to make room.\n`,
+  once per entry, in git's order. `movedAside` is absent when `setAside` is empty.
+
+Assertions per row, beyond the side copy:
+
+- `[exitCode, outcome]` equals git's: rc 0 and `applied` / `fast-forward` / `rebased` / the mapped
+  kinds of the plan; for stash drops × `* filter=x`, rc 128 beside `STASH_APPLY_WOULD_OVERWRITE
+  { paths: ['.gitattributes'], localChanges: ['.gitattributes'], untracked: [] }` (try/catch on
+  `.data`).
 - `p` asserted equal to the bytes the pinned matrix gives for the cell (`y $Id$\n`,
-  `y $Id$\r\n`, `Y $ID$\n` or the `ident` expansion of `p`'s blob id), so a row cannot pass by
-  both tools reading the same wrong copy.
+  `y $Id$\r\n`, `Y $ID$\n` or the `ident` expansion of `p`'s blob id). Its side copy is asserted
+  equal to the `index-first` bytes, the base tsgit's `p` for the cell. So a row cannot pass by both
+  tools reading the same wrong copy.
 - In drops, adds and deleted, `prepare` asserts the work-tree copy differs from the index copy
   before the command, so a row cannot pass with no disagreement.
 
-Red at the base: drops and adds × 4 conversions × both stash commands (16), stash adds ×
-`* filter=x` × both (2), the staged `* filter=x` autostash × both (2): 20 rows. Green: the other 32,
-which guard the fallback (deleted), the agreeing copies (control), the stash's own
-`.gitattributes` (stash adds and stash drops) and the refusal.
+**Red and green per commit.** At the base, every row with a non-empty `setAside` is red on the side
+copy: 76 of the first four blocks (all but the 2 refusals) and 12 side-copy rows. The 4 sparse rows
+(2 cells × 2 commands) and the 2 refusals are GUARDs throughout.
+
+| Commit | Rows it adds | Red before its source change | GUARDs |
+|---|---|---|---|
+| 5, the side copy | the matrix cells deleted and control × 4 conversions, stash adds × 3 conversions, stash drops × 4 (30); the 15 eol-drops autostash rows; the 16 side-copy rows (61) | 55: everything but the 2 refusals and the 4 sparse rows | 4 sparse rows, 2 refusals |
+| 6, work tree first | drops and adds × 4 conversions × 2 (16); stash adds × `* filter=x` × 2 (2); the 15 staged-filter autostash rows (33) | all 33 (on `p`; their side copy is already right) | none |
 
 ### Unit rows
 
@@ -1140,7 +1399,39 @@ blob that sets eol=crlf` describe (line 195):
 
 Both new rows go green only with `worktree-first`: `index-first` turns both red, and the
 empty-string literal mutant reaches no case of `dirReaderFor`, so no row can write the expected
-bytes through it. Each asserts the file bytes, not call counts (lesson 011).
+bytes through it. Each asserts the file bytes, not call counts (lesson 011). In commit 6 they also
+assert the side copy: `a/f.stash.999999` holds the `index-first` bytes (`a\r\nb\r\n` in the
+first, `a\nb\n` in the second), so a mutant that hands both writes one order fails.
+
+The side copy's rows (commit 5, same suite). `Math.random` is stubbed with
+`vi.spyOn(Math, 'random').mockReturnValue(LAST)`, as `stage-temp-file.test.ts` does, so every name
+is `<path>.stash.999999`. Each row asserts the work-tree files through `readWork` and
+`ctx.fs.lstat`, and the returned `movedAside`, never call counts:
+
+- Given a changed skipped entry absent from the work tree, When it is checked out, Then `a/f` and
+  `a/f.stash.999999` both hold the blob, and `movedAside` is `[{ path: 'a/f', to:
+  'a/f.stash.999999' }]`.
+- Given a present clean file holding the old blob at a changed skipped path, Then the side copy
+  holds the new blob, not the old one (git's merge overwrote it first).
+- Given an executable entry, Then the side copy's mode is executable. Given a symlink entry (the
+  existing describe at line 173), Then the side copy is a symlink to the target.
+- Given the first drawn name already taken by a file (`mockReturnValueOnce(FIRST)` × 6, then
+  `LAST`), Then the planted file is untouched and the side copy is at the second name.
+- Given `core.sparseCheckout = true` in the seeded config, Then no side copy is made and
+  `movedAside` is empty.
+- Given two changed skipped entries, Then two pairs, in index order.
+- Given a skipped entry whose path bytes are not UTF-8 (the writer writes nothing), Then no side
+  copy and no pair: the `FILE_NOT_FOUND` arm.
+- Given `ctx.fs.lstat` failing with `PERMISSION_DENIED` for the path, Then the error propagates
+  with its data (try/catch on `.data`): nothing is swallowed.
+- The existing rows for a present entry the merge hid (line 73), an unchanged entry (line 115)
+  and a changed non-skipped entry (line 154) gain one assertion each: no `*.stash.*` file, and
+  `movedAside` empty.
+
+**`test/unit/application/commands/stash*.test.ts`** (candidate 20 option A only): a clean apply
+whose skipped change was set aside returns `applied` with `movedAside`; one with none returns no
+`movedAside` key; `stashPop` passes the field through; an autostash apply logs `Applied
+autostash.` as today and nothing more.
 
 ### Gates
 
@@ -1149,19 +1440,28 @@ bytes through it. Each asserts the file bytes, not call counts (lesson 011).
   the lines of `checkoutDirection` and its call in `materializeTreeJudging`, and
   `check-out-skipped-changes.ts` (R-1417), each against its eponymous suites
   (`materialize-tree*.test.ts` for `materialize-tree.ts`, `check-out-skipped-changes.test.ts` for
-  the last). Hand-verify each survivor and timeout over the full covering set. A survivor on
+  the last). The side copy adds `stash.ts`, limited to `settleCleanIndex`, the clean arm of
+  `settleIndex`, the `applied` arm of `reportApply` and the return of `stashPop`, against
+  `stash*.test.ts`. `check-out-skipped-changes.ts` stays whole, against its eponymous suite.
+  Hand-verify each survivor and timeout over the full covering set. A survivor on
   `removeHiddenDirectories` follows R-1407.
 - **Property tests:** none. No parser, decoder, matcher or serializer is touched. The round-trip and
   grammar lenses do not apply to an occupant-clearing step, an index write-back, the choice of
   which index entries feed the attribute lookup, or the choice of which store a provider reads
   first: none has a grammar of its own. The attributes parser and matcher, which have property
-  suites, are not edited.
+  suites, are not edited. The side copy's name has a small grammar, but it comes from
+  `stageTempFile`, which is reused unchanged and has its own example suite. The round-trip lens
+  fails: nothing in `src/` parses the name back. The generator lens fails too: the only input is
+  the path, which goes through as given. The interop helper `withSideCopiesNamed` is test code.
+  No property sibling.
 - **Coverage:** every new branch is reached by an example row above: directory, other occupant and
   absent in the writer; refreshed, racy, nothing to write and no lock in the write-back. The
   attributes fix adds no branch; its carried and empty-carried cases are both reached (the rows
   above, and every existing row with no `headTree`). The skipped-changes fix adds no branch; both
   arms of `firstOf` under `worktree-first` (a work-tree copy, none) are reached by its unit rows.
-  No branch is reached only by a property test.
+  The side copy's branches (sparse on and off, `lstat` present, `FILE_NOT_FOUND` and another
+  failure, an empty and a non-empty `movedAside` in `reportApply` and `stashPop`) are each reached
+  by a unit row above. No branch is reached only by a property test.
 
 ## Out of scope
 
@@ -1179,7 +1479,25 @@ bytes through it. Each asserts the file bytes, not call counts (lesson 011).
   attribute providers"). `checkOutSkippedChanges` is folded (R-1417); the untracked restore, the
   content merger's `merge=union` and `conflict-marker-size`, `-X renormalize` and the path restore
   already match git and get no fix and no new row.
-- **Pull `--autostash` and the merge autostash applied by `commit` or `merge --abort`** reach the
-  skipped-changes fix through the same `applyAutostash` call as the two probed autostash
-  consumers. They are not probed and get no row unless candidate 17 picks option B.
-- **`p.stash.<random>`**: already in `docs/known-divergences.md`.
+- **`p.stash.<random>`**: folded (R-1421, "The folded side copy"). The ledger entry for the
+  present-file case at `docs/known-divergences.md:641` is removed by the documentation phase once
+  the fix lands.
+- **The skip-worktree bit after a conflicted stash apply** (new edge, needs a different fix).
+  git keeps the bit on a skipped path the stash changed when the apply stops on a conflict
+  elsewhere (`ls-files -v`: `S p`); tsgit clears it (`H p`). Files match, and neither tool makes a
+  side copy. Class confirmed, impact wrong-result (index flag, no data lost). Proof: seed `p` and
+  `keep` committed, the stash changes both, a commit then changes `keep`, `p` skip-worktree and
+  removed, then `git stash apply` against `repo.stash.apply()`: rc 1 and `conflict` on `keep` in
+  both, `S` against `H` for `p`. Locus not traced: the conflict index comes from the conflict arm
+  of `applyMergeToWorktree`, which the side-copy step never reaches.
+- **The skip-worktree bit after `stash apply --index`** (new edge, needs a different fix). git
+  writes `p` and clears the bit; tsgit writes `p` and keeps `S`. Neither makes a side copy. Class
+  confirmed, impact wrong-result (index flag). Proof: seed `p` committed, `p` changed and staged,
+  `git stash push`, `p` skip-worktree and removed, then `git stash apply --index` against
+  `repo.stash.apply({ restoreIndex: true })`: rc 0 and `applied` in both, `H` against `S` for `p`.
+  Locus not traced: the `--index` path settles through `reinstateIndex`, not through the
+  side-copy step.
+- **A gitlink entry the stash changes under a skip-worktree bit**: not expressible with the seed
+  used (`git stash push` records no gitlink change without a checked-out submodule). One line to
+  prove it: build the stash in a repository with a real submodule, then flag and remove it; git is
+  expected to `die("Failed to move")` when renaming the directory its merge made.
