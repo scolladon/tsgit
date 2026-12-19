@@ -79,3 +79,10 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison or shape its fixture to step around a confirmed divergence; bring the tally to the user when folds start spawning new edges.
 - **Evidence:** R-1409, R-1413, R-1428
 - **Counter-cases:** none
+
+## D-12 — An invariant git holds by construction is kept by construction
+
+- **Trigger:** git's behaviour guarantees a property through its mechanism (two temporary files never share a name, for one), and the design reproduces it with a method that only makes a violation improbable.
+- **Rule:** reproduce the guarantee itself; never accept a probabilistic stand-in for a property git cannot violate.
+- **Evidence:** R-1440
+- **Counter-cases:** none
