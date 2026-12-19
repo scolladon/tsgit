@@ -4,14 +4,16 @@
 > Brief: backlog 32.112 (row 4a4b). A conflict stop that writes a file where a directory holds
 > only ignored files throws `DIRECTORY_NOT_EMPTY` from inside the write wave. git removes the
 > ignored files and stops on the conflict.
-> Status: revised against R-1403 to R-1431, D-10 and D-11; full matrix pinned for 11 consumers;
+> Status: revised against R-1403 to R-1435, D-10 and D-11; full matrix pinned for 11 consumers;
 > the folded rebase fix (R-1409), the folded attributes fix (R-1413), the folded
 > skipped-changes fix (R-1417), its side copy (R-1421), the two skip-worktree bit folds
-> (R-1428: the conflict stop, the `--index` restore) and the merge conflict stop's stat data
-> (R-1429) traced, pinned against git 2.56.1 and spiked; the attributes fix reaches every two-way
-> write (R-1414); the sibling attribute providers probed (lesson 038); candidates 1 to 29 settled;
-> candidates 30 to 32 open (the stat fold's seam, its rows, its perf gate); 2 new edges reported,
-> not designed; self-reviewed ×3
+> (R-1428: the conflict stop, the `--index` restore), the merge conflict stop's stat data
+> (R-1429), the start refresh of a merge, a cherry-pick and a revert (R-1435) and the octopus
+> marker labels (R-1435, closing ledger entry 32.83) traced, pinned against git 2.56.1 and
+> spiked; the attributes fix reaches every two-way write (R-1414); the sibling attribute providers
+> probed (lesson 038); candidates 1 to 32 settled; candidates 33 to 37 open (the start refresh's
+> write rule, its true-merge seam, its perf gate and its rows; the label source); 3 new edges
+> reported, not designed; self-reviewed ×3
 
 ## Context
 
@@ -81,6 +83,9 @@ Rulings on the touched paths, and how this design relates to each:
 | **R-1428** | The skip-worktree bit a stash apply leaves is git's when the apply stops on a conflict elsewhere (kept) and after `stash apply --index` (cleared); both folded; the ledger entry 32.85 is closed | Candidate 26, settled. Designed in "The folded conflict-stop bit" and "The folded `--index` bit" |
 | **R-1429** | A merge that stops on a conflict keeps the index stat data git keeps; folded with its rows | Candidate 27, settled. Designed in "The folded conflict-stop stat data" |
 | R-1430, R-1431 | The conflict-stop bit rule is a private pure helper of the primitive; the conflict-stop and `--index` rows sit in the skipped-changes interop file | Candidates 28 and 29, settled |
+| R-1432 to R-1434 | The stat fold's shared per-entry rule (a `refactor(merge):` commit first), its own interop file, its bench pair | Candidates 30 to 32, settled |
+| **R-1435** | A merge and a cherry-pick refresh the index stat data at their start and write it back, as git does; an octopus conflict's markers carry git's temporary-file labels; both folded, the ledger entry 32.83 closed | Designed in "The folded start refresh" and "The folded octopus marker labels" |
+| R-1263, R-960, R-1411 | A zero size never matches; `status` writes when it refreshed or the index is racy; that rule lives in `updateIndexIfAble` | Not touched: the start refresh pins a different write rule (no write for a racy index alone) and gets its own helper beside `updateIndexIfAble`, which keeps its rule and its callers |
 | R-1262, R-1263, R-960 | The racy test compares whole seconds; a zero size on a non-empty blob never matches; `status` writes when it refreshed or an entry is racy | Not touched: the stat fold only feeds them real stat data. No ruling settled the zeroing it removes (`docs/RULINGS.md` searched for the writer's path, "zero" and "stat data") |
 | R-1079, R-1085 | The abort and refusal callers of the checkout write; a replay refusal is a typed outcome | Not touched: the reset step and its refusal stay as they are; only the index it reads changes |
 | R-1265 | The stat-check policy rides beside the executable-bit policy | Not touched: the clean-tree check keeps `compareAndRefresh` and its policies |
@@ -164,8 +169,22 @@ directory, through both writers: the matrix does), 083 (the `clearOccupant` comm
     `withHandSetFlags`). So the autostash apply that `commit`, `merge --continue` or
     `merge --abort` runs after a conflicted `merge --autostash` is not refused over a present
     skip-worktree file, and real git's `diff-files` lists no stage-0 path the stop wrote or kept
-    with fresh stat data (a stat that drifted before the merge is a separate edge, "Out of
-    scope").
+    with fresh stat data (a stat drifted before the merge is requirement 14's).
+14. A merge that does not end "Already up to date" or refuse before it reads the trees, a
+    cherry-pick and a revert leave the index stat data of a file whose stat drifted but whose
+    content did not refreshed, as git does (R-1435): a cherry-pick and a revert refresh and write
+    the index when they start, before any refusal of the run (an unmergeable index, a merge commit
+    with no mainline, a local change the pick would overwrite); a true merge (two heads or an
+    octopus, `--squash`, `--no-commit`, `--no-ff`) writes the refresh before its strategies run; a
+    fast-forward refreshes in memory and writes only with its result, so a refused fast-forward
+    leaves the index as read. The write happens only when an entry was refreshed (a racy index
+    alone is not written), and not at all when the index lock is held. Pull merging and
+    `submodule update --merge` reach it through `mergeRun`.
+15. A conflict an octopus merge's content merge leaves labels its marker lines `<<<<<<<`,
+    `|||||||` (under `merge.conflictStyle=diff3` or `zdiff3`) and `>>>>>>>` with
+    `.merge_file_<6 characters of [A-Za-z0-9]>`, a fresh draw per label, as git's
+    `git-merge-one-file` does (R-1435). A two-head merge keeps `HEAD`, the head's name and the
+    abbreviated base. No result field carries a label.
 
 ## Design
 
@@ -1510,6 +1529,288 @@ removes no work. `status` after a stop re-hashes fewer files, but no gate claims
 autostash apply that refused now applies (D-6: a verdict change is not breaking). `fix(merge):`,
 no `!`.
 
+### The folded start refresh (R-1435, first gap)
+
+```
+seed: keep, c, m, t, d on base; main = base + ours (c, m) + later (c); u: c = theirs, n added;
+      u3: t = t3; ff: main + f
+both copies: update-index --refresh, then touch -t 202001010000 keep (same bytes)
+
+                       git 2.56.1: diff-files     tsgit at the base: diff-files
+merge u3 (clean)       (none)                     keep
+cherry-pick u          c c                        c c keep
+cherry-pick u, c dirty c       (refused rc 128)   c keep   (refused WORKING_TREE_DIRTY)
+merge base (up to date) keep                      keep
+```
+
+**The pinned cell held on re-run.** The previous round's three cells (a conflicted merge, a clean
+merge, a conflicted cherry-pick) were re-seeded and re-run twice with new probe scripts, at the
+base: real git's `diff-files --name-only` lists `keep` on tsgit's result and not on git's, in
+both runs. `status` reports `keep` clean in both tools.
+
+**git's rule, pinned by probe.** git 2.56.1, scrubbed `GIT_*`, `HOME` isolated, signing off. Each
+cell seeds one repository, prepares any state with real git (a conflicted stop for
+`--continue`/`--abort`/`--skip`, a stash, a staged change, a dirty file), copies it to a git copy
+and a tsgit copy, refreshes both with real git, touches `keep` in both, then runs the command once
+in each tool. The observable is real git's `diff-files --name-only` on each result; files,
+`ls-files -s -v` and the state files are compared too. 58 cells (the `lock-` cells hold an empty
+`index.lock` in both copies):
+
+| Command | Outcome | git refreshes and writes? | tsgit at the base | Class | Impact |
+|---|---|---|---|---|---|
+| `merge` | fast-forward | yes, in memory, written with the result | no | confirmed | stat |
+| `merge` | fast-forward refused (an untracked `f` in the way) | no write | no | already-matches | none |
+| `merge` | `--ff-only` refused | no | no | already-matches | none |
+| `merge` | true merge, clean; `--no-ff` of a fast-forwardable head | yes | no | confirmed | stat |
+| `merge` | conflict; over a virtual base (criss-cross) | yes | no (also zeroed: R-1429) | confirmed | stat |
+| `merge` | octopus, clean; octopus stopping on a conflict | yes | no | confirmed | stat |
+| `merge` | `--squash` clean and conflicted; `--no-commit` | yes | no | confirmed | stat |
+| `merge` | refused (a local change in the way), two heads, octopus, `--squash` | yes (masked) | yes (masked) | already-matches | none: both rewind with a hard reset, which rewrites `keep` |
+| `merge` | `--autostash` over a dirty `c` | yes | yes: the autostash push refreshes | already-matches | none |
+| `merge` | "Already up to date" | no | no | already-matches | none |
+| `merge` | a merge in progress (refused before anything) | no | no | already-matches | none |
+| `merge` | index lock held | no write, rc 128 | no write, `RESOURCE_LOCKED` | already-matches | none |
+| `merge --abort`, `merge --continue` | | `--abort`: no; `--continue`: the commit refreshes | the same | already-matches | none |
+| `cherry-pick`, `revert` | clean | yes, at the start | no | confirmed | stat |
+| `cherry-pick`, `revert` | conflict | yes, at the start | no | confirmed | stat |
+| `cherry-pick`, `revert` | refused (a local change in the way) | yes, written before the refusal | no | confirmed | stat |
+| `cherry-pick` | a merge commit without a mainline (refused) | yes, written before the refusal | no | confirmed | stat |
+| `cherry-pick` | a bad revision | no (refused before the refresh) | no | already-matches | none |
+| `cherry-pick` | index lock held | no write, rc 128 | no write, `RESOURCE_LOCKED` | already-matches | none |
+| `cherry-pick` | over unmerged files of an earlier stop | yes, then refuses "unmerged files" | refuses `OPERATION_IN_PROGRESS` before any refresh | confirmed, other cause | new edge 2 ("Out of scope") |
+| `cherry-pick`, `revert` | `--continue`, `--abort`, `--skip` | `--continue`: the commit refreshes; `--abort`, `--skip`: no | the same | already-matches | none |
+| `stash push`, `stash apply`, `stash pop` | clean; apply conflicted | yes | yes (`refreshAndWriteIndex`) | already-matches | none |
+| `pull` | merging (clean, conflict); rebasing | yes | not run: tsgit has no `file://` transport | predicted confirmed (merging: `mergeRun`; rebasing: commit 4's clean-tree write-back) | stat |
+| `checkout` | branch switch | yes | yes (`switchIndex`) | already-matches | none |
+| `checkout` | path restore; refused switch | no | no | already-matches | none |
+| `reset` | `--soft`, `--hard`, `--merge`, `--keep` | no (`--hard` rewrites `keep`) | the same | already-matches | none |
+| `reset` | `--mixed` | yes, at the end | no | confirmed, other cause | new edge 1 ("Out of scope") |
+| `commit` | | yes | yes | already-matches | none |
+| `add`, `rm`, `mv` | | no | no | already-matches | none |
+
+So the rule: **a cherry-pick and a revert refresh the index and write it when they start, before
+anything can refuse the run; a merge that reaches its strategies writes the refresh before they
+run; a fast-forward refreshes in memory and writes only with its result. "Already up to date"
+and a refusal before the trees are read do neither.**
+
+Two more pins:
+
+- **No write for a racy index alone.** A cherry-pick refused over a dirty `c`, with the index
+  file's inode and mtime read before and after, twice: nothing drifted, unwritten; a racy entry
+  only (`k2` added within the index's second), unwritten; `keep` drifted, written. This is git's
+  `SKIP_IF_UNCHANGED`: a write only when an entry was refreshed. `updateIndexIfAble` (R-1411)
+  writes for a racy index too (git's `repo_update_index_if_able`, as `status` and the clean-tree
+  check do), so the start refresh needs a sibling rule, not that helper (candidate 33).
+- **A held lock.** git's sequencer takes the lock without dying, skips the write, and fails later
+  at the merge's own lock (rc 128). tsgit refuses `RESOURCE_LOCKED` at the same later lock. The
+  start refresh takes the optional lock and skips the write, so the verdict stays.
+
+Impact beyond `diff-files`: `status` re-hashes and reports `keep` clean, and the next refresh
+writes the stat, so no data is lost. The stale stat is read again by the next forced reset: a
+drifted file is not up to date, and `reset --hard` rewrites it in both tools (matrix A of "The
+folded rebase fix"). After tsgit's merge or pick the file is still drifted, after git's it is not,
+so a following `reset --hard` rewrites the file in tsgit's repository only. That changes bytes
+when the conversion on disk differs from the current one (inferred from the two pinned rows, not
+re-probed). Classed stat-observable, no refusal follows.
+
+Totals over the 58 cells: 17 confirmed (merge 10: fast-forward, clean, `--no-ff`, conflict,
+virtual base, octopus clean and conflicted, `--squash` clean and conflicted, `--no-commit`;
+cherry-pick 4; revert 3), 3 predicted (the pulls), 2 confirmed with another cause (new edges 1 and
+2), 36 already-matches, 0 premise-wrong, 0 not-expressible.
+Confirmed commands: `merge`, `cherry-pick`, `revert`; predicted: `pull` (merging), and
+`submodule update --merge`, which calls `mergeRun` in the child (not probed).
+
+**Trace.**
+
+```
+cherryPickRun / revertRun                        cherry-pick.ts:308, revert.ts:276
+ └> openReplayRun                                replay-sequence.ts:136   no refresh
+     resolveSequencerRevisions                   :148  (git: setup_revisions dies before the refresh)
+ └> assertIndexAcceptsRun -> runSequence         reads the index as written: the stale stat
+mergeRun -> computeMerge -> twoHeadMerge         merge.ts:372, :508, :678
+ ├> fastForwardOrSquash -> fastForward           :726, :1159
+ │    └> attemptMaterialiseAndApply              :1198
+ │         └> attemptNonConflictTree             merge-worktree-write.ts:82
+ │              readIndex, then `refreshedIndex: true` (:100): a claim, no refresh is made (lesson 083)
+ └> underAutostash -> snapshotBeforeStrategies   :705, :764
+      └> snapshotLocalChanges                    stash.ts:843  (git's save_state: `stash create`)
+           └> findLocalChanges -> classifyTracked -> classifyEntry
+                compareAndRefresh(...)           stash.ts:383  returns { delta, refreshed }; refreshed dropped
+manyHeadMerge -> underAutostash -> snapshotBeforeStrategies   merge.ts:1075, :1100
+```
+
+- The cherry-pick and revert locus is `openReplayRun`: git's `sequencer_pick_revisions` calls
+  `read_and_refresh_cache` first, after `setup_revisions` resolved the commits (a bad revision
+  refuses with no write: pinned).
+- The true-merge locus is `classifyEntry`'s dropped `refreshed` (`stash.ts:383`): the snapshot
+  already `lstat`s every stage-0 entry and refreshes it in memory, as R-1409's clean-tree scan
+  did, then throws the result away. Keeping it costs no syscall (counts below).
+- The fast-forward locus is `attemptNonConflictTree`, which passes `refreshedIndex: true` to the
+  two-way judge without refreshing. git's `checkout_fast_forward` calls `refresh_index` in memory
+  and writes only the result.
+
+**The fix.**
+
+```ts
+// commands/internal/refresh-index.ts, beside refreshAndWriteIndex and updateIndexIfAble
+/** git's `read_and_refresh_cache` (`SKIP_IF_UNCHANGED`): write the refreshed index only when an entry was refreshed; a held lock skips the write. */
+export const refreshIndexIfChanged = (ctx: Context): Promise<void> =>
+  withFilterProcessPool(ctx, async () => {
+    const lock = await acquireOptionalIndexLock(ctx);
+    if (lock === undefined) return;
+    try {
+      const index = await readIndex(ctx);
+      await commitIfRefreshed(lock, index, await refreshedIndex(ctx, index));
+    } finally {
+      await lock.release();
+    }
+  });
+/** The write half, shared with the merge snapshot, which already holds the lock and the scan. */
+export const commitIfRefreshed = async (lock: IndexLock, index: GitIndex, scan: Pick<RefreshedIndex, 'refreshed' | 'verified'>): Promise<void> => {
+  if (scan.refreshed.length === 0) return;
+  await lock.commitRefresh(index, scan.refreshed, scan.verified);
+};
+
+// commands/internal/replay-sequence.ts openReplayRun, after resolveSequencerRevisions
+await refreshIndexIfChanged(ctx);
+
+// commands/stash.ts: IndexedEntry gains `readonly refreshed?: IndexEntry`, set by classifyEntry
+// from compareAndRefresh; findLocalChanges also returns the GitIndex it read;
+// snapshotLocalChanges, under the lock it already holds, after createStashCommits:
+await commitIfRefreshed(lock, found.index, { refreshed: refreshedOf(found.tracked), verified: verifiedOf(found.tracked) });
+
+// commands/internal/merge-worktree-write.ts
+export type IndexBasis = 'as-written' | 'refreshed';   // git's checkout_fast_forward refreshes in memory
+export const attemptNonConflictTree = async (ctx, targetTree, headTree, hidden = 'leave', basis: IndexBasis = 'as-written') => {
+  const read = await readIndex(ctx);
+  const currentIndex = basis === 'refreshed' ? (await refreshedIndex(ctx, read)).currentIndex : read;
+  …
+};
+// merge.ts: MergeWrite gains `readonly basis?: IndexBasis`; fastForward and fastForwardOrSquash's
+// squash pass 'refreshed'; attemptMaterialiseAndApply hands it on.
+```
+
+- `snapshotLocalChanges` has one caller, `snapshotBeforeStrategies`, which both true-merge paths
+  run before their strategies. `stash push` does not use it (`refreshAndWriteIndex`, unchanged).
+- The snapshot writes after `createStashCommits`, still under its lock: the stash commits read the
+  work tree, not the index stat, and git's order inside this step is not observable.
+- `verified` is the set of paths the scan found unchanged, so the writer's racy smudge skips them,
+  as the clean-tree fix does.
+- The two-way judge already reads `refreshedIndex: true` as "the index is refreshed": after the fix
+  that claim holds on every path that passes it (the fast-forward refreshes; the true merge reads
+  the index the snapshot wrote; the octopus clean write too).
+- The R-1429 stop reads the prior index under its lock after the snapshot wrote it, so a kept
+  entry keeps fresh stat data with no change to the stat fold.
+- No new refusal, no error code, no exported type. `refreshIndexIfChanged`, `commitIfRefreshed`,
+  `IndexBasis` and `attemptNonConflictTree` are internal, not in `reports/api.json`. A held lock
+  logs the existing `REFRESH_SKIPPED` warning through `ctx.logger`; git prints nothing there, and
+  a log line is not data (R-249).
+
+**Spike.** Two scratch copies. The fix alone on the base source: 49 of the 58 cells match on
+`diff-files` and on every file, index line and state file; the 4 merge conflict cells still list
+the entries R-1429 zeroes. The fix on the stat fold's spike: 53 match. The 5 left are the 3 pulls
+(not runnable) and new edges 1 and 2. The `reset --keep` and `reset --merge` cells match on
+`diff-files` but differ on `c` at the base too, with or without the touch: an unrelated defect
+(the `IMPACT` line at the end of "Out of scope").
+
+**`lstat` counts.** A scratch vitest run counted the work-tree `lstat` and `stat` calls (the
+node adapter's `fs/promises` and sync calls, wrapped) per command, on the seed plus 3,000 files
+(about 3,006 index entries):
+
+| Command | Base | Fix (snapshot write-back) | A separate start refresh in merge |
+|---|---|---|---|
+| merge, fast-forward | 5 | 3,019 | 3,012 |
+| merge, true merge clean / `--no-commit` / `--squash` | 3,020 | 3,020 | 6,020 |
+| merge, conflict | 3,017 | 3,026 (with the stat fold's `lstat` per written file) | 6,026 |
+| merge, octopus clean | 3,027 | 3,027 | 6,027 |
+| cherry-pick clean / conflict | 12 / 15 | 3,012 / 3,019 | (same) |
+| revert clean | 10 | 3,012 | (same) |
+| checkout, branch switch (reference) | 3,021 | 3,021 | |
+
+The true merge does not grow: its snapshot already stats every entry, and the fix keeps what it
+found. A separate start refresh would double it (candidate 34). The fast-forward, the cherry-pick
+and the revert gain one `lstat` per index entry, the work git does there and the work tsgit's
+switch already does. D-7 applies to those two paths: candidate 35.
+
+**Return shape.** Index stat data only. No verdict, refusal, error code or type changes.
+`fix(merge):`, no `!` (D-6).
+
+### The folded octopus marker labels (R-1435, second gap)
+
+```
+main: c = c1 ours c3; u: c = c1 theirs c3; u2 adds o2          git merge u2 u (rc 1)
+
+git 2.56.1                         tsgit at the base
+c1                                 c1
+<<<<<<< .merge_file_DVyN0r         <<<<<<< HEAD
+ours                               ours
+=======                            =======
+theirs                             theirs
+>>>>>>> .merge_file_HI75Nj         >>>>>>> u
+c3                                 c3
+```
+
+**git's rule, pinned by probe.** git 2.56.1, the same harness, the label lines read from the
+conflicted files, the rest compared byte for byte (`git-merge-one-file` unpacks ours, theirs and
+the base to `mkstemp` files named `.merge_file_XXXXXX` and runs `git merge-file` on them, so the
+labels are those names):
+
+| Cell | git 2.56.1 | tsgit at the base | Class |
+|---|---|---|---|
+| octopus, content conflict on the last head, `merge` style | `<<<<<<< .merge_file_…`, `>>>>>>> .merge_file_…` | `HEAD`, `u` | confirmed |
+| the same, `diff3` and `zdiff3` | the base line `\|\|\|\|\|\|\| .merge_file_…` too | base line `\|\|\|\|\|\|\| fd585bc` | confirmed |
+| two conflicted files in one octopus (`c`, `m`) | each file its own labels | `HEAD`, `u` in both | confirmed |
+| octopus, add/add conflict on the last head | no markers: `aa` holds ours, stages 2 and 3; `fatal: unable to read blob object e69de29…` | markers `HEAD` / `u` | confirmed, other cause: new edge 3 |
+| octopus, binary conflict | ours kept, no markers | the same | already-matches |
+| octopus, rename against a change; modify/delete | no markers | the same | already-matches |
+| a conflict before the last head; `-s octopus` with one head | refused rc 2, nothing written | refused, the same state | already-matches |
+| two-head merge (control) | `HEAD`, `u` | the same | already-matches |
+
+The name shape, from 25 runs of a `diff3` octopus stopping on two files (150 labels): every label
+is `.merge_file_` plus 6 characters of `[A-Za-z0-9]`, all 62 seen; the 6 labels of one run were
+always distinct (ours, base and theirs of a file, and across files). No `.merge_file_*` file is
+left in the work tree. The index holds stages 1 to 3 as today, and an octopus writes no
+`AUTO_MERGE` in either tool. No result field carries a label: `MergeResult`'s `conflicts` hold
+path and type only, so the labels are work-tree bytes, data git writes.
+
+**Trace.** `mergeOneFile` (`src/application/commands/internal/octopus-merge.ts:97`) builds
+`mergeLabels(remoteName, base?.id)` (`:114`, from `src/domain/merge/merge-labels.ts:49`: `HEAD`,
+the head's name, the abbreviated base) and hands them to `mergeContent` (`:115`).
+`writeOctopusConflict` (`octopus-worktree.ts:82`) then writes the marked bytes. The random source
+of R-1425 is `randomSuffix` in `src/application/primitives/internal/stage-temp-file.ts:13`
+(private today; `SUFFIX_ALPHABET`, `SUFFIX_LENGTH = 6`, `Math.random`), used by `stageTempFile`.
+
+**The fix.**
+
+```ts
+// primitives/internal/stage-temp-file.ts: the draw stageTempFile already makes, exported unchanged
+export const randomSuffix = (): string => …;
+
+// commands/internal/octopus-merge.ts
+const MERGE_FILE_STEM = '.merge_file_';
+/** git's `git-merge-one-file` labels: the names of the `mkstemp` files `git unpack-file` makes. */
+const unpackedFileLabels = (): MergeLabels => ({
+  ours: `${MERGE_FILE_STEM}${randomSuffix()}`,
+  theirs: `${MERGE_FILE_STEM}${randomSuffix()}`,
+  base: `${MERGE_FILE_STEM}${randomSuffix()}`,
+});
+// mergeOneFile: const labels = unpackedFileLabels();   in place of mergeLabels(remoteName, base?.id)
+```
+
+- `mergeOneFile` is the octopus content merge only; the two-head paths (`merge.ts:1520`,
+  `rebase-merges-steps.ts`) keep `mergeLabelsWithBase`. Its `remoteName` parameter then has no
+  reader in `mergeOneFile` and is dropped from it.
+- A clean octopus step drops the labels with the markers, so nothing changes there.
+- No file is written for a label (candidate 37): the three `mkstemp` files git makes are removed
+  before the step ends.
+- No new refusal, error code or type. `randomSuffix` stays internal.
+
+**Spike.** A scratch copy of the base source with this fix alone: every cell of the table matches
+git on every file, index line and state file, with only the 6 characters after `.merge_file_`
+normalised, except the add/add cell (new edge 3), which differs in both versions.
+
+**Return shape.** Work-tree bytes only. `fix(merge):`, no `!` (D-6).
+
 ### Commit plan
 
 1. `fix(merge): …`, the writer rule (R-1403, R-1405), with its unit and interop rows.
@@ -1518,60 +1819,92 @@ no `!`.
 3. `fix(checkout): …`, the attributes fix (R-1413), red first with its unit rows and its interop
    file. No `!` (D-6).
 4. `fix(rebase): …`, the write-back (R-1409), red first with the rows below. No `!` (D-6).
-5. `refactor(merge): share the per-entry conflict-stop stat rule`: `conflictStopStatOf` moved
-   out of `withConflictStopStats` with no change in behaviour; `stat-conflict-index.test.ts` and
-   the replay suites stay green.
-6. `fix(merge): keep the index stat data a merge conflict stop keeps, as git does` (R-1429), red
-   first with its unit rows and the stat interop file (12 rows, 7 red; listed in the Test
+5. `fix(merge): refresh the index stat data when a merge, a cherry-pick or a revert starts, as git
+   does` (R-1435, first gap), red first with its unit rows and the start-refresh interop file
+   (its rows that need no conflict stop of `writeConflictingWorkingTree`; listed in the Test
    strategy). No `!` (D-6).
-7. `feat(stash): …`, the side copy (R-1421) and its `movedAside` report (R-1422), red first with
+6. `fix(merge): label an octopus conflict's markers with git's temporary-file names` (R-1435,
+   second gap), red first with its unit rows and its octopus label rows. No `!` (D-6).
+7. `refactor(merge): share the per-entry conflict-stop stat rule` (R-1432): `conflictStopStatOf`
+   moved out of `withConflictStopStats` with no change in behaviour; `stat-conflict-index.test.ts`
+   and the replay suites stay green.
+8. `fix(merge): keep the index stat data a merge conflict stop keeps, as git does` (R-1429), red
+   first with its unit rows, the stat interop file (R-1433; 13 rows, 8 red, the octopus row
+   included), the 4 start-refresh rows that stop on a merge conflict, and the bench pair (R-1434).
+   No `!` (D-6).
+9. `feat(stash): …`, the side copy (R-1421) and its `movedAside` report (R-1422), red first with
    its unit rows and the interop file, which it creates with the rows the side copy alone turns
    green (61, listed in the Test strategy). Both writes stay `index-first` in this commit:
-   `checkoutWriter` and `mergeWriter` read the same order until commit 8. No `!` (D-6).
-8. `fix(stash): …`, the skipped-changes checkout reads the work tree first (R-1417), red first with
-   its two unit rows and the 33 interop rows that need it. No `!` (D-6).
-9. `fix(stash): clear the skip-worktree bit of a staged path an indexed apply restores, as git
-   does` (R-1428, second case), red first with its unit rows and the 36 `--index` interop rows
-   (12 red). No `!` (D-6).
-10. `fix(merge): keep the skip-worktree bit at a replayed conflict stop, as git does` (R-1428,
+   `checkoutWriter` and `mergeWriter` read the same order until commit 10. No `!` (D-6).
+10. `fix(stash): …`, the skipped-changes checkout reads the work tree first (R-1417), red first
+    with its two unit rows and the 33 interop rows that need it. No `!` (D-6).
+11. `fix(stash): clear the skip-worktree bit of a staged path an indexed apply restores, as git
+    does` (R-1428, second case), red first with its unit rows and the 36 `--index` interop rows
+    (12 red). No `!` (D-6).
+12. `fix(merge): keep the skip-worktree bit at a replayed conflict stop, as git does` (R-1428,
     first case), red first with its unit rows and the 40 conflict-stop interop rows (21 red).
     No `!` (D-6).
 
-The stat fold (commits 5 and 6) goes before the side copy. Six of the autostash rows commits 7
-and 8 add are `commit`, `merge --abort` and `merge --continue` after a conflicted
+The start refresh (commit 5) goes before the stat fold, so that the stat fold's rows need no
+fixture shaping (D-11 as amended). The stat file's rows used to refresh each copy with real git
+right after the copy, because a copy drifts every file's stat and tsgit's merge did not refresh:
+that refresh stepped around the start-refresh edge. With commit 5 first, the rows copy the seed
+and run the command on the drifted copy, as git and tsgit both then refresh. Commit 5 needs no
+other commit: the fix alone matches git on every one of its rows on the base (spike), and its rows
+that stop on a merge conflict (merge, over a virtual base, octopus, `--squash`) also need the stat
+fold, so commit 8 writes them, red before its source change. The cherry-pick and revert conflict
+rows stop through the replay writer, whose stat rule is already git's, so they land in commit 5.
+Commit 5 reads nothing commits 1 to 4 change: it does not touch the writer arm, the attribute
+lookup or the clean-tree check; pull `--rebase` is already refreshed by commit 4.
+
+The octopus labels (commit 6) go before the stat fold for the same reason: the octopus stat row
+compares every file, so it needs the labels, the start refresh and the stat fold; with commits 5
+and 6 first it lands red in commit 8 and turns green there. Commit 6's own rows stop on an
+octopus conflict but compare files, index lines and state files, not stat data, so they need
+neither commit 5 nor 8. It follows commit 5 only to keep the merge-family commits together.
+
+The commits 9 to 12 rows were not re-run on a spike that holds commit 5. Their merge path
+reaches the snapshot only after `merge --autostash` has pushed the autostash, which refreshes and
+writes the index (`refreshAndWriteIndex`, unchanged), so the snapshot finds nothing left to refresh
+and writes nothing. The planner re-runs those rows on commit 5 before ordering them; a red there
+is a blocker, not a reorder.
+
+The stat fold (commits 7 and 8) goes before the side copy. Six of the autostash rows commits 9
+and 10 add are `commit`, `merge --abort` and `merge --continue` after a conflicted
 `merge --autostash` × eol drops and staged filter. Each needs both its own commit's fix and the
 stat fold: at the base the autostash apply refuses on `p`'s zeroed stat before any side copy or
 attribute order matters. With the stat fold first, they turn green in the commit Part 6 already
-assigns them (the 3 eol-drops rows in commit 7, the 3 staged-filter rows in commit 8), and
-commits 7 and 8 keep their red counts. The stat fold needs no other commit: alone on the base it
-matches git on its own rows (spike). It goes after commit 4, not before commit 1, so the rows of
-commits 1 to 4 are unchanged: none of them reads the stat data of a merge conflict stop. The two
+assigns them (the 3 eol-drops rows in commit 9, the 3 staged-filter rows in commit 10), and
+commits 9 and 10 keep their red counts. The stat fold needs no other commit for its stat cells: alone on the base it matches git on
+them (spike); its rows run on a drifted copy, which commit 5 refreshes, and the octopus row needs
+commit 6's labels. It goes after commit 4, so the rows of commits 1 to 4 are unchanged: none of
+them reads the stat data of a merge conflict stop. The two
 conflict-stop rows (`commit`, `merge --continue`, R-1428 seed) need the stat fold and the
-conflict-stop bit both. They are written into commit 10, red before its source change.
+conflict-stop bit both. They are written into commit 12, red before its source change.
 
 The side copy goes before the work-tree-first order because the other order cannot land green.
 Every R-1417 row compares every file, and every reaching row lacks git's side copy, so no R-1417
 row is green before the side copy exists. The side copy needs no commit of this change but the
 stat fold (for the 6 rows above): its bytes are the base `index-first` write, which is what git's
-side copy holds in all 46 reaching matrix cells. So commit 7's rows are exactly the cells whose
-`p` is already right at the base, and commit 8 then turns the 33 cells whose `p` needs the work
+side copy holds in all 46 reaching matrix cells. So commit 9's rows are exactly the cells whose
+`p` is already right at the base, and commit 10 then turns the 33 cells whose `p` needs the work
 tree first. Two commits, not one: each runs red before its own green, and their types
 differ.
 
-Commits 9 and 10 come after 7 and 8 and in that order. Their rows reach no side copy (git makes none
-on a conflict or with `--index`) and no attribute rule, so they need neither commit 7 nor 8; they
+Commits 11 and 12 come after 9 and 10 and in that order. Their rows reach no side copy (git makes none
+on a conflict or with `--index`) and no attribute rule, so they need neither commit 9 nor 10; they
 go after them because they edit the same `settleIndex` and `SettleInputs`, so each diff stays
 small. The `--index` fix goes first because the spike shows the other order is red: the
 conflict-stop fix alone turns the `--index` work-tree-conflict row red (`S p` where git has
 `H p`), since the merge still sees the staged `p` flagged; the `--index` fix alone turns its own
-12 rows green and changes no other row. Commit 10 then turns its 21 rows green and leaves every
+12 rows green and changes no other row. Commit 12 then turns its 21 rows green and leaves every
 `--index` row green. Of the 21, the 2 rows `commit` and `merge --continue` after a conflicted
-`merge --autostash` also need the stat fold of commit 6, which precedes them.
+`merge --autostash` also need the stat fold of commit 8, which precedes them.
 
-Neither commit has a row dependency on commits 1 to 4. Their rows reach no conflict (commit 1).
+Neither commit has a row dependency on commits 1 to 6. Their rows reach no conflict (commit 1).
 The bytes of `p` and of the side copy are the writes of `checkOutSkippedChanges`, so the carried
 lookup of commit 3 decides none of them. The `rebase --autostash` rows start from a staged change
-the autostash takes, with no drifted stat (commit 4). So they go last and land green alone.
+the autostash takes, with no drifted stat (commits 4 and 5). So they go last and land green alone.
 
 The attributes fix comes before the rebase fix, not after it. The rebase fix's filter rows smudge
 every path and compare the whole state (R-1413, D-11), so they need both fixes; placed third, the
@@ -1593,6 +1926,8 @@ attributes fix lets commit 4 land green. The attributes rows do not need the reb
 | The conflict-stop bit | no new refusal, no error code, no type change. `keepingSkipWorktree` is private; `ApplyMergeResult` keeps its shape; only the `skipWorktree` flag of stage-0 `indexEntries` changes |
 | The `--index` bit | no new refusal, no error code, no type change; the same refusal now writes git's index first. `withoutSkipOnStaged`, `SettleInputs` and `keepingUnchanged` are private |
 | The conflict-stop stat data | no new refusal, no error code, no exported type change. `writeConflictingWorkingTree` (internal) returns the set of paths it wrote in place of `void`; its two callers are `writeConflictWorkTree` and `writeOctopusConflict`. `withConflictStopStatData` and `conflictStopStatOf` are internal; `withConflictStopStats` keeps its signature. The autostash apply that refused `STASH_APPLY_WOULD_OVERWRITE` after a conflicted `merge --autostash` now applies |
+| The start refresh | no new refusal, no error code, no exported type change. `refreshIndexIfChanged`, `commitIfRefreshed`, `IndexBasis` (`attemptNonConflictTree`'s new optional parameter) are internal; `IndexedEntry` (private) gains an optional `refreshed`. Index stat data only |
+| The octopus labels | no new refusal, no error code, no type change. `randomSuffix` is exported inside the application layer, not from the package; `mergeOneFile` (private) drops its `remoteName` parameter. Work-tree bytes only |
 
 A call that threw now returns `conflict`. Under D-6 this is a verdict change: `fix(merge):`, no
 `!` (R-1405). The rebase fix changes work-tree bytes and index stat data only: `fix(rebase):`, no
@@ -1602,7 +1937,8 @@ adds a file and an optional result field: `feat(stash):`, no `!` (D-6, R-1422). 
 change an index flag only, and the `--index` refusal throws as before: `fix(stash):` and
 `fix(merge):`, no `!` (D-6; D-3 does not apply). The stat fold changes index stat data, and turns
 a refusal of the autostash apply into git's apply: a verdict change, `fix(merge):`, no `!` (D-6;
-D-3 binds a refusal added, not one removed).
+D-3 binds a refusal added, not one removed). The start refresh changes index stat data only and
+the octopus labels change work-tree bytes only: `fix(merge):` each, no `!` (D-6).
 No breaking change in this design.
 
 ## Decision candidates
@@ -1640,14 +1976,19 @@ Settled:
 | 27 | The merge conflict-stop stat edge the conflict-stop probes exposed | **R-1429:** fold it into this change with its rows; a merge that stops on a conflict keeps the index stat data git keeps. Refused: record it in `docs/known-divergences.md` and drop the eight rows; stop and regroup |
 | 28 | Where the conflict-stop bit rule lives | **R-1430:** a private, pure `keepingSkipWorktree` in `apply-merge-to-worktree.ts`, applied when sparse checkout is off. Refused: sharing merge's flag helper from the primitives layer; setting the bit inside the stat helper |
 | 29 | Where the two bit folds' rows live | **R-1431:** the skipped-changes interop file, with its seed and its side-copy comparison. Refused: the replay rows in the replays file; a new file for the replay rows |
+| 30 | The seam of the stat fold | **R-1432:** the per-entry rule `conflictStopStatOf` is shared by both conflict writers, moved in a behaviour-preserving `refactor(merge):` commit first; merge's writer returns the set of paths it wrote and keeps the flags it built. Refused: reusing the replay helper whole and restoring the flags by position; an asynchronous index builder |
+| 31 | Where the stat fold's interop rows live | **R-1433:** their own file, `test/integration/merge-conflict-stop-stat-interop.test.ts`; the eight autostash rows stay in the skipped-changes file. Refused: the merge-family occupant file; the skipped-changes file |
+| 32 | Perf treatment of the stat fold | **R-1434:** a bench pair: a stop that writes many files, a floor twin of today's stop plus a bare `lstat` per written path, and a defect twin (D-7). Refused: no bench row with a stated measurement; taking the stat from the shared writer |
 
 Open:
 
 | # | Choice | Options | Recommendation |
 |---|---|---|---|
-| 30 | The seam of the stat fold: how merge's conflict stop gets git's stat rule | **A:** move the per-entry rule out of `withConflictStopStats` as `conflictStopStatOf` (a `refactor(merge):` commit), have `writeConflictingWorkingTree` return the paths it wrote, and wrap the rule in `withConflictStopStatData`, which keeps the built entry's flags. **B:** the spike's shape: call `withConflictStopStats` whole, take the written set from `changed` minus the excluded paths in each caller, then put the built flags back by position. It needs no refactor, but `changed` only approximates what the writer wrote (escaped paths), and putting flags back by position needs an index guard that no row can reach (100% branch coverage). **C:** make `buildConflictIndexEntries` asynchronous and give it the prior index and the written set: one function, but a pure builder with direct rows turns into I/O, and the replay keeps a second copy of the rule | **A.** One stat rule for both conflict writers. `lstat` runs only on what was written. The flag rule stays where it is (`buildConflictIndexEntries`, `withHandSetFlags`) |
-| 31 | Where the stat fold's interop rows live | **A:** a new file eponymous with the edited writer, `test/integration/merge-conflict-stop-stat-interop.test.ts`, with its own seed (one entry of each kind) and a helper for the stat observables. The 8 autostash rows stay where R-1419, R-1420 and R-1431 put them, in the skipped-changes file. **B:** the merge-family occupant file (R-1408). Its rows are built from the rename twin builds, which hold none of these entry kinds and compare no stat observable. **C:** the skipped-changes file (R-1431's file). It has the `keep`-and-`p` seed, but not the nine entry kinds, the octopus or the replay guards | **A.** No existing file has the seed or the comparison. R-1431 refused a new file only because the skipped-changes file already had both |
-| 32 | Perf treatment of the stat fold (D-7) | **A:** a bench pair in `test/bench/merge.bench.ts`. A conflict stop that writes 5,000 files from theirs, beside a floor twin in the same process: today's stop plus one bare `lstat` per written path, the work no implementation can avoid. Both are measured before the gate is set, and the gate sits between the measured ratio and a defect twin's (an `lstat` per stage-0 entry, written or not). **B:** no bench row, with the PR stating a measurement. That needs a ruling past D-7's counter-cases: the `lstat` is I/O per written entry, not R-1416's CPU-only pass, though each written file already costs at least an open, a write and a close. **C:** take the stat from the writer, which already holds the file, so no `lstat` is added. It changes the contract of the shared writer (`createMergeResultWriter`) that every consumer of this change uses | **A.** D-7's trigger matches: an `lstat` per entry on the merge path, work git does and main skipped. Neither counter-case covers per-entry I/O |
+| 33 | The start refresh's write rule | **A:** a sibling helper `refreshIndexIfChanged` in `refresh-index.ts`, git's `SKIP_IF_UNCHANGED`: write only when an entry was refreshed, skip the write under a held lock; its write half `commitIfRefreshed` is shared with the merge snapshot. **B:** call `updateIndexIfAble` (R-1411) as it is. It also writes for a racy index alone, where the pinned cherry-pick leaves the index unwritten (inode and mtime unchanged, twice). **C:** give `updateIndexIfAble` a racy-policy argument. One helper, but a flag parameter whose two values serve different git functions | **A.** It is git's rule for these commands, pinned. `updateIndexIfAble` keeps `status`'s and the clean-tree check's rule untouched |
+| 34 | Where a true merge writes the refresh | **A:** the snapshot `snapshotBeforeStrategies` already takes: `classifyEntry` keeps the `refreshed` entry `compareAndRefresh` returns, and `snapshotLocalChanges` writes it under the lock it holds. No added `lstat` (3,020 before and after on 3,006 entries). **B:** a separate `refreshIndexIfChanged` at the start of `underAutostash`'s body, as git's `try_merge_strategy` places it: one more pass, `lstat` calls double (6,020). **C:** refresh in memory wherever a merge path reads the index (`attemptNonConflictTree`, the stop's prior index): no write, but one pass per read site and per strategy, and the refusal outcomes stay masked only by the rewind | **A.** Same observable result as B on every pinned cell, at no added syscall. The snapshot is git's `save_state`, which also scans every entry |
+| 35 | Perf treatment of the start refresh (D-7) | **A:** two bench pairs in the same process: a fast-forward over 5,000 files in `test/bench/merge.bench.ts`, and a clean cherry-pick over 5,000 files in a new `test/bench/cherry-pick.bench.ts`. Each floor twin is today's command plus one bare `lstat` per index entry, the work no implementation can avoid; each defect twin is the same command with a second refresh pass (the double scan of candidate 34 B). Both measured before the gates are set. The true merge gets no pair: its `lstat` count does not grow. **B:** one pair at component level (lesson 084) on `refreshedIndex` over 5,000 entries against a bare `lstat` loop, shared by both paths. Lesson 084 fits a small share of a command; here the refresh is most of a fast-forward's and a pick's syscalls (5 to 3,019; 12 to 3,012). **C:** no bench row, the PR stating the counts. That needs a ruling past D-7: per-entry I/O is not R-1416's CPU-only pass and not R-1410's once-per-run work | **A.** D-7's trigger matches on both paths: an `lstat` per entry, work git does and main skipped. Neither counter-case covers it |
+| 36 | Where the start-refresh interop rows live | **A:** a new file eponymous with the helper, `test/integration/start-refresh-interop.test.ts`, with a `keep`-touching seed and the stat observables helper R-1433's file defines, moved to a shared fixture module. **B:** R-1433's stat file. It has the helper, but its name and seed are the merge conflict stop's, and these rows are mostly clean merges, picks and refusals. **C:** spread over `cherry-pick-interop.test.ts` and the merge interop files, which hold neither the seed nor the observables | **A.** No file has the seed, and the R-1433 precedent gives a new fix its own file |
+| 37 | Where the octopus labels' random characters come from | **A:** export `randomSuffix` from `stage-temp-file.ts` (R-1425's helper), three draws per conflicted file, no file written. Three equal draws are possible (about 3 in 5.7 × 10^10 per file) where git's three names never coincide, and a label may equal an existing file's name where `mkstemp` never does. **B:** A, plus a redraw until the three labels of a file differ. Closes the first gap, at the price of a loop no test reaches without a scripted random source. **C:** stage the three blobs with `stageTempFile` at the work-tree root and remove them, as git does: distinct names that no file holds, but three writes and three removals per conflicted file, and a crash leaves them behind as git's would | **A.** The gaps it leaves are not observable in practice, and R-1425 already chose this source |
 
 ## Test strategy
 
@@ -1854,17 +2195,17 @@ copy: 76 of the first four blocks (all but the 2 refusals) and 12 side-copy rows
 
 | Commit | Rows it adds | Red before its source change | GUARDs |
 |---|---|---|---|
-| 7, the side copy | the matrix cells deleted and control × 4 conversions, stash adds × 3 conversions, stash drops × 4 (30); the 15 eol-drops autostash rows; the 16 side-copy rows (61) | 55: everything but the 2 refusals and the 4 sparse rows | 4 sparse rows, 2 refusals |
-| 8, work tree first | drops and adds × 4 conversions × 2 (16); stash adds × `* filter=x` × 2 (2); the 15 staged-filter autostash rows (33) | all 33 (on `p`; their side copy is already right) | none |
-| 9, the `--index` bit | the 36 `--index` rows below | 12 | 24 |
-| 10, the conflict-stop bit | the 40 conflict-stop rows below | 21 | 19 |
+| 9, the side copy | the matrix cells deleted and control × 4 conversions, stash adds × 3 conversions, stash drops × 4 (30); the 15 eol-drops autostash rows; the 16 side-copy rows (61) | 55: everything but the 2 refusals and the 4 sparse rows | 4 sparse rows, 2 refusals |
+| 10, work tree first | drops and adds × 4 conversions × 2 (16); stash adds × `* filter=x` × 2 (2); the 15 staged-filter autostash rows (33) | all 33 (on `p`; their side copy is already right) | none |
+| 11, the `--index` bit | the 36 `--index` rows below | 12 | 24 |
+| 12, the conflict-stop bit | the 40 conflict-stop rows below | 21 | 19 |
 
-The stat fold (commit 6) lands first, so the 6 autostash rows below turn green in commits 7 and 8:
+The stat fold (commit 8) lands first, so the 6 autostash rows below turn green in commits 9 and 10:
 `commit` and `merge --abort` after a conflicted `merge --autostash` (R-1419) and
 `merge --continue` (R-1420), each × eol drops and staged filter. They were run with Part 6's
 seed. Before the stat fold, all 6 refuse `STASH_APPLY_WOULD_OVERWRITE` at the base. With the stat
 fold, the side copy and the work-tree-first order, all 6 match git on every file, the index, the
-stash list and the stat observables. They count among the red rows of their commit (7 or 8): each
+stash list and the stat observables. They count among the red rows of their commit (9 or 10): each
 also needs that commit's own fix.
 
 **The two bit folds' rows (R-1428; placed as candidate 29 option A recommends).** They reuse the file's
@@ -1880,7 +2221,7 @@ index with `ls-files -s -v`, the stash list and the state files, and asserts `p`
 | conflict stop, stash | `stash apply`, `stash pop` (`[1, 'conflict']`) | `p` absent; `p` present and clean; `p` plus an unchanged skipped `q`; `q` alone; `keep` itself skipped, absent and present; cone and non-cone outside; cone and non-cone inside; `p` present with an edit (rc 128, `STASH_APPLY_WOULD_OVERWRITE { paths: ['p'], localChanges: ['p'], untracked: [] }`) | 2 × 11 = 22 | 6 |
 | conflict stop, replay consumers | cherry-pick, revert, rebase, `rebase -r` at a pick, `rebase -r` at a merge, pull `--rebase`; merge, merge over a virtual base and pull as guards of the other conflict writer | `p` absent and changed by the incoming side, conflict on `keep` | 9 | 6 (4 probed; `rebase -r` at a pick and pull `--rebase` predicted from `replay-sequence.ts:216`) |
 | conflict stop, autostash | `merge --autostash`, `rebase --autostash`, `rebase -i --autostash`, pull `--autostash` merging and rebasing, `rebase --continue`, `rebase --skip` (`[0, …]`, an `autostash` stash entry) | the staged `p` and the unstaged `keep` edit of the probe | 7 | 7 (4 probed) |
-| conflict stop, after the stat fold | `commit`, `merge --continue` after a conflicted `merge --autostash` (`[0, 'committed']`, a conflicted autostash apply, an `autostash` stash entry) | the same | 2 | 2 (refused today; green with commits 6 and 10) |
+| conflict stop, after the stat fold | `commit`, `merge --continue` after a conflicted `merge --autostash` (`[0, 'committed']`, a conflicted autostash apply, an `autostash` stash entry) | the same | 2 | 2 (refused today; green with commits 8 and 12) |
 | `--index` | `repo.stash.apply({ restoreIndex: true })`, `repo.stash.pop({ restoreIndex: true })` | the 18 cells of "The folded `--index` bit" | 2 × 18 = 36 | 12 |
 
 76 rows. The consumer arrays reuse Part 6's mapping (`repo.pull({ rebase, autostash: true })`,
@@ -1894,8 +2235,9 @@ The seed is the probe's. `keep`, `a`, `s`, `sa`, `gone`, `m` (5 lines), `c` and 
 on `base`. `u` changes `c`, line 5 of `m` and `t`, and adds `n`. `main` changes `c` and line 1 of
 `m`. Then `update-index --assume-unchanged a` and `--skip-worktree s sa` run, and `sa` and `gone`
 are removed (`gone` stays for the rebase row, whose clean-tree check would refuse it). The seed is
-copied to the peer and the tsgit directory, and each copy is refreshed with real git
-(`update-index -q --refresh`) before the command.
+copied to the peer and the tsgit directory and the command runs on the copies as they are, every
+file's stat drifted by the copy: no refresh before the command (D-11 as amended; commit 5 makes
+both tools refresh at the start).
 
 Each row compares every file, `ls-files -s -v`, the state files and the stash list, as `stopState`
 does. It then compares the stat observables, all produced by real git on each tool's result:
@@ -1918,15 +2260,77 @@ const statObservables = (dir: string) => ({
 | cone sparse, `s/x` outside, flagged | merge | yes |
 | cone sparse, `s/x` outside, the bit cleared by hand | merge | yes; it also guards the flag rule (`S s/x`) |
 | racy | merge, then `keep` and `t` rewritten at the same size within the index's second, in both tools before any other command; the row asserts the second matches the index's, else it reruns once | yes: the base also leaves `m` and `n` zero, which real git's `diff-files` lists |
-| clean merge (control) | `repo.merge.run({ rev: 'u3' })` | GUARD |
-| cherry-pick, revert, a rebase pick, stash apply | the replay writer, `withConflictStopStats` | GUARD × 4 |
+| octopus stopping on `c` | `repo.merge.run({ rev: ['u2', 'u'] })` against `git merge --no-edit u2 u` (rc 1) | yes |
+| clean merge (control) | `repo.merge.run({ rev: 'u3' })` | GUARD (green from commit 5) |
+| cherry-pick, revert, a rebase pick, stash apply | the replay writer, `withConflictStopStats` | GUARD × 4 (green from commits 4 and 5) |
 
-12 rows, 7 red. The racy row also compares tsgit's `status` (`keep` and `t` unstaged modified,
-`m`, `n`, `t` staged) with git's `status --porcelain=v2` lines rebuilt from the fields (R-249). The
-octopus row (`repo.merge.run({ rev: ['u2', 'u'] })`) is not written: it compares every file and
-meets the marker-label divergence of ledger entry 32.83 (new edge, "Out of scope"). It lands
-with that edge's fold if the session folds it. It is never written with the labels normalised
-(D-11).
+13 rows, 8 red before commit 8's source change. The racy row also compares tsgit's `status`
+(`keep` and `t` unstaged modified, `m`, `n`, `t` staged) with git's `status --porcelain=v2` lines
+rebuilt from the fields (R-249). The octopus row compares `c` with only the random characters of
+its labels normalised, by the helper below (commit 6's rows use it too).
+
+**The start-refresh rows: `test/integration/start-refresh-interop.test.ts`** (as candidate 36
+recommends; its own `@proves` header, `bucket: cross-tool-interop`, a distinct `unique` line). The
+seed is the probe's: `keep`, `c`, `m`, `t`, `d` on `base`; `main` = `base` + `ours` (`c`, `m`) +
+`later` (`c`); `u` changes `c` and `m` and adds `n`; `u2` adds `o2`; `u3` changes `t`; `ff` is
+`main` plus `f`. Each row copies the seed to the peer and the tsgit directory, refreshes both with
+real git, then runs `touch -t 202001010000 keep` in both (same bytes, drifted stat), so the only
+drift is the one the row tests. It compares every file, `ls-files -s -v`, the state files, the
+verdict, and the stat observables of R-1433's helper (moved to a shared fixture module, unchanged).
+
+| Row | tsgit call against git | Red at the base |
+|---|---|---|
+| merge, fast-forward | `repo.merge.run({ rev: 'ff' })` / `git merge --no-edit ff` | yes |
+| merge, clean | `rev: 'u3'` | yes |
+| merge `--no-ff` of a fast-forwardable head | `rev: 'ff', fastForward: 'never'` | yes |
+| merge, octopus clean | `rev: ['u2', 'u3']` | yes |
+| merge `--squash`, clean | `rev: 'u3', squash: true` | yes |
+| merge `--no-commit` | `rev: 'u3', commit: false` | yes |
+| pull merging, clean | the twin harness's `PULL` shape over `u3`; `repo.pull({ rebase: false })` | yes (predicted: `mergeRun`) |
+| `submodule update --merge` | the child of a superproject, the gitlink moved to `u3`, `keep` touched in the child | yes (predicted: `mergeRun` in the child) |
+| cherry-pick, clean | `repo.cherryPick.run({ commits: ['u3'] })` | yes |
+| cherry-pick, conflict | `commits: ['u']` (rc 1) | yes |
+| cherry-pick refused over a dirty `c` | `commits: ['u']`, `WORKING_TREE_DIRTY { localChanges: ['c'] }` / rc 128 | yes |
+| cherry-pick of a merge commit, no mainline | `CHERRY_PICK_MERGE_NO_MAINLINE` / rc 128 | yes |
+| revert, clean; conflict; refused | `repo.revert.run({ commits: ['HEAD'] })`, `['HEAD~1']`, `['HEAD']` over a dirty `c` | yes × 3 |
+| merge "Already up to date" | `rev: 'base'`: `keep` stays listed in both | GUARD |
+| fast-forward refused over an untracked `f` | `WORKING_TREE_DIRTY { untracked: ['f'] }` / rc 1: `keep` stays listed | GUARD (fails a refresh written at the start of a fast-forward) |
+| `--ff-only` refused | `NON_FAST_FORWARD` / rc 128 | GUARD |
+| merge and cherry-pick, `index.lock` held | `RESOURCE_LOCKED` / rc 128, the lock kept, `keep` listed | GUARD × 2 |
+| cherry-pick of a bad revision | `REF_NOT_FOUND` / rc 128, `keep` listed | GUARD (fails a refresh placed before the revisions resolve) |
+| merge `--abort`, `--continue`; cherry-pick and revert `--continue`, `--abort`, `--skip` | after a conflicted stop prepared with real git in the seed | GUARD × 8 |
+| pull `--rebase` | the `PULL` shape over `u3` | GUARD (green from commit 4; predicted) |
+
+30 rows in commit 5, 15 red. Commit 8 adds 4 more, red before its source change: merge stopping on
+a conflict, over a virtual base, an octopus stopping on `c`, and `--squash` stopping on `c`. 34
+rows in all.
+
+**The octopus label rows** (commit 6), in `test/integration/merge-octopus-interop.test.ts`, the
+octopus file that already holds the octopus pins: a content conflict on the last head under
+`merge`, `diff3` and `zdiff3` styles; two conflicted files; and guards for a binary
+conflict, a rename against a change, a modify/delete, a conflict before the last head, `-s
+octopus` with one head and a two-head merge (`HEAD`, `u`, the abbreviated base). 10 rows, 4 red
+(the three styles and the two files). Each compares every file, `ls-files -s -v` and the state
+files, through one helper:
+
+```ts
+const LABEL_LINE = /^(<<<<<<<|\|\|\|\|\|\|\||>>>>>>>) \.merge_file_([A-Za-z0-9]{6})$/gm;
+/** git's octopus labels are mkstemp names: only their 6 random characters are normalised. */
+const withOctopusLabelsNamed = (files: Files): { files: Files; labels: string[][] } => …
+// every `<<<<<<<`, `|||||||`, `>>>>>>>` line of a conflicted file must match LABEL_LINE whole
+// (else the row fails, before any comparison); the 6 characters become `XXXXXX`; the labels of a
+// file are returned in order so the row asserts they are pairwise distinct in each tool.
+```
+
+The normalisation cannot hide a wrong shape: a label line that is not `.merge_file_` plus exactly
+6 characters of `[A-Za-z0-9]` (`HEAD`, a head name, an abbreviated id, 5 or 7 characters) fails
+the anchored match and the row. It cannot hide a swapped pair either: the labels carry no side, so
+what a swap would change is the order of the sides between the markers, which stays byte-compared
+(ours above `=======`, theirs below, the base under `|||||||`). The two-head guard runs the same
+helper and asserts it found no label line, so a fix that reached two-head merges fails there.
+
+The add/add cell is not written: it meets new edge 3, and D-11 bars a narrowed row; it lands with
+that edge's fold, if the session folds it.
 
 ### Unit rows
 
@@ -2005,11 +2409,11 @@ blob that sets eol=crlf` describe (line 195):
 
 Both new rows go green only with `worktree-first`: `index-first` turns both red, and the
 empty-string literal mutant reaches no case of `dirReaderFor`, so no row can write the expected
-bytes through it. Each asserts the file bytes, not call counts (lesson 011). In commit 8 they also
+bytes through it. Each asserts the file bytes, not call counts (lesson 011). In commit 10 they also
 assert the side copy: `a/f.stash.999999` holds the `index-first` bytes (`a\r\nb\r\n` in the
 first, `a\nb\n` in the second), so a mutant that hands both writes one order fails.
 
-The side copy's rows (commit 7, same suite). `Math.random` is stubbed with
+The side copy's rows (commit 9, same suite). `Math.random` is stubbed with
 `vi.spyOn(Math, 'random').mockReturnValue(LAST)`, as `stage-temp-file.test.ts` does, so every name
 is `<path>.stash.999999`. Each row asserts the work-tree files through `readWork` and
 `ctx.fs.lstat`, and the returned `movedAside`, never call counts:
@@ -2039,7 +2443,7 @@ was set aside returns `applied` with `movedAside`; one with none returns no `mov
 `stashPop` passes the field through; an autostash apply logs `Applied autostash.` as today and
 nothing more.
 
-The `--index` bit (commit 9, the same suites, memory adapter, a stash built with a staged change
+The `--index` bit (commit 11, the same suites, memory adapter, a stash built with a staged change
 as the existing `restoreIndex` rows build it, then the entry flagged in the index):
 
 - Given a staged `p` flagged and absent, When `stashApply(ctx, { restoreIndex: true })` runs,
@@ -2053,7 +2457,7 @@ as the existing `restoreIndex` rows build it, then the entry flagged in the inde
 - Given no flagged entry, When the same refusal happens, Then the index bytes are unchanged
   (`unflagged` false).
 
-**`test/unit/application/primitives/apply-merge-to-worktree.test.ts`** (commit 10; memory
+**`test/unit/application/primitives/apply-merge-to-worktree.test.ts`** (commit 12; memory
 adapter, the conflict rows around the existing sparse conflict-stop describe):
 
 - Given a flagged `p` the incoming side changes and a conflict on `keep`, sparse checkout off,
@@ -2067,12 +2471,12 @@ adapter, the conflict rows around the existing sparse conflict-stop describe):
 
 Each asserts the entries' flags and stat fields, never call counts (lesson 011).
 
-The stat fold (commits 5 and 6). No suite is eponymous with `merge-worktree-write.ts`;
+The stat fold (commits 7 and 8). No suite is eponymous with `merge-worktree-write.ts`;
 `test/unit/application/commands/merge.test.ts` holds its direct rows (`buildConflictIndexEntries
 (direct)`, `withHandSetFlags`), and the octopus stop has
-`test/unit/application/commands/internal/octopus-worktree.test.ts`. Memory adapter. Commit 5 adds
+`test/unit/application/commands/internal/octopus-worktree.test.ts`. Memory adapter. Commit 7 adds
 no row: `stat-conflict-index.test.ts` covers `conflictStopStatOf` through
-`withConflictStopStats` unchanged. Commit 6:
+`withConflictStopStats` unchanged. Commit 8:
 
 - `merge.test.ts`, Given an untouched `keep` with a refreshed entry and a conflict on `c`, When
   `merge.run` stops, Then `readIndex` gives `keep` with its prior stat fields (red today: zero).
@@ -2097,6 +2501,35 @@ no row: `stat-conflict-index.test.ts` covers `conflictStopStatOf` through
   autostash is applied and no stash entry is left (red today: `STASH_APPLY_WOULD_OVERWRITE`
   logged, the stash stored).
 
+**The start refresh's unit rows** (commit 5; memory adapter, a file whose stat is rewritten with
+the same bytes through the adapter, as `refresh-index.test.ts` and `status-refresh` do; each
+asserts the index read back from disk, never call counts, lesson 011):
+
+- `test/unit/application/commands/internal/refresh-index.test.ts`, `refreshIndexIfChanged`: Given
+  a drifted entry, Then the index on disk carries the file's stat; Given nothing drifted but a
+  racy entry, Then the index file is not rewritten (its bytes and checksum unchanged); Given the
+  index lock held, Then it resolves, the index and the lock stay as they were; Given an unmerged
+  index with a drifted stage-0 entry, Then the stage-0 entry is refreshed and the stages kept.
+  `commitIfRefreshed`: an empty `refreshed` leaves the lock held for its caller.
+- `replay-sequence.test.ts`, `openReplayRun`: Given a drifted entry and a resolvable commit, Then
+  the index on disk is refreshed when it returns; Given an unknown revision, Then it refuses
+  `REF_NOT_FOUND` and the index on disk is unchanged.
+- `stash.test.ts`, `snapshotLocalChanges` (through `merge.test.ts`'s true-merge rows): Given a
+  drifted clean entry and a dirty one, Then the snapshot commit is today's and the index on disk
+  carries the drifted entry's fresh stat; Given nothing drifted, Then the index is not rewritten.
+- `merge.test.ts`: Given a drifted entry, When a fast-forward runs, Then the index on disk
+  carries its fresh stat; When a fast-forward is refused over an untracked file, Then the index on
+  disk is the one read (the drifted stat kept). `merge-worktree-write.test.ts` (or the
+  `attemptNonConflictTree` rows of `merge.test.ts`): `basis: 'refreshed'` against the default.
+
+**The octopus labels' unit rows** (commit 6), `octopus-merge.test.ts`, with
+`vi.spyOn(Math, 'random')` returning a scripted sequence (as `stage-temp-file.test.ts` does), so
+the three labels are known: Given a content conflict on the last head, Then the marked bytes carry
+`<<<<<<< .merge_file_<ours draw>` and `>>>>>>> .merge_file_<theirs draw>`; under `diff3`, the
+base line carries the third draw; Given two conflicted files, Then each carries its own draws;
+Given a clean step, Then no label reaches the bytes. The draw order (ours, theirs, base) is
+asserted through the bytes. `merge.test.ts`'s two-head rows stay unchanged and guard `HEAD`/`u`.
+
 ### Gates
 
 - **Mutation:** one narrowed bucket at concurrency 1: `write-working-tree-file.ts`,
@@ -2116,6 +2549,21 @@ no row: `stat-conflict-index.test.ts` covers `conflictStopStatOf` through
   `withConflictStopStatData`, against `merge.test.ts` and `octopus-worktree.test.ts`. `merge.ts`
   and `octopus-worktree.ts` are limited to the lines that hand the written set and the index to
   the helper, against the same two suites.
+  The start refresh adds `refresh-index.ts` (already in the bucket, now with
+  `refreshIndexIfChanged` and `commitIfRefreshed`), `replay-sequence.ts` limited to
+  `openReplayRun` against `replay-sequence.test.ts`, `stash.ts` limited further to
+  `classifyEntry` and `snapshotLocalChanges`, and `merge-worktree-write.ts` limited further to
+  `attemptNonConflictTree`, with `merge.ts` limited to the `basis` hand-off in `fastForward`,
+  `fastForwardOrSquash` and `attemptMaterialiseAndApply`, against `merge.test.ts` and
+  `refresh-index.test.ts`. The octopus labels add `octopus-merge.ts` limited to `mergeOneFile`
+  and `unpackedFileLabels`, against `octopus-merge.test.ts`; `stage-temp-file.ts` only changes an
+  `export`, so its own suite stays as is.
+- **Bench pairs (D-7):** R-1434's pair for the stat fold (a stop writing many files, its floor
+  twin, its defect twin) in `test/bench/merge.bench.ts`. Candidate 35, if ruled as recommended:
+  the fast-forward pair in `merge.bench.ts` and the clean cherry-pick pair in a new
+  `cherry-pick.bench.ts`, each with a floor twin (today's command plus a bare `lstat` per index
+  entry) and a defect twin (a second refresh pass), measured before the gates are set. The true
+  merge gets none: its `lstat` count is unchanged (3,020 on 3,006 entries before and after).
   Hand-verify each survivor and timeout over the full covering set. A survivor on
   `removeHiddenDirectories` follows R-1407.
 - **Property tests:** none. No parser, decoder, matcher or serializer is touched. The round-trip and
@@ -2126,7 +2574,11 @@ no row: `stat-conflict-index.test.ts` covers `conflictStopStatOf` through
   `stageTempFile`, which is reused unchanged and has its own example suite. The round-trip lens
   fails: nothing in `src/` parses the name back. The generator lens fails too: the only input is
   the path, which goes through as given. The interop helper `withSideCopiesNamed` is test code.
-  No property sibling.
+  No property sibling. The octopus labels' name has the same grammar and the same source
+  (`randomSuffix`, reused unchanged, covered by `stage-temp-file.test.ts`). Nothing parses a label
+  back (round-trip lens fails), and its only input is the random source, which the interop helper
+  checks on every row (generator lens adds nothing a scripted `Math.random` row does not). No
+  property sibling.
 - **Coverage:** every new branch is reached by an example row above: directory, other occupant and
   absent in the writer; refreshed, racy, nothing to write and no lock in the write-back. The
   attributes fix adds no branch; its carried and empty-carried cases are both reached (the rows
@@ -2139,7 +2591,9 @@ no row: `stat-conflict-index.test.ts` covers `conflictStopStatOf` through
   reached by a unit row above, the absent donor by the existing `restoreIndex` rows. The stat
   fold's branches (written or not, a prior entry absent, equal or changed, an excluded and an
   escaped path left out of the written set) are each reached by a unit row above. No branch is
-  reached only by a property test. The stat fold touches no parser or matcher: no property
+  reached only by a property test. The start refresh's branches (refreshed or not, the lock held
+  or taken, `basis` refreshed or as written, a `refreshed` entry present or not in `classifyEntry`)
+  are each reached by a unit row above. The octopus labels add no branch. The stat fold touches no parser or matcher: no property
   sibling.
 
 ## Out of scope
@@ -2149,11 +2603,6 @@ no row: `stat-conflict-index.test.ts` covers `conflictStopStatOf` through
   Whether git leaves the same residue after an I/O failure part-way is unpinned. One line to
   prove it: make a directory the merge writes into `chmod 555` in both twins, run each command,
   compare `stopState`.
-- **Octopus** (`octopus-worktree.ts`) uses `writeConflictingWorkingTree` and gets the writer rule
-  for free, and `attemptNonConflictTree` and so the attributes fix. The twin harness lists no
-  octopus consumer, so D-10 does not reach it, and R-1415 gives it no row either. The stat fold
-  edits its stop directly, so it is a consumer of that fix (D-5): its row is held back by the
-  32.83 edge below.
 - **The wording of git's refusal** ("Updating the following directories would lose untracked
   files in them") is display (R-249). The data (`untracked: ['q']`) already matches.
 - **The sibling attribute providers** are no longer a hunch: each was probed (the table "Sibling
@@ -2170,23 +2619,43 @@ no row: `stat-conflict-index.test.ts` covers `conflictStopStatOf` through
   `(stash)` present-file entry near line 641, which the side copy closes (R-1426).
 - **The stat data at a merge conflict stop**: folded (R-1429, "The folded conflict-stop stat
   data").
-- **New edge, not designed: no index refresh before a merge or a cherry-pick.** git refreshes the
-  index before it merges, so an entry whose stat drifted with its content unchanged
-  (`touch -t 202001010000 keep` in both copies, after a refresh) is clean in git's index after
-  the command. tsgit carries the stale stat, and real git's `diff-files --name-only` lists `keep`.
-  Pinned for a conflicted merge, a clean merge and a conflicted cherry-pick, at the base and with
-  this change's fixes. The cause sits before the stop, in each command's start, not in the stop's
-  stat rule, so it needs a different fix. Impact: stat-observable only. `status` re-hashes and
-  reports `keep` clean, and git's refresh skips flagged entries, so no refusal follows. No ledger
-  entry records it. Reported to the session for the fold tally.
+- **The start refresh of a merge, a cherry-pick and a revert**: folded (R-1435, "The folded start
+  refresh").
 - **Unprobed corners of the stat fold.** A line merge outside the sparse patterns stays as built
   (zero) under the fix, and `merge -s resolve` stops through its own writer. One line to prove
   each: the stat seed with cone sparse on `d` and `m` under `s/`, and the same seed with
   `-s resolve`, comparing the stat observables.
-- **New edge, met again: octopus marker labels** (ledger entry 32.83). The stat cell of the
-  octopus stop matches with the fix. Its file `c` labels the markers `HEAD` / `u` where git writes
-  `.merge_file_XXXXXX`. The octopus stat row is held back until the session rules on it (D-11 as
-  amended covers a ledger entry the change's probes meet again).
+- **Octopus marker labels**: folded (R-1435, "The folded octopus marker labels"). Once the fix
+  lands, the documentation phase removes the ledger entry 32.83 (`docs/known-divergences.md`,
+  "An octopus content conflict labels its markers …"), which it closes.
+- **Octopus**: no longer only a free rider. It gets the writer rule and the attributes fix through
+  the shared writers, and it is a consumer of three fixes with rows of their own: the stat fold
+  (its stat row), the start refresh (octopus clean and conflicted rows) and the labels.
+- **New edge 1, not designed: `reset --mixed` does not refresh at its end.** git's mixed reset
+  refreshes the index after it resets it and writes it; tsgit writes the reset index with the
+  stale stat. Probe: the start-refresh seed, `keep` touched in both copies, `git reset --mixed
+  HEAD~1` against `repo.reset({ mode: 'mixed', rev: 'HEAD~1' })`; real git's `diff-files` lists
+  `c` on git's result and `c keep` on tsgit's, twice. Class: confirmed, stat-observable. Locus:
+  `src/application/commands/reset.ts`, the mixed arm's index write; the refresh comes after the
+  reset, not at a command's start, so it is a different fix. No ledger entry records it.
+- **New edge 2, not designed: a cherry-pick over unmerged files refuses the wrong way.** With a
+  conflicted cherry-pick stopped (`CHERRY_PICK_HEAD`, stages 1 to 3 of `c`), `git cherry-pick u3`
+  refreshes and writes the index, then refuses "Cherry-picking is not possible because you have
+  unmerged files" (rc 128); tsgit refuses `OPERATION_IN_PROGRESS { operation: 'cherry-pick' }`
+  from `assertNoPendingOperation` (`replay-sequence.ts:142`) before any refresh, so `keep` stays
+  listed too. Class: confirmed, a refusal-kind mismatch plus stat. The refusal order is its own
+  fix. No ledger entry records it.
+- **New edge 3, not designed: an octopus add/add conflict.** `main` and `u` both add `aa`
+  differently, `git merge u2 u`: git's `git-merge-one-file` asks for the empty blob, which the
+  store does not hold (`fatal: unable to read blob object e69de29…`), and leaves `aa` holding ours
+  with no markers, stages 2 and 3, rc 1; tsgit writes markers. Class: confirmed, work-tree bytes.
+  Untested: a store that holds the empty blob (one line to prove it: add an empty file to `base`
+  and rerun). Locus: `octopus-merge.ts`, the add/add arm of the content merge; the labels do not
+  reach it. D-4 would copy git's defect. No ledger entry records it.
+- **Unprobed corner of the start refresh.** `merge -s resolve` and other strategies that allow
+  git's trivial in-index merge reach `tryTrivialMerge` before the snapshot, so a trivial merge
+  that succeeds writes no refresh. One line to prove it: the start-refresh seed with
+  `-s resolve` on a merge the in-index path handles, comparing `diff-files`.
 - **Assume-unchanged at the replay conflict stop**: not probed. `keepingSkipWorktree` carries only
   the skip-worktree bit, as R-1428 asks. One line to prove a gap: the conflict-stop seed with
   `update-index --assume-unchanged p` in place of the skip-worktree bit, `git stash apply` against
@@ -2195,3 +2664,7 @@ no row: `stat-conflict-index.test.ts` covers `conflictStopStatOf` through
   used (`git stash push` records no gitlink change without a checked-out submodule). One line to
   prove it: build the stash in a repository with a real submodule, then flag and remove it; git is
   expected to `die("Failed to move")` when renaming the directory its merge made.
+- **Outside the perimeter: `reset --keep` and `reset --merge` leave a file the reset changes.**
+  `main` = `base` + `ours` (`c`) + `later` (`c`), clean tree; `git reset --keep HEAD~1` and
+  `--merge HEAD~1` write `c` = `ours`; `repo.reset({ mode: 'keep' | 'merge', rev: 'HEAD~1' })`
+  returns success and leaves `c` = `later`, with or without a drifted stat. Not acted on.
