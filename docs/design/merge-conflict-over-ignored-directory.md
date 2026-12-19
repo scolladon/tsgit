@@ -1,25 +1,22 @@
-<!-- cspell:ignore lstat unlinks EACCES ENOSPC unpinned autocrlf smudge nonrecursive seqr seqn autostashed rbar spset spdis mxspk mxpol spush mvok rootspk ncell ncells nbase nrootspk prevf rootbase nspk rbid oseed ocell driftstatus perfseed pseed pcell pgitonly wideb nwide aufresh skipabs setc reapc qseed qcell qbuild flagobs statobs lseed lcell deepign addc trackedign expmod audel narrowau nnarrowau deepdel -->
+<!-- cspell:ignore lstat unlinks EACCES ENOSPC unpinned autocrlf smudge nonrecursive seqr seqn autostashed rbar spset spdis mxspk mxpol spush mvok rootspk ncell ncells nbase nrootspk prevf rootbase nspk rbid oseed ocell driftstatus perfseed pseed pcell pgitonly wideb nwide aufresh skipabs setc reapc qseed qcell qbuild flagobs statobs lseed lcell deepign addc trackedign expmod audel narrowau nnarrowau deepdel hardc kseed kcell kbuild occc useed ucell ubuild gdel gdiff gsame gplain nexpmod blobcheck nnarrow nexp kabsau kpresau vbuild lbuild ublob -->
 # Design — merge-conflict-over-ignored-directory
 
 > Brief: backlog 32.112 (row 4a4b). A conflict stop that writes a file where a directory holds
 > only ignored files throws `DIRECTORY_NOT_EMPTY` from inside the write wave. git removes the
 > ignored files and stops on the conflict.
-> Status: revised against R-1403 to R-1467, D-3, D-4, D-5, D-10, D-11 and D-12; full matrix pinned for 11 consumers;
-> the R-1409 to R-1458 folds as before (rebase write-back, carried attributes, skipped changes, side
-> copy, the two bit folds, conflict-stop stat data, start refresh, octopus labels, mixed-reset
-> refresh, the unmerged-files refusal, octopus add/add, the merge guard over unmerged files, the
-> leftover-marker pick, the no-commit state, the marker policy, the stage-preserving writes, the
-> rebase marker clearing, the commit draft, the abbreviated todo ids), traced, pinned with typed
-> calls against git 2.56.1 and spiked; candidates 1 to 57 settled (55 to 57 by R-1465, R-1464,
-> R-1466); the R-1463 folds (edge O, edge P) as before; the two R-1467 folds (edge Q: a sparse verb
-> flags an entry out by setting the bit on the entry it has, so the assume-unchanged bit and the stat
-> data stay, 56 cells; edge R: a sparse verb removes the directory an absent file leaves empty, and in
-> cone mode every tracked directory outside the cone that holds no untracked file, 116 cells) re-run,
-> traced, pinned and spiked (the 10 held rows match; the 80-cell edge O matrix still matches);
-> twenty-nine commits, four with `!` (D-3); candidates 58 to 62 open, **60 first: git's cone cleanup
-> deletes ignored files, ignored directories and an ignored nested repository, and the fix copies
-> it**; 4 new edges reported, not designed (S, T, U: index flag, stat data, an ignore rule; V: an
-> index flag that hides a git data-loss arm); self-reviewed ×3 on the touched sections
+> Status: revised against R-1403 to R-1473, D-3, D-4, D-5, D-7, D-10, D-11 and D-12; full matrix pinned for 11 consumers;
+> the R-1409 to R-1467 folds as before; candidates 1 to 62 settled (58 to 62 by R-1470, R-1469,
+> R-1468, R-1471, R-1472); the four R-1473 folds re-run, traced, pinned with typed calls against git
+> 2.56.1 and spiked on top of the R-1467 spike (edge S: a file a sparse verb brings back keeps its
+> other flags, 32 cells; edge T: every writer that flags an unchanged entry out keeps that entry
+> whole, 15 cells; edge U: a skip-worktree `.gitignore` absent from the work tree is read from the
+> index by every caller of the ignore reader, 40 cells over 8 commands plus the 2 cone cells; edge V:
+> under `sparse.expectFilesOutsideOfPatterns` a sparse verb leaves an entry that already carries the
+> bit, 32 cells); the 21 held rows match on the spike, and so do the R-1428 conflict-stop cells, the
+> 80-cell edge O matrix and the 172 R-1467 cells (nested `.git` artefacts aside); thirty-three
+> commits, four with `!` (D-3); candidates 63 to 67 open, **63 and 64 first: data git destroys and the
+> folds copy (63: edge V's modified skip-worktree file, 3 cells; 64: the files edge U reclassifies
+> as ignored, 5 cells)**; 0 new edges; self-reviewed ×3 on the touched sections
 
 ## Context
 
@@ -107,6 +104,7 @@ Rulings on the touched paths, and how this design relates to each:
 | R-1385, R-1388, R-1261, R-1262 | git's up-to-date check of flagged entries, whole-second stat compare | Not reopened: the edge O fix reuses that judgement (`verify-uptodate.ts`) for the sparse verbs; `notUptodatePaths` keeps its code and callers |
 | R-1459 to R-1463 | `MV_SOURCE_CONFLICTED`, the `unmerged` report, the todo measurement, row placement, the edge O and P folds | Candidates 51 to 54 settled; designed in their sections |
 | R-1464 to R-1467 | The stat-only sparse judgement, its interop file, the shared judge, the edge Q and R folds | Candidates 55 to 57 settled; edges Q and R designed in their sections |
+| R-1468 to R-1473 | The cone cleanup arms, the `untrackedDirectories` field, the flag-out file, what a flagged-out entry keeps, the cone directory predicate, the four R-1473 folds | Candidates 58 to 62 settled; edges S, T, U and V designed in their sections |
 | R-1236, R-1242, R-1247 | The skip-worktree bit of a present file is cleared at every index read | Not reopened: edge Q only changes the entry a sparse verb flags out; the read clear keeps its rule |
 | R-989, R-1105 | The port removes an empty directory in one call; the walker's empty-directory report stays internal | Not reopened: edge R prunes through `pruneEmptiedDirectories` (R-989's `rmdir`) and reads directories with `readdir`, not the walker |
 | R-1078 | A kept occupant warns through the logger | Not reopened: it covers the occupants the apply step keeps; the directories the cone cleanup keeps are reported by candidate 59 |
@@ -291,7 +289,7 @@ directory, through both writers: the matrix does), 083 (the `clearOccupant` comm
     has, as git's `apply_sparse_checkout` toggles the bit on the cache entry (R-1467, edge Q): the
     assume-unchanged and intent-to-add bits and the stat data stay, for a removed file and for an
     absent one; a lossy entry's `pathBytes` ride along as today. An entry entering the patterns and
-    a retained entry keep today's records.
+    a retained entry keep today's records (an entering entry: requirement 31).
 30. Every `sparse-checkout` verb removes the directories git removes (R-1467, edge R). (a) Cone and
     non-cone: the directory of an entry that gains the bit with its file already absent is pruned
     as the directory of a removed file is (removed when empty, then its parents while empty); an
@@ -303,6 +301,25 @@ directory, through both writers: the matrix does), 083 (the `clearOccupant` comm
     with it (D-4, candidate 60). A directory kept for untracked content is listed in a new optional
     `untrackedDirectories` result field (candidate 59). (b) runs on `set`, `add` and `reapply`
     whatever the patterns change; `disable` and non-cone patterns never run it.
+31. Every `sparse-checkout` verb that writes back a file entering the patterns records the entry
+    it had, with the bit cleared and the stat data of the file just written: the assume-unchanged
+    and intent-to-add bits stay (R-1473, edge S, R-1471's construction). An entering entry the verb
+    does not write (a file already present, a path a leading file blocks) keeps today's record.
+32. Every writer that flags out an entry whose id and mode equal those of the current stage-0
+    entry at its path keeps that entry whole and sets the bit: its other flags and its stat data
+    stay (R-1473, edge T). A path whose id or mode changes gets today's zeroed entry, as git builds
+    a fresh one. Consumers: `checkout`, `reset --hard`, a fast-forward `merge` and `pull`, `stash
+    push`, `stash apply` and `stash pop`, `rebase`, `cherry-pick` and `revert`, clean or stopped.
+33. Every caller of the ignore reader reads the rules of a `.gitignore` that is absent from the
+    work tree from its blob in the index when the index holds it at stage 0 with the skip-worktree
+    bit; a present file is read from disk whatever the bit; an absent file without the bit gives no
+    rules (R-1473, edge U). Callers: `status`, `isIgnored`, `add`, `stash push -u`, the occupant
+    judges of `checkout`, `merge` and `pull` and the conflict-stop writer (R-1403), and the cone
+    cleanup (R-1468) (D-4, candidate 64).
+34. Under `sparse.expectFilesOutsideOfPatterns`, every `sparse-checkout` verb leaves an entry
+    outside the patterns that already carries the bit: no work-tree change, no index change, not in
+    `retained`, whatever the state of its file (R-1473, edge V). The cone cleanup then judges its
+    directory as any other (D-4, candidate 63).
 
 ## Design
 
@@ -3396,7 +3413,8 @@ false }`, `{ patterns: ['dir', 'other'] }`, `{ patterns: ['/dir/', '/other/'], c
   warned, listed in `retained` (both tools). An absent one is flagged and keeps its intent-to-add
   bit (`ce_flags` equal in both tools once the stat fix lands).
 - Entering the patterns: git writes the file and keeps the assume-unchanged bit (`h`); tsgit writes
-  it and drops the bit (`H`). Another line, another fix: new edge S (Out of scope).
+  it and drops the bit (`H`). Another line, another fix: edge S, folded (R-1473, "The folded
+  entering bits").
 - Staying in the patterns: the entry is untouched (both tools).
 - The fsmonitor-valid bit: not-expressible (tsgit does not model it; `IndexEntryFlags`
   `index-entry.ts:4`).
@@ -3408,7 +3426,7 @@ false }`, `{ patterns: ['dir', 'other'] }`, `{ patterns: ['/dir/', '/other/'], c
 | assume-unchanged, touched (4) | kept, `h`, warns | removed, `S` | confirmed, edge O (5i) | as edge O |
 | assume-unchanged, modified; assume-unchanged, forged stat (8) | kept, `h`, warns | same bits; stat zero on the other flagged entries | already-matches on bits; confirmed on stat | stat data |
 | intent-to-add present, absent; assume-unchanged, intent-to-add and modified assume-unchanged files that stay (20) | | same bits and flags; stat zero on the flagged entries | already-matches on bits; confirmed on stat | stat data |
-| entering, absent, assume-unchanged × `add`, `disable`, `set dir other`, `reapply` widened, cone and non-cone (8) | written, `h` | written, `H` | confirmed, other cause | index flag: new edge S |
+| entering, absent, assume-unchanged × `add`, `disable`, `set dir other`, `reapply` widened, cone and non-cone (8) | written, `h` | written, `H` | confirmed, other cause | index flag: edge S (folded, R-1473) |
 | entering, untracked same bytes, assume-unchanged × the same 8 verbs (8) | | same bits | already-matches on bits (6 confirmed on stat, 2 match) | stat data |
 
 Totals over 56 cells: 8 confirmed on the bit (edge Q), 46 confirmed on the stat data alone or with
@@ -3432,19 +3450,19 @@ assume-unchanged, the pattern file narrowed by hand to `dir`, one command):
 
 | Place | Command, typed call | git | tsgit | Class |
 |---|---|---|---|---|
-| `materialize-tree.ts:1130` (`plan.excluded.map(skipWorktreeEntry)`, built from the target tree) | `checkout ff`, `repo.checkout({ rev: 'ff' })` (`CheckoutSwitchOptions` `checkout.ts:96`) | `s`, stat kept | `S`, stat zero | confirmed, other cause: new edge T |
-| the same | `reset --hard HEAD`, `repo.reset({ mode: 'hard', rev: 'HEAD' })` (`ResetOptions` `reset.ts:46`) | `s` | `S` | new edge T |
-| the same | `merge ff` (fast-forward), `repo.merge.run({ rev: 'ff' })` (`MergeRunInput` `merge.ts:167`) | `s` | `S` | new edge T |
-| the same, through the stash push reset | `stash push`, `repo.stash.push({})` (`StashPushInput` `stash.ts:164`); then `stash apply`, `repo.stash.apply({})` (`StashApplyInput` `stash.ts:1123`) | `s` | `S` | new edge T |
-| `apply-merge-to-worktree.ts:303`, `sparse-movers.ts:147` (the replay conflict stop) | `cherry-pick cf` stopping on `keep`, `repo.cherryPick.run({ commits: ['cf'] })` (`CherryPickRunInput` `cherry-pick.ts:76`) | `s` | `S` | new edge T |
-| `merge-worktree-write.ts:468` and the merge stop's flag helpers | `merge cf` stopping on `keep`, `repo.merge.run({ rev: 'cf' })` | `s`, stat kept | `s`, stat zero | already-matches on the bit; stat: new edge T |
+| `materialize-tree.ts:1130` (`plan.excluded.map(skipWorktreeEntry)`, built from the target tree) | `checkout ff`, `repo.checkout({ rev: 'ff' })` (`CheckoutSwitchOptions` `checkout.ts:96`) | `s`, stat kept | `S`, stat zero | confirmed, other cause: edge T (folded, R-1473) |
+| the same | `reset --hard HEAD`, `repo.reset({ mode: 'hard', rev: 'HEAD' })` (`ResetOptions` `reset.ts:46`) | `s` | `S` | edge T (folded, R-1473) |
+| the same | `merge ff` (fast-forward), `repo.merge.run({ rev: 'ff' })` (`MergeRunInput` `merge.ts:167`) | `s` | `S` | edge T (folded, R-1473) |
+| the same, through the stash push reset | `stash push`, `repo.stash.push({})` (`StashPushInput` `stash.ts:164`); then `stash apply`, `repo.stash.apply({})` (`StashApplyInput` `stash.ts:1123`) | `s` | `S` | edge T (folded, R-1473) |
+| `apply-merge-to-worktree.ts:303`, `sparse-movers.ts:147` (the replay conflict stop) | `cherry-pick cf` stopping on `keep`, `repo.cherryPick.run({ commits: ['cf'] })` (`CherryPickRunInput` `cherry-pick.ts:76`) | `s` | `S` | edge T (folded, R-1473) |
+| `merge-worktree-write.ts:468` and the merge stop's flag helpers | `merge cf` stopping on `keep`, `repo.merge.run({ rev: 'cf' })` | `s`, stat kept | `s`, stat zero | already-matches on the bit; stat: commit 8 (R-1429), see edge T |
 | `reset-skip-worktree.ts:47` (`reset --mixed`) | `reset --mixed HEAD`, `repo.reset({ mode: 'mixed', rev: 'HEAD' })` | `s` | `s` | already-matches |
 | `clear-skip-worktree-from-present-files.ts:131`, `check-out-skipped-changes.ts:35`, `materialize-tree.ts:259` and `:696` | spread the entry's flags (`{ ...entry.flags, skipWorktree }`) | | keep the bit by construction | already-matches (by construction, read) |
 
 The places of edge T build the flagged entry from the target tree (`TargetEntry`, a merge outcome),
 which carries no flags and no stat data; matching git there needs the current index entry looked
-up by path. That is another fix than the one-line change below, so it is a new edge, not part of
-this fold. The `cherry-pick ff` cell is a probe artefact (`AUTHOR_UNCONFIGURED`: the probe's
+up by path. That is another fix than the one-line change below: edge T, folded by R-1473 ("The
+folded writer flag-out"). The `cherry-pick ff` cell is a probe artefact (`AUTHOR_UNCONFIGURED`: the probe's
 environment, not the command) and is not counted.
 
 **The fix: flag the entry the verb has.**
@@ -3457,8 +3475,8 @@ export const withSkipWorktree = (entry: IndexEntry): IndexEntry =>
 ```
 
 - `assembleEntries` pushes `withSkipWorktree(entry)` for each removable entry (`:252`), beside
-  `clearSkipWorktree` (`:232`), its mirror. `skipWorktreeEntry` and its six other callers are not
-  edited (edge T).
+  `clearSkipWorktree` (`:232`), its mirror. Three of `skipWorktreeEntry`'s six other callers are
+  edited by edge T (commit 13); the others build no flagged-out entry from a held one.
 - The entry keeps the stat data of the file the verb removes. git reads no stat data of a
   skip-worktree entry until the bit is cleared again (R-1236's read clear, then a refresh), so the
   kept values change no verdict; they only make the index bytes git's (candidate 61).
@@ -3513,19 +3531,20 @@ mechanisms, both after the index update:
   built): `skipabs+ignored+unm` keeps `other/x.log` in cone mode.
 - git reads the ignore rules of a skip-worktree `.gitignore` from the index:
   `other/.gitignore` (`*.tmp`, tracked, flagged out) makes the untracked `other/z.tmp` ignored, so
-  git removes `other/` (`trackedign`, cone). tsgit reads `.gitignore` from disk only: new edge U.
+  git removes `other/` (`trackedign`, cone). tsgit reads `.gitignore` from disk only: edge U,
+  folded (R-1473, "The folded skip-worktree `.gitignore`").
 - Under `sparse.expectFilesOutsideOfPatterns`, a present, modified skip-worktree file in a sparse
   directory is deleted by (b) in cone mode, `mod` bytes included (`full_expmod__setc`,
   `wide_expmod__reapc`); non-cone keeps it, `S`. tsgit clears its bit and lists it in `retained`
-  (`H`), so the directory is not sparse and stays: new edge V, which keeps this git data-loss arm out
-  of reach until it is fixed.
+  (`H`), so the directory is not sparse and stays: edge V, folded (R-1473, "The folded expected
+  files outside the patterns"), which brings this arm within reach (candidate 63).
 
-**Data loss git performs, copied by the fix (D-4, candidate 60).** In cone mode git deletes, inside a
+**Data loss git performs, copied by the fix (D-4, R-1468).** In cone mode git deletes, inside a
 tracked directory outside the cone: ignored files (`x.log`, 14 cells), ignored directories
 (`ig/y`, 8), ignored nested repositories with their history (`nr/.git`, 8). tsgit keeps all of them
 today. After commit 5m it deletes them as git does. No cell has git delete an untracked file that
 is not ignored, or a non-ignored nested repository. (The modified skip-worktree file of
-`expmod` is git's fourth arm; the fix does not reach it while edge V stands.)
+`expmod` is git's fourth arm; commit 5o brings it within reach, candidate 63.)
 
 | State of `other/` or `deep/` (× `set` cone, `set` non-cone, `reapply` cone, `reapply` non-cone unless noted) | git | tsgit at cfb53d39 | Class | Impact |
 |---|---|---|---|---|
@@ -3538,8 +3557,8 @@ is not ignored, or a non-ignored nested repository. (The modified skip-worktree 
 | the 13 states of the two (b) rows × the non-cone verbs (26) | kept | same | already-matches | none |
 | `zz/` untracked and empty at the root (4) | kept | same | already-matches | none |
 | hand-set bit, ignored file, an unmerged `keep` (4) | kept (no cleanup); `keep`'s stages kept | kept; on main `keep`'s stages dropped | already-matches on the directory; stages: edge M, folded (1b) | none after 1b |
-| `trackedign`: tracked `other/.gitignore` flagged out, untracked `other/z.tmp` (cone 2; non-cone 2) | cone: removed; non-cone: kept | kept | cone: confirmed, other cause; non-cone: already-matches | new edge U (safe side: tsgit keeps a file git deletes) |
-| `expmod`: `sparse.expectFilesOutsideOfPatterns`, modified skip-worktree `other/o2` (cone 2; non-cone 2) | cone: removed with `other/`; non-cone: kept, `S` | kept, `H`, `retained` | confirmed, other cause | new edge V (index flag, `retained`; hides a git data-loss arm) |
+| `trackedign`: tracked `other/.gitignore` flagged out, untracked `other/z.tmp` (cone 2; non-cone 2) | cone: removed; non-cone: kept | kept | cone: confirmed, other cause; non-cone: already-matches | edge U (folded, R-1473) |
+| `expmod`: `sparse.expectFilesOutsideOfPatterns`, modified skip-worktree `other/o2` (cone 2; non-cone 2) | cone: removed with `other/`; non-cone: kept, `S` | kept, `H`, `retained` | confirmed, other cause | edge V (folded, R-1473; candidate 63) |
 
 Totals over 116 cells (`q1` 84 of the 140, `q3` 24, `q4` 8): 8 confirmed by (a), 42 confirmed by (b),
 6 confirmed of another cause (edge U: 2 cone cells; edge V: 4), 60 already-matches on the work tree
@@ -3611,6 +3630,349 @@ matrix matches in full on the new spike (`o80.spk.cmp`). The 14 cone report cell
 `untrackedDirectories: ['other']` (or `['deep']`) exactly where git warns; the only other cells
 that return it are the 2 cone `trackedign` cells, where tsgit takes `other/z.tmp` for untracked
 (edge U).
+
+### The folded entering bits (R-1473, edge S)
+
+```
+other/o2 flagged out with both bits by git (`s`), absent; `sparse-checkout add other`
+
+                 git 2.56.1                         tsgit at cfb53d39 (and the R-1467 spike)
+work tree        other/o2 written                   other/o2 written
+ls-files -v      h other/o2   (assume-unchanged)    H other/o2   (assume-unchanged dropped)
+stat data        the written file's                 the written file's
+```
+
+**Re-run of the pinned cells** (`scratchpad/r1473/v1`, `v1s`; `qseed3.sh`, `qcell3.sh`,
+`vbuild.sh`, `q.test.ts`, `cmp2.sh`). Typed calls: `repo.sparseCheckout.add({ patterns: ['other'] })`
+and `({ patterns: ['/other/'] })` (`SparseCheckoutAddInput`, `commands/sparse-checkout.ts:62`),
+`repo.sparseCheckout.disable({})` (`SparseCheckoutDisableInput` `:71`),
+`repo.sparseCheckout.set({ patterns: ['dir', 'other'] })` and `({ patterns: ['/dir/', '/other/'],
+cone: false })` (`SparseCheckoutSetInput` `:56`), `repo.sparseCheckout.reapply({})`
+(`SparseCheckoutReapplyInput` `:67`) after widening the pattern file. The 8 held `absent` cells
+hold on main and on the R-1467 spike: git `h`, tsgit `H`.
+
+**git's rule, pinned** (32 cells: the seeds `narrowau` and `nnarrowau` × the states below × the 4
+verbs above, cone and non-cone). An entering entry is the cache entry git holds with the bit
+cleared. A file git writes takes the written file's stat data into that entry; every other bit
+stays. A file already present is not written ("already present" warning) and its entry keeps its
+bits. A path a leading file blocks (`other` a file) is not written and keeps its bits.
+
+| State of `other/o2` (× 4 verbs × cone and non-cone) | git | tsgit, R-1467 spike | Class | Impact |
+|---|---|---|---|---|
+| absent, flagged with both bits (8) | written, `h`, the written stat | written, `H` | confirmed | index flag |
+| untracked, same bytes (8) | kept, `h` | same | already-matches (5k's 8 entering rows) | none |
+| untracked, other bytes (8) | kept, `h`, not written | same | already-matches | none |
+| `other` a file, blocking the path (8) | not written, warned, `h` | same | already-matches | none |
+
+Totals: 8 confirmed, 24 already-match, 0 premise-wrong, 0 not-expressible.
+
+**Trace.** `assembleEntries` (`commands/internal/apply-sparse-checkout.ts:242`) takes the writer's
+fresh record for an included entry (`:250`, `writtenByPath.get(indexPathKey(entry))`). The writer
+builds it from the stat of the file it wrote with `STAGE0_FLAGS` (`index-entry-from-stat.ts:57`),
+so the prior entry's bits are lost.
+
+**The fix: the entry the verb has, with the written stat.**
+
+```ts
+// commands/internal/apply-sparse-checkout.ts
+/** git's entering entry: the cache entry it holds, the bit cleared, the stat of the file it wrote. */
+const enteringEntry = (held: IndexEntry, written: IndexEntry): IndexEntry => ({
+  ...written,
+  flags: { ...held.flags, skipWorktree: false },
+});
+// assembleEntries
+const written = writtenByPath.get(indexPathKey(entry));
+out.push(written === undefined ? clearSkipWorktree(entry) : enteringEntry(entry, written));
+```
+
+- The written record's `pathBytes` and stat data stay; the flags are the held entry's with the
+  bit cleared (R-1471's construction: the entry keeps everything but what the operation changes).
+- The stage is 0 in both records, so taking the held flags changes no stage.
+
+**Verdict changes:** none. Index bits only (D-6): `fix(sparse-checkout):`, no `!`.
+
+**Cost.** One object spread per written entry. No bench row (D-7, R-1416's counter-case).
+
+### The folded writer flag-out (R-1473, edge T)
+
+```
+other/o2 clean, marked assume-unchanged, the pattern file narrowed to `dir` by hand; one command
+
+                 git 2.56.1                     tsgit at cfb53d39
+ls-files -v      s other/o2   (both bits)       S other/o2
+stat data        kept                           all zero
+```
+
+**Re-run of the pinned cells** (`scratchpad/r1473/l2`, `l2s`; `lseed.sh`, `lcell.sh`, `lbuild.sh`,
+`l.test.ts`; the seed now sets `user.name` in the repository config, so the clean pick and revert
+cells are expressible: the R-1467 round's `AUTHOR_UNCONFIGURED` was the probe's). The 7 held cells
+hold on main: `S` and zero stat where git keeps `s` and the stat data; the merge conflict stop keeps
+`s` and zeroes the stat.
+
+**git's rule, pinned** (15 cells). `unpack_trees` keeps the cache entry of a path whose target id
+and mode equal the index entry's, and `apply_sparse_checkout` sets the bit on it: the other bits
+and the stat data stay. A path the command changes gets a fresh entry from the tree: `S`, stat
+zero (`coc`: `checkout ffo`, which changes `other/o2`; `hardc`: `reset --hard ffo`).
+
+**Lesson 038, from the primitive** (every call site that builds an entry with the bit set or
+cleared; `grep` for `skipWorktreeEntry`, `STAGE0_FLAGS`, `skipWorktree: true`, `skipWorktree:
+false` across `src/`):
+
+| Call site | Consumers, typed call (options type) | git | tsgit at cfb53d39 | Class |
+|---|---|---|---|---|
+| `materialize-tree.ts:1130` (`assembleIndexEntries`: `plan.excluded.map(skipWorktreeEntry)`, reached through `materializeTree` and `materializeTreeJudging`, the clean replay's writer at `apply-merge-to-worktree.ts:465`) | `repo.checkout({ rev: 'ff' })` (`CheckoutSwitchOptions` `checkout.ts:96`); `repo.reset({ mode: 'hard', rev: 'HEAD' })` (`ResetOptions` `reset.ts:46`); `repo.merge.run({ rev: 'ff' })` (`MergeRunInput` `merge.ts:167`); `repo.stash.push({})` (`StashPushInput` `stash.ts:164`), then `repo.stash.apply({})` and `repo.stash.pop({})` (`StashApplyInput` `stash.ts:1123`); `repo.rebase.run({ upstream: 'ff' })` (`RebaseRunInput` `rebase.ts:208`); `repo.cherryPick.run({ commits: ['ff'] })` (`CherryPickRunInput` `cherry-pick.ts:76`); `repo.revert.run({ commits: ['HEAD'] })` (`RevertRunInput` `revert.ts:80`) | `s`, stat kept | `S`, stat zero | confirmed (9) |
+| the same, `pull.ts:438` and `pull-into-void.ts:45` | `repo.pull({ remote: 'self', ref: 'ff' })` (`PullOptions` `pull.ts:60`) | `s` | `INVALID_URL` for a `file://` remote in the probe | not-expressible here; the same call site by trace; the interop row uses the harness's pull fixture |
+| the same, a changed path | `repo.checkout({ rev: 'ffo' })`, `repo.reset({ mode: 'hard', rev: 'ffo' })` | `S`, stat zero | same | already-matches (2) |
+| `apply-merge-to-worktree.ts:303` (`buildUnmergedIndex`) and `sparse-movers.ts:147` (`withRetiredSkipped`) | `repo.cherryPick.run({ commits: ['cf'] })` stopping on `keep`; the same stop serves revert, the rebase picks and `stash apply` | `s` | `S`, stat zero | confirmed (1) |
+| `merge-worktree-write.ts:468`, `:476` | `repo.merge.run({ rev: 'cf' })` stopping on `keep` (merge, pull, octopus share the helper chain) | `s`, stat kept | `s`, stat zero | confirmed on the stat; fixed by commit 8 (R-1429) with `withHandSetFlags`: matches on the spike |
+| `reset-skip-worktree.ts:47`, `build-index-from-tree.ts:124` | `repo.reset({ mode: 'mixed', rev: 'HEAD' })`; the stash rebuilds (`stash.ts:1283`, `:1344`) through the stash cells above | `s` | `s` | already-matches (by probe) |
+| `worktree.ts:212` | `worktree add`: the new index is empty | | | not reachable (no held entry) |
+| `materialize-tree.ts:259`, `:696`, `clear-skip-worktree-from-present-files.ts:131`, `check-out-skipped-changes.ts:35`, `apply-sparse-checkout.ts:233` | spread the entry's flags | | | already-matches by construction (read) |
+| `synthetic-index-entry.ts:28`, `index-entry-from-stat.ts:57`, `unstage-changes-unless-new.ts:22`, `index-diff.ts:255`, `build-index-from-tree.ts:94`, `merge-worktree-write.ts:484` | build an entry with `STAGE0_FLAGS`, never flagged out | | | not reachable for this edge |
+
+Totals over 15 cells: 10 confirmed (9 through `materialize-tree.ts:1130`, 1 through the replay stop),
+1 confirmed on the stat and owed to commit 8, 3 already-match, 1 not-expressible, 0 premise-wrong.
+
+**The fix: keep the held entry of an unchanged path.**
+
+```ts
+// domain/git-index/index-entry.ts
+/** git keeps the cache entry of a path the operation leaves unchanged and sets its bit; a changed path gets a fresh one. */
+export const flaggedOutEntry = (held: IndexEntry | undefined, target: SkipWorktreeTarget): IndexEntry =>
+  held !== undefined && held.id === target.id && held.mode === target.mode
+    ? withSkipWorktree(held)
+    : skipWorktreeEntry(target);
+
+// primitives/internal/flag-out.ts
+/** The flag-out rule against the index a writer started from, its stage-0 entries keyed by path. */
+export const flagOutAgainst = (current: GitIndex): ((target: SkipWorktreeTarget) => IndexEntry) => …;
+```
+
+- `SkipWorktreeTarget` names `skipWorktreeEntry`'s existing parameter type (`IndexPath & { id; mode
+  }`), exported beside it.
+- `assembleIndexEntries` (`materialize-tree.ts:1130`) maps `plan.excluded` through
+  `flagOutAgainst(opts.currentIndex)`. `buildUnmergedIndex` (`apply-merge-to-worktree.ts:296`) gains
+  the `currentIndex` it is called beside (`:408`) and flags excluded entries through it.
+  `withRetiredSkipped` (`sparse-movers.ts:141`) gains the same `currentIndex`. The donor map is built
+  once per call, only when an entry is flagged out (lesson 086).
+- `merge-worktree-write.ts` is not edited: commit 8's stat pass and `withHandSetFlags` already give
+  git's entry there (spike).
+- Composition with the folds on the same functions: R-1428's `keepingSkipWorktree` (commit 12) runs
+  only when sparse checkout is off, and `flagOutAgainst` only flags paths the patterns exclude, so
+  the two never touch one entry; commit 13 lands after 12 and keeps its rows green. R-1429's stat
+  pass (commits 7 and 8) is merge's writer, which this fix does not edit; the merge conflict stop
+  cell needs commit 8, so commit 13 lands after it. Neither fold is subsumed.
+
+**Verdict changes:** none. Index bits and stat data (D-6): no `!`.
+
+**Cost (D-7).** One map over the stage-0 entries per write that flags an entry out, CPU only, which
+git's `unpack_trees` replaces by walking the index it already holds. R-1416's counter-case applies
+if the planner measures under 1 ms per 100,000 entries beside the index read; above, a bench pair
+with a floor twin.
+
+**Spike** (`scratchpad/r1473/spike-src`, `spike73.py`: the R-1467 spike plus S, T, U, V and R-1428's
+`keepingSkipWorktree`). The 15 cells match but the pull cell (not-expressible). The R-1428 cells
+re-run on the combined spike (`kseed.sh`, `kcell.sh`, `kbuild.sh`: `stash apply` and `stash pop`
+over `p` flagged and absent or present, with and without assume-unchanged; 8 cells): all 8 match,
+all 8 differ on main (`H`, zero stat).
+
+### The folded skip-worktree `.gitignore` (R-1473, edge U)
+
+```
+other/.gitignore ("*.tmp") tracked, flagged skip-worktree, absent; untracked other/z.tmp and other/zd/a.tmp
+
+command                         git 2.56.1                                   tsgit at cfb53d39
+status -uall                    nothing untracked                            other/z.tmp, other/zd/a.tmp
+check-ignore                    both ignored                                 neither
+add other                       nothing added                                both added
+add other/z.tmp                 refused, ignored                             added
+stash push -u                   no local changes                             stashed, files removed
+checkout occ (tracks z.tmp, zd) switches: z.tmp overwritten, zd/ removed     CHECKOUT_OVERWRITE_DIRTY
+merge occ (fast-forward)        the same                                     WORKING_TREE_DIRTY
+merge occc (conflict, adds zd)  stops on keep; zd/ and a.tmp removed         WORKING_TREE_DIRTY
+```
+
+**Which module.** Two files carry the name. `commands/internal/read-gitignore.ts` is a deprecated
+re-export with no importer (`grep -rn "internal/read-gitignore" src`). Every consumer reaches
+`primitives/internal/read-gitignore.ts` (`readGitignore`, `:19`) through
+`primitives/internal/ignore-evaluator.ts` (`buildIgnoreEvaluator`, `:49`; `createIgnoreSession`,
+`:120`; `buildRepoIgnorePredicate`, `:145`).
+
+**Lesson 038, every caller of the reader:**
+
+| Caller (file:line) | Command, typed call (options type) | Class |
+|---|---|---|
+| `status.ts:550` | `repo.status({})` (`StatusOptions` `status.ts:150`): `untracked` | confirmed |
+| `is-ignored.ts:144` | `repo.primitives.isIgnored([{ path: 'other/z.tmp' }, { path: 'other/zd/a.tmp' }])` (`IsIgnoredQuery` `is-ignored.ts:37`) | confirmed |
+| `add.ts:255`, `:1838` | `repo.add(['other'], {})`, `repo.add(['other/z.tmp'], {})` (`AddOptions` `add.ts:149`) | confirmed (2) |
+| `stash.ts:705` | `repo.stash.push({ includeUntracked: true })` (`StashPushInput` `stash.ts:164`) | confirmed |
+| `occupant-clash.ts:70` (`createIgnoredProbe`), through `find-would-overwrite.ts` and `left-alone.ts` | `repo.checkout({ rev: 'occ' })` (`CheckoutSwitchOptions` `checkout.ts:96`); `repo.merge.run({ rev: 'occ' })` (`MergeRunInput` `merge.ts:167`) | confirmed (2) |
+| the same, through `apply-changeset.ts` and `merge-worktree-write.ts` (R-1403's writer) | `repo.merge.run({ rev: 'occc' })` | confirmed |
+| `cleanSparseDirectories` (commit 5m, `createIgnoreSession`) | cone `set`, `reapply` (`trackedign`, `q3`) | confirmed (2 cells) |
+| `clean` | no tsgit command | not-expressible |
+
+**git's rule, pinned** (`scratchpad/r1473/u1`, `u1s`; `useed.sh`, `ucell.sh`, `ubuild.sh`,
+`u.test.ts`; 5 states × the 8 commands = 40 cells, plus the 4 `trackedign` cells of `q3`). git
+reads a `.gitignore` from disk; only when the file cannot be opened does it look the path up in the
+index, and only an entry at stage 0 carrying the bit gives the rules of its blob. Every caller
+above does so.
+
+| State of `other/.gitignore` (× 8 commands) | git | tsgit at cfb53d39 | Class |
+|---|---|---|---|
+| flagged, absent (`gabs`, 8) | the index copy's rules: `z.tmp` and `zd/a.tmp` ignored | no rules | confirmed (8) |
+| not flagged, absent (`gdel`, 8) | no rules | same | already-matches |
+| flagged, present with other rules (`gdiff`, 8) | the disk copy's rules | same | already-matches |
+| flagged, present and the same (`gsame`, 8) | the disk copy | same; the conflict stop differs on the stat only | already-matches (the stop: commit 8) |
+| not flagged, present (`gplain`, 8) | the disk copy | same; the conflict stop differs on the stat only | already-matches (the stop: commit 8) |
+
+Totals: 8 confirmed in 8 commands, 32 already-match, plus the 2 cone `trackedign` cells confirmed
+(the non-cone pair already matches). 0 premise-wrong. **Eight commands change behaviour, all in one
+direction: a file under a flagged, absent `.gitignore` turns from untracked to ignored.**
+
+**Data git destroys, which the fix copies (D-4, candidate 64).** A file turned ignored becomes
+expendable to every judge that removes ignored files. In the same cells git:
+
+- `checkout occ` and `merge occ` (fast-forward): overwrites the untracked-turned-ignored
+  `other/z.tmp` (bytes `u` lost, replaced by `T`) and removes `other/zd/` with `a.tmp` to write the
+  file `other/zd`; tsgit refuses today and keeps both.
+- `merge occc` (conflict stop, R-1403's writer): removes `other/zd/` with `a.tmp`; tsgit refuses today.
+- Cone `set dir`, `reapply` (R-1468's cleanup, `trackedign`): removes `other/` with `z.tmp`; tsgit keeps
+  it today and lists `other` in `untrackedDirectories`.
+
+No cell has git store those bytes anywhere (`scratchpad/r1473/ublob.sh`: neither blob is in git's
+store afterwards). `stash push -u` goes the other way: git stashes nothing
+and leaves the files; tsgit stashes and removes them today (recoverable from the stash).
+
+**The fix: where the rules are read, not how they match.**
+
+```ts
+// primitives/internal/read-gitignore.ts
+/** The ids of the stage-0 `.gitignore` entries that carry the skip-worktree bit, by path. */
+export const skippedGitignoreIds = (entries: ReadonlyArray<IndexEntry>): ReadonlyMap<string, ObjectId> => …;
+/** A `.gitignore` blob read from the object store, capped as the file is, parsed as the file is. */
+export const readGitignoreBlob = (ctx: Context, id: ObjectId, options: IgnoreParseOptions): Promise<IgnoreRuleset | undefined> => …;
+
+// primitives/internal/ignore-evaluator.ts
+export const buildIgnoreEvaluator = async (ctx, standard?, index?) => {
+  const skipped = lazily(() => index === undefined ? readSkippedGitignoreIds(ctx) : Promise.resolve(skippedGitignoreIds(index.entries)));
+  const loadDirRules = async (dir) =>
+    (await readGitignore(ctx, dir, { caseFold })) ?? (await fromIndex(skipped, dir));
+  …
+};
+```
+
+- `loadDirRules` reads the disk first (one read per directory, as today); only an absent file looks
+  the path up. The index is read lazily, as `buildCheckinAttributeProvider` reads it
+  (`read-gitattributes.ts:358`, `readRawIndex`, the index-missing codes tolerated); a caller that holds
+  the index passes it: `status`, `stash push`, `add` and `cleanSparseDirectories` (candidate 66).
+  `createIgnoreSession` and `buildRepoIgnorePredicate` take the same optional `index`.
+- A missing blob gives no rules (`undefinedWhenBlobAbsent`); a blob above `MAX_GITIGNORE_BYTES`
+  throws `gitignoreFileTooLarge`, as the file does. The root `.gitignore` takes the same path.
+- `readRawIndex` keeps the bit of a present file, which the in-memory clear would drop; a present
+  file is read from disk anyway, so the two reads agree.
+- No matcher, parser or rule order changes; the matcher's property suites stay as they are. No
+  property lens of `.claude/workflow/property-testing.md` applies: the change chooses a source of
+  bytes, it parses nothing new.
+- The deprecated `commands/internal/read-gitignore.ts` shim is not touched (no importer).
+
+**Verdict changes** (D-3, D-6): `checkout`, fast-forward `merge` and the conflicting `merge` throw
+today and return after the fix (throwing → returning: not breaking). Returned values change in
+`status`, `isIgnored`, `add` (a file moves from `added` to `ignored`) and `stash push`
+(`saved` → `no-local-changes`). No returning call starts throwing: `fix(ignore):`, no `!`.
+
+**Cost (D-7).** On 330 directories with an untracked file in 30 of them (`scratchpad/r1473/pseed.sh`,
+`p.test.ts`, `repo.status({ refresh: false })`, 12 runs): 331 `.gitignore` reads before and after;
+after, 1 index read added per session when the caller does not pass the index, 0 when it does, and
+one map lookup per absent `.gitignore`. Median 23.09 ms and 26.53 ms on main, 22.55 ms and 24.70 ms
+on the spike: within noise. git reads the same index entry from the index it holds. R-1416's
+counter-case: no bench row; the change states the measurement.
+
+**Spike.** All 40 cells match on every work-tree path, index line, stat observable and verdict, and
+the 8 `gabs` results equal git's (`untracked: []`, `ignored: true` twice, `added: []`, `ignored:
+['other/z.tmp']`, `no-local-changes`, the switch, the fast-forward, the conflict stop). The 2 held
+cone `trackedign` cells match.
+
+### The folded expected files outside the patterns (R-1473, edge V)
+
+```
+sparse.expectFilesOutsideOfPatterns=true; other/o2 flagged skip-worktree and present
+
+state of other/o2     verb               git 2.56.1                              tsgit (R-1467 spike)
+clean                 set --no-cone      kept, S                                 removed
+drifted               set --no-cone      kept, S                                 kept, H, retained
+modified              set --no-cone      kept, S                                 kept, H, retained
+modified              set dir (cone)     other/ removed, `mod` bytes gone        kept, H, retained
+clean + untracked u   set dir (cone)     other/ kept with o2 and u, warns        o2 removed, u kept
+```
+
+**Re-run of the pinned cells** (`scratchpad/r1473/v1`, `v1s`). The 4 held `expmod` cells hold on main
+and on the R-1467 spike: git `S` (non-cone) or `other/` removed (cone); tsgit `H`, `retained`.
+Typed calls: `repo.sparseCheckout.set({ patterns: ['dir'] })`, `({ patterns: ['/dir/'], cone: false
+})`, `({ patterns: ['dir', 'other'] })`, `({ patterns: ['/dir/', '/other/'], cone: false })`
+(`SparseCheckoutSetInput` `:56`), `repo.sparseCheckout.add({ patterns: ['other'] })`, `({ patterns:
+['/other/'] })` (`SparseCheckoutAddInput` `:62`), `repo.sparseCheckout.reapply({})` (`:67`),
+`repo.sparseCheckout.disable({})` (`:71`).
+
+**git's rule, pinned** (32 cells). Under the config git's index read does not clear the bit of a
+present file, and `apply_sparse_checkout` verifies only an entry that gains the bit. An entry that
+already has it and stays outside the patterns is left: file, bits and stat data. Entering the
+patterns (`add`, `disable`, a wider `set`): the bit is cleared and the present file is not written
+("already present" warning), as without the config. In cone mode the cleanup of R-1468 then takes
+the directory: all its entries carry the bit, so it is removed with the file unless an untracked
+file that is not ignored stands in it.
+
+| State (seeds × verbs) | git | tsgit, R-1467 spike | Class | Impact |
+|---|---|---|---|---|
+| clean, drifted, modified × non-cone `set`, `reapply` (6) | kept, `S`, stat kept | clean: removed; else `H`, `retained` | confirmed | index flag, `retained`, a clean file removed |
+| drifted, modified × cone `set`, `reapply` (4) | `other/` removed | `H`, `retained`, `other/` kept | confirmed | **2 cells delete modified bytes (D-4)** |
+| clean + untracked `u` × all 4 (4) | `o2` and `u` kept, `S`; cone warns | `o2` removed | confirmed | a clean file removed |
+| narrow, present clean or modified × `reapply` cone and non-cone (4) | cone: `other/` removed; non-cone: kept, `S` | `H`, `retained` | confirmed | **1 cell deletes modified bytes (D-4)** |
+| clean × cone `set`, `reapply` (2) | `other/` removed | the same end state | already-matches | none |
+| narrow, present clean or modified × `add`, `disable`, `set` wider, cone and non-cone (12) | bit cleared, not written, warned | same | already-matches | none |
+
+Totals: 18 confirmed, 14 already-match, 0 premise-wrong, 0 not-expressible.
+
+**The data-loss arm, pinned exactly** (`full_expmod__setc`, `wide_expmod__reapc`,
+`narrow_nexpmod__reapc`; `scratchpad/r1473/blobcheck.sh`). The directory qualifies for the cleanup
+(every entry under `other/` carries the bit; the walk skips `other/o2` as tracked and finds nothing
+untracked), so git removes `other/` recursively with the modified `other/o2`. The bytes `mod` are in
+no object afterwards (`git cat-file -e` of their id fails in git's copy); git prints nothing and
+exits 0. With an untracked `other/u` beside it, git keeps the directory and warns. Non-cone keeps
+the file. R-1364 settled the neighbouring arm (a merge deletes an edited skip-worktree file outside
+the patterns under the same config, as git does).
+
+**Trace.** `partition` (`apply-sparse-checkout.ts:102`) judges every entry outside the patterns as
+one leaving them: it `lstat`s it, finds it dirty or not, and either deletes it or retains it with
+the bit cleared (`assembleEntries`, `:253`). Without the config the index read has cleared the bit
+of every present file (R-1236), so an excluded entry with the bit is always absent and the same
+judgement is harmless.
+
+**The fix, for both answers of candidate 63.**
+
+```ts
+// partition: an entry that already carries the bit is git's, not to be verified
+if (entry.flags.skipWorktree) {
+  alreadyFlagged.push(entry);
+  continue;
+}
+```
+
+- `Partitioned` gains `alreadyFlagged: ReadonlyArray<IndexEntry>`; `assembleEntries` pushes them
+  unchanged; `buildChangeset` gives them no changeset entry; the prune of 5l never sees them (it
+  already skips entries flagged before). Without the config they are the absent flagged entries
+  that today ride as `removable` no-ops, with the same index result.
+- **Answer A (copy, recommended):** nothing more. 5m's cleanup removes the directory, the modified
+  file included.
+- **Answer B (keep modified bytes):** `holdsUntracked` (the 5m walk) also counts a tracked path whose
+  entry carries the bit and whose file stands on disk and is not up to date by
+  `createUptodateJudge` (R-1466); the directory is kept and listed in `untrackedDirectories`. 3 rows
+  then assert git's removal as a divergence recorded in `docs/known-divergences.md`; the walk gains
+  one `lstat` per tracked present path.
+
+**Verdict changes:** none. `retained` and `removed` change on the 18 confirmed cells (D-6):
+`fix(sparse-checkout):`, no `!`.
+
+**Spike** (answer A). All 32 cells match on every path, bit, flag, stat observable and verdict.
 
 ### Commit plan
 
@@ -3687,6 +4049,15 @@ that return it are the 2 cone `trackedign` cells, where tsgit takes `other/z.tmp
     rows, the `coneDirectoryMatcher` property, 102 rows in the flag-out file (56 red: 42 cleanup cells,
     14 report cells) and the 2 held
     cone `skipabs` rows of the up-to-date file (red). No `!` (D-6: an optional result field).
+5n. `fix(sparse-checkout): keep the flags of a file a sparse verb brings back, as git does`
+    (R-1473, edge S), red first with its unit rows and 24 rows in the flag-out file (8 red: the held
+    `absent` cells; 16 green). Needs 5k (the stat comparison) and 5m (the directory comparison of
+    the cone rows). No `!` (D-6).
+5o. `fix(sparse-checkout): leave an entry already flagged outside the patterns under
+    sparse.expectFilesOutsideOfPatterns, as git does` (R-1473, edge V; candidate 63), red first with
+    its unit rows and 32 rows in the flag-out file (18 red, the 4 held `expmod` cells among them; 14
+    green). Needs 5k and 5m: 3 cone rows assert 5m's removal of the modified file under answer A, or
+    the kept directory under answer B. No `!` (D-6).
 6. `fix(merge): label a conflict git-merge-one-file leaves with git's temporary-file names` (R-1435,
    second gap; R-1440), red first with its unit rows (the forced redraw included) and its label
    rows: the octopus rows, the `merge -s resolve` rows and the `rebase -r` octopus row. No `!`
@@ -3710,8 +4081,20 @@ that return it are the 2 cone `trackedign` cells, where tsgit takes `other/z.tmp
     does` (R-1428, second case), red first with its unit rows and the 36 `--index` interop rows
     (12 red). No `!` (D-6).
 12. `fix(merge): keep the skip-worktree bit at a replayed conflict stop, as git does` (R-1428,
-    first case), red first with its unit rows and the 40 conflict-stop interop rows (21 red).
-    No `!` (D-6).
+    first case), red first with its unit rows and the 40 conflict-stop interop rows (21 red), plus
+    4 rows with `p` also marked assume-unchanged (red; R-1473's combined spike). No `!` (D-6).
+13. `fix(checkout): keep the flags and the stat data of an unchanged entry a writer flags out, as
+    git does` (R-1473, edge T; candidate 67), red first with its unit rows and 14 rows in the
+    flag-out file (11 red: 10 pinned and the pull row by trace; the merge conflict stop row green
+    since commit 8; the two changed-path rows green). Needs 5k (`withSkipWorktree`), 8 (the merge stop row)
+    and 12 (the same `materialiseConflict`; its rows stay green, the two rules never meet one
+    entry). No `!` (D-6).
+14. `fix(ignore): read a skip-worktree .gitignore absent from the work tree from the index, as git
+    does` (R-1473, edge U; candidates 64 to 66), red first with its unit rows, the new
+    `skip-worktree-gitignore-interop.test.ts` (40 rows: 8 red, 32 green) and the 2 held cone
+    `trackedign` rows of the flag-out file (red). Needs 1 (the conflict stop's writer rule), 5m (the
+    cone cleanup) and 8 (the stat of the two other conflict-stop rows). No `!` (D-3: no returning
+    call starts throwing; D-6).
 
 The start refresh (commit 5) goes before the stat fold, so that the stat fold's rows need no
 fixture shaping (D-11 as amended). The stat file's rows used to refresh each copy with real git
@@ -3727,13 +4110,15 @@ lookup or the clean-tree check; pull `--rebase` is already refreshed by commit 4
 
 Requirements to commits: 1 to 3 and 5 → 1; 6 and 7 → 2, 4; 8 → 3; 9 → 10; 10 → 9; 11 → 12; 12 → 11;
 13 → 7, 8; 14 → 5; 15 → 6; 16 → 5b; 17 → 5a; 18 → 6a; 19 → 1a; 20 → 5c; 21 → 5e; 22 → 5d; 23 → 1b, 1c;
-24 → 5f; 25 → 5g; 26 → 5h; 27 → 5i; 28 → 5j; 29 → 5k; 30 → 5l, 5m; 4 binds every commit. No commit
+24 → 5f; 25 → 5g; 26 → 5h; 27 → 5i; 28 → 5j; 29 → 5k; 30 → 5l, 5m; 31 → 5n; 32 → 13; 33 → 14;
+34 → 5o; 4 binds every commit. No commit
 lacks a requirement.
 
 The three R-1441 folds take the labels 5a, 5b and 6a, the R-1448 folds 1a and 5c, the R-1454
 folds 5d and 5e, the R-1455 folds 1b, 1c, 5f, 5g and 5h, the R-1463 folds 5i and 5j, and the
-R-1467 folds 5k, 5l and 5m, so every earlier reference to commits 2 to 12 still holds. Twenty-nine
-commits in all. 5k, 5l and 5m follow 5i in the same file and in that order: the (a) and (b) rows
+R-1467 folds 5k, 5l and 5m, and the R-1473 folds 5n, 5o, 13 and 14, so every earlier reference to
+commits 2 to 12 still holds. Thirty-three commits in all; 5n and 5o follow 5m in the flag-out file,
+13 follows 12 and 14 follows 13, each red first with its own rows. 5k, 5l and 5m follow 5i in the same file and in that order: the (a) and (b) rows
 compare the stat data 5k fixes, the 4 `audel` rows need 5k and 5l, and 5m's rows need 1b (an
 unmerged `keep`) and 5i (drifted files). No commit is red in between: each fix lands with
 its own rows red first. Until 5c, no commit changes an existing row known to this design (the
@@ -3901,6 +4286,10 @@ attributes fix lets commit 4 land green. The attributes rows do not need the reb
 | The sparse up-to-date judgement | no new refusal, no error code, no type change. `createUptodateJudge` is internal; `partition` (private) gains an `indexMtime` parameter. A kept stat-drifted path joins `retained`. Work-tree files and the skip-worktree bit only |
 | The flag-out bits | no new refusal, no error code, no exported type change. `withSkipWorktree` is a domain helper (not exported from the package). Index bits and stat data only |
 | The directory cleanup | no new refusal, no error code. `SparseCheckoutAppliedResult` gains an optional `untrackedDirectories: ReadonlyArray<FilePath>`, present only when non-empty (candidate 59; `reports/api.json` changes; D-6, `feat`). `ApplySparseCheckoutOpts.inConeDirectory` and `coneDirectoryMatcher` are internal (`coneDirectoryMatcher` stays out of the package's exports, as `coneMatcher` is). Work-tree directories and their ignored content only (D-4, candidate 60) |
+| The entering bits | no new refusal, no error code, no type change. Index bits only |
+| The writer flag-out | no new refusal, no error code, no exported type change. `flaggedOutEntry` and `SkipWorktreeTarget` are domain exports (not exported from the package); `flagOutAgainst` is internal; `buildUnmergedIndex` and `withRetiredSkipped` (internal) gain a `currentIndex` parameter |
+| The skip-worktree `.gitignore` | no new refusal, no error code. `checkout`, a fast-forward `merge` and a conflicting `merge` return where they threw `CHECKOUT_OVERWRITE_DIRTY` or `WORKING_TREE_DIRTY` over a file the index copy ignores. `buildIgnoreEvaluator`, `createIgnoreSession` and `buildRepoIgnorePredicate` (internal) gain an optional `index` |
+| The expected files outside the patterns | no new refusal, no error code, no type change. `retained` no longer names an entry that already carries the bit |
 | The kept `AUTO_MERGE` | no new refusal, no error code, no type change. State file only |
 | The rebase marker clearing | no new refusal, no error code, no type change. State files only, and the parents of the commit concluding a stop under a leftover `MERGE_HEAD` (one, as git's) |
 | The commit draft | no new error code, no type change. `commit({ message: '' })` over a `MERGE_MSG` with no marker returns where it threw `EMPTY_COMMIT_MESSAGE` (not breaking, D-3) |
@@ -4003,16 +4392,22 @@ Settled:
 | 56 | The 8 cells where git removes a file whose bytes changed under clean stat data | **R-1464:** copy git: a sparse verb judges by stat data alone, reading content only for a racy entry; git 2.56.1 removes a modified file whose stat data were made to match the index, and the 8 forged rows sit in the interop file and assert the removal (D-4). Refused: keep reading stat-clean files and keep a changed one |
 | 57 | Where the up-to-date judge of the sparse partition lives | **R-1466:** the judge the other writers already use, exported from its module (`createUptodateJudge`, `verify-uptodate.ts`). Refused: a private copy in the sparse module; a policy flag on the mover judge |
 | — | Edges Q and R | **R-1467:** both folded: a sparse verb keeps the assume-unchanged bit of a file it flags out, and removes a directory it leaves empty where git removes it. Refused: record both in the ledger and hold back their rows; stop and regroup |
+| 58 | Where the edge Q and R rows live | **R-1470:** their own file, `sparse-checkout-flag-out-interop.test.ts`; the 10 held rows stay in the up-to-date file. Refused: the up-to-date interop file; two new files |
+| 59 | How a sparse verb reports a directory outside the cone it keeps for untracked files | **R-1469:** an optional `untrackedDirectories` list on the applied result, present only when non-empty; `feat(sparse-checkout):` without `!`. Refused: a logger warning; no report |
+| 60 | git's cone cleanup deletes ignored files, ignored directories and ignored nested repositories inside a tracked directory outside the cone | **R-1468:** copy git, all three arms; the 30 cells are rows in the flag-out file and assert the removal (D-4). Refused: keep a directory that holds a nested repository; remove empty directories only and keep ignored content |
+| 61 | What the flagged-out entry keeps | **R-1471:** everything but the bit: its other flags and its stat data (D-12). Refused: keep the flags and zero the stat data |
+| 62 | Where the cone directory predicate lives | **R-1472:** a domain function over the cone patterns (`coneDirectoryMatcher`), passed to the apply engine. Refused: the file matcher asked about a made-up child path; the whole sparse specification passed into the engine |
+| — | Edges S, T, U and V | **R-1473, against the session's recommendation for U and V:** all four folded: a file a sparse verb brings back keeps its flags, every writer that flags an unchanged entry out keeps it whole, a skip-worktree `.gitignore` is read from the index, and a sparse verb leaves an already flagged entry under `sparse.expectFilesOutsideOfPatterns`. Refused: fold the first two and record the others; record all four; stop and regroup |
 
 Open:
 
 | # | Choice | Options | Recommendation |
 |---|---|---|---|
-| 60 | **Data loss first.** git's cone cleanup deletes, inside a tracked directory outside the cone that holds no untracked file: ignored files (14 cells), ignored directories (8) and ignored nested repositories with their history (8); tsgit keeps them today | **A:** copy git: `rmRecursive` on the whole directory, ignored nested repositories included (D-4, R-226). **B:** copy git but keep a directory that holds a nested repository, ignored or not, and list it in `untrackedDirectories` (a divergence recorded in the ledger). **C:** remove only directories holding nothing but empty directories; keep ignored content (a divergence on 30 cells, recorded in the ledger) | **A.** D-4 copies git's data-destroying arms, and the outcome is git's documented cone-mode behaviour, not a skip path; B and C diverge on rows the rulings say to copy. The user rules on each arm: ignored files, ignored directories, ignored nested repositories |
-| 58 | Where the edge Q and R rows live | **A:** a new `test/integration/sparse-checkout-flag-out-interop.test.ts` (seeds `qseed.sh`: the four sparse seeds with `deep/sub/f`, `narrowau`, `nnarrowau`; the nested repository built once in the seed), 159 rows; the 10 held rows stay in the up-to-date file, where R-1465 placed the matrix they belong to. **B:** every row in the up-to-date file (R-1465 gave it the up-to-date rows only). **C:** two new files, one per edge | **A.** One seam per file (R-1451, R-1456, R-1462, R-1465): both edges are what a verb does to an entry it flags out and to its directory, and the held rows complete their own matrix |
-| 59 | How a sparse verb reports a directory outside the cone it keeps for untracked files (git warns "directory 'other/' contains untracked files, but is not in the sparse-checkout cone") | **A:** an optional `untrackedDirectories: ReadonlyArray<FilePath>` on the applied result, present only when non-empty; `feat(sparse-checkout):`, no `!` (D-6). **B:** a logger warning, as `warnAlreadyPresent` does. **C:** no report | **A.** R-1421 and R-1460 chose a result field for git's other warnings on these paths; B is a display string from the library (R-249); C drops data git gives |
-| 61 | What the flagged-out entry keeps | **A:** the whole entry with the bit set: every bit and the stat data (git's cache entry, kept by construction, D-12). **B:** the assume-unchanged and intent-to-add bits only, stat data zeroed as today (a stat divergence on 138 of 140 cells, recorded in the ledger) | **A.** One spread gives git's bytes; B keeps a divergence the same line causes |
-| 62 | Where the cone directory predicate lives | **A:** a new `coneDirectoryMatcher(spec, options)` in `domain/sparse/cone.ts` over the private `inCone`, passed as `inConeDirectory` by the two callers that hold the spec. **B:** the file matcher asked about a synthetic child path (the spike's way). **C:** pass the `SparseSpec` into `applySparseCheckout` | **A.** One home for the cone rule, with its `ignoreCase` folding; B leans on a path that does not exist; C moves pattern logic into the apply engine |
+| 63 | **Data loss first (edge V).** Under `sparse.expectFilesOutsideOfPatterns`, once a sparse verb leaves an already flagged entry as git does, git's cone cleanup deletes a present, modified skip-worktree file outside the cone with its directory: 3 cells (`full_expmod__setc`, `wide_expmod__reapc`, `narrow_nexpmod__reapc`); the bytes are in no object, git prints nothing, exit 0. tsgit keeps the file today (`H`, `retained`) | **A:** copy git: the cleanup removes the directory, the modified file included (D-4, R-226; R-1364 settled the merge arm under the same config). **B:** copy the bit rule, but the cleanup keeps a directory holding a flagged file on disk that is not up to date and lists it in `untrackedDirectories` (3 cells diverge, recorded in `docs/known-divergences.md`). **C:** under the config, keep every directory holding a flagged file on disk (7 cone cells diverge, the clean and drifted ones too, recorded) | **A.** D-4 copies git's data-destroying arms and the user rules on each; R-1364 already chose git's deletion of an edited flagged file under this config; B and C are divergences on rows the rulings say to copy |
+| 64 | **Data loss (edge U).** A file under a flagged `.gitignore` absent from the work tree turns from untracked to ignored, so the judges that remove ignored files remove it as git does: `checkout` and a fast-forward `merge` overwrite `other/z.tmp` and remove the ignored-only `other/zd/` (2 cells), the conflict stop's writer (R-1403) removes `other/zd/` (1), the cone cleanup (R-1468) removes `other/` with `z.tmp` (2). tsgit refuses or keeps today | **A:** one source of rules for every caller (D-5, D-4). **B:** the index copy for `status`, `isIgnored`, `add` and `stash push` only; the occupant judges and the cone cleanup keep reading the disk (5 cells diverge, recorded in the ledger) | **A.** R-1473 folds the one cause for every caller; B splits one reader into two rules and keeps refusals git does not make |
+| 65 | Where the edge U command rows live | **A:** a new `skip-worktree-gitignore-interop.test.ts` (40 rows, seed `useed.sh`); the 2 cone rows in the flag-out file. **B:** all 42 rows in the flag-out file (R-1470 gave it the flag-out rows). **C:** each command's own interop file | **A.** One seam per file (R-1451, R-1456, R-1462, R-1465, R-1470): the reader is its own seam; the cone rows complete the cleanup matrix |
+| 66 | How the ignore reader gets the index | **A:** an optional `index` on `buildIgnoreEvaluator`, `createIgnoreSession` and `buildRepoIgnorePredicate`, passed by the callers that hold it, read lazily otherwise, as `buildCheckinAttributeProvider` does. **B:** always read lazily inside the evaluator. **C:** a required `index` on every caller | **A.** No added read for `status`, `stash`, `add` and the cleanup; the existing attributes pattern; C forces an index read on `isIgnored` callers that never need it |
+| 67 | Where the edge T rule lives | **A:** a domain `flaggedOutEntry(held, target)` beside `withSkipWorktree`, and `flagOutAgainst(currentIndex)` in `primitives/internal/flag-out.ts`, shared by the three writers. **B:** a private copy in each writer. **C:** an optional held entry on `skipWorktreeEntry` (its seven callers change) | **A.** One rule, one home (D-12: git keeps the entry by construction); B triplicates it; C widens a helper whose other callers build fresh entries |
 
 ## Test strategy
 
@@ -4846,11 +5241,12 @@ name the paths git's warnings name (R-249: rebuilt, not compared as text).
 
 - 5k: 36 leaving rows (9 states × 4 verbs), 8 entering rows (untracked same bytes × 8 verbs), and
   the `reset --mixed` guard of lesson 038; 42 red, 3 green. The 8 entering-absent cells (edge S)
-  and the 7 other lesson-038 cells (edge T) are held, not written (D-11).
+  and the 7 other lesson-038 cells (edge T) are held here and written by 5n and 13 ("R-1473 rows").
 - 5l: 12 rows (`deleted`, `deepdel`, assume-unchanged absent × 4 verbs), red.
 - 5m: 102 rows: the 19 other `q1` states × 4 verbs (76), the narrow `deep/` cells (20), the
   non-cone `trackedign` cells (2) and the untracked symlink × 4; 56 red (the 42 cleanup cells, the 14 cone report cells). The cone
-  `trackedign` cells (edge U, 2) and the `expmod` cells (edge V, 4) are held, not written (D-11).
+  `trackedign` cells (edge U, 2) and the `expmod` cells (edge V, 4) are held here and written by 14
+  and 5o ("R-1473 rows").
 - The up-to-date file's 10 held rows: 4 at 5k, 4 at 5l, 2 at 5m, each red first.
 
 159 rows in the new file, 110 red; 10 rows in the up-to-date file, red.
@@ -4864,6 +5260,43 @@ name the paths git's warnings name (R-249: rebuilt, not compared as text).
 | `cone.test.ts` | Given a cone spec, When `coneDirectoryMatcher` asks about a recursive directory, a parent, a child of a recursive directory and an outside directory, Then in, in, in, out; Given `ignoreCase`, Then case folds |
 | `cone.properties.test.ts` | For every cone spec and directory `d`, `coneDirectoryMatcher(spec)(d)` equals `coneMatcher(spec)(d + '/f')` (the directory rule is the file rule of its children) |
 | `sparse-checkout.test.ts` | Given cone `set`, `add` and `reapply`, Then `inConeDirectory` is passed; Given non-cone, a degraded cone file or `disable`, Then it is not; Given kept directories, Then `untrackedDirectories` is on the result, else absent |
+
+### R-1473 rows
+
+**Interop, in the flag-out file** (R-1470's file; seeds as `qseed3.sh` builds them, `qseed.sh` plus
+`nnarrow`; the `l` seed as `lseed.sh` builds it; the same comparison as the R-1467 rows):
+
+- 5n: 24 rows, `narrowau` and `nnarrowau` × `absent`, untracked other bytes, a blocking file × the 4
+  entering verbs; 8 red.
+- 5o: 32 rows, the four `exp*` states × `set` and `reapply`, cone and non-cone, and the two `nexp*`
+  states × `add`, `disable`, a wider `set`, `reapply`, cone and non-cone; 18 red. The 3 data-loss
+  rows assert git's removal and that no object holds the bytes (answer A) or the kept directory
+  (answer B).
+- 13: 14 rows, the `l` seed × `checkout`, `reset --hard`, fast-forward `merge`, `pull`, `stash
+  push`, `stash apply`, `stash pop`, `rebase`, clean `cherry-pick`, `revert`, the stopped
+  `cherry-pick` and `merge`, and the two changed-path guards; 11 red (the pull row, through the
+  harness's pull fixture, red by trace).
+- 14: the 2 held cone `trackedign` rows, red.
+
+**Interop, the skip-worktree `.gitignore`** (`skip-worktree-gitignore-interop.test.ts`, candidate
+65; commit 14). Seed as `useed.sh` builds it; each row copies it, prepares one of the 5 states and
+runs one of the 8 commands in both tools, and compares every work-tree path, `ls-files -s -v`, the
+stat observables, refs, the stash list, state files and the verdict; the returned `untracked`,
+`ignored` and `added` lists are asserted against git's listing rebuilt from its porcelain (R-249).
+40 rows, 8 red.
+
+**Commit 12** gains 4 rows (`kabsau`, `kpresau` × `stash apply`, `stash pop`), red first.
+
+**Unit rows:**
+
+| Suite | Given / When / Then |
+|---|---|
+| `apply-sparse-checkout.test.ts` | Given an absent flagged file with assume-unchanged entering the patterns, When `add` writes it, Then its entry keeps the bit and takes the written stat; Given an entry that already carries the bit outside the patterns and present, When `set` runs, Then it is not deleted, not retained, and its entry is unchanged; Given it absent, Then the same |
+| `index-entry.test.ts` | Given a held entry with the same id and mode, When `flaggedOutEntry` runs, Then the held entry with the bit; Given another id, Then a zeroed entry; Given another mode, Then a zeroed entry; Given no held entry, Then a zeroed entry |
+| `flag-out.test.ts` | Given an index with a stage-0 and an unmerged entry at two paths, When `flagOutAgainst` flags each, Then only the stage-0 one is a donor |
+| `materialize-tree.test.ts`, `apply-merge-to-worktree.test.ts`, `sparse-movers.test.ts` | Given an excluded unchanged path with assume-unchanged and stat data, When the writer flags it out, Then the entry keeps both |
+| `read-gitignore.test.ts` | Given entries with a flagged stage-0 `.gitignore`, an unflagged one, an unmerged one and a nested one, When `skippedGitignoreIds` runs, Then the flagged stage-0 paths only; Given a blob above the cap, When `readGitignoreBlob` runs, Then `GITIGNORE_FILE_TOO_LARGE`; Given a missing blob, Then `undefined` |
+| `ignore-evaluator.test.ts` | Given a flagged `.gitignore` absent from disk, When a directory's rules load, Then the blob's rules; Given it present, Then the disk's; Given an unflagged absent one, Then none; Given an index passed in, Then the index is not read; Given none passed and no index file, Then no rules and no error |
 
 ### Interop file ledger (whole change)
 
@@ -4880,13 +5313,14 @@ name the paths git's warnings name (R-249: rebuilt, not compared as text).
 | `pending-marker-policy-interop.test.ts` | 292 | 1b (6), 5d (209), 5f (5 + 39), 5j (33) |
 | `cherry-pick-interop.test.ts`, `revert-interop.test.ts` | 48 | 5e (28), 5g (8), 5h (12) |
 | `sparse-checkout-uptodate-interop.test.ts` | 101 | 5i (91), 5k (4), 5l (4), 5m (2) |
-| `sparse-checkout-flag-out-interop.test.ts` | 159 | 5k (45), 5l (12), 5m (102) |
+| `sparse-checkout-flag-out-interop.test.ts` | 231 | 5k (45), 5l (12), 5m (102), 5n (24), 5o (32), 13 (14), 14 (2) |
+| `skip-worktree-gitignore-interop.test.ts` | 40 | 14 |
 | `merge-octopus-interop.test.ts` | 24 | 6 (12), 6a (12) |
 | `rebase-merges-interop.test.ts` | 2 | 6 (1), 6a (1) |
 | `merge-conflict-stop-stat-interop.test.ts` | 13 | 8 |
-| `check-out-skipped-changes-interop.test.ts` | 170 | 9 (61), 10 (33), 11 (36), 12 (40) |
+| `check-out-skipped-changes-interop.test.ts` | 174 | 9 (61), 10 (33), 11 (36), 12 (44) |
 
-1,717 new rows. The R-1446 recreated-merge rows, if the planner adds any beyond the two above, are
+1,833 new rows. The R-1446 recreated-merge rows, if the planner adds any beyond the two above, are
 counted in 6a.
 
 ### Gates
@@ -4952,7 +5386,14 @@ counted in 6a.
   `assembleEntries`, the prune call, `cleanSparseDirectories` and its helpers, against its eponymous
   suite; `cone.ts` limited to `coneDirectoryMatcher`, against `cone.test.ts`; `sparse-checkout.ts`
   limited to the `inConeDirectory` and `untrackedDirectories` hand-offs, against
-  `sparse-checkout.test.ts`. The commit 1a guard helper
+  `sparse-checkout.test.ts`. The R-1473 folds add `apply-sparse-checkout.ts` limited further to
+  `enteringEntry` and the `alreadyFlagged` arm of `partition`; `index-entry.ts` limited to
+  `flaggedOutEntry`, against `index-entry.test.ts`; `flag-out.ts`, against `flag-out.test.ts`;
+  `materialize-tree.ts` limited to `assembleIndexEntries`, `apply-merge-to-worktree.ts` to
+  `buildUnmergedIndex`, `sparse-movers.ts` to `withRetiredSkipped`, against their eponymous suites;
+  `read-gitignore.ts` limited to `skippedGitignoreIds` and `readGitignoreBlob`, against
+  `read-gitignore.test.ts`; `ignore-evaluator.ts` limited to `buildIgnoreEvaluator`, against
+  `ignore-evaluator.test.ts`. The commit 1a guard helper
   (`clean-work-tree.ts`, `assertNoUnmergedEntries`) is already in the bucket.
 - **Bench pairs (D-7):** R-1434's pair for the stat fold (a stop writing many files, its floor
   twin, its defect twin) in `test/bench/merge.bench.ts`. R-1438's two pairs: the fast-forward
@@ -5034,7 +5475,10 @@ no parser or matcher is touched, so no property sibling. The R-1467 branches (fl
 absent, flagged before, lossy; cone or not, unmerged or not, all flagged or not, a directory or
 not, untracked, ignored, symlink, nested repository) are each reached by a unit row above. The new
 `coneDirectoryMatcher` is a matcher, so it gets one property in `cone.properties.test.ts`
-(consistency with `coneMatcher`).
+(consistency with `coneMatcher`). The R-1473 branches (written or not; flagged before or not; a
+held entry or none, the same id or not, the same mode or not, stage 0 or not; a `.gitignore` on disk
+or not, flagged or not, stage 0 or not, the index passed or read, missing or capped) are each
+reached by a unit row above. No matcher or parser changes, so no property sibling.
 
 ## Out of scope
 
@@ -5096,56 +5540,18 @@ not, untracked, ignored, symlink, nested repository) are each reached by a unit 
   `AUTO_MERGE`"). No ledger entry recorded them.
 - **Edges Q and R**: folded (R-1467, "The folded flag-out bits" and "The folded directory
   cleanup"). No ledger entry recorded them.
-- **Data loss git performs, not reached by this change: the modified skip-worktree file of edge V.**
-  Under `sparse.expectFilesOutsideOfPatterns`, git's cone cleanup deletes a present, modified
-  skip-worktree file in a tracked directory outside the cone (`full_expmod__setc`,
-  `wide_expmod__reapc`: `other/` and its `mod` bytes gone). The 5m cleanup copies it only once edge
-  V gives that entry git's bit; until then tsgit keeps the file (`H`, `retained`).
-- **New edge S, not designed: a file a sparse verb brings back loses its assume-unchanged bit.**
-  Over `other/o2` flagged out with both bits by git (`narrowau`, `nnarrowau`), git `sparse-checkout
-  add other` writes it and leaves `h`; tsgit writes it and leaves `H`. Typed calls:
-  `repo.sparseCheckout.add({ patterns: ['other'] })` and `({ patterns: ['/other/'] })`
-  (`SparseCheckoutAddInput` `sparse-checkout.ts:62`), `repo.sparseCheckout.disable({})`
-  (`SparseCheckoutDisableInput` `:71`), `repo.sparseCheckout.set({ patterns: ['dir', 'other'] })` and
-  the non-cone twin (`SparseCheckoutSetInput` `:56`), `repo.sparseCheckout.reapply({})`
-  (`SparseCheckoutReapplyInput` `:67`) after widening the pattern file: 8 cells
-  (`scratchpad/r1467/q1s.spk.cmp`, `*narrowau_absent__*`), on main and on the spike. Class: confirmed.
-  Impact: index flag. Locus: `assembleEntries` takes the writer's fresh record
-  (`apply-sparse-checkout.ts:250`, `writtenByPath.get(…)`), built without the prior entry's flags;
-  another line and another fix than edge Q. No ledger entry records it. Its 8 rows are held (D-11).
-- **New edge T, not designed: the other writers that flag an unchanged entry out drop its
-  assume-unchanged bit and zero its stat data.** With `other/o2` clean, marked assume-unchanged, and
-  the pattern file narrowed by hand: `repo.checkout({ rev: 'ff' })` (`CheckoutSwitchOptions`
-  `checkout.ts:96`), `repo.reset({ mode: 'hard', rev: 'HEAD' })` (`ResetOptions` `reset.ts:46`),
-  `repo.merge.run({ rev: 'ff' })` (`MergeRunInput` `merge.ts:167`), `repo.cherryPick.run({ commits:
-  ['cf'] })` stopping on a conflict (`CherryPickRunInput` `cherry-pick.ts:76`), `repo.stash.push({})`
-  (`StashPushInput` `stash.ts:164`) and the `repo.stash.apply({})` after it (`StashApplyInput`
-  `stash.ts:1123`) leave `S` where git leaves `s`; `repo.merge.run({ rev: 'cf' })` stopping on a
-  conflict keeps `s` but zeroes the stat data git keeps (`scratchpad/r1467/l1.base.cmp`, 7 cells).
-  Class: confirmed. Impact: index flag, stat data. Loci: `materialize-tree.ts:1130`
-  (`plan.excluded.map(skipWorktreeEntry)`), `apply-merge-to-worktree.ts:303`, `sparse-movers.ts:147`,
-  `merge-worktree-write.ts:468`: each builds the entry from the target tree, so the fix needs the
-  current index entry looked up by path. No ledger entry records it. Its 7 rows are held (D-11).
-- **New edge U, not designed: the ignore rules of a skip-worktree `.gitignore`.** git reads a
-  flagged-out `.gitignore` from the index; tsgit reads `.gitignore` from disk only
-  (`readGitignore`, `primitives/internal/read-gitignore.ts:19`). With tracked `other/.gitignore`
-  (`*.tmp`) flagged out and an untracked `other/z.tmp`, git's cone `sparse-checkout set dir` and
-  `reapply` remove `other/`; tsgit (spike) keeps it and lists it in `untrackedDirectories`
-  (`repo.sparseCheckout.set({ patterns: ['dir'] })`, `repo.sparseCheckout.reapply({})`; 2 cells,
-  `scratchpad/r1467/q3s.spk.cmp`, `*trackedign*`). Class: confirmed. Impact: safe side (tsgit keeps a
-  file git deletes as ignored). No ledger entry records it. Its 2 rows are held (D-11). Hunch, not
-  proven: `status` and `isIgnored` share the reader; one line to prove it: the same seed, `git status
-  --porcelain --ignored` against `repo.status()`.
-- **New edge V, not designed: under `sparse.expectFilesOutsideOfPatterns`, a sparse verb clears the
-  bit of a present skip-worktree file outside the patterns.** git leaves the entry alone (it already
-  had the bit: `apply_sparse_checkout` verifies only an entry that gains it); tsgit's `partition`
-  (`apply-sparse-checkout.ts:102`) judges it as a file leaving the patterns, keeps it, clears the
-  bit and lists it in `retained` (`H`). 4 cells (`repo.sparseCheckout.set({ patterns: ['dir'] })`,
-  `({ patterns: ['/dir/'], cone: false })`, `repo.sparseCheckout.reapply({})` cone and non-cone;
-  `scratchpad/r1467/q4s.spk.cmp`, `*expmod*`), on main and on the spike. Class: confirmed. Impact:
-  index flag and `retained`; in cone mode it also keeps out of reach git's deletion of that modified
-  file (the data-loss line above). No ledger entry records it (the `sparse.expectFilesOutsideOfPatterns`
-  entries name checkout and merge). Its 4 rows are held (D-11).
+- **Edges S, T, U and V**: folded (R-1473, "The folded entering bits", "The folded writer
+  flag-out", "The folded skip-worktree `.gitignore`", "The folded expected files outside the
+  patterns"). No ledger entry recorded them. Their 21 held rows are written by 5n, 5o, 13 and 14.
+  Edge V's data-loss arm is candidate 63; edge U's is candidate 64.
+- **Unprobed corners of the R-1473 folds.** A flagged `.gitignore` whose blob is missing (a partial
+  clone) or above the cap, and an unmerged `.gitignore` (git looks up stage 0 only): one line to prove
+  each: the `u` seed with the blob deleted from the store, a 101 MiB rule file, or a conflicted
+  `.gitignore`, compared under `git status --porcelain -uall`. `submodule update`, which reaches
+  `materializeWorktreeFromHead` (`submodule.ts:789`, `:953`), shares edge T's call site but is not
+  probed: the `l` seed inside a submodule, against `repo.submodule.update`. An intent-to-add entry a
+  writer flags out keeps its bit under the fix, as an assume-unchanged one does; one line: `git add
+  -N other/n`, the pattern file narrowed, `checkout ff`, compare `ls-files --debug`.
 - **Unprobed corners of the R-1467 folds.** A gitlink inside a tracked directory outside the cone:
   git's in-memory sparse index may refuse to collapse it, which would keep the directory. One line to
   prove it: a submodule under `other/`, cone `set dir`, an ignored file beside it, compare the work
@@ -5175,12 +5581,10 @@ not, untracked, ignored, symlink, nested repository) are each reached by a unit 
   git's trivial in-index merge reach `tryTrivialMerge` before the snapshot, so a trivial merge
   that succeeds writes no refresh. One line to prove it: the start-refresh seed with
   `-s resolve` on a merge the in-index path handles, comparing `diff-files`.
-- **Assume-unchanged at the replay conflict stop**: probed this round for the cherry-pick stop
-  (edge T above: the bit is dropped where an excluded entry is flagged). The stash apply stop over
-  an assume-unchanged entry the stash changes is still not probed; `keepingSkipWorktree` carries only
-  the skip-worktree bit, as R-1428 asks. One line to prove a gap: the conflict-stop seed with
-  `update-index --assume-unchanged p` in place of the skip-worktree bit, `git stash apply` against
-  `repo.stash.apply()`, compare `ls-files -v`.
+- **Assume-unchanged at the replay conflict stop**: probed on R-1473's combined spike (`kseed.sh`,
+  `kcell.sh`): `stash apply` and `stash pop` over `p` flagged with and without assume-unchanged,
+  absent or present, match git once commit 12 lands; the 4 assume-unchanged cells are rows of
+  commit 12. The cherry-pick stop is edge T (commit 13).
 - **A gitlink entry the stash changes under a skip-worktree bit**: not expressible with the seed
   used (`git stash push` records no gitlink change without a checked-out submodule). One line to
   prove it: build the stash in a repository with a real submodule, then flag and remove it; git is
