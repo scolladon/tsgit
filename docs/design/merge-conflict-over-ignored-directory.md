@@ -1,10 +1,10 @@
-<!-- cspell:ignore lstat unlinks EACCES ENOSPC unpinned autocrlf smudge nonrecursive seqr seqn autostashed -->
+<!-- cspell:ignore lstat unlinks EACCES ENOSPC unpinned autocrlf smudge nonrecursive seqr seqn autostashed rbar spset spdis mxspk mxpol -->
 # Design — merge-conflict-over-ignored-directory
 
 > Brief: backlog 32.112 (row 4a4b). A conflict stop that writes a file where a directory holds
 > only ignored files throws `DIRECTORY_NOT_EMPTY` from inside the write wave. git removes the
 > ignored files and stops on the conflict.
-> Status: revised against R-1403 to R-1448, D-3, D-5, D-10, D-11 and D-12; full matrix pinned for 11 consumers;
+> Status: revised against R-1403 to R-1454, D-3, D-5, D-10, D-11 and D-12; full matrix pinned for 11 consumers;
 > the folded rebase fix (R-1409), the folded attributes fix (R-1413), the folded
 > skipped-changes fix (R-1417), its side copy (R-1421), the two skip-worktree bit folds
 > (R-1428: the conflict stop, the `--index` restore), the merge conflict stop's stat data
@@ -16,9 +16,14 @@
 > probed (lesson 038); candidates 1 to 43 settled; the three R-1448 folds (a merge or a pull over
 > unmerged entries refuses before any write: edges H, data loss, and G; a pick or a revert runs over
 > a leftover marker on a clean index: edge F) traced to the line, pinned in 226 cells with typed
-> calls and spiked; two of the seventeen commits carry `!` (D-3); candidates 44 to 46 open (the
-> merge refusal's data, pull's own guard, the rows' file); 4 new edges reported, not designed (no
-> data loss); self-reviewed ×3
+> calls and spiked; candidates 44 to 46 settled (R-1449 to R-1451), the merge guard first among the
+> folds (R-1452), the leftover-todo refusal breaking (R-1453); the four R-1454 folds (a no-commit
+> pick or revert writes git's `MERGE_MSG`, `REVERT_HEAD` and stopped sequencer, closing its ledger
+> entry and the `-x` resume entry; `merge`, `pull`, `rebase`, `mv` and `sparse-checkout` refuse
+> under an operation marker only where git refuses, one policy table, ledger 32.61) pinned in 300
+> cells (40 no-commit, 260 marker policy) with typed calls and spiked; three of the nineteen commits
+> carry `!` (D-3); candidates 47 to 50 open, 47 and 48 blockers (data loss); 4 new edges reported,
+> not designed, one of them data loss on main; self-reviewed ×3
 
 ## Context
 
@@ -213,18 +218,42 @@ directory, through both writers: the matrix does), 083 (the `clearOccupant` comm
     `--no-commit`, `--autostash`, "already up to date", `--ff-only`) and a pull (merging or
     rebasing) over an index that holds an unmerged entry refuse before anything is written, as git
     does (R-1448): no file, index entry, stage, `ORIG_HEAD`, `AUTO_MERGE`, fetched ref, `FETCH_HEAD`
-    or stash entry changes. The refusal is the one candidate 44 names, ahead of the in-progress
-    check, so it is the same with or without `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` or a
-    rebase in progress. An index with no unmerged entry keeps today's checks and order. A merge that
-    returned over unmerged entries (a fast-forward, "already up to date", an autostashed merge) now
-    throws: `!` (D-3).
+    or stash entry changes. The refusal is the existing `WORKING_TREE_DIRTY { localChanges: <the
+    unmerged paths>, untracked: [] }` (R-1449), ahead of the in-progress check, so it is the same
+    with or without `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` or a rebase in progress; `pull`
+    makes the check itself before it fetches (R-1450). An index with no unmerged entry follows
+    requirement 22. A merge that returned over unmerged entries (a fast-forward, "already up to
+    date", an autostashed merge) now throws: `!` (D-3), in the first commit of the folds (R-1452).
 20. A cherry-pick or a revert over an index with no unmerged entry runs whatever `MERGE_HEAD`,
     `CHERRY_PICK_HEAD` or `REVERT_HEAD` stands, as git's sequencer does (R-1448); a rebase in
     progress still refuses. A committing run removes `CHERRY_PICK_HEAD` and `MERGE_MSG` and keeps
     `MERGE_HEAD`, `MERGE_MODE` and `REVERT_HEAD`; its commits have one parent. A sequence refuses
     `OPERATION_IN_PROGRESS` for the command `sequencer/todo` names first, with or without a marker
     or an unmerged entry; a single pick or revert leaves a `sequencer/` it did not write. A sequence
-    over a leftover `sequencer/todo` that returned now throws: `!` (D-3).
+    over a leftover `sequencer/todo` that returned now throws: `!` (D-3, R-1453).
+21. A cherry-pick or a revert with no commit (`noCommit: true`) leaves git's state (R-1454, D-11:
+    the ledger entry "(cherry-pick, revert) A fresh `--no-commit` run writes no `MERGE_MSG`" is
+    closed whole): `MERGE_MSG` holds the last applied commit's message (the pick's message, with
+    the `(cherry picked from commit …)` line under `recordOrigin`; a revert's `Revert "…"` draft),
+    with git's `# Conflicts:` block when it stopped; a revert also writes `REVERT_HEAD`; a
+    multi-commit run that stops on a conflict writes `sequencer/` (`head`, `abort-safety`, `opts`
+    with `no-commit = true`, `todo` from the stopped commit), so `--abort`, `--skip` and
+    `--continue` act as git's do; a clean multi-commit run leaves no `sequencer/`. The resumed run
+    (R-1384) writes the same `-x` line (closing the ledger entry "(cherry-pick) A resumed
+    `--no-commit` sequence run with `-x` …"). A no-commit sequence started over the `sequencer/`
+    a conflicted no-commit sequence leaves, its conflict staged, refuses, which returned before:
+    `!` (D-3).
+22. `merge`, `pull`, `rebase`, `mv` and `sparse-checkout` refuse under a marker of an operation in
+    progress only where git refuses (R-1454), from one policy table: `merge` refuses `MERGE_HEAD`
+    and `CHERRY_PICK_HEAD`; `pull` refuses `MERGE_HEAD` before it fetches and leaves the rest to the
+    merge or the rebase it runs after the fetch; `rebase` refuses an `am` and a rebase in progress,
+    then its clean-tree check refuses unmerged entries `WORKING_TREE_DIRTY`; `mv` and every
+    `sparse-checkout` verb refuse no marker (subject to candidate 47; `rebase`'s row to candidate
+    48); `add` keeps refusing
+    none; a cherry-pick and a revert keep refusing a rebase in progress (their replay needs an
+    attached `HEAD`). `commit` and a soft `reset` keep their own checks, which already match git.
+    The order relative to the unmerged-entries guard of requirement 19 is unchanged. No call that
+    returns today starts throwing.
 
 ## Design
 
@@ -2271,8 +2300,8 @@ every state matches git. The refusals are today's mappings (stash and `checkout`
 `MERGE_HAS_CONFLICTS`; `commit`: `MERGE_HAS_CONFLICTS`; `--abort`/`--continue` without
 `MERGE_HEAD`: `NO_OPERATION_IN_PROGRESS`; both resets run, as git's). The cp/mg pick and revert
 cells are fold D's. Two cells differ on the refusal kind only: cp, mg × `rebase` (git "cannot
-rebase: You have unstaged changes", tsgit `OPERATION_IN_PROGRESS`): new edge J. **No further
-data-loss cell.**
+rebase: You have unstaged changes", tsgit `OPERATION_IN_PROGRESS`): folded by the marker policy
+(R-1454, "The folded marker policy"). **No further data-loss cell among these 48.**
 
 **One guard covers H and G.** Both come from the same missing check at the same place; git's check
 precedes the marker check, so a guard placed ahead of `assertNoPendingOperation` answers both:
@@ -2284,7 +2313,7 @@ await assertNoUnmergedEntries(ctx);          // new: git's repo_read_index_unmer
 await assertSquashCompatible(ctx, input);
 await assertNoPendingOperation(ctx);
 
-// commands/pull.ts, planPull (candidate 45)
+// commands/pull.ts, planPull (R-1450)
 const settled = await settleFastForward(ctx, given);
 await assertNoUnmergedEntries(ctx);          // new: git's pull dies before it fetches
 await assertNoPendingOperation(ctx);
@@ -2293,7 +2322,7 @@ await assertNoPendingOperation(ctx);
 - `assertNoUnmergedEntries` (`commands/internal/clean-work-tree.ts:255`) exists and is exported: it
   throws `workingTreeDirty({ localChanges: <unmerged paths>, untracked: [] })` through
   `refuseDirty`. It is the refusal the replay already throws for git's "your index file is unmerged"
-  under `--no-commit`, so the refusal kind and data are an existing pair (candidate 44).
+  under `--no-commit`, so the refusal kind and data are an existing pair (R-1449).
 - Placed before `assertSquashCompatible`, as git checks the stages before `--squash`/`--no-ff`.
   After the configuration checks, which git also makes first (`repo_config` at `merge.c:1400`).
 - Nothing in the strategy loop, the snapshot, `rewind` (R-1363) or the fast-forward changes: the
@@ -2302,7 +2331,7 @@ await assertNoPendingOperation(ctx);
   probed: it calls `mergeRun` in the submodule; a submodule with an unmerged index is the one-line
   proof).
 - Pull needs its own call: after the merge guard alone, the pull cells keep a fetched
-  `refs/remotes/origin/u3` and `FETCH_HEAD` that git never writes (candidate 45).
+  `refs/remotes/origin/u3` and `FETCH_HEAD` that git never writes; R-1450 puts the call in commit 1a.
 - One index read per run: D-7's counter-case R-1410 (once per command run), no bench row.
 
 **What tsgit throws, and D-3.** After the fix, every cell above throws `WORKING_TREE_DIRTY {
@@ -2357,11 +2386,11 @@ above).
 | seqr | sequence | "already in progress" | `OPERATION_IN_PROGRESS { cherry-pick }` | already-matches | none (1) |
 | seqn | pick, revert | rc 0; `sequencer/` kept | commits, deletes `sequencer/` | confirmed | state file (2) |
 | seqn | sequence | "already in progress", nothing written | **returns** `picked`, two commits | confirmed | verdict, refs, files (1) |
-| cpr, mgr, rvr, seqr | `-n` | rc 0; `MERGE_MSG` rewritten to the pick's message | `OPERATION_IN_PROGRESS`; after the fix it runs and leaves the old `MERGE_MSG` | confirmed, blocked | ledger "(cherry-pick, revert) A fresh `--no-commit` run writes no `MERGE_MSG`" (new edge 1) (4) |
+| cpr, mgr, rvr, seqr | `-n` | rc 0; `MERGE_MSG` rewritten to the pick's message | `OPERATION_IN_PROGRESS`; after the fix it runs and leaves the old `MERGE_MSG` | confirmed | the ledger entry "(cherry-pick, revert) A fresh `--no-commit` run writes no `MERGE_MSG`", folded by R-1454 (commit 5e) (4) |
 | rbr | the four | rc 0 on a detached `HEAD` | `OPERATION_IN_PROGRESS { rebase }` | not-expressible | tsgit's replay refuses a detached `HEAD` (4) |
 | none | pick, sequence, revert | picks | picks | already-matches | none (3) |
 
-Totals: 14 confirmed, 4 confirmed and blocked by new edge 1, 4 already-matches, 4 not-expressible, 0
+Totals: 14 confirmed, 4 confirmed that need the no-commit fold (commit 5e), 4 already-matches, 4 not-expressible, 0
 premise-wrong.
 
 **The fix** (it replaces fold D's conditional):
@@ -2403,9 +2432,10 @@ pulls (not over seqr), `rebase u3`, `commit`, `mv keep keep2` (`MvOptions`, `mv.
 result identical before and after the spike. `commit` matches git in all 6. The rest split: merge
 and pull under `CHERRY_PICK_HEAD` or `MERGE_HEAD` match git's refusal, except that git's pull fetches
 before it refuses under `CHERRY_PICK_HEAD`; under `REVERT_HEAD` or a rebase git merges and pulls
-where tsgit refuses (new edge I); `rebase` (new edge J) and `mv` (new edge K) refuse markers git
-ignores. All are pre-existing and unchanged by this fold. `add` excepts all four markers, as git
-checks none; `sparse-checkout` is the ledger entry 32.61.
+where tsgit refuses; `rebase` and `mv` refuse markers git ignores. All are pre-existing and
+unchanged by this fold; R-1454 folds them with `sparse-checkout` (ledger entry 32.61) in "The
+folded marker policy", which replaces this list of calls with one table. `add` excepts all four
+markers, as git checks none.
 
 **Throw or return, D-3.** The F cells that threw now return (not breaking). The seqn sequence cell
 **returned** and now throws `OPERATION_IN_PROGRESS { cherry-pick }`, as git refuses: a returning
@@ -2413,14 +2443,381 @@ call starts throwing, so the commit is breaking, `fix(cherry-pick)!:`.
 
 **Spike.** The same scratch copy plus this fix: the 14 confirmed cells match git on every compared
 file and state file, the 4 already-matches stay matched; the 4 `-n` cells run and differ only on
-`MERGE_MSG` (new edge 1); the rbr cells are unchanged.
+`MERGE_MSG`; with the no-commit fold (commit 5e) on top, all 4 and the none × `-n` control match
+git (re-run this round on `scratchpad/r1454/spike-src`); the rbr cells are unchanged.
+
+### The folded no-commit state (R-1454, fold 1)
+
+```
+none state (main = base, main, main2); u3 adds n, u4 adds o, x edits c (conflicts with main2)
+
+                          git 2.56.1                                  tsgit at the base
+cherry-pick -n u3         MERGE_MSG "u3\n"                            no MERGE_MSG
+cherry-pick -n u3 x u4    stops on x: UU c, MERGE_MSG "x … # Conflicts",   stops on x: UU c, no MERGE_MSG,
+                          sequencer/ (todo: x, u4; no-commit = true)  no sequencer/
+  then --abort            rc 0, tree back to main2                    NO_OPERATION_IN_PROGRESS
+revert -n HEAD            REVERT_HEAD + MERGE_MSG 'Revert "main2"'    neither
+  then --continue         commits 'Revert "main2"'                    NO_OPERATION_IN_PROGRESS
+```
+
+**Re-run of the pinned cell.** The previous round's cell holds: `git cherry-pick -n u3` rewrites
+`MERGE_MSG` to `u3`; `repo.cherryPick.run(input)`, `const input: CherryPickRunInput = { commits:
+['u3'], noCommit: true }` (`CherryPickRunInput`, `cherry-pick.ts:76`), returns `no-commit` and
+writes none (the 4 F `-n` cells and the none control, `scratchpad/r1454/nc.sh`).
+
+**Trace.** `cherryPickRun` (`cherry-pick.ts:330`) and `revertRun` (`revert.ts:291`) hand a no-commit
+run to `runNoCommitReplay` (`replay-sequence.ts:281`). It accumulates the replays under one lock and
+commits the index, and nothing else: no `writeNoCommitMarkers`, no `stopSequence`. Its sibling
+`resumeNoCommitReplay` (`:310`, R-1384) already writes both: the markers through
+`ReplayCommand.writeNoCommitMarkers` (`:92`; cherry-pick's at `cherry-pick.ts:134` writes
+`MERGE_MSG`, revert's at `revert.ts:131` writes `REVERT_HEAD` and `MERGE_MSG`), and the sequencer
+through `stopSequence` (`:429`), which writes only for a multi-commit run. The `-x` gap of the
+second ledger entry is in cherry-pick's `writeNoCommitMarkers`: it writes `cData.message`, never
+`messageDraft(…, recordOrigin)` (`cherry-pick.ts:243`), because the hook gets no options.
+
+**git's rule, pinned** (git 2.56.1, scrubbed, `core.editor=true`; `scratchpad/r1454/f1cell.sh`,
+`f1cells.test.ts`, `f1cmp.sh`; every work-tree file, `ls-files -s -v`, `HEAD`, refs and the state
+files compared). Typed calls: `repo.cherryPick.run` and `repo.revert.run` with `noCommit: true`
+(`CherryPickRunInput` `cherry-pick.ts:76`, `recordOrigin` included; `RevertRunInput`
+`revert.ts:80`); `continue`, `skip`, `abort` (`CherryPickNamespace`
+`internal/cherry-pick-namespace.ts:18`, `RevertNamespace` `internal/revert-namespace.ts:18`);
+`repo.add(['c'])` (`AddOptions` `add.ts:149`); `repo.commit({ message: '' })` and `{ message:
+'given' }` (`CommitOptions` `commit.ts:65`).
+
+- A no-commit run writes `MERGE_MSG` with the last applied commit's message, or the stopped one's
+  with the `# Conflicts:` block. `-x` adds git's footer and a final newline.
+- A cherry-pick writes no `CHERRY_PICK_HEAD`, so `--continue`, `--skip` and `--abort` after a single
+  `-n` pick refuse ("no cherry-pick or revert in progress", rc 128). Today's
+  `NO_OPERATION_IN_PROGRESS` already matches.
+- A revert writes `REVERT_HEAD`, clean or conflicted. `--continue` then commits the draft, `--skip`
+  and `--abort` reset to `HEAD`, as for a committing revert's stop.
+- A multi-commit run that stops writes `sequencer/` with `todo` from the stopped commit, `opts`
+  holding `no-commit = true`, `head` and `abort-safety`. `--abort` restores the pre-run tree,
+  `--skip` drops the stopped commit and applies the rest without committing (R-1384's path),
+  `--continue` after `add` refuses "your local changes would be overwritten" (tsgit
+  `WORKING_TREE_DIRTY { localChanges: ['c', 'n'] }`, the same class). A clean multi-commit run
+  leaves no `sequencer/`.
+- A following `commit`: git takes `MERGE_MSG` (comments stripped with an editor, kept with
+  `--no-edit`) and removes it and `REVERT_HEAD`. For a revert tsgit's `commit({ message: '' })`
+  takes it too once `REVERT_HEAD` exists (requirement 21). For a cherry-pick, with no marker, tsgit
+  refuses `EMPTY_COMMIT_MESSAGE`: new edge L, a different fix (`commit.ts:282` reads `MERGE_MSG`
+  only under a marker). `commit({ message: 'given' })` matches in both. The rows run git's `commit`
+  with `core.editor=true`, the form whose message tsgit's empty-message draft reproduces.
+
+Cells (40): single and multi, clean and conflicted, cherry-pick and revert, `-x` (3), each alone
+and then `commit`, `--continue`, `--skip`, `--abort`.
+
+| Cells | git 2.56.1 | tsgit at the base | Class | Impact |
+|---|---|---|---|---|
+| the 8 runs alone and their `--continue`/`--skip`/`--abort`/`commit` followers (37) | state above | 2 match (`commit -m` after a clean single run); 35 differ: no `MERGE_MSG`, no `REVERT_HEAD`, no `sequencer/`, followers refuse `NO_OPERATION_IN_PROGRESS` or `EMPTY_COMMIT_MESSAGE` | confirmed | state files, verdict (35) |
+| `-x` single, multi stopped, multi then `--continue` (3) | footer in `MERGE_MSG`; sequencer as above | no `MERGE_MSG`, no `sequencer/` | confirmed | state files (3) |
+
+Totals: 38 confirmed, 2 already-matches, 0 premise-wrong, 0 not-expressible.
+
+**The fix: the fresh run writes what the resumed run writes.**
+
+```ts
+// commands/internal/replay-sequence.ts
+export interface ReplayCommand {
+  // ...
+  readonly writeNoCommitMarkers: (
+    ctx: Context,
+    replayed: Replayed,
+    conflicts: ReadonlyArray<MergeConflict> | undefined,
+    opts: SequencerOpts,                                   // new: recordOrigin reaches the draft
+  ) => Promise<void>;
+}
+
+export const runNoCommitReplay = async (ctx, command, todo, resume: NoCommitResume) => {
+  const lock = await acquireIndexLock(ctx);
+  try {
+    const replayed = await accumulateReplays(ctx, lock, command, todo);
+    if (replayed.kind === 'conflict') {
+      await command.writeNoCommitMarkers(ctx, replayed.replayed, replayed.conflicts, resume.opts);
+      await stopSequence(ctx, command, { ...resume, remaining: todo.slice(replayed.at) }, resume.opts);
+      return noCommitConflict(replayed, todo.length);
+    }
+    await lock.commit(replayed.index.entries, 'replace');
+    if (replayed.last !== undefined)
+      await command.writeNoCommitMarkers(ctx, replayed.last, undefined, resume.opts);
+    return { kind: 'no-commit', sources: todo };
+  } finally {
+    await lock.release();
+  }
+};
+```
+
+- The two bodies now differ only by `resumeNoCommitReplay`'s closing `clearSequencer`. The shared
+  part becomes one private `applyNoCommit(ctx, command, todo, resume)`; `runNoCommitReplay` returns
+  it, `resumeNoCommitReplay` adds `clearSequencer` after a clean end. Each stays under 20 lines.
+- `cherryPickRun` passes `{ seq, opts: { ...sequencerOptsOf(opts), noCommit }, currentHead: ourId
+  }`; `revertRun` passes `{ seq, opts: { ...REVERT_SEQUENCER_OPTS, noCommit }, currentHead: ourId
+  }`. Both values exist at the call already (`assertIndexAcceptsRun` takes them).
+- Cherry-pick's `writeNoCommitMarkers` writes `withConflictBlock(noCommitDraft(cData.message,
+  source, opts.recordOrigin), conflicts)`, where `noCommitDraft` adds the final newline git's file
+  holds under `-x` (the spike missed it on the clean `-x` cell; the conflict block already ends
+  with one). Revert's ignores `opts`. The resumed call passes `resume.opts`, which is how the `-x`
+  resume ledger entry closes (that path was pinned by the entry itself and is not re-pinned here:
+  it needs a `-x -n` sequence first refused on an unmerged index; the rows add it).
+- The sequencer is written after the replays, where git writes it before the first one. The two
+  orders leave the same files on every observable path: a run that cannot start fails in
+  `assertIndexAcceptsRun`, which already writes it (`stopThenRethrow`).
+
+**Throw or return, D-3.** The followers that threw `NO_OPERATION_IN_PROGRESS` (`revert.continue`,
+`revert.skip`, `revert.abort` after a revert; `abort` and `skip` after a stopped multi-commit run)
+and `commit({ message: '' })` after a revert now return: not breaking. One call that returned now
+throws: a **no-commit** cherry-pick or revert sequence started over the `sequencer/` a conflicted
+no-commit sequence now leaves, once the conflict is staged. It throws `OPERATION_IN_PROGRESS`
+(R-1453's rule; git refuses "a cherry-pick or revert is already in progress"). Before, no
+`sequencer/` was left, and a no-commit run accepts staged changes, so it ran. A committing
+sequence there threw `WORKING_TREE_DIRTY` and now throws `OPERATION_IN_PROGRESS`, since the
+sequencer check comes first (D-6). A single pick or revert still runs (R-1448). The commit is
+breaking: `fix(cherry-pick)!:`. The fold also writes `REVERT_HEAD` where none was written. That
+starts no throw once the marker policy (commit 5d) lands first: no row of the policy table
+refuses `REVERT_HEAD`. Before 5d, `merge`, `pull`, `rebase`, `mv` and `sparse-checkout` refuse it.
+Hence the order 5d, then 5e.
+
+**Spike** (`scratchpad/r1454/spike-src`, on top of the R-1448 spike): 25 of the 40 cells match git
+as probed (`commit --no-edit` as the follower). Two more are predicted to match under the design:
+`revert -n HEAD~1`, `add`, then `commit`, whose only difference is the `# Conflicts:` lines git's
+`--no-edit` keeps. git's editor form drops them, as tsgit's draft does (`scratchpad/r1454/edit.sh`).
+The other is the clean `-x` cell, whose only difference is the final newline `noCommitDraft`
+adds. That makes 27. The other 13 differ only through two edges
+with another fix. New edge L: 4 cells, a cherry-pick then `commit({ message: '' })`. Ledger entry
+"(sequencer) `sequencer/todo` names each commit by its full id": 9 cells, the stopped multi-commit
+runs. Their rows wait for those edges, and are never narrowed (D-11). The 5 F `-n` rows held last
+round match.
+
+**What the fix covers of the ledger entry.** All of it: `MERGE_MSG` (clean, conflicted, `-x`),
+`REVERT_HEAD`, the stopped multi-commit `sequencer/`, and `--abort` restoring the pre-run tree.
+Nothing in the entry needs another fix. The documentation phase removes it and the `-x` resume
+entry.
+
+### The folded marker policy (R-1454, folds I, J, K and ledger 32.61)
+
+```
+a clean index; a leftover REVERT_HEAD (a revert stopped, then `checkout HEAD -- c`)
+
+               git 2.56.1                 tsgit at the base
+merge u3       merges, REVERT_HEAD kept   OPERATION_IN_PROGRESS { revert }
+rebase u3      rebases                    OPERATION_IN_PROGRESS { revert }
+mv keep keep2  moves                      OPERATION_IN_PROGRESS { revert }
+```
+
+**Re-run of the pinned cells.** The previous round's I, J and K cells hold with typed calls (the
+table below): `merge` and `pull` under `REVERT_HEAD` or a rebase, `rebase` under the four
+clean-index markers, `mv` under every marker. git's pull still fetches before it refuses under
+`CHERRY_PICK_HEAD`. The refusal-kind cells of `rebase` over unmerged entries are 5, not 2: rv, seq
+and mas join cp and mg.
+
+**The guards** (every "operation in progress" check in `src/`):
+
+| Command | Check today | Where |
+|---|---|---|
+| `merge` (and pull merging, `submodule update --merge`, through `mergeRun`) | `assertNoPendingOperation(ctx)` | `merge.ts:526` |
+| `pull` | `assertNoPendingOperation(ctx)` before the fetch | `pull.ts:370` |
+| `rebase` (and pull rebasing) | `amInProgress`, `rebaseStateExists`, then `assertNoPendingOperation(ctx)` | `rebase.ts:1109`–`1111` |
+| `commit` | `assertNoPendingOperation(ctx, { except: allowedPendingOf(markers) })` | `commit.ts:120` |
+| `add` | `assertNoPendingOperation(ctx, { except: [MERGE, CHERRY_PICK, REVERT, REBASE] })` (refuses none) | `add.ts:268` |
+| `mv` | `assertNoPendingOperation(ctx)` | `mv.ts:163` |
+| `sparse-checkout` (every verb: list, set, add, reapply, disable, through `assertSparseReady`) | `assertNoPendingOperation(ctx)` | `sparse-checkout.ts:86` |
+| `cherry-pick`, `revert` (`openReplayRun`) | `assertNoPendingOperation(ctx, …)`, then a sequence's `sequencer/todo` check | `replay-sequence.ts:142` (commit 5c) |
+| `reset --soft` | `MERGE_HEAD` or an unmerged entry: `OPERATION_IN_PROGRESS { merge }` | `reset.ts:103` |
+
+`assertNoPendingOperation` is `primitives/internal/repo-state.ts:702`. Its markers
+(`PENDING_MARKERS`, `:683`) are `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` and a rebase in
+progress (`rebaseStateExists`, `:663`: `rebase-merge/`, or `rebase-apply/` without `applying`).
+`sequencer/todo` is read only by the replay. tsgit models no `am` command beyond `amInProgress`
+(`:671`), which only `rebase` reads, and reads no `BISECT_LOG`. `MERGE_AUTOSTASH` is read only by
+the autostash apply.
+
+**The matrix, pinned** (git 2.56.1, scrubbed; `scratchpad/r1454/seed2.sh`, `cell2.sh`,
+`cells2.test.ts`, `cmp2.sh`, `classify.awk`; every work-tree file, `ls-files -s -v`, `HEAD` and its
+parents, every ref, the stash list, the state files of the R-1448 matrix plus `BISECT_LOG`,
+`BISECT_START`, `info/sparse-checkout`, `config.worktree` and the `extensions`/`core.sparse*`
+keys). States, each built with real git and copied for both tools.
+
+- Clean index: **none**, **mgr**, **cpr**, **rvr**, **seqr**, **seqn**, **rbr** (R-1448).
+  **rbar**: `rebase --apply` stopped, then undone. **amr**: `am -3` stopped, then undone
+  (`rebase-apply/applying`). **bis**: `bisect start` (`BISECT_LOG`, no checkout). **asr**: a
+  conflicted `merge --autostash` with `MERGE_HEAD`, `MERGE_MODE` and `MERGE_MSG` removed (a
+  leftover `MERGE_AUTOSTASH`).
+- Unmerged index: **st**, **cp**, **rv**, **mg**, **rb** (R-1448). **seq**: a sequence stopped
+  (`CHERRY_PICK_HEAD` and `sequencer/`). **rba**: `rebase --apply` stopped. **am**: `am -3` stopped.
+  **mas**: a conflicted `merge --autostash` (`MERGE_HEAD` and `MERGE_AUTOSTASH`).
+
+Commands (13), typed:
+
+| Command | Typed tsgit call |
+|---|---|
+| `merge u3` | `repo.merge.run({ rev: 'u3' })` (`MergeRunInput` `merge.ts:167`) |
+| `merge ff` | `repo.merge.run({ rev: 'ff' })` |
+| pull merging, pull rebasing | `pull(ctx, { remote: 'origin', ref: 'u3', rebase })` (`PullOptions` `pull.ts:65`) |
+| `rebase u3` | `repo.rebase.run({ upstream: 'u3' })` (`RebaseRunInput` `rebase.ts:208`) |
+| `commit -m x` | `repo.commit({ message: 'x' })` (`CommitOptions` `commit.ts:65`) |
+| `add keep` | `repo.add(['keep'])` (`AddOptions` `add.ts:149`) |
+| `mv keep keep2` | `repo.mv(['keep'], 'keep2')` (`MvOptions` `mv.ts:82`) |
+| `sparse-checkout set dir` | `repo.sparseCheckout.set({ patterns: ['dir'] })` (`SparseCheckoutSetInput` `sparse-checkout.ts:56`) |
+| `sparse-checkout disable` | `repo.sparseCheckout.disable()` (`SparseCheckoutDisableInput` `sparse-checkout.ts:71`) |
+| `cherry-pick u3`, `revert HEAD` | `CherryPickRunInput` `cherry-pick.ts:76`, `RevertRunInput` `revert.ts:80` |
+| `reset --soft HEAD` | `repo.reset({ mode: 'soft', rev: 'HEAD' })` (`ResetOptions` `reset.ts:46`) |
+
+The pull cells run both twins against one bare peer (the twin harness's `backendTransport`). The
+merge message and `FETCH_HEAD` name the peer's URL, which differs between the twins (a path for
+git, `https://example.com/peer.git` for tsgit). The rows compare them with the URL normalised, as
+`pull-rebase-interop.test.ts` does.
+
+**git's verdicts.** Where git refuses, it writes nothing, except the pull cells marked "after the
+fetch".
+
+| Command | Refuses under (clean index) | Over unmerged entries | What a run does to the leftover markers |
+|---|---|---|---|
+| `merge` | `MERGE_HEAD` ("You have not concluded your merge"), `CHERRY_PICK_HEAD` ("… your cherry-pick"); rc 128 | "not possible because you have unmerged files" first (R-1449) | removes `MERGE_MSG`; keeps `REVERT_HEAD`, `rebase-merge/`, `rebase-apply/`, `sequencer/`, `BISECT_LOG`; applies a leftover `MERGE_AUTOSTASH` |
+| `pull` | `MERGE_HEAD` before the fetch; after the fetch, merging refuses `CHERRY_PICK_HEAD` (merge's check) and rebasing refuses a rebase or an `am` in progress (rebase's check) | refuses before the fetch (R-1450) | as `merge`, or as `rebase` |
+| `rebase` | an `am` ("It looks like 'git am' is in progress"), a rebase ("already a rebase-merge/rebase-apply directory"); rc 128 | "cannot rebase: You have unstaged changes", rc 1 (after the two marker checks) | removes `CHERRY_PICK_HEAD`, `MERGE_HEAD` and `MERGE_MSG`; keeps `MERGE_MODE`, `REVERT_HEAD`, `sequencer/` |
+| `commit` | none by marker: it resolves the marker it finds | "Committing is not possible because you have unmerged files" | today's |
+| `add`, `mv`, `sparse-checkout set`/`disable` | none | none: runs, keeps every stage (`sparse-checkout` warns that the unmerged paths stay) | untouched |
+| `cherry-pick`, `revert` | none (R-1448); on a rebase in progress it picks onto the detached `HEAD` | "not possible because you have unmerged files" (R-1444) | R-1448's rule |
+| `reset --soft` | `MERGE_HEAD` | refuses | removes `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `MERGE_MSG`, `MERGE_AUTOSTASH` |
+
+`BISECT_LOG`, a leftover `sequencer/todo` alone (seqn) and a leftover `MERGE_AUTOSTASH` refuse no
+command.
+
+**Where the tools differ** (the 260 cells, on the R-1448 spike; `r` runs, `X` refuses; tsgit's
+code after the slash):
+
+| Command | States | git | tsgit | Class | Impact |
+|---|---|---|---|---|---|
+| `mv`, `set`, `disable` | **st**, **am** | r, every stage kept | runs; **`mv` keeps stage 3 only, `set` and `disable` drop all three stages of `c`** (`c` untracked) | confirmed | **data loss (stages), new edge M** (6) |
+| `mv`, `set`, `disable` | cp, rv, mg, rb, seq, rba, mas | r, stages kept | X / `OPERATION_IN_PROGRESS` | confirmed | refusal where git runs (21); with the check removed alone, these become edge M's data loss |
+| `mv`, `set`, `disable` | mgr, cpr, rvr, seqr, rbr, rbar | r | X / `OPERATION_IN_PROGRESS` | confirmed | refusal where git runs (18) |
+| `merge u3`, `merge ff` | rvr, rbr, rbar | r | X / `OPERATION_IN_PROGRESS` | confirmed | refusal where git runs (6) |
+| pull merging | rvr, rbr, rbar | r | X / `OPERATION_IN_PROGRESS` | confirmed | refusal where git runs (3) |
+| pull rebasing | cpr, rvr, seqr | r | X / `OPERATION_IN_PROGRESS` | confirmed | refusal where git runs (3) |
+| `rebase` | mgr, cpr, rvr, seqr | r | X / `OPERATION_IN_PROGRESS` | confirmed | refusal where git runs (4) |
+| `rebase` | cp, rv, mg, seq, mas | X, "unstaged changes" | X / `OPERATION_IN_PROGRESS` | confirmed | refusal kind (5) |
+| pull merging | cpr, seqr | X after the fetch | X / `OPERATION_IN_PROGRESS` before it | confirmed | `FETCH_HEAD`, remote-tracking ref (2) |
+| pull rebasing | rbr, rbar | X after the fetch | X / `OPERATION_IN_PROGRESS { rebase }` before it | confirmed | `FETCH_HEAD`, remote-tracking ref (2) |
+| `cherry-pick`, `revert` | rbr, rbar, rb, rba | picks on the detached `HEAD` or refuses unmerged | X / `OPERATION_IN_PROGRESS { rebase }` | not-expressible | tsgit's replay needs an attached `HEAD` (8) |
+| every other cell | | | | already-matches | none (182) |
+
+Totals: 70 confirmed (6 data loss), 182 already-matches, 8 not-expressible, 0 premise-wrong.
+**Where tsgit runs and git refuses: no cell.** The data-loss cells are the reverse direction: both
+run, and tsgit drops stages git keeps (new edge M, not this fix: `mv` writes
+`Array.from(byPath.values())`, one entry per path, at `mv.ts:249`). `commit`, `add` and `reset
+--soft` already match in every cell, as do `merge` and `pull` under `am`, `BISECT_LOG`, a leftover
+`sequencer/todo` and a leftover `MERGE_AUTOSTASH`.
+
+**Ledger 32.61, its full pinned outcome.** The entry's cell is mg × `sparse-checkout set`. git
+exits 0. It warns that `c` stays despite the patterns, keeps `c`'s three stages, and writes
+`core.sparseCheckout`, `info/sparse-checkout` and the cone config. tsgit throws
+`OPERATION_IN_PROGRESS { merge }` and writes nothing. The warning is display (R-249). Its data are
+the unmerged paths left outside the patterns. `SparseCheckoutAppliedResult` (`sparse-checkout.ts:49`)
+carries `retained: FilePath[]`, the paths left despite the patterns, the list git's sibling warning
+("not up to date … left despite sparse patterns") names. Today it is empty: tsgit drops the stages
+instead of retaining the path (edge M). Whether the unmerged paths join `retained` or get a field
+of their own is a question for edge M's design, since only that fix makes them retained. No field
+is designed here. The refusal half of 32.61 is folded by the policy below; its stage half is edge
+M (candidate 47).
+
+**The policy, as data** (it replaces the per-command calls; `commit` and `reset --soft` keep their
+own checks, which match git and depend on which marker they resolve):
+
+```ts
+// primitives/internal/repo-state.ts
+export type MarkerGuardedCommand = 'merge' | 'pull' | 'rebase' | 'mv' | 'sparse-checkout' | 'add' | 'replay';
+
+const MARKER_PRESENT: Readonly<Record<PendingOperation, (ctx: Context) => Promise<boolean>>> = {
+  [MERGE]: markerProbe(MERGE_HEAD),
+  [CHERRY_PICK]: markerProbe(CHERRY_PICK_HEAD),
+  [REVERT]: markerProbe(REVERT_HEAD),
+  [REBASE]: rebaseStateExists,
+  [AM]: amInProgress,
+};
+
+/** git's per-command marker checks, in git's order; a command absent from git's checks refuses none. */
+const REFUSING_MARKERS: Readonly<Record<MarkerGuardedCommand, ReadonlyArray<PendingOperation>>> = {
+  merge: [MERGE, CHERRY_PICK],
+  pull: [MERGE],
+  rebase: [AM, REBASE],
+  mv: [],
+  'sparse-checkout': [],
+  add: [],
+  replay: [REBASE],
+};
+
+export const assertNoRefusingMarker = async (ctx: Context, command: MarkerGuardedCommand): Promise<void> => {
+  const row = REFUSING_MARKERS[command];
+  const present = await Promise.all(row.map((operation) => MARKER_PRESENT[operation](ctx)));
+  const found = row.find((_, at) => present[at] === true);
+  if (found !== undefined) throw operationInProgress(found);
+};
+```
+
+- One call per command, at today's call site: `computeMerge` (`'merge'`, after R-1449's guard),
+  `planPull` (`'pull'`, after R-1450's guard, before the fetch), `rebaseRun` (`'rebase'`, replacing
+  the three lines at `rebase.ts:1109`–`1111`, before `resolveRunSides` and the clean-tree check),
+  `addInScope` (`'add'`), `mv` (`'mv'`), `assertSparseReady` (`'sparse-checkout'`), `openReplayRun`
+  (`'replay'`, replacing commit 5c's except list). The next guarded command is a row and a call.
+- An empty row reads no marker (`Promise.all([])`), so `add`, `mv` and `sparse-checkout` pay
+  nothing.
+- Row order is check order: `rebase` checks `am` first, as git does (today's `OPERATION_IN_PROGRESS
+  { am }` and `{ rebase }` keep their kinds). `merge` checks `MERGE_HEAD` before
+  `CHERRY_PICK_HEAD`, as `PENDING_MARKERS` does today.
+- After the fetch, pull merging and pull rebasing reach `mergeRun` and the rebase entry. Their
+  rows then refuse `CHERRY_PICK_HEAD`, an `am` or a rebase, as git does.
+- Codes and data: existing only. `OPERATION_IN_PROGRESS { operation }` (`error.ts:860`), with the
+  same operation names; the rebase refusals over unmerged entries become the clean-tree check's
+  `WORKING_TREE_DIRTY { localChanges, untracked }`, the pair st × `rebase` already throws. No new
+  code, no new shape.
+- The table and the function live beside `PENDING_MARKERS` in `primitives/internal/repo-state.ts`.
+  The shim `commands/internal/repo-state.ts` (R-1454's path) re-exports that module, and its header
+  asks new callers to import from it, so the shim is not extended.
+- `assertNoPendingOperation` keeps its signature for `commit`, its last caller. `PENDING_MARKERS`
+  keeps its order for it. The new table shares `markerProbe` and the two rebase probes with it.
+- The `mv` and `sparse-checkout` rows are `[]` as git's are, **but removing their check alone turns
+  21 refusals into edge M's data loss** (spike, below). The rows ship as written only with edge M
+  fixed (candidate 47). The `rebase` row ships as written only with edge N fixed (candidate 48).
+
+**Verdict changes, by direction** (D-3):
+
+- Throwing → returning (not breaking): `merge.run` under `REVERT_HEAD` or a rebase in progress (6
+  cells); `pull` merging under the same (3); `pull` rebasing under `CHERRY_PICK_HEAD`,
+  `REVERT_HEAD`, a stopped sequence (3); `rebase.run` under `MERGE_HEAD`, `CHERRY_PICK_HEAD`,
+  `REVERT_HEAD`, a stopped sequence (4); `mv` and every `sparse-checkout` verb under any marker
+  (18 probed over a clean index, 21 over unmerged entries, subject to candidate 47).
+- Throwing → throwing, another kind or later (D-6): `rebase.run` over unmerged entries under a
+  marker throws `WORKING_TREE_DIRTY` in place of `OPERATION_IN_PROGRESS` (5). `pull` under
+  `CHERRY_PICK_HEAD` (merging) or a rebase in progress (rebasing) still throws
+  `OPERATION_IN_PROGRESS`, but after the fetch: `FETCH_HEAD` and the remote-tracking ref are now
+  written, as git writes them (4).
+- Returning → throwing: **none**. The commit carries no `!`.
+
+**Spike** (`scratchpad/r1454/spike-src`: the R-1448 spike, the no-commit fold, and the policy with
+`mv` and `sparse-checkout` relaxed). Of the 260 cells, 220 match git on every compared file, index
+line, ref, stash entry and state file, and on the verdict class, the URL normalised in the pull
+cells. 29 of the 55 refusal-where-git-runs cells now match, as do the 5 refusal-kind cells and
+the 4 fetch-order cells. 8 stay not-expressible. 32 differ, through two edges with another fix:
+
+- edge M, 27 cells: the 6 data-loss cells of the base and the 21 unmerged-with-marker `mv`/`set`/
+  `disable` cells, now run and dropping stages;
+- edge N, 5 cells: `rebase` over mgr, cpr, seqr, and pull rebasing over cpr, seqr keep the leftover
+  `MERGE_HEAD` or `CHERRY_PICK_HEAD` git's committed picks remove.
+
+The R-1448 cells these commands share (H and G: merge and pull over st, cp, rv, mg, rb; F: the picks
+over cpr, mgr, rvr, seqr, seqn, none) are inside the 260 and match as before. With the `mv` and
+`sparse-checkout` rows left at today's check (candidate 47, option B), the 21 cells keep today's
+refusal and the 6 base data-loss cells stay red. With the `rebase` row at `[AM, REBASE, MERGE,
+CHERRY_PICK]` (candidate 48, option B), the 5 edge N cells keep today's refusal. No other cell moves
+(predicted from the spike's per-cell verdicts, not re-run as a second spike).
 
 ### Commit plan
 
 1. `fix(merge): …`, the writer rule (R-1403, R-1405), with its unit and interop rows.
 1a. `fix(merge)!: refuse a merge or a pull over unmerged files before any write, as git does`
-    (R-1448, edges H and G; data loss), red first with its unit rows and the 72 rows of its
-    interop file (70 red). `!` under D-3: six merges that returned now throw.
+    (R-1448, edges H and G; data loss; R-1449 the refusal, R-1450 pull's own check before the
+    fetch), red first with its unit rows and the 72 rows of its interop file (70 red; R-1451). `!`
+    under D-3: six merges that returned now throw. First of the folds, in this change (R-1452).
 2. `refactor(status): …`, moving `updateIndexIfAble` to `commands/internal/refresh-index.ts` with no
    change in behaviour (R-1411); the `status-refresh` suite stays green.
 3. `fix(checkout): …`, the attributes fix (R-1413), red first with its unit rows and its interop
@@ -2439,7 +2836,19 @@ file and state file, the 4 already-matches stay matched; the 4 `-n` cells run an
 5c. `fix(cherry-pick)!: run a pick or a revert over a leftover marker on a clean index, as git
     does` (R-1448, edge F), red first with its unit rows (the two "another operation already in
     progress" rows rewritten) and its 18 rows in the start-refresh interop file (14 red). `!` under
-    D-3: a sequence over a leftover `sequencer/todo` that returned now throws.
+    D-3: a sequence over a leftover `sequencer/todo` that returned now throws (R-1453).
+5d. `fix(repo-state): refuse under an operation in progress only where git refuses, per command`
+    (R-1454, folds I, J, K and ledger 32.61): the policy table and `assertNoRefusingMarker`, one
+    call in `merge`, `pull`, `rebase`, `add`, `mv`, `sparse-checkout` and `openReplayRun`, red first
+    with its unit rows and the policy interop file (candidate 49). Its rows: the 38 cells the
+    policy alone turns green, red first, and the 150 control cells; the edge M and edge N rows wait
+    for candidates 47 and 48 (listed in the Test strategy). No `!`: no returning call starts
+    throwing (D-3); refusal kinds change (D-6).
+5e. `fix(cherry-pick)!: leave git's no-commit state: the message, the revert marker and the stopped
+    sequence` (R-1454, fold 1), red first with its unit rows, the no-commit interop rows
+    (candidate 50; 27 of 40 cells, 25 red) and the 5 F `-n` rows held since commit 5c (5 red). `!`
+    under D-3: a no-commit sequence over the `sequencer/` a conflicted no-commit sequence leaves
+    (its conflict staged) now throws.
 6. `fix(merge): label a conflict git-merge-one-file leaves with git's temporary-file names` (R-1435,
    second gap; R-1440), red first with its unit rows (the forced redraw included) and its label
    rows: the octopus rows, the `merge -s resolve` rows and the `rebase -r` octopus row. No `!`
@@ -2478,8 +2887,8 @@ rows stop through the replay writer, whose stat rule is already git's, so they l
 Commit 5 reads nothing commits 1 to 4 change: it does not touch the writer arm, the attribute
 lookup or the clean-tree check; pull `--rebase` is already refreshed by commit 4.
 
-The three R-1441 folds take the labels 5a, 5b and 6a, and the R-1448 folds 1a and 5c, so every
-earlier reference to commits 2 to 12 still holds. No commit is red in between: each fix lands with
+The three R-1441 folds take the labels 5a, 5b and 6a, the R-1448 folds 1a and 5c, and the R-1454
+folds 5d and 5e, so every earlier reference to commits 2 to 12 still holds. No commit is red in between: each fix lands with
 its own rows red first. Until 5c, no commit changes an existing row known to this design (the
 existing cherry-pick and revert rows that refuse a stray `MERGE_HEAD` hold a clean index, which
 keeps today's path through 5a); 5c rewrites those two rows in the same commit as its source change.
@@ -2493,15 +2902,33 @@ right after the writer rule, so a reviewer meets it first. Its guard runs before
 files and the refusal class, which no other commit changes on a merge that refuses before it reads
 a tree: no conflict is written (commit 1), no attribute is read (3), no rebase starts (4), no index
 is refreshed or written, by git or by tsgit (5, 8). Its rows live in their own file with their own
-seed (candidate 46), so it does not wait for commit 5's file. It could ship alone.
+seed (R-1451), so it does not wait for commit 5's file. It could ship alone; R-1452 keeps it in
+this change, first of the folds.
 
 **Commit 5c follows 5a**: it replaces 5a's conditional except list and `unmerged` gate in
 `openReplayRun`, and its rows sit beside 5a's in the start-refresh file, on the same states
-(candidate 46). It needs no other commit: its committing cells reach no conflict and no drifted
+(R-1451). It needs no other commit: its committing cells reach no conflict and no drifted
 stat beyond what commit 5 already refreshes, and the seqn and seqr cells compare state files and
 refs. It follows 5b only to keep the label order; 5b and 5c share no code. Its four `-n` cells are
-not rows until new edge 1 is ruled ("Out of scope"): a row is never narrowed around a divergence
+rows of commit 5e, which writes git's no-commit `MERGE_MSG` (R-1454): a row is never narrowed around a divergence
 (D-11).
+
+**Commit 5d follows 5c and 1a.** It replaces 5c's except list in `openReplayRun` with the
+`replay` row and sits after 1a's unmerged guard in `computeMerge` and `planPull`, whose rows (the
+unmerged states) it must leave green: they are inside its matrix and match on the spike. It
+needs no other commit: its cells refuse before any tree is read or reach a merge, a rebase, a
+move or a sparse write that commits 1 to 5c already make git's on these states (the spike holds
+them all). Its pull rows use 1a's seed (the bare peer behind `backendTransport`). The planner
+re-runs `merge*`, `pull*`, `rebase*`, `mv*` and `sparse-checkout*` suites, unit and interop, on 5d.
+A red row that encodes the old refusal under a marker is rewritten in 5d, as the unit rows say.
+Any other red is a blocker, not a reorder.
+
+**Commit 5e follows 5d.** It writes `REVERT_HEAD` after a no-commit revert; before 5d, `merge`,
+`pull`, `rebase`, `mv` and `sparse-checkout` refuse that marker, so 5e first would make calls that
+return today throw, with no row or ruling for them. After 5d no row refuses `REVERT_HEAD`. It needs
+no other commit: its states are the none seed and the four F states, its runs reach the replay
+writer, whose stat rule is git's, and the start refresh (commit 5) is already in. Its 13 cells that
+need new edge L or the todo ledger entry are held, not narrowed (D-11).
 
 Commit 5a follows commit 5 because its rows compare the stat data a refusal leaves: git refreshes
 before it refuses, and that refresh is commit 5's `refreshIndexIfChanged` in `openReplayRun`. Before
@@ -2592,8 +3019,10 @@ attributes fix lets commit 4 land green. The attributes rows do not need the reb
 | The unmerged-files refusal | no new error code, no new data shape. A cherry-pick or a revert over unmerged entries under `MERGE_HEAD`, `CHERRY_PICK_HEAD` or `REVERT_HEAD` throws `WORKING_TREE_DIRTY { localChanges, untracked: [] }` (today's no-marker refusal) in place of `OPERATION_IN_PROGRESS`, after the start refresh and, for a sequence, the sequencer written. No returning call starts throwing, none stops |
 | The mixed-reset refresh | no new refusal, no error code, no type change; `ResetResult` unchanged. Index stat data only |
 | The octopus add/add | no new refusal, no error code, no type change; the `conflict` arm unchanged. Work-tree bytes only: our side, no markers, when the store lacks the empty blob (git's defect, D-4) |
-| The merge refusal over unmerged files | no new error code, no new data shape (candidate 44). `merge.run` and `pull` over unmerged entries throw `WORKING_TREE_DIRTY { localChanges: <the unmerged paths>, untracked: [] }` before any write, in place of `OPERATION_IN_PROGRESS`, `NON_FAST_FORWARD`, `MERGE_STRATEGY_FAILED` or a late `WORKING_TREE_DIRTY`. **Breaking (D-3):** a fast-forward, an up-to-date merge and an autostashed merge over unmerged entries returned and now throw |
-| The leftover-marker pick | no new error code, no type change. `cherryPick.run` and `revert.run` over a clean index under `MERGE_HEAD`, `CHERRY_PICK_HEAD` or `REVERT_HEAD` return their usual result in place of `OPERATION_IN_PROGRESS`. **Breaking (D-3):** a sequence over a leftover `sequencer/todo` with no marker returned and now throws `OPERATION_IN_PROGRESS` |
+| The merge refusal over unmerged files | no new error code, no new data shape (R-1449). `merge.run` and `pull` over unmerged entries throw `WORKING_TREE_DIRTY { localChanges: <the unmerged paths>, untracked: [] }` before any write, in place of `OPERATION_IN_PROGRESS`, `NON_FAST_FORWARD`, `MERGE_STRATEGY_FAILED` or a late `WORKING_TREE_DIRTY`. **Breaking (D-3):** a fast-forward, an up-to-date merge and an autostashed merge over unmerged entries returned and now throw; first commit of the folds (R-1452) |
+| The leftover-marker pick | no new error code, no type change. `cherryPick.run` and `revert.run` over a clean index under `MERGE_HEAD`, `CHERRY_PICK_HEAD` or `REVERT_HEAD` return their usual result in place of `OPERATION_IN_PROGRESS`. **Breaking (D-3, R-1453):** a sequence over a leftover `sequencer/todo` with no marker returned and now throws `OPERATION_IN_PROGRESS` |
+| The marker policy | no new error code, no new data shape, no exported type change. `assertNoRefusingMarker` and `MarkerGuardedCommand` are internal (not in `reports/api.json`); `assertNoPendingOperation` keeps its signature. `merge.run`, `pull`, `rebase.run`, `mv` and the `sparseCheckout` verbs return under the markers git ignores, in place of `OPERATION_IN_PROGRESS`; `rebase.run` over unmerged entries under a marker throws `WORKING_TREE_DIRTY` in place of `OPERATION_IN_PROGRESS`; `pull` refuses `CHERRY_PICK_HEAD` (merging) and a rebase or an `am` (rebasing) after the fetch. No returning call starts throwing |
+| The no-commit state | no new error code, no exported type change. `ReplayCommand.writeNoCommitMarkers` (internal) gains an `opts: SequencerOpts` parameter; `runNoCommitReplay` (internal) gains a `NoCommitResume` parameter. `NoCommitResult`, `CherryPickResult` and `RevertResult` are unchanged. State files only, plus the followers that threw `NO_OPERATION_IN_PROGRESS` or `EMPTY_COMMIT_MESSAGE` after a no-commit revert or a stopped no-commit sequence now return. **Breaking (D-3):** a no-commit sequence over the `sequencer/` a conflicted no-commit sequence leaves (its conflict staged) returned and now throws `OPERATION_IN_PROGRESS` |
 
 A call that threw now returns `conflict`. Under D-6 this is a verdict change: `fix(merge):`, no
 `!` (R-1405). The rebase fix changes work-tree bytes and index stat data only: `fix(rebase):`, no
@@ -2608,9 +3037,12 @@ the octopus labels change work-tree bytes only: `fix(merge):` each, no `!` (D-6)
 unmerged-files refusal changes a refusal's kind, with no call starting or stopping to throw:
 `fix(cherry-pick):`, no `!` (D-6; D-3 does not apply). The mixed-reset refresh changes index stat
 data only: `fix(reset):`, no `!`. The octopus add/add changes work-tree bytes only: `fix(merge):`,
-no `!`. Two commits are breaking, each because a returning call starts throwing (D-3): the merge
-refusal over unmerged files, `fix(merge)!:`, and the leftover-marker pick, `fix(cherry-pick)!:`.
-The calls they turn from throwing to returning are not breaking on their own (D-3).
+no `!`. The marker policy turns refusals into runs and changes refusal kinds, with no call starting to
+throw: `fix(repo-state):`, no `!` (D-3, D-6). Three commits are breaking, each because a
+returning call starts throwing (D-3): the merge refusal over unmerged files, `fix(merge)!:`
+(R-1452); the leftover-marker pick, `fix(cherry-pick)!:` (R-1453); the no-commit state,
+`fix(cherry-pick)!:`. The calls they turn from throwing to returning are not breaking on their own
+(D-3).
 
 ## Decision candidates
 
@@ -2661,14 +3093,22 @@ Settled:
 | 41 | How the add/add arm tests the store for the empty blob | **R-1445:** ask the object store (`hasObject`); our side with no markers when it is absent. Refused: read the blob and catch the missing-object error; look in the merged trees only |
 | 42 | Where the R-1441 folds' rows live | **R-1446:** the pick refusal and mixed-reset rows in the start-refresh interop file; the add/add and resolve-strategy rows in the octopus interop file; the recreated-merge rows in the rebase-merges interop file. Refused: the reset rows in the reset interop file; one new file for all |
 | 43 | Whether `reset` reports git's "Unstaged changes after reset" list | **R-1447:** no field; a caller reads it from `status`, and the interop row rebuilds git's list that way (R-249). Refused: an optional field on the reset result; returning the refreshed entries |
+| 44 | What a merge and a pull throw over unmerged entries | **R-1449:** the existing `WORKING_TREE_DIRTY` refusal naming the unmerged paths, before any marker check and before any write or fetch. Refused: a refusal listing the staged paths too; `MERGE_HAS_CONFLICTS` |
+| 45 | Whether `pull` gets its own unmerged guard before it fetches | **R-1450:** yes, in the same commit as the merge guard (D-5). Refused: report it as a new edge and hold the pull rows; guard the merge only and narrow the pull rows |
+| 46 | Where the R-1448 rows live | **R-1451:** the merge guard's rows in a new interop file, so its commit lands alone; the leftover-marker pick's rows in the start-refresh file. Refused: every row in the start-refresh file; every row in the new file |
+| — | How the merge guard ships | **R-1452:** inside this change, as the first commit of the folds, `fix(merge)!:`. Refused: ship it first as its own pull request |
+| — | A sequence over a leftover `sequencer/todo` with no marker | **R-1453:** throws `OPERATION_IN_PROGRESS`, as git refuses; the commit is breaking (D-3). Refused: fold the run over a leftover marker without that refusal and record the mismatch |
+| — | The no-commit message and the marker policy | **R-1454, against the session's recommendation:** fold all four: a no-commit pick or revert writes git's `MERGE_MSG` (closing its ledger entry), and `merge`, `pull`, `rebase` and `mv` refuse under an operation marker only where git refuses. Refused: fold the first and file the rest as one backlog row; fold the first and record the rest; record all four |
 
-Open:
+Open (47 and 48 are blockers: the fold R-1454 rules cannot ship as ruled without them; each is a
+`{ unit, reason, options }`):
 
 | # | Choice | Options | Recommendation |
 |---|---|---|---|
-| 44 | **Changed surface check, flagged first.** What a merge and a pull throw over unmerged entries (no new code or shape in any option but C) | **A:** the existing `assertNoUnmergedEntries` (`clean-work-tree.ts:255`): `WORKING_TREE_DIRTY { localChanges: <the unmerged paths, raw-byte order>, untracked: [] }`. It is the code R-1444 settled for git's same `error_resolve_conflict` family on cherry-pick and revert, the code merge's own staged refusal throws (`refuseStagedChanges`, `merge.ts:752`), the code today's late refusal of the H cells already throws, and the exact pair the replay throws for git's "your index file is unmerged". **B:** `indexDifferences(HEAD).refused` (`WORKING_TREE_DIRTY`, unmerged plus staged paths), the data merge's trivial branch reports: it lists paths git's check does not look at, and needs `HEAD`'s tree, which an unborn branch lacks. **C:** `MERGE_HAS_CONFLICTS { count, paths }`, the code `commit` and `checkout` throw over unmerged entries: a second code for one git message across merge and pick, against R-1444 | **A.** Same code and shape as R-1444's sibling refusal, no new surface; the data names exactly what git's check reads |
-| 45 | Whether `pull` gets its own unmerged guard before it fetches | **A:** fold it into commit 1a: the same `assertNoUnmergedEntries` call in `planPull`, ahead of `assertNoPendingOperation`, as git's `cmd_pull` dies before fetching. Without it the pull rows of H keep a fetched `refs/remotes/origin/u3` and `FETCH_HEAD` git never writes, so they cannot be green unless narrowed (D-11 forbids). Pull is a consumer of the merge seam (D-5 as amended). **B:** report it as a new edge and hold the 10 pull rows. **C:** the merge guard alone, with the pull rows comparing everything but the fetched refs: a narrowed row (D-11) | **A.** Same rule, same refusal, one call; git holds it in `pull.c` too |
-| 46 | Where the R-1448 rows live | **A:** the H and G rows (72) in a new `test/integration/merge-unmerged-refusal-interop.test.ts` with its own seed (the six stopped states, the `ff`, `u4`, `u5` branches and a bare peer behind `backendTransport`), so commit 1a lands first and alone; the F rows (18) in `start-refresh-interop.test.ts`, beside fold D's rows on the same stopped states (R-1446's reasoning), with the seqn state added. **B:** every R-1448 row in the start-refresh file: commit 1a then waits for commit 5, which creates it. **C:** every R-1448 row in the new file, F's states built a second time | **A.** The data-loss fix lands first with its own file; F sits with the states and observable it shares with fold D |
+| 47 | **Blocker, data loss, flagged first.** Unit: the `mv` and `sparse-checkout` rows of the marker policy (R-1454, ledger 32.61). Reason: `mv`, `sparseCheckout.set` and `disable` drop the stages of unmerged paths git keeps (new edge M: 6 cells on main today, over an index with no marker tsgit reads). Removing their marker check alone turns 21 refusals into the same data loss | **A:** fold edge M into this change (designed next round: `mv` keeps every stage of an unmerged path it does not move, `mv.ts:249`; the sparse verbs keep unmerged entries outside the patterns and report them as data, a field choice then); the `mv` and `sparse-checkout` rows ship as `[]` with it, 27 rows red first. **B:** this change relaxes `mv` and `sparse-checkout` only where the index holds no unmerged entry: under a marker over unmerged entries they keep today's `OPERATION_IN_PROGRESS` (safe side, a refusal git does not make, 21 cells); edge M goes to the user as its own item, the 6 base cells stay red and unwritten. **C:** leave `mv` and `sparse-checkout` as today (their 39 cells stay refusals); fold `merge`, `pull` and `rebase` only | **A.** The data loss is on main today and in the perimeter: the change's own rows expose it in the commands whose check it edits (D-11). B ships a non-git refusal on purpose; C leaves R-1454's `mv` half undone |
+| 48 | **Blocker.** Unit: the `rebase` row of the marker policy (R-1454, fold J). Reason: once `rebase` runs under `MERGE_HEAD` or `CHERRY_PICK_HEAD`, tsgit keeps the marker after its picks commit where git removes it (new edge N: `rebase` over mgr, cpr, seqr; pull rebasing over cpr, seqr; 5 cells). A following `commit` would read a stale marker (not probed) | **A:** fold edge N into this change (designed next round: the rebase pick's commit removes `CHERRY_PICK_HEAD`, `MERGE_HEAD` and `MERGE_MSG` and keeps `MERGE_MODE` and `REVERT_HEAD`, as git's do); the row ships as `[AM, REBASE]`. **B:** ship the row as `[AM, REBASE, MERGE, CHERRY_PICK]` until edge N is fixed: `rebase` runs under `REVERT_HEAD` and a leftover sequence and keeps refusing the two markers it would leave behind (5 cells stay refusals). **C:** ship `[AM, REBASE]` without edge N, the 5 rows held | **A.** Same command, same run, and the stale marker corrupts the next commit. B is the safe interim if the user wants to stop the spiral; C trades a refusal for a corrupting run |
+| 49 | Where the marker policy rows live | **A:** a new `test/integration/pending-marker-policy-interop.test.ts` with its own seed (the 20 states, the `ff`, `u4`, `u5` branches, a bare peer behind `backendTransport`), holding the matrix cells no other file rows: 220 rows. **B:** split by command into `merge-unmerged-refusal-interop.test.ts` (merge, pull), `mv-interop.test.ts`, the sparse-checkout files and the rebase files: no new file, four seeds grow. **C:** the merge-unmerged-refusal file for every cell, its seed grown by the 14 new states | **A.** One cause, one table, one file that runs in parallel with the rest; 1a's file stays the data-loss commit's alone |
+| 50 | Where the no-commit rows live | **A:** `cherry-pick-interop.test.ts` and `revert-interop.test.ts`, beside the existing no-commit and resume rows (R-1384), the none seed added. **B:** the start-refresh file, beside the F rows. **C:** a new `no-commit-state-interop.test.ts` | **A.** The rows pin cherry-pick's and revert's own state files; the F `-n` rows stay in the start-refresh file (R-1451) |
 
 ## Test strategy
 
@@ -3283,7 +3723,7 @@ bytes with the scripted labels; under a SHA-256 repository, the same pair with i
 
 ### R-1448 rows
 
-**Interop, H and G** (`merge-unmerged-refusal-interop.test.ts`, candidate 46; commit 1a). The seed
+**Interop, H and G** (`merge-unmerged-refusal-interop.test.ts`, R-1451; commit 1a). The seed
 of "The folded merge refusal over unmerged files", built with real git; each row copies one stopped
 state for both tools, runs the command, and compares every work-tree file (bytes and mode),
 `ls-files -s -v`, `HEAD` and its parents, every ref, the stash list, the state files listed there
@@ -3306,7 +3746,7 @@ on the start-refresh seed's stopped states undone to `HEAD`, plus seqn:
 - seqr × pick, revert: 2 rows, red. seqn × pick, revert, sequence: 3 rows, red.
 - seqr × sequence: 1 row, green. none × the three: 3 rows, green.
 
-The four `-n` cells and none × `-n` wait for the ruling on new edge 1; the rbr cells are not
+The four `-n` cells and none × `-n` are rows of commit 5e (R-1454), red until it lands; the rbr cells are not
 expressible (detached `HEAD`) and get no row.
 
 **Unit rows** (each guard condition in isolation; every refusal asserted on `.data` through
@@ -3329,6 +3769,68 @@ try/catch):
 | `cherry-pick.test.ts` | Given a `sequencer/todo` and no marker, When a sequence runs, Then it throws `OPERATION_IN_PROGRESS { cherry-pick }` and nothing is committed; When a single pick runs, Then it commits and `sequencer/` stays |
 | `revert.test.ts` | The same five Givens for a revert (the `MERGE_HEAD` row rewritten); a `sequencer/todo` whose first command is `revert` refuses `OPERATION_IN_PROGRESS { revert }` |
 | `replay-sequence.test.ts` | Given the stop-state helper over absent files, When it runs, Then nothing is written and no error is thrown |
+
+### R-1454 rows
+
+**Interop, the marker policy** (`pending-marker-policy-interop.test.ts`, candidate 49; commit 5d).
+The seed of "The folded marker policy", built with real git. Each row copies one state for both
+tools, runs one command, and compares every work-tree file (bytes and mode), `ls-files -s -v`,
+`HEAD` and its parents, every ref, the stash list, the state files listed there, the sparse files
+and keys, and the verdict class. git's marker refusals (rc 128) map to `OPERATION_IN_PROGRESS {
+operation }`, "cannot rebase: You have unstaged changes" (rc 1) to `WORKING_TREE_DIRTY`, and both
+are asserted through try/catch on `.data`. The pull rows normalise the peer URL in `FETCH_HEAD` and
+in the merge message. The rows are the 260 cells minus the 8 not-expressible ones, minus the 20 the
+merge-unmerged-refusal file already holds (st, cp, rv, mg, rb × `merge u3`, `merge ff`, both
+pulls), minus the 12 F rows of the start-refresh file (the picks over cpr, mgr, rvr, seqr, seqn,
+none): **220 rows**. The planner also drops any cell fold D's 17 rows already hold (the picks over
+the stopped states, at most 14).
+
+- 38 rows red today, green with commit 5d: `merge u3`/`merge ff` × rvr, rbr, rbar (6); pull merging
+  × rvr, rbr, rbar (3); pull rebasing × rvr (1); `rebase` × rvr (1); `mv`, `set`, `disable` × mgr,
+  cpr, rvr, seqr, rbr, rbar (18); `rebase` × cp, rv, mg, seq, mas (5, refusal kind); pull merging ×
+  cpr, seqr and pull rebasing × rbr, rbar (4, the fetch first).
+- 27 rows of edge M (`mv`, `set`, `disable` × st, am, cp, rv, mg, rb, seq, rba, mas) and 5 rows of
+  edge N (`rebase` × mgr, cpr, seqr; pull rebasing × cpr, seqr): written in the commit that
+  candidates 47 and 48 pick. Under 47-A and 48-A, in their own fold's commit, red first. Under 47-B
+  the 21 unmerged-with-marker rows assert today's refusal and the 6 base rows wait for edge M.
+  Under 48-B the 5 rows assert today's refusal. Never narrowed (D-11).
+- 150 control rows, green before and after: `commit`, `add`, `reset --soft` everywhere; the
+  markers git refuses; `am`, `BISECT_LOG`, seqn and asr under every command.
+
+**Interop, the no-commit state** (`cherry-pick-interop.test.ts`, `revert-interop.test.ts`,
+candidate 50; commit 5e). The none seed and the 40 cells of "The folded no-commit state". Each row
+runs one no-commit run, alone or with one follower (`add c` first where it resolves), against git's
+same steps (`commit` with `core.editor=true`), with the same comparison.
+
+- 27 rows: 25 red today, 2 green (`commit({ message: 'given' })` after a clean single run).
+- 13 cells held for edges with another fix, not narrowed: 4 for new edge L (a cherry-pick then
+  `commit({ message: '' })`), 9 for the ledger entry "(sequencer) `sequencer/todo` names each
+  commit by its full id" (the stopped multi-commit runs and their followers).
+- 1 row for the `-x` resume ledger entry: a `-x -n` sequence first refused on an unmerged index,
+  then resolved and continued, which compares `MERGE_MSG`. It is pinned by the entry and is not
+  re-run this round (red until 5e).
+- The 5 F `-n` rows in `start-refresh-interop.test.ts` (cpr, mgr, rvr, seqr, none ×
+  `cherry-pick -n u3`) move from held to commit 5e, red first.
+
+Wall time: about 0.4 s per row on the dev machine (two process spawns, a copy, a dump). The policy
+file's 220 rows take about 1.5 min in one file. The no-commit rows add about 15 s spread over two
+files. Files run in parallel.
+
+**Unit rows** (each condition in isolation; every refusal asserted on `.data` through try/catch):
+
+| Suite | Given / When / Then |
+|---|---|
+| `repo-state.test.ts` | Given each `MarkerGuardedCommand` and each marker present alone, When `assertNoRefusingMarker` runs, Then it throws `OPERATION_IN_PROGRESS` with that operation exactly when the row names it (a parameterised sweep: 7 rows × 5 markers) |
+| `repo-state.test.ts` | Given `MERGE_HEAD` and `CHERRY_PICK_HEAD` both present, When `'merge'` is checked, Then the refusal names `merge` (row order); Given an `am` and a rebase directory, When `'rebase'` is checked, Then it names `am` |
+| `repo-state.test.ts` | Given no marker, When any command is checked, Then it returns; Given an empty row, When it is checked, Then no marker file is read (an in-memory file system with a failing `exists`) |
+| `merge.test.ts` | Given a clean index and `REVERT_HEAD`, When a merge runs, Then it merges and `REVERT_HEAD` stays; Given a rebase in progress, Then the same |
+| `pull.test.ts` | Given `CHERRY_PICK_HEAD`, When pull merges, Then it fetches, then throws `OPERATION_IN_PROGRESS { cherry-pick }`, and `FETCH_HEAD` is written |
+| `rebase.test.ts` | Given `REVERT_HEAD`, When a rebase runs, Then it rebases; Given an unmerged entry and `CHERRY_PICK_HEAD`, Then it throws `WORKING_TREE_DIRTY`, not `OPERATION_IN_PROGRESS` |
+| `mv.test.ts`, `sparse-checkout.test.ts` | Given `MERGE_HEAD` over a clean index, When the command runs, Then it runs (the existing "operation in progress" rows rewritten) |
+| `replay-sequence.test.ts` | Given a fresh no-commit run that stops on its second of three commits, When it returns, Then `sequencer/` holds the stopped commit and the third, `opts` holds `no-commit = true`, and `MERGE_MSG` holds the stopped commit's message with the conflict block; Given a clean multi-commit run, Then no `sequencer/` is written and `MERGE_MSG` holds the last message |
+| `cherry-pick.test.ts` | Given `recordOrigin`, When a clean no-commit pick runs, Then `MERGE_MSG` ends with the footer and one newline |
+| `revert.test.ts` | Given a clean no-commit revert, When it returns, Then `REVERT_HEAD` names the reverted commit and `revert.continue` commits the draft |
+| `cherry-pick.test.ts` | Given the `sequencer/` a conflicted no-commit sequence left and the conflict staged, When a no-commit sequence runs, Then it throws `OPERATION_IN_PROGRESS { cherry-pick }` (it returned); When a committing sequence runs, Then the same (it threw `WORKING_TREE_DIRTY`) |
 
 ### Gates
 
@@ -3367,6 +3869,14 @@ try/catch):
   limited further to `openReplayRun` and the stop-state helper, against `replay-sequence.test.ts`,
   `cherry-pick.test.ts` and `revert.test.ts`; `cherry-pick.ts` and `revert.ts` limited to the
   committed arm of the run loop and the closing `clearSequencer`, against their eponymous suites.
+  The R-1454 folds add `primitives/internal/repo-state.ts` limited to `REFUSING_MARKERS`,
+  `MARKER_PRESENT` and `assertNoRefusingMarker`, against `repo-state.test.ts`; the one call line
+  in each of `merge.ts`, `pull.ts`, `rebase.ts`, `add.ts`, `mv.ts`, `sparse-checkout.ts` and
+  `replay-sequence.ts`, against their eponymous suites; `replay-sequence.ts` limited further to
+  `runNoCommitReplay`, `resumeNoCommitReplay` and their shared body, against
+  `replay-sequence.test.ts`, `cherry-pick.test.ts` and `revert.test.ts`; `cherry-pick.ts` and
+  `revert.ts` limited further to `writeNoCommitMarkers`, `noCommitDraft` and the no-commit call
+  of the run.
 - **Bench pairs (D-7):** R-1434's pair for the stat fold (a stop writing many files, its floor
   twin, its defect twin) in `test/bench/merge.bench.ts`. R-1438's two pairs: the fast-forward
   pair in `merge.bench.ts` and the clean cherry-pick pair in a new `cherry-pick.bench.ts`, each with a floor twin (today's command plus a bare `lstat` per index
@@ -3376,7 +3886,10 @@ try/catch):
   shape. The unmerged-files refusal adds one index read per run (D-7's counter-case R-1410) and
   the add/add arm one object probe per add/add path: no bench row for either. The R-1448 guard
   adds one index read per merge and per pull run, and the leftover-marker fix removes fold D's:
-  D-7's counter-case R-1410, no bench row.
+  D-7's counter-case R-1410, no bench row. The marker policy reads at most two marker files per
+  run, where today's check reads four, and none for an empty row; the no-commit state writes one
+  to three small files per run: once per command run, no per-entry work, D-7's counter-case
+  R-1410, no bench row.
   Hand-verify each survivor and timeout over the full covering set. A survivor on
   `removeHiddenDirectories` follows R-1407.
 - **Property tests:** none. No parser, decoder, matcher or serializer is touched. The round-trip and
@@ -3415,7 +3928,15 @@ try/catch):
   `planPull` (one call each; both outcomes of `assertNoUnmergedEntries` are reached by the unit
   rows); `openReplayRun` loses fold D's `unmerged` branch, and the committed arm and the closing
   `multiPick` test (a sequence or a single pick) are each reached by a unit row above. No parser,
-  decoder, matcher or serializer: no property sibling.
+  decoder, matcher or serializer: no property sibling. The R-1454 folds: the policy table is a
+  small aggregator (lens 2 of `.claude/workflow/property-testing.md`: a row of markers reduced to a
+  verdict), but its inputs are a small enum, 7 commands × 5 markers, which the document's
+  exclusion sends to a parameterised example sweep: the unit sweep above covers all 35 pairs,
+  so no property sibling. Lenses 1, 3 and 4 fail: nothing is parsed, compiled or serialised. The
+  no-commit draft is a string the existing `appendCherryPickOrigin` builds (no parser), and the
+  `sequencer/` writers are reused unchanged. Every new branch (a row empty or not, a marker found
+  or not, the stop or the clean end of a fresh no-commit run, `recordOrigin` on or off) is reached
+  by a unit row above.
 
 ## Out of scope
 
@@ -3460,36 +3981,51 @@ try/catch):
   markers …" (near line 221), which the label fold closes.
 - **Edges F, G and H** of the previous round: folded (R-1448, "The folded merge refusal over
   unmerged files" and "The folded leftover-marker pick"). No ledger entry recorded them.
-- **New edge 1, not designed (a ledger entry met again): `cherry-pick -n` writes no `MERGE_MSG`.**
-  The ledger entry "(cherry-pick, revert) A fresh `--no-commit` run writes no `MERGE_MSG` …"
-  (`docs/known-divergences.md`, near line 622) records it. The F probes meet it: over a clean index
-  with no marker, and over cpr, mgr, rvr, seqr once F's fix lets the run start, `git cherry-pick -n
-  u3` rewrites `MERGE_MSG` to `u3`; `repo.cherryPick.run({ commits: ['u3'], noCommit: true })`
-  (`CherryPickRunInput`, `cherry-pick.ts:76`) writes none (the old draft stays). 5 cells. Class:
-  confirmed, impact: state file. A different fix (`runNoCommitReplay`). It blocks the 4 F `-n` rows
-  and the control row, which are held, not narrowed (D-11).
-- **New edge I, not designed: `merge` and `pull` refuse markers git ignores over a clean index.**
-  git's `merge` checks only `MERGE_HEAD` and `CHERRY_PICK_HEAD` after the unmerged check
-  (`builtin/merge.c:1474`, `:1486`); `pull` checks only the stages and `MERGE_HEAD` before it
-  fetches. Over rvr (`REVERT_HEAD`) and rbr (a rebase in progress), `git merge u3` merges (rc 0;
-  `--ff-only u3` refuses "Not possible to fast-forward"), and `git pull` merges or rebases (rbr:
-  rebasing refuses after fetching); over cpr, `git pull` fetches, then refuses (merging) or rebases
-  (rc 0). `repo.merge.run({ rev: 'u3' })` (`MergeRunInput`, `merge.ts:167`) and `pull(ctx, {
-  remote: 'origin', ref: 'u3', rebase })` (`PullOptions`, `pull.ts:65`) throw `OPERATION_IN_PROGRESS`
-  from `assertNoPendingOperation` (`merge.ts:526`, `pull.ts:370`) before any write. 26 cells (20
-  merge, 6 pull). Class: confirmed, impact: a refusal where git runs (verdict, refs, files), and
-  `FETCH_HEAD`/refs where git fetches before refusing. A different fix (each command's marker set).
-  No ledger entry records it; 32.61 asks the same question for `sparse-checkout`.
-- **New edge J, not designed: `rebase` refuses markers git ignores.** Over cpr, mgr, rvr and seqr
-  (clean index) `git rebase u3` rebases (rc 0); `repo.rebase.run({ upstream: 'u3' })`
-  (`RebaseRunInput`, `rebase.ts:208`) throws `OPERATION_IN_PROGRESS` (`rebase.ts:1111`). Over cp and
-  mg (unmerged), git refuses "cannot rebase: You have unstaged changes" (rc 1) and tsgit
-  `OPERATION_IN_PROGRESS`; nothing written by either. 6 cells. Class: confirmed, impact: a refusal
-  where git runs (4), refusal kind (2). No ledger entry records it.
-- **New edge K, not designed: `mv` refuses under any marker.** Over cpr, mgr, rvr, seqr and rbr,
-  `git mv keep keep2` moves (rc 0); `repo.mv(['keep'], 'keep2')` (`MvOptions`, `mv.ts:82`) throws
-  `OPERATION_IN_PROGRESS` (`mv.ts:163`). 5 cells. Class: confirmed, impact: a refusal where git
-  runs. No ledger entry records it.
+- **New edge 1 and edges I, J, K** of the previous round: folded (R-1454, "The folded no-commit
+  state" and "The folded marker policy"), with the ledger entry 32.61 (`sparse-checkout` during a
+  merge) as a cell of the policy matrix. Once commits 5d and 5e land, the documentation phase
+  removes the ledger entries "(cherry-pick, revert) A fresh `--no-commit` run writes no
+  `MERGE_MSG`" and "(cherry-pick) A resumed `--no-commit` sequence run with `-x`", and 32.61's
+  refusal half (its stage half goes with edge M, candidate 47).
+- **New edge M, not designed, DATA LOSS on main: `mv` and the sparse verbs drop the stages of
+  unmerged paths.** Over an index whose `c` is at stages 1, 2, 3 and no marker tsgit reads (a
+  stopped stash apply; an `am` in progress), git `mv keep keep2`, `sparse-checkout set dir` and
+  `sparse-checkout disable` run and keep all three stages. `repo.mv(['keep'], 'keep2')`
+  (`MvOptions`, `mv.ts:82`) keeps stage 3 only; `repo.sparseCheckout.set({ patterns: ['dir'] })`
+  (`SparseCheckoutSetInput`, `sparse-checkout.ts:56`) and `repo.sparseCheckout.disable()`
+  (`SparseCheckoutDisableInput`, `:71`) drop all three (`c` left untracked). Proof: the cells
+  st, am × mv, spset, spdis (`scratchpad/r1454/mxspk`), `git ls-files -s` in each twin: git `1 c`,
+  `2 c`, `3 c`; tsgit `3 c` (mv) or nothing (sparse). The `mv` cause: `lock.commit(Array.from(
+  byPath.values()), …)` (`mv.ts:249`) writes one entry per path. 6 cells on main, 27 once the marker
+  check goes. Class: confirmed. Impact: data loss (the base and our stages). A different fix (each
+  command's index write). No ledger entry records it; 32.61 records only the refusal. Candidate 47.
+- **New edge N, not designed: a rebase keeps a leftover `MERGE_HEAD` or `CHERRY_PICK_HEAD` its
+  picks remove in git.** Reachable once the `rebase` row relaxes. Over mgr, cpr and seqr, git
+  `rebase u3` (and `pull --rebase` over cpr, seqr) commits its picks and removes
+  `CHERRY_PICK_HEAD`, `MERGE_HEAD` and `MERGE_MSG` (keeps `MERGE_MODE`, `REVERT_HEAD`,
+  `sequencer/`). On the spike, `repo.rebase.run({ upstream: 'u3' })` (`RebaseRunInput`,
+  `rebase.ts:208`) and `pull(ctx, { remote: 'origin', ref: 'u3', rebase: true })` (`PullOptions`,
+  `pull.ts:65`) rebase the same commits and keep the marker. Proof: `scratchpad/r1454/mxpol`,
+  `markers.sh`. 5 cells. Class: confirmed (on the spike; on main tsgit refuses first). Impact:
+  state file; a following `commit` would read the stale marker (not probed). A different fix (the
+  rebase pick's commit). No ledger entry records it. Candidate 48.
+- **New edge L, not designed: `commit` with no message ignores `MERGE_MSG` when no marker
+  stands.** After `git cherry-pick -n u3` (no `CHERRY_PICK_HEAD`), git `commit` takes `MERGE_MSG`
+  (`u3`) and removes it. Once commit 5e writes that `MERGE_MSG`, `repo.commit({ message: '' })`
+  (`CommitOptions`, `commit.ts:65`) still throws `EMPTY_COMMIT_MESSAGE`: `resolveCommitMessage`
+  reads `MERGE_MSG` only while a marker stands (`commit.ts:282`). Proof:
+  `scratchpad/r1454/f1spk.cmp`, cells cp1-commit, cpN-commit, cpX-commit, cpNX-commit. 4 cells.
+  Class: confirmed. Impact: verdict (a refusal where git commits). A different fix (`commit`'s
+  draft rule). No ledger entry records it; the entry "(commit) Committing a stopped merge ignores
+  `commit.cleanup`" is another rule.
+- **A ledger entry met again, not designed: `sequencer/todo` holds full ids.** The entry
+  "(sequencer) `sequencer/todo` names each commit by its full id, where git writes its abbreviated
+  id" (`docs/known-divergences.md`, near line 227) shows on every stopped multi-commit no-commit
+  run commit 5e now writes: git `pick 14bc925 x`, tsgit `pick 14bc9255778f… x`
+  (`repo.cherryPick.run({ commits: ['u3', 'x', 'u4'], noCommit: true })`). 9 cells. Class:
+  confirmed. Impact: state file (both tools read either form). A different fix (`writeSequencerTodo`,
+  `sequencer-state.ts`). D-11 as amended folds a ledger entry the probes meet again; it needs
+  another fix, so it is listed for the user, not designed.
 - **Unprobed corners of the R-1448 folds.** `submodule update --merge` over a submodule whose index
   holds an unmerged entry reaches the merge guard through `mergeRun` (predicted). A merge into an
   unborn branch over an unmerged index: git's check still comes first. A pull that would
