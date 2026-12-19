@@ -1,7 +1,7 @@
 <!-- cspell:ignore autocrlf smudge smudged unsmudged lstat EACCES rebases vbase backticked -->
 # Plan — merge-conflict-over-ignored-directory
 
-> Source: design doc `docs/design/merge-conflict-over-ignored-directory.md` · Rulings R-1403 to R-1418 (this run), D-2, D-5, D-6, D-7, D-10, D-11; older rulings on the touched paths as listed in the design's "Context" table
+> Source: design doc `docs/design/merge-conflict-over-ignored-directory.md` · Rulings R-1403 to R-1420 (this run), D-2, D-5, D-6, D-7, D-10, D-11; older rulings on the touched paths as listed in the design's "Context" table
 > The plan is the implementation script AND the knowledge handoff. Part agents start
 > with zero context: whatever a part block omits is paid later as agent rediscovery.
 > `plan-lint.sh` enforces the schema below — the plan phase cannot close without it.
@@ -37,7 +37,11 @@ Item 1 is split in two because the fix part already holds 6 files (the source, t
 suites, three interop files). The fixture changes have no `src/` delta and land first as
 test infra. Parts are sequential, share one working tree, and build on each other. Part 6
 has no row dependency on parts 1 to 5 (its design spike was the base source with its one
-literal changed); it goes last, as the design's commit plan orders it.
+literal changed); it goes last, as the design's commit plan orders it. Part 6 holds 78
+interop rows (39 off POSIX) in one file and is not split: every autostash caller's
+staged-filter row is expected red before the fix, so it lands red first in the fix part,
+and its eol-drops row shares the same setup (see Part 6, "Sizing"). Part 6 does not start
+until decision candidate P6 is ruled.
 
 Rules that bind every part (read once, they are not repeated):
 
@@ -87,8 +91,9 @@ recommendation; the session confirms or rules otherwise before the part runs.
 | P1 | The `rebase -r, at a merge` × rdc row of the rebases occupant file is red until the clean-tree fix (part 5). Nothing lands red. | A: the rebases file lands in part 2 without that one row; part 5 adds it as its first RED. B: the whole rebases file moves to part 5 (commit 1 then carries two of R-1408's three files). | **A.** Commit 1 keeps all three files of R-1408; the row lands with the fix that turns it green, red first. No row is narrowed (D-11): it is added whole, every file compared. |
 | P2 | The design's "writer-level units in the merge-worktree-write suite": no such suite exists (writeConflictingWorkingTree is reached only through test/unit/application/commands/merge.test.ts, 9,442 lines), and part 2 is at the 6-file ceiling. | A: per-arm writer units only in apply-merge-to-worktree.test.ts; writeConflictingWorkingTree's arms are pinned by the 23 red rows of the merge-family interop file. B: add three rows to merge.test.ts ("merge — rename/rename to two paths" describe, line 6990) and move the apply-merge rows to a later part (a test-only part for feature code, which the sizing rules refuse). | **A.** Every arm of both writers stays pinned red-first (unit for writeConflictWorktree, interop for writeConflictingWorkingTree). |
 | P3 | Consumer `rebase -r, at a merge` in the carried-attributes file. Its `recreated` build gives `topic` the tree `{keep, z/keep, resolved}` only (rename-twin-fixtures.ts line 135), so the checked-out tree holds no `.gitattributes`: the drops, adds and deleted modes cannot set a disagreement between an index copy and a work-tree copy. | A: a local build in the carried-attributes file, `recreated` with `topic` also carrying the base's `.gitattributes`, so all 13 rows express (188 rows). B: drop the three modes for that consumer (4 rows; 179 rows). C: run drops and adds with an untracked work-tree copy and drop deleted (pin whatever git does). | **A.** It keeps the design's 188 rows and pins the same modes for every consumer. It shapes the fixture to express the rows, not to avoid a divergence: if a row then mismatches git, stop and escalate (D-11 fold). |
-| P4 | Design candidate 17 (which autostash consumers part 6 pins) is open with the user. A: `merge --autostash` and `rebase --autostash` × the 2 reachable modes (4 rows). B: A plus `pull --autostash`, `pull --rebase --autostash`, and the merge autostash a conflicted merge's `commit` or `merge --abort` applies (8 more rows). | A or B, as the user rules. | Part 6 is written for **B**, the superset: the B rows are one named array, `OTHER_AUTOSTASH_CONSUMERS`; ruling A deletes that array, its spread and its 8 rows (60 → 52; off POSIX 30 → 26). The B rows were not probed by the designer: green before the fix makes a row a GUARD; red after the fix is a blocker. |
-| P5 | Call sites of `applyAutostash` / `applyMergeAutostash` outside both A and B's named list: `merge --continue` (continue-merge.ts line 41 calls `commit`, so commit.ts line 187); the rebase endings `--continue`, `--skip`, `--abort`, `--quit` (rebase.ts `endRebaseState` line 1082, called at lines 388, 1626, 2359); the up-to-date rebase (`finishUpToDate`, line 1183); a merge whose run throws after stashing (merge.ts line 610). | A: no row (each reaches a call a planned row already reaches with no step of its own between: `commit`, `endRebaseState`, `applyMergeAutostash`). B: one row pair each (needs a conflicted rebase, an up-to-date rebase, a merge refusal after the autostash; 10+ more rows, unprobed). | **A.** No new seam: the rows that pin `commit`, `endRebaseState` (the `rebase --autostash` row ends at rebase.ts line 1044) and `applyMergeAutostash` already cover the call. Rows only if the user extends D-10 that far. |
+| P4 | Which autostash consumers part 6 pins (design candidate 17). A: `merge --autostash` and `rebase --autostash` × the 2 reachable modes (4 rows). B: A plus `pull --autostash`, `pull --rebase --autostash`, and the merge autostash a conflicted merge's `commit` or `merge --abort` applies (8 more rows). | A or B. | **Settled: B (R-1419).** The 8 rows are one named array, `OTHER_AUTOSTASH_CONSUMERS`. They were not probed against tsgit by the designer: green before the fix makes a row a GUARD; red after the fix is a blocker. |
+| P5 | Call sites of `applyAutostash` / `applyMergeAutostash` outside P4's named list (design candidate 18): `merge --continue`; the rebase endings; the up-to-date rebase; a merge refused after it stashed. | A: no row (a planned row already reaches the same call). B: one row pair each. | **Settled: B (R-1420, D-5 as amended).** Part 6's "other autostash callers" block: 9 consumers, 18 rows, probed against git 2.56.1 while planning (call sites and probes listed there). `rebase --quit` is not a consumer of this seam: git keeps the autostash as a stash entry and applies nothing, and tsgit has no `rebase --quit`. |
+| P6 | **Open, blocks Part 6.** Probe while planning (git 2.56.1, scrubbed `GIT_*`, `mktemp -d`): every clean stash apply that checks out a changed skip-worktree path absent from the work tree leaves an untracked `<path>.stash.<6 random characters>` beside it, holding the bytes git's merge wrote first (index-first conversion, for example `Y $ID$` under the staged filter); the minimal seed (`p` = "x" committed, "y" stashed, `--skip-worktree p`, `rm p`, `git stash apply`) leaves `p.stash.dvYHGh`. Every row of Part 6 (stash matrix, autostash, both blocks) hits it. tsgit writes no such file (no `.stash.` name in src/; the sibling ledger entry in docs/known-divergences.md line 641 records the present-file case). `stopState`'s `files` lists every work-tree file, so every row mismatches on `files` before and after the fix. The design's spike compared `ls-files -s -v`, `.gitattributes`, `keep` and the stash list, not every file. | A: fold (D-11): tsgit leaves the same aside copy (the merged-index conversion of the entry, at `<path>.stash.<6 characters>`); the rows compare `files` with only the six random characters replaced by a fixed token, bytes compared; needs a design addendum and a ruling; Part 6 grows a source step. B: extend the line-641 ledger entry to the absent-path case and drop git's aside entry from `files` (a narrowed comparison: needs a ruling against D-11). C: stop and regroup the design before Part 6. | **A** (D-11: a divergence the change's own pin rows expose is folded with its own pins; a row's comparison is never narrowed). Part 6 is written as if `files` matched; the ruling rewrites its state step before it runs. |
 
 ## Requirements map
 
@@ -102,7 +107,7 @@ recommendation; the session confirms or rules otherwise before the part runs.
 | 6 (clean-tree check writes back, also before refusing, not under a held lock) | Part 3 (shared helper), Part 5 |
 | 7 (reset step leaves a stat-drifted unchanged file with git's bytes under 4 conversions) | Part 5 |
 | 8 (two-way write reads a carried `.gitattributes` from the result index) | Part 4 |
-| 9 (a stash apply's checkout of a changed skip-worktree path reads the work-tree `.gitattributes` first, the merged index as fallback) | Part 6 (48 stash rows, 4 autostash rows, the B block of P4, 2 unit rows) |
+| 9 (a stash apply's checkout of a changed skip-worktree path reads the work-tree `.gitattributes` first, the merged index as fallback) | Part 6 (48 stash rows, 4 autostash rows, 8 rows of P4's named-autostash block, 18 rows of P5's other-autostash-callers block, 2 unit rows; P6 open) |
 
 ## Part 1 — share the occupant helpers of the twin harness
 
@@ -925,13 +930,26 @@ Files (3):
 
 - `src/application/commands/internal/check-out-skipped-changes.ts` — the fix (R-1417).
 - `test/unit/application/commands/internal/check-out-skipped-changes.test.ts` — 2 unit rows.
-- `test/integration/check-out-skipped-changes-interop.test.ts` — new, 52 rows plus the
-  8-row B block (R-1418; decision candidates P4 and P5).
+- `test/integration/check-out-skipped-changes-interop.test.ts` — new, 78 rows: 52, the
+  8-row named-autostash block (R-1418, R-1419) and the 18-row other-autostash-callers
+  block (R-1420).
 
 This part needs none of parts 1 to 5: the design's spike was the base source with only the
-literal below changed (52 of 52 cells match git, 20 red at the base). It reaches no conflict
+literal below changed (52 of 52 cells match git on `ls-files -s -v`, `.gitattributes`, `keep`
+and the stash list, 20 red at the base; it did not compare every file, see P6). It reaches no conflict
 write (part 2), the bytes of `p` are this writer's own (part 4 decides none of them), and the
-rows start with no drifted stat (part 5). It lands green alone.
+rows start with no drifted stat (part 5). It lands green alone once P6 is ruled. The 26 autostash-block rows
+were not spiked; their conflicted stops write a plain-file conflict at `c` (no occupant), and
+each autostash restores agreeing `.gitattributes` copies before any two-way write, so parts 2
+and 4 change no byte they compare.
+
+**Sizing.** Not split. The sizing exception admits a standalone part only for harness or
+test-infra work that has no implementation part to fold into. The autostash blocks pin the
+fix of this part, and each consumer's staged-filter row is expected red before it: moved to a
+following part, it would land after the fix as a GUARD and never run red. Its eol-drops twin
+shares the setup, so splitting by mode saves no setup. The blocks are data rows of the same
+`describe.each`, not extra RED→GREEN cycles. If the turn budget runs out, commit the fix with
+the unit rows and every interop row that is green, and hand back the missing consumers by name.
 
 **The source today** (check-out-skipped-changes.ts, 74 lines):
 
@@ -1020,12 +1038,33 @@ setup: test/integration/skip-worktree-uptodate-interop.test.ts. Every row:
    so a row cannot pass by both tools reading the same wrong copy.
 
 Local consumer type (the twin harness's `Consumer` carries a `build` this file does not use):
-`interface SkippedConsumer { readonly command: string; readonly git: ReadonlyArray<string>; readonly run: (repo: Repository) => Promise<{ readonly kind: string }>; readonly open?: (dir: string) => OpenNodeRepositoryOptions; readonly conflicted?: boolean; readonly pulled?: boolean }`
-(`Repository` from src/repository.ts, `OpenNodeRepositoryOptions` from src/index.node.js;
-`conflicted` adds the conflict seed, `pulled` the remote seed and selects `pullState`).
-`commit` and `merge --abort` return no `kind`: their `run` maps the result to
-`{ kind: 'committed' }` / `{ kind: 'aborted' }`; the pulls map to `result.merge` /
-`result.rebase` as the twin harness's `integrated` does.
+
+```ts
+type History = 'ahead' | 'conflicted' | 'up-to-date' | 'picked';
+interface SkippedConsumer {
+  readonly command: string;
+  readonly git: ReadonlyArray<string>;
+  readonly run: (repo: Repository, dir: string) => Promise<{ readonly kind: string }>;
+  readonly open?: (dir: string) => OpenNodeRepositoryOptions;
+  readonly pulled?: boolean;
+  readonly history?: History;
+  readonly stop?: 'merge' | 'rebase';
+  readonly resolved?: boolean;
+  readonly occupied?: boolean;
+}
+```
+
+(`Repository` from src/repository.ts, `OpenNodeRepositoryOptions` from src/index.node.js.)
+`pulled` adds the remote seed and selects `pullState`; `history` picks the commits the seed
+makes (default `ahead`, the autostash seed below); `stop` runs
+`tryRunGitWithExit(['-C', peer, <stop>, '--autostash', 'u'], { env: MERGE_ENV })` in the peer
+before the copy and asserts rc 1; `resolved` then writes `c` = "resolved\n" and runs
+`git add c` in the peer; `occupied` writes an untracked `n` = "untracked\n" after the mode.
+`run` gets the directory so a consumer can read an id with `git(dir, 'rev-parse', …)`.
+`commit`, `merge --continue`, `merge --abort` and `rebase --abort` return no `kind`: their
+`run` maps the result to `{ kind: 'committed' }` / `{ kind: 'aborted' }`; the pulls map to
+`result.merge` / `result.rebase` as the twin harness's `integrated` does; a refusal is caught
+by `runOurs` and compared as its `.data`.
 
 State compared: `({ ...stopState(dir), flags: git(dir, 'ls-files', '-v') })` (`stopState` holds
 every file, `ls-files --stage`, the stash list and the stop files, but not the skip-worktree
@@ -1096,9 +1135,8 @@ Seed after `base`: branch `u` = base + `n` = "n\n" (main stays at base); write `
 The disagreement assert (step 3) does not apply to these rows (the change travels inside the
 autostash).
 
-**The B block (8 rows; decision candidate P4)** — one named array, `OTHER_AUTOSTASH_CONSUMERS`,
-crossed with the same two autostash modes; trimming to option A is deleting that array, its
-spread into the rows and its 8 from the counts. Every consumer reaches the same
+**The named-autostash block (8 rows; R-1419)** — one named array, `OTHER_AUTOSTASH_CONSUMERS`,
+crossed with the same two autostash modes. Every consumer reaches the same
 `applyAutostash(ctx, w)` (stash.ts line 1367) → `applyStashCommit` → `settleIndex` →
 `settleCleanIndex` → `checkOutSkippedChanges`. None was probed against git by the designer.
 
@@ -1106,8 +1144,8 @@ spread into the rows and its 8 from the counts. Every consumer reaches the same
 |---|---|---|---|---|---|---|
 | `pull --autostash` (merging) | pull.ts line 528 passes `autostash` to `mergeRun`; merge.ts `stashForMerge` (line ~603) and `applyMergeAutostash` (merge.ts line 387 → stash.ts line 1383) | the remote below | `[...PULL_GIT, '--autostash', '--no-rebase', '--no-edit']` | `repo.pull({ rebase: false, autostash: true })`, result `.merge` | `[0, 'fast-forward']` | yes |
 | `pull --rebase --autostash` | pull.ts lines 302-306 and 509 hand `autostash` to `rebaseRun`; `endRebaseState` (rebase.ts line 1082, reached at line 1044) | the remote below | `[...PULL_GIT, '--rebase', '--autostash']` | `repo.pull({ rebase: true, autostash: true })`, result `.rebase` | `[0, 'rebased']` | yes |
-| `commit` after a conflicted `merge --autostash` | commit.ts line 187 `applyMergeAutostash` | the conflict below, then `c` = "resolved\n" and `git add c` | `['commit', '-q', '-m', 'merged']` | `repo.commit({ message: 'merged' })`, mapped to `'committed'` | `[0, 'committed']` | yes |
-| `merge --abort` after a conflicted `merge --autostash` | abort-merge.ts line 63 `applyAutostash` (MERGE_AUTOSTASH taken at line 55, before the reset) | the conflict below | `['merge', '--abort']` | `repo.merge.abort()`, mapped to `'aborted'` | `[0, 'aborted']` | yes |
+| `commit` after a conflicted `merge --autostash` | commit.ts line 187 `applyMergeAutostash` | `history: 'conflicted'`, `stop: 'merge'`, `resolved: true` | `['commit', '-q', '-m', 'merged']` | `repo.commit({ message: 'merged' })`, mapped to `'committed'` | `[0, 'committed']` | yes |
+| `merge --abort` after a conflicted `merge --autostash` | abort-merge.ts line 63 `applyAutostash` (MERGE_AUTOSTASH taken at line 55, before the reset) | `history: 'conflicted'`, `stop: 'merge'` | `['merge', '--abort']` | `repo.merge.abort()`, mapped to `'aborted'` | `[0, 'aborted']` | yes |
 
 - The remote (the twin harness's `PULL`, rename-twin-fixtures.ts lines 233-261, is private:
   copy its shape locally): config `remote.origin.url` = `https://example.com/pulled.git`,
@@ -1117,19 +1155,63 @@ spread into the rows and its 8 from the counts. Every consumer reaches the same
   `['-c', 'url..git/pulled.git.insteadOf=https://example.com/pulled.git', 'pull']`. tsgit opens
   with `{ transport: backendTransport(path.join(dir, '.git')), config: { allowPrivateNetworks: true, dnsResolver: async () => ['127.0.0.1'] } }`.
   State: `pullState`.
-- The conflict: base also holds `c` = "c\n"; `main` gets a commit `ours` with `c` = "ours\n"
-  (before `p` is staged); `u` holds `c` = "theirs\n" and `n` = "n\n". After the mode, in the
-  peer before the copy: `tryRunGitWithExit(['-C', peer, 'merge', '--autostash', 'u'], { env: MERGE_ENV })`
-  must return rc 1 (assert it; MERGE_AUTOSTASH, MERGE_HEAD and AUTO_MERGE are then copied
-  with the rest). The commit row then resolves `c` in the peer before the copy.
-- The commit row compares `head` too: git runs under `MERGE_ENV`, tsgit under the fake clock
-  at `EPOCH` with the seeded `IDENTITY_CONFIG`, so the merge commit ids agree. A mismatch on
-  `head` alone is a fixture fault (message or date), fixed in the row, not a divergence.
-- Not in the block, by the call-site search (`applyAutostash`, `applyMergeAutostash`): see
-  decision candidate P5.
+- The conflict (`history: 'conflicted'`): base also holds `c` = "c\n"; `u` = base + a commit
+  `theirs` with `c` = "theirs\n" and `n` = "n\n"; `main` = base + a commit `ours` with
+  `c` = "ours\n" (both before `p` is staged). `stop: 'merge'` must return rc 1 (MERGE_AUTOSTASH,
+  MERGE_HEAD and AUTO_MERGE are then copied with the rest).
+- Every row compares `head` (it is in `stopState`): git runs under `MERGE_ENV`, tsgit under
+  the fake clock at `EPOCH` with the seeded `IDENTITY_CONFIG`, so commit ids agree. A mismatch
+  on `head` alone is a fixture fault (message or date), fixed in the row, not a divergence.
 
-Row count: stash matrix 2 × 4 × 6 = 48, autostash 2 × 2 = 4, B block 4 × 2 = 8: 60 rows.
-POSIX only: 24 + 2 + 4 = 30; off POSIX 30 (26 without the B block, which is 52 − 26).
+**The other autostash callers (18 rows; R-1420)** — one named array, `AUTOSTASH_CALLERS`,
+crossed with the same two autostash modes. Each consumer was probed against git 2.56.1 while
+planning (scrubbed `GIT_*`, `mktemp -d`, the seed of this file): every one exits as listed,
+leaves `p` raw (`y $Id$\n`) in both modes, `.gitattributes` "# none\n" (eol drops) or
+"* FILTER=X\n" (staged filter), `ls-files -v` all `H` (the bit cleared) and an empty stash
+list. None was probed against tsgit. Call sites (line numbers read while planning):
+
+| consumer | tsgit call site that applies | seed fields | git | tsgit | outcome |
+|---|---|---|---|---|---|
+| `merge --continue` | continue-merge.ts line 41 `commit` → commit.ts line 187 `applyMergeAutostash` | `history: 'conflicted'`, `stop: 'merge'`, `resolved: true` | `['-c', 'core.editor=true', 'merge', '--continue']` | `repo.merge.continue()`, mapped to `'committed'` | `[0, 'committed']` |
+| `rebase --continue` | `rebaseContinue` (rebase.ts line 1265) → `replayFrom` (line 1008), whose end calls `endRebaseState` at line 1044 → line 1082 `applyAutostash` | `history: 'conflicted'`, `stop: 'rebase'`, `resolved: true` | `['-c', 'core.editor=true', 'rebase', '--continue']` | `repo.rebase.continue()` | `[0, 'rebased']` |
+| `rebase --skip` | `rebaseSkip` (line 1569) → `replayFrom` → `endRebaseState` at line 1044 | `history: 'conflicted'`, `stop: 'rebase'` | `['rebase', '--skip']` | `repo.rebase.skip()` | `[0, 'rebased']` |
+| `rebase --abort` | `rebaseAbort` (line 1609) → `endRebaseState` at line 1626 | `history: 'conflicted'`, `stop: 'rebase'` | `['rebase', '--abort']` | `repo.rebase.abort()`, mapped to `'aborted'` | `[0, 'aborted']` |
+| `rebase -i --autostash` | the interactive replay's end, `endRebaseState` at line 2359 | `history: 'picked'` | `['-c', 'sequence.editor=true', 'rebase', '-i', '--autostash', 'u']` | `repo.rebase.run({ upstream: 'u', autostash: true, interactive: [{ action: 'pick', oid: git(dir, 'rev-parse', 'main') }] })` | `[0, 'rebased']` |
+| the up-to-date rebase | `replayUnlessUpToDate` (line 1145) → `finishUpToDate` line 1183 `applyAutostash` | `history: 'up-to-date'` | `['rebase', '--autostash', 'u']` | `repo.rebase.run({ upstream: 'u', autostash: true })` | `[0, 'up-to-date']` |
+| a rebase refused after it stashed | `detachHead` → `checkoutOntoOrEnd` (line 384) → `endRebaseState` at line 388 | `occupied: true` | `['rebase', '--autostash', 'u']` | `repo.rebase.run({ upstream: 'u', autostash: true })` | `[1, { code: 'WORKING_TREE_DIRTY', localChanges: [], untracked: ['n'] }]` |
+| `rebase -i` refused after it stashed | `detachInteractive` (line 1873) → `checkoutOntoOrEnd` → `endRebaseState` at line 388 | `history: 'picked'`, `occupied: true` | `['-c', 'sequence.editor=true', 'rebase', '-i', '--autostash', 'u']` | as `rebase -i --autostash` | `[1, { code: 'WORKING_TREE_DIRTY', localChanges: [], untracked: ['n'] }]` |
+| a merge refused after it stashed | `underAutostash` (merge.ts line 597) catches the fast-forward's refusal and calls `applyMergeAutostash` at line 610 | `occupied: true` | `['merge', '--autostash', 'u']` | `repo.merge.run({ rev: 'u', autostash: true })` | `[1, { code: 'WORKING_TREE_DIRTY', localChanges: [], untracked: ['n'] }]` |
+
+- Histories: `up-to-date` makes `u` at base (no commit `n`), so `main` already holds `u`
+  (git: "Current branch main is up to date.", then "Applied autostash."). `picked` is `ahead`
+  plus a commit `o` = "o\n" on `main` (before `p` is staged), so the interactive todo picks it;
+  the oid is read in ours before the run (the copy carries the same id). The rebase stop
+  (`stop: 'rebase'` on `conflicted`) replays `ours` onto `u` and stops on `c`, rc 1, with
+  `.git/rebase-merge/autostash` copied with the rest.
+- The refusals: git prints "untracked working tree files would be overwritten by checkout"
+  (rebase, then "Applied autostash." and "could not detach HEAD") or "… by merge" (merge, then
+  "Applied autostash."), rc 1; `n` stays untracked with "untracked\n". The refusal data is
+  the shape test/integration/rebase-start-interop.test.ts line 197 and
+  test/integration/merge-interop.test.ts line 272 already pin; match it with
+  `toMatchObject`, and if tsgit's data differs in a key other than these, it is a new
+  divergence (blocker), not a fixture fault. tsgit takes the autostash before both refusals:
+  rebase.ts `autostashIfWanted` (line 1115) then `writeAutostash` before the detach; merge.ts
+  `stashForMerge` inside `underAutostash` before the fast-forward's checkout.
+- `core.editor=true` and `sequence.editor=true` go in the git args: `MERGE_ENV` keeps a
+  caller's `EDITOR`, and `GIT_*` is never set by hand. `merge --continue` commits git's
+  `MERGE_MSG` stripped by the editor's cleanup (git probe: "Merge branch 'u'"); a `head`
+  mismatch there is a fixture fault first: compare the two commit messages before calling it
+  a divergence.
+- Not a consumer of this seam: `rebase --quit`. Probe: on the conflicted rebase stop, `git
+  rebase --quit` exits 0 with "Autostash exists; creating a new stash entry.", leaves
+  `stash@{0}: autostash`, `p` absent with `S` in `ls-files -v`, and `c` unmerged: nothing is
+  applied, so the checkout never runs. tsgit has no `rebase --quit` (the namespace holds
+  `run`, `continue`, `skip`, `abort`). No row.
+- `pull` reaching these endings (`pull --rebase` then `rebase --continue`) is the same
+  `rebase --continue` command on the same state files: no extra row.
+
+Row count: stash matrix 2 × 4 × 6 = 48, autostash 2 × 2 = 4, named-autostash block 4 × 2 = 8,
+other autostash callers 9 × 2 = 18: 78 rows. POSIX only: 24 + 2 + 4 + 9 = 39; off POSIX 39.
 
 Header:
 
@@ -1154,8 +1236,9 @@ converted where git writes raw, adds raw where git converts); stash adds × ever
 apply, pop (2: tsgit writes S, git raw); staged filter × `merge --autostash`, `rebase --autostash`
 (2: tsgit writes S, git raw). GUARDs: the other 32 (deleted guards the index fallback, control
 the agreeing copies, stash adds and stash drops the stash's own `.gitattributes`, the refusal,
-the eol-drops autostash rows). B block, expected by the trace but unprobed: the 4 staged-filter
-rows red (S where git writes raw), the 4 eol-drops rows GUARDs.
+the eol-drops autostash rows). Both autostash blocks, expected by the trace but unprobed
+against tsgit: the 13 staged-filter rows red (S where git writes raw), the 13 eol-drops rows
+GUARDs. Until P6 is ruled, every row also differs on `files` (git's `p.stash.<random>`).
 
 ### TDD steps
 
@@ -1175,12 +1258,13 @@ One RED per function (`createWriter`); run red before the GREEN.
    passes today (index-first reads the blob) and must pass after (the fallback arm of
    `firstOf`). The other seven existing rows hold no `.gitattributes`: unaffected.
 3. RED (interop): write the whole file, run it. The 20 rows listed above fail on `p`; the 32
-   GUARDs pass. B block: run each twin row; a row that fails because tsgit differs from git is
-   RED; a row green here is a GUARD (name it in the report). A B row that fails for any
+   GUARDs pass. Both autostash blocks: run each twin row; a row that fails because tsgit
+   differs from git is RED; a row green here is a GUARD (name it in the report). A block row
+   that fails for any
    other reason (setup rc, `head`, a state key other than `files`/`flags`) is a fixture fault
    to fix before the GREEN.
 4. GREEN: the one literal. Rerun unit + interop: all green. A row still red after the
-   GREEN — a B row included — is a new divergence: stop and report a blocker
+   GREEN — an autostash-block row included — is a new divergence: stop and report a blocker
    `{ unit: 'Part 6', reason, options }`; never narrow the row's comparison (D-11).
 5. GUARD: test/unit/application/commands/stash*.test.ts, the stash interop suites
    (test/integration/stash*interop.test.ts) and
