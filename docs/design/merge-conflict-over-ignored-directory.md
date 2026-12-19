@@ -891,13 +891,11 @@ Settled:
 | 13 | Where the attributes fix's interop rows live | **R-1415:** one new file, `test/integration/carried-attributes-interop.test.ts`, the 11 harness consumers plus `checkout`, `rebase -i` and pull `--rebase=merges` as local consumers. Refused: a split by consumer family; the eol and filter interop files |
 | 14 | Perf gate for the attributes fix | **R-1416:** no bench row; the PR states the measurement (0.76 ms per 100,000 carried entries). Refused: a binary search of the carried entries; a bench pair |
 | 15 | The skipped-changes checkout's attribute order | **R-1417:** fold it; the work tree first, the index as fallback, as git does. Refused: a ledger entry in `docs/known-divergences.md`; stopping to regroup before planning |
+| 16 | Where the skipped-changes interop rows live | **R-1418:** a new file, `test/integration/check-out-skipped-changes-interop.test.ts`, with its own seed. Refused: the carried-attributes file; the replays file |
+| 17 | Which autostash consumers the rows pin | **R-1419, against this draft's recommendation:** every one of the five commands named: `merge --autostash`, `rebase --autostash`, pull `--autostash`, and the autostash a conflicted merge's `commit` or `merge --abort` applies (D-5). Refused: the two probed commands only; none |
+| 18 | The other callers that apply an autostash | **R-1420:** each gets its own row pair too: `merge --continue`, the rebase endings, the up-to-date rebase and a merge refused after it stashed (D-5: a command that reaches the seam through a shared helper is still a consumer). Refused: no row because a planned row already reaches the same call |
 
-Open:
-
-| # | Choice | Options | Recommendation |
-|---|---|---|---|
-| 16 | Where the skipped-changes interop rows live | A. A new file, `test/integration/check-out-skipped-changes-interop.test.ts`, eponymous with the edited module, its own seed (the pattern of `skip-worktree-uptodate-interop.test.ts`) and `stopState` from the twin harness. B. Add them to `carried-attributes-interop.test.ts` (R-1415), whose modes they share. C. Add them beside the 32 skip-worktree rows of the replays file | **A.** The rows share no build with either file: R-1415's rows add `s` through the twin harness history, and the replays file's skip-worktree rows test a directory occupant, not attributes. An eponymous file follows the clean-tree file's precedent and runs in parallel |
-| 17 | Which autostash consumers the rows pin | A. `merge --autostash` and `rebase --autostash`, the two probed, × the two reachable modes (4 rows). B. A, plus pull `--autostash` and the merge autostash a conflicted merge's `commit` or `merge --abort` applies. C. None: the autostash runs the same `settleCleanIndex` call as stash apply | **A.** D-5 asks a pin per consumer of the seam. The two probed consumers cover the two families (the merge autostash ref and the rebase autostash); the others reach the same `applyAutostash(ctx, w)` call with no step of their own between it and the seam. B adds rows that cannot fail apart from A's, and they were not probed |
+Open: none.
 
 ## Test strategy
 
