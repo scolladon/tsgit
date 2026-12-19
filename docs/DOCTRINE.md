@@ -50,7 +50,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Trigger:** a faithfulness fix makes a hot path do work git does and main skipped (a hash per racy entry, an `lstat` per probe, a set test per rule), and the design asks which perf gate to add or proposes a ratio it has not measured.
 - **Rule:** add one bench row for the new work and a floor twin in the same process, made of the command's settled cost plus only the work no implementation can avoid; measure both on the fixture before the ratio is set; put the gate between the measured ratio and the ratio of the defect it guards; never gate against main.
 - **Evidence:** R-1267, R-1255, R-1247
-- **Counter-cases:** none
+- **Counter-cases:** R-1410 — work done once per command run (one index lock, one index write) with no work per entry takes no bench pair.
 
 ## D-8 — A config refusal is folded for the keys tsgit reads; display-only keys go to the ledger
 
@@ -75,7 +75,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 ## D-11 — A divergence the change's own pin rows expose is folded, even in a seam the change does not edit
 
-- **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger.
-- **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison to step around a confirmed divergence; bring the tally to the user when folds start spawning new edges.
-- **Evidence:** R-1409
+- **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger; or the design shapes the row's fixture so the divergence does not show, and lists it as out of scope.
+- **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison or shape its fixture to step around a confirmed divergence; bring the tally to the user when folds start spawning new edges.
+- **Evidence:** R-1409, R-1413
 - **Counter-cases:** none
