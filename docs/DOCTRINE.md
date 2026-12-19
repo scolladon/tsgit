@@ -65,3 +65,10 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Rule:** fire every hook git fires on that path, in git's order and with git's arguments, and pin each one in interop, including a failing blocking hook (whether the step stops or aborts); the standalone command's gap stays its own item.
 - **Evidence:** R-1317
 - **Counter-cases:** none
+
+## D-10 — A fix in a shared writer is pinned with the full matrix for every consumer the harness lists
+
+- **Trigger:** a faithfulness fix sits in a seam several commands share, the interop harness already lists those consumers, and the design recommends the full matrix only for the commands the brief names, with one row or none for the others.
+- **Rule:** run every row of the matrix for every consumer the harness lists; never thin the pin for a consumer because the brief did not name it.
+- **Evidence:** R-1404
+- **Counter-cases:** none
