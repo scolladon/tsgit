@@ -4,8 +4,8 @@
 > Brief: backlog 32.112 (row 4a4b). A conflict stop that writes a file where a directory holds
 > only ignored files throws `DIRECTORY_NOT_EMPTY` from inside the write wave. git removes the
 > ignored files and stops on the conflict.
-> Status: revised against R-1403 to R-1407 and D-10; full matrix pinned for 11 consumers;
-> self-reviewed ×3
+> Status: revised against R-1403 to R-1409, D-10 and D-11; full matrix pinned for 11 consumers;
+> the folded rebase fix (R-1409) traced, pinned against git 2.56.1 and spiked; self-reviewed ×3
 
 ## Context
 
@@ -61,6 +61,10 @@ Rulings on the touched paths, and how this design relates to each:
 | **R-1405** | `fix(merge):`, no `!` | Candidate 3, settled |
 | **R-1406** | Every reproduced shape on the writer line is pinned, with a control row per streamed shape | Candidate 4, settled. Its rule also covers `rda` (below), which the full matrix found |
 | **R-1407** | `removeHiddenDirectories` stays unless a surviving mutant proves it redundant | Candidate 5, settled |
+| **R-1408** | The occupant matrix rows sit in three interop files by consumer family | Candidate 6, settled |
+| **R-1409** | A `rebase -r` leaves the files it does not change as git leaves them when the new base brings EOL attributes; the fix is folded, its row compares every file | Candidate 7, settled. Designed in "The folded rebase fix" |
+| R-1079, R-1085 | The abort and refusal callers of the checkout write; a replay refusal is a typed outcome | Not touched: the reset step and its refusal stay as they are; only the index it reads changes |
+| R-1265 | The stat-check policy rides beside the executable-bit policy | Not touched: the clean-tree check keeps `compareAndRefresh` and its policies |
 | R-931, R-932 | A refused streamed write leaves git's empty file | Not touched: `writeStreamedBlob` stays as is |
 | R-974 | No write through a leading symlink | Not touched: the scanner runs before any occupant is cleared |
 | R-1013, R-1016 | Creation mode; buffering under 1 MiB | Not touched: `fs.write` options and `drainUpTo` stay as they are |
@@ -72,8 +76,10 @@ Rulings on the touched paths, and how this design relates to each:
 | **R-1368** | A keeps-ours conflict removes a directory at a hand-set skip-worktree path, and an empty or ignored-only one under `sparse.expectFilesOutsideOfPatterns` | Same outcome, here for paths with no skip-worktree bit. Nothing in R-1368 is reopened |
 | R-1390 to R-1402 | The previous run | Not reopened. R-1390/R-1362 give the content of `q` and `w`; this change only lets it reach the disk |
 
-Doctrine that binds: D-2 and D-5 (every shape on the same writer line is folded), D-6 (a verdict
-change is not breaking), D-10 (the full matrix for every consumer the harness lists).
+Doctrine that binds: D-2 and D-5 (every shape on the same writer line is folded; a folded fix gets
+a pin per consumer of its seam), D-6 (a verdict change is not breaking), D-7 (a perf gate on work
+git itself does), D-10 (the full matrix for every consumer the harness lists), D-11 (a divergence
+the change's own rows expose is folded with its own pins; a row is never narrowed around it).
 
 Lessons that bind: 079 (probe each exempt path with an untracked file, an ignored file and a
 directory, through both writers: the matrix does), 083 (the `clearOccupant` comment claims git's
@@ -91,6 +97,12 @@ directory, through both writers: the matrix does), 083 (the `clearOccupant` comm
    before any write, with today's refusal data.
 4. No new refusal, no new error code, no signature or public type change.
 5. A conflict stop that meets no directory does no extra syscall and loads no ignore matcher.
+6. The clean-tree check that starts a rebase (every flavour) and a rebasing pull writes back the
+   stat data it refreshed, as git does: before it refuses or goes on, and not at all when the index
+   lock is held.
+7. A rebase step that resets the work tree then leaves a file whose stat drifted but whose content
+   did not with git's bytes, whatever converts it on the new base: `text eol=crlf`,
+   `core.autocrlf=true`, `ident`, or a smudge filter.
 
 ## Design
 
@@ -210,7 +222,7 @@ What each verdict leaves:
 | {rr, sc, rdl} × {ign, nested, ign-dir} + rrx × ign + rda × ign, for merge, cherry-pick, revert, stash apply, stash pop, pull (6 × 11 = 66) | throws `{ code: 'DIRECTORY_NOT_EMPTY', path: '<abs>/q' }` |
 | rda × ign, over a virtual base (1) | throws, as above |
 | every refusal cell (counted below) | same verdict as git: `WORKING_TREE_DIRTY { localChanges: [], untracked: ['q'] }`; `STASH_APPLY_WOULD_OVERWRITE { paths: ['q'], localChanges: [], untracked: ['q'] }` for stash apply and pop |
-| `rebase -r, at a merge` × rdc × ign | stops as git does, but `keep` and `z/keep` differ (below) |
+| `rebase -r, at a merge` × rdc × ign | stops as git does, but `keep` and `z/keep` differ (below; folded, R-1409) |
 | the other 405 cells, refusals included | match git |
 
 67 red cells, exactly the arms that reach `rmIfExists`: merged bytes (rr, sc, rrx), a symlink
@@ -220,10 +232,10 @@ red in 7 consumers. The rdi and rdc rows stay on the streamed arm.
 
 **The one cell that does not depend on the occupant.** `rebase -r, at a merge` × rdc
 (`* text eol=crlf`): git leaves `keep` and `z/keep` with LF, tsgit writes CRLF. The same mismatch
-shows with no occupant, at cfb53d39 and with the spike edit. `topic` holds no `.gitattributes`;
-`onto` does. git does not rewrite an unchanged blob when it moves to `onto`; tsgit does. This is
-outside the writer rule and outside the perimeter: reported to the caller, not folded. Candidate
-7 settles how its matrix row is pinned.
+shows with no occupant, at cfb53d39 and with the spike edit. Index stages are equal in both tools.
+`topic` holds no `.gitattributes`; `onto` does. The first draft guessed that git does not rewrite
+an unchanged blob when it moves to `onto`. The trace below refutes that guess: the cause is a stat
+refresh tsgit does not write back. R-1409 folds the fix; it is designed in "The folded rebase fix".
 
 ### Half-way state (brief item 6)
 
@@ -297,12 +309,186 @@ answer: it matches git today.
 **Spike evidence.** A copy of `src/` with only this edit ran the 473 expressible cells through the
 twin harness. 472 matched git on every field of `stopState`. The remaining one is the rdc mismatch
 above, which is the same at cfb53d39. The 32 `checkOutSkippedChanges` cells matched git on
-verdict, index and `p`.
+verdict, index and `p`. With the writer edit and the rebase fix below together, the four rebase
+consumers (rebase, `rebase -r` at a pick and at a merge, pull `--rebase`) ran their 172
+expressible cells again: all 172 matched git, rdc at a merge included.
 
 **Performance.** `clearOccupant` reads `lstatIfPresent` (`tryLstat`, no exception on absence)
 where `rmIfExists` read `lstat` in a try/catch. That is one probe either way, and `rm` either way.
 `rmRecursive` runs only where today's code throws. No ignore matcher, no walk, no new pass, so D-7
 does not apply.
+
+### The folded rebase fix: write back the clean-tree refresh (R-1409)
+
+**Trace.** The probe re-ran the pinned cell (consumer 6, rdc, no occupant) on a copy of the base
+source with a trace on the writer and on the stale-entry judge:
+
+```
+step of `git rebase -r onto`        tsgit at cfb53d39                             keep on disk
+clean-tree check                    cleanWorkTreePreflight: keep is clean by       "keep\n"
+ (rebase.ts:1117)                   content; the refreshed entry is dropped
+                                    (clean-work-tree.ts:173), the index keeps
+                                    the stale stat
+checkout of onto (two-way)          keep unchanged in both trees: left alone       "keep\n"
+label onto; reset onto              moveHead -> attemptProtectedResetWorktree-     "keep\r\n"
+ (rebase-merges-steps.ts:113)        ToCommit: forced one-way merge;
+                                    upgradeStaleNoops (stale-entries.ts:92-94)
+                                    finds keep not up to date (inode differs)
+                                    and turns the noop into an update; the
+                                    writer streams it under `* text eol=crlf`
+pick two, pick one, merge           keep not touched again                         "keep\r\n"
+git 2.56.1, same history            the clean-tree check writes refreshed stat     "keep\n"
+                                    data; the reset step finds keep up to date
+```
+
+- The traced symbol is `unstagedDirty` in
+  `src/application/commands/internal/clean-work-tree.ts:155`. It calls `compareAndRefresh`
+  (`src/application/primitives/compare-working-tree-entry.ts:427`), which returns `{ delta,
+  refreshed }`, and keeps only `delta`. `cleanWorkTreePreflight` (same file, line 193) never writes
+  the index. The rewrite happens later, in `upgradeStaleNoops`
+  (`src/application/primitives/internal/stale-entries.ts:69`), reached from the reset step
+  `resetToLabel` and from `fastForwardHead` (`rebase-merges-steps.ts:127`, `:140`), both through
+  `moveHead`. That judge is right: a stale entry is not up to date, in git too (`reset --hard` after
+  `touch` rewrites in both tools, below). What is wrong is the index it is given.
+- The harness shows it because `buildHistory` (`test/integration/virtual-base-fixtures.ts:152`)
+  copies the peer with `cp`. Every entry in tsgit's copy then has a new inode, ctime and mtime;
+  git's copy is fresh. The same drift comes from any rewrite that keeps the bytes (`touch`, an
+  editor save, a restored backup).
+- **Why consumers 4, 5 and 10 match in the matrix.** `rebase` (4) and pull `--rebase` (10) have no
+  `reset` step. Their checkout of the upstream is two-way and leaves a path both trees agree on
+  alone, whatever its stat. `rebase -r, at a pick` (5) has a `reset onto` step and rewrites the
+  stale files too. But in the `forked` build every commit carries the same `.gitattributes`, so the
+  rewrite puts back the bytes already there. When only the upstream brings the attribute, 5 is red
+  as well (matrix B).
+
+**git's rule, pinned.** Real git 2.56.1, scrubbed `GIT_*`, signing off. History: `base` (`keep`,
+`z/keep`), `onto` = `base` plus `onto` and the conversion, `one` and `two` off `base`, `topic` =
+merge of `one` and `two`, checked out, no conversion. "fresh" = `update-index --refresh` after the
+copy; "drifted" = fresh, then `touch -m` on `keep` and `z/keep` (content unchanged). Conversions:
+`* text eol=crlf` in `onto`; `core.autocrlf=true` set after the checkout; `* ident` in `onto` with
+`keep` = `keep $Id$`; `* filter=x` in `onto` with `filter.x.smudge = tr a-z A-Z`.
+
+Matrix A, `keep` and `z/keep` after the command (4 conversions × 2 start states × 5 commands = 40
+cells, each run in both tools):
+
+| Command | fresh, any conversion | drifted, any conversion |
+|---|---|---|
+| `rebase -r onto` | both keep the bytes | git keeps the bytes; **tsgit rewrites** (CRLF, CRLF, `$Id: <oid> $`, `KEEP`) |
+| `rebase onto` | both keep | both keep |
+| `reset --hard onto` | both keep | both rewrite |
+| `checkout --detach onto` | both keep | both keep |
+| `merge onto` | both keep | both keep |
+
+36 cells match, 4 do not: the drifted `rebase -r` row, one per conversion. Under the spike fix,
+40 of 40 match.
+
+Matrix B, the twin harness (cp-drifted tsgit copy), the upstream alone bringing the conversion;
+the branch adds `s`. The eol column compares the whole `stopState` (`pullState` for the pulls);
+the filter column compares `keep` (why: Out of scope, the other-cause edge):
+
+| Consumer | `* text eol=crlf` | `* filter=x`, `keep` |
+|---|---|---|
+| rebase | match | match |
+| `rebase -r, at a pick` | **tsgit `keep\r\n`**, git `keep\n` | **tsgit `KEEP`**, git `keep` |
+| pull `--rebase` | match | match |
+| pull `--rebase=merges` | **tsgit `keep\r\n`**, git `keep\n` | **tsgit `KEEP`**, git `keep` |
+
+Under the spike fix every cell matches. With the filter restricted to the four tracked files (so
+`.gitattributes` is not smudged), `rebase` and `rebase -r, at a pick` match on the whole state.
+
+What git does at the start, pinned:
+
+- A `pre-rebase` hook that reads `git ls-files --debug keep` sees the touched mtime
+  (`1893452400:0`, was `1797679664:…`). git has written the refreshed stat data before the hook
+  runs: `require_clean_work_tree` refreshes the index and writes it back.
+- It writes it back when it refuses, too. With `keep` drifted and `a` edited, `rebase -r onto`,
+  `rebase onto`, `rebase -i onto` and `pull --rebase=merges` exit 1 or 128 (`Please commit or stash
+  them.`). Then `git diff-files --name-only` lists `a` only; before the command it listed `a` and
+  `keep`. `diff-files` reads stat data and writes nothing (it lists the same twice in a row).
+
+So the rule: **every rebase flavour and a rebasing pull refresh the index stat data in their
+clean-tree check and write it back, before they refuse or go on. A later reset step then finds an
+unchanged file up to date and leaves its bytes, even when the new base converts it differently.**
+
+**Classification** (proof: the probe scripts `seed.sh`, `run.sh`, `all.sh`, `hook.sh`,
+`refuse.sh`, `refuse2.sh`, `p2.sh`, `p3.sh` and the vitest runners, kept in the session scratch
+directory):
+
+| Cell | git 2.56.1 | tsgit at cfb53d39 | Class | Impact |
+|---|---|---|---|---|
+| `rebase -r`, recreated merge, drifted, × 4 conversions (matrix A) | keeps the bytes | rewrites | confirmed | wrong-result |
+| `rebase -r, at a pick` × eol, filter (matrix B) | keeps | rewrites | confirmed | wrong-result |
+| pull `--rebase=merges` × eol, filter (matrix B) | keeps | rewrites | confirmed | wrong-result |
+| the occupant-matrix cell, consumer 6 × rdc | keeps | rewrites | confirmed | wrong-result |
+| refusal, drifted `keep` + edited `a`: `rebase -r`, `rebase`, `rebase -i` | `diff-files`: `a` | `diff-files`: `a keep` (index not written) | confirmed | edge |
+| refusal, pull `--rebase=merges` | `diff-files`: `a` | same function (`pull.ts:303` → `assertCleanWorkTree`); its row goes red first | confirmed on the git side | edge |
+| `rebase -r --continue` after a stop at `pick two`, `keep` drifted, then `reset onto`, eol | keeps | keeps | already-matches | none |
+| `rebase -r --autostash`, drifted, eol | keeps | keeps | already-matches | none |
+| `stash push`, drifted, `core.autocrlf=true` | keeps | keeps | already-matches | none |
+| refusal with `index.lock` held, `rebase -r` | refuses, no write (`diff-files`: `a keep`), lock kept | the same | already-matches | none |
+| `reset --hard`, `checkout --detach`, `merge`, plain `rebase` (matrix A) | | | already-matches | none |
+
+Every confirmed cell has the one cause and the one fix. The probes found one more divergence with
+another cause; it is not designed here (see Out of scope).
+
+**The fix.** The clean-tree check keeps the refreshed entries and writes them back under an
+optional index lock, as `status` already does with `updateIndexIfAble`
+(`src/application/commands/status.ts:481`):
+
+```ts
+// clean-work-tree.ts
+interface UnstagedScan {
+  readonly dirty: ReadonlyArray<FilePath>;
+  readonly refreshed: ReadonlyArray<IndexEntry>;
+  readonly verified: IsVerified;           // the paths found unchanged, for the racy smudge
+}
+const scanUnstaged = async (ctx, stage0, indexMtime): Promise<UnstagedScan> => …  // was unstagedDirty
+
+export const cleanWorkTreePreflight = async (ctx, headTree): Promise<WorkTreePreflight> => {
+  const lock = await acquireOptionalIndexLock(ctx);  // held elsewhere -> undefined, no write
+  try {
+    const index = await readIndex(ctx);
+    // … staged and unmerged checks as today …
+    const unstaged = await scanUnstaged(ctx, stage0, index.indexMtime);
+    await updateIndexIfAble(lock, index, unstaged.refreshed, unstaged.verified); // before refusing, as git
+    refuseDirtyWorkTree([...unmerged, ...refused, ...unstaged.dirty]);
+    return { modes, carried: carriedPast(headFlat, stage0, refused) };
+  } finally {
+    await lock?.release();
+  }
+};
+```
+
+- `updateIndexIfAble` writes when an entry was refreshed or the index has a racy timestamp, and
+  only releases otherwise: git's `repo_update_index_if_able` rule, which `status` already follows.
+  Where it lives is candidate 9.
+- `unstagedChangePaths` (the `--continue` check, `rebase.ts:1496`) reads `scanUnstaged(…).dirty`
+  and writes nothing, as today: that path already matches.
+- `assertCleanWorkTree` (pull's check) is `cleanWorkTreePreflight`, so the pull gets the fix with no
+  edit of its own. pull then runs the check a second time through `rebaseRun`, as git's pull and
+  rebase each do.
+- The optional lock is released before the checkout of `onto` takes the index lock.
+- No new refusal, no new error code, no type change: `WorkTreePreflight` and every public signature
+  stay. A held lock logs today's `REFRESH_SKIPPED` warning through `ctx.logger`, as `status` does.
+
+**Spike.** A copy of the base source with only this edit ran matrix A (40 of 40 match), matrix B
+(every cell), the refusal cell (`diff-files`: `a`, as git) and the pinned cell (consumer 6 × rdc: no difference). Together with the writer edit,
+the four rebase consumers matched on all 172 cells.
+
+**Performance.** No blob read, no conversion and no `lstat` per file is added: `compareAndRefresh`
+already returns the refreshed entry, and the check only keeps it. Each run adds one
+`writeExclusive` of `index.lock` and its removal. It writes the index once when an entry drifted or
+the index is racy, which is the write git does. On a drifted tree, that write saves the reset
+step's rewrite of every drifted file. D-7 binds a gate on work git does on a hot path; whether
+this one-per-run write needs its bench pair is candidate 8.
+
+**Commit plan.**
+
+1. `fix(merge): …`, the writer rule (R-1403, R-1405), with its unit and interop rows.
+2. If candidate 9 picks the shared helper: `refactor(status): …`, moving `updateIndexIfAble` with no
+   change in behaviour; the `status-refresh` suite stays green.
+3. `fix(rebase): …`, the write-back (R-1409), red first with the rows below. No `!`: it changes
+   bytes and stat data only, with no type change and no new throw (D-6).
 
 ### Return shape and refusals (brief item 4)
 
@@ -312,9 +498,11 @@ does not apply.
 | Refusals | none new. The untracked refusal is the existing pre-flight's, unchanged |
 | `ApplyMergeResult`, `MergeEnding`, `WorktreeRefusal` | unchanged |
 | Exported signatures | unchanged. `findWouldOverwrite` and `applyMergeToWorktree` are not in `reports/api.json` |
+| The rebase fix | no new refusal, no error code, no type change. `cleanWorkTreePreflight` and `WorkTreePreflight` are internal and keep their shape; `unstagedDirty` is private |
 
 A call that threw now returns `conflict`. Under D-6 this is a verdict change: `fix(merge):`, no
-`!` (R-1405).
+`!` (R-1405). The rebase fix changes work-tree bytes and index stat data only: `fix(rebase):`, no
+`!` (D-6).
 
 ## Decision candidates
 
@@ -327,13 +515,16 @@ Settled:
 | 3 | Is the commit breaking | **R-1405:** `fix(merge):`, no `!` (D-6) |
 | 4 | Which reproduced shapes the change pins | **R-1406:** every shape on the writer line (rr, sc, rdl, and rda, which the full matrix found), with a control row per streamed shape (D-5) |
 | 5 | `removeHiddenDirectories` under the writer rule | **R-1407:** it stays; removed only if a surviving mutant proves it redundant and every R-1366/R-1368 row stays green |
+| 6 | How the 505 interop rows are laid out | **R-1408:** three files by consumer family (merge, over a virtual base and pull; the replays with the skip-worktree rows; the rebases), so they run in parallel. Refused: one file; folding the rows into `merge-file-directory-rename-interop.test.ts` |
+| 7 | The `rebase -r, at a merge` × rdc mismatch | **R-1409, against the previous draft's recommendation:** fold the fix into this change; the row compares every file (D-11). Refused: a narrowed comparison plus a ledger entry; dropping the row |
 
 Open:
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| 6 | How the 505 interop rows are laid out | **a.** Three files by consumer family: the eponymous suite (merge, over a virtual base, pull), `…-replays-interop.test.ts` (cherry-pick, revert, stash apply, stash pop, plus the 32 skip-worktree rows), `…-rebases-interop.test.ts` (rebase, `rebase -r` ×2, pull `--rebase`). **b.** One eponymous file holding every row. **c.** Fold the rows into `merge-file-directory-rename-interop.test.ts` | **a** | Rows run serially inside a file: `runTsgit` fakes `Date` globally, so `describe.concurrent` is unsafe. One file is 3 to 5 minutes serial (measured below), the long pole of the integration project. Three files run in parallel at about 1 to 1.7 minutes each. c makes a large suite larger and mixes two subjects |
-| 7 | How the matrix pins `rebase -r, at a merge` × rdc, which mismatches git on `keep` and `z/keep` whatever the occupant | **a.** Keep the row; compare `stopState` without `keep` and `z/keep` for that row only, and record the gap in `docs/known-divergences.md`. **b.** Filter the row out of the array (never `skipIf`) and record the gap. **c.** Fold a fix of the rebase checkout into this change | **a** | a still pins what the row is for: the ignored file goes and the stop matches. The mismatch is outside the writer and outside the perimeter; until shown above the filing bar of R-1170, the ledger is its home. b loses the occupant pin for that cell. c is scope inflation: another seam, another behaviour, not on the writer line |
+| 8 | Perf gate for the clean-tree write-back | **a.** No new bench row: state in the PR that no per-file work is added. **b.** A D-7 pair: a bench row for the rebase start on a fixture where every entry drifted, beside a same-process floor twin (`readIndex`, the clean-tree scan, one index write). **c.** Gate the rebase start against main | **a** | D-7's trigger is new work on a hot path. The added work is one lock file per run and one index write when an entry drifted or the index is racy. It is bounded by the scan the same check already does, since that scan reads every drifted file. On a drifted tree it removes the reset step's rewrites. c is what D-7 forbids |
+| 9 | Where git's "write the index if able" rule lives | **a.** Move `updateIndexIfAble` from `status.ts` to `commands/internal/refresh-index.ts`, beside `refreshAndWriteIndex`, with the signature `(lock: IndexLock \| undefined, index, refreshed, verified)`; `status` and the clean-tree check share it. **b.** A second copy in `clean-work-tree.ts`. **c.** Rebuild the clean-tree check on `scanTrackedEntries` so it reuses status's whole scan | **a** | One git rule (`repo_update_index_if_able`: write on a refreshed entry or a racy index), one home. b duplicates the racy test, and a later fix would land in one copy only. c changes the check's verdict path (`compareAndRefresh` with its submodule and leading-path scope) for no pinned gain |
+| 10 | Where the two new consumers of the fix's rows live (`rebase -i`, pull `--rebase=merges`) | **a.** Local `Consumer` values in the fix's own interop file; the harness lists stay as they are. **b.** Add them to `REPLAYS` and `PULLS`, so D-10 also runs the 43-row occupant matrix for them (+86 rows). **c.** Leave them out and pin only the consumers the harness already lists | **a** | D-2 and D-5 ask for one pin per consumer of the edited seam, which a covers. b grows the writer matrix for consumers the writer brief never named; it can be its own choice later. c leaves two confirmed consumers of the same function without a pin, against D-5 |
 
 ## Test strategy
 
@@ -356,7 +547,7 @@ POSIX-only: `bothWays` already drops link rows off POSIX, and the smudge rows ar
 `POSIX` the same way. The row arrays are built with `flatMap` over `CONSUMERS` and filtered, never
 gated with `describe.skipIf(...).each`, which `check:test-pyramid` does not read.
 
-| File (candidate 6a) | Consumers | Rows |
+| File (R-1408) | Consumers | Rows |
 |---|---|---|
 | `merge-conflict-over-ignored-directory-interop.test.ts` | merge, over a virtual base, pull | 3 × 43 = 129 |
 | `merge-conflict-over-ignored-directory-replays-interop.test.ts` | cherry-pick, revert, stash apply, stash pop | 4 × 43 = 172, plus 32 skip-worktree rows = 204 |
@@ -378,7 +569,8 @@ distinct `unique` line.
 - For the `-` cells, the ignored file is also asserted absent from the peer, so a row cannot pass
   by both tools keeping it.
 - The rrx rows assert no residue: the half-way state.
-- `rebase -r, at a merge` × rdc: as candidate 7 decides.
+- `rebase -r, at a merge` × rdc compares every file, `keep` and `z/keep` included, like every other
+  row (R-1409, D-11). It is red until the rebase fix lands.
 
 **The 32 skip-worktree rows** (stash apply and stash pop × 4 arms × 4 directory occupants). They
 need their own build: `keep` and `p` committed, the stash stored as `stashTheSide` does, then
@@ -398,8 +590,29 @@ cells fail at once), 4 vitest workers, on this machine (macOS, git 2.56.1):
 
 Per consumer the mean runs from 0.30 s (cherry-pick) to 0.79 s (`rebase -r, at a merge`); the
 rebases and the pulls are the slow half. Estimate for 505 rows: 3 to 5 minutes serial in one file;
-with candidate 6a, about 1 to 1.7 minutes per file, run in parallel. A row that times out under
+with R-1408's three files, about 1 to 1.7 minutes per file, run in parallel. A row that times out under
 foreign load is rerun alone before it is called red.
+
+**The rebase fix rows: `test/integration/clean-work-tree-refresh-interop.test.ts`** (eponymous
+with the edited module; its own `@proves` header, `bucket: cross-tool-interop`). They use
+`runBoth` from the twin harness. The `prepare` callback runs in both copies: `git update-index -q
+--refresh` (so both start from the same fresh index; without it tsgit's `cp` copy is drifted and
+git's is not), then sets the start state. Consumers: `rebase`, `rebase -r, at a pick`,
+`rebase -r, at a merge`, pull `--rebase` from the harness, plus `rebase -i` and pull
+`--rebase=merges` as local consumers (candidate 10).
+
+| Rows | Start state | Count | Asserts |
+|---|---|---|---|
+| keep the bytes | `keep` and `z/keep` touched to one fixed later mtime; the upstream alone brings the conversion (in `main` for the `forked` and `pulled` builds; in `base` for `recreated`, whose `topic` holds none of `base`'s files): `* text eol=crlf`; `core.autocrlf=true` set in `prepare`; `* ident` with `keep` holding `$Id$`; `* filter=x` naming the tracked files, not `.gitattributes` (`filter.x.smudge`/`clean` = `tr`, POSIX-filtered like the other filter rows) | 6 consumers × 4 conversions = 24: red today for the three with a `reset` step (`rebase -r` ×2, pull `--rebase=merges`), green controls for the other three (`rebase -i` runs git's generated todo, `sequence.editor=true`) | `[exitCode, outcome]` = `[0, 'rebased']`; `stopState` (`pullState` for the pulls) equal, every file compared; `keep` asserted equal to the bytes written at checkout (`keep\n`, `keep $Id$\n`), so a row cannot pass by both tools rewriting |
+| write back before refusing | `keep` touched as above, `a` edited | 6 | git rc (1 for the rebases, 128 for pull `--rebase=merges`, the pull rc pinned per row) and `WORKING_TREE_DIRTY { localChanges: ['a'], untracked: [] }`; `git diff-files --name-only` equal in both copies and equal to `['a']` |
+| a held lock | as the refusal rows, plus an `index.lock` created in both copies | 1 (`rebase -r`) | both refuse; `diff-files` equal to `['a', 'keep']` in both (git does not write either); the lock is still there in both |
+| controls that already match | `rebase -r --autostash` and pull `--rebase=merges --autostash`, `keep` touched, `a` edited, eol | 2 | equal `stopState`; `keep` keeps `keep\n` |
+
+33 rows. The held-lock row pins `acquireOptionalIndexLock` returning `undefined`. Its git side is
+pinned: with `index.lock` present, `rebase -r onto` refuses (rc 1, `You have unstaged changes`),
+`diff-files` still lists `a keep`, and the lock is still there. tsgit gives the same today and
+under the spike, so that row passes before and after the fix: it guards the lock arm, it is not a
+red row.
 
 ### Unit rows
 
@@ -422,15 +635,41 @@ the merge-worktree-write suite: a conflict stop with an ignored-only directory a
 returns `conflict` and leaves no directory. One row per arm: merged bytes, symlink, and an in-core
 conversion (`core.autocrlf=true`). Assert data, not error classes.
 
+**`test/unit/application/commands/internal/clean-work-tree.test.ts`** (memory adapter; seed a
+same-bytes rewrite later than the index as `status-refresh.test.ts` does). Through
+`cleanWorkTreePreflight`:
+
+- Given a committed file rewritten with the same bytes after the index, When the check runs, Then
+  it returns and `readIndex` gives that entry the file's new mtime and size.
+- Given the same drift plus an unstaged edit of another file, When the check runs, Then it throws
+  `WORKING_TREE_DIRTY { localChanges: ['a'], untracked: [] }` (try/catch on `.data`) and the index
+  on disk already carries the refreshed entry.
+- Given `index.lock` present, When the check runs, Then it returns, the index bytes are unchanged
+  and the lock file is still there.
+- Given no drift and no racy entry, When the check runs, Then the index bytes are unchanged.
+- Given an entry racy against the index mtime and unchanged content, When the check runs, Then the
+  index is written as `status`'s racy write-back writes it (the same assertions as
+  `status-refresh.test.ts`).
+- The existing rows stay; `unstagedChangePaths` still reports and writes nothing (one row: drift
+  plus no edit leaves the index bytes unchanged).
+
+Assert the index and the files, not call counts (lesson 011). If candidate 9 picks a, the helper
+gets its rows in `test/unit/application/commands/internal/refresh-index.test.ts` (written on a
+refreshed entry, written on a racy index, released with no write otherwise, nothing at all with no
+lock), and `status-refresh.test.ts` stays as it is.
+
 ### Gates
 
-- **Mutation:** one narrowed bucket, `write-working-tree-file.ts` against its eponymous suite,
-  concurrency 1. Hand-verify each survivor and timeout over the full covering set. A survivor on
+- **Mutation:** one narrowed bucket at concurrency 1: `write-working-tree-file.ts` and
+  `clean-work-tree.ts` (plus `refresh-index.ts` under candidate 9a) against their eponymous suites.
+  Hand-verify each survivor and timeout over the full covering set. A survivor on
   `removeHiddenDirectories` follows R-1407.
 - **Property tests:** none. No parser, decoder, matcher or serializer is touched. The round-trip and
-  grammar lenses do not apply to an occupant-clearing step.
-- **Coverage:** every new branch (directory, other occupant, absent) is reached by an example row
-  above. No branch is reached only by a property test.
+  grammar lenses do not apply to an occupant-clearing step or to an index write-back, which has no
+  grammar of its own.
+- **Coverage:** every new branch is reached by an example row above: directory, other occupant and
+  absent in the writer; refreshed, racy, nothing to write and no lock in the write-back. No branch
+  is reached only by a property test.
 
 ## Out of scope
 
@@ -443,7 +682,12 @@ conversion (`core.autocrlf=true`). Assert data, not error classes.
   for free. The twin harness lists no octopus consumer, so D-10 does not reach it.
 - **The wording of git's refusal** ("Updating the following directories would lose untracked
   files in them") is display (R-249). The data (`untracked: ['q']`) already matches.
-- **`rebase -r, at a merge` under `* text eol=crlf` rewrites unchanged files with CRLF** where git
-  keeps their LF bytes. Occupant-independent, at cfb53d39 too. Reported outside the perimeter;
-  candidate 7 covers only how its matrix row is pinned.
+- **A smudge filter that also rewrites `.gitattributes`.** With `* filter=x` and `filter.x.smudge =
+  tr a-z A-Z`, the work-tree `.gitattributes` reads `* FILTER=X`. A rebase pick then writes the
+  added file `s` as the blob holds it (`s`) where git writes `S`. Not traced; the likely reason is
+  that git reads the attributes from the index and tsgit from the work-tree copy. Not the
+  clean-tree refresh: it shows with or without that fix, so it needs another fix and is not
+  designed here; reported to the caller as a new edge. Proof: matrix B's filter column, the
+  `s` field of `stopState`, in `rebase` and `rebase -r, at a pick`. The two pulls also differ outside
+  `keep` in that column; which field was not inspected.
 - **`p.stash.<random>`**: already in `docs/known-divergences.md`.
