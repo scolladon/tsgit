@@ -4,9 +4,10 @@
 > Brief: backlog 32.112 (row 4a4b). A conflict stop that writes a file where a directory holds
 > only ignored files throws `DIRECTORY_NOT_EMPTY` from inside the write wave. git removes the
 > ignored files and stops on the conflict.
-> Status: revised against R-1403 to R-1416, D-10 and D-11; full matrix pinned for 11 consumers;
-> the folded rebase fix (R-1409) and the folded attributes fix (R-1413) traced, pinned against
-> git 2.56.1 and spiked; the attributes fix reaches every two-way write (R-1414);
+> Status: revised against R-1403 to R-1417, D-10 and D-11; full matrix pinned for 11 consumers;
+> the folded rebase fix (R-1409), the folded attributes fix (R-1413) and the folded
+> skipped-changes fix (R-1417) traced, pinned against git 2.56.1 and spiked; the attributes fix
+> reaches every two-way write (R-1414); the sibling attribute providers probed (lesson 038);
 > self-reviewed ×3
 
 ## Context
@@ -69,6 +70,8 @@ Rulings on the touched paths, and how this design relates to each:
 | **R-1411** | git's write-the-index-if-able rule lives in one helper shared by `status` and the clean-tree check, moved first in a behaviour-preserving commit | Candidate 9, settled |
 | **R-1412** | `rebase -i` and pull `--rebase=merges` are local consumers of the clean-tree refresh interop file | Candidate 10, settled |
 | **R-1413** | A file a rebase pick adds is converted with the attributes git reads for it when a smudge filter has rewritten the work-tree `.gitattributes`; folded; the filter rows smudge every path | Candidate 11, settled. Designed in "The folded attributes fix". The traced cause is shared by every two-way write, not only rebase picks: candidate 12 |
+| R-1414 to R-1416 | The reach, the interop file and the perf treatment of the attributes fix | Candidates 12 to 14, settled |
+| **R-1417** | The checkout of a skip-worktree path that a stash apply changes reads `.gitattributes` from the work tree first, the index as fallback; folded | Candidate 15, settled. Designed in "The folded skipped-changes fix" |
 | R-1079, R-1085 | The abort and refusal callers of the checkout write; a replay refusal is a typed outcome | Not touched: the reset step and its refusal stay as they are; only the index it reads changes |
 | R-1265 | The stat-check policy rides beside the executable-bit policy | Not touched: the clean-tree check keeps `compareAndRefresh` and its policies |
 | R-931, R-932 | A refused streamed write leaves git's empty file | Not touched: `writeStreamedBlob` stays as is |
@@ -90,7 +93,7 @@ gate on work git itself does), D-10 (the full matrix for every consumer the harn
 (a divergence the change's own rows expose is folded with its own pins; a row is never narrowed
 around it).
 
-Lessons that bind: 079 (probe each exempt path with an untracked file, an ignored file and a
+Lessons that bind: 038 (every sibling caller of `buildAttributeProvider` is probed from the primitive, not assumed: the "Sibling attribute providers" table), 079 (probe each exempt path with an untracked file, an ignored file and a
 directory, through both writers: the matrix does), 083 (the `clearOccupant` comment claims git's
 `checkout_entry`; the rows pin it on hostile input: a nested ignored file, an ignored directory),
 086 (do nothing extra when no directory is met).
@@ -118,6 +121,11 @@ directory, through both writers: the matrix does), 083 (the `clearOccupant` comm
    (today's `index-first` fallback, unchanged and not re-pinned by this design). This
    covers a work-tree copy edited, deleted, or rewritten by its own smudge filter, for a smudge
    filter, `text eol=crlf` and `ident`, in every consumer of that write.
+9. When a clean stash apply checks out a skip-worktree path the stash changed (stash apply, stash
+   pop, and the autostash a `merge --autostash` or `rebase --autostash` applies), the file is
+   converted with the work-tree `.gitattributes` first and the merged index copy only where the
+   work tree holds none, as git does: for a smudge filter (on named paths and on `*`),
+   `text eol=crlf` and `ident`, also when the stash itself changes `.gitattributes`.
 
 ## Design
 
@@ -582,7 +590,10 @@ So the rule: **every writing command reads `.gitattributes` from the index it is
 work-tree copy does not decide while the index holds one.** That holds for a `.gitattributes` the
 operation changes and for one HEAD and the target agree on, at a clean write and at a conflict
 stop. A rebase refuses an edited or deleted copy as an unstaged change; only a copy that is
-stat-clean yet different (the self-smudged one) reaches its picks.
+stat-clean yet different (the self-smudged one) reaches its picks. Two steps keep git's check-in
+order instead, the work tree first: a path restore (`checkout -- <path>`), and the checkout of a
+skip-worktree path a clean stash apply changed. Both are pinned below ("Sibling attribute
+providers" and R-1417).
 
 **tsgit at cfb53d39, the same cells.**
 
@@ -667,6 +678,158 @@ pass. It ships with no bench row (R-1416).
 **Return shape.** No new refusal, error code or type: the fix changes work-tree bytes only. Under
 D-6 it is not breaking: `fix(checkout):`, no `!`.
 
+**Sibling attribute providers (lesson 038).** `checkoutDirection` is not the only caller of
+`buildAttributeProvider` that picks a store order. Each sibling was probed against git 2.56.1 and
+tsgit at the base, with the work-tree and index copies of `.gitattributes` disagreeing (index has
+the rule and the work tree drops it; the work tree adds it; the work-tree copy deleted):
+
+| Provider | Direction today | git's order, pinned | Cells | Class |
+|---|---|---|---|---|
+| `checkoutDirection`, whole-tree branch (`materialize-tree.ts:431`) | `index-first` over the written entries | the result index first | this section | confirmed, folded (R-1413) |
+| `checkoutDirection`, path-restore branch (`paths !== undefined`) | `worktree-first` | the work tree first, the index as fallback: `checkout -- f` under index `* text eol=crlf` writes `a\n` when the work tree drops the rule, `a\r\n` when it adds it or is deleted | 4 (drops, adds, deleted, control) | already-matches. Already pinned by `eol-conversion-interop.test.ts`, describes `When f.txt is restored with index eol=crlf and work tree eol=lf` and `When the work tree .gitattributes is deleted and f.txt is restored` |
+| `untrackedWriter` (`stash.ts`, near 1163-1175), the untracked restore | `index-first` over the stash's untracked tree only | the work-tree copy only | 3 | already-matches: the lookup holds no tracked `.gitattributes`, so it falls through to the work tree as git does. Not probed: an untracked set that itself holds a `.gitattributes` (how to prove: `stash push -u` of an untracked `.gitattributes` = `* text eol=crlf` beside an untracked file it converts, then `stash apply`, compared with git) |
+| `buildContentMerger`, `merge=union` and `conflict-marker-size` (`build-content-merger.ts`, near 212) | none (work tree only) | the work-tree copy only, in merge, cherry-pick and stash apply | 21 (`* merge=union` and `* conflict-marker-size=20` × the 3 modes, plus a union cell with no index copy, × the 3 commands) | already-matches |
+| `buildNormalizer`, `-X renormalize` (`build-content-merger.ts:86`) | `index-first` over `renormalizeAttributeLookup` (the root file of the three trees, merge-ort's pick) | the trees' copy first; the work-tree copy only when no tree holds one | 6 (below) | already-matches |
+| `checkOutSkippedChanges` (`check-out-skipped-changes.ts:21-28`) | `index-first` over the merged index | the work tree first, the merged index as fallback | next section | confirmed, folded (R-1417) |
+
+The `-X renormalize` cells: `f` = `a\r\nb\r\nc\r\n` at the base; `main` writes `A\nb\nc\n`; `side`
+writes `a\r\nb\r\nC\r\n`; `merge -X renormalize side` from `main`. A clean result (`A\nb\nC\n`)
+means `* text=auto` governed; a conflict means it did not.
+
+| Trees' copy | Work-tree copy | git 2.56.1 | tsgit at the base |
+|---|---|---|---|
+| none tracked | none | conflict, rc 1 | same |
+| none tracked | `* text=auto` (untracked) | clean | same |
+| `main` holds `* text=auto` | `# none` | clean | same |
+| `main` holds `* text=auto` | deleted | clean | same |
+| `main` holds `* text=auto` | the same | clean | same |
+| `main` holds `# none` | `* text=auto` | conflict, rc 1 | same |
+
+### The folded skipped-changes fix: work tree first (R-1417)
+
+**Trace.** A clean `stash apply` without `--index` ends in `settleCleanIndex`
+(`src/application/commands/stash.ts:1501`), which calls `checkOutSkippedChanges(ctx,
+newIndexEntries, currentIndex.entries)` (`:1512`). git's matching step is
+`unstage_changes_unless_new` step 2: a path the merge changed but left skip-worktree is checked out
+with `checkout_entry`, which reads attributes in git's default (check-in) direction.
+
+```
+settleCleanIndex                          stash.ts:1501
+ └> checkOutSkippedChanges                commands/internal/check-out-skipped-changes.ts:51
+     └> createWriter(ctx, merged)         :21
+          buildAttributeProvider(ctx, { kind: 'index-first', index: attributeBlobLookup(merged) })   :24
+          -> the merged index copy wins; the work-tree copy only where the index has none
+git 2.56.1: the work-tree copy wins; the index copy only where the work tree has none
+```
+
+The traced symbol is `createWriter` in
+`src/application/commands/internal/check-out-skipped-changes.ts:21-28`, line 24. The order git
+uses is an existing kind: `worktree-first` in `AttributeDirection`
+(`src/application/primitives/internal/read-gitattributes.ts:147-150`), which `dirReaderFor`
+maps to `firstOf(workTreeDirReader, indexDirReader(index))`. It already serves the path-restore
+branch of `checkoutDirection` and `buildCheckinAttributeProvider`. No new kind, no type change.
+
+The same call is reached by every autostash apply: `applyAutostash` (`stash.ts:1367`) runs
+`applyStashCommit` and so `settleIndex` → `settleCleanIndex`. Its callers are
+`rebase --autostash` (`rebase.ts`), `merge --autostash` through `applyMergeAutostash` (`commit.ts`,
+`merge.ts`) and `merge --abort` (`abort-merge.ts`).
+
+**git's rule, pinned.** Real git 2.56.1, scrubbed `GIT_*`, `HOME` isolated, signing off. Seed per
+cell: `.gitattributes`, `keep` = `keep\n` and `p` = `x $Id$\n` committed; `p` changed to
+`y $Id$\n` and stashed (`stash push`); `update-index --skip-worktree p`; `rm p`; then the mode;
+`update-index -q --refresh`; then `stash apply` or `stash pop`. `filter.x.smudge = tr a-z A-Z`
+in the repository config. Conversions: `* text eol=crlf`, `* ident`, `p filter=x` (named path),
+`* filter=x` (every path, `.gitattributes` included). Modes:
+
+| Mode | Index copy | Work-tree copy |
+|---|---|---|
+| drops | the rule | `# none` (unstaged edit) |
+| adds | `# none` | the rule (unstaged edit) |
+| deleted | the rule | removed (unstaged deletion) |
+| control | the rule | the same |
+| stash adds | `# none`; the stash changes it to the rule together with `p` | as committed |
+| stash drops | the rule; the stash changes it to `# none` together with `p` | as committed |
+
+`p` after the command, git 2.56.1 (`S` = smudged `Y $ID$\n`, `crlf` = `y $Id$\r\n`, `Id` =
+`y $Id: <oid> $\n`, `raw` = `y $Id$\n`), the same for `stash apply` and `stash pop`:
+
+| Conversion | drops | adds | deleted | control | stash adds | stash drops |
+|---|---|---|---|---|---|---|
+| `* text eol=crlf` | raw | crlf | crlf | crlf | crlf | raw |
+| `* ident` | raw | Id | Id | Id | Id | raw |
+| `p filter=x` | raw | S | S | S | S | raw |
+| `* filter=x` | raw | S | S | S | raw | refuse, rc 128 |
+
+So the rule: **the checkout of a skip-worktree path that a stash apply changed reads each
+directory's `.gitattributes` from the work tree first, and from the merged index only where the
+work tree holds none. A `.gitattributes` the stash itself changes reaches it through the copy the
+apply's merge has just written.** Two `* filter=x` cells follow from that and are not a second
+rule: under stash adds, the merge writes `.gitattributes` through its own new rule, so the work
+tree holds `* FILTER=X`, which names no filter, and `p` stays raw (the self-smudged copy of
+R-1413). Under stash drops, the stash push's reset smudged `.gitattributes` to `* FILTER=X`, so
+the start is dirty and both tools refuse with `STASH_APPLY_WOULD_OVERWRITE { paths:
+['.gitattributes'] }`: that cell never reaches the step.
+
+An autostash cannot carry an unstaged disagreement to the step: the edit or deletion is part of
+the autostash itself and comes back with it. Two cells pin that, from `main` with a staged
+`p` = `y $Id$\n`, `p` skip-worktree and absent, and an upstream `u` that adds a file; each runs
+`merge --autostash u` and `rebase --autostash u`:
+
+| Mode | git 2.56.1 | tsgit at the base |
+|---|---|---|
+| drops under `* text eol=crlf` (the autostash takes the work-tree edit) | raw, `.gitattributes` = `# none` | same |
+| the staged change also sets `.gitattributes` to `* filter=x` | raw, `.gitattributes` = `* FILTER=X` | `S`: diverges |
+
+**tsgit at the base, the same cells.**
+
+| Cells | tsgit | Class | Impact |
+|---|---|---|---|
+| drops, adds × 4 conversions × stash apply, stash pop (16) | `p` converted by the index copy | confirmed | wrong-result |
+| stash adds × `* filter=x` × stash apply, stash pop (2) | `p` smudged by the merged index copy | confirmed | wrong-result |
+| the self-smudged autostash × `merge --autostash`, `rebase --autostash` (2) | `S` | confirmed | wrong-result |
+| deleted, control × 4 conversions; stash adds and stash drops × the other three conversions; × stash apply, stash pop (28) | as git | already-matches | none |
+| stash drops × `* filter=x` × stash apply, stash pop (2) | the same refusal | already-matches; does not reach the step | none |
+| drops autostash × `merge --autostash`, `rebase --autostash` (2) | as git | already-matches | none |
+
+Every divergent cell differs on `p` alone: `ls-files -s -v` (stages, ids, the cleared
+skip-worktree bit), `.gitattributes`, `keep` and the stash list match. No data is lost: the blob is
+right and a later checkout writes git's bytes. The setup is rarer than the carried case (a
+skip-worktree path, a stash that changes it, and a disagreeing `.gitattributes`), but each part is
+ordinary sparse-checkout use, so the tag stays wrong-result.
+
+**Spike.** A scratch copy of the base `src/` with only line 24 edited to `kind: 'worktree-first'`:
+52 of 52 cells match git on the whole state compared above (20 red at the base). The fix needs
+neither the writer rule, the attributes fix nor the rebase fix.
+
+**The fix.**
+
+```ts
+// check-out-skipped-changes.ts
+const createWriter = (ctx: Context, merged: ReadonlyArray<IndexEntry>): WorkingTreeWriter =>
+  createWorkingTreeWriter(ctx, {
+    provider: lazily(() =>
+      buildAttributeProvider(ctx, { kind: 'worktree-first', index: attributeBlobLookup(merged) }),
+    ),
+    settings: lazily(() => readEolSettings(ctx)),
+    limiter: limiterFor(ctx, 'cpuBound'),
+  });
+```
+
+- One literal changes. `merged` stays the fallback lookup: it is the index the step produces, and
+  git's fallback is the index in memory at that point.
+- The doc comment of `checkOutSkippedChanges` names git's step and stays true. A why-comment on the
+  direction is not needed: the kind's name says it, and the rows pin it.
+- `checkOutSkippedChanges` keeps its signature; `createWriter` is private. No exported signature,
+  type, refusal or error code changes. `reports/api.json` is untouched.
+
+**Performance.** No pass, read or `lstat` is added per entry. The provider is still built lazily,
+only when a skipped change is written, and still reads each directory's `.gitattributes` once; it
+now tries the work-tree file before the blob, where it tried the blob first. The path runs only
+when a stash apply changes a skip-worktree path, never on a hot path. No bench row: D-7's
+counter-case (no per-entry work, once per command run) applies.
+
+**Return shape.** Work-tree bytes only. Under D-6 it is not breaking: `fix(stash):`, no `!`.
+
 ### Commit plan
 
 1. `fix(merge): …`, the writer rule (R-1403, R-1405), with its unit and interop rows.
@@ -675,6 +838,14 @@ D-6 it is not breaking: `fix(checkout):`, no `!`.
 3. `fix(checkout): …`, the attributes fix (R-1413), red first with its unit rows and its interop
    file. No `!` (D-6).
 4. `fix(rebase): …`, the write-back (R-1409), red first with the rows below. No `!` (D-6).
+5. `fix(stash): …`, the skipped-changes checkout reads the work tree first (R-1417), red first with
+   its unit rows and its interop file. No `!` (D-6).
+
+The skipped-changes fix has no row dependency on commits 1 to 4: its spike was the base source
+with that one edit. Its rows reach no conflict (commit 1). The bytes of `p` are the write of
+`checkOutSkippedChanges` (the one-line spike flips all 20 red cells), so the carried lookup of
+commit 3 decides none of them. The `rebase --autostash` rows start from a staged change the
+autostash takes, with no drifted stat (commit 4). So it goes last and lands green alone.
 
 The attributes fix comes before the rebase fix, not after it. The rebase fix's filter rows smudge
 every path and compare the whole state (R-1413, D-11), so they need both fixes; placed third, the
@@ -691,10 +862,12 @@ attributes fix lets commit 4 land green. The attributes rows do not need the reb
 | Exported signatures | unchanged. `findWouldOverwrite` and `applyMergeToWorktree` are not in `reports/api.json` |
 | The rebase fix | no new refusal, no error code, no type change. `cleanWorkTreePreflight` and `WorkTreePreflight` are internal and keep their shape; `unstagedDirty` is private |
 | The attributes fix | no new refusal, no error code, no type change. `checkoutDirection` is private; `materializeTree` and `MaterializeTreeOpts` keep their shape |
+| The skipped-changes fix | no new refusal, no error code, no type change. `createWriter` is private; `checkOutSkippedChanges` keeps its signature; `AttributeDirection` gains no kind |
 
 A call that threw now returns `conflict`. Under D-6 this is a verdict change: `fix(merge):`, no
 `!` (R-1405). The rebase fix changes work-tree bytes and index stat data only: `fix(rebase):`, no
 `!` (D-6). The attributes fix changes work-tree bytes only: `fix(checkout):`, no `!` (D-6).
+The skipped-changes fix changes work-tree bytes only: `fix(stash):`, no `!` (D-6).
 No breaking change in this design.
 
 ## Decision candidates
@@ -717,8 +890,14 @@ Settled:
 | 12 | How far the attributes fix reaches | **R-1414:** the shared seam; every two-way write reads a carried `.gitattributes` from the index, with a pin per consumer (D-2, D-5). Refused: the rebase picks only, behind a flag; dropping the fold |
 | 13 | Where the attributes fix's interop rows live | **R-1415:** one new file, `test/integration/carried-attributes-interop.test.ts`, the 11 harness consumers plus `checkout`, `rebase -i` and pull `--rebase=merges` as local consumers. Refused: a split by consumer family; the eol and filter interop files |
 | 14 | Perf gate for the attributes fix | **R-1416:** no bench row; the PR states the measurement (0.76 ms per 100,000 carried entries). Refused: a binary search of the carried entries; a bench pair |
+| 15 | The skipped-changes checkout's attribute order | **R-1417:** fold it; the work tree first, the index as fallback, as git does. Refused: a ledger entry in `docs/known-divergences.md`; stopping to regroup before planning |
 
-Open: none.
+Open:
+
+| # | Choice | Options | Recommendation |
+|---|---|---|---|
+| 16 | Where the skipped-changes interop rows live | A. A new file, `test/integration/check-out-skipped-changes-interop.test.ts`, eponymous with the edited module, its own seed (the pattern of `skip-worktree-uptodate-interop.test.ts`) and `stopState` from the twin harness. B. Add them to `carried-attributes-interop.test.ts` (R-1415), whose modes they share. C. Add them beside the 32 skip-worktree rows of the replays file | **A.** The rows share no build with either file: R-1415's rows add `s` through the twin harness history, and the replays file's skip-worktree rows test a directory occupant, not attributes. An eponymous file follows the clean-tree file's precedent and runs in parallel |
+| 17 | Which autostash consumers the rows pin | A. `merge --autostash` and `rebase --autostash`, the two probed, × the two reachable modes (4 rows). B. A, plus pull `--autostash` and the merge autostash a conflicted merge's `commit` or `merge --abort` applies. C. None: the autostash runs the same `settleCleanIndex` call as stash apply | **A.** D-5 asks a pin per consumer of the seam. The two probed consumers cover the two families (the merge autostash ref and the rebase autostash); the others reach the same `applyAutostash(ctx, w)` call with no step of their own between it and the seam. B adds rows that cannot fail apart from A's, and they were not probed |
 
 ## Test strategy
 
@@ -850,6 +1029,42 @@ probes ran; over a virtual base, pull and `rebase -i` are expected red by the sh
 the incoming controls, the rebase refusals, the conflict controls, and `rebase -r, at a merge`
 (it matched on `s` in matrix B), which guard the seam.
 
+**The skipped-changes fix rows: `test/integration/check-out-skipped-changes-interop.test.ts`**
+(candidate 16, option A; its own `@proves` header, `bucket: cross-tool-interop`, a distinct
+`unique` line). Each row seeds one repository with `git` as the pinned matrix above does, copies it
+to the peer and the tsgit directory, runs real git in the peer and tsgit in the other, then compares.
+The seed and the skip-worktree setup follow `skip-worktree-uptodate-interop.test.ts`
+(`update-index --skip-worktree`, the file removed); `stopState` comes from
+`rename-twin-fixtures.ts`. `filter.x.smudge` is set in the seeded repository config, so both tools
+read it.
+
+| Rows | Consumers | Cells | Count |
+|---|---|---|---|
+| the stash matrix | `stash apply` (`repo.stash.apply()`), `stash pop` (`repo.stash.pop()`) | 4 conversions × 6 modes, as the pinned matrix | 2 × 24 = 48 |
+| the autostash rows (candidate 17, option A) | `merge --autostash u` (`repo.merge.run({ rev: 'u', autostash: true })`), `rebase --autostash u` (`repo.rebase.run({ upstream: 'u', autostash: true })`) | drops under `* text eol=crlf`; the staged `* filter=x` | 2 × 2 = 4 |
+
+52 rows. The `p filter=x` and `* filter=x` rows and the filtered autostash rows (26) are
+POSIX-filtered as the other filter rows are; the arrays are filtered, never gated with
+`describe.skipIf(...).each`.
+
+Assertions per row:
+
+- `[exitCode, outcome]` equals git's: rc 0 and `applied` / `popped` / `fast-forward` / `rebased`;
+  for stash drops × `* filter=x`, rc 128 beside `STASH_APPLY_WOULD_OVERWRITE { paths:
+  ['.gitattributes'], localChanges: ['.gitattributes'], untracked: [] }` (try/catch on `.data`).
+- `stopState` equal: every file, `.gitattributes` and `p` included, the index stages and flags, the
+  stash list.
+- `p` asserted equal to the bytes the pinned matrix gives for the cell (`y $Id$\n`,
+  `y $Id$\r\n`, `Y $ID$\n` or the `ident` expansion of `p`'s blob id), so a row cannot pass by
+  both tools reading the same wrong copy.
+- In drops, adds and deleted, `prepare` asserts the work-tree copy differs from the index copy
+  before the command, so a row cannot pass with no disagreement.
+
+Red at the base: drops and adds × 4 conversions × both stash commands (16), stash adds ×
+`* filter=x` × both (2), the staged `* filter=x` autostash × both (2): 20 rows. Green: the other 32,
+which guard the fallback (deleted), the agreeing copies (control), the stash's own
+`.gitattributes` (stash adds and stash drops) and the refusal.
+
 ### Unit rows
 
 **`test/unit/application/primitives/materialize-tree.test.ts`**, in the `materializeTree carrying
@@ -910,21 +1125,45 @@ gets its rows in `test/unit/application/commands/internal/refresh-index.test.ts`
 refreshed entry, written on a racy index, released with no write otherwise, nothing at all with no
 lock), and `status-refresh.test.ts` stays as it is.
 
+**`test/unit/application/commands/internal/check-out-skipped-changes.test.ts`** (the eponymous
+suite; memory adapter through `buildSeededContext`, its `writeBlob`, `entryOf`, `workPath` and
+`readWork` helpers; a work-tree `.gitattributes` written with `ctx.fs.write(workPath(ctx,
+'.gitattributes'), bytes)`), beside the existing `Given merged entries carrying a gitattributes
+blob that sets eol=crlf` describe (line 195):
+
+- Given the merged entries carry a `.gitattributes` blob = `* text eol=crlf\n` and the work tree
+  holds `.gitattributes` = `# none\n`, When a skipped change `a/f` = `a\nb\n` is checked out, Then
+  `a/f` reads `a\nb\n` (red today: `a\r\nb\r\n`).
+- Given the merged entries carry a `.gitattributes` blob = `# none\n` and the work tree holds
+  `* text eol=crlf\n`, When the same change is checked out, Then `a/f` reads `a\r\nb\r\n` (red
+  today: `a\nb\n`).
+- The existing row at line 195 (no work-tree copy, the merged blob sets `eol=crlf` → CRLF) stays
+  and guards the index fallback.
+
+Both new rows go green only with `worktree-first`: `index-first` turns both red, and the
+empty-string literal mutant reaches no case of `dirReaderFor`, so no row can write the expected
+bytes through it. Each asserts the file bytes, not call counts (lesson 011).
+
 ### Gates
 
 - **Mutation:** one narrowed bucket at concurrency 1: `write-working-tree-file.ts`,
   `clean-work-tree.ts`, `refresh-index.ts` (R-1411) and `materialize-tree.ts`, the last limited to
-  the lines of `checkoutDirection` and its call in `materializeTreeJudging`, each against its
-  eponymous suites (`materialize-tree*.test.ts` for the last). Hand-verify each survivor and
-  timeout over the full covering set. A survivor on `removeHiddenDirectories` follows R-1407.
+  the lines of `checkoutDirection` and its call in `materializeTreeJudging`, and
+  `check-out-skipped-changes.ts` (R-1417), each against its eponymous suites
+  (`materialize-tree*.test.ts` for `materialize-tree.ts`, `check-out-skipped-changes.test.ts` for
+  the last). Hand-verify each survivor and timeout over the full covering set. A survivor on
+  `removeHiddenDirectories` follows R-1407.
 - **Property tests:** none. No parser, decoder, matcher or serializer is touched. The round-trip and
-  grammar lenses do not apply to an occupant-clearing step, an index write-back, or the choice of
-  which index entries feed the attribute lookup: none has a grammar of its own. The attributes
-  parser and matcher, which have property suites, are not edited.
+  grammar lenses do not apply to an occupant-clearing step, an index write-back, the choice of
+  which index entries feed the attribute lookup, or the choice of which store a provider reads
+  first: none has a grammar of its own. The attributes parser and matcher, which have property
+  suites, are not edited.
 - **Coverage:** every new branch is reached by an example row above: directory, other occupant and
   absent in the writer; refreshed, racy, nothing to write and no lock in the write-back. The
   attributes fix adds no branch; its carried and empty-carried cases are both reached (the rows
-  above, and every existing row with no `headTree`). No branch is reached only by a property test.
+  above, and every existing row with no `headTree`). The skipped-changes fix adds no branch; both
+  arms of `firstOf` under `worktree-first` (a work-tree copy, none) are reached by its unit rows.
+  No branch is reached only by a property test.
 
 ## Out of scope
 
@@ -938,9 +1177,11 @@ lock), and `status-refresh.test.ts` stays as it is.
   octopus consumer, so D-10 does not reach it, and R-1415 gives it no row either.
 - **The wording of git's refusal** ("Updating the following directories would lose untracked
   files in them") is display (R-249). The data (`untracked: ['q']`) already matches.
-- **Other `index-first` providers built from a partial entry list** (`stash.ts:1170`,
-  `check-out-skipped-changes.ts:24`, `build-content-merger.ts:86`) were not probed. They are not
-  on the traced path and no cell reached them. A hunch only. How to prove it: a stash whose
-  untracked restore writes a file, with an unstaged edit of a `.gitattributes` the stash does not
-  touch, compared with git as the mode table above does.
+- **The sibling attribute providers** are no longer a hunch: each was probed (the table "Sibling
+  attribute providers"). `checkOutSkippedChanges` is folded (R-1417); the untracked restore, the
+  content merger's `merge=union` and `conflict-marker-size`, `-X renormalize` and the path restore
+  already match git and get no fix and no new row.
+- **Pull `--autostash` and the merge autostash applied by `commit` or `merge --abort`** reach the
+  skipped-changes fix through the same `applyAutostash` call as the two probed autostash
+  consumers. They are not probed and get no row unless candidate 17 picks option B.
 - **`p.stash.<random>`**: already in `docs/known-divergences.md`.
