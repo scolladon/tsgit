@@ -4,9 +4,9 @@
 > Brief: backlog 32.112 (row 4a4b). A conflict stop that writes a file where a directory holds
 > only ignored files throws `DIRECTORY_NOT_EMPTY` from inside the write wave. git removes the
 > ignored files and stops on the conflict.
-> Status: revised against R-1403 to R-1413, D-10 and D-11; full matrix pinned for 11 consumers;
+> Status: revised against R-1403 to R-1416, D-10 and D-11; full matrix pinned for 11 consumers;
 > the folded rebase fix (R-1409) and the folded attributes fix (R-1413) traced, pinned against
-> git 2.56.1 and spiked; the attributes fix reaches every two-way write (candidate 12, open);
+> git 2.56.1 and spiked; the attributes fix reaches every two-way write (R-1414);
 > self-reviewed ×3
 
 ## Context
@@ -662,7 +662,7 @@ The one new cost is the `isAttributesPath` test over each carried entry while th
 once per call. Measured in isolation: 0.76 ms median for 100,000 entries (Node, this machine). The
 same function already makes several passes of that size over the carried entries
 (`partitionCarry`, `keysOf`, `indexWithout`). git finds the file by a search of its index, with no
-pass. Whether D-7's bench pair applies is candidate 14.
+pass. It ships with no bench row (R-1416).
 
 **Return shape.** No new refusal, error code or type: the fix changes work-tree bytes only. Under
 D-6 it is not breaking: `fix(checkout):`, no `!`.
@@ -714,14 +714,11 @@ Settled:
 | 9 | Where git's "write the index if able" rule lives | **R-1411:** one helper in `commands/internal/refresh-index.ts`, shared by `status` and the clean-tree check, moved first in a behaviour-preserving `refactor(status):` commit. Refused: a second copy in `clean-work-tree.ts`; rebuilding the clean-tree check on the status scan |
 | 10 | Where `rebase -i` and pull `--rebase=merges` live | **R-1412:** local consumers of the clean-tree refresh interop file; the harness lists stay as they are. Refused: adding them to the harness lists (+86 occupant rows); leaving them without a pin |
 | 11 | The smudged-attributes edge of a rebase pick | **R-1413, against the previous draft and the session's recommendation:** fold it into this change; the clean-tree fix's filter rows smudge every path (D-11). Refused: a ledger entry in `docs/known-divergences.md`; sizing it before deciding |
+| 12 | How far the attributes fix reaches | **R-1414:** the shared seam; every two-way write reads a carried `.gitattributes` from the index, with a pin per consumer (D-2, D-5). Refused: the rebase picks only, behind a flag; dropping the fold |
+| 13 | Where the attributes fix's interop rows live | **R-1415:** one new file, `test/integration/carried-attributes-interop.test.ts`, the 11 harness consumers plus `checkout`, `rebase -i` and pull `--rebase=merges` as local consumers. Refused: a split by consumer family; the eol and filter interop files |
+| 14 | Perf gate for the attributes fix | **R-1416:** no bench row; the PR states the measurement (0.76 ms per 100,000 carried entries). Refused: a binary search of the carried entries; a bench pair |
 
-Open:
-
-| # | Choice | Alternatives (≤3) | Recommendation | Why |
-|---|---|---|---|---|
-| 12 | **Wide blast radius, flagged first.** How far the attributes fix reaches. R-1413 names a rebase pick; the traced cause sits in `checkoutDirection`, which every two-way write shares (checkout and switch, every clean merge and pull ending, cherry-pick, revert, stash apply and pop, every rebase pick and the rebase's checkout of the upstream) | **a.** Fix the shared seam: every two-way write reads a carried `.gitattributes` from the index, with a pin per consumer. **b.** Fix only the rebase picks: a separate attribute direction passed down from the rebase to `applyMergeToWorktree`, leaving the other consumers as they are. **c.** Fix the seam, but pin only the rebase consumers | **a** | 59 confirmed standalone cells in 8 commands share the one cause, and natural setups (an unstaged edit or deletion of `.gitattributes`) reach them. D-2 and D-5 fold the whole cause when the change edits its seam. b needs a flag through `applyMergeToWorktree`, which cherry-pick, revert and stash share, so it leaves 57 confirmed cells of the same seam red and adds a boolean parameter. c changes the bytes of every other consumer with no pin, against D-5 and D-10. No consumer gains a refusal or loses data under a: only `s`-like bytes change, and only where the work-tree copy differs from the index copy |
-| 13 | Where the attributes fix's interop rows live | **a.** One new file, `test/integration/carried-attributes-interop.test.ts`: the 11 harness consumers plus `checkout`, `rebase -i` and pull `--rebase=merges` as local consumers (as R-1412 did), 13 rows each plus 6 conflict controls, 188 rows. **b.** Split by R-1408's consumer families into three files, plus `checkout` in the first. **c.** Rows added to `eol-conversion-interop.test.ts` and `filter-clean-smudge-interop.test.ts` by conversion | **a** | 188 rows at the measured 0.3 to 0.8 s per row is 1 to 2.5 minutes in one file, under the 3 to 5 minutes that made R-1408 split 505 rows. One file keeps one `@proves` claim for one rule. c spreads one rule across two files whose fixtures do not build the harness consumers |
-| 14 | Perf gate for the attributes fix | **a.** No bench row: no blob read, parse or `lstat` is added per written file; the one new pass is an `isAttributesPath` test per carried entry, 0.76 ms per 100,000 entries, beside passes of the same size the function already makes. **b.** A D-7 pair: a bench row for a two-way switch over a large index that writes one file, beside a same-process floor twin (`materializeTreeJudging` with nothing carried). **c.** Avoid the pass: find each directory's `.gitattributes` by a binary search of the sorted carried entries, as git searches its index | **a** | D-7's trigger is new work git does on a hot path; this pass is CPU-only, linear and bounded below what the same call already spends on the carried entries. b would measure a sub-millisecond delta inside a write wave of syscalls, which the bench noise hides. c is more code for a cost not shown to matter; it stays open if a later profile shows the pass |
+Open: none.
 
 ## Test strategy
 
@@ -811,7 +808,7 @@ pinned: with `index.lock` present, `rebase -r onto` refuses (rc 1, `You have uns
 under the spike, so that row passes before and after the fix: it guards the lock arm, it is not a
 red row.
 
-**The attributes fix rows: `test/integration/carried-attributes-interop.test.ts`** (candidate 13a;
+**The attributes fix rows: `test/integration/carried-attributes-interop.test.ts`** (R-1415;
 its own `@proves` header, `bucket: cross-tool-interop`). They use `runBoth`. The row's history puts
 the added file `s` = `s $Id$\n` on the incoming side and `.gitattributes` on both sides (or, for the
 incoming controls, a changed `.gitattributes` on the incoming side). `prepare` runs in both copies:
@@ -938,7 +935,7 @@ lock), and `status-refresh.test.ts` stays as it is.
   compare `stopState`.
 - **Octopus** (`octopus-worktree.ts`) uses `writeConflictingWorkingTree` and gets the writer rule
   for free, and `attemptNonConflictTree` and so the attributes fix. The twin harness lists no
-  octopus consumer, so D-10 does not reach it, and candidate 13a gives it no row either.
+  octopus consumer, so D-10 does not reach it, and R-1415 gives it no row either.
 - **The wording of git's refusal** ("Updating the following directories would lose untracked
   files in them") is display (R-249). The data (`untracked: ['q']`) already matches.
 - **Other `index-first` providers built from a partial entry list** (`stash.ts:1170`,
