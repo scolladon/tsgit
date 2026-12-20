@@ -1,7 +1,12 @@
 import type { GitIndex, IndexEntry } from '../../../domain/git-index/index.js';
 import type { Context } from '../../../ports/context.js';
 import { withFilterProcessPool } from '../../primitives/internal/filter-process-pool.js';
-import { acquireIndexLock, withRefreshedStat } from '../../primitives/internal/index-lock.js';
+import {
+  acquireIndexLock,
+  type IndexLock,
+  withRefreshedStat,
+} from '../../primitives/internal/index-lock.js';
+import { hasRacyTimestamp } from '../../primitives/internal/is-entry-stat-clean.js';
 import { scanTrackedEntries, verifiedBy } from '../../primitives/internal/scan-tracked-entries.js';
 import type { IsVerified } from '../../primitives/internal/smudge-racily-clean.js';
 import { readIndex } from '../../primitives/read-index.js';
@@ -44,3 +49,19 @@ export const refreshAndWriteIndex = (ctx: Context): Promise<void> =>
       await lock.release();
     }
   });
+
+/**
+ * git's `repo_update_index_if_able`: write the refreshed stat data back when an entry drifted or
+ * the index holds a racy entry; with no lock, write nothing.
+ */
+export const updateIndexIfAble = async (
+  lock: IndexLock | undefined,
+  index: GitIndex,
+  refreshed: ReadonlyArray<IndexEntry>,
+  verified: IsVerified,
+): Promise<void> => {
+  if (lock === undefined) return;
+  const racy = index.indexMtime !== undefined && hasRacyTimestamp(index.entries, index.indexMtime);
+  if (refreshed.length === 0 && !racy) return lock.release();
+  await lock.commitRefresh(index, refreshed, verified);
+};

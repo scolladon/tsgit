@@ -6,6 +6,7 @@ import { init } from '../../../../../src/application/commands/init.js';
 import {
   refreshAndWriteIndex,
   refreshedIndex,
+  updateIndexIfAble,
 } from '../../../../../src/application/commands/internal/refresh-index.js';
 import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
@@ -175,6 +176,107 @@ describe('Given a tracked file whose stat stays stale in the refreshed index', (
       // Assert
       expect(entryFIn(result.currentIndex)).toEqual(entryFIn(read));
       expect(result.refreshed).toEqual([]);
+    });
+  });
+});
+
+const indexMtimeMs = async (ctx: Context): Promise<number> =>
+  (await ctx.fs.lstat(`${ctx.layout.gitDir}/index`)).mtimeMs;
+
+const lockExists = (ctx: Context): Promise<boolean> =>
+  ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`);
+
+describe('Given f rewritten with the same bytes later', () => {
+  describe('When the index is written if able with the lock and the refreshed entries', () => {
+    it('Then f carries its new mtime and the lock is gone', async () => {
+      // Arrange
+      const ctx = await committedRepo();
+      const before = await entryF(ctx);
+      await touchF(ctx);
+      const index = await readIndex(ctx);
+      const { refreshed, verified } = await refreshedIndex(ctx, index);
+      const lock = await acquireIndexLock(ctx);
+
+      // Act
+      const sut = updateIndexIfAble;
+      await sut(lock, index, refreshed, verified);
+
+      // Assert
+      expect((await entryF(ctx)).mtimeSeconds).toBeGreaterThan(before.mtimeSeconds);
+      expect(await lockExists(ctx)).toBe(false);
+    });
+  });
+});
+
+describe('Given an entry racy against the index mtime and nothing refreshed', () => {
+  describe('When the index is written if able', () => {
+    it('Then the index file is rewritten', async () => {
+      // Arrange
+      vi.useFakeTimers(CLOCK);
+      vi.setSystemTime(T0);
+      const ctx = createMemoryContext();
+      await init(ctx);
+      await write(ctx, 'f', 'v1\n');
+      await add(ctx, ['f']);
+      const index = await readIndex(ctx);
+      const { verified } = await refreshedIndex(ctx, index);
+      const lock = await acquireIndexLock(ctx);
+      vi.setSystemTime(T0 + 3_000);
+
+      // Act
+      const sut = updateIndexIfAble;
+      await sut(lock, index, [], verified);
+
+      // Assert
+      expect(await indexMtimeMs(ctx)).toBe(T0 + 3_000);
+      expect(await lockExists(ctx)).toBe(false);
+    });
+  });
+});
+
+describe('Given nothing drifted and no racy entry', () => {
+  describe('When the index is written if able', () => {
+    it('Then the index file keeps its mtime and the lock is gone', async () => {
+      // Arrange
+      const ctx = await committedRepo();
+      vi.setSystemTime(T0 + 5_000);
+      await flagF(ctx, {});
+      const before = await indexMtimeMs(ctx);
+      const index = await readIndex(ctx);
+      const { verified } = await refreshedIndex(ctx, index);
+      const lock = await acquireIndexLock(ctx);
+      vi.setSystemTime(T0 + 9_000);
+
+      // Act
+      const sut = updateIndexIfAble;
+      await sut(lock, index, [], verified);
+
+      // Assert
+      expect(await indexMtimeMs(ctx)).toBe(before);
+      expect(await lockExists(ctx)).toBe(false);
+    });
+  });
+});
+
+describe('Given no lock and a refreshed entry', () => {
+  describe('When the index is written if able', () => {
+    it('Then the index is unchanged', async () => {
+      // Arrange
+      const ctx = await committedRepo();
+      await touchF(ctx);
+      const before = await entryF(ctx);
+      const mtimeBefore = await indexMtimeMs(ctx);
+      const index = await readIndex(ctx);
+      const { refreshed, verified } = await refreshedIndex(ctx, index);
+
+      // Act
+      const sut = updateIndexIfAble;
+      await sut(undefined, index, refreshed, verified);
+
+      // Assert
+      expect(refreshed).not.toHaveLength(0);
+      expect(await entryF(ctx)).toEqual(before);
+      expect(await indexMtimeMs(ctx)).toBe(mtimeBefore);
     });
   });
 });

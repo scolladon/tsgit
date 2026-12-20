@@ -41,7 +41,6 @@ import {
 } from '../primitives/internal/diff-config-gate.js';
 import { withFilterProcessPool } from '../primitives/internal/filter-process-pool.js';
 import { acquireOptionalIndexLock, type IndexLock } from '../primitives/internal/index-lock.js';
-import { hasRacyTimestamp } from '../primitives/internal/is-entry-stat-clean.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
 import { assertOperationalRepositorySettingsFirst } from '../primitives/internal/repo-state.js';
 import {
@@ -59,6 +58,7 @@ import { buildRepoIgnorePredicate } from './internal/build-ignore-evaluator.js';
 import { embeddedRepositories } from './internal/embedded-repository.js';
 import { createGranularityTracker } from './internal/progress-tracker.js';
 import { pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
+import { updateIndexIfAble } from './internal/refresh-index.js';
 import { branchRefFromHead, readHeadRaw, requireWorkTree } from './internal/repo-state.js';
 import { resolveRevisionName } from './internal/revision-name.js';
 import { readStatusRenameConfig } from './internal/status-rename-config.js';
@@ -267,7 +267,7 @@ const reportUnderLock = async (
     const workingMap = withoutChanges(trackedScan.workingMap, hidden);
     const scanned = { workingMap, submodules, untracked };
     const report = await reportStatus(ctx, { index, tracked, scanned, workDir, pairing });
-    if (lock) await updateIndexIfAble(lock, index, trackedScan);
+    await updateIndexIfAble(lock, index, trackedScan.refreshed, verifiedBy(trackedScan));
     return report;
   } finally {
     await lock?.release();
@@ -475,19 +475,6 @@ const childUntrackedFiles = (
   inherited: UntrackedFilesMode,
   ignore: SubmoduleIgnore,
 ): UntrackedFilesMode => (inherited === 'no' || ignore === 'untracked' ? 'no' : 'all');
-
-/** Write the refreshed stat data back, only when something is worth persisting:
- *  a drifted entry, or an entry racy against the index file's own mtime. */
-const updateIndexIfAble = async (
-  lock: IndexLock,
-  index: GitIndex,
-  scan: TrackedScan,
-): Promise<void> => {
-  const racy = index.indexMtime !== undefined && hasRacyTimestamp(index.entries, index.indexMtime);
-  if (scan.refreshed.length === 0 && !racy) return lock.release();
-  // A path the scan found unchanged, by stat or by content, is git's `CE_UPTODATE`.
-  await lock.commitRefresh(index, scan.refreshed, verifiedBy(scan));
-};
 
 const scanTrackedTree = async (
   ctx: Context,
