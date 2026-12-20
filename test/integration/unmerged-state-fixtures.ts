@@ -173,7 +173,7 @@ export const refreshTwins = (twins: Twins): void => {
 };
 
 const SPARSE_PATHS_HEADER =
-  'The following paths are unmerged and were left despite sparse patterns:';
+  'warning: The following paths are unmerged and were left despite sparse patterns:';
 
 /** The paths git lists, tab-indented, under its unmerged-and-left warning. */
 export const sparseWarning = (stderr: string): ReadonlyArray<string> => {

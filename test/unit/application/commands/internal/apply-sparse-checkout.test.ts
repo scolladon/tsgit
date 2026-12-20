@@ -616,10 +616,56 @@ describe('commands/internal/apply-sparse-checkout', () => {
         const result = await applySparseCheckout(ctx, { matcher });
 
         // Assert
-        expect(result).toEqual({ materialized: 0, removed: 0, retained: [] });
+        expect(result).toEqual({
+          materialized: 0,
+          removed: 0,
+          retained: [],
+          unmerged: ['c', 'src/x'],
+        });
         expect((await readIndex(ctx)).entries).toEqual(seeded);
         expect(await ctx.fs.exists(`${ctx.layout.workDir}/c`)).toBe(true);
         expect(await ctx.fs.exists(`${ctx.layout.workDir}/src/x`)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an unmerged path inside the patterns and one outside them', () => {
+    describe('When applySparseCheckout', () => {
+      it('Then unmerged names both, in index order', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const entries: IndexEntry[] = [];
+        for (const path of ['c', 'src/x']) {
+          for (const stage of [1, 2, 3] as const) {
+            const id = await writeBlob(ctx, `${path}-${stage}`);
+            entries.push({ ...makeEntry(path, id), flags: { ...STAGE0_FLAGS, stage } });
+          }
+        }
+        await seedIndex(ctx, entries);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, { matcher: (path) => path === 'c' });
+
+        // Assert
+        expect(result.unmerged).toEqual(['c', 'src/x']);
+      });
+    });
+  });
+
+  describe('Given no unmerged entry', () => {
+    describe('When applySparseCheckout', () => {
+      it('Then the result has no unmerged key', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedIndex(ctx, [makeEntry('src/a', await writeBlob(ctx, 'aaa'))]);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, { matcher: undefined });
+
+        // Assert
+        expect('unmerged' in result).toBe(false);
       });
     });
   });

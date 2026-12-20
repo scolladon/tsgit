@@ -56,6 +56,8 @@ export interface ApplySparseCheckoutResult {
   readonly removed: number;
   /** Dirty excludees left in place (skip-worktree NOT set). */
   readonly retained: ReadonlyArray<FilePath>;
+  /** Unmerged paths left despite the patterns; absent when none. */
+  readonly unmerged?: ReadonlyArray<FilePath>;
 }
 
 /** An excluded entry paired with whether its working-tree file is on disk. */
@@ -259,6 +261,13 @@ const assembleEntries = (
   return out;
 };
 
+/** Every distinct path holding a non-stage-0 entry, in index order. */
+const unmergedPathsOf = (entries: ReadonlyArray<IndexEntry>): ReadonlyArray<FilePath> => {
+  const paths = new Set<FilePath>();
+  for (const entry of entries) if (!isStageZero(entry)) paths.add(entry.path);
+  return [...paths];
+};
+
 /**
  * Re-shape the working tree to match `opts.matcher` and rewrite the index
  * with skip-worktree bits. Runs under `acquireIndexLock`; the index is read
@@ -286,10 +295,12 @@ export const applySparseCheckout = async (
       rewriteStageZero(index.entries, () => newEntries),
       'update',
     );
+    const unmerged = unmergedPathsOf(index.entries);
     return {
       materialized: applied.written,
       removed: applied.deleted,
       retained: part.retained.map((entry) => entry.path),
+      ...(unmerged.length > 0 ? { unmerged } : {}),
     };
   } finally {
     await lock.release();

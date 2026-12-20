@@ -1098,4 +1098,49 @@ describe('sparseCheckout command', () => {
       });
     });
   });
+
+  describe('unmerged paths', () => {
+    const seedUnmerged = async (): Promise<Context> => {
+      const ctx = await seedRepoWithTree();
+      const entries: IndexEntry[] = [];
+      for (const stage of [1, 2, 3] as const) {
+        const id = await writeBlob(ctx, `conflict-${stage}`);
+        entries.push({ ...makeEntry('c', id), flags: { ...STAGE0_FLAGS, stage } });
+      }
+      await seedIndex(ctx, entries);
+      return ctx;
+    };
+
+    describe.each([
+      { title: 'set', run: (ctx: Context) => sparseCheckoutSet(ctx, { patterns: ['docs'] }) },
+      { title: 'disable', run: (ctx: Context) => sparseCheckoutDisable(ctx) },
+    ])('Given an unmerged path, When $title', ({ run }) => {
+      it('Then unmerged names it', async () => {
+        // Arrange
+        const ctx = await seedUnmerged();
+
+        // Act
+        const result = await run(ctx);
+
+        // Assert
+        expect(result.unmerged).toEqual(['c']);
+      });
+    });
+
+    describe.each([
+      { title: 'set', run: (ctx: Context) => sparseCheckoutSet(ctx, { patterns: ['docs'] }) },
+      { title: 'disable', run: (ctx: Context) => sparseCheckoutDisable(ctx) },
+    ])('Given no unmerged path, When $title', ({ run }) => {
+      it('Then the result has no unmerged key', async () => {
+        // Arrange
+        const ctx = await seedRepoWithTree();
+
+        // Act
+        const result = await run(ctx);
+
+        // Assert
+        expect('unmerged' in result).toBe(false);
+      });
+    });
+  });
 });

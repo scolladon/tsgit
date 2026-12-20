@@ -51,6 +51,8 @@ export interface SparseCheckoutAppliedResult {
   readonly materialized: number;
   readonly removed: number;
   readonly retained: ReadonlyArray<FilePath>;
+  /** The unmerged paths left despite the patterns; absent when none. */
+  readonly unmerged?: ReadonlyArray<FilePath>;
 }
 
 export interface SparseCheckoutSetInput {
@@ -273,4 +275,5 @@ const toApplied = (
   materialized: applied.materialized,
   removed: applied.removed,
   retained: applied.retained,
+  ...(applied.unmerged === undefined ? {} : { unmerged: applied.unmerged }),
 });

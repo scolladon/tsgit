@@ -24,6 +24,7 @@ import {
   refreshTwins,
   type StateName,
   type StateRoot,
+  sparseWarning,
   stateDump,
   twinsOf,
 } from './unmerged-state-fixtures.js';
@@ -39,6 +40,8 @@ interface WriterRow {
   readonly refusal?: Readonly<Record<string, unknown>>;
   /** Opens tsgit against the fixture peer, for a command that fetches. */
   readonly reachesPeer?: boolean;
+  /** The result lists the unmerged paths git warns about. */
+  readonly listsUnmerged?: boolean;
 }
 
 const gitArgsOf = (row: WriterRow, root: StateRoot): ReadonlyArray<string> =>
@@ -116,7 +119,7 @@ const sparseRow = (
   label: string,
   git: ReadonlyArray<string>,
   run: (repo: Repository) => Promise<unknown>,
-): WriterRow => ({ state, label, git: ['sparse-checkout', ...git], run });
+): WriterRow => ({ state, label, git: ['sparse-checkout', ...git], run, listsUnmerged: true });
 
 const SPARSE_ROWS: ReadonlyArray<WriterRow> = [
   sparseRow('st', 'sparse-checkout set dir', ['set', 'dir'], (repo) =>
@@ -290,7 +293,10 @@ describe.skipIf(!GIT_AVAILABLE)(
 
           // Act
           const peer = gitRun(twins.gitDir, gitArgsOf(sut, stateRoot));
-          const outcome = await outcomeOf(async () => sut.run(await openerOf(sut)(twins.tsDir)));
+          let result: { readonly unmerged?: ReadonlyArray<string> } = {};
+          const outcome = await outcomeOf(async () => {
+            result = (await sut.run(await openerOf(sut)(twins.tsDir))) as typeof result;
+          });
 
           // Assert
           if (sut.refusal === undefined) {
@@ -302,6 +308,9 @@ describe.skipIf(!GIT_AVAILABLE)(
             expectSamePair(peer.stderr, sut.refusal);
           }
           expect(stateDump(twins.tsDir)).toEqual(stateDump(twins.gitDir));
+          if (sut.listsUnmerged === true) {
+            expect(result.unmerged ?? []).toEqual(sparseWarning(peer.stderr));
+          }
         });
       });
     });
