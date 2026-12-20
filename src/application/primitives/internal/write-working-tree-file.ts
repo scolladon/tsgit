@@ -1,8 +1,8 @@
 /**
  * Primitive-layer working-tree file writers/remover. Writing creates parent
  * directories; removing is a no-op when the file is already absent. The
- * low-level `writeRegularFile` always unlinks an occupant before a regular
- * write; the mode-aware `writeWorkingTreeEntry` dispatches symlink / gitlink /
+ * low-level `writeRegularFile` always clears an occupant before a regular
+ * write, a directory removed with its subtree; the mode-aware `writeWorkingTreeEntry` dispatches symlink / gitlink /
  * regular on top of it. Shared by checkout's changeset application and the
  * three-way merge → working-tree application.
  */
@@ -68,11 +68,20 @@ export const rmIfExists = async (ctx: Context, fullPath: string): Promise<void> 
 const resolveScanner = (ctx: Context, scanner?: LeadingPathScanner): LeadingPathScanner =>
   scanner ?? createLeadingPathScanner(ctx);
 
+// git's checkout_entry: the dirty and untracked checks have already passed, so a
+// directory in the way of a file is a subtree to remove, not content to protect.
+const clearOccupant = async (ctx: Context, fullPath: string): Promise<void> => {
+  const occupant = await lstatIfPresent(ctx.fs, fullPath);
+  if (occupant === undefined) return;
+  if (occupant.isDirectory) await ctx.fs.rmRecursive(fullPath);
+  else await ctx.fs.rm(fullPath);
+};
+
 /**
  * Low-level regular-file writer and the single owner of the
- * unlink-before-regular-write rule: it `rmIfExists` unconditionally before the
- * write so a kind change (symlink → file) self-heals and the memory adapter
- * never keeps a stale symlink entry. A given `mode` only sets the creation
+ * clear-before-regular-write rule: it clears the occupant before the write (a
+ * directory goes with its subtree) so a kind change (symlink → file, directory →
+ * file) self-heals and the memory adapter never keeps a stale symlink entry. A given `mode` only sets the creation
  * permission bits (the umask applies); the file is never chmod-ed.
  */
 export const writeRegularFile = async (
@@ -81,7 +90,7 @@ export const writeRegularFile = async (
   content: Uint8Array,
   mode?: FileMode,
 ): Promise<FileStat> => {
-  await rmIfExists(ctx, fullPath);
+  await clearOccupant(ctx, fullPath);
   return ctx.fs.write(fullPath, content, creationOptionsOf(mode));
 };
 
@@ -108,9 +117,9 @@ const makeGitlinkDirectory = async (ctx: Context, fullPath: string): Promise<voi
 
 /**
  * Mode-aware working-tree write dispatching on `FileMode`: symlink (120000) →
- * create a symlink whose target is the blob content decoded as UTF-8 (rm-if-exists
- * first); gitlink (160000) → create the submodule directory (only checkout feeds
- * this arm); regular modes → delegate to `writeRegularFile`, which always unlinks
+ * create a symlink whose target is the blob content decoded as UTF-8 (the occupant
+ * cleared first, a directory with its subtree); gitlink (160000) → create the
+ * submodule directory (only checkout feeds this arm); regular modes → delegate to `writeRegularFile`, which always clears
  * an occupant first so a kind change self-heals. Exported for the merge conflict
  * materialisation step and checkout's changeset application. An optional `scanner`
  * lets the caller share one leading-path memo across many writes in the same
@@ -129,7 +138,7 @@ export const writeWorkingTreeEntry = async (
   await activeScanner.unlinkSymlinkedLeadingComponent(path);
   const fullPath = joinPath(requireWorkTree(ctx, 'writeWorkingTreeFile'), path);
   if (mode === FILE_MODE.SYMLINK) {
-    await rmIfExists(ctx, fullPath);
+    await clearOccupant(ctx, fullPath);
     await ctx.fs.symlink(decoder.decode(content), fullPath);
     activeScanner.invalidate(path);
     return undefined;
@@ -264,15 +273,6 @@ const writeServedBlob = async (
     await rmIfExists(ctx, fullPath);
     throw failure;
   }
-};
-
-// git's checkout_entry: the dirty and untracked checks have already passed, so a
-// directory in the way of a file is a subtree to remove, not content to protect.
-const clearOccupant = async (ctx: Context, fullPath: string): Promise<void> => {
-  const occupant = await lstatIfPresent(ctx.fs, fullPath);
-  if (occupant === undefined) return;
-  if (occupant.isDirectory) await ctx.fs.rmRecursive(fullPath);
-  else await ctx.fs.rm(fullPath);
 };
 
 /**

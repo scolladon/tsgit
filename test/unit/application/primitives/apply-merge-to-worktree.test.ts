@@ -4593,3 +4593,134 @@ describe('Given a skip-worktree gitlink whose directory is absent and a rule exc
     },
   );
 });
+
+describe('applyMergeToWorktree over an ignored-only directory', () => {
+  const REGULAR = FILE_MODE.REGULAR;
+  const eightLines = (edits: Readonly<Record<number, string>> = {}): string =>
+    Array.from({ length: 8 }, (_, i) => `${edits[i + 1] ?? `line ${i + 1}`}\n`).join('');
+
+  const seedIgnored = async (ctx: Context): Promise<void> => {
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/exclude`, 'secret\n');
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/q/secret`, 'hidden\n');
+  };
+
+  const fileEntry = (name: string, id: ObjectId) => treeEntry(REGULAR, name as FilePath, id);
+
+  const fileInDirectory = async (ctx: Context, id: ObjectId, mode: FileMode = REGULAR) =>
+    treeEntry(
+      FILE_MODE.DIRECTORY,
+      'q' as FilePath,
+      await treeWith(ctx, [treeEntry(mode, 'f' as FilePath, id)]),
+    );
+
+  describe('Given each side renames q/f apart and an ignored file fills q', () => {
+    describe('When the merge is applied', () => {
+      it('Then it stops on the conflict, q holds the merged bytes and the ignored file is gone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const original = await writeBlob(ctx, eightLines());
+        const renamed = await writeBlob(ctx, eightLines({ 1: 'edited 1' }));
+        const edited = await writeBlob(ctx, eightLines({ 8: 'edited 8' }));
+        const baseTree = await treeWith(ctx, [await fileInDirectory(ctx, original)]);
+        const oursTree = await treeWith(ctx, [fileEntry('w', renamed)]);
+        const theirsTree = await treeWith(ctx, [fileEntry('q', edited)]);
+        await ctx.fs.write(
+          `${ctx.layout.workDir}/w`,
+          new TextEncoder().encode(eightLines({ 1: 'edited 1' })),
+        );
+        await seedIgnored(ctx);
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([indexEntry('w', renamed)]),
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect((await ctx.fs.lstat(`${ctx.layout.workDir}/q`)).isDirectory).toBe(false);
+        const merged = await readWork(ctx, 'q');
+        expect(merged).toContain('edited 1');
+        expect(merged).toContain('edited 8');
+      });
+    });
+  });
+
+  describe('Given core.autocrlf, a rename that meets a delete and an ignored file in q', () => {
+    describe('When the merge is applied', () => {
+      it('Then it stops on the conflict, q reads their bytes with CRLF line ends and the ignored file is gone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tautocrlf = true\n');
+        invalidateConfigCache(ctx);
+        const keep = await writeBlob(ctx, 'keep\n');
+        const original = await writeBlob(ctx, eightLines());
+        const edited = await writeBlob(ctx, eightLines({ 8: 'edited 8' }));
+        const baseTree = await treeWith(ctx, [
+          await fileInDirectory(ctx, original),
+          fileEntry('keep', keep),
+        ]);
+        const oursTree = await treeWith(ctx, [fileEntry('keep', keep)]);
+        const theirsTree = await treeWith(ctx, [fileEntry('keep', keep), fileEntry('q', edited)]);
+        await ctx.fs.write(`${ctx.layout.workDir}/keep`, new TextEncoder().encode('keep\r\n'));
+        await seedIgnored(ctx);
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([indexEntry('keep', keep)]),
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect((await ctx.fs.lstat(`${ctx.layout.workDir}/q`)).isDirectory).toBe(false);
+        expect(await readWork(ctx, 'q')).toBe(
+          eightLines({ 8: 'edited 8' }).replaceAll('\n', '\r\n'),
+        );
+      });
+    });
+  });
+
+  describe('Given a symlink rename that meets a delete and an ignored file fills q', () => {
+    describe('When the merge is applied', () => {
+      it('Then it stops on the conflict, q is the link and the ignored file is gone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const keep = await writeBlob(ctx, 'keep\n');
+        const target = await writeBlob(ctx, 'target');
+        const symlink = FILE_MODE.SYMLINK;
+        const baseTree = await treeWith(ctx, [
+          await fileInDirectory(ctx, target, symlink),
+          fileEntry('keep', keep),
+        ]);
+        const oursTree = await treeWith(ctx, [fileEntry('keep', keep)]);
+        const theirsTree = await treeWith(ctx, [
+          fileEntry('keep', keep),
+          treeEntry(symlink, 'q' as FilePath, target),
+        ]);
+        await ctx.fs.write(`${ctx.layout.workDir}/keep`, new TextEncoder().encode('keep\n'));
+        await seedIgnored(ctx);
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([indexEntry('keep', keep)]),
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect((await ctx.fs.lstat(`${ctx.layout.workDir}/q`)).isDirectory).toBe(false);
+        expect(await ctx.fs.readlink(`${ctx.layout.workDir}/q`)).toBe('target');
+      });
+    });
+  });
+});

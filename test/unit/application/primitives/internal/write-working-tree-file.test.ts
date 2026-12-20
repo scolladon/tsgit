@@ -23,6 +23,24 @@ const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 
 describe('write-working-tree-file', () => {
   describe('writeWorkingTreeFile', () => {
+    describe('Given a directory holding a file at the path', () => {
+      describe('When the file is written', () => {
+        it('Then the directory and its child are gone and the bytes land', async () => {
+          // Arrange
+          const ctx = await buildSeededContext();
+          const workDir = ctx.layout.workDir;
+          await ctx.fs.write(`${workDir}/q/child`, encode('kept?'));
+
+          // Act
+          await writeWorkingTreeFile(ctx, 'q' as FilePath, encode('new'));
+
+          // Assert
+          expect((await ctx.fs.lstat(`${workDir}/q`)).isDirectory).toBe(false);
+          expect(decode(await ctx.fs.read(`${workDir}/q`))).toBe('new');
+        });
+      });
+    });
+
     describe('Given a nested path whose parent does not exist', () => {
       describe('When the file is written', () => {
         it('Then the parent directory is created and the bytes land', async () => {
@@ -75,6 +93,41 @@ describe('write-working-tree-file', () => {
   });
 
   describe('writeRegularFile', () => {
+    describe('Given a directory holding a file at the target path', () => {
+      describe('When a regular file is written', () => {
+        it('Then the directory and its child are gone and the bytes land', async () => {
+          // Arrange
+          const ctx = await buildSeededContext();
+          const workDir = ctx.layout.workDir;
+          await ctx.fs.write(`${workDir}/q/child`, encode('kept?'));
+
+          // Act
+          await writeRegularFile(ctx, `${workDir}/q`, encode('new'), FILE_MODE.REGULAR);
+
+          // Assert
+          expect((await ctx.fs.lstat(`${workDir}/q`)).isDirectory).toBe(false);
+          expect(decode(await ctx.fs.read(`${workDir}/q`))).toBe('new');
+        });
+      });
+    });
+
+    describe('Given an empty directory at the target path', () => {
+      describe('When a regular file is written', () => {
+        it('Then the directory is replaced by a file holding the bytes', async () => {
+          // Arrange
+          const ctx = await buildSeededContext();
+          const workDir = ctx.layout.workDir;
+          await ctx.fs.mkdir(`${workDir}/q`);
+
+          // Act
+          await writeRegularFile(ctx, `${workDir}/q`, encode('new'), FILE_MODE.REGULAR);
+
+          // Assert
+          expect(decode(await ctx.fs.read(`${workDir}/q`))).toBe('new');
+        });
+      });
+    });
+
     describe('Given a symlink occupies the target path', () => {
       describe('When a regular file is written', () => {
         it('Then the symlink is removed and the path becomes a regular file with the bytes', async () => {
@@ -203,6 +256,42 @@ describe('write-working-tree-file', () => {
   });
 
   describe('writeWorkingTreeEntry', () => {
+    describe('Given a regular-file mode and a directory holding a file at the path', () => {
+      describe('When the entry is written', () => {
+        it('Then the directory and its child are gone and the bytes land', async () => {
+          // Arrange
+          const ctx = await buildSeededContext();
+          const workDir = ctx.layout.workDir;
+          await ctx.fs.write(`${workDir}/q/child`, encode('kept?'));
+
+          // Act
+          await writeWorkingTreeEntry(ctx, 'q' as FilePath, encode('new'), FILE_MODE.REGULAR);
+
+          // Assert
+          expect((await ctx.fs.lstat(`${workDir}/q`)).isDirectory).toBe(false);
+          expect(decode(await ctx.fs.read(`${workDir}/q`))).toBe('new');
+        });
+      });
+    });
+
+    describe('Given a symlink mode and a directory holding a file at the path', () => {
+      describe('When the entry is written', () => {
+        it('Then the directory and its child are gone and the link points at the target', async () => {
+          // Arrange
+          const ctx = await buildSeededContext();
+          const workDir = ctx.layout.workDir;
+          await ctx.fs.write(`${workDir}/q/child`, encode('kept?'));
+
+          // Act
+          await writeWorkingTreeEntry(ctx, 'q' as FilePath, encode('target'), FILE_MODE.SYMLINK);
+
+          // Assert
+          expect((await ctx.fs.lstat(`${workDir}/q`)).isDirectory).toBe(false);
+          expect(await ctx.fs.readlink(`${workDir}/q`)).toBe('target');
+        });
+      });
+    });
+
     describe('Given a regular-file mode', () => {
       describe('When the entry is written', () => {
         it('Then the bytes land on disk as a plain file', async () => {
