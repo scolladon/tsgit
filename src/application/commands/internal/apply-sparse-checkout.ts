@@ -246,12 +246,10 @@ const clearSkipWorktree = (entry: StageZeroEntry): StageZeroEntry =>
  */
 const assembleEntries = (
   part: Partitioned,
-  writtenEntries: ReadonlyArray<IndexEntry>,
+  writtenEntries: ReadonlyArray<StageZeroEntry>,
 ): ReadonlyArray<StageZeroEntry> => {
   const writtenByPath = new Map<IndexPathKey, StageZeroEntry>();
-  for (const entry of writtenEntries.filter(isStageZero)) {
-    writtenByPath.set(indexPathKey(entry), entry);
-  }
+  for (const entry of writtenEntries) writtenByPath.set(indexPathKey(entry), entry);
   const out: StageZeroEntry[] = [];
   for (const entry of part.included) {
     out.push(writtenByPath.get(indexPathKey(entry)) ?? clearSkipWorktree(entry));

@@ -28,6 +28,7 @@ import { TsgitError } from '../../domain/error.js';
 import type { IndexEntry } from '../../domain/git-index/index.js';
 import { isLossy } from '../../domain/git-index/index-path-key.js';
 import { type IndexPathRules, NO_PARSER_OFFSET } from '../../domain/git-index/path-validator.js';
+import type { StageZeroEntry } from '../../domain/git-index/stage-zero-rewrite.js';
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
 import {
   type ExecutableBitTrust,
@@ -135,7 +136,7 @@ export interface VerifiedApplyOpts extends ApplyChangesetOpts {
 }
 
 export interface ApplyChangesetResult {
-  readonly writtenEntries: ReadonlyArray<IndexEntry>;
+  readonly writtenEntries: ReadonlyArray<StageZeroEntry>;
   readonly written: number;
   readonly deleted: number;
 }
@@ -547,7 +548,7 @@ export const removeDeletedFile = async (
 
 // The decoded name would alias a different file, so nothing is written for
 // it; the index still records the entry, with a zero stat, under its bytes.
-const absentLossyEntry = (entry: ChangesetEntry, id: string): IndexEntry => ({
+const absentLossyEntry = (entry: ChangesetEntry, id: string): StageZeroEntry => ({
   ...stage0Entry(entry.path, id as ObjectId, entry.mode),
   ...(entry.pathBytes === undefined ? {} : { pathBytes: entry.pathBytes }),
 });
@@ -558,7 +559,7 @@ const applyWriteEntry = async (
   entry: ChangesetEntry,
   scanner: LeadingPathScanner,
   writer: WorkingTreeWriter,
-): Promise<IndexEntry | undefined> => {
+): Promise<StageZeroEntry | undefined> => {
   if (entry.id === undefined) return undefined;
   if (isLossy(entry)) return absentLossyEntry(entry, entry.id);
   const id = entry.id as IndexEntry['id'];
@@ -709,8 +710,8 @@ const applyWriteGroup = async (
   scanner: LeadingPathScanner,
   total: number,
   counter: ProgressCounter,
-): Promise<ReadonlyArray<IndexEntry>> => {
-  const written: IndexEntry[] = [];
+): Promise<ReadonlyArray<StageZeroEntry>> => {
+  const written: StageZeroEntry[] = [];
   for (const entry of group) {
     const indexEntry = await applyWriteEntry(ctx, workdir, entry, scanner, writer);
     reportCompletion(ctx, total, counter, entry.path);
@@ -732,7 +733,9 @@ const convertsThroughFilterProcess = async (ctx: Context): Promise<boolean> => {
   return [...drivers].some((driver) => driver.process !== undefined && driver.process !== '');
 };
 
-type GroupWriter = (entries: ReadonlyArray<ChangesetEntry>) => Promise<ReadonlyArray<IndexEntry>>;
+type GroupWriter = (
+  entries: ReadonlyArray<ChangesetEntry>,
+) => Promise<ReadonlyArray<StageZeroEntry>>;
 
 const isLinkWrite = (entry: ChangesetEntry): boolean =>
   entry.mode === FILE_MODE.SYMLINK || entry.mode === FILE_MODE.GITLINK;
@@ -757,7 +760,7 @@ const writeLinkAndForget = async (
   group: GroupWriter,
   entry: ChangesetEntry,
   scanner: LeadingPathScanner,
-): Promise<ReadonlyArray<IndexEntry>> => {
+): Promise<ReadonlyArray<StageZeroEntry>> => {
   const written = await group([entry]);
   scanner.invalidateAll();
   return written;
@@ -767,8 +770,8 @@ const writePhaseOne = async (
   writes: ReadonlyArray<ChangesetEntry>,
   scanner: LeadingPathScanner,
   group: GroupWriter,
-): Promise<ReadonlyArray<IndexEntry>> => {
-  const written: IndexEntry[] = [];
+): Promise<ReadonlyArray<StageZeroEntry>> => {
+  const written: StageZeroEntry[] = [];
   for (const entry of [...writes].sort(byEntryPath)) {
     if (isLinkWrite(entry)) written.push(...(await writeLinkAndForget(group, entry, scanner)));
     else await prepareLeadingDirectories(entry, scanner);
@@ -780,8 +783,8 @@ const writeOneByOne = async (
   sorted: ReadonlyArray<ChangesetEntry>,
   scanner: LeadingPathScanner,
   group: GroupWriter,
-): Promise<ReadonlyArray<IndexEntry>> => {
-  const written: IndexEntry[] = [];
+): Promise<ReadonlyArray<StageZeroEntry>> => {
+  const written: StageZeroEntry[] = [];
   for (const entry of sorted) {
     if (isLinkWrite(entry)) {
       written.push(...(await writeLinkAndForget(group, entry, scanner)));
@@ -798,7 +801,7 @@ const writePooled = async (
   writes: ReadonlyArray<ChangesetEntry>,
   scanner: LeadingPathScanner,
   applyGroup: GroupWriter,
-): Promise<ReadonlyArray<IndexEntry>> => {
+): Promise<ReadonlyArray<StageZeroEntry>> => {
   if (!writesSymlink(writes)) {
     return (await drainPooled(ctx, groupByCaseFoldedPath(writes), applyGroup)).flat();
   }
@@ -816,7 +819,7 @@ const applyWriteWave = async (
   scanner: LeadingPathScanner,
   total: number,
   counter: ProgressCounter,
-): Promise<ReadonlyArray<IndexEntry>> => {
+): Promise<ReadonlyArray<StageZeroEntry>> => {
   const applyGroup: GroupWriter = (group) =>
     applyWriteGroup(ctx, workdir, group, writer, scanner, total, counter);
   if ((await everySourceLoadable(ctx)) && !(await convertsThroughFilterProcess(ctx))) {
