@@ -231,6 +231,7 @@ export function assertExhaustiveSwitch(data: TsgitErrorData): void {
     case 'CONFIG_SYSTEM_PATH_UNRESOLVED':
     case 'MV_SOURCE_NOT_TRACKED':
     case 'MV_BAD_SOURCE':
+    case 'MV_SOURCE_CONFLICTED':
     case 'MV_DESTINATION_EXISTS':
     case 'MV_INTO_SELF':
     case 'MV_DESTINATION_NOT_DIRECTORY':

@@ -457,6 +457,11 @@ export type CommandError =
     }
   | { readonly code: 'MV_BAD_SOURCE'; readonly source: FilePath; readonly destination: FilePath }
   | {
+      readonly code: 'MV_SOURCE_CONFLICTED';
+      readonly source: FilePath;
+      readonly destination: FilePath;
+    }
+  | {
       readonly code: 'MV_DESTINATION_EXISTS';
       readonly source: FilePath;
       readonly destination: FilePath;
@@ -1466,6 +1471,9 @@ export const mvSourceNotTracked = (source: FilePath, destination: FilePath): Tsg
 
 export const mvBadSource = (source: FilePath, destination: FilePath): TsgitError =>
   new TsgitError({ code: 'MV_BAD_SOURCE', source, destination });
+
+export const mvSourceConflicted = (source: FilePath, destination: FilePath): TsgitError =>
+  new TsgitError({ code: 'MV_SOURCE_CONFLICTED', source, destination });
 
 export const mvDestinationExists = (source: FilePath, destination: FilePath): TsgitError =>
   new TsgitError({ code: 'MV_DESTINATION_EXISTS', source, destination });
