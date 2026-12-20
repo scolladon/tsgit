@@ -13,12 +13,14 @@
 import { rmSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Repository } from '../../src/index.node.js';
+import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE } from './interop-helpers.js';
 import { trackedRepositories } from './repository-lifecycle.js';
 import {
   createStateRoot,
   EPOCH,
   gitRun,
+  PEER_URL,
   refreshTwins,
   type StateName,
   type StateRoot,
@@ -31,11 +33,83 @@ const open = trackedRepositories();
 interface WriterRow {
   readonly state: StateName;
   readonly label: string;
-  readonly git: ReadonlyArray<string>;
+  readonly git: ReadonlyArray<string> | ((root: StateRoot) => ReadonlyArray<string>);
   readonly run: (repo: Repository) => Promise<unknown>;
   /** The error data tsgit must throw where git exits non-zero. */
   readonly refusal?: Readonly<Record<string, unknown>>;
+  /** Opens tsgit against the fixture peer, for a command that fetches. */
+  readonly reachesPeer?: boolean;
 }
+
+const gitArgsOf = (row: WriterRow, root: StateRoot): ReadonlyArray<string> =>
+  typeof row.git === 'function' ? row.git(root) : row.git;
+
+const CONFLICTED_SOURCE = (source: string, destination: string) => ({
+  code: 'MV_SOURCE_CONFLICTED',
+  source,
+  destination,
+});
+
+const mvRow = (
+  state: StateName,
+  label: string,
+  git: ReadonlyArray<string>,
+  run: (repo: Repository) => Promise<unknown>,
+  refusal?: Readonly<Record<string, unknown>>,
+): WriterRow => ({
+  state,
+  label,
+  git: ['mv', ...git],
+  run,
+  ...(refusal === undefined ? {} : { refusal }),
+});
+
+const MV_ROWS: ReadonlyArray<WriterRow> = [
+  mvRow('st', 'mv keep keep2', ['keep', 'keep2'], (repo) => repo.mv(['keep'], 'keep2', {})),
+  mvRow('sts', 'mv keep keep2', ['keep', 'keep2'], (repo) => repo.mv(['keep'], 'keep2', {})),
+  mvRow('stx', 'mv keep keep2', ['keep', 'keep2'], (repo) => repo.mv(['keep'], 'keep2', {})),
+  mvRow('st', 'mv dir dir2', ['dir', 'dir2'], (repo) => repo.mv(['dir'], 'dir2', {})),
+  mvRow(
+    'st',
+    'mv c c2',
+    ['c', 'c2'],
+    (repo) => repo.mv(['c'], 'c2', {}),
+    CONFLICTED_SOURCE('c', 'c2'),
+  ),
+  mvRow(
+    'stx',
+    'mv other other2',
+    ['other', 'other2'],
+    (repo) => repo.mv(['other'], 'other2', {}),
+    CONFLICTED_SOURCE('other/o2', 'other2/o2'),
+  ),
+  mvRow('st', 'mv -k c c2', ['-k', 'c', 'c2'], (repo) =>
+    repo.mv(['c'], 'c2', { skipErrors: true }),
+  ),
+  mvRow('stx', 'mv -k other other2', ['-k', 'other', 'other2'], (repo) =>
+    repo.mv(['other'], 'other2', { skipErrors: true }),
+  ),
+];
+
+const SUBMODULE_ROWS: ReadonlyArray<WriterRow> = [
+  {
+    state: 'st',
+    label: 'submodule add',
+    git: (root) => [
+      '-c',
+      'protocol.file.allow=always',
+      '-c',
+      `url.${root.peerPath}.insteadOf=${PEER_URL}`,
+      'submodule',
+      'add',
+      '-q',
+      PEER_URL,
+      'sub',
+    ],
+    run: (repo) => repo.submodule.add({ url: PEER_URL, path: 'sub' }),
+    reachesPeer: true,
+  },
+];
 
 const sparseRow = (
   state: StateName,
@@ -144,7 +218,12 @@ const CONTROL_ROWS: ReadonlyArray<WriterRow> = [
   },
 ];
 
-const ROWS: ReadonlyArray<WriterRow> = [...SPARSE_ROWS, ...CONTROL_ROWS];
+const ROWS: ReadonlyArray<WriterRow> = [
+  ...SPARSE_ROWS,
+  ...MV_ROWS,
+  ...SUBMODULE_ROWS,
+  ...CONTROL_ROWS,
+];
 
 let stateRoot: StateRoot;
 
@@ -170,6 +249,31 @@ const outcomeOf = async (run: () => Promise<unknown>): Promise<unknown> => {
   return 'returned';
 };
 
+const openerOf = (row: WriterRow) => (cwd: string) =>
+  row.reachesPeer === true
+    ? open({
+        cwd,
+        transport: backendTransport(stateRoot.peerRoot),
+        allowInsecureHttp: true,
+        config: {
+          allowInsecure: true,
+          allowPrivateNetworks: true,
+          dnsResolver: async () => ['127.0.0.1'],
+        },
+      })
+    : open({ cwd });
+
+const NAMED_PAIR = /^fatal: conflicted, source=(.+), destination=(.+)$/m;
+
+const expectSamePair = (stderr: string, refusal: Readonly<Record<string, unknown>>): void => {
+  if (refusal.code !== 'MV_SOURCE_CONFLICTED') return;
+  const [, source, destination] = NAMED_PAIR.exec(stderr) ?? [];
+  expect({ source, destination }).toEqual({
+    source: refusal.source,
+    destination: refusal.destination,
+  });
+};
+
 describe.skipIf(!GIT_AVAILABLE)(
   'index writers over unmerged files interop',
   { timeout: 60_000 },
@@ -185,8 +289,8 @@ describe.skipIf(!GIT_AVAILABLE)(
           const sut = row;
 
           // Act
-          const peer = gitRun(twins.gitDir, sut.git);
-          const outcome = await outcomeOf(async () => sut.run(await open({ cwd: twins.tsDir })));
+          const peer = gitRun(twins.gitDir, gitArgsOf(sut, stateRoot));
+          const outcome = await outcomeOf(async () => sut.run(await openerOf(sut)(twins.tsDir)));
 
           // Assert
           if (sut.refusal === undefined) {
@@ -195,6 +299,7 @@ describe.skipIf(!GIT_AVAILABLE)(
           } else {
             expect(peer.exitCode).not.toBe(0);
             expect(outcome).toMatchObject(sut.refusal);
+            expectSamePair(peer.stderr, sut.refusal);
           }
           expect(stateDump(twins.tsDir)).toEqual(stateDump(twins.gitDir));
         });

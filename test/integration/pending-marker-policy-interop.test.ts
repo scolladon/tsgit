@@ -43,6 +43,11 @@ const COMMANDS: ReadonlyArray<PolicyCommand> = [
     git: ['sparse-checkout', 'disable'],
     run: (repo) => repo.sparseCheckout.disable({}),
   },
+  {
+    label: 'mv keep keep2',
+    git: ['mv', 'keep', 'keep2'],
+    run: (repo) => repo.mv(['keep'], 'keep2', {}),
+  },
 ];
 
 const STATES: ReadonlyArray<StateName> = ['st', 'am'];

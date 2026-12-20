@@ -2955,3 +2955,136 @@ describe('mv — a source written with a trailing slash', () => {
     });
   });
 });
+
+/** Replaces the staged entry of each path with its three conflict stages, as a stopped merge leaves it. */
+const leaveUnmerged = async (ctx: Context, ...paths: ReadonlyArray<string>): Promise<void> => {
+  const { entries } = await readIndex(ctx);
+  const staged = entries.flatMap((entry) =>
+    paths.includes(entry.path)
+      ? ([1, 2, 3] as const).map((stage) => ({ ...entry, flags: { ...entry.flags, stage } }))
+      : [entry],
+  );
+  const lock = await acquireIndexLock(ctx);
+  await lock.commit(staged, 'update');
+};
+
+const stagesOfIndex = async (ctx: Context): Promise<ReadonlyArray<string>> =>
+  (await readIndex(ctx)).entries.map((entry) => `${entry.path}@${entry.flags.stage}`);
+
+describe('mv — an index holding unmerged paths', () => {
+  describe('Given an unmerged c beside a clean keep', () => {
+    describe('When mv renames keep', () => {
+      it('Then the three stages of c stay', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ keep: 'k', c: 'c' });
+        await leaveUnmerged(ctx, 'c');
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['keep'], 'keep2');
+
+        // Assert
+        expect(await stagesOfIndex(ctx)).toEqual(['c@1', 'c@2', 'c@3', 'keep2@0']);
+      });
+    });
+  });
+
+  describe('Given an unmerged source', () => {
+    describe('When mv renames it without skipErrors', () => {
+      it('Then it throws MV_SOURCE_CONFLICTED naming the source and the destination', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ c: 'c' });
+        await leaveUnmerged(ctx, 'c');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['c'], 'c2'), 'MV_SOURCE_CONFLICTED');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'c', destination: 'c2' });
+        expect(await exists(ctx, 'c')).toBe(true);
+        expect(await stagesOfIndex(ctx)).toEqual(['c@1', 'c@2', 'c@3']);
+      });
+    });
+
+    describe('When mv renames it with skipErrors', () => {
+      it('Then it skips the source as conflicted and moves nothing', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ c: 'c' });
+        await leaveUnmerged(ctx, 'c');
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['c'], 'c2', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [], skipped: [{ source: 'c', reason: 'conflicted' }] });
+        expect(await exists(ctx, 'c')).toBe(true);
+        expect(await exists(ctx, 'c2')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['c@1', 'c@2', 'c@3']);
+      });
+    });
+  });
+
+  describe('Given a directory holding an unmerged member and a clean one', () => {
+    describe('When mv renames it without skipErrors', () => {
+      it('Then it throws MV_SOURCE_CONFLICTED naming the unmerged member', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'other/o1': 'one', 'other/o2': 'two' });
+        await leaveUnmerged(ctx, 'other/o2');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['other'], 'other2'),
+          'MV_SOURCE_CONFLICTED',
+        );
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'other/o2', destination: 'other2/o2' });
+        expect(await exists(ctx, 'other/o1')).toBe(true);
+      });
+    });
+
+    describe('When mv renames it with skipErrors', () => {
+      it('Then the directory moves on disk, the clean member moves and the stages stay at the old path', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'other/o1': 'one', 'other/o2': 'two' });
+        await leaveUnmerged(ctx, 'other/o2');
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['other'], 'other2', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'other/o1', to: 'other2/o1' }]);
+        expect(await exists(ctx, 'other2/o2')).toBe(true);
+        expect(await stagesOfIndex(ctx)).toEqual([
+          'other/o2@1',
+          'other/o2@2',
+          'other/o2@3',
+          'other2/o1@0',
+        ]);
+      });
+    });
+  });
+
+  describe('Given an unmerged destination absent from the work tree', () => {
+    describe('When mv renames a clean file onto it', () => {
+      it('Then it throws MV_DESTINATION_EXISTS and leaves the stages', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ keep: 'k', c: 'c' });
+        await leaveUnmerged(ctx, 'c');
+        await ctx.fs.rm(work(ctx, 'c'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['keep'], 'c'), 'MV_DESTINATION_EXISTS');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'keep', destination: 'c' });
+        expect(await stagesOfIndex(ctx)).toEqual(['c@1', 'c@2', 'c@3', 'keep@0']);
+      });
+    });
+  });
+});

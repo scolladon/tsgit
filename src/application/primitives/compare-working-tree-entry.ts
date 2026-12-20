@@ -216,9 +216,9 @@ type ResolvedScope = ComparisonScope & {
  * A comparison verdict plus, when the file is content-identical yet its stat
  * data drifted, the entry carrying the fresh stat data (git's refresh).
  */
-export interface RefreshedComparison {
+export interface RefreshedComparison<E extends IndexEntry = IndexEntry> {
   readonly delta: WorkingTreeDelta;
-  readonly refreshed?: IndexEntry;
+  readonly refreshed?: E;
   /**
    * A plain directory stands at a non-gitlink path. git's `check_removed` reads it as removed
    * (the delta is `absent`), while `verify_uptodate` counts it as a change; this lets the
@@ -424,11 +424,11 @@ const compareOccupant = (
  * The comparison plus its refresh verdict, from the single `lstat` the
  * comparison already took — no second stat, no extra read.
  */
-export const compareAndRefresh = async (
+export const compareAndRefresh = async <E extends IndexEntry>(
   ctx: Context,
-  entry: IndexEntry,
+  entry: E,
   scope: ComparisonScope = {},
-): Promise<RefreshedComparison> => {
+): Promise<RefreshedComparison<E>> => {
   if (isTrusted(entry, scope)) return { delta: { status: 'unchanged', worktreeMode: entry.mode } };
   if (isLossy(entry)) return { delta: { status: 'absent' } };
   const absPath = joinPath(requireWorkTree(ctx, 'compareWorkingTreeEntry'), entry.path);
