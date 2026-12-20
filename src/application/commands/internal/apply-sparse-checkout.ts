@@ -16,6 +16,11 @@ import {
   indexPathKey,
   isLossy,
 } from '../../../domain/git-index/index-path-key.js';
+import {
+  isStageZero,
+  rewriteStageZero,
+  type StageZeroEntry,
+} from '../../../domain/git-index/stage-zero-rewrite.js';
 import { FILE_MODE } from '../../../domain/objects/index.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
 import type { SparseMatcher } from '../../../domain/sparse/index.js';
@@ -55,7 +60,7 @@ export interface ApplySparseCheckoutResult {
 
 /** An excluded entry paired with whether its working-tree file is on disk. */
 interface ExcludedEntry {
-  readonly entry: IndexEntry;
+  readonly entry: StageZeroEntry;
   /** Result of the single `ctx.fs.exists` check from the partition step. */
   readonly present: boolean;
 }
@@ -63,11 +68,11 @@ interface ExcludedEntry {
 /** A stage-0 index entry partitioned by the matcher's verdict. */
 interface Partitioned {
   /** In-pattern entries — materialised, skip-worktree cleared. */
-  readonly included: ReadonlyArray<IndexEntry>;
+  readonly included: ReadonlyArray<StageZeroEntry>;
   /** Out-of-pattern entries that are clean (or forced) — removable. */
   readonly removable: ReadonlyArray<ExcludedEntry>;
   /** Out-of-pattern entries with uncommitted edits — retained, left on disk. */
-  readonly retained: ReadonlyArray<IndexEntry>;
+  readonly retained: ReadonlyArray<StageZeroEntry>;
 }
 
 const isIncluded = (matcher: SparseMatcher | undefined, entry: IndexEntry): boolean =>
@@ -102,12 +107,12 @@ const changesetPathOf = (entry: IndexEntry): Pick<ChangesetEntry, 'path' | 'path
 const partition = async (
   ctx: Context,
   workdir: string,
-  entries: ReadonlyArray<IndexEntry>,
+  entries: ReadonlyArray<StageZeroEntry>,
   opts: ApplySparseCheckoutOpts,
 ): Promise<Partitioned> => {
-  const included: IndexEntry[] = [];
+  const included: StageZeroEntry[] = [];
   const removable: ExcludedEntry[] = [];
-  const retained: IndexEntry[] = [];
+  const retained: StageZeroEntry[] = [];
   const isDirty = createWorkingTreeDirtyCheck(ctx);
   for (const entry of entries) {
     if (isIncluded(opts.matcher, entry)) {
@@ -229,7 +234,7 @@ const buildChangeset = async (
 };
 
 /** An included entry — skip-worktree always cleared (a stale bit is dropped). */
-const clearSkipWorktree = (entry: IndexEntry): IndexEntry =>
+const clearSkipWorktree = (entry: StageZeroEntry): StageZeroEntry =>
   entry.flags.skipWorktree ? { ...entry, flags: { ...entry.flags, skipWorktree: false } } : entry;
 
 /**
@@ -242,10 +247,12 @@ const clearSkipWorktree = (entry: IndexEntry): IndexEntry =>
 const assembleEntries = (
   part: Partitioned,
   writtenEntries: ReadonlyArray<IndexEntry>,
-): ReadonlyArray<IndexEntry> => {
-  const writtenByPath = new Map<IndexPathKey, IndexEntry>();
-  for (const entry of writtenEntries) writtenByPath.set(indexPathKey(entry), entry);
-  const out: IndexEntry[] = [];
+): ReadonlyArray<StageZeroEntry> => {
+  const writtenByPath = new Map<IndexPathKey, StageZeroEntry>();
+  for (const entry of writtenEntries.filter(isStageZero)) {
+    writtenByPath.set(indexPathKey(entry), entry);
+  }
+  const out: StageZeroEntry[] = [];
   for (const entry of part.included) {
     out.push(writtenByPath.get(indexPathKey(entry)) ?? clearSkipWorktree(entry));
   }
@@ -267,17 +274,20 @@ export const applySparseCheckout = async (
   const lock = await acquireIndexLock(ctx);
   try {
     const index = await readIndex(ctx);
-    const stage0 = index.entries.filter((entry) => entry.flags.stage === 0);
-    const judging = await withEntryKinds(ctx, 'sparse-checkout', opts.matcher, [stage0]);
-    const part = await partition(ctx, workdir, stage0, { ...opts, matcher: judging });
+    const merged = index.entries.filter(isStageZero);
+    const judging = await withEntryKinds(ctx, 'sparse-checkout', opts.matcher, [merged]);
+    const part = await partition(ctx, workdir, merged, { ...opts, matcher: judging });
     const changeset = await buildChangeset(ctx, workdir, part);
     const applied = await applyChangesetWithAttributes(
       ctx,
       { changeset, force: true, workdir },
-      { kind: 'index-first', index: attributeBlobLookup(stage0) },
+      { kind: 'index-first', index: attributeBlobLookup(merged) },
     );
     const newEntries = assembleEntries(part, applied.writtenEntries);
-    await lock.commit(newEntries, 'update');
+    await lock.commit(
+      rewriteStageZero(index.entries, () => newEntries),
+      'update',
+    );
     return {
       materialized: applied.written,
       removed: applied.deleted,

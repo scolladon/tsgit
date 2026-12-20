@@ -1,5 +1,6 @@
 import type { FileMode, FilePath, ObjectId } from '../objects/index.js';
 import type { IndexPath } from './index-path-key.js';
+import type { StageZeroEntry } from './stage-zero-rewrite.js';
 
 export interface IndexEntryFlags {
   readonly assumeValid: boolean;
@@ -11,7 +12,7 @@ export interface IndexEntryFlags {
 }
 
 /** The common case — a freshly staged, materialised, stage-0 entry. */
-export const STAGE0_FLAGS: IndexEntryFlags = {
+export const STAGE0_FLAGS: IndexEntryFlags & { readonly stage: 0 } = {
   assumeValid: false,
   stage: 0,
   skipWorktree: false,
@@ -143,7 +144,7 @@ export function isStatClean(entry: IndexEntry, stat: StatData): boolean {
  */
 export const skipWorktreeEntry = (
   entry: IndexPath & { readonly id: ObjectId; readonly mode: FileMode },
-): IndexEntry => ({
+): StageZeroEntry => ({
   ctimeSeconds: 0,
   ctimeNanoseconds: 0,
   mtimeSeconds: 0,

@@ -32,8 +32,8 @@ export const DATED_ENV = {
 
 export const PEER_URL = 'https://example.com/peer.git';
 
-export type StateLayout = 'flat';
-export type StateName = 'st' | 'co' | 'cp' | 'rv' | 'mg' | 'rb';
+export type StateLayout = 'flat' | 'nested';
+export type StateName = 'st' | 'co' | 'cp' | 'rv' | 'mg' | 'rb' | 'stk' | 'sts' | 'stx' | 'am';
 
 export interface StateRoot {
   readonly root: string;
@@ -63,8 +63,9 @@ const gitOut = (dir: string, args: ReadonlyArray<string>): string =>
   tryRunGitWithExit(['-C', dir, ...QUIET_CONFIG, ...args], { env: DATED_ENV }).stdout;
 
 const put = (dir: string, file: string, text: string): void => {
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, file), text);
+  const target = path.join(dir, file);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, text);
 };
 
 const step = (dir: string, ...commands: ReadonlyArray<ReadonlyArray<string>>): void => {
@@ -77,11 +78,15 @@ const branchOff = (dir: string, base: string, name: string, file: string, text: 
   step(dir, ['add', '.'], ['commit', '-qm', name]);
 };
 
-const buildTemplate = (template: string): void => {
+const buildTemplate = (template: string, layout: StateLayout): void => {
   step(template, ['-c', 'init.defaultBranch=main', 'init', '-q']);
   step(template, ['config', 'user.name', 'a'], ['config', 'user.email', 'a@a']);
   put(template, 'keep', 'k\n');
   put(template, 'c', 'base\n');
+  if (layout === 'nested') {
+    put(template, 'dir/d', 'd\n');
+    put(template, 'other/o2', 'o2\n');
+  }
   step(template, ['add', '.'], ['commit', '-qm', 'base'], ['branch', 'base']);
   branchOff(template, 'base', 'u3', 'n', 'n\n');
   branchOff(template, 'base', 'u4', 'o', 'o\n');
@@ -98,21 +103,37 @@ const buildTemplate = (template: string): void => {
   step(template, ['checkout', '-q', 'main']);
 };
 
-export const createStateRoot = (slug: string, _layout: StateLayout): StateRoot => {
+export const createStateRoot = (slug: string, layout: StateLayout): StateRoot => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), `tsgit-${slug}-`)));
   const template = path.join(root, 'template');
   const peerRoot = path.join(root, 'peer');
   const peerPath = path.join(peerRoot, 'peer.git');
   mkdirSync(template);
   mkdirSync(peerRoot);
-  buildTemplate(template);
+  buildTemplate(template, layout);
   step(root, ['clone', '-q', '--bare', template, peerPath]);
   step(template, ['remote', 'add', 'origin', peerPath]);
   return { root, peerRoot, peerPath };
 };
 
-const STATE_COMMANDS: Readonly<Record<StateName, (dir: string) => void>> = {
+const STATE_COMMANDS: Readonly<Record<StateName, (dir: string, root: string) => void>> = {
   st: (dir) => step(dir, ['stash', 'apply']),
+  stk: (dir) => {
+    step(dir, ['stash', 'apply']);
+    put(dir, 'keep', 'kk\n');
+  },
+  sts: (dir) => step(dir, ['sparse-checkout', 'set', 'dir'], ['stash', 'apply']),
+  stx: (dir) => {
+    put(dir, 'other/o2', 'w\n');
+    step(dir, ['stash', 'push', '-q']);
+    put(dir, 'other/o2', 'm\n');
+    step(dir, ['commit', '-qam', 'm3'], ['stash', 'apply']);
+  },
+  am: (dir, root) => {
+    const patch = path.join(root, 'am.patch');
+    writeFileSync(patch, gitOut(dir, ['format-patch', '-1', 'x', '--stdout']));
+    step(dir, ['am', '-3', patch]);
+  },
   co: (dir) => {
     put(dir, 'c', 'wt\n');
     step(dir, ['checkout', '-m', 'x']);
@@ -131,7 +152,7 @@ export const buildState = (root: StateRoot, state: StateName): string => {
   if (known !== undefined) return known;
   const dir = path.join(root.root, 'states', state);
   cpSync(path.join(root.root, 'template'), dir, { recursive: true });
-  STATE_COMMANDS[state](dir);
+  STATE_COMMANDS[state](dir, root.root);
   built.set(key, dir);
   return dir;
 };
@@ -144,6 +165,24 @@ export const twinsOf = (root: StateRoot, state: StateName, label: string): Twins
   for (const dir of [gitDir, tsDir]) cpSync(source, dir, { recursive: true });
   step(tsDir, ['remote', 'set-url', 'origin', PEER_URL]);
   return { gitDir, tsDir };
+};
+
+/** `update-index --refresh` in both copies; a path left unmerged makes it exit non-zero, which is fine. */
+export const refreshTwins = (twins: Twins): void => {
+  for (const dir of [twins.gitDir, twins.tsDir]) gitRun(dir, ['update-index', '-q', '--refresh']);
+};
+
+const SPARSE_PATHS_HEADER =
+  'The following paths are unmerged and were left despite sparse patterns:';
+
+/** The paths git lists, tab-indented, under its unmerged-and-left warning. */
+export const sparseWarning = (stderr: string): ReadonlyArray<string> => {
+  const lines = stderr.split('\n');
+  const header = lines.indexOf(SPARSE_PATHS_HEADER);
+  if (header === -1) return [];
+  const listed = lines.slice(header + 1);
+  const end = listed.findIndex((line) => !line.startsWith('\t'));
+  return (end === -1 ? listed : listed.slice(0, end)).map((line) => line.slice(1));
 };
 
 const MARKERS = [
@@ -196,11 +235,18 @@ const refsOf = (dir: string) => ({
   stashes: gitOut(dir, ['stash', 'list', '--format=%H %gs']),
 });
 
+const sparseConfigOf = (dir: string) => ({
+  patterns: bytesOrAbsent(path.join(dir, '.git', 'info', 'sparse-checkout')),
+  worktreeConfig: bytesOrAbsent(path.join(dir, '.git', 'config.worktree')),
+  settings: gitOut(dir, ['config', '--get-regexp', '^(extensions\\.|core\\.sparse)']),
+});
+
 /** The comparison record: everything a refused merge or pull must leave as it found it. */
 export const stateDump = (dir: string) => ({
   files: treeOf(dir, dir, ['.git']),
   index: gitOut(dir, ['ls-files', '-s', '-v']),
   ...refsOf(dir),
+  sparse: sparseConfigOf(dir),
   markers: Object.fromEntries(
     MARKERS.map((name) => [name, bytesOrAbsent(path.join(dir, '.git', name))]),
   ),

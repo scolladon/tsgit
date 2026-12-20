@@ -556,10 +556,10 @@ describe('commands/internal/apply-sparse-checkout', () => {
     });
   });
 
-  describe('Given a non-stage-0 entry', () => {
+  describe('Given a stage-2 entry', () => {
     describe('When applySparseCheckout', () => {
-      it('Then it is ignored and absent from the new index', async () => {
-        // Arrange — a stage-2 conflict entry is invisible to the apply.
+      it('Then it stays in the new index as read', async () => {
+        // Arrange
         const ctx = createMemoryContext();
         const srcId = await writeBlob(ctx, 'aaa');
         const conflictId = await writeBlob(ctx, 'conflict');
@@ -573,11 +573,53 @@ describe('commands/internal/apply-sparse-checkout', () => {
         // Act
         const result = await applySparseCheckout(ctx, { matcher: srcOnly });
 
-        // Assert — only the stage-0 entry survives the rewrite.
+        // Assert
         expect(result.materialized).toBe(0);
-        const byPath = await readBackIndex(ctx);
-        expect(byPath.has('src/x' as FilePath)).toBe(false);
-        expect(byPath.has('src/a' as FilePath)).toBe(true);
+        const entries = (await readIndex(ctx)).entries;
+        expect(entries.map((entry) => [entry.path, entry.flags.stage])).toEqual([
+          ['src/a', 0],
+          ['src/x', 2],
+        ]);
+        expect(entries[1]).toEqual(conflict);
+      });
+    });
+  });
+
+  describe('Given c at stages 1, 2, 3 inside the patterns and src/x at stages 1, 2, 3 outside them', () => {
+    const conflictedAt = async (ctx: Context, path: string): Promise<IndexEntry[]> => {
+      const out: IndexEntry[] = [];
+      for (const stage of [1, 2, 3] as const) {
+        const id = await writeBlob(ctx, `${path}-${stage}`);
+        out.push({ ...makeEntry(path, id), flags: { ...STAGE0_FLAGS, stage } });
+      }
+      return out;
+    };
+    const seedConflicts = async (ctx: Context): Promise<IndexEntry[]> => {
+      const entries = [...(await conflictedAt(ctx, 'c')), ...(await conflictedAt(ctx, 'src/x'))];
+      await seedIndex(ctx, entries);
+      await seedWorkFile(ctx, 'c', 'ours');
+      await seedWorkFile(ctx, 'src/x', 'ours');
+      return entries;
+    };
+    const onlyC: SparseMatcher = (path) => path === 'c';
+
+    describe.each([
+      { title: 'applySparseCheckout narrows', matcher: onlyC },
+      { title: 'applySparseCheckout disables', matcher: undefined },
+    ])('When $title', ({ matcher }) => {
+      it('Then both keep their three stages, no skip-worktree bit, and their work-tree files', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const seeded = await seedConflicts(ctx);
+
+        // Act
+        const result = await applySparseCheckout(ctx, { matcher });
+
+        // Assert
+        expect(result).toEqual({ materialized: 0, removed: 0, retained: [] });
+        expect((await readIndex(ctx)).entries).toEqual(seeded);
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/c`)).toBe(true);
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/src/x`)).toBe(true);
       });
     });
   });
