@@ -1,7 +1,7 @@
-<!-- cspell:ignore addc addn audel backticked commitm cosw cpick deepdel deepempty deepign deepigndir deepignnest deepskip deepunt emptyobj emptyside emptysub expclean expdrift expmod expunt FFFD gdel gdiff gplain gsame headu ignnested ignoreddir lseed mgutd misdescribe narrowau nexp nexpclean nexpmod nnarrow nnarrowau nwide occc ocell qseed rbabort rbar rbcont rbff rbid rbiempty rbskip rbstop rbutd reapc reapn reapw reapwn REFLAG rmixed rootempty rsoft seqn seqr setc setn setw setwn skipabs spdis spset spush trackedign umod untlink vbase -->
+<!-- cspell:ignore addc addn audel backticked commitm cosw cpick deepdel deepempty deepign deepigndir deepignnest deepskip deepunt emptyobj emptyside emptysub expclean expdrift expmod expunt FFFD gdel gdiff gplain gsame hclean hdrift headu hforgedmin hinmod hmod hsame ignnested ignoreddir knip lseed mgutd misdescribe narrowau nexp nexpclean nexpmod nnarrow nnarrowau nwide occc ocell qseed rawidx rbabort rbar rbcont rbff rbid rbiempty rbskip rbstop rbutd reapc reapn reapw reapwn REFLAG rmixed rootempty rsoft seqn seqr setc setn setw setwn skipabs spdis spset spush trackedign umod untlink vbase wcell wobs -->
 # Plan — merge-conflict-over-ignored-directory
 
-> Source: design doc `docs/design/merge-conflict-over-ignored-directory.md` · Rulings R-1403 to R-1478
+> Source: design doc `docs/design/merge-conflict-over-ignored-directory.md` · Rulings R-1403 to R-1481
 > The plan is the implementation script AND the knowledge handoff. Part agents start
 > with zero context: whatever a part block omits is paid later as agent rediscovery.
 > `plan-lint.sh` enforces the schema below — the plan phase cannot close without it.
@@ -84,6 +84,9 @@ several commits only where the part says so. Parts 1 to 5 keep the numbers of th
 | Part C13.2 | 13 | fix(cherry-pick): keep the flags and stat data of an entry a conflict stop flags out, as git does |
 | Part C14.1 | 14 | fix(ignore): read a skip-worktree .gitignore absent from the work tree from the index, as git does |
 | Part C14.2 | 14 | perf(ignore): hand the index a caller already holds to the ignore reader |
+| Part C15.1 | 15 | test(sparse-checkout): add the hand-flagged states, the raw index bits and their guard rows |
+| Part C15.2 | 15 | refactor(index): clear the skip-worktree bit of present files under a given sparse config |
+| Part C15.3 | 15 | fix(sparse-checkout): read the index under the sparse config the verb started with, as git does |
 
 Rules that bind every part (read once, they are not repeated):
 
@@ -8585,6 +8588,521 @@ npx vitest run test/unit/application/commands/
 
 `perf(ignore): hand the index a caller already holds to the ignore reader`
 
+## Part C15.1 — the hand-flagged states, the raw index bits and their guard rows
+
+Lands a test-infra commit (no `src/` delta) ahead of design commit 15. Commit 15 would edit 8
+files (three sources, three unit suites, the fixture module, the flag-out interop file), over the
+6-file ceiling. Here the fixture module learns the six hand-flagged states, the `rawBits`
+observable and the lost-bytes probe, and the flag-out file gets its 8 GUARD rows. Every row here
+is a GUARD, green at commit 14 and still green after commit 15 (design "R-1479 rows").
+
+### Context
+
+Files this part edits (both exist since commits 5i and 5k; every earlier part has landed):
+
+- `test/integration/sparse-checkout-twin-fixtures.ts` — 6 new `STATES` keys, `rawBits`, and the
+  lost-bytes probe if commit 5o did not already add one.
+- `test/integration/sparse-checkout-flag-out-interop.test.ts` — one new `describe.each` block and
+  its 8 GUARD rows.
+
+**Read first, by name, not by line** (the plan's rule: the names the earlier part actually
+committed win). In the fixture module: `STATES` (an `as const satisfies` record of
+`(repo: string) => Promise<void>` steps, C5i.1), `COMMANDS` (`setCone`, `setNonCone` exist since
+C5i.1), `rowsOn(pairs, states, baseline)` (one `TwinRow` per state × pair, label
+`${seed}, ${states joined by ' + '}, ${command.label}`), `DRIFT_DATE`
+(`new Date('2020-01-01T00:00:00Z')`), `flagOutState`, `sparseReport`, `gitReport`,
+`onThisPlatform`, `createSeedCache`. Seeds used: `full` (sparse off; tracked keep, dir/d,
+other/o2), `wide` (`full` + `sparse-checkout set dir other`), `nonConeWide` (`full` +
+`sparse-checkout set --no-cone /dir/ /other/`). The plan's C5o text calls the last one `nwide`;
+the fixture's name is `nonConeWide` (C5i.1). In the flag-out file: the outer
+`describe.skipIf(!GIT_AVAILABLE)('sparse-checkout flag-out interop', { timeout: 60_000 }, …)`, its
+seed cache, and the row comparison every block uses (exit code, `resolved`, `sparseReport(tsgit)`
+= `gitReport(git stderr)`, `flagOutState(tsgit)` = `flagOutState(git)`, plus the
+`untrackedDirectories` from commit 5m). Find out how commit 5o asserted "no object holds the bytes"
+for its 3 data-loss rows (grep the flag-out file and the fixture module for `cat-file`). Reuse that
+helper. Add one only if none exists.
+
+Read-only references: test/integration/skip-worktree-uptodate-fixtures.ts `gitIn(repo, args):
+string` (:62, scrubbed env) and `tryGitIn` (:65); test/integration/interop-helpers.ts
+`tryRunGitWithExit(args, { input?, env? })` (:430, `SAFE_ENV` by default, returns `{ stdout,
+stderr, exitCode }`). Do NOT use `hashBlob` (:521): it passes `-w` and would write the object
+the row says is absent.
+
+**States added** ("O2" is `${repo}/other/o2`; every state but the last sets the bit by hand on a
+present file, with sparse checkout as the seed left it). Names are dictionary words.
+
+| State | Steps (in each twin) |
+|---|---|
+| `handFlagged` | `gitIn(repo, ['update-index', '--skip-worktree', 'other/o2'])` |
+| `handFlaggedTouched` | the bit; `utimes(O2, DRIFT_DATE, DRIFT_DATE)` |
+| `handFlaggedRewritten` | the bit; `writeFile(O2, 'o2\n')` (same bytes; no sleep, see below) |
+| `handFlaggedModified` | the bit; `writeFile(O2, 'modified\n')` |
+| `handFlaggedForged` | `gitIn(repo, ['config', 'core.checkStat', 'minimal'])`; the bit; `const { atime, mtime } = await lstat(O2)`; `writeFile(O2, 'O2\n')`; `utimes(O2, atime, mtime)` |
+| `handFlaggedInside` | `gitIn(repo, ['update-index', '--skip-worktree', 'dir/d'])`; `writeFile(${repo}/dir/d, 'modified\n')` |
+
+- Why no sleep for `handFlaggedRewritten`: the `settled` baseline dates every work file to a whole
+  second 10 s back before its refresh, so a write now lands in another second (the same trick as
+  C5i.1's `rewritten` state). The designer slept 1.1 s. The state is the same.
+- `handFlaggedForged`: under `core.checkStat minimal` git and tsgit compare only the whole-second
+  mtime and the size. "O2\n" has the size of "o2\n" and gets the recorded mtime back, so the
+  forge looks up to date to both tools. No timing dependence. Not POSIX-only (C5i.2's
+  `forgedMinimal` rows run everywhere too).
+- Exact seeds: the designer's cell script (`hclean`, `hdrift`, `hsame`, `hmod`, `hforgedmin`,
+  `hinmod` in <scratchpad>/r1479/wcell.sh). The table above is the twin-harness port.
+
+**`rawBits`** (new export in the fixture module):
+
+```ts
+/** `ls-files -v` with git's read clear turned off by the config, so a present file shows the bit as stored. */
+export const rawBits = (repo: string): ReadonlyArray<string> =>
+  gitIn(repo, ['-c', 'sparse.expectFilesOutsideOfPatterns=true', 'ls-files', '-v'])
+    .split('\n')
+    .filter((line) => line !== '');
+```
+
+Pinned on git 2.56.1 (design "git's rule, pinned", <scratchpad>/r1479/wobs.sh): with sparse checkout
+on, plain `ls-files -v` prints `H other/o2` for a present hand-flagged file. The command above
+prints `S other/o2`, as the index bytes say. `flagOutState` reads flags through the plain read, so
+it cannot see the stored bit. Only the rows of this block assert `rawBits`. No earlier row changes.
+
+**Lost-bytes probe** (only if commit 5o left none; name it `storesBlob`):
+
+```ts
+/** Whether the object store of `repo` holds a blob of `bytes`; hashes without writing. */
+export const storesBlob = (repo: string, bytes: string): boolean => {
+  const id = tryRunGitWithExit(['-C', repo, 'hash-object', '--stdin'], { input: bytes }).stdout.trim();
+  return tryRunGitWithExit(['-C', repo, 'cat-file', '-e', id]).exitCode === 0;
+};
+```
+
+**The new block in the flag-out file.** Make it the last child of the outer describe
+'sparse-checkout flag-out interop'. Locate it by that title and by the title of the block that
+holds commit 14's two `trackedign` rows, never by a closing-brace line. Shape:
+
+```ts
+interface HandFlaggedRow {
+  readonly row: TwinRow;
+  /** Bytes the verb deletes with no object holding them, in both tools. */
+  readonly lostBytes?: string;
+}
+const handFlagged = (rows: ReadonlyArray<TwinRow>, lostBytes?: string): ReadonlyArray<HandFlaggedRow> =>
+  rows.map((row) => (lostBytes === undefined ? { row } : { row, lostBytes }));
+```
+
+Rows of this part (all `'settled'`, pairs written as `[command, seed]` the way `rowsOn` takes them):
+
+| Array | Rows | Why GUARD (design "R-1479 rows"; designer's run on the R-1473 spike = commit 14: <scratchpad>/r1479/w1s.spk.cmp `MATCH`) |
+|---|---|---|
+| `HAND_FLAGGED_CONE_REMOVED_ROWS` | `rowsOn([[COMMANDS.setCone, 'full']], ['handFlagged'], 'settled')` (1) + `rowsOn([[COMMANDS.setCone, 'full']], ['handFlaggedForged'], 'settled')` with `lostBytes: 'O2\n'` (1) | "other/" removed in both tools: the up-to-date check removes the clean and the forged file, then the cone cleanup of 5m removes the empty directory. After commit 15 the entry keeps its bit and the cleanup removes "other/" with the file, the same end state |
+| `HAND_FLAGGED_INSIDE_ROWS` | `rowsOn([[COMMANDS.setCone, 'full'], [COMMANDS.setNonCone, 'full']], ['handFlaggedInside'], 'settled')` (2) | the bit is cleared and "dir/d" is not written, in both (git warns "already present"; the block reuses the file's comparison as commit 5n left it for that warning) |
+| `HAND_FLAGGED_SPARSE_ON_ROWS` | `rowsOn([[COMMANDS.setCone, 'wide'], [COMMANDS.setNonCone, 'nonConeWide']], ['handFlagged', 'handFlaggedModified'], 'settled')` (4) | sparse already on: the read clears the bit, then R-1464's up-to-date check removes the clean file and keeps the modified one with git's "not up to date" warning, in both |
+
+`const HAND_FLAGGED_ROWS: ReadonlyArray<HandFlaggedRow> = [...]` gathers the three. It is filtered
+with `onThisPlatform` (no row is POSIX-only today) and run by:
+
+```ts
+describe.each(HAND_FLAGGED_ROWS.filter(({ row }) => onThisPlatform(row)))('Given $row.label', ({ row, lostBytes }) => {
+  describe('When both tools run the verb over the hand-set bit', () => {
+    it('Then the work tree, the index, the stored bits and the report match git', async () => {
+      // Arrange / Act — run the row in both twins (the file's runner)
+      // Assert — the file's comparison, then:
+      expect(rawBits(run.tsgitRepo)).toEqual(rawBits(run.gitRepo));
+    });
+    // one more `it` for rows with lostBytes: 'Then no object holds the deleted bytes in either tool'
+    // expect(storesBlob(run.gitRepo, lostBytes)).toBe(false); expect(storesBlob(run.tsgitRepo, lostBytes)).toBe(false)
+  });
+});
+```
+
+Write the lost-bytes expectation so every row reaches it and the arrays stay data. For example,
+the assertion runs only for rows that carry `lostBytes`, through a `flatMap` that builds a second
+`describe.each` over the rows with `lostBytes`. Never use `describe.skipIf(...).each`, and never
+a branch inside an `it` that leaves an assertion unreached. If the file runs each row once in a
+`beforeAll` and shares the result between `it`s, follow that shape.
+
+### TDD steps
+
+1. Add the 6 states, `rawBits`, and `storesBlob` (only if 5o left no such helper) to the fixture
+   module.
+2. GUARD (interop): the 8 rows above. They pass at commit 14 (designer's run on the R-1473 spike:
+   `full_hclean__setc`, `full_hforgedmin__setc`, `full_hinmod__setc`, `full_hinmod__setn`,
+   `wide_hclean__setc`, `wide_hmod__setc`, `nwide_hclean__setn`, `nwide_hmod__setn` all `MATCH`,
+   raw bits included). Run them with `--reporter=verbose` and check that the 8 titles nest under
+   'sparse-checkout flag-out interop'.
+3. If a GUARD fails, stop and report the row and the field as a blocker (D-11: never narrow the
+   row or shape the fixture around it).
+4. Run the whole flag-out file and the up-to-date file: every earlier row stays green (only the new
+   block reads `rawBits`).
+
+### Gate
+
+```bash
+npx vitest run test/integration/sparse-checkout-flag-out-interop.test.ts test/integration/sparse-checkout-uptodate-interop.test.ts && npm run check:types && ./node_modules/.bin/biome check test/integration/sparse-checkout-twin-fixtures.ts test/integration/sparse-checkout-flag-out-interop.test.ts && npm run check:spelling
+npx tsc --noEmit -p tsconfig.json
+npx cspell --no-progress test/integration/sparse-checkout-twin-fixtures.ts test/integration/sparse-checkout-flag-out-interop.test.ts
+npm run check:test-pyramid
+```
+
+### Commit
+
+`test(sparse-checkout): add the hand-flagged states, the raw index bits and their guard rows`
+
+## Part C15.2 — clear the present-file bit under a sparse config the caller holds
+
+Lands a behaviour-preserving source commit ahead of commit 15's fix. The read clear gets a second
+entry point that takes the sparse config instead of reading it. Splitting it out keeps commit 15's
+fix at 5 files. No caller uses the new entry point yet, so no command changes behaviour.
+
+### Context
+
+Files (2):
+
+- `src/application/primitives/internal/clear-skip-worktree-from-present-files.ts`
+- `test/unit/application/primitives/internal/clear-skip-worktree-from-present-files.test.ts`
+
+**Public surface: none.** `clearSkipWorktreeFromPresentFilesUnder` is internal: it lives in
+`primitives/internal`, which no barrel re-exports (its only importers today are
+src/application/primitives/read-index.ts:6 and
+src/adapters/snapshot-resolvers/clearing-index-resolver.ts:1). No error code, no type, no
+api report, no doc page. knip is quiet: `ignoreExportsUsedInFile` is on (knip.json) and the
+old entry point calls the new one in the same file.
+
+**The source today** (no earlier part of this plan edits this file):
+
+```ts
+// :134
+export const clearSkipWorktreeFromPresentFiles = async (
+  ctx: Context,
+  index: GitIndex,
+): Promise<GitIndex> => {
+  const { workDir } = ctx.layout;
+  if (workDir === undefined) return index;
+  const candidates = skipWorktreeCandidatePaths(index);
+  if (candidates.length === 0) return index;
+  const { enabled, expectFilesOutsideOfPatterns } = await readSparseConfig(ctx);   // :142
+  if (!enabled || expectFilesOutsideOfPatterns) return index;
+  const present = await presentBySyncProbe(ctx, workDir, candidates);
+  if (present.size === 0) return index;
+  const entries = index.entries.map((entry) =>
+    isCandidate(entry) && present.has(entry.path) ? withBitCleared(entry) : entry,
+  );
+  return { ...index, entries };
+};
+```
+
+Private helpers it uses: `skipWorktreeCandidatePaths` (:24, the per-index WeakMap cache of the
+candidate scan), `isCandidate` (:22), `presentBySyncProbe` (:112), `withBitCleared` (:129). Import
+at :15: `import { readSparseConfig } from '../read-sparse-config.js';`. `SparseConfig`
+(src/application/primitives/read-sparse-config.ts:12) = `{ enabled; cone;
+expectFilesOutsideOfPatterns }`, all `readonly boolean`.
+
+**Target** (the design's signature; the early returns stay before the config read, so the cached
+parse and the "no work tree, no candidate" paths read no config, as today):
+
+```ts
+import { readSparseConfig, type SparseConfig } from '../read-sparse-config.js';
+
+/** The two keys the clear depends on. */
+type ClearConfig = Pick<SparseConfig, 'enabled' | 'expectFilesOutsideOfPatterns'>;
+
+interface ClearScope {
+  readonly workDir: string;
+  readonly candidates: ReadonlyArray<string>;
+}
+
+/** What a clear would probe; `undefined` when there is nothing to clear (no work tree, no flagged entry). */
+const clearScopeOf = (ctx: Context, index: GitIndex): ClearScope | undefined => {
+  const { workDir } = ctx.layout;
+  if (workDir === undefined) return undefined;
+  const candidates = skipWorktreeCandidatePaths(index);
+  return candidates.length === 0 ? undefined : { workDir, candidates };
+};
+
+const clearWithin = async (ctx: Context, index: GitIndex, scope: ClearScope, sparse: ClearConfig): Promise<GitIndex> => {
+  if (!sparse.enabled || sparse.expectFilesOutsideOfPatterns) return index;
+  const present = await presentBySyncProbe(ctx, scope.workDir, scope.candidates);
+  if (present.size === 0) return index;
+  const entries = index.entries.map((entry) =>
+    isCandidate(entry) && present.has(entry.path) ? withBitCleared(entry) : entry,
+  );
+  return { ...index, entries };
+};
+
+export const clearSkipWorktreeFromPresentFiles = async (ctx: Context, index: GitIndex): Promise<GitIndex> => {
+  const scope = clearScopeOf(ctx, index);
+  if (scope === undefined) return index;
+  return clearWithin(ctx, index, scope, await readSparseConfig(ctx));
+};
+
+/** The read clear under a sparse config the caller already holds, such as the one a verb read before it wrote the mode. */
+export const clearSkipWorktreeFromPresentFilesUnder = async (
+  ctx: Context,
+  index: GitIndex,
+  sparse: ClearConfig,
+): Promise<GitIndex> => {
+  const scope = clearScopeOf(ctx, index);
+  if (scope === undefined) return index;
+  return clearWithin(ctx, index, scope, sparse);
+};
+```
+
+Every function stays under 20 lines. The module doc comment (:1-5) gains one clause: the caller
+may hand in the sparse config.
+
+**Unit suite** (existing helpers at the top of the file: `SPARSE_ON` (:19), `EXPECT_FILES` (:20),
+`withConfig(text)` (:23, writes `<commonGitDir>/config`), `rowOf(path, skipWorktree = true)` (:29),
+`indexOf(...entries)` (:34), `place(ctx, path)` (:42), `flagsOf(index)` (:51); the `beforeEach`
+resetting the config caches sits inside the existing top-level describe). Add a new top-level
+`describe('clearSkipWorktreeFromPresentFilesUnder', …)` after the whole existing
+`describe('clearSkipWorktreeFromPresentFiles', …)` block, whose last child is 'Given the same index
+object read twice'. Give it its own `beforeEach` with the same two cache resets and
+`const sut = clearSkipWorktreeFromPresentFilesUnder`. The config on disk always says the opposite
+of the config handed in, so each row proves the clear reads the argument, not the file:
+
+| Given (config on disk) | When `sut(ctx, index, sparse)` with | Then |
+|---|---|---|
+| `withConfig(SPARSE_ON)`, `place(ctx, 'a')`, `indexOf(rowOf('a'))` | `{ enabled: false, expectFilesOutsideOfPatterns: false }` | `toBe(index)` (the bit stays) |
+| `withConfig('')` (sparse off), the same file and index | `{ enabled: true, expectFilesOutsideOfPatterns: false }` | `flagsOf(result)` is `[false]` (cleared) |
+| `withConfig(SPARSE_ON)`, the same file and index | `{ enabled: true, expectFilesOutsideOfPatterns: true }` | `toBe(index)` |
+| `withConfig(SPARSE_ON)`, `place(ctx, 'a')`, `indexOf(rowOf('a', false))` (no flagged entry) | `{ enabled: true, expectFilesOutsideOfPatterns: false }` | `toBe(index)` (reaches the scope guard of the new export: a mutant dropping it dereferences an undefined scope) |
+
+Titles: 'Given a present flagged file and sparse checkout on in the config' > 'When the clear runs
+under a disabled sparse config' > 'Then the same index object is returned', and so on.
+
+### TDD steps
+
+1. RED (unit): the 4 rows. Each fails with `TypeError: sut is not a function` (the export does
+   not exist; vitest strips types, so the missing named import is `undefined`). Run them red.
+2. GREEN: the target above. The 4 rows pass.
+3. GUARD: the whole existing suite stays green, unchanged (every row of
+   `clearSkipWorktreeFromPresentFiles`, the cached-parse row 'Given the same index object read
+   twice' included), and so do test/unit/application/primitives/read-index.test.ts and the snapshot
+   resolver suite (grep `clearing-index-resolver` under test/unit). If a row turns red, stop: the
+   refactor changed behaviour.
+4. REFACTOR: none beyond the target.
+
+### Gate
+
+```bash
+npx vitest run test/unit/application/primitives/internal/clear-skip-worktree-from-present-files.test.ts test/unit/application/primitives/read-index.test.ts && npm run check:types && ./node_modules/.bin/biome check src/application/primitives/internal/clear-skip-worktree-from-present-files.ts test/unit/application/primitives/internal/clear-skip-worktree-from-present-files.test.ts && npm run check:spelling
+npx tsc --noEmit -p tsconfig.json
+npx cspell --no-progress src/application/primitives/internal/clear-skip-worktree-from-present-files.ts test/unit/application/primitives/internal/clear-skip-worktree-from-present-files.test.ts
+npm run check:dead-code
+```
+
+### Commit
+
+`refactor(index): clear the skip-worktree bit of present files under a given sparse config`
+
+## Part C15.3 — read the index under the sparse config the verb started with
+
+Lands design commit 15 (R-1479, R-1480; requirement 35; candidate 69 answer A). Needs C15.1 (the
+states, `rawBits`, the block), C15.2 (`clearSkipWorktreeFromPresentFilesUnder`), 5k
+(`withSkipWorktree`, the kept stat data), 5m (the cone cleanup), and 5o (the `alreadyFlagged` arm
+of `partition` and the tracked-path skip of `holdsUntracked`). No `!`: no call starts or stops
+throwing (D-3, D-6).
+
+### Context
+
+Files (5):
+
+- `src/application/commands/internal/apply-sparse-checkout.ts` — `startConfig`, `readIndexUnder`.
+- `src/application/commands/sparse-checkout.ts` — hand the start config down.
+- `test/unit/application/commands/internal/apply-sparse-checkout.test.ts` — 1 RED row, 1 GUARD row.
+- `test/unit/application/commands/sparse-checkout.test.ts` — 2 RED rows, 1 GUARD row.
+- `test/integration/sparse-checkout-flag-out-interop.test.ts` — the 8 red rows of the C15.1 block.
+
+**Public surface: none.** `ApplySparseCheckoutOpts.startConfig` is in commands/internal (not
+barrelled; `ApplySparseCheckoutOpts` is consumed only by sparse-checkout.ts). `PersistOptions` and
+`readIndexUnder` are private. `SparseCheckoutSetInput` / `SparseCheckoutAddInput` and
+`SparseCheckoutAppliedResult` do not change. So no barrel, no reports/api.json, no error page.
+
+**The defect** (design "Trace"). From sparse off, `sparseCheckoutSet` reads `sparse` (:180 on main)
+and then records the mode in `applyAndPersist` (`recordSparseMode`, :162 on main).
+`applySparseCheckout` then reads the index with `const index = await readIndex(ctx)` (:269 on
+main; C1b.2 keeps that line and wraps the commit in `rewriteStageZero`). `readIndex`
+(src/application/primitives/read-index.ts:184) is
+`clearSkipWorktreeFromPresentFiles(ctx, await readRawIndex(ctx))`. The clear reads the config
+just written, finds sparse on, and clears the hand-set bit of the present "other/o2". The entry
+then misses 5o's `alreadyFlagged` arm and is judged as a plain entry leaving the patterns: removed
+when clean or forged, retained otherwise. git reads the index once, under the config it started
+with, so the entry keeps its bit and the arm leaves it whole (file, bit, stat data, not in
+`retained`). In cone mode, 5m's cleanup then removes a directory whose entries all carry the bit,
+the present file with it.
+
+**Note for the implementer.** Between commit 5i and this commit, the branch removes a forged-stat
+file that git keeps (the `core.checkStat=minimal` cell, `handFlaggedForged` × `setNonCone`). main
+keeps it as `retained`; commit 5i's up-to-date judge finds the forge clean and removes it, and git
+never deletes it because it never judges the entry. This commit ends that deletion before the PR
+merges. That is why the forged non-cone row is RED here and not a GUARD.
+
+**apply-sparse-checkout.ts as the earlier parts leave it** (find by name):
+`ApplySparseCheckoutOpts` (:40 on main: `matcher`, `force?`; C5m.1 adds `inConeDirectory?`);
+`applySparseCheckout(ctx, opts)` (:262 on main) reads `const index = await readIndex(ctx);` first
+inside the `try` under `acquireIndexLock`. Import of `readIndex` at :37:
+`import { readIndex } from '../../primitives/read-index.js';`. `GitIndex` is exported by
+src/domain/git-index/index.js (the file imports `IndexEntry` from there at :12).
+
+**Target, apply-sparse-checkout.ts:**
+
+```ts
+import { clearSkipWorktreeFromPresentFilesUnder } from '../../primitives/internal/clear-skip-worktree-from-present-files.js';
+import { readIndex, readRawIndex } from '../../primitives/read-index.js';
+import type { SparseConfig } from '../../primitives/read-sparse-config.js';
+
+export interface ApplySparseCheckoutOpts {
+  // … matcher, force?, inConeDirectory? unchanged
+  /** The sparse config in force when the verb started: git reads the index before `set` records the mode. Absent: the config now. */
+  readonly startConfig?: SparseConfig;
+}
+
+/** The index as the verb's start config reads it; without one, as every other reader does. */
+const readIndexUnder = async (ctx: Context, startConfig: SparseConfig | undefined): Promise<GitIndex> =>
+  startConfig === undefined
+    ? readIndex(ctx)
+    : clearSkipWorktreeFromPresentFilesUnder(ctx, await readRawIndex(ctx), startConfig);
+
+// in applySparseCheckout, in place of `const index = await readIndex(ctx);`
+const index = await readIndexUnder(ctx, opts.startConfig);
+```
+
+Let `biome check --write` order the imports. Nothing else changes in `partition`,
+`assembleEntries`, the prune of 5l or the cleanup of 5m (design "The fix", last bullet).
+`opts.startConfig` rides into `partition` through its `{ ...opts, matcher: judging }` spread,
+which `partition` ignores.
+
+**sparse-checkout.ts as the earlier parts leave it** (find by name): `PersistOptions` (:130 on
+main: `force: boolean | undefined; recordMode: boolean`); `applyAndPersist(ctx, spec, text,
+options)` (:155 on main). After C5m.2 it reads `const matchOptions = await
+readSparseMatchOptions(ctx)` once and calls `applySparseCheckout(ctx, { ...applyOpts(matcher,
+options.force), ...coneOpts(spec, matchOptions) })`. `sparseCheckoutSet` (:172) reads `const
+sparse = await readSparseConfig(ctx)` and passes `{ force: input.force, recordMode }`.
+`sparseCheckoutAdd` (:187) reads `sparse` and passes `{ force: input.force, recordMode: false }`.
+`sparseCheckoutReapply` (:204) and `sparseCheckoutDisable` (:218) call `applySparseCheckout`
+directly. C5d.4 edits `assertSparseReady` only. Import at :30:
+`import { readSparseConfig } from '../primitives/read-sparse-config.js';`.
+
+**Target, sparse-checkout.ts:**
+
+- Import: `import { readSparseConfig, type SparseConfig } from '../primitives/read-sparse-config.js';`.
+- `PersistOptions` gains `/** The sparse config read before the mode was recorded: the apply reads the index under it, as git does. */ readonly startConfig: SparseConfig;` (required: both callers have it, and a missing hand-off is a compile error, so Stryker's object-literal mutant is a compile error, not a survivor).
+- `applyAndPersist` adds `startConfig: options.startConfig` to the opts object it hands to
+  `applySparseCheckout`, beside `...applyOpts(…)` and `...coneOpts(…)`.
+- `sparseCheckoutSet`: `{ force: input.force, recordMode, startConfig: sparse }`.
+- `sparseCheckoutAdd`: `{ force: input.force, recordMode: false, startConfig: sparse }`. `add`
+  refuses unless sparse is on, so its start config is the config now. It passes it to keep one
+  shape (design "The fix").
+- `reapply` and `disable` pass none: they write no config before the read.
+- The `applyAndPersist` doc comment (:150-154 on main) gains: the apply reads the index under
+  the config read before the mode was recorded.
+
+**Unit rows — apply-sparse-checkout.test.ts.** Helpers: `writeBlob` (:27), `skipWorktreeOf` (:48),
+`seedIndex` (:54), `seedWorkFile` (:70), `srcOnly` (:83), and C5i.1's `cleanEntry(ctx, path, id)`
+(an entry carrying the file's recorded stat). `readBackIndex` (:75) goes through `readIndex`, which
+clears the bit of a present file when sparse is on, so these rows read the stored entry with
+`readRawIndex` (import it from src/application/primitives/read-index.js). Config on disk:
+`ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tsparseCheckout = true\n')`, written
+after every `writeBlob` (writeObject primes the config cache), then `invalidateConfigCache(ctx)`
+(src/application/primitives/config-read.ts:686), the way commit 5o's rows do. Entry: write
+"docs/b" = "bbb" first, then `const entry = skipWorktreeOf(await cleanEntry(ctx, 'docs/b', await
+writeBlob(ctx, 'bbb')))`, then `seedIndex(ctx, [entry])`. New describe after the existing ones,
+titled 'Given sparse checkout on in the config and a present flagged clean file outside the
+patterns':
+
+- RED A1: 'When applySparseCheckout runs with a disabled start config' > 'Then the file stays,
+  nothing is removed or retained and its stored entry is unchanged'. Act: `sut(ctx, { matcher:
+  srcOnly, startConfig: { enabled: false, cone: false, expectFilesOutsideOfPatterns: false } })`.
+  Assert: `result.removed` 0, `result.retained` `[]`, `ctx.fs.exists(<workDir>/docs/b)` true,
+  `(await readRawIndex(ctx)).entries` equals `[entry]`.
+- GUARD A2: 'When applySparseCheckout runs with no start config' > 'Then the bit is cleared on read
+  and the clean file is removed'. Assert `result.removed` 1, the file absent, and the stored entry
+  `skipWorktree: true` (5k's `withSkipWorktree` flags it out again). It passes today: this is
+  today's path, which reapply and disable keep.
+
+**Unit rows — sparse-checkout.test.ts.** Helpers: `seedRepoWithTree()` (:118 on main; after C5i.1
+it writes the three files first and builds their entries with `cleanEntry`, so they are clean,
+sparse checkout off, cone on by default), `seedIndex` (:49), `seedWorkFile` (:65), `fileExists`
+(:69), `enableSparse(ctx, cone)` (:84). Add a local helper beside them:
+
+```ts
+/** Set the skip-worktree bit on `path` by hand, as `git update-index --skip-worktree` does. */
+const flagByHand = async (ctx: Context, path: string): Promise<IndexEntry> => {
+  const { entries } = await readRawIndex(ctx);
+  const flagged = entries.map((entry) =>
+    entry.path === path ? { ...entry, flags: { ...entry.flags, skipWorktree: true } } : entry,
+  );
+  await seedIndex(ctx, flagged);
+  return flagged.find((entry) => entry.path === path) as IndexEntry;
+};
+```
+
+If biome refuses the `as`, return the array and pick the entry in the row. New describe
+`'the index read under the start config'` after C5m.2's `'directories outside the cone'`
+(itself after `'dirty-file retention'`); anchor on those titles:
+
+- RED S1: 'Given sparse checkout off and a present clean file flagged by hand outside the new
+  patterns' > 'When set runs non-cone' (`sparseCheckoutSet(ctx, { patterns: ['/src/'], cone: false
+  })`, `SparseCheckoutSetInput` src/application/commands/sparse-checkout.ts:56) > 'Then the file
+  stays, nothing is retained and the stored entry keeps the bit'. Assert `result.retained` `[]`,
+  `fileExists(ctx, 'docs/guide.md')` true, and the "docs/guide.md" entry of
+  `readRawIndex(ctx)` equals the one `flagByHand` returned.
+- GUARD S2: 'Given sparse checkout already on, non-cone, and the same flagged clean file' (call
+  `enableSparse(ctx, false)` before `flagByHand`) > 'When set runs non-cone' > 'Then the read clears
+  the bit and the clean file is removed'. Assert the file is absent and `retained` is `[]`. It
+  passes today and after the fix: the start config is on, so the read clears as before.
+- RED S3: 'Given sparse checkout off and a modified file flagged by hand, alone in its directory'
+  (`flagByHand(ctx, 'docs/guide.md')`, then `seedWorkFile(ctx, 'docs/guide.md', 'edited')`) > 'When
+  set runs in cone mode' (`sparseCheckoutSet(ctx, { patterns: ['src'] })`) > 'Then the directory is
+  removed with the file, as git does'. Assert `result.retained` `[]`,
+  `result.untrackedDirectories` undefined, `fileExists(ctx, 'docs/guide.md')` false, and
+  `ctx.fs.exists(<workDir>/docs)` false (answer A of candidate 68).
+
+**Interop rows** (the C15.1 block; add the arrays to `HAND_FLAGGED_ROWS`):
+
+| Array | Rows | Red at commit 14 because (designer's <scratchpad>/r1479/w1s.spk.cmp `DIFF` lines) |
+|---|---|---|
+| `HAND_FLAGGED_NON_CONE_ROWS` | `rowsOn([[COMMANDS.setNonCone, 'full']], ['handFlagged', 'handFlaggedTouched', 'handFlaggedRewritten', 'handFlaggedModified', 'handFlaggedForged'], 'settled')` (5) | `handFlagged`, `handFlaggedForged`: tsgit removes "other/o2" and "other/", git keeps them (`files`; `index` `S` where git shows `H`; `refreshed`). `handFlaggedTouched`, `handFlaggedRewritten`, `handFlaggedModified`: tsgit retains "other/o2" (`sparseReport` `retained: ['other/o2']`, git `[]`), and its stored entry lost the bit (`rawBits` `H other/o2`, git `S other/o2`) |
+| `HAND_FLAGGED_CONE_ROWS` | `rowsOn([[COMMANDS.setCone, 'full']], ['handFlaggedTouched', 'handFlaggedRewritten'], 'settled')` (2) + `rowsOn([[COMMANDS.setCone, 'full']], ['handFlaggedModified'], 'settled')` with `lostBytes: 'modified\n'` (1) | tsgit keeps "other/" and "other/o2", `retained: ['other/o2']`, stored bit cleared; git removes "other/" (no warning, exit 0) |
+
+`full × handFlaggedModified × setCone` is the data-loss row (candidate 68, answer A). It also
+asserts that no object holds "modified\n" in either copy (git removes the edit and stores no
+object). That assertion already holds at commit 14, because neither tool writes an object. The
+row is red on its work tree. In a twin harness run of these 8 rows, any outcome other than "fails
+on the field named above" is a blocker.
+
+### TDD steps
+
+1. RED (unit) A1: fails on `ctx.fs.exists(.../docs/b)` false and `removed` 1. Today the unknown
+   `startConfig` is ignored at run time (vitest strips types), so `readIndex` clears the bit under
+   the config on disk and the judge removes the clean file. GUARD A2 passes. Run both.
+2. RED (unit) S1: fails on `fileExists(ctx, 'docs/guide.md')` false. S3 fails on `retained`
+   `['docs/guide.md']` ≠ `[]`, with the file and "docs" still present. GUARD S2 passes. Run them.
+3. RED (interop): the 8 rows above. Run them: each fails on the field the table names. Rerun a row
+   that times out under foreign load alone before calling it red.
+4. GREEN: `startConfig` and `readIndexUnder` in apply-sparse-checkout.ts. Then the hand-off in
+   sparse-checkout.ts (`PersistOptions.startConfig`, `applyAndPersist`, `set`, `add`). Rerun
+   steps 1 to 3: all green. The 8 C15.1 GUARDs stay green.
+5. GUARD: the whole apply-sparse-checkout.test.ts and sparse-checkout.test.ts, every sparse interop
+   file (flag-out, up-to-date, test/integration/sparse-expect-files-config-interop.test.ts), and
+   test/unit/application/primitives/internal/clear-skip-worktree-from-present-files.test.ts pass.
+   Expected: no planned row changes (design "Commit 15 … no planned commit or row changes"; the
+   spike ran the 80-cell edge O matrix and the R-1467 matrices with the fix: all as before). A red
+   there is a blocker, not a re-baseline.
+6. REFACTOR: none expected.
+
+### Gate
+
+```bash
+npx vitest run test/unit/application/commands/internal/apply-sparse-checkout.test.ts test/unit/application/commands/sparse-checkout.test.ts test/integration/sparse-checkout-flag-out-interop.test.ts && npm run check:types && ./node_modules/.bin/biome check src/application/commands/internal/apply-sparse-checkout.ts src/application/commands/sparse-checkout.ts test/unit/application/commands/internal/apply-sparse-checkout.test.ts test/unit/application/commands/sparse-checkout.test.ts test/integration/sparse-checkout-flag-out-interop.test.ts && npm run check:spelling
+npx tsc --noEmit -p tsconfig.json
+npx cspell --no-progress src/application/commands/internal/apply-sparse-checkout.ts src/application/commands/sparse-checkout.ts test/unit/application/commands/internal/apply-sparse-checkout.test.ts test/unit/application/commands/sparse-checkout.test.ts test/integration/sparse-checkout-flag-out-interop.test.ts
+npx vitest run test/integration/sparse-checkout-uptodate-interop.test.ts test/integration/sparse-expect-files-config-interop.test.ts test/unit/application/primitives/internal/clear-skip-worktree-from-present-files.test.ts
+```
+
+### Commit
+
+`fix(sparse-checkout): read the index under the sparse config the verb started with, as git does`
+
 ## Notes for the session (not parts)
 
 ### Notes for commits 1 to 4
@@ -9257,3 +9775,64 @@ pass-through of `withConflictStopStats`; commit 8 makes the merge conflict-stop 
 The C14.2 split is a sizing choice, not a design choice: options were (A) the pass-through in
 its own `perf(ignore):` part (written), (B) one 10-file part with a sizing note, (C) the
 cleanup pass-through only. A is recommended: it keeps every red row in C14.1 and R-1477 whole.
+
+### Notes G10
+
+**Mutated source files (Stryker bucket, design Gates):**
+src/application/primitives/internal/clear-skip-worktree-from-present-files.ts limited to
+`clearSkipWorktreeFromPresentFiles`, `clearSkipWorktreeFromPresentFilesUnder` and the two private
+helpers they now share (`clearScopeOf`, `clearWithin`), against
+clear-skip-worktree-from-present-files.test.ts; src/application/commands/internal/apply-sparse-checkout.ts
+limited further to `readIndexUnder` and its call line, against its eponymous suite;
+src/application/commands/sparse-checkout.ts limited further to the `startConfig` hand-offs in
+`applyAndPersist`, `sparseCheckoutSet` and `sparseCheckoutAdd`, against sparse-checkout.test.ts.
+Expected mutants: the `readIndexUnder` conditional is killed both ways (always `readIndex`: A1, S1;
+always the clear-under with no config: A2 dereferences `undefined`). The three object literals
+carrying `startConfig` are required-shaped, so their `{}` mutants are compile errors under the
+typescript checker. `add`'s hand-off is therefore not an equivalent survivor, though its value
+equals the config now.
+
+**Public doc pages (documentation phase):** docs/use/commands/sparse-checkout.md, behaviour list.
+A `set` started with sparse checkout off leaves a present file whose bit was set by hand outside
+the patterns as it is (file, bit, stat data, not retained). In cone mode it removes that file's
+directory when every entry there carries the bit, edits included (D-4, candidate 68). No api
+report, barrel, error code or ledger entry moves.
+
+**Commit split (sizing rule, not a design change):** design commit 15 edits 8 files. C15.1 is test
+infra with no `src/` delta (fixture module and the 8 GUARD rows). C15.2 is the behaviour-preserving
+second entry point of the read clear with its own unit rows (red on the missing export). C15.3 is
+the design's commit and message, with every red row. Row totals are unchanged: 16 rows in the
+flag-out file (8 GUARD in C15.1, 8 red in C15.3), so the ledger reads 231 → 247.
+
+**Deviations from the design's text:**
+
+1. Three commits for one (above). C15.2's message is `refactor(index): clear the skip-worktree bit
+   of present files under a given sparse config` (89 characters). C15.1's is `test(sparse-checkout):
+   add the hand-flagged states, the raw index bits and their guard rows` (90). C15.3 keeps the
+   design's message (95).
+2. `handFlaggedRewritten` does not sleep past the second. The `settled` baseline already dates
+   every work file 10 s back, so a write now is in another second. `handFlaggedTouched` uses
+   `DRIFT_DATE` (UTC) for the designer's local `touch -t 202001010000`. `handFlaggedForged` uses
+   `lstat` + `utimes` for `cp -p` + `touch -r`. Same states, as in C5i.1's ports (proof: the design's
+   "R-1479 rows" state table; <scratchpad>/r1479/wcell.sh `hsame`, `hdrift`, `hforgedmin`).
+3. The design's unit row for apply-sparse-checkout.test.ts lists "no start config" as a second
+   Then. It is a GUARD (A2): it passes at commit 14, since it is today's path. The sparse-checkout.test.ts
+   "sparse already on" row is a GUARD (S2) for the same reason. The 4 clear-skip rows are RED in
+   C15.2, on the missing export.
+4. The clear refactor shares a private `clearScopeOf` / `clearWithin` pair instead of the spike's
+   duplicated guards (<scratchpad>/r1479/ed_w.py repeats the work-tree and candidate checks in the
+   new export). Behaviour is the same, and no duplicated guard becomes an equivalent mutant.
+
+**Candidate 68 is settled** (R-1481, answer A, written): the cone row over the modified hand-flagged
+file and unit row S3 assert git's removal.
+
+**Decision candidates:** none open. Candidate 69 is settled (R-1480, answer A, written). The split is
+a sizing choice: (A) the three parts written; (B) two parts, with C15.2 folded into C15.3 at 7
+files, which plan-lint refuses; (C) the clear-skip refactor folded into C15.1, which mixes a `src/`
+change into a test-infra commit. **A** is recommended.
+
+**Probes:** none run while planning. The red/GUARD split of the 16 rows comes from the designer's
+runs (<scratchpad>/r1479/w1s.spk.cmp on the R-1473 spike = commit 14: 8 `DIFF`, 8 `MATCH`;
+w2s.w.cmp with the fix: all 156 `MATCH`). The fields each red row fails on are taken from the
+`DIFF` bodies (for example, `full_hdrift__setn` differs only on the raw bits and the report, which
+is why `rawBits` is needed).
