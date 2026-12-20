@@ -4,7 +4,7 @@
 > Brief: backlog 32.112 (row 4a4b). A conflict stop that writes a file where a directory holds
 > only ignored files throws `DIRECTORY_NOT_EMPTY` from inside the write wave. git removes the
 > ignored files and stops on the conflict.
-> Status: revised against R-1403 to R-1479, D-3, D-4, D-5, D-7, D-10, D-11 and D-12; full matrix pinned for 11 consumers;
+> Status: revised against R-1403 to R-1481, D-3, D-4, D-5, D-7, D-10, D-11 and D-12; full matrix pinned for 11 consumers;
 > the R-1409 to R-1467 folds as before; candidates 1 to 62 settled (58 to 62 by R-1470, R-1469,
 > R-1468, R-1471, R-1472); the four R-1473 folds re-run, traced, pinned with typed calls against git
 > 2.56.1 and spiked on top of the R-1467 spike (edge S: a file a sparse verb brings back keeps its
@@ -20,8 +20,8 @@
 > (R-1479, edge W): re-run, pinned against git 2.56.1 over 156 cells and 28 lesson-038 cells, traced
 > and spiked on top of the R-1473 spike; git keeps the bit on disk (the ruling's `H` is git's read
 > clear); commit 15 appended, thirty-four commits; 16 rows in the flag-out file (8 red); candidates
-> 63 to 67 settled; **candidates 68 (open, first: data git destroys and the fold copies, 1 cell) and
-> 69 open**; 0 new edges; self-reviewed on the touched sections
+> 63 to 67 settled; candidates 68 and 69 then open, since settled by R-1481
+> and R-1480; 0 new edges; self-reviewed on the touched sections
 
 ## Context
 
@@ -4595,13 +4595,10 @@ Settled:
 | 66 | How the ignore reader gets the index | **R-1477:** an optional index from a caller that holds one, read lazily otherwise. Refused: always lazy; required from every caller |
 | 67 | Where the edge T rule lives | **R-1478:** one domain function and one helper shared by the three writers. Refused: a private copy per writer; an optional held entry on the entry builder |
 | — | Edge W | **R-1479:** folded: with sparse checkout off, a sparse-checkout verb that meets a present file whose skip-worktree bit was set by hand keeps the file, as git does, instead of removing it. Pinned since: git keeps the bit on disk too; the `H` git's `ls-files -v` prints is its own read clear once sparse is on, so the fix keeps the entry whole ("The folded hand-flagged file under `set`"). Refused: record the cell in the ledger and start implementing; stop and regroup |
+| 68 | Edge W's data-destroying arm: from sparse off, a cone `set` over a present, modified file whose bit was set by hand, alone in a tracked directory outside the cone | **R-1481:** copy git; the entry is left with its bit and the cone cleanup removes its directory, the edit included (D-4, as R-1474 ruled the same arm under `sparse.expectFilesOutsideOfPatterns`). Refused: keeping the modified bytes and recording git's removal as a divergence |
+| 69 | Where the read under the start config is decided | **R-1480:** `set` and `add` hand the config they read before `recordSparseMode` down to `applySparseCheckout`, which reads the raw index and clears under it. Refused: recording the mode after the apply; reading the index in the verb, outside the index lock |
 
-Open (68 first: data git destroys and the fold copies):
-
-| # | Choice | Options | Recommendation |
-|---|---|---|---|
-| **68** | **Edge W's data-destroying arm:** from sparse off, cone `set dir` over a present, MODIFIED file whose bit was set by hand, alone in a tracked directory outside the cone. git leaves the entry (it keeps its bit), then its cone cleanup removes `other/` with the file; the edit is in no object, git prints nothing, exit 0 (1 cell, `full_hmod__setc`; tsgit keeps it today, `retained`). With the fix and 5m, tsgit removes it as git does | **A. Copy git:** nothing more; the row asserts the removal and that no object holds the bytes (D-4, as R-1474 ruled the same arm under `sparse.expectFilesOutsideOfPatterns` and R-1364 the merge arm). **B. Keep modified bytes:** 5m's `holdsUntracked` also counts a tracked present path whose entry carries the bit and is not up to date by `createUptodateJudge`; the directory is kept and listed in `untrackedDirectories`; the row asserts git's removal as a divergence in `docs/known-divergences.md`. The walk cannot tell this state from R-1474's, so B also keeps R-1474's 3 cells and reopens that ruling | **A** (one rule with R-1474; the state needs a hand-set bit, the plumbing a user reaches for to hide a file) |
-| 69 | Where the read under the start config is decided | **A. A start config passed down:** `set` and `add` hand the config they read before `recordSparseMode` to `applySparseCheckout` (`startConfig`), which reads the raw index and clears under it (`clearSkipWorktreeFromPresentFilesUnder`). **B. Record the mode after the apply:** the read sees the old config, but a refused update would no longer leave the config written, which git does (as the `applyAndPersist` comment records). **C. Read in the verb:** `set` reads the cleared index before it records the mode and passes it in; the read leaves the index lock, so another writer can change the index between the read and the apply | **A** |
+Open: none.
 
 ## Test strategy
 
