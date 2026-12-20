@@ -14,11 +14,14 @@ import type { FileMode, FilePath, ObjectId } from '../../../domain/objects/index
 import type { Context } from '../../../ports/context.js';
 import { compareAndRefresh, scopeOf } from '../../primitives/compare-working-tree-entry.js';
 import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
+import { acquireOptionalIndexLock } from '../../primitives/internal/index-lock.js';
 import { buildCheckinAttributeProvider } from '../../primitives/internal/read-gitattributes.js';
+import type { IsVerified } from '../../primitives/internal/smudge-racily-clean.js';
 import { createLeadingPathScanner } from '../../primitives/internal/symlinked-leading-path.js';
 import { readExecutableBitTrust } from '../../primitives/read-executable-bit-trust.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { readStatCheck } from '../../primitives/read-stat-check.js';
+import { updateIndexIfAble } from './refresh-index.js';
 import {
   configuredSubmoduleIgnore,
   readGitmodulesRows,
@@ -151,29 +154,48 @@ const stagedDirtyAgainst = (
   return dirty;
 };
 
-/** Tracked, on-disk paths whose working copy differs from the index. */
-const unstagedDirty = async (
+/** What the scan of the tracked files found, and what a refresh of their stat data would write back. */
+interface UnstagedScan {
+  readonly dirty: ReadonlyArray<FilePath>;
+  readonly refreshed: ReadonlyArray<IndexEntry>;
+  readonly verified: IsVerified;
+}
+
+const scopeFor = async (ctx: Context, indexMtime: GitIndex['indexMtime']) => ({
+  ...scopeOf(
+    await buildCheckinAttributeProvider(ctx),
+    indexMtime,
+    // One leading-path memo for the whole pass: a shared directory is lstat-ed once.
+    createLeadingPathScanner(ctx),
+  ),
+  executableBit: await readExecutableBitTrust(ctx),
+  statCheck: await readStatCheck(ctx),
+});
+
+/** Tracked, on-disk paths whose working copy differs from the index, with the stat data to refresh. */
+const scanUnstaged = async (
   ctx: Context,
   stage0: ReadonlyArray<IndexEntry>,
   indexMtime: GitIndex['indexMtime'],
-): Promise<ReadonlyArray<FilePath>> => {
-  const provider = await buildCheckinAttributeProvider(ctx);
-  // One leading-path memo for the whole pass: a shared directory is lstat-ed once.
-  const scope = {
-    ...scopeOf(provider, indexMtime, createLeadingPathScanner(ctx)),
-    executableBit: await readExecutableBitTrust(ctx),
-    statCheck: await readStatCheck(ctx),
-  };
+): Promise<UnstagedScan> => {
+  const scope = await scopeFor(ctx, indexMtime);
   const dirty: FilePath[] = [];
+  const refreshed: IndexEntry[] = [];
+  const upToDate = new Set<FilePath>();
   for (const entry of stage0) {
     // Skip-worktree (sparse-excluded) entries are intentionally off-disk.
-    if (entry.flags.skipWorktree) continue;
+    if (entry.flags.skipWorktree) {
+      upToDate.add(escapedPathOf(entry));
+      continue;
+    }
     // git runs these pre-flights with submodules ignored: a moved checkout is not a change.
     if (entry.mode === FILE_MODE.GITLINK) continue;
-    const { delta } = await compareAndRefresh(ctx, entry, scope);
-    if (delta.status !== 'unchanged') dirty.push(entry.path);
+    const comparison = await compareAndRefresh(ctx, entry, scope);
+    if (comparison.refreshed !== undefined) refreshed.push(comparison.refreshed);
+    if (comparison.delta.status === 'unchanged') upToDate.add(escapedPathOf(entry));
+    else dirty.push(entry.path);
   }
-  return dirty;
+  return { dirty, refreshed, verified: (path) => upToDate.has(path) };
 };
 
 /** What `require_clean_work_tree` leaves for the rest of a run once it has passed. */
@@ -194,17 +216,21 @@ export const cleanWorkTreePreflight = async (
   ctx: Context,
   headTree: ObjectId,
 ): Promise<WorkTreePreflight> => {
-  const index = await readIndex(ctx);
-  const { stage0, unmerged } = partitionIndex(index.entries);
-  const headFlat = await flattenEscapedTree(ctx, headTree);
-  const { preflight, modes } = await policiesFor(ctx, index.entries, headFlat);
-  const refused = stagedDirtyAgainst(headFlat, stage0, preflight);
-  refuseDirtyWorkTree([
-    ...unmerged,
-    ...refused,
-    ...(await unstagedDirty(ctx, stage0, index.indexMtime)),
-  ]);
-  return { modes, carried: carriedPast(headFlat, stage0, refused) };
+  const lock = await acquireOptionalIndexLock(ctx);
+  try {
+    const index = await readIndex(ctx);
+    const { stage0, unmerged } = partitionIndex(index.entries);
+    const headFlat = await flattenEscapedTree(ctx, headTree);
+    const { preflight, modes } = await policiesFor(ctx, index.entries, headFlat);
+    const refused = stagedDirtyAgainst(headFlat, stage0, preflight);
+    const unstaged = await scanUnstaged(ctx, stage0, index.indexMtime);
+    // git writes the refreshed stat data before it refuses or goes on.
+    await updateIndexIfAble(lock, index, unstaged.refreshed, unstaged.verified);
+    refuseDirtyWorkTree([...unmerged, ...refused, ...unstaged.dirty]);
+    return { modes, carried: carriedPast(headFlat, stage0, refused) };
+  } finally {
+    await lock?.release();
+  }
 };
 
 /** Every index difference from HEAD the pre-flight did not refuse, in raw-byte order. */
@@ -260,7 +286,7 @@ export const assertNoUnmergedEntries = async (ctx: Context): Promise<void> => {
 export const unstagedChangePaths = async (ctx: Context): Promise<ReadonlyArray<FilePath>> => {
   const index = await readIndex(ctx);
   const { stage0 } = partitionIndex(index.entries);
-  return [...(await unstagedDirty(ctx, stage0, index.indexMtime))].sort(comparePaths);
+  return [...(await scanUnstaged(ctx, stage0, index.indexMtime)).dirty].sort(comparePaths);
 };
 
 /** Paths whose index entry differs from `headTree`, in git's raw-byte order. */

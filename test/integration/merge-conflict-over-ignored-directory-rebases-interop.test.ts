@@ -26,15 +26,12 @@ import { runBoth, stateFor } from './rename-twin-fixtures.js';
  * git leaves keep and z/keep with LF here; tsgit rewrites them until its clean-tree check
  * writes the refreshed index back.
  */
-const ALL_CELLS = cellsFor([
+const CELLS = cellsFor([
   'rebase',
   'rebase -r, at a pick',
   'rebase -r, at a merge',
   'pull --rebase',
 ]);
-const CELLS = ALL_CELLS.filter(
-  ({ consumer, shape }) => !(consumer.command === 'rebase -r, at a merge' && shape.key === 'crlf'),
-);
 
 describe.skipIf(!GIT_AVAILABLE)(
   'merge conflict over an ignored directory rebases interop',
