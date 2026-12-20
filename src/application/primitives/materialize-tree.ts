@@ -431,12 +431,13 @@ const planMaterialize = (
 const checkoutDirection = (
   opts: MaterializeTreeOpts,
   plan: MaterializePlan,
+  carried: ReadonlyArray<IndexEntry>,
 ): AttributeDirection => {
   const { paths } = opts;
   if (paths === undefined) {
     return {
       kind: 'index-first',
-      index: attributeBlobLookup([...plan.target, ...plan.excluded]),
+      index: attributeBlobLookup([...plan.target, ...plan.excluded, ...carried]),
     };
   }
   const kept = indexRuleEntries(
@@ -1153,7 +1154,7 @@ export const materializeTreeJudging = async (
       ...applyOptionsOf(opts, withRemovals(judged.changeset, removals), workdir, verifiedClean),
       notUptodate,
     },
-    checkoutDirection(opts, plan),
+    checkoutDirection(opts, plan, carried),
   );
   warnLeftDespiteSparse(ctx, leftDirty.map(escapedPathOf));
   const newIndexEntries = assembleIndexEntries(result, opts, plan, carried);
