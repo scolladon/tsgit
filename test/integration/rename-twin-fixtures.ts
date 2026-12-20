@@ -399,3 +399,103 @@ export const runBoth = async (
   const written = { peer: newObjects(peer, before), ours: newObjects(ours, before) };
   return { exitCode, stderr, outcome, written };
 };
+
+/** An ignored file inside `name`; git removes it when a write needs the path, and leaves it otherwise. */
+export const ignoredInside =
+  (name: string) =>
+  (dir: string): void => {
+    put(path.join(name, 'secret'))(dir);
+    put('.git/info/exclude', 'secret\n')(dir);
+  };
+
+/** What a work tree holds at a directory a write needs, the same in both directories. */
+export interface Occupant {
+  readonly label: string;
+  readonly change: (dir: string) => void;
+  /** The occupant holds an untracked file, so the pre-flight refuses. */
+  readonly untracked: boolean;
+  /** The repo-relative path of the ignored file a row checks after the run; absent when none. */
+  readonly ignored?: string;
+}
+
+export const occupantsAt = (name: string): ReadonlyArray<Occupant> => [
+  { label: 'nothing', change: () => undefined, untracked: false },
+  {
+    label: 'an ignored file',
+    change: ignoredInside(name),
+    untracked: false,
+    ignored: `${name}/secret`,
+  },
+  {
+    label: 'a nested ignored file',
+    change: (dir) => {
+      put(`${name}/d/secret`)(dir);
+      put('.git/info/exclude', 'secret\n')(dir);
+    },
+    untracked: false,
+    ignored: `${name}/d/secret`,
+  },
+  {
+    label: 'an ignored directory',
+    change: (dir) => {
+      put(`${name}/build/x`)(dir);
+      put('.git/info/exclude', 'build/\n')(dir);
+    },
+    untracked: false,
+    ignored: `${name}/build/x`,
+  },
+  {
+    label: 'an empty directory',
+    change: (dir) => mkdirSync(path.join(dir, name), { recursive: true }),
+    untracked: false,
+  },
+  { label: 'an untracked file', change: put(`${name}/u`), untracked: true },
+  {
+    label: 'an untracked and an ignored file',
+    change: (dir) => {
+      put(`${name}/u`)(dir);
+      ignoredInside(name)(dir);
+    },
+    untracked: true,
+    ignored: `${name}/secret`,
+  },
+];
+
+/** Every consumer the twin harness lists. */
+export const CONSUMERS: ReadonlyArray<Consumer> = [
+  MERGE,
+  OVER_A_VIRTUAL_BASE,
+  ...REPLAYS,
+  ...PULLS,
+];
+
+/** The side whose checked-out commit lacks the renamed path: a directory can stand there. */
+export const whoFor = (consumer: Consumer): RenameRow['who'] =>
+  consumer.checkout === 'side' ? 'they rename' : 'we rename';
+
+export const stateFor = (consumer: Consumer): ((dir: string) => ReturnType<typeof stopState>) =>
+  consumer.open === undefined ? stopState : pullState;
+
+const listed = (commands: ReadonlyArray<Consumer>, command: string): Consumer => {
+  const found = commands.find((consumer) => consumer.command === command);
+  if (found === undefined) throw new Error(`no consumer runs ${command}`);
+  return found;
+};
+
+/** git runs its generated todo unchanged; `forked` puts one commit, `side`, above `base`. */
+export const REBASE_INTERACTIVE: Consumer = {
+  ...listed(REPLAYS, 'rebase'),
+  command: 'rebase -i',
+  git: ['-c', 'sequence.editor=true', 'rebase', '-i', 'main'],
+  run: (repo) =>
+    repo.rebase.run({ upstream: 'main', interactive: [{ action: 'pick', oid: 'side' }] }),
+};
+
+const pullRebase = listed(PULLS, 'pull --rebase');
+
+export const PULL_REBASE_MERGES: Consumer = {
+  ...pullRebase,
+  command: 'pull --rebase=merges',
+  git: [...pullRebase.git.slice(0, -1), '--rebase=merges'],
+  run: (repo) => repo.pull({ rebase: 'merges' }).then(integrated),
+};
