@@ -87,7 +87,7 @@ import { branchMarkRef } from './internal/branch-mark.js';
 import { branchMergeOptions } from './internal/branch-merge-options.js';
 import { removeMergeBranchState } from './internal/branch-state.js';
 import { conflictsHint } from './internal/cherry-pick-state.js';
-import { indexDifferences } from './internal/clean-work-tree.js';
+import { assertNoUnmergedEntries, indexDifferences } from './internal/clean-work-tree.js';
 import { refusingObjectReadFault } from './internal/commit-ish.js';
 import { resolveAuthor, resolveCommitter, sanitizeMessage } from './internal/commit-message.js';
 import { configuredMergeFastForward } from './internal/fast-forward-config.js';
@@ -522,6 +522,7 @@ const computeMerge = async (
   const head = await readHeadRaw(ctx);
   const branch = branchRefFromHead(head);
   const input = overBranchOptions(await branchMergeOptions(ctx, branch), given);
+  await assertNoUnmergedEntries(ctx);
   await assertSquashCompatible(ctx, input);
   await assertNoPendingOperation(ctx);
   const ourId = head.kind === 'symbolic' ? await resolveRef(ctx, head.target) : head.id;

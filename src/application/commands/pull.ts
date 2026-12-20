@@ -36,7 +36,7 @@ import { loadSparseMatcher } from '../primitives/read-sparse-checkout.js';
 import { resolveRef, resolveRefOrMissing } from '../primitives/resolve-ref.js';
 import { type FetchResult, type FetchUpdate, fetchWith } from './fetch.js';
 import { configuredAutostash } from './internal/autostash-config.js';
-import { assertCleanWorkTree } from './internal/clean-work-tree.js';
+import { assertCleanWorkTree, assertNoUnmergedEntries } from './internal/clean-work-tree.js';
 import { defaultRemoteName } from './internal/default-remote.js';
 import { configuredPullFastForward } from './internal/fast-forward-config.js';
 import { type FetchHeadLine, readFetchHead } from './internal/fetch-head.js';
@@ -367,6 +367,7 @@ interface PullPlan extends Pick<Integration, 'opts' | 'branchRef' | 'rebase' | '
 /** Settle the pull's options against the configuration, its upstream and its rebase. */
 const planPull = async (ctx: Context, given: PullOptions): Promise<PullPlan> => {
   const settled = await settleFastForward(ctx, given);
+  await assertNoUnmergedEntries(ctx);
   await assertNoPendingOperation(ctx);
   const branchRef = branchRefFromHead(await readHeadRaw(ctx));
   const currentBranch = branchRef !== undefined ? shortBranchName(branchRef) : undefined;

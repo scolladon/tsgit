@@ -89,6 +89,7 @@ import {
   seedMaxTreeDepth,
   serializeIndexFixtureAsync,
 } from '../primitives/fixtures.js';
+import { stagesOf } from './add-index-fixtures.js';
 import { failSourceLoad, snapshotFiles } from './fixtures.js';
 import { advanceSubmodule, withSubmodule } from './submodule-fixtures.js';
 
@@ -1467,6 +1468,15 @@ describe('merge', () => {
 });
 
 describe('merge.4b conflict persistence', () => {
+  const refusalOf = async (run: () => Promise<unknown>): Promise<unknown> => {
+    try {
+      await run();
+    } catch (err) {
+      return (err as { data?: unknown }).data;
+    }
+    return 'returned';
+  };
+
   const setupConflictingMerge = async (
     ctx: ReturnType<typeof createMemoryContext>,
   ): Promise<{ readonly preMergeMain: ObjectId; readonly featureTip: ObjectId }> => {
@@ -1693,23 +1703,139 @@ describe('merge.4b conflict persistence', () => {
 
   describe('Given a conflicting merge already in progress', () => {
     describe('When merge is called again', () => {
-      it('Then throws OPERATION_IN_PROGRESS', async () => {
+      it('Then throws WORKING_TREE_DIRTY naming the unmerged path, not OPERATION_IN_PROGRESS', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await setupConflictingMerge(ctx);
         await mergeRun(ctx, { rev: 'feature', author });
 
-        // Act / Assert
-        let caught: unknown;
-        try {
-          await mergeRun(ctx, { rev: 'feature', author });
-        } catch (err) {
-          caught = err;
-        }
-        const data = (caught as { data?: { code?: string; operation?: string } })?.data;
+        // Act
+        const caught = await refusalOf(() => mergeRun(ctx, { rev: 'feature', author }));
+
         // Assert
-        expect(data?.code).toBe('OPERATION_IN_PROGRESS');
-        expect(data?.operation).toBe('merge');
+        expect(caught).toEqual({
+          code: 'WORKING_TREE_DIRTY',
+          localChanges: ['file.txt'],
+          untracked: [],
+        });
+      });
+    });
+  });
+
+  describe('Given a clean index and MERGE_HEAD', () => {
+    describe('When merge runs', () => {
+      it('Then it still throws OPERATION_IN_PROGRESS for the merge', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await setupConflictingMerge(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, `${'a'.repeat(40)}\n`);
+
+        // Act
+        const caught = await refusalOf(() => mergeRun(ctx, { rev: 'feature', author }));
+
+        // Assert
+        expect(caught).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'merge' });
+      });
+    });
+  });
+
+  describe('Given an unmerged index and no marker', () => {
+    const MARKERS = ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE'] as const;
+    const REFUSAL = { code: 'WORKING_TREE_DIRTY', localChanges: ['file.txt'], untracked: [] };
+
+    const commitOn = async (
+      ctx: ReturnType<typeof createMemoryContext>,
+      branch: string,
+      startPoint: string,
+      file: string,
+    ): Promise<void> => {
+      await branchCreate(ctx, { name: branch, startPoint });
+      await checkout(ctx, { rev: branch });
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${file}`, `${branch}\n`);
+      await add(ctx, [file]);
+      await commit(ctx, { message: branch, author });
+      await checkout(ctx, { rev: 'main' });
+    };
+
+    const stopWithoutMarker = async (
+      ctx: ReturnType<typeof createMemoryContext>,
+      prepare: (ctx: ReturnType<typeof createMemoryContext>) => Promise<void> = async () => {},
+    ): Promise<void> => {
+      await setupConflictingMerge(ctx);
+      await prepare(ctx);
+      await mergeRun(ctx, { rev: 'feature', author });
+      for (const marker of MARKERS) await ctx.fs.rm(`${ctx.layout.gitDir}/${marker}`);
+    };
+
+    const survivors = async (ctx: ReturnType<typeof createMemoryContext>) => ({
+      stages: await stagesOf(ctx),
+      text: await ctx.fs.readUtf8(`${ctx.layout.workDir}/file.txt`),
+      origHead: await ctx.fs.readUtf8(`${ctx.layout.gitDir}/ORIG_HEAD`),
+      autoMerge: await ctx.fs.exists(`${ctx.layout.gitDir}/AUTO_MERGE`),
+      head: await resolveRef(ctx, 'HEAD' as RefName),
+    });
+
+    describe('When a true merge runs', () => {
+      it('Then it refuses and the file, its stages, ORIG_HEAD and AUTO_MERGE are as before', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await stopWithoutMarker(ctx, (c) => commitOn(c, 'side', 'main~1', 'other.txt'));
+        const before = await survivors(ctx);
+
+        // Act
+        const caught = await refusalOf(() => mergeRun(ctx, { rev: 'side', author }));
+
+        // Assert
+        expect(caught).toEqual(REFUSAL);
+        expect(await survivors(ctx)).toEqual(before);
+      });
+    });
+
+    describe('When the target is a fast-forward', () => {
+      it('Then it refuses and HEAD does not move', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await stopWithoutMarker(ctx, (c) => commitOn(c, 'ahead', 'main', 'ahead.txt'));
+        const before = await survivors(ctx);
+
+        // Act
+        const caught = await refusalOf(() => mergeRun(ctx, { rev: 'ahead', author }));
+
+        // Assert
+        expect(caught).toEqual(REFUSAL);
+        expect(await survivors(ctx)).toEqual(before);
+      });
+    });
+
+    describe('When the target is already merged', () => {
+      it('Then it refuses instead of reporting up-to-date', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await stopWithoutMarker(ctx);
+        const before = await survivors(ctx);
+
+        // Act
+        const caught = await refusalOf(() => mergeRun(ctx, { rev: 'HEAD~1', author }));
+
+        // Assert
+        expect(caught).toEqual(REFUSAL);
+        expect(await survivors(ctx)).toEqual(before);
+      });
+    });
+
+    describe('When the options are squash and no fast-forward', () => {
+      it('Then it refuses over the unmerged file, not over the incompatible options', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await stopWithoutMarker(ctx);
+
+        // Act
+        const caught = await refusalOf(() =>
+          mergeRun(ctx, { rev: 'feature', squash: true, fastForward: 'never', author }),
+        );
+
+        // Assert
+        expect(caught).toEqual(REFUSAL);
       });
     });
   });
