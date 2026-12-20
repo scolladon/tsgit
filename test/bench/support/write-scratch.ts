@@ -9,15 +9,19 @@
  * (`git repack -ad`), always with an isolated, scrubbed environment.
  */
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
+import { acquireIndexLock } from '../../../src/application/primitives/internal/index-lock.js';
+import { readIndex } from '../../../src/application/primitives/read-index.js';
+import type { IndexEntry } from '../../../src/domain/git-index/index.js';
 import type { AuthorIdentity, ObjectId } from '../../../src/domain/objects/index.js';
 import { openRepository } from '../../../src/index.node.js';
 import type { Repository } from '../../../src/repository.js';
-import { removeSync } from './fixture-scratch.js';
+import { copyFixtureToScratch, removeSync } from './fixture-scratch.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -435,4 +439,115 @@ export const buildCheckoutScratch = async (): Promise<ScratchRepo> => {
   await commitTipBranch(scratch);
   await commitMixedBranch(scratch);
   return scratch;
+};
+
+/** The wide part of the start-refresh scratch: 750 directories × 4 files. */
+export const START_REFRESH_FILES = 3_000;
+const START_REFRESH_DIRECTORIES = 750;
+const START_REFRESH_FILES_PER_DIRECTORY = 4;
+
+const commitFiles = async (
+  scratch: ScratchRepo,
+  files: Readonly<Record<string, string>>,
+  message: string,
+): Promise<void> => {
+  await Promise.all(
+    Object.entries(files).map(([name, content]) =>
+      writeFile(path.join(scratch.cwd, name), content),
+    ),
+  );
+  await commitAll(scratch, message);
+};
+
+/**
+ * `START_REFRESH_FILES` wide files plus `keep`, `c` and `t`, committed as `base`. Branch `u3` (from
+ * `base`) rewrites `t`; `main` is `base` plus `later` (rewrites `c`); branch `ff` (from `main`)
+ * adds `f`. HEAD is left on `main`.
+ */
+export const buildStartRefreshScratch = async (): Promise<ScratchRepo> => {
+  const scratch = await buildWideCommitScratch(
+    START_REFRESH_DIRECTORIES,
+    START_REFRESH_FILES_PER_DIRECTORY,
+  );
+  const { repo } = scratch;
+  await commitFiles(scratch, { keep: 'k\n', c: 'c\n', t: 't\n' }, 'base');
+  await repo.branch.create({ name: 'base' });
+  await switchTo(scratch, 'u3');
+  await commitFiles(scratch, { t: 't3\n' }, 'u3');
+  await repo.checkout({ rev: 'main' });
+  await commitFiles(scratch, { c: 'later\n' }, 'later');
+  await switchTo(scratch, 'ff');
+  await commitFiles(scratch, { f: 'f\n' }, 'ff');
+  await repo.checkout({ rev: 'main' });
+  return scratch;
+};
+
+export type PoolShape = 'drifted' | 'flagged';
+
+export interface SettledPool {
+  readonly next: () => ScratchRepo;
+  readonly teardown: () => void;
+}
+
+const SETTLE_DELAY_MS = 1_100;
+const KEEP_TOUCHED = new Date('2020-01-01T00:00:00Z');
+
+const withAssumeValid = (entry: IndexEntry): IndexEntry => ({
+  ...entry,
+  flags: { ...entry.flags, assumeValid: true },
+});
+
+/** A refresh skips an assume-valid entry without an `lstat`. */
+const flagAssumeValid = async (scratch: ScratchRepo): Promise<void> => {
+  const { ctx } = scratch.repo;
+  const lock = await acquireIndexLock(ctx);
+  try {
+    const { entries } = await readIndex(ctx);
+    await lock.commit(entries.map(withAssumeValid), 'update');
+  } finally {
+    await lock.release();
+  }
+};
+
+const openPoolCopy = async (source: ScratchRepo): Promise<ScratchRepo> => {
+  const copy = await copyFixtureToScratch(source.cwd);
+  const repo = await openRepository({ cwd: copy.cwd });
+  return { cwd: copy.cwd, repo, disposeSync: disposeScratchSync(copy.cwd, repo) };
+};
+
+const settle = async (copy: ScratchRepo, shape: PoolShape): Promise<void> => {
+  await copy.repo.status();
+  if (shape === 'flagged') await flagAssumeValid(copy);
+  await utimes(path.join(copy.cwd, 'keep'), KEEP_TOUCHED, KEEP_TOUCHED);
+};
+
+/**
+ * `size` copies of `source`, each with the stat data settled by a `status`, then `keep` touched:
+ * same bytes, drifted stat. `'flagged'` also marks every entry assume-valid.
+ */
+export const buildSettledPool = async (
+  source: ScratchRepo,
+  size: number,
+  shape: PoolShape,
+): Promise<SettledPool> => {
+  const copies: ScratchRepo[] = [];
+  for (let i = 0; i < size; i += 1) copies.push(await openPoolCopy(source));
+  // Later than every copy's writes, so the refresh write is not skipped as racily clean.
+  await sleep(SETTLE_DELAY_MS);
+  for (const copy of copies) await settle(copy, shape);
+  let cursor = 0;
+  let released = false;
+  return {
+    next: (): ScratchRepo => {
+      const copy = copies[cursor];
+      if (copy === undefined) throw new Error('start-refresh pool exhausted');
+      cursor += 1;
+      return copy;
+    },
+    teardown: (): void => {
+      if (released) return;
+      released = true;
+      for (const copy of copies) copy.disposeSync();
+    },
+  };
 };
