@@ -9,13 +9,14 @@
  *   interopSurface: index
  */
 
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { pull } from '../../src/application/commands/pull.js';
 import { TsgitError } from '../../src/domain/error.js';
 import type { Repository } from '../../src/index.node.js';
 import { backendTransport } from './http-backend-transport.js';
-import { GIT_AVAILABLE } from './interop-helpers.js';
+import { GIT_AVAILABLE, git } from './interop-helpers.js';
 import { trackedRepositories } from './repository-lifecycle.js';
 import {
   createStateRoot,
@@ -310,6 +311,180 @@ describe.skipIf(!GIT_AVAILABLE)(
           expect(peer.exitCode).toBe(sut.exitCode);
           expect(outcome).toEqual(sut.outcome);
           expect(comparable(tsDir, PEER_URL)).toBe(comparable(gitDir, stateRoot.peerPath));
+        });
+      });
+    });
+  },
+);
+
+interface PickRow {
+  readonly state: StateName;
+  readonly label: string;
+  readonly peer: (dir: string) => number;
+  readonly act: (repo: Repository, dir: string) => Promise<unknown>;
+}
+
+interface PickCommand {
+  readonly label: string;
+  readonly peer: (dir: string) => number;
+  readonly act: (repo: Repository, dir: string) => Promise<unknown>;
+}
+
+const lastExit = (dir: string, ...steps: ReadonlyArray<ReadonlyArray<string>>): number =>
+  steps.reduce((_, args) => gitRun(dir, args).exitCode, 0);
+
+const PICK_STATES: ReadonlyArray<StateName> = [
+  'none',
+  'mgr',
+  'cpr',
+  'rvr',
+  'sequenceDone',
+  'squashDone',
+];
+
+const REBASE_CLEAN: PickCommand = {
+  label: 'rebase clean',
+  peer: (dir) => lastExit(dir, ['rebase', 'u3']),
+  act: (repo) => repo.rebase.run({ upstream: 'u3' }),
+};
+
+const REBASE_CONTINUED: PickCommand = {
+  label: 'rebase stopping then continued',
+  peer: (dir) => {
+    gitRun(dir, ['rebase', 'x']);
+    writeFileSync(join(dir, 'c'), 'r\n');
+    return lastExit(dir, ['add', 'c'], ['rebase', '--continue']);
+  },
+  act: async (repo, dir) => {
+    await repo.rebase.run({ upstream: 'x' });
+    writeFileSync(join(dir, 'c'), 'r\n');
+    await repo.add(['c'], {});
+    return repo.rebase.continue();
+  },
+};
+
+const PICK_COMMANDS: ReadonlyArray<PickCommand> = [
+  REBASE_CLEAN,
+  {
+    label: 'rebase up to date',
+    peer: (dir) => lastExit(dir, ['rebase', 'base']),
+    act: (repo) => repo.rebase.run({ upstream: 'base' }),
+  },
+  {
+    label: 'rebase empty todo',
+    peer: (dir) => lastExit(dir, ['rebase', 'ff']),
+    act: (repo) => repo.rebase.run({ upstream: 'ff' }),
+  },
+  {
+    label: 'rebase stopping',
+    peer: (dir) => lastExit(dir, ['rebase', 'x']),
+    act: (repo) => repo.rebase.run({ upstream: 'x' }),
+  },
+  {
+    label: 'rebase stopping then aborted',
+    peer: (dir) => lastExit(dir, ['rebase', 'x'], ['rebase', '--abort']),
+    act: async (repo) => {
+      await repo.rebase.run({ upstream: 'x' });
+      return repo.rebase.abort();
+    },
+  },
+  REBASE_CONTINUED,
+  {
+    label: 'rebase interactive with two picks',
+    peer: (dir) => lastExit(dir, ['-c', 'sequence.editor=true', 'rebase', '-i', 'u3']),
+    act: (repo) =>
+      repo.rebase.run({
+        upstream: 'u3',
+        interactive: [
+          { action: 'pick', oid: 'HEAD~1' },
+          { action: 'pick', oid: 'HEAD' },
+        ],
+      }),
+  },
+];
+
+const CLEAN_ROW_ON_PICKING_STATES = (row: PickRow): boolean =>
+  !(row.label === 'rebase clean' && ['mgr', 'cpr', 'sequenceDone'].includes(row.state));
+
+const PICK_MARKER_ROWS: ReadonlyArray<PickRow> = PICK_STATES.flatMap((state) =>
+  PICK_COMMANDS.map((command) => ({ state, ...command })),
+).filter(CLEAN_ROW_ON_PICKING_STATES);
+
+const LEFTOVER_PICK_ROWS: ReadonlyArray<PickRow> = [
+  ...(['mgr', 'cpr', 'sequenceDone'] as const).map((state) => ({
+    state,
+    ...REBASE_CLEAN,
+  })),
+  ...(['cpr', 'sequenceDone'] as const).map((state) => ({
+    state,
+    label: 'pull rebasing',
+    peer: (dir: string) => lastExit(dir, ['pull', '--rebase', 'origin', 'u3']),
+    act: (repo: Repository) => pullPeer(repo, true),
+  })),
+];
+
+const stoppedOf = async (run: () => Promise<unknown>): Promise<boolean> => {
+  try {
+    const result = await run();
+    return typeof result === 'object' && result !== null && 'kind' in result
+      ? result.kind === 'conflict'
+      : false;
+  } catch (err) {
+    if (err instanceof TsgitError) return true;
+    throw err;
+  }
+};
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'rebase picks over leftover merge and cherry-pick markers interop',
+  { timeout: 60_000 },
+  () => {
+    describe.each([...LEFTOVER_PICK_ROWS, ...PICK_MARKER_ROWS])(
+      'Given $state holds its markers, and $label runs',
+      (row) => {
+        describe('When both tools run it', () => {
+          it('Then tsgit leaves the same files, history and markers as git', async () => {
+            // Arrange
+            const { gitDir, tsDir } = twinsOf(
+              stateRoot,
+              row.state,
+              `pick-${row.state}-${row.label}`,
+            );
+            vi.useFakeTimers({ toFake: ['Date'] });
+            vi.setSystemTime(EPOCH * 1000);
+            const sut = row;
+
+            // Act
+            const exitCode = sut.peer(gitDir);
+            const stopped = await stoppedOf(async () => sut.act(await open({ cwd: tsDir }), tsDir));
+
+            // Assert
+            expect(stopped).toBe(exitCode !== 0);
+            expect(comparable(tsDir, PEER_URL)).toBe(comparable(gitDir, stateRoot.peerPath));
+          });
+        });
+      },
+    );
+
+    describe('Given a leftover MERGE_HEAD, and a rebase stopped then continued', () => {
+      describe('When the resolution commit is made', () => {
+        it('Then it has one parent, as in git', async () => {
+          // Arrange
+          const { gitDir, tsDir } = twinsOf(stateRoot, 'mgr', 'pick-parents');
+          const sut = REBASE_CONTINUED;
+          vi.useFakeTimers({ toFake: ['Date'] });
+          vi.setSystemTime(EPOCH * 1000);
+
+          // Act
+          sut.peer(gitDir);
+          await sut.act(await open({ cwd: tsDir }), tsDir);
+
+          // Assert
+          const parents = git(tsDir, 'rev-list', '--parents', '-1', 'HEAD').trim().split(' ');
+          expect(parents).toHaveLength(2);
+          expect(parents).toEqual(
+            git(gitDir, 'rev-list', '--parents', '-1', 'HEAD').trim().split(' '),
+          );
         });
       });
     });

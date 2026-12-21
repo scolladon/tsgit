@@ -54,6 +54,7 @@ export type StateName =
   | 'mgr'
   | 'rbr'
   | 'sequenceDone'
+  | 'squashDone'
   | 'applyDone'
   | 'amr'
   | 'sequenceBare'
@@ -181,6 +182,10 @@ const STATE_COMMANDS: Readonly<Record<StateName, (dir: string, root: string) => 
   mgr: (dir, root) => resolved(dir, root, 'mg'),
   rbr: (dir, root) => resolved(dir, root, 'rb'),
   sequenceDone: (dir, root) => resolved(dir, root, 'seq'),
+  squashDone: (dir) => {
+    step(dir, ['merge', '--squash', 'x']);
+    resolveC(dir);
+  },
   applyDone: (dir, root) => resolved(dir, root, 'rba'),
   amr: (dir, root) => resolved(dir, root, 'am'),
   sequenceBare: (dir, root) => {

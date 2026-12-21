@@ -114,7 +114,12 @@ import {
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
-import { clearMergeMsg, readMergeHeads, writeOrigHead } from './internal/merge-state.js';
+import {
+  clearLeftoverPickState,
+  clearMergeMsg,
+  readMergeHeads,
+  writeOrigHead,
+} from './internal/merge-state.js';
 import { namesNoObject } from './internal/misspelt-revision.js';
 import { isOriginallyEmpty, originallyEmptyOids } from './internal/original-empty.js';
 import { BRANCH_FLAG } from './internal/post-checkout.js';
@@ -466,6 +471,7 @@ const replayOne = async (
   ourId: ObjectId,
   { reflogAction, onEmpty }: Pick<ReplayContext, 'reflogAction' | 'onEmpty'>,
 ): Promise<ReplayOutcome> => {
+  await clearLeftoverPickState(ctx);
   if (cData.parents[0] === ourId) return fastForwardReplayed(ctx, source, reflogAction);
   const outcome = await mergeUnderLock(ctx, source, cData, ourId);
   if (outcome.kind !== 'clean') return outcome;
@@ -1989,6 +1995,7 @@ const produceOnto = async (
   reflog: (subject: string) => string,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Produced> => {
+  await clearLeftoverPickState(ctx);
   if (cData.parents[0] === head) return fastForwardProduced(ctx, inst.oid);
   const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
   if (outcome.kind !== 'clean') return outcome;

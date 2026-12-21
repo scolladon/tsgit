@@ -29,6 +29,7 @@ import {
 import type { Context } from '../../../ports/context.js';
 import { removeIfPresent } from '../../primitives/internal/fs-probes.js';
 import { deleteRootRef, readRootRef, writeRootRef } from '../../primitives/internal/root-ref.js';
+import { clearCherryPickHead } from './cherry-pick-state.js';
 
 const mergeHeadPath = (ctx: Context): string => `${ctx.layout.gitDir}/${MERGE_HEAD}`;
 const mergeMsgPath = (ctx: Context): string => `${ctx.layout.gitDir}/${MERGE_MSG}`;
@@ -133,6 +134,13 @@ export const clearMergeMsg = async (ctx: Context): Promise<void> => {
   if (await ctx.fs.exists(path)) {
     await ctx.fs.rm(path);
   }
+};
+
+/** git's pick drops what a leftover merge or cherry-pick left; `MERGE_MODE` waits for the commit. */
+export const clearLeftoverPickState = async (ctx: Context): Promise<void> => {
+  await removeIfPresent(ctx.fs, mergeHeadPath(ctx));
+  await clearCherryPickHead(ctx);
+  await clearMergeMsg(ctx);
 };
 
 /** Read `.git/SQUASH_MSG`, or `undefined` when no `--squash` merge left one. */
