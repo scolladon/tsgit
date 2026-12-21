@@ -22,6 +22,7 @@ import {
   clearSequencer,
   readAbortSafety,
   readSequencerTodo,
+  writeAbortSafety,
   writeSequencerTodo,
 } from '../../../../src/application/commands/internal/sequencer-state.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
@@ -154,6 +155,26 @@ const seedConflictPick = async (): Promise<{ ctx: Context; feature: ObjectId }> 
   await add(ctx, ['f.txt']);
   await commit(ctx, { message: 'main change', author: MAIN_AUTHOR });
   await cherryPickRun(ctx, { commits: [feature.id] });
+  return { ctx, feature: feature.id };
+};
+
+/** main: base; feature conflicts with main on f.txt. Nothing is picked yet. */
+const seedUnpickedConflict = async (): Promise<{ ctx: Context; feature: ObjectId }> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  await setUser(ctx);
+  await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nl2\n');
+  await add(ctx, ['f.txt']);
+  await commit(ctx, { message: 'base', author: MAIN_AUTHOR });
+  await branchCreate(ctx, { name: 'feature' });
+  await checkout(ctx, { rev: 'feature' });
+  await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nFEAT\n');
+  await add(ctx, ['f.txt']);
+  const feature = await commit(ctx, { message: 'feat change', author: FEAT_AUTHOR });
+  await checkout(ctx, { rev: 'main' });
+  await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nMAIN\n');
+  await add(ctx, ['f.txt']);
+  await commit(ctx, { message: 'main change', author: MAIN_AUTHOR });
   return { ctx, feature: feature.id };
 };
 
@@ -1635,6 +1656,44 @@ describe('cherryPickRun', () => {
         const created = result.kind === 'picked' ? result.commits[0]?.created : undefined;
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer/todo`)).toBe(true);
         expect(await readAbortSafety(ctx)).toBe(created);
+      });
+    });
+  });
+
+  describe('Given a sequencer todo and no marker, and the pick conflicts', () => {
+    describe('When a single pick stops', () => {
+      it('Then abort-safety holds the HEAD the pick stopped over', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        const stale = await resolveRef(ctx, 'refs/heads/feature' as RefName);
+        await writeSequencerTodo(ctx, [{ command: 'pick', oid: feature, subject: 'left over' }]);
+        await writeAbortSafety(ctx, stale);
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [feature] });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await readAbortSafety(ctx)).toBe(head);
+      });
+    });
+  });
+
+  describe('Given no sequencer directory, and the pick conflicts', () => {
+    describe('When a single pick stops', () => {
+      it('Then no sequencer directory appears', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [feature] });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
       });
     });
   });

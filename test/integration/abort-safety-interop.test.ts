@@ -1,11 +1,12 @@
 /**
- * Cross-tool interop — a rebase run beside a sequencer directory it did not write. git moves the
- * sequencer's abort-safety file to HEAD after each pick it makes there: one that commits, one that
- * fast-forwards, one that drops an empty change and one that stops on a conflict. The commit a
- * resolved stop makes on `--continue` does not move it. tsgit must leave the same state.
+ * Cross-tool interop — a rebase, a cherry-pick or a revert run beside a sequencer directory it did
+ * not write. git moves the sequencer's abort-safety file to HEAD after each pick it makes there:
+ * one that commits, one that fast-forwards, one that drops an empty change and one that stops on a
+ * conflict. The commit a resolved stop makes on `--continue` does not move it. tsgit must leave
+ * the same state.
  *
  * @proves
- *   surface:        rebase, rebase.continue
+ *   surface:        rebase, rebase.continue, cherryPick, revert
  *   bucket:         cross-tool-interop
  *   unique:         a rebase beside a leftover sequencer moves its abort-safety file after each pick as git does
  *   interopSurface: rebaseMerge
@@ -78,6 +79,17 @@ const dropAfterOnto = (dir: string): void => {
   gitRun(dir, ['checkout', '-q', 'topic']);
 };
 
+const pastTheStaleHead = (dir: string): void => {
+  commitFile(dir, 'extra', 'extra\n', 'extra');
+};
+
+const alreadyPicked = (dir: string): void => {
+  gitRun(dir, ['checkout', '-q', '-f', '-B', 'dup', 'base']);
+  commitFile(dir, 'c', 'main2\n', 'dup');
+  gitRun(dir, ['checkout', '-q', '-f', 'main']);
+  pastTheStaleHead(dir);
+};
+
 interface Scenario {
   readonly label: string;
   readonly prepare: (dir: string) => void;
@@ -125,6 +137,24 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
     prepare: dropAfterOnto,
     git: [['rebase', '--onto', 'twin', 'base']],
     run: (repo) => repo.rebase.run({ upstream: 'base', onto: 'twin' }),
+  },
+  {
+    label: 'a lone cherry-pick stopping on a conflict',
+    prepare: pastTheStaleHead,
+    git: [['cherry-pick', 'u5']],
+    run: (repo) => repo.cherryPick.run({ commits: ['u5'] }),
+  },
+  {
+    label: 'a lone cherry-pick ending empty',
+    prepare: alreadyPicked,
+    git: [['cherry-pick', 'dup']],
+    run: (repo) => repo.cherryPick.run({ commits: ['dup'] }),
+  },
+  {
+    label: 'a lone revert stopping on a conflict',
+    prepare: pastTheStaleHead,
+    git: [['revert', '--no-edit', 'HEAD~2']],
+    run: (repo) => repo.revert.run({ commits: ['HEAD~2'] }),
   },
 ];
 

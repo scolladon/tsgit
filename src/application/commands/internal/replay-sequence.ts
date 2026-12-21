@@ -522,6 +522,7 @@ export const finishReplayStop = async (
   opts: SequencerOpts,
 ): Promise<void> => {
   await stopSequence(ctx, command, stop, opts);
+  await advanceAbortSafety(ctx, stop.seq, stop.currentHead);
   if (outcome.kind === 'empty') await assertDiffConfigValid(ctx, 'status');
 };
 
