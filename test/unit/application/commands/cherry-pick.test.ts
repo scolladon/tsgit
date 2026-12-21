@@ -1416,6 +1416,60 @@ describe('cherryPickRun', () => {
     });
   });
 
+  describe('Given a leftover sequencer and an untracked working file the lone pick would overwrite', () => {
+    describe('When run', () => {
+      it('Then abort-safety moves to HEAD and the refusal is the same', async () => {
+        // Arrange
+        const { ctx, base } = await seedFeature();
+        await writeAbortSafety(ctx, 'f'.repeat(40) as ObjectId);
+        await ctx.fs.writeUtf8(work(ctx, 'feat.txt'), 'untracked\n');
+
+        // Act
+        const code = await codeOf(() => cherryPickRun(ctx, { commits: ['feature'] }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        expect(await readAbortSafety(ctx)).toBe(base);
+      });
+    });
+  });
+
+  describe('Given a leftover sequencer and an untracked working file the --no-commit pick would overwrite', () => {
+    describe('When run', () => {
+      it('Then abort-safety moves to HEAD', async () => {
+        // Arrange
+        const { ctx, base } = await seedFeature();
+        await writeAbortSafety(ctx, 'f'.repeat(40) as ObjectId);
+        await ctx.fs.writeUtf8(work(ctx, 'feat.txt'), 'untracked\n');
+
+        // Act
+        const code = await codeOf(() =>
+          cherryPickRun(ctx, { commits: ['feature'], noCommit: true }),
+        );
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        expect(await readAbortSafety(ctx)).toBe(base);
+      });
+    });
+  });
+
+  describe('Given no sequencer and an untracked working file the lone pick would overwrite', () => {
+    describe('When run', () => {
+      it('Then no sequencer directory appears', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await ctx.fs.writeUtf8(work(ctx, 'feat.txt'), 'untracked\n');
+
+        // Act
+        await codeOf(() => cherryPickRun(ctx, { commits: ['feature'] }));
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+
   describe('Given no configured committer identity', () => {
     describe('When a clean pick reaches the commit step', () => {
       it('Then refuses with AUTHOR_UNCONFIGURED', async () => {

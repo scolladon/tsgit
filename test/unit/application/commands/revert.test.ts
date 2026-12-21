@@ -15,6 +15,7 @@ import { writeRevertHead } from '../../../../src/application/commands/internal/r
 import {
   readAbortSafety,
   readSequencerTodo,
+  writeAbortSafety,
   writeSequencerTodo,
 } from '../../../../src/application/commands/internal/sequencer-state.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
@@ -370,6 +371,32 @@ describe('revert run', () => {
 
         // Assert
         expect(code).toBe('WORKING_TREE_DIRTY');
+      });
+    });
+  });
+
+  describe('Given a leftover sequencer and an untracked working file the lone revert would re-create', () => {
+    describe('When run', () => {
+      it('Then abort-safety moves to HEAD and the refusal is the same', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await ctx.fs.writeUtf8(work(ctx, 'gone.txt'), 'v1\n');
+        await ctx.fs.writeUtf8(work(ctx, 'anchor.txt'), 'x\n');
+        await add(ctx, ['gone.txt', 'anchor.txt']);
+        await commit(ctx, { message: 'c1 add gone', author: MAIN_AUTHOR });
+        await rm(ctx, ['gone.txt']);
+        const c2 = await commit(ctx, { message: 'c2 delete gone', author: MAIN_AUTHOR });
+        await writeAbortSafety(ctx, 'f'.repeat(40) as ObjectId);
+        await ctx.fs.writeUtf8(work(ctx, 'gone.txt'), 'untracked junk\n');
+
+        // Act
+        const code = await codeOf(() => revertRun(ctx, { commits: [c2.id] }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        expect(await readAbortSafety(ctx)).toBe(c2.id);
       });
     });
   });
@@ -1343,6 +1370,32 @@ describe('revert no-commit (-n)', () => {
 
         // Assert
         expect(code).toBe('WORKING_TREE_DIRTY');
+      });
+    });
+  });
+
+  describe('Given a leftover sequencer and an untracked file the --no-commit revert would re-create', () => {
+    describe('When run', () => {
+      it('Then abort-safety moves to HEAD', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await ctx.fs.writeUtf8(work(ctx, 'gone.txt'), 'v1\n');
+        await ctx.fs.writeUtf8(work(ctx, 'anchor.txt'), 'x\n');
+        await add(ctx, ['gone.txt', 'anchor.txt']);
+        await commit(ctx, { message: 'c1 add gone', author: MAIN_AUTHOR });
+        await rm(ctx, ['gone.txt']);
+        const c2 = await commit(ctx, { message: 'c2 delete gone', author: MAIN_AUTHOR });
+        await writeAbortSafety(ctx, 'f'.repeat(40) as ObjectId);
+        await ctx.fs.writeUtf8(work(ctx, 'gone.txt'), 'untracked junk\n');
+
+        // Act
+        const code = await codeOf(() => revertRun(ctx, { commits: [c2.id], noCommit: true }));
+
+        // Assert
+        expect(code).toBe('WORKING_TREE_DIRTY');
+        expect(await readAbortSafety(ctx)).toBe(c2.id);
       });
     });
   });

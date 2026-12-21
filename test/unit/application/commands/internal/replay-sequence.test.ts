@@ -7,6 +7,7 @@ import { init } from '../../../../../src/application/commands/init.js';
 import {
   openReplayRun,
   type ReplayCommand,
+  refusePickThenRethrow,
   resumeNoCommitReplay,
   stopThenRethrow,
   toConflictList,
@@ -118,6 +119,39 @@ describe('stopThenRethrow', () => {
         expect((thrown as Error).cause).toBeUndefined();
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
         write.mockRestore();
+      });
+    });
+  });
+});
+
+describe('refusePickThenRethrow', () => {
+  const OID = 'a'.repeat(40) as ObjectId;
+  const OPTS = { recordOrigin: false, allowEmpty: false, noCommit: false };
+  const COMMAND = { todoCommand: 'pick' } as ReplayCommand;
+
+  describe('Given a lone run beside a sequencer whose abort-safety write fails', () => {
+    describe('When the refusal is rethrown', () => {
+      it('Then the refusal wins and carries the write failure as its cause', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/sequencer/head`, `${OID}\n`);
+        const refusal = new Error('refused');
+        const writeFailure = new Error('disk full');
+        vi.spyOn(ctx.fs, 'writeUtf8').mockRejectedValue(writeFailure);
+        const sut = refusePickThenRethrow;
+        const stop = {
+          seq: { multiPick: false, sequenceHead: OID },
+          remaining: [OID],
+          currentHead: OID,
+        };
+
+        // Act
+        const thrown = await sut(ctx, COMMAND, refusal, stop, OPTS).catch((e: unknown) => e);
+
+        // Assert
+        expect(thrown).toBe(refusal);
+        expect((thrown as Error).cause).toBe(writeFailure);
       });
     });
   });

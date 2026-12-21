@@ -54,6 +54,7 @@ import {
   openReplayRun,
   type ReplayCommand,
   readReplayCommit,
+  refusePickThenRethrow,
   replayOntoHead,
   requireContinuableHead,
   resumeNoCommitReplay,
@@ -61,9 +62,9 @@ import {
   type SequenceState,
   type StopContext,
   stopSequence,
-  stopThenRethrow,
   toConflictList,
   todoOidsOf,
+  touchAbortSafetyThenRethrow,
 } from './internal/replay-sequence.js';
 import { isSequence, type SequencerRevisions } from './internal/sequencer-revisions.js';
 import {
@@ -186,7 +187,7 @@ const runSequence = async (
     }
     const { cData } = read;
     const outcome = await applyOnePick(ctx, source, cData, ourId, opts).catch((failure: unknown) =>
-      stopThenRethrow(
+      refusePickThenRethrow(
         ctx,
         CHERRY_PICK_COMMAND,
         failure,
@@ -331,7 +332,10 @@ export const cherryPickRun = async (
     { ourId, todo, seq },
     { ...sequencerOptsOf(opts), noCommit },
   );
-  if (noCommit) return runNoCommitReplay(ctx, CHERRY_PICK_COMMAND, todo);
+  if (noCommit)
+    return runNoCommitReplay(ctx, CHERRY_PICK_COMMAND, todo).catch((failure: unknown) =>
+      touchAbortSafetyThenRethrow(ctx, failure, seq, ourId),
+    );
   return runSequence(ctx, todo, ourId, opts, seq);
 };
 

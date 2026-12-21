@@ -504,6 +504,44 @@ export const stopThenRethrow = async (
   throw failure;
 };
 
+/**
+ * A lone run that fails once it started still moves a leftover sequencer's abort-safety to HEAD, as
+ * git's `do_pick_commit` does on its way out. A write that fails too does not hide the failure:
+ * the failure is thrown, the write's its `cause`.
+ */
+const touchBesideFailure = (
+  ctx: Context,
+  failure: unknown,
+  seq: SequenceState,
+  head: ObjectId,
+): Promise<void> =>
+  advanceAbortSafety(ctx, seq, head).catch((writeFailure: unknown) => {
+    throw withCause(failure, writeFailure);
+  });
+
+/** A lone run that fails once it started: abort-safety moves, then the failure is thrown as is. */
+export const touchAbortSafetyThenRethrow = async (
+  ctx: Context,
+  failure: unknown,
+  seq: SequenceState,
+  head: ObjectId,
+): Promise<never> => {
+  await touchBesideFailure(ctx, failure, seq, head);
+  throw failure;
+};
+
+/** A pick that fails once it started: abort-safety moves, then the sequence stops as `stopThenRethrow`. */
+export const refusePickThenRethrow = async (
+  ctx: Context,
+  command: ReplayCommand,
+  failure: unknown,
+  stop: Pick<StopContext, 'seq' | 'remaining' | 'currentHead'>,
+  opts: SequencerOpts,
+): Promise<never> => {
+  await touchBesideFailure(ctx, failure, stop.seq, stop.currentHead);
+  return stopThenRethrow(ctx, command, failure, stop, opts);
+};
+
 /** How a replayed commit stops a sequence: on a conflict, or changing nothing. */
 export type StopOutcome =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }

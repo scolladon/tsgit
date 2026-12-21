@@ -51,6 +51,7 @@ import {
   openReplayRun,
   type ReplayCommand,
   readReplayCommit,
+  refusePickThenRethrow,
   replayOntoHead,
   requireContinuableHead,
   resumeNoCommitReplay,
@@ -59,9 +60,9 @@ import {
   type StopContext,
   type StopOutcome,
   stopSequence,
-  stopThenRethrow,
   toConflictList,
   todoOidsOf,
+  touchAbortSafetyThenRethrow,
 } from './internal/replay-sequence.js';
 import {
   clearRevertHead,
@@ -250,7 +251,7 @@ const runSequence = async (
     }
     const { cData } = read;
     const outcome = await applyOneRevert(ctx, source, cData, ourId).catch((failure: unknown) =>
-      stopThenRethrow(
+      refusePickThenRethrow(
         ctx,
         REVERT_COMMAND,
         failure,
@@ -292,7 +293,10 @@ export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<Re
     { ourId, todo, seq },
     { ...REVERT_SEQUENCER_OPTS, noCommit },
   );
-  if (noCommit) return runNoCommitReplay(ctx, REVERT_COMMAND, todo);
+  if (noCommit)
+    return runNoCommitReplay(ctx, REVERT_COMMAND, todo).catch((failure: unknown) =>
+      touchAbortSafetyThenRethrow(ctx, failure, seq, ourId),
+    );
   return runSequence(ctx, todo, ourId, seq);
 };
 

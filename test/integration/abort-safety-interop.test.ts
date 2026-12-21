@@ -92,6 +92,30 @@ const untrackedInTheWayOfFirstPick = (dir: string): void => {
   write(dir, 'gone', 'untracked\n');
 };
 
+const untrackedInTheWayOfAPick = (dir: string): void => {
+  pastTheStaleHead(dir);
+  gitRun(dir, ['checkout', '-q', '-f', '-B', 'adds', 'base']);
+  commitFile(dir, 'gone', 'one\n', 'adds');
+  gitRun(dir, ['checkout', '-q', '-f', 'main']);
+  write(dir, 'gone', 'untracked\n');
+};
+
+const untrackedInTheWayOfARevert = (dir: string): void => {
+  pastTheStaleHead(dir);
+  commitFile(dir, 'gone', 'one\n', 'adds');
+  gitRun(dir, ['rm', '-q', 'gone']);
+  gitRun(dir, ['commit', '-qm', 'removes']);
+  write(dir, 'gone', 'untracked\n');
+};
+
+const dirtyFileUnderAPick = (dir: string): void => {
+  pastTheStaleHead(dir);
+  gitRun(dir, ['checkout', '-q', '-f', '-B', 'edits', 'main']);
+  commitFile(dir, 'extra', 'edited\n', 'edits');
+  gitRun(dir, ['checkout', '-q', '-f', 'main']);
+  write(dir, 'extra', 'extra\ndirty\n');
+};
+
 const alreadyPicked = (dir: string): void => {
   gitRun(dir, ['checkout', '-q', '-f', '-B', 'dup', 'base']);
   commitFile(dir, 'c', 'main2\n', 'dup');
@@ -111,6 +135,8 @@ interface Scenario {
   readonly run: (repo: Repository, dir: string) => Promise<unknown>;
   /** The run ends in a refusal, which git reports by exiting non-zero. */
   readonly refused?: true;
+  /** The files the refusal names as dirty; the refusal names `gone` when absent. */
+  readonly dirty?: ReadonlyArray<string>;
 }
 
 const SCENARIOS: ReadonlyArray<Scenario> = [
@@ -222,6 +248,28 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
     git: [['revert', '--no-edit', 'HEAD~2']],
     run: (repo) => repo.revert.run({ commits: ['HEAD~2'] }),
   },
+  {
+    label: 'a lone cherry-pick refused over an untracked file',
+    prepare: untrackedInTheWayOfAPick,
+    git: [['cherry-pick', 'adds']],
+    run: (repo) => repo.cherryPick.run({ commits: ['adds'] }),
+    refused: true,
+  },
+  {
+    label: 'a lone revert refused over an untracked file',
+    prepare: untrackedInTheWayOfARevert,
+    git: [['revert', '--no-edit', 'HEAD']],
+    run: (repo) => repo.revert.run({ commits: ['HEAD'] }),
+    refused: true,
+  },
+  {
+    label: 'a lone no-commit cherry-pick refused over a dirty tracked file',
+    prepare: dirtyFileUnderAPick,
+    git: [['cherry-pick', '--no-commit', 'edits']],
+    run: (repo) => repo.cherryPick.run({ commits: ['edits'], noCommit: true }),
+    refused: true,
+    dirty: ['extra'],
+  },
 ];
 
 const STATES: ReadonlyArray<StateName> = ['sequenceBare', 'sequenceDone', 'none'];
@@ -261,7 +309,9 @@ describe.skipIf(!GIT_AVAILABLE)('abort-safety beside a foreign sequencer interop
         const ran = sut.run(await open({ cwd: tsDir }), tsDir);
         if (sut.refused)
           await expect(ran).rejects.toMatchObject({
-            data: { code: 'WORKING_TREE_DIRTY', untracked: ['gone'] },
+            data: sut.dirty
+              ? { code: 'WORKING_TREE_DIRTY', localChanges: sut.dirty }
+              : { code: 'WORKING_TREE_DIRTY', untracked: ['gone'] },
           });
         else await ran;
 
