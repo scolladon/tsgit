@@ -707,6 +707,99 @@ describe('commands/internal/apply-sparse-checkout', () => {
     });
   });
 
+  describe('Given an excluded file with no bit already absent from docs/sub', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then docs/sub and docs are removed and the entry is flagged', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedIndex(ctx, [makeEntry('src/a', srcId), makeEntry('docs/sub/b', docId)]);
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await ctx.fs.mkdir(`${ctx.layout.workDir}/docs/sub`);
+
+        // Act
+        const sut = applySparseCheckout;
+        const result = await sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(result).toEqual({ materialized: 0, removed: 0, retained: [] });
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs/sub`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs`)).toBe(false);
+        const byPath = await readBackIndex(ctx);
+        expect(byPath.get('docs/sub/b' as FilePath)?.flags.skipWorktree).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an excluded entry that already carries the bit, its file absent', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then the empty docs stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedIndex(ctx, [
+          makeEntry('src/a', srcId),
+          skipWorktreeOf(makeEntry('docs/b', docId)),
+        ]);
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await ctx.fs.mkdir(`${ctx.layout.workDir}/docs`);
+
+        // Act
+        const sut = applySparseCheckout;
+        await sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs`)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a lossy excluded entry whose file is absent', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then its empty directory stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const lossyId = await writeBlob(ctx, 'lossy');
+        const bytes = Uint8Array.of(0x64, 0x2f, 0xff, 0x2e, 0x74, 0x78, 0x74);
+        const lossy: IndexEntry = { ...makeEntry('d/\uFFFD.txt', lossyId), pathBytes: bytes };
+        await seedIndex(ctx, [makeEntry('src/a', srcId), lossy]);
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await ctx.fs.mkdir(`${ctx.layout.workDir}/d`);
+
+        // Act
+        const sut = applySparseCheckout;
+        await sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/d`)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an excluded absent file beside an untracked docs/u', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then docs and docs/u stay', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedIndex(ctx, [makeEntry('src/a', srcId), makeEntry('docs/b', docId)]);
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedWorkFile(ctx, 'docs/u', 'untracked');
+
+        // Act
+        const sut = applySparseCheckout;
+        await sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs/u`)).toBe(true);
+      });
+    });
+  });
+
   describe('Given a stage-2 entry', () => {
     describe('When applySparseCheckout', () => {
       it('Then it stays in the new index as read', async () => {

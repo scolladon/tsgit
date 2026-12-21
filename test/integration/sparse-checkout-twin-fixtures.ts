@@ -445,6 +445,12 @@ export const STATES = {
     await write(repo, OTHER_FILE, 'O2\n');
     await touchOther(repo);
   },
+  deleted: (repo) => rm(otherFile(repo)),
+  deepDeleted: (repo) => rm(path.join(repo, DEEP_FILE)),
+  assumeUnchangedDeleted: async (repo) => {
+    gitIn(repo, ASSUME_OTHER);
+    await rm(otherFile(repo));
+  },
   keepEdited: (repo) => write(repo, 'keep', 'e\n'),
   forgedMinimal: forgeMinimal,
   forgedDefault: forgeUnderRecordedStat,

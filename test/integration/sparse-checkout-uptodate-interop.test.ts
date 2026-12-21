@@ -49,6 +49,8 @@ const HELD_ASSUME_UNCHANGED_ROWS = rowsOn(LEAVING, ['assumeUnchangedFresh'], 'se
   onThisPlatform,
 );
 
+const ABSENT_LEAVING_ROWS = rowsOn(LEAVING, ['deleted'], 'settled').filter(onThisPlatform);
+
 const SKIP_WORKTREE_NON_CONE_ROWS = rowsOn(
   [
     [COMMANDS.setNonCone, 'full'],
@@ -129,6 +131,7 @@ const SPARSE_ROWS: ReadonlyArray<TwinRow> = [
   ...SKIP_WORKTREE_NON_CONE_ROWS,
   ...ENTERING_ROWS,
   ...HELD_ASSUME_UNCHANGED_ROWS,
+  ...ABSENT_LEAVING_ROWS,
 ];
 
 describe.skipIf(!GIT_AVAILABLE)('sparse-checkout up-to-date interop', { timeout: 60_000 }, () => {

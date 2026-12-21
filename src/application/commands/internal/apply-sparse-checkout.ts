@@ -32,6 +32,10 @@ import type { Changeset, ChangesetEntry } from '../../primitives/compute-changes
 import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import type { IndexMtime } from '../../primitives/internal/is-entry-stat-clean.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
+import {
+  pruneEmptiedDirectories,
+  type SurvivingDirectories,
+} from '../../primitives/internal/prune-emptied-directories.js';
 import { attributeBlobLookup } from '../../primitives/internal/read-gitattributes.js';
 import { requireWorkTree } from '../../primitives/internal/repo-state.js';
 import { withEntryKinds } from '../../primitives/internal/sparse-entry-kinds.js';
@@ -264,6 +268,14 @@ const assembleEntries = (
 };
 
 /** Every distinct path holding a non-stage-0 entry, in index order. */
+const NOTHING_SURVIVES: SurvivingDirectories = new Set();
+
+/** git hands every entry that gains the bit to its unlink, so an absent one still has its directory pruned; a lossy entry's decoded name is another file. */
+const absentNewlyFlagged = (part: Partitioned): ReadonlyArray<string> =>
+  part.removable
+    .filter(({ entry, present }) => !present && !entry.flags.skipWorktree && !isLossy(entry))
+    .map(({ entry }) => entry.path);
+
 const unmergedPathsOf = (entries: ReadonlyArray<IndexEntry>): ReadonlyArray<FilePath> => {
   const paths = new Set<FilePath>();
   for (const entry of entries) if (!isStageZero(entry)) paths.add(entry.path);
@@ -298,6 +310,7 @@ export const applySparseCheckout = async (
       { changeset, force: true, workdir },
       { kind: 'index-first', index: attributeBlobLookup(merged) },
     );
+    await pruneEmptiedDirectories(ctx, workdir, absentNewlyFlagged(part), NOTHING_SURVIVES);
     const newEntries = assembleEntries(part, applied.writtenEntries);
     await lock.commit(
       rewriteStageZero(index.entries, () => newEntries),

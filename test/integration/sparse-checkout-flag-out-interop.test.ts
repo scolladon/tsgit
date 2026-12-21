@@ -16,6 +16,7 @@ import {
   createSeedCache,
   flagOutState,
   gitReport,
+  LEAVING,
   LEAVING_DEEP,
   onThisPlatform,
   rowsOn,
@@ -48,6 +49,11 @@ const LEAVING_FLAG_ROWS = rowsOn(
   ],
   'settled',
 ).filter(onThisPlatform);
+
+const ABSENT_FLAG_ROWS = [
+  ...rowsOn(LEAVING, ['deleted', 'assumeUnchangedDeleted'], 'settled'),
+  ...rowsOn(LEAVING_DEEP, ['deepDeleted'], 'settled'),
+].filter(onThisPlatform);
 
 const ENTERING_FLAG_ROWS = rowsOn(
   [
@@ -84,26 +90,28 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout flag-out interop', { timeout: 6
     await cache.dispose();
   });
 
-  describe.each([...LEAVING_FLAG_ROWS, ...ENTERING_FLAG_ROWS, ...ENTERING_DISABLE_ROWS])(
-    'Given $label',
-    (row) => {
-      describe('When both tools run it', () => {
-        it('Then the report, the raw flags and the stat columns match git', async () => {
-          // Arrange
-          const sut = cache;
+  describe.each([
+    ...LEAVING_FLAG_ROWS,
+    ...ABSENT_FLAG_ROWS,
+    ...ENTERING_FLAG_ROWS,
+    ...ENTERING_DISABLE_ROWS,
+  ])('Given $label', (row) => {
+    describe('When both tools run it', () => {
+      it('Then the report, the raw flags and the stat columns match git', async () => {
+        // Arrange
+        const sut = cache;
 
-          // Act
-          const result = await sut.run(row);
+        // Act
+        const result = await sut.run(row);
 
-          // Assert
-          expect(result.git.exitCode).toBe(0);
-          expect(result.tsgit.kind).toBe('resolved');
-          expect(sparseReport(result.tsgit)).toEqual(gitReport(result.git.stderr));
-          expect(await flagOutState(result.tsgitRepo)).toEqual(await flagOutState(result.gitRepo));
-        });
+        // Assert
+        expect(result.git.exitCode).toBe(0);
+        expect(result.tsgit.kind).toBe('resolved');
+        expect(sparseReport(result.tsgit)).toEqual(gitReport(result.git.stderr));
+        expect(await flagOutState(result.tsgitRepo)).toEqual(await flagOutState(result.gitRepo));
       });
-    },
-  );
+    });
+  });
 
   describe.each(WRITER_GUARD_ROWS)('Given $label', (row) => {
     describe('When both tools run it', () => {
