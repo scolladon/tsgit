@@ -9,6 +9,8 @@
  * under `primitives/` (a primitive importing `commands/` breaks the hexagonal
  * dependency rule).
  */
+
+import { errorDataCode } from '../../../domain/error-data-code.js';
 import type { IndexEntry } from '../../../domain/git-index/index.js';
 import { withSkipWorktree } from '../../../domain/git-index/index-entry.js';
 import {
@@ -29,7 +31,7 @@ import type { Context } from '../../../ports/context.js';
 import type { FileStat } from '../../../ports/file-system.js';
 import { applyChangesetWithAttributes } from '../../primitives/apply-changeset.js';
 import type { Changeset, ChangesetEntry } from '../../primitives/compute-changeset.js';
-import { isAbsent, lstatIfReachable } from '../../primitives/internal/fs-probes.js';
+import { isAbsent, lstatIfPresent, lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import { createIgnoreSession } from '../../primitives/internal/ignore-evaluator.js';
 import type { IndexMtime } from '../../primitives/internal/is-entry-stat-clean.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
@@ -98,8 +100,9 @@ const isDirtyEntry = async (
   judge: ReturnType<typeof createUptodateJudge>,
   absPath: string,
   entry: IndexEntry,
-  stat: FileStat,
+  stat: FileStat | typeof BEHIND_FILE,
 ): Promise<boolean> => {
+  if (stat === BEHIND_FILE) return true;
   if (entry.mode === FILE_MODE.GITLINK) return false;
   return stat.isDirectory || judge(entry, absPath, stat);
 };
@@ -109,6 +112,22 @@ const changesetPathOf = (entry: IndexEntry): Pick<ChangesetEntry, 'path' | 'path
   path: entry.path,
   ...(entry.pathBytes === undefined ? {} : { pathBytes: entry.pathBytes }),
 });
+
+/** A leading component that is not a directory: git's up-to-date check cannot compare, so the entry is kept. */
+const BEHIND_FILE = Symbol('behind-file');
+
+/** What stands at `absPath`: its stat, `undefined` when absent, {@link BEHIND_FILE} under a non-directory. */
+const lstatBehindLeadingFile = async (
+  ctx: Context,
+  absPath: string,
+): Promise<FileStat | typeof BEHIND_FILE | undefined> => {
+  try {
+    return await lstatIfPresent(ctx.fs, absPath);
+  } catch (err) {
+    if (errorDataCode(err) === 'NOT_A_DIRECTORY') return BEHIND_FILE;
+    throw err;
+  }
+};
 
 /**
  * Partition stage-0 entries. An excluded entry whose working-tree file exists
@@ -137,11 +156,10 @@ const partition = async (
       continue;
     }
     const absPath = joinPath(workdir, entry.path);
-    const stat = await lstatIfReachable(ctx.fs, absPath);
-    const present = stat !== undefined;
-    const dirty = stat === undefined ? false : await isDirtyEntry(judge, absPath, entry, stat);
+    const stat = await lstatBehindLeadingFile(ctx, absPath);
+    const dirty = stat !== undefined && (await isDirtyEntry(judge, absPath, entry, stat));
     if (dirty && opts.force !== true) retained.push(entry);
-    else removable.push({ entry, present });
+    else removable.push({ entry, present: stat !== undefined && stat !== BEHIND_FILE });
   }
   return { included, removable, retained };
 };

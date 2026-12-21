@@ -556,6 +556,11 @@ export const STATES = {
     await rm(path.join(repo, 'other'), { recursive: true });
     await symlink(STORE, path.join(repo, 'other'));
   },
+  linkedFile: async (repo) => {
+    await rm(path.join(repo, 'other'), { recursive: true });
+    await write(repo, STORE, 'k\n');
+    await symlink(STORE, path.join(repo, 'other'));
+  },
   forgedMinimal: forgeMinimal,
   forgedDefault: forgeUnderRecordedStat,
 } as const satisfies Readonly<Record<string, Step>>;

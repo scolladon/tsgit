@@ -478,7 +478,7 @@ describe('commands/internal/apply-sparse-checkout', () => {
         const ctx = createMemoryContext();
         await seedTwins(ctx);
         await seedWorkFile(ctx, view, 'other');
-        const exists = vi.spyOn(ctx.fs, 'lstatIfReachable');
+        const exists = vi.spyOn(ctx.fs, 'tryLstat');
         const sut = applySparseCheckout;
 
         // Act
@@ -720,6 +720,46 @@ describe('commands/internal/apply-sparse-checkout', () => {
         // Assert
         expect(result).toEqual({ materialized: 0, removed: 0, retained: ['docs/b'] });
         expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs/b/inner`)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an excluded entry whose leading component is a symlink to a file', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then the entry is retained and the link is left', async () => {
+        // Arrange — git finds nothing it can compare behind a non-directory, so the entry is not up to date.
+        const ctx = createMemoryContext();
+        await seedIndex(ctx, [makeEntry('docs/b', await writeBlob(ctx, 'bbb'))]);
+        await seedWorkFile(ctx, 'store', 'k');
+        await ctx.fs.symlink('store', `${ctx.layout.workDir}/docs`);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(result).toEqual({ materialized: 0, removed: 0, retained: ['docs/b'] });
+        const byPath = await readBackIndex(ctx);
+        expect(byPath.get('docs/b' as FilePath)?.flags.skipWorktree).toBe(false);
+        expect((await ctx.fs.lstat(`${ctx.layout.workDir}/docs`)).isSymbolicLink).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an excluded entry whose probe is refused for another reason', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then the refusal reaches the caller', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedIndex(ctx, [makeEntry('docs/b', await writeBlob(ctx, 'bbb'))]);
+        vi.spyOn(ctx.fs, 'tryLstat').mockRejectedValue(new Error('probe refused'));
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        await expect(result).rejects.toThrow('probe refused');
       });
     });
   });

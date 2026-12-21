@@ -132,6 +132,7 @@ const LINKED_ROWS = [
   ...LINKED_TOP_ROWS,
   ...rowsWith([[COMMANDS.setUnderLink, 'deepFull']], [['linkedParent']], 'settled', true),
   ...rowsWith([[COMMANDS.setCone, 'full']], [['linkedDangling']], 'settled', true),
+  ...rowsWith([[COMMANDS.setCone, 'full']], [['linkedFile']], 'settled', true),
 ].filter(onThisPlatform);
 
 const WRITER_ROW: TwinRow = {
