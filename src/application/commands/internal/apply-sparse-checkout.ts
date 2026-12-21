@@ -10,6 +10,7 @@
  * dependency rule).
  */
 
+import { sortByPath } from '../../../domain/diff/index.js';
 import { errorDataCode } from '../../../domain/error-data-code.js';
 import type { GitIndex, IndexEntry } from '../../../domain/git-index/index.js';
 import { withSkipWorktree } from '../../../domain/git-index/index-entry.js';
@@ -358,7 +359,7 @@ const highestOutsideCone = (
   return undefined;
 };
 
-/** Directories wholly outside the cone whose entries all carry the bit, in path order. */
+/** Directories wholly outside the cone whose entries all carry the bit, in git's index order of `<dir>/`. */
 const candidateDirectories = (
   entries: ReadonlyArray<IndexEntry>,
   inCone: (directory: string) => boolean,
@@ -369,10 +370,8 @@ const candidateDirectories = (
     if (directory === undefined) continue;
     allFlagged.set(directory, (allFlagged.get(directory) ?? true) && entry.flags.skipWorktree);
   }
-  return [...allFlagged]
-    .filter(([, flagged]) => flagged)
-    .map(([directory]) => directory)
-    .sort();
+  const flagged = [...allFlagged].filter(([, all]) => all).map(([directory]) => directory);
+  return sortByPath(flagged, (directory) => FilePath.from(`${directory}/`));
 };
 
 type IgnoredCheck = (path: string, isDirectory: boolean) => Promise<boolean>;

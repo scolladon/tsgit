@@ -1521,6 +1521,31 @@ describe('commands/internal/apply-sparse-checkout cone directory cleanup', () =>
     });
   });
 
+  describe('Given untracked files in a and a-b outside the cone', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then a-b comes first, as git orders a-b/ before a/', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const id = await writeBlob(ctx, 'aaa');
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedWorkFile(ctx, 'a/u', 'u');
+        await seedWorkFile(ctx, 'a-b/u', 'u');
+        await seedIndex(ctx, [
+          makeEntry('src/a', id),
+          skipWorktreeOf(makeEntry('a-b/f', id)),
+          skipWorktreeOf(makeEntry('a/f', id)),
+        ]);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(result.untrackedDirectories).toEqual(['a-b', 'a']);
+      });
+    });
+  });
+
   describe('Given an ignored file and no inConeDirectory', () => {
     describe('When applySparseCheckout narrows', () => {
       it('Then the ignored file stays', async () => {
