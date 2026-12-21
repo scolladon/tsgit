@@ -1178,8 +1178,21 @@ export interface StashApplyConflict {
   readonly untrackedNotRestored?: UntrackedNotRestored;
 }
 
+/** A file a stash apply moved out of the way of a skip-worktree path it checked out, as git's warning names it. */
+export interface StashMovedAside {
+  readonly path: FilePath;
+  /** The path, then `.stash.` and 6 random characters, relative to the work tree. */
+  readonly to: FilePath;
+}
+
 export type StashApplyResult =
-  { readonly kind: 'applied'; readonly stash: ObjectId } | StashApplyConflict;
+  | {
+      readonly kind: 'applied';
+      readonly stash: ObjectId;
+      /** Files git's warning reports as renamed to make room; absent when none. */
+      readonly movedAside?: ReadonlyArray<StashMovedAside>;
+    }
+  | StashApplyConflict;
 
 interface StashParents {
   readonly base: ObjectId;
@@ -1471,6 +1484,9 @@ const isReported = (restore: UntrackedNotRestored): boolean =>
 const reportOf = (restore: UntrackedNotRestored) =>
   isReported(restore) ? { untrackedNotRestored: restore } : {};
 
+const movedAsideOf = (moved: ReadonlyArray<StashMovedAside>) =>
+  moved.length > 0 ? { movedAside: moved } : {};
+
 /** Merge the stash, settle the index, restore its untracked files, then report the outcome. */
 const applyUnderLock = async (
   ctx: Context,
@@ -1497,7 +1513,7 @@ const applyUnderLock = async (
 };
 
 type SettledApply =
-  | { readonly kind: 'clean' }
+  | { readonly kind: 'clean'; readonly movedAside: ReadonlyArray<StashMovedAside> }
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<StashConflict> }
   | (WouldOverwriteClasses & { readonly kind: 'would-overwrite' });
 
@@ -1534,8 +1550,10 @@ const settleIndex = async (
       await lock.commit(merged.indexEntries, 'replace');
       return { kind: 'conflict', conflicts: toConflictList(merged.conflicts) };
     case 'clean':
-      await settleCleanIndex(ctx, lock, merged.newIndexEntries, app);
-      return { kind: 'clean' };
+      return {
+        kind: 'clean',
+        movedAside: await settleCleanIndex(ctx, lock, merged.newIndexEntries, app),
+      };
   }
 };
 
@@ -1544,19 +1562,20 @@ const settleCleanIndex = async (
   lock: IndexLock,
   newIndexEntries: ReadonlyArray<IndexEntry>,
   { currentIndex, stagedTree }: SettleInputs,
-): Promise<void> => {
+): Promise<ReadonlyArray<StashMovedAside>> => {
   if (stagedTree !== undefined) {
     const writtenIndex = { ...currentIndex, entries: newIndexEntries };
     await reinstateIndex(ctx, lock, { stagedTree, writtenIndex });
-    return;
+    return [];
   }
-  const { entries: checkedOut } = await checkOutSkippedChanges(
+  const { entries: checkedOut, movedAside } = await checkOutSkippedChanges(
     ctx,
     newIndexEntries,
     currentIndex.entries,
   );
   const { entries, restagedPaths } = unstageChangesUnlessNew(checkedOut, currentIndex.entries);
   await lock.commit(entries, 'replace', { restagedPaths });
+  return movedAside;
 };
 
 /** Leaving a stashed path unwritten is a failure: git exits 128 there, 1 being reserved for a conflict. A conflict that also left an untracked path unwritten is returned with `untrackedNotRestored`, which is git's 128 case. */
@@ -1572,7 +1591,7 @@ const reportApply = (
       return { kind: 'conflict', conflicts: settled.conflicts, ...reportOf(restore) };
     case 'clean':
       if (isReported(restore)) throw stashUntrackedNotRestored(restore);
-      return { kind: 'applied', stash };
+      return { kind: 'applied', stash, ...movedAsideOf(settled.movedAside) };
   }
 };
 
@@ -1610,7 +1629,13 @@ const mergeStash = async (
 };
 
 export type StashPopResult =
-  | { readonly kind: 'applied'; readonly stash: ObjectId; readonly dropped: ObjectId }
+  | {
+      readonly kind: 'applied';
+      readonly stash: ObjectId;
+      readonly dropped: ObjectId;
+      /** Files git's warning reports as renamed to make room; absent when none. */
+      readonly movedAside?: ReadonlyArray<StashMovedAside>;
+    }
   | StashApplyConflict;
 
 /** Apply `stash@{index}` then drop it; on conflict the stash is retained. */
@@ -1624,5 +1649,10 @@ export const stashPop = async (
   const applied = await stashApply(ctx, input);
   if (applied.kind === 'conflict') return applied;
   const dropped = await stashDrop(ctx, { index: input.index ?? 0 });
-  return { kind: 'applied', stash: applied.stash, dropped: dropped.dropped };
+  return {
+    kind: 'applied',
+    stash: applied.stash,
+    dropped: dropped.dropped,
+    ...movedAsideOf(applied.movedAside ?? []),
+  };
 };

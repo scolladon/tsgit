@@ -354,6 +354,7 @@ export {
   type StashDropResult,
   type StashListEntry,
   type StashListResult,
+  type StashMovedAside,
   type StashPopResult,
   type StashPushInput,
   type StashPushResult,

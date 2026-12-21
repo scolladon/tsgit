@@ -6167,3 +6167,126 @@ describe('a snapshot of local changes beside a missing blob', () => {
     });
   });
 });
+
+describe('stash apply over a hand-flagged skip-worktree path', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const flaggedAndRemoved = async (
+    staged = false,
+    ctx: Context = createMemoryContext(),
+  ): Promise<Context> => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.999);
+    await init(ctx);
+    await commitFile(ctx, 'p', 'x\n', 'base');
+    await write(ctx, 'p', 'y\n');
+    if (staged) await add(ctx, ['p']);
+    await stashPush(ctx, {});
+    await skipWorktree(ctx, 'p');
+    await ctx.fs.rm(`${ctx.layout.workDir}/p`);
+    return ctx;
+  };
+
+  const stashOf = async (ctx: Context): Promise<ObjectId> => {
+    const [top] = await readStashStack(ctx);
+    if (top === undefined) throw new Error('no stash');
+    return top.stash;
+  };
+
+  describe('Given a stash that changes a path the work tree hides', () => {
+    describe('When stash apply runs', () => {
+      it('Then the result names the file moved aside', async () => {
+        // Arrange
+        const ctx = await flaggedAndRemoved();
+        const stash = await stashOf(ctx);
+        const sut = stashApply;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'applied',
+          stash,
+          movedAside: [{ path: 'p', to: 'p.stash.999999' }],
+        });
+      });
+    });
+
+    describe('When stash pop runs', () => {
+      it('Then the result passes the moved-aside file through beside dropped', async () => {
+        // Arrange
+        const ctx = await flaggedAndRemoved();
+        const stash = await stashOf(ctx);
+        const sut = stashPop;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'applied',
+          stash,
+          dropped: stash,
+          movedAside: [{ path: 'p', to: 'p.stash.999999' }],
+        });
+      });
+    });
+  });
+
+  describe('Given a stash that changes no hidden path', () => {
+    describe('When stash apply runs', () => {
+      it('Then the result carries no moved-aside key', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await write(ctx, 'a.txt', 'edited\n');
+        await stashPush(ctx, {});
+        const sut = stashApply;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(Object.keys(result)).toEqual(['kind', 'stash']);
+      });
+    });
+  });
+
+  describe('Given a stash with a staged change to a hidden path', () => {
+    describe('When stash apply restores the index', () => {
+      it('Then the result carries no moved-aside key', async () => {
+        // Arrange
+        const ctx = await flaggedAndRemoved(true);
+        const sut = stashApply;
+
+        // Act
+        const result = await sut(ctx, { restoreIndex: true });
+
+        // Assert
+        expect(Object.keys(result)).toEqual(['kind', 'stash']);
+      });
+    });
+  });
+
+  describe('Given the same stash applied as an autostash', () => {
+    describe('When the autostash is applied', () => {
+      it('Then it reports nothing and the side copy is on disk', async () => {
+        // Arrange
+        const logger = { info: vi.fn(), warn: vi.fn() };
+        const ctx = await flaggedAndRemoved(false, { ...createMemoryContext(), logger });
+        const w = await stashOf(ctx);
+        const sut = applyAutostash;
+
+        // Act
+        const result = await sut(ctx, w);
+
+        // Assert
+        expect(result).toBeUndefined();
+        expect(logger.info).toHaveBeenCalledWith('Applied autostash.');
+        expect(logger.warn).not.toHaveBeenCalled();
+        expect(await read(ctx, 'p.stash.999999')).toBe('y\n');
+      });
+    });
+  });
+});

@@ -24,6 +24,7 @@ import {
 import { cp } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { StashApplyResult, StashPopResult } from '../../src/application/commands/stash.js';
 import { TsgitError } from '../../src/domain/error.js';
 import { type OpenNodeRepositoryOptions, openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
@@ -42,7 +43,10 @@ import { EPOCH, MERGE_ENV } from './virtual-base-fixtures.js';
 
 type Files = Readonly<Record<string, string | undefined>>;
 /** What tsgit returned: its kind, or a refusal's data. */
-type Outcome = { readonly kind: string };
+type Outcome = {
+  readonly kind: string;
+  readonly movedAside?: ReadonlyArray<{ readonly path: string; readonly to: string }>;
+};
 
 interface SkippedConsumer {
   readonly command: string;
@@ -51,6 +55,8 @@ interface SkippedConsumer {
   readonly open?: (dir: string) => OpenNodeRepositoryOptions;
   /** Selects the pull state and opens through the backend transport. */
   readonly pulled?: boolean;
+  /** The command prints git's warning for each file it moves aside, and tsgit reports it. */
+  readonly reportsMovedAside?: boolean;
 }
 
 interface Seed {
@@ -233,16 +239,23 @@ const OVERWRITE: Row['expected'] = [
   },
 ];
 
+const stashOutcome = (result: StashApplyResult | StashPopResult): Outcome =>
+  'movedAside' in result
+    ? { kind: result.kind, movedAside: result.movedAside }
+    : { kind: result.kind };
+
 const STASH: ReadonlyArray<SkippedConsumer> = [
   {
     command: 'stash apply',
     git: ['stash', 'apply'],
-    run: (repo) => repo.stash.apply({}).then(({ kind }) => ({ kind })),
+    run: (repo) => repo.stash.apply({}).then(stashOutcome),
+    reportsMovedAside: true,
   },
   {
     command: 'stash pop',
     git: ['stash', 'pop'],
-    run: (repo) => repo.stash.pop({}).then(({ kind }) => ({ kind })),
+    run: (repo) => repo.stash.pop({}).then(stashOutcome),
+    reportsMovedAside: true,
   },
 ];
 
@@ -682,12 +695,18 @@ const refusalOf = (error: unknown): Readonly<Record<string, unknown>> => {
 const runOurs = async (
   dir: string,
   consumer: SkippedConsumer,
-): Promise<string | Readonly<Record<string, unknown>>> => {
+): Promise<{
+  readonly outcome: string | Readonly<Record<string, unknown>>;
+  readonly movedAside: Outcome['movedAside'];
+}> => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(EPOCH * 1000);
   const repo = await openRepository({ ...consumer.open?.(dir), cwd: dir });
   try {
-    return await consumer.run(repo, dir).then(({ kind }) => kind, refusalOf);
+    return await consumer.run(repo, dir).then(
+      ({ kind, movedAside }) => ({ outcome: kind, movedAside }),
+      (error: unknown) => ({ outcome: refusalOf(error), movedAside: undefined }),
+    );
   } finally {
     await repo.dispose();
     vi.useRealTimers();
@@ -724,16 +743,32 @@ const runRow = async (pair: PeerPair, row: Row) => {
   const theirs = tryRunGitWithExit(['-C', pair.peer, ...NO_EDITOR, ...row.consumer.git], {
     env: MERGE_ENV,
   });
-  const outcome = await runOurs(pair.ours, row.consumer);
+  const { outcome, movedAside } = await runOurs(pair.ours, row.consumer);
   const peerState = stateOf(row.consumer, pair.peer);
   const oursState = stateOf(row.consumer, pair.ours);
   return {
     exitCode: theirs.exitCode,
     outcome,
+    warnings: warningsOf(theirs.stdout),
+    reported: reportedOf(movedAside),
+    reportedNothing: movedAside === undefined,
     peer: { named: withSideCopiesNamed(peerState.files, plantedPeer), state: peerState },
     ours: { named: withSideCopiesNamed(oursState.files, plantedOurs), state: oursState },
   };
 };
+
+const WARNING =
+  /WARNING: Untracked file in way of tracked file! {2}Renaming\n {12}(.+) -> (.+)\n {9}to make room\.\n/g;
+
+/** git's warnings, in its order, with both names' random characters normalised. */
+const warningsOf = (stdout: string) =>
+  [...stdout.matchAll(WARNING)].map(([, path, to]) => ({
+    path,
+    to: to?.replace(SIDE_COPY, NAMED),
+  }));
+
+const reportedOf = (movedAside: Outcome['movedAside']) =>
+  (movedAside ?? []).map(({ path, to }) => ({ path, to: to.replace(SIDE_COPY, NAMED) }));
 
 const tagOf = (dir: string, name: string): string | undefined => {
   const line = git(dir, 'ls-files', '-s', '-v')
@@ -779,6 +814,11 @@ describe.skipIf(!GIT_AVAILABLE)(
               ...result.peer.state,
               files: result.peer.named.files,
             });
+            if (row.consumer.reportsMovedAside === true) {
+              expect(result.reported).toEqual(result.warnings);
+              expect(result.warnings.map(({ path }) => path)).toEqual(row.setAside);
+              expect(result.reportedNothing).toBe(row.setAside.length === 0);
+            }
             const held = row.holds?.(result.pair.peer) ?? {};
             for (const [name, onDisk] of Object.entries(held)) {
               expect(result.ours.named.files[name]).toBe(onDisk);

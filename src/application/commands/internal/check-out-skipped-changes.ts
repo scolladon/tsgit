@@ -24,20 +24,14 @@ import {
 } from '../../primitives/internal/write-converted-entry.js';
 import { readSparseConfig } from '../../primitives/read-sparse-config.js';
 import { readEolSettings } from '../../primitives/resolve-conversion.js';
+import type { StashMovedAside } from '../stash.js';
 
 const SIDE_COPY_INFIX = '.stash.';
 const EMPTY = new Uint8Array(0);
 
-/** A file a stash apply moved out of the way of a skipped change it checked out. */
-export interface MovedAside {
-  readonly path: FilePath;
-  /** The path, then `.stash.` and 6 random characters, relative to the work tree. */
-  readonly to: FilePath;
-}
-
 export interface CheckedOutSkipped {
   readonly entries: ReadonlyArray<IndexEntry>;
-  readonly movedAside: ReadonlyArray<MovedAside>;
+  readonly movedAside: ReadonlyArray<StashMovedAside>;
 }
 
 const writerWith = (ctx: Context, direction: AttributeDirection): WorkingTreeWriter =>
@@ -61,7 +55,7 @@ const setAside = async (
   ctx: Context,
   writer: WorkingTreeWriter,
   entry: IndexEntry,
-): Promise<MovedAside | undefined> => {
+): Promise<StashMovedAside | undefined> => {
   const path = escapedPathOf(entry);
   await writer.writeBlob(path, entry.id, entry.mode);
   const full = joinPath(requireWorkTree(ctx, 'stash apply'), path);
@@ -101,7 +95,7 @@ interface CheckoutScope {
 const checkOutOne = async (
   scope: CheckoutScope,
   entry: IndexEntry,
-): Promise<{ readonly entry: IndexEntry; readonly moved: MovedAside | undefined }> => {
+): Promise<{ readonly entry: IndexEntry; readonly moved: StashMovedAside | undefined }> => {
   const moved = (await scope.mergeWrote())
     ? await setAside(scope.ctx, scope.merge, entry)
     : undefined;
@@ -124,7 +118,7 @@ export const checkOutSkippedChanges = async (
     mergeWrote: lazily(() => mergeWroteSkipped(ctx)),
   };
   const entries: IndexEntry[] = [];
-  const movedAside: MovedAside[] = [];
+  const movedAside: StashMovedAside[] = [];
   for (const entry of merged) {
     if (!isChangedSkipped(entry, previous)) {
       entries.push(entry);
