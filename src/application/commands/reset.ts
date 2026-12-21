@@ -145,6 +145,7 @@ const commitRefreshed = (ctx: Context, lock: IndexLock, rebuilt: GitIndex): Prom
   if (ctx.layout.workDir === undefined) return lock.commit(rebuilt.entries, 'update');
   return withFilterProcessPool(ctx, async () => {
     const { currentIndex, verified } = await refreshedIndex(ctx, rebuilt);
+    // Stryker disable next-line ObjectLiteral: equivalent — `verified` only spares the racy smudge a re-read of paths the refresh just found unchanged
     await lock.commit(currentIndex.entries, 'update', { verified });
   });
 };

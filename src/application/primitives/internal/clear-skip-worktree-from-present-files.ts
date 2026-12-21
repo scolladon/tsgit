@@ -144,6 +144,7 @@ const clearScopeOf = (ctx: Context, index: GitIndex): ClearScope | undefined => 
   const { workDir } = ctx.layout;
   if (workDir === undefined) return undefined;
   const candidates = skipWorktreeCandidatePaths(index);
+  // Stryker disable next-line ConditionalExpression: equivalent — a scope with no candidate probes nothing and returns the index as it was
   return candidates.length === 0 ? undefined : { workDir, candidates };
 };
 

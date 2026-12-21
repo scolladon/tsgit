@@ -232,6 +232,7 @@ export const sparseCheckoutReapply = async (
     throw invalidOption('action', 'reapply requires sparse checkout to be enabled');
   }
   const sparse = await readSparseConfig(ctx);
+  // Stryker disable next-line StringLiteral: equivalent — an absent file and the seeded text both parse as a degraded non-cone spec, so the cone options are empty either way
   const { spec } = parseSparseCheckout((await readSparsePatternText(ctx)) ?? '', sparse.cone);
   const applied = await applySparseCheckout(ctx, {
     ...applyOpts(matcher, input?.force),
