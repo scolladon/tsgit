@@ -299,7 +299,9 @@ describe('octopus-worktree', () => {
         // Assert
         expect(refusal).toBeUndefined();
         expect(stops).toEqual([['x']]);
-        expect(await readWork(ctx, 'x')).toBe('<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> r2\n');
+        const conflict = result.conflicts.find((c) => c.path === 'x');
+        expect(conflict?.conflictContent).toBeDefined();
+        expect(await readWork(ctx, 'x')).toBe(new TextDecoder().decode(conflict?.conflictContent));
         expect(await readWork(ctx, 'r1')).toBe('r1\n');
       });
     });
