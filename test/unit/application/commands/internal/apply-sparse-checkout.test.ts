@@ -19,6 +19,7 @@ import {
   type SparseMatcher,
 } from '../../../../../src/domain/sparse/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
+import { recordedStatOf } from '../../primitives/fixtures.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -42,6 +43,12 @@ const makeEntry = (path: string, id: ObjectId): IndexEntry => ({
   id,
   flags: STAGE0_FLAGS,
   path: path as FilePath,
+});
+
+/** A clean entry: the stat data its seeded work file has recorded. */
+const cleanEntry = async (ctx: Context, path: string, id: ObjectId): Promise<IndexEntry> => ({
+  ...makeEntry(path, id),
+  ...recordedStatOf(await ctx.fs.lstat(`${ctx.layout.workDir}/${path}`)),
 });
 
 /** `entry` as an earlier narrowing left it: outside the work tree, skip-worktree. */
@@ -90,9 +97,9 @@ describe('commands/internal/apply-sparse-checkout', () => {
         const ctx = createMemoryContext();
         const srcId = await writeBlob(ctx, 'aaa');
         const docId = await writeBlob(ctx, 'bbb');
-        await seedIndex(ctx, [makeEntry('src/a', srcId), makeEntry('docs/b', docId)]);
         await seedWorkFile(ctx, 'src/a', 'aaa');
         await seedWorkFile(ctx, 'docs/b', 'bbb');
+        await seedIndex(ctx, [makeEntry('src/a', srcId), await cleanEntry(ctx, 'docs/b', docId)]);
 
         // Act
         const result = await applySparseCheckout(ctx, { matcher: srcOnly });
@@ -162,10 +169,13 @@ describe('commands/internal/apply-sparse-checkout', () => {
         const ctx = createMemoryContext();
         const srcId = await writeBlob(ctx, 'aaa');
         const linkId = await writeBlob(ctx, target);
-        const link: IndexEntry = { ...makeEntry('l', linkId), mode: FILE_MODE.SYMLINK };
-        await seedIndex(ctx, [makeEntry('src/a', srcId), link]);
         await seedWorkFile(ctx, 'src/a', 'aaa');
         await ctx.fs.symlink(target, `${ctx.layout.workDir}/l`);
+        const link: IndexEntry = {
+          ...(await cleanEntry(ctx, 'l', linkId)),
+          mode: FILE_MODE.SYMLINK,
+        };
+        await seedIndex(ctx, [makeEntry('src/a', srcId), link]);
 
         // Act
         const result = await applySparseCheckout(ctx, { matcher: srcOnly });
@@ -477,13 +487,13 @@ describe('commands/internal/apply-sparse-checkout', () => {
         const aId = await writeBlob(ctx, 'aaa');
         const bId = await writeBlob(ctx, 'bbb');
         const cId = await writeBlob(ctx, 'ccc');
-        await seedIndex(ctx, [
-          makeEntry('src/a', aId),
-          makeEntry('docs/b', bId),
-          skipWorktreeOf(makeEntry('src/c', cId)),
-        ]);
         await seedWorkFile(ctx, 'src/a', 'aaa');
         await seedWorkFile(ctx, 'docs/b', 'bbb');
+        await seedIndex(ctx, [
+          makeEntry('src/a', aId),
+          await cleanEntry(ctx, 'docs/b', bId),
+          skipWorktreeOf(makeEntry('src/c', cId)),
+        ]);
 
         // Act
         const result = await applySparseCheckout(ctx, { matcher: srcOnly });
@@ -784,9 +794,9 @@ describe('commands/internal/apply-sparse-checkout', () => {
         };
         const srcId = await writeBlob(ctx, 'aaa');
         const docId = await writeBlob(ctx, 'bbb');
-        await seedIndex(ctx, [makeEntry('src/a', srcId), makeEntry('docs/b', docId)]);
         await seedWorkFile(base, 'src/a', 'aaa');
         await seedWorkFile(base, 'docs/b', 'bbb');
+        await seedIndex(ctx, [makeEntry('src/a', srcId), await cleanEntry(base, 'docs/b', docId)]);
 
         // Act
         const result = await applySparseCheckout(ctx, { matcher: srcOnly });
@@ -812,13 +822,13 @@ describe('commands/internal/apply-sparse-checkout', () => {
         const aId = await writeBlob(ctx, 'aaa');
         const bId = await writeBlob(ctx, 'bbb');
         const cId = await writeBlob(ctx, 'ccc');
-        await seedIndex(ctx, [
-          makeEntry('src/a', aId),
-          makeEntry('docs/b', bId),
-          skipWorktreeOf(makeEntry('src/c', cId)),
-        ]);
         await seedWorkFile(ctx, 'src/a', 'aaa');
         await seedWorkFile(ctx, 'docs/b', 'bbb');
+        await seedIndex(ctx, [
+          makeEntry('src/a', aId),
+          await cleanEntry(ctx, 'docs/b', bId),
+          skipWorktreeOf(makeEntry('src/c', cId)),
+        ]);
 
         // Act
         await applySparseCheckout(ctx, { matcher: srcOnly });

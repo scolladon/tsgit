@@ -20,6 +20,7 @@ import {
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../../src/domain/objects/object-id.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { recordedStatOf } from '../primitives/fixtures.js';
 import { asBareContext } from './fixtures.js';
 
 const encoder = new TextEncoder();
@@ -43,6 +44,12 @@ const makeEntry = (path: string, id: ObjectId): IndexEntry => ({
   id,
   flags: STAGE0_FLAGS,
   path: path as FilePath,
+});
+
+/** A clean entry: the stat data its seeded work file has recorded. */
+const cleanEntry = async (ctx: Context, path: string, id: ObjectId): Promise<IndexEntry> => ({
+  ...makeEntry(path, id),
+  ...recordedStatOf(await ctx.fs.lstat(`${ctx.layout.workDir}/${path}`)),
 });
 
 /** Seed `.git/index` with a SHA-1 trailer so `readIndex` accepts it. */
@@ -121,14 +128,14 @@ const seedRepoWithTree = async (): Promise<Context> => {
   const srcId = await writeBlob(ctx, 'aaa');
   const appId = await writeBlob(ctx, 'bbb');
   const docId = await writeBlob(ctx, 'ccc');
-  await seedIndex(ctx, [
-    makeEntry('src/app/main.ts', appId),
-    makeEntry('src/util.ts', srcId),
-    makeEntry('docs/guide.md', docId),
-  ]);
   await seedWorkFile(ctx, 'src/app/main.ts', 'bbb');
   await seedWorkFile(ctx, 'src/util.ts', 'aaa');
   await seedWorkFile(ctx, 'docs/guide.md', 'ccc');
+  await seedIndex(ctx, [
+    await cleanEntry(ctx, 'src/app/main.ts', appId),
+    await cleanEntry(ctx, 'src/util.ts', srcId),
+    await cleanEntry(ctx, 'docs/guide.md', docId),
+  ]);
   return ctx;
 };
 
