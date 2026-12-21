@@ -39,6 +39,7 @@ import { MAX_WORKING_TREE_BLOB_BYTES } from '../../../../src/application/primiti
 import { updateConfigEntries } from '../../../../src/application/primitives/update-config.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import { carriedCacheTreeOf } from '../../../../src/domain/git-index/cache-tree-update.js';
 import type { IndexEntry } from '../../../../src/domain/git-index/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type {
@@ -5030,6 +5031,33 @@ describe('snapshotLocalChanges', () => {
     });
   });
 
+  describe('Given a racy tracked file rewritten to other bytes of the same size', () => {
+    describe('When the snapshot is taken', () => {
+      it('Then the index write smudges the modified entry, as git does', async () => {
+        // Arrange — a.txt is as new as the index file; b.txt, rewritten later with the same
+        // bytes, is refreshed, so the index is written.
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+          vi.setSystemTime(1_700_000_000_000);
+          const ctx = await setupRepo();
+          await commitFile(ctx, 'b.txt', 'b\n', 'add b');
+          await write(ctx, 'a.txt', 'COMMITTED\n');
+          vi.setSystemTime(1_700_000_010_000);
+          await write(ctx, 'b.txt', 'b\n');
+
+          // Act
+          await snapshotLocalChanges(ctx, workDirOf(ctx), { author, committer });
+
+          // Assert
+          const entry = (await readIndex(ctx)).entries.find((e) => e.path === 'a.txt');
+          expect(entry?.fileSize).toBe(0);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+  });
+
   describe('Given a clean tree', () => {
     describe('When the snapshot is taken', () => {
       it('Then it returns undefined and writes no object', async () => {
@@ -6408,6 +6436,80 @@ describe('stash apply — flags of a staged path', () => {
         // Assert
         expect(data).toMatchObject({ code: 'STASH_APPLY_WOULD_OVERWRITE', paths: ['p'] });
         expect(await ctx.fs.read(`${ctx.layout.gitDir}/index`)).toEqual(before);
+      });
+    });
+  });
+});
+
+describe('stash apply — index writes', () => {
+  describe.each([
+    ['without restoreIndex', {}],
+    ['with restoreIndex', { restoreIndex: true }],
+  ] as const)(
+    'Given a refusal with no flagged entry and a cache tree a staged-then-unstaged path invalidated',
+    (label, input) => {
+      describe(`When stashApply runs ${label}`, () => {
+        it('Then the cache tree root stays invalid, the index left as the refresh wrote it', async () => {
+          // Arrange
+          const ctx = await setupRepo();
+          await commitFile(ctx, 'p', 'x\n', 'add p');
+          await write(ctx, 'p', 'y\n');
+          await add(ctx, ['p']);
+          await stashPush(ctx, {});
+          await write(ctx, 'q', 'q\n');
+          await add(ctx, ['q']);
+          await rm(ctx, ['q'], { cached: true });
+          await write(ctx, 'p', 'local\n');
+          const sut = stashApply;
+
+          // Act
+          const data = await refusalDataOf(() => sut(ctx, input));
+
+          // Assert
+          expect(data).toMatchObject({ code: 'STASH_APPLY_WOULD_OVERWRITE', paths: ['p'] });
+          const { extensions } = await readIndex(ctx);
+          expect(carriedCacheTreeOf(extensions, 20)?.entryCount).toBe(-1);
+        });
+      });
+    },
+  );
+
+  describe('Given a path changed only on the stash index side and flagged', () => {
+    describe('When stashApply runs without restoreIndex', () => {
+      it('Then the path keeps the bit', async () => {
+        // Arrange — p staged as y, then worked back to x: only the stash index differs at p
+        const ctx = await setupRepo();
+        await commitFile(ctx, 'p', 'x\n', 'add p');
+        await write(ctx, 'a.txt', 'k2\n');
+        await stageAndStash(ctx, { p: 'y\n' }, { p: 'x\n' });
+        await skipWorktree(ctx, 'p');
+        await ctx.fs.rm(`${ctx.layout.workDir}/p`);
+        const sut = stashApply;
+
+        // Act
+        await sut(ctx, {});
+
+        // Assert
+        expect(await flagOf(ctx, 'p')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a stash holding a staged change', () => {
+    describe('When stashApply takes it back off the index', () => {
+      it('Then the root of the cache tree is invalid, as git leaves it', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await commitFile(ctx, 'p', 'x\n', 'add p');
+        await stageAndStash(ctx, { p: 'y\n' }, {});
+        const sut = stashApply;
+
+        // Act
+        await sut(ctx, {});
+
+        // Assert
+        const { extensions } = await readIndex(ctx);
+        expect(carriedCacheTreeOf(extensions, 20)?.entryCount).toBe(-1);
       });
     });
   });

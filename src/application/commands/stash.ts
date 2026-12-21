@@ -865,6 +865,7 @@ const refreshedOf = (tracked: ReadonlyArray<TrackedEntry>): ReadonlyArray<IndexE
 const verifiedOf = (tracked: ReadonlyArray<TrackedEntry>): IsVerified => {
   const unchanged = new Set(
     tracked.flatMap((one) =>
+      // Stryker disable next-line ArrayDeclaration: equivalent — no tracked path is named `Stryker was here`, so adding it verifies nothing
       one.kind === 'indexed' && one.state === 'unchanged' ? [one.entry.path] : [],
     ),
   );
