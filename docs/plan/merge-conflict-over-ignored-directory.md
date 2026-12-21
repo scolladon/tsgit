@@ -9396,7 +9396,7 @@ two
 tsgit writes `MERGE_MSG`, `message-squash`, `message`, `current-fixups`, `done` and
 `git-rebase-todo` as git does, and no `SQUASH_MSG`. The same todo with `fixup` in place of
 `squash` already matches git (no `SQUASH_MSG` in either). Probe script, to rerun before the RED:
-`bash <scratchpad>/codeprobe/s5.sh squash` and `… s5.sh fixup` (the done-line `# ` and the `amend`
+`bash <scratchpad>/probes/s5.sh squash` and `… s5.sh fixup` (the done-line `# ` and the `amend`
 oid differences there are probe artefacts: the probe hand-writes git's todo without `#`, and tsgit
 does not read `GIT_*_DATE`).
 

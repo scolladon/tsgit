@@ -3932,6 +3932,104 @@ describe('rebaseRun (interactive squash / fixup)', () => {
     });
   });
 
+  describe('Given a squash whose meld conflicts', () => {
+    describe('When the stop state is persisted', () => {
+      it('Then SQUASH_MSG holds the combined draft, as message-squash does', async () => {
+        // Arrange
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t2 },
+            { action: 'drop', oid: t3 },
+          ],
+        });
+
+        // Assert
+        const draft = await readMerge(ctx, 'message-squash');
+        expect(draft).toContain('# This is a combination of 2 commits.');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(draft);
+      });
+    });
+  });
+
+  describe('Given a squash then a fixup whose meld conflicts', () => {
+    describe('When the stop state is persisted', () => {
+      it('Then SQUASH_MSG holds the combined draft, as the group holds a squash', async () => {
+        // Arrange
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t3 },
+            { action: 'fixup', oid: t2 },
+          ],
+        });
+
+        // Assert
+        const draft = await readMerge(ctx, 'message-squash');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(draft);
+      });
+    });
+  });
+
+  describe('Given a squash whose meld conflicted and a pick follows it', () => {
+    describe('When the resolution is continued', () => {
+      it('Then SQUASH_MSG is gone with the commit', async () => {
+        // Arrange
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        await rebaseRun(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t2 },
+            { action: 'pick', oid: t3 },
+          ],
+        });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'RESOLVED\n');
+        await add(ctx, ['f.txt']);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a fixup whose meld conflicts', () => {
+    describe('When the stop state is persisted', () => {
+      it('Then no SQUASH_MSG is written', async () => {
+        // Arrange
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'fixup', oid: t2 },
+            { action: 'drop', oid: t3 },
+          ],
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(false);
+      });
+    });
+  });
+
   describe('Given a fixup whose meld conflicts', () => {
     describe('When the stop state is persisted', () => {
       it('Then message-squash marks the fixup body as skipped', async () => {

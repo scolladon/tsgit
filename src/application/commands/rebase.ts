@@ -57,6 +57,7 @@ import {
   rebaseRewordReflog,
   rebaseStartCheckout,
 } from '../../domain/reflog/reflog-messages.js';
+import { SQUASH_MSG } from '../../domain/refs/state-files.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
 import { readConfig } from '../primitives/config-read.js';
@@ -119,6 +120,7 @@ import {
   clearMergeMsg,
   readMergeHeads,
   writeOrigHead,
+  writeSquashMsg,
 } from './internal/merge-state.js';
 import { namesNoObject } from './internal/misspelt-revision.js';
 import { isOriginallyEmpty, originallyEmptyOids } from './internal/original-empty.js';
@@ -2461,7 +2463,7 @@ const replayMeld = async (
     throw meld.error;
   }
   if (meld.kind === 'conflict') {
-    await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
+    await persistMeldConflictStop(ctx, line, replay);
     return { stop: conflictResult(inst.oid, meld.conflicts, remainingAfter(line)) };
   }
   await fireAmendRewrite(ctx, replay.head, meld.created);
@@ -2469,6 +2471,23 @@ const replayMeld = async (
   if (meldContinues(ic.todo, index)) return { next: recorded };
   await closeSquashGroup(ctx, line, meld.group);
   return { next: flushMeldGroup(recorded) };
+};
+
+const clearSquashMsg = async (ctx: Context): Promise<void> => {
+  const path = `${ctx.layout.gitDir}/${SQUASH_MSG}`;
+  if (await ctx.fs.exists(path)) await ctx.fs.rm(path);
+};
+
+/** A conflicted meld's stop; git also drafts `SQUASH_MSG` once the group holds a `squash`. */
+const persistMeldConflictStop = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<void> => {
+  const files = meldGroupFiles(line, replay);
+  await persistInteractiveStop(ctx, line.ic, line.index, meldStopFields(line, replay, files));
+  if (!files.currentFixups.some((member) => member.action === 'squash')) return;
+  await writeSquashMsg(ctx, files.messageSquash);
 };
 
 /** git commits a group holding a `squash` through its message editor and writes REBASE_HEAD for it;
@@ -2547,8 +2566,11 @@ const meldGroupFiles = (line: ReplayedLine, replay: InteractiveReplay) => {
 };
 
 /** The stop a conflicted meld persists. */
-const meldStopFields = (line: ReplayedLine, replay: InteractiveReplay): StopFields => {
-  const files = meldGroupFiles(line, replay);
+const meldStopFields = (
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+  files = meldGroupFiles(line, replay),
+): StopFields => {
   return {
     ...stoppedLineFields(line, files.messageSquash),
     rewritten: heldGroupRewrites(replay).rewritten,
@@ -2887,6 +2909,7 @@ const resumedSeed = async (
 const concludeStopCommit = async (ctx: Context): Promise<void> => {
   await removeAutoMerge(ctx);
   await clearMergeMsg(ctx);
+  await clearSquashMsg(ctx);
   await clearCherryPickHead(ctx);
 };
 

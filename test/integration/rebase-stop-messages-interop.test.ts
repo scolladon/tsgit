@@ -43,6 +43,7 @@ const DATED_ENV = {
 
 const STOP_FILES = [
   'MERGE_MSG',
+  'SQUASH_MSG',
   'rebase-merge/message',
   'rebase-merge/message-squash',
   'rebase-merge/message-fixup',
@@ -83,6 +84,23 @@ const ROWS: ReadonlyArray<{ readonly label: string; readonly actions: ReadonlyAr
   { label: 'a second fixup', actions: ['pick', 'fixup', 'fixup'] },
   { label: 'a squash', actions: ['pick', 'pick', 'squash'] },
   { label: 'a fixup after a squash', actions: ['pick', 'squash', 'fixup'] },
+  { label: 'a squash after a squash', actions: ['pick', 'squash', 'squash'] },
+];
+
+const FOLLOW_UPS: ReadonlyArray<{
+  readonly label: string;
+  readonly run: (dir: string) => void;
+}> = [
+  {
+    label: 'continues after the conflict is resolved',
+    run: (dir) => {
+      writeFileSync(path.join(dir, 'f'), 'resolved\n');
+      dated(dir, 'add', 'f');
+      dated(dir, 'rebase', '--continue');
+    },
+  },
+  { label: 'skips the conflicted step', run: (dir) => void dated(dir, 'rebase', '--skip') },
+  { label: 'aborts', run: (dir) => void dated(dir, 'rebase', '--abort') },
 ];
 
 const stopFiles = (dir: string): ReadonlyArray<string> =>
@@ -91,19 +109,23 @@ const stopFiles = (dir: string): ReadonlyArray<string> =>
     return existsSync(full) ? `${file}:\n${readFileSync(full, 'utf8')}` : `${file}: absent`;
   });
 
-const twin = async (label: string, actions: ReadonlyArray<Action>) => {
+const twin = async (
+  label: string,
+  actions: ReadonlyArray<Action>,
+  order: ReadonlyArray<number> = [0, 1, 2],
+) => {
   const slug = label.replaceAll(/\W+/g, '-');
   const theirs = path.join(root, `${slug}-git`);
   const ours = path.join(root, `${slug}-ts`);
   const oids = setUp(theirs);
   setUp(ours);
-  const todo = actions.map((action, i) => `${action} ${oids[i]} x\n`).join('');
+  const todo = actions.map((action, i) => `${action} ${oids[order[i] ?? i]} x\n`).join('');
   const todoFile = path.join(root, `${slug}.todo`);
   writeFileSync(todoFile, todo);
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(EPOCH * 1000);
   const repo = await openRepository({ cwd: ours });
-  const interactive = actions.map((action, i) => ({ action, oid: oids.at(i) ?? '' }));
+  const interactive = actions.map((action, i) => ({ action, oid: oids[order[i] ?? i] ?? '' }));
   return { theirs, ours, todoFile, repo, interactive };
 };
 
@@ -124,7 +146,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase stop messages interop', () => {
   describe.each(ROWS)('Given $label that conflicts', ({ label, actions }) => {
     describe('When both tools stop on it', () => {
       it(
-        'Then MERGE_MSG, message, message-squash and message-fixup match git',
+        'Then MERGE_MSG, SQUASH_MSG, message, message-squash and message-fixup match git',
         async () => {
           // Arrange
           const { theirs, ours, todoFile, repo, interactive } = await twin(label, actions);
@@ -141,6 +163,37 @@ describe.skipIf(!GIT_AVAILABLE)('rebase stop messages interop', () => {
 
           // Assert
           expect(stopFiles(ours)).toEqual(stopFiles(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(FOLLOW_UPS)('Given a squash that conflicted', ({ label, run }) => {
+    describe(`When git ${label}`, () => {
+      it(
+        'Then SQUASH_MSG is left as it is after the same step in git',
+        async () => {
+          // Arrange
+          const { theirs, ours, todoFile, repo, interactive } = await twin(
+            `follow ${label}`,
+            ['pick', 'squash', 'pick'],
+            [0, 2, 1],
+          );
+          tryRunGitWithExit(
+            ['-C', theirs, '-c', `sequence.editor=cp ${todoFile}`, 'rebase', '-i', 'main'],
+            { env: DATED_ENV },
+          );
+          await repo.rebase.run({ upstream: 'main', interactive });
+
+          // Act
+          run(theirs);
+          run(ours);
+
+          // Assert
+          expect(existsSync(path.join(ours, '.git', 'SQUASH_MSG'))).toBe(
+            existsSync(path.join(theirs, '.git', 'SQUASH_MSG')),
+          );
         },
         ROW_TIMEOUT,
       );
