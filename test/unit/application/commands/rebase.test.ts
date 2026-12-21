@@ -4007,6 +4007,62 @@ describe('rebaseRun (interactive squash / fixup)', () => {
     });
   });
 
+  describe('Given a squash whose meld conflicts and a squash follows it', () => {
+    describe('When the stop state is persisted', () => {
+      it('Then no SQUASH_MSG is written, as the group is not closed', async () => {
+        // Arrange
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t2 },
+            { action: 'squash', oid: t3 },
+          ],
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg hook that refuses the last squash of a group', () => {
+    describe('When the meld stops on it', () => {
+      it('Then SQUASH_MSG holds the combined draft, as message-squash does', async () => {
+        // Arrange
+        const script: Partial<Record<HookName, HookScript>> = {};
+        let ctx!: Context;
+        const { runner } = scriptedHookRunner(() => ctx, script);
+        ctx = createMemoryContext({ hooks: runner });
+        const seeded = await seedTopicConflictOn(ctx);
+        let calls = 0;
+        script['prepare-commit-msg'] = { exitCode: 1, refuseWhen: () => ++calls === 2 };
+        const sut = rebaseRun;
+
+        // Act
+        const data = await dataOf(() =>
+          sut(ctx, {
+            upstream: 'main',
+            interactive: [
+              { action: 'pick', oid: seeded.t1 },
+              { action: 'squash', oid: seeded.t3 },
+            ],
+          }),
+        );
+
+        // Assert
+        expect(data).toMatchObject({ code: 'HOOK_FAILED', hook: 'prepare-commit-msg' });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(
+          '# This is a combination of 2 commits.\n# This is the 1st commit message:\n\nt1 subject\n\n# This is the commit message #2:\n\nt3 subject\n',
+        );
+      });
+    });
+  });
+
   describe('Given a fixup whose meld conflicts', () => {
     describe('When the stop state is persisted', () => {
       it('Then no SQUASH_MSG is written', async () => {

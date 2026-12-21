@@ -57,7 +57,6 @@ import {
   rebaseRewordReflog,
   rebaseStartCheckout,
 } from '../../domain/reflog/reflog-messages.js';
-import { SQUASH_MSG } from '../../domain/refs/state-files.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
 import { readConfig } from '../primitives/config-read.js';
@@ -118,6 +117,7 @@ import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-re
 import {
   clearLeftoverPickState,
   clearMergeMsg,
+  clearSquashMsg,
   readMergeHeads,
   writeOrigHead,
   writeSquashMsg,
@@ -2459,11 +2459,11 @@ const replayMeld = async (
   if (meld.kind === 'empty') return { stop: await stopOnEmptyMeld(ctx, line, replay) };
   if (meld.kind === 'dropped') return dropMeldMember(ctx, line, replay, isLast);
   if (meld.kind === 'hook-refused') {
-    await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
+    await persistMeldStop(ctx, line, replay);
     throw meld.error;
   }
   if (meld.kind === 'conflict') {
-    await persistMeldConflictStop(ctx, line, replay);
+    await persistMeldStop(ctx, line, replay);
     return { stop: conflictResult(inst.oid, meld.conflicts, remainingAfter(line)) };
   }
   await fireAmendRewrite(ctx, replay.head, meld.created);
@@ -2473,19 +2473,16 @@ const replayMeld = async (
   return { next: flushMeldGroup(recorded) };
 };
 
-const clearSquashMsg = async (ctx: Context): Promise<void> => {
-  const path = `${ctx.layout.gitDir}/${SQUASH_MSG}`;
-  if (await ctx.fs.exists(path)) await ctx.fs.rm(path);
-};
-
-/** A conflicted meld's stop; git also drafts `SQUASH_MSG` once the group holds a `squash`. */
-const persistMeldConflictStop = async (
+/** A meld's stop (conflict, refused by a hook, or empty); git also drafts `SQUASH_MSG` when the
+ *  group's last line stops while the group holds a `squash`. */
+const persistMeldStop = async (
   ctx: Context,
   line: ReplayedLine,
   replay: InteractiveReplay,
 ): Promise<void> => {
   const files = meldGroupFiles(line, replay);
   await persistInteractiveStop(ctx, line.ic, line.index, meldStopFields(line, replay, files));
+  if (meldContinues(line.ic.todo, line.index)) return;
   if (!files.currentFixups.some((member) => member.action === 'squash')) return;
   await writeSquashMsg(ctx, files.messageSquash);
 };
@@ -2569,7 +2566,7 @@ const meldGroupFiles = (line: ReplayedLine, replay: InteractiveReplay) => {
 const meldStopFields = (
   line: ReplayedLine,
   replay: InteractiveReplay,
-  files = meldGroupFiles(line, replay),
+  files: ReturnType<typeof meldGroupFiles>,
 ): StopFields => {
   return {
     ...stoppedLineFields(line, files.messageSquash),
@@ -2587,7 +2584,7 @@ const stopOnEmptyMeld = async (
   line: ReplayedLine,
   replay: InteractiveReplay,
 ): Promise<RebaseResult> => {
-  await persistInteractiveStop(ctx, line.ic, line.index, meldStopFields(line, replay));
+  await persistMeldStop(ctx, line, replay);
   await assertDiffConfigValid(ctx, 'status');
   return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
 };

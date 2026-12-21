@@ -33,6 +33,7 @@ import { clearCherryPickHead } from './cherry-pick-state.js';
 
 const mergeHeadPath = (ctx: Context): string => `${ctx.layout.gitDir}/${MERGE_HEAD}`;
 const mergeMsgPath = (ctx: Context): string => `${ctx.layout.gitDir}/${MERGE_MSG}`;
+const squashMsgPath = (ctx: Context): string => `${ctx.layout.gitDir}/${SQUASH_MSG}`;
 const mergeModePath = (ctx: Context): string => `${ctx.layout.gitDir}/${MERGE_MODE}`;
 
 /** git's `MERGE_MODE` content: `no-ff` under `--no-ff`, else empty. */
@@ -145,12 +146,17 @@ export const clearLeftoverPickState = async (ctx: Context): Promise<void> => {
 
 /** Read `.git/SQUASH_MSG`, or `undefined` when no `--squash` merge left one. */
 export const readSquashMsg = async (ctx: Context): Promise<string | undefined> => {
-  const path = `${ctx.layout.gitDir}/${SQUASH_MSG}`;
+  const path = squashMsgPath(ctx);
   if (!(await ctx.fs.exists(path))) return undefined;
   return ctx.fs.readUtf8(path);
 };
 
 /** git's `squash_message` file, which the commit concluding a `--squash` merge starts from. */
 export const writeSquashMsg = async (ctx: Context, message: string): Promise<void> => {
-  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${SQUASH_MSG}`, message);
+  await ctx.fs.writeUtf8(squashMsgPath(ctx), message);
+};
+
+/** Delete `.git/SQUASH_MSG`. Idempotent. */
+export const clearSquashMsg = async (ctx: Context): Promise<void> => {
+  await removeIfPresent(ctx.fs, squashMsgPath(ctx));
 };

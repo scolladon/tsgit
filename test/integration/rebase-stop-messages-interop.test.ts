@@ -60,7 +60,7 @@ const commitFile = (dir: string, file: string, message: ReadonlyArray<string>): 
   dated(dir, 'commit', '-q', ...message.flatMap((paragraph) => ['-m', paragraph]));
 };
 
-/** base → side: c0 (a), c1 (b), c2 (f, conflicting with main's f). */
+/** base → side: c0 (a), c1 (b), c2 (f, conflicting with main's f), c3 (d), c4 (removes a). */
 const setUp = (dir: string): ReadonlyArray<string> => {
   runGit(['init', '-q', '-b', 'main', dir], { env: DATED_ENV });
   dated(dir, 'config', 'user.name', 'A');
@@ -70,21 +70,80 @@ const setUp = (dir: string): ReadonlyArray<string> => {
   commitFile(dir, 'a', ['c0', 'c0 body']);
   commitFile(dir, 'b', ['c1']);
   commitFile(dir, 'f', ['c2']);
+  commitFile(dir, 'd', ['c3']);
+  dated(dir, 'rm', '-q', 'a');
+  dated(dir, 'commit', '-q', '-m', 'c4');
   dated(dir, 'checkout', '-q', 'main');
   commitFile(dir, 'f', ['main']);
   dated(dir, 'checkout', '-q', 'side');
-  return ['side~2', 'side~1', 'side'].map((rev) => dated(dir, 'rev-parse', rev).trim());
+  return ['side~4', 'side~3', 'side~2', 'side~1', 'side'].map((rev) =>
+    dated(dir, 'rev-parse', rev).trim(),
+  );
 };
 
 type Action = RebaseInstruction['action'];
 
-const ROWS: ReadonlyArray<{ readonly label: string; readonly actions: ReadonlyArray<Action> }> = [
+const ROWS: ReadonlyArray<{
+  readonly label: string;
+  readonly actions: ReadonlyArray<Action>;
+  readonly order?: ReadonlyArray<number>;
+}> = [
   { label: 'a pick', actions: ['pick', 'pick', 'pick'] },
   { label: 'a fixup after its pick', actions: ['pick', 'pick', 'fixup'] },
   { label: 'a second fixup', actions: ['pick', 'fixup', 'fixup'] },
   { label: 'a squash', actions: ['pick', 'pick', 'squash'] },
   { label: 'a fixup after a squash', actions: ['pick', 'squash', 'fixup'] },
   { label: 'a squash after a squash', actions: ['pick', 'squash', 'squash'] },
+  {
+    label: 'a squash with a squash after it',
+    actions: ['pick', 'squash', 'squash'],
+    order: [0, 2, 1],
+  },
+  {
+    label: 'a fixup with a fixup after it',
+    actions: ['pick', 'squash', 'fixup', 'fixup'],
+    order: [0, 1, 2, 3],
+  },
+];
+
+/** A meld stopped by something other than a conflict, on c1's message (the hook) or c4's removal. */
+const REFUSED_ROWS: ReadonlyArray<{
+  readonly label: string;
+  readonly actions: ReadonlyArray<Action>;
+  readonly order: ReadonlyArray<number>;
+  readonly hook: boolean;
+}> = [
+  {
+    label: 'a last squash the hook refuses',
+    actions: ['pick', 'squash'],
+    order: [0, 1],
+    hook: true,
+  },
+  {
+    label: 'a last fixup the hook refuses after a squash',
+    actions: ['pick', 'squash', 'fixup'],
+    order: [0, 3, 1],
+    hook: true,
+  },
+  {
+    label: 'a last squash the hook refuses after a fixup',
+    actions: ['pick', 'fixup', 'squash'],
+    order: [0, 3, 1],
+    hook: true,
+  },
+  {
+    label: 'a squash the hook refuses before another squash',
+    actions: ['pick', 'squash', 'squash'],
+    order: [0, 1, 3],
+    hook: true,
+  },
+  { label: 'a last squash that empties', actions: ['pick', 'squash'], order: [0, 4], hook: false },
+  {
+    label: 'a squash that empties before another squash',
+    actions: ['pick', 'squash', 'squash'],
+    order: [0, 4, 3],
+    hook: false,
+  },
 ];
 
 const FOLLOW_UPS: ReadonlyArray<{
@@ -109,10 +168,16 @@ const stopFiles = (dir: string): ReadonlyArray<string> =>
     return existsSync(full) ? `${file}:\n${readFileSync(full, 'utf8')}` : `${file}: absent`;
   });
 
+/** Refuses a message holding c1, the subject the hook rows name last. */
+const installRefusingHook = (dir: string): void => {
+  const hook = path.join(dir, '.git', 'hooks', 'prepare-commit-msg');
+  writeFileSync(hook, '#!/bin/sh\nif grep -q c1 "$1"; then exit 1; fi\nexit 0\n', { mode: 0o755 });
+};
+
 const twin = async (
   label: string,
   actions: ReadonlyArray<Action>,
-  order: ReadonlyArray<number> = [0, 1, 2],
+  order: ReadonlyArray<number> = [0, 1, 2, 3],
 ) => {
   const slug = label.replaceAll(/\W+/g, '-');
   const theirs = path.join(root, `${slug}-git`);
@@ -143,13 +208,13 @@ afterEach(() => {
 });
 
 describe.skipIf(!GIT_AVAILABLE)('rebase stop messages interop', () => {
-  describe.each(ROWS)('Given $label that conflicts', ({ label, actions }) => {
+  describe.each(ROWS)('Given $label that conflicts', ({ label, actions, order }) => {
     describe('When both tools stop on it', () => {
       it(
         'Then MERGE_MSG, SQUASH_MSG, message, message-squash and message-fixup match git',
         async () => {
           // Arrange
-          const { theirs, ours, todoFile, repo, interactive } = await twin(label, actions);
+          const { theirs, ours, todoFile, repo, interactive } = await twin(label, actions, order);
 
           // Act
           const sequenceEditor = `cp ${todoFile}`;
@@ -160,6 +225,32 @@ describe.skipIf(!GIT_AVAILABLE)('rebase stop messages interop', () => {
             },
           );
           await repo.rebase.run({ upstream: 'main', interactive });
+
+          // Assert
+          expect(stopFiles(ours)).toEqual(stopFiles(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(REFUSED_ROWS)('Given $label', ({ label, actions, order, hook }) => {
+    describe('When both tools stop on it', () => {
+      it(
+        'Then SQUASH_MSG and the stop files match git',
+        async () => {
+          // Arrange
+          const { theirs, ours, todoFile, repo, interactive } = await twin(label, actions, order);
+          if (hook) for (const dir of [theirs, ours]) installRefusingHook(dir);
+
+          // Act
+          tryRunGitWithExit(
+            ['-C', theirs, '-c', `sequence.editor=cp ${todoFile}`, 'rebase', '-i', 'main'],
+            { env: DATED_ENV },
+          );
+          const outcome = repo.rebase.run({ upstream: 'main', interactive });
+          if (hook) await expect(outcome).rejects.toMatchObject({ data: { code: 'HOOK_FAILED' } });
+          else await expect(outcome).resolves.toMatchObject({ kind: 'empty' });
 
           // Assert
           expect(stopFiles(ours)).toEqual(stopFiles(theirs));

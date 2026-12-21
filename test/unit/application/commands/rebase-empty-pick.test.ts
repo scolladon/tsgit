@@ -531,6 +531,20 @@ describe('rebaseRun -i over a fixup or squash that empties its group', () => {
   });
 
   describe('Given pick o1, pick o3, squash o5rmz that undoes o3, When rebased', () => {
+    it('Then SQUASH_MSG holds the combined draft, as message-squash does', async () => {
+      // Arrange
+      const { ctx, options } = await emptyingFixup('squash');
+      const sut = rebaseRun;
+
+      // Act
+      await sut(ctx, options);
+
+      // Assert
+      expect(await readGit(ctx, 'SQUASH_MSG')).toBe(await readMerge(ctx, 'message-squash'));
+    });
+  });
+
+  describe('Given pick o1, pick o3, squash o5rmz that undoes o3, When rebased', () => {
     it('Then it stops empty with the squash template and no message-fixup', async () => {
       // Arrange
       const { ctx, o5rmz, options } = await emptyingFixup('squash');

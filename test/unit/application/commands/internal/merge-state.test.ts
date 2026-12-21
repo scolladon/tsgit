@@ -18,15 +18,18 @@ const { createMemoryContext } = await import(
 );
 const { init } = await import('../../../../../src/application/commands/init.js');
 const {
+  clearSquashMsg,
   readMergeHead,
   readMergeHeads,
   readMergeMsg,
   readOrigHead,
+  readSquashMsg,
   readsNoFastForward,
   writeMergeHeads,
   writeMergeMode,
   writeMergeMsg,
   writeOrigHead,
+  writeSquashMsg,
 } = await import('../../../../../src/application/commands/internal/merge-state.js');
 
 describe('merge-state', () => {
@@ -435,6 +438,41 @@ describe('merge-state', () => {
 
           // Assert
           expect(result).toBe('Merge branch feature\nbody');
+        });
+      });
+    });
+  });
+
+  describe('clearSquashMsg', () => {
+    describe('Given a written SQUASH_MSG', () => {
+      describe('When clearSquashMsg is called', () => {
+        it('Then the draft is gone', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await init(ctx);
+          await writeSquashMsg(ctx, 'draft');
+
+          // Act
+          await clearSquashMsg(ctx);
+
+          // Assert
+          expect(await readSquashMsg(ctx)).toBeUndefined();
+        });
+      });
+    });
+
+    describe('Given no SQUASH_MSG', () => {
+      describe('When clearSquashMsg is called', () => {
+        it('Then it resolves and leaves none', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await init(ctx);
+
+          // Act
+          await clearSquashMsg(ctx);
+
+          // Assert
+          expect(await readSquashMsg(ctx)).toBeUndefined();
         });
       });
     });
