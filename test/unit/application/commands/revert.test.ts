@@ -282,8 +282,21 @@ describe('revert run', () => {
         expect(result.commit).toBe(c2);
         expect(result.remaining).toBe(0);
         expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
-        expect(await exists(ctx, 'MERGE_MSG')).toBe(false);
         expect(await exists(ctx, 'sequencer')).toBe(false);
+      });
+
+      it('Then MERGE_MSG holds the revert message of the commit', async () => {
+        // Arrange
+        const { ctx, c2 } = await seedLinear();
+        await revertRun(ctx, { commits: [c2] });
+
+        // Act
+        await revertRun(ctx, { commits: [c2] });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/MERGE_MSG`)).toBe(
+          `Revert "c2 mid"\n\nThis reverts commit ${c2}.\n`,
+        );
       });
     });
   });

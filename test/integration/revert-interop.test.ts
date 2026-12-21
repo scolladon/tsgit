@@ -418,20 +418,63 @@ const revertTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
   return { exitCode, stderr, outcome };
 };
 
-/**
- * The stop state without the commit ids, which carry the committer's clock. An empty revert leaves
- * git's message behind and none of tsgit's, so only a conflict's message counts.
- */
+/** The stop state without the commit ids, which carry the committer's clock. */
 const revertState = (dir: string) => {
-  const { head: _head, stopped: _stopped, message, ...rest } = twinState(dir);
-  const revertHead = existsSync(path.join(dir, '.git', 'REVERT_HEAD'));
+  const { head: _head, stopped: _stopped, ...rest } = twinState(dir);
   return {
     ...rest,
     tree: git(dir, 'rev-parse', 'HEAD^{tree}'),
-    revertHead,
-    message: revertHead ? message : undefined,
+    revertHead: existsSync(path.join(dir, '.git', 'REVERT_HEAD')),
+    sequencer: existsSync(path.join(dir, '.git', 'sequencer')),
   };
 };
+
+describe.skipIf(!GIT_AVAILABLE)('revert interop — a lone revert that ends empty', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('revert-empty');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  describe('Given a commit whose change a later commit already undid', () => {
+    describe('When both tools revert it alone', () => {
+      it("Then both stop with git's message, no REVERT_HEAD and no sequencer", async () => {
+        // Arrange
+        runGit(['init', '-q', '-b', 'main', pair.peer]);
+        configGit(pair.peer);
+        for (const [name, subject] of [
+          ['base', 'base'],
+          ['extra', 'extra'],
+        ] as const) {
+          writeWork(pair.peer, name, `${name}\n`);
+          git(pair.peer, 'add', name);
+          gitCommit(pair.peer, subject);
+        }
+        git(pair.peer, 'rm', '-q', 'extra');
+        gitCommit(pair.peer, 'remove extra');
+        await cp(pair.peer, pair.ours, { recursive: true, verbatimSymlinks: true });
+        const { exitCode } = tryRunGitWithExit(['-C', pair.peer, 'revert', '--no-edit', 'HEAD~1']);
+        const repo = await openRepository({ cwd: pair.ours });
+
+        // Act
+        const result = await repo.revert.run({ commits: ['HEAD~1'] });
+        await repo.dispose();
+
+        // Assert
+        expect(exitCode).toBe(1);
+        expect(result.kind).toBe('empty');
+        expect(readFileSync(path.join(pair.peer, '.git', 'MERGE_MSG'), 'utf8')).toMatch(
+          /^Revert "extra"\n\nThis reverts commit [0-9a-f]{40}\.\n$/,
+        );
+        expect(revertState(pair.ours)).toEqual(revertState(pair.peer));
+      });
+    });
+  });
+});
 
 describe.skipIf(!GIT_AVAILABLE)('revert interop — a side that changes the mode only', () => {
   let pair: PeerPair;

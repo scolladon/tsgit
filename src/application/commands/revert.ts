@@ -213,6 +213,7 @@ const stopRun = async (
 ): Promise<RevertResult> => {
   if (outcome.kind === 'conflict')
     await persistStop(ctx, stop.source, stop.cData, outcome.conflicts);
+  else await writeMergeMsg(ctx, revertDraft(stop.cData, stop.source, undefined));
   await finishReplayStop(ctx, REVERT_COMMAND, outcome, stop, REVERT_SEQUENCER_OPTS);
   const remaining = commitsAfterStop(stop);
   return outcome.kind === 'conflict'
