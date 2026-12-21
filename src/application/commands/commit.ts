@@ -283,12 +283,10 @@ const readDrafts = async (ctx: Context): Promise<CommitDrafts> => ({
   merge: await readMergeMsg(ctx),
 });
 
+/** git's source past the drafts: `merge` over a `MERGE_MSG` or a merge, else what the stop concludes. */
 const draftSourceOf = (markers: PendingMarkers, drafts: CommitDrafts): DraftSource => {
-  const resolvingPending =
-    markers.mergeHead !== undefined ||
-    markers.cherryPickHead !== undefined ||
-    markers.revertHead !== undefined;
-  return resolvingPending || drafts.merge !== undefined ? 'merge' : 'message';
+  if (drafts.merge !== undefined || markers.mergeHead !== undefined) return 'merge';
+  return markers.cherryPickHead === undefined ? 'none' : 'cherry-pick';
 };
 
 const resolveCommitMessage = (opts: CommitOptions, drafts: CommitDrafts): string => {
@@ -301,8 +299,8 @@ const resolveCommitMessage = (opts: CommitOptions, drafts: CommitDrafts): string
   });
 };
 
-/** The source an empty message without a squash draft falls back to: `merge` while resolving a pending operation or over a `MERGE_MSG`. */
-type DraftSource = Extract<PrepareCommitMsgSource, 'merge' | 'message'>;
+/** The source an empty message without a squash draft falls back to. */
+type DraftSource = Extract<PrepareCommitMsgSource, 'merge' | 'cherry-pick' | 'none'>;
 
 /**
  * git's `prepare-commit-msg` source: `message` for a given message (`-m`),
