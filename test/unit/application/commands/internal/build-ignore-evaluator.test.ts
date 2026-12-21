@@ -583,6 +583,25 @@ describe('buildIgnoreEvaluator over a skip-worktree .gitignore', () => {
     });
   });
 
+  describe('Given a flagged sub/.gitignore absent from the work tree and case-folding excludes', () => {
+    describe('When its rule meets a path differing by case', () => {
+      it('Then the indexed rule folds case', async () => {
+        // Arrange
+        const ctx = await seed();
+        await writeIndexOf(ctx, [flaggedEntry('sub/.gitignore', await blobOf(ctx, '*.LOG\n'))]);
+        const evaluator = await buildIgnoreEvaluator(ctx, { caseFold: true, levels: [] });
+        const rules = await evaluator.loadDirRules('sub' as FilePath);
+        const sut = rules?.[0]?.compiled;
+
+        // Act
+        const result = sut?.test('x.log');
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
   describe('Given a flagged sub/.gitignore present on disk', () => {
     describe('When loadDirRules loads sub', () => {
       it('Then the file on disk wins', async () => {

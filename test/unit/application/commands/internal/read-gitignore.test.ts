@@ -8,6 +8,7 @@ import {
 import { __resetConfigCacheForTests } from '../../../../../src/application/primitives/config-read.js';
 import {
   readGitignoreBlob,
+  readSkippedGitignoreIds,
   skippedGitignoreIds,
 } from '../../../../../src/application/primitives/internal/read-gitignore.js';
 import { MAX_GITIGNORE_BYTES } from '../../../../../src/application/primitives/types.js';
@@ -38,6 +39,23 @@ const expectError = async (fn: () => Promise<unknown>, code: string): Promise<Ts
 };
 
 describe('readGitignore', () => {
+  describe('Given a repository with no work tree', () => {
+    describe('When read', () => {
+      it('Then it refuses naming readGitignore', async () => {
+        // Arrange
+        const seeded = await seed();
+        const ctx = { ...seeded, layout: { ...seeded.layout, workDir: undefined } };
+        const sut = readGitignore;
+
+        // Act
+        const result = await expectError(() => sut(ctx, ''), 'WORK_TREE_REQUIRED');
+
+        // Assert
+        expect(result.data).toEqual({ code: 'WORK_TREE_REQUIRED', operation: 'readGitignore' });
+      });
+    });
+  });
+
   describe('Given no.gitignore at root', () => {
     describe('When read', () => {
       it('Then returns undefined', async () => {
@@ -476,6 +494,24 @@ describe('readGitignoreBlob', () => {
     });
   });
 
+  describe('Given a blob of exactly the size cap', () => {
+    describe('When read', () => {
+      it('Then it gives the one rule it holds', async () => {
+        // Arrange
+        const ctx = await seed();
+        const id = await blobOf(ctx, 'a'.repeat(MAX_GITIGNORE_BYTES));
+
+        const sut = readGitignoreBlob;
+
+        // Act
+        const result = await sut(ctx, id, {});
+
+        // Assert
+        expect(result).toHaveLength(1);
+      });
+    });
+  });
+
   describe('Given an id not in the store', () => {
     describe('When read', () => {
       it('Then it gives no rules', async () => {
@@ -508,6 +544,51 @@ describe('readGitignoreBlob', () => {
         // Assert
         expect(result).toHaveLength(1);
         expect(result?.[0]?.pattern).toBe('*.tmp');
+      });
+    });
+  });
+});
+
+describe('readSkippedGitignoreIds', () => {
+  describe('Given no index', () => {
+    describe('When the ids are read', () => {
+      it('Then there are none', async () => {
+        // Arrange
+        const ctx = await seed();
+        const sut = readSkippedGitignoreIds;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect([...result]).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given an index read failing for another reason', () => {
+    describe('When the ids are read', () => {
+      it('Then the failure propagates', async () => {
+        // Arrange
+        const seeded = await seed();
+        const failure = new Error('EIO');
+        const fs = new Proxy(seeded.fs, {
+          get(target, prop, receiver) {
+            const member: unknown = Reflect.get(target, prop, receiver);
+            if (typeof member !== 'function') return member;
+            return (...args: unknown[]) => {
+              if (typeof args[0] === 'string' && args[0].endsWith('/index')) throw failure;
+              return Reflect.apply(member, target, args);
+            };
+          },
+        });
+        const sut = readSkippedGitignoreIds;
+
+        // Act
+        const result = sut({ ...seeded, fs });
+
+        // Assert
+        await expect(result).rejects.toBe(failure);
       });
     });
   });
