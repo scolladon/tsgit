@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { init } from '../../../../../src/application/commands/init.js';
-import { withConflictStopStats } from '../../../../../src/application/primitives/internal/stat-conflict-index.js';
+import {
+  conflictStopStatOf,
+  withConflictStopStats,
+} from '../../../../../src/application/primitives/internal/stat-conflict-index.js';
 import { stage0Entry } from '../../../../../src/application/primitives/internal/synthetic-index-entry.js';
 import type { GitIndex, IndexEntry } from '../../../../../src/domain/git-index/index.js';
 import { FILE_MODE } from '../../../../../src/domain/objects/file-mode.js';
@@ -171,6 +174,86 @@ describe('withConflictStopStats', () => {
         await expect(act).rejects.toMatchObject({
           data: { code: 'WORK_TREE_REQUIRED', operation: 'merge' },
         });
+      });
+    });
+  });
+});
+
+describe('conflictStopStatOf', () => {
+  describe('Given a stage-0 entry for a path the stop wrote', () => {
+    describe('When its stop stat is taken', () => {
+      it('Then it carries the file lstat', async () => {
+        // Arrange
+        const ctx = await seed(['w.txt']);
+        const entry = stage0Entry('w.txt' as FilePath, ID, FILE_MODE.REGULAR);
+        const sut = conflictStopStatOf;
+
+        // Act
+        const result = await sut(ctx, indexOf([]), new Set(['w.txt' as FilePath]))(entry);
+
+        // Assert
+        const stat = await ctx.fs.lstat(`${ctx.layout.workDir}/w.txt`);
+        expect(result.mtimeSeconds).toBe(Math.floor(stat.mtimeMs / 1000));
+        expect(result.ino).toBe(stat.ino);
+        expect(result.fileSize).toBe(stat.size);
+        expect(result.id).toBe(ID);
+      });
+    });
+  });
+
+  describe('Given an untouched path whose prior entry has the same id and mode', () => {
+    describe('When its stop stat is taken', () => {
+      it('Then the prior entry comes back, stat and flags included', async () => {
+        // Arrange
+        const ctx = await seed(['k.txt']);
+        const prior = { ...stage0Entry('k.txt' as FilePath, ID, FILE_MODE.REGULAR), ...PRIOR_STAT };
+        const entry = stage0Entry('k.txt' as FilePath, ID, FILE_MODE.REGULAR);
+        const sut = conflictStopStatOf;
+
+        // Act
+        const result = await sut(ctx, indexOf([prior]), new Set())(entry);
+
+        // Assert
+        expect(result).toEqual(prior);
+      });
+    });
+  });
+
+  describe('Given an untouched path whose prior entry has another id', () => {
+    describe('When its stop stat is taken', () => {
+      it('Then the built entry comes back unchanged', async () => {
+        // Arrange
+        const ctx = await seed(['k.txt']);
+        const prior = {
+          ...stage0Entry('k.txt' as FilePath, OTHER_ID, FILE_MODE.REGULAR),
+          ...PRIOR_STAT,
+        };
+        const entry = stage0Entry('k.txt' as FilePath, ID, FILE_MODE.REGULAR);
+        const sut = conflictStopStatOf;
+
+        // Act
+        const result = await sut(ctx, indexOf([prior]), new Set())(entry);
+
+        // Assert
+        expect(result).toEqual(entry);
+      });
+    });
+  });
+
+  describe('Given an unmerged stage entry for a written path', () => {
+    describe('When its stop stat is taken', () => {
+      it('Then it comes back as built with a zero stat', async () => {
+        // Arrange
+        const ctx = await seed(['u.txt']);
+        const base = stage0Entry('u.txt' as FilePath, ID, FILE_MODE.REGULAR);
+        const entry: IndexEntry = { ...base, flags: { ...base.flags, stage: 2 } };
+        const sut = conflictStopStatOf;
+
+        // Act
+        const result = await sut(ctx, indexOf([]), new Set(['u.txt' as FilePath]))(entry);
+
+        // Assert
+        expect(result).toEqual(entry);
       });
     });
   });
