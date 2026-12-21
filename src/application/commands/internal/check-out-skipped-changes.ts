@@ -41,6 +41,11 @@ const writerWith = (ctx: Context, direction: AttributeDirection): WorkingTreeWri
     limiter: limiterFor(ctx, 'cpuBound'),
   });
 
+const workTreeFirst = (merged: ReadonlyArray<IndexEntry>): AttributeDirection => ({
+  kind: 'worktree-first',
+  index: attributeBlobLookup(merged),
+});
+
 const indexFirst = (merged: ReadonlyArray<IndexEntry>): AttributeDirection => ({
   kind: 'index-first',
   index: attributeBlobLookup(merged),
@@ -113,7 +118,7 @@ export const checkOutSkippedChanges = async (
   const previous = byPath(before);
   const scope: CheckoutScope = {
     ctx,
-    checkout: writerWith(ctx, indexFirst(merged)),
+    checkout: writerWith(ctx, workTreeFirst(merged)),
     merge: writerWith(ctx, indexFirst(merged)),
     mergeWrote: lazily(() => mergeWroteSkipped(ctx)),
   };

@@ -170,9 +170,13 @@ interface Mode {
   readonly stashWrites?: (rule: string) => string;
   readonly after?: (dir: string, rule: string) => void;
   readonly disagrees: boolean;
-  /** Whether the paths hold the converted bytes (true) or the raw ones. */
-  readonly converts: boolean;
+  /** Whether the path holds the converted bytes or the raw ones. */
+  readonly path: Bytes;
+  /** Whether the side copy holds the converted bytes or the raw ones. */
+  readonly side: Bytes;
 }
+
+type Bytes = 'converted' | 'raw';
 
 const MODES: Readonly<Record<string, Mode>> = {
   deleted: {
@@ -180,27 +184,55 @@ const MODES: Readonly<Record<string, Mode>> = {
     committed: (rule) => rule,
     after: (dir) => drop(dir, '.gitattributes'),
     disagrees: true,
-    converts: true,
+    path: 'converted',
+    side: 'converted',
   },
   control: {
     name: 'an unchanged gitattributes file',
     committed: (rule) => rule,
     disagrees: false,
-    converts: true,
+    path: 'converted',
+    side: 'converted',
   },
   stashAdds: {
     name: 'a stash adding the rule',
     committed: () => NONE,
     stashWrites: (rule) => rule,
     disagrees: false,
-    converts: true,
+    path: 'converted',
+    side: 'converted',
+  },
+  drops: {
+    name: 'an unstaged edit dropping the rule',
+    committed: (rule) => rule,
+    after: (dir) => put(dir, '.gitattributes', NONE),
+    disagrees: true,
+    path: 'raw',
+    side: 'converted',
+  },
+  adds: {
+    name: 'an unstaged edit adding the rule',
+    committed: () => NONE,
+    after: (dir, rule) => put(dir, '.gitattributes', rule),
+    disagrees: true,
+    path: 'converted',
+    side: 'raw',
+  },
+  stashAddsSelfSmudged: {
+    name: 'a stash adding the rule it smudges itself with',
+    committed: () => NONE,
+    stashWrites: (rule) => rule,
+    disagrees: false,
+    path: 'raw',
+    side: 'converted',
   },
   stashDrops: {
     name: 'a stash dropping the rule',
     committed: (rule) => rule,
     stashWrites: () => NONE,
     disagrees: false,
-    converts: false,
+    path: 'raw',
+    side: 'raw',
   },
 };
 
@@ -224,8 +256,11 @@ const stashMatrixSeed = (conversion: Conversion, mode: Mode): Seed => ({
 
 const holdsOfMatrix =
   (conversion: Conversion, mode: Mode) => (): Readonly<Record<string, string>> => {
-    const bytes = mode.converts ? conversion.converted : RAW;
-    return { p: `plain ${bytes}`, 'p.stash.XXXXXX': `plain ${bytes}` };
+    const bytesOf = (held: Bytes): string => (held === 'converted' ? conversion.converted : RAW);
+    return {
+      p: `plain ${bytesOf(mode.path)}`,
+      'p.stash.XXXXXX': `plain ${bytesOf(mode.side)}`,
+    };
   };
 
 const APPLIED: Row['expected'] = [0, 'applied'];
@@ -269,6 +304,14 @@ const MATRIX_CELLS: ReadonlyArray<readonly [conversion: number, mode: keyof type
       ] as const,
   ),
   ...[0, 1, 2].map((c) => [c, 'stashAdds'] as const),
+  ...[0, 1, 2, 3].flatMap(
+    (c) =>
+      [
+        [c, 'drops'],
+        [c, 'adds'],
+      ] as const,
+  ),
+  [3, 'stashAddsSelfSmudged'] as const,
 ];
 
 const MATRIX_ROWS: ReadonlyArray<Row> = MATRIX_CELLS.flatMap(([c, key]) => {
@@ -294,10 +337,12 @@ interface Shape {
   readonly resolved?: boolean;
   readonly occupied?: boolean;
   readonly remote?: boolean;
+  /** The staged change also sets `.gitattributes` to the every path filter. */
+  readonly stagedFilter?: boolean;
 }
 
 const buildHistory = (dir: string, shape: Shape): void => {
-  put(dir, '.gitattributes', '* text eol=crlf\n');
+  put(dir, '.gitattributes', shape.stagedFilter === true ? NONE : '* text eol=crlf\n');
   put(dir, 'keep', 'keep\n');
   put(dir, 'p', 'x $Id$\n');
   if (shape.history === 'conflicted') put(dir, 'c', 'c\n');
@@ -344,8 +389,18 @@ const stopAt = (dir: string, shape: Shape): void => {
 };
 
 /** A stop leaves the hidden file written again; once the index is refreshed git refuses to apply over it. */
+const changeAttributes = (dir: string, shape: Shape): void => {
+  if (shape.stagedFilter !== true) {
+    put(dir, '.gitattributes', NONE);
+    return;
+  }
+  put(dir, '.gitattributes', '* filter=x\n');
+  git(dir, 'add', '.gitattributes');
+};
+
 const autostashSeed = (shape: Shape): Seed => ({
   label: shape.name,
+  ...(shape.stagedFilter === true ? { posixOnly: true } : {}),
   ...(shape.stop === undefined ? {} : { afterCopy: (dir: string) => drop(dir, 'p') }),
   build: (dir) => {
     startRepository(dir);
@@ -355,7 +410,7 @@ const autostashSeed = (shape: Shape): Seed => ({
     git(dir, 'add', 'p');
     flag(dir, 'p');
     drop(dir, 'p');
-    put(dir, '.gitattributes', NONE);
+    changeAttributes(dir, shape);
     if (shape.occupied === true) put(dir, 'n', 'untracked\n');
     stopAt(dir, shape);
   },
@@ -453,12 +508,18 @@ const DROPS_HOLD = (): Readonly<Record<string, string>> => ({
   '.gitattributes': `plain ${NONE}`,
 });
 
+const FILTER_HOLD = (): Readonly<Record<string, string>> => ({
+  p: `plain ${RAW}`,
+  'p.stash.XXXXXX': `plain ${UPPER}`,
+  '.gitattributes': `plain * FILTER=X\n`,
+});
+
 const autostashRow = (shape: Shape, consumer: SkippedConsumer, kind: Row['expected']): Row => ({
   seed: autostashSeed(shape),
   consumer,
   expected: kind,
   setAside: ['p'],
-  holds: DROPS_HOLD,
+  holds: shape.stagedFilter === true ? FILTER_HOLD : DROPS_HOLD,
   tags: { p: 'H' },
 });
 
@@ -472,45 +533,52 @@ const REBASE_STOP: Shape = {
 };
 const PICKED: Shape = { name: 'a picked commit', history: 'picked' };
 
-const AUTOSTASH_ROWS: ReadonlyArray<Row> = [
-  autostashRow(AHEAD, CONSUMERS.merge, [0, 'fast-forward']),
-  autostashRow(AHEAD, CONSUMERS.rebase, [0, 'rebased']),
-  autostashRow(AHEAD_REMOTE, CONSUMERS.pullMerging, [0, 'fast-forward']),
-  autostashRow(AHEAD_REMOTE, CONSUMERS.pullRebasing, [0, 'fast-forward']),
-  autostashRow({ ...MERGE_STOP, name: 'a resolved merge stop', resolved: true }, CONSUMERS.commit, [
-    0,
-    'committed',
-  ]),
-  autostashRow(MERGE_STOP, CONSUMERS.mergeAbort, [0, 'aborted']),
-  autostashRow(
+type AutostashCase = readonly [Shape, SkippedConsumer, Row['expected']];
+
+const AUTOSTASH_CASES: ReadonlyArray<AutostashCase> = [
+  [AHEAD, CONSUMERS.merge, [0, 'fast-forward']],
+  [AHEAD, CONSUMERS.rebase, [0, 'rebased']],
+  [AHEAD_REMOTE, CONSUMERS.pullMerging, [0, 'fast-forward']],
+  [AHEAD_REMOTE, CONSUMERS.pullRebasing, [0, 'fast-forward']],
+  [
+    { ...MERGE_STOP, name: 'a resolved merge stop', resolved: true },
+    CONSUMERS.commit,
+    [0, 'committed'],
+  ],
+  [MERGE_STOP, CONSUMERS.mergeAbort, [0, 'aborted']],
+  [
     { ...MERGE_STOP, name: 'a resolved merge stop', resolved: true },
     CONSUMERS.mergeContinue,
     [0, 'committed'],
-  ),
-  autostashRow(
+  ],
+  [
     { ...REBASE_STOP, name: 'a resolved rebase stop', resolved: true },
     CONSUMERS.rebaseContinue,
     [0, 'rebased'],
-  ),
-  autostashRow(REBASE_STOP, CONSUMERS.rebaseSkip, [0, 'rebased']),
-  autostashRow(REBASE_STOP, CONSUMERS.rebaseAbort, [0, 'aborted']),
-  autostashRow(PICKED, CONSUMERS.interactive, [0, 'rebased']),
-  autostashRow({ name: 'a branch already contained', history: 'upToDate' }, CONSUMERS.rebase, [
-    0,
-    'up-to-date',
-  ]),
-  autostashRow({ ...AHEAD, name: 'an occupied path', occupied: true }, CONSUMERS.rebase, OCCUPIED),
-  autostashRow(
-    { ...PICKED, name: 'an occupied picked path', occupied: true },
-    CONSUMERS.interactive,
-    OCCUPIED,
-  ),
-  autostashRow(
-    { ...AHEAD, name: 'an occupied merge path', occupied: true },
-    CONSUMERS.merge,
-    OCCUPIED,
-  ),
+  ],
+  [REBASE_STOP, CONSUMERS.rebaseSkip, [0, 'rebased']],
+  [REBASE_STOP, CONSUMERS.rebaseAbort, [0, 'aborted']],
+  [PICKED, CONSUMERS.interactive, [0, 'rebased']],
+  [
+    { name: 'a branch already contained', history: 'upToDate' },
+    CONSUMERS.rebase,
+    [0, 'up-to-date'],
+  ],
+  [{ ...AHEAD, name: 'an occupied path', occupied: true }, CONSUMERS.rebase, OCCUPIED],
+  [{ ...PICKED, name: 'an occupied picked path', occupied: true }, CONSUMERS.interactive, OCCUPIED],
+  [{ ...AHEAD, name: 'an occupied merge path', occupied: true }, CONSUMERS.merge, OCCUPIED],
 ];
+
+const withStagedFilter = ([shape, consumer, kind]: AutostashCase): AutostashCase => [
+  { ...shape, name: `${shape.name} under a staged filter`, stagedFilter: true },
+  consumer,
+  kind,
+];
+
+const AUTOSTASH_ROWS: ReadonlyArray<Row> = [
+  ...AUTOSTASH_CASES,
+  ...AUTOSTASH_CASES.map(withStagedFilter),
+].map(([shape, consumer, kind]) => autostashRow(shape, consumer, kind));
 
 /* ---- the side-copy rows ---- */
 

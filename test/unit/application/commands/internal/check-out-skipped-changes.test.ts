@@ -233,6 +233,57 @@ describe('checkOutSkippedChanges', () => {
     });
   });
 
+  describe('Given a work-tree .gitattributes that sets no conversion beside a merged one that sets eol=crlf', () => {
+    describe('When a changed skipped path is checked out', () => {
+      it('Then the path holds the blob as is and the side copy is converted by the merged one', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        vi.spyOn(Math, 'random').mockReturnValue(LAST);
+        const attributes = await writeBlob(ctx, '* text eol=crlf\n');
+        const content = await writeBlob(ctx, 'a\nb\n');
+        await ctx.fs.write(workPath(ctx, '.gitattributes'), new TextEncoder().encode('# none\n'));
+
+        // Act
+        await sut(
+          ctx,
+          [entryOf('.gitattributes', attributes), entryOf('a/f', content, { skipWorktree: true })],
+          [entryOf('.gitattributes', attributes)],
+        );
+
+        // Assert
+        expect(await readWork(ctx, 'a/f')).toBe('a\nb\n');
+        expect(await readWork(ctx, `a/f${SIDE}`)).toBe('a\r\nb\r\n');
+      });
+    });
+  });
+
+  describe('Given a work-tree .gitattributes that sets eol=crlf beside a merged one that sets none', () => {
+    describe('When a changed skipped path is checked out', () => {
+      it('Then the path is converted by the work-tree one and the side copy is not', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        vi.spyOn(Math, 'random').mockReturnValue(LAST);
+        const attributes = await writeBlob(ctx, '# none\n');
+        const content = await writeBlob(ctx, 'a\nb\n');
+        await ctx.fs.write(
+          workPath(ctx, '.gitattributes'),
+          new TextEncoder().encode('* text eol=crlf\n'),
+        );
+
+        // Act
+        await sut(
+          ctx,
+          [entryOf('.gitattributes', attributes), entryOf('a/f', content, { skipWorktree: true })],
+          [entryOf('.gitattributes', attributes)],
+        );
+
+        // Assert
+        expect(await readWork(ctx, 'a/f')).toBe('a\r\nb\r\n');
+        expect(await readWork(ctx, `a/f${SIDE}`)).toBe('a\nb\n');
+      });
+    });
+  });
+
   describe('Given a changed skip-worktree entry absent from the work tree', () => {
     describe('When the skipped changes are checked out', () => {
       it('Then the path and its side copy hold the blob and the pair is reported', async () => {
