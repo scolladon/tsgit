@@ -470,6 +470,9 @@ const pickU3NoCommit: Row['run'] = (repo) =>
 const revertHead: Row['run'] = (repo) => kindOf(repo.revert.run({ commits: ['HEAD'] }));
 const REVERT_HEAD_GIT = ['revert', '--no-edit', 'HEAD'];
 
+const PICK_PAIR_GIT = ['cherry-pick', 'u3', 'u2'];
+const pickTwo: Row['run'] = (repo) => kindOf(repo.cherryPick.run({ commits: ['u3', 'u2'] }));
+
 const UNMERGED_ROWS: ReadonlyArray<Row> = [
   unmergedRow(
     ['a stopped cherry-pick', 'a pick runs over its unmerged files'],
@@ -560,6 +563,34 @@ const UNMERGED_ROWS: ReadonlyArray<Row> = [
     'stashStop',
     ['cherry-pick', '-n', 'u3'],
     pickU3NoCommit,
+    ['c'],
+  ),
+  unmergedRow(
+    ['a stopped cherry-pick', 'a sequence of picks runs over its unmerged files'],
+    'cherryStop',
+    PICK_PAIR_GIT,
+    pickTwo,
+    UNMERGED_FILES,
+  ),
+  unmergedRow(
+    ['a stopped revert', 'a sequence of picks runs over its unmerged files'],
+    'revertStop',
+    PICK_PAIR_GIT,
+    pickTwo,
+    ['c', 'm'],
+  ),
+  unmergedRow(
+    ['a stopped merge', 'a sequence of picks runs over its unmerged files'],
+    'mergeStop',
+    PICK_PAIR_GIT,
+    pickTwo,
+    UNMERGED_FILES,
+  ),
+  unmergedRow(
+    ['a stash apply that conflicts', 'a sequence of picks runs over its unmerged file'],
+    'stashStop',
+    PICK_PAIR_GIT,
+    pickTwo,
     ['c'],
   ),
 ];
@@ -786,7 +817,6 @@ const RESET_ROWS: ReadonlyArray<Row> = [
   ),
 ];
 
-const pickTwo: Row['run'] = (repo) => kindOf(repo.cherryPick.run({ commits: ['u3', 'u2'] }));
 const IN_PROGRESS_PICK = { code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' };
 
 interface LeftoverCommand {
