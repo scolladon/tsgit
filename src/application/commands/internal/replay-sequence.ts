@@ -101,12 +101,14 @@ export interface ReplayCommand {
   readonly labels: (source: ObjectId, subject: string) => MergeLabels;
   /**
    * What a `--no-commit` replay leaves for the next command: the draft message (with
-   * the conflicted paths when it stopped) and, for a revert, the stop marker.
+   * the conflicted paths when it stopped) and, for a revert, the stop marker. The opts
+   * carry `-x` into the draft.
    */
   readonly writeNoCommitMarkers: (
     ctx: Context,
     replayed: Replayed,
     conflicts: ReadonlyArray<MergeConflict> | undefined,
+    opts: SequencerOpts,
   ) => Promise<void>;
 }
 
@@ -361,14 +363,14 @@ export const resumeNoCommitReplay = async (
   try {
     const replayed = await accumulateReplays(ctx, lock, command, rest);
     if (replayed.kind === 'conflict') {
-      await command.writeNoCommitMarkers(ctx, replayed.replayed, replayed.conflicts);
+      await command.writeNoCommitMarkers(ctx, replayed.replayed, replayed.conflicts, resume.opts);
       const remaining = rest.slice(replayed.at);
       await stopSequence(ctx, command, { ...resume, remaining }, resume.opts);
       return noCommitConflict(replayed, rest.length);
     }
     await lock.commit(replayed.index.entries, 'replace');
     if (replayed.last !== undefined)
-      await command.writeNoCommitMarkers(ctx, replayed.last, undefined);
+      await command.writeNoCommitMarkers(ctx, replayed.last, undefined, resume.opts);
     await clearSequencer(ctx);
     return { kind: 'no-commit', sources: rest };
   } finally {

@@ -31,7 +31,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { cp, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { TsgitError } from '../../src/domain/error.js';
+import { TsgitError } from '../../src/domain/error.js';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
@@ -981,9 +981,37 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
         ['cherry-pick', '-n', 'u3'],
         ['commit', '-qm', 'given'],
       ],
-      ours: async (repo: Repository) => {
+      ours: async (repo: Repository, _dir: string) => {
         await repo.cherryPick.run({ commits: ['u3'], noCommit: true });
         await repo.commit({ message: 'given' });
+      },
+    },
+    {
+      label: 'cp2-origin-resume',
+      title: 'a refused -x sequence, its entry restored, then continued',
+      git: [
+        ['cherry-pick', '-n', 'x'],
+        ['cherry-pick', '-n', '-x', 'u3', 'u4'],
+        ['checkout', 'HEAD', '--', 'c'],
+        ['cherry-pick', '--continue'],
+      ],
+      ours: async (repo: Repository, dir: string) => {
+        runGitSteps(dir, [['cherry-pick', '-n', 'x']]);
+        try {
+          await repo.cherryPick.run({ commits: ['u3', 'u4'], noCommit: true, recordOrigin: true });
+          expect.unreachable('the unmerged index refuses the run');
+        } catch (error) {
+          expect(error).toBeInstanceOf(TsgitError);
+          if (error instanceof TsgitError)
+            expect(error.data).toMatchObject({
+              code: 'WORKING_TREE_DIRTY',
+              localChanges: ['c'],
+              untracked: [],
+            });
+        }
+        runGitSteps(dir, [['checkout', 'HEAD', '--', 'c']]);
+        const resumed = await repo.cherryPick.continue();
+        expect(resumed.kind).toBe('no-commit');
       },
     },
   ].flatMap((row) => [[row.label, row.title, row] as const]);
@@ -995,7 +1023,7 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
         const twins = copyTwins(seed, root, row.label);
         runGitSteps(twins.git, row.git);
         const repo = await openRepository({ cwd: twins.ours });
-        const sut = () => withFixedClock(() => row.ours(repo));
+        const sut = () => withFixedClock(() => row.ours(repo, twins.ours));
 
         // Act
         await sut();

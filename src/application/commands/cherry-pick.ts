@@ -134,8 +134,11 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
     return { baseTree, theirsTree: cData.tree };
   },
   labels: replayLabels,
-  writeNoCommitMarkers: (ctx, { cData }, conflicts) =>
-    writeMergeMsg(ctx, withConflictBlock(cData.message, conflicts)),
+  writeNoCommitMarkers: (ctx, { source, cData }, conflicts, opts) =>
+    writeMergeMsg(
+      ctx,
+      withConflictBlock(noCommitDraft(cData.message, source, opts.recordOrigin), conflicts),
+    ),
 };
 
 /** The draft, with git's `# Conflicts:` block when the replay stopped on some. */
@@ -246,6 +249,10 @@ const appendCherryPickOrigin = (message: string, source: ObjectId): string =>
 /** The message a pick will commit: the source message, optionally `-x`-stamped. */
 const messageDraft = (message: string, source: ObjectId, recordOrigin: boolean): string =>
   recordOrigin ? appendCherryPickOrigin(message, source) : message;
+
+/** git's no-commit MERGE_MSG: the source message, `-x`-stamped and ending in a newline. */
+const noCommitDraft = (message: string, source: ObjectId, recordOrigin: boolean): string =>
+  recordOrigin ? `${appendCherryPickOrigin(message, source)}\n` : message;
 
 /** Build the new commit: preserved author + message, current committer, single parent. */
 const createPickCommit = async (

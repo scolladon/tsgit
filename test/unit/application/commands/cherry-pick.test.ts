@@ -4,6 +4,7 @@ import { add } from '../../../../src/application/commands/add.js';
 import { branchCreate } from '../../../../src/application/commands/branch.js';
 import { checkout } from '../../../../src/application/commands/checkout.js';
 import {
+  type CherryPickRunInput,
   cherryPickAbort,
   cherryPickContinue,
   cherryPickRun,
@@ -2423,11 +2424,12 @@ describe('cherryPick resume — a refused --no-commit sequence', () => {
   /** The refused `-n` run of `commits`, then the unmerged entry resolved to HEAD's content. */
   const refusedNoCommit = async (
     pick: (seed: { c1: ObjectId; feature: ObjectId }) => ReadonlyArray<ObjectId>,
+    extra: Pick<CherryPickRunInput, 'recordOrigin'> = {},
   ) => {
     const seed = await seedRange();
     await leaveUnmergedIndex(seed.ctx, seed.c1);
     const commits = pick(seed);
-    await cherryPickRun(seed.ctx, { commits, noCommit: true }).catch(() => undefined);
+    await cherryPickRun(seed.ctx, { commits, noCommit: true, ...extra }).catch(() => undefined);
     return { ...seed, commits };
   };
 
@@ -2465,6 +2467,26 @@ describe('cherryPick resume — a refused --no-commit sequence', () => {
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe('c2 add g\n');
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the refused -x no-commit sequence, its unmerged entry resolved to HEAD', () => {
+    describe('When it continues', () => {
+      it("Then MERGE_MSG is the second pick's message, a blank line, the footer naming it, and one newline", async () => {
+        // Arrange
+        const { ctx, feature } = await refusedNoCommit((seed) => [seed.c1, seed.feature], {
+          recordOrigin: true,
+        });
+        await resolveToHead(ctx);
+
+        // Act
+        await cherryPickContinue(ctx);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+          `c2 add g\n\n(cherry picked from commit ${feature})\n`,
+        );
       });
     });
   });
