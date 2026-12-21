@@ -5985,6 +5985,46 @@ npx vitest run test/unit/application/commands/internal/apply-sparse-checkout.tes
 
 `feat(sparse-checkout): remove tracked directories out of the cone, report those untracked files keep`
 
+## Part C5m.2b — a path behind a symlink to a file is not absent to a sparse verb
+
+### Context
+
+A fold found by C5m.2's probes (R-1486). Files (4):
+
+- `src/application/commands/internal/apply-sparse-checkout.ts` — the presence probe of a leaving
+  entry (`lstatIfReachable`, which folds ENOTDIR into absent; read on disk).
+- `test/unit/application/commands/internal/apply-sparse-checkout.test.ts`
+- `test/integration/sparse-checkout-flag-out-interop.test.ts`
+- `test/integration/sparse-checkout-twin-fixtures.ts` — a `linkedFile` state.
+
+**Proof on disk (C5m.2's probe).** Seed `full`, tracked `other/o2`; replace the directory `other`
+with a symlink to a regular file; run a cone set that leaves `other`. git 2.56.1 lists `other/o2`
+as not up to date, exit 0, and keeps the entry without the bit; tsgit reports `retained: []` and
+flags it as if the file were absent. Probe the whole dump first (the index bits of `other/o2`, the
+link left in place, the warning) and let the row follow git.
+
+### TDD steps
+
+1. RED interop row: `setCone` over `full` with the `linkedFile` state, whole state and report
+   against git's. GUARD rows: a dangling link and a link to a directory keep their current rows.
+2. RED unit row: a leaving entry whose leading component is a link to a file is retained, not
+   flagged as absent.
+3. GREEN: tell a leading component that is not a directory apart from an absent path in the
+   presence probe of a leaving entry, the way git's up-to-date check does.
+
+### Gate
+
+```bash
+npx vitest run test/unit/application/commands/internal/apply-sparse-checkout.test.ts test/integration/sparse-checkout-flag-out-interop.test.ts test/integration/sparse-checkout-uptodate-interop.test.ts \
+  && npm run check:types \
+  && ./node_modules/.bin/biome check src/application/commands/internal/apply-sparse-checkout.ts test/unit/application/commands/internal/apply-sparse-checkout.test.ts test/integration/sparse-checkout-flag-out-interop.test.ts test/integration/sparse-checkout-twin-fixtures.ts \
+  && npm run check:spelling && npm run check:test-pyramid && npm run check:dead-code
+```
+
+### Commit
+
+`fix(sparse-checkout): keep a path behind a symlink to a file as not up to date, as git does`
+
 ## Part C5m.3 — bench the cone cleanup against a floor twin
 
 ### Context
