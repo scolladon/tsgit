@@ -244,11 +244,13 @@ const WHOLE_TREE_PATHSPEC = '.';
 /** `force` is git's `-f`: no ignore rule applies, so nothing is ever ignored. */
 const NEVER_IGNORED: IgnorePredicate = () => false;
 
-const repoIgnoreOf = (
-  ctx: Context,
-  opts: AddOptions,
-): Promise<IgnorePredicate> | IgnorePredicate =>
-  opts.force === true ? NEVER_IGNORED : buildRepoIgnorePredicate(ctx);
+/** The ignore predicate, built once the command holds the index its ignore rules may fall back on. */
+type IgnoreFor = (index: {
+  readonly entries: ReadonlyArray<IndexEntry>;
+}) => Promise<IgnorePredicate> | IgnorePredicate;
+
+const repoIgnoreOf = (ctx: Context, opts: AddOptions): IgnoreFor =>
+  opts.force === true ? () => NEVER_IGNORED : (index) => buildRepoIgnorePredicate(ctx, index);
 
 const WHOLE_TREE_MATCHER = resolvePathspec([WHOLE_TREE_PATHSPEC]).matcher;
 
@@ -319,9 +321,9 @@ const stageUnderLock = async (
   await assertNoSymlinkedLeadingPath(ctx, resolved.symlinkScanTargets);
   const walks = resolved.hasGlob || holdsExclusion(resolved.matcher);
   const stats = walks ? undefined : await literalStats(ctx, resolved.literalMustMatch);
-  const repoIgnore = await repoIgnoreOf(ctx, opts);
-  if (stats !== undefined) return addLiteralOnly(held, resolved, stats, repoIgnore, scope);
-  return addByPathspec(held, resolved, repoIgnore, scope);
+  const ignoreFor = repoIgnoreOf(ctx, opts);
+  if (stats !== undefined) return addLiteralOnly(held, resolved, stats, ignoreFor, scope);
+  return addByPathspec(held, resolved, ignoreFor, scope);
 };
 
 const holdsExclusion = (matcher: Pathspec): boolean => matcher.some((entry) => entry.negated);
@@ -330,12 +332,13 @@ const addLiteralOnly = async (
   { ctx, lock }: HeldIndex,
   resolved: CommandPathspec,
   stats: LiteralStats,
-  repoIgnore: IgnorePredicate,
+  ignoreFor: IgnoreFor,
   scope: ConversionScope,
 ): Promise<AddResult> => {
   const ensurePromisorConfigValid = createPromisorGuard(ctx);
   const { indexRules, modeDonors, unmergedStages, stageZeroBeside, sorted, ...state } =
     await readExistingEntries(ctx);
+  const repoIgnore = await ignoreFor({ entries: sorted });
   const staging = {
     ctx,
     scope: { ...scope, indexRules, modeDonors },
@@ -1002,13 +1005,13 @@ const dispatchWalkEntry = <T extends Named, R>(
 const addByPathspec = async (
   { ctx, lock }: HeldIndex,
   { matcher, positives }: CommandPathspec,
-  repoIgnore: IgnorePredicate,
+  ignoreFor: IgnoreFor,
   scope: ConversionScope,
 ): Promise<AddResult> => {
   const ensurePromisorConfigValid = createPromisorGuard(ctx);
   const staged = await stageIgnoredWalk(
     ctx,
-    repoIgnore,
+    ignoreFor,
     { matcher, positives },
     scope,
     ensurePromisorConfigValid,
@@ -1427,7 +1430,7 @@ interface WalkStaging {
 /** Read the index, then stage every walked entry `ignore` keeps. */
 const stageIgnoredWalk = async (
   ctx: Context,
-  repoIgnore: IgnorePredicate,
+  ignoreFor: IgnoreFor,
   { matcher, positives }: Pick<CommandPathspec, 'matcher' | 'positives'>,
   scope: ConversionScope,
   ensurePromisorConfigValid: PromisorGuard,
@@ -1441,6 +1444,7 @@ const stageIgnoredWalk = async (
     indexRules,
     modeDonors,
   } = await readExistingEntries(ctx);
+  const repoIgnore = await ignoreFor({ entries: sorted });
   const tracker = trackPositives(matcher, positives);
   const { exclusion } = scope;
   const verdicts = verdictsBesideSkipWorktree(existing, (path) => tracker.observe(path), exclusion);
@@ -1830,12 +1834,12 @@ export const addAll = async (
   givenScope?: ConversionScope,
 ): Promise<AddResult> => {
   const scope = givenScope ?? (await buildConversionScope(ctx));
-  const ignore = ignoreOverride ?? (await buildRepoIgnorePredicate(ctx));
   const lock = await acquireIndexLock(ctx);
   const ensurePromisorConfigValid = createPromisorGuard(ctx);
   try {
     const state = await readExistingEntries(ctx);
     const { entries: existing, sorted } = state;
+    const ignore = ignoreOverride ?? (await buildRepoIgnorePredicate(ctx, { entries: sorted }));
     const seen = new Set<IndexPathKey>();
     const repositories = embeddedRepositories(ctx, sorted);
     const { reached, outside } = await walkEverything(

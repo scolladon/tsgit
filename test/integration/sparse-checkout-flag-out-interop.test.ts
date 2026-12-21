@@ -131,7 +131,17 @@ const NON_CONE_VERBS = [
   [COMMANDS.reapplyNonCone, 'nonConeWide'],
 ] as const;
 
+const CONE_IGNORE_ROWS = rowsWith(
+  [
+    [COMMANDS.setCone, 'full'],
+    [COMMANDS.reapplyCone, 'wide'],
+  ],
+  [['trackedIgnore']],
+  'settled',
+).filter(onThisPlatform);
+
 const CLEANUP_ROWS = [
+  ...CONE_IGNORE_ROWS,
   ...rowsWith(LEAVING, LEAVING_OTHER_STATES, 'settled'),
   ...rowsWith(LEAVING_DEEP, LEAVING_DEEP_STATES, 'settled'),
   ...rowsWith(NARROW_VERBS, DEEP_NARROW_STATES, 'settled'),
@@ -266,6 +276,23 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout flag-out interop', { timeout: 6
         const id = idOfBytes(result.gitRepo);
         expect(holdsObject(result.gitRepo, id)).toBe(false);
         expect(holdsObject(result.tsgitRepo, id)).toBe(false);
+      });
+    });
+  });
+
+  describe.each(CONE_IGNORE_ROWS)('Given $label', (row) => {
+    describe('When both tools run it', () => {
+      it('Then both remove the directory with its ignored file and report no directory kept', async () => {
+        // Arrange
+        const sut = cache;
+
+        // Act
+        const result = await sut.run(row);
+
+        // Assert
+        expect(existsSync(join(result.gitRepo, 'other'))).toBe(false);
+        expect(existsSync(join(result.tsgitRepo, 'other'))).toBe(false);
+        expect(sparseReport(result.tsgit)).not.toHaveProperty('untrackedDirectories');
       });
     });
   });

@@ -1,3 +1,4 @@
+import type { IndexEntry } from '../../../domain/git-index/index-entry.js';
 import type { IgnoreLevel, IgnoreRuleset } from '../../../domain/ignore/index.js';
 import {
   chainExclusion,
@@ -5,11 +6,19 @@ import {
   parentDirectoryOf,
   type VerboseMatch,
 } from '../../../domain/ignore/matcher-stack.js';
-import type { FilePath } from '../../../domain/objects/object-id.js';
+import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../config-read.js';
 import type { IgnorePredicate } from './ignore-predicate.js';
-import { readGitignore, readGlobalExcludes, readInfoExclude } from './read-gitignore.js';
+import { lazily } from './lazily.js';
+import {
+  readGitignore,
+  readGitignoreBlob,
+  readGlobalExcludes,
+  readInfoExclude,
+  readSkippedGitignoreIds,
+  skippedGitignoreIds,
+} from './read-gitignore.js';
 
 export interface IgnoreEvaluator {
   /** Base levels available before the walk begins (global → info → repo-root, in order). */
@@ -39,23 +48,48 @@ export const readStandardExcludes = async (ctx: Context): Promise<StandardExclud
   return { caseFold, levels };
 };
 
+/** An index a caller already holds, so the ignore reader need not read it again. */
+export interface HeldIndex {
+  readonly entries: ReadonlyArray<IndexEntry>;
+}
+
+type SkippedIds = () => Promise<ReadonlyMap<string, ObjectId>>;
+
+/** git reads a .gitignore the work tree lacks from the index, but only a stage-0 entry flagged skip-worktree gives rules. */
+const readFromIndex = async (
+  ctx: Context,
+  skipped: SkippedIds,
+  dir: FilePath | '',
+  caseFold: boolean,
+): Promise<IgnoreRuleset | undefined> => {
+  const id = (await skipped()).get(dir === '' ? '.gitignore' : `${dir}/.gitignore`);
+  return id === undefined ? undefined : readGitignoreBlob(ctx, id, { caseFold });
+};
+
 /**
  * Build an `IgnoreEvaluator` from the four repository-wide ignore sources.
  * Per-directory `.gitignore` files are NOT loaded eagerly —
  * the ignore session loads them on demand, one leading directory at a
  * time, so nothing at or beneath an excluded directory is ever read.
- * A caller that already read the standard excludes hands them in.
+ * A caller that already read the standard excludes hands them in; one that
+ * already holds the index hands that in too.
  */
 export const buildIgnoreEvaluator = async (
   ctx: Context,
   standard?: StandardExcludes,
+  index?: HeldIndex,
 ): Promise<IgnoreEvaluator> => {
   const { caseFold, levels } = standard ?? (await readStandardExcludes(ctx));
+  const skipped = lazily(() =>
+    index === undefined
+      ? readSkippedGitignoreIds(ctx)
+      : Promise.resolve(skippedGitignoreIds(index.entries)),
+  );
+  const loadDirRules = async (dir: FilePath | ''): Promise<IgnoreRuleset | undefined> =>
+    (await readGitignore(ctx, dir, { caseFold })) ?? readFromIndex(ctx, skipped, dir, caseFold);
   const base = [...levels];
-  const root = await readGitignore(ctx, '', { caseFold });
+  const root = await loadDirRules('');
   if (root !== undefined) base.push({ basedir: '', rules: root, kind: 'gitignore' });
-  const loadDirRules = (dir: FilePath | ''): Promise<IgnoreRuleset | undefined> =>
-    readGitignore(ctx, dir, { caseFold });
   return { base, loadDirRules };
 };
 
@@ -120,8 +154,9 @@ const chainOf = (state: SessionState, directory: FilePath | ''): ChainOutcome =>
 export const createIgnoreSession = async (
   ctx: Context,
   standard?: StandardExcludes,
+  index?: HeldIndex,
 ): Promise<IgnoreSession> => {
-  const evaluator = await buildIgnoreEvaluator(ctx, standard);
+  const evaluator = await buildIgnoreEvaluator(ctx, standard, index);
   const state: SessionState = {
     evaluator,
     stack: [...evaluator.base],
@@ -143,8 +178,11 @@ export const createIgnoreSession = async (
  * every call: a path beneath an excluded directory is ignored, and nothing at or beneath that
  * directory is read.
  */
-export const buildRepoIgnorePredicate = async (ctx: Context): Promise<IgnorePredicate> => {
-  const session = await createIgnoreSession(ctx);
+export const buildRepoIgnorePredicate = async (
+  ctx: Context,
+  index?: HeldIndex,
+): Promise<IgnorePredicate> => {
+  const session = await createIgnoreSession(ctx, undefined, index);
   return async (path, isDirectory) =>
     (await session.match(path, isDirectory)).verdict === 'ignored';
 };

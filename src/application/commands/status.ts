@@ -534,7 +534,7 @@ const scanUntracked = async (
   index: GitIndex,
   trackedPaths: ReadonlySet<IndexPathKey>,
 ): Promise<FilePath[]> => {
-  const ignore = pruneGitlinkDirectories(await buildRepoIgnorePredicate(ctx), index.entries);
+  const ignore = pruneGitlinkDirectories(await buildRepoIgnorePredicate(ctx, index), index.entries);
   const repositories = embeddedRepositories(ctx, index.entries);
   const untracked: FilePath[] = [];
   for await (const entry of walkWorkingTree(ctx, {

@@ -6,9 +6,16 @@ import {
   readInfoExclude,
 } from '../../../../../src/application/commands/internal/read-gitignore.js';
 import { __resetConfigCacheForTests } from '../../../../../src/application/primitives/config-read.js';
+import {
+  readGitignoreBlob,
+  skippedGitignoreIds,
+} from '../../../../../src/application/primitives/internal/read-gitignore.js';
 import { MAX_GITIGNORE_BYTES } from '../../../../../src/application/primitives/types.js';
+import { writeObject } from '../../../../../src/application/primitives/write-object.js';
+import { type IndexEntry, skipWorktreeEntry } from '../../../../../src/domain/git-index/index.js';
 import { TsgitError } from '../../../../../src/domain/index.js';
-import type { FilePath } from '../../../../../src/domain/objects/object-id.js';
+import { FILE_MODE } from '../../../../../src/domain/objects/file-mode.js';
+import type { FilePath, ObjectId } from '../../../../../src/domain/objects/object-id.js';
 
 afterEach(() => __resetConfigCacheForTests());
 
@@ -374,6 +381,133 @@ describe('readGlobalExcludes', () => {
 
         // Assert
         expect(result).toHaveLength(1);
+      });
+    });
+  });
+});
+
+const BLOB_ID = '0123456789012345678901234567890123456789' as ObjectId;
+
+const flagged = (path: string, mode: IndexEntry['mode'] = FILE_MODE.REGULAR): IndexEntry =>
+  skipWorktreeEntry({ path: path as FilePath, id: BLOB_ID, mode });
+
+const withFlags = (entry: IndexEntry, flags: Partial<IndexEntry['flags']>): IndexEntry => ({
+  ...entry,
+  flags: { ...entry.flags, ...flags },
+});
+
+const SKIPPED_ROWS: ReadonlyArray<{
+  readonly title: string;
+  readonly entry: IndexEntry;
+  readonly included: boolean;
+}> = [
+  {
+    title: 'a flagged stage-0 other/.gitignore',
+    entry: flagged('other/.gitignore'),
+    included: true,
+  },
+  { title: 'the flagged root .gitignore', entry: flagged('.gitignore'), included: true },
+  { title: 'a flagged nested a/b/.gitignore', entry: flagged('a/b/.gitignore'), included: true },
+  {
+    title: 'an unflagged other/.gitignore',
+    entry: withFlags(flagged('other/.gitignore'), { skipWorktree: false }),
+    included: false,
+  },
+  {
+    title: 'a flagged stage-2 other/.gitignore',
+    entry: withFlags(flagged('other/.gitignore'), { stage: 2 }),
+    included: false,
+  },
+  {
+    title: 'a flagged gitlink at g/.gitignore',
+    entry: flagged('g/.gitignore', FILE_MODE.GITLINK),
+    included: false,
+  },
+  { title: 'a flagged x/foo.gitignore', entry: flagged('x/foo.gitignore'), included: false },
+  { title: 'a flagged other/o2', entry: flagged('other/o2'), included: false },
+];
+
+describe('skippedGitignoreIds', () => {
+  describe.each(SKIPPED_ROWS)('Given $title', ({ entry, included }) => {
+    describe('When the ids are collected', () => {
+      it(`Then it is ${included ? 'included' : 'excluded'}`, () => {
+        // Arrange
+        const entries = [entry];
+        const sut = skippedGitignoreIds;
+
+        // Act
+        const result = sut(entries);
+
+        // Assert
+        expect([...result]).toEqual(included ? [[entry.path, BLOB_ID]] : []);
+      });
+    });
+  });
+});
+
+describe('readGitignoreBlob', () => {
+  const blobOf = (ctx: Awaited<ReturnType<typeof seed>>, text: string): Promise<ObjectId> =>
+    writeObject(ctx, {
+      type: 'blob',
+      id: '' as ObjectId,
+      content: new TextEncoder().encode(text),
+    });
+
+  describe('Given a blob above the size cap', () => {
+    describe('When read', () => {
+      it('Then it refuses with the size and the limit', async () => {
+        // Arrange
+        const ctx = await seed();
+        const id = await blobOf(ctx, 'a'.repeat(MAX_GITIGNORE_BYTES + 1));
+
+        const sut = readGitignoreBlob;
+
+        // Act
+        const result = await expectError(() => sut(ctx, id, {}), 'GITIGNORE_FILE_TOO_LARGE');
+
+        // Assert
+        expect(result.data).toEqual({
+          code: 'GITIGNORE_FILE_TOO_LARGE',
+          path: '.gitignore',
+          size: MAX_GITIGNORE_BYTES + 1,
+          limit: MAX_GITIGNORE_BYTES,
+        });
+      });
+    });
+  });
+
+  describe('Given an id not in the store', () => {
+    describe('When read', () => {
+      it('Then it gives no rules', async () => {
+        // Arrange
+        const ctx = await seed();
+
+        const sut = readGitignoreBlob;
+
+        // Act
+        const result = await sut(ctx, BLOB_ID, {});
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a blob holding one pattern', () => {
+    describe('When read', () => {
+      it('Then it gives that rule', async () => {
+        // Arrange
+        const ctx = await seed();
+        const id = await blobOf(ctx, '*.tmp\n');
+
+        const sut = readGitignoreBlob;
+
+        // Act
+        const result = await sut(ctx, id, {});
+
+        // Assert
+        expect(result).toHaveLength(1);
+        expect(result?.[0]?.pattern).toBe('*.tmp');
       });
     });
   });
