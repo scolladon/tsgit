@@ -36,6 +36,7 @@ const QUIET_CONFIG = ['-c', 'core.editor=true', '-c', 'commit.gpgsign=false'];
 
 const STATE_FILES = [
   'MERGE_MSG',
+  'SQUASH_MSG',
   'CHERRY_PICK_HEAD',
   'REVERT_HEAD',
   'AUTO_MERGE',

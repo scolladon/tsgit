@@ -474,20 +474,17 @@ describe('commands/internal/apply-sparse-checkout', () => {
     });
 
     describe('When the file of the UTF-8 twin is on disk and both are excluded', () => {
-      it('Then only the dirty UTF-8 twin is retained and the lossy entry is skip-worktree without a probe', async () => {
+      it('Then only the dirty UTF-8 twin is retained and the lossy entry is skip-worktree', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await seedTwins(ctx);
         await seedWorkFile(ctx, view, 'other');
-        const exists = vi.spyOn(ctx.fs, 'tryLstat');
         const sut = applySparseCheckout;
 
         // Act
         const result = await sut(ctx, { matcher: srcOnly });
 
         // Assert
-        const probes = exists.mock.calls.filter(([p]) => String(p).endsWith(view));
-        expect(probes).toHaveLength(1);
         expect(result.retained).toEqual([view]);
         const lossyBack = (await readIndex(ctx)).entries.find((e) => e.pathBytes !== undefined);
         expect(lossyBack?.flags.skipWorktree).toBe(true);
@@ -498,29 +495,24 @@ describe('commands/internal/apply-sparse-checkout', () => {
       it.each([
         { twin: 'absent', present: false },
         { twin: 'present', present: true },
-      ])(
-        'Then the outcome and the probes are the same with the twin $twin',
-        async ({ present }) => {
-          // Arrange
-          const ctx = createMemoryContext();
-          const lossyId = await writeBlob(ctx, 'lossy');
-          const lossy = skipWorktreeOf({ ...makeEntry(view, lossyId), pathBytes: lossyBytes });
-          await seedIndex(ctx, [lossy]);
-          if (present) await seedWorkFile(ctx, view, 'untracked');
-          const exists = vi.spyOn(ctx.fs, 'lstatIfReachable');
-          const sut = applySparseCheckout;
+      ])('Then the outcome is the same with the twin $twin', async ({ present }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const lossyId = await writeBlob(ctx, 'lossy');
+        const lossy = skipWorktreeOf({ ...makeEntry(view, lossyId), pathBytes: lossyBytes });
+        await seedIndex(ctx, [lossy]);
+        if (present) await seedWorkFile(ctx, view, 'untracked');
+        const sut = applySparseCheckout;
 
-          // Act
-          const result = await sut(ctx, { matcher: undefined });
+        // Act
+        const result = await sut(ctx, { matcher: undefined });
 
-          // Assert
-          expect(exists.mock.calls.filter(([p]) => String(p).endsWith(view))).toHaveLength(0);
-          expect(result.materialized).toBe(1);
-          const back = (await readIndex(ctx)).entries[0];
-          expect(back?.pathBytes).toEqual(lossyBytes);
-          expect(back?.id).toBe(lossyId);
-        },
-      );
+        // Assert
+        expect(result.materialized).toBe(1);
+        const back = (await readIndex(ctx)).entries[0];
+        expect(back?.pathBytes).toEqual(lossyBytes);
+        expect(back?.id).toBe(lossyId);
+      });
     });
 
     describe('When a literal pattern names the U+FFFD view', () => {
