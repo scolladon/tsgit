@@ -22,6 +22,7 @@ import { writeRevertHead } from '../../../../src/application/commands/internal/r
 import {
   clearSequencer,
   readAbortSafety,
+  readSequencerHead,
   readSequencerTodo,
   writeAbortSafety,
   writeSequencerTodo,
@@ -1375,6 +1376,70 @@ describe('cherryPickRun', () => {
         expect(result.kind).toBe('conflict');
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a no-commit run of three commits whose second conflicts', () => {
+    /** c1 is clean, the feature tip conflicts, and a third commit follows it. */
+    const stoppedAtSecond = async () => {
+      const seed = await seedCleanThenConflict();
+      await checkout(seed.ctx, { rev: 'feature' });
+      await seed.ctx.fs.writeUtf8(work(seed.ctx, 'z.txt'), 'z\n');
+      await add(seed.ctx, ['z.txt']);
+      const third = (await commit(seed.ctx, { message: 'c3 add z', author: FEAT_AUTHOR })).id;
+      await checkout(seed.ctx, { rev: 'main' });
+      const commits = [seed.c1, seed.feature, third];
+      const result = await cherryPickRun(seed.ctx, { commits, noCommit: true });
+      return { ...seed, third, commits, result };
+    };
+
+    describe('When it returns', () => {
+      it('Then the sequencer todo holds the stopped commit and the third, opts holds no-commit, and head and abort-safety are written', async () => {
+        // Arrange
+        const sut = stoppedAtSecond;
+
+        // Act
+        const { ctx, feature, third, result } = await sut();
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        const sequencer = `${ctx.layout.gitDir}/sequencer`;
+        expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toBe(
+          `pick ${feature} c2 change s\npick ${third} c3 add z\n`,
+        );
+        expect(await ctx.fs.readUtf8(`${sequencer}/opts`)).toBe('[options]\n\tno-commit = true\n');
+        const main = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        expect(await readSequencerHead(ctx)).toBe(main);
+        expect(await readAbortSafety(ctx)).toBe(main);
+      });
+    });
+
+    describe('When a no-commit sequence runs over the sequencer it left', () => {
+      it('Then it throws OPERATION_IN_PROGRESS for the cherry-pick', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await stoppedAtSecond();
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [c1, feature], noCommit: true }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' });
+      });
+    });
+
+    describe('When a committing sequence runs over the sequencer it left', () => {
+      it('Then it throws OPERATION_IN_PROGRESS for the cherry-pick', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await stoppedAtSecond();
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [c1, feature] }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' });
       });
     });
   });

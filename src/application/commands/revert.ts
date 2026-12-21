@@ -295,9 +295,11 @@ export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<Re
     { ...REVERT_SEQUENCER_OPTS, noCommit },
   );
   if (noCommit)
-    return runNoCommitReplay(ctx, REVERT_COMMAND, todo).catch((failure: unknown) =>
-      touchAbortSafetyThenRethrow(ctx, failure, seq, ourId),
-    );
+    return runNoCommitReplay(ctx, REVERT_COMMAND, todo, {
+      seq,
+      opts: { ...REVERT_SEQUENCER_OPTS, noCommit },
+      currentHead: ourId,
+    }).catch((failure: unknown) => touchAbortSafetyThenRethrow(ctx, failure, seq, ourId));
   return runSequence(ctx, todo, ourId, seq);
 };
 

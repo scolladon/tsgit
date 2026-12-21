@@ -320,19 +320,23 @@ const readReplayed = async (
 
 /**
  * `-n` / `--no-commit`: apply each replay to the index + working tree,
- * accumulating across the list, without creating any commit. Unlike git, a fresh
- * run writes no `MERGE_MSG` / `REVERT_HEAD`, and a conflict in a multi-pick run
- * leaves no `sequencer/` to resume.
+ * accumulating across the list, without creating any commit. A conflict in a
+ * multi-pick run keeps the sequencer from the stopped commit on, to resume from.
  */
 export const runNoCommitReplay = async (
   ctx: Context,
   command: ReplayCommand,
   todo: ReadonlyArray<ObjectId>,
+  resume: NoCommitResume,
 ): Promise<NoCommitResult> => {
   const lock = await acquireIndexLock(ctx);
   try {
     const replayed = await accumulateReplays(ctx, lock, command, todo);
-    if (replayed.kind === 'conflict') return noCommitConflict(replayed, todo.length);
+    if (replayed.kind === 'conflict') {
+      const remaining = todo.slice(replayed.at);
+      await stopSequence(ctx, command, { ...resume, remaining }, resume.opts);
+      return noCommitConflict(replayed, todo.length);
+    }
     await lock.commit(replayed.index.entries, 'replace');
     return { kind: 'no-commit', sources: todo };
   } finally {

@@ -839,6 +839,32 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
         await repo.commit({ message: 'given' });
       },
     },
+    {
+      label: 'rvN-abort',
+      title: 'a stopped no-commit revert sequence, aborted',
+      git: [
+        ['revert', '-n', 'HEAD', 'HEAD~2'],
+        ['revert', '--abort'],
+      ],
+      ours: async (repo: Repository) => {
+        const stopped = await repo.revert.run({ commits: ['HEAD', 'HEAD~2'], noCommit: true });
+        expect(stopped.kind).toBe('conflict');
+        await repo.revert.abort();
+      },
+    },
+    {
+      label: 'rvNX-abort',
+      title: 'a no-commit revert sequence stopped on its first revert, aborted',
+      git: [
+        ['revert', '-n', 'HEAD~2', 'HEAD~1'],
+        ['revert', '--abort'],
+      ],
+      ours: async (repo: Repository) => {
+        const stopped = await repo.revert.run({ commits: ['HEAD~2', 'HEAD~1'], noCommit: true });
+        expect(stopped.kind).toBe('conflict');
+        await repo.revert.abort();
+      },
+    },
   ].flatMap((row) => [[row.label, row.title, row] as const]);
 
   describe.each(ROWS)('Given %s, %s', (_label, _title, row) => {

@@ -1014,6 +1014,33 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
         expect(resumed.kind).toBe('no-commit');
       },
     },
+    {
+      label: 'cpNX-abort',
+      title: 'a stopped no-commit sequence, aborted',
+      git: [
+        ['cherry-pick', '-n', 'u3', 'x', 'u4'],
+        ['cherry-pick', '--abort'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        const stopped = await repo.cherryPick.run({ commits: ['u3', 'x', 'u4'], noCommit: true });
+        expect(stopped.kind).toBe('conflict');
+        await repo.cherryPick.abort();
+      },
+    },
+    {
+      label: 'cpNX-skip',
+      title: 'a stopped no-commit sequence, skipped',
+      git: [
+        ['cherry-pick', '-n', 'u3', 'x', 'u4'],
+        ['cherry-pick', '--skip'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        const stopped = await repo.cherryPick.run({ commits: ['u3', 'x', 'u4'], noCommit: true });
+        expect(stopped.kind).toBe('conflict');
+        const skipped = await repo.cherryPick.skip();
+        expect(skipped.kind).toBe('no-commit');
+      },
+    },
   ].flatMap((row) => [[row.label, row.title, row] as const]);
 
   describe.each(ROWS)('Given %s, %s', (_label, _title, row) => {

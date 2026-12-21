@@ -340,9 +340,11 @@ export const cherryPickRun = async (
     { ...sequencerOptsOf(opts), noCommit },
   );
   if (noCommit)
-    return runNoCommitReplay(ctx, CHERRY_PICK_COMMAND, todo).catch((failure: unknown) =>
-      touchAbortSafetyThenRethrow(ctx, failure, seq, ourId),
-    );
+    return runNoCommitReplay(ctx, CHERRY_PICK_COMMAND, todo, {
+      seq,
+      opts: { ...sequencerOptsOf(opts), noCommit },
+      currentHead: ourId,
+    }).catch((failure: unknown) => touchAbortSafetyThenRethrow(ctx, failure, seq, ourId));
   return runSequence(ctx, todo, ourId, opts, seq);
 };
 
