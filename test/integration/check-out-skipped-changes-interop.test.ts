@@ -16,12 +16,14 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { cp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StashApplyResult, StashPopResult } from '../../src/application/commands/stash.js';
@@ -748,9 +750,329 @@ const SIDE_COPY_ROWS: ReadonlyArray<Row> = SIDE_COPIES.flatMap((one) =>
   })),
 );
 
-const ROWS: ReadonlyArray<Row> = [...MATRIX_ROWS, ...AUTOSTASH_ROWS, ...SIDE_COPY_ROWS].filter(
-  (row) => POSIX || row.seed.posixOnly !== true,
+/* ---- the indexed apply ---- */
+
+const INDEXED: ReadonlyArray<SkippedConsumer> = [
+  {
+    command: 'stash apply --index',
+    git: ['stash', 'apply', '--index'],
+    run: (repo) => repo.stash.apply({ restoreIndex: true }).then(stashOutcome),
+    reportsMovedAside: true,
+  },
+  {
+    command: 'stash pop --index',
+    git: ['stash', 'pop', '--index'],
+    run: (repo) => repo.stash.pop({ restoreIndex: true }).then(stashOutcome),
+    reportsMovedAside: true,
+  },
+];
+
+const stage = (dir: string, name: string, text: string): void => {
+  put(dir, name, text);
+  git(dir, 'add', name);
+};
+
+const stashRefused = (paths: ReadonlyArray<string>): Row['expected'] => [
+  128,
+  { code: 'STASH_APPLY_WOULD_OVERWRITE', paths, localChanges: paths, untracked: [] },
+];
+
+/** `p` staged as `y`, stashed, then flagged and removed. */
+const stagedAndHidden = (dir: string): void => {
+  BASE_NONE(dir);
+  stage(dir, 'p', WHY);
+  stashThenHide(dir, 'p');
+};
+
+/** `p` staged as `y` and stashed; `afterCopy` flags it once the copy has refreshed. */
+const stagedThenFlagged = (dir: string): void => {
+  BASE_NONE(dir);
+  stage(dir, 'p', WHY);
+  git(dir, 'stash', 'push', '-q');
+};
+
+const flagP = (dir: string): void => flag(dir, 'p');
+
+const flagThenEdit = (text: string) => (dir: string) => {
+  flagP(dir);
+  put(dir, 'p', text);
+};
+
+/** A path outside the cone, committed as `x`, then changed by `change`, stashed and left outside. */
+const outsideCone =
+  (change: (dir: string) => void, narrow: ReadonlyArray<string>) => (dir: string) => {
+    BASE_NONE(dir);
+    put(dir, 's/p', 'x\n');
+    commitAll(dir, 'outside');
+    change(dir);
+    git(dir, 'stash', 'push', '-q');
+    git(dir, 'sparse-checkout', ...narrow);
+  };
+
+/** The ledger shape: `a/f` staged as `f2` over a work tree holding `held`, `a` outside the cone. */
+const ledgerShape = (held: string, narrow: ReadonlyArray<string>) => (dir: string) => {
+  BASE_NONE(dir);
+  put(dir, 'a/f', 'f0\n');
+  put(dir, 'b/x', 'b\n');
+  commitAll(dir, 'dirs');
+  git(dir, 'sparse-checkout', ...narrow);
+  git(dir, 'update-index', '--no-skip-worktree', 'a/f');
+  put(dir, 'a/f', held);
+  const outside = mkdtempSync(path.join(tmpdir(), 'staged-blob-'));
+  writeFileSync(path.join(outside, 'blob'), 'f2\n');
+  const id = git(dir, 'hash-object', '-w', path.join(outside, 'blob')).trim();
+  rmSync(outside, { recursive: true, force: true });
+  git(dir, 'update-index', '--cacheinfo', `100644,${id},a/f`);
+  git(dir, 'stash', 'push', '-q');
+};
+
+const CONE_B = ['set', '--cone', 'b'];
+const NO_CONE_B = ['set', '--no-cone', '/b/'];
+
+interface IndexedCell {
+  readonly seed: Seed;
+  readonly expected: Row['expected'];
+  readonly holds?: Readonly<Record<string, string | undefined>>;
+  readonly tags: Readonly<Record<string, string>>;
+}
+
+const INDEXED_CELLS: ReadonlyArray<IndexedCell> = [
+  {
+    seed: { label: 'a staged path flagged and absent', build: stagedAndHidden },
+    expected: APPLIED,
+    holds: { p: PLAIN_Y },
+    tags: { p: 'H' },
+  },
+  {
+    seed: {
+      label: 'a staged path present and clean, flagged after the refresh',
+      build: stagedThenFlagged,
+      afterCopy: flagP,
+    },
+    expected: APPLIED,
+    tags: { p: 'H' },
+  },
+  {
+    seed: {
+      label: 'a staged path flagged and present with an edit',
+      build: stagedThenFlagged,
+      afterCopy: flagThenEdit('local\n'),
+    },
+    expected: stashRefused(['p']),
+    tags: { p: 'H' },
+  },
+  {
+    seed: {
+      label: 'a staged path flagged and present with the staged bytes',
+      build: stagedThenFlagged,
+      afterCopy: flagThenEdit(WHY),
+    },
+    expected: stashRefused(['p']),
+    tags: { p: 'H' },
+  },
+  {
+    seed: {
+      label: 'a path changed only in the work tree, another path staged',
+      build: (dir) => {
+        BASE_NONE(dir);
+        stage(dir, 'keep', 'k2\n');
+        put(dir, 'p', WHY);
+        stashThenHide(dir, 'p');
+      },
+    },
+    expected: APPLIED,
+    holds: { p: PLAIN_Y },
+    tags: { p: 'S' },
+  },
+  {
+    seed: {
+      label: 'the ledger shape with the base in the work tree',
+      build: ledgerShape('f0\n', CONE_B),
+    },
+    expected: APPLIED,
+    holds: { 'a/f': undefined },
+    tags: { 'a/f': 'H' },
+  },
+  {
+    seed: {
+      label: 'a staged path edited afterwards',
+      build: (dir) => {
+        BASE_NONE(dir);
+        stage(dir, 'p', WHY);
+        put(dir, 'p', 'z\n');
+        stashThenHide(dir, 'p');
+      },
+    },
+    expected: APPLIED,
+    holds: { p: 'plain z\n' },
+    tags: { p: 'H' },
+  },
+  {
+    seed: {
+      label: 'a flagged path the stash leaves alone',
+      build: (dir) => {
+        BASE_NONE(dir);
+        put(dir, 'q', 'x\n');
+        commitAll(dir, 'second');
+        stage(dir, 'p', WHY);
+        stashThenHide(dir, 'q');
+      },
+    },
+    expected: APPLIED,
+    tags: { q: 'S' },
+  },
+  {
+    seed: {
+      label: 'a staged path outside a cone',
+      build: outsideCone((dir) => stage(dir, 's/p', WHY), ['set', '--cone', 'other']),
+    },
+    expected: APPLIED,
+    holds: { 's/p': undefined },
+    tags: { 's/p': 'S' },
+  },
+  {
+    seed: {
+      label: 'a staged path outside a non-cone pattern',
+      build: outsideCone((dir) => stage(dir, 's/p', WHY), ['set', '--no-cone', '/keep']),
+    },
+    expected: APPLIED,
+    holds: { 's/p': undefined },
+    tags: { 's/p': 'S' },
+  },
+  {
+    seed: {
+      label: 'a staged path inside a cone flagged by hand',
+      build: (dir) => {
+        BASE_NONE(dir);
+        put(dir, 'other/o', 'o\n');
+        commitAll(dir, 'inside');
+        stage(dir, 'p', WHY);
+        git(dir, 'stash', 'push', '-q');
+        git(dir, 'sparse-checkout', 'set', '--cone', 'other');
+        flagP(dir);
+        drop(dir, 'p');
+      },
+    },
+    expected: APPLIED,
+    holds: { p: PLAIN_Y },
+    tags: { p: 'H' },
+  },
+  {
+    seed: {
+      label: 'a path outside a cone changed only in the work tree, another path staged',
+      build: outsideCone(
+        (dir) => {
+          stage(dir, 'keep', 'k2\n');
+          put(dir, 's/p', WHY);
+        },
+        ['set', '--cone', 'other'],
+      ),
+    },
+    expected: APPLIED,
+    holds: { 's/p': undefined },
+    tags: { 's/p': 'S' },
+  },
+  {
+    seed: {
+      label: 'a staged addition removed from the work tree',
+      build: (dir) => {
+        BASE_NONE(dir);
+        stage(dir, 'n', 'n\n');
+        drop(dir, 'n');
+        git(dir, 'stash', 'push', '-q');
+      },
+    },
+    expected: APPLIED,
+    holds: { n: 'plain n\n' },
+    tags: { n: 'H' },
+  },
+  {
+    seed: {
+      label: 'a staged addition outside a cone',
+      build: outsideCone(
+        (dir) => {
+          stage(dir, 's/n', 'n\n');
+          drop(dir, 's/n');
+        },
+        ['set', '--cone', 'other'],
+      ),
+    },
+    expected: APPLIED,
+    holds: { 's/n': undefined },
+    tags: { 's/n': 'S' },
+  },
+  {
+    seed: {
+      label: 'a staged change that does not apply',
+      build: (dir) => {
+        BASE_NONE(dir);
+        stage(dir, 'keep', 'k1\n');
+        stage(dir, 'p', WHY);
+        git(dir, 'stash', 'push', '-q');
+        put(dir, 'keep', 'k2\n');
+        commitAll(dir, 'keep moves');
+        flag(dir, 'p');
+        drop(dir, 'p');
+      },
+    },
+    expected: [128, { code: 'STASH_INDEX_CONFLICT', paths: ['keep'] }],
+    tags: { p: 'S' },
+  },
+  {
+    seed: {
+      label: 'a work tree merge that conflicts',
+      build: (dir) => {
+        BASE_NONE(dir);
+        put(dir, 'keep', 'k1\n');
+        stage(dir, 'p', WHY);
+        git(dir, 'stash', 'push', '-q');
+        put(dir, 'keep', 'k2\n');
+        commitAll(dir, 'keep moves');
+        flag(dir, 'p');
+        drop(dir, 'p');
+      },
+    },
+    expected: [1, 'conflict'],
+    holds: { p: PLAIN_Y },
+    tags: { p: 'H' },
+  },
+  {
+    seed: {
+      label: 'the ledger shape with the stash work tree changed',
+      build: ledgerShape('f1\n', CONE_B),
+    },
+    expected: APPLIED,
+    holds: { 'a/f': undefined },
+    tags: { 'a/f': 'S' },
+  },
+  {
+    seed: {
+      label: 'the ledger shape under a non-cone pattern',
+      build: ledgerShape('f1\n', NO_CONE_B),
+    },
+    expected: APPLIED,
+    holds: { 'a/f': undefined },
+    tags: { 'a/f': 'S' },
+  },
+];
+
+const INDEXED_ROWS: ReadonlyArray<Row> = INDEXED_CELLS.flatMap((cell) =>
+  INDEXED.map((consumer) => ({
+    seed: cell.seed,
+    consumer,
+    expected: cell.expected,
+    setAside: [],
+    holds: () => cell.holds ?? {},
+    tags: cell.tags,
+  })),
 );
+
+const ROWS: ReadonlyArray<Row> = [
+  ...MATRIX_ROWS,
+  ...AUTOSTASH_ROWS,
+  ...SIDE_COPY_ROWS,
+  ...INDEXED_ROWS,
+].filter((row) => POSIX || row.seed.posixOnly !== true);
 
 /* ---- the runner ---- */
 

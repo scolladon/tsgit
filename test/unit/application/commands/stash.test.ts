@@ -6290,3 +6290,125 @@ describe('stash apply over a hand-flagged skip-worktree path', () => {
     });
   });
 });
+
+const flagOf = async (ctx: Context, path: string): Promise<boolean | undefined> =>
+  (await readIndex(ctx)).entries.find((e) => e.path === path)?.flags.skipWorktree;
+
+/** `p` committed as `x`, staged as `y` and stashed; the base is then flagged, `p` removed. */
+const stagedFlaggedAndRemoved = async (): Promise<Context> => {
+  const ctx = await setupRepo();
+  await commitFile(ctx, 'p', 'x\n', 'add p');
+  await write(ctx, 'p', 'y\n');
+  await add(ctx, ['p']);
+  await stashPush(ctx, {});
+  await skipWorktree(ctx, 'p');
+  await ctx.fs.rm(`${ctx.layout.workDir}/p`);
+  return ctx;
+};
+
+describe('stash apply — flags of a staged path', () => {
+  describe('Given a staged path flagged skip-worktree and absent', () => {
+    describe('When stashApply runs with restoreIndex', () => {
+      it('Then the path loses the bit and holds the staged bytes', async () => {
+        // Arrange
+        const ctx = await stagedFlaggedAndRemoved();
+        const sut = stashApply;
+
+        // Act
+        await sut(ctx, { restoreIndex: true });
+
+        // Assert
+        expect(await flagOf(ctx, 'p')).toBe(false);
+        expect(await read(ctx, 'p')).toBe('y\n');
+      });
+    });
+  });
+
+  describe('Given a path changed only in the stash work tree and flagged', () => {
+    describe('When stashApply runs with restoreIndex', () => {
+      it('Then the path keeps the bit and holds the work tree bytes', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await commitFile(ctx, 'p', 'x\n', 'add p');
+        await write(ctx, 'a.txt', 'k2\n');
+        await add(ctx, ['a.txt']);
+        await write(ctx, 'p', 'y\n');
+        await stashPush(ctx, {});
+        await skipWorktree(ctx, 'p');
+        await ctx.fs.rm(`${ctx.layout.workDir}/p`);
+        const sut = stashApply;
+
+        // Act
+        await sut(ctx, { restoreIndex: true });
+
+        // Assert
+        expect(await flagOf(ctx, 'p')).toBe(true);
+        expect(await read(ctx, 'p')).toBe('y\n');
+      });
+    });
+  });
+
+  describe('Given a staged path flagged skip-worktree and present with other content', () => {
+    describe('When stashApply runs with restoreIndex', () => {
+      it('Then it refuses and the index on disk holds the path without the bit', async () => {
+        // Arrange
+        const ctx = await stagedFlaggedAndRemoved();
+        await write(ctx, 'p', 'local\n');
+        const sut = stashApply;
+
+        // Act
+        const data = await refusalDataOf(() => sut(ctx, { restoreIndex: true }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'STASH_APPLY_WOULD_OVERWRITE', paths: ['p'] });
+        expect(await flagOf(ctx, 'p')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a staged path and a flagged path the stash leaves alone', () => {
+    describe('When stashApply runs with restoreIndex', () => {
+      it('Then the other path keeps the bit', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await commitFile(ctx, 'q', 'x\n', 'add q');
+        await commitFile(ctx, 'p', 'x\n', 'add p');
+        await write(ctx, 'p', 'y\n');
+        await add(ctx, ['p']);
+        await stashPush(ctx, {});
+        await skipWorktree(ctx, 'q');
+        await ctx.fs.rm(`${ctx.layout.workDir}/q`);
+        const sut = stashApply;
+
+        // Act
+        await sut(ctx, { restoreIndex: true });
+
+        // Assert
+        expect(await flagOf(ctx, 'q')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a refusal with no flagged entry', () => {
+    describe('When stashApply runs with restoreIndex', () => {
+      it('Then the index file bytes are unchanged', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await commitFile(ctx, 'p', 'x\n', 'add p');
+        await write(ctx, 'p', 'y\n');
+        await add(ctx, ['p']);
+        await stashPush(ctx, {});
+        await write(ctx, 'p', 'local\n');
+        const before = await ctx.fs.read(`${ctx.layout.gitDir}/index`);
+        const sut = stashApply;
+
+        // Act
+        const data = await refusalDataOf(() => sut(ctx, { restoreIndex: true }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'STASH_APPLY_WOULD_OVERWRITE', paths: ['p'] });
+        expect(await ctx.fs.read(`${ctx.layout.gitDir}/index`)).toEqual(before);
+      });
+    });
+  });
+});

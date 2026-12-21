@@ -1372,7 +1372,11 @@ const unstageOffHead = async (
   return { kind: 'would-overwrite', localChanges: indexOrdered(differing), untracked: [] };
 };
 
-/** git's one-way reset leaves an entry whose id and mode agree with the target exactly as the merge wrote it, flags included. */
+/**
+ * git's one-way reset leaves an entry whose id and mode agree with the target exactly as the merge
+ * wrote it, flags included; a changed entry keeps the merged entry's skip-worktree bit, as git's
+ * `merged_entry` migrates it.
+ */
 const keepingUnchanged = (
   projected: ReadonlyArray<IndexEntry>,
   written: GitIndex,
@@ -1380,7 +1384,9 @@ const keepingUnchanged = (
   const donors = new Map(written.entries.map((e) => [indexPathKey(e), e]));
   return projected.map((entry) => {
     const donor = donors.get(indexPathKey(entry));
-    return donor?.id === entry.id && donor.mode === entry.mode ? donor : entry;
+    if (donor === undefined) return entry;
+    if (donor.id === entry.id && donor.mode === entry.mode) return donor;
+    return { ...entry, flags: { ...entry.flags, skipWorktree: donor.flags.skipWorktree } };
   });
 };
 
@@ -1487,6 +1493,24 @@ const reportOf = (restore: UntrackedNotRestored) =>
 const movedAsideOf = (moved: ReadonlyArray<StashMovedAside>) =>
   moved.length > 0 ? { movedAside: moved } : {};
 
+/** git's `apply --cached` rebuilds each entry the staged change touches: the skip-worktree bit does not survive it. */
+const withoutSkipOnStaged = async (
+  ctx: Context,
+  app: StashApplication,
+  index: GitIndex,
+): Promise<GitIndex> => {
+  const iTree = await commitTreeOf(ctx, app.parsed.indexParent);
+  const touched = new Set((await pathsDifferingBetween(ctx, app.bTree, iTree)).map(escapedPathOf));
+  const cleared = index.entries.map((entry) =>
+    entry.flags.skipWorktree && touched.has(escapedPathOf(entry))
+      ? { ...entry, flags: { ...entry.flags, skipWorktree: false } }
+      : entry,
+  );
+  return cleared.some((entry, i) => entry !== index.entries[i])
+    ? { ...index, entries: cleared }
+    : index;
+};
+
 /** Merge the stash, settle the index, restore its untracked files, then report the outcome. */
 const applyUnderLock = async (
   ctx: Context,
@@ -1498,13 +1522,16 @@ const applyUnderLock = async (
   const cTree = await synthesizeTreeFromIndex(ctx, currentIndex.entries);
   const { bTree, parsed, uTree } = app;
   const stagedTree = await judgeIndexSide(ctx, app, cTree);
+  const mergeIndex =
+    stagedTree === undefined ? currentIndex : await withoutSkipOnStaged(ctx, app, currentIndex);
   const settled =
     (await unstageOffHead(ctx, lock, { cTree, currentIndex, stagedTree })) ??
     (await mergeAndSettle(ctx, lock, {
       bTree,
       cTree,
       wTree: parsed.wTree,
-      currentIndex,
+      currentIndex: mergeIndex,
+      unflagged: mergeIndex !== currentIndex,
       stagedTree,
     }));
   const restore =
@@ -1519,6 +1546,8 @@ type SettledApply =
 
 type SettleInputs = {
   readonly currentIndex: GitIndex;
+  /** The merge saw an index whose flags differ from the one on disk: a refusal writes it, as git's reset did. */
+  readonly unflagged: boolean;
   readonly stagedTree: ObjectId | undefined;
 };
 
@@ -1545,6 +1574,7 @@ const settleIndex = async (
 ): Promise<SettledApply> => {
   switch (merged.kind) {
     case 'would-overwrite':
+      if (app.unflagged) await lock.commit(app.currentIndex.entries, 'replace');
       return merged;
     case 'conflict':
       await lock.commit(merged.indexEntries, 'replace');
