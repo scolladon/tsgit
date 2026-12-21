@@ -16,6 +16,7 @@ import {
   createSeedCache,
   flagOutState,
   gitReport,
+  LEAVING_DEEP,
   onThisPlatform,
   rowsOn,
   type SeedCache,
@@ -27,6 +28,35 @@ const ENTERING_DISABLE_ROWS = rowsOn(
   [
     [COMMANDS.disable, 'deepNarrowAssumeUnchanged'],
     [COMMANDS.disable, 'deepNonConeNarrowAssumeUnchanged'],
+  ],
+  ['untrackedSameBytes'],
+  'settled',
+).filter(onThisPlatform);
+
+const LEAVING_FLAG_ROWS = rowsOn(
+  LEAVING_DEEP,
+  [
+    'assumeUnchangedFresh',
+    'assumeUnchangedTouched',
+    'assumeUnchangedModified',
+    'assumeUnchangedForged',
+    'intentToAdd',
+    'intentToAddDeleted',
+    'assumeUnchangedStaying',
+    'assumeUnchangedStayingModified',
+    'intentToAddStaying',
+  ],
+  'settled',
+).filter(onThisPlatform);
+
+const ENTERING_FLAG_ROWS = rowsOn(
+  [
+    [COMMANDS.addCone, 'deepNarrowAssumeUnchanged'],
+    [COMMANDS.setWide, 'deepNarrowAssumeUnchanged'],
+    [COMMANDS.reapplyWide, 'deepNarrowAssumeUnchanged'],
+    [COMMANDS.addNonCone, 'deepNonConeNarrowAssumeUnchanged'],
+    [COMMANDS.setWideNonCone, 'deepNonConeNarrowAssumeUnchanged'],
+    [COMMANDS.reapplyWideNonCone, 'deepNonConeNarrowAssumeUnchanged'],
   ],
   ['untrackedSameBytes'],
   'settled',
@@ -54,23 +84,26 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout flag-out interop', { timeout: 6
     await cache.dispose();
   });
 
-  describe.each(ENTERING_DISABLE_ROWS)('Given $label', (row) => {
-    describe('When both tools run it', () => {
-      it('Then the report, the raw flags and the stat columns match git', async () => {
-        // Arrange
-        const sut = cache;
+  describe.each([...LEAVING_FLAG_ROWS, ...ENTERING_FLAG_ROWS, ...ENTERING_DISABLE_ROWS])(
+    'Given $label',
+    (row) => {
+      describe('When both tools run it', () => {
+        it('Then the report, the raw flags and the stat columns match git', async () => {
+          // Arrange
+          const sut = cache;
 
-        // Act
-        const result = await sut.run(row);
+          // Act
+          const result = await sut.run(row);
 
-        // Assert
-        expect(result.git.exitCode).toBe(0);
-        expect(result.tsgit.kind).toBe('resolved');
-        expect(sparseReport(result.tsgit)).toEqual(gitReport(result.git.stderr));
-        expect(await flagOutState(result.tsgitRepo)).toEqual(await flagOutState(result.gitRepo));
+          // Assert
+          expect(result.git.exitCode).toBe(0);
+          expect(result.tsgit.kind).toBe('resolved');
+          expect(sparseReport(result.tsgit)).toEqual(gitReport(result.git.stderr));
+          expect(await flagOutState(result.tsgitRepo)).toEqual(await flagOutState(result.gitRepo));
+        });
       });
-    });
-  });
+    },
+  );
 
   describe.each(WRITER_GUARD_ROWS)('Given $label', (row) => {
     describe('When both tools run it', () => {

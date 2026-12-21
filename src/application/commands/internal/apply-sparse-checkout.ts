@@ -9,7 +9,8 @@
  * under `primitives/` (a primitive importing `commands/` breaks the hexagonal
  * dependency rule).
  */
-import { type IndexEntry, skipWorktreeEntry } from '../../../domain/git-index/index.js';
+import type { IndexEntry } from '../../../domain/git-index/index.js';
+import { withSkipWorktree } from '../../../domain/git-index/index-entry.js';
 import {
   escapedPathOf,
   type IndexPathKey,
@@ -257,7 +258,7 @@ const assembleEntries = (
   for (const entry of part.included) {
     out.push(writtenByPath.get(indexPathKey(entry)) ?? clearSkipWorktree(entry));
   }
-  for (const { entry } of part.removable) out.push(skipWorktreeEntry(entry));
+  for (const { entry } of part.removable) out.push(withSkipWorktree(entry));
   for (const entry of part.retained) out.push(clearSkipWorktree(entry));
   return out;
 };

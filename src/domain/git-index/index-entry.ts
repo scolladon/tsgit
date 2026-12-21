@@ -161,6 +161,10 @@ export const skipWorktreeEntry = (
   ...(entry.pathBytes === undefined ? {} : { pathBytes: entry.pathBytes }),
 });
 
+/** The entry with the skip-worktree bit set; every other bit and the stat data stay, as git's apply_sparse_checkout keeps them. */
+export const withSkipWorktree = <E extends IndexEntry>(entry: E): E =>
+  entry.flags.skipWorktree ? entry : { ...entry, flags: { ...entry.flags, skipWorktree: true } };
+
 /**
  * The entry relocated to `to`. Built field by field so the previous raw path
  * bytes never ride along to a path they do not spell.

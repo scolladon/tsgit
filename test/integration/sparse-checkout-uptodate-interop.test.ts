@@ -45,6 +45,10 @@ const ENTERING_STATES = [
 
 const MATCHING_LEAVING_ROWS = rowsOn(LEAVING, MATCHING_STATES, 'settled').filter(onThisPlatform);
 
+const HELD_ASSUME_UNCHANGED_ROWS = rowsOn(LEAVING, ['assumeUnchangedFresh'], 'settled').filter(
+  onThisPlatform,
+);
+
 const SKIP_WORKTREE_NON_CONE_ROWS = rowsOn(
   [
     [COMMANDS.setNonCone, 'full'],
@@ -124,6 +128,7 @@ const SPARSE_ROWS: ReadonlyArray<TwinRow> = [
   ...HELD_ROWS,
   ...SKIP_WORKTREE_NON_CONE_ROWS,
   ...ENTERING_ROWS,
+  ...HELD_ASSUME_UNCHANGED_ROWS,
 ];
 
 describe.skipIf(!GIT_AVAILABLE)('sparse-checkout up-to-date interop', { timeout: 60_000 }, () => {

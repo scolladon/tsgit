@@ -120,6 +120,61 @@ describe('commands/internal/apply-sparse-checkout', () => {
     });
   });
 
+  describe('Given a clean assume-unchanged file leaving the patterns', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then it is removed and its entry keeps assumeValid and its recorded stat with skipWorktree set', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedWorkFile(ctx, 'docs/b', 'bbb');
+        const recorded = {
+          ...(await cleanEntry(ctx, 'docs/b', docId)),
+          flags: { ...STAGE0_FLAGS, assumeValid: true },
+        };
+        await seedIndex(ctx, [makeEntry('src/a', srcId), recorded]);
+
+        // Act
+        const result = await applySparseCheckout(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(result).toEqual({ materialized: 0, removed: 1, retained: [] });
+        const sut = (await readBackIndex(ctx)).get('docs/b' as FilePath);
+        expect(sut?.ctimeSeconds).toBe(recorded.ctimeSeconds);
+        expect(sut?.mtimeSeconds).toBe(recorded.mtimeSeconds);
+        expect(sut?.ino).toBe(recorded.ino);
+        expect(sut?.fileSize).toBe(recorded.fileSize);
+        expect(sut?.flags.assumeValid).toBe(true);
+        expect(sut?.flags.skipWorktree).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an absent intent-to-add entry leaving the patterns', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then its entry keeps intentToAdd', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedIndex(ctx, [
+          makeEntry('src/a', srcId),
+          { ...makeEntry('docs/n', docId), flags: { ...STAGE0_FLAGS, intentToAdd: true } },
+        ]);
+
+        // Act
+        await applySparseCheckout(ctx, { matcher: srcOnly });
+
+        // Assert
+        const sut = (await readBackIndex(ctx)).get('docs/n' as FilePath);
+        expect(sut?.flags.intentToAdd).toBe(true);
+        expect(sut?.flags.skipWorktree).toBe(true);
+      });
+    });
+  });
+
   describe('Given a clean file leaving the patterns whose recorded mtime is a second older than the file', () => {
     describe('When applySparseCheckout narrows', () => {
       it('Then it stays on disk without the bit and is listed in retained', async () => {

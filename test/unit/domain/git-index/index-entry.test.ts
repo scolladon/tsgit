@@ -7,6 +7,7 @@ import {
   STAGE0_FLAGS,
   skipWorktreeEntry,
   withPath,
+  withSkipWorktree,
 } from '../../../../src/domain/git-index/index-entry.js';
 import type { ObjectId } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE, FilePath } from '../../../../src/domain/objects/index.js';
@@ -274,6 +275,41 @@ describe('skipWorktreeEntry', () => {
           skipWorktree: true,
           intentToAdd: false,
         });
+      });
+    });
+  });
+});
+
+describe('withSkipWorktree', () => {
+  describe('Given an entry with assume-unchanged, intent-to-add and stat data', () => {
+    describe('When withSkipWorktree runs', () => {
+      it('Then only the skip-worktree bit changes', () => {
+        // Arrange
+        const entry: IndexEntry = {
+          ...BASE_ENTRY,
+          flags: { ...STAGE0_FLAGS, assumeValid: true, intentToAdd: true },
+        };
+
+        // Act
+        const result = withSkipWorktree(entry);
+
+        // Assert
+        expect(result).toEqual({ ...entry, flags: { ...entry.flags, skipWorktree: true } });
+      });
+    });
+  });
+
+  describe('Given an entry already flagged', () => {
+    describe('When withSkipWorktree runs', () => {
+      it('Then the same entry is returned', () => {
+        // Arrange
+        const entry: IndexEntry = { ...BASE_ENTRY, flags: { ...STAGE0_FLAGS, skipWorktree: true } };
+
+        // Act
+        const result = withSkipWorktree(entry);
+
+        // Assert
+        expect(result).toBe(entry);
       });
     });
   });

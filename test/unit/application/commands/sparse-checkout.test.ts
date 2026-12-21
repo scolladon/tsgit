@@ -784,7 +784,7 @@ describe('sparseCheckout command', () => {
           // Arrange — set the cone, then a user re-creates an excluded file.
           const ctx = await seedRepoWithTree();
           await sparseCheckoutSet(ctx, { patterns: ['src/app'], cone: true });
-          await seedWorkFile(ctx, 'docs/guide.md', 'ccc');
+          await seedWorkFile(ctx, 'docs/guide.md', 'cccc');
 
           // Act
           const result = await sparseCheckoutReapply(ctx);

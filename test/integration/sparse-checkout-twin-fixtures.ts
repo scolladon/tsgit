@@ -553,6 +553,13 @@ export const LEAVING: ReadonlyArray<SeededCommand> = [
   [COMMANDS.reapplyNonCone, 'nonConeWide'],
 ];
 
+export const LEAVING_DEEP: ReadonlyArray<SeededCommand> = [
+  [COMMANDS.setCone, 'deepFull'],
+  [COMMANDS.setNonCone, 'deepFull'],
+  [COMMANDS.reapplyCone, 'deepWide'],
+  [COMMANDS.reapplyNonCone, 'deepNonConeWide'],
+];
+
 export const ENTERING: ReadonlyArray<TwinCommand> = [
   COMMANDS.addCone,
   COMMANDS.disable,
