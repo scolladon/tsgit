@@ -9359,6 +9359,127 @@ npx vitest run test/integration/sparse-checkout-uptodate-interop.test.ts test/in
 
 `fix(sparse-checkout): read the index under the sparse config the verb started with, as git does`
 
+## Part C16 — write SQUASH_MSG when an interactive squash step stops on a conflict
+
+Lands R-1487 (review fold 37). An interactive rebase whose `squash` step stops on a conflict leaves
+no `.git/SQUASH_MSG`; git 2.56.1 writes it. No `!`: no call starts or stops throwing, no result
+shape changes.
+
+### Context
+
+Files (3):
+
+- `src/application/commands/rebase.ts` — the meld stop: `meldGroupFiles`, `meldStopFields` (find by
+  name), and the code that persists a `StopFields` (follow `mergeMsg` from `meldStopFields` to the
+  writer).
+- `test/integration/rebase-stop-messages-interop.test.ts` — the RED interop rows.
+- `test/unit/application/commands/rebase.test.ts` — the RED unit row.
+
+**Public surface: none.** No barrel, no reports/api.json, no error page.
+
+**The defect, measured (git 2.56.1, env scrubbed).** Base `main`; branch `side` adds three commits
+`one`, `two`, `three`, where `two` conflicts with `main`. Todo `pick one / squash two / pick
+three`. git stops on `two` and writes, among the rebase-merge files, `.git/SQUASH_MSG` and
+`.git/MERGE_MSG`, both holding the combined draft that `rebase-merge/message-squash` holds:
+
+```text
+# This is a combination of 2 commits.
+# This is the 1st commit message:
+
+one
+
+# This is the commit message #2:
+
+two
+```
+
+tsgit writes `MERGE_MSG`, `message-squash`, `message`, `current-fixups`, `done` and
+`git-rebase-todo` as git does, and no `SQUASH_MSG`. The same todo with `fixup` in place of
+`squash` already matches git (no `SQUASH_MSG` in either). Probe script, to rerun before the RED:
+`bash <scratchpad>/codeprobe/s5.sh squash` and `… s5.sh fixup` (the done-line `# ` and the `amend`
+oid differences there are probe artefacts: the probe hand-writes git's todo without `#`, and tsgit
+does not read `GIT_*_DATE`).
+
+**Probe before planning the GREEN** (git 2.56.1, scrubbed env, a fresh `mktemp -d` outside the
+worktree): what happens to `SQUASH_MSG` after the squash stop when the user resolves and runs
+`rebase --continue`, runs `rebase --skip`, and runs `rebase --abort`; and its content when the
+group already holds two members before the conflicted one (`pick / squash / squash`). Pin each
+answer as an interop row; tsgit's state-file cleanup lists `SQUASH_MSG` in
+src/application/commands/internal/branch-state.ts (`COMMITTED_STATE`), so the abort and continue
+paths may already remove it.
+
+### TDD steps
+
+1. RED (interop): rows in rebase-stop-messages-interop.test.ts for the squash stop (SQUASH_MSG
+   bytes equal git's) and for each probed follow-up (continue, skip, abort: present or absent, as
+   git). Run them; the stop row fails on a missing SQUASH_MSG.
+2. RED (unit): one row in rebase.test.ts: the squash conflict stop writes SQUASH_MSG with the
+   combined draft; one GUARD row: a fixup conflict stop writes none.
+3. GREEN: write SQUASH_MSG from the meld stop's `messageSquash` when the stopping member is a
+   `squash` (git's error_failed_squash path). Rerun 1 and 2.
+4. GUARD: the whole rebase-stop-messages-interop.test.ts, rebase-interop.test.ts, rebase.test.ts and
+   test/unit/application/commands/internal/rebase-state.test.ts pass.
+5. REFACTOR: none expected.
+
+### Gate
+
+```bash
+npx vitest run test/unit/application/commands/rebase.test.ts test/integration/rebase-stop-messages-interop.test.ts test/integration/rebase-interop.test.ts test/unit/application/commands/internal/rebase-state.test.ts && npm run check:types && ./node_modules/.bin/biome check src/application/commands/rebase.ts test/unit/application/commands/rebase.test.ts test/integration/rebase-stop-messages-interop.test.ts && npm run check:spelling
+```
+
+### Commit
+
+`fix(rebase): write SQUASH_MSG when a squash step stops on a conflict, as git does`
+
+## Part C17 — the bench pair for the abbreviated sequencer todo
+
+Lands R-1461's bench pair: the review measured one object-store scan per todo line in
+`writeSequencerTodo` (999 lines: 17-22 ms packed, 13-21 ms loose, against 0.2-0.4 ms for the
+unabbreviated write), the condition R-1461 names. Bench only; no source change. A cache of the
+object-source scan stays refused (R-1461).
+
+### Context
+
+Files (2):
+
+- `test/bench/cherry-pick.bench.ts` — the new trio, beside the existing start-refresh trio
+  (follow its header, `benchScenario`, `prepared`, `FIXED_ITERATIONS` shape).
+- `test/bench/support/write-scratch.ts` — a builder for a repository whose sequence stop leaves
+  about 1,000 remaining commits, if none fits (look at `buildMergeScratch` and
+  `MERGE_HISTORY_DEPTH` first).
+
+**The code measured.** src/application/commands/internal/sequencer-state.ts `writeSequencerTodo`
+maps each entry through `abbreviateObjectId` (src/application/primitives/abbreviate-object-id.ts):
+per line a config read, a packed-object count, one loose fanout `readdir` and one pack prefix
+search.
+
+**The trio** (same Given):
+
+- new work: `writeSequencerTodo(ctx, entries)` with ~1,000 entries on a packed repository.
+- floor twin: the same entries written with full ids: `ctx.fs.writeUtf8(<todo path>,
+  serializeTodo(entries))` (find `serializeTodo` and the todo path helper in sequencer-state.ts or
+  its domain module), the write as it ran before the abbreviation.
+- defect twin: the new work, then a second abbreviation pass over the same entries.
+
+The header states the trio and leaves the gate as "owed: nine quiet runs" (the session runs them
+with the other owed trios; D-7). Do not run the nine runs; run the bench once to see it executes.
+
+### TDD steps
+
+1. Write the builder (if needed) and the trio. No RED: a bench has no assertion.
+2. Run `npx vitest bench test/bench/cherry-pick.bench.ts --run` once; all three rows report.
+3. `npm run check:types` and biome on both files.
+
+### Gate
+
+```bash
+npx vitest bench test/bench/cherry-pick.bench.ts --run && npm run check:types && ./node_modules/.bin/biome check test/bench/cherry-pick.bench.ts test/bench/support/write-scratch.ts && npm run check:spelling
+```
+
+### Commit
+
+`test(bench): the abbreviated sequencer todo against a full-id write`
+
 ## Notes for the session (not parts)
 
 ### Notes for commits 1 to 4
