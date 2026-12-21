@@ -980,6 +980,43 @@ const expectNoOperation = async (run: () => Promise<unknown>): Promise<void> => 
   }
 };
 
+type GitStep = ReadonlyArray<string> | ((dir: string) => void);
+
+/** Runs argv steps through git and file-writing steps in place, in order. */
+const runSteps = (dir: string, steps: ReadonlyArray<GitStep>): void => {
+  for (const step of steps) {
+    if (typeof step === 'function') step(dir);
+    else runGitSteps(dir, [step]);
+  }
+};
+
+const writeIn =
+  (file: string, text: string) =>
+  (dir: string): void =>
+    writeFileSync(path.join(dir, file), text);
+
+const HAND_DRAFT = 'hand\n\n# comment\n';
+const handDraftSteps = (): ReadonlyArray<GitStep> => [
+  writeIn('.git/MERGE_MSG', HAND_DRAFT),
+  writeIn('z', 'z\n'),
+  ['add', 'z'],
+];
+const writeHandDraft = async (repo: Repository, dir: string): Promise<void> => {
+  writeIn('.git/MERGE_MSG', HAND_DRAFT)(dir);
+  writeIn('z', 'z\n')(dir);
+  await repo.add(['z']);
+};
+const squashSteps = (): ReadonlyArray<GitStep> => [
+  ['merge', '--squash', 'x'],
+  writeIn('c', 'r\n'),
+  ['add', 'c'],
+];
+const squashConflict = async (repo: Repository, dir: string): Promise<void> => {
+  await repo.merge.run({ rev: 'x', squash: true });
+  writeIn('c', 'r\n')(dir);
+  await repo.add(['c']);
+};
+
 describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, () => {
   let root: string;
   let seed: string;
@@ -1003,6 +1040,80 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
       ],
       ours: async (repo: Repository, _dir: string) => {
         await repo.cherryPick.run({ commits: ['u3'], noCommit: true });
+        await repo.commit({ message: 'given' });
+      },
+    },
+    {
+      label: 'cp1-commit',
+      title: 'a pick that did not commit, then a commit taking the draft',
+      git: [
+        ['cherry-pick', '-n', 'u3'],
+        ['commit', '-q'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3'], noCommit: true });
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'cpN-commit',
+      title: 'a no-commit sequence, then a commit taking the draft',
+      git: [
+        ['cherry-pick', '-n', 'u3', 'u4'],
+        ['commit', '-q'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3', 'u4'], noCommit: true });
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'cpX-commit',
+      title: 'a conflicted no-commit pick, resolved, then a commit taking the draft',
+      git: [
+        ['cherry-pick', '-n', 'x'],
+        ['add', 'c'],
+        ['commit', '-q'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['x'], noCommit: true });
+        await repo.add(['c']);
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'hand-draft',
+      title: 'a hand-written MERGE_MSG, then a commit taking the draft',
+      git: [...handDraftSteps(), ['commit', '-q']],
+      ours: async (repo: Repository, dir: string) => {
+        await writeHandDraft(repo, dir);
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'hand-given',
+      title: 'a hand-written MERGE_MSG, then a commit with a message',
+      git: [...handDraftSteps(), ['commit', '-qm', 'given']],
+      ours: async (repo: Repository, dir: string) => {
+        await writeHandDraft(repo, dir);
+        await repo.commit({ message: 'given' });
+      },
+    },
+    {
+      label: 'squash-draft',
+      title: 'a conflicted squash, resolved, then a commit taking the drafts',
+      git: [...squashSteps(), ['commit', '-q']],
+      ours: async (repo: Repository, dir: string) => {
+        await squashConflict(repo, dir);
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'squash-given',
+      title: 'a conflicted squash, resolved, then a commit with a message',
+      git: [...squashSteps(), ['commit', '-qm', 'given']],
+      ours: async (repo: Repository, dir: string) => {
+        await squashConflict(repo, dir);
         await repo.commit({ message: 'given' });
       },
     },
@@ -1138,7 +1249,7 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
       it("Then the state matches git's", async () => {
         // Arrange
         const twins = copyTwins(seed, root, row.label);
-        runGitSteps(twins.git, row.git);
+        runSteps(twins.git, row.git);
         const repo = await openRepository({ cwd: twins.ours });
         const sut = () => withFixedClock(() => row.ours(repo, twins.ours));
 

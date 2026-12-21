@@ -469,15 +469,6 @@ describe('commit', () => {
           }),
           code: 'NOT_A_REPOSITORY',
         },
-        {
-          label: 'an empty message with a stray MERGE_MSG but no MERGE_HEAD',
-          build: async (): Promise<{ ctx: Context; opts: Parameters<typeof commit>[1] }> => {
-            const ctx = await seed();
-            await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_MSG`, 'should be ignored');
-            return { ctx, opts: { message: '', author } };
-          },
-          code: 'EMPTY_COMMIT_MESSAGE',
-        },
       ])('Then throws $code ($label)', async ({ build, code }) => {
         // Arrange
         const { ctx, opts } = await build();
@@ -724,6 +715,57 @@ describe('commit', () => {
         // Assert — the draft is not the message: no merge was being resolved.
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
         expect(result.parents).toHaveLength(0);
+      });
+    });
+  });
+
+  describe('Given a MERGE_MSG and no marker', () => {
+    describe('When commit runs with an empty message', () => {
+      it('Then the commit takes the draft without its comment lines and MERGE_MSG is removed', async () => {
+        // Arrange
+        const ctx = await seed();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_MSG`, 'draft\n# note\n');
+        const sut = commit;
+
+        // Act
+        const result = await sut(ctx, { message: '', author });
+
+        // Assert
+        const created = await readObject(ctx, result.id);
+        expect(created.type === 'commit' && created.data.message).toBe('draft\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a SQUASH_MSG and a MERGE_MSG and no marker', () => {
+    describe('When commit runs with an empty message', () => {
+      it('Then SQUASH_MSG is prepended', async () => {
+        // Arrange
+        const ctx = await seed();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/SQUASH_MSG`, 'squash\n');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_MSG`, 'merge\n');
+        const sut = commit;
+
+        // Act
+        const result = await sut(ctx, { message: '', author });
+
+        // Assert
+        const created = await readObject(ctx, result.id);
+        expect(created.type === 'commit' && created.data.message).toBe('squash\nmerge\n');
+      });
+    });
+  });
+
+  describe('Given neither draft and no marker', () => {
+    describe('When commit runs with an empty message', () => {
+      it('Then it throws EMPTY_COMMIT_MESSAGE', async () => {
+        // Arrange
+        const ctx = await seed();
+        const sut = commit;
+
+        // Act + Assert
+        await expectError(() => sut(ctx, { message: '', author }), 'EMPTY_COMMIT_MESSAGE');
       });
     });
   });
@@ -1277,6 +1319,7 @@ describe('commit — hooks', () => {
     ['a squash drafted from SQUASH_MSG', '', ['SQUASH_MSG'], 'squash'],
     ['a squash given a message', 'squashed', ['SQUASH_MSG'], 'message'],
     ['a conflicted squash drafted from its messages', '', ['SQUASH_MSG', 'MERGE_MSG'], 'squash'],
+    ['a stray MERGE_MSG drafted with no marker', '', ['MERGE_MSG'], 'merge'],
   ] as const)('Given %s', (_label, message, stateFiles, source) => {
     describe('When commit fires prepare-commit-msg', () => {
       it(`Then the message source argument is "${source}"`, async () => {
