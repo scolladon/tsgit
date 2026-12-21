@@ -479,6 +479,9 @@ export const buildStartRefreshScratch = async (): Promise<ScratchRepo> => {
   await switchTo(scratch, 'ff');
   await commitFiles(scratch, { f: 'f\n' }, 'ff');
   await repo.checkout({ rev: 'main' });
+  // A pick on a copy commits, and git's committer comes from `user.*`, which every copy carries.
+  await repo.config.set({ key: 'user.name', value: SCRATCH_AUTHOR.name, scope: 'local' });
+  await repo.config.set({ key: 'user.email', value: SCRATCH_AUTHOR.email, scope: 'local' });
   return scratch;
 };
 
