@@ -770,6 +770,30 @@ describe('commands/internal/apply-sparse-checkout', () => {
     });
   });
 
+  describe('Given an excluded file absent under docs/sub, docs a symlink to another directory', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then the empty directory behind the symlink stays and the entry is flagged', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedIndex(ctx, [makeEntry('src/a', srcId), makeEntry('docs/sub/b', docId)]);
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await ctx.fs.mkdir(`${ctx.layout.workDir}/elsewhere/sub`);
+        await ctx.fs.symlink('elsewhere', `${ctx.layout.workDir}/docs`);
+
+        // Act
+        const sut = applySparseCheckout;
+        await sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/elsewhere/sub`)).toBe(true);
+        const byPath = await readBackIndex(ctx);
+        expect(byPath.get('docs/sub/b' as FilePath)?.flags.skipWorktree).toBe(true);
+      });
+    });
+  });
+
   describe('Given an excluded entry that already carries the bit, its file absent', () => {
     describe('When applySparseCheckout narrows', () => {
       it('Then the empty docs stays', async () => {

@@ -272,15 +272,26 @@ const assembleEntries = (
   return out;
 };
 
-/** Every distinct path holding a non-stage-0 entry, in index order. */
 const NOTHING_SURVIVES: SurvivingDirectories = new Set();
 
-/** git hands every entry that gains the bit to its unlink, so an absent one still has its directory pruned; a lossy entry's decoded name is another file. */
-const absentNewlyFlagged = (part: Partitioned): ReadonlyArray<string> =>
-  part.removable
-    .filter(({ entry, present }) => !present && !entry.flags.skipWorktree && !isLossy(entry))
-    .map(({ entry }) => entry.path);
+/**
+ * git hands every entry that gains the bit to its unlink, so an absent one still has its directory
+ * pruned; a lossy entry's decoded name is another file, and unlink stops at a symlinked leading path.
+ */
+const absentNewlyFlagged = async (
+  ctx: Context,
+  part: Partitioned,
+): Promise<ReadonlyArray<string>> => {
+  const scanner = createLeadingPathScanner(ctx);
+  const paths: string[] = [];
+  for (const { entry, present } of part.removable) {
+    if (present || entry.flags.skipWorktree || isLossy(entry)) continue;
+    if (!(await scanner.hasSymlinkedLeadingPath(entry.path))) paths.push(entry.path);
+  }
+  return paths;
+};
 
+/** Every distinct path holding a non-stage-0 entry, in index order. */
 const unmergedPathsOf = (entries: ReadonlyArray<IndexEntry>): ReadonlyArray<FilePath> => {
   const paths = new Set<FilePath>();
   for (const entry of entries) if (!isStageZero(entry)) paths.add(entry.path);
@@ -393,7 +404,12 @@ export const applySparseCheckout = async (
       { changeset, force: true, workdir },
       { kind: 'index-first', index: attributeBlobLookup(merged) },
     );
-    await pruneEmptiedDirectories(ctx, workdir, absentNewlyFlagged(part), NOTHING_SURVIVES);
+    await pruneEmptiedDirectories(
+      ctx,
+      workdir,
+      await absentNewlyFlagged(ctx, part),
+      NOTHING_SURVIVES,
+    );
     const newEntries = assembleEntries(part, applied.writtenEntries);
     const committed = rewriteStageZero(index.entries, () => newEntries);
     await lock.commit(committed, 'update');
