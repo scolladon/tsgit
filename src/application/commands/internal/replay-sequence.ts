@@ -48,6 +48,7 @@ import {
   treeOf,
 } from './history-rewrite.js';
 import { clearMergeMsg, readMergeMsg } from './merge-state.js';
+import { refreshIndexIfChanged } from './refresh-index.js';
 import { resolveSequencerRevisions, type SequencerRevisions } from './sequencer-revisions.js';
 import {
   clearSequencer,
@@ -146,6 +147,7 @@ export const openReplayRun = async (
     throw unsupportedOperation(command.operation, command.detachedRefusal);
   const ourId = await resolveHeadCommit(ctx, head.target);
   const revisions = await resolveSequencerRevisions(ctx, commits);
+  await refreshIndexIfChanged(ctx);
   return { ourId, revisions };
 };
 

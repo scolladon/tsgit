@@ -3,6 +3,7 @@ import type { Context } from '../../../ports/context.js';
 import { withFilterProcessPool } from '../../primitives/internal/filter-process-pool.js';
 import {
   acquireIndexLock,
+  acquireOptionalIndexLock,
   type IndexLock,
   withRefreshedStat,
 } from '../../primitives/internal/index-lock.js';
@@ -64,4 +65,30 @@ export const updateIndexIfAble = async (
   const racy = index.indexMtime !== undefined && hasRacyTimestamp(index.entries, index.indexMtime);
   if (refreshed.length === 0 && !racy) return lock.release();
   await lock.commitRefresh(index, refreshed, verified);
+};
+
+/**
+ * git's `read_and_refresh_cache` (`SKIP_IF_UNCHANGED`): write the refreshed index only when an
+ * entry was refreshed; a held lock skips the write.
+ */
+export const refreshIndexIfChanged = (ctx: Context): Promise<void> =>
+  withFilterProcessPool(ctx, async () => {
+    const lock = await acquireOptionalIndexLock(ctx);
+    if (lock === undefined) return;
+    try {
+      const index = await readIndex(ctx);
+      await commitIfRefreshed(lock, index, await refreshedIndex(ctx, index));
+    } finally {
+      await lock.release();
+    }
+  });
+
+/** The write half, shared with the merge snapshot, which already holds the lock and the scan. */
+export const commitIfRefreshed = async (
+  lock: IndexLock,
+  index: GitIndex,
+  scan: Pick<RefreshedIndex, 'refreshed' | 'verified'>,
+): Promise<void> => {
+  if (scan.refreshed.length === 0) return;
+  await lock.commitRefresh(index, scan.refreshed, scan.verified);
 };

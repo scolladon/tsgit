@@ -1,15 +1,24 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
+import { add } from '../../../../../src/application/commands/add.js';
+import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
 import {
+  openReplayRun,
   type ReplayCommand,
   resumeNoCommitReplay,
   stopThenRethrow,
   toConflictList,
 } from '../../../../../src/application/commands/internal/replay-sequence.js';
+import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import type { MergeConflict } from '../../../../../src/domain/merge/index.js';
-import type { FilePath, ObjectId } from '../../../../../src/domain/objects/index.js';
+import type {
+  AuthorIdentity,
+  FilePath,
+  ObjectId,
+} from '../../../../../src/domain/objects/index.js';
+import type { Context } from '../../../../../src/ports/context.js';
 
 const conflictAt = (path: string): MergeConflict => ({ type: 'content', path: path as FilePath });
 
@@ -130,6 +139,80 @@ describe('resumeNoCommitReplay', () => {
         expect(result).toEqual({ kind: 'no-commit', sources: [] });
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
+      });
+    });
+  });
+});
+
+describe('openReplayRun', () => {
+  const AUTHOR: AuthorIdentity = {
+    name: 'Ada',
+    email: 'ada@example.com',
+    timestamp: 1_700_000_000,
+    timezoneOffset: '+0000',
+  };
+  const T0 = 1_700_000_000_000;
+  const LATER_MS = 10_000;
+  const COMMAND = {
+    operation: 'cherry-pick',
+    todoCommand: 'pick',
+    detachedRefusal: 'cherry-pick',
+  } as ReplayCommand;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const driftedRepo = async (): Promise<Context> => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(T0);
+    const ctx = createMemoryContext();
+    await init(ctx);
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f`, 'v1\n');
+    await add(ctx, ['f']);
+    await commit(ctx, { message: 'base', author: AUTHOR, committer: AUTHOR });
+    vi.setSystemTime(T0 + LATER_MS);
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f`, 'v1\n');
+    return ctx;
+  };
+
+  const mtimeOfF = async (ctx: Context): Promise<number> => {
+    const found = (await readIndex(ctx)).entries.find((e) => e.path === 'f');
+    if (found === undefined) throw new Error('f is not tracked');
+    return found.mtimeSeconds;
+  };
+
+  describe('Given f drifted and a resolvable revision', () => {
+    describe('When the replay run opens', () => {
+      it('Then the index on disk carries the new stat of f', async () => {
+        // Arrange
+        const ctx = await driftedRepo();
+        const before = await mtimeOfF(ctx);
+        const sut = openReplayRun;
+
+        // Act
+        await sut(ctx, COMMAND, ['HEAD']);
+
+        // Assert
+        expect(await mtimeOfF(ctx)).toBeGreaterThan(before);
+      });
+    });
+  });
+
+  describe('Given f drifted and an unknown revision', () => {
+    describe('When the replay run opens', () => {
+      it('Then it refuses REF_NOT_FOUND and the index bytes are unchanged', async () => {
+        // Arrange
+        const ctx = await driftedRepo();
+        const bytes = await ctx.fs.read(`${ctx.layout.gitDir}/index`);
+        const sut = openReplayRun;
+
+        // Act
+        const thrown = await sut(ctx, COMMAND, ['nosuch']).catch((e: unknown) => e);
+
+        // Assert
+        expect(thrown).toMatchObject({ data: { code: 'REF_NOT_FOUND' } });
+        expect(await ctx.fs.read(`${ctx.layout.gitDir}/index`)).toEqual(bytes);
       });
     });
   });
