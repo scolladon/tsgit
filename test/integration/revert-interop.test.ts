@@ -25,10 +25,10 @@
  *   unique:         the revert todo verb and the Revert message embedding the reverted oid survive a handover between the two tools
  *   interopSurface: sequencer
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cp, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
@@ -60,6 +60,14 @@ import {
   twinState,
   withRest,
 } from './merge-twin-fixtures.js';
+import {
+  buildNoCommitSeed,
+  copyTwins,
+  makeScratchRoot,
+  noCommitState,
+  runGitSteps,
+  withFixedClock,
+} from './no-commit-state-fixtures.js';
 
 const AUTHOR = {
   name: 'Ada',
@@ -799,6 +807,56 @@ describe.skipIf(!GIT_AVAILABLE)('revert interop — a later revert that fails to
       expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
       expect(stopOf(pair.peer).files).toBeUndefined();
       expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+    });
+  });
+});
+
+// ── the no-commit state, against a twin seed ────────────────────────────────
+
+describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, () => {
+  let root: string;
+  let seed: string;
+
+  beforeAll(() => {
+    root = makeScratchRoot('no-commit-revert');
+    seed = buildNoCommitSeed(root);
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const ROWS = [
+    {
+      label: 'rv1-commit-message',
+      title: 'a revert that did not commit, then a commit with a message',
+      git: [
+        ['revert', '-n', 'HEAD'],
+        ['commit', '-qm', 'given'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+        await repo.commit({ message: 'given' });
+      },
+    },
+  ].flatMap((row) => [[row.label, row.title, row] as const]);
+
+  describe.each(ROWS)('Given %s, %s', (_label, _title, row) => {
+    describe('When both tools run it', () => {
+      it("Then the state matches git's", async () => {
+        // Arrange
+        const twins = copyTwins(seed, root, row.label);
+        runGitSteps(twins.git, row.git);
+        const repo = await openRepository({ cwd: twins.ours });
+        const sut = () => withFixedClock(() => row.ours(repo));
+
+        // Act
+        await sut();
+        await repo.dispose();
+
+        // Assert
+        expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+      });
     });
   });
 });
