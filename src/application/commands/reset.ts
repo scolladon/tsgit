@@ -23,6 +23,8 @@ import { MERGE_HEAD } from '../../domain/refs/state-files.js';
 import { MERGE } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { buildIndexFromTree } from '../primitives/build-index-from-tree.js';
+import { withFilterProcessPool } from '../primitives/internal/filter-process-pool.js';
+import type { IndexLock } from '../primitives/internal/index-lock.js';
 import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import { applyResetSkipWorktree } from '../primitives/internal/reset-skip-worktree.js';
 import { withEntryKinds } from '../primitives/internal/sparse-entry-kinds.js';
@@ -33,6 +35,7 @@ import { loadSparseMatcher } from '../primitives/read-sparse-checkout.js';
 import { checkoutMetadataFor } from './internal/checkout-metadata.js';
 import { narrowedToFirstPath } from './internal/first-blocking-path.js';
 import { acquireIndexLock } from './internal/index-update.js';
+import { refreshedIndex } from './internal/refresh-index.js';
 import {
   assertOperationalRepository,
   readHeadRaw,
@@ -131,10 +134,19 @@ const rebuildIndexFromCommit = async (ctx: Context, commitId: ObjectId): Promise
     // --mixed always replaces the whole index with the rebuilt projection, so
     // the commit is unconditional — unlike --hard, which can skip it when the
     // materialise wrote and deleted nothing.
-    await lock.commit(newEntries, 'update');
+    await commitRefreshed(ctx, lock, { ...currentIndex, entries: newEntries });
   } finally {
     await lock.release();
   }
+};
+
+/** git's mixed reset refreshes the rebuilt index before its unconditional write; with no work tree it only writes. */
+const commitRefreshed = (ctx: Context, lock: IndexLock, rebuilt: GitIndex): Promise<void> => {
+  if (ctx.layout.workDir === undefined) return lock.commit(rebuilt.entries, 'update');
+  return withFilterProcessPool(ctx, async () => {
+    const { currentIndex, verified } = await refreshedIndex(ctx, rebuilt);
+    await lock.commit(currentIndex.entries, 'update', { verified });
+  });
 };
 
 const hardResetFromCommit = async (

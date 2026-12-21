@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { add } from '../../../../src/application/commands/add.js';
 import { commit } from '../../../../src/application/commands/commit.js';
@@ -1172,6 +1172,123 @@ describe('reset — flagged entries not up to date', () => {
         const entry = (await readIndex(ctx)).entries.find((e) => e.path === 'f');
         expect(entry?.flags.skipWorktree).toBe(true);
         expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('v1\n');
+      });
+    });
+  });
+});
+
+describe('reset — the stat data a mixed reset writes', () => {
+  const SEEDED_AT_MS = 1_700_000_000_000;
+  const TEN_SECONDS_MS = 10_000;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const seedFrozen = async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: SEEDED_AT_MS });
+    return seedTwoCommits();
+  };
+
+  const rewriteLater = async (
+    ctx: ReturnType<typeof createMemoryContext>,
+    content: string,
+  ): Promise<void> => {
+    vi.setSystemTime(SEEDED_AT_MS + TEN_SECONDS_MS);
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, content);
+    vi.setSystemTime(SEEDED_AT_MS + 2 * TEN_SECONDS_MS);
+  };
+
+  const entryOf = async (ctx: ReturnType<typeof createMemoryContext>, path: string) =>
+    (await readIndex(ctx)).entries.find((e) => e.path === path);
+
+  describe('Given a.txt drifted and the target tree keeping it', () => {
+    describe('When a mixed reset to HEAD runs', () => {
+      it('Then the index on disk carries a.txt new stat', async () => {
+        // Arrange
+        const { ctx } = await seedFrozen();
+        await rewriteLater(ctx, 'a');
+        const sut = reset;
+
+        // Act
+        await sut(ctx, { mode: 'mixed', rev: 'HEAD' });
+
+        // Assert
+        const stat = await ctx.fs.lstat(`${ctx.layout.workDir}/a.txt`);
+        const entry = await entryOf(ctx, 'a.txt');
+        expect(entry?.mtimeSeconds).toBe(Math.floor(stat.mtimeMs / 1000));
+      });
+    });
+  });
+
+  describe('Given a.txt changed in content', () => {
+    describe('When a mixed reset to HEAD runs', () => {
+      it('Then its entry keeps the target stat and stays dirty', async () => {
+        // Arrange
+        const { ctx } = await seedFrozen();
+        const before = await entryOf(ctx, 'a.txt');
+        await rewriteLater(ctx, 'changed');
+        const sut = reset;
+
+        // Act
+        await sut(ctx, { mode: 'mixed', rev: 'HEAD' });
+
+        // Assert
+        const entry = await entryOf(ctx, 'a.txt');
+        expect(entry?.mtimeSeconds).toBe(before?.mtimeSeconds);
+        expect(entry?.id).toBe(before?.id);
+      });
+    });
+  });
+
+  describe('Given a.txt skip-worktree and drifted', () => {
+    describe('When a mixed reset to HEAD runs', () => {
+      it('Then its stat and bit stay as built', async () => {
+        // Arrange
+        const { ctx } = await seedFrozen();
+        const lock = await acquireIndexLock(ctx);
+        try {
+          await lock.commit(
+            (await readIndex(ctx)).entries.map((e) => ({
+              ...e,
+              flags: { ...e.flags, skipWorktree: e.path === 'a.txt' },
+            })),
+            'replace',
+          );
+        } finally {
+          await lock.release();
+        }
+        const before = await entryOf(ctx, 'a.txt');
+        await rewriteLater(ctx, 'a');
+        const sut = reset;
+
+        // Act
+        await sut(ctx, { mode: 'mixed', rev: 'HEAD' });
+
+        // Assert
+        const entry = await entryOf(ctx, 'a.txt');
+        expect(entry?.mtimeSeconds).toBe(before?.mtimeSeconds);
+        expect(entry?.flags.skipWorktree).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a repository with no work tree that is not bare', () => {
+    describe('When a mixed reset to HEAD~1 runs', () => {
+      it('Then the index is written with the rebuilt entries', async () => {
+        // Arrange
+        const { ctx, c1 } = await seedFrozen();
+        const before = await entryOf(ctx, 'a.txt');
+        const { workDir: _workDir, ...layout } = ctx.layout;
+        const sut = reset;
+
+        // Act
+        await sut({ ...ctx, layout }, { mode: 'mixed', rev: c1 });
+
+        // Assert
+        const entries = (await readIndex(ctx)).entries;
+        expect(entries.map((e) => e.path)).toEqual(['a.txt']);
+        expect(entries[0]).toEqual(before);
       });
     });
   });

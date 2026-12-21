@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MergeRunInput } from '../../src/application/commands/merge.js';
+import type { ResetOptions } from '../../src/application/commands/reset.js';
 import { TsgitError } from '../../src/domain/error.js';
 import { type OpenNodeRepositoryOptions, openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
@@ -73,6 +74,8 @@ interface Row {
   /** The repository inside the copy that is drifted, run and compared; the copy itself by default. */
   readonly within?: string;
   readonly open?: (dir: string) => OpenNodeRepositoryOptions;
+  /** The row's git prints the unstaged list, which tsgit's status must rebuild. */
+  readonly listsUnstaged?: boolean;
 }
 
 let root: string;
@@ -680,12 +683,92 @@ const PULL_AND_SUBMODULE_ROWS: ReadonlyArray<Row> = [
   },
 ];
 
+const UNSTAGED_LETTER: Readonly<Record<string, string>> = {
+  modified: 'M',
+  deleted: 'D',
+  'type-changed': 'T',
+};
+
+const unstagedListing = async (repo: Repository): Promise<string> => {
+  const { changes } = await repo.status({ refresh: false });
+  const lines = changes.flatMap((change) =>
+    change.unstaged === undefined
+      ? []
+      : [`${UNSTAGED_LETTER[change.unstaged] ?? change.unstaged}\t${change.path}\n`],
+  );
+  return `Unstaged changes after reset:\n${lines.join('')}`;
+};
+
+const resetRow = (
+  title: readonly [string, string],
+  state: StateName,
+  args: ReadonlyArray<string>,
+  input: ResetOptions,
+  verdict: Row['verdict'],
+  extra: Partial<Row> = {},
+): Row => ({
+  title,
+  state,
+  git: ['reset', ...args],
+  run: (repo) => repo.reset(input).then((result) => result.mode),
+  verdict,
+  ...extra,
+});
+
+const RESET_ROWS: ReadonlyArray<Row> = [
+  resetRow(
+    ['a mixed reset to HEAD~1', 'the unstaged list is rebuilt'],
+    'plain',
+    ['--mixed', 'HEAD~1'],
+    { mode: 'mixed', rev: 'HEAD~1' },
+    () => [0, 'mixed'],
+    { listsUnstaged: true },
+  ),
+  resetRow(
+    ['a mixed reset to HEAD', 'it runs'],
+    'plain',
+    ['-q'],
+    { mode: 'mixed', rev: 'HEAD' },
+    () => [0, 'mixed'],
+  ),
+  resetRow(
+    ['a mixed reset to HEAD over a stopped merge', 'it runs'],
+    'mergeStop',
+    ['-q', '--mixed', 'HEAD'],
+    { mode: 'mixed', rev: 'HEAD' },
+    () => [0, 'mixed'],
+  ),
+  resetRow(
+    ['a soft reset to HEAD~1', 'it runs'],
+    'plain',
+    ['-q', '--soft', 'HEAD~1'],
+    { mode: 'soft', rev: 'HEAD~1' },
+    () => [0, 'soft'],
+  ),
+  resetRow(
+    ['a hard reset to HEAD~1', 'it runs'],
+    'plain',
+    ['-q', '--hard', 'HEAD~1'],
+    { mode: 'hard', rev: 'HEAD~1' },
+    () => [0, 'hard'],
+  ),
+  resetRow(
+    ['a mixed reset to HEAD~1 with index.lock held', 'it is refused'],
+    'plain',
+    ['-q', '--mixed', 'HEAD~1'],
+    { mode: 'mixed', rev: 'HEAD~1' },
+    () => [128, { code: 'RESOURCE_LOCKED', resource: 'index' }],
+    { afterCopy: holdLock },
+  ),
+];
+
 const ROWS: ReadonlyArray<Row> = [
   ...CHERRY_ROWS,
   ...REVERT_ROWS,
   ...UNMERGED_ROWS,
   ...MERGE_ROWS,
   ...PULL_AND_SUBMODULE_ROWS,
+  ...RESET_ROWS,
 ];
 
 const expectSameOutcome = (row: Row, peer: string, exitCode: number, outcome: string | object) => {
@@ -727,16 +810,17 @@ describe.skipIf(!GIT_AVAILABLE)(
           // Arrange
           const peer = copyOf(row.state, `peer-${ROWS.indexOf(row)}`, row);
           const ours = copyOf(row.state, `ours-${ROWS.indexOf(row)}`, row);
-          const { exitCode } = tryRunGitWithExit(['-C', peer, ...row.git]);
+          const { exitCode, stdout } = tryRunGitWithExit(['-C', peer, ...row.git]);
           const repo = await openRepository({ cwd: ours, ...row.open?.(ours) });
 
           // Act
           const outcome = await outcomeOf(() => row.run(repo));
-          repo.dispose();
 
           // Assert
           expectSameResult(row, peer, ours);
           expectSameOutcome(row, peer, exitCode, outcome);
+          if (row.listsUnstaged === true) expect(await unstagedListing(repo)).toBe(stdout);
+          repo.dispose();
         });
       });
     });
