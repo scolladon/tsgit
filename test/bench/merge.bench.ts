@@ -6,13 +6,19 @@
  * Accepted as advisory, non-gated coverage, faithful to the profiling
  * factory's own fresh-per-iteration model.
  */
-import { lstat } from 'node:fs/promises';
+import { lstat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { withConflictStopStatData } from '../../src/application/commands/internal/merge-worktree-write.js';
 import { refreshedIndex } from '../../src/application/commands/internal/refresh-index.js';
+import { joinPath } from '../../src/application/primitives/internal/join-working-tree-path.js';
+import { requireWorkTree } from '../../src/application/primitives/internal/repo-state.js';
 import { readIndex } from '../../src/application/primitives/read-index.js';
 import { resolveMergeBaseTree } from '../../src/application/primitives/virtual-merge-base.js';
+import type { GitIndex } from '../../src/domain/git-index/index.js';
+import type { FilePath } from '../../src/domain/objects/index.js';
 import { benchScenario, prepared } from './support/bench-dsl.js';
 import {
+  buildCommitScratch,
   buildCrissCrossMergeScratch,
   buildMergeScratch,
   buildSettledPool,
@@ -308,4 +314,95 @@ fastForwardScenario(
     await fastForward(copy);
     await refreshedIndex(copy.repo.ctx, await readIndex(copy.repo.ctx));
   },
+);
+
+/**
+ * The stat pass of a merge that stops on one conflict after writing 2,000 files, at component
+ * level. One stopped scratch per row, built once in `setup`: `side` changes `f0`..`f1999` and `c`,
+ * `main` changes `c`, and the merge has run once so the files are on disk. Each sample works on
+ * the stopped index only.
+ *
+ * - floor twin: one bare `lstat` per written path, the work no implementation can avoid.
+ * - new work: the stat pass the conflict stop runs over the stopped entries.
+ * - defect twin: the new work with the pass paid twice.
+ *
+ * The gate sits between the measured new/floor ratio and the defect/floor ratio. No ratio is
+ * recorded yet: the gate is open until the nine runs on a quiet machine are made.
+ */
+const GIVEN_CONFLICT_STOP = 'Given a merge that stops on one conflict after writing 2,000 files';
+const WRITTEN_COUNT = 2000;
+
+interface ConflictStop {
+  readonly scratch: ScratchRepo;
+  readonly index: GitIndex;
+  readonly written: ReadonlySet<FilePath>;
+}
+
+const commitAll = async (
+  { repo, cwd }: ScratchRepo,
+  files: ReadonlyArray<string>,
+  message: string,
+): Promise<void> => {
+  await Promise.all(files.map((name) => writeFile(join(cwd, name), `${message} ${name}\n`)));
+  await repo.add([...files]);
+  await repo.commit({ message, author: SCRATCH_AUTHOR, committer: SCRATCH_AUTHOR });
+};
+
+const isWrittenName = (path: string): boolean => /^f\d+$/.test(path);
+
+const buildConflictStop = async (): Promise<ConflictStop> => {
+  const scratch = await buildCommitScratch();
+  const { repo } = scratch;
+  const names = Array.from({ length: WRITTEN_COUNT }, (_, at) => `f${String(at)}`);
+  await commitAll(scratch, [...names, 'c'], 'base');
+  await repo.checkout({ createBranch: { name: 'side' } });
+  await commitAll(scratch, [...names, 'c'], 'side');
+  await repo.checkout({ rev: 'main' });
+  await commitAll(scratch, ['c'], 'main');
+  await repo.merge.run({ rev: 'side', author: SCRATCH_AUTHOR, committer: SCRATCH_AUTHOR });
+  const index = await readIndex(repo.ctx);
+  const written = new Set(index.entries.map((entry) => entry.path).filter(isWrittenName));
+  return { scratch, index, written };
+};
+
+const lstatEachWritten = async ({ scratch, written }: ConflictStop): Promise<void> => {
+  const { ctx } = scratch.repo;
+  const workDir = requireWorkTree(ctx, 'merge');
+  for (const path of written) await ctx.fs.lstat(joinPath(workDir, path));
+};
+
+const statConflictStop = async ({ scratch, index, written }: ConflictStop): Promise<void> => {
+  await withConflictStopStatData(scratch.repo.ctx, index.entries, index, written);
+};
+
+const statConflictStopTwice = async (stop: ConflictStop): Promise<void> => {
+  await statConflictStop(stop);
+  await statConflictStop(stop);
+};
+
+const conflictStopScenario = (
+  whenThen: string,
+  replay: (stop: ConflictStop) => Promise<void>,
+): void => {
+  benchScenario(GIVEN_CONFLICT_STOP, whenThen, () => {
+    const fixture = prepared(buildConflictStop);
+    return {
+      setup: fixture.setup,
+      teardown: fixture.release(({ scratch }) => scratch.disposeSync()),
+      sut: () => replay(fixture.get()),
+    };
+  });
+};
+
+conflictStopScenario(
+  'When each written path is lstat-ed, Then measure tsgit alone (floor twin)',
+  lstatEachWritten,
+);
+conflictStopScenario(
+  'When the conflict stop takes its stat data, Then measure tsgit alone (new work)',
+  statConflictStop,
+);
+conflictStopScenario(
+  'When the conflict stop takes its stat data twice, Then measure tsgit alone (defect twin)',
+  statConflictStopTwice,
 );
