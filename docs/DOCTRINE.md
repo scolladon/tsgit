@@ -50,7 +50,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Trigger:** a faithfulness fix makes a hot path do work git does and main skipped (a hash per racy entry, an `lstat` per probe, a set test per rule), and the design asks which perf gate to add or proposes a ratio it has not measured.
 - **Rule:** add one bench row for the new work and a floor twin in the same process, made of the command's settled cost plus only the work no implementation can avoid; measure both on the fixture before the ratio is set; put the gate between the measured ratio and the ratio of the defect it guards; never gate against main.
 - **Evidence:** R-1267, R-1255, R-1247
-- **Counter-cases:** R-1410 — work done once per command run (one index lock, one index write) with no work per entry takes no bench pair; R-1416 — a pass per entry that only uses the CPU, measured below 1 ms per 100,000 entries beside passes of the same size the call already makes, takes no bench pair when the PR states the measurement.
+- **Counter-cases:** R-1410 — work done once per command run (one index lock, one index write) with no work per entry takes no bench pair; R-1416 — a pass per entry that only uses the CPU, measured below 1 ms per 100,000 entries beside passes of the same size the call already makes, takes no bench pair when the PR states the measurement; R-1482 — a defect that adds under 10% of the command's own cost sits within the run-to-run noise of the floor, so the gate pairs the ratios within each run: every run puts new/floor below defect/floor, and the smallest per-run gap is recorded.
 
 ## D-8 — A config refusal is folded for the keys tsgit reads; display-only keys go to the ledger
 
