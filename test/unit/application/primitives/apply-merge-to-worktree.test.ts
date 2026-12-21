@@ -4596,6 +4596,40 @@ describe('Given sparse checkout selects b only', () => {
     });
   });
 
+  describe("When b/f conflicts and a/f's clean entry outside the cone carries assume-unchanged and stat data", () => {
+    it("Then a/f's entry keeps its stat data and assume-unchanged bit and is skip-worktree", async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      await configure(ctx, CONE_CONFIG, B_ONLY);
+      const base = await treeOf(ctx, { 'a/f': 'f1\n', 'b/f': 'f1\n' });
+      const ours = await treeOf(ctx, { 'a/f': 'f1\n', 'b/f': 'o1\n' });
+      const theirs = await treeOf(ctx, { 'a/f': 'f1\n', 'b/f': 'f2\n' });
+      await ctx.fs.write(`${ctx.layout.workDir}/a/f`, new TextEncoder().encode('f1\n'));
+      await ctx.fs.write(`${ctx.layout.workDir}/b/f`, new TextEncoder().encode('o1\n'));
+      const held: IndexEntry = {
+        ...indexEntry('a/f', ours.ids['a/f'] as ObjectId),
+        mtimeSeconds: 1_700_000_000,
+        fileSize: 3,
+        flags: { ...STAGE0_FLAGS, assumeValid: true },
+      };
+      const sut = applyMergeToWorktree;
+
+      // Act
+      const result = await sut(ctx, {
+        baseTree: base.tree,
+        oursTree: ours.tree,
+        theirsTree: theirs.tree,
+        currentIndex: index([held, indexEntry('b/f', ours.ids['b/f'] as ObjectId)]),
+      });
+
+      // Assert
+      expect(result.kind).toBe('conflict');
+      if (result.kind !== 'conflict') return;
+      const entry = result.indexEntries.find((candidate) => candidate.path === 'a/f');
+      expect(entry).toEqual({ ...held, flags: { ...held.flags, skipWorktree: true } });
+    });
+  });
+
   describe('When b/f conflicts and a present out-of-pattern file a/g holds local changes', () => {
     it('Then a/g stays with its entry unmarked and one warning names it', async () => {
       // Arrange
@@ -4845,6 +4879,57 @@ describe('applyMergeToWorktree over an ignored-only directory', () => {
         expect((await ctx.fs.lstat(`${ctx.layout.workDir}/q`)).isDirectory).toBe(false);
         expect(await ctx.fs.readlink(`${ctx.layout.workDir}/q`)).toBe('target');
       });
+    });
+  });
+});
+
+describe('Given non-cone patterns excluding sub/, an unchanged lossy-named sub/<0xff> whose entry carries assume-unchanged and stat data, and a conflict on a path in the patterns', () => {
+  const NON_CONE_CONFIG = '[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = false\n';
+
+  describe('When the merge is applied', () => {
+    it('Then that entry keeps its stat data and assume-unchanged bit and is skip-worktree', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, NON_CONE_CONFIG);
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '*\n!sub/*\n');
+      invalidateConfigCache(ctx);
+      const reg = FILE_MODE.REGULAR;
+      const [lossy, cBase, cOurs, cTheirs] = [
+        await writeBlob(ctx, 'l\n'),
+        await writeBlob(ctx, 'base\n'),
+        await writeBlob(ctx, 'ours\n'),
+        await writeBlob(ctx, 'theirs\n'),
+      ];
+      const sub = await treeWith(ctx, [treeEntry(reg, Uint8Array.of(0xff), lossy)]);
+      const side = (c: ObjectId) =>
+        treeWith(ctx, [
+          treeEntry(reg, 'c.txt' as FilePath, c),
+          treeEntry(FILE_MODE.DIRECTORY, 'sub' as FilePath, sub),
+        ]);
+      const [base, ours, theirs] = [await side(cBase), await side(cOurs), await side(cTheirs)];
+      await ctx.fs.write(`${ctx.layout.workDir}/c.txt`, new TextEncoder().encode('ours\n'));
+      const held: IndexEntry = {
+        ...indexEntry('sub/\uFFFD', lossy),
+        pathBytes: Uint8Array.of(...new TextEncoder().encode('sub/'), 0xff),
+        mtimeSeconds: 1_700_000_000,
+        fileSize: 2,
+        flags: { ...STAGE0_FLAGS, assumeValid: true },
+      };
+      const sut = applyMergeToWorktree;
+
+      // Act
+      const result = await sut(ctx, {
+        baseTree: base,
+        oursTree: ours,
+        theirsTree: theirs,
+        currentIndex: index([indexEntry('c.txt', cOurs), held]),
+      });
+
+      // Assert
+      expect(result.kind).toBe('conflict');
+      if (result.kind !== 'conflict') return;
+      const entry = result.indexEntries.find((candidate) => candidate.path === 'sub/\uFFFD');
+      expect(entry).toEqual({ ...held, flags: { ...held.flags, skipWorktree: true } });
     });
   });
 });

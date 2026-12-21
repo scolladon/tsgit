@@ -405,6 +405,13 @@ const WRITER_ROWS: ReadonlyArray<WriterRow> = [
     tag: 's',
   },
   {
+    command: 'a cherry-pick that stops on a conflict',
+    git: [['cherry-pick', 'cf']],
+    run: (repo) => repo.cherryPick.run({ commits: ['cf'] }).then(({ kind }) => kind),
+    expected: [1, 'conflict'],
+    tag: 's',
+  },
+  {
     command: 'checkout of a branch that changes the path',
     git: [['checkout', '-q', 'ffo']],
     run: (repo) => repo.checkout({ rev: 'ffo' }).then(() => 'switched'),

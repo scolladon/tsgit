@@ -20,7 +20,7 @@
 import type { EscapedFlatTree } from '../../domain/diff/flat-tree.js';
 import { conflictsToIndexEntries } from '../../domain/diff/index.js';
 import { unsupportedOperation } from '../../domain/error.js';
-import { type GitIndex, type IndexEntry, skipWorktreeEntry } from '../../domain/git-index/index.js';
+import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import {
   escapedPathOf,
   indexPathKey,
@@ -53,6 +53,7 @@ import {
 } from './find-would-overwrite.js';
 import { writeAutoMerge } from './internal/auto-merge-ref.js';
 import { limiterFor } from './internal/concurrency.js';
+import { flagOutAgainst } from './internal/flag-out.js';
 import { indexPathRulesOf } from './internal/index-path-rules.js';
 import { joinPath } from './internal/join-working-tree-path.js';
 import { lazily } from './internal/lazily.js';
@@ -302,9 +303,11 @@ const buildUnmergedIndex = (
   conflicts: ReadonlyArray<MergeConflict>,
   merged: ReadonlyArray<IndexEntry>,
   sparse: SparseMatcher | undefined,
+  currentIndex: GitIndex,
 ): ReadonlyArray<IndexEntry> => {
+  const flagOut = flagOutAgainst(currentIndex);
   const stage0 = [...blobBackedEntries(outcomes), ...merged].map((entry) =>
-    isExcluded(sparse, escapedPathOf(entry)) ? skipWorktreeEntry(entry) : entry,
+    isExcluded(sparse, escapedPathOf(entry)) ? flagOut(entry) : entry,
   );
   const combined = [...stage0, ...conflictsToIndexEntries(conflicts, zeroStat)];
   const byPath = pathComparatorFor(combined);
@@ -427,10 +430,14 @@ const materialiseConflict = async (ctx: Context, stop: ConflictStop): Promise<Ap
   await writeAutoMerge(ctx, await conflictResultTree(ctx, outcomes, conflicts, mergedBlobs));
   const scope = { currentIndex, conflicts, leftAlone, assumed };
   const retirement = await retireSparseMovers(ctx, scope, stop.rawSparse);
-  const unmerged = buildUnmergedIndex(outcomes, conflicts, mergedBlobs, sparse);
+  const unmerged = buildUnmergedIndex(outcomes, conflicts, mergedBlobs, sparse, currentIndex);
   const stated = await withConflictStopStats(ctx, unmerged, currentIndex, materialised);
   const flagged = stop.rawSparse === undefined ? keepingSkipWorktree(stated, currentIndex) : stated;
-  return { kind: 'conflict', conflicts, indexEntries: withRetiredSkipped(flagged, retirement) };
+  return {
+    kind: 'conflict',
+    conflicts,
+    indexEntries: withRetiredSkipped(flagged, retirement, currentIndex),
+  };
 };
 
 export const applyMergeToWorktree = async (

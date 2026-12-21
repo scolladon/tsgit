@@ -1442,6 +1442,35 @@ describe('materializeTree', () => {
     });
   });
 
+  describe('Given a sparse matcher excluding docs/b.txt and an index entry for it with the same blob, assume-unchanged and stat data', () => {
+    describe('When materializeTree runs', () => {
+      it('Then that entry keeps both and is skip-worktree', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const idB = await writeBlob(ctx, 'B');
+        const treeId = await writeNestedTree(ctx, [{ dir: 'docs', name: 'b.txt', id: idB }]);
+        const held: IndexEntry = {
+          ...makeIndexEntry('docs/b.txt', idB),
+          mtimeSeconds: 1_700_000_000,
+          fileSize: 1,
+          flags: { ...STAGE0_FLAGS, assumeValid: true },
+        };
+
+        // Act
+        const result = await materializeTree(ctx, {
+          targetTree: treeId,
+          currentIndex: { ...EMPTY_INDEX, entries: [held] },
+          sparse: (path) => path.startsWith('src/'),
+        });
+
+        // Assert
+        expect(result.newIndexEntries).toEqual([
+          { ...held, flags: { ...held.flags, skipWorktree: true } },
+        ]);
+      });
+    });
+  });
+
   describe('Given a sparse matcher excluding a path git would refuse to add', () => {
     const refusalOf = async (run: () => Promise<unknown>): Promise<TsgitError['data']> => {
       try {
