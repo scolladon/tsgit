@@ -9,10 +9,23 @@
  *   unique:         a sparse-checkout verb keeps the other bits and the stat data of an entry it flags out, as git does
  *   interopSurface: sparseCheckout
  */
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { GIT_AVAILABLE, tryRunGitWithExit } from './interop-helpers.js';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cp } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { TsgitError } from '../../src/domain/error.js';
+import { openRepository } from '../../src/index.node.js';
+import type { Repository } from '../../src/repository.js';
+import {
+  GIT_AVAILABLE,
+  git,
+  makePeerPair,
+  type PeerPair,
+  tryRunGitWithExit,
+} from './interop-helpers.js';
+import { IDENTITY_CONFIG } from './merge-twin-fixtures.js';
+import { PULLS, pullState, type RenameRow, runBoth } from './rename-twin-fixtures.js';
+import { settleNonRacy } from './skip-worktree-uptodate-fixtures.js';
 import {
   COMMANDS,
   createSeedCache,
@@ -28,6 +41,7 @@ import {
   sparseReport,
   type TwinRow,
 } from './sparse-checkout-twin-fixtures.js';
+import { EPOCH, MERGE_ENV } from './virtual-base-fixtures.js';
 
 const ENTERING_DISABLE_ROWS = rowsOn(
   [
@@ -290,3 +304,282 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout flag-out interop', { timeout: 6
     });
   });
 });
+
+/* ---- the checkout family: an unchanged path a writer flags out ---- */
+
+interface WriterRow {
+  readonly command: string;
+  /** Each git invocation, in order; the verdict is the last one's. */
+  readonly git: ReadonlyArray<ReadonlyArray<string>>;
+  readonly run: (repo: Repository) => Promise<string>;
+  readonly expected: readonly [exitCode: number, outcome: string];
+  /** The `ls-files -v` tag git leaves at other/o2: `s` keeps the entry, `S` is a fresh one. */
+  readonly tag: 's' | 'S';
+  /** Both work trees change `keep` before the run. */
+  readonly dirty?: boolean;
+}
+
+const stashThen = (second: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> => [
+  ['stash', 'push', '-q'],
+  second,
+];
+
+const WRITER_ROWS: ReadonlyArray<WriterRow> = [
+  {
+    command: 'checkout',
+    git: [['checkout', '-q', 'ff']],
+    run: (repo) => repo.checkout({ rev: 'ff' }).then(() => 'switched'),
+    expected: [0, 'switched'],
+    tag: 's',
+  },
+  {
+    command: 'reset --hard',
+    git: [['reset', '-q', '--hard', 'HEAD']],
+    run: (repo) => repo.reset({ mode: 'hard', rev: 'HEAD' }).then(({ mode }) => mode),
+    expected: [0, 'hard'],
+    tag: 's',
+  },
+  {
+    command: 'a fast-forward merge',
+    git: [['merge', '-q', 'ff']],
+    run: (repo) => repo.merge.run({ rev: 'ff' }).then(({ kind }) => kind),
+    expected: [0, 'fast-forward'],
+    tag: 's',
+  },
+  {
+    command: 'stash push',
+    git: [['stash', 'push', '-q']],
+    run: (repo) => repo.stash.push({}).then(({ kind }) => kind),
+    expected: [0, 'saved'],
+    tag: 's',
+    dirty: true,
+  },
+  {
+    command: 'stash apply',
+    git: stashThen(['stash', 'apply', '-q']),
+    run: async (repo) => {
+      await repo.stash.push({});
+      return repo.stash.apply({}).then(({ kind }) => kind);
+    },
+    expected: [0, 'applied'],
+    tag: 's',
+    dirty: true,
+  },
+  {
+    command: 'stash pop',
+    git: stashThen(['stash', 'pop', '-q']),
+    run: async (repo) => {
+      await repo.stash.push({});
+      return repo.stash.pop({}).then(({ kind }) => kind);
+    },
+    expected: [0, 'applied'],
+    tag: 's',
+    dirty: true,
+  },
+  {
+    command: 'rebase',
+    git: [['rebase', '-q', 'ff']],
+    run: (repo) => repo.rebase.run({ upstream: 'ff' }).then(({ kind }) => kind),
+    expected: [0, 'rebased'],
+    tag: 's',
+  },
+  {
+    command: 'a clean cherry-pick',
+    git: [['cherry-pick', 'ff']],
+    run: (repo) => repo.cherryPick.run({ commits: ['ff'] }).then(({ kind }) => kind),
+    expected: [0, 'picked'],
+    tag: 's',
+  },
+  {
+    command: 'revert',
+    git: [['revert', '--no-edit', 'HEAD']],
+    run: (repo) => repo.revert.run({ commits: ['HEAD'] }).then(({ kind }) => kind),
+    expected: [0, 'reverted'],
+    tag: 's',
+  },
+  {
+    command: 'a merge that stops on a conflict',
+    git: [['merge', 'cf']],
+    run: (repo) => repo.merge.run({ rev: 'cf' }).then(({ kind }) => kind),
+    expected: [1, 'conflict'],
+    tag: 's',
+  },
+  {
+    command: 'checkout of a branch that changes the path',
+    git: [['checkout', '-q', 'ffo']],
+    run: (repo) => repo.checkout({ rev: 'ffo' }).then(() => 'switched'),
+    expected: [0, 'switched'],
+    tag: 'S',
+  },
+  {
+    command: 'reset --hard to a commit that changes the path',
+    git: [['reset', '-q', '--hard', 'ffo']],
+    run: (repo) => repo.reset({ mode: 'hard', rev: 'ffo' }).then(({ mode }) => mode),
+    expected: [0, 'hard'],
+    tag: 'S',
+  },
+];
+
+const FLAGGED_FILE = 'other/o2';
+const NO_EDITOR = ['-c', 'core.editor=true', '-c', 'sequence.editor=true'];
+const PATTERNS = '/*\n!/*/\n/dir/\n';
+
+const writeIn = (dir: string, name: string, text: string): void => {
+  mkdirSync(dirname(join(dir, name)), { recursive: true });
+  writeFileSync(join(dir, name), text);
+};
+
+const buildLSeed = (dir: string): void => {
+  git(dir, 'init', '-q', '-b', 'main');
+  for (const [key, value] of IDENTITY_CONFIG) git(dir, 'config', key, value);
+  const commit = (message: string): void => {
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', message);
+  };
+  const onBranch = (name: string, from: string, files: Readonly<Record<string, string>>): void => {
+    git(dir, 'checkout', '-q', ...(from === '' ? [name] : ['-b', name]));
+    for (const [file, text] of Object.entries(files)) writeIn(dir, file, text);
+    commit(name);
+    git(dir, 'checkout', '-q', 'main');
+  };
+  writeIn(dir, 'keep', 'k\n');
+  writeIn(dir, 'dir/d', 'd\n');
+  writeIn(dir, FLAGGED_FILE, 'o2\n');
+  commit('base');
+  git(dir, 'branch', 'cf');
+  writeIn(dir, 'keep', 'm\n');
+  commit('m');
+  onBranch('ff', 'main', { 'dir/d': 'd2\n' });
+  onBranch('cf', '', { keep: 'c\n' });
+  onBranch('ffo', 'main', { [FLAGGED_FILE]: 'o3\n' });
+};
+
+const flagOutPatterns = (dir: string): void => {
+  git(dir, 'update-index', '--assume-unchanged', FLAGGED_FILE);
+  git(dir, 'config', 'core.sparseCheckout', 'true');
+  git(dir, 'config', 'core.sparseCheckoutCone', 'true');
+  writeIn(dir, '.git/info/sparse-checkout', PATTERNS);
+};
+
+const refusalData = (error: unknown): string => {
+  if (error instanceof TsgitError) return error.data.code;
+  throw error;
+};
+
+const runTsgitUnderClock = async (dir: string, row: WriterRow): Promise<string> => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(EPOCH * 1000);
+  const repo = await openRepository({ cwd: dir });
+  try {
+    return await row.run(repo).catch(refusalData);
+  } finally {
+    await repo.dispose();
+    vi.useRealTimers();
+  }
+};
+
+const runWriterRow = async (pair: PeerPair, row: WriterRow) => {
+  buildLSeed(pair.peer);
+  await cp(pair.peer, pair.ours, { recursive: true, verbatimSymlinks: true });
+  for (const dir of [pair.peer, pair.ours]) {
+    await settleNonRacy(dir);
+    flagOutPatterns(dir);
+    if (row.dirty === true) writeIn(dir, 'keep', 'e\n');
+  }
+  const runs = row.git.map((args) =>
+    tryRunGitWithExit(['-C', pair.peer, ...NO_EDITOR, '-c', 'merge.conflictStyle=merge', ...args], {
+      env: MERGE_ENV,
+    }),
+  );
+  const outcome = await runTsgitUnderClock(pair.ours, row);
+  return {
+    exitCode: runs.at(-1)?.exitCode,
+    outcome,
+    peerTag: git(pair.peer, 'ls-files', '-v', FLAGGED_FILE).trim(),
+    peer: await flagOutState(pair.peer),
+    ours: await flagOutState(pair.ours),
+  };
+};
+
+/** A pulled merge message names the remote each tool reaches its own way, so the head is compared by what it records. */
+const pulledState = (dir: string) => ({
+  ...pullState(dir),
+  head: git(dir, 'cat-file', '-p', 'HEAD').split('\n\n')[0] ?? '',
+});
+
+/** The flag-out state without the commit ids: the pulled merge commit's message differs, so does its id. */
+const flagOutWithoutCommits = async (dir: string) => {
+  const { head, refs, ...rest } = await flagOutState(dir);
+  return rest;
+};
+
+const PULL_ROW: RenameRow = {
+  title: 'a pull that flags out an unchanged file',
+  base: { 'dir/d': 'd\n', 'other/o2': 'o2\n' },
+  ours: { keep: 'm\n', 'dir/d': 'd\n', 'other/o2': 'o2\n' },
+  theirs: { 'dir/d': 'd2\n', 'other/o2': 'o2\n' },
+  who: 'we rename',
+  exitCode: 0,
+  stages: {},
+};
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'a checkout-family writer flags out an unchanged path interop',
+  { timeout: 60_000 },
+  () => {
+    const pairs: PeerPair[] = [];
+
+    afterEach(async () => {
+      await Promise.all(pairs.splice(0).map((pair) => pair.dispose()));
+    });
+
+    const run = async (row: WriterRow) => {
+      const pair = await makePeerPair('flag-out-writer');
+      pairs.push(pair);
+      return runWriterRow(pair, row);
+    };
+
+    describe.each(WRITER_ROWS)(
+      'Given the l seed with other/o2 clean, assume-unchanged and outside the patterns, When $command runs',
+      (row) => {
+        it("Then the files, the index flags, the stat data and the verdict match git's", async () => {
+          // Arrange
+          const sut = run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expect([result.exitCode, result.outcome]).toEqual(row.expected);
+          expect(result.peerTag).toBe(`${row.tag} ${FLAGGED_FILE}`);
+          expect(result.ours).toEqual(result.peer);
+        });
+      },
+    );
+
+    describe('Given the l seed with other/o2 clean, assume-unchanged and outside the patterns, When the pull row runs', () => {
+      it("Then the files, the index flags, the stat data and the verdict match git's", async () => {
+        // Arrange
+        const pair = await makePeerPair('flag-out-pull');
+        pairs.push(pair);
+        const prepare = (dir: string): void => {
+          git(dir, 'update-index', '-q', '--refresh');
+          flagOutPatterns(dir);
+        };
+
+        // Act
+        const result = await runBoth(pair, PULLS[0] as (typeof PULLS)[number], PULL_ROW, prepare);
+
+        // Assert
+        expect([result.exitCode, result.outcome]).toEqual([0, 'merge']);
+        expect(pulledState(pair.ours)).toEqual(pulledState(pair.peer));
+        expect(await flagOutWithoutCommits(pair.ours)).toEqual(
+          await flagOutWithoutCommits(pair.peer),
+        );
+        const tags = git(pair.peer, 'ls-files', '-v', FLAGGED_FILE, 'z/keep');
+        expect(tags).toContain(`s ${FLAGGED_FILE}`);
+        expect(tags).toContain('S z/keep');
+      });
+    });
+  },
+);
