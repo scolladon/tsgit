@@ -51,7 +51,7 @@ export interface SparseCheckoutAppliedResult {
   readonly retained: ReadonlyArray<FilePath>;
   /** The unmerged paths left despite the patterns; absent when none. */
   readonly unmerged?: ReadonlyArray<FilePath>;
-  /** Directories outside the cone a cone verb kept because they hold untracked content, in path order; present only when non-empty. */
+  /** Directories outside the cone a cone verb kept because they hold untracked content, in git's raw-byte order of `<dir>/` (`a-b` before `a`); present only when non-empty. */
   readonly untrackedDirectories?: ReadonlyArray<FilePath>;
 }
 

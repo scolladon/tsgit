@@ -82,7 +82,7 @@ export interface ApplySparseCheckoutResult {
   readonly retained: ReadonlyArray<FilePath>;
   /** Unmerged paths left despite the patterns; absent when none. */
   readonly unmerged?: ReadonlyArray<FilePath>;
-  /** Directories outside the cone kept for the untracked content they hold, in path order. */
+  /** Directories outside the cone kept for the untracked content they hold, in git's raw-byte order of `<dir>/`. */
   readonly untrackedDirectories?: ReadonlyArray<FilePath>;
 }
 
