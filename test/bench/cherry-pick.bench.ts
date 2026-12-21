@@ -8,9 +8,17 @@
  *   entry with no `lstat`, plus one bare `lstat` per entry: the command as it ran before the refresh.
  * - defect twin: the new work, then a second refresh pass.
  *
- * Gate, checked by hand from the bench output (no tooling reads a ratio between two rows): it sits
- * between the highest new/floor mean ratio and the lowest defect/floor mean ratio. No ratio is
- * recorded yet: the gate is open until the nine runs on a quiet machine are made.
+ * Gate, checked by hand from the bench output (no tooling reads a ratio between two rows). The
+ * second refresh adds about 13 ms to a 160 ms pick, less than the floor drifts from run to run, so
+ * the ratios are paired within each run: in every one of nine runs, the new/floor mean ratio sits
+ * below the defect/floor mean ratio. Nine runs on Node v22.22.3, 1-minute load 2.6 to 4.5 at the
+ * run starts:
+ *
+ * - new/floor: 1.027 1.062 1.111 1.052 1.110 1.050 1.065 1.056 1.071
+ * - defect/floor: 1.096 1.159 1.224 1.143 1.182 1.145 1.151 1.120 1.164
+ *
+ * The smallest per-run gap is 0.064: a pick whose new/floor ratio reaches its own run's
+ * defect/floor ratio pays a second refresh.
  */
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
