@@ -56,7 +56,18 @@ export type MarkerState =
   | 'cherryPickedResolved';
 
 export type SeedName =
-  'full' | 'wide' | 'nonConeWide' | 'narrow' | 'wideBranch' | `marker:${MarkerState}`;
+  | 'full'
+  | 'wide'
+  | 'nonConeWide'
+  | 'narrow'
+  | 'wideBranch'
+  | 'deepFull'
+  | 'deepWide'
+  | 'deepNonConeWide'
+  | 'deepNarrowAssumeUnchanged'
+  | 'deepNonConeNarrowAssumeUnchanged'
+  | 'writers'
+  | `marker:${MarkerState}`;
 
 export type Baseline = 'settled' | 'drifted';
 type Step = (repo: string) => Promise<void>;
@@ -152,6 +163,44 @@ const buildSparse =
     gitIn(repo, ['sparse-checkout', ...args]);
   };
 
+const DEEP_FILE = 'deep/sub/f';
+
+const buildDeepFull = async (repo: string): Promise<void> => {
+  await buildFull(repo);
+  await write(repo, DEEP_FILE, 'f\n');
+  commitAll(repo, 'deep');
+};
+
+const buildDeep =
+  (...steps: ReadonlyArray<ReadonlyArray<string>>): Step =>
+  async (repo) => {
+    await buildDeepFull(repo);
+    for (const args of steps) gitIn(repo, [...args]);
+  };
+
+const ASSUME_OTHER = ['update-index', '--assume-unchanged', OTHER_FILE];
+
+const buildWriters: Step = async (repo) => {
+  initRepository(repo);
+  await write(repo, 'keep', 'k\n');
+  await write(repo, 'dir/d', 'd\n');
+  await write(repo, OTHER_FILE, 'o2\n');
+  commitAll(repo, 'base');
+  gitIn(repo, ['branch', 'cf']);
+  await write(repo, 'keep', 'm\n');
+  commitAll(repo, 'm');
+  gitIn(repo, ['checkout', '-qb', 'ff']);
+  await write(repo, 'dir/d', 'd2\n');
+  commitAll(repo, 'ff');
+  gitIn(repo, ['checkout', '-q', 'main']);
+  gitIn(repo, ['checkout', '-q', 'cf']);
+  await write(repo, 'keep', 'c\n');
+  commitAll(repo, 'c');
+  gitIn(repo, ['checkout', '-q', 'main']);
+  gitIn(repo, ['config', 'core.sparseCheckout', 'true']);
+  gitIn(repo, ['config', 'core.sparseCheckoutCone', 'true']);
+};
+
 const buildWideBranch: Step = async (repo) => {
   await buildFull(repo);
   gitIn(repo, ['checkout', '-qb', 'ff']);
@@ -243,6 +292,18 @@ const PLAIN_SEEDS: ReadonlyMap<string, Step> = new Map<string, Step>([
   ['nonConeWide', buildSparse('set', '--no-cone', '/dir/', '/other/')],
   ['narrow', buildSparse('set', 'dir')],
   ['wideBranch', buildWideBranch],
+  ['deepFull', buildDeepFull],
+  ['deepWide', buildDeep(['sparse-checkout', 'set', 'dir', 'other', 'deep'])],
+  [
+    'deepNonConeWide',
+    buildDeep(['sparse-checkout', 'set', '--no-cone', '/dir/', '/other/', '/deep/']),
+  ],
+  ['deepNarrowAssumeUnchanged', buildDeep(ASSUME_OTHER, ['sparse-checkout', 'set', 'dir'])],
+  [
+    'deepNonConeNarrowAssumeUnchanged',
+    buildDeep(ASSUME_OTHER, ['sparse-checkout', 'set', '--no-cone', '/dir/']),
+  ],
+  ['writers', buildWriters],
 ]);
 
 const MARKER_PREFIX = 'marker:';
@@ -310,6 +371,15 @@ const forgeMinimal: Step = async (repo) => {
 
 const noChange: Step = async () => undefined;
 
+const assumeUnchanged = (repo: string, name: string): void => {
+  gitIn(repo, ['update-index', '--assume-unchanged', name]);
+};
+
+const intentToAdd = async (repo: string, name: string): Promise<void> => {
+  await write(repo, name, 'n\n');
+  gitIn(repo, ['add', '-N', name]);
+};
+
 export const STATES = {
   fresh: noChange,
   racy: async (repo) => {
@@ -353,6 +423,29 @@ export const STATES = {
     gitIn(repo, ['update-index', '--assume-unchanged', OTHER_FILE]);
     await touchOther(repo);
   },
+  assumeUnchangedFresh: (repo) => {
+    gitIn(repo, ASSUME_OTHER);
+    return Promise.resolve();
+  },
+  intentToAdd: (repo) => intentToAdd(repo, 'other/n'),
+  intentToAddDeleted: async (repo) => {
+    await intentToAdd(repo, 'other/n');
+    await rm(path.join(repo, 'other/n'));
+  },
+  assumeUnchangedStaying: async (repo) => assumeUnchanged(repo, 'dir/d'),
+  assumeUnchangedStayingModified: async (repo) => {
+    assumeUnchanged(repo, 'dir/d');
+    await write(repo, 'dir/d', 'mod\n');
+  },
+  intentToAddStaying: (repo) => intentToAdd(repo, 'dir/n'),
+  assumeUnchangedForged: async (repo) => {
+    gitIn(repo, ASSUME_OTHER);
+    await touchOther(repo);
+    refresh(repo);
+    await write(repo, OTHER_FILE, 'O2\n');
+    await touchOther(repo);
+  },
+  keepEdited: (repo) => write(repo, 'keep', 'e\n'),
   forgedMinimal: forgeMinimal,
   forgedDefault: forgeUnderRecordedStat,
 } as const satisfies Readonly<Record<string, Step>>;
@@ -398,6 +491,26 @@ export const COMMANDS = {
   ),
   disable: command('disable', ['sparse-checkout', 'disable'], (repo) =>
     repo.sparseCheckout.disable({}),
+  ),
+  addNonCone: command('add /other/', ['sparse-checkout', 'add', '/other/'], (repo) =>
+    repo.sparseCheckout.add({ patterns: ['/other/'] }),
+  ),
+  setWideNonCone: command(
+    'set --no-cone /dir/ /other/',
+    ['sparse-checkout', 'set', '--no-cone', '/dir/', '/other/'],
+    (repo) => repo.sparseCheckout.set({ patterns: ['/dir/', '/other/'], cone: false }),
+  ),
+  reapplyWideNonCone: command(
+    'reapply, non-cone widened',
+    ['sparse-checkout', 'reapply'],
+    (repo) => repo.sparseCheckout.reapply({}),
+    '/dir/\n/other/\n',
+  ),
+  resetMixed: command(
+    'reset --mixed',
+    ['reset', '-q', '--mixed', 'HEAD'],
+    (repo) => repo.reset({ mode: 'mixed', rev: 'HEAD' }),
+    CONE_NARROWED,
   ),
   setWide: command('set dir other', ['sparse-checkout', 'set', 'dir', 'other'], (repo) =>
     repo.sparseCheckout.set({ patterns: ['dir', 'other'] }),
@@ -650,3 +763,87 @@ export const sparseReport = (outcome: TsgitOutcome): SparseReport => {
   const unmerged = stringsAt(outcome.value, 'unmerged');
   return { ...(retained ? { retained } : {}), ...(unmerged ? { unmerged } : {}) };
 };
+
+export interface EntryObservables {
+  readonly path: string;
+  readonly zero: {
+    readonly ctime: boolean;
+    readonly mtime: boolean;
+    readonly dev: boolean;
+    readonly ino: boolean;
+    readonly size: boolean;
+  };
+  /** The raw ce_flags hex, e.g. `4000c000` for skip-worktree beside assume-unchanged. */
+  readonly flags: string;
+}
+
+export interface FlagOutState extends SparseState {
+  readonly entries: ReadonlyArray<EntryObservables>;
+  readonly diffFiles: ReadonlyArray<string>;
+  readonly refreshed: { readonly output: string; readonly diffFiles: ReadonlyArray<string> };
+}
+
+const ENTRY_HEADER = /^\S+ \d+ [0-9a-f]+ \d\t(.*)$/;
+const TIME_COLUMN = /^\s+(?:ctime|mtime): (\d+):(\d+)$/;
+const DEV_COLUMN = /^\s+dev: (\d+)\tino: (\d+)$/;
+const SIZE_COLUMN = /^\s+size: (\d+)\tflags: ([0-9a-f]+)$/;
+
+const isZeroTime = (line: string): boolean => {
+  const match = TIME_COLUMN.exec(line);
+  return match?.[1] === '0' && match[2] === '0';
+};
+
+const entryOf = (path: string, lines: ReadonlyArray<string>): EntryObservables => {
+  const [ctime = '', mtime = '', dev = '', , size = ''] = lines;
+  const devMatch = DEV_COLUMN.exec(dev);
+  const sizeMatch = SIZE_COLUMN.exec(size);
+  return {
+    path,
+    zero: {
+      ctime: isZeroTime(ctime),
+      mtime: isZeroTime(mtime),
+      dev: devMatch?.[1] === '0',
+      ino: devMatch?.[2] === '0',
+      size: sizeMatch?.[1] === '0',
+    },
+    flags: sizeMatch?.[2] ?? '',
+  };
+};
+
+const ENTRY_DEBUG_LINES = 5;
+
+/** Parses `ls-files --debug -s -v`: one header line, then five stat lines, per entry. */
+const entriesOf = (debug: string): ReadonlyArray<EntryObservables> => {
+  const lines = debug.split('\n');
+  const entries: EntryObservables[] = [];
+  for (let at = 0; at < lines.length; at += 1) {
+    const header = ENTRY_HEADER.exec(lines[at] ?? '');
+    if (header?.[1] === undefined) continue;
+    entries.push(entryOf(header[1], lines.slice(at + 1, at + 1 + ENTRY_DEBUG_LINES)));
+  }
+  return entries;
+};
+
+const namesOf = (output: string): ReadonlyArray<string> => output.split('\n').filter(Boolean);
+
+const refreshedOf = async (repo: string): Promise<FlagOutState['refreshed']> => {
+  const copy = `${repo}-refreshed`;
+  await cp(repo, copy, { recursive: true });
+  try {
+    const attempt = tryGitIn(copy, ['update-index', '-q', '--refresh']);
+    if (attempt.exitCode > 1) throw new Error(attempt.stderr);
+    return {
+      output: `${attempt.stdout}${attempt.stderr}`,
+      diffFiles: namesOf(gitIn(copy, ['diff-files', '--name-only'])),
+    };
+  } finally {
+    await rm(copy, { recursive: true, force: true });
+  }
+};
+
+export const flagOutState = async (repo: string): Promise<FlagOutState> => ({
+  ...(await sparseState(repo)),
+  entries: entriesOf(gitIn(repo, ['ls-files', '--debug', '-s', '-v'])),
+  diffFiles: namesOf(gitIn(repo, ['diff-files', '--name-only'])),
+  refreshed: await refreshedOf(repo),
+});
