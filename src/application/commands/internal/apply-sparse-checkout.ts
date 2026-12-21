@@ -268,6 +268,12 @@ const buildChangeset = async (
 const clearSkipWorktree = (entry: StageZeroEntry): StageZeroEntry =>
   entry.flags.skipWorktree ? { ...entry, flags: { ...entry.flags, skipWorktree: false } } : entry;
 
+/** git's entering entry: the cache entry it holds, the bit cleared, the stat of the file it wrote. */
+const enteringEntry = (held: StageZeroEntry, written: StageZeroEntry): StageZeroEntry => ({
+  ...written,
+  flags: { ...held.flags, skipWorktree: false },
+});
+
 /**
  * Assemble the post-apply index entry list: included entries take their
  * fresh post-write record when `applyChangeset` wrote them, otherwise their
@@ -283,7 +289,8 @@ const assembleEntries = (
   for (const entry of writtenEntries) writtenByPath.set(indexPathKey(entry), entry);
   const out: StageZeroEntry[] = [];
   for (const entry of part.included) {
-    out.push(writtenByPath.get(indexPathKey(entry)) ?? clearSkipWorktree(entry));
+    const written = writtenByPath.get(indexPathKey(entry));
+    out.push(written === undefined ? clearSkipWorktree(entry) : enteringEntry(entry, written));
   }
   for (const { entry } of part.removable) out.push(withSkipWorktree(entry));
   for (const entry of part.retained) out.push(clearSkipWorktree(entry));

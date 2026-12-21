@@ -510,6 +510,10 @@ export const STATES = {
     await touchOther(repo);
   },
   deleted: (repo) => rm(otherFile(repo)),
+  blockedByFile: async (repo) => {
+    await rm(path.join(repo, 'other'), { recursive: true, force: true });
+    await write(repo, 'other', 'b\n');
+  },
   deepDeleted: (repo) => rm(path.join(repo, DEEP_FILE)),
   assumeUnchangedDeleted: async (repo) => {
     gitIn(repo, ASSUME_OTHER);

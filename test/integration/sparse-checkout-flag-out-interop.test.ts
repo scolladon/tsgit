@@ -32,7 +32,7 @@ const ENTERING_DISABLE_ROWS = rowsOn(
     [COMMANDS.disable, 'deepNarrowAssumeUnchanged'],
     [COMMANDS.disable, 'deepNonConeNarrowAssumeUnchanged'],
   ],
-  ['untrackedSameBytes'],
+  ['untrackedSameBytes', 'fresh', 'untrackedOtherBytes', 'blockedByFile'],
   'settled',
 ).filter(onThisPlatform);
 
@@ -66,7 +66,7 @@ const ENTERING_FLAG_ROWS = rowsOn(
     [COMMANDS.setWideNonCone, 'deepNonConeNarrowAssumeUnchanged'],
     [COMMANDS.reapplyWideNonCone, 'deepNonConeNarrowAssumeUnchanged'],
   ],
-  ['untrackedSameBytes'],
+  ['untrackedSameBytes', 'fresh', 'untrackedOtherBytes', 'blockedByFile'],
   'settled',
 ).filter(onThisPlatform);
 

@@ -1062,6 +1062,56 @@ describe('commands/internal/apply-sparse-checkout', () => {
     });
   });
 
+  describe('Given an absent flagged file marked assume-unchanged', () => {
+    describe('When applySparseCheckout brings it back and writes it', () => {
+      it('Then its entry keeps assumeValid, loses skipWorktree and takes the written file size', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const held: IndexEntry = {
+          ...makeEntry('src/a', srcId),
+          flags: { ...STAGE0_FLAGS, skipWorktree: true, assumeValid: true },
+        };
+        await seedIndex(ctx, [held]);
+
+        // Act
+        const sut = await applySparseCheckout(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(sut.materialized).toBe(1);
+        const entry = (await readBackIndex(ctx)).get('src/a' as FilePath);
+        expect(entry?.flags.assumeValid).toBe(true);
+        expect(entry?.flags.skipWorktree).toBe(false);
+        expect(entry?.fileSize).toBe(3);
+      });
+    });
+  });
+
+  describe('Given a flagged assume-unchanged entry whose file is already present', () => {
+    describe('When it enters the patterns', () => {
+      it('Then it keeps assumeValid and is not written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const held: IndexEntry = {
+          ...makeEntry('src/a', srcId),
+          flags: { ...STAGE0_FLAGS, skipWorktree: true, assumeValid: true },
+        };
+        await seedIndex(ctx, [held]);
+        await seedWorkFile(ctx, 'src/a', 'zzzz');
+
+        // Act
+        const sut = await applySparseCheckout(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(sut.materialized).toBe(0);
+        const entry = (await readBackIndex(ctx)).get('src/a' as FilePath);
+        expect(entry?.flags.assumeValid).toBe(true);
+        expect(entry?.flags.skipWorktree).toBe(false);
+      });
+    });
+  });
+
   describe('Given an included entry that is skip-worktree but already on disk', () => {
     describe('When applySparseCheckout', () => {
       it('Then it is a noop that clears the bit', async () => {
