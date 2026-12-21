@@ -363,19 +363,18 @@ describe('openReplayRun', () => {
 
   describe('Given a clean index and CHERRY_PICK_HEAD', () => {
     describe('When the replay run opens', () => {
-      it('Then it refuses OPERATION_IN_PROGRESS cherry-pick and the index bytes are unchanged', async () => {
+      it('Then it returns HEAD and leaves the marker in place', async () => {
         // Arrange
         const ctx = await driftedRepo();
         await writeMarker(ctx, 'CHERRY_PICK_HEAD');
-        const bytes = await ctx.fs.read(`${ctx.layout.gitDir}/index`);
         const sut = openReplayRun;
 
         // Act
-        const data = await failureOf(() => sut(ctx, COMMAND, ['HEAD']));
+        const result = await sut(ctx, COMMAND, ['HEAD']);
 
         // Assert
-        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' });
-        expect(await ctx.fs.read(`${ctx.layout.gitDir}/index`)).toEqual(bytes);
+        expect(result.ourId).toBe(await headOf(ctx));
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(true);
       });
     });
   });

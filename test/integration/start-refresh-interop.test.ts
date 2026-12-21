@@ -58,6 +58,11 @@ type StateName =
   | 'mergeStop'
   | 'mergeResolved'
   | 'sequenceStop'
+  | 'cherryLeftover'
+  | 'revertLeftover'
+  | 'mergeLeftover'
+  | 'sequenceLeftover'
+  | 'sequenceAlone'
   | 'stashStop'
   | 'pulled'
   | 'super';
@@ -133,6 +138,14 @@ const SUBMODULE = 'sub';
 /** A pulled merge names the remote in its message: git the rewritten address, tsgit the configured one. */
 const PULLED_REMOTE = / of \S*pulled\S*/;
 
+/** The markers, message and sequencer files of a stop stay while the index and the work tree go back to HEAD. */
+const leftoverOf =
+  (stop: (dir: string) => void) =>
+  (dir: string): void => {
+    stop(dir);
+    git(dir, 'read-tree', '--reset', '-u', 'HEAD');
+  };
+
 const PREPARE: Readonly<Record<StateName, (dir: string) => void>> = {
   plain: () => undefined,
   mergeCommit: (dir) => {
@@ -147,6 +160,15 @@ const PREPARE: Readonly<Record<StateName, (dir: string) => void>> = {
   mergeStop: (dir) => stopAndResolve(dir, ['merge', '--no-edit', 'u'], false),
   mergeResolved: (dir) => stopAndResolve(dir, ['merge', '--no-edit', 'u'], true),
   sequenceStop: (dir) => stopAndResolve(dir, ['cherry-pick', 'u', 'u3'], false),
+  cherryLeftover: (dir) => leftoverOf(PREPARE.cherryStop)(dir),
+  revertLeftover: (dir) => leftoverOf(PREPARE.revertStop)(dir),
+  mergeLeftover: (dir) => leftoverOf(PREPARE.mergeStop)(dir),
+  sequenceLeftover: (dir) => leftoverOf(PREPARE.sequenceStop)(dir),
+  sequenceAlone: (dir) => {
+    PREPARE.sequenceLeftover(dir);
+    git(dir, 'update-ref', '-d', 'CHERRY_PICK_HEAD');
+    rmSync(join(dir, '.git', 'MERGE_MSG'));
+  },
   stashStop: (dir) => {
     put(dir, { c: 'st\n' });
     git(dir, 'stash', '-q');
@@ -261,6 +283,8 @@ const commitView = (dir: string, authorFormat: string): object => {
     count: git(dir, 'rev-list', '--count', 'HEAD'),
     head: git(dir, 'log', '-1', `--format=${authorFormat}`).replace(PULLED_REMOTE, ' of <remote>'),
     parentTrees: parents.map((parent) => git(dir, 'rev-parse', `${parent}^{tree}`)),
+    parentCount: parents.length,
+    refs: git(dir, 'for-each-ref', '--format=%(refname)'),
   };
 };
 
@@ -762,6 +786,63 @@ const RESET_ROWS: ReadonlyArray<Row> = [
   ),
 ];
 
+const pickTwo: Row['run'] = (repo) => kindOf(repo.cherryPick.run({ commits: ['u3', 'u2'] }));
+const IN_PROGRESS_PICK = { code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' };
+
+interface LeftoverCommand {
+  readonly name: string;
+  readonly git: ReadonlyArray<string>;
+  readonly run: Row['run'];
+  readonly committed: string;
+  readonly refusedByTodo: boolean;
+}
+
+const LEFTOVER_COMMANDS: ReadonlyArray<LeftoverCommand> = [
+  {
+    name: 'a pick',
+    git: ['cherry-pick', 'u3'],
+    run: pickU3,
+    committed: 'picked',
+    refusedByTodo: false,
+  },
+  {
+    name: 'a sequence of picks',
+    git: ['cherry-pick', 'u3', 'u2'],
+    run: pickTwo,
+    committed: 'picked',
+    refusedByTodo: true,
+  },
+  {
+    name: 'a revert',
+    git: REVERT_HEAD_GIT,
+    run: revertHead,
+    committed: 'reverted',
+    refusedByTodo: false,
+  },
+];
+
+const LEFTOVER_STATES: ReadonlyArray<readonly [string, StateName, boolean]> = [
+  ['a leftover cherry-pick stop on a clean index', 'cherryLeftover', false],
+  ['a leftover revert stop on a clean index', 'revertLeftover', false],
+  ['a leftover merge stop on a clean index', 'mergeLeftover', false],
+  ['a leftover sequence stop on a clean index', 'sequenceLeftover', true],
+  ['a leftover sequencer directory alone', 'sequenceAlone', true],
+  ['a clean start', 'plain', false],
+];
+
+const LEFTOVER_ROWS: ReadonlyArray<Row> = LEFTOVER_STATES.flatMap(([given, state, hasTodo]) =>
+  LEFTOVER_COMMANDS.map(
+    (command): Row => ({
+      title: [given, `${command.name} runs`],
+      state,
+      git: command.git,
+      run: command.run,
+      verdict: () =>
+        hasTodo && command.refusedByTodo ? [128, IN_PROGRESS_PICK] : [0, command.committed],
+    }),
+  ),
+);
+
 const ROWS: ReadonlyArray<Row> = [
   ...CHERRY_ROWS,
   ...REVERT_ROWS,
@@ -769,6 +850,7 @@ const ROWS: ReadonlyArray<Row> = [
   ...MERGE_ROWS,
   ...PULL_AND_SUBMODULE_ROWS,
   ...RESET_ROWS,
+  ...LEFTOVER_ROWS,
 ];
 
 const expectSameOutcome = (row: Row, peer: string, exitCode: number, outcome: string | object) => {

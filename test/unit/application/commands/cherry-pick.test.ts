@@ -12,10 +12,17 @@ import {
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { bindCherryPickNamespace } from '../../../../src/application/commands/internal/cherry-pick-namespace.js';
-import { writeMergeHeads } from '../../../../src/application/commands/internal/merge-state.js';
+import { writeCherryPickHead } from '../../../../src/application/commands/internal/cherry-pick-state.js';
+import {
+  writeMergeHeads,
+  writeMergeMsg,
+} from '../../../../src/application/commands/internal/merge-state.js';
+import { writeRevertHead } from '../../../../src/application/commands/internal/revert-state.js';
 import {
   clearSequencer,
+  readAbortSafety,
   readSequencerTodo,
+  writeSequencerTodo,
 } from '../../../../src/application/commands/internal/sequencer-state.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
@@ -1515,18 +1522,137 @@ describe('cherryPickRun', () => {
     });
   });
 
-  describe('Given another operation already in progress', () => {
-    describe('When run', () => {
-      it('Then refuses with OPERATION_IN_PROGRESS', async () => {
-        // Arrange — a stray MERGE_HEAD
-        const { ctx, base } = await seedFeature();
+  describe('Given a clean index and a leftover MERGE_HEAD', () => {
+    describe('When a pick runs', () => {
+      it('Then it commits with one parent and MERGE_HEAD stays', async () => {
+        // Arrange
+        const { ctx, base, feature } = await seedFeature();
         await writeMergeHeads(ctx, [base]);
+        const sut = cherryPickRun;
 
         // Act
-        const code = await codeOf(() => cherryPickRun(ctx, { commits: ['feature'] }));
+        const result = await sut(ctx, { commits: [feature] });
 
         // Assert
-        expect(code).toBe('OPERATION_IN_PROGRESS');
+        const created = result.kind === 'picked' ? result.commits[0]?.created : undefined;
+        expect((await readCommit(ctx, created as ObjectId)).parents).toEqual([base]);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a clean index, CHERRY_PICK_HEAD and MERGE_MSG', () => {
+    describe('When a pick runs', () => {
+      it('Then it commits and both files are gone', async () => {
+        // Arrange
+        const { ctx, base, feature } = await seedFeature();
+        await writeCherryPickHead(ctx, base);
+        await writeMergeMsg(ctx, 'stale\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [feature] });
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a clean index and REVERT_HEAD', () => {
+    describe('When a pick runs', () => {
+      it('Then it commits and REVERT_HEAD stays', async () => {
+        // Arrange
+        const { ctx, base, feature } = await seedFeature();
+        await writeRevertHead(ctx, base);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [feature] });
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/REVERT_HEAD`)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a rebase in progress', () => {
+    describe('When a pick runs', () => {
+      it('Then it throws OPERATION_IN_PROGRESS for the rebase', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/head-name`, 'refs/heads/main\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [feature] }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'rebase' });
+      });
+    });
+  });
+
+  describe('Given a sequencer todo and no marker', () => {
+    const TODO_ENTRY_SUBJECT = 'left over';
+
+    describe('When a sequence runs', () => {
+      it('Then it throws OPERATION_IN_PROGRESS, HEAD has not moved and the todo is unchanged', async () => {
+        // Arrange
+        const { ctx, base, c1 } = await seedRange();
+        await writeSequencerTodo(ctx, [{ command: 'pick', oid: c1, subject: TODO_ENTRY_SUBJECT }]);
+        const todoPath = `${ctx.layout.gitDir}/sequencer/todo`;
+        const todoBefore = await ctx.fs.readUtf8(todoPath);
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [`${base}..feature`] }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' });
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+        expect(await ctx.fs.readUtf8(todoPath)).toBe(todoBefore);
+      });
+    });
+
+    describe('When a single pick runs', () => {
+      it('Then it commits and the sequencer directory stays', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await writeSequencerTodo(ctx, [
+          { command: 'pick', oid: feature, subject: TODO_ENTRY_SUBJECT },
+        ]);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [feature] });
+
+        // Assert
+        const created = result.kind === 'picked' ? result.commits[0]?.created : undefined;
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer/todo`)).toBe(true);
+        expect(await readAbortSafety(ctx)).toBe(created);
+      });
+    });
+  });
+
+  describe('Given a clean start', () => {
+    describe('When a single pick commits', () => {
+      it('Then neither CHERRY_PICK_HEAD nor MERGE_MSG exists', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [feature] });
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
       });
     });
   });

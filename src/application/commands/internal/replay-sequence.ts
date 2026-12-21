@@ -14,7 +14,6 @@ import {
 import { type TsgitError, unsupportedOperation } from '../../../domain/error.js';
 import type { GitIndex } from '../../../domain/git-index/index.js';
 import { viewOfEscaped } from '../../../domain/git-index/index-path-key.js';
-import { isStageZero } from '../../../domain/git-index/stage-zero-rewrite.js';
 import type { ConflictType, MergeConflict, MergeLabels } from '../../../domain/merge/index.js';
 import type { CommitData } from '../../../domain/objects/commit.js';
 import { subjectLine } from '../../../domain/objects/commit-message.js';
@@ -48,6 +47,7 @@ import { resolveRef } from '../../primitives/resolve-ref.js';
 import { synthesizeTreeFromIndex } from '../../primitives/synthesize-tree-from-index.js';
 import { updateRef } from '../../primitives/update-ref.js';
 import { abortSequencerReset } from './abort-sequencer-reset.js';
+import { clearCherryPickHead } from './cherry-pick-state.js';
 import { assertCleanIndex, assertNoUnmergedEntries } from './clean-work-tree.js';
 import { sanitizeMessage, stripComments } from './commit-message.js';
 import { resolveCurrentIdentity } from './current-identity.js';
@@ -143,13 +143,13 @@ export const toConflictList = (
 ): ReadonlyArray<ReplayConflict> =>
   conflicts.map((c) => ({ path: viewOfEscaped(c.path), type: c.type }));
 
-/** git's sequencer reads none of these markers: over unmerged entries its index check refuses instead. */
+/** git's sequencer reads none of these markers before it picks. */
 const MARKERS_THE_SEQUENCER_IGNORES: ReadonlyArray<PendingOperation> = [MERGE, CHERRY_PICK, REVERT];
 
 /**
  * A fresh run's pre-flight (after the caller's operational-tier check): a work
- * tree, no pending operation, every source loadable and an attached HEAD on a born branch.
- * Returns HEAD's commit and the resolved revisions.
+ * tree, no rebase in progress, every source loadable, an attached HEAD on a born
+ * branch, and no sequencer for a sequence. Returns HEAD's commit and the resolved revisions.
  */
 export const openReplayRun = async (
   ctx: Context,
@@ -157,8 +157,7 @@ export const openReplayRun = async (
   commits: ReadonlyArray<string>,
 ): Promise<{ readonly ourId: ObjectId; readonly revisions: SequencerRevisions }> => {
   requireWorkTree(ctx, command.operation);
-  const unmerged = (await readIndex(ctx)).entries.some((entry) => !isStageZero(entry));
-  await assertNoPendingOperation(ctx, unmerged ? { except: MARKERS_THE_SEQUENCER_IGNORES } : {});
+  await assertNoPendingOperation(ctx, { except: MARKERS_THE_SEQUENCER_IGNORES });
   await assertEverySourceLoadable(ctx);
   const head = await readHeadRaw(ctx);
   if (head.kind !== 'symbolic')
@@ -166,8 +165,24 @@ export const openReplayRun = async (
   const ourId = await resolveHeadCommit(ctx, head.target);
   const revisions = await resolveSequencerRevisions(ctx, commits);
   await refreshIndexIfChanged(ctx);
-  if (unmerged && isSequence(commits, revisions)) await assertNoSequenceInProgress(ctx);
+  if (isSequence(commits, revisions)) await assertNoSequenceInProgress(ctx);
   return { ourId, revisions };
+};
+
+/** git's committed pick removes a leftover CHERRY_PICK_HEAD and MERGE_MSG, whichever command left them. */
+export const clearPickStopState = async (ctx: Context): Promise<void> => {
+  await clearCherryPickHead(ctx);
+  await clearMergeMsg(ctx);
+};
+
+/** git moves a sequencer's abort-safety to each commit a single run makes beside a sequencer it did not write. */
+export const advanceAbortSafety = async (
+  ctx: Context,
+  seq: SequenceState,
+  head: ObjectId,
+): Promise<void> => {
+  if (seq.multiPick) return;
+  if (await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)) await writeAbortSafety(ctx, head);
 };
 
 /** git's `create_seq_dir`: a new sequence refuses while `sequencer/todo` names a command. */

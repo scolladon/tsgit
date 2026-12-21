@@ -5,8 +5,18 @@ import { branchCreate } from '../../../../src/application/commands/branch.js';
 import { checkout } from '../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
+import { writeCherryPickHead } from '../../../../src/application/commands/internal/cherry-pick-state.js';
+import {
+  writeMergeHeads,
+  writeMergeMsg,
+} from '../../../../src/application/commands/internal/merge-state.js';
 import { bindRevertNamespace } from '../../../../src/application/commands/internal/revert-namespace.js';
-import { readSequencerTodo } from '../../../../src/application/commands/internal/sequencer-state.js';
+import { writeRevertHead } from '../../../../src/application/commands/internal/revert-state.js';
+import {
+  readAbortSafety,
+  readSequencerTodo,
+  writeSequencerTodo,
+} from '../../../../src/application/commands/internal/sequencer-state.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import {
   revertAbort,
@@ -423,15 +433,6 @@ describe('revert run', () => {
           },
         },
         {
-          label: 'another operation is already in progress',
-          code: 'OPERATION_IN_PROGRESS',
-          arrange: async (): Promise<{ ctx: Context; commits: ReadonlyArray<string> }> => {
-            const { ctx, c2 } = await seedLinear();
-            await ctx.fs.writeUtf8(`${gitDir(ctx)}/MERGE_HEAD`, `${c2}\n`);
-            return { ctx, commits: [c2] };
-          },
-        },
-        {
           label: 'the index holds a staged change',
           code: 'WORKING_TREE_DIRTY',
           arrange: async (): Promise<{ ctx: Context; commits: ReadonlyArray<string> }> => {
@@ -450,6 +451,123 @@ describe('revert run', () => {
 
         // Assert
         expect(result).toBe(code);
+      });
+    });
+  });
+  describe('Given a clean index and a leftover MERGE_HEAD', () => {
+    describe('When a revert runs', () => {
+      it('Then it commits with one parent and MERGE_HEAD stays', async () => {
+        // Arrange
+        const { ctx, c1, c2 } = await seedLinear();
+        await writeMergeHeads(ctx, [c1]);
+        const sut = revertRun;
+
+        // Act
+        const result = await sut(ctx, { commits: ['HEAD'] });
+
+        // Assert
+        const created = result.kind === 'reverted' ? result.commits[0]?.created : undefined;
+        expect((await readCommit(ctx, created as ObjectId)).parents).toEqual([c2]);
+        expect(await exists(ctx, 'MERGE_HEAD')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a clean index, CHERRY_PICK_HEAD and MERGE_MSG', () => {
+    describe('When a revert runs', () => {
+      it('Then it commits and both files are gone', async () => {
+        // Arrange
+        const { ctx, c1 } = await seedLinear();
+        await writeCherryPickHead(ctx, c1);
+        await writeMergeMsg(ctx, 'stale\n');
+        const sut = revertRun;
+
+        // Act
+        const result = await sut(ctx, { commits: ['HEAD'] });
+
+        // Assert
+        expect(result.kind).toBe('reverted');
+        expect(await exists(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+        expect(await exists(ctx, 'MERGE_MSG')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a clean index and REVERT_HEAD', () => {
+    describe('When a revert runs', () => {
+      it('Then it commits and REVERT_HEAD stays', async () => {
+        // Arrange
+        const { ctx, c1 } = await seedLinear();
+        await writeRevertHead(ctx, c1);
+        const sut = revertRun;
+
+        // Act
+        const result = await sut(ctx, { commits: ['HEAD'] });
+
+        // Assert
+        expect(result.kind).toBe('reverted');
+        expect(await exists(ctx, 'REVERT_HEAD')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a rebase in progress', () => {
+    describe('When a revert runs', () => {
+      it('Then it throws OPERATION_IN_PROGRESS for the rebase', async () => {
+        // Arrange
+        const { ctx } = await seedLinear();
+        await ctx.fs.writeUtf8(`${gitDir(ctx)}/rebase-merge/head-name`, 'refs/heads/main\n');
+        const sut = revertRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: ['HEAD'] }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'rebase' });
+      });
+    });
+  });
+
+  describe('Given a sequencer todo whose first command is revert and no marker', () => {
+    const TODO_ENTRY_SUBJECT = 'left over';
+
+    describe('When a sequence runs', () => {
+      it('Then it throws OPERATION_IN_PROGRESS, HEAD has not moved and the todo is unchanged', async () => {
+        // Arrange
+        const { ctx, c1 } = await seedLinear();
+        await writeSequencerTodo(ctx, [
+          { command: 'revert', oid: c1, subject: TODO_ENTRY_SUBJECT },
+        ]);
+        const todoBefore = await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`);
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const sut = revertRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: ['HEAD', 'HEAD~1'] }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'revert' });
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toBe(todoBefore);
+      });
+    });
+
+    describe('When a single revert runs', () => {
+      it('Then it commits and the sequencer directory stays', async () => {
+        // Arrange
+        const { ctx, c1 } = await seedLinear();
+        await writeSequencerTodo(ctx, [
+          { command: 'revert', oid: c1, subject: TODO_ENTRY_SUBJECT },
+        ]);
+        const sut = revertRun;
+
+        // Act
+        const result = await sut(ctx, { commits: ['HEAD'] });
+
+        // Assert
+        const created = result.kind === 'reverted' ? result.commits[0]?.created : undefined;
+        expect(await exists(ctx, 'sequencer/todo')).toBe(true);
+        expect(await readAbortSafety(ctx)).toBe(created);
       });
     });
   });

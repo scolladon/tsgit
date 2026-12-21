@@ -40,7 +40,9 @@ import { readCommitData, requireSymbolicHead, treeOf } from './internal/history-
 import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
+  advanceAbortSafety,
   assertIndexAcceptsRun,
+  clearPickStopState,
   commitResolvedReplay,
   commitsAfterStop,
   type Finalised,
@@ -193,6 +195,8 @@ const runSequence = async (
       ),
     );
     if (outcome.kind === 'committed') {
+      await clearPickStopState(ctx);
+      await advanceAbortSafety(ctx, seq, outcome.id);
       applied.push({ source, created: outcome.id });
       ourId = outcome.id;
       continue;
@@ -204,7 +208,7 @@ const runSequence = async (
       opts,
     );
   }
-  await clearSequencer(ctx);
+  if (seq.multiPick) await clearSequencer(ctx);
   return { kind: 'picked', commits: applied };
 };
 
