@@ -465,6 +465,11 @@ const flagOtherByHand: Step = (repo) => {
   return Promise.resolve();
 };
 
+const configured = (repo: string, key: string, value: string): Promise<void> => {
+  gitIn(repo, ['config', key, value]);
+  return Promise.resolve();
+};
+
 /** A directory holding an untracked file stands where the flagged `other/o2` is tracked. */
 const directoryAtFlagged =
   (flag: Step): Step =>
@@ -635,6 +640,12 @@ export const STATES = {
   expectUntracked: async (repo) => {
     await expectFlagged(repo);
     await write(repo, 'other/u', 'u\n');
+  },
+  caseFolded: (repo) => configured(repo, 'core.ignorecase', 'true'),
+  caseExact: (repo) => configured(repo, 'core.ignorecase', 'false'),
+  directoryAtOther: async (repo) => {
+    await rm(otherFile(repo));
+    await write(repo, `${OTHER_FILE}/u`, 'u\n');
   },
   expectDirectoryAt: directoryAtFlagged(expectFlagged),
   handFlaggedDirectoryAt: directoryAtFlagged(flagOtherByHand),

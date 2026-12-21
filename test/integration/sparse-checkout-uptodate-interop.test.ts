@@ -20,6 +20,7 @@ import {
   type MarkerState,
   onThisPlatform,
   rowsOn,
+  rowsWith,
   type SeedCache,
   type StateName,
   sparseReport,
@@ -44,6 +45,14 @@ const ENTERING_STATES = [
 ] as const;
 
 const MATCHING_LEAVING_ROWS = rowsOn(LEAVING, MATCHING_STATES, 'settled').filter(onThisPlatform);
+
+const CASE_TWIN_ROWS = rowsWith(
+  LEAVING,
+  (['caseFolded', 'caseExact'] as const).flatMap((twin) =>
+    [...MATCHING_STATES, 'directoryAtOther' as const].map((state) => [twin, state]),
+  ),
+  'settled',
+).filter(onThisPlatform);
 
 const HELD_ASSUME_UNCHANGED_ROWS = rowsOn(LEAVING, ['assumeUnchangedFresh'], 'settled').filter(
   onThisPlatform,
@@ -134,6 +143,7 @@ const HELD_ROWS: ReadonlyArray<TwinRow> = [
 
 const SPARSE_ROWS: ReadonlyArray<TwinRow> = [
   ...MATCHING_LEAVING_ROWS,
+  ...CASE_TWIN_ROWS,
   ...DRIFTED_LEAVING_ROWS,
   ...FORGED_ROWS,
   ...HELD_ROWS,
