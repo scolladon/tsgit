@@ -1348,6 +1348,22 @@ describe('commands/internal/apply-sparse-checkout cone directory cleanup', () =>
     });
   });
 
+  describe('Given an untracked file two directories down outside the cone', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the top directory stays and is reported', async () => {
+        // Arrange
+        const sut = narrowAfter;
+
+        // Act
+        const { ctx, result } = await sut((c) => seedWorkFile(c, 'docs/sub/u', 'u'));
+
+        // Assert
+        expect(await existsAt(ctx, 'docs/sub/u')).toBe(true);
+        expect(result.untrackedDirectories).toEqual(['docs']);
+      });
+    });
+  });
+
   describe('Given a nested repository whose own content is excluded', () => {
     describe('When applySparseCheckout narrows with inConeDirectory', () => {
       it('Then the directory stays and is reported', async () => {
@@ -1521,6 +1537,111 @@ describe('commands/internal/apply-sparse-checkout cone directory cleanup', () =>
 
         // Assert
         expect(await existsAt(ctx, 'src/x.log')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given the directory outside the cone is a link to a directory holding untracked files', () => {
+    const linkDocsToStore = async (ctx: Context): Promise<void> => {
+      await ctx.fs.rmRecursive(`${ctx.layout.workDir}/docs`);
+      await seedWorkFile(ctx, 'store/sub/g', 'g');
+      await seedWorkFile(ctx, 'store/h', 'h');
+      await ctx.fs.symlink('store', `${ctx.layout.workDir}/docs`);
+    };
+
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the contents behind the link go, the link and its target directory stay', async () => {
+        // Arrange
+        const sut = narrowAfter;
+
+        // Act
+        const { ctx, result } = await sut(linkDocsToStore);
+
+        // Assert
+        expect((await ctx.fs.lstat(`${ctx.layout.workDir}/docs`)).isSymbolicLink).toBe(true);
+        expect(await existsAt(ctx, 'store')).toBe(true);
+        expect(await existsAt(ctx, 'store/sub')).toBe(false);
+        expect(await existsAt(ctx, 'store/h')).toBe(false);
+        expect(result.untrackedDirectories).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a directory outside the cone behind a linked parent directory', () => {
+    const seedBehindLink = async (ctx: Context): Promise<void> => {
+      const srcId = await writeBlob(ctx, 'aaa');
+      const otherId = await writeBlob(ctx, 'bbb');
+      await seedWorkFile(ctx, 'src/a', 'aaa');
+      await seedWorkFile(ctx, 'store/other/g', 'g');
+      await seedWorkFile(ctx, 'store/h', 'h');
+      await ctx.fs.symlink('store', `${ctx.layout.workDir}/docs`);
+      await seedIndex(ctx, [makeEntry('docs/other/c', otherId), makeEntry('src/a', srcId)]);
+    };
+
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the directory goes with its untracked files and the linked parent stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedBehindLink(ctx);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, coneOf(['docs/keep', 'src']));
+
+        // Assert
+        expect(await existsAt(ctx, 'store/other')).toBe(false);
+        expect(await existsAt(ctx, 'store/h')).toBe(true);
+        expect((await ctx.fs.lstat(`${ctx.layout.workDir}/docs`)).isSymbolicLink).toBe(true);
+        expect(result.untrackedDirectories).toBeUndefined();
+      });
+    });
+  });
+
+  describe.each([
+    ['a file', async (ctx: Context) => seedWorkFile(ctx, 'store', 's')],
+    ['nothing', async (_ctx: Context) => undefined],
+  ])('Given the directory outside the cone is a link to %s', (_label, arrangeTarget) => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the link stays and nothing is reported', async () => {
+        // Arrange
+        const sut = narrowAfter;
+
+        // Act
+        const { ctx, result } = await sut(async (c) => {
+          await c.fs.rmRecursive(`${c.layout.workDir}/docs`);
+          await arrangeTarget(c);
+          await c.fs.symlink('store', `${c.layout.workDir}/docs`);
+        });
+
+        // Assert
+        expect((await ctx.fs.lstat(`${ctx.layout.workDir}/docs`)).isSymbolicLink).toBe(true);
+        expect(result.untrackedDirectories).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given the stat of the target of a link outside the cone fails', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the failure surfaces and the target stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedNarrowing(ctx);
+        await seedWorkFile(ctx, 'store/h', 'h');
+        await ctx.fs.rmRecursive(`${ctx.layout.workDir}/docs`);
+        await ctx.fs.symlink('store', `${ctx.layout.workDir}/docs`);
+        const original = ctx.fs.stat.bind(ctx.fs);
+        vi.spyOn(ctx.fs, 'stat').mockImplementation(async (path) => {
+          if (path.endsWith('/docs')) throw new Error('stat docs');
+          return original(path);
+        });
+        const sut = applySparseCheckout;
+
+        // Act
+        const attempt = sut(ctx, coneOf(['src']));
+
+        // Assert
+        await expect(attempt).rejects.toThrow('stat docs');
+        expect(await existsAt(ctx, 'store/h')).toBe(true);
       });
     });
   });

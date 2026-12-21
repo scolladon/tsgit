@@ -14,6 +14,7 @@ import {
   readFile,
   realpath,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from 'node:fs/promises';
@@ -23,7 +24,7 @@ import { vi } from 'vitest';
 import { TsgitError, type TsgitErrorData } from '../../src/domain/error.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
-import { runGit } from './interop-helpers.js';
+import { runGit, runGitEnv } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
 import { diskOf, gitIn, tryGitIn } from './skip-worktree-uptodate-fixtures.js';
 import { EPOCH } from './virtual-base-fixtures.js';
@@ -60,6 +61,7 @@ export type SeedName =
   | 'wide'
   | 'nonConeWide'
   | 'narrow'
+  | 'deepNarrow'
   | 'wideBranch'
   | 'deepFull'
   | 'deepWide'
@@ -291,6 +293,7 @@ const PLAIN_SEEDS: ReadonlyMap<string, Step> = new Map<string, Step>([
   ['wide', buildSparse('set', 'dir', 'other')],
   ['nonConeWide', buildSparse('set', '--no-cone', '/dir/', '/other/')],
   ['narrow', buildSparse('set', 'dir')],
+  ['deepNarrow', buildDeep(['sparse-checkout', 'set', 'dir'])],
   ['wideBranch', buildWideBranch],
   ['deepFull', buildDeepFull],
   ['deepWide', buildDeep(['sparse-checkout', 'set', 'dir', 'other', 'deep'])],
@@ -380,6 +383,67 @@ const intentToAdd = async (repo: string, name: string): Promise<void> => {
   gitIn(repo, ['add', '-N', name]);
 };
 
+const EXCLUDE_FILE = '.git/info/exclude';
+const LOG_AND_IGNORED_DIRECTORY = '*.log\nig/\n';
+const NESTED_TEMPLATE = 'nested-template';
+const STORE = 'store';
+const nestedTemplates = new Map<string, Promise<string>>();
+
+const buildNestedTemplate = async (directory: string): Promise<string> => {
+  initRepository(directory);
+  await write(directory, 'z', 'z\n');
+  commitAll(directory, 'n');
+  return directory;
+};
+
+/** One nested repository per scratch root, built by git once: each copy would otherwise get its own .git bytes. */
+const nestedTemplateOf = (root: string): Promise<string> => {
+  const known = nestedTemplates.get(root);
+  if (known) return known;
+  const built = buildNestedTemplate(path.join(root, NESTED_TEMPLATE));
+  nestedTemplates.set(root, built);
+  return built;
+};
+
+const nestRepository = async (repo: string, at: string): Promise<void> => {
+  const template = await nestedTemplateOf(path.dirname(repo));
+  await cp(template, path.join(repo, at), { recursive: true });
+};
+
+const makeDirectory = async (repo: string, name: string): Promise<void> => {
+  await mkdir(path.join(repo, name), { recursive: true });
+};
+
+const exclude = (repo: string, rules: string): Promise<void> => write(repo, EXCLUDE_FILE, rules);
+
+const flagAbsent = async (repo: string, name: string): Promise<void> => {
+  gitIn(repo, ['update-index', '--skip-worktree', name]);
+  await rm(path.join(repo, name));
+};
+
+const makeUnmerged = async (repo: string): Promise<void> => {
+  const id = gitIn(repo, ['rev-parse', ':keep']).trim();
+  const input = [`0 ${id} 0\tkeep`, `100644 ${id} 1\tkeep`, `100644 ${id} 2\tkeep`, ''].join('\n');
+  runGit(['-C', repo, 'update-index', '--index-info'], { input, env: runGitEnv() });
+};
+
+const trackIgnoreRule: Step = async (repo) => {
+  await write(repo, 'other/.gitignore', '*.tmp\n');
+  commitAll(repo, 'gi');
+  await write(repo, 'other/z.tmp', 't\n');
+};
+
+/** The directory `name` becomes a link to an untracked store holding `kept`. */
+const linkToStore = async (
+  repo: string,
+  name: string,
+  kept: ReadonlyArray<string>,
+): Promise<void> => {
+  await rm(path.join(repo, name), { recursive: true, force: true });
+  for (const file of kept) await write(repo, path.join(STORE, file), 'k\n');
+  await symlink(STORE, path.join(repo, name));
+};
+
 export const STATES = {
   fresh: noChange,
   racy: async (repo) => {
@@ -452,6 +516,46 @@ export const STATES = {
     await rm(otherFile(repo));
   },
   keepEdited: (repo) => write(repo, 'keep', 'e\n'),
+  untrackedOther: (repo) => write(repo, 'other/u', 'u\n'),
+  ignoredFile: async (repo) => {
+    await exclude(repo, LOG_AND_IGNORED_DIRECTORY);
+    await write(repo, 'other/x.log', 'x\n');
+  },
+  ignoredDirectory: async (repo) => {
+    await exclude(repo, LOG_AND_IGNORED_DIRECTORY);
+    await write(repo, 'other/ig/y', 'y\n');
+  },
+  emptySubdirectory: (repo) => makeDirectory(repo, 'other/e'),
+  nestedRepository: (repo) => nestRepository(repo, 'other/nr'),
+  ignoredNestedRepository: async (repo) => {
+    await exclude(repo, `${LOG_AND_IGNORED_DIRECTORY}nr/\n`);
+    await nestRepository(repo, 'other/nr');
+  },
+  deepSkipWorktreeAbsent: (repo) => flagAbsent(repo, DEEP_FILE),
+  deepIgnored: async (repo) => {
+    await exclude(repo, '*.log\n');
+    await write(repo, 'deep/x.log', 'x\n');
+  },
+  rootEmpty: (repo) => makeDirectory(repo, 'zz'),
+  unmerged: makeUnmerged,
+  deepEmpty: (repo) => makeDirectory(repo, 'deep'),
+  deepUntracked: (repo) => write(repo, 'deep/u', 'u\n'),
+  deepIgnoredNested: async (repo) => {
+    await exclude(repo, 'nr/\n');
+    await nestRepository(repo, 'deep/nr');
+  },
+  deepIgnoredDirectory: async (repo) => {
+    await exclude(repo, 'ig/\n');
+    await write(repo, 'deep/ig/y', 'y\n');
+  },
+  trackedIgnore: trackIgnoreRule,
+  untrackedLink: (repo) => symlink('nowhere', path.join(repo, 'other/l')),
+  linkedOther: (repo) => linkToStore(repo, 'other', ['sub/g', 'h']),
+  linkedParent: (repo) => linkToStore(repo, 'deep', ['sub/g', 'h']),
+  linkedDangling: async (repo) => {
+    await rm(path.join(repo, 'other'), { recursive: true });
+    await symlink(STORE, path.join(repo, 'other'));
+  },
   forgedMinimal: forgeMinimal,
   forgedDefault: forgeUnderRecordedStat,
 } as const satisfies Readonly<Record<string, Step>>;
@@ -521,6 +625,11 @@ export const COMMANDS = {
   setWide: command('set dir other', ['sparse-checkout', 'set', 'dir', 'other'], (repo) =>
     repo.sparseCheckout.set({ patterns: ['dir', 'other'] }),
   ),
+  setUnderLink: command(
+    'set --skip-checks deep/zz',
+    ['sparse-checkout', 'set', '--skip-checks', 'deep/zz'],
+    (repo) => repo.sparseCheckout.set({ patterns: ['deep/zz'] }),
+  ),
   setOther: command('set other', ['sparse-checkout', 'set', 'other'], (repo) =>
     repo.sparseCheckout.set({ patterns: ['other'] }),
   ),
@@ -586,6 +695,24 @@ export const rowsOn = (
       states: [state],
       command: chosen,
       posixOnly: false,
+    })),
+  );
+
+/** Rows over states applied together, left to right. */
+export const rowsWith = (
+  pairs: ReadonlyArray<SeededCommand>,
+  stateSets: ReadonlyArray<ReadonlyArray<StateName>>,
+  baseline: Baseline,
+  posixOnly = false,
+): ReadonlyArray<TwinRow> =>
+  stateSets.flatMap((states) =>
+    pairs.map(([chosen, seed]) => ({
+      label: `${seed}, ${states.join(' + ')}, ${chosen.label}`,
+      seed,
+      baseline,
+      states,
+      command: chosen,
+      posixOnly,
     })),
   );
 
@@ -751,15 +878,26 @@ export const warnedPaths = (stderr: string, header: string): ReadonlyArray<strin
 interface SparseReport {
   readonly retained?: ReadonlyArray<string>;
   readonly unmerged?: ReadonlyArray<string>;
+  readonly untrackedDirectories?: ReadonlyArray<string>;
 }
 
-export const gitReport = (
-  stderr: string,
-): { retained: ReadonlyArray<string>; unmerged?: ReadonlyArray<string> } => {
+const UNTRACKED_DIRECTORY_WARNING =
+  /^warning: directory '(.*)\/' contains untracked files, but is not in the sparse-checkout cone$/;
+
+/** The directories git names as kept for the untracked files they hold, in the order it warns. */
+export const keptDirectories = (stderr: string): ReadonlyArray<string> =>
+  stderr.split('\n').flatMap((line) => {
+    const kept = UNTRACKED_DIRECTORY_WARNING.exec(line)?.[1];
+    return kept === undefined ? [] : [kept];
+  });
+
+export const gitReport = (stderr: string): SparseReport & { retained: ReadonlyArray<string> } => {
   const unmerged = warnedPaths(stderr, UNMERGED_WARNING);
+  const untrackedDirectories = keptDirectories(stderr);
   return {
     retained: warnedPaths(stderr, NOT_UP_TO_DATE_WARNING),
     ...(unmerged.length > 0 ? { unmerged } : {}),
+    ...(untrackedDirectories.length > 0 ? { untrackedDirectories } : {}),
   };
 };
 
@@ -774,7 +912,12 @@ export const sparseReport = (outcome: TsgitOutcome): SparseReport => {
   if (typeof outcome.value !== 'object' || outcome.value === null) return {};
   const retained = stringsAt(outcome.value, 'retained');
   const unmerged = stringsAt(outcome.value, 'unmerged');
-  return { ...(retained ? { retained } : {}), ...(unmerged ? { unmerged } : {}) };
+  const untrackedDirectories = stringsAt(outcome.value, 'untrackedDirectories');
+  return {
+    ...(retained ? { retained } : {}),
+    ...(unmerged ? { unmerged } : {}),
+    ...(untrackedDirectories ? { untrackedDirectories } : {}),
+  };
 };
 
 export interface EntryObservables {

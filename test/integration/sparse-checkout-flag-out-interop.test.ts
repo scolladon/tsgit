@@ -20,7 +20,9 @@ import {
   LEAVING_DEEP,
   onThisPlatform,
   rowsOn,
+  rowsWith,
   type SeedCache,
+  type StateName,
   sparseReport,
   type TwinRow,
 } from './sparse-checkout-twin-fixtures.js';
@@ -68,6 +70,70 @@ const ENTERING_FLAG_ROWS = rowsOn(
   'settled',
 ).filter(onThisPlatform);
 
+const LEAVING_OTHER_STATES: ReadonlyArray<ReadonlyArray<StateName>> = [
+  ['skipWorktreeAbsent'],
+  ['fresh', 'untrackedOther'],
+  ['fresh', 'ignoredFile'],
+  ['fresh', 'ignoredDirectory'],
+  ['fresh', 'emptySubdirectory'],
+  ['fresh', 'nestedRepository'],
+  ['fresh', 'ignoredNestedRepository'],
+  ['deleted', 'ignoredFile'],
+  ['skipWorktreeAbsent', 'ignoredFile'],
+  ['skipWorktreeAbsent', 'ignoredDirectory'],
+  ['skipWorktreeAbsent', 'untrackedOther'],
+  ['skipWorktreeAbsent', 'emptySubdirectory'],
+  ['skipWorktreeAbsent', 'nestedRepository'],
+  ['skipWorktreeAbsent', 'ignoredNestedRepository'],
+  ['rootEmpty'],
+  ['skipWorktreeAbsent', 'ignoredFile', 'unmerged'],
+];
+
+const LEAVING_DEEP_STATES: ReadonlyArray<ReadonlyArray<StateName>> = [
+  ['deepSkipWorktreeAbsent'],
+  ['fresh', 'deepIgnored'],
+  ['deepSkipWorktreeAbsent', 'deepIgnored'],
+];
+
+const NARROW_VERBS = [
+  COMMANDS.addCone,
+  COMMANDS.setCone,
+  COMMANDS.reapplyCone,
+  COMMANDS.setWide,
+].map((command) => [command, 'deepNarrow'] as const);
+
+const DEEP_NARROW_STATES: ReadonlyArray<ReadonlyArray<StateName>> = [
+  ['deepEmpty'],
+  ['deepIgnored'],
+  ['deepIgnoredDirectory'],
+  ['deepIgnoredNested'],
+  ['deepUntracked'],
+];
+
+const NON_CONE_VERBS = [
+  [COMMANDS.setNonCone, 'full'],
+  [COMMANDS.reapplyNonCone, 'nonConeWide'],
+] as const;
+
+const CLEANUP_ROWS = [
+  ...rowsWith(LEAVING, LEAVING_OTHER_STATES, 'settled'),
+  ...rowsWith(LEAVING_DEEP, LEAVING_DEEP_STATES, 'settled'),
+  ...rowsWith(NARROW_VERBS, DEEP_NARROW_STATES, 'settled'),
+  ...rowsWith(NON_CONE_VERBS, [['trackedIgnore']], 'settled'),
+  ...rowsWith(LEAVING, [['fresh', 'untrackedLink']], 'settled', true),
+].filter(onThisPlatform);
+
+// git also removes the directory a linked top-level candidate points at where the system's rmdir
+// follows a trailing slash through a link (macOS), so the rows that pin it run on Linux only.
+const LINKED_TOP_ROWS =
+  process.platform === 'linux' ? rowsWith(LEAVING, [['linkedOther']], 'settled', true) : [];
+
+const LINKED_ROWS = [
+  ...LINKED_TOP_ROWS,
+  ...rowsWith([[COMMANDS.setUnderLink, 'deepFull']], [['linkedParent']], 'settled', true),
+  ...rowsWith([[COMMANDS.setCone, 'full']], [['linkedDangling']], 'settled', true),
+].filter(onThisPlatform);
+
 const WRITER_ROW: TwinRow = {
   label: 'writers, assume-unchanged and edited, reset --mixed',
   seed: 'writers',
@@ -95,6 +161,8 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout flag-out interop', { timeout: 6
     ...ABSENT_FLAG_ROWS,
     ...ENTERING_FLAG_ROWS,
     ...ENTERING_DISABLE_ROWS,
+    ...CLEANUP_ROWS,
+    ...LINKED_ROWS,
   ])('Given $label', (row) => {
     describe('When both tools run it', () => {
       it('Then the report, the raw flags and the stat columns match git', async () => {

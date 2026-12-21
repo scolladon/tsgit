@@ -978,6 +978,176 @@ describe('sparseCheckout command', () => {
     });
   });
 
+  describe('directories outside the cone', () => {
+    const ignoreLogs = (ctx: Context): Promise<void> =>
+      ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/exclude`, '*.log\n');
+
+    describe('Given a full repo and docs/x.log ignored', () => {
+      describe('When set runs in cone mode on src', () => {
+        it('Then docs is removed', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          await sut(ctx, { patterns: ['src'], cone: true });
+
+          // Assert
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+
+      describe('When set runs with cone off on /src/', () => {
+        it('Then docs/x.log stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          await sut(ctx, { patterns: ['/src/'], cone: false });
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/x.log')).toBe(true);
+        });
+      });
+
+      describe('When disable runs', () => {
+        it('Then docs/x.log stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutDisable;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/x.log')).toBe(true);
+        });
+      });
+    });
+
+    describe('Given a cone repo on src/app and docs/x.log ignored', () => {
+      describe('When add runs with src', () => {
+        it('Then docs is removed', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await sparseCheckoutSet(ctx, { patterns: ['src/app'], cone: true });
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutAdd;
+
+          // Act
+          await sut(ctx, { patterns: ['src'] });
+
+          // Assert
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given a cone repo on src and docs/x.log ignored', () => {
+      describe('When reapply runs', () => {
+        it('Then docs is removed', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, CONE_SRC_FILE);
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given a cone config and a pattern file that is not cone-shaped', () => {
+      describe('When reapply runs', () => {
+        it('Then docs/x.log stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '/src/\n!/src/b\n');
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/x.log')).toBe(true);
+        });
+      });
+    });
+
+    describe('Given sparse on in cone mode and no pattern file', () => {
+      describe('When reapply runs', () => {
+        it('Then every directory is outside the cone and docs is removed', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given a cone set on src and an untracked docs/u', () => {
+      describe('When set runs', () => {
+        it('Then the result names docs as kept', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await seedWorkFile(ctx, 'docs/u', 'u');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const result = await sut(ctx, { patterns: ['src'], cone: true });
+
+          // Assert
+          expect(result).toEqual({
+            cone: true,
+            materialized: 0,
+            removed: 1,
+            retained: [],
+            untrackedDirectories: ['docs'],
+          });
+        });
+      });
+    });
+
+    describe('Given a cone set with nothing kept', () => {
+      describe('When set runs', () => {
+        it('Then the result has no untrackedDirectories key', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const result = await sut(ctx, { patterns: ['src'], cone: true });
+
+          // Assert
+          expect(Object.keys(result)).not.toContain('untrackedDirectories');
+        });
+      });
+    });
+  });
+
   describe('worktree layer and mode rules', () => {
     describe('Given sparse keys held only in the worktree layer', () => {
       describe('When list', () => {

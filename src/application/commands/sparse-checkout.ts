@@ -11,11 +11,13 @@
 import { invalidOption } from '../../domain/commands/error.js';
 import { stripTrailingSpaces } from '../../domain/ignore/parse-gitignore.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
+import { coneDirectoryMatcher } from '../../domain/sparse/cone.js';
 import {
   buildConeSpec,
   buildSparseMatcher,
   parseSparseCheckout,
   type SparseMatcher,
+  type SparseMatchOptions,
   type SparseSpec,
   serializeCone,
 } from '../../domain/sparse/index.js';
@@ -50,6 +52,8 @@ export interface SparseCheckoutAppliedResult {
   readonly retained: ReadonlyArray<FilePath>;
   /** The unmerged paths left despite the patterns; absent when none. */
   readonly unmerged?: ReadonlyArray<FilePath>;
+  /** Directories outside the cone a cone verb kept because they hold untracked content, in path order; present only when non-empty. */
+  readonly untrackedDirectories?: ReadonlyArray<FilePath>;
 }
 
 export interface SparseCheckoutSetInput {
@@ -126,6 +130,13 @@ const applyOpts = (
   force: boolean | undefined,
 ): ApplySparseCheckoutOpts => (force === undefined ? { matcher } : { matcher, force });
 
+/** A cone verb hands the engine the cone's directory test, so it can clean what the cone leaves. */
+const coneOpts = (
+  spec: SparseSpec,
+  options: SparseMatchOptions,
+): Pick<ApplySparseCheckoutOpts, 'inConeDirectory'> =>
+  spec.mode === 'cone' ? { inConeDirectory: coneDirectoryMatcher(spec, options) } : {};
+
 interface PersistOptions {
   readonly force: boolean | undefined;
   readonly recordMode: boolean;
@@ -160,10 +171,11 @@ const applyAndPersist = async (
   if (options.recordMode) {
     await recordSparseMode(ctx, spec.mode === 'cone');
   }
-  const applied = await applySparseCheckout(
-    ctx,
-    applyOpts(buildSparseMatcher(spec, await readSparseMatchOptions(ctx)), options.force),
-  );
+  const matchOptions = await readSparseMatchOptions(ctx);
+  const applied = await applySparseCheckout(ctx, {
+    ...applyOpts(buildSparseMatcher(spec, matchOptions), options.force),
+    ...coneOpts(spec, matchOptions),
+  });
   await writeSparsePatternText(ctx, text);
   return toApplied(spec.mode === 'cone', applied);
 };
@@ -210,7 +222,11 @@ export const sparseCheckoutReapply = async (
     throw invalidOption('action', 'reapply requires sparse checkout to be enabled');
   }
   const sparse = await readSparseConfig(ctx);
-  const applied = await applySparseCheckout(ctx, applyOpts(matcher, input?.force));
+  const { spec } = parseSparseCheckout((await readSparsePatternText(ctx)) ?? '', sparse.cone);
+  const applied = await applySparseCheckout(ctx, {
+    ...applyOpts(matcher, input?.force),
+    ...coneOpts(spec, await readSparseMatchOptions(ctx)),
+  });
   return toApplied(sparse.cone, applied);
 };
 
@@ -273,4 +289,7 @@ const toApplied = (
   removed: applied.removed,
   retained: applied.retained,
   ...(applied.unmerged === undefined ? {} : { unmerged: applied.unmerged }),
+  ...(applied.untrackedDirectories === undefined
+    ? {}
+    : { untrackedDirectories: applied.untrackedDirectories }),
 });

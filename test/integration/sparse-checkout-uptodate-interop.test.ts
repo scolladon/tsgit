@@ -60,6 +60,15 @@ const SKIP_WORKTREE_NON_CONE_ROWS = rowsOn(
   'settled',
 ).filter(onThisPlatform);
 
+const SKIP_WORKTREE_CONE_ROWS = rowsOn(
+  [
+    [COMMANDS.setCone, 'full'],
+    [COMMANDS.reapplyCone, 'wide'],
+  ],
+  ['skipWorktreeAbsent'],
+  'settled',
+).filter(onThisPlatform);
+
 const ENTERING_ROWS = rowsOn(
   ENTERING.map((command) => [command, 'narrow'] as const),
   ENTERING_STATES,
@@ -129,6 +138,7 @@ const SPARSE_ROWS: ReadonlyArray<TwinRow> = [
   ...FORGED_ROWS,
   ...HELD_ROWS,
   ...SKIP_WORKTREE_NON_CONE_ROWS,
+  ...SKIP_WORKTREE_CONE_ROWS,
   ...ENTERING_ROWS,
   ...HELD_ASSUME_UNCHANGED_ROWS,
   ...ABSENT_LEAVING_ROWS,

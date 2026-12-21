@@ -29,7 +29,7 @@ import type { Context } from '../../../ports/context.js';
 import type { FileStat } from '../../../ports/file-system.js';
 import { applyChangesetWithAttributes } from '../../primitives/apply-changeset.js';
 import type { Changeset, ChangesetEntry } from '../../primitives/compute-changeset.js';
-import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
+import { isAbsent, lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import { createIgnoreSession } from '../../primitives/internal/ignore-evaluator.js';
 import type { IndexMtime } from '../../primitives/internal/is-entry-stat-clean.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
@@ -355,6 +355,61 @@ const holdsUntracked = async (
   return false;
 };
 
+interface CleanEnv {
+  readonly ctx: Context;
+  readonly workdir: string;
+  readonly scanner: LeadingPathScanner;
+  readonly ignoredCheck: () => Promise<IgnoredCheck>;
+}
+
+const lazily = <T>(make: () => Promise<T>): (() => Promise<T>) => {
+  let made: Promise<T> | undefined;
+  return () => {
+    made ??= make();
+    return made;
+  };
+};
+
+/** Whether `path` leads to a directory once its links are followed; a dangling link or a file does not. */
+const leadsToDirectory = async (ctx: Context, path: string): Promise<boolean> => {
+  try {
+    return (await ctx.fs.stat(path)).isDirectory;
+  } catch (error) {
+    if (isAbsent(error)) return false;
+    throw error;
+  }
+};
+
+/** git empties the directory a link points at and keeps the link: its recursive removal follows the top-level link. */
+const emptyBehindLink = async (env: CleanEnv, directory: string): Promise<void> => {
+  const at = joinPath(env.workdir, directory);
+  if (!(await leadsToDirectory(env.ctx, at))) return;
+  for (const child of await env.ctx.fs.readdir(at)) {
+    await env.ctx.fs.rmRecursive(joinPath(env.workdir, `${directory}/${child.name}`));
+  }
+};
+
+/**
+ * Removes `directory` unless it holds untracked content, and answers whether it kept it. git's walk
+ * lists nothing untracked behind a link, so a directory reached through one is always removed.
+ */
+const cleanDirectory = async (env: CleanEnv, directory: string): Promise<boolean> => {
+  const stat = await lstatIfReachable(env.ctx.fs, joinPath(env.workdir, directory));
+  if (stat?.isSymbolicLink === true) {
+    await emptyBehindLink(env, directory);
+    return false;
+  }
+  if (stat?.isDirectory !== true) return false;
+  const behindLink = await env.scanner.hasSymlinkedLeadingPath(FilePath.from(directory));
+  if (
+    !behindLink &&
+    (await holdsUntracked(env.ctx, env.workdir, directory, await env.ignoredCheck()))
+  )
+    return true;
+  await env.ctx.fs.rmRecursive(joinPath(env.workdir, directory));
+  return false;
+};
+
 /** Removes the directories outside the cone that hold nothing untracked; returns those it kept. */
 const cleanSparseDirectories = async (
   ctx: Context,
@@ -363,15 +418,15 @@ const cleanSparseDirectories = async (
   inCone: ((directory: string) => boolean) | undefined,
 ): Promise<ReadonlyArray<FilePath>> => {
   if (inCone === undefined || entries.some((entry) => entry.flags.stage !== 0)) return [];
+  const env: CleanEnv = {
+    ctx,
+    workdir,
+    scanner: createLeadingPathScanner(ctx),
+    ignoredCheck: lazily(() => ignoredCheckOf(ctx)),
+  };
   const kept: FilePath[] = [];
-  let isIgnored: IgnoredCheck | undefined;
   for (const directory of candidateDirectories(entries, inCone)) {
-    const stat = await lstatIfReachable(ctx.fs, joinPath(workdir, directory));
-    if (stat?.isDirectory !== true) continue;
-    isIgnored ??= await ignoredCheckOf(ctx);
-    if (await holdsUntracked(ctx, workdir, directory, isIgnored))
-      kept.push(FilePath.from(directory));
-    else await ctx.fs.rmRecursive(joinPath(workdir, directory));
+    if (await cleanDirectory(env, directory)) kept.push(FilePath.from(directory));
   }
   return kept;
 };
