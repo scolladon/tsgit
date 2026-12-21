@@ -44,7 +44,8 @@ describe('readGitignore', () => {
       it('Then it refuses naming readGitignore', async () => {
         // Arrange
         const seeded = await seed();
-        const ctx = { ...seeded, layout: { ...seeded.layout, workDir: undefined } };
+        const { workDir: _workDir, ...bareLayout } = seeded.layout;
+        const ctx = { ...seeded, layout: bareLayout };
         const sut = readGitignore;
 
         // Act
