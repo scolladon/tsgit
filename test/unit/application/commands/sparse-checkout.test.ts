@@ -780,7 +780,7 @@ describe('sparseCheckout command', () => {
 
     describe('Given a cone repo with a re-created excluded file', () => {
       describe('When reapply', () => {
-        it('Then the on-disk patterns are re-enforced', async () => {
+        it('Then the file whose stat data drifted is left in place and listed in retained', async () => {
           // Arrange — set the cone, then a user re-creates an excluded file.
           const ctx = await seedRepoWithTree();
           await sparseCheckoutSet(ctx, { patterns: ['src/app'], cone: true });
@@ -789,14 +789,14 @@ describe('sparseCheckout command', () => {
           // Act
           const result = await sparseCheckoutReapply(ctx);
 
-          // Assert — the stray excluded file is removed again; cone flag preserved.
+          // Assert — the recorded stat data no longer match the re-created file; cone flag preserved.
           expect(result).toEqual({
             cone: true,
             materialized: 0,
-            removed: 1,
-            retained: [],
+            removed: 0,
+            retained: ['docs/guide.md'],
           });
-          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(true);
         });
       });
     });

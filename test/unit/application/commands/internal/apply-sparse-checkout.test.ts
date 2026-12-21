@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { applySparseCheckout } from '../../../../../src/application/commands/internal/apply-sparse-checkout.js';
 import * as gitattributesMod from '../../../../../src/application/primitives/internal/read-gitattributes.js';
@@ -86,6 +86,11 @@ const readBackIndex = async (ctx: Context): Promise<Map<FilePath, IndexEntry>> =
   return byPath;
 };
 
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
 /** Matcher selecting everything directly under `src/`. */
 const srcOnly: SparseMatcher = (path) => path.startsWith('src/');
 
@@ -111,6 +116,87 @@ describe('commands/internal/apply-sparse-checkout', () => {
         const byPath = await readBackIndex(ctx);
         expect(byPath.get('docs/b' as FilePath)?.flags.skipWorktree).toBe(true);
         expect(byPath.get('src/a' as FilePath)?.flags.skipWorktree).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a clean file leaving the patterns whose recorded mtime is a second older than the file', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then it stays on disk without the bit and is listed in retained', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedWorkFile(ctx, 'docs/b', 'bbb');
+        const clean = await cleanEntry(ctx, 'docs/b', docId);
+        const drifted = { ...clean, mtimeSeconds: clean.mtimeSeconds - 1 };
+        await seedIndex(ctx, [makeEntry('src/a', srcId), drifted]);
+
+        // Act
+        const result = await applySparseCheckout(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(result).toEqual({ materialized: 0, removed: 0, retained: ['docs/b'] });
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs/b`)).toBe(true);
+        const byPath = await readBackIndex(ctx);
+        expect(byPath.get('docs/b' as FilePath)?.flags.skipWorktree).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a settled stat-clean file whose bytes differ from its blob under the same size', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then it is removed and flagged', async () => {
+        // Arrange
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'BBB');
+        vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedWorkFile(ctx, 'docs/b', 'bbb');
+        const clean = await cleanEntry(ctx, 'docs/b', docId);
+        vi.setSystemTime(new Date('2026-01-01T00:00:02Z'));
+        await seedIndex(ctx, [makeEntry('src/a', srcId), clean]);
+
+        // Act
+        const result = await applySparseCheckout(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(result).toEqual({ materialized: 0, removed: 1, retained: [] });
+        expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs/b`)).toBe(false);
+        const byPath = await readBackIndex(ctx);
+        expect(byPath.get('docs/b' as FilePath)?.flags.skipWorktree).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a settled stat-clean file whose read would fail', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then it is removed', async () => {
+        // Arrange
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedWorkFile(ctx, 'docs/b', 'bbb');
+        const clean = await cleanEntry(ctx, 'docs/b', docId);
+        vi.setSystemTime(new Date('2026-01-01T00:00:02Z'));
+        await seedIndex(ctx, [makeEntry('src/a', srcId), clean]);
+        const original = ctx.fs.read.bind(ctx.fs);
+        vi.spyOn(ctx.fs, 'read').mockImplementation(async (path) => {
+          if (path.endsWith('/docs/b')) throw new Error('read docs/b');
+          return original(path);
+        });
+
+        // Act
+        const result = await applySparseCheckout(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(result).toEqual({ materialized: 0, removed: 1, retained: [] });
       });
     });
   });

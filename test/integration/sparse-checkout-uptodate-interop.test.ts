@@ -17,11 +17,14 @@ import {
   ENTERING,
   gitReport,
   LEAVING,
+  type MarkerState,
   onThisPlatform,
   rowsOn,
   type SeedCache,
+  type StateName,
   sparseReport,
   sparseState,
+  type TwinCommand,
   type TwinRow,
 } from './sparse-checkout-twin-fixtures.js';
 
@@ -68,8 +71,57 @@ const GUARD_ROWS = rowsOn(
   'settled',
 ).filter(onThisPlatform);
 
+const posixOnlyOn = (rows: ReadonlyArray<TwinRow>, state: StateName): ReadonlyArray<TwinRow> =>
+  rows.map((row) => ({ ...row, posixOnly: row.posixOnly || row.states.includes(state) }));
+
+const DRIFTED_LEAVING_ROWS = posixOnlyOn(
+  rowsOn(
+    LEAVING,
+    ['touched', 'rewritten', 'madeExecutable', 'stagedTouched', 'assumeUnchangedTouched'],
+    'settled',
+  ),
+  'madeExecutable',
+).filter(onThisPlatform);
+
+const FORGED_ROWS = posixOnlyOn(
+  rowsOn(LEAVING, ['forgedDefault', 'forgedMinimal'], 'settled'),
+  'forgedDefault',
+).filter(onThisPlatform);
+
+const MARKER_STATES: ReadonlyArray<MarkerState> = [
+  'none',
+  'stashApplied',
+  'cherryPicked',
+  'reverted',
+  'merged',
+  'rebased',
+  'sequence',
+  'applyRebased',
+  'mailbox',
+  'autostashMerged',
+  'mergedResolved',
+  'cherryPickedResolved',
+];
+
+const heldRow = (marker: MarkerState, chosen: TwinCommand): TwinRow => ({
+  label: `marker ${marker}, drifted, ${chosen.label}`,
+  seed: `marker:${marker}`,
+  baseline: 'drifted',
+  states: [],
+  command: chosen,
+  posixOnly: false,
+});
+
+const HELD_ROWS: ReadonlyArray<TwinRow> = [
+  ...MARKER_STATES.map((marker) => heldRow(marker, COMMANDS.setCone)),
+  heldRow('narrowedStashApplied', COMMANDS.setOther),
+];
+
 const SPARSE_ROWS: ReadonlyArray<TwinRow> = [
   ...MATCHING_LEAVING_ROWS,
+  ...DRIFTED_LEAVING_ROWS,
+  ...FORGED_ROWS,
+  ...HELD_ROWS,
   ...SKIP_WORKTREE_NON_CONE_ROWS,
   ...ENTERING_ROWS,
 ];

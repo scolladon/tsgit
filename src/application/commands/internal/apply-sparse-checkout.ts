@@ -25,12 +25,11 @@ import { FILE_MODE } from '../../../domain/objects/index.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
 import type { SparseMatcher } from '../../../domain/sparse/index.js';
 import type { Context } from '../../../ports/context.js';
-import {
-  applyChangesetWithAttributes,
-  createWorkingTreeDirtyCheck,
-} from '../../primitives/apply-changeset.js';
+import type { FileStat } from '../../../ports/file-system.js';
+import { applyChangesetWithAttributes } from '../../primitives/apply-changeset.js';
 import type { Changeset, ChangesetEntry } from '../../primitives/compute-changeset.js';
 import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
+import type { IndexMtime } from '../../primitives/internal/is-entry-stat-clean.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
 import { attributeBlobLookup } from '../../primitives/internal/read-gitattributes.js';
 import { requireWorkTree } from '../../primitives/internal/repo-state.js';
@@ -39,6 +38,7 @@ import {
   createLeadingPathScanner,
   type LeadingPathScanner,
 } from '../../primitives/internal/symlinked-leading-path.js';
+import { createUptodateJudge } from '../../primitives/internal/verify-uptodate.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { acquireIndexLock } from './index-update.js';
 
@@ -54,7 +54,7 @@ export interface ApplySparseCheckoutResult {
   readonly materialized: number;
   /** Files deleted from the working tree. */
   readonly removed: number;
-  /** Dirty excludees left in place (skip-worktree NOT set). */
+  /** Excludees git's up-to-date check left in place (skip-worktree NOT set). */
   readonly retained: ReadonlyArray<FilePath>;
   /** Unmerged paths left despite the patterns; absent when none. */
   readonly unmerged?: ReadonlyArray<FilePath>;
@@ -85,13 +85,13 @@ const isIncluded = (matcher: SparseMatcher | undefined, entry: IndexEntry): bool
  * A directory standing where a file is tracked is never up to date, so the file is kept as a local change.
  */
 const isDirtyEntry = async (
-  isDirty: ReturnType<typeof createWorkingTreeDirtyCheck>,
+  judge: ReturnType<typeof createUptodateJudge>,
   absPath: string,
   entry: IndexEntry,
-  stat: { readonly isDirectory: boolean },
+  stat: FileStat,
 ): Promise<boolean> => {
   if (entry.mode === FILE_MODE.GITLINK) return false;
-  return stat.isDirectory || isDirty(absPath, entry.id);
+  return stat.isDirectory || judge(entry, absPath, stat);
 };
 
 /** `path`, plus `pathBytes` only for a lossy entry — a lossy entry never aliases its UTF-8 twin. */
@@ -111,11 +111,12 @@ const partition = async (
   workdir: string,
   entries: ReadonlyArray<StageZeroEntry>,
   opts: ApplySparseCheckoutOpts,
+  indexMtime: IndexMtime | undefined,
 ): Promise<Partitioned> => {
   const included: StageZeroEntry[] = [];
   const removable: ExcludedEntry[] = [];
   const retained: StageZeroEntry[] = [];
-  const isDirty = createWorkingTreeDirtyCheck(ctx);
+  const judge = createUptodateJudge(ctx, indexMtime);
   for (const entry of entries) {
     if (isIncluded(opts.matcher, entry)) {
       included.push(entry);
@@ -128,7 +129,7 @@ const partition = async (
     const absPath = joinPath(workdir, entry.path);
     const stat = await lstatIfReachable(ctx.fs, absPath);
     const present = stat !== undefined;
-    const dirty = stat === undefined ? false : await isDirtyEntry(isDirty, absPath, entry, stat);
+    const dirty = stat === undefined ? false : await isDirtyEntry(judge, absPath, entry, stat);
     if (dirty && opts.force !== true) retained.push(entry);
     else removable.push({ entry, present });
   }
@@ -283,7 +284,13 @@ export const applySparseCheckout = async (
     const index = await readIndex(ctx);
     const merged = index.entries.filter(isStageZero);
     const judging = await withEntryKinds(ctx, 'sparse-checkout', opts.matcher, [merged]);
-    const part = await partition(ctx, workdir, merged, { ...opts, matcher: judging });
+    const part = await partition(
+      ctx,
+      workdir,
+      merged,
+      { ...opts, matcher: judging },
+      index.indexMtime,
+    );
     const changeset = await buildChangeset(ctx, workdir, part);
     const applied = await applyChangesetWithAttributes(
       ctx,
