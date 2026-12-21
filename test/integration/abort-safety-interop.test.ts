@@ -15,7 +15,7 @@
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Repository } from '../../src/index.node.js';
+import type { RebaseInstruction, Repository } from '../../src/index.node.js';
 import { GIT_AVAILABLE } from './interop-helpers.js';
 import { trackedRepositories } from './repository-lifecycle.js';
 import {
@@ -83,6 +83,15 @@ const pastTheStaleHead = (dir: string): void => {
   commitFile(dir, 'extra', 'extra\n', 'extra');
 };
 
+const untrackedInTheWayOfFirstPick = (dir: string): void => {
+  pastTheStaleHead(dir);
+  startTopic(dir);
+  commitFile(dir, 'gone', 'one\n', 'p1');
+  gitRun(dir, ['rm', '-q', 'gone']);
+  gitRun(dir, ['commit', '-qm', 'p2']);
+  write(dir, 'gone', 'untracked\n');
+};
+
 const alreadyPicked = (dir: string): void => {
   gitRun(dir, ['checkout', '-q', '-f', '-B', 'dup', 'base']);
   commitFile(dir, 'c', 'main2\n', 'dup');
@@ -90,11 +99,18 @@ const alreadyPicked = (dir: string): void => {
   pastTheStaleHead(dir);
 };
 
+const INTERACTIVE_REBASE = ['-c', 'sequence.editor=true', 'rebase', '-i', 'main'];
+
+const picks = (...commits: ReadonlyArray<string>): ReadonlyArray<RebaseInstruction> =>
+  commits.map((oid) => ({ action: 'pick', oid }));
+
 interface Scenario {
   readonly label: string;
   readonly prepare: (dir: string) => void;
   readonly git: ReadonlyArray<ReadonlyArray<string>>;
   readonly run: (repo: Repository, dir: string) => Promise<unknown>;
+  /** The run ends in a refusal, which git reports by exiting non-zero. */
+  readonly refused?: true;
 }
 
 const SCENARIOS: ReadonlyArray<Scenario> = [
@@ -137,6 +153,56 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
     prepare: dropAfterOnto,
     git: [['rebase', '--onto', 'twin', 'base']],
     run: (repo) => repo.rebase.run({ upstream: 'base', onto: 'twin' }),
+  },
+  {
+    label: 'a rebase refused at its first pick over an untracked file',
+    prepare: untrackedInTheWayOfFirstPick,
+    git: [['rebase', 'main']],
+    run: (repo) => repo.rebase.run({ upstream: 'main' }),
+    refused: true,
+  },
+  {
+    label: 'an interactive rebase refused at its first pick over an untracked file',
+    prepare: untrackedInTheWayOfFirstPick,
+    git: [INTERACTIVE_REBASE],
+    run: (repo) => repo.rebase.run({ upstream: 'main', interactive: picks('topic~1', 'topic') }),
+    refused: true,
+  },
+  {
+    label: 'an interactive rebase replaying two picks and finishing',
+    prepare: twoCleanPicks,
+    git: [INTERACTIVE_REBASE],
+    run: (repo) => repo.rebase.run({ upstream: 'main', interactive: picks('topic~1', 'topic') }),
+  },
+  {
+    label: 'an interactive rebase stopping on a conflict at its second pick',
+    prepare: conflictAtSecondPick,
+    git: [INTERACTIVE_REBASE],
+    run: (repo) => repo.rebase.run({ upstream: 'main', interactive: picks('topic~1', 'topic') }),
+  },
+  {
+    label: 'an interactive rebase stopping to edit its first pick',
+    prepare: twoCleanPicks,
+    git: [['-c', `sequence.editor=perl -pi -e 's/^pick/edit/ if $. == 1'`, 'rebase', '-i', 'main']],
+    run: (repo) =>
+      repo.rebase.run({
+        upstream: 'main',
+        interactive: [
+          { action: 'edit', oid: 'topic~1' },
+          { action: 'pick', oid: 'topic' },
+        ],
+      }),
+  },
+  {
+    label: 'an interactive rebase stopping on its only pick, empty',
+    prepare: dropAfterOnto,
+    git: [['-c', 'sequence.editor=true', 'rebase', '-i', '--onto', 'twin', 'base']],
+    run: (repo) =>
+      repo.rebase.run({
+        upstream: 'base',
+        onto: 'twin',
+        interactive: picks('topic'),
+      }),
   },
   {
     label: 'a lone cherry-pick stopping on a conflict',
@@ -192,7 +258,12 @@ describe.skipIf(!GIT_AVAILABLE)('abort-safety beside a foreign sequencer interop
 
         // Act
         for (const args of sut.git) gitRun(gitDir, args);
-        await sut.run(await open({ cwd: tsDir }), tsDir);
+        const ran = sut.run(await open({ cwd: tsDir }), tsDir);
+        if (sut.refused)
+          await expect(ran).rejects.toMatchObject({
+            data: { code: 'WORKING_TREE_DIRTY', untracked: ['gone'] },
+          });
+        else await ran;
 
         // Assert
         expect(stateDump(tsDir)).toEqual(stateDump(gitDir));

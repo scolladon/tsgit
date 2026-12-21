@@ -739,11 +739,9 @@ interface LinePosition {
   readonly rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>;
 }
 
-/** The head a pick leaves behind; a refused pick leaves git's abort-safety where it was. */
-const headAfterPick = (outcome: ReplayOutcome, before: ObjectId): ObjectId | undefined => {
-  if (outcome.kind === 'committed') return outcome.id;
-  return outcome.kind === 'conflict' || outcome.kind === 'empty' ? before : undefined;
-};
+/** The head a pick leaves behind: its commit, or the head it started from when it made none. */
+const headAfterPick = (outcome: ReplayOutcome, before: ObjectId): ObjectId =>
+  outcome.kind === 'committed' ? outcome.id : before;
 
 /** git's pick ends by moving a sequencer's abort-safety to HEAD, whoever wrote that sequencer. */
 const settleAbortSafety = async (
@@ -751,8 +749,7 @@ const settleAbortSafety = async (
   before: ObjectId,
   outcome: ReplayOutcome,
 ): Promise<ReplayOutcome> => {
-  const head = headAfterPick(outcome, before);
-  if (head !== undefined) await touchAbortSafety(ctx, head);
+  await touchAbortSafety(ctx, headAfterPick(outcome, before));
   return outcome;
 };
 
@@ -2613,6 +2610,7 @@ const replayStep = async (
 ): Promise<InteractiveLineOutcome> => {
   const { inst, cData } = line;
   const step = await stepInstruction(ctx, inst, cData, replay.head, line.ic.onEmpty);
+  await touchAbortSafety(ctx, 'created' in step ? step.created : replay.head);
   if (step.kind === 'refused') return refuseInteractiveLine(ctx, line, replay, step);
   if (step.kind === 'conflict') {
     return { stop: await stopOnStepConflict(ctx, line, replay, step.conflicts) };
