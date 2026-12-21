@@ -86,3 +86,10 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Rule:** reproduce the guarantee itself; never accept a probabilistic stand-in for a property git cannot violate.
 - **Evidence:** R-1440
 - **Counter-cases:** none
+
+## D-13 — A destructive edge git itself has is copied, not fixed
+
+- **Trigger:** git's own behaviour is destructive or unsafe at an edge (it follows a symlink out of the work tree, or deletes more than a user may expect), and a design proposes that tsgit diverge for safety.
+- **Rule:** copy git; a destructive edge git itself has is not a reason to diverge, and the PR states the edge.
+- **Evidence:** R-1485
+- **Counter-cases:** none
