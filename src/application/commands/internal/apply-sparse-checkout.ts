@@ -364,8 +364,11 @@ const candidateDirectories = (
 
 type IgnoredCheck = (path: string, isDirectory: boolean) => Promise<boolean>;
 
-const ignoredCheckOf = async (ctx: Context): Promise<IgnoredCheck> => {
-  const session = await createIgnoreSession(ctx);
+const ignoredCheckOf = async (
+  ctx: Context,
+  entries: ReadonlyArray<IndexEntry>,
+): Promise<IgnoredCheck> => {
+  const session = await createIgnoreSession(ctx, undefined, { entries });
   return async (path, isDirectory) =>
     (await session.match(FilePath.from(path), isDirectory)).verdict === 'ignored';
 };
@@ -466,7 +469,7 @@ const cleanSparseDirectories = async (
     ctx,
     workdir,
     scanner: createLeadingPathScanner(ctx),
-    ignoredCheck: lazily(() => ignoredCheckOf(ctx)),
+    ignoredCheck: lazily(() => ignoredCheckOf(ctx, entries)),
     tracked: memoized(() => new Set<string>(entries.map((entry) => entry.path))),
   };
   const kept: FilePath[] = [];

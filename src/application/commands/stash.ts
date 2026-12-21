@@ -722,7 +722,7 @@ const gitlinkPrunedIgnore = (
 const listUntracked = async (ctx: Context, index: GitIndex): Promise<UntrackedListing> => {
   const tracked = new Set(index.entries.map(indexPathKey));
   const fold = (await readConfig(ctx)).core?.ignoreCase === true ? asciiLower : sameCase;
-  const ignore = gitlinkPrunedIgnore(index, await buildRepoIgnorePredicate(ctx), fold);
+  const ignore = gitlinkPrunedIgnore(index, await buildRepoIgnorePredicate(ctx, index), fold);
   const files: UntrackedFile[] = [];
   const emptyDirectories: FilePath[] = [];
   const reportEmpty = (directory: FilePath): void => {

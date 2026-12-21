@@ -1478,6 +1478,32 @@ describe('commands/internal/apply-sparse-checkout cone directory cleanup', () =>
     });
   });
 
+  describe('Given a tracked ignore file the verb flags out and an untracked file it covers', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the directory is removed and no untracked directory is reported', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const ignoreId = await writeBlob(ctx, '*.tmp\n');
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedWorkFile(ctx, 'other/.gitignore', '*.tmp\n');
+        await seedWorkFile(ctx, 'other/z.tmp', 'z');
+        await seedIndex(ctx, [
+          makeEntry('src/a', srcId),
+          await cleanEntry(ctx, 'other/.gitignore', ignoreId),
+        ]);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(await existsAt(ctx, 'other')).toBe(false);
+        expect(result.untrackedDirectories).toBeUndefined();
+      });
+    });
+  });
+
   describe('Given untracked files in two directories outside the cone', () => {
     describe('When applySparseCheckout narrows with inConeDirectory', () => {
       it('Then the directories are reported in path order', async () => {
