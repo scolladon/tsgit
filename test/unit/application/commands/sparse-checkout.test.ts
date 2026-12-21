@@ -198,16 +198,17 @@ describe('sparseCheckout command', () => {
 
     describe('Given a pending merge', () => {
       describe('When sparseCheckout list', () => {
-        it('Then throws OPERATION_IN_PROGRESS', async () => {
+        it('Then it lists', async () => {
           // Arrange
           const ctx = await seedRepoWithTree();
+          await sparseCheckoutSet(ctx, { patterns: ['src/app', 'docs'], cone: true });
           await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, `${'a'.repeat(40)}\n`);
 
           // Act
-          const err = await expectError(() => sparseCheckoutList(ctx));
+          const result = await sparseCheckoutList(ctx);
 
           // Assert
-          expect(err.data).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'merge' });
+          expect(result).toEqual({ cone: true, patterns: ['docs', 'src/app'] });
         });
       });
     });

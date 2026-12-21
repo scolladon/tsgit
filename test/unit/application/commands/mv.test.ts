@@ -75,6 +75,22 @@ describe('mv', () => {
     });
   });
 
+  describe('Given MERGE_HEAD over a clean index', () => {
+    describe('When mv runs', () => {
+      it('Then it moves the file', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'a.txt': 'a\n' });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, `${'a'.repeat(40)}\n`);
+
+        // Act
+        await mv(ctx, ['a.txt'], 'b.txt');
+
+        // Assert
+        expect([await exists(ctx, 'a.txt'), await readWork(ctx, 'b.txt')]).toEqual([false, 'a\n']);
+      });
+    });
+  });
+
   describe('Given a tracked file', () => {
     describe('When mv renames it', () => {
       it('Then moved lists from→to, working file moved, index repathed with same blob', async () => {

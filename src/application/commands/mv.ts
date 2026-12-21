@@ -62,6 +62,7 @@ import { joinPathSegment } from '../primitives/internal/join-path-segment.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
 import { lazily } from '../primitives/internal/lazily.js';
 import { buildCheckinAttributeProvider } from '../primitives/internal/read-gitattributes.js';
+import { assertNoRefusingMarker } from '../primitives/internal/repo-state.js';
 import {
   beyondSymlink,
   createLeadingPathScanner,
@@ -71,11 +72,7 @@ import { readExecutableBitTrust } from '../primitives/read-executable-bit-trust.
 import { readIndex } from '../primitives/read-index.js';
 import { readStatCheck } from '../primitives/read-stat-check.js';
 import { acquireIndexLock } from './internal/index-update.js';
-import {
-  assertNoPendingOperation,
-  assertOperationalRepository,
-  requireWorkTree,
-} from './internal/repo-state.js';
+import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
 import { discardDirectory, renameInWorkingTree, validatePath } from './internal/working-tree.js';
 
 // Same tolerance set as `rm`: a missing-or-unparsable index is treated as
@@ -167,7 +164,7 @@ export const mv = async (
 ): Promise<MvResult> => {
   await assertOperationalRepository(ctx);
   requireWorkTree(ctx, 'mv');
-  await assertNoPendingOperation(ctx);
+  await assertNoRefusingMarker(ctx, 'mv');
   const request = parseRequest(sources, destination);
   const lock = await acquireIndexLock(ctx);
   try {

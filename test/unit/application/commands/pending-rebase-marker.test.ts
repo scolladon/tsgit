@@ -60,8 +60,6 @@ const CONSUMERS: ReadonlyArray<{
   readonly name: string;
   readonly run: (ctx: Context) => Promise<unknown>;
 }> = [
-  { name: 'mv', run: (ctx) => mv(ctx, ['t1.txt'], 'moved.txt') },
-  { name: 'sparseCheckoutSet', run: (ctx) => sparseCheckoutSet(ctx, { patterns: ['t1.txt'] }) },
   { name: 'cherryPickRun', run: (ctx) => cherryPickRun(ctx, { commits: ['main'] }) },
   { name: 'revertRun', run: (ctx) => revertRun(ctx, { commits: ['HEAD'] }) },
   { name: 'rebaseRun', run: (ctx) => rebaseRun(ctx, { upstream: 'main' }) },
@@ -143,6 +141,28 @@ describe('pending rebase marker', () => {
 
         // Act
         const result = await refusalOf(() => sut(ctx, { rev: 'main' }));
+
+        // Assert
+        expect(result).toBe('resolved');
+      });
+    });
+  });
+
+  describe('Given a rebase state directory and no refusing marker', () => {
+    describe.each([
+      { name: 'mv', run: (ctx: Context) => mv(ctx, ['t1.txt'], 'moved.txt') },
+      {
+        name: 'sparseCheckoutSet',
+        run: (ctx: Context) => sparseCheckoutSet(ctx, { patterns: ['t1.txt'] }),
+      },
+    ])('When $name runs', ({ run }) => {
+      it('Then it runs', async () => {
+        // Arrange
+        const { ctx } = await seedDivergent();
+        await plantRebaseDirectory(ctx);
+
+        // Act
+        const result = await refusalOf(() => run(ctx));
 
         // Assert
         expect(result).toBe('resolved');

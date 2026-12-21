@@ -22,6 +22,7 @@ import {
 import type { Context } from '../../ports/context.js';
 import { enableWorktreeConfig } from '../primitives/internal/enable-worktree-config.js';
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
+import { assertNoRefusingMarker } from '../primitives/internal/repo-state.js';
 import {
   loadSparseMatcher,
   readSparseMatchOptions,
@@ -35,11 +36,7 @@ import {
   type ApplySparseCheckoutResult,
   applySparseCheckout,
 } from './internal/apply-sparse-checkout.js';
-import {
-  assertNoPendingOperation,
-  assertOperationalRepository,
-  requireWorkTree,
-} from './internal/repo-state.js';
+import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
 
 export interface SparseCheckoutListResult {
   readonly cone: boolean;
@@ -85,7 +82,7 @@ const assertSparseReady = async (ctx: Context): Promise<void> => {
   await assertOperationalRepository(ctx);
   await assertRepoSettingsValid(ctx);
   requireWorkTree(ctx, 'sparse-checkout');
-  await assertNoPendingOperation(ctx);
+  await assertNoRefusingMarker(ctx, 'sparse-checkout');
 };
 
 const COMMENT_MARK = '#';
