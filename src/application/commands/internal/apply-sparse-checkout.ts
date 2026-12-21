@@ -11,7 +11,7 @@
  */
 
 import { errorDataCode } from '../../../domain/error-data-code.js';
-import type { IndexEntry } from '../../../domain/git-index/index.js';
+import type { GitIndex, IndexEntry } from '../../../domain/git-index/index.js';
 import { withSkipWorktree } from '../../../domain/git-index/index-entry.js';
 import {
   escapedPathOf,
@@ -31,6 +31,7 @@ import type { Context } from '../../../ports/context.js';
 import type { FileStat } from '../../../ports/file-system.js';
 import { applyChangesetWithAttributes } from '../../primitives/apply-changeset.js';
 import type { Changeset, ChangesetEntry } from '../../primitives/compute-changeset.js';
+import { clearSkipWorktreeFromPresentFilesUnder } from '../../primitives/internal/clear-skip-worktree-from-present-files.js';
 import { isAbsent, lstatIfPresent, lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import { createIgnoreSession } from '../../primitives/internal/ignore-evaluator.js';
 import type { IndexMtime } from '../../primitives/internal/is-entry-stat-clean.js';
@@ -47,7 +48,8 @@ import {
   type LeadingPathScanner,
 } from '../../primitives/internal/symlinked-leading-path.js';
 import { createUptodateJudge } from '../../primitives/internal/verify-uptodate.js';
-import { readIndex } from '../../primitives/read-index.js';
+import { readIndex, readRawIndex } from '../../primitives/read-index.js';
+import type { SparseConfig } from '../../primitives/read-sparse-config.js';
 import { acquireIndexLock } from './index-update.js';
 
 export interface ApplySparseCheckoutOpts {
@@ -57,7 +59,18 @@ export interface ApplySparseCheckoutOpts {
   readonly force?: boolean;
   /** Cone mode only: whether the cone holds a directory. */
   readonly inConeDirectory?: (directory: string) => boolean;
+  /** The sparse config in force when the verb started: git reads the index before `set` records the mode. Absent: the config now. */
+  readonly startConfig?: SparseConfig;
 }
+
+/** The index as the verb's start config reads it; without one, as every other reader does. */
+const readIndexUnder = async (
+  ctx: Context,
+  startConfig: SparseConfig | undefined,
+): Promise<GitIndex> =>
+  startConfig === undefined
+    ? readIndex(ctx)
+    : clearSkipWorktreeFromPresentFilesUnder(ctx, await readRawIndex(ctx), startConfig);
 
 export interface ApplySparseCheckoutResult {
   /** Files written into the working tree. */
@@ -491,7 +504,7 @@ export const applySparseCheckout = async (
   const workdir = requireWorkTree(ctx, 'sparse-checkout');
   const lock = await acquireIndexLock(ctx);
   try {
-    const index = await readIndex(ctx);
+    const index = await readIndexUnder(ctx, opts.startConfig);
     const merged = index.entries.filter(isStageZero);
     const judging = await withEntryKinds(ctx, 'sparse-checkout', opts.matcher, [merged]);
     const part = await partition(

@@ -3,7 +3,7 @@ import { createMemoryContext } from '../../../../../src/adapters/memory/memory-a
 import { applySparseCheckout } from '../../../../../src/application/commands/internal/apply-sparse-checkout.js';
 import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
 import * as gitattributesMod from '../../../../../src/application/primitives/internal/read-gitattributes.js';
-import { readIndex } from '../../../../../src/application/primitives/read-index.js';
+import { readIndex, readRawIndex } from '../../../../../src/application/primitives/read-index.js';
 import { writeObject } from '../../../../../src/application/primitives/write-object.js';
 import { TsgitError } from '../../../../../src/domain/error.js';
 import {
@@ -1890,6 +1890,55 @@ describe('commands/internal/apply-sparse-checkout under expectFilesOutsideOfPatt
         expect(result).toEqual({ materialized: 0, removed: 0, retained: [] });
         expect((await readBackIndex(ctx)).get('docs/b' as FilePath)).toEqual(flagged);
         expect(await existsAt(ctx, 'docs')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given sparse checkout on in the config and a present flagged clean file outside the patterns', () => {
+    const arrange = async () => {
+      const ctx = createMemoryContext();
+      const id = await writeBlob(ctx, 'bbb');
+      await seedWorkFile(ctx, 'docs/b', 'bbb');
+      const entry = skipWorktreeOf(await cleanEntry(ctx, 'docs/b', id));
+      await seedIndex(ctx, [entry]);
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tsparseCheckout = true\n');
+      invalidateConfigCache(ctx);
+      return { ctx, entry };
+    };
+
+    describe('When applySparseCheckout runs with a disabled start config', () => {
+      it('Then the file stays, nothing is removed or retained and its stored entry is unchanged', async () => {
+        // Arrange
+        const { ctx, entry } = await arrange();
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, {
+          matcher: srcOnly,
+          startConfig: { enabled: false, cone: false, expectFilesOutsideOfPatterns: false },
+        });
+
+        // Assert
+        expect(result.removed).toBe(0);
+        expect(result.retained).toEqual([]);
+        expect(await existsAt(ctx, 'docs/b')).toBe(true);
+        expect((await readRawIndex(ctx)).entries).toEqual([entry]);
+      });
+    });
+
+    describe('When applySparseCheckout runs with no start config', () => {
+      it('Then the bit is cleared on read and the clean file is removed', async () => {
+        // Arrange
+        const { ctx } = await arrange();
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(result.removed).toBe(1);
+        expect(await existsAt(ctx, 'docs/b')).toBe(false);
+        expect((await readRawIndex(ctx)).entries[0]?.flags.skipWorktree).toBe(true);
       });
     });
   });

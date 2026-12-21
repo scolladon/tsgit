@@ -30,7 +30,7 @@ import {
   readSparseMatchOptions,
   readSparsePatternText,
 } from '../primitives/read-sparse-checkout.js';
-import { readSparseConfig } from '../primitives/read-sparse-config.js';
+import { readSparseConfig, type SparseConfig } from '../primitives/read-sparse-config.js';
 import { updateScopedConfigEntries } from '../primitives/update-config.js';
 import { writeSparsePatternText } from '../primitives/write-sparse-checkout.js';
 import {
@@ -140,6 +140,8 @@ const coneOpts = (
 interface PersistOptions {
   readonly force: boolean | undefined;
   readonly recordMode: boolean;
+  /** The sparse config read before the mode was recorded: the apply reads the index under it, as git does. */
+  readonly startConfig: SparseConfig;
 }
 
 const DISABLE_ENTRIES = [
@@ -160,7 +162,8 @@ const recordSparseMode = async (ctx: Context, cone: boolean): Promise<void> => {
 /**
  * When asked, record the mode first — git's `set` writes its config before it
  * touches the work tree, so a refused update leaves the config written — then
- * apply `spec` and persist the pattern file.
+ * apply `spec` and persist the pattern file. The apply reads the index under
+ * the config read before the mode was recorded.
  */
 const applyAndPersist = async (
   ctx: Context,
@@ -175,6 +178,7 @@ const applyAndPersist = async (
   const applied = await applySparseCheckout(ctx, {
     ...applyOpts(buildSparseMatcher(spec, matchOptions), options.force),
     ...coneOpts(spec, matchOptions),
+    startConfig: options.startConfig,
   });
   await writeSparsePatternText(ctx, text);
   return toApplied(spec.mode === 'cone', applied);
@@ -192,7 +196,11 @@ export const sparseCheckoutSet = async (
   const useCone = input.cone ?? (sparse.enabled ? sparse.cone : true);
   const { spec, text } = buildSpecAndText(useCone, input.patterns);
   const recordMode = input.cone !== undefined || !sparse.enabled;
-  return applyAndPersist(ctx, spec, text, { force: input.force, recordMode });
+  return applyAndPersist(ctx, spec, text, {
+    force: input.force,
+    recordMode,
+    startConfig: sparse,
+  });
 };
 
 export const sparseCheckoutAdd = async (
@@ -209,7 +217,11 @@ export const sparseCheckoutAdd = async (
   }
   const existing = (await readSparsePatternText(ctx)) ?? '';
   const { spec, text } = combineSpecAndText(sparse.cone, existing, input.patterns);
-  return applyAndPersist(ctx, spec, text, { force: input.force, recordMode: false });
+  return applyAndPersist(ctx, spec, text, {
+    force: input.force,
+    recordMode: false,
+    startConfig: sparse,
+  });
 };
 
 export const sparseCheckoutReapply = async (

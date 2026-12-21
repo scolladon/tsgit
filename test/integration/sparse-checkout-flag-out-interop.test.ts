@@ -237,6 +237,26 @@ const HAND_FLAGGED_ROWS: ReadonlyArray<HandFlaggedRow> = [
   ),
   ...handFlagged(
     rowsOn(
+      [[COMMANDS.setNonCone, 'full']],
+      [
+        'handFlagged',
+        'handFlaggedTouched',
+        'handFlaggedRewritten',
+        'handFlaggedModified',
+        'handFlaggedForged',
+      ],
+      'settled',
+    ),
+  ),
+  ...handFlagged(
+    rowsOn([[COMMANDS.setCone, 'full']], ['handFlaggedTouched', 'handFlaggedRewritten'], 'settled'),
+  ),
+  ...handFlagged(
+    rowsOn([[COMMANDS.setCone, 'full']], ['handFlaggedModified'], 'settled'),
+    'modified\n',
+  ),
+  ...handFlagged(
+    rowsOn(
       [
         [COMMANDS.setCone, 'wide'],
         [COMMANDS.setNonCone, 'nonConeWide'],
