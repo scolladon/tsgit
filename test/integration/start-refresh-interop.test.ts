@@ -32,6 +32,7 @@ import { type OpenNodeRepositoryOptions, openRepository } from '../../src/index.
 import type { Repository } from '../../src/repository.js';
 import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE, git, runGit, tryRunGit, tryRunGitWithExit } from './interop-helpers.js';
+import { withMergeFileLabelsNamed } from './merge-file-labels.js';
 import { statObservables } from './stat-observables.js';
 
 const ROW_TIMEOUT = 60_000;
@@ -65,6 +66,7 @@ type StateName =
   | 'sequenceAlone'
   | 'stashStop'
   | 'pulled'
+  | 'virtualBase'
   | 'super';
 
 type Verdict = readonly [exitCode: number, outcome: string | object];
@@ -79,6 +81,8 @@ interface Row {
   /** The repository inside the copy that is drifted, run and compared; the copy itself by default. */
   readonly within?: string;
   readonly open?: (dir: string) => OpenNodeRepositoryOptions;
+  /** git names the markers of a one-file merge with random temporary-file names. */
+  readonly labelled?: boolean;
   /** The row's git prints the unstaged list, which tsgit's status must rebuild. */
   readonly listsUnstaged?: boolean;
 }
@@ -179,6 +183,22 @@ const PREPARE: Readonly<Record<StateName, (dir: string) => void>> = {
   pulled: (dir) => {
     git(dir, 'clone', '-q', '--bare', '.', join('.git', PULLED));
     for (const [key, value] of PULL_CONFIG) git(dir, 'config', key, value);
+  },
+  virtualBase: (dir) => {
+    git(dir, 'checkout', '-q', '-b', 'vb', 'base');
+    put(dir, { zb: 'zb\n' });
+    commitAll(dir, 'zb');
+    git(dir, 'checkout', '-q', '-b', 'x1', 'main');
+    git(dir, 'merge', '-q', '--no-edit', 'vb');
+    git(dir, 'checkout', '-q', 'vb');
+    git(dir, 'merge', '-q', '--no-edit', 'main');
+    git(dir, 'checkout', '-q', '-b', 'vu');
+    put(dir, { c: 'theirs\n', m: '1\n2\n3\n4\n5u\n', n: 'n\n' });
+    commitAll(dir, 'theirs');
+    git(dir, 'checkout', '-q', 'main');
+    git(dir, 'merge', '-q', '--ff-only', 'x1');
+    put(dir, { c: 'ours2\n' });
+    commitAll(dir, 'ours2');
   },
   super: () => undefined,
 };
@@ -696,6 +716,37 @@ const MERGE_ROWS: ReadonlyArray<Row> = [
   },
 ];
 
+const CONFLICT_STOP_ROWS: ReadonlyArray<Row> = [
+  mergeRow(['a merge', 'it stops on c'], 'plain', ['--no-edit', 'u'], { rev: 'u' }, () => [
+    1,
+    'conflict',
+  ]),
+  mergeRow(
+    ['a merge over a virtual base', 'it stops on c'],
+    'virtualBase',
+    ['--no-edit', 'vu'],
+    { rev: 'vu' },
+    () => [1, 'conflict'],
+  ),
+  {
+    ...mergeRow(
+      ['an octopus merge', 'it stops on c'],
+      'plain',
+      ['--no-edit', 'u2', 'u'],
+      { rev: ['u2', 'u'] },
+      () => [1, 'conflict'],
+    ),
+    labelled: true,
+  },
+  mergeRow(
+    ['a squash merge', 'it stops on c'],
+    'plain',
+    ['--squash', 'u'],
+    { rev: 'u', squash: true },
+    () => [1, 'squashed'],
+  ),
+];
+
 const PULL_GIT = ['-c', `url..git/${PULLED}.insteadOf=${PULLED_URL}`, 'pull'];
 
 const openPulled = (dir: string): OpenNodeRepositoryOptions => ({
@@ -885,6 +936,7 @@ const ROWS: ReadonlyArray<Row> = [
   ...REVERT_ROWS,
   ...UNMERGED_ROWS,
   ...MERGE_ROWS,
+  ...CONFLICT_STOP_ROWS,
   ...PULL_AND_SUBMODULE_ROWS,
   ...RESET_ROWS,
   ...LEFTOVER_ROWS,
@@ -897,6 +949,16 @@ const expectSameOutcome = (row: Row, peer: string, exitCode: number, outcome: st
   else expect(outcome).toMatchObject(expected);
 };
 
+const textOfHex = (hex: string): string => Buffer.from(hex, 'hex').toString('utf8');
+
+/** The work tree as hex bytes; a labelled row's files as text, their random marker suffixes normalised. */
+const workTreeView = (dir: string, row: Row): object => {
+  const files = workTreeFiles(dir);
+  if (row.labelled !== true) return files;
+  const texts = Object.fromEntries(Object.entries(files).map(([k, hex]) => [k, textOfHex(hex)]));
+  return withMergeFileLabelsNamed(texts).files;
+};
+
 const comparedDir = (dir: string, row: Row): string =>
   row.within === undefined ? dir : join(standAloneCopy(dir), row.within);
 
@@ -904,7 +966,7 @@ const expectSameResult = (row: Row, peerRoot: string, oursRoot: string): void =>
   const peer = comparedDir(peerRoot, row);
   const ours = comparedDir(oursRoot, row);
   expect(statObservables(ours)).toEqual(statObservables(peer));
-  expect(workTreeFiles(ours)).toEqual(workTreeFiles(peer));
+  expect(workTreeView(ours, row)).toEqual(workTreeView(peer, row));
   expect(git(ours, 'ls-files', '-s', '-v')).toBe(git(peer, 'ls-files', '-s', '-v'));
   expect(stateFiles(ours)).toEqual(stateFiles(peer));
   expect(commitView(ours, authorFormatOf(row))).toEqual(commitView(peer, authorFormatOf(row)));

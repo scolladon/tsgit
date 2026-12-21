@@ -128,6 +128,7 @@ import {
   keepingLeftDirty,
   loadConflictStopKinds,
   retireOnConflictStop,
+  withConflictStopStatData,
   withHandSetFlags,
   writeConflictingWorkingTree,
 } from './internal/merge-worktree-write.js';
@@ -1799,7 +1800,8 @@ const writeConflictState = async (
     const written = await attemptConflictWorkTree(ctx, stop, autoMerge);
     if (written.kind === 'refused') return written;
     const kept = keepingLeftDirty(stop.kinds.matcher, written.leftDirty);
-    const entries = buildConflictIndexEntries(outcomes, conflicts, kept, merged);
+    const built = buildConflictIndexEntries(outcomes, conflicts, kept, merged);
+    const entries = await withConflictStopStatData(ctx, built, await readIndex(ctx), written.paths);
     await lock.commit(await withHandSetFlags(ctx, entries, kept), 'replace');
     return undefined;
   } finally {
@@ -1816,12 +1818,17 @@ const attemptConflictWorkTree = async (
   stop: ConflictStop,
   autoMerge: ObjectId,
 ): Promise<
-  { readonly kind: 'written'; readonly leftDirty: SparseRetirement['leftDirty'] } | WorktreeRefusal
+  | {
+      readonly kind: 'written';
+      readonly leftDirty: SparseRetirement['leftDirty'];
+      readonly paths: ReadonlySet<FilePath>;
+    }
+  | WorktreeRefusal
 > => {
   // Recorded before the first write: a broken AUTO_MERGE fails the merge as git's does.
   const putBack = await recordAutoMerge(ctx, autoMerge);
   try {
-    return { kind: 'written', leftDirty: await writeConflictWorkTree(ctx, stop) };
+    return { kind: 'written', ...(await writeConflictWorkTree(ctx, stop)) };
   } catch (cause) {
     const failed = failedWrite(ctx, cause);
     await putBack();
@@ -1833,13 +1840,24 @@ const attemptConflictWorkTree = async (
 const writeConflictWorkTree = async (
   ctx: Context,
   { result: { outcomes, conflicts }, kinds, changed, unmoved }: ConflictStop,
-): Promise<SparseRetirement['leftDirty']> => {
+): Promise<{
+  readonly leftDirty: SparseRetirement['leftDirty'];
+  readonly paths: ReadonlySet<FilePath>;
+}> => {
   const { matcher } = kinds;
   const index = lazily(() => readIndex(ctx));
   const leftAlone = await pathsLeftAlone(ctx, { conflicts, kept: unmoved, index, sparse: matcher });
   await removeHiddenDirectories(ctx, { conflicts, leftAlone, index });
-  await writeConflictingWorkingTree(ctx, outcomes, conflicts, changed, matcher, leftAlone);
-  return (await retireOnConflictStop(ctx, conflicts, kinds, leftAlone)).leftDirty;
+  const paths = await writeConflictingWorkingTree(
+    ctx,
+    outcomes,
+    conflicts,
+    changed,
+    matcher,
+    leftAlone,
+  );
+  const { leftDirty } = await retireOnConflictStop(ctx, conflicts, kinds, leftAlone);
+  return { leftDirty, paths };
 };
 
 const conflictOutcome = (

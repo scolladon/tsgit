@@ -22,6 +22,7 @@ import {
   loadConflictStopKinds,
   retireOnConflictStop,
   underIndexLock,
+  withConflictStopStatData,
   withHandSetFlags,
   writeConflictingWorkingTree,
 } from './merge-worktree-write.js';
@@ -94,10 +95,11 @@ export const writeOctopusConflict = async (
   const { matcher } = kinds;
   const merged = outcomesBetween(new Map(), result.merged, new Set());
   await underIndexLock(ctx, async () => {
-    await writeConflictingWorkingTree(ctx, outcomes, marked, changed, matcher);
+    const written = await writeConflictingWorkingTree(ctx, outcomes, marked, changed, matcher);
     const retirement = await retireOnConflictStop(ctx, result.conflicts, kinds);
     const kept = keepingLeftDirty(matcher, retirement.leftDirty);
-    const entries = buildConflictIndexEntries(merged, result.conflicts, kept, []);
+    const built = buildConflictIndexEntries(merged, result.conflicts, kept, []);
+    const entries = await withConflictStopStatData(ctx, built, await readIndex(ctx), written);
     return withHandSetFlags(ctx, entries, kept, result.restaged);
   });
   await writeStop(sortedRecordedPaths(result.conflicts));
