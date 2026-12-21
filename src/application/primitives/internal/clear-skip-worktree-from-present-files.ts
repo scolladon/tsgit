@@ -1,7 +1,7 @@
 /**
  * Clear the skip-worktree bit of an entry whose path exists in the working tree, as git does on
  * every index read unless `sparse.expectFilesOutsideOfPatterns` is set. The clear is in memory
- * only; it never writes the index.
+ * only; it never writes the index. The caller may hand in the sparse config it already holds.
  */
 import type { GitIndex, IndexEntry } from '../../../domain/git-index/index.js';
 import { isLossy } from '../../../domain/git-index/index-path-key.js';
@@ -12,7 +12,7 @@ import {
 } from '../../../domain/sparse/missing-directory.js';
 import type { Context } from '../../../ports/context.js';
 import type { FileSystem } from '../../../ports/file-system.js';
-import { readSparseConfig } from '../read-sparse-config.js';
+import { readSparseConfig, type SparseConfig } from '../read-sparse-config.js';
 import { boundedMapFor } from './concurrency.js';
 import { joinPath } from './join-working-tree-path.js';
 
@@ -131,20 +131,53 @@ const withBitCleared = (entry: IndexEntry): IndexEntry => ({
   flags: { ...entry.flags, skipWorktree: false },
 });
 
-export const clearSkipWorktreeFromPresentFiles = async (
+/** The two keys the clear depends on. */
+type ClearConfig = Pick<SparseConfig, 'enabled' | 'expectFilesOutsideOfPatterns'>;
+
+interface ClearScope {
+  readonly workDir: string;
+  readonly candidates: ReadonlyArray<string>;
+}
+
+/** What a clear would probe; `undefined` when there is nothing to clear (no work tree, no flagged entry). */
+const clearScopeOf = (ctx: Context, index: GitIndex): ClearScope | undefined => {
+  const { workDir } = ctx.layout;
+  if (workDir === undefined) return undefined;
+  const candidates = skipWorktreeCandidatePaths(index);
+  return candidates.length === 0 ? undefined : { workDir, candidates };
+};
+
+const clearWithin = async (
   ctx: Context,
   index: GitIndex,
+  scope: ClearScope,
+  sparse: ClearConfig,
 ): Promise<GitIndex> => {
-  const { workDir } = ctx.layout;
-  if (workDir === undefined) return index;
-  const candidates = skipWorktreeCandidatePaths(index);
-  if (candidates.length === 0) return index;
-  const { enabled, expectFilesOutsideOfPatterns } = await readSparseConfig(ctx);
-  if (!enabled || expectFilesOutsideOfPatterns) return index;
-  const present = await presentBySyncProbe(ctx, workDir, candidates);
+  if (!sparse.enabled || sparse.expectFilesOutsideOfPatterns) return index;
+  const present = await presentBySyncProbe(ctx, scope.workDir, scope.candidates);
   if (present.size === 0) return index;
   const entries = index.entries.map((entry) =>
     isCandidate(entry) && present.has(entry.path) ? withBitCleared(entry) : entry,
   );
   return { ...index, entries };
+};
+
+export const clearSkipWorktreeFromPresentFiles = async (
+  ctx: Context,
+  index: GitIndex,
+): Promise<GitIndex> => {
+  const scope = clearScopeOf(ctx, index);
+  if (scope === undefined) return index;
+  return clearWithin(ctx, index, scope, await readSparseConfig(ctx));
+};
+
+/** The read clear under a sparse config the caller already holds, such as the one a verb read before it wrote the mode. */
+export const clearSkipWorktreeFromPresentFilesUnder = async (
+  ctx: Context,
+  index: GitIndex,
+  sparse: ClearConfig,
+): Promise<GitIndex> => {
+  const scope = clearScopeOf(ctx, index);
+  if (scope === undefined) return index;
+  return clearWithin(ctx, index, scope, sparse);
 };
