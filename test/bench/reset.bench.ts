@@ -10,8 +10,13 @@
  * - defect twin: the new work, then a second refresh pass.
  *
  * Gate, checked by hand from the bench output (no tooling reads a ratio between two rows): it sits
- * between the highest new/floor mean ratio and the lowest defect/floor mean ratio. No ratio is
- * recorded yet: the gate is open until the nine runs on a quiet machine are made.
+ * between the highest new/floor mean ratio and the lowest defect/floor mean ratio. Nine runs on
+ * Node v22.22.3, 1-minute load 3.6 to 4.4 at the run starts:
+ *
+ * - new/floor: 1.168 1.128 1.100 1.156 1.067 1.129 1.179 1.141 1.289
+ * - defect/floor: 1.767 1.767 1.729 1.738 1.656 1.754 1.816 1.736 1.739
+ *
+ * The gate sits between 1.289 and 1.656: a reset above 1.656 of its floor pays a second refresh.
  */
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';

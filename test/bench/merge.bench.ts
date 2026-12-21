@@ -226,8 +226,14 @@ componentScenario(
  * - defect twin: the new work, then a second in-memory refresh pass.
  *
  * Gate, checked by hand from the bench output (no tooling reads a ratio between two rows): it sits
- * between the highest new/floor mean ratio and the lowest defect/floor mean ratio. No ratio is
- * recorded yet: the gate is open until the nine runs on a quiet machine are made.
+ * between the highest new/floor mean ratio and the lowest defect/floor mean ratio. Nine runs on
+ * Node v22.22.3, 1-minute load 3.3 to 6.5 at the run starts:
+ *
+ * - new/floor: 1.013 1.082 1.022 1.076 1.048 1.159 1.076 1.044 1.069
+ * - defect/floor: 1.555 1.520 1.589 1.541 1.538 1.496 1.553 1.506 1.556
+ *
+ * The gate sits between 1.159 and 1.496: a fast-forward above 1.496 of its floor pays a second
+ * refresh.
  */
 const GIVEN_DRIFTED = 'Given a 3,000-file repository whose keep file drifted';
 const POOL_SIZE = 12;
