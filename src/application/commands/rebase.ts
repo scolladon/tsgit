@@ -2414,8 +2414,8 @@ const replayInstruction = async (
   replay: InteractiveReplay,
 ): Promise<InteractiveLineOutcome> => {
   const inst = ic.todo[index]!;
-  await removeAutoMerge(ctx);
   if (inst.action === 'drop') return { next: replay };
+  await removeAutoMerge(ctx);
   const cData = await readCommitData(ctx, inst.oid);
   const line: ReplayedLine = { ic, index, inst, cData, patch: await renderCommitPatch(ctx, cData) };
   if (inst.action === 'squash' || inst.action === 'fixup') return replayMeld(ctx, line, replay);

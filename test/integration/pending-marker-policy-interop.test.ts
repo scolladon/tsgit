@@ -435,36 +435,145 @@ const stoppedOf = async (run: () => Promise<unknown>): Promise<boolean> => {
   }
 };
 
+/** The editor rewrites the todo through a temporary file, so no backup lands in the rebase directory. */
+const REWRITE_TODO = (script: string): ReadonlyArray<string> => [
+  '-c',
+  `sequence.editor=sh -c 'sed -e "${script}" "$0" >"$0.edit" && mv "$0.edit" "$0"'`,
+];
+
+const KEPT_AUTO_MERGE_COMMANDS: ReadonlyArray<PickCommand> = [
+  {
+    label: 'interactive todo of drops only',
+    peer: (dir) => lastExit(dir, [...REWRITE_TODO('s/^pick/drop/'), 'rebase', '-i', 'u3']),
+    act: (repo) =>
+      repo.rebase.run({
+        upstream: 'u3',
+        interactive: [
+          { action: 'drop', oid: 'HEAD~1' },
+          { action: 'drop', oid: 'HEAD' },
+        ],
+      }),
+  },
+  {
+    label: 'interactive todo of a drop then a pick',
+    peer: (dir) => lastExit(dir, [...REWRITE_TODO('1s/^pick/drop/'), 'rebase', '-i', 'u3']),
+    act: (repo) =>
+      repo.rebase.run({
+        upstream: 'u3',
+        interactive: [
+          { action: 'drop', oid: 'HEAD~1' },
+          { action: 'pick', oid: 'HEAD' },
+        ],
+      }),
+  },
+  {
+    label: 'interactive empty todo',
+    peer: (dir) => lastExit(dir, [...REWRITE_TODO('d'), 'rebase', '-i', 'u3']),
+    act: (repo) => repo.rebase.run({ upstream: 'u3', interactive: [] }),
+  },
+  {
+    label: 'rebase stopping then skipped',
+    peer: (dir) => lastExit(dir, ['rebase', 'x'], ['rebase', '--skip']),
+    act: async (repo) => {
+      await repo.rebase.run({ upstream: 'x' });
+      return repo.rebase.skip();
+    },
+  },
+];
+
+const KEPT_AUTO_MERGE_STATES: ReadonlyArray<StateName> = [
+  'mgr',
+  'cpr',
+  'rvr',
+  'sequenceDone',
+  'squashDone',
+  'autoMergeLeft',
+];
+
+const KEPT_AUTO_MERGE_ROWS: ReadonlyArray<PickRow> = KEPT_AUTO_MERGE_STATES.flatMap((state) =>
+  KEPT_AUTO_MERGE_COMMANDS.map((command) => ({ state, ...command })),
+);
+
+const AUTO_MERGE_REMOVER_COMMANDS: ReadonlyArray<PickCommand> = [
+  {
+    label: 'merge of an ancestor',
+    peer: (dir) => lastExit(dir, ['merge', 'base']),
+    act: (repo) => repo.merge.run({ rev: 'base' }),
+  },
+  {
+    label: 'cherry-pick',
+    peer: (dir) => lastExit(dir, ['cherry-pick', 'u3']),
+    act: (repo) => repo.cherryPick.run({ commits: ['u3'] }),
+  },
+  {
+    label: 'revert',
+    peer: (dir) => lastExit(dir, ['revert', '--no-edit', 'HEAD']),
+    act: (repo) => repo.revert.run({ commits: ['HEAD'] }),
+  },
+  {
+    label: 'stash push with nothing to save',
+    peer: (dir) => lastExit(dir, ['stash', 'push']),
+    act: (repo) => repo.stash.push({}),
+  },
+  {
+    label: 'reset --hard',
+    peer: (dir) => lastExit(dir, ['reset', '-q', '--hard']),
+    act: (repo) => repo.reset({ mode: 'hard', rev: 'HEAD' }),
+  },
+  {
+    label: 'reset --mixed',
+    peer: (dir) => lastExit(dir, ['reset', '-q']),
+    act: (repo) => repo.reset({ mode: 'mixed', rev: 'HEAD' }),
+  },
+  {
+    label: 'reset --soft',
+    peer: (dir) => lastExit(dir, ['reset', '-q', '--soft', 'HEAD']),
+    act: (repo) => repo.reset({ mode: 'soft', rev: 'HEAD' }),
+  },
+  {
+    label: 'checkout of a branch',
+    peer: (dir) => lastExit(dir, ['checkout', '-q', 'ff']),
+    act: (repo) => repo.checkout({ rev: 'ff' }),
+  },
+  {
+    label: 'commit with nothing staged',
+    peer: (dir) => lastExit(dir, ['commit', '-m', 'given']),
+    act: (repo) => repo.commit({ message: 'given' }),
+  },
+];
+
+const AUTO_MERGE_REMOVER_ROWS: ReadonlyArray<PickRow> = AUTO_MERGE_REMOVER_COMMANDS.map(
+  (command) => ({ state: 'autoMergeLeft', ...command }),
+);
+
 describe.skipIf(!GIT_AVAILABLE)(
   'rebase picks over leftover merge and cherry-pick markers interop',
   { timeout: 60_000 },
   () => {
-    describe.each([...LEFTOVER_PICK_ROWS, ...PICK_MARKER_ROWS])(
-      'Given $state holds its markers, and $label runs',
-      (row) => {
-        describe('When both tools run it', () => {
-          it('Then tsgit leaves the same files, history and markers as git', async () => {
-            // Arrange
-            const { gitDir, tsDir } = twinsOf(
-              stateRoot,
-              row.state,
-              `pick-${row.state}-${row.label}`,
-            );
-            vi.useFakeTimers({ toFake: ['Date'] });
-            vi.setSystemTime(EPOCH * 1000);
-            const sut = row;
+    describe.each([
+      ...LEFTOVER_PICK_ROWS,
+      ...PICK_MARKER_ROWS,
+      ...KEPT_AUTO_MERGE_ROWS,
+      ...AUTO_MERGE_REMOVER_ROWS,
+    ])('Given $state holds its markers, and $label runs', (row) => {
+      describe('When both tools run it', () => {
+        it('Then tsgit leaves the same files, history and markers as git', async () => {
+          // Arrange
+          const { gitDir, tsDir } = twinsOf(stateRoot, row.state, `pick-${row.state}-${row.label}`);
+          vi.useFakeTimers({ toFake: ['Date'] });
+          vi.setSystemTime(EPOCH * 1000);
+          const sut = row;
 
-            // Act
-            const exitCode = sut.peer(gitDir);
-            const stopped = await stoppedOf(async () => sut.act(await open({ cwd: tsDir }), tsDir));
+          // Act
+          const exitCode = sut.peer(gitDir);
+          const stopped = await stoppedOf(async () => sut.act(await open({ cwd: tsDir }), tsDir));
 
-            // Assert
-            expect(stopped).toBe(exitCode !== 0);
-            expect(comparable(tsDir, PEER_URL)).toBe(comparable(gitDir, stateRoot.peerPath));
-          });
+          // Assert
+          expect(stopped).toBe(exitCode !== 0);
+          expect(comparable(tsDir, PEER_URL)).toBe(comparable(gitDir, stateRoot.peerPath));
         });
-      },
-    );
+      });
+    });
 
     describe('Given a leftover MERGE_HEAD, and a rebase stopped then continued', () => {
       describe('When the resolution commit is made', () => {

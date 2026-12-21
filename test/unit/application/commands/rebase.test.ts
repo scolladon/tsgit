@@ -5195,6 +5195,53 @@ describe('rebase AUTO_MERGE lifecycle', () => {
     });
   });
 
+  describe('Given a leftover AUTO_MERGE', () => {
+    describe('When an interactive todo of drops only runs', () => {
+      it('Then AUTO_MERGE still names the leftover tree', async () => {
+        // Arrange
+        const { ctx, base, c1, c2, c3 } = await seedLinear();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`, `${base}\n`);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'drop', oid: c1 },
+            { action: 'drop', oid: c2 },
+            { action: 'drop', oid: c3 },
+          ],
+        });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(`${base}\n`);
+      });
+    });
+
+    describe('When a drop precedes a pick', () => {
+      it('Then the pick replaces it with its own result tree', async () => {
+        // Arrange
+        const { ctx, base, c1, c2, c3 } = await seedLinear();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`, `${base}\n`);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'drop', oid: c1 },
+            { action: 'pick', oid: c2 },
+            { action: 'pick', oid: c3 },
+          ],
+        });
+
+        // Assert
+        const tip = await readCommit(ctx, await mainTipOid(ctx));
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(`${tip.tree}\n`);
+      });
+    });
+  });
+
   describe('Given a stale AUTO_MERGE and a branch already on its upstream', () => {
     describe('When rebased', () => {
       it("Then AUTO_MERGE is gone, as git's up-to-date finish drops it", async () => {

@@ -59,7 +59,8 @@ export type StateName =
   | 'amr'
   | 'sequenceBare'
   | 'bis'
-  | 'asr';
+  | 'asr'
+  | 'autoMergeLeft';
 
 export interface StateRoot {
   readonly root: string;
@@ -194,6 +195,11 @@ const STATE_COMMANDS: Readonly<Record<StateName, (dir: string, root: string) => 
     rmSync(path.join(dir, '.git', 'MERGE_MSG'), { force: true });
   },
   bis: (dir) => step(dir, ['bisect', 'start']),
+  autoMergeLeft: (dir, root) => {
+    resolved(dir, root, 'mg');
+    for (const name of ['MERGE_HEAD', 'MERGE_MODE', 'MERGE_MSG'])
+      rmSync(path.join(dir, '.git', name), { force: true });
+  },
   asr: (dir, root) => {
     resolved(dir, root, 'mas');
     for (const name of ['MERGE_HEAD', 'MERGE_MODE', 'MERGE_MSG'])
