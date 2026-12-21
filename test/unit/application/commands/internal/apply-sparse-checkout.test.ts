@@ -1075,10 +1075,11 @@ describe('commands/internal/apply-sparse-checkout', () => {
         await seedIndex(ctx, [held]);
 
         // Act
-        const sut = await applySparseCheckout(ctx, { matcher: srcOnly });
+        const sut = applySparseCheckout;
+        const result = await sut(ctx, { matcher: srcOnly });
 
         // Assert
-        expect(sut.materialized).toBe(1);
+        expect(result.materialized).toBe(1);
         const entry = (await readBackIndex(ctx)).get('src/a' as FilePath);
         expect(entry?.flags.assumeValid).toBe(true);
         expect(entry?.flags.skipWorktree).toBe(false);
@@ -1101,10 +1102,11 @@ describe('commands/internal/apply-sparse-checkout', () => {
         await seedWorkFile(ctx, 'src/a', 'zzzz');
 
         // Act
-        const sut = await applySparseCheckout(ctx, { matcher: srcOnly });
+        const sut = applySparseCheckout;
+        const result = await sut(ctx, { matcher: srcOnly });
 
         // Assert
-        expect(sut.materialized).toBe(0);
+        expect(result.materialized).toBe(0);
         const entry = (await readBackIndex(ctx)).get('src/a' as FilePath);
         expect(entry?.flags.assumeValid).toBe(true);
         expect(entry?.flags.skipWorktree).toBe(false);
