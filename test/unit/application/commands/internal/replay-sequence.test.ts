@@ -11,13 +11,19 @@ import {
   stopThenRethrow,
   toConflictList,
 } from '../../../../../src/application/commands/internal/replay-sequence.js';
+import { writeSequencerTodo } from '../../../../../src/application/commands/internal/sequencer-state.js';
+import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
+import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
+import type { TsgitError } from '../../../../../src/domain/error.js';
 import type { MergeConflict } from '../../../../../src/domain/merge/index.js';
 import type {
   AuthorIdentity,
   FilePath,
   ObjectId,
+  RefName,
 } from '../../../../../src/domain/objects/index.js';
+import type { TodoEntry } from '../../../../../src/domain/sequencer/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
 const conflictAt = (path: string): MergeConflict => ({ type: 'content', path: path as FilePath });
@@ -212,6 +218,163 @@ describe('openReplayRun', () => {
 
         // Assert
         expect(thrown).toMatchObject({ data: { code: 'REF_NOT_FOUND' } });
+        expect(await ctx.fs.read(`${ctx.layout.gitDir}/index`)).toEqual(bytes);
+      });
+    });
+  });
+
+  const UNMERGED_STAGES = [1, 2, 3] as const;
+
+  const withUnmergedX = async (ctx: Context): Promise<void> => {
+    const f = (await readIndex(ctx)).entries.find((e) => e.path === 'f');
+    if (f === undefined) throw new Error('f is not tracked');
+    const unmerged = UNMERGED_STAGES.map((stage) => ({
+      ...f,
+      path: 'x' as FilePath,
+      flags: { ...f.flags, stage },
+    }));
+    const lock = await acquireIndexLock(ctx);
+    await lock.commit([f, ...unmerged], 'update');
+  };
+
+  const headOf = async (ctx: Context): Promise<ObjectId> => {
+    const id = await resolveRef(ctx, 'HEAD' as RefName);
+    if (id === undefined) throw new Error('HEAD does not resolve');
+    return id;
+  };
+
+  const writeMarker = async (ctx: Context, name: string): Promise<void> =>
+    ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${name}`, `${await headOf(ctx)}\n`);
+
+  const writeTodoOf = async (ctx: Context, command: 'pick' | 'revert'): Promise<void> => {
+    const entries: ReadonlyArray<TodoEntry> = [
+      { command, oid: await headOf(ctx), subject: 'base' },
+    ];
+    await writeSequencerTodo(ctx, entries);
+  };
+
+  const failureOf = async (run: () => Promise<unknown>): Promise<unknown> => {
+    try {
+      await run();
+      return undefined;
+    } catch (err) {
+      return (err as TsgitError).data;
+    }
+  };
+
+  describe.each(['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_HEAD'])(
+    'Given unmerged entries and %s',
+    (marker) => {
+      describe('When the replay run opens on one revision', () => {
+        it('Then it returns and the index on disk carries the new stat of f', async () => {
+          // Arrange
+          const ctx = await driftedRepo();
+          await withUnmergedX(ctx);
+          await writeMarker(ctx, marker);
+          const before = await mtimeOfF(ctx);
+          const sut = openReplayRun;
+
+          // Act
+          const result = await sut(ctx, COMMAND, ['HEAD']);
+
+          // Assert
+          expect(result.ourId).toBe(await headOf(ctx));
+          expect(await mtimeOfF(ctx)).toBeGreaterThan(before);
+        });
+      });
+    },
+  );
+
+  describe.each([
+    ['pick', 'cherry-pick'],
+    ['revert', 'revert'],
+  ] as const)('Given unmerged entries, a sequence and a todo led by %s', (command, operation) => {
+    describe('When the replay run opens', () => {
+      it('Then it refuses OPERATION_IN_PROGRESS for the operation and the index is already refreshed', async () => {
+        // Arrange
+        const ctx = await driftedRepo();
+        await withUnmergedX(ctx);
+        await writeTodoOf(ctx, command);
+        const before = await mtimeOfF(ctx);
+        const sut = openReplayRun;
+
+        // Act
+        const data = await failureOf(() => sut(ctx, COMMAND, ['HEAD', 'HEAD']));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation });
+        expect(await mtimeOfF(ctx)).toBeGreaterThan(before);
+      });
+    });
+  });
+
+  describe('Given unmerged entries and the rebase state', () => {
+    describe('When the replay run opens', () => {
+      it('Then it refuses OPERATION_IN_PROGRESS rebase', async () => {
+        // Arrange
+        const ctx = await driftedRepo();
+        await withUnmergedX(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/head-name`, 'refs/heads/main\n');
+        const sut = openReplayRun;
+
+        // Act
+        const data = await failureOf(() => sut(ctx, COMMAND, ['HEAD']));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'rebase' });
+      });
+    });
+  });
+
+  describe('Given unmerged entries, a single revision and a todo', () => {
+    describe('When the replay run opens', () => {
+      it('Then it returns', async () => {
+        // Arrange
+        const ctx = await driftedRepo();
+        await withUnmergedX(ctx);
+        await writeTodoOf(ctx, 'pick');
+        const sut = openReplayRun;
+
+        // Act
+        const result = await sut(ctx, COMMAND, ['HEAD']);
+
+        // Assert
+        expect(result.ourId).toBe(await headOf(ctx));
+      });
+    });
+  });
+
+  describe('Given unmerged entries, a sequence and no todo', () => {
+    describe('When the replay run opens', () => {
+      it('Then it returns', async () => {
+        // Arrange
+        const ctx = await driftedRepo();
+        await withUnmergedX(ctx);
+        const sut = openReplayRun;
+
+        // Act
+        const result = await sut(ctx, COMMAND, ['HEAD', 'HEAD']);
+
+        // Assert
+        expect(result.ourId).toBe(await headOf(ctx));
+      });
+    });
+  });
+
+  describe('Given a clean index and CHERRY_PICK_HEAD', () => {
+    describe('When the replay run opens', () => {
+      it('Then it refuses OPERATION_IN_PROGRESS cherry-pick and the index bytes are unchanged', async () => {
+        // Arrange
+        const ctx = await driftedRepo();
+        await writeMarker(ctx, 'CHERRY_PICK_HEAD');
+        const bytes = await ctx.fs.read(`${ctx.layout.gitDir}/index`);
+        const sut = openReplayRun;
+
+        // Act
+        const data = await failureOf(() => sut(ctx, COMMAND, ['HEAD']));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' });
         expect(await ctx.fs.read(`${ctx.layout.gitDir}/index`)).toEqual(bytes);
       });
     });

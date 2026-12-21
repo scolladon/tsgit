@@ -56,6 +56,8 @@ type StateName =
   | 'revertResolved'
   | 'mergeStop'
   | 'mergeResolved'
+  | 'sequenceStop'
+  | 'stashStop'
   | 'pulled'
   | 'super';
 
@@ -141,6 +143,14 @@ const PREPARE: Readonly<Record<StateName, (dir: string) => void>> = {
   revertResolved: (dir) => stopAndResolve(dir, ['revert', '--no-edit', 'HEAD~1'], true),
   mergeStop: (dir) => stopAndResolve(dir, ['merge', '--no-edit', 'u'], false),
   mergeResolved: (dir) => stopAndResolve(dir, ['merge', '--no-edit', 'u'], true),
+  sequenceStop: (dir) => stopAndResolve(dir, ['cherry-pick', 'u', 'u3'], false),
+  stashStop: (dir) => {
+    put(dir, { c: 'st\n' });
+    git(dir, 'stash', '-q');
+    put(dir, { c: 'later2\n' });
+    git(dir, 'commit', '-q', '-am', 'later2');
+    tryRunGit(['-C', dir, 'stash', 'apply']);
+  },
   pulled: (dir) => {
     git(dir, 'clone', '-q', '--bare', '.', join('.git', PULLED));
     for (const [key, value] of PULL_CONFIG) git(dir, 'config', key, value);
@@ -406,6 +416,127 @@ const REVERT_ROWS: ReadonlyArray<Row> = [
   },
 ];
 
+const UNMERGED_FILES = ['c', 'm', 'n'];
+const unmergedRefusal = (localChanges: ReadonlyArray<string>) => ({
+  code: 'WORKING_TREE_DIRTY',
+  localChanges,
+  untracked: [],
+});
+
+const unmergedRow = (
+  title: readonly [string, string],
+  state: StateName,
+  git: ReadonlyArray<string>,
+  run: Row['run'],
+  localChanges: ReadonlyArray<string>,
+): Row => ({
+  title,
+  state,
+  git,
+  run,
+  verdict: () => [128, unmergedRefusal(localChanges)],
+});
+
+const pickU3: Row['run'] = (repo) => kindOf(repo.cherryPick.run({ commits: ['u3'] }));
+const pickU3NoCommit: Row['run'] = (repo) =>
+  kindOf(repo.cherryPick.run({ commits: ['u3'], noCommit: true }));
+const revertHead: Row['run'] = (repo) => kindOf(repo.revert.run({ commits: ['HEAD'] }));
+const REVERT_HEAD_GIT = ['revert', '--no-edit', 'HEAD'];
+
+const UNMERGED_ROWS: ReadonlyArray<Row> = [
+  unmergedRow(
+    ['a stopped cherry-pick', 'a pick runs over its unmerged files'],
+    'cherryStop',
+    ['cherry-pick', 'u3'],
+    pickU3,
+    UNMERGED_FILES,
+  ),
+  unmergedRow(
+    ['a stopped revert', 'a pick runs over its unmerged files'],
+    'revertStop',
+    ['cherry-pick', 'u3'],
+    pickU3,
+    ['c', 'm'],
+  ),
+  unmergedRow(
+    ['a stopped merge', 'a pick runs over its unmerged files'],
+    'mergeStop',
+    ['cherry-pick', 'u3'],
+    pickU3,
+    UNMERGED_FILES,
+  ),
+  unmergedRow(
+    ['a stopped cherry-pick', 'a revert runs over its unmerged files'],
+    'cherryStop',
+    REVERT_HEAD_GIT,
+    revertHead,
+    UNMERGED_FILES,
+  ),
+  unmergedRow(
+    ['a stopped revert', 'a revert runs over its unmerged files'],
+    'revertStop',
+    REVERT_HEAD_GIT,
+    revertHead,
+    ['c', 'm'],
+  ),
+  unmergedRow(
+    ['a stopped merge', 'a revert runs over its unmerged files'],
+    'mergeStop',
+    REVERT_HEAD_GIT,
+    revertHead,
+    UNMERGED_FILES,
+  ),
+  unmergedRow(
+    ['a stopped cherry-pick', 'a no-commit pick runs over its unmerged files'],
+    'cherryStop',
+    ['cherry-pick', '-n', 'u3'],
+    pickU3NoCommit,
+    ['c'],
+  ),
+  unmergedRow(
+    ['a stopped sequence', 'a pick runs over its unmerged files'],
+    'sequenceStop',
+    ['cherry-pick', 'u3'],
+    pickU3,
+    UNMERGED_FILES,
+  ),
+  unmergedRow(
+    ['a stopped sequence', 'a revert runs over its unmerged files'],
+    'sequenceStop',
+    REVERT_HEAD_GIT,
+    revertHead,
+    UNMERGED_FILES,
+  ),
+  {
+    title: ['a stopped sequence', 'a sequence of picks starts'],
+    state: 'sequenceStop',
+    git: ['cherry-pick', 'u3', 'u2'],
+    run: (repo) => kindOf(repo.cherryPick.run({ commits: ['u3', 'u2'] })),
+    verdict: () => [128, { code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' }],
+  },
+  unmergedRow(
+    ['a stash apply that conflicts', 'a pick runs over its unmerged file'],
+    'stashStop',
+    ['cherry-pick', 'u3'],
+    pickU3,
+    ['c'],
+  ),
+  unmergedRow(
+    ['a stash apply that conflicts', 'a revert runs over its unmerged file'],
+    'stashStop',
+    REVERT_HEAD_GIT,
+    revertHead,
+    ['c'],
+  ),
+  unmergedRow(
+    ['a stash apply that conflicts', 'a no-commit pick runs over its unmerged file'],
+    'stashStop',
+    ['cherry-pick', '-n', 'u3'],
+    pickU3NoCommit,
+    ['c'],
+  ),
+];
+
 const untrackedF = (dir: string): void => writeFileSync(join(dir, 'f'), 'untracked\n');
 
 const mergeRow = (
@@ -552,6 +683,7 @@ const PULL_AND_SUBMODULE_ROWS: ReadonlyArray<Row> = [
 const ROWS: ReadonlyArray<Row> = [
   ...CHERRY_ROWS,
   ...REVERT_ROWS,
+  ...UNMERGED_ROWS,
   ...MERGE_ROWS,
   ...PULL_AND_SUBMODULE_ROWS,
 ];

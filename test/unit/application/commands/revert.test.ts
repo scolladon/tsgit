@@ -6,6 +6,7 @@ import { checkout } from '../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { bindRevertNamespace } from '../../../../src/application/commands/internal/revert-namespace.js';
+import { readSequencerTodo } from '../../../../src/application/commands/internal/sequencer-state.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import {
   revertAbort,
@@ -1912,6 +1913,27 @@ describe('Given an unmerged index and a single-commit no-commit revert', () => {
       // Assert
       expect((failure as TsgitError).data.code).toBe('WORKING_TREE_DIRTY');
       expect(await exists(ctx, 'sequencer')).toBe(false);
+    });
+  });
+});
+
+describe('Given a conflicted revert stop', () => {
+  describe('When a revert of several revisions runs', () => {
+    it('Then it throws WORKING_TREE_DIRTY and sequencer/todo holds the requested reverts', async () => {
+      // Arrange
+      const { ctx, c1, c2 } = await seedConflictStop();
+      const sut = revertRun;
+
+      // Act
+      const data = await dataOf(() => sut(ctx, { commits: [c2, c1] }));
+
+      // Assert
+      expect(data).toMatchObject({ code: 'WORKING_TREE_DIRTY', localChanges: ['f.txt'] });
+      const todo = await readSequencerTodo(ctx);
+      expect(todo?.map((entry) => [entry.command, entry.oid])).toEqual([
+        ['revert', c2],
+        ['revert', c1],
+      ]);
     });
   });
 });

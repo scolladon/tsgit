@@ -13,7 +13,10 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { bindCherryPickNamespace } from '../../../../src/application/commands/internal/cherry-pick-namespace.js';
 import { writeMergeHeads } from '../../../../src/application/commands/internal/merge-state.js';
-import { clearSequencer } from '../../../../src/application/commands/internal/sequencer-state.js';
+import {
+  clearSequencer,
+  readSequencerTodo,
+} from '../../../../src/application/commands/internal/sequencer-state.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
@@ -1524,6 +1527,30 @@ describe('cherryPickRun', () => {
 
         // Assert
         expect(code).toBe('OPERATION_IN_PROGRESS');
+      });
+    });
+  });
+});
+
+describe('cherryPickRun — a conflicted stop and a new sequence', () => {
+  describe('Given a conflicted stop', () => {
+    describe('When a pick of several revisions runs', () => {
+      it('Then it throws WORKING_TREE_DIRTY and sequencer/todo holds the requested picks', async () => {
+        // Arrange
+        const { ctx, base, c1, feature } = await seedRange();
+        await cherryPickRun(ctx, { commits: [c1] });
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [`${base}..feature`] }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'WORKING_TREE_DIRTY', localChanges: ['f.txt'] });
+        const todo = await readSequencerTodo(ctx);
+        expect(todo?.map((entry) => [entry.command, entry.oid])).toEqual([
+          ['pick', c1],
+          ['pick', feature],
+        ]);
       });
     });
   });

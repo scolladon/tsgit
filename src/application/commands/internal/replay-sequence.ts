@@ -6,16 +6,26 @@
  * which trees play base and theirs, the conflict labels, the todo verb, the
  * stop-head file and the refusals.
  */
-import { noOperationInProgress, workingTreeDirty } from '../../../domain/commands/error.js';
+import {
+  noOperationInProgress,
+  operationInProgress,
+  workingTreeDirty,
+} from '../../../domain/commands/error.js';
 import { type TsgitError, unsupportedOperation } from '../../../domain/error.js';
 import type { GitIndex } from '../../../domain/git-index/index.js';
 import { viewOfEscaped } from '../../../domain/git-index/index-path-key.js';
+import { isStageZero } from '../../../domain/git-index/stage-zero-rewrite.js';
 import type { ConflictType, MergeConflict, MergeLabels } from '../../../domain/merge/index.js';
 import type { CommitData } from '../../../domain/objects/commit.js';
 import { subjectLine } from '../../../domain/objects/commit-message.js';
 import type { AuthorIdentity, FilePath, ObjectId, RefName } from '../../../domain/objects/index.js';
 import type { TodoCommand, TodoEntry } from '../../../domain/sequencer/index.js';
-import type { PendingOperation } from '../../../domain/sequencer/operation-labels.js';
+import {
+  CHERRY_PICK,
+  MERGE,
+  type PendingOperation,
+  REVERT,
+} from '../../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../../ports/context.js';
 import {
   type ApplyMergeInput,
@@ -49,7 +59,11 @@ import {
 } from './history-rewrite.js';
 import { clearMergeMsg, readMergeMsg } from './merge-state.js';
 import { refreshIndexIfChanged } from './refresh-index.js';
-import { resolveSequencerRevisions, type SequencerRevisions } from './sequencer-revisions.js';
+import {
+  isSequence,
+  resolveSequencerRevisions,
+  type SequencerRevisions,
+} from './sequencer-revisions.js';
 import {
   clearSequencer,
   type ResolvedTodoEntry,
@@ -129,6 +143,9 @@ export const toConflictList = (
 ): ReadonlyArray<ReplayConflict> =>
   conflicts.map((c) => ({ path: viewOfEscaped(c.path), type: c.type }));
 
+/** git's sequencer reads none of these markers: over unmerged entries its index check refuses instead. */
+const MARKERS_THE_SEQUENCER_IGNORES: ReadonlyArray<PendingOperation> = [MERGE, CHERRY_PICK, REVERT];
+
 /**
  * A fresh run's pre-flight (after the caller's operational-tier check): a work
  * tree, no pending operation, every source loadable and an attached HEAD on a born branch.
@@ -140,7 +157,8 @@ export const openReplayRun = async (
   commits: ReadonlyArray<string>,
 ): Promise<{ readonly ourId: ObjectId; readonly revisions: SequencerRevisions }> => {
   requireWorkTree(ctx, command.operation);
-  await assertNoPendingOperation(ctx);
+  const unmerged = (await readIndex(ctx)).entries.some((entry) => !isStageZero(entry));
+  await assertNoPendingOperation(ctx, unmerged ? { except: MARKERS_THE_SEQUENCER_IGNORES } : {});
   await assertEverySourceLoadable(ctx);
   const head = await readHeadRaw(ctx);
   if (head.kind !== 'symbolic')
@@ -148,7 +166,15 @@ export const openReplayRun = async (
   const ourId = await resolveHeadCommit(ctx, head.target);
   const revisions = await resolveSequencerRevisions(ctx, commits);
   await refreshIndexIfChanged(ctx);
+  if (unmerged && isSequence(commits, revisions)) await assertNoSequenceInProgress(ctx);
   return { ourId, revisions };
+};
+
+/** git's `create_seq_dir`: a new sequence refuses while `sequencer/todo` names a command. */
+const assertNoSequenceInProgress = async (ctx: Context): Promise<void> => {
+  const first = (await readSequencerTodo(ctx))?.[0];
+  if (first !== undefined)
+    throw operationInProgress(first.command === 'revert' ? REVERT : CHERRY_PICK);
 };
 
 /**
