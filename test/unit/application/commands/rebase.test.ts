@@ -3932,7 +3932,7 @@ describe('rebaseRun (interactive squash / fixup)', () => {
     });
   });
 
-  describe('Given a squash whose meld conflicts', () => {
+  describe('Given a squash whose meld conflicts on the last line of its group', () => {
     describe('When the stop state is persisted', () => {
       it('Then SQUASH_MSG holds the combined draft, as message-squash does', async () => {
         // Arrange
@@ -3957,7 +3957,7 @@ describe('rebaseRun (interactive squash / fixup)', () => {
     });
   });
 
-  describe('Given a squash then a fixup whose meld conflicts', () => {
+  describe('Given a squash then a fixup whose meld conflicts on the last line', () => {
     describe('When the stop state is persisted', () => {
       it('Then SQUASH_MSG holds the combined draft, as the group holds a squash', async () => {
         // Arrange
@@ -4039,8 +4039,14 @@ describe('rebaseRun (interactive squash / fixup)', () => {
         const { runner } = scriptedHookRunner(() => ctx, script);
         ctx = createMemoryContext({ hooks: runner });
         const seeded = await seedTopicConflictOn(ctx);
-        let calls = 0;
-        script['prepare-commit-msg'] = { exitCode: 1, refuseWhen: () => ++calls === 2 };
+        let seen = '';
+        script['prepare-commit-msg'] = {
+          exitCode: 1,
+          effect: async (c) => {
+            seen = await c.fs.readUtf8(`${c.layout.gitDir}/COMMIT_EDITMSG`);
+          },
+          refuseWhen: () => seen.includes('t3 subject'),
+        };
         const sut = rebaseRun;
 
         // Act
@@ -4063,7 +4069,7 @@ describe('rebaseRun (interactive squash / fixup)', () => {
     });
   });
 
-  describe('Given a fixup whose meld conflicts', () => {
+  describe('Given a fixup in a group with no squash whose meld conflicts', () => {
     describe('When the stop state is persisted', () => {
       it('Then no SQUASH_MSG is written', async () => {
         // Arrange
