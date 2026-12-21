@@ -3117,6 +3117,65 @@ npx vitest run test/unit/application/commands/ test/integration/merge-unmerged-r
 
 `fix(repo-state): refuse under an operation in progress only where git refuses, for merge and pull`
 
+## Part C5d.2b — every sequencer pick writes abort-safety beside a sequencer it did not write
+
+### Context
+
+A fold found by C5d.2 (R-1483). Files (up to 7):
+
+- `src/application/commands/internal/replay-sequence.ts` — `advanceAbortSafety` (added by C5c) is
+  the seam; widen it into one helper every pick calls.
+- `src/application/commands/rebase.ts` — the pick steps of the replay loop (`commitPick`,
+  `fastForwardReplayed`, `stopOnConflict`, `stopOnPick` and their callers; read on disk).
+- `src/application/commands/cherry-pick.ts`, `src/application/commands/revert.ts` — the stop arm of
+  `runSequence` (the committed arm already calls `advanceAbortSafety`).
+- `test/integration/abort-safety-interop.test.ts` — new.
+- `test/integration/pending-marker-policy-interop.test.ts` — put `sequenceBare` back into
+  `PULL_REBASE_STATES` (C5d.2 took it out while this part was pending).
+- the unit test of whichever source file gains a branch.
+
+**git's rule (believed from sequencer.c, to be pinned against git 2.56.1 before any source change).**
+`update_abort_safety_file()` writes HEAD to `sequencer/abort-safety` when `sequencer/` exists, and
+does nothing otherwise. `do_pick_commit` calls it on its way out (the `leave:` label), so every pick
+writes it: one that commits, one that fast-forwards, and one that stops on a conflict (HEAD then is
+the commit before the pick). A rebase pick goes through `do_pick_commit`, so a rebase over a leftover
+`sequencer/` directory it did not write leaves `abort-safety` = HEAD after its last pick. Probe each
+claim with real git before writing its row; where git disagrees, git wins and the row follows git.
+
+**Proof already on disk.** C5d.2's `sequenceBare` × `pull --rebase` row: the two state dumps differ
+only in `.git/sequencer/abort-safety` (git: the new HEAD; tsgit: the stale id the fixture wrote).
+
+### Steps
+
+1. RED rows in `abort-safety-interop.test.ts`, each over the `sequenceBare` and `sequenceDone` states
+   of `test/integration/unmerged-state-fixtures.ts`, comparing the whole state dump with git's:
+   - `rebase` that replays two picks and finishes;
+   - `rebase` that stops on a conflict at its second pick;
+   - `rebase --continue` after that stop, after resolving;
+   - a single `cherry-pick` and a single `revert` that stop on a conflict;
+   - a `rebase` whose picks all fast-forward (if git writes there; probe first).
+   GUARD rows: the same commands with no `sequencer/` directory leave none (both tools).
+2. RED: restore `sequenceBare` in `PULL_REBASE_STATES`; the row fails on `abort-safety`.
+3. GREEN: one helper, e.g. `touchAbortSafety(ctx)` — writes HEAD's id when `sequencer/` exists —
+   called where each pick ends in rebase, and in the stop arm of the single pick and revert. Keep
+   C5c's committed-arm behaviour; fold `advanceAbortSafety` into the helper if it becomes the same.
+   Do not write it where git does not (a multi-pick's own sequencer already holds the right value at
+   each stop; prove any extra call site with a row).
+
+### Gate
+
+```bash
+npx vitest run test/integration/abort-safety-interop.test.ts test/integration/pending-marker-policy-interop.test.ts test/unit/application/commands/ \
+  && npm run check:types \
+  && ./node_modules/.bin/biome check <touched files> \
+  && npm run check:spelling && npm run check:test-pyramid && npm run check:dead-code
+npx vitest run test/integration/rebase-interop.test.ts test/integration/pull-rebase-interop.test.ts test/integration/start-refresh-interop.test.ts test/integration/cherry-pick-interop.test.ts test/integration/revert-interop.test.ts
+```
+
+### Commit
+
+`fix(rebase): write abort-safety after each pick beside a foreign sequencer, as git does`
+
 ## Part C5d.3 — rebase refuses only an am or a rebase in progress
 
 ### Context
