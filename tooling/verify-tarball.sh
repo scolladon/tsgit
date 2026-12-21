@@ -660,7 +660,13 @@ done
 # 1 640 532 B, 84 B over the old cap, attributable to the source merge after directory renames,
 # the rename back to its own source and the untracked-file refusal — runtime code in every
 # distribution form, none removable without dropping the behaviour.
-SIZE_CAP=$((1604 * 1024))
+# Raised 1604 -> 1613 KiB by the unmerged-entry and skip-worktree faithfulness work: the
+# measured pack landed at 1 650 986 B, 8 490 B over the old cap, attributable to the start
+# refresh of the replays and the merge, the per-command marker table, the sequencer
+# abort-safety writes, the sparse up-to-date judge and cone cleanup, the stash side copies and
+# the flag-out rules of the writers — runtime code in every distribution form, none removable
+# without dropping the behaviour.
+SIZE_CAP=$((1613 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
