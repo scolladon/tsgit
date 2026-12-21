@@ -66,6 +66,7 @@ import {
 } from '../primitives/internal/merge-rename-config.js';
 import { mergedBlobEntries } from '../primitives/internal/merged-blob-entries.js';
 import { type PeelOutcome, peelChain, tagHop } from '../primitives/internal/peel-chain.js';
+import { assertNoRefusingMarker } from '../primitives/internal/repo-state.js';
 import { resolveMaxTreeDepth } from '../primitives/internal/resolve-max-tree-depth.js';
 import type { SparseRetirement } from '../primitives/internal/sparse-movers.js';
 import { stagingSplitRenames } from '../primitives/internal/split-rename-blobs.js';
@@ -139,12 +140,7 @@ import {
 import { workTreeTakes, writeOctopusConflict } from './internal/octopus-worktree.js';
 import { expandPriorCheckout } from './internal/prior-checkout.js';
 import { toConflictList } from './internal/replay-sequence.js';
-import {
-  assertNoPendingOperation,
-  branchRefFromHead,
-  readHeadRaw,
-  requireWorkTree,
-} from './internal/repo-state.js';
+import { branchRefFromHead, readHeadRaw, requireWorkTree } from './internal/repo-state.js';
 import { hardResetWorktreeToCommit, type WorktreeRefusal } from './internal/reset-worktree.js';
 import { resolveRevisionExpression } from './internal/revision-expression.js';
 import { signCommitData } from './internal/sign-request.js';
@@ -525,7 +521,7 @@ const computeMerge = async (
   const input = overBranchOptions(await branchMergeOptions(ctx, branch), given);
   await assertNoUnmergedEntries(ctx);
   await assertSquashCompatible(ctx, input);
-  await assertNoPendingOperation(ctx);
+  await assertNoRefusingMarker(ctx, 'merge');
   const ourId = head.kind === 'symbolic' ? await resolveRef(ctx, head.target) : head.id;
   const named = await resolveRemotes(ctx, mergeArguments(input.rev));
   return named.length === 1

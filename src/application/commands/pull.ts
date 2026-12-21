@@ -27,6 +27,7 @@ import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import type { Context } from '../../ports/context.js';
 import { readConfig } from '../primitives/config-read.js';
 import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
+import { assertNoRefusingMarker } from '../primitives/internal/repo-state.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materializeTree } from '../primitives/materialize-tree.js';
 import { inMergeBases, mergeBasesOf, reduceHeads } from '../primitives/merge-base.js';
@@ -48,7 +49,7 @@ import { configuredPullRebase } from './internal/pull-rebase-config.js';
 import { refspecTrackingRef, upstreamTrackingRef } from './internal/pull-tracking-ref.js';
 import { argvReflogAction } from './internal/reflog-action.js';
 import { buildRemoteTable } from './internal/remote-config.js';
-import { assertNoPendingOperation, branchRefFromHead, readHeadRaw } from './internal/repo-state.js';
+import { branchRefFromHead, readHeadRaw } from './internal/repo-state.js';
 import {
   type MergeInternalOptions,
   type MergeResult,
@@ -368,7 +369,7 @@ interface PullPlan extends Pick<Integration, 'opts' | 'branchRef' | 'rebase' | '
 const planPull = async (ctx: Context, given: PullOptions): Promise<PullPlan> => {
   const settled = await settleFastForward(ctx, given);
   await assertNoUnmergedEntries(ctx);
-  await assertNoPendingOperation(ctx);
+  await assertNoRefusingMarker(ctx, 'pull');
   const branchRef = branchRefFromHead(await readHeadRaw(ctx));
   const currentBranch = branchRef !== undefined ? shortBranchName(branchRef) : undefined;
   const upstream = await readUpstream(ctx, currentBranch, settled);

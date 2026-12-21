@@ -1468,6 +1468,63 @@ describe('merge', () => {
   });
 });
 
+describe('merge under leftover operation markers', () => {
+  const seedDivergent = async (ctx: ReturnType<typeof createMemoryContext>): Promise<ObjectId> => {
+    await init(ctx);
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'a\n');
+    await add(ctx, ['a.txt']);
+    await commit(ctx, { message: 'a', author });
+    await branchCreate(ctx, { name: 'feature' });
+    await checkout(ctx, { rev: 'feature' });
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b.txt`, 'b\n');
+    await add(ctx, ['b.txt']);
+    const featureTip = await commit(ctx, { message: 'b', author });
+    await checkout(ctx, { rev: 'main' });
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/c.txt`, 'c\n');
+    await add(ctx, ['c.txt']);
+    await commit(ctx, { message: 'c', author });
+    return featureTip.id;
+  };
+
+  describe('Given a clean index and REVERT_HEAD', () => {
+    describe('When merge runs', () => {
+      it('Then it merges and REVERT_HEAD stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const featureTip = await seedDivergent(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/REVERT_HEAD`, `${featureTip}\n`);
+        const sut = mergeRun;
+
+        // Act
+        const result = await sut(ctx, { rev: 'feature', author });
+
+        // Assert
+        expect(result.kind).toBe('merge');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/REVERT_HEAD`)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a rebase-merge directory', () => {
+    describe('When merge runs', () => {
+      it('Then it merges and the directory stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedDivergent(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/rebase-merge/head-name`, 'refs/heads/main\n');
+        const sut = mergeRun;
+
+        // Act
+        const result = await sut(ctx, { rev: 'feature', author });
+
+        // Assert
+        expect(result.kind).toBe('merge');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/head-name`)).toBe(true);
+      });
+    });
+  });
+});
+
 describe('merge.4b conflict persistence', () => {
   const refusalOf = async (run: () => Promise<unknown>): Promise<unknown> => {
     try {

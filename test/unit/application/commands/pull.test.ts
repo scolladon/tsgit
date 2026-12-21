@@ -2306,6 +2306,33 @@ describe('pull', () => {
         });
       });
     });
+
+    describe('Given CHERRY_PICK_HEAD', () => {
+      describe('When pull merges', () => {
+        it('Then it fetches, then throws OPERATION_IN_PROGRESS for cherry-pick and FETCH_HEAD is written', async () => {
+          // Arrange
+          const { ctx, b } = await divergedRepo();
+          await updateConfigEntries(ctx, remoteEntries(ORIGIN_FETCH));
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`, `${b}\n`);
+          const { transport } = buildPullRemote(
+            [{ name: 'refs/heads/side', id: b }],
+            await emptyPack(ctx),
+          );
+          const sut = refusal;
+
+          // Act
+          const result = await sut(withTransport(ctx, transport), {
+            rebase: false,
+            ref: 'side',
+            author,
+          });
+
+          // Assert
+          expect(result).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' });
+          expect(await ctx.fs.exists(`${ctx.layout.gitDir}/FETCH_HEAD`)).toBe(true);
+        });
+      });
+    });
   });
 
   describe('Given a non-forcing fetch refspec and a remote branch rewritten under its tracking ref', () => {

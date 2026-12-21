@@ -3,7 +3,7 @@
  * markers: it runs or refuses exactly where git does, and a run keeps every stage.
  *
  * @proves
- *   surface:        mv, sparseCheckout, add, commit, reset, cherryPick, revert
+ *   surface:        mv, sparseCheckout, add, commit, reset, cherryPick, revert, merge, pull
  *   bucket:         cross-tool-interop
  *   unique:         a command under an operation's markers runs or refuses where git does and keeps every unmerged stage
  *   interopSurface: index
@@ -11,14 +11,17 @@
 
 import { rmSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { pull } from '../../src/application/commands/pull.js';
 import { TsgitError } from '../../src/domain/error.js';
 import type { Repository } from '../../src/index.node.js';
+import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE } from './interop-helpers.js';
 import { trackedRepositories } from './repository-lifecycle.js';
 import {
   createStateRoot,
   EPOCH,
   gitRun,
+  PEER_URL,
   type StateName,
   type StateRoot,
   stateDump,
@@ -84,8 +87,62 @@ const resetSoftVerdict = (state: StateName) =>
     ? { exitCode: 128, outcome: MERGE_IN_PROGRESS }
     : RUNS_OVER();
 
+const CHERRY_PICK_IN_PROGRESS: Verdict = {
+  code: 'OPERATION_IN_PROGRESS',
+  operation: 'cherry-pick',
+};
+const REBASE_IN_PROGRESS: Verdict = { code: 'OPERATION_IN_PROGRESS', operation: 'rebase' };
+const AM_IN_PROGRESS: Verdict = { code: 'OPERATION_IN_PROGRESS', operation: 'am' };
+
+const refusing = (outcome: Verdict) => ({ exitCode: 128, outcome });
+
+/** merge refuses over MERGE_HEAD and CHERRY_PICK_HEAD only, after the unmerged files. */
+const mergeVerdict = (state: StateName) => {
+  if (UNMERGED.includes(state)) return refusing(LOCAL_CHANGES);
+  if (state === 'mgr') return refusing(MERGE_IN_PROGRESS);
+  if (state === 'cpr' || state === 'sequenceDone') return refusing(CHERRY_PICK_IN_PROGRESS);
+  return RUNS_OVER();
+};
+
+/** pull rebasing refuses over MERGE_HEAD before it fetches, over a rebase or am after. */
+const pullRebaseVerdict = (state: StateName) => {
+  if (UNMERGED.includes(state)) return refusing(LOCAL_CHANGES);
+  if (state === 'mgr') return refusing(MERGE_IN_PROGRESS);
+  if (state === 'amr') return refusing(AM_IN_PROGRESS);
+  if (state === 'rbr' || state === 'applyDone') return refusing(REBASE_IN_PROGRESS);
+  return RUNS_OVER();
+};
+
 const pickVerdict = (state: StateName) =>
   ['amr', 'bis', 'asr'].includes(state) ? RUNS_OVER() : { exitCode: 128, outcome: LOCAL_CHANGES };
+
+const MERGE_STATES: ReadonlyArray<StateName> = [
+  'none',
+  'sequenceBare',
+  'amr',
+  'bis',
+  'asr',
+  'rvr',
+  'rbr',
+  'applyDone',
+  'mgr',
+  'cpr',
+  'sequenceDone',
+  'seq',
+  'rba',
+  'am',
+  'mas',
+];
+const PULL_REBASE_STATES = MERGE_STATES.filter(
+  (state) =>
+    state !== 'rvr' && state !== 'cpr' && state !== 'sequenceDone' && state !== 'sequenceBare',
+);
+
+const pullPeer = (repo: Repository, rebase: boolean) =>
+  pull(
+    { ...repo.ctx, transport: backendTransport(stateRoot.peerRoot) },
+    { remote: 'origin', ref: 'u3', rebase },
+  );
 
 const COMMANDS: ReadonlyArray<PolicyCommand> = [
   {
@@ -144,6 +201,34 @@ const COMMANDS: ReadonlyArray<PolicyCommand> = [
     states: [...UNMERGED.filter((state) => state !== 'rb' && state !== 'rba'), 'amr', 'bis', 'asr'],
     verdict: pickVerdict,
   },
+  {
+    label: 'merge u3',
+    git: ['merge', '--no-edit', 'u3'],
+    run: (repo) => repo.merge.run({ rev: 'u3' }),
+    states: MERGE_STATES,
+    verdict: mergeVerdict,
+  },
+  {
+    label: 'merge ff',
+    git: ['merge', '--no-edit', 'ff'],
+    run: (repo) => repo.merge.run({ rev: 'ff' }),
+    states: MERGE_STATES,
+    verdict: mergeVerdict,
+  },
+  {
+    label: 'pull merging',
+    git: ['pull', '--no-rebase', '--no-edit', 'origin', 'u3'],
+    run: (repo) => pullPeer(repo, false),
+    states: MERGE_STATES,
+    verdict: mergeVerdict,
+  },
+  {
+    label: 'pull rebasing',
+    git: ['pull', '--rebase', 'origin', 'u3'],
+    run: (repo) => pullPeer(repo, true),
+    states: PULL_REBASE_STATES,
+    verdict: pullRebaseVerdict,
+  },
 ];
 
 const ROWS = COMMANDS.flatMap((command) =>
@@ -175,6 +260,17 @@ const outcomeOf = async (run: () => Promise<unknown>): Promise<Verdict> => {
   return 'returned';
 };
 
+const STEM = (url: string): string => url.slice(0, -'.git'.length);
+
+/** The dump with the peer's URL, and the id of a merge commit that names it, replaced by tokens. */
+const comparable = (dir: string, peerUrl: string): string => {
+  const dump = stateDump(dir);
+  const stem = STEM(peerUrl);
+  const text = JSON.stringify(dump).replaceAll(stem, '<peer>');
+  if (!dump.commit.includes(stem)) return text;
+  return text.replaceAll(dump.head.trim(), '<merge>');
+};
+
 describe.skipIf(!GIT_AVAILABLE)(
   'commands under pending operation markers interop',
   { timeout: 60_000 },
@@ -195,7 +291,7 @@ describe.skipIf(!GIT_AVAILABLE)(
           // Assert
           expect(peer.exitCode).toBe(sut.exitCode);
           expect(outcome).toEqual(sut.outcome);
-          expect(stateDump(tsDir)).toEqual(stateDump(gitDir));
+          expect(comparable(tsDir, PEER_URL)).toBe(comparable(gitDir, stateRoot.peerPath));
         });
       });
     });
