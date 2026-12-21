@@ -10,7 +10,6 @@ import {
   checkoutOverwriteDirty,
   invalidOption,
   noOperationInProgress,
-  operationInProgress,
   type RebaseTodoFault,
   rebaseTodoInvalid,
   workingTreeDirty,
@@ -58,7 +57,6 @@ import {
   rebaseRewordReflog,
   rebaseStartCheckout,
 } from '../../domain/reflog/reflog-messages.js';
-import { AM, REBASE } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
 import { readConfig } from '../primitives/config-read.js';
@@ -73,11 +71,9 @@ import {
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import {
-  amInProgress,
-  assertNoPendingOperation,
+  assertNoRefusingMarker,
   branchRefFromHead,
   readHeadRaw,
-  rebaseStateExists,
 } from '../primitives/internal/repo-state.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
@@ -1121,9 +1117,7 @@ export const rebaseRun = async (
     workTree: 'rebase',
     settingsFirst: true,
   });
-  if (await amInProgress(ctx)) throw operationInProgress(AM);
-  if (await rebaseStateExists(ctx)) throw operationInProgress(REBASE);
-  await assertNoPendingOperation(ctx);
+  await assertNoRefusingMarker(ctx, 'rebase');
   const sides = await resolveRunSides(ctx, input);
   if (input.interactive !== undefined && rebasingMerges(input.rebaseMerges)) {
     throw invalidOption('rebaseMerges', 'interactive instructions cannot carry merges');

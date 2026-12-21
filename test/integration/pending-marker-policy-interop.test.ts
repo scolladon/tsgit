@@ -113,6 +113,14 @@ const pullRebaseVerdict = (state: StateName) => {
   return RUNS_OVER();
 };
 
+/** rebase refuses over an am or a rebase, and over unmerged files as unstaged changes. */
+const rebaseVerdict = (state: StateName) => {
+  if (state === 'amr' || state === 'am') return refusing(AM_IN_PROGRESS);
+  if (['rbr', 'applyDone', 'rb', 'rba'].includes(state)) return refusing(REBASE_IN_PROGRESS);
+  if (UNMERGED.includes(state)) return { exitCode: 1, outcome: LOCAL_CHANGES };
+  return RUNS_OVER();
+};
+
 const pickVerdict = (state: StateName) =>
   ['amr', 'bis', 'asr'].includes(state) ? RUNS_OVER() : { exitCode: 128, outcome: LOCAL_CHANGES };
 
@@ -134,8 +142,12 @@ const MERGE_STATES: ReadonlyArray<StateName> = [
   'mas',
 ];
 const PULL_REBASE_STATES = MERGE_STATES.filter(
-  (state) => state !== 'rvr' && state !== 'cpr' && state !== 'sequenceDone',
+  (state) => state !== 'cpr' && state !== 'sequenceDone',
 );
+const REBASE_STATES: ReadonlyArray<StateName> = [
+  ...(['none', 'sequenceBare', 'bis', 'asr', 'rvr', 'rbr', 'applyDone'] as const),
+  ...(['rb', 'rba', 'amr', 'am', 'st', 'cp', 'rv', 'mg', 'seq', 'mas'] as const),
+];
 
 const pullPeer = (repo: Repository, rebase: boolean) =>
   pull(
@@ -227,6 +239,13 @@ const COMMANDS: ReadonlyArray<PolicyCommand> = [
     run: (repo) => pullPeer(repo, true),
     states: PULL_REBASE_STATES,
     verdict: pullRebaseVerdict,
+  },
+  {
+    label: 'rebase u3',
+    git: ['rebase', 'u3'],
+    run: (repo) => repo.rebase.run({ upstream: 'u3' }),
+    states: REBASE_STATES,
+    verdict: rebaseVerdict,
   },
 ];
 

@@ -11,6 +11,7 @@ import {
   unstagedChangePaths,
 } from '../../../../src/application/commands/internal/clean-work-tree.js';
 import { bindRebaseNamespace } from '../../../../src/application/commands/internal/rebase-namespace.js';
+import { clearRebaseState } from '../../../../src/application/commands/internal/rebase-state.js';
 import {
   type RebaseRunInput,
   rebaseAbort,
@@ -540,7 +541,10 @@ describe('rebaseRun', () => {
           code: 'OPERATION_IN_PROGRESS',
           arrange: async () => {
             const { ctx } = await seedDivergent();
-            await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, `${'0'.repeat(40)}\n`);
+            await ctx.fs.writeUtf8(
+              `${ctx.layout.gitDir}/rebase-merge/head-name`,
+              'refs/heads/topic\n',
+            );
             return ctx;
           },
         },
@@ -579,6 +583,43 @@ describe('rebaseRun', () => {
 
         // Assert
         expect(data).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'am' });
+      });
+    });
+
+    describe('When a rebase runs over REVERT_HEAD and a clean index', () => {
+      it('Then it rebases and REVERT_HEAD stays', async () => {
+        // Arrange
+        const { ctx } = await seedDivergent();
+        const marker = `${ctx.layout.gitDir}/REVERT_HEAD`;
+        await ctx.fs.writeUtf8(marker, `${'0'.repeat(40)}\n`);
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        expect(await ctx.fs.exists(marker)).toBe(true);
+      });
+    });
+
+    describe('When a rebase runs over an unmerged entry and CHERRY_PICK_HEAD', () => {
+      it('Then it throws WORKING_TREE_DIRTY naming the path, not OPERATION_IN_PROGRESS', async () => {
+        // Arrange
+        const ctx = await seedConflict();
+        await clearRebaseState(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`, `${'0'.repeat(40)}\n`);
+        const sut = rebaseRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { upstream: 'main' }));
+
+        // Assert
+        expect(data).toEqual({
+          code: 'WORKING_TREE_DIRTY',
+          localChanges: ['f.txt'],
+          untracked: [],
+        });
       });
     });
 
