@@ -554,3 +554,24 @@ export const buildSettledPool = async (
     },
   };
 };
+
+/** The remaining commits a sequence stop leaves behind in the abbreviated-todo bench. */
+export const SEQUENCER_TODO_COMMITS = 1_000;
+
+export interface PackedHistoryScratch {
+  readonly scratch: ScratchRepo;
+  /** The commits' ids and subjects, oldest first. */
+  readonly commits: ReadonlyArray<{ readonly id: ObjectId; readonly subject: string }>;
+}
+
+/** `count` linear commits on one file, then repacked: every id resolves through a pack. */
+export const buildPackedHistoryScratch = async (count: number): Promise<PackedHistoryScratch> => {
+  const scratch = await newScratch();
+  const commits: Array<{ id: ObjectId; subject: string }> = [];
+  for (let i = 0; i < count; i += 1) {
+    const subject = `c${i}\n`;
+    commits.push({ id: await commitFile(scratch, 'c.txt', subject), subject });
+  }
+  await repackScratch(scratch.cwd);
+  return { scratch, commits };
+};

@@ -23,13 +23,21 @@
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { refreshIndexIfChanged } from '../../src/application/commands/internal/refresh-index.js';
+import {
+  type ResolvedTodoEntry,
+  writeSequencerTodo,
+} from '../../src/application/commands/internal/sequencer-state.js';
 import { readIndex } from '../../src/application/primitives/read-index.js';
+import { serializeTodo } from '../../src/domain/sequencer/index.js';
 import { benchScenario, prepared } from './support/bench-dsl.js';
 import {
+  buildPackedHistoryScratch,
   buildSettledPool,
   buildStartRefreshScratch,
+  type PackedHistoryScratch,
   type PoolShape,
   type ScratchRepo,
+  SEQUENCER_TODO_COMMITS,
   type SettledPool,
 } from './support/write-scratch.js';
 
@@ -96,5 +104,73 @@ scenario(
   async (copy) => {
     await pick(copy);
     await refreshIndexIfChanged(copy.repo.ctx);
+  },
+);
+
+/**
+ * Bench: `writeSequencerTodo` over about 1,000 remaining commits on a packed repository, as a
+ * sequence stop writes it. Each line is abbreviated to git's unique prefix, which scans the object
+ * store once per line.
+ *
+ * - new work: `writeSequencerTodo(ctx, entries)`.
+ * - floor twin: the same entries written with full ids, as the todo was written before the
+ *   abbreviation.
+ * - defect twin: the new work, then a second abbreviation pass over the same entries.
+ *
+ * Gate: owed, nine quiet runs, run with the other owed trios.
+ */
+const TODO_GIVEN = 'Given a packed repository with 1,000 commits left to pick';
+
+const todoEntries = ({ commits }: PackedHistoryScratch): ReadonlyArray<ResolvedTodoEntry> =>
+  commits.map(({ id, subject }) => ({ command: 'pick', oid: id, subject: subject.trim() }));
+
+const todoScenario = (
+  whenThen: string,
+  write: (
+    history: PackedHistoryScratch,
+    entries: ReadonlyArray<ResolvedTodoEntry>,
+  ) => Promise<void>,
+): void => {
+  benchScenario(
+    TODO_GIVEN,
+    whenThen,
+    () => {
+      const built = prepared(async () => {
+        const history = await buildPackedHistoryScratch(SEQUENCER_TODO_COMMITS);
+        return { history, entries: todoEntries(history) };
+      });
+      return {
+        setup: built.setup,
+        teardown: built.release(({ history }) => history.scratch.disposeSync()),
+        sut: async () => {
+          const { history, entries } = built.get();
+          await write(history, entries);
+        },
+      };
+    },
+    { fixedIterations: FIXED_ITERATIONS },
+  );
+};
+
+todoScenario(
+  'When writeSequencerTodo() writes the todo, Then measure tsgit alone (new work)',
+  async ({ scratch }, entries) => {
+    await writeSequencerTodo(scratch.repo.ctx, entries);
+  },
+);
+
+todoScenario(
+  'When writeSequencerTodo() writes the todo, Then measure tsgit alone (floor twin)',
+  async ({ scratch }, entries) => {
+    const { ctx } = scratch.repo;
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/sequencer/todo`, serializeTodo(entries));
+  },
+);
+
+todoScenario(
+  'When writeSequencerTodo() writes the todo, Then measure tsgit alone (defect twin)',
+  async ({ scratch }, entries) => {
+    await writeSequencerTodo(scratch.repo.ctx, entries);
+    await writeSequencerTodo(scratch.repo.ctx, entries);
   },
 );
