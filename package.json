@@ -1372,9 +1372,9 @@
     "@rollup/plugin-terser": "1.1.0",
     "@rollup/plugin-typescript": "12.4.0",
     "@size-limit/file": "14.3.0",
-    "@stryker-mutator/core": "10.1.1",
-    "@stryker-mutator/typescript-checker": "10.1.1",
-    "@stryker-mutator/vitest-runner": "10.1.1",
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/typescript-checker": "10.2.0",
+    "@stryker-mutator/vitest-runner": "10.2.0",
     "@types/node": "26.6.12",
     "@vitest/coverage-v8": "4.1.11",
     "cspell": "10.7.0",
@@ -1384,8 +1384,8 @@
     "isomorphic-git": "1.45.14",
     "jscpd": "5.4.4",
     "knip": "6.33.0",
-    "lint-staged": "17.7.0",
-    "minimatch": "11.0.18",
+    "lint-staged": "17.7.1",
+    "minimatch": "11.0.20",
     "rollup": "4.71.1",
     "rollup-plugin-dts": "6.5.1",
     "rollup-plugin-visualizer": "7.3.0",
@@ -1394,6 +1394,6 @@
     "typescript": "6.0.3",
     "vitest": "4.1.11",
     "wireit": "0.15.0",
-    "wrangler": "4.176.0"
+    "wrangler": "4.176.1"
   }
 }
