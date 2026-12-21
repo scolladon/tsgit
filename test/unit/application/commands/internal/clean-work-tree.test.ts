@@ -1295,3 +1295,56 @@ describe('cleanWorkTreePreflight write-back', () => {
     });
   });
 });
+
+describe('cleanWorkTreePreflight racy write', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const SEED_MS = 1_700_000_000_000;
+
+  describe('Given a racy skip-worktree entry over a present file of other content and matching stat', () => {
+    describe('When the pre-flight writes the refreshed index', () => {
+      it('Then the flagged entry keeps its size, as git marks it up to date', async () => {
+        // Arrange — one clock tick for every write, so the entry is not older than the index
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(SEED_MS);
+        const { ctx, headTree } = await seedClean('a.txt', 'v1\n');
+        const { entries } = await readIndex(ctx);
+        await writeFramedIndex(
+          ctx,
+          entries.map((entry) => ({ ...entry, flags: { ...entry.flags, skipWorktree: true } })),
+        );
+        await ctx.fs.writeUtf8(work(ctx, 'a.txt'), 'v2\n');
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        await sut(ctx, headTree);
+
+        // Assert
+        const after = (await readIndex(ctx)).entries.find((e) => e.path === 'a.txt');
+        expect(after?.fileSize).toBe(3);
+      });
+    });
+  });
+});
+
+describe('cleanWorkTreePreflight lock', () => {
+  describe('Given an index that cannot be read', () => {
+    describe('When the pre-flight fails', () => {
+      it('Then it leaves no index.lock behind', async () => {
+        // Arrange
+        const { ctx, headTree } = await seedClean('a.txt', 'v1\n');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/index`, 'not an index');
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        const code = await codeOf(() => sut(ctx, headTree));
+
+        // Assert
+        expect(code).toBe('INVALID_INDEX_HEADER');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
+      });
+    });
+  });
+});

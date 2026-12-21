@@ -59,6 +59,37 @@ describe('checkOutSkippedChanges', () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  describe('Given a changed skip-worktree entry and no work tree', () => {
+    describe('When the skipped changes are checked out', () => {
+      it('Then it refuses naming stash apply', async () => {
+        // Arrange
+        const seeded = await buildSeededContext();
+        const { workDir: _workDir, ...bareLayout } = seeded.layout;
+        const ctx: Context = { ...seeded, layout: bareLayout };
+        const v1 = await writeBlob(ctx, 'one\n');
+        const v2 = await writeBlob(ctx, 'two\n');
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut(
+            ctx,
+            [entryOf('f', v2, { skipWorktree: true })],
+            [entryOf('f', v1, { skipWorktree: true })],
+          );
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'WORK_TREE_REQUIRED',
+          operation: 'stash apply',
+        });
+      });
+    });
+  });
+
   describe('Given a skip-worktree entry whose blob differs from the previous index', () => {
     describe('When the skipped changes are checked out', () => {
       it('Then the file holds the blob and the entry loses its bit and records the size', async () => {

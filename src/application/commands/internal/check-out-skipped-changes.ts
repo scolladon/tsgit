@@ -62,8 +62,8 @@ const setAside = async (
   entry: IndexEntry,
 ): Promise<StashMovedAside | undefined> => {
   const path = escapedPathOf(entry);
-  await writer.writeBlob(path, entry.id, entry.mode);
   const full = joinPath(requireWorkTree(ctx, 'stash apply'), path);
+  await writer.writeBlob(path, entry.id, entry.mode);
   if ((await lstatIfPresent(ctx.fs, full)) === undefined) return undefined;
   const aside = await stageTempFile(ctx, full + SIDE_COPY_INFIX, EMPTY);
   await ctx.fs.rename(full, aside);
