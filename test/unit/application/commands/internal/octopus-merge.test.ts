@@ -18,6 +18,7 @@ import {
   type FilePath,
   type ObjectId,
 } from '../../../../../src/domain/objects/index.js';
+import { emptyBlobOid } from '../../../../../src/domain/objects/object-id.js';
 import { treeEntry } from '../../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
@@ -46,13 +47,14 @@ const commitOf = async (ctx: Context, files: Files, parents: ObjectId[]): Promis
   });
 };
 
-const setup = async (
+type Setup = { ctx: Context; head: ObjectId; remotes: { id: ObjectId; name: string }[] };
+
+const setupIn = async (
+  ctx: Context,
   ours: Files,
   theirs: Files,
   base: Files = { a: ['a\n'] },
-): Promise<{ ctx: Context; head: ObjectId; remotes: { id: ObjectId; name: string }[] }> => {
-  const ctx = createMemoryContext();
-  await init(ctx);
+): Promise<Setup> => {
   const root = await commitOf(ctx, base, []);
   const head = await commitOf(ctx, { ...base, ...ours }, [root]);
   const r1 = await commitOf(ctx, { ...base, r1: ['r1\n'] }, [root]);
@@ -67,13 +69,28 @@ const setup = async (
   };
 };
 
+const setup = async (ours: Files, theirs: Files, base: Files = { a: ['a\n'] }): Promise<Setup> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  return setupIn(ctx, ours, theirs, base);
+};
+
+const setupSha256 = async (ours: Files, theirs: Files): Promise<Setup> => {
+  const ctx = createMemoryContext({ algorithm: 'sha256' });
+  await init(ctx, { objectFormat: 'sha256' });
+  return setupIn(ctx, ours, theirs);
+};
+
+const decoded = (conflict: { conflictContent?: Uint8Array } | undefined): string =>
+  new TextDecoder().decode(conflict?.conflictContent);
+
 describe('octopusMerge', () => {
-  describe('Given the last head adds a file the head added differently', () => {
+  describe('Given the last head adds a file the head added differently and no empty blob in the store', () => {
     describe('When merged', () => {
-      it('Then the path conflicts as add-add with both additions marked', async () => {
+      it('Then the path conflicts as add-add with our bytes in our mode and no markers', async () => {
         // Arrange
-        scriptDraws('AAAAAA', 'BBBBBB', 'CCCCCC');
         const { ctx, head, remotes } = await setup({ x: ['ours\n'] }, { x: ['theirs\n'] });
+        expect(await hasObject(ctx, emptyBlobOid(ctx.hashConfig))).toBe(false);
         const sut = octopusMerge;
 
         // Act
@@ -83,7 +100,67 @@ describe('octopusMerge', () => {
         const conflict = result.kind === 'conflict' ? result.conflicts[0] : undefined;
         expect(conflict?.type).toBe('add-add');
         expect(conflict?.baseId).toBeUndefined();
-        expect(new TextDecoder().decode(conflict?.conflictContent)).toBe(
+        expect(conflict?.mergedMode).toBe(FILE_MODE.REGULAR);
+        expect(decoded(conflict)).toBe('ours\n');
+      });
+    });
+  });
+
+  describe('Given the same under a SHA-256 repository with no empty blob', () => {
+    describe('When merged', () => {
+      it('Then our bytes are kept', async () => {
+        // Arrange
+        const { ctx, head, remotes } = await setupSha256({ x: ['ours\n'] }, { x: ['theirs\n'] });
+        expect(await hasObject(ctx, emptyBlobOid(ctx.hashConfig))).toBe(false);
+        const sut = octopusMerge;
+
+        // Act
+        const result = await sut(ctx, head, remotes);
+
+        // Assert
+        const conflict = result.kind === 'conflict' ? result.conflicts[0] : undefined;
+        expect(conflict?.type).toBe('add-add');
+        expect(decoded(conflict)).toBe('ours\n');
+      });
+    });
+  });
+
+  describe('Given the same with the empty blob written to the store', () => {
+    describe('When merged', () => {
+      it('Then the marked bytes carry the scripted labels', async () => {
+        // Arrange
+        scriptDraws('AAAAAA', 'BBBBBB', 'CCCCCC');
+        const { ctx, head, remotes } = await setup({ x: ['ours\n'] }, { x: ['theirs\n'] });
+        await blob(ctx, '');
+        const sut = octopusMerge;
+
+        // Act
+        const result = await sut(ctx, head, remotes);
+
+        // Assert
+        const conflict = result.kind === 'conflict' ? result.conflicts[0] : undefined;
+        expect(decoded(conflict)).toBe(
+          '<<<<<<< .merge_file_AAAAAA\nours\n=======\ntheirs\n>>>>>>> .merge_file_BBBBBB\n',
+        );
+      });
+    });
+  });
+
+  describe('Given the SHA-256 twin with the empty blob written to the store', () => {
+    describe('When merged', () => {
+      it('Then the marked bytes carry the scripted labels', async () => {
+        // Arrange
+        scriptDraws('AAAAAA', 'BBBBBB', 'CCCCCC');
+        const { ctx, head, remotes } = await setupSha256({ x: ['ours\n'] }, { x: ['theirs\n'] });
+        await blob(ctx, '');
+        const sut = octopusMerge;
+
+        // Act
+        const result = await sut(ctx, head, remotes);
+
+        // Assert
+        const conflict = result.kind === 'conflict' ? result.conflicts[0] : undefined;
+        expect(decoded(conflict)).toBe(
           '<<<<<<< .merge_file_AAAAAA\nours\n=======\ntheirs\n>>>>>>> .merge_file_BBBBBB\n',
         );
       });

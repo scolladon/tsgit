@@ -680,3 +680,221 @@ describe.skipIf(!GIT_AVAILABLE)(
     });
   },
 );
+
+type AddShape = 'plain' | 'two' | 'empty-blob' | 'empty-ours' | 'binary' | 'first-head';
+
+const EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
+const ADD_THEIRS: Readonly<Record<AddShape, Readonly<Record<string, string>>>> = {
+  plain: { aa: 'x\ntheirs\n' },
+  two: { aa: 'x\ntheirs\n' },
+  'empty-blob': { aa: 'x\ntheirs\n' },
+  'empty-ours': { aa: 'x\ntheirs\n' },
+  binary: { aa: 'b\0theirs\n' },
+  'first-head': { c: 'c1\ntheirs\nc3\n' },
+};
+const ADD_OURS: Readonly<Record<AddShape, Readonly<Record<string, string>>>> = {
+  plain: { aa: 'x\nours\n' },
+  two: { m: 'm\n' },
+  'empty-blob': { aa: 'x\nours\n' },
+  'empty-ours': { aa: '' },
+  binary: { aa: 'b\0ours\n' },
+  'first-head': { aa: 'ours\n' },
+};
+const ADD_U2: Readonly<Record<AddShape, Readonly<Record<string, string>>>> = {
+  plain: { o2: 'o2\n' },
+  two: { o2: 'o2\n', aa: 'u2\n' },
+  'empty-blob': { o2: 'o2\n' },
+  'empty-ours': { o2: 'o2\n' },
+  binary: { o2: 'o2\n' },
+  'first-head': { o2: 'o2\n', aa: 'u2\n' },
+};
+
+/** base; u2 and u off it; main off it too, left checked out. */
+const seedAddAdd = (dir: string, shape: AddShape, style: Style): void => {
+  runGit(['init', '-q', '-b', 'main', dir]);
+  const emptyFile = shape === 'empty-blob' ? { e: '' } : {};
+  writeFiles(dir, { c: 'c1\nc2\nc3\n', keep: 'keep\n', ...emptyFile });
+  commitAll(dir, 'base');
+  const branchOff = (name: string, files: Readonly<Record<string, string>>): void => {
+    git(dir, 'checkout', '-q', '-b', name, 'main');
+    writeFiles(dir, files);
+    commitAll(dir, name);
+    git(dir, 'checkout', '-q', 'main');
+  };
+  branchOff('u2', ADD_U2[shape]);
+  branchOff('u', ADD_THEIRS[shape]);
+  writeFiles(dir, ADD_OURS[shape]);
+  commitAll(dir, 'main');
+  if (style !== 'merge') git(dir, 'config', 'merge.conflictStyle', style);
+};
+
+interface AddRow {
+  readonly title: string;
+  readonly shape: AddShape;
+  readonly style: Style;
+  readonly via: 'octopus' | 'resolve';
+  readonly exitCode: number;
+  readonly verdict: Readonly<Record<string, unknown>>;
+  /** Labels the conflicted `aa` holds; `0` when git leaves our bytes unmarked. */
+  readonly labelled: number;
+  readonly emptyBlobAbsent: boolean;
+  /** The command run after the stop, in both tools. */
+  readonly afterStop?: 'commit' | 'abort';
+}
+
+const ADD_ADD_VERDICT = { kind: 'conflict', conflicts: [{ path: 'aa', type: 'add-add' }] };
+const addRow = (title: string, shape: AddShape, extra: Partial<AddRow> = {}): AddRow => ({
+  title,
+  shape,
+  style: 'merge',
+  via: 'octopus',
+  exitCode: 1,
+  verdict: ADD_ADD_VERDICT,
+  labelled: 0,
+  emptyBlobAbsent: true,
+  ...extra,
+});
+
+const ADD_ROWS: ReadonlyArray<AddRow> = [
+  addRow('an add/add with no empty blob in the store', 'plain'),
+  addRow('the same under diff3', 'plain', { style: 'diff3' }),
+  addRow('a file added by two of three heads', 'two'),
+  addRow('a commit after the stop', 'plain', {
+    afterStop: 'commit',
+    verdict: { code: 'MERGE_HAS_CONFLICTS', count: 1, paths: ['aa'] },
+  }),
+  addRow('the resolve strategy', 'plain', { via: 'resolve' }),
+  addRow('an add/add with the empty blob in the store', 'empty-blob', {
+    labelled: 2,
+    emptyBlobAbsent: false,
+  }),
+  addRow('the same under diff3 with the empty blob', 'empty-blob', {
+    style: 'diff3',
+    labelled: 3,
+    emptyBlobAbsent: false,
+  }),
+  addRow('the resolve strategy with the empty blob', 'empty-blob', {
+    via: 'resolve',
+    labelled: 2,
+    emptyBlobAbsent: false,
+  }),
+  addRow('our side an empty file', 'empty-ours', { labelled: 0, emptyBlobAbsent: false }),
+  addRow('binary on both sides', 'binary'),
+  addRow('the first head conflicting', 'first-head', {
+    exitCode: 2,
+    verdict: { code: 'OCTOPUS_MERGE_FAILED', head: 'u2', reason: 'conflict-before-last-head' },
+  }),
+  addRow('an abort after the stop', 'empty-blob', {
+    afterStop: 'abort',
+    labelled: 2,
+    emptyBlobAbsent: false,
+  }),
+];
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'merge interop — an add/add git-merge-one-file cannot merge',
+  { timeout: 60_000 },
+  () => {
+    const pairs: PeerPair[] = [];
+
+    afterEach(async () => {
+      await Promise.all(pairs.splice(0).map((p) => p.dispose()));
+    });
+
+    const merged = async (dir: string, row: AddRow): Promise<unknown> => {
+      const repo = await openRepository({ cwd: dir });
+      try {
+        const run =
+          row.via === 'octopus' ? { rev: ['u2', 'u'] } : { rev: 'u', strategy: 'resolve' };
+        return await repo.merge.run({ ...run, author: IDENTITY, committer: IDENTITY });
+      } catch (error) {
+        return (error as TsgitError).data;
+      } finally {
+        await repo.dispose();
+      }
+    };
+
+    const followed = async (dir: string, row: AddRow): Promise<unknown> => {
+      const repo = await openRepository({ cwd: dir });
+      try {
+        if (row.afterStop === 'abort') return await repo.merge.abort();
+        return await repo.commit({ message: 'x', author: IDENTITY, committer: IDENTITY });
+      } catch (error) {
+        return (error as TsgitError).data;
+      } finally {
+        await repo.dispose();
+      }
+    };
+
+    const runBoth = async (pair: PeerPair, row: AddRow) => {
+      const args =
+        row.via === 'octopus'
+          ? ['merge', '--no-edit', 'u2', 'u']
+          : ['merge', '--no-edit', '-s', 'resolve', 'u'];
+      const gitRun = tryRunGitWithExit(['-C', pair.peer, ...args], { env: COMMIT_ENV });
+      const result = await merged(pair.ours, row);
+      return { gitRun, result };
+    };
+
+    describe.each(ADD_ROWS)('Given $title', (row) => {
+      describe('When both tools merge it', () => {
+        it('Then every file, index line and state file agrees, with our bytes kept where git keeps them', async () => {
+          // Arrange
+          const pair = await makePeerPair('merge-add-add');
+          pairs.push(pair);
+          seedAddAdd(pair.peer, row.shape, row.style);
+          await cp(pair.peer, pair.ours, { recursive: true });
+          if (row.emptyBlobAbsent) {
+            for (const dir of [pair.ours, pair.peer]) {
+              expect(
+                tryRunGitWithExit(['-C', dir, 'cat-file', '-e', EMPTY_BLOB]).exitCode,
+              ).not.toBe(0);
+            }
+          }
+          const sut = runBoth;
+
+          // Act
+          const { gitRun, result } = await sut(pair, row);
+
+          // Assert
+          expect(gitRun.exitCode).toBe(row.afterStop === undefined ? row.exitCode : 1);
+          if (row.afterStop === undefined) expect(result).toMatchObject(row.verdict);
+          const { labels: oursLabels, ...oursRest } = observed(pair.ours);
+          const { labels: peerLabels, ...peerRest } = observed(pair.peer);
+          expect(oursRest).toEqual(peerRest);
+          expect(distinctCounts(oursLabels).aa ?? 0).toBe(row.labelled);
+          expect(distinctCounts(peerLabels).aa ?? 0).toBe(row.labelled);
+          if (row.exitCode === 1 && row.labelled === 0 && row.shape === 'plain') {
+            expect(stopState(pair.ours).files.aa).toBe('plain x\nours\n');
+          }
+        });
+      });
+
+      if (row.afterStop !== undefined) {
+        describe('When both tools then run the follow-up command', () => {
+          it('Then both refuse or restore alike', async () => {
+            // Arrange
+            const pair = await makePeerPair('merge-add-add');
+            pairs.push(pair);
+            seedAddAdd(pair.peer, row.shape, row.style);
+            await cp(pair.peer, pair.ours, { recursive: true });
+            await runBoth(pair, row);
+            const sut = followed;
+
+            // Act
+            const gitArgs =
+              row.afterStop === 'abort' ? ['merge', '--abort'] : ['commit', '-q', '-m', 'x'];
+            const gitRun = tryRunGitWithExit(['-C', pair.peer, ...gitArgs], { env: COMMIT_ENV });
+            const result = await sut(pair.ours, row);
+
+            // Assert
+            expect(gitRun.exitCode).toBe(row.afterStop === 'abort' ? 0 : 128);
+            if (row.afterStop === 'commit') expect(result).toMatchObject(row.verdict);
+            expect(stopState(pair.ours)).toEqual(stopState(pair.peer));
+            expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+          });
+        });
+      }
+    });
+  },
+);

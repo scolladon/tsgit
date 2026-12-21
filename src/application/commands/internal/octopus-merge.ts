@@ -16,8 +16,10 @@ import {
 import { type OctopusSide, resolveOctopusEntry } from '../../../domain/merge/octopus-entry.js';
 import { unexpectedObjectType } from '../../../domain/objects/error.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/index.js';
+import { emptyBlobOid } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
 import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
+import { hasObject } from '../../primitives/has-object.js';
 import { hashBlob } from '../../primitives/hash-blob.js';
 import { readConflictStyle } from '../../primitives/internal/merge-rename-config.js';
 import { randomSuffix } from '../../primitives/internal/stage-temp-file.js';
@@ -105,6 +107,47 @@ const unpackedFileLabels = (): MergeLabels => {
   return { ours, theirs, base: drawDistinct([ours, theirs]) };
 };
 
+interface ContentSides {
+  readonly base: OctopusSide | undefined;
+  readonly head: OctopusSide;
+  readonly remote: OctopusSide;
+}
+
+const readSides = (ctx: Context, { base, head, remote }: ContentSides) =>
+  Promise.all([
+    blobBytes(ctx, base),
+    blobBytes(ctx, head),
+    blobBytes(ctx, remote),
+    readConflictStyle(ctx),
+  ]);
+
+/** git-merge-one-file reads the empty blob it hashed without writing it: an add/add merges only when the store holds it. */
+const storeHoldsEmptyBlob = (ctx: Context): Promise<boolean> =>
+  hasObject(ctx, emptyBlobOid(ctx.hashConfig));
+
+const mergeLabelled = async (
+  ctx: Context,
+  path: FilePath,
+  sides: ContentSides,
+  [baseBytes, ours, theirs, style]: Awaited<ReturnType<typeof readSides>>,
+): Promise<PathOutcome> => {
+  const labels = unpackedFileLabels();
+  const result = mergeContent(baseBytes, ours, theirs, { labels, conflictStyle: style ?? 'merge' });
+  const bytes = result.status === 'clean' ? result.bytes : result.markedBytes;
+  if (
+    result.status === 'clean' &&
+    sides.base !== undefined &&
+    sides.head.mode === sides.remote.mode
+  ) {
+    return {
+      kind: 'merged',
+      entry: { id: await hashBlob(ctx, bytes), mode: sides.head.mode },
+      unwritten: bytes,
+    };
+  }
+  return { kind: 'conflict', conflict: contentConflict(path, sides, bytes) };
+};
+
 /**
  * `git-merge-one-file`'s content case: `git merge-file` over the three blobs.
  * A missing base, a conflicted merge, or differing modes leave the path
@@ -113,30 +156,13 @@ const unpackedFileLabels = (): MergeLabels => {
 const mergeOneFile = async (
   ctx: Context,
   path: FilePath,
-  sides: {
-    readonly base: OctopusSide | undefined;
-    readonly head: OctopusSide;
-    readonly remote: OctopusSide;
-  },
+  sides: ContentSides,
 ): Promise<PathOutcome> => {
-  const { base, head, remote } = sides;
-  const [baseBytes, ours, theirs, style] = await Promise.all([
-    blobBytes(ctx, base),
-    blobBytes(ctx, head),
-    blobBytes(ctx, remote),
-    readConflictStyle(ctx),
-  ]);
-  const labels = unpackedFileLabels();
-  const result = mergeContent(baseBytes, ours, theirs, { labels, conflictStyle: style ?? 'merge' });
-  const bytes = result.status === 'clean' ? result.bytes : result.markedBytes;
-  if (result.status === 'clean' && base !== undefined && head.mode === remote.mode) {
-    return {
-      kind: 'merged',
-      entry: { id: await hashBlob(ctx, bytes), mode: head.mode },
-      unwritten: bytes,
-    };
+  const read = await readSides(ctx, sides);
+  if (sides.base === undefined && !(await storeHoldsEmptyBlob(ctx))) {
+    return { kind: 'conflict', conflict: contentConflict(path, sides, read[1]) };
   }
-  return { kind: 'conflict', conflict: contentConflict(path, sides, bytes) };
+  return mergeLabelled(ctx, path, sides, read);
 };
 
 const contentConflict = (
