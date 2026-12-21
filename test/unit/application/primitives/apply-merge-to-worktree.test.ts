@@ -3808,6 +3808,154 @@ describe('Given a conflicting merge that deletes the last file of a directory wh
   });
 });
 
+const treeOf = async (
+  ctx: Context,
+  files: Readonly<Record<string, string>>,
+): Promise<{ readonly tree: ObjectId; readonly ids: Readonly<Record<string, ObjectId>> }> => {
+  const ids: Record<string, ObjectId> = {};
+  const dirs = new Map<string, TreeEntry[]>();
+  for (const [path, content] of Object.entries(files)) {
+    const [dir = '', name = ''] = path.split('/');
+    const id = await writeBlob(ctx, content);
+    ids[path] = id;
+    dirs.set(dir, [...(dirs.get(dir) ?? []), treeEntry(FILE_MODE.REGULAR, name as FilePath, id)]);
+  }
+  const roots: TreeEntry[] = [];
+  for (const [dir, entries] of dirs) {
+    roots.push(treeEntry(FILE_MODE.DIRECTORY, dir as FilePath, await treeWith(ctx, entries)));
+  }
+  return { tree: await treeWith(ctx, roots), ids };
+};
+
+const skipped = (path: string, id: ObjectId): IndexEntry => ({
+  ...indexEntry(path, id),
+  flags: { ...STAGE0_FLAGS, skipWorktree: true },
+});
+
+describe('Given a skip-worktree entry at a conflict stop', () => {
+  const BASE = { 'a/keep': 'k\n', 'a/p': 'x\n', 'a/q': 'x\n' };
+  const OURS: Readonly<Record<string, string>> = {
+    'a/keep': 'k ours\n',
+    'a/p': 'x\n',
+    'a/q': 'x\n',
+  };
+  const THEIRS = { 'a/keep': 'k theirs\n', 'a/p': 'y\n', 'a/q': 'x\n' };
+  const SPARSE_CONFIG = '[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = true\n';
+  const BOTH_DIRS = '/*\n!/*/\n/a/\n/b/\n';
+
+  const configure = async (ctx: Context, config: string, patterns: string): Promise<void> => {
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, patterns);
+    invalidateConfigCache(ctx);
+  };
+
+  const stopWith = async (
+    flagged: ReadonlyArray<string>,
+    prepare?: (ctx: Context) => Promise<void>,
+  ) => {
+    const ctx = await buildSeededContext();
+    await prepare?.(ctx);
+    const base = await treeOf(ctx, BASE);
+    const ours = await treeOf(ctx, OURS);
+    const theirs = await treeOf(ctx, THEIRS);
+    if (!flagged.includes('a/keep')) {
+      await ctx.fs.write(`${ctx.layout.workDir}/a/keep`, new TextEncoder().encode('k ours\n'));
+    }
+    await ctx.fs.write(`${ctx.layout.workDir}/a/q`, new TextEncoder().encode('x\n'));
+    const held = (path: string): IndexEntry => {
+      const entry = indexEntry(path, ours.ids[path] as ObjectId);
+      return flagged.includes(path)
+        ? { ...entry, fileSize: OURS[path]?.length ?? 0, flags: skipped(path, entry.id).flags }
+        : entry;
+    };
+    const sut = applyMergeToWorktree;
+    const result = await sut(ctx, {
+      baseTree: base.tree,
+      oursTree: ours.tree,
+      theirsTree: theirs.tree,
+      currentIndex: index(['a/keep', 'a/p', 'a/q'].map(held)),
+    });
+    if (result.kind !== 'conflict') throw new Error(`expected a conflict, got ${result.kind}`);
+    return result.indexEntries;
+  };
+
+  const stageZero = (entries: ReadonlyArray<IndexEntry>, path: string): IndexEntry | undefined =>
+    entries.find((entry) => entry.path === path && entry.flags.stage === 0);
+
+  describe('When a flagged path the incoming side changes is written at a stop, sparse checkout off', () => {
+    it('Then the stage-0 entry keeps the bit and takes the stat of the file written', async () => {
+      // Arrange
+      const flagged = ['a/p'];
+
+      // Act
+      const result = await stopWith(flagged);
+
+      // Assert
+      expect(stageZero(result, 'a/p')?.flags.skipWorktree).toBe(true);
+      expect(stageZero(result, 'a/p')?.fileSize).toBe(2);
+    });
+  });
+
+  describe('When a flagged path the merge leaves alone is at a stop', () => {
+    it('Then it is the prior entry, stat and bit included', async () => {
+      // Arrange
+      const flagged = ['a/q'];
+
+      // Act
+      const result = await stopWith(flagged);
+
+      // Assert
+      expect(stageZero(result, 'a/q')?.flags.skipWorktree).toBe(true);
+      expect(stageZero(result, 'a/q')?.fileSize).toBe(2);
+    });
+  });
+
+  describe('When the conflicted path itself is flagged', () => {
+    it('Then its stages 1 to 3 carry no bit', async () => {
+      // Arrange
+      const flagged = ['a/keep'];
+
+      // Act
+      const result = await stopWith(flagged);
+
+      // Assert
+      const staged = result.filter((entry) => entry.path === 'a/keep' && entry.flags.stage > 0);
+      expect(staged.map((entry) => entry.flags.stage)).toEqual([1, 2, 3]);
+      expect(staged.map((entry) => entry.flags.skipWorktree)).toEqual([false, false, false]);
+    });
+  });
+
+  describe('When sparse checkout is on and the bit was set by hand inside the patterns', () => {
+    it('Then the written path has no bit', async () => {
+      // Arrange
+      const flagged = ['a/p'];
+      const configured = (ctx: Context) => configure(ctx, SPARSE_CONFIG, BOTH_DIRS);
+
+      // Act
+      const result = await stopWith(flagged, configured);
+
+      // Assert
+      expect(stageZero(result, 'a/p')?.flags.skipWorktree).toBe(false);
+    });
+  });
+
+  describe('When no entry is flagged', () => {
+    it('Then the entries match the flagged stop apart from the bit', async () => {
+      // Arrange
+      const flagged = await stopWith(['a/p']);
+
+      // Act
+      const result = await stopWith([]);
+
+      // Assert
+      const shape = (entries: ReadonlyArray<IndexEntry>) =>
+        entries.map(({ path, id, flags }) => [path, id, flags.stage]);
+      expect(shape(result)).toEqual(shape(flagged));
+      expect(result.map((entry) => entry.flags.skipWorktree)).toEqual(result.map(() => false));
+    });
+  });
+});
+
 describe('Given sparse checkout selects b only', () => {
   const CONE_CONFIG = '[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = true\n';
   const B_ONLY = '/*\n!/*/\n/b/\n';
@@ -3818,30 +3966,6 @@ describe('Given sparse checkout selects b only', () => {
     await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, patterns);
     invalidateConfigCache(ctx);
   };
-
-  const treeOf = async (
-    ctx: Context,
-    files: Readonly<Record<string, string>>,
-  ): Promise<{ readonly tree: ObjectId; readonly ids: Readonly<Record<string, ObjectId>> }> => {
-    const ids: Record<string, ObjectId> = {};
-    const dirs = new Map<string, TreeEntry[]>();
-    for (const [path, content] of Object.entries(files)) {
-      const [dir = '', name = ''] = path.split('/');
-      const id = await writeBlob(ctx, content);
-      ids[path] = id;
-      dirs.set(dir, [...(dirs.get(dir) ?? []), treeEntry(FILE_MODE.REGULAR, name as FilePath, id)]);
-    }
-    const roots: TreeEntry[] = [];
-    for (const [dir, entries] of dirs) {
-      roots.push(treeEntry(FILE_MODE.DIRECTORY, dir as FilePath, await treeWith(ctx, entries)));
-    }
-    return { tree: await treeWith(ctx, roots), ids };
-  };
-
-  const skipped = (path: string, id: ObjectId): IndexEntry => ({
-    ...indexEntry(path, id),
-    flags: { ...STAGE0_FLAGS, skipWorktree: true },
-  });
 
   const exists = (ctx: Context, path: string): Promise<boolean> =>
     ctx.fs.exists(`${ctx.layout.workDir}/${path}`);

@@ -1067,11 +1067,472 @@ const INDEXED_ROWS: ReadonlyArray<Row> = INDEXED_CELLS.flatMap((cell) =>
   })),
 );
 
+/* ---- the conflict stops ---- */
+
+const CONFLICT: Row['expected'] = [1, 'conflict'];
+const STASH_STOP: Readonly<Record<string, string>> = { keep: 'k stash\n', p: 'y\n' };
+
+/** `keep` changed by the stash and by main, so applying the stash stops on it. */
+const conflictStash = (
+  dir: string,
+  committed: Readonly<Record<string, string>> = {},
+  stashed: Readonly<Record<string, string>> = STASH_STOP,
+): void => {
+  startRepository(dir);
+  put(dir, 'keep', 'k\n');
+  put(dir, 'p', 'x\n');
+  for (const [name, text] of Object.entries(committed)) put(dir, name, text);
+  commitAll(dir, 'base');
+  for (const [name, text] of Object.entries(stashed)) put(dir, name, text);
+  git(dir, 'stash', 'push', '-q');
+  put(dir, 'keep', 'k main\n');
+  commitAll(dir, 'main');
+};
+
+const flagThenRemove =
+  (...names: ReadonlyArray<string>) =>
+  (dir: string): void => {
+    flag(dir, ...names);
+    for (const name of names) drop(dir, name);
+  };
+
+const assumeThenFlag = (dir: string): void => {
+  git(dir, 'update-index', '--assume-unchanged', 'p');
+  flag(dir, 'p');
+};
+
+interface StopCell {
+  readonly seed: Seed;
+  readonly expected?: Row['expected'];
+  readonly holds?: Readonly<Record<string, string | undefined>>;
+  readonly tags: Readonly<Record<string, string>>;
+}
+
+const stashStop = (
+  label: string,
+  build: (dir: string) => void,
+  afterCopy?: (dir: string) => void,
+): Seed => ({ label, build, ...(afterCopy === undefined ? {} : { afterCopy }) });
+
+const flaggedStashStop = (label: string, hide: (dir: string) => void): Seed =>
+  stashStop(label, (dir) => {
+    conflictStash(dir);
+    hide(dir);
+  });
+
+const afterNarrowing =
+  (narrow: ReadonlyArray<string>) =>
+  (dir: string): void => {
+    conflictStash(dir, { 's/p': 'x\n' }, { keep: 'k stash\n', 's/p': 'y\n' });
+    git(dir, 'sparse-checkout', ...narrow);
+  };
+
+const STASH_STOP_CELLS: ReadonlyArray<StopCell> = [
+  {
+    seed: flaggedStashStop('a stash conflict over a flagged absent path', flagThenRemove('p')),
+    holds: { p: PLAIN_Y },
+    tags: { p: 'S' },
+  },
+  {
+    seed: stashStop('a stash conflict over a flagged clean path', conflictStash, flagP),
+    holds: { p: PLAIN_Y },
+    tags: { p: 'S' },
+  },
+  {
+    seed: stashStop('a stash conflict over a flagged path and a flagged untouched path', (dir) => {
+      conflictStash(dir, { q: 'x\n' });
+      flagThenRemove('p', 'q')(dir);
+    }),
+    holds: { p: PLAIN_Y, q: undefined },
+    tags: { p: 'S', q: 'S' },
+  },
+  {
+    seed: stashStop('a stash conflict beside a flagged untouched path', (dir) => {
+      conflictStash(dir, { q: 'x\n' }, { keep: 'k stash\n' });
+      flagThenRemove('q')(dir);
+    }),
+    tags: { q: 'S' },
+  },
+  {
+    seed: flaggedStashStop(
+      'a stash conflict over a flagged absent conflicted path',
+      flagThenRemove('keep'),
+    ),
+    tags: {},
+  },
+  {
+    seed: stashStop(
+      'a stash conflict over a flagged present conflicted path',
+      conflictStash,
+      (dir) => flag(dir, 'keep'),
+    ),
+    tags: {},
+  },
+  {
+    seed: stashStop(
+      'a stash conflict beside a path outside a cone',
+      afterNarrowing(['set', '--cone', 'other']),
+    ),
+    tags: { 's/p': 'S' },
+  },
+  {
+    seed: stashStop(
+      'a stash conflict beside a path outside a non-cone pattern',
+      afterNarrowing(['set', '--no-cone', '/keep']),
+    ),
+    tags: { 's/p': 'S' },
+  },
+  {
+    seed: stashStop('a stash conflict over a path flagged by hand inside a cone', (dir) => {
+      conflictStash(dir, { 'other/o': 'o\n' });
+      git(dir, 'sparse-checkout', 'set', '--cone', 'other');
+      flagThenRemove('p')(dir);
+    }),
+    tags: { p: 'H' },
+  },
+  {
+    seed: stashStop(
+      'a stash conflict over a path flagged by hand inside a non-cone pattern',
+      (dir) => {
+        conflictStash(dir);
+        git(dir, 'sparse-checkout', 'set', '--no-cone', '/keep', '/p');
+        flagThenRemove('p')(dir);
+      },
+    ),
+    tags: { p: 'H' },
+  },
+  {
+    seed: stashStop('a stash conflict over a flagged path with an edit', conflictStash, (dir) => {
+      flagP(dir);
+      put(dir, 'p', 'local\n');
+    }),
+    expected: stashRefused(['p']),
+    tags: { p: 'S' },
+  },
+  {
+    seed: flaggedStashStop('a stash conflict over a flagged absent assumed path', (dir) => {
+      assumeThenFlag(dir);
+      drop(dir, 'p');
+    }),
+    holds: { p: PLAIN_Y },
+    tags: { p: 'S' },
+  },
+  {
+    seed: stashStop(
+      'a stash conflict over a flagged clean assumed path',
+      conflictStash,
+      assumeThenFlag,
+    ),
+    holds: { p: PLAIN_Y },
+    tags: { p: 'S' },
+  },
+];
+
+const STASH_STOP_ROWS: ReadonlyArray<Row> = STASH_STOP_CELLS.flatMap((cell) =>
+  STASH.map((consumer) => ({
+    seed: cell.seed,
+    consumer,
+    expected: cell.expected ?? CONFLICT,
+    setAside: [],
+    holds: () => cell.holds ?? {},
+    tags: cell.tags,
+  })),
+);
+
+/* ---- the replayed stops ---- */
+
+const trackRemote = (dir: string, branch: string, upstream: string): void => {
+  git(dir, 'config', 'remote.origin.url', PULLED_URL);
+  git(dir, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+  git(dir, 'config', `branch.${branch}.remote`, 'origin');
+  git(dir, 'config', `branch.${branch}.merge`, `refs/heads/${upstream}`);
+  git(dir, 'clone', '-q', '--bare', '.', path.join('.git', PULLED));
+};
+
+const startAtBase = (dir: string): void => {
+  startRepository(dir);
+  put(dir, 'keep', 'k\n');
+  put(dir, 'p', 'x\n');
+  commitAll(dir, 'base');
+};
+
+const branchWith = (dir: string, name: string, files: Readonly<Record<string, string>>): void => {
+  git(dir, 'checkout', '-q', '-b', name);
+  for (const [file, text] of Object.entries(files)) put(dir, file, text);
+  commitAll(dir, name);
+};
+
+const SIDE_FILES = { keep: 'k side\n', p: 'y\n' };
+
+/** `side` changes `keep` and `p`; main changes `keep`; `p` is flagged and removed. */
+const sideAgainstMain = (dir: string): void => {
+  startAtBase(dir);
+  branchWith(dir, 'side', SIDE_FILES);
+  git(dir, 'checkout', '-q', 'main');
+  put(dir, 'keep', 'k main\n');
+  commitAll(dir, 'main');
+  flagThenRemove('p')(dir);
+};
+
+/** `topic` changes `keep` and `p`, main changes `keep`, and topic is checked out. */
+const topicAgainstMain = (dir: string, remote = false): void => {
+  startAtBase(dir);
+  branchWith(dir, 'topic', { keep: 'k t\n', p: 'y\n' });
+  git(dir, 'checkout', '-q', 'main');
+  put(dir, 'keep', 'k main\n');
+  commitAll(dir, 'main');
+  git(dir, 'checkout', '-q', 'topic');
+  if (remote) trackRemote(dir, 'topic', 'main');
+  flagThenRemove('p')(dir);
+};
+
+const mergedTopic = (dir: string): void => {
+  startAtBase(dir);
+  branchWith(dir, 'side', SIDE_FILES);
+  git(dir, 'checkout', '-q', 'main');
+  branchWith(dir, 'topic', { q: 'q\n' });
+  git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'side');
+  git(dir, 'checkout', '-q', 'main');
+  put(dir, 'keep', 'k main\n');
+  commitAll(dir, 'main');
+  git(dir, 'checkout', '-q', 'topic');
+  flagThenRemove('p')(dir);
+};
+
+const virtualBase = (dir: string): void => {
+  startAtBase(dir);
+  branchWith(dir, 'side', { s: 's1\n' });
+  git(dir, 'checkout', '-q', 'main');
+  put(dir, 'm', 'm1\n');
+  commitAll(dir, 'm');
+  git(dir, 'checkout', '-q', 'side');
+  git(dir, 'merge', '-q', '--no-edit', 'main');
+  git(dir, 'checkout', '-q', 'main');
+  git(dir, 'merge', '-q', '--no-edit', 'side^1');
+  git(dir, 'checkout', '-q', 'side');
+  put(dir, 'keep', 'k side\n');
+  put(dir, 'p', 'y\n');
+  commitAll(dir, 'side');
+  git(dir, 'checkout', '-q', 'main');
+  put(dir, 'keep', 'k main\n');
+  commitAll(dir, 'main');
+  flagThenRemove('p')(dir);
+};
+
+const reverting = (dir: string): void => {
+  startAtBase(dir);
+  put(dir, 'keep', 'k2\n');
+  put(dir, 'p', 'y\n');
+  commitAll(dir, 'c');
+  put(dir, 'keep', 'k3\n');
+  commitAll(dir, 'd');
+  flagThenRemove('p')(dir);
+};
+
+const kindOnly = (result: Promise<{ readonly kind: string }>): Promise<Outcome> =>
+  result.then(({ kind }) => ({ kind }));
+
+const REPLAYS = {
+  cherryPick: {
+    command: 'cherry-pick',
+    git: ['cherry-pick', 'side'],
+    run: (repo) => kindOnly(repo.cherryPick.run({ commits: ['side'] })),
+  },
+  revert: {
+    command: 'revert',
+    git: ['revert', '--no-edit', 'HEAD~1'],
+    run: (repo) => kindOnly(repo.revert.run({ commits: ['HEAD~1'] })),
+  },
+  rebase: {
+    command: 'rebase',
+    git: ['rebase', 'main'],
+    run: (repo) => kindOnly(repo.rebase.run({ upstream: 'main' })),
+  },
+  rebaseMerges: {
+    command: 'rebase -r',
+    git: ['rebase', '-r', 'main'],
+    run: (repo) => kindOnly(repo.rebase.run({ upstream: 'main', rebaseMerges: true })),
+  },
+  pullRebase: {
+    ...PULL,
+    command: 'pull --rebase',
+    git: [...PULL_GIT, '--rebase'],
+    run: (repo) => repo.pull({ rebase: true }).then((r) => ({ kind: integrated(r).kind })),
+  },
+  merge: {
+    command: 'merge',
+    git: ['merge', '--no-edit', 'side'],
+    run: (repo) => kindOnly(repo.merge.run({ rev: 'side' })),
+  },
+  pullMerge: {
+    ...PULL,
+    command: 'pull --no-rebase',
+    git: [...PULL_GIT, '--no-rebase', '--no-edit'],
+    run: (repo) => repo.pull({ rebase: false }).then((r) => ({ kind: integrated(r).kind })),
+  },
+} satisfies Record<string, SkippedConsumer>;
+
+const withRemote =
+  (build: (dir: string) => void, branch: string, upstream: string) =>
+  (dir: string): void => {
+    build(dir);
+    trackRemote(dir, branch, upstream);
+  };
+
+type ReplayCase = readonly [label: string, build: (dir: string) => void, SkippedConsumer, string];
+
+const REPLAY_CASES: ReadonlyArray<ReplayCase> = [
+  ['a cherry-pick over a flagged absent path', sideAgainstMain, REPLAYS.cherryPick, 'plain y\n'],
+  ['a revert over a flagged absent path', reverting, REPLAYS.revert, 'plain x\n'],
+  ['a rebase over a flagged absent path', topicAgainstMain, REPLAYS.rebase, PLAIN_Y],
+  ['a rebase merging over a flagged absent path', topicAgainstMain, REPLAYS.rebaseMerges, PLAIN_Y],
+  [
+    'a rebase merging at a merge over a flagged absent path',
+    mergedTopic,
+    REPLAYS.rebaseMerges,
+    PLAIN_Y,
+  ],
+  [
+    'a pull rebasing over a flagged absent path',
+    (dir) => topicAgainstMain(dir, true),
+    REPLAYS.pullRebase,
+    PLAIN_Y,
+  ],
+  ['a merge over a flagged absent path', sideAgainstMain, REPLAYS.merge, PLAIN_Y],
+  ['a merge over a virtual base and a flagged absent path', virtualBase, REPLAYS.merge, PLAIN_Y],
+  [
+    'a pull merging over a flagged absent path',
+    withRemote(sideAgainstMain, 'main', 'side'),
+    REPLAYS.pullMerge,
+    PLAIN_Y,
+  ],
+];
+
+const REPLAY_ROWS: ReadonlyArray<Row> = REPLAY_CASES.map(([label, build, consumer, held]) => ({
+  seed: { label, build },
+  consumer,
+  expected: CONFLICT,
+  setAside: [],
+  holds: () => ({ p: held }),
+  tags: { p: 'S' },
+}));
+
+/* ---- the autostash applies that stop ---- */
+
+/** `u` changes `keep`, so the autostash of a local `keep` edit stops; `p` is staged, flagged and removed. */
+const autostashStop =
+  (conflicted: boolean, shape: Pick<Shape, 'stop' | 'resolved'> = {}, remote = false) =>
+  (dir: string): void => {
+    startRepository(dir);
+    put(dir, 'keep', 'k\n');
+    put(dir, 'p', 'x\n');
+    put(dir, 'c', 'c\n');
+    commitAll(dir, 'base');
+    git(dir, 'checkout', '-q', '-b', 'u');
+    put(dir, 'keep', 'k u\n');
+    if (conflicted) put(dir, 'c', 'theirs\n');
+    commitAll(dir, 'theirs');
+    git(dir, 'checkout', '-q', 'main');
+    put(dir, conflicted ? 'c' : 'o', conflicted ? 'ours\n' : 'o\n');
+    commitAll(dir, 'ours');
+    if (remote) trackRemote(dir, 'main', 'u');
+    put(dir, 'p', 'y\n');
+    git(dir, 'add', 'p');
+    flagThenRemove('p')(dir);
+    put(dir, 'keep', 'k local\n');
+    stopAt(dir, { name: 'stop', history: 'conflicted', ...shape });
+  };
+
+const droppedAfterStop = (dir: string): void => drop(dir, 'p');
+
+const autostashStopRow = (
+  label: string,
+  build: (dir: string) => void,
+  consumer: SkippedConsumer,
+  kind: string,
+  stopped: boolean,
+): Row => ({
+  seed: { label, build, ...(stopped ? { afterCopy: droppedAfterStop } : {}) },
+  consumer,
+  expected: [0, kind],
+  setAside: [],
+  tags: { p: 'S' },
+});
+
+const AUTOSTASH_STOP_ROWS: ReadonlyArray<Row> = [
+  autostashStopRow(
+    'an autostash apply that stops after a merge',
+    autostashStop(false),
+    CONSUMERS.merge,
+    'merge',
+    false,
+  ),
+  autostashStopRow(
+    'an autostash apply that stops after a rebase',
+    autostashStop(false),
+    CONSUMERS.rebase,
+    'rebased',
+    false,
+  ),
+  autostashStopRow(
+    'an autostash apply that stops after an interactive rebase',
+    autostashStop(false),
+    CONSUMERS.interactive,
+    'rebased',
+    false,
+  ),
+  autostashStopRow(
+    'an autostash apply that stops after a pull merging',
+    autostashStop(false, {}, true),
+    CONSUMERS.pullMerging,
+    'merge',
+    false,
+  ),
+  autostashStopRow(
+    'an autostash apply that stops after a pull rebasing',
+    autostashStop(false, {}, true),
+    CONSUMERS.pullRebasing,
+    'rebased',
+    false,
+  ),
+  autostashStopRow(
+    'an autostash apply that stops after a rebase continue',
+    autostashStop(true, { stop: 'rebase', resolved: true }),
+    CONSUMERS.rebaseContinue,
+    'rebased',
+    true,
+  ),
+  autostashStopRow(
+    'an autostash apply that stops after a rebase skip',
+    autostashStop(true, { stop: 'rebase' }),
+    CONSUMERS.rebaseSkip,
+    'rebased',
+    true,
+  ),
+  autostashStopRow(
+    'an autostash apply that stops after a commit',
+    autostashStop(true, { stop: 'merge', resolved: true }),
+    CONSUMERS.commit,
+    'committed',
+    true,
+  ),
+  autostashStopRow(
+    'an autostash apply that stops after a merge continue',
+    autostashStop(true, { stop: 'merge', resolved: true }),
+    CONSUMERS.mergeContinue,
+    'committed',
+    true,
+  ),
+];
+
 const ROWS: ReadonlyArray<Row> = [
   ...MATRIX_ROWS,
   ...AUTOSTASH_ROWS,
   ...SIDE_COPY_ROWS,
   ...INDEXED_ROWS,
+  ...STASH_STOP_ROWS,
+  ...REPLAY_ROWS,
+  ...AUTOSTASH_STOP_ROWS,
 ].filter((row) => POSIX || row.seed.posixOnly !== true);
 
 /* ---- the runner ---- */
@@ -1103,8 +1564,14 @@ const runOurs = async (
   }
 };
 
+/** A pulled merge message names the remote each tool reaches its own way, so the head is compared by what it records. */
+const headWithoutMessage = (dir: string): string =>
+  git(dir, 'cat-file', '-p', 'HEAD').split('\n\n')[0] ?? '';
+
 const stateOf = (consumer: SkippedConsumer, dir: string) => ({
-  ...(consumer.pulled === true ? pullState(dir) : stopState(dir)),
+  ...(consumer.pulled === true
+    ? { ...pullState(dir), head: headWithoutMessage(dir) }
+    : stopState(dir)),
   tags: git(dir, 'ls-files', '-s', '-v'),
 });
 
