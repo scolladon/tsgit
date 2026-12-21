@@ -10,8 +10,13 @@ import {
   resumeNoCommitReplay,
   stopThenRethrow,
   toConflictList,
+  touchAbortSafety,
 } from '../../../../../src/application/commands/internal/replay-sequence.js';
-import { writeSequencerTodo } from '../../../../../src/application/commands/internal/sequencer-state.js';
+import {
+  readAbortSafety,
+  writeAbortSafety,
+  writeSequencerTodo,
+} from '../../../../../src/application/commands/internal/sequencer-state.js';
 import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
@@ -375,6 +380,46 @@ describe('openReplayRun', () => {
         // Assert
         expect(result.ourId).toBe(await headOf(ctx));
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(true);
+      });
+    });
+  });
+});
+
+describe('touchAbortSafety', () => {
+  const STALE = 'a'.repeat(40) as ObjectId;
+  const HEAD = 'b'.repeat(40) as ObjectId;
+
+  describe('Given a sequencer directory holding a stale abort-safety', () => {
+    describe('When the head is touched', () => {
+      it('Then abort-safety names that head', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await writeAbortSafety(ctx, STALE);
+        const sut = touchAbortSafety;
+
+        // Act
+        await sut(ctx, HEAD);
+
+        // Assert
+        expect(await readAbortSafety(ctx)).toBe(HEAD);
+      });
+    });
+  });
+
+  describe('Given no sequencer directory', () => {
+    describe('When the head is touched', () => {
+      it('Then no sequencer directory appears', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const sut = touchAbortSafety;
+
+        // Act
+        await sut(ctx, HEAD);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
       });
     });
   });

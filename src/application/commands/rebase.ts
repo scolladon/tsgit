@@ -165,7 +165,7 @@ import {
   writeRescheduledLine,
   writeRescheduledPick,
 } from './internal/rebase-state.js';
-import { toConflictList } from './internal/replay-sequence.js';
+import { toConflictList, touchAbortSafety } from './internal/replay-sequence.js';
 import {
   attemptCheckoutWorktreeToCommit,
   checkoutWorktreeToCommit,
@@ -739,6 +739,23 @@ interface LinePosition {
   readonly rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>;
 }
 
+/** The head a pick leaves behind; a refused pick leaves git's abort-safety where it was. */
+const headAfterPick = (outcome: ReplayOutcome, before: ObjectId): ObjectId | undefined => {
+  if (outcome.kind === 'committed') return outcome.id;
+  return outcome.kind === 'conflict' || outcome.kind === 'empty' ? before : undefined;
+};
+
+/** git's pick ends by moving a sequencer's abort-safety to HEAD, whoever wrote that sequencer. */
+const settleAbortSafety = async (
+  ctx: Context,
+  before: ObjectId,
+  outcome: ReplayOutcome,
+): Promise<ReplayOutcome> => {
+  const head = headAfterPick(outcome, before);
+  if (head !== undefined) await touchAbortSafety(ctx, head);
+  return outcome;
+};
+
 /** Run one todo line on the detached HEAD `cur`. */
 const replayLine = async (
   ctx: Context,
@@ -757,7 +774,8 @@ const replayLine = async (
       : outcome;
   }
   const cData = await readCommitData(ctx, line.oid);
-  if (line.action !== 'merge') return replayOne(ctx, line.oid, cData, cur, rc);
+  if (line.action !== 'merge')
+    return settleAbortSafety(ctx, cur, await replayOne(ctx, line.oid, cData, cur, rc));
   const step = {
     source: line.oid,
     original: cData,

@@ -134,8 +134,7 @@ const MERGE_STATES: ReadonlyArray<StateName> = [
   'mas',
 ];
 const PULL_REBASE_STATES = MERGE_STATES.filter(
-  (state) =>
-    state !== 'rvr' && state !== 'cpr' && state !== 'sequenceDone' && state !== 'sequenceBare',
+  (state) => state !== 'rvr' && state !== 'cpr' && state !== 'sequenceDone',
 );
 
 const pullPeer = (repo: Repository, rebase: boolean) =>

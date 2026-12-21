@@ -171,6 +171,11 @@ export const clearPickStopState = async (ctx: Context): Promise<void> => {
   await clearMergeMsg(ctx);
 };
 
+/** git's `update_abort_safety_file`: HEAD goes to abort-safety when a sequencer directory exists, else nothing. */
+export const touchAbortSafety = async (ctx: Context, head: ObjectId): Promise<void> => {
+  if (await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)) await writeAbortSafety(ctx, head);
+};
+
 /** git moves a sequencer's abort-safety to each commit a single run makes beside a sequencer it did not write. */
 export const advanceAbortSafety = async (
   ctx: Context,
@@ -178,7 +183,7 @@ export const advanceAbortSafety = async (
   head: ObjectId,
 ): Promise<void> => {
   if (seq.multiPick) return;
-  if (await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)) await writeAbortSafety(ctx, head);
+  await touchAbortSafety(ctx, head);
 };
 
 /** git's `create_seq_dir`: a new sequence refuses while `sequencer/todo` names a command. */
