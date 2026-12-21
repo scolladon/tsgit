@@ -102,6 +102,7 @@ const drawDistinct = (taken: ReadonlyArray<string>): string => {
 
 /** git-merge-one-file's labels: the names of the three mkstemp files git unpack-file makes, which never coincide. */
 const unpackedFileLabels = (): MergeLabels => {
+  // Stryker disable next-line ArrayDeclaration: equivalent — every label starts with `.merge_file_`, so no taken name it could list matches one
   const ours = drawDistinct([]);
   const theirs = drawDistinct([ours]);
   return { ours, theirs, base: drawDistinct([ours, theirs]) };

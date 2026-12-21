@@ -210,6 +210,29 @@ describe('Given f rewritten with the same bytes later', () => {
   });
 });
 
+describe('Given f rewritten with the same bytes later and no racy entry', () => {
+  describe('When the index is written if able with the lock and the refreshed entries', () => {
+    it('Then f carries its new mtime', async () => {
+      // Arrange — an index written after f leaves no entry racy
+      const ctx = await committedRepo();
+      vi.setSystemTime(T0 + 5_000);
+      await flagF(ctx, {});
+      const before = await entryF(ctx);
+      await touchF(ctx);
+      const index = await readIndex(ctx);
+      const { refreshed, verified } = await refreshedIndex(ctx, index);
+      const lock = await acquireIndexLock(ctx);
+
+      // Act
+      const sut = updateIndexIfAble;
+      await sut(lock, index, refreshed, verified);
+
+      // Assert
+      expect((await entryF(ctx)).mtimeSeconds).toBeGreaterThan(before.mtimeSeconds);
+    });
+  });
+});
+
 describe('Given an entry racy against the index mtime and nothing refreshed', () => {
   describe('When the index is written if able', () => {
     it('Then the index file is rewritten', async () => {

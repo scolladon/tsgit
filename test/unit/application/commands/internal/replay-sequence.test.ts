@@ -5,6 +5,7 @@ import { add } from '../../../../../src/application/commands/add.js';
 import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
 import {
+  advanceAbortSafety,
   openReplayRun,
   type ReplayCommand,
   refusePickThenRethrow,
@@ -453,4 +454,33 @@ describe('touchAbortSafety', () => {
       });
     });
   });
+});
+
+describe('advanceAbortSafety', () => {
+  const STALE = 'a'.repeat(40) as ObjectId;
+  const HEAD = 'b'.repeat(40) as ObjectId;
+
+  describe.each([
+    ['a single run', false, HEAD],
+    ['a multi-pick run', true, STALE],
+  ] as const)(
+    'Given %s beside a sequencer holding a stale abort-safety',
+    (_label, multiPick, expected) => {
+      describe('When a commit advances it', () => {
+        it(`Then abort-safety names ${multiPick ? 'the stale commit' : 'the new head'}`, async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await init(ctx);
+          await writeAbortSafety(ctx, STALE);
+          const sut = advanceAbortSafety;
+
+          // Act
+          await sut(ctx, { multiPick, sequenceHead: STALE }, HEAD);
+
+          // Assert
+          expect(await readAbortSafety(ctx)).toBe(expected);
+        });
+      });
+    },
+  );
 });
