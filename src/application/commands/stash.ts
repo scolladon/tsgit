@@ -1550,7 +1550,11 @@ const settleCleanIndex = async (
     await reinstateIndex(ctx, lock, { stagedTree, writtenIndex });
     return;
   }
-  const checkedOut = await checkOutSkippedChanges(ctx, newIndexEntries, currentIndex.entries);
+  const { entries: checkedOut } = await checkOutSkippedChanges(
+    ctx,
+    newIndexEntries,
+    currentIndex.entries,
+  );
   const { entries, restagedPaths } = unstageChangesUnlessNew(checkedOut, currentIndex.entries);
   await lock.commit(entries, 'replace', { restagedPaths });
 };
