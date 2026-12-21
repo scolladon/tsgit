@@ -79,7 +79,6 @@ import {
   buildCheckinAttributeProvider,
 } from '../primitives/internal/read-gitattributes.js';
 import { assertBigFileThresholdValid } from '../primitives/internal/repo-settings-gate.js';
-import { assertNoRefusingMarker } from '../primitives/internal/repo-state.js';
 import {
   createLeadingPathScanner,
   type LeadingPathScanner,
@@ -261,8 +260,7 @@ const addInScope = async (
 ): Promise<AddResult> => {
   await assertOperationalRepository(ctx);
   requireWorkTree(ctx, 'add');
-  // git's add checks no marker: staging resolved files is the way forward of every operation.
-  await assertNoRefusingMarker(ctx, 'add');
+  // git's add checks no operation marker: staging resolved files is the way forward of every operation.
   // Build the attribute provider ONCE per add invocation; a runner-less
   // context builds it only when a driver is required.
   const scope = await buildConversionScope(ctx);

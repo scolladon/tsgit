@@ -62,7 +62,6 @@ import { joinPathSegment } from '../primitives/internal/join-path-segment.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
 import { lazily } from '../primitives/internal/lazily.js';
 import { buildCheckinAttributeProvider } from '../primitives/internal/read-gitattributes.js';
-import { assertNoRefusingMarker } from '../primitives/internal/repo-state.js';
 import {
   beyondSymlink,
   createLeadingPathScanner,
@@ -164,7 +163,6 @@ export const mv = async (
 ): Promise<MvResult> => {
   await assertOperationalRepository(ctx);
   requireWorkTree(ctx, 'mv');
-  await assertNoRefusingMarker(ctx, 'mv');
   const request = parseRequest(sources, destination);
   const lock = await acquireIndexLock(ctx);
   try {

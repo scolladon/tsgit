@@ -14,10 +14,16 @@ import { readDeclaredObjectHeader } from '../read-object.js';
 import { MAX_GITIGNORE_BYTES } from '../types.js';
 import { undefinedWhenBlobAbsent } from './absent-blob.js';
 import { joinPath } from './join-working-tree-path.js';
-import { expandUserPath, loadCappedUtf8 } from './read-capped-file.js';
+import { expandUserPath, loadCappedUtf8, sanitizedErrorPath } from './read-capped-file.js';
 import { requireWorkTree } from './repo-state.js';
 
 export type IgnoreParseOptions = { readonly caseFold?: boolean };
+
+const GITIGNORE_FILE = '.gitignore';
+
+/** The `.gitignore` path of a directory relative to the working tree; `''` is the root. */
+export const gitignorePathOf = (dir: FilePath | ''): string =>
+  dir === '' ? GITIGNORE_FILE : `${dir}/${GITIGNORE_FILE}`;
 
 /**
  * Load and parse the `.gitignore` file in a directory relative to the
@@ -29,10 +35,7 @@ export const readGitignore = async (
   dir: FilePath | '',
   options: IgnoreParseOptions = {},
 ): Promise<IgnoreRuleset | undefined> => {
-  const path = joinPath(
-    requireWorkTree(ctx, 'readGitignore'),
-    dir === '' ? '.gitignore' : `${dir}/.gitignore`,
-  );
+  const path = joinPath(requireWorkTree(ctx, 'readGitignore'), gitignorePathOf(dir));
   return loadAndParse(ctx, path, options);
 };
 
@@ -71,8 +74,6 @@ const loadAndParse = async (
   const text = await loadCappedUtf8(ctx, path, MAX_GITIGNORE_BYTES, gitignoreFileTooLarge);
   return text === undefined ? undefined : parseGitignore(text, options);
 };
-
-const GITIGNORE_FILE = '.gitignore';
 
 const INDEX_MISSING_CODES = new Set([
   'FILE_NOT_FOUND',
@@ -120,7 +121,11 @@ export const readGitignoreBlob = (
   undefinedWhenBlobAbsent(async () => {
     const { declaredSize } = await readDeclaredObjectHeader(ctx, id);
     if (declaredSize > MAX_GITIGNORE_BYTES) {
-      throw gitignoreFileTooLarge(GITIGNORE_FILE as FilePath, declaredSize, MAX_GITIGNORE_BYTES);
+      throw gitignoreFileTooLarge(
+        sanitizedErrorPath(GITIGNORE_FILE),
+        declaredSize,
+        MAX_GITIGNORE_BYTES,
+      );
     }
     return parseGitignore(decode((await readBlob(ctx, id)).content), options);
   });

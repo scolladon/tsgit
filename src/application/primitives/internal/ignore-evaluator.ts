@@ -12,6 +12,7 @@ import { readConfig } from '../config-read.js';
 import type { IgnorePredicate } from './ignore-predicate.js';
 import { lazily } from './lazily.js';
 import {
+  gitignorePathOf,
   readGitignore,
   readGitignoreBlob,
   readGlobalExcludes,
@@ -62,7 +63,7 @@ const readFromIndex = async (
   dir: FilePath | '',
   caseFold: boolean,
 ): Promise<IgnoreRuleset | undefined> => {
-  const id = (await skipped()).get(dir === '' ? '.gitignore' : `${dir}/.gitignore`);
+  const id = (await skipped()).get(gitignorePathOf(dir));
   return id === undefined ? undefined : readGitignoreBlob(ctx, id, { caseFold });
 };
 

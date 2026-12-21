@@ -24,7 +24,6 @@ import {
 import type { Context } from '../../ports/context.js';
 import { enableWorktreeConfig } from '../primitives/internal/enable-worktree-config.js';
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
-import { assertNoRefusingMarker } from '../primitives/internal/repo-state.js';
 import {
   loadSparseMatcher,
   readSparseMatchOptions,
@@ -86,7 +85,6 @@ const assertSparseReady = async (ctx: Context): Promise<void> => {
   await assertOperationalRepository(ctx);
   await assertRepoSettingsValid(ctx);
   requireWorkTree(ctx, 'sparse-checkout');
-  await assertNoRefusingMarker(ctx, 'sparse-checkout');
 };
 
 const COMMENT_MARK = '#';

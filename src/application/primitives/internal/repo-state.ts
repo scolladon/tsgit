@@ -692,8 +692,7 @@ const PENDING_MARKERS: ReadonlyArray<{
 ];
 
 /** A command that refuses to start under some in-progress operation markers. */
-export type MarkerGuardedCommand =
-  'merge' | 'pull' | 'rebase' | 'mv' | 'sparse-checkout' | 'add' | 'replay';
+export type MarkerGuardedCommand = 'merge' | 'pull' | 'rebase' | 'replay';
 
 const MARKER_PRESENT: Readonly<Record<PendingOperation, (ctx: Context) => Promise<boolean>>> = {
   [MERGE]: markerProbe(MERGE_HEAD),
@@ -703,14 +702,11 @@ const MARKER_PRESENT: Readonly<Record<PendingOperation, (ctx: Context) => Promis
   [AM]: amInProgress,
 };
 
-/** git's per-command marker checks, in git's order; a command git never checks refuses none. */
+/** git's per-command marker checks, in git's order. */
 const REFUSING_MARKERS: Readonly<Record<MarkerGuardedCommand, ReadonlyArray<PendingOperation>>> = {
   merge: [MERGE, CHERRY_PICK],
   pull: [MERGE],
   rebase: [AM, REBASE],
-  mv: [],
-  'sparse-checkout': [],
-  add: [],
   replay: [REBASE],
 };
 

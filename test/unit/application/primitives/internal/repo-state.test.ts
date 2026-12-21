@@ -100,9 +100,6 @@ const REFUSED_BY: Readonly<Record<MarkerGuardedCommand, ReadonlyArray<PendingOpe
   merge: ['merge', 'cherry-pick'],
   pull: ['merge'],
   rebase: ['am', 'rebase'],
-  mv: [],
-  'sparse-checkout': [],
-  add: [],
   replay: ['rebase'],
 };
 
