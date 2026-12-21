@@ -34,6 +34,7 @@ import {
   LEAVING,
   LEAVING_DEEP,
   onThisPlatform,
+  rawBits,
   rowsOn,
   rowsWith,
   type SeedCache,
@@ -206,10 +207,49 @@ const MODIFIED_BYTES = 'mod\n';
 const holdsObject = (repo: string, id: string): boolean =>
   tryRunGitWithExit(['-C', repo, 'cat-file', '-e', id]).exitCode === 0;
 
-const idOfBytes = (repo: string): string =>
-  tryRunGitWithExit(['-C', repo, 'hash-object', '--stdin'], {
-    input: MODIFIED_BYTES,
-  }).stdout.trim();
+const idOfBytes = (repo: string, bytes: string): string =>
+  tryRunGitWithExit(['-C', repo, 'hash-object', '--stdin'], { input: bytes }).stdout.trim();
+
+interface HandFlaggedRow {
+  readonly row: TwinRow;
+  /** Bytes the verb deletes with no object holding them, in both tools. */
+  readonly lostBytes?: string;
+}
+
+const handFlagged = (
+  rows: ReadonlyArray<TwinRow>,
+  lostBytes?: string,
+): ReadonlyArray<HandFlaggedRow> =>
+  rows.map((row) => (lostBytes === undefined ? { row } : { row, lostBytes }));
+
+const HAND_FLAGGED_ROWS: ReadonlyArray<HandFlaggedRow> = [
+  ...handFlagged(rowsOn([[COMMANDS.setCone, 'full']], ['handFlagged'], 'settled')),
+  ...handFlagged(rowsOn([[COMMANDS.setCone, 'full']], ['handFlaggedForged'], 'settled'), 'O2\n'),
+  ...handFlagged(
+    rowsOn(
+      [
+        [COMMANDS.setCone, 'full'],
+        [COMMANDS.setNonCone, 'full'],
+      ],
+      ['handFlaggedInside'],
+      'settled',
+    ),
+  ),
+  ...handFlagged(
+    rowsOn(
+      [
+        [COMMANDS.setCone, 'wide'],
+        [COMMANDS.setNonCone, 'nonConeWide'],
+      ],
+      ['handFlagged', 'handFlaggedModified'],
+      'settled',
+    ),
+  ),
+].filter(({ row }) => onThisPlatform(row));
+
+const HAND_FLAGGED_LOST_ROWS = HAND_FLAGGED_ROWS.flatMap(({ row, lostBytes }) =>
+  lostBytes === undefined ? [] : [{ row, lostBytes }],
+);
 
 const WRITER_ROW: TwinRow = {
   label: 'writers, assume-unchanged and edited, reset --mixed',
@@ -273,7 +313,7 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout flag-out interop', { timeout: 6
         expect(result.tsgit.kind).toBe('resolved');
         expect(existsSync(join(result.gitRepo, 'other'))).toBe(false);
         expect(existsSync(join(result.tsgitRepo, 'other'))).toBe(false);
-        const id = idOfBytes(result.gitRepo);
+        const id = idOfBytes(result.gitRepo, MODIFIED_BYTES);
         expect(holdsObject(result.gitRepo, id)).toBe(false);
         expect(holdsObject(result.tsgitRepo, id)).toBe(false);
       });
@@ -327,6 +367,42 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout flag-out interop', { timeout: 6
         expect(result.git.exitCode).toBe(0);
         expect(result.tsgit.kind).toBe('resolved');
         expect(await flagOutState(result.tsgitRepo)).toEqual(await flagOutState(result.gitRepo));
+      });
+    });
+  });
+
+  describe.each(HAND_FLAGGED_ROWS)('Given $row.label', ({ row }) => {
+    describe('When both tools run the verb over the hand-set bit', () => {
+      it('Then the work tree, the index, the stored bits and the report match git', async () => {
+        // Arrange
+        const sut = cache;
+
+        // Act
+        const result = await sut.run(row);
+
+        // Assert
+        expect(result.git.exitCode).toBe(0);
+        expect(result.tsgit.kind).toBe('resolved');
+        expect(sparseReport(result.tsgit)).toEqual(gitReport(result.git.stderr));
+        expect(await flagOutState(result.tsgitRepo)).toEqual(await flagOutState(result.gitRepo));
+        expect(rawBits(result.tsgitRepo)).toEqual(rawBits(result.gitRepo));
+      });
+    });
+  });
+
+  describe.each(HAND_FLAGGED_LOST_ROWS)('Given $row.label', ({ row, lostBytes }) => {
+    describe('When both tools run the verb over the forged file', () => {
+      it('Then no object holds the deleted bytes in either tool', async () => {
+        // Arrange
+        const sut = cache;
+
+        // Act
+        const result = await sut.run(row);
+
+        // Assert
+        const id = idOfBytes(result.gitRepo, lostBytes);
+        expect(holdsObject(result.gitRepo, id)).toBe(false);
+        expect(holdsObject(result.tsgitRepo, id)).toBe(false);
       });
     });
   });

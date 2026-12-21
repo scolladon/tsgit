@@ -460,8 +460,41 @@ const expectNarrowedFile =
     await write(repo, OTHER_FILE, body);
   };
 
+const flagOtherByHand: Step = (repo) => {
+  gitIn(repo, ['update-index', '--skip-worktree', OTHER_FILE]);
+  return Promise.resolve();
+};
+
+/** The bit set by hand on a present file, then the file edited in place. */
+const flaggedThen =
+  (edit: Step): Step =>
+  async (repo) => {
+    await flagOtherByHand(repo);
+    await edit(repo);
+  };
+
+/** Same size and same whole-second mtime as the recorded file, under the minimal stat check. */
+const flaggedForged: Step = async (repo) => {
+  gitIn(repo, ['config', 'core.checkStat', 'minimal']);
+  await flagOtherByHand(repo);
+  const { atime, mtime } = await lstat(otherFile(repo));
+  await write(repo, OTHER_FILE, 'O2\n');
+  await utimes(otherFile(repo), atime, mtime);
+};
+
+const flaggedInside: Step = async (repo) => {
+  gitIn(repo, ['update-index', '--skip-worktree', 'dir/d']);
+  await write(repo, 'dir/d', 'modified\n');
+};
+
 export const STATES = {
   fresh: noChange,
+  handFlagged: flagOtherByHand,
+  handFlaggedTouched: flaggedThen(touchOther),
+  handFlaggedRewritten: flaggedThen((repo) => write(repo, OTHER_FILE, 'o2\n')),
+  handFlaggedModified: flaggedThen((repo) => write(repo, OTHER_FILE, 'modified\n')),
+  handFlaggedForged: flaggedForged,
+  handFlaggedInside: flaggedInside,
   racy: async (repo) => {
     await write(repo, OTHER_FILE, 'o2\n');
     refresh(repo);
@@ -1043,3 +1076,9 @@ export const flagOutState = async (repo: string): Promise<FlagOutState> => ({
   diffFiles: namesOf(gitIn(repo, ['diff-files', '--name-only'])),
   refreshed: await refreshedOf(repo),
 });
+
+/** `ls-files -v` with git's read clear turned off by the config, so a present file shows the bit as stored. */
+export const rawBits = (repo: string): ReadonlyArray<string> =>
+  gitIn(repo, ['-c', 'sparse.expectFilesOutsideOfPatterns=true', 'ls-files', '-v'])
+    .split('\n')
+    .filter((line) => line !== '');
