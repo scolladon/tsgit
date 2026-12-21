@@ -9,6 +9,7 @@ import { init } from '../../../../src/application/commands/init.js';
 import { treeOf as commitTreeOf } from '../../../../src/application/commands/internal/history-rewrite.js';
 import { asMergeDirtyError } from '../../../../src/application/commands/internal/merge-dirty-error.js';
 import {
+  attemptNonConflictTree,
   buildConflictIndexEntries,
   withHandSetFlags,
   writeOutcomeToTree,
@@ -62,7 +63,7 @@ import * as writeTreeMod from '../../../../src/application/primitives/write-tree
 import { checkoutOverwriteDirty } from '../../../../src/domain/commands/error.js';
 import { DEFAULT_MAX_TREE_DEPTH } from '../../../../src/domain/diff/flat-tree.js';
 import { TsgitError } from '../../../../src/domain/error.js';
-import { STAGE0_FLAGS } from '../../../../src/domain/git-index/index.js';
+import { type IndexEntry, STAGE0_FLAGS } from '../../../../src/domain/git-index/index.js';
 import {
   NO_PARSER_OFFSET,
   posixIndexPathRules,
@@ -9562,6 +9563,202 @@ describe('merge — a conflicted file whose result is our own entry', () => {
         expect(result.kind).toBe('conflict');
         expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/c`)).toContain('<<<<<<<');
         expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('A');
+      });
+    });
+  });
+});
+
+describe('merge start refresh', () => {
+  const START = 1_700_000_000_000;
+  const LATER_MS = 10_000;
+  const COMMIT_ID = /^[0-9a-f]{40}$/;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const write = (ctx: Context, name: string, text: string): Promise<void> =>
+    ctx.fs.writeUtf8(`${ctx.layout.workDir}/${name}`, text);
+
+  /** `main` holds f and g; `feature` is one commit ahead with h, so a merge of it fast-forwards. */
+  const settledRepo = async (): Promise<Context> => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(START);
+    const ctx = createMemoryContext();
+    await init(ctx);
+    await write(ctx, 'f', 'v1\n');
+    await write(ctx, 'g', 'g1\n');
+    await add(ctx, ['f', 'g']);
+    await commit(ctx, { message: 'base', author, committer: author });
+    await branchCreate(ctx, { name: 'feature' });
+    await checkout(ctx, { rev: 'feature' });
+    await write(ctx, 'h', 'h\n');
+    await add(ctx, ['h']);
+    await commit(ctx, { message: 'ahead', author, committer: author });
+    await checkout(ctx, { rev: 'main' });
+    return ctx;
+  };
+
+  /** Rewrites f with the same bytes ten seconds on: only its stat data drifts. */
+  const driftF = async (ctx: Context): Promise<void> => {
+    vi.setSystemTime(START + LATER_MS);
+    await write(ctx, 'f', 'v1\n');
+  };
+
+  const mtimeOfF = async (ctx: Context): Promise<number> => {
+    invalidateIndexCache(ctx);
+    const found = (await readIndex(ctx)).entries.find((entry) => entry.path === 'f');
+    if (found === undefined) throw new Error('f is not tracked');
+    return found.mtimeSeconds;
+  };
+
+  const workDirOf = (ctx: Context): string => {
+    const { workDir } = ctx.layout;
+    if (workDir === undefined) throw new Error('the repository has no work tree');
+    return workDir;
+  };
+
+  const IDENTITIES = { author, committer: author };
+
+  const treesOf = async (ctx: Context) => ({
+    target: await commitTreeOf(ctx, await resolveRef(ctx, 'refs/heads/feature' as RefName)),
+    head: await commitTreeOf(ctx, await resolveRef(ctx, 'HEAD' as RefName)),
+  });
+
+  const writeTreeOf = async (ctx: Context, basis?: 'as-written' | 'refreshed') => {
+    const { target, head } = await treesOf(ctx);
+    const sut = attemptNonConflictTree;
+    const result = await sut(ctx, target, head, 'leave', basis);
+    if (result.kind !== 'written') throw new Error('the write was refused');
+    return result.entries;
+  };
+
+  const mtimeIn = (entries: ReadonlyArray<IndexEntry>): number => {
+    const found = entries.find((entry) => entry.path === 'f');
+    if (found === undefined) throw new Error('f is not written');
+    return found.mtimeSeconds;
+  };
+
+  describe('Given f drifted and a target tree that adds h', () => {
+    describe('When the non-conflict tree is written with basis refreshed', () => {
+      it('Then the returned f entry carries its new stat', async () => {
+        // Arrange
+        const ctx = await settledRepo();
+        await driftF(ctx);
+
+        // Act
+        const result = await writeTreeOf(ctx, 'refreshed');
+
+        // Assert
+        expect(mtimeIn(result)).toBe((START + LATER_MS) / 1000);
+      });
+    });
+
+    describe('When the non-conflict tree is written with the default basis', () => {
+      it('Then the returned f entry keeps the stat as read', async () => {
+        // Arrange
+        const ctx = await settledRepo();
+        await driftF(ctx);
+
+        // Act
+        const result = await writeTreeOf(ctx);
+
+        // Assert
+        expect(mtimeIn(result)).toBe(START / 1000);
+      });
+    });
+  });
+
+  describe('Given f drifted and an ancestor target', () => {
+    describe('When merge fast-forwards', () => {
+      it('Then the index on disk carries the new stat of f', async () => {
+        // Arrange
+        const ctx = await settledRepo();
+        await driftF(ctx);
+
+        // Act
+        const sut = mergeRun;
+        const result = await sut(ctx, { rev: 'feature', author });
+
+        // Assert
+        expect(result.kind).toBe('fast-forward');
+        expect(await mtimeOfF(ctx)).toBe((START + LATER_MS) / 1000);
+      });
+    });
+
+    describe('When the fast-forward is refused over an untracked file in the way', () => {
+      it('Then the index on disk keeps the drifted stat of f', async () => {
+        // Arrange
+        const ctx = await settledRepo();
+        await driftF(ctx);
+        await write(ctx, 'h', 'untracked\n');
+
+        // Act
+        const sut = mergeRun;
+        const result = sut(ctx, { rev: 'feature', author });
+
+        // Assert
+        await expect(result).rejects.toMatchObject({
+          data: { code: 'WORKING_TREE_DIRTY', untracked: ['h'] },
+        });
+        expect(await mtimeOfF(ctx)).toBe(START / 1000);
+      });
+    });
+  });
+
+  describe('Given f drifted and g modified', () => {
+    describe('When the snapshot is taken', () => {
+      it('Then it returns a stash id and the index on disk carries the new stat of f', async () => {
+        // Arrange
+        const ctx = await settledRepo();
+        await driftF(ctx);
+        await write(ctx, 'g', 'edited\n');
+
+        // Act
+        const sut = stashMod.snapshotLocalChanges;
+        const result = await sut(ctx, workDirOf(ctx), IDENTITIES);
+
+        // Assert
+        expect(result).toMatch(COMMIT_ID);
+        expect(await mtimeOfF(ctx)).toBe((START + LATER_MS) / 1000);
+      });
+    });
+  });
+
+  describe('Given only f drifted', () => {
+    describe('When the snapshot is taken', () => {
+      it('Then it returns undefined and the index on disk carries the new stat of f', async () => {
+        // Arrange
+        const ctx = await settledRepo();
+        await driftF(ctx);
+
+        // Act
+        const sut = stashMod.snapshotLocalChanges;
+        const result = await sut(ctx, workDirOf(ctx), IDENTITIES);
+
+        // Assert
+        expect(result).toBeUndefined();
+        expect(await mtimeOfF(ctx)).toBe((START + LATER_MS) / 1000);
+      });
+    });
+  });
+
+  describe('Given nothing drifted and nothing racy', () => {
+    describe('When the snapshot is taken', () => {
+      it('Then it returns undefined and the index bytes are unchanged', async () => {
+        // Arrange
+        const ctx = await settledRepo();
+        vi.setSystemTime(START + LATER_MS);
+        const indexPath = `${ctx.layout.gitDir}/index`;
+        const before = await ctx.fs.read(indexPath);
+
+        // Act
+        const sut = stashMod.snapshotLocalChanges;
+        const result = await sut(ctx, workDirOf(ctx), IDENTITIES);
+
+        // Assert
+        expect(result).toBeUndefined();
+        expect(await ctx.fs.read(indexPath)).toEqual(before);
       });
     });
   });

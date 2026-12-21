@@ -16,6 +16,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -24,9 +25,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { MergeRunInput } from '../../src/application/commands/merge.js';
 import { TsgitError } from '../../src/domain/error.js';
-import { openRepository } from '../../src/index.node.js';
+import { type OpenNodeRepositoryOptions, openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
+import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE, git, runGit, tryRunGit, tryRunGitWithExit } from './interop-helpers.js';
 import { statObservables } from './stat-observables.js';
 
@@ -45,7 +48,16 @@ const STATE_FILES = [
 ];
 
 type StateName =
-  'plain' | 'mergeCommit' | 'cherryStop' | 'cherryResolved' | 'revertStop' | 'revertResolved';
+  | 'plain'
+  | 'mergeCommit'
+  | 'cherryStop'
+  | 'cherryResolved'
+  | 'revertStop'
+  | 'revertResolved'
+  | 'mergeStop'
+  | 'mergeResolved'
+  | 'pulled'
+  | 'super';
 
 type Verdict = readonly [exitCode: number, outcome: string | object];
 
@@ -56,6 +68,9 @@ interface Row {
   readonly run: (repo: Repository) => Promise<string>;
   readonly verdict: (dir: string) => Verdict;
   readonly afterCopy?: (dir: string) => void;
+  /** The repository inside the copy that is drifted, run and compared; the copy itself by default. */
+  readonly within?: string;
+  readonly open?: (dir: string) => OpenNodeRepositoryOptions;
 }
 
 let root: string;
@@ -88,6 +103,10 @@ const buildBranches = (dir: string): void => {
   commitAll(dir, 'ours');
   put(dir, { c: 'later\n' });
   commitAll(dir, 'later');
+  git(dir, 'checkout', '-q', '-b', 'ff');
+  put(dir, { f: 'f\n' });
+  commitAll(dir, 'ff');
+  git(dir, 'checkout', '-q', 'main');
 };
 
 const stopAndResolve = (dir: string, stop: ReadonlyArray<string>, resolved: boolean): void => {
@@ -96,6 +115,18 @@ const stopAndResolve = (dir: string, stop: ReadonlyArray<string>, resolved: bool
   put(dir, { c: 'resolved\n' });
   git(dir, 'add', 'c');
 };
+
+const PULLED = 'pulled.git';
+const PULLED_URL = `https://example.com/${PULLED}`;
+const PULL_CONFIG = [
+  ['remote.origin.url', PULLED_URL],
+  ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
+  ['branch.main.remote', 'origin'],
+  ['branch.main.merge', 'refs/heads/u3'],
+] as const;
+const SUBMODULE = 'sub';
+/** A pulled merge names the remote in its message: git the rewritten address, tsgit the configured one. */
+const PULLED_REMOTE = / of \S*pulled\S*/;
 
 const PREPARE: Readonly<Record<StateName, (dir: string) => void>> = {
   plain: () => undefined,
@@ -108,12 +139,16 @@ const PREPARE: Readonly<Record<StateName, (dir: string) => void>> = {
   cherryResolved: (dir) => stopAndResolve(dir, ['cherry-pick', 'u'], true),
   revertStop: (dir) => stopAndResolve(dir, ['revert', '--no-edit', 'HEAD~1'], false),
   revertResolved: (dir) => stopAndResolve(dir, ['revert', '--no-edit', 'HEAD~1'], true),
+  mergeStop: (dir) => stopAndResolve(dir, ['merge', '--no-edit', 'u'], false),
+  mergeResolved: (dir) => stopAndResolve(dir, ['merge', '--no-edit', 'u'], true),
+  pulled: (dir) => {
+    git(dir, 'clone', '-q', '--bare', '.', join('.git', PULLED));
+    for (const [key, value] of PULL_CONFIG) git(dir, 'config', key, value);
+  },
+  super: () => undefined,
 };
 
-const seedFor = (state: StateName): string => {
-  const cached = seeds.get(state);
-  if (cached !== undefined) return cached;
-  const dir = join(root, `seed-${state}`);
+const initRepository = (dir: string): void => {
   mkdirSync(dir);
   runGit(['init', '-q', '-b', 'main', dir]);
   for (const [key, value] of [
@@ -124,8 +159,45 @@ const seedFor = (state: StateName): string => {
   ] as const) {
     git(dir, 'config', key, value);
   }
-  buildBranches(dir);
-  PREPARE[state](dir);
+};
+
+/** A superproject whose gitlink names `u3` while the submodule checkout stays on `main`. */
+const buildSuperproject = (dir: string, child: string): void => {
+  git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', child, SUBMODULE);
+  commitAll(dir, 'add the submodule');
+  const u3 = git(child, 'rev-parse', 'u3').trim();
+  git(dir, 'update-index', '--cacheinfo', `160000,${u3},${SUBMODULE}`);
+  git(dir, 'commit', '-q', '-m', 'point at u3');
+  for (const [key, value] of [
+    ['user.name', 'a'],
+    ['user.email', 'a@a'],
+    ['core.editor', 'true'],
+  ] as const) {
+    git(join(dir, SUBMODULE), 'config', key, value);
+  }
+};
+
+/** A copy of the superproject whose submodule keeps its git directory inside its checkout, so the checkout alone is a repository. */
+const standAloneCopy = (dir: string): string => {
+  const alone = `${dir}-alone`;
+  cpSync(dir, alone, { recursive: true });
+  const checkout = join(alone, SUBMODULE);
+  rmSync(join(checkout, '.git'));
+  renameSync(join(alone, '.git', 'modules', SUBMODULE), join(checkout, '.git'));
+  git(alone, 'config', '--file', join(checkout, '.git', 'config'), '--unset', 'core.worktree');
+  return alone;
+};
+
+const seedFor = (state: StateName): string => {
+  const cached = seeds.get(state);
+  if (cached !== undefined) return cached;
+  const dir = join(root, `seed-${state}`);
+  initRepository(dir);
+  if (state === 'super') buildSuperproject(dir, seedFor('plain'));
+  else {
+    buildBranches(dir);
+    PREPARE[state](dir);
+  }
   seeds.set(state, dir);
   return dir;
 };
@@ -174,14 +246,17 @@ const commitView = (dir: string, authorFormat: string): object => {
   return {
     tree: git(dir, 'rev-parse', 'HEAD^{tree}'),
     count: git(dir, 'rev-list', '--count', 'HEAD'),
-    head: git(dir, 'log', '-1', `--format=${authorFormat}`),
+    head: git(dir, 'log', '-1', `--format=${authorFormat}`).replace(PULLED_REMOTE, ' of <remote>'),
     parentTrees: parents.map((parent) => git(dir, 'rev-parse', `${parent}^{tree}`)),
   };
 };
 
-/** A revert commit is authored now, so only a pick keeps a date to compare. */
+/** A revert and a merge commit are authored now, so only a pick keeps a date to compare. */
 const authorFormatOf = (row: Row): string =>
-  row.git[0] === 'revert' ? '%an%n%ae%n%B' : '%an%n%ae%n%at%n%B';
+  row.git[0] === 'cherry-pick' ? '%an%n%ae%n%at%n%B' : '%an%n%ae%n%B';
+
+const observedDir = (dir: string, row: Row): string =>
+  row.within === undefined ? dir : join(dir, row.within);
 
 const lockHeld = (dir: string): boolean => existsSync(join(dir, '.git', 'index.lock'));
 
@@ -197,8 +272,8 @@ const outcomeOf = async (run: () => Promise<string>): Promise<string | object> =
 const copyOf = (state: StateName, name: string, row: Row): string => {
   const dir = join(root, name);
   cpSync(seedFor(state), dir, { recursive: true });
-  settleThenDrift(dir);
-  row.afterCopy?.(dir);
+  settleThenDrift(observedDir(dir, row));
+  row.afterCopy?.(observedDir(dir, row));
   return dir;
 };
 
@@ -331,7 +406,155 @@ const REVERT_ROWS: ReadonlyArray<Row> = [
   },
 ];
 
-const ROWS: ReadonlyArray<Row> = [...CHERRY_ROWS, ...REVERT_ROWS];
+const untrackedF = (dir: string): void => writeFileSync(join(dir, 'f'), 'untracked\n');
+
+const mergeRow = (
+  title: readonly [string, string],
+  state: StateName,
+  args: ReadonlyArray<string>,
+  input: MergeRunInput,
+  verdict: Row['verdict'],
+  afterCopy?: Row['afterCopy'],
+): Row => ({
+  title,
+  state,
+  git: ['merge', ...args],
+  run: (repo) => kindOf(repo.merge.run(input)),
+  verdict,
+  ...(afterCopy === undefined ? {} : { afterCopy }),
+});
+
+const MERGE_ROWS: ReadonlyArray<Row> = [
+  mergeRow(['a merge', 'it fast-forwards'], 'plain', ['--no-edit', 'ff'], { rev: 'ff' }, () => [
+    0,
+    'fast-forward',
+  ]),
+  mergeRow(['a merge', 'it is clean'], 'plain', ['--no-edit', 'u3'], { rev: 'u3' }, () => [
+    0,
+    'merge',
+  ]),
+  mergeRow(
+    ['a merge with no fast-forward of a fast-forwardable head', 'it is clean'],
+    'plain',
+    ['--no-edit', '--no-ff', 'ff'],
+    { rev: 'ff', fastForward: 'never' },
+    () => [0, 'merge'],
+  ),
+  mergeRow(
+    ['an octopus merge', 'it is clean'],
+    'plain',
+    ['--no-edit', 'u2', 'u3'],
+    { rev: ['u2', 'u3'] },
+    () => [0, 'merge'],
+  ),
+  mergeRow(
+    ['a squash merge', 'it is clean'],
+    'plain',
+    ['--squash', 'u3'],
+    { rev: 'u3', squash: true },
+    () => [0, 'squashed'],
+  ),
+  mergeRow(
+    ['a merge with no commit', 'it is clean'],
+    'plain',
+    ['--no-commit', 'u3'],
+    { rev: 'u3', commit: false },
+    () => [0, 'stopped'],
+  ),
+  mergeRow(
+    ['a merge of an ancestor', 'it is up to date'],
+    'plain',
+    ['--no-edit', 'base'],
+    { rev: 'base' },
+    () => [0, 'up-to-date'],
+  ),
+  mergeRow(
+    ['a fast-forward over an untracked file in the way', 'it is refused'],
+    'plain',
+    ['--no-edit', 'ff'],
+    { rev: 'ff' },
+    () => [1, { code: 'WORKING_TREE_DIRTY', localChanges: [], untracked: ['f'] }],
+    untrackedF,
+  ),
+  mergeRow(
+    ['a merge of a diverged head with only fast-forward', 'it is refused'],
+    'plain',
+    ['--ff-only', 'u3'],
+    { rev: 'u3', fastForward: 'only' },
+    () => [128, { code: 'NON_FAST_FORWARD' }],
+  ),
+  mergeRow(
+    ['a merge with index.lock held', 'it is refused'],
+    'plain',
+    ['--no-edit', 'u3'],
+    { rev: 'u3' },
+    () => [128, { code: 'RESOURCE_LOCKED', resource: 'index' }],
+    holdLock,
+  ),
+  {
+    title: ['a stopped merge', '--abort runs'],
+    state: 'mergeStop',
+    git: ['merge', '--abort'],
+    run: (repo) => repo.merge.abort().then(() => 'aborted'),
+    verdict: () => [0, 'aborted'],
+  },
+  {
+    title: ['a stopped merge', '--continue runs'],
+    state: 'mergeResolved',
+    git: ['merge', '--continue'],
+    run: (repo) => repo.merge.continue().then(() => 'continued'),
+    verdict: () => [0, 'continued'],
+  },
+];
+
+const PULL_GIT = ['-c', `url..git/${PULLED}.insteadOf=${PULLED_URL}`, 'pull'];
+
+const openPulled = (dir: string): OpenNodeRepositoryOptions => ({
+  transport: backendTransport(join(dir, '.git')),
+  config: { allowPrivateNetworks: true, dnsResolver: async () => ['127.0.0.1'] },
+});
+
+const integrationKind = (pulling: ReturnType<Repository['pull']>): Promise<string> =>
+  pulling.then((result) =>
+    result.integration === 'merge' ? result.merge.kind : result.rebase.kind,
+  );
+
+const PULL_AND_SUBMODULE_ROWS: ReadonlyArray<Row> = [
+  {
+    title: ['a pull that merges', 'it is clean'],
+    state: 'pulled',
+    git: [...PULL_GIT, '--no-rebase', '--no-edit'],
+    run: (repo) => integrationKind(repo.pull({ rebase: false })),
+    verdict: () => [0, 'merge'],
+    open: openPulled,
+  },
+  {
+    title: ['a pull that rebases', 'it is clean'],
+    state: 'pulled',
+    git: [...PULL_GIT, '--rebase'],
+    run: (repo) => integrationKind(repo.pull({ rebase: true })),
+    verdict: () => [0, 'rebased'],
+    open: openPulled,
+  },
+  {
+    title: ['a submodule update that merges', 'it is clean'],
+    state: 'super',
+    git: ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--merge'],
+    run: (repo) =>
+      repo.submodule
+        .update({ mode: 'merge' })
+        .then((result) => result.entries.map((entry) => entry.mode).join(',')),
+    verdict: () => [0, 'merge'],
+    within: SUBMODULE,
+  },
+];
+
+const ROWS: ReadonlyArray<Row> = [
+  ...CHERRY_ROWS,
+  ...REVERT_ROWS,
+  ...MERGE_ROWS,
+  ...PULL_AND_SUBMODULE_ROWS,
+];
 
 const expectSameOutcome = (row: Row, peer: string, exitCode: number, outcome: string | object) => {
   const [expectedExit, expected] = row.verdict(peer);
@@ -340,7 +563,12 @@ const expectSameOutcome = (row: Row, peer: string, exitCode: number, outcome: st
   else expect(outcome).toMatchObject(expected);
 };
 
-const expectSameResult = (row: Row, peer: string, ours: string): void => {
+const comparedDir = (dir: string, row: Row): string =>
+  row.within === undefined ? dir : join(standAloneCopy(dir), row.within);
+
+const expectSameResult = (row: Row, peerRoot: string, oursRoot: string): void => {
+  const peer = comparedDir(peerRoot, row);
+  const ours = comparedDir(oursRoot, row);
   expect(statObservables(ours)).toEqual(statObservables(peer));
   expect(workTreeFiles(ours)).toEqual(workTreeFiles(peer));
   expect(git(ours, 'ls-files', '-s', '-v')).toBe(git(peer, 'ls-files', '-s', '-v'));
@@ -350,7 +578,7 @@ const expectSameResult = (row: Row, peer: string, ours: string): void => {
 };
 
 describe.skipIf(!GIT_AVAILABLE)(
-  'Cross-tool interop — start refresh of a cherry-pick and a revert',
+  'Cross-tool interop — start refresh of a merge, a cherry-pick and a revert',
   { timeout: ROW_TIMEOUT },
   () => {
     beforeAll(() => {
@@ -368,7 +596,7 @@ describe.skipIf(!GIT_AVAILABLE)(
           const peer = copyOf(row.state, `peer-${ROWS.indexOf(row)}`, row);
           const ours = copyOf(row.state, `ours-${ROWS.indexOf(row)}`, row);
           const { exitCode } = tryRunGitWithExit(['-C', peer, ...row.git]);
-          const repo = await openRepository({ cwd: ours });
+          const repo = await openRepository({ cwd: ours, ...row.open?.(ours) });
 
           // Act
           const outcome = await outcomeOf(() => row.run(repo));

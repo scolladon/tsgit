@@ -123,6 +123,7 @@ import {
   type ConflictStopKinds,
   failedWrite,
   findOverwriteRefusal,
+  type IndexBasis,
   keepingLeftDirty,
   loadConflictStopKinds,
   retireOnConflictStop,
@@ -733,7 +734,7 @@ const fastForwardOrSquash = (
     opts.squash === true
       ? squashInto(
           ctx,
-          { target: await getTree(ctx, heads.theirId), hidden: 'remove' },
+          { target: await getTree(ctx, heads.theirId), hidden: 'remove', basis: 'refreshed' },
           heads.ourId,
           [heads.theirId],
         )
@@ -1166,7 +1167,12 @@ const fastForward = async (
 ): Promise<MergeEnding> =>
   materialiseAndApply(
     ctx,
-    { target: await getTree(ctx, theirId), head: await getTree(ctx, ourId), hidden: 'remove' },
+    {
+      target: await getTree(ctx, theirId),
+      head: await getTree(ctx, ourId),
+      hidden: 'remove',
+      basis: 'refreshed',
+    },
     async () => {
       // Written through the literal `HEAD`: the branch it names, or HEAD itself when detached.
       await updateRef(ctx, HEAD, theirId, {
@@ -1186,10 +1192,11 @@ interface MergeWrite {
   readonly target: ObjectId;
   readonly head: ObjectId;
   readonly hidden: HiddenDeletions;
+  readonly basis?: IndexBasis;
 }
 
 /** What a clean merge leaves in the work tree: its tree, and the fate of a hidden file it deletes. */
-type MergeProduct = Pick<MergeWrite, 'target' | 'hidden'>;
+type MergeProduct = Pick<MergeWrite, 'target' | 'hidden' | 'basis'>;
 
 /**
  * Materialise a non-conflict merge result (`target`) to the working tree +
@@ -1203,9 +1210,13 @@ const attemptMaterialiseAndApply = async <T extends MergeEnding>(
 ): Promise<T | WorktreeRefusal> => {
   const lock = await acquireIndexLock(ctx);
   try {
-    const written = await attemptNonConflictTree(ctx, trees.target, trees.head, trees.hidden).catch(
-      (cause: unknown) => failedWrite(ctx, cause),
-    );
+    const written = await attemptNonConflictTree(
+      ctx,
+      trees.target,
+      trees.head,
+      trees.hidden,
+      trees.basis,
+    ).catch((cause: unknown) => failedWrite(ctx, cause));
     if (written.kind === 'refused') return written;
     await lock.commit(written.entries, 'replace');
     return await apply();

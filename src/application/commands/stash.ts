@@ -106,6 +106,7 @@ import {
 } from '../primitives/internal/read-gitattributes.js';
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
 import { type HeadState, readHeadRaw, requireWorkTree } from '../primitives/internal/repo-state.js';
+import type { IsVerified } from '../primitives/internal/smudge-racily-clean.js';
 import {
   createLeadingPathScanner,
   type LeadingPathScanner,
@@ -145,7 +146,11 @@ import { acquireIndexLock } from './internal/index-update.js';
 import { refuseIntentToAddInWorkTree } from './internal/intent-to-add-gate.js';
 import { takeMergeAutostash } from './internal/merge-autostash.js';
 import { FILE_FLAG } from './internal/post-checkout.js';
-import { refreshAndWriteIndex, refreshedIndex } from './internal/refresh-index.js';
+import {
+  commitIfRefreshed,
+  refreshAndWriteIndex,
+  refreshedIndex,
+} from './internal/refresh-index.js';
 import { toConflictList } from './internal/replay-sequence.js';
 import { recordResetRefs } from './internal/reset-refs.js';
 import { judgeStagedPatch } from './internal/staged-patch.js';
@@ -300,6 +305,8 @@ interface IndexedEntry {
   readonly kind: 'indexed';
   readonly entry: IndexEntry;
   readonly state: SnapshotState;
+  /** The entry carrying its work file's stat, when only the stat data had drifted. */
+  readonly refreshed?: IndexEntry;
 }
 
 /** A path HEAD holds and the index lost, still standing in the work tree: git snapshots it from disk. */
@@ -360,6 +367,17 @@ const isBeyondSymlink = async (
 ): Promise<boolean> =>
   !isTrusted(entry, comparisonScope) && (await scope.scanner.hasSymlinkedLeadingPath(entry.path));
 
+const measuredEntry = (
+  entry: IndexEntry,
+  indexed: boolean,
+  comparison: RefreshedComparison,
+): IndexedEntry => ({
+  kind: 'indexed',
+  entry,
+  state: snapshotState({ indexed }, comparison),
+  ...(comparison.refreshed === undefined ? {} : { refreshed: comparison.refreshed }),
+});
+
 /** One entry against its work-tree file; a conflicted stage is not a tracked file to compare. */
 const classifyEntry = async (
   ctx: Context,
@@ -380,8 +398,7 @@ const classifyEntry = async (
   if (indexed && (await isBeyondSymlink(entry, scope, comparisonScope))) {
     return { kind: 'indexed', entry, state: 'beyond-symlink' };
   }
-  const comparison = await compareAndRefresh(ctx, entry, comparisonScope);
-  return { kind: 'indexed', entry, state: snapshotState({ indexed }, comparison) };
+  return measuredEntry(entry, indexed, await compareAndRefresh(ctx, entry, comparisonScope));
 };
 
 /** A HEAD path the index lost: recorded from the work tree where a file or link stands, else not at all. */
@@ -597,6 +614,8 @@ interface UntrackedFile {
 /** What `stash push` found to save, before any object is written for it. */
 interface LocalChanges {
   readonly iTree: ObjectId;
+  /** The index as read, which the snapshot writes back refreshed. */
+  readonly index: GitIndex;
   /** Whether the index differs from the base tree anywhere but at gitlinks, which stash ignores. */
   readonly stagedBeyondGitlinks: boolean;
   readonly indexEntries: ReadonlyArray<IndexEntry>;
@@ -658,6 +677,7 @@ const findLocalChanges = async (
   const untracked = await untrackedChanges(ctx, opts, index);
   return {
     iTree,
+    index,
     stagedBeyondGitlinks: staged.some(countsAsLocalChange),
     indexEntries: index.entries,
     stagedPaths: staged.map(changedPathOf),
@@ -836,6 +856,21 @@ const snapshotAndReset = async (
   return { kind: 'saved', stash: w.stash, message: w.message, eolNotices };
 };
 
+const refreshedOf = (tracked: ReadonlyArray<TrackedEntry>): ReadonlyArray<IndexEntry> =>
+  tracked.flatMap((one) =>
+    one.kind === 'indexed' && one.refreshed !== undefined ? [one.refreshed] : [],
+  );
+
+/** The paths the snapshot found unchanged, which the index write's racy smudge need not read again. */
+const verifiedOf = (tracked: ReadonlyArray<TrackedEntry>): IsVerified => {
+  const unchanged = new Set(
+    tracked.flatMap((one) =>
+      one.kind === 'indexed' && one.state === 'unchanged' ? [one.entry.path] : [],
+    ),
+  );
+  return (path) => unchanged.has(path);
+};
+
 /**
  * git's `stash create` as a merge runs it: the local changes as an unreachable WIP commit,
  * with no ref written and nothing reset. `undefined` when nothing differs from HEAD.
@@ -849,8 +884,14 @@ export const snapshotLocalChanges = async (
   const lock = await acquireIndexLock(ctx);
   try {
     const found = await findLocalChanges(ctx, {}, base);
-    if (!hasLocalChanges(found)) return undefined;
-    return (await createStashCommits(ctx, workDir, { base, found, opts: {}, identities })).stash;
+    const stash = hasLocalChanges(found)
+      ? (await createStashCommits(ctx, workDir, { base, found, opts: {}, identities })).stash
+      : undefined;
+    await commitIfRefreshed(lock, found.index, {
+      refreshed: refreshedOf(found.tracked),
+      verified: verifiedOf(found.tracked),
+    });
+    return stash;
   } finally {
     await lock.release();
   }

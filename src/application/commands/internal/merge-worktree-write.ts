@@ -68,8 +68,12 @@ import { type HiddenDeletions, materializeTreeJudging } from '../../primitives/m
 import { readIndex } from '../../primitives/read-index.js';
 import { loadSparseMatcher } from '../../primitives/read-sparse-checkout.js';
 import { acquireIndexLock } from './index-update.js';
+import { refreshedIndex } from './refresh-index.js';
 import { requireWorkTree } from './repo-state.js';
 import type { WorktreeRefusal } from './reset-worktree.js';
+
+/** git's `checkout_fast_forward` refreshes the index in memory before its two-way write. */
+export type IndexBasis = 'as-written' | 'refreshed';
 
 /**
  * Materialise a non-conflict merge result (clean true-merge or fast-forward) to
@@ -84,10 +88,13 @@ export const attemptNonConflictTree = async (
   targetTree: ObjectId,
   headTree: ObjectId,
   hidden: HiddenDeletions = 'leave',
+  basis: IndexBasis = 'as-written',
 ): Promise<
   { readonly kind: 'written'; readonly entries: ReadonlyArray<IndexEntry> } | WorktreeRefusal
 > => {
-  const currentIndex = await readIndex(ctx);
+  const read = await readIndex(ctx);
+  const currentIndex =
+    basis === 'refreshed' ? (await refreshedIndex(ctx, read)).currentIndex : read;
   const matcher = await loadSparseMatcher(ctx);
   try {
     // git's two-way rule: a path HEAD and the target agree on keeps its index entry and work file.

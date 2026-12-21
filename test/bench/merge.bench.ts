@@ -6,15 +6,23 @@
  * Accepted as advisory, non-gated coverage, faithful to the profiling
  * factory's own fresh-per-iteration model.
  */
+import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { refreshedIndex } from '../../src/application/commands/internal/refresh-index.js';
+import { readIndex } from '../../src/application/primitives/read-index.js';
 import { resolveMergeBaseTree } from '../../src/application/primitives/virtual-merge-base.js';
 import { benchScenario, prepared } from './support/bench-dsl.js';
 import {
   buildCrissCrossMergeScratch,
   buildMergeScratch,
+  buildSettledPool,
   buildSingleBaseMergeScratch,
+  buildStartRefreshScratch,
   type MergeTips,
+  type PoolShape,
   SCRATCH_AUTHOR,
   type ScratchRepo,
+  type SettledPool,
 } from './support/write-scratch.js';
 
 const mergeSide = ({ repo }: ScratchRepo) =>
@@ -203,4 +211,95 @@ componentScenario(
 componentScenario(
   'When the walk runs and the virtual base is resolved twice, Then measure tsgit alone (component defect twin)',
   walkAndResolveTwice,
+);
+
+/**
+ * A fast-forward `merge.run()` of `ff` on a 3,000-file repository whose `keep` file drifted. The
+ * fast-forward refreshes the index stat data in memory before its two-way write, so it pays one
+ * `lstat` per entry. Each sample burns one settled copy from a pool built in setup, so nothing is
+ * restored.
+ *
+ * - new work: the fast-forward on a copy whose stat data drifted (one refresh).
+ * - floor twin: the fast-forward on a copy whose every entry is assume-unchanged, so the refresh
+ *   skips each entry with no `lstat`, plus one bare `lstat` per entry: the command as it ran
+ *   before the refresh.
+ * - defect twin: the new work, then a second in-memory refresh pass.
+ *
+ * Gate, checked by hand from the bench output (no tooling reads a ratio between two rows): it sits
+ * between the highest new/floor mean ratio and the lowest defect/floor mean ratio. No ratio is
+ * recorded yet: the gate is open until the nine runs on a quiet machine are made.
+ */
+const GIVEN_DRIFTED = 'Given a 3,000-file repository whose keep file drifted';
+const POOL_SIZE = 12;
+const FIXED_ITERATIONS = { warmup: 2, measured: 10 };
+
+interface Settled {
+  readonly pool: SettledPool;
+  readonly paths: ReadonlyArray<string>;
+}
+
+const buildSettled = async (shape: PoolShape): Promise<Settled> => {
+  const source = await buildStartRefreshScratch();
+  try {
+    const { entries } = await readIndex(source.repo.ctx);
+    const pool = await buildSettledPool(source, POOL_SIZE, shape);
+    return { pool, paths: entries.map((entry) => entry.path) };
+  } finally {
+    source.disposeSync();
+  }
+};
+
+const fastForward = ({ repo }: ScratchRepo): Promise<unknown> =>
+  repo.merge.run({ rev: 'ff', author: SCRATCH_AUTHOR, committer: SCRATCH_AUTHOR });
+
+const statEachEntry = (copy: ScratchRepo, paths: ReadonlyArray<string>): Promise<unknown> =>
+  Promise.all(paths.map((entry) => lstat(join(copy.cwd, entry))));
+
+type FastForwardReplay = (copy: ScratchRepo, paths: ReadonlyArray<string>) => Promise<unknown>;
+
+const fastForwardScenario = (
+  whenThen: string,
+  shape: PoolShape,
+  replay: FastForwardReplay,
+): void => {
+  benchScenario(
+    GIVEN_DRIFTED,
+    whenThen,
+    () => {
+      const settled = prepared(() => buildSettled(shape));
+      return {
+        setup: settled.setup,
+        teardown: settled.release(({ pool }) => pool.teardown()),
+        sut: async () => {
+          const { pool, paths } = settled.get();
+          await replay(pool.next(), paths);
+        },
+      };
+    },
+    { fixedIterations: FIXED_ITERATIONS },
+  );
+};
+
+fastForwardScenario(
+  'When merge.run() fast-forwards to ff, Then measure tsgit alone (new work)',
+  'drifted',
+  fastForward,
+);
+
+fastForwardScenario(
+  'When merge.run() fast-forwards to ff, Then measure tsgit alone (floor twin)',
+  'flagged',
+  async (copy, paths) => {
+    await fastForward(copy);
+    await statEachEntry(copy, paths);
+  },
+);
+
+fastForwardScenario(
+  'When merge.run() fast-forwards to ff, Then measure tsgit alone (defect twin)',
+  'drifted',
+  async (copy) => {
+    await fastForward(copy);
+    await refreshedIndex(copy.repo.ctx, await readIndex(copy.repo.ctx));
+  },
 );
