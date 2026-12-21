@@ -9431,6 +9431,80 @@ npx vitest run test/unit/application/commands/rebase.test.ts test/integration/re
 
 `fix(rebase): write SQUASH_MSG when a squash step stops on a conflict, as git does`
 
+## Part C16b — the squash draft at every stop of a group's last member only
+
+Lands R-1488 (review cycle 2 of fold 37). Part C16 writes `SQUASH_MSG` at any conflicted meld of a
+group holding a `squash`; git 2.56.1 writes it only for the group's last line (sequencer
+`do_pick_commit`, its `final_fixup` branch), and at that member's hook-refused and empty stops too.
+No `!`: no call starts or stops throwing, no result shape changes.
+
+### Context
+
+Files (3):
+
+- `src/application/commands/rebase.ts` — `replayMeld` (computes `isLast = !meldContinues(ic.todo,
+  index)`), `persistMeldConflictStop`, `stopOnEmptyMeld`, the `hook-refused` arm of `replayMeld`,
+  `meldStopFields` (C16 gave it a defaulted `files` parameter), `clearSquashMsg` (C16, local).
+- `src/application/commands/internal/merge-state.ts` — `readSquashMsg`, `writeSquashMsg` (build the
+  `SQUASH_MSG` path each); `clearMergeMsg` is the pattern for a clear.
+- `test/integration/rebase-stop-messages-interop.test.ts` — C16's SQUASH_MSG stop rows; its twin
+  helper takes an `order` parameter that puts the conflicting commit on any line.
+- `test/unit/application/commands/rebase.test.ts` — C16's unit rows.
+
+**Public surface: none.**
+
+**Measured (git 2.56.1, scrubbed env; review probes in `<scratchpad>/c2rev.AcdQ/all.out`,
+`hk.out`):**
+
+| Todo (conflicting or refused member marked) | git SQUASH_MSG | tsgit at C16 |
+|---|---|---|
+| conflict: pick; squash two(conflict); squash three | none | written (regression) |
+| conflict: pick; squash; fixup(conflict); fixup | none | written (regression) |
+| conflict on the last line (C16's rows) | written | written |
+| prepare-commit-msg refuses: pick one; squash three(last) | written | none |
+| refuses: pick; squash five; fixup three(last) | written | none |
+| refuses: pick; fixup five; squash three(last) | written | none |
+| refuses a non-last squash | none | none |
+| empty meld: pick one(adds h); squash four(removes h, last) | written (`# This is a combination of 2 commits.` … `four`) | none, kind `empty` |
+| empty meld, non-last squash | none | none |
+
+Resume paths need no change: with git's SQUASH_MSG in place, tsgit's continue and skip leave it
+absent as git does (review probes `w.sh`, `z.sh`).
+
+**Target shape.** One helper persists every meld stop: `persistInteractiveStop(…,
+meldStopFields(line, replay, files))`, then writes `SQUASH_MSG` from `files.messageSquash` when
+the member is the group's last line and `files.currentFixups` holds a `squash`. The conflict arm,
+the `hook-refused` arm (then throw `meld.error`) and `stopOnEmptyMeld` all call it.
+`meldStopFields`'s `files` becomes required once nothing relies on the default. Move
+`clearSquashMsg` to merge-state.ts beside `readSquashMsg`/`writeSquashMsg`, with one shared
+`SQUASH_MSG` path helper, using the existing remove-if-present primitive
+(src/application/primitives/internal/fs-probes) if it fits.
+
+### TDD steps
+
+1. RED (interop): rows for each table line above, in rebase-stop-messages-interop.test.ts (use the
+   `order` parameter for the non-last conflict rows; a prepare-commit-msg hook that exits 1 when the
+   message holds the last member's subject; an empty meld). Run them: the two non-last conflict
+   rows fail on an extra SQUASH_MSG, the three hook rows and the empty row fail on a missing one.
+   GUARD rows (non-last refusal, non-last empty) pass.
+2. RED (unit): rebase.test.ts rows for a non-last conflict (no SQUASH_MSG), a hook-refused last
+   member and an empty last member (SQUASH_MSG holds the draft).
+3. GREEN: the shared helper with the last-member condition; route the three stops through it.
+4. GUARD: the whole rebase-stop-messages-interop.test.ts, rebase-interop.test.ts, rebase.test.ts,
+   rebase-empty-pick.test.ts and test/unit/application/commands/internal/merge-state.test.ts (if it
+   exists) pass.
+5. REFACTOR: `clearSquashMsg` to merge-state.ts; `files` required.
+
+### Gate
+
+```bash
+npx vitest run test/unit/application/commands/rebase.test.ts test/unit/application/commands/rebase-empty-pick.test.ts test/integration/rebase-stop-messages-interop.test.ts test/integration/rebase-interop.test.ts && npm run check:types && ./node_modules/.bin/biome check src/application/commands/rebase.ts src/application/commands/internal/merge-state.ts test/unit/application/commands/rebase.test.ts test/integration/rebase-stop-messages-interop.test.ts && npm run check:spelling
+```
+
+### Commit
+
+`fix(rebase): draft SQUASH_MSG only for a group's last member, at each of its stops, as git does`
+
 ## Part C17 — the bench pair for the abbreviated sequencer todo
 
 Lands R-1461's bench pair: the review measured one object-store scan per todo line in
