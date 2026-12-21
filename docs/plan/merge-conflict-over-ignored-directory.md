@@ -3210,6 +3210,129 @@ npx vitest run test/integration/abort-safety-interop.test.ts test/unit/applicati
 
 `fix(cherry-pick): write abort-safety when a lone pick stops beside a foreign sequencer, as git does`
 
+## Part C5d.2d — interactive rebase picks write abort-safety beside a foreign sequencer
+
+### Context
+
+The third part of the R-1483 fold, found by C5d.2c's probes. Files (3):
+
+- `src/application/commands/rebase.ts` — the interactive engine (`rebaseRunInteractive` and the pick
+  steps it runs; read on disk). C5d.2b's `settleAbortSafety` covers only the non-interactive
+  `replayLine`.
+- `test/integration/abort-safety-interop.test.ts` — the file C5d.2b created.
+- `test/unit/application/commands/rebase.test.ts` — only if a new branch needs a unit row.
+
+**Proof on disk (C5d.2c's probe).** A pick-only interactive rebase beside the `sequenceBare` state,
+after a plain commit past the stale id: git `rebase -i main` with a no-op sequence editor leaves
+abort-safety at the new HEAD; tsgit `rebase.run({ upstream: 'main', interactive })` keeps the stale
+id. With a conflict at the second pick, git leaves HEAD at the stop; tsgit keeps the stale id.
+
+**Also re-probe** the non-interactive rebase pick that is refused before it runs (an untracked file
+in the way): C5d.2b assumed a refused pick writes nothing, and C5d.2c found that a refused lone
+cherry-pick does write HEAD. The row follows git; fix `headAfterPick` if git writes there.
+
+### TDD steps
+
+1. RED rows: the interactive rebase that finishes and the one that stops on a conflict, over the
+   `sequenceBare` and `sequenceDone` states, whole state dump against git's; `none` rows as GUARDs.
+2. Probe the refused non-interactive pick; RED row when git writes HEAD, GUARD row when it does not.
+3. GREEN: call C5d.2b's helper where each interactive pick ends (and in the refused arm, if step 2
+   was red). Every call site is proven by a row.
+
+### Gate
+
+```bash
+npx vitest run test/integration/abort-safety-interop.test.ts test/unit/application/commands/ \
+  && npm run check:types \
+  && ./node_modules/.bin/biome check src/application/commands/rebase.ts test/integration/abort-safety-interop.test.ts test/unit/application/commands/rebase.test.ts \
+  && npm run check:spelling && npm run check:test-pyramid && npm run check:dead-code
+```
+
+### Commit
+
+`fix(rebase): write abort-safety after each interactive pick beside a foreign sequencer, as git does`
+
+## Part C5d.2e — a lone pick or revert refused before it commits writes abort-safety
+
+### Context
+
+The last part of the R-1483 fold, found by C5d.2c's probes. Files (6):
+
+- `src/application/commands/internal/replay-sequence.ts` — `touchAbortSafety`, `advanceAbortSafety`
+  and the refusal path of a lone run (read on disk: `openReplayRun`, `assertIndexAcceptsRun` and the
+  dirty-tree check the pick runs before it merges).
+- `src/application/commands/cherry-pick.ts`, `src/application/commands/revert.ts` — only if the
+  refusal is raised there.
+- `test/integration/abort-safety-interop.test.ts`
+- `test/unit/application/commands/cherry-pick.test.ts`, `test/unit/application/commands/revert.test.ts`
+
+**Proof on disk (C5d.2c's probe)**, beside `sequenceBare` after a plain commit past the stale id:
+
+- `cherry-pick u3` with an untracked file in the way: git refuses and writes abort-safety = HEAD;
+  tsgit throws `WORKING_TREE_DIRTY` and keeps the stale id.
+- `cherry-pick --no-commit u4` with a dirty tracked `keep`: git refuses and writes HEAD; tsgit throws
+  nothing and keeps the stale id, and the rest of the dump differs too.
+
+### TDD steps
+
+1. Probe each refusal with real git first: where it refuses, its exit code, and what it writes.
+2. RED rows over `sequenceBare` and `sequenceDone` (whole dump), `none` rows as GUARDs, for the
+   untracked-file refusal of a lone cherry-pick and of a lone revert.
+3. The `--no-commit` dirty case: if tsgit's verdict differs from git's beyond abort-safety (tsgit
+   picks where git refuses), that is a separate gap — leave the code alone, keep no row for it, and
+   report it with its proof in the final report.
+4. GREEN: the refusal arm writes HEAD through `touchAbortSafety` for a lone run beside a sequencer
+   directory, then rethrows the same error.
+
+### Gate
+
+```bash
+npx vitest run test/integration/abort-safety-interop.test.ts test/unit/application/commands/ \
+  && npm run check:types \
+  && ./node_modules/.bin/biome check src/application/commands/internal/replay-sequence.ts src/application/commands/cherry-pick.ts src/application/commands/revert.ts test/integration/abort-safety-interop.test.ts test/unit/application/commands/cherry-pick.test.ts test/unit/application/commands/revert.test.ts \
+  && npm run check:spelling && npm run check:test-pyramid && npm run check:dead-code
+```
+
+### Commit
+
+`fix(cherry-pick): write abort-safety when a lone pick is refused beside any sequencer, as git does`
+
+## Part C5d.2f — a lone revert that ends empty leaves its MERGE_MSG
+
+### Context
+
+A fold found by C5d.2c's probes (R-1484). Files (3):
+
+- `src/application/commands/revert.ts` — the empty outcome of `runSequence` (read on disk; compare
+  with how a lone cherry-pick that ends empty writes its message).
+- `test/unit/application/commands/revert.test.ts`
+- `test/integration/revert-interop.test.ts`
+
+**Proof on disk (C5d.2c's probe).** No sequencer directory; commit `extra`, then `git rm extra` and
+commit the removal; git `revert --no-edit HEAD~1` ends empty and leaves MERGE_MSG = `Revert "extra"`,
+a blank line, then `This reverts commit <extra-oid>.`; tsgit `repo.revert.run({ commits:
+['HEAD~1'] })` leaves no MERGE_MSG. Probe the rest of git's state there (REVERT_HEAD, exit code,
+the sequencer directory) and pin the whole dump.
+
+### TDD steps
+
+1. RED row in the revert interop file: the whole state dump against git's for that scenario.
+2. RED unit row: a lone revert that ends empty writes MERGE_MSG with git's revert message.
+3. GREEN: write MERGE_MSG in the empty arm, through the same message builder the conflict arm uses.
+
+### Gate
+
+```bash
+npx vitest run test/integration/revert-interop.test.ts test/unit/application/commands/revert.test.ts \
+  && npm run check:types \
+  && ./node_modules/.bin/biome check src/application/commands/revert.ts test/unit/application/commands/revert.test.ts test/integration/revert-interop.test.ts \
+  && npm run check:spelling && npm run check:test-pyramid
+```
+
+### Commit
+
+`fix(revert): leave MERGE_MSG when a lone revert ends empty, as git does`
+
 ## Part C5d.3 — rebase refuses only an am or a rebase in progress
 
 ### Context
