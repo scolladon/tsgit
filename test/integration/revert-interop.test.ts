@@ -965,6 +965,58 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
         expect(resumed.kind).toBe('reverted');
       },
     },
+    {
+      label: 'rvN',
+      title: 'a no-commit revert sequence stopped on its second revert',
+      git: [['revert', '-n', 'HEAD', 'HEAD~2']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD', 'HEAD~2'], noCommit: true });
+      },
+    },
+    {
+      label: 'rvN-commit',
+      title: 'a stopped no-commit revert sequence, then a commit refused over the conflict',
+      git: [['revert', '-n', 'HEAD', 'HEAD~2'], ['commit']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD', 'HEAD~2'], noCommit: true });
+        const refusal = await repo.commit({ message: '' }).catch(errorDataCode);
+        expect(refusal).toBe('MERGE_HAS_CONFLICTS');
+      },
+    },
+    {
+      label: 'rvNX',
+      title: 'a no-commit revert sequence stopped on its first revert',
+      git: [['revert', '-n', 'HEAD~2', 'HEAD~1']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~2', 'HEAD~1'], noCommit: true });
+      },
+    },
+    {
+      label: 'rvNX-cont',
+      title:
+        'a stopped no-commit revert sequence, resolved, then --continue stops on the next revert',
+      git: [
+        ['revert', '-n', 'HEAD~2', 'HEAD~1'],
+        ['add', 'c'],
+        ['revert', '--continue'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~2', 'HEAD~1'], noCommit: true });
+        await repo.add(['c']);
+        const resumed = await repo.revert.continue();
+        expect(resumed.kind).toBe('conflict');
+      },
+    },
+    {
+      label: 'rvNX-commit',
+      title: 'a stopped no-commit revert sequence, resolved, then a commit taking the draft',
+      git: [['revert', '-n', 'HEAD~2', 'HEAD~1'], ['add', 'c'], ['commit']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~2', 'HEAD~1'], noCommit: true });
+        await repo.add(['c']);
+        await repo.commit({ message: '' });
+      },
+    },
   ].flatMap((row) => [[row.label, row.title, row] as const]);
 
   describe.each(ROWS)('Given %s, %s', (_label, _title, row) => {

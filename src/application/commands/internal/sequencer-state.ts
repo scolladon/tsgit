@@ -4,8 +4,8 @@
  *
  * - `head`         — pre-sequence HEAD `<oid>\n` (abort target; immutable).
  * - `todo`         — `pick <oid> <subject>\n` lines; line 0 is the current/next
- *                    instruction. Written with **full** oids; reads resolve git's
- *                    abbreviated oids via `resolveOidPrefix`.
+ *                    instruction. Written with git's abbreviated oids; reads resolve
+ *                    either form via `resolveOidPrefix`.
  * - `abort-safety` — current HEAD `<oid>\n` (advances per completed pick).
  * - `opts`         — git-config `[options]` with non-default keys only.
  *
@@ -21,6 +21,7 @@ import {
   type TodoEntry,
 } from '../../../domain/sequencer/index.js';
 import type { Context } from '../../../ports/context.js';
+import { abbreviateObjectId } from '../../primitives/abbreviate-object-id.js';
 import { parseIniSections } from '../../primitives/config-read.js';
 import { resolveOidPrefix } from '../../primitives/resolve-oid-prefix.js';
 import { readOptionalOidFile } from './oid-file.js';
@@ -55,11 +56,19 @@ export const writeAbortSafety = (ctx: Context, headId: ObjectId): Promise<void> 
 export const readAbortSafety = (ctx: Context): Promise<ObjectId | undefined> =>
   readOptionalOidFile(ctx, abortSafetyPath(ctx));
 
-/** Write the todo work-list. Callers pass full oids; git re-resolves either way. */
-export const writeSequencerTodo = (
+const abbreviatedEntry = async (ctx: Context, entry: ResolvedTodoEntry): Promise<TodoEntry> => ({
+  ...entry,
+  oid: await abbreviateObjectId(ctx, entry.oid),
+});
+
+/** Write the todo work-list with git's unique abbreviation of each id; reads resolve either form. */
+export const writeSequencerTodo = async (
   ctx: Context,
-  entries: ReadonlyArray<TodoEntry>,
-): Promise<void> => ctx.fs.writeUtf8(todoPath(ctx), serializeTodo(entries));
+  entries: ReadonlyArray<ResolvedTodoEntry>,
+): Promise<void> => {
+  const abbreviated = await Promise.all(entries.map((entry) => abbreviatedEntry(ctx, entry)));
+  await ctx.fs.writeUtf8(todoPath(ctx), serializeTodo(abbreviated));
+};
 
 /**
  * Read the todo, resolving each (possibly abbreviated) oid to a full ObjectId.

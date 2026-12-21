@@ -541,7 +541,7 @@ describe('cherryPickRun — merge commits', () => {
         expect(data.code).toBe('WORKING_TREE_DIRTY');
         expect(data.localChanges).toEqual(['staged.txt']);
         const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
-        expect(todo.split('\n')[0]?.startsWith(`pick ${mergeId} `)).toBe(true);
+        expect(todo.split('\n')[0]?.startsWith(`pick ${mergeId.slice(0, 7)} `)).toBe(true);
       });
     });
   });
@@ -564,7 +564,7 @@ describe('cherryPickRun — an index that refuses the first pick', () => {
         expect(code).toBe('WORKING_TREE_DIRTY');
         const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
         expect(todo.split('\n').filter(Boolean)).toHaveLength(2);
-        expect(todo.startsWith(`pick ${c1} c1 change\n`)).toBe(true);
+        expect(todo.startsWith(`pick ${c1.slice(0, 7)} c1 change\n`)).toBe(true);
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/head`)).toBe(`${mainHead}\n`);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
       });
@@ -616,7 +616,7 @@ describe('cherryPickRun — an index that refuses a no-commit pick', () => {
         expect(code).toBe('WORKING_TREE_DIRTY');
         const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
         expect(todo.split('\n').filter(Boolean)).toHaveLength(2);
-        expect(todo.startsWith(`pick ${c1} c1 change\n`)).toBe(true);
+        expect(todo.startsWith(`pick ${c1.slice(0, 7)} c1 change\n`)).toBe(true);
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/head`)).toBe(`${mainHead}\n`);
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/opts`)).toBe(
           '[options]\n\tno-commit = true\n',
@@ -714,7 +714,7 @@ describe('cherryPickRun — ranges and the sequencer', () => {
         // Assert
         expect(result.kind).toBe('conflict');
         const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
-        expect(todo).toBe(`pick ${c1} c1 change\n`);
+        expect(todo).toBe(`pick ${c1.slice(0, 7)} c1 change\n`);
       });
     });
   });
@@ -1444,7 +1444,7 @@ describe('cherryPickRun', () => {
         expect(result.kind).toBe('conflict');
         const sequencer = `${ctx.layout.gitDir}/sequencer`;
         expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toBe(
-          `pick ${feature} c2 change s\npick ${third} c3 add z\n`,
+          `pick ${feature.slice(0, 7)} c2 change s\npick ${third.slice(0, 7)} c3 add z\n`,
         );
         expect(await ctx.fs.readUtf8(`${sequencer}/opts`)).toBe('[options]\n\tno-commit = true\n');
         const main = await resolveRef(ctx, 'refs/heads/main' as RefName);
@@ -1984,7 +1984,7 @@ describe('cherryPick — observable surfaces', () => {
 
         // Assert — todo[0] is the merge, proving the applied c1 was sliced off.
         const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
-        expect(todo.split('\n')[0]?.startsWith(`pick ${mergeId} `)).toBe(true);
+        expect(todo.split('\n')[0]?.startsWith(`pick ${mergeId.slice(0, 7)} `)).toBe(true);
       });
     });
   });
@@ -2200,8 +2200,8 @@ describe('cherryPickRun — resume-state faithfulness', () => {
           .split('\n')
           .filter(Boolean);
         expect(todoLines).toHaveLength(1);
-        expect(todoLines[0]).toContain(feature);
-        expect(todoLines[0]).not.toContain(c1);
+        expect(todoLines[0]).toContain(feature.slice(0, 7));
+        expect(todoLines[0]).not.toContain(c1.slice(0, 7));
       });
     });
   });
@@ -2369,8 +2369,8 @@ describe('cherryPickContinue — resumed conflict persists the sequencer', () =>
           .split('\n')
           .filter(Boolean);
         expect(todoLines).toHaveLength(1);
-        expect(todoLines[0]).toContain(feature);
-        expect(todoLines[0]).not.toContain(c1);
+        expect(todoLines[0]).toContain(feature.slice(0, 7));
+        expect(todoLines[0]).not.toContain(c1.slice(0, 7));
       });
     });
   });
@@ -2395,8 +2395,8 @@ describe('cherryPickSkip — resumed conflict persists the sequencer', () => {
           .split('\n')
           .filter(Boolean);
         expect(todoLines).toHaveLength(1);
-        expect(todoLines[0]).toContain(feature);
-        expect(todoLines[0]).not.toContain(c1);
+        expect(todoLines[0]).toContain(feature.slice(0, 7));
+        expect(todoLines[0]).not.toContain(c1.slice(0, 7));
       });
     });
   });
@@ -2510,7 +2510,9 @@ describe('cherryPickRun — a later pick that fails to run', () => {
         // Assert
         expect(data.code).toBe('WORKING_TREE_DIRTY');
         const todo = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`);
-        expect(todo.split('\n').filter(Boolean)).toEqual([expect.stringContaining(`pick ${c2}`)]);
+        expect(todo.split('\n').filter(Boolean)).toEqual([
+          expect.stringContaining(`pick ${c2.slice(0, 7)}`),
+        ]);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer/head`)).toBe(true);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
       });
@@ -2624,7 +2626,9 @@ describe('cherryPick resume — a refused --no-commit sequence', () => {
           remaining: 0,
         });
         const sequencer = `${ctx.layout.gitDir}/sequencer`;
-        expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toBe(`pick ${c1} c1 change\n`);
+        expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toBe(
+          `pick ${c1.slice(0, 7)} c1 change\n`,
+        );
         expect(await ctx.fs.readUtf8(`${sequencer}/opts`)).toBe('[options]\n\tno-commit = true\n');
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
           'c1 change\n\n# Conflicts:\n#\tf.txt\n',
@@ -2657,7 +2661,7 @@ describe('cherryPick resume — a refused --no-commit sequence', () => {
         // Assert
         expect(result.kind).toBe('conflict');
         expect(await seed.ctx.fs.readUtf8(`${seed.ctx.layout.gitDir}/sequencer/todo`)).toBe(
-          `pick ${third} c3 again\n`,
+          `pick ${third.slice(0, 7)} c3 again\n`,
         );
       });
     });

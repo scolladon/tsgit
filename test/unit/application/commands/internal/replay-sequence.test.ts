@@ -29,7 +29,6 @@ import type {
   ObjectId,
   RefName,
 } from '../../../../../src/domain/objects/index.js';
-import type { TodoEntry } from '../../../../../src/domain/sequencer/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
 const conflictAt = (path: string): MergeConflict => ({ type: 'content', path: path as FilePath });
@@ -286,10 +285,7 @@ describe('openReplayRun', () => {
     ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${name}`, `${await headOf(ctx)}\n`);
 
   const writeTodoOf = async (ctx: Context, command: 'pick' | 'revert'): Promise<void> => {
-    const entries: ReadonlyArray<TodoEntry> = [
-      { command, oid: await headOf(ctx), subject: 'base' },
-    ];
-    await writeSequencerTodo(ctx, entries);
+    await writeSequencerTodo(ctx, [{ command, oid: await headOf(ctx), subject: 'base' }]);
   };
 
   const failureOf = async (run: () => Promise<unknown>): Promise<unknown> => {

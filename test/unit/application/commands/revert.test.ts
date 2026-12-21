@@ -725,7 +725,7 @@ describe('revert range and sequencer', () => {
         expect(result.remaining).toBe(1);
         expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/REVERT_HEAD`)).toBe(`${c3}\n`);
         const todo = await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`);
-        expect(todo).toBe(`revert ${c3} c3 line1\nrevert ${c2} c2 line2\n`);
+        expect(todo).toBe(`revert ${c3.slice(0, 7)} c3 line1\nrevert ${c2.slice(0, 7)} c2 line2\n`);
         expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/head`)).toBe(`${head}\n`);
         expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/abort-safety`)).toBe(`${head}\n`);
         expect(await exists(ctx, 'sequencer/opts')).toBe(false);
@@ -756,7 +756,7 @@ describe('revert range and sequencer', () => {
         // Assert
         expect(result.kind).toBe('conflict');
         const todo = await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`);
-        expect(todo).toBe(`revert ${c2} c2 line2\n`);
+        expect(todo).toBe(`revert ${c2.slice(0, 7)} c2 line2\n`);
       });
     });
   });
@@ -799,7 +799,7 @@ describe('revert range and sequencer', () => {
         expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
         expect(await exists(ctx, 'sequencer')).toBe(true);
         expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toBe(
-          `revert ${c2} c2 mid\n`,
+          `revert ${c2.slice(0, 7)} c2 mid\n`,
         );
       });
     });
@@ -839,7 +839,7 @@ describe('revert range and sequencer', () => {
         expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
         expect(await exists(ctx, 'sequencer')).toBe(true);
         const todo = await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`);
-        expect(todo.split('\n')[0]?.startsWith(`revert ${m.id} `)).toBe(true);
+        expect(todo.split('\n')[0]?.startsWith(`revert ${m.id.slice(0, 7)} `)).toBe(true);
         // the `top` revert committed before the merge stop advanced HEAD past top
         const newHead = await resolveRef(ctx, 'refs/heads/main' as RefName);
         expect((await readCommit(ctx, newHead)).parents).toEqual([top.id]);
@@ -1823,7 +1823,7 @@ describe('revert mutation-hardening surfaces', () => {
         if (result.kind !== 'empty') throw new Error('expected empty');
         expect(result.commit).toBe(c2);
         expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toBe(
-          `revert ${c2} c2 edit g\n`,
+          `revert ${c2.slice(0, 7)} c2 edit g\n`,
         );
       });
     });
@@ -1881,7 +1881,7 @@ describe('revert mutation-hardening surfaces', () => {
         expect(result.commit).toBe(c2);
         // The multi-pick sequencer is re-persisted with c2 alone at todo[0].
         expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toBe(
-          `revert ${c2} c2 line1\n`,
+          `revert ${c2.slice(0, 7)} c2 line1\n`,
         );
         expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/REVERT_HEAD`)).toBe(`${c2}\n`);
       });
@@ -2034,7 +2034,9 @@ describe('revertRun — a later revert that fails to run', () => {
         // Assert
         expect(data).toMatchObject({ code: 'WORKING_TREE_DIRTY', localChanges: ['f3.txt'] });
         const todo = await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`);
-        expect(todo.split('\n').filter(Boolean)).toEqual([expect.stringContaining(`revert ${c3}`)]);
+        expect(todo.split('\n').filter(Boolean)).toEqual([
+          expect.stringContaining(`revert ${c3.slice(0, 7)}`),
+        ]);
         expect(await exists(ctx, 'sequencer/head')).toBe(true);
         expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
       });
@@ -2074,7 +2076,7 @@ describe('Given a staged change and a two-commit revert', () => {
       // Assert
       expect((failure as TsgitError).data.code).toBe('WORKING_TREE_DIRTY');
       expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toBe(
-        `revert ${c2} c2 mid\nrevert ${c1} c1 base\n`,
+        `revert ${c2.slice(0, 7)} c2 mid\nrevert ${c1.slice(0, 7)} c1 base\n`,
       );
       expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
     });
@@ -2102,7 +2104,7 @@ describe('Given an unmerged index and a two-commit no-commit revert', () => {
       // Assert
       expect((failure as TsgitError).data.code).toBe('WORKING_TREE_DIRTY');
       expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toBe(
-        `revert ${c2} c2 mid\nrevert ${c1} c1 base\n`,
+        `revert ${c2.slice(0, 7)} c2 mid\nrevert ${c1.slice(0, 7)} c1 base\n`,
       );
       expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/opts`)).toBe(
         '[options]\n\tno-commit = true\n',
@@ -2238,7 +2240,7 @@ describe('revert resume — a refused --no-commit sequence', () => {
         // Assert
         expect(result.kind).toBe('conflict');
         expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toMatch(
-          /^revert [0-9a-f]{40} c2 mid\n$/,
+          /^revert [0-9a-f]{7} c2 mid\n$/,
         );
         expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/opts`)).toBe(
           '[options]\n\tno-commit = true\n',

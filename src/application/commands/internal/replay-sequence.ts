@@ -18,7 +18,7 @@ import type { ConflictType, MergeConflict, MergeLabels } from '../../../domain/m
 import type { CommitData } from '../../../domain/objects/commit.js';
 import { subjectLine } from '../../../domain/objects/commit-message.js';
 import type { AuthorIdentity, FilePath, ObjectId, RefName } from '../../../domain/objects/index.js';
-import type { TodoCommand, TodoEntry } from '../../../domain/sequencer/index.js';
+import type { TodoCommand } from '../../../domain/sequencer/index.js';
 import {
   CHERRY_PICK,
   type PendingOperation,
@@ -433,8 +433,8 @@ const buildTodoEntries = async (
   ctx: Context,
   command: TodoCommand,
   oids: ReadonlyArray<ObjectId>,
-): Promise<ReadonlyArray<TodoEntry>> => {
-  const entries: TodoEntry[] = [];
+): Promise<ReadonlyArray<ResolvedTodoEntry>> => {
+  const entries: ResolvedTodoEntry[] = [];
   for (const oid of oids) {
     const cData = await readCommitData(ctx, oid);
     entries.push({ command, oid, subject: subjectLine(cData.message) });
