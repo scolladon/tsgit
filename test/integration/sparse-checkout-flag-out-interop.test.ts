@@ -202,6 +202,18 @@ const KEPT_DIRECTORY_ROWS = rowsOn(
   'settled',
 ).filter(onThisPlatform);
 
+const DIRECTORY_AT_FLAGGED_ROWS = [
+  ...rowsOn(
+    [
+      [COMMANDS.setCone, 'full'],
+      [COMMANDS.reapplyCone, 'wide'],
+    ],
+    ['expectDirectoryAt'],
+    'settled',
+  ),
+  ...rowsOn([[COMMANDS.setCone, 'full']], ['handFlaggedDirectoryAt'], 'settled'),
+].filter(onThisPlatform);
+
 const MODIFIED_BYTES = 'mod\n';
 
 const holdsObject = (repo: string, id: string): boolean =>
@@ -370,6 +382,24 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout flag-out interop', { timeout: 6
         expect(existsSync(join(result.gitRepo, 'other', 'u'))).toBe(true);
         expect(existsSync(join(result.tsgitRepo, 'other', 'u'))).toBe(true);
         expect(sparseReport(result.tsgit).untrackedDirectories).toEqual(['other']);
+      });
+    });
+  });
+
+  describe.each(DIRECTORY_AT_FLAGGED_ROWS)('Given $label', (row) => {
+    describe('When both tools run it', () => {
+      it('Then both keep the untracked file, report the directory and match git flags', async () => {
+        // Arrange
+        const sut = cache;
+
+        // Act
+        const result = await sut.run(row);
+
+        // Assert
+        expect(existsSync(join(result.gitRepo, 'other', 'o2', 'u'))).toBe(true);
+        expect(existsSync(join(result.tsgitRepo, 'other', 'o2', 'u'))).toBe(true);
+        expect(sparseReport(result.tsgit)).toEqual(gitReport(result.git.stderr));
+        expect(await flagOutState(result.tsgitRepo)).toEqual(await flagOutState(result.gitRepo));
       });
     });
   });

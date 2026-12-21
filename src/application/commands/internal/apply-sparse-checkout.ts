@@ -396,7 +396,7 @@ const holdsUntracked = async (
 ): Promise<boolean> => {
   for (const child of await ctx.fs.readdir(joinPath(workdir, directory))) {
     const path = `${directory}/${child.name}`;
-    if (tracked.has(path)) continue;
+    if (!child.isDirectory && tracked.has(path)) continue;
     if (await isIgnored(path, child.isDirectory)) continue;
     if (!child.isDirectory) return true;
     const nestedGit = await lstatIfReachable(ctx.fs, joinPath(workdir, `${path}/.git`));

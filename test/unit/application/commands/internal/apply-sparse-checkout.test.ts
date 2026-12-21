@@ -1870,6 +1870,26 @@ describe('commands/internal/apply-sparse-checkout under expectFilesOutsideOfPatt
     });
   });
 
+  describe('Given a directory holding an untracked file where a flagged file is tracked', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the untracked file stays and the top directory is reported', async () => {
+        // Arrange
+        const ctx = await expectingFilesContext();
+        await seedFlaggedPresent(ctx, false);
+        await ctx.fs.rm(`${ctx.layout.workDir}/docs/b`);
+        await seedWorkFile(ctx, 'docs/b/u', 'u');
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(await existsAt(ctx, 'docs/b/u')).toBe(true);
+        expect(result.untrackedDirectories).toEqual(['docs']);
+      });
+    });
+  });
+
   describe('Given a flagged entry whose file is absent', () => {
     describe('When applySparseCheckout narrows', () => {
       it('Then its entry is unchanged and nothing is pruned', async () => {

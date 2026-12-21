@@ -465,6 +465,15 @@ const flagOtherByHand: Step = (repo) => {
   return Promise.resolve();
 };
 
+/** A directory holding an untracked file stands where the flagged `other/o2` is tracked. */
+const directoryAtFlagged =
+  (flag: Step): Step =>
+  async (repo) => {
+    await flag(repo);
+    await rm(otherFile(repo));
+    await write(repo, `${OTHER_FILE}/u`, 'u\n');
+  };
+
 /** The bit set by hand on a present file, then the file edited in place. */
 const flaggedThen =
   (edit: Step): Step =>
@@ -627,6 +636,8 @@ export const STATES = {
     await expectFlagged(repo);
     await write(repo, 'other/u', 'u\n');
   },
+  expectDirectoryAt: directoryAtFlagged(expectFlagged),
+  handFlaggedDirectoryAt: directoryAtFlagged(flagOtherByHand),
   expectNarrowedClean: expectNarrowedFile('o2\n'),
   expectNarrowedModified: expectNarrowedFile('mod\n'),
   forgedMinimal: forgeMinimal,
